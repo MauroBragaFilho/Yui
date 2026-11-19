@@ -91,6 +91,11 @@ export const SUITES = [
   // perfil de IA contra o OmniRoute falso; num processo só) e a ponta a ponta com o supervisor, o cérebro e o bot de verdade (Discord e IA falsos, ~15 s).
   'test:pilotoapp',
   'test:reinicioprocessos',
+  // Etapa 13 (preparar o perfil privado de IA para ser ligado depois; continua DESLIGADO): a rota de administração que só PEDE a nova verificação da rota privada (só o dono, com a confirmação,
+  // auditada, com limite de repetição; nunca desbloqueia direto; num processo só, com o OmniRoute falso) e o script do dono que testa o cabeçalho X-OmniRoute-Decision (processos de verdade
+  // contra o servidor falso, com o bloqueio de integração externa e a prova de que a chave nunca é impressa).
+  'test:rotaprivadaadmin',
+  'test:scriptcabecalho',
 ];
 
 function argvOf(command) {
