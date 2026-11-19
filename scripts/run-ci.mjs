@@ -91,6 +91,9 @@ export const SUITES = [
   // perfil de IA contra o OmniRoute falso; num processo só) e a ponta a ponta com o supervisor, o cérebro e o bot de verdade (Discord e IA falsos, ~15 s).
   'test:pilotoapp',
   'test:reinicioprocessos',
+  // Prova de IDENTIDADE do servidor para o app (GET /v1/identidade: assinatura Ed25519 de um desafio com a chave privada que só o servidor tem): a rota desligada e ligada, o nonce, o limite de
+  // repetição por origem, o sigilo da chave privada (nunca no corpo, em log nem no repositório) e o gerador da identidade (permissão restrita, nunca sobrescreve sem --forcar). Num processo só, sem rede.
+  'test:identidadeapi',
 ];
 
 function argvOf(command) {
