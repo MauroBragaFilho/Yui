@@ -33,7 +33,7 @@ A Yui pode **ler** a Agenda e as Tarefas do Google de quem a opera (o dono) e re
 | "minhas tarefas", "o que tenho pra fazer?" | as tarefas **pendentes** da lista padrão (com "de hoje" ou "de amanhã": só as que vencem até lá, incluindo as atrasadas) |
 | "tenho e-mails novos?" | o Gmail, que está **travado** (veja a [seção 9](#-9-gmail-travado)) |
 
-Os dias são os do **fuso** configurado (`YUI_GOOGLE_FUSO`), não os do servidor. A Yui lê só o necessário: título, hora, local e dia inteiro dos eventos; título e prazo das tarefas. Notas, convidados e outras listas ficam de fora.
+Os dias são os do **fuso** configurado (`YUI_GOOGLE_FUSO`, ou o do dono, `YUI_FUSO`, se a primeira não existir), não os do servidor. A Yui lê só o necessário: título, hora, local e dia inteiro dos eventos; título e prazo das tarefas. Notas, convidados e outras listas ficam de fora.
 
 **Resumo diário:** com a chave ligada, o portão aberto e conectado, o relatório matinal que a Yui manda ao dono **por mensagem privada** ganha a seção "Agenda e tarefas de hoje". Sem a chave, com o portão fechado ou sem conexão, o relatório é idêntico ao de sempre (e nada é consultado no Google). O "resumo do dia" pedido numa conversa (que pode aparecer num canal) nunca leva a agenda do Google.
 
@@ -98,7 +98,7 @@ Na tela do Google:
 ## 🔌 4. Ligar na Yui
 
 1. **Copie** o arquivo de token para o servidor da Yui, no caminho de `YUI_GOOGLE_TOKEN_ARQUIVO` (padrão: `secrets/google-token.json`, dentro da pasta da Yui), por um meio seguro (cabo, pen drive, `scp` por uma rede privada). Nunca por Discord, e-mail ou uma nuvem aberta. Depois **apague a cópia do PC** ou guarde-a num lugar seguro.
-2. No `.env` do servidor: `YUI_GOOGLE=true` (e `YUI_GOOGLE_FUSO=<seu fuso>` se não for `America/Sao_Paulo`). **Atenção:** sem a rota privada de IA validada a Yui não lê nada (veja o [portão](#-7-o-portão-da-rota-privada-de-ia)); a exceção `YUI_GOOGLE_SEM_ROTA_PRIVADA=true` é uma decisão sua, com o que ela implica.
+2. No `.env` do servidor: `YUI_GOOGLE=true` (o fuso vem de `YUI_FUSO`, o do dono, padrão `America/Sao_Paulo`; ponha `YUI_GOOGLE_FUSO=<seu fuso>` só se o da agenda for outro). **Atenção:** sem a rota privada de IA validada a Yui não lê nada (veja o [portão](#-7-o-portão-da-rota-privada-de-ia)); a exceção `YUI_GOOGLE_SEM_ROTA_PRIVADA=true` é uma decisão sua, com o que ela implica.
 3. **Reinicie** a Yui.
 
 ---
@@ -111,7 +111,7 @@ Na tela do Google:
 | `YUI_GOOGLE_SEM_ROTA_PRIVADA` | **Exceção explícita do dono.** Só o texto exato `true` dispensa o portão da rota privada de IA **para a Agenda e as Tarefas** (nunca para o Gmail): o texto da agenda passa pela IA em nuvem, sempre por provedor **não anônimo**. Só vale com `YUI_GOOGLE=true` | `false` |
 | `YUI_GOOGLE_GMAIL` | Libera o código do Gmail (somente leitura). **Só funciona** com a rota privada de IA validada (hoje desligada); sem ela, nada é baixado | `false` |
 | `YUI_GOOGLE_TOKEN_ARQUIVO` | Caminho do arquivo da autorização | `secrets/google-token.json` |
-| `YUI_GOOGLE_FUSO` | Fuso (nome IANA, como `America/Cuiaba`) dos "hoje", "amanhã" e "semana" | `America/Sao_Paulo` |
+| `YUI_GOOGLE_FUSO` | Fuso (nome IANA, como `America/Cuiaba`) dos "hoje", "amanhã" e "semana". Se não existir, vale `YUI_FUSO` | o valor de `YUI_FUSO` (`America/Sao_Paulo` se também faltar) |
 
 ---
 
