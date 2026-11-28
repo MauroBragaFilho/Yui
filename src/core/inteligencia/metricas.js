@@ -104,4 +104,29 @@ export function calcularMetricas(todos) {
   };
 }
 
+/** Faixas de calibração recomendadas pela Liz (B2.9): >= 0,90 executa; 0,80-0,89 confirma; 0,50-0,79 esclarece; < 0,50 fluxo atual. */
+export const FAIXAS_DE_CONFIANCA = Object.freeze([
+  Object.freeze({ id: '>=0.90', min: 0.9, max: Infinity, conduta: 'executar' }),
+  Object.freeze({ id: '0.80-0.89', min: 0.8, max: 0.9, conduta: 'confirmar' }),
+  Object.freeze({ id: '0.50-0.79', min: 0.5, max: 0.8, conduta: 'esclarecer' }),
+  Object.freeze({ id: '<0.50', min: -Infinity, max: 0.5, conduta: 'fluxo-atual' }),
+]);
+export const faixaDe = (c) => (Number.isFinite(c) ? FAIXAS_DE_CONFIANCA.find((f) => c >= f.min && c < f.max)?.id ?? null : null);
+
+/**
+ * Calibração da confiança: por faixa, quantas respostas caíram ali e quantas acertaram a intenção BRUTA (fora do escopo = conversa).
+ * Uma faixa bem calibrada tem acerto próximo do que a sua conduta pressupõe (>= 0,90 deve acertar quase sempre).
+ * Itens: { esperado, bruto, confianca, ambigua?, subtipo?, categoria?, intencoes? } (compostas ficam de fora, como nas outras contas).
+ */
+export function calibracao(todos) {
+  const itens = todos.filter((i) => !composta(i) && Number.isFinite(i.confianca));
+  const out = {};
+  for (const f of FAIXAS_DE_CONFIANCA) {
+    const na = itens.filter((i) => faixaDe(i.confianca) === f.id);
+    const certos = na.filter((i) => i.bruto === (i.esperado === 'fora_escopo' ? 'conversa' : i.esperado)).length; // a intenção bruta; a ambiguidade é conduta, não rótulo
+    out[f.id] = { conduta: f.conduta, total: na.length, acertos: certos, acerto: taxa(certos, na.length) };
+  }
+  return { semConfianca: todos.filter((i) => !composta(i) && !Number.isFinite(i.confianca)).length, faixas: out };
+}
+
 export const pct = (x) => (x === null || x === undefined ? '  -  ' : `${(x * 100).toFixed(1)}%`);

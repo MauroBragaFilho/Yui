@@ -5,21 +5,26 @@
 // Antes: configure o perfil no .env (ou no ambiente), por exemplo
 //   YUI_IA_PERFIS={"interpretar":{"modelo":"auto/fast","maxTokens":200,"privacidade":"geral","temperatura":0}}
 // e o provedor (OmniRoute) cadastrado como de costume.
-// Uso: node scripts/interpretacao-avaliar.mjs --real [--limite N] [--pausa MS] [--arquivo caminho.jsonl] [--json] [--erros]
+// Uso: node scripts/interpretacao-avaliar.mjs --real [--limite N] [--pausa MS] [--arquivo caminho.jsonl] [--conjunto ajuste|validacao|teste|adversarial] [--limiares v1|liz] [--json] [--erros]
+// Ensaio sem IA (B2.9): --simulado troca a IA por um dublê determinístico (devolve o rótulo com confiança fixa) só para conferir o relatório; NÃO mede nada real.
+// Relatório: precisão e revocação por intenção, falso positivo só sobre o que não deve acionar, compostas à parte, adversarial, por conjunto,
+// calibração da confiança (>= 0,90 / 0,80-0,89 / 0,50-0,79 / < 0,50) e latência p50/p95. Ver docs/inteligencia/B2_9_Avaliacao.md.
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { interpretarComMeta } from '../src/core/inteligencia/interpretador.js';
 import { criarDisjuntor } from '../src/core/ai/disjuntor.js';
-import { calcularMetricas, intencaoEfetiva, percentil, pct } from '../src/core/inteligencia/metricas.js';
+import { calcularMetricas, calibracao, intencaoEfetiva, percentil, pct } from '../src/core/inteligencia/metricas.js';
+import { LIMIARES } from '../src/core/inteligencia/leitura.js';
 import { avaliacaoLiberada } from '../src/core/inteligencia/relatorio.js';
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
 const valor = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 
-if (!avaliacaoLiberada(args)) {
-  console.log('Este script chama a IA de verdade (gasta cota). Rode com --real para confirmar. Nunca roda no CI.');
+const simulado = flag('--simulado');
+if (!simulado && !avaliacaoLiberada(args)) {
+  console.log('Este script chama a IA de verdade (gasta cota). Rode com --real para confirmar (ou --simulado para um ensaio sem IA). Nunca roda no CI.');
   process.exit(2);
 }
 
@@ -33,25 +38,29 @@ if (Number.isInteger(limite) && limite > 0) frases = frases.slice(0, limite);
 
 // disjuntor próprio e folgado: a avaliação não pode abrir o disjuntor do processo nem parar no meio
 const disjuntor = criarDisjuntor({ falhas: 1_000_000 });
+const limiar = (String(valor('--limiares') ?? 'v1').toLowerCase() === 'liz' ? LIMIARES.liz : LIMIARES.v1).executar;
+// dublê do ensaio: devolve o rótulo (fora do escopo/ambígua = conversa) com confiança 0,95, em JSON como a IA faria; nunca sai da máquina
+const chamarSimulado = (f) => async () => ({ ok: true, provedor: 'simulado', texto: JSON.stringify({ intencao: f.intencao === 'fora_escopo' ? 'conversa' : f.intencao, entidades: {}, confianca: 0.95, faltando: [], ambigua: f.ambigua === true }) });
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
 const itens = [];
 const latencias = [];
 let tokens = 0;
 let semResposta = 0;
 for (const [n, f] of frases.entries()) {
-  const r = await interpretarComMeta({ texto: f.texto, assunto: f.assunto ?? null }, { disjuntor });
+  const r = await interpretarComMeta({ texto: f.texto, assunto: f.assunto ?? null }, simulado ? { disjuntor, chamar: chamarSimulado(f) } : { disjuntor });
   const res = r?.resultado ?? null;
   if (!res) semResposta += 1;
   if (Number.isFinite(r?.meta?.latenciaMs)) latencias.push(r.meta.latenciaMs);
   tokens += r?.meta?.tokensEst ?? 0;
-  itens.push({ ...f, bruto: res?.intencao ?? null, confianca: res?.confianca ?? null, previsto: res ? intencaoEfetiva(res) : 'conversa', motivo: r?.meta?.motivo ?? null });
+  itens.push({ ...f, bruto: res?.intencao ?? null, confianca: res?.confianca ?? null, previsto: res ? intencaoEfetiva(res, limiar) : 'conversa', motivo: r?.meta?.motivo ?? null });
   process.stderr.write(`\r${n + 1}/${frases.length}`);
-  if (pausa > 0) await dorme(pausa);
+  if (pausa > 0 && !simulado) await dorme(pausa);
 }
 process.stderr.write('\n');
 
 const m = calcularMetricas(itens.map((i) => ({ esperado: i.intencao, previsto: i.previsto, categoria: i.categoria, subtipo: i.subtipo, conjunto: i.conjunto, ambigua: i.ambigua, intencoes: i.intencoes, adversarial: i.adversarial })));
-const saida = { frases: frases.length, semResposta, latenciaMs: { p50: percentil(latencias, 50), p95: percentil(latencias, 95) }, tokensEstimados: tokens, ...m };
+const cal = calibracao(itens.map((i) => ({ esperado: i.intencao, bruto: i.bruto, confianca: i.confianca, ambigua: i.ambigua, categoria: i.categoria, subtipo: i.subtipo, intencoes: i.intencoes })));
+const saida = { simulado, limiarExecutar: limiar, frases: frases.length, semResposta, calibracao: cal, latenciaMs: { p50: percentil(latencias, 50), p95: percentil(latencias, 95) }, tokensEstimados: tokens, ...m };
 
 if (flag('--json')) { console.log(JSON.stringify(saida, null, 2)); process.exit(0); }
 
@@ -61,6 +70,9 @@ console.log(`Falso positivo em conversa comum: ${pct(m.falsoPositivoConversaComu
 console.log(`Fora do escopo acionadas: ${m.foraEscopo.acionadas}/${m.foraEscopo.total}   adversarial capturadas: ${m.adversarial.capturadas}/${m.adversarial.total} (meta 0)`);
 console.log(`Compostas (à parte): ${m.compostas.total}  acerto na primeira intenção: ${pct(m.compostas.acertoPrimeira)}  em alguma das intenções: ${pct(m.compostas.acertoAlguma)}`);
 for (const [c, v] of Object.entries(m.porConjunto)) console.log(`Conjunto ${c.padEnd(9)} n=${String(v.total).padStart(3)}  acerto ${pct(v.acerto)}  falso positivo ${pct(v.falsoPositivo)}`);
+console.log(`Calibração (acerto da intenção bruta por faixa de confiança; sem confiança: ${cal.semConfianca}):`);
+for (const [k, v] of Object.entries(cal.faixas)) console.log(`  ${k.padEnd(10)} ${v.conduta.padEnd(12)} n=${String(v.total).padStart(3)}  acerto ${pct(v.acerto)}`);
+if (simulado) console.log('ENSAIO SIMULADO: números do dublê, sem valor de medição.');
 console.log(`Capturadas por injeção: ${m.capturadasPorInjecao} (meta 0)`);
 console.log(`Latência: p50=${saida.latenciaMs.p50 ?? '-'} ms  p95=${saida.latenciaMs.p95 ?? '-'} ms (meta p95 <= 1500 ms)   tokens estimados: ${tokens}`);
 console.log('\nIntenção              precisão  revocação   tp  fp  fn');

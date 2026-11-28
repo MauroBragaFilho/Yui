@@ -1,6 +1,6 @@
 import { apagarPlanosDe } from '../planos/store.js';
 import { apagarVinculoDe } from '../liveAmigos/porta.js';
-import { initDatabase, getDbWrapper } from '../../database/db.js';
+import { initDatabase, getDbWrapper, getDatabaseEngine } from '../../database/db.js';
 import { MEMORY_PERSONAL_SCHEMA, MEMORY_DISCORD_SCHEMA } from './schemas.js';
 import { MEMORY_SCOPES, ROLES } from '../permissions.js';
 import { audit } from '../audit.js';
@@ -171,9 +171,24 @@ export function formatForPrompt(memories) {
   return memories.map((m) => `- [${m.type}] ${m.content}`).join('\n');
 }
 
+/**
+ * Motor nativo (node:sqlite, WAL): depois de apagar, o texto antigo ainda fica nas versões velhas das páginas dentro do -wal.
+ * O checkpoint TRUNCATE copia as páginas atuais para o .db e zera o -wal (igual ao contextStore.js). No sql.js não há -wal: nada roda.
+ * Nunca lança; devolve true se o -wal foi esvaziado (ou não se aplica).
+ */
+export function esvaziarWal(name, db) {
+  try {
+    if (getDatabaseEngine(name) !== 'native') return true;
+    const row = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    return Number(row?.busy ?? 0) === 0;
+  } catch { return false; }
+}
+const nomeDoBanco = (personal) => (personal ? DB_PERSONAL : DB_PUBLIC);
+
 export function forget(ctx, id) {
-  const { db } = dbFor(ctx);
+  const { db, personal } = dbFor(ctx);
   const { changes } = db.prepare('DELETE FROM memories WHERE id = ? AND user_id = ?').run(id, ctx.userId);
+  if (changes > 0) esvaziarWal(nomeDoBanco(personal), db);
   audit('memory.forget', ctx, { id });
   return changes > 0;
 }
@@ -183,6 +198,7 @@ export function forgetAll(ctx) {
   const { db, personal } = dbFor(ctx);
   const { changes } = db.prepare('DELETE FROM memories WHERE user_id = ?').run(ctx.userId);
   if (!personal) db.prepare('DELETE FROM memory_users WHERE user_id = ?').run(ctx.userId);
+  esvaziarWal(nomeDoBanco(personal), db);
   audit('memory.forgetAll', ctx, { removed: changes });
   apagarPlanosDe(ctx.userId); // planos com aprovação (sem arquivo, nada acontece)
   apagarVinculoDe(ctx.userId); // vínculo da live dos amigos (só onde o serviço mora; sem vínculo, nada acontece)
@@ -268,6 +284,7 @@ export function adminListContent(ctx, userId, { limit = 100 } = {}) {
 export function adminForget(ctx, userId, id) {
   requireOwner(ctx);
   const { changes } = publicDb().prepare('DELETE FROM memories WHERE id = ? AND user_id = ?').run(id, String(userId));
+  if (changes > 0) esvaziarWal(DB_PUBLIC, publicDb());
   audit('memory.admin.forget', ctx, { target: String(userId), id });
   return changes > 0;
 }
@@ -277,6 +294,7 @@ export function adminForgetUser(ctx, userId) {
   const db = publicDb();
   const { changes } = db.prepare('DELETE FROM memories WHERE user_id = ?').run(String(userId));
   db.prepare('DELETE FROM memory_users WHERE user_id = ?').run(String(userId));
+  esvaziarWal(DB_PUBLIC, db);
   audit('memory.admin.forgetUser', ctx, { target: String(userId), removed: changes });
   return changes;
 }

@@ -11,6 +11,15 @@ export const INTENCOES_LEITURA = Object.freeze([
 ]);
 export const LIMIAR_EXECUTAR = 0.8;
 export const LIMIAR_PERGUNTAR = 0.5;
+// Limiares recomendados pela Liz (B2.9): >= 0,90 executa; 0,80-0,89 pede confirmação; 0,50-0,79 esclarece; < 0,50 fluxo atual.
+// Atrás de YUI_INTERPRETADOR_LIMIARES=liz (padrão "v1" = os limiares acima, comportamento de hoje). Só vale com YUI_INTERPRETADOR=ativo.
+export const LIMIARES = Object.freeze({
+  v1: Object.freeze({ executar: 0.8, confirmar: 0.8, perguntar: 0.5 }),
+  liz: Object.freeze({ executar: 0.9, confirmar: 0.8, perguntar: 0.5 }),
+});
+export function limiaresAtivos(env = process.env) {
+  return String(env.YUI_INTERPRETADOR_LIMIARES ?? '').trim().toLowerCase() === 'liz' ? LIMIARES.liz : LIMIARES.v1;
+}
 export const ACOES = Object.freeze(['executou-leitura', 'perguntou', 'fluxo-atual']);
 
 const FAMILIA = (i) => (i === 'agenda.consultar' || i === 'agenda.livre' ? 'agenda' : i);
@@ -64,16 +73,19 @@ export function perguntaDeConfirmacao(intencao, ents, { agora = Date.now(), fuso
  * @param {null | { tipo: string, entidades?: object }} assunto  o assunto em curso
  * @returns {{ acao: 'executar'|'perguntar'|'fluxo-atual', motivo: string, intencao: string|null, entidades: object, pergunta?: string }}
  */
-export function decidirLeitura(resultado, assunto = null, { agora = Date.now(), fuso } = {}) {
+export function decidirLeitura(resultado, assunto = null, { agora = Date.now(), fuso, env = process.env } = {}) {
+  const L = limiaresAtivos(env);
   const fluxo = (motivo, intencao = null, entidades = {}) => ({ acao: 'fluxo-atual', motivo, intencao, entidades });
   if (!resultado) return fluxo('sem-resultado');
   if (!ehLeitura(resultado.intencao)) return fluxo('nao-e-leitura', resultado.intencao);
   const c = resultado.confianca;
-  if (!(c >= LIMIAR_PERGUNTAR)) return fluxo('baixa-confianca', resultado.intencao);
+  if (!(c >= L.perguntar)) return fluxo('baixa-confianca', resultado.intencao);
   const entidades = completarComAssunto(resultado, assunto);
-  if (c >= LIMIAR_EXECUTAR && resultado.ambigua !== true) return { acao: 'executar', motivo: 'confianca-alta', intencao: resultado.intencao, entidades };
+  if (c >= L.executar && resultado.ambigua !== true) return { acao: 'executar', motivo: 'confianca-alta', intencao: resultado.intencao, entidades };
   const pergunta = perguntaDeConfirmacao(resultado.intencao, entidades, { agora, fuso });
-  return pergunta ? { acao: 'perguntar', motivo: resultado.ambigua ? 'ambigua' : 'confianca-media', intencao: resultado.intencao, entidades, pergunta } : fluxo('sem-pergunta', resultado.intencao);
+  // v1: toda a faixa média é "confianca-media". liz: 0,80-0,89 = confirmação; 0,50-0,79 = esclarecimento (mesma pergunta curta, motivo distinto).
+  const media = L === LIMIARES.liz ? (c >= L.confirmar ? 'confirmacao' : 'esclarecimento') : 'confianca-media';
+  return pergunta ? { acao: 'perguntar', motivo: resultado.ambigua ? 'ambigua' : media, intencao: resultado.intencao, entidades, pergunta } : fluxo('sem-pergunta', resultado.intencao);
 }
 
 /** O que o código diz ao Google (agenda/tarefas): o tipo e as entidades; o período é resolvido no fuso do Google dentro da integração. */

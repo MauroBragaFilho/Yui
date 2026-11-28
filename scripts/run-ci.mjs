@@ -100,6 +100,7 @@ export const SUITES = [
   // B2.3 + B2.6: fachada única de orquestração (YUI_FACHADA, padrão off) e adaptadores dos pontos de entrada, só com dublês.
   'test:b2fachada',
   'test:b2security',
+  'test:b2integrado',
   'test:b2migracao',
   'test:perfisiaprocessos',
   // Etapa 10 (piloto do app, só local): "Reiniciar a Yui" com os dois processos (o pedido vai ao supervisor; supervisor com processos falsos e o lado do filho; o chat do app com o
