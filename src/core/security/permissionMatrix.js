@@ -130,6 +130,14 @@ const ROWS = [
   ['live_amigos.acessar_dados', false, 'AAAAA', true],
   ['live_amigos.informar', false, 'AAAAA', true],
   ['google.write', false, 'SSSDD', true],          // Fase 4: escrever na Agenda e nas Tarefas do Google (classe 4, ação externa como live.chat_send): só o dono, sempre com confirmação
+  // Yui Desktop (prova de conceito): ferramentas do PI-Desktop pedidas pela API (coluna OWNER_REMOTE); o autorizador ainda nega caminho fora dos projetos, segredo e bash fora da inspeção.
+  ['desktop.read', false, 'AADDD', true],
+  ['desktop.bash_inspecao', false, 'AADDD', true],
+  ['desktop.write', true, 'SSDDD', true],
+  ['desktop.edit', true, 'SSDDD', true],
+  ['desktop.mcp', true, 'SSDDD', true],
+  ['desktop.subagente', true, 'SSDDD', true],
+  ['desktop.bash', true, 'CDDDD', true],
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

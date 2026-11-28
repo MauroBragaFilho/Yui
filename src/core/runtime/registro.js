@@ -9,6 +9,7 @@ import { FERRAMENTAS_DO_RADIO } from './ferramentas/radio.js';
 import { PRE_ROTAS, COMANDOS_DE_BARRA, EXECUTORES_DO_DISCORD } from './ferramentas/discord.js';
 import { ROTAS_DA_API, TAREFAS_AUTOMATICAS } from './ferramentas/api.js';
 import { FERRAMENTAS_DO_GOOGLE } from './ferramentas/google.js';
+import { FERRAMENTAS_DO_DESKTOP } from './ferramentas/desktop.js';
 
 export class ErroDeRegistro extends Error {
   constructor(mensagem, { codigo = 'DEFINICAO_INVALIDA', erros = [] } = {}) {
@@ -96,7 +97,7 @@ export function criarRegistro() {
 /** Todas as declarações do catálogo (inventário B2.2), na ordem das seções. */
 export const CATALOGO = Object.freeze([
   ...FERRAMENTAS_DO_AGENT, ...FERRAMENTAS_DOS_PLANOS, ...FERRAMENTAS_DO_MODELO, ...FERRAMENTAS_DO_RADIO,
-  ...PRE_ROTAS, ...COMANDOS_DE_BARRA, ...EXECUTORES_DO_DISCORD, ...ROTAS_DA_API, ...TAREFAS_AUTOMATICAS, ...FERRAMENTAS_DO_GOOGLE,
+  ...PRE_ROTAS, ...COMANDOS_DE_BARRA, ...EXECUTORES_DO_DISCORD, ...ROTAS_DA_API, ...TAREFAS_AUTOMATICAS, ...FERRAMENTAS_DO_GOOGLE, ...FERRAMENTAS_DO_DESKTOP,
 ]);
 
 /** Um registro novo já populado com o catálogo (valida tudo: uma declaração errada lança aqui). */

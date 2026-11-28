@@ -3,7 +3,7 @@
 import { CANAIS } from './contratos.js';
 
 export const CLASSES_DE_RISCO = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
-export const ORIGENS_DE_FERRAMENTA = Object.freeze(['agent', 'planos', 'mcp', 'radio', 'discord', 'api', 'live', 'google']);
+export const ORIGENS_DE_FERRAMENTA = Object.freeze(['agent', 'planos', 'mcp', 'radio', 'discord', 'api', 'live', 'google', 'desktop']);
 export const PAPEIS = Object.freeze(['owner', 'trusted', 'member', 'guest', 'system']);
 export const OPERACOES = Object.freeze(['read', 'create', 'update', 'delete', 'execute', 'send']);
 export const REVERSIBILIDADES = Object.freeze(['reversible', 'compensable', 'irreversible', 'unknown', 'n/a']);
