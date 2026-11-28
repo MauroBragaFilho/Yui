@@ -130,7 +130,10 @@ export function criarFachada({
   }
 
   /** O fluxo completo de um pedido. Nunca lança: erro vira deny. Com a mesma chave de idempotência (por pessoa), devolve a mesma resposta (replay: true). */
-  async function conduzir(ctx, entrada = {}, { modo = modoDaFachada(env) } = {}) {
+  // Fase D: `autorizacao` (opcional) = { consumir(dec) -> { ok, reason } }. Só é usada quando a decisão é "confirm" (classe 3 com confirmação
+  // VINCULADA do approvalManager): a execução só acontece se o ticket for consumido agora (mesma ação, mesmos parâmetros, uso único, dentro do TTL).
+  // Sem `autorizacao`, nada muda: "confirm" nunca executa.
+  async function conduzir(ctx, entrada = {}, { modo = modoDaFachada(env), autorizacao = null } = {}) {
     const inicio = agora();
     const forma = validarRequestContext(ctx);
     if (!forma.ok) {
@@ -148,7 +151,14 @@ export function criarFachada({
         ? avaliarSeguranca(ctx, { toolId: intencao.id, params: entrada.params }, { registro: reg(), engine: motor() })
         : { decision: 'deny', reason: `nada a executar (${interp.status})`, toolId: null, policyVersion: POLITICA_DA_FACHADA };
       let executou = false; let resultado = null; let erro = null;
-      if (modo === 'ativo' && execucaoLiberada && dec.decision === 'allow' && typeof executar === 'function') {
+      let liberada = dec.decision === 'allow';
+      if (!liberada && dec.decision === 'confirm' && modo === 'ativo' && execucaoLiberada && autorizacao && typeof autorizacao.consumir === 'function') {
+        let c = null;
+        try { c = autorizacao.consumir(dec); } catch { c = null; }
+        if (c?.ok === true) liberada = true;
+        else dec.reason = `confirmação vinculada recusada: ${String(c?.reason ?? 'sem aprovação válida')}`;
+      }
+      if (modo === 'ativo' && execucaoLiberada && liberada && typeof executar === 'function') {
         try { resultado = await executar(reg().consultar(dec.toolId), entrada.params ?? {}, ctx); executou = true; } catch (e) { erro = String(e?.code ?? 'ERRO'); }
       }
       await gravarLinha(linhaDeRegistro(ctx, entrada, interp, dec, { modo, executou, ms: agora() - inicio, erro }));
