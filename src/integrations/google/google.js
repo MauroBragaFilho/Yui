@@ -23,6 +23,7 @@ import { fraseDoPortaoFechado } from './portao.js';
 import { classificarPedido, classificarContinuacao, pareceAgendaNaoReconhecida } from './intencao.js';
 import { blocoDeAgenda, blocoDeAniversarios, blocoDeTarefas, blocoDeEmails, montarPromptComDados, pareceChamadaDeFerramenta, RESPOSTA_SEGURA, limparTexto } from './dados.js';
 import { dataDeHoje, partesNoFuso, somarDias, formatarHora } from './fuso.js';
+import { resolverPeriodo, intervalosLivres, textoDosLivres } from '../../core/inteligencia/periodo.js';
 
 /** As frases curtas (na voz da Yui, sem erro técnico). */
 export const FRASES = Object.freeze({
@@ -112,8 +113,29 @@ export function criarGoogle(deps = {}) {
       contadores.recusasPrivacidade += 1;
       return { resposta: FRASES.soPrivado };
     }
+    return consultar({ pedido, ctx, prompt });
+  }
+
+  /**
+   * Fase C (YUI_INTERPRETADOR=ativo): a LEITURA que o interpretador entendeu, pelo MESMO caminho da pré-rota (portão da rota privada, fuso, dados cercados, só leitura).
+   * `pedido` = { tipo: 'agenda'|'tarefas', entidades, livre }. null = nada a fazer aqui (chave desligada, não é o dono, não é conversa privada, data que o código não entende):
+   * o cérebro segue o fluxo atual, com as pré-rotas de sempre.
+   */
+  async function lerPorPedido({ ctx, call = {}, pedido, prompt }) {
+    if (!googleLigado(env)) return null;
+    if (!ctx || ctx.role !== ROLES.OWNER || call.chatter || call.thirdParty) return null;
+    if (ctx.memoryScope !== MEMORY_SCOPES.PERSONAL || call.voice || call.voiceItem || call.voiceInteraction || call.somenteAgenda === true) return null;
+    if (!pedido || (pedido.tipo !== 'agenda' && pedido.tipo !== 'tarefas')) return null;
+    const fuso = fusoDoGoogle(env);
+    const periodo = resolverPeriodo(pedido.entidades ?? {}, { agora: agora(), fuso });
+    if (!periodo) return null; // disse uma data que o código não entende: nunca chuta
+    return consultar({ pedido: { tipo: pedido.tipo, periodo: null, interpretado: { periodo, livre: pedido.livre === true } }, ctx, prompt });
+  }
+
+  async function consultar({ pedido, ctx, prompt }) {
     contadores.consultas += 1;
     const fuso = fusoDoGoogle(env);
+    const interpretado = pedido.interpretado ?? null;
     let bloco;
     let fonte = 'agenda e das tarefas';
     if (pedido.tipo === 'email') {
@@ -128,20 +150,25 @@ export function criarGoogle(deps = {}) {
       bloco = blocoDeAniversarios({ eventos: r.eventos, janela: r.janela, fuso: r.fuso, truncado: r.truncado });
       fonte = 'calendário de aniversários dos contatos';
     } else if (pedido.tipo === 'agenda') {
-      const r = await listarEventos({ ...comum, periodo: pedido.periodo, agora, fuso });
+      const r = await listarEventos({ ...comum, periodo: pedido.periodo, ...(interpretado ? { janela: interpretado.periodo } : {}), agora, fuso });
       if (!r.ok) { contadores.falhas += 1; if (r.motivo === 'sem-rota-privada') contadores.portaoFechado += 1; return { resposta: fraseDaFalha(r.motivo, 'agenda') }; }
       notarExcecao(r);
       bloco = blocoDeAgenda({ eventos: r.eventos, janela: r.janela, fuso: r.fuso, truncado: r.truncado });
+      // "tô livre sexta à tarde?": o CÓDIGO calcula os intervalos livres (a IA só escreve a resposta com eles)
+      if (interpretado?.livre) bloco += `\n${textoDosLivres(intervalosLivres({ eventos: r.eventos, janela: r.janela, fuso: r.fuso, parte: interpretado.periodo.parte, agora: agora() }), { parte: interpretado.periodo.parte })}${r.truncado ? '\n(a lista de compromissos foi cortada: os horários livres podem estar incompletos)' : ''}`;
       fonte = 'agenda';
     } else {
-      const r = await listarTarefas({ ...comum, ate: dataLimiteDasTarefas(pedido.periodo, agora(), fuso) });
+      const ate = interpretado ? (interpretado.periodo.explicito ? dataDeHoje(interpretado.periodo.ate.getTime() - 60_000, fuso) : null) : dataLimiteDasTarefas(pedido.periodo, agora(), fuso);
+      const r = await listarTarefas({ ...comum, ate });
       if (!r.ok) { contadores.falhas += 1; if (r.motivo === 'sem-rota-privada') contadores.portaoFechado += 1; return { resposta: fraseDaFalha(r.motivo, 'tarefas') }; }
       notarExcecao(r);
       bloco = blocoDeTarefas({ tarefas: r.tarefas, hoje: dataDeHoje(agora(), fuso), truncado: r.truncado });
       fonte = 'lista de tarefas';
     }
     contadores.comDados += 1;
-    if (pedido.tipo !== 'email') {
+    if (interpretado) {
+      ultimasConsultas.delete(chaveDaConversa(ctx)); // a continuação dos pedidos do interpretador é o assunto em curso dele (RF-10), não esta memória
+    } else if (pedido.tipo !== 'email') {
       const chave = chaveDaConversa(ctx);
       ultimasConsultas.delete(chave);
       ultimasConsultas.set(chave, { tipo: pedido.tipo, periodo: pedido.periodo ?? null, em: agora() });
@@ -190,5 +217,5 @@ export function criarGoogle(deps = {}) {
     return linhas;
   }
 
-  return { rotear, linhasDoRelatorio, autenticador, estado: () => ({ ...autenticador.estado(), ...contadores, excecaoSemRotaPrivada: semRotaPrivadaPelaChave(env) }) };
+  return { rotear, lerPorPedido, linhasDoRelatorio, autenticador, estado: () => ({ ...autenticador.estado(), ...contadores, excecaoSemRotaPrivada: semRotaPrivadaPelaChave(env) }) };
 }

@@ -127,6 +127,8 @@ export const SUITES = [
   'test:neonscripts',
   // Fase B do interpretador de intenção (SÓ OBSERVAÇÃO, desligado por padrão, IA FALSA): esquema, prompt sem dado pessoal, timeout, disjuntor, perfil `interpretar`, só o dono, hash do texto, rotação, não bloqueia a resposta, a ligação no cérebro, o relatório e a bateria de frases.
   'test:interpretador',
+  // Fase C do interpretador (YUI_INTERPRETADOR=ativo, pronta e DESLIGADA por padrão, IA falsa e Google falso): as leituras (agenda, horários livres, tarefas, lembretes, listas, memória, clima) pelos mesmos caminhos das pré-rotas, o assunto em curso, a pergunta de confiança média, a escrita que nunca executa, terceiros/voz nunca, timeout e `observar`/`off` inalterados.
+  'test:interpretadorativo',
   'test:devtarefas',
   'test:sondahardware',
   'test:ialocal',

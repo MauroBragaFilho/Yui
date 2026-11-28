@@ -67,7 +67,7 @@ import { selecionarPerfil, campoPerfil, MARCADOR_DE_IMAGEM } from './seletorPerf
 import { TEXTO_PRIVADA_REENVIAR } from './pesquisaRetomada.js';
 import { localPrivadaLigada } from '../core/ai/localPrivada.js';
 // Google (etapa 15, somente leitura, desligado): a pré-rota por código só do dono (agenda, tarefas e e-mails travado). Sem YUI_GOOGLE devolve null e nada muda.
-import { preRotaGoogle } from '../integrations/google/index.js';
+import { preRotaGoogle, lerGooglePorPedido } from '../integrations/google/index.js';
 // Etapa 11: o clima como ferramenta própria e a pesquisa por intenção.
 import { createClimaService, climaConfig, detectarPedidoDeClima, interpretarContinuacaoDeClima, interpretarRespostaDeCidade, montarPromptDeClima, textoDeFalhaDoClima } from '../core/tools/clima.js';
 import { avaliarPesquisaPorIntencao } from './intencaoBusca.js';
@@ -82,6 +82,11 @@ import { decidirAudiencia, revalidar, fatosDaVoz, lerChavesVoz, NIVEL, MEDICAO_M
 import { registrarAudiencia } from '../core/auditoriaAudiencia.js';
 // Interpretador de intenção (Fase B, YUI_INTERPRETADOR=observar, padrão off): roda ao lado das pré-rotas e só REGISTRA a comparação; nunca decide nem atrasa a resposta.
 import { criarObservador } from '../core/inteligencia/observador.js';
+// Fase C (YUI_INTERPRETADOR=ativo, padrão off): o interpretador decide as LEITURAS (agenda, tarefas, lembretes, listas, memória, clima) pelos mesmos caminhos das pré-rotas.
+import { decidirLeitura, pedidoDoGoogle, textoDeConsultaDeLista, textoDeConsultaDeLembretes, textoDeConsultaDeClima } from '../core/inteligencia/leitura.js';
+import { fusoDoDono } from '../core/fuso.js';
+import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
+import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
 
 const LOGGER_MUDO = Object.freeze({ debug() {}, info() {}, warn() {}, error() {} });
 const TURN_ID_RE =/^[A-Za-z0-9_.:-]{1,80}$/;
@@ -255,6 +260,16 @@ export function createChatBrain(deps = {}) {
   const rotearGoogle = deps.google ?? ((a) => preRotaGoogle({ ...a, env }));
   // O observador da Fase B (injetável para teste). Com YUI_INTERPRETADOR off (padrão) `iniciar` devolve null na hora: nada roda.
   const observador = deps.observador ?? criarObservador({ env });
+  // Fase C: as leituras que o interpretador executa (injetáveis para teste). Cada uma é o MESMO caminho de uma pré-rota existente; sem a chave de cada recurso, devolvem null.
+  const lerGoogle = deps.googleLeitura ?? ((a) => lerGooglePorPedido({ ...a, env }));
+  const lerLembretes = deps.lembretesLeitura ?? (({ userId, text }) => routeReminders({ text, userId }, { env }));
+  const lerListas = deps.listasLeitura ?? (({ userId, text }) => routeLists({ text, userId }, { env }));
+  const lerMemoria = deps.memoriaLeitura ?? (async ({ ctx }) => {
+    if (String(env?.YUI_MEMORY_ENABLED ?? 'false').trim().toLowerCase() !== 'true') return null; // sem memória ligada, o fluxo atual explica
+    const [{ runMemoryIntent }, { listMemories }] = await Promise.all([import('../handlers/chatIntents.js'), import('../core/memory/store.js')]);
+    const r = await runMemoryIntent({ kind: 'view' }, { userId: ctx.userId, isDM: true, enabled: true, scopeLabel: '🔒 memória pessoal (permanente)', memoryCtx: ctx, memory: { listMemories } });
+    return r?.handled ? { handled: true, text: r.text } : null;
+  });
   const memoryBlockFor = deps.memoryBlock ?? ((ctx, query) => buildMemoryBlock(ctx, query));
   const personaFor = deps.persona ?? ((ctx) => buildPersonaPrompt(ctx));
   let toolsCache = null;
@@ -662,20 +677,75 @@ export function createChatBrain(deps = {}) {
     }
   }
 
+  /**
+   * Fase C: executa a LEITURA decidida pelo interpretador, só com os mesmos caminhos das pré-rotas e as mesmas travas de cada recurso (chave, portão da rota privada, só o dono, só o privado).
+   * Devolve { texto } (resposta pronta), { google } (o prompt com os dados, como a pré-rota), { clima } (o pedido de clima) ou null (nada a fazer aqui: o fluxo atual segue).
+   * Nada de escrita passa por aqui: as intenções de ação nunca chegam (decidirLeitura só deixa passar as de leitura).
+   */
+  async function executarLeitura(f, o, leitura, prompt) {
+    const { ctx, call } = f;
+    if (ctx.role !== 'OWNER' || ctx.memoryScope !== 'personal' || ctx.guildId || call.voice || call.voiceItem || call.voiceInteraction || call.thirdParty || call.chatter || o.thirdParty || o.chatter) return null;
+    const userId = String(ctx.userId ?? '');
+    const fuso = fusoDoDono(env);
+    switch (leitura.intencao) {
+      case 'agenda.consultar':
+      case 'agenda.livre':
+      case 'tarefas.consultar': {
+        const pedido = pedidoDoGoogle(leitura);
+        const g = pedido ? await lerGoogle({ ctx, call, pedido, prompt }) : null;
+        return g ? { google: g } : null;
+      }
+      case 'lembrete.consultar': {
+        const text = textoDeConsultaDeLembretes(leitura.entidades, { agora: now(), fuso });
+        if (parseReminderRequest(text)?.action !== 'list') return null; // só a leitura: nunca um texto que o assistente leria como criar ou apagar
+        const r = await lerLembretes({ userId, text });
+        return r?.handled ? { texto: String(r.text ?? '') } : null;
+      }
+      case 'lista.consultar': {
+        const text = textoDeConsultaDeLista(leitura.entidades);
+        const acao = parseListRequest(text)?.action;
+        if (acao !== 'show' && acao !== 'lists') return null;
+        const r = await lerListas({ userId, text });
+        return r?.handled ? { texto: String(r.text ?? '') } : null;
+      }
+      case 'memoria.consultar': {
+        const r = await lerMemoria({ ctx });
+        return r?.handled ? { texto: String(r.text ?? '') } : null;
+      }
+      case 'clima.consultar': {
+        if (!climaConfig(env).ligado || !chamadaDireta(f, o)) return null;
+        const d = detectarPedidoDeClima(textoDeConsultaDeClima(leitura.entidades));
+        return d.clima ? { clima: { local: d.local, locais: d.locais ?? (d.local ? [d.local] : []), quando: d.quando, origem: 'interpretador' } } : null;
+      }
+      default:
+        return null;
+    }
+  }
+
   /** Um passo: monta o prompt com as regras do cérebro e chama a IA. Devolve { text, model, failed, repeated? }. */
   /** Fase B: dispara o interpretador em paralelo (sem esperar) e grava a comparação com a pré-rota quando o passo termina. Nunca lança nem atrasa o passo. */
   async function step(f, channel, o, prompt, extra = {}) {
     let obs = null;
+    let leitura = null;
     try {
       if ((f.step ?? 1) <= 1 && o.reuseWeb !== true) {
         obs = observador.iniciar({
           texto: f.ownText, canal: f.ctx.channelKind ?? 'desconhecido', userId: f.ctx.userId, role: f.ctx.role, memoryScope: f.ctx.memoryScope,
           voz: f.call.voice === true || f.call.voiceItem === true || f.call.voiceInteraction === true, terceiros: f.call.thirdParty === true || o.thirdParty === true, principal: o.main === true,
+          servidor: Boolean(f.ctx.guildId),
         });
       }
     } catch { obs = null; }
+    // Fase C (só com YUI_INTERPRETADOR=ativo): ESPERA o interpretador (no máximo ~4 s) e decide se é uma leitura. Qualquer falha = fluxo atual intacto.
     try {
-      return await stepPrincipal(f, channel, o, prompt, extra, obs);
+      if (obs?.modo === 'ativo') {
+        const r = await obs.esperar();
+        leitura = decidirLeitura(r?.resultado ?? null, obs.assunto, { agora: now(), fuso: fusoDoDono(env) });
+        if (r?.resultado && leitura.acao !== 'fluxo-atual') obs.fixarAssunto(r.resultado, leitura.entidades);
+      }
+    } catch { leitura = null; }
+    try {
+      return await stepPrincipal(f, channel, o, prompt, leitura ? { ...extra, leitura } : extra, obs);
     } finally {
       try { obs?.fechar(); } catch { /* observar nunca derruba o passo */ }
     }
@@ -696,10 +766,32 @@ export function createChatBrain(deps = {}) {
     // sai direto; com os dados, o prompt os leva CERCADOS e o passo roda sem ferramentas, sem busca e sem provedor anônimo, fora do contexto por horas.
     // Na voz, só com YUI_VOZ_GOOGLE (decisão da política) a chamada vai como a de texto; senão continua "só no privado", como hoje.
     const chamadaDoGoogle = f.audiencia?.decisao.nivel === NIVEL.PRIVADO && f.audiencia.decisao.recursos.google === true ? { ...call, voice: false, voiceItem: false, somenteAgenda: true } : call; // voz privada: só a agenda (e-mail, tarefas e aniversários seguem "só por mensagem privada")
-    const googlePendente = rotearGoogle({ ctx, call: chamadaDoGoogle, texto: f.ownText || o.searchPrompt || '', prompt });
-    const google = googlePendente ? await googlePendente : null; // desligado: null na hora, sem esperar nada
+    // Fase C: a leitura que o interpretador decidiu (só `ativo`). `perguntar` = uma pergunta curta e nada mais; `executar` = o mesmo caminho das pré-rotas; qualquer falha cai no fluxo atual.
+    const leitura = extra.leitura ?? null;
+    let leituraGoogle = null;
+    let climaDoInterpretador = null;
+    if (leitura?.acao === 'perguntar') {
+      obs?.acao('perguntou');
+      marcarPesquisado(f.turnId);
+      return { text: leitura.pergunta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
+    }
+    if (leitura?.acao === 'executar') {
+      let feita = null;
+      try { feita = await executarLeitura(f, o, leitura, prompt); } catch (err) { logger.warn?.(`[Conversa] leitura do interpretador falhou (segue o fluxo atual): ${String(err?.code ?? err?.message ?? 'erro').slice(0, 60)}`); }
+      portao('leitura');
+      if (feita?.texto) {
+        obs?.acao('executou-leitura'); obs?.marcar('interpretador');
+        marcarPesquisado(f.turnId); // dado pessoal lido agora: fora do contexto por horas (como o Google)
+        return { text: feita.texto, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
+      }
+      leituraGoogle = feita?.google ?? null;
+      climaDoInterpretador = feita?.clima ?? null;
+      if (leituraGoogle || climaDoInterpretador) { obs?.acao('executou-leitura'); obs?.marcar('interpretador'); }
+    }
+    const googlePendente = leituraGoogle ? null : rotearGoogle({ ctx, call: chamadaDoGoogle, texto: f.ownText || o.searchPrompt || '', prompt });
+    const google = leituraGoogle ?? (googlePendente ? await googlePendente : null); // desligado: null na hora, sem esperar nada
     portao('google');
-    if (google?.resposta || google?.prompt) obs?.marcar('google');
+    if ((google?.resposta || google?.prompt) && !leituraGoogle) obs?.marcar('google');
     if (google?.resposta) {
       marcarPesquisado(f.turnId);
       return { text: google.resposta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
@@ -722,7 +814,7 @@ export function createChatBrain(deps = {}) {
     // (o `noTools` ORIGINAL: o Google e a skill o ligam depois, e o clima precisa continuar valendo com eles)
     const textoDoAutor = extra.textoDoAutor ?? (principalNaOrigem && (!semFerramentasNaOrigem || vozPodeClima(f)) ? f.ownText : null);
     portao('clima');
-    const pedidoClima = pedidoDeClimaDoTurno(f, o, textoDoAutor, true);
+    const pedidoClima = pedidoDeClimaDoTurno(f, o, textoDoAutor, true) ?? climaDoInterpretador;
     if (pedidoClima) {
       obs?.marcar('clima');
       counters.climaPedidos += 1;

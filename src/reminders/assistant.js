@@ -433,7 +433,7 @@ export function scopedReminderStore(store, userId, ownerView, authorName = '') {
  * só o dono tem o "resumo do dia".
  */
 function observarLembrete(texto, userId, env) {
-  if (String(env?.YUI_INTERPRETADOR ?? 'off').trim().toLowerCase() !== 'observar') return;
+  if (!['observar', 'ativo'].includes(String(env?.YUI_INTERPRETADOR ?? 'off').trim().toLowerCase())) return;
   import('../core/inteligencia/observador.js').then(({ observadorPadrao }) => {
     const h = observadorPadrao().iniciar({ texto, canal: 'lembrete', userId, role: 'OWNER', memoryScope: 'personal', principal: true });
     h?.marcar('lembrete');

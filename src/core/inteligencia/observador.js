@@ -2,7 +2,7 @@
 // Não decide nada, não executa nada, não bloqueia nem atrasa a resposta: `iniciar` dispara a interpretação sem esperar e `fechar` grava a linha depois,
 // em segundo plano. Qualquer erro aqui é engolido.
 //
-// Chave YUI_INTERPRETADOR: off (padrão: nada roda, nenhuma chamada) | observar.
+// Chave YUI_INTERPRETADOR: off (padrão: nada roda, nenhuma chamada) | observar | ativo (Fase C: o cérebro ESPERA o resultado, com prazo, e executa só as LEITURAS; src/cerebro/conversa.js).
 // Só mensagens do DONO em conversa pessoal (DM, painel, app). Nunca voz, nunca terceiros, nunca conversa pública.
 // O texto NUNCA vai ao log: só o hash (YUI_INTERPRETADOR_TEXTO=true grava o texto bruto, só para depuração do dono).
 import fs from 'node:fs';
@@ -16,6 +16,8 @@ export const RETENCAO_MS = 7 * 24 * 60 * 60 * 1000;
 export const POR_HORA_PADRAO = 120;
 const ASSUNTO_TTL_MS = 10 * 60_000;
 const ASSUNTO_MAX = 50;
+const PRAZO_ATIVO_MS = 4200; // o interpretador tem 4 s; este é o teto do que o cérebro espera por ele (nunca mais que ~4 s extra)
+const ENTIDADES_DO_ASSUNTO_MAX = 8;
 const MAX_ROTACIONADOS = 3;
 
 /** O hash curto do texto (normalizado: minúsculas, espaços únicos). Só o hash vai ao log. */
@@ -88,17 +90,20 @@ export function criarObservador(deps = {}) {
     janela.push(t);
     return true;
   }
-  function assuntoDe(userId) {
+  /** O assunto em curso (RF-10) de UMA pessoa, por 10 min. Em `observar` só o tipo vai à IA (como na Fase B); em `ativo` vão também as entidades curtas (data, lista, cidade). */
+  function assuntoDe(userId, comEntidades = false) {
     const a = assuntos.get(userId);
     if (!a) return null;
     if (agora() - a.at > ASSUNTO_TTL_MS) { assuntos.delete(userId); return null; }
-    return { tipo: a.tipo };
+    return comEntidades ? { tipo: a.tipo, entidades: { ...a.entidades } } : { tipo: a.tipo };
   }
-  function guardarAssunto(userId, resultado) {
+  function guardarAssunto(userId, resultado, entidades = null) {
     if (!userId) return;
     if (resultado && resultado.intencao !== 'conversa' && resultado.confianca >= 0.5) {
       assuntos.delete(userId);
-      assuntos.set(userId, { tipo: resultado.intencao, at: agora() });
+      const ents = {};
+      for (const [k, v] of Object.entries(entidades ?? resultado.entidades ?? {}).slice(0, ENTIDADES_DO_ASSUNTO_MAX)) if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') ents[k] = v;
+      assuntos.set(userId, { tipo: resultado.intencao, entidades: ents, at: agora() });
       while (assuntos.size > ASSUNTO_MAX) assuntos.delete(assuntos.keys().next().value);
     }
   }
@@ -113,27 +118,48 @@ export function criarObservador(deps = {}) {
      */
     iniciar(p = {}) {
       try {
-        if (modoDoInterpretador(env) !== 'observar') return null;
+        const modo = modoDoInterpretador(env);
+        if (modo === 'off') return null;
+        if (modo === 'ativo' && p.servidor === true) return null; // as leituras ativas só valem fora de servidor (DM, painel, app)
         if (!elegivel({ role: p.role, memoryScope: p.memoryScope, voz: p.voz, terceiros: p.terceiros, principal: p.principal, texto: p.texto })) return null;
         if (!podePorCota()) { contadores.puladasLimite += 1; return null; }
         contadores.iniciadas += 1;
         const t0 = agora();
         const texto = p.texto;
         const userId = typeof p.userId === 'string' ? p.userId : '';
-        const assunto = assuntoDe(userId);
+        const assunto = assuntoDe(userId, modo === 'ativo');
         // dispara já, em paralelo com a resposta; nunca lança (a promessa sempre resolve)
         const feita = Promise.resolve().then(() => interpretarFn({ texto, assunto })).catch(() => null);
         let preRota = 'nenhuma';
         let fechado = false;
+        let acao = 'fluxo-atual';
+        let assuntoFixado = false; // a Fase C já guardou o assunto (com as entidades completadas): o fechar não o sobrescreve
+        let esgotou = false;
         const handle = {
+          modo,
+          assunto,
           marcar(nome) { if (typeof nome === 'string' && /^[a-z][a-z0-9._-]{0,40}$/.test(nome)) preRota = nome; },
+          /** Fase C: o que o cérebro fez com a interpretação (executou-leitura | perguntou | fluxo-atual). */
+          acao(nome) { if (['executou-leitura', 'perguntou', 'fluxo-atual'].includes(nome)) acao = nome; },
+          /** Fase C: espera o resultado (com prazo). Devolve `{ resultado, meta }` ou null (esgotou o prazo ou falhou: o cérebro segue o fluxo atual). Nunca lança. */
+          async esperar(prazoMs = deps.prazoAtivoMs ?? PRAZO_ATIVO_MS) {
+            let timer;
+            try {
+              const prazo = new Promise((resolve) => { timer = setTimeout(() => resolve('prazo'), Number.isFinite(prazoMs) && prazoMs > 0 ? prazoMs : PRAZO_ATIVO_MS); });
+              const r = await Promise.race([feita, prazo]);
+              if (r === 'prazo') { esgotou = true; return null; }
+              return r ?? null;
+            } catch { return null; } finally { clearTimeout(timer); }
+          },
+          /** Fase C: guarda o assunto em curso (a intenção de leitura + as entidades já completadas com as do assunto anterior). */
+          fixarAssunto(resultado, entidades) { assuntoFixado = true; guardarAssunto(userId, resultado, entidades); },
           fechar() {
             if (fechado) return handle.pronto;
             fechado = true;
             handle.pronto = feita.then(async (r) => {
               try {
                 const resultado = r?.resultado ?? null;
-                guardarAssunto(userId, resultado);
+                if (!assuntoFixado && !esgotou) guardarAssunto(userId, resultado);
                 const m = r?.meta ?? {};
                 const linha = {
                   data: new Date(t0).toISOString(),
@@ -142,7 +168,9 @@ export function criarObservador(deps = {}) {
                   ...(String(env?.YUI_INTERPRETADOR_TEXTO ?? '').trim().toLowerCase() === 'true' ? { texto: String(texto).slice(0, 500) } : {}),
                   assunto: assunto?.tipo ?? null,
                   interpretacao: resultado,
-                  motivo: m.motivo ?? (r ? null : 'sem-chamada'),
+                  motivo: esgotou ? 'tempo-esgotado' : (m.motivo ?? (r ? null : 'sem-chamada')),
+                  modo,
+                  acao,
                   preRota,
                   latenciaMs: Number.isFinite(m.latenciaMs) ? m.latenciaMs : null,
                   perfil: m.perfil ?? null,
