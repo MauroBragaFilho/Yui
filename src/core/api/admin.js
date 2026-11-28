@@ -1075,7 +1075,7 @@ export function createAdmin({
         return { ok: false, codigo: r.codigo, texto: textos[r.codigo] ?? textos.erro };
       }
       audit('google.reauth.start', ctx, { gmailFicaNoScript: r.gmailFicaNoScript === true });
-      return { ok: true, link: r.link, expiraEm: r.expiraEm, gmailFicaNoScript: r.gmailFicaNoScript === true };
+      return { ok: true, link: r.link, expiraEm: r.expiraEm, gmailFicaNoScript: r.gmailFicaNoScript === true, ...(r.comEscrita ? { comEscrita: true } : {}) };
     },
     /**
      * Conclui com o endereço colado (`{ endereco }`, o da página 127.0.0.1 que não abriu). A sessão é apagada na primeira tentativa, certa ou errada. Devolve só
@@ -1095,7 +1095,7 @@ export function createAdmin({
         return { ok: false, codigo, texto: textos[codigo] };
       }
       audit('google.reauth.ok', ctx, { faltam: r.faltam.length ? r.faltam.join(',') : null, gmailFicaNoScript: r.gmailFicaNoScript === true });
-      return { ok: true, codigo: 'autorizado', venceEm: r.venceEm, escopos: r.escopos, faltam: r.faltam, gmailFicaNoScript: r.gmailFicaNoScript === true };
+      return { ok: true, codigo: 'autorizado', venceEm: r.venceEm, escopos: r.escopos, faltam: r.faltam, gmailFicaNoScript: r.gmailFicaNoScript === true, ...(Array.isArray(r.escrita) ? { escrita: r.escrita } : {}) };
     },
 
     /** Detalhes de um servidor: canais, avisos de YouTube/Twitch e ferramentas liberadas. */

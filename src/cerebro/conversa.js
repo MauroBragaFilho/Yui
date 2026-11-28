@@ -264,7 +264,7 @@ export function createChatBrain(deps = {}) {
   const observador = deps.observador ?? criarObservador({ env });
   // Fase C: as leituras que o interpretador executa (injetáveis para teste). Cada uma é o MESMO caminho de uma pré-rota existente; sem a chave de cada recurso, devolvem null.
   const lerGoogle = deps.googleLeitura ?? ((a) => lerGooglePorPedido({ ...a, env }));
-  const lerLembretes = deps.lembretesLeitura ?? (({ userId, text }) => routeReminders({ text, userId }, { env }));
+  const lerLembretes = deps.lembretesLeitura ?? (({ userId, text }) => routeReminders({ text, userId, canal: 'cerebro' }, { env }));
   const lerListas = deps.listasLeitura ?? (({ userId, text }) => routeLists({ text, userId }, { env }));
   const lerMemoria = deps.memoriaLeitura ?? (async ({ ctx }) => {
     const [{ runMemoryIntent }, { listMemories }, { isMemoryEnabled }] = await Promise.all([import('../handlers/chatIntents.js'), import('../core/memory/store.js'), import('../core/discordAdapter.js')]);

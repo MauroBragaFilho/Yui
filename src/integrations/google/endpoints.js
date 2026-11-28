@@ -30,10 +30,26 @@ export const ESCOPOS_ACEITOS = Object.freeze({
   agenda: Object.freeze([
     'https://www.googleapis.com/auth/calendar.events.readonly',
     'https://www.googleapis.com/auth/calendar.readonly',
+    // Fase 4 (YUI_GOOGLE_ESCRITA): o escopo de escrita também lê, então a autorização nova (com escrita) continua servindo para a leitura.
+    'https://www.googleapis.com/auth/calendar.events',
   ]),
-  tarefas: Object.freeze(['https://www.googleapis.com/auth/tasks.readonly']),
+  tarefas: Object.freeze(['https://www.googleapis.com/auth/tasks.readonly', 'https://www.googleapis.com/auth/tasks']),
   gmail: Object.freeze(['https://www.googleapis.com/auth/gmail.readonly']),
 });
+
+/**
+ * Fase 4 (YUI_GOOGLE_ESCRITA=ativo): os escopos MÍNIMOS de escrita, só Agenda (eventos) e Tarefas. O Gmail NUNCA tem escrita (nem entra pelo painel).
+ */
+export const ESCOPOS_DE_ESCRITA = Object.freeze({
+  agenda: 'https://www.googleapis.com/auth/calendar.events',
+  tarefas: 'https://www.googleapis.com/auth/tasks',
+});
+
+/** A autorização guardada permite ESCREVER neste recurso ('agenda' | 'tarefas')? Sem a lista de escopos = NÃO (escrita nunca no escuro). */
+export function temEscopoDeEscrita(escopos, recurso) {
+  const alvo = ESCOPOS_DE_ESCRITA[recurso];
+  return Boolean(alvo) && Array.isArray(escopos) && escopos.some((e) => String(e) === alvo);
+}
 
 /**
  * O escopo da CONTA DO CANAL DA YUI na live (scripts/youtube-autorizar.mjs, num arquivo separado). NÃO é somente leitura: escrever no chat ao vivo exige

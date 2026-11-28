@@ -1,0 +1,414 @@
+// FASE 4: ESCRITA na Agenda e nas Tarefas do Google (YUI_GOOGLE_ESCRITA, padrão off; o Gmail NUNCA), contra um Google FALSO em loopback aberto por este teste.
+// Cobre: a chave off (comportamento atual, nada chamado), os escopos (só calendar.events e tasks, nunca o Gmail; o token antigo só lê), o registro (6 ferramentas
+// classe 4 com confirmação), a confirmação VINCULADA pela fachada (sem aprovação não executa; parâmetro mudado cancela; uso único; TTL 10 min), o lote ("às 18h e
+// pelas 22h" = 2 eventos), a verificação pela releitura (só "feito" quando o Google confirma), o fuso do dono, as tarefas (criar e concluir) e o caso real.
+// Nada de rede de verdade: o fetch recusa qualquer endereço fora do loopback.
+// Execução: npm run test:googleescrita   (node tests/test-google-escrita.js)
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN } from './helpers/googleFalso.js';
+
+process.env.NODE_ENV = 'test';
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-google-escrita-'));
+const OWNER = '111111111111111111';
+Object.assign(process.env, {
+  DATABASE_DIR: path.join(tmp, 'db'), YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'), YUI_OWNER_ID: OWNER, YUI_MEMORY_ENABLED: 'false', YUI_ALERTS: 'false', LOG_LEVEL: 'error',
+  YUI_FUSO: 'America/Cuiaba', YUI_FACHADA_LOG: path.join(tmp, 'fachada.jsonl'),
+});
+for (const k of ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_TOKEN_ARQUIVO', 'YUI_GOOGLE_FUSO', 'YUI_APPROVALS_FILE', 'YUI_INTERPRETADOR']) delete process.env[k];
+
+const imp = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
+const E = await imp('src/integrations/google/endpoints.js');
+const cfg = await imp('src/integrations/google/config.js');
+const arq = await imp('src/integrations/google/arquivoToken.js');
+const { criarAutenticador } = await imp('src/integrations/google/auth.js');
+const esc = await imp('src/integrations/google/escrita.js');
+const ass = await imp('src/integrations/google/assistenteEscrita.js');
+const { criarReautorizacao } = await imp('src/integrations/google/reautorizar.js');
+const { criarFachada } = await imp('src/core/orquestracao/fachada.js');
+const { criarRegistroPadrao } = await imp('src/core/runtime/registro.js');
+const { createApprovalManager } = await imp('src/core/security/approvalManager.js');
+const { requestContextDoCore } = await imp('src/core/orquestracao/adaptadores.js');
+const { routeReminders } = await imp('src/reminders/assistant.js');
+const { createReminderStore } = await imp('src/reminders/store.js');
+
+// ── O Google falso ──
+const estado = { eventos: new Map(), tarefas: new Map(), pedidos: [], seq: 0, falharPost: false, mentirNaReleitura: false };
+const servidor = http.createServer((req, res) => {
+  let corpo = '';
+  req.on('data', (c) => { corpo += c; });
+  req.on('end', () => {
+    const u = new URL(req.url, 'http://x');
+    estado.pedidos.push({ metodo: req.method, caminho: u.pathname });
+    const json = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(obj === null ? '' : JSON.stringify(obj)); };
+    if (u.pathname === '/token') return json(200, { access_token: 'tok-falso', expires_in: 3600 });
+    let m;
+    if ((m = /^\/calendar\/v3\/calendars\/([^/]+)\/events$/.exec(u.pathname)) && req.method === 'POST') {
+      if (estado.falharPost) return json(500, { error: 'backend' });
+      const b = JSON.parse(corpo); const id = `ev${++estado.seq}`;
+      const ev = { id, status: 'confirmed', summary: b.summary, start: b.start, end: b.end, htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
+      estado.eventos.set(id, ev); return json(200, ev);
+    }
+    if ((m = /^\/calendar\/v3\/calendars\/[^/]+\/events\/([^/]+)$/.exec(u.pathname))) {
+      const ev = estado.eventos.get(decodeURIComponent(m[1]));
+      if (!ev) return json(404, { error: 'not_found' });
+      if (req.method === 'GET') return json(200, estado.mentirNaReleitura ? { ...ev, summary: 'outra coisa' } : ev);
+      if (req.method === 'PATCH') { Object.assign(ev, JSON.parse(corpo)); return json(200, ev); }
+      if (req.method === 'DELETE') { ev.status = 'cancelled'; res.writeHead(204); return res.end(); }
+    }
+    if ((m = /^\/tasks\/v1\/lists\/[^/]+\/tasks$/.exec(u.pathname))) {
+      if (req.method === 'GET') return json(200, { items: [...estado.tarefas.values()].filter((t) => t.status !== 'completed') });
+      if (req.method === 'POST') { const b = JSON.parse(corpo); const id = `t${++estado.seq}`; const t = { id, title: b.title, due: b.due ?? null, status: 'needsAction', webViewLink: `https://tasks.google.com/task/${id}` }; estado.tarefas.set(id, t); return json(200, t); }
+    }
+    if ((m = /^\/tasks\/v1\/lists\/[^/]+\/tasks\/([^/]+)$/.exec(u.pathname))) {
+      const t = estado.tarefas.get(decodeURIComponent(m[1]));
+      if (!t) return json(404, { error: 'not_found' });
+      if (req.method === 'PATCH') Object.assign(t, JSON.parse(corpo));
+      return json(200, t);
+    }
+    return json(404, { error: 'rota' });
+  });
+});
+await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${servidor.address().port}`;
+const hosts = () => E.hostsDeBaseLocal(base);
+const fetchImpl = (url, o) => { if (!String(url).startsWith(base)) throw new Error(`rede fora do loopback: ${url}`); return globalThis.fetch(url, o); };
+const escritas = () => estado.pedidos.filter((p) => p.metodo !== 'GET' && p.caminho !== '/token');
+const limpar = () => { estado.eventos.clear(); estado.tarefas.clear(); estado.pedidos.length = 0; estado.falharPost = false; estado.mentirNaReleitura = false; };
+
+let passed = 0;
+const failures = [];
+const test = async (name, fn) => {
+  try { await fn(); passed += 1; console.log(`  ok   ${name}`); } catch (err) {
+    failures.push(name); console.log(`  FALHA ${name}\n        ${String(err?.stack ?? err).split('\n').slice(0, 8).join('\n        ')}`);
+  }
+};
+const section = (t) => console.log(`\n${t}`);
+
+const LEITURA = [E.ESCOPOS.agenda, E.ESCOPOS.tarefas];
+const ESCRITA = [E.ESCOPOS_DE_ESCRITA.agenda, E.ESCOPOS_DE_ESCRITA.tarefas];
+let nArq = 0;
+function montar({ escopos = ESCRITA, escrita = 'ativo', fuso = 'America/Cuiaba' } = {}) {
+  const arquivo = path.join(tmp, `token${++nArq}.json`);
+  arq.gravarArquivoDeToken(arquivo, { client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: REFRESH_TOKEN, escopos }, { restringir: () => {} });
+  const env = { YUI_GOOGLE: 'true', YUI_GOOGLE_TOKEN_ARQUIVO: arquivo, YUI_GOOGLE_FUSO: fuso, YUI_FUSO: 'America/Cuiaba', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}) };
+  const autenticador = criarAutenticador({ env, hosts, fetchImpl, alertar: async () => true, log: { warn() {} }, restringir: () => {} });
+  const aprovacoes = createApprovalManager({ auditFn: () => {}, persistFile: null, env });
+  const linhas = [];
+  const fachada = criarFachada({ env, registro: criarRegistroPadrao(), aprovacoes, execucaoLiberada: true, executar: esc.executorDoGoogle({ autenticador, env, fetchImpl, hosts }), gravar: async (l) => { linhas.push(l); } });
+  const contexto = (userId) => requestContextDoCore({ userId, role: 'OWNER', memoryScope: 'none' }, { canal: 'discord', authLevel: 'discord-session' });
+  const assistente = ass.criarAssistenteDeEscrita({ env, fachada, aprovacoes, autenticador, contexto, fetchImpl, hosts });
+  return { env, autenticador, aprovacoes, fachada, assistente, contexto, linhas, arquivo };
+}
+// sábado, 28/11/2026, 12:00 em Cuiabá (UTC-4)
+const AGORA = new Date('2026-11-28T16:00:00Z');
+const CASO_REAL = 'Pode colocar na agenda de ir no aniversário do João às 18h e pelas 22h ir buscar a Helena?';
+
+section('A. chave off = comportamento atual');
+await test('padrão off; só "ativo" liga', () => {
+  assert.equal(cfg.modoDeEscrita({}), 'off');
+  for (const v of ['true', '1', 'on', 'sim', 'ATIVOX']) assert.equal(cfg.modoDeEscrita({ YUI_GOOGLE_ESCRITA: v }), 'off', v);
+  assert.equal(cfg.modoDeEscrita({ YUI_GOOGLE_ESCRITA: ' Ativo ' }), 'ativo');
+});
+await test('off: routeEscritaGoogle nem olha o texto; routeReminders cria os lembretes de sempre sem nota e sem tocar no Google', async () => {
+  limpar();
+  assert.deepEqual(await ass.routeEscritaGoogle({ text: CASO_REAL, userId: OWNER, isOwner: true }, { env: {} }), { handled: false });
+  const store = createReminderStore({ file: path.join(tmp, 'lemb-off.json') });
+  const r = await routeReminders({ text: CASO_REAL, userId: OWNER }, { store, env: { YUI_FUSO: 'America/Cuiaba' }, now: AGORA, isOwner: () => true, escritaGoogle: { rotear: () => { throw new Error('não devia ser chamado'); } } });
+  assert.equal(r.handled, true);
+  assert.doesNotMatch(r.text, /Google/);
+  assert.equal(store.list().length, 2, 'os 2 lembretes de sempre');
+  assert.equal(estado.pedidos.length, 0);
+});
+await test('off: o executor recusa sem chamar o Google', async () => {
+  limpar();
+  const m = montar({ escrita: null });
+  const r = await esc.EXECUTORES['google.agenda.criar']({ titulo: 'x', inicio: AGORA.toISOString() }, { autenticador: m.autenticador, env: m.env, fetchImpl, hosts });
+  assert.deepEqual(r, { ok: false, motivo: 'escrita-desligada' });
+  assert.equal(estado.pedidos.length, 0);
+});
+await test('off: a reautorização pelo painel pede só leitura (igual a antes)', () => {
+  const m = montar({ escrita: null, escopos: LEITURA });
+  const r = criarReautorizacao({ env: m.env, hosts }).iniciar({ userId: OWNER });
+  assert.equal(r.ok, true);
+  const scope = new URL(r.link).searchParams.get('scope');
+  assert.match(scope, /calendar\.events\.readonly/);
+  assert.doesNotMatch(scope, /calendar\.events(?!\.readonly)|auth\/tasks(?!\.readonly)|gmail/);
+  assert.equal(r.comEscrita, false);
+});
+
+section('B. escopos e Gmail nunca');
+await test('ativo: o link pede só calendar.events e tasks, nunca o Gmail', () => {
+  const m = montar({ escopos: [...LEITURA, E.ESCOPOS.gmail] });
+  const r = criarReautorizacao({ env: m.env, hosts }).iniciar({ userId: OWNER });
+  const escopos = new URL(r.link).searchParams.get('scope').split(' ');
+  assert.deepEqual(escopos.sort(), [...ESCRITA].sort());
+  assert.equal(r.comEscrita, true);
+  assert.ok(!Object.keys(E.ESCOPOS_DE_ESCRITA).includes('gmail'));
+});
+await test('escreverNoGoogle recusa o Gmail (e qualquer recurso fora de agenda/tarefas) sem chamar nada', async () => {
+  limpar();
+  const m = montar();
+  for (const recurso of ['gmail', 'drive', '']) assert.equal((await esc.escreverNoGoogle({ autenticador: m.autenticador, recurso, url: `${base}/gmail/v1/x`, metodo: 'POST', env: m.env, fetchImpl })).motivo, 'recurso-invalido');
+  assert.equal(estado.pedidos.length, 0);
+});
+await test('o token com escrita continua LENDO (temEscopo aceita os escopos de escrita); o antigo não escreve', () => {
+  assert.equal(E.temEscopo([E.ESCOPOS_DE_ESCRITA.agenda], 'agenda'), true);
+  assert.equal(E.temEscopo([E.ESCOPOS_DE_ESCRITA.tarefas], 'tarefas'), true);
+  assert.equal(E.temEscopoDeEscrita(LEITURA, 'agenda'), false);
+  assert.equal(E.temEscopoDeEscrita(null, 'agenda'), false);
+  assert.equal(E.temEscopoDeEscrita(ESCRITA, 'gmail'), false);
+});
+
+section('C. escopo ausente');
+await test('token só leitura: o executor responde sem-escopo-escrita sem escrever', async () => {
+  limpar();
+  const m = montar({ escopos: LEITURA });
+  const r = await esc.EXECUTORES['google.agenda.criar']({ titulo: 'x', inicio: AGORA.toISOString() }, { autenticador: m.autenticador, env: m.env, fetchImpl, hosts });
+  assert.equal(r.motivo, 'sem-escopo-escrita');
+  assert.equal(escritas().length, 0);
+  assert.match(esc.TEXTO_SEM_ESCOPO, /reconecte a conta pelo painel/);
+});
+await test('caso real sem escrita liberada: cria os 2 lembretes da Yui e avisa que a agenda do Google não está liberada', async () => {
+  limpar();
+  const m = montar({ escopos: LEITURA });
+  const store = createReminderStore({ file: path.join(tmp, 'lemb-sem.json') });
+  const r = await routeReminders({ text: CASO_REAL, userId: OWNER }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+  assert.equal(r.handled, true);
+  assert.match(r.text, /agenda do Google ainda não está liberada/);
+  assert.equal(store.list().length, 2, 'os 2 lembretes da Yui');
+  assert.equal(escritas().length, 0);
+});
+await test('tarefa sem escopo: manda reconectar pelo painel', async () => {
+  const m = montar({ escopos: LEITURA });
+  const r = await m.assistente.rotear({ text: 'adiciona uma tarefa no Google comprar pão', userId: OWNER, isOwner: true, now: AGORA });
+  assert.equal(r.handled, true);
+  assert.match(r.text, /reconecte a conta pelo painel/);
+});
+await test('o Google recusa a escrita (403): vira sem-escopo-escrita', async () => {
+  limpar();
+  const m = montar();
+  const r = await esc.escreverNoGoogle({ autenticador: m.autenticador, recurso: 'agenda', url: `${base}/proibido`, metodo: 'POST', corpo: {}, env: m.env, fetchImpl: async () => new Response('{"error":"forbidden"}', { status: 403 }) });
+  assert.equal(r.motivo, 'sem-escopo-escrita');
+});
+
+section('D. registro e confirmação vinculada (pela fachada)');
+await test('6 ferramentas google.* no registro, classe 4, confirmação "ask", só o dono; a Security manda confirmar', () => {
+  const reg = criarRegistroPadrao();
+  const ids = ['google.agenda.criar', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.criar', 'google.tarefas.concluir', 'google.tarefas.alterar'];
+  const m = montar();
+  for (const id of ids) {
+    const d = reg.consultar(id);
+    assert.ok(d, id);
+    assert.equal(d.riskClass, 4); assert.equal(d.confirmationPolicy, 'ask'); assert.deepEqual(d.roles, ['owner']);
+    const params = id.endsWith('criar') && id.includes('agenda') ? { titulo: 'a', inicio: AGORA.toISOString() } : id.includes('agenda') ? { eventoId: 'e1' } : id.endsWith('.criar') ? { titulo: 'a' } : { tarefaId: 't1' };
+    assert.equal(m.fachada.avaliar(m.contexto(OWNER), { toolId: id, params }).decision, 'confirm', id);
+  }
+  assert.equal(reg.listar().filter((d) => /gmail/i.test(d.id) && d.origin === 'google').length, 0);
+  // membro: negado
+  const ctxMembro = requestContextDoCore({ userId: '222222222222222222', role: 'MEMBER' }, { canal: 'discord', authLevel: 'discord-session' });
+  assert.equal(m.fachada.avaliar(ctxMembro, { toolId: 'google.agenda.criar', params: { titulo: 'a', inicio: AGORA.toISOString() } }).decision, 'deny');
+});
+await test('sem aprovação a fachada NÃO executa; com aprovação executa uma vez; o replay não executa de novo', async () => {
+  limpar();
+  const m = montar();
+  const ctx = m.contexto(OWNER);
+  const params = { titulo: 'Reunião', inicio: '2026-11-29T22:00:00.000Z', duracaoMin: 60, agenda: 'primary', fuso: 'America/Cuiaba' };
+  const sem = await m.fachada.conduzir({ ...ctx, requestId: 'r1' }, { intencao: { id: 'google.agenda.criar' }, params }, { modo: 'ativo' });
+  assert.equal(sem.decisao, 'confirm'); assert.equal(sem.executou, false);
+  const p = m.fachada.pedirAutorizacao(ctx, { toolId: 'google.agenda.criar', params });
+  assert.equal(p.ok, true);
+  assert.equal(p.ticket.expiresAt - p.ticket.createdAt, 10 * 60_000, 'TTL 10 min da classe 4');
+  assert.equal(p.ticket.maxUses, 1);
+  m.aprovacoes.decide(p.ticket.id, { approve: true, approverId: OWNER, approverRole: 'OWNER', approverOrigin: 'DISCORD_DM' });
+  const com = await m.fachada.conduzir({ ...ctx, requestId: 'r2' }, { intencao: { id: 'google.agenda.criar' }, params, aprovacaoId: p.ticket.id }, { modo: 'ativo' });
+  assert.equal(com.executou, true); assert.equal(com.resultado.ok, true); assert.equal(com.autorizacao, 'consumida');
+  const de2 = await m.fachada.conduzir({ ...ctx, requestId: 'r3' }, { intencao: { id: 'google.agenda.criar' }, params, aprovacaoId: p.ticket.id }, { modo: 'ativo' });
+  assert.equal(de2.executou, false); assert.match(de2.autorizacao, /já usada/);
+  assert.equal(escritas().length, 1);
+});
+await test('mudou QUALQUER campo depois da aprovação: o ticket é cancelado e nada é escrito', async () => {
+  for (const campo of ['titulo', 'inicio', 'duracaoMin', 'agenda']) {
+    limpar();
+    const m = montar();
+    const ctx = m.contexto(OWNER);
+    const params = { titulo: 'Reunião', inicio: '2026-11-29T22:00:00.000Z', duracaoMin: 60, agenda: 'primary', fuso: 'America/Cuiaba' };
+    const p = m.fachada.pedirAutorizacao(ctx, { toolId: 'google.agenda.criar', params });
+    m.aprovacoes.decide(p.ticket.id, { approve: true, approverId: OWNER, approverRole: 'OWNER', approverOrigin: 'DISCORD_DM' });
+    const mudado = { ...params, [campo]: campo === 'duracaoMin' ? 90 : campo === 'inicio' ? '2026-11-29T23:00:00.000Z' : 'outra' };
+    const r = await m.fachada.conduzir({ ...ctx, requestId: `m-${campo}` }, { intencao: { id: 'google.agenda.criar' }, params: mudado, aprovacaoId: p.ticket.id }, { modo: 'ativo' });
+    assert.equal(r.executou, false, campo); assert.match(r.autorizacao, /difere/, campo);
+    assert.equal(escritas().length, 0, campo);
+  }
+});
+await test('a aprovação expira em 10 min: depois disso o "sim" não cria nada', async () => {
+  limpar();
+  let t = AGORA.getTime();
+  const m = montar();
+  const aprovacoes = createApprovalManager({ auditFn: () => {}, persistFile: null, env: m.env, now: () => t });
+  const fachada = criarFachada({ env: m.env, registro: criarRegistroPadrao(), aprovacoes, execucaoLiberada: true, executar: esc.executorDoGoogle({ autenticador: m.autenticador, env: m.env, fetchImpl, hosts }), gravar: async () => {} });
+  const a = ass.criarAssistenteDeEscrita({ env: m.env, fachada, aprovacoes, autenticador: m.autenticador, contexto: m.contexto, fetchImpl, hosts, agora: () => t });
+  const r1 = await a.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(r1.text, /Confirma/);
+  t += 10 * 60_000 + 1;
+  const r2 = await a.rotear({ text: 'sim', userId: OWNER, isOwner: true });
+  assert.equal(r2.handled, false, 'a proposta venceu: "sim" volta a ser conversa');
+  assert.equal(escritas().length, 0);
+});
+await test('"não" cancela a proposta sem escrever; um pedido novo substitui a proposta (nova confirmação)', async () => {
+  limpar();
+  const m = montar();
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  const r = await m.assistente.rotear({ text: 'não', userId: OWNER, isOwner: true });
+  assert.match(r.text, /não mexi/);
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  const antigo = m.aprovacoes.list({ status: 'PENDING' })[0].id;
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 19h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  assert.equal(m.aprovacoes.get(antigo).status, 'REJECTED');
+  const ok = await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true });
+  assert.match(ok.text, /Feito/);
+  assert.equal([...estado.eventos.values()][0].start.dateTime, '2026-11-29T23:00:00.000Z', '19h de Cuiabá');
+  assert.equal(escritas().length, 1);
+});
+await test('revisão: "ok"/"beleza" não confirmam; outra mensagem descarta a proposta; "sim" de outro canal não vale; origem real no ticket', async () => {
+  limpar();
+  const m = montar();
+  const DM = 'discord-dm:111';
+  for (const fala of ['ok', 'beleza', 'isso', 'pode', 's', 'manda', 'claro']) {
+    await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: DM, now: AGORA });
+    const r = await m.assistente.rotear({ text: fala, userId: OWNER, isOwner: true, canal: DM });
+    assert.equal(r.handled, false, fala);
+    assert.equal(m.assistente.pendente(OWNER), false, `${fala} descarta`);
+  }
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: DM, now: AGORA });
+  await m.assistente.rotear({ text: 'que horas são?', userId: OWNER, isOwner: true, canal: DM });
+  assert.equal((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true, canal: DM })).handled, false, 'mudou de assunto: o sim depois não vale');
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: DM, now: AGORA });
+  assert.equal((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true, canal: 'api' })).handled, false, 'sim de outro canal');
+  assert.equal(escritas().length, 0);
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: 'discord-guild:222', now: AGORA });
+  const ok = await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true, canal: 'discord-guild:222' });
+  assert.match(ok.text, /Feito/);
+  assert.equal(escritas().length, 1);
+  const usado = m.aprovacoes.list({ status: null }).find((t) => t.approverOrigin);
+  assert.equal(usado.approverOrigin, 'DISCORD_GUILD');
+});
+await test('quem não é o dono nunca entra no fluxo', async () => {
+  const m = montar();
+  assert.deepEqual(await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: '222222222222222222', isOwner: false }), { handled: false });
+});
+
+section('E. lote e o caso real');
+await test('caso real com escrita: propõe 2 eventos (título, data/hora no fuso, duração, agenda) e só cria no "sim", relendo cada um', async () => {
+  limpar();
+  const m = montar();
+  const store = createReminderStore({ file: path.join(tmp, 'lemb-real.json') });
+  const r = await routeReminders({ text: CASO_REAL, userId: OWNER }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+  assert.equal(r.handled, true);
+  assert.match(r.text, /Vou criar 2 eventos/);
+  assert.match(r.text, /1\. \*\*Ir no aniversário do João\*\* — sábado, 28 de novembro de 2026 às 18:00 \(horário de Cuiabá\), duração 1 h, agenda principal/);
+  assert.match(r.text, /2\. \*\*Ir buscar a Helena\*\* — sábado, 28 de novembro de 2026 às 22:00/);
+  assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 2, 'um ticket por evento');
+  assert.equal(escritas().length, 0, 'nada antes do sim');
+  const ok = await routeReminders({ text: 'sim', userId: OWNER }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+  assert.equal((ok.text.match(/^Feito: /gm) ?? []).length, 2, ok.text);
+  assert.match(ok.text, /https:\/\/www\.google\.com\/calendar\/event\?eid=ev\d+/);
+  const evs = [...estado.eventos.values()];
+  assert.deepEqual(evs.map((e) => [e.summary, e.start.dateTime, e.end.dateTime, e.start.timeZone]), [
+    ['Ir no aniversário do João', '2026-11-28T22:00:00.000Z', '2026-11-28T23:00:00.000Z', 'America/Cuiaba'],
+    ['Ir buscar a Helena', '2026-11-29T02:00:00.000Z', '2026-11-29T03:00:00.000Z', 'America/Cuiaba'],
+  ]);
+  assert.equal(estado.pedidos.filter((p) => p.metodo === 'GET' && /\/events\/ev/.test(p.caminho)).length, 2, 'releu cada um');
+  assert.equal(store.list().length, 0, 'com escrita, nenhum lembrete da Yui');
+});
+await test('reconhecimento por código: as formas pedidas e o que não é pedido', () => {
+  const casos = {
+    'coloca na agenda amanhã às 18h reunião': 'agenda', 'marca na agenda dia 5 às 14h corte de cabelo': 'agenda', 'cria um evento sexta às 9h dentista': 'agenda',
+    'Yui, adiciona uma tarefa no Google comprar pão': 'tarefa', 'conclui a tarefa comprar pão': 'concluir', 'coloca na agenda reunião': 'agenda-sem-horario',
+  };
+  for (const [t, tipo] of Object.entries(casos)) assert.equal(ass.reconhecerPedido(t, AGORA, 'America/Cuiaba')?.tipo, tipo, t);
+  for (const t of ['o que tem na minha agenda hoje?', 'me lembra amanhã às 9h de pagar', 'quais minhas tarefas', 'oi']) assert.equal(ass.reconhecerPedido(t, AGORA, 'America/Cuiaba'), null, t);
+});
+
+section('F. verificação');
+await test('o Google aceita mas a releitura não bate: diz que NÃO criou', async () => {
+  limpar();
+  const m = montar();
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  estado.mentirNaReleitura = true;
+  const r = await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true });
+  assert.doesNotMatch(r.text, /Feito/);
+  assert.match(r.text, /Não criei "Reunião": o Google não confirmou na releitura/);
+});
+await test('falha do Google (500): diz que não criou', async () => {
+  limpar();
+  const m = montar();
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  estado.falharPost = true;
+  const r = await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true });
+  assert.match(r.text, /^Não criei "Reunião": o Google não respondeu/);
+});
+
+section('G. fuso');
+await test('o horário dito é o do fuso do dono (Cuiabá -4); a mensagem mostra a hora local', async () => {
+  limpar();
+  const m = montar({ fuso: 'America/Cuiaba' });
+  const r = await m.assistente.rotear({ text: 'coloca na agenda amanhã às 9h dentista', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(r.text, /domingo, 29 de novembro de 2026 às 09:00 \(horário de Cuiabá\)/);
+  await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true });
+  assert.equal([...estado.eventos.values()][0].start.dateTime, '2026-11-29T13:00:00.000Z');
+  assert.equal(ass.quandoNoFuso(new Date('2026-11-29T13:00:00Z'), 'America/Sao_Paulo'), 'domingo, 29 de novembro de 2026 às 10:00');
+});
+
+section('H. tarefas');
+await test('criar tarefa com prazo e concluir tarefa, cada uma com confirmação, relida pela API', async () => {
+  limpar();
+  const m = montar();
+  const r1 = await m.assistente.rotear({ text: 'adiciona uma tarefa no Google comprar pão amanhã', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(r1.text, /\*\*Comprar pão\*\* — prazo 29\/11\/2026/);
+  const ok1 = await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true });
+  assert.match(ok1.text, /Feito: criei a tarefa "Comprar pão" — https:\/\/tasks\.google\.com/);
+  const r2 = await m.assistente.rotear({ text: 'conclui a tarefa comprar pao', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(r2.text, /Comprar pão\*\* \(lista principal\) → concluída/);
+  const ok2 = await m.assistente.rotear({ text: 'confirma', userId: OWNER, isOwner: true });
+  assert.match(ok2.text, /Feito: concluí a tarefa "Comprar pão"/);
+  assert.equal([...estado.tarefas.values()][0].status, 'completed');
+  const r3 = await m.assistente.rotear({ text: 'conclui a tarefa inexistente', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(r3.text, /Não achei tarefa pendente/);
+});
+await test('alterar e cancelar evento pelos executores (com releitura)', async () => {
+  limpar();
+  const m = montar();
+  const d = { autenticador: m.autenticador, env: m.env, fetchImpl, hosts };
+  const c = await esc.EXECUTORES['google.agenda.criar']({ titulo: 'A', inicio: '2026-11-29T13:00:00.000Z' }, d);
+  const a = await esc.EXECUTORES['google.agenda.alterar']({ eventoId: c.id, titulo: 'B' }, d);
+  assert.equal(a.ok, true); assert.equal(estado.eventos.get(c.id).summary, 'B');
+  const x = await esc.EXECUTORES['google.agenda.cancelar']({ eventoId: c.id }, d);
+  assert.equal(x.ok, true); assert.equal(estado.eventos.get(c.id).status, 'cancelled');
+});
+
+section('J. painel');
+await test('a vista do Google mostra se a escrita está liberada (só booleanos); chave off = { modo: off }', async () => {
+  const { vistaDoGoogle } = await imp('src/core/api/leiturasDoPainel.js');
+  const base0 = { ligado: true, arquivo: 'ok', escopos: LEITURA, painel: true };
+  assert.deepEqual(vistaDoGoogle({ ...base0, escrita: { modo: 'off' } }).escrita, { modo: 'off' });
+  assert.deepEqual(vistaDoGoogle(base0).escrita, { modo: 'off' });
+  assert.deepEqual(vistaDoGoogle({ ...base0, escrita: { modo: 'ativo', agenda: true, tarefas: false } }).escrita, { modo: 'ativo', agenda: true, tarefas: false, liberada: false, precisaReconectar: true });
+  assert.equal(vistaDoGoogle({ ...base0, escrita: { modo: 'ativo', agenda: true, tarefas: true } }).escrita.liberada, true);
+  assert.equal(vistaDoGoogle({ ...base0, arquivo: 'ausente', escrita: { modo: 'ativo', agenda: true, tarefas: true } }).escrita.liberada, false);
+});
+
+section('I. Gmail nunca');
+await test('nenhum pedido feito ao Google falso tocou o Gmail', () => {
+  assert.equal(estado.pedidos.filter((p) => /gmail/i.test(p.caminho)).length, 0);
+});
+
+servidor.close();
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(`\n${passed} ok, ${failures.length} falha(s)`);
+if (failures.length) { console.log(failures.map((f) => `  - ${f}`).join('\n')); process.exit(1); }

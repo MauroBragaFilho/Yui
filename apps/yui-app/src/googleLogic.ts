@@ -24,7 +24,28 @@ export const TEXTO_SEM_ENDERECO = 'Cole o endereço da página que não abriu.';
 export const TEXTO_ENDERECO_ERRADO = `Esse não parece o endereço da página que não abriu: ele começa com ${ENDERECO_DO_RETORNO}/ e tem "state=" e "code=". Confira e cole o endereço inteiro.`;
 export const TEXTO_GMAIL_NO_SCRIPT = 'O Gmail não entra por aqui: a autorização nova terá só a Agenda e as Tarefas. Para o Gmail, use o script (node scripts/google-autorizar.mjs --gmail).';
 
-interface GoogleComPainel { reautorizarPeloPainel?: boolean; escopos?: string[] | null }
+/** Fase 4 (YUI_GOOGLE_ESCRITA): a escrita na Agenda e nas Tarefas. Servidor antigo ou chave off: { modo: 'off' } ou ausente (a tela não mostra nada novo). */
+export interface EscritaDoGoogle { modo: 'off' | 'ativo' | string; agenda?: boolean; tarefas?: boolean; liberada?: boolean; precisaReconectar?: boolean }
+interface GoogleComPainel { reautorizarPeloPainel?: boolean; escopos?: string[] | null; escrita?: EscritaDoGoogle | null }
+
+/** A escrita está ligada pela chave (YUI_GOOGLE_ESCRITA=ativo)? */
+export function escritaAtiva(g: GoogleComPainel | null | undefined): boolean {
+  return Boolean(g && g.escrita && g.escrita.modo === 'ativo');
+}
+
+/** A linha de estado da escrita na tela da conta Google (null com a chave off: nada muda). */
+export function textoDaEscrita(g: GoogleComPainel | null | undefined): { texto: string; tom: TomDaConta } | null {
+  if (!escritaAtiva(g)) return null;
+  const e = g!.escrita!;
+  if (e.liberada === true) return { texto: 'Escrita liberada: a Yui pode criar eventos e tarefas (sempre com a sua confirmação).', tom: 'ok' };
+  const falta = [e.agenda ? null : 'a Agenda', e.tarefas ? null : 'as Tarefas'].filter(Boolean).join(' e ');
+  return { texto: `Escrita ainda não liberada para ${falta}: reconecte a conta com escrita (o Gmail nunca entra).`, tom: 'atencao' };
+}
+
+/** O rótulo do botão: com a escrita ativa e ainda não liberada, "Reconectar com escrita". */
+export function rotuloDoBotao(g: GoogleComPainel | null | undefined): string {
+  return escritaAtiva(g) && g!.escrita!.liberada !== true ? 'Reconectar com escrita' : 'Reautorizar o Google';
+}
 
 /** O botão "Reautorizar o Google" aparece? (só com a chave; servidor antigo não manda o campo: não aparece) */
 export function podeReautorizar(g: GoogleComPainel | null | undefined): boolean {
@@ -36,7 +57,7 @@ export function confirmacaoDeInicio(g: GoogleComPainel | null | undefined): { ti
   const gmail = Array.isArray(g?.escopos) && g!.escopos!.includes('gmail');
   return {
     titulo: 'Reautorizar o Google?',
-    mensagem: `Você vai abrir o Google e autorizar de novo a Agenda e as Tarefas (somente leitura). Quando concluir, a autorização guardada no servidor é trocada pela nova.${gmail ? ` ${TEXTO_GMAIL_NO_SCRIPT}` : ''}`,
+    mensagem: `Você vai abrir o Google e autorizar de novo a Agenda e as Tarefas (${escritaAtiva(g) ? 'com permissão de escrita, sempre com a sua confirmação a cada evento ou tarefa' : 'somente leitura'}). Quando concluir, a autorização guardada no servidor é trocada pela nova.${gmail ? ` ${TEXTO_GMAIL_NO_SCRIPT}` : ''}`,
     sim: 'Começar',
   };
 }

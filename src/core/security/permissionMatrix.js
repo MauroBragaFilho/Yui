@@ -129,6 +129,7 @@ const ROWS = [
   // O PORTÃO do processamento (live_amigos.processar) é só da camada obrigatória, sem passar pelo motor: o motor gravaria uma linha de auditoria por mensagem do chat.
   ['live_amigos.acessar_dados', false, 'AAAAA', true],
   ['live_amigos.informar', false, 'AAAAA', true],
+  ['google.write', false, 'SSSDD', true],          // Fase 4: escrever na Agenda e nas Tarefas do Google (classe 4, ação externa como live.chat_send): só o dono, sempre com confirmação
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

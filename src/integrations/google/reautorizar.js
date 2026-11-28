@@ -16,8 +16,8 @@
 //  - NADA sai daqui além do link, de datas, de nomes curtos (agenda, tarefas) e de códigos fixos: nem token, nem client_secret, nem o código, nem o verificador,
 //    nem o `state` (fora do próprio link), nem o corpo de resposta do Google. Nenhuma falha é lançada com conteúdo: tudo vira um código fixo.
 import crypto from 'node:crypto';
-import { hostsDoGoogle, ESCOPOS, ESCOPOS_ACEITOS, temEscopo } from './endpoints.js';
-import { arquivoDoToken, PRAZO_DA_CHAMADA_MS } from './config.js';
+import { hostsDoGoogle, ESCOPOS, ESCOPOS_ACEITOS, ESCOPOS_DE_ESCRITA, temEscopo, temEscopoDeEscrita } from './endpoints.js';
+import { arquivoDoToken, PRAZO_DA_CHAMADA_MS, escritaLigada } from './config.js';
 import { lerArquivoDeToken, gravarArquivoDeToken } from './arquivoToken.js';
 import { trocarCodigoPorTokens } from './troca.js';
 import { criarPkce, montarUrlDeConsentimento, iguaisEmTempoConstante, CODIGO_DE_AUTORIZACAO_RE } from './consentimento.js';
@@ -31,6 +31,9 @@ export const VALIDADE_DA_SESSAO_MS = 10 * 60_000;
 export const LIMITE_DE_INICIOS = Object.freeze({ max: 5, janelaMs: 60 * 60_000 });
 /** Os escopos pedidos pelo painel: Agenda e Tarefas, somente leitura. Nunca o Gmail. */
 export const ESCOPOS_DO_PAINEL = Object.freeze([ESCOPOS.agenda, ESCOPOS.tarefas]);
+/** Fase 4 (YUI_GOOGLE_ESCRITA=ativo): os escopos MÍNIMOS de escrita (que também leem). Nunca o Gmail. */
+export const ESCOPOS_DO_PAINEL_COM_ESCRITA = Object.freeze([ESCOPOS_DE_ESCRITA.agenda, ESCOPOS_DE_ESCRITA.tarefas]);
+const ESCRITA = new Set(Object.values(ESCOPOS_DE_ESCRITA));
 const ACEITOS_PELO_PAINEL = Object.freeze([...ESCOPOS_ACEITOS.agenda, ...ESCOPOS_ACEITOS.tarefas]);
 /** Em modo "Testando" do console do Google a autorização vence 7 dias depois de feita (a mesma regra do GET /v1/admin/google). */
 const VALIDADE_TESTANDO_MS = 7 * 86_400_000;
@@ -117,10 +120,11 @@ export function criarReautorizacao(deps = {}) {
       const state = crypto.randomBytes(24).toString('hex');
       sessao = {
         userId: String(userId ?? ''), state, verificador: pkce.verificador, expiraEm: agora() + VALIDADE_DA_SESSAO_MS,
-        arquivo, cliente: impressao(lido.dados.client_id), gmail: temGmail(lido.dados.escopos),
+        arquivo, cliente: impressao(lido.dados.client_id), gmail: temGmail(lido.dados.escopos), escrita: escritaLigada(env),
       };
-      const link = montarUrlDeConsentimento({ hosts: hosts(), clientId: lido.dados.client_id, redirectUri: ENDERECO_DO_RETORNO, escopos: [...ESCOPOS_DO_PAINEL], desafio: pkce.desafio, state });
-      return { ok: true, link, expiraEm: new Date(sessao.expiraEm).toISOString(), gmailFicaNoScript: sessao.gmail };
+      const escopos = sessao.escrita ? [...ESCOPOS_DO_PAINEL_COM_ESCRITA] : [...ESCOPOS_DO_PAINEL];
+      const link = montarUrlDeConsentimento({ hosts: hosts(), clientId: lido.dados.client_id, redirectUri: ENDERECO_DO_RETORNO, escopos, desafio: pkce.desafio, state });
+      return { ok: true, link, expiraEm: new Date(sessao.expiraEm).toISOString(), gmailFicaNoScript: sessao.gmail, comEscrita: sessao.escrita };
     },
 
     /**
@@ -152,7 +156,8 @@ export function criarReautorizacao(deps = {}) {
       if (!t?.ok) return falha(t?.motivo === 'rede' || t?.motivo === 'tempo' ? 'rede' : 'troca-recusada');
       if (!t.refreshToken) return falha('sem-refresh');
       // Só Agenda e Tarefas vão para o arquivo (o Gmail e qualquer outro escopo que o Google devolva por uma autorização antiga ficam de fora).
-      const concedidos = [...new Set((Array.isArray(t.escopos) ? t.escopos : []).filter((e) => ACEITOS_PELO_PAINEL.includes(e)))];
+      // Fase 4: os escopos de escrita só ficam quando a sessão foi aberta com YUI_GOOGLE_ESCRITA=ativo.
+      const concedidos = [...new Set((Array.isArray(t.escopos) ? t.escopos : []).filter((e) => ACEITOS_PELO_PAINEL.includes(e) && (s.escrita || !ESCRITA.has(e))))];
       const faltam = ['agenda', 'tarefas'].filter((r) => !temEscopo(concedidos, r));
       if (faltam.length === 2) return falha('sem-escopo');
       const criadoEm = new Date(agora()).toISOString();
@@ -166,6 +171,7 @@ export function criarReautorizacao(deps = {}) {
       return {
         ok: true, venceEm: new Date(Date.parse(criadoEm) + VALIDADE_TESTANDO_MS).toISOString(),
         escopos: ['agenda', 'tarefas'].filter((r) => !faltam.includes(r)), faltam, gmailFicaNoScript: s.gmail,
+        ...(s.escrita ? { escrita: ['agenda', 'tarefas'].filter((r) => temEscopoDeEscrita(concedidos, r)) } : {}),
       };
     },
 
