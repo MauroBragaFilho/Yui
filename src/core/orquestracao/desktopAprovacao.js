@@ -1,13 +1,16 @@
 // YUI DESKTOP: o fluxo de APROVAÇÃO do "ask" do /v1/desktop/autorizar (escrita, edição, MCP, subagente).
 // Quando a Yui decide "ask", abre uma autorização VINCULADA no approvalManager:
 //   ação 'desktop:<toolId>' + hash dos parâmetros (ferramenta, parâmetros, cwd e sessão) + versão da ferramenta + uso único + TTL 10 min.
-// Avisa o dono por DM ("Desktop quer EDITAR D:\proj\x\arquivo.js — aprovar? sim/não"). Vale só a resposta INEQUÍVOCA do dono, no mesmo
-// canal, na mensagem SEGUINTE: "sim", "aprovo", "autorizo" aprovam; "não", "nego" recusam; qualquer outra coisa ("ok", "beleza") NEGA.
+// Avisa o dono por DM ("Desktop quer EDITAR D:\proj\x\arquivo.js — aprovar? sim K7QD / não K7QD"). Cada pedido tem um CÓDIGO curto e a
+// resposta só vale com ele (revisão de segurança: um pedido trocado no meio do caminho, ou um "sim" dado para outra pergunta, nunca aprova).
+// "sim K7QD", "aprovo K7QD" aprovam; "não K7QD" nega; o código com qualquer outra palavra ("ok K7QD") NEGA. Mensagem SEM o código não é
+// resposta ao Desktop: segue a conversa normal (Fase D etc.) e o pedido continua pendente até expirar. Código de pedido trocado não aprova.
 // O yui-guard consulta GET /v1/desktop/autorizacao/:id e, aprovado, repete o POST com o aprovacaoId: a Yui consome a autorização (mesma ação,
 // mesmos parâmetros, mesma versão) e só então devolve allow. Mudou qualquer coisa -> nega; usada, expirada ou recusada -> nega.
 import { getApprovalManager, LEVELS, STATUS, hashParams } from '../security/approvalManager.js';
 import { ROLES } from '../permissions.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
+import { randomInt } from 'node:crypto';
 
 export const TTL_APROVACAO_DESKTOP_MS = 10 * 60 * 1000;
 export const CANAL_DA_APROVACAO = 'discord_dm';
@@ -16,6 +19,11 @@ const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 /** Aprovação inequívoca. "ok", "beleza", "pode", "uhum" NÃO aprovam. */
 export const RE_APROVA = /^(?:sim|aprovo|aprovado|autorizo|sim,? aprovo|sim,? autorizo)[\s.!]*$/;
 export const RE_NEGA = /^(?:nao|n|nego|negado|recuso|cancela|cancelar)[\s.!]*$/;
+
+/** Código curto do pedido: 4 caracteres sem ambíguos (sem 0/O, 1/I/L). */
+const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const novoCodigo = () => Array.from({ length: 4 }, () => ALFABETO[randomInt(ALFABETO.length)]).join('');
+const RE_COM_CODIGO = /^(.+?)[\s,:-]+([a-z0-9]{4})[\s.!]*$/;
 
 const VERBO = { 'desktop.write': 'CRIAR/SOBRESCREVER', 'desktop.edit': 'EDITAR', 'desktop.mcp': 'USAR A FERRAMENTA', 'desktop.subagente': 'ABRIR UM SUBAGENTE em' };
 const ESTADO = { [STATUS.PENDING]: 'pendente', [STATUS.APPROVED]: 'aprovada', [STATUS.REJECTED]: 'negada', [STATUS.EXPIRED]: 'expirada', [STATUS.CONSUMED]: 'usada' };
@@ -39,10 +47,11 @@ export function resumoDaOperacao({ toolId, ferramenta, alvo }) {
 /**
  * @param {object} deps  aprovacoes (approvalManager), avisar(texto) -> Promise (DM do dono), env, agora
  */
-export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env = process.env, agora = () => Date.now() } = {}) {
+export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env = process.env, agora = () => Date.now(), gerarCodigo = novoCodigo } = {}) {
   const am = () => aprovacoes ?? getApprovalManager();
   let aviso = avisar;
-  let aguardando = null; // { ticketId, canal }: a ÚNICA que a próxima mensagem do dono responde
+  let aguardando = null; // { ticketId, canal, codigo }: a ÚNICA que uma resposta COM o código responde
+  const trocados = []; // códigos de pedidos substituídos (recusados): responder com eles não aprova nada
 
   const recusar = (id, motivo = null) => { try { am().decide(id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: motivo }); } catch { /* já decidida ou expirada */ } };
 
@@ -54,15 +63,21 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
       ttlMs: ttlDaAprovacao(env), requester: { userId: String(ctx?.userId ?? ''), role: ROLES.OWNER }, origin: ORIGINS.REMOTE,
       sessionId: `desktop:${String(sessao).slice(0, 120)}`, canonicalTarget: String(alvo ?? ''), summary,
     });
-    if (aguardando && aguardando.ticketId !== t.id) recusar(aguardando.ticketId);
-    aguardando = { ticketId: t.id, canal: CANAL_DA_APROVACAO };
-    const texto = `${summary} — aprovar? Responda "sim" ou "não" (vale ${Math.round(ttlDaAprovacao(env) / 60000)} min, uma vez só).`;
+    if (aguardando && aguardando.ticketId !== t.id) {
+      recusar(aguardando.ticketId);
+      trocados.push(aguardando.codigo);
+      if (trocados.length > 50) trocados.shift();
+    }
+    let codigo = String(gerarCodigo()).toUpperCase();
+    for (let i = 0; i < 5 && (trocados.includes(codigo) || codigo === aguardando?.codigo); i += 1) codigo = String(gerarCodigo()).toUpperCase();
+    aguardando = { ticketId: t.id, canal: CANAL_DA_APROVACAO, codigo };
+    const texto = `${summary} — aprovar? Responda "sim ${codigo}" ou "não ${codigo}" (vale ${Math.round(ttlDaAprovacao(env) / 60000)} min, uma vez só; sem o código não vale).`;
     let avisado = false;
     if (typeof aviso === 'function') {
       avisado = true;
       Promise.resolve().then(() => aviso(texto)).catch(() => { /* sem DM: a autorização expira sozinha */ });
     }
-    return { id: t.id, expiresAt: t.expiresAt, avisado, resumo: summary };
+    return { id: t.id, expiresAt: t.expiresAt, avisado, resumo: summary, codigo };
   }
 
   /** Estado público de uma autorização do Desktop (null se não existe ou não é do Desktop). */
@@ -90,25 +105,36 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
   }
 
   /**
-   * A mensagem SEGUINTE do dono, no canal do aviso, responde a autorização pendente. Só ela: depois disso não há mais resposta válida.
+   * Responde a autorização pendente SÓ se a mensagem do dono, no canal do aviso, trouxer o código do pedido ("sim K7QD").
+   * Sem código: { handled: false } e o pedido continua pendente (a mensagem segue a conversa normal).
    * @returns {{ handled: boolean, text?: string, decisao?: 'aprovada'|'negada' }}
    */
   function responder({ texto, canal, ehDono = false } = {}) {
-    if (!aguardando || !ehDono || canal !== aguardando.canal) return { handled: false };
+    if (!ehDono || canal !== CANAL_DA_APROVACAO) return { handled: false };
+    const m = RE_COM_CODIGO.exec(norm(texto));
+    if (!m) return { handled: false };
+    const palavra = m[1].trim();
+    const codigo = m[2].toUpperCase();
+    const ehResposta = RE_APROVA.test(palavra) || RE_NEGA.test(palavra);
+    if (trocados.includes(codigo) && ehResposta) {
+      return { handled: true, decisao: 'negada', text: `O pedido ${codigo} foi substituído por outro e já está NEGADO. Nada foi aprovado; confira o aviso mais recente.` };
+    }
+    if (!aguardando || codigo !== aguardando.codigo) {
+      return { handled: false }; // código desconhecido ("sim isso"): não é resposta ao Desktop, segue a conversa normal
+    }
     const { ticketId } = aguardando;
     aguardando = null;
     const e = estado(ticketId);
-    if (!e || e.estado !== 'pendente') return { handled: false }; // expirou: a mensagem segue o fluxo normal
-    const curto = norm(texto);
-    if (RE_APROVA.test(curto)) {
+    if (!e || e.estado !== 'pendente') return { handled: true, decisao: 'negada', text: `O pedido ${codigo} já não vale (expirou ou foi decidido). Nada foi aprovado.` };
+    if (RE_APROVA.test(palavra)) {
       try {
         am().decide(ticketId, { approve: true, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: ORIGINS.DISCORD_DM });
-        return { handled: true, decisao: 'aprovada', text: 'Aprovado. O Desktop pode fazer isso UMA vez (se a chamada mudar, peço de novo).' };
+        return { handled: true, decisao: 'aprovada', text: `Aprovado (${codigo}). O Desktop pode fazer isso UMA vez (se a chamada mudar, peço de novo).` };
       } catch { return { handled: true, decisao: 'negada', text: 'Não consegui aprovar (o pedido já não vale).' }; }
     }
     recusar(ticketId, ORIGINS.DISCORD_DM);
-    if (RE_NEGA.test(curto)) return { handled: true, decisao: 'negada', text: 'Negado. O Desktop não vai fazer isso.' };
-    return { handled: true, decisao: 'negada', text: 'Não entendi como aprovação, então NEGUEI o pedido do Desktop. Para aprovar, responda só "sim" quando ele pedir de novo.' };
+    if (RE_NEGA.test(palavra)) return { handled: true, decisao: 'negada', text: `Negado (${codigo}). O Desktop não vai fazer isso.` };
+    return { handled: true, decisao: 'negada', text: `Não entendi como aprovação, então NEGUEI o pedido ${codigo} do Desktop. Para aprovar, responda só "sim" + o código quando ele pedir de novo.` };
   }
 
   return { abrir, estado, conferir, responder, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };

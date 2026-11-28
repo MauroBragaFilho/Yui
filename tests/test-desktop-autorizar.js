@@ -197,7 +197,9 @@ function montarAprovacao() {
   let t = 1_000_000;
   const avisos = [];
   const am = createApprovalManager({ auditFn: () => {}, now: () => t, persistFile: null });
-  const ap = dka.criarAprovacoesDoDesktop({ aprovacoes: am, avisar: async (txt) => { avisos.push(txt); }, agora: () => t });
+  const fila = ['K7QD', 'M3PX', 'R8TW', 'Z2HN', 'B5JC'];
+  let n = 0;
+  const ap = dka.criarAprovacoesDoDesktop({ aprovacoes: am, avisar: async (txt) => { avisos.push(txt); }, agora: () => t, gerarCodigo: () => fila[n++ % fila.length] });
   const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: ap });
   return { a, ap, am, avisos, passar: (ms) => { t += ms; } };
 }
@@ -216,7 +218,7 @@ await test('aprovação: ask cria autorização vinculada (ação, hash, versão
   assert.match(t.paramsHash, /^[0-9a-f]{64}$/);
   await espera();
   assert.equal(avisos.length, 1);
-  assert.match(avisos[0], /^Desktop quer EDITAR d:\/projetos\/teste poc\/src\/x\/arquivo\.js — aprovar\? Responda "sim" ou "não"/);
+  assert.match(avisos[0], /^Desktop quer EDITAR d:\/projetos\/teste poc\/src\/x\/arquivo\.js — aprovar\? Responda "sim K7QD" ou "não K7QD"/);
   assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'pendente');
   // ainda pendente: repetir com o id continua ask (não executa)
   assert.equal(a.autorizar(donoD, chamada('Edit', { file_path: 'src/x/arquivo.js', old_string: 'a', new_string: 'b' }, { aprovacaoId: r.aprovacaoId })).decisao, 'ask');
@@ -227,22 +229,22 @@ await test('aprovação: "sim" do dono, no mesmo canal, aprova; o mesmo pedido c
   const c = chamada('Write', { file_path: 'novo.txt', content: 'oi' });
   const r = a.autorizar(donoD, c);
   assert.deepEqual(ap.responder({ texto: 'oi', canal: 'discord_dm', ehDono: false }), { handled: false }); // outra pessoa: não conta nem consome
-  assert.deepEqual(ap.responder({ texto: 'sim', canal: 'app', ehDono: true }), { handled: false }); // outro canal: não conta
-  const resp = ap.responder({ texto: 'Sim!', canal: 'discord_dm', ehDono: true });
+  assert.deepEqual(ap.responder({ texto: 'sim K7QD', canal: 'app', ehDono: true }), { handled: false }); // outro canal: não conta
+  const resp = ap.responder({ texto: 'Sim K7QD!', canal: 'discord_dm', ehDono: true });
   assert.equal(resp.decisao, 'aprovada');
   assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'aprovada');
   const ok = a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId });
   assert.equal(ok.decisao, 'allow');
   assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'usada');
   assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'deny'); // reuso
-  assert.deepEqual(ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true }), { handled: false }); // só a mensagem seguinte valia
+  assert.deepEqual(ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true }), { handled: false }); // sem código não é resposta ao Desktop
 });
 
 await test('aprovação: parâmetro, sessão, cwd ou ferramenta diferente nega (e invalida a aprovação)', () => {
   const { a, ap } = montarAprovacao();
   const c = chamada('Edit', { file_path: 'a.js', old_string: 'x', new_string: 'y' });
   const r = a.autorizar(donoD, c);
-  ap.responder({ texto: 'aprovo', canal: 'discord_dm', ehDono: true });
+  ap.responder({ texto: 'aprovo K7QD', canal: 'discord_dm', ehDono: true });
   for (const outra of [
     { ...c, parametros: { ...c.parametros, new_string: 'Y' } },
     { ...c, sessao: 'sessao-2' },
@@ -256,14 +258,14 @@ await test('aprovação: expiração (10 min) nega, mesmo aprovada; resposta dep
   const m1 = montarAprovacao();
   const c = chamada('Task', { prompt: 'x' });
   const r1 = m1.a.autorizar(donoD, c);
-  m1.ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true });
+  m1.ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true });
   m1.passar(10 * 60 * 1000 + 1);
   assert.equal(m1.a.consultarAutorizacao(donoD, r1.aprovacaoId).estado, 'expirada');
   assert.equal(m1.a.autorizar(donoD, { ...c, aprovacaoId: r1.aprovacaoId }).decisao, 'deny');
   const m2 = montarAprovacao();
   const r2 = m2.a.autorizar(donoD, c);
   m2.passar(10 * 60 * 1000 + 1);
-  assert.deepEqual(m2.ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true }), { handled: false });
+  assert.equal(m2.ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'negada');
   assert.equal(m2.a.autorizar(donoD, { ...c, aprovacaoId: r2.aprovacaoId }).decisao, 'deny');
 });
 
@@ -272,7 +274,7 @@ await test('aprovação: resposta ambígua ("ok", "beleza", "pode") NÃO aprova 
     const { a, ap } = montarAprovacao();
     const c = chamada('mcp_github_list', {});
     const r = a.autorizar(donoD, c);
-    const resp = ap.responder({ texto, canal: 'discord_dm', ehDono: true });
+    const resp = ap.responder({ texto: `${texto} K7QD`, canal: 'discord_dm', ehDono: true });
     assert.equal(resp.handled, true, texto);
     assert.equal(resp.decisao, 'negada', texto);
     assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'negada', texto);
@@ -280,8 +282,48 @@ await test('aprovação: resposta ambígua ("ok", "beleza", "pode") NÃO aprova 
   }
   const { a, ap } = montarAprovacao();
   const r = a.autorizar(donoD, chamada('Write', { file_path: 'z.txt' }));
-  assert.equal(ap.responder({ texto: 'Não', canal: 'discord_dm', ehDono: true }).decisao, 'negada');
+  assert.equal(ap.responder({ texto: 'Não K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'negada');
   assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'negada');
+});
+
+await test('revisão de segurança (ALTA): pedido trocado antes da resposta; "sim" com o código do pedido antigo NÃO aprova o novo', async () => {
+  const { a, ap, avisos } = montarAprovacao();
+  const cA = chamada('Edit', { file_path: 'src/x.js', old_string: 'a', new_string: 'b' });
+  const cB = chamada('Write', { file_path: 'src/outro.js', content: 'mal' });
+  const rA = a.autorizar(donoD, cA);
+  await espera();
+  assert.match(avisos[0], /"sim K7QD"/);
+  const rB = a.autorizar(donoD, cB); // o agente troca o pedido antes do dono responder
+  assert.equal(a.consultarAutorizacao(donoD, rA.aprovacaoId).estado, 'negada');
+  const resp = ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }); // o dono aprova o que LEU (A)
+  assert.equal(resp.handled, true);
+  assert.equal(resp.decisao, 'negada');
+  assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'pendente'); // B NÃO foi aprovado
+  assert.equal(a.autorizar(donoD, { ...cB, aprovacaoId: rB.aprovacaoId }).decisao, 'ask');
+  assert.equal(a.autorizar(donoD, { ...cA, aprovacaoId: rA.aprovacaoId }).decisao, 'deny');
+  // código inventado também não aprova
+  assert.deepEqual(ap.responder({ texto: 'sim ZZZZ', canal: 'discord_dm', ehDono: true }), { handled: false });
+  assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'pendente');
+  // só o código de B (o aviso que o dono leu por último) aprova B
+  assert.equal(ap.responder({ texto: 'sim M3PX', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+  assert.equal(a.autorizar(donoD, { ...cB, aprovacaoId: rB.aprovacaoId }).decisao, 'allow');
+});
+
+await test('revisão de segurança (MÉDIA): "sim" sem código (resposta a outra pergunta) ou "bom dia" não toca o pedido do Desktop e segue o fluxo normal', () => {
+  const { a, ap } = montarAprovacao();
+  const c = chamada('Write', { file_path: 'novo.txt', content: 'oi' });
+  const r = a.autorizar(donoD, c);
+  for (const texto of ['sim', 'Sim!', 'aprovo', 'bom dia', 'não', 'confirmo', 'sim, pode apagar o lembrete']) {
+    assert.deepEqual(ap.responder({ texto, canal: 'discord_dm', ehDono: true }), { handled: false }, texto);
+    assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'pendente', texto);
+  }
+  assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'ask');
+  assert.equal(ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+  assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'allow');
+});
+
+await test('código do pedido: 4 caracteres sem ambíguos, gerado com crypto', () => {
+  for (let i = 0; i < 200; i += 1) assert.match(dka.novoCodigo(), /^[A-HJKMNP-Z2-9]{4}$/);
 });
 
 await test('aprovação: bash fora da inspeção continua deny (nunca vira ask); GET /v1/desktop/autorizacao/:id só para o dono', async () => {

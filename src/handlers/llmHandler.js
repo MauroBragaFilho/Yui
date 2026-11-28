@@ -2773,8 +2773,8 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return;
             }
         }
-        // Yui Desktop (YUI_DESKTOP, padrão off): a mensagem SEGUINTE do dono, digitada na DM, responde o pedido de aprovação do Desktop
-        // ("sim"/"aprovo" aprovam; "não" nega; qualquer outra coisa nega). Sem pedido pendente, segue o fluxo normal.
+        // Yui Desktop (YUI_DESKTOP, padrão off): só uma mensagem do dono, digitada na DM, COM o código do pedido ("sim K7QD", "não K7QD")
+        // responde a aprovação do Desktop. Sem o código (um "sim" para outra pergunta, "bom dia"), segue o fluxo normal (Fase D etc.).
         if (String(process.env.YUI_DESKTOP || '').trim().toLowerCase() === 'ativo' && directToYui && !isVoice && interaction?.isVoice !== true && !guildId && !options.guildId
             && isOwnerId(userId) && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion
             && interaction?.author?.id === userId && interaction.author.bot !== true && !interaction.webhookId && interaction.reference?.type !== 1 && !(interaction.messageSnapshots?.size > 0)) {
