@@ -20,6 +20,7 @@ const EXATOS: Record<string, Vista> = {
   // Conversa e memória
   'api.chat': v('Conversa pelo app', 'chat_bubble'),
   'api.prerota': v('Comando reconhecido no app', 'chat_bubble'),
+  'api.sync.acoes': v('Ações offline sincronizadas', 'sync'),
   'api.agent': v('Pedido ao agente pelo app', 'chat_bubble'),
   'api.imagem': v('Imagem pelo Chat do app', 'chat_bubble'),
   'memory.write': v('Memória atualizada', 'psychology'),

@@ -100,6 +100,7 @@ export const SUITES = [
   // B2.3 + B2.6: fachada única de orquestração (YUI_FACHADA, padrão off) e adaptadores dos pontos de entrada, só com dublês.
   'test:b2fachada',
   'test:fased',
+  'test:sync-offline',
   'test:b2security',
   'test:b2integrado',
   'test:b2migracao',

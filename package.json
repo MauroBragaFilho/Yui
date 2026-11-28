@@ -70,6 +70,7 @@
     "test:b2estrutura": "node tests/test-b2-estrutura.js",
     "test:b2fachada": "node tests/test-b2-fachada.js",
     "test:fased": "node tests/test-fase-d.js",
+    "test:sync-offline": "node tests/test-sync-offline.js",
     "test:b2security": "node tests/test-b2-security.js",
     "test:b2integrado": "node tests/test-b2-integrado.js",
     "test:b2migracao": "node tests/test-b2-migracao.js",
