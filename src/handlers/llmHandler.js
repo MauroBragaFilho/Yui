@@ -2791,7 +2791,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 await unifiedReply(remOff);
                 return;
             }
-            const remRouted = await routeReminders({ text: restoreMentionIds(ownQuestion, interaction?.mentions?.users), userId, authorName: interaction?.author?.username || interaction?.user?.username || '' }, { report: async () => (await import('../reminders/service.js')).createMorningComposer()() });
+            const remRouted = await routeReminders({ text: restoreMentionIds(ownQuestion, interaction?.mentions?.users), userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '' }, { report: async () => (await import('../reminders/service.js')).createMorningComposer()() });
             if (remRouted.handled) {
                 await unifiedReply(remRouted.text);
                 return;

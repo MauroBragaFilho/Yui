@@ -275,6 +275,29 @@ await test('"não" cancela a proposta sem escrever; um pedido novo substitui a p
   assert.equal([...estado.eventos.values()][0].start.dateTime, '2026-11-29T23:00:00.000Z', '19h de Cuiabá');
   assert.equal(escritas().length, 1);
 });
+await test('revisão: "ok"/"beleza" não confirmam; outra mensagem descarta a proposta; "sim" de outro canal não vale; origem real no ticket', async () => {
+  limpar();
+  const m = montar();
+  const DM = 'discord-dm:111';
+  for (const fala of ['ok', 'beleza', 'isso', 'pode', 's', 'manda', 'claro']) {
+    await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: DM, now: AGORA });
+    const r = await m.assistente.rotear({ text: fala, userId: OWNER, isOwner: true, canal: DM });
+    assert.equal(r.handled, false, fala);
+    assert.equal(m.assistente.pendente(OWNER), false, `${fala} descarta`);
+  }
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: DM, now: AGORA });
+  await m.assistente.rotear({ text: 'que horas são?', userId: OWNER, isOwner: true, canal: DM });
+  assert.equal((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true, canal: DM })).handled, false, 'mudou de assunto: o sim depois não vale');
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: DM, now: AGORA });
+  assert.equal((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true, canal: 'api' })).handled, false, 'sim de outro canal');
+  assert.equal(escritas().length, 0);
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, canal: 'discord-guild:222', now: AGORA });
+  const ok = await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true, canal: 'discord-guild:222' });
+  assert.match(ok.text, /Feito/);
+  assert.equal(escritas().length, 1);
+  const usado = m.aprovacoes.list({ status: null }).find((t) => t.approverOrigin);
+  assert.equal(usado.approverOrigin, 'DISCORD_GUILD');
+});
 await test('quem não é o dono nunca entra no fluxo', async () => {
   const m = montar();
   assert.deepEqual(await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: '222222222222222222', isOwner: false }), { handled: false });

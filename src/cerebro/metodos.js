@@ -190,7 +190,7 @@ export function registerCerebroMethods(server, deps = {}) {
     const authorName = String(p?.authorName ?? '').slice(0, 64);
     const report = deps.composeReport ?? (async () => (await import('../reminders/service.js')).createMorningComposer()());
     // "reenvia/descarta o lembrete N" (aviso de entrega incerta) vai para a auditoria do cérebro e dispara uma passada na hora.
-    return routeReminders({ text, userId, authorName }, { store: reminderStore(), report, audit: deps.audit ?? audit, aoMudar: deps.lembretesMudaram ?? null });
+    return routeReminders({ text, userId, authorName, canal: 'cerebro' }, { store: reminderStore(), report, audit: deps.audit ?? audit, aoMudar: deps.lembretesMudaram ?? null });
   });
   handle('reminders.list', async (p) => {
     const userId = optionalId(p?.userId, 'Usuário');

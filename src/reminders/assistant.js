@@ -441,7 +441,7 @@ function observarLembrete(texto, userId, env) {
   }).catch(() => {});
 }
 
-export async function routeReminders({ text, userId, authorName = '' } = {}, { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = {}) {
+export async function routeReminders({ text, userId, authorName = '', canal = null, guildId = null, channelId = null } = {}, { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = {}) {
   if (String(env?.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
   if (remindersRemote && !store) {
@@ -461,15 +461,14 @@ export async function routeReminders({ text, userId, authorName = '' } = {}, { s
   let notaDoGoogle = null;
   if (ownerView && String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
     const { routeEscritaGoogle } = await import('../integrations/google/assistenteEscrita.js');
-    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, now }, { env, assistente: escritaGoogle });
+    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, canal: canal ?? (channelId ? `discord-${guildId ? 'guild' : 'dm'}:${channelId}` : 'desconhecido'), now }, { env, assistente: escritaGoogle });
     if (g?.handled) return { handled: true, text: String(g.text ?? ''), researched: true };
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }
   const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar });
   // Fase B: o pedido de lembrete do DONO também entra na observação do interpretador (só registra; YUI_INTERPRETADOR=observar). Nunca atrasa nem lança.
   if (reply !== null && ownerView) observarLembrete(String(text ?? ''), String(userId), env);
-  return reply === null ? { handled: false } : { handled: true, text: notaDoGoogle ? `${reply}
-${notaDoGoogle}` : reply, researched: true };
+  return reply === null ? { handled: false } : { handled: true, text: notaDoGoogle ? `${reply}\n${notaDoGoogle}` : reply, researched: true };
 }
 
 /**

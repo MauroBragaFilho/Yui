@@ -25,7 +25,15 @@ const RE = {
   tarefa: new RegExp(`^${POLITE}(?:adiciona|adicione|adicionar|cria|crie|criar|coloca|coloque|colocar|anota|anote|anotar|poe|ponha)\\s+(?:uma\\s+)?(?:nova\\s+)?tarefa\\s+(?:no|nas)\\s+(?:google|tarefas do google|google tarefas)\\b[:,]?(.*)$`),
   concluir: new RegExp(`^${POLITE}(?:conclui|conclua|concluir|finaliza|finalize|finalizar|completa|complete|completar|marca como (?:concluida|feita)|marque como (?:concluida|feita))\\s+(?:a\\s+)?tarefa\\b[:,]?(.*)$`),
 };
-const SIM_RE = /^(?:sim|s|ss|confirma|confirmo|confirmado|pode|pode sim|pode criar|ok|okay|isso|manda|beleza|claro|cria|pode fazer)[\s.!]*$/;
+// Só respostas inequívocas confirmam (revisão da Fase 4: "ok", "isso", "beleza", "pode", "s" respondiam a outro assunto e escreviam no Google).
+const SIM_RE = /^(?:sim|confirma|confirmo|confirmado|sim,? pode|sim,? confirmo|pode criar|pode fazer|pode concluir)[\s.!]*$/;
+/** Origem do aprovador (auditoria e ticket assinado) a partir do canal real da conversa. */
+export function origemDoCanal(canal) {
+  const c = String(canal ?? '');
+  if (c.startsWith('discord-dm:')) return 'DISCORD_DM';
+  if (c.startsWith('discord-guild:')) return 'DISCORD_GUILD';
+  return 'REMOTE';
+}
 const NAO_RE = /^(?:nao|n|cancela|cancelar|deixa|deixa pra la|esquece|nao precisa)[\s.!]*$/;
 
 export const TEXTO_SEM_LIBERACAO = 'A agenda do Google ainda não está liberada para a Yui escrever (é preciso reconectar a conta pelo painel com escrita), então criei os lembretes da Yui.';
@@ -106,16 +114,16 @@ export function criarAssistenteDeEscrita(deps) {
     return est.escopos ?? null;
   }
 
-  function propor(userId, itens, cabecalho) {
+  function propor(userId, itens, cabecalho, canal) {
     descartar(userId);
     const ctx = deps.contexto(userId);
     const abertos = [];
     for (const it of itens) {
       const r = deps.fachada.pedirAutorizacao(ctx, { toolId: it.toolId, params: it.params, resumo: it.linha.slice(0, 300), previa: it.linha, sessionId: sessao(userId) });
-      if (!r.ok) { for (const a of abertos) try { deps.aprovacoes.decide(a.ticketId, { approve: false, approverId: userId, approverRole: 'OWNER', approverOrigin: 'DISCORD_DM' }); } catch { /* */ } return { handled: true, text: `Não posso fazer isso agora (${r.motivo}).` }; }
+      if (!r.ok) { for (const a of abertos) try { deps.aprovacoes.decide(a.ticketId, { approve: false, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(canal) }); } catch { /* */ } return { handled: true, text: `Não posso fazer isso agora (${r.motivo}).` }; }
       abertos.push({ ...it, ticketId: r.ticket.id, expiraEm: r.ticket.expiresAt });
     }
-    pendentes.set(userId, { itens: abertos, expiraEm: Math.min(...abertos.map((a) => a.expiraEm)) });
+    pendentes.set(userId, { itens: abertos, canal: String(canal ?? 'desconhecido'), expiraEm: Math.min(...abertos.map((a) => a.expiraEm)) });
     const lista = abertos.map((a, i) => (abertos.length > 1 ? `${i + 1}. ${a.linha}` : a.linha)).join('\n');
     const pergunta = abertos.length > 1 ? `Confirma os ${abertos.length}? Responda **sim** para fazer todos ou **não** para cancelar (vale por 10 minutos).` : 'Confirma? Responda **sim** para fazer ou **não** para cancelar (vale por 10 minutos).';
     return { handled: true, text: `${cabecalho}\n${lista}\n${pergunta}`, proposta: abertos.map((a) => ({ toolId: a.toolId, params: a.params })) };
@@ -127,7 +135,7 @@ export function criarAssistenteDeEscrita(deps) {
     const linhas = [];
     for (const it of p.itens) {
       try {
-        deps.aprovacoes.decide(it.ticketId, { approve: true, approverId: userId, approverRole: 'OWNER', approverOrigin: 'DISCORD_DM' });
+        deps.aprovacoes.decide(it.ticketId, { approve: true, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(p.canal) });
       } catch {
         linhas.push(`Não fiz "${it.params.titulo}": a confirmação expirou ou já foi usada. Peça de novo.`);
         continue;
@@ -144,15 +152,17 @@ export function criarAssistenteDeEscrita(deps) {
    * @param {{ text: string, userId: string, isOwner: boolean, now?: Date }} p
    * @returns {Promise<{ handled: boolean, text?: string, nota?: string }>}
    */
-  async function rotear({ text, userId, isOwner, now = new Date(agora()) }) {
+  async function rotear({ text, userId, isOwner, canal = 'desconhecido', now = new Date(agora()) }) {
     if (!escritaLigada(env) || !isOwner) return { handled: false };
     const uid = String(userId);
     const norm = normChars(String(text ?? '').trim()).trim();
     const p = pendentes.get(uid);
     if (p) {
-      if (agora() >= p.expiraEm) descartar(uid);
-      else if (SIM_RE.test(norm)) return confirmar(uid, p);
-      else if (NAO_RE.test(norm)) { descartar(uid); return { handled: true, text: 'Tudo bem, não mexi no Google.' }; }
+      // A proposta vale só para a PRÓXIMA mensagem do dono e só no MESMO canal: qualquer outra coisa (ou outro canal) a descarta.
+      const mesmoCanal = p.canal === String(canal);
+      if (agora() < p.expiraEm && mesmoCanal && SIM_RE.test(norm)) return confirmar(uid, p);
+      descartar(uid);
+      if (agora() < p.expiraEm && mesmoCanal && NAO_RE.test(norm)) return { handled: true, text: 'Tudo bem, não mexi no Google.' };
     }
     const fuso = fusoDoGoogle(env);
     const pedido = reconhecerPedido(text, now, fuso);
@@ -170,18 +180,18 @@ export function criarAssistenteDeEscrita(deps) {
           feito: `criei "${i.titulo}" na agenda (${quando})`, naoFeito: `criei "${i.titulo}"`,
         };
       });
-      return propor(uid, itens, itens.length > 1 ? `Vou criar ${itens.length} eventos na sua agenda do Google:` : 'Vou criar este evento na sua agenda do Google:');
+      return propor(uid, itens, itens.length > 1 ? `Vou criar ${itens.length} eventos na sua agenda do Google:` : 'Vou criar este evento na sua agenda do Google:', canal);
     }
     if (!temEscopoDeEscrita(escopos, 'tarefas')) return { handled: true, text: TEXTO_SEM_ESCOPO };
     if (pedido.tipo === 'tarefa') {
       const params = { titulo: pedido.titulo, lista: '@default', ...(pedido.prazo ? { prazo: pedido.prazo } : {}) };
-      return propor(uid, [{ toolId: 'google.tarefas.criar', params, linha: `**${pedido.titulo}**${pedido.prazo ? ` — prazo ${pedido.prazo.split('-').reverse().join('/')}` : ' — sem prazo'}, lista principal`, feito: `criei a tarefa "${pedido.titulo}"`, naoFeito: `criei a tarefa "${pedido.titulo}"` }], 'Vou criar esta tarefa no Google:');
+      return propor(uid, [{ toolId: 'google.tarefas.criar', params, linha: `**${pedido.titulo}**${pedido.prazo ? ` — prazo ${pedido.prazo.split('-').reverse().join('/')}` : ' — sem prazo'}, lista principal`, feito: `criei a tarefa "${pedido.titulo}"`, naoFeito: `criei a tarefa "${pedido.titulo}"` }], 'Vou criar esta tarefa no Google:', canal);
     }
     const achada = await procurarTarefa({ autenticador: deps.autenticador, titulo: pedido.titulo, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
     if (!achada.ok) return { handled: true, text: `Não consegui ler as tarefas do Google: ${textoDaFalha(achada.motivo)}.` };
     if (!achada.tarefa) return { handled: true, text: achada.varias ? `Achei mais de uma tarefa pendente com "${pedido.titulo}"; diga o nome completo.` : `Não achei tarefa pendente com "${pedido.titulo}" no Google.` };
     const t = achada.tarefa;
-    return propor(uid, [{ toolId: 'google.tarefas.concluir', params: { tarefaId: t.id, titulo: t.titulo, lista: '@default' }, linha: `**${t.titulo}** (lista principal) → concluída`, feito: `concluí a tarefa "${t.titulo}"`, naoFeito: `concluí a tarefa "${t.titulo}"` }], 'Vou marcar como concluída esta tarefa do Google:');
+    return propor(uid, [{ toolId: 'google.tarefas.concluir', params: { tarefaId: t.id, titulo: t.titulo, lista: '@default' }, linha: `**${t.titulo}** (lista principal) → concluída`, feito: `concluí a tarefa "${t.titulo}"`, naoFeito: `concluí a tarefa "${t.titulo}"` }], 'Vou marcar como concluída esta tarefa do Google:', canal);
   }
 
   return { rotear, pendente: (userId) => pendentes.has(String(userId)), descartar };
@@ -206,11 +216,11 @@ export async function assistenteDoProcesso(env = process.env) {
 export function reiniciarAssistenteParaTeste() { doProcesso = null; }
 
 /** Ponto de uso do routeReminders: com a chave off devolve { handled: false } NA HORA, sem carregar nada. */
-export async function routeEscritaGoogle({ text, userId, isOwner, now }, { env = process.env, assistente = null } = {}) {
+export async function routeEscritaGoogle({ text, userId, isOwner, canal, now }, { env = process.env, assistente = null } = {}) {
   if (!escritaLigada(env) || !isOwner) return { handled: false };
   try {
     const a = assistente ?? (await assistenteDoProcesso(env));
-    return await a.rotear({ text, userId, isOwner, now });
+    return await a.rotear({ text, userId, isOwner, canal, now });
   } catch {
     return { handled: false };
   }

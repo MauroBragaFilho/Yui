@@ -72,7 +72,7 @@ export async function preRotaDoApp({ ctx, message, histories }, {
     if (parseListRequest(message)) return falha('listas', err, FALHA_LISTAS);
   }
   try {
-    const lembretes = await routeReminders({ text: message, userId }, { store: reminderStore(), env, report, audit, aoMudar });
+    const lembretes = await routeReminders({ text: message, userId, canal: 'api' }, { store: reminderStore(), env, report, audit, aoMudar });
     if (lembretes.handled) return { kind: 'lembretes', reply: lembretes.text };
   } catch (err) {
     if (parseReminderRequest(message)) return falha('lembretes', err, FALHA_LEMBRETES);
