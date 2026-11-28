@@ -422,7 +422,7 @@ try {
 
   await test('sair: a mesma saída da conversa, com confirmação na tela (o servidor não exige), auditoria; sair de novo diz que não está em live', async () => {
     const r = await api('POST', '/v1/admin/live/sair');
-    assert.deepEqual([r.status, r.json.ok, r.json.texto], [200, true, 'Saí da live.']);
+    assert.deepEqual([r.status, r.json.ok, r.json.texto], [200, true, 'Saí da live. Mandei um tchau no chat.']);
     assert.equal((await lerLive()).ativo, false);
     assert.equal(filaDaLive.length, 0, 'o laço parou');
     const outra = await api('POST', '/v1/admin/live/sair');
@@ -437,7 +437,7 @@ try {
     const conversa = await servicoDaLive.rotear({ userId: OWNER, texto: `entra na live youtube.com/live/${VIDEO}`, canal: 'discord_dm' });
     assert.equal(painel.json.texto, conversa.text);
     assert.match(conversa.text, /a cada 15 s/);
-    assert.equal((await servicoDaLive.rotear({ userId: OWNER, texto: 'sai da live', canal: 'discord_dm' })).text, 'Saí da live.');
+    assert.equal((await servicoDaLive.rotear({ userId: OWNER, texto: 'sai da live', canal: 'discord_dm' })).text, 'Saí da live. Mandei um tchau no chat.');
   });
 
   await test('sem a autorização do canal da Yui: a mesma recusa do serviço, sem tocar no YouTube', async () => {
