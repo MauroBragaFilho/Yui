@@ -44,6 +44,16 @@ export function reautorizacaoPeloPainelLigada(env = process.env) {
   return String(env?.YUI_GOOGLE_REAUTORIZAR_PAINEL ?? '').trim().toLowerCase() === 'true';
 }
 
+/**
+ * Fase 4: ESCRITA na Agenda e nas Tarefas (YUI_GOOGLE_ESCRITA = off (padrão) | ativo). Desligada, nada muda: nenhuma ferramenta de escrita roda e a reautorização
+ * pelo painel continua pedindo só leitura. Ativa: a reautorização pede também calendar.events e tasks (nunca o Gmail) e os pedidos "coloca na agenda..." viram
+ * propostas com confirmação vinculada. Lida a cada uso.
+ */
+export function modoDeEscrita(env = process.env) {
+  return String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo' ? 'ativo' : 'off';
+}
+export const escritaLigada = (env = process.env) => modoDeEscrita(env) === 'ativo';
+
 /** O caminho do arquivo da autorização. */
 export function arquivoDoToken(env = process.env) {
   const configurado = String(env?.YUI_GOOGLE_TOKEN_ARQUIVO ?? '').trim();

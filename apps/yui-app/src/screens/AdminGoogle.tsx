@@ -8,7 +8,7 @@ import { Button, Card, FieldLabel } from '../components/ui.tsx';
 import type { TomDaConta } from '../contasLogic.ts';
 import {
   ENDERECO_DO_RETORNO, INSTRUCOES_DA_REAUTORIZACAO, TEXTO_GMAIL_NO_SCRIPT, confirmacaoDeInicio, podeReautorizar, resultadoDoInicio, resultadoDoRetorno, validarEnderecoColado,
-  type LinkDaReautorizacao,
+  rotuloDoBotao, textoDaEscrita, type LinkDaReautorizacao,
 } from '../googleLogic.ts';
 import { colors, radius, spacing } from '../theme.ts';
 
@@ -117,7 +117,8 @@ export function ReautorizarGoogle({ client }: { client: YuiClient }) {
       <Text style={styles.cardTitle}>Reautorizar o Google</Text>
       <Text style={styles.hint}>Renova a autorização da Agenda e das Tarefas sem o script e sem reiniciar. Só funciona com a autorização já feita uma vez pelo script.</Text>
       {gmail ? <Text style={styles.hint}>{TEXTO_GMAIL_NO_SCRIPT}</Text> : null}
-      <Button testID="google-reautorizar" label="Reautorizar o Google" variant="ghost" compact onPress={comecar} loading={enviando === 'inicio' && !chave} disabled={enviando !== null || chave !== null} />
+      {textoDaEscrita(google) ? <Text testID="google-escrita" style={styles.hint}>{textoDaEscrita(google)!.texto}</Text> : null}
+      <Button testID="google-reautorizar" label={rotuloDoBotao(google)} variant="ghost" compact onPress={comecar} loading={enviando === 'inicio' && !chave} disabled={enviando !== null || chave !== null} />
       {chave ? (
         <ChaveDaDm
           testID="google-chave"

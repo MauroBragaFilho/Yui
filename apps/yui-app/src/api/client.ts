@@ -276,6 +276,8 @@ export interface GoogleView {
   renovacoes: number;
   /** Entrega F (item 14): o botão "Reautorizar o Google" vale (YUI_GOOGLE_REAUTORIZAR_PAINEL). Servidor antigo não manda: só o script. */
   reautorizarPeloPainel?: boolean;
+  /** Fase 4 (YUI_GOOGLE_ESCRITA): a escrita na Agenda e nas Tarefas (chave e escopos). Servidor antigo não manda. */
+  escrita?: { modo: 'off' | 'ativo' | string; agenda?: boolean; tarefas?: boolean; liberada?: boolean; precisaReconectar?: boolean } | null;
 }
 // ── Lacunas do painel, entrega F, item 14 (só o dono): reautorizar o Google pelo painel. Nunca token, código, segredo nem corpo de resposta do Google. ──
 /** O início: só o link de consentimento (e até quando vale), ou um código fixo (sem arquivo de autorização: a primeira vez é pelo script). */

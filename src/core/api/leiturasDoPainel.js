@@ -128,7 +128,18 @@ export function vistaDoGoogle(bruto) {
     renovacoes: ligado ? inteiro(b.renovacoes) : 0,
     // Entrega F, item 14: a tela pode mostrar "Reautorizar o Google" (YUI_GOOGLE_REAUTORIZAR_PAINEL). O servidor ainda confere tudo de novo no pedido.
     reautorizarPeloPainel: b.painel === true,
+    // Fase 4 (YUI_GOOGLE_ESCRITA): a escrita está ligada pela chave e a autorização guardada a permite? Sem a chave: só { modo: 'off' } (a tela não mostra nada novo).
+    escrita: vistaDaEscrita(b, conectado),
   };
+}
+
+/** `b.escrita`: { modo, agenda, tarefas } montado pela leitura (os escopos conferidos no endpoints.js); aqui só booleanos. */
+function vistaDaEscrita(b, conectado) {
+  const e = obj(b.escrita);
+  if (e.modo !== 'ativo') return { modo: 'off' };
+  const agenda = conectado && e.agenda === true;
+  const tarefas = conectado && e.tarefas === true;
+  return { modo: 'ativo', agenda, tarefas, liberada: agenda && tarefas, precisaReconectar: !(agenda && tarefas) };
 }
 
 // ── Planos ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -566,9 +577,13 @@ export function criarLeiturasPadrao({ env = process.env, raizesDasSkills = null 
       const { googleLigado, reautorizacaoPeloPainelLigada } = await import('../../integrations/google/config.js');
       // `painel` (entrega F, item 14): a tela mostra o botão "Reautorizar o Google" (YUI_GOOGLE_REAUTORIZAR_PAINEL; não depende de YUI_GOOGLE).
       const painel = reautorizacaoPeloPainelLigada(env);
-      if (!googleLigado(env)) return { ligado: false, painel };
+      const { modoDeEscrita } = await import('../../integrations/google/config.js');
+      const modo = modoDeEscrita(env);
+      if (!googleLigado(env)) return { ligado: false, painel, escrita: { modo } };
       const { googleDoProcesso } = await import('../../integrations/google/index.js');
-      return { ...googleDoProcesso(env).estado(), painel };
+      const { temEscopoDeEscrita } = await import('../../integrations/google/endpoints.js');
+      const est = googleDoProcesso(env).estado();
+      return { ...est, painel, escrita: { modo, agenda: temEscopoDeEscrita(est.escopos, 'agenda'), tarefas: temEscopoDeEscrita(est.escopos, 'tarefas') } };
     },
     async planos() {
       const { planosLigados, planosAuto, planosPeloPainel } = await import('../planos/pedido.js');

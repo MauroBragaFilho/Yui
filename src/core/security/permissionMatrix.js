@@ -125,6 +125,7 @@ const ROWS = [
   ['live.chat_send', false, 'AAADD', true],        // a Yui falar no chat da live do YouTube (classe 4): só por pedido do dono
   ['agent.chat', false, 'AADDD', true],            // chat do Agent pela API (as ferramentas dele têm linhas próprias)
   ['mcp.bridge', true, 'CDDDD', true],             // ponte MCP (classe 6): só no PC, com aprovação crítica
+  ['google.write', false, 'SSSDD', true],          // Fase 4: escrever na Agenda e nas Tarefas do Google (classe 4, ação externa como live.chat_send): só o dono, sempre com confirmação
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

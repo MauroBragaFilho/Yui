@@ -109,6 +109,7 @@ export function gravadorEmArquivo({ env = process.env } = {}) {
 export function criarFachada({
   env = process.env, registro = null, engine = null, interpretar = interpretadorPadrao, executar = null, gravar = null,
   execucaoLiberada = false, agora = () => Date.now(), agendar = (fn) => setImmediate(fn), idem = createIdemCache({ max: 1000, ttlMs: 10 * 60_000 }),
+  aprovacoes = null,
 } = {}) {
   const reg = () => registro ?? registroPadrao();
   const motor = () => engine ?? getPolicyEngine();
@@ -148,12 +149,23 @@ export function criarFachada({
         ? avaliarSeguranca(ctx, { toolId: intencao.id, params: entrada.params }, { registro: reg(), engine: motor() })
         : { decision: 'deny', reason: `nada a executar (${interp.status})`, toolId: null, policyVersion: POLITICA_DA_FACHADA };
       let executou = false; let resultado = null; let erro = null;
-      if (modo === 'ativo' && execucaoLiberada && dec.decision === 'allow' && typeof executar === 'function') {
+      // Fase 4: decisão "confirm" + autorização VINCULADA (approvalManager) aprovada pelo dono = pode executar, uma vez. O consume confere de novo a ação, o hash
+      // dos parâmetros e a versão da ferramenta: qualquer campo diferente do que foi aprovado cancela o ticket. Sem `aprovacoes` (o padrão) nada muda.
+      let aprovacao = null;
+      const execucaoPossivel = modo === 'ativo' && execucaoLiberada && typeof executar === 'function';
+      if (execucaoPossivel && dec.decision === 'confirm' && entrada.aprovacaoId && aprovacoes && typeof aprovacoes.consume === 'function') {
+        const def = reg().consultar(dec.toolId);
+        let c;
+        try { c = aprovacoes.consume(String(entrada.aprovacaoId), { action: dec.toolId, params: entrada.params ?? {}, toolVersion: def?.version }); } catch { c = { ok: false, reason: 'falha ao conferir a aprovação' }; }
+        aprovacao = c.ok ? 'consumida' : String(c.reason ?? 'sem aprovação válida');
+      }
+      if (execucaoPossivel && (dec.decision === 'allow' || aprovacao === 'consumida')) {
         try { resultado = await executar(reg().consultar(dec.toolId), entrada.params ?? {}, ctx); executou = true; } catch (e) { erro = String(e?.code ?? 'ERRO'); }
       }
       await gravarLinha(linhaDeRegistro(ctx, entrada, interp, dec, { modo, executou, ms: agora() - inicio, erro }));
       // o cache de idempotência do canal guarda só { ok: true, payload } (erro de execução não fica guardado: a próxima tentativa decide de novo)
-      const payload = { decisao: dec.decision, motivo: dec.reason, toolId: dec.toolId ?? null, riskClass: dec.riskClass ?? null, interpretacao: interp.status, executou, resultado, ...(dec.requiredApproval ? { aprovacao: dec.requiredApproval } : {}) };
+      if (aprovacao === 'consumida' && executou) { try { aprovacoes.enacted?.(String(entrada.aprovacaoId), { executionTimeMs: agora() - inicio, exitCode: resultado?.ok === false ? 1 : 0 }); } catch { /* */ } }
+      const payload = { decisao: dec.decision, motivo: dec.reason, toolId: dec.toolId ?? null, riskClass: dec.riskClass ?? null, interpretacao: interp.status, executou, resultado, ...(dec.requiredApproval ? { aprovacao: dec.requiredApproval } : {}), ...(aprovacao ? { autorizacao: aprovacao } : {}) };
       return erro ? { ok: false, payload } : { ok: true, payload };
     });
     try { return { ...(await promise).payload, replay }; } catch { return { decisao: 'deny', motivo: 'falha interna da fachada', executou: false, replay }; }
@@ -176,7 +188,22 @@ export function criarFachada({
     } catch { return false; }
   }
 
-  return { conduzir, sombra, modo: () => modoDaFachada(env), avaliar: (ctx, pedido) => avaliarSeguranca(ctx, pedido, { registro: reg(), engine: motor() }) };
+  /**
+   * Fase 4: abre a autorização VINCULADA de uma ferramenta que a Security manda confirmar (versão da ferramenta, hash dos parâmetros, uso único; o TTL das
+   * classes 3-4 é o do approvalManager, 10 min). Devolve { ok: true, ticket } ou { ok: false, decisao, motivo } (negada, ou permitida sem confirmação).
+   */
+  function pedirAutorizacao(ctx, { toolId, params, resumo = '', previa = '', sessionId = null } = {}) {
+    if (!aprovacoes || typeof aprovacoes.request !== 'function') return { ok: false, decisao: 'deny', motivo: 'sem gerenciador de aprovações' };
+    const dec = avaliarSeguranca(ctx, { toolId, params }, { registro: reg(), engine: motor() });
+    if (dec.decision !== 'confirm') return { ok: false, decisao: dec.decision, motivo: dec.reason };
+    const ticket = aprovacoes.request({
+      action: dec.toolId, params: params ?? {}, level: dec.estado === POLICY_STATES.CRITICAL ? 'CRITICAL' : 'ASK', riskClass: dec.riskClass, toolVersion: dec.toolVersion, maxUses: 1,
+      requester: { userId: ctx.principal.id, role: String(ctx.principal.type).toUpperCase() }, origin: origemDoMotor(ctx), sessionId, canonicalTarget: dec.toolId, summary: resumo, preview: previa,
+    });
+    return { ok: true, ticket };
+  }
+
+  return { conduzir, sombra, pedirAutorizacao, modo: () => modoDaFachada(env), avaliar: (ctx, pedido) => avaliarSeguranca(ctx, pedido, { registro: reg(), engine: motor() }) };
 }
 
 let compartilhada = null;

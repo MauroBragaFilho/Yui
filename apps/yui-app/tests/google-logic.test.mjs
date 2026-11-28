@@ -8,8 +8,22 @@ import path from 'node:path';
 import { ApiError, createClient } from '../src/api/client.ts';
 import {
   ENDERECO_DO_RETORNO, INSTRUCOES_DA_REAUTORIZACAO, PORTA_DO_RETORNO, TEXTO_ENDERECO_ERRADO, TEXTO_GMAIL_NO_SCRIPT, TEXTO_SEM_ENDERECO, confirmacaoDeInicio, podeReautorizar,
-  resultadoDoInicio, resultadoDoRetorno, validarEnderecoColado,
+  resultadoDoInicio, resultadoDoRetorno, validarEnderecoColado, escritaAtiva, textoDaEscrita, rotuloDoBotao,
 } from '../src/googleLogic.ts';
+
+test('fase 4: a escrita do Google na tela (chave off = nada muda; ativa = estado e "Reconectar com escrita")', () => {
+  assert.equal(textoDaEscrita({ reautorizarPeloPainel: true }), null);
+  assert.equal(textoDaEscrita({ escrita: { modo: 'off' } }), null);
+  assert.equal(rotuloDoBotao({ escrita: { modo: 'off' } }), 'Reautorizar o Google');
+  assert.equal(escritaAtiva({ escrita: { modo: 'ativo' } }), true);
+  const falta = textoDaEscrita({ escrita: { modo: 'ativo', agenda: false, tarefas: true, liberada: false } });
+  assert.equal(falta.tom, 'atencao'); assert.match(falta.texto, /a Agenda: reconecte/); assert.match(falta.texto, /Gmail nunca/);
+  assert.equal(rotuloDoBotao({ escrita: { modo: 'ativo', liberada: false } }), 'Reconectar com escrita');
+  const ok = textoDaEscrita({ escrita: { modo: 'ativo', agenda: true, tarefas: true, liberada: true } });
+  assert.equal(ok.tom, 'ok'); assert.equal(rotuloDoBotao({ escrita: { modo: 'ativo', liberada: true } }), 'Reautorizar o Google');
+  assert.match(confirmacaoDeInicio({ escrita: { modo: 'ativo' } }).mensagem, /permissão de escrita/);
+  assert.match(confirmacaoDeInicio({}).mensagem, /somente leitura/);
+});
 
 const AGORA = new Date(2026, 10, 27, 15, 0, 0);
 const iso = (ms) => new Date(ms).toISOString();
