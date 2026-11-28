@@ -161,4 +161,33 @@ await test('modo somente leitura da Yui (YUI_READ_ONLY, padrão true): escrita/M
   } finally { process.env.YUI_READ_ONLY = 'false'; }
 });
 
+await test('revisão de segurança: bash de inspeção não altera nem lê fora do projeto', () => {
+  for (const cmd of ['git branch -D main', 'git branch -f x', 'git branch -m a b', 'git diff --no-index C:/Users/mauri/.ssh/id_ed25519 nul',
+    'ls C:/Users/mauri/AppData', 'ls /etc', 'ls ../..', 'git show HEAD:.env', 'git diff --ext-diff', 'git log --output=x', 'dir .env', 'ls E:foo']) {
+    assert.equal(dk.bashDeInspecao(cmd), false, cmd);
+  }
+  for (const cmd of ['git status', 'git branch', 'git diff', 'git log -5', 'ls src', 'pwd']) assert.equal(dk.bashDeInspecao(cmd), true, cmd);
+});
+
+await test('revisão de segurança: streams NTFS e caminho relativo a outro drive são negados', () => {
+  const op = { cwd: PROJETO, env: envAtivo, raiz: 'D:/Projetos/Yui' };
+  assert.equal(dk.conferirCaminho(`${PROJETO}/.env::$DATA`, op).ok, false);
+  assert.equal(dk.conferirCaminho(`${PROJETO}/a.txt:oculto`, op).ok, false);
+  assert.equal(dk.conferirCaminho('E:foo', op).ok, false);
+  assert.equal(dk.normalizarCaminho('E:foo', PROJETO), null);
+  assert.equal(dk.conferirCaminho('a.txt', op).ok, true);
+});
+
+await test('revisão de segurança: nome desktop.* do cliente é negado; Glob/Grep não saem do projeto', () => {
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {} });
+  const dono = { userId: '111', role: 'OWNER' };
+  assert.equal(dk.ferramentaDoRegistro('desktop.bash_inspecao', { command: 'rm -rf /' }), null);
+  assert.equal(dk.ferramentaDoRegistro('desktop.read'), null);
+  assert.equal(a.autorizar(dono, chamada('desktop.bash_inspecao', { command: 'rm -rf /' })).decisao, 'deny');
+  for (const pattern of ['../../**/*', 'C:/Users/**/*', '/etc/*']) assert.equal(a.autorizar(dono, chamada('Glob', { pattern })).decisao, 'deny', pattern);
+  assert.equal(a.autorizar(dono, chamada('Grep', { pattern: 'x', glob: '../**/*.js' })).decisao, 'deny');
+  assert.equal(a.autorizar(dono, chamada('Glob', { pattern: 'src/**/*.js' })).decisao, 'allow');
+  assert.equal(a.autorizar(dono, chamada('Grep', { pattern: 'a:b' })).decisao, 'allow');
+});
+
 console.log(`\n${passed} testes passaram.`);

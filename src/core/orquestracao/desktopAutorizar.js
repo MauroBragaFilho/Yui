@@ -20,6 +20,9 @@ export function desktopLigado(env = process.env) {
 export function normalizarCaminho(p, base = null) {
   if (typeof p !== 'string' || !p.trim() || p.includes('\0')) return null;
   let s = p.trim().replace(/\\/g, '/');
+  // ':' só vale como letra de drive seguida de '/'. Nega 'E:foo' (relativo a outro drive) e streams do NTFS ('.env::$DATA').
+  if (/^[a-z]:(?!\/)/i.test(s)) return null;
+  if (s.slice(/^[a-z]:\//i.test(s) ? 2 : 0).includes(':')) return null;
   const absoluto = /^[a-z]:\//i.test(s) || s.startsWith('/');
   if (!absoluto) {
     if (!base) return null;
@@ -66,18 +69,30 @@ const INSPECAO = [
   /^git (status|diff|log|branch|show)( [-\w./=:@]+)*$/i,
   /^(ls|dir|pwd)( [-\w./:]+)*$/i,
 ];
+// Opções proibidas: gravam arquivo, leem fora do repositório ou rodam programa externo.
+const OPCAO_PROIBIDA = /^(-o|--output|--no-index|--ext-diff|--textconv|--exec|-c)(=|$)/i;
 export function bashDeInspecao(comando) {
   const c = String(comando ?? '').trim().replace(/\s+/g, ' ');
   if (!c || c.length > 300 || METACARACTERES.test(c)) return false;
-  if (/(^| )(-o|--output)( |=|$)/i.test(c)) return false; // git diff --output grava arquivo
-  return INSPECAO.some((r) => r.test(c));
+  if (!INSPECAO.some((r) => r.test(c))) return false;
+  const partes = c.split(' ');
+  const git = /^git$/i.test(partes[0]);
+  const args = partes.slice(git ? 2 : 1);
+  // git branch só lista: sem argumentos (com argumentos cria, apaga, renomeia ou força).
+  if (git && /^branch$/i.test(partes[1]) && args.length) return false;
+  for (const a of args) {
+    if (OPCAO_PROIBIDA.test(a)) return false;
+    // Nenhum argumento sai do projeto: nada de caminho absoluto, '..', ':' (drive, stream NTFS, rev:caminho) nem segredo.
+    if (a.startsWith('/') || a.includes(':') || a.split(/[/=]/).includes('..') || SEGREDO.test(a.replace(/^[^=]*=/, ''))) return false;
+  }
+  return true;
 }
 
 /** O nome da ferramenta do PI -> a ferramenta do registro (desktop.*). Desconhecida = null (deny). */
 export function ferramentaDoRegistro(nome, parametros = {}) {
   const n = String(nome ?? '').trim();
   const l = n.toLowerCase();
-  if (l.startsWith('desktop.')) return l === 'desktop.bash' && bashDeInspecao(parametros?.command ?? parametros?.comando) ? 'desktop.bash_inspecao' : l;
+  // Só o nome real da ferramenta do PI conta: nomes 'desktop.*' vindos do cliente caem em null (deny), não escolhem a própria classe.
   if (['read', 'glob', 'grep', 'ls', 'list', 'notebookread'].includes(l)) return 'desktop.read';
   if (l === 'write') return 'desktop.write';
   if (['edit', 'multiedit', 'notebookedit'].includes(l)) return 'desktop.edit';
@@ -141,7 +156,14 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       if (!r.ok) return { decisao: 'deny', toolId, motivo: r.motivo };
     }
     // Padrões do Grep/Glob podem citar segredos sem ser caminho.
-    for (const k of ['pattern', 'glob', 'include']) if (typeof parametros[k] === 'string' && SEGREDO.test(parametros[k].replace(/\\/g, '/'))) return { decisao: 'deny', toolId, motivo: 'busca por segredo ou credencial' };
+    // E não podem sair do projeto (glob/include e o pattern do Glob são caminhos): nada de caminho absoluto, ':' nem '..'.
+    const ehGlob = c.ferramenta.trim().toLowerCase() === 'glob';
+    for (const k of ['pattern', 'glob', 'include']) {
+      if (typeof parametros[k] !== 'string') continue;
+      const v = parametros[k].replace(/\\/g, '/');
+      if (SEGREDO.test(v)) return { decisao: 'deny', toolId, motivo: 'busca por segredo ou credencial' };
+      if ((k !== 'pattern' || ehGlob) && (v.startsWith('/') || v.includes(':') || v.split('/').includes('..'))) return { decisao: 'deny', toolId, motivo: 'padrão de busca fora do projeto' };
+    }
 
     const dec = avaliarSeguranca(contextoDoDesktop(ctx, { agora: agora() }), { toolId }, { registro: registro ?? registroPadrao() });
     if (dec.decision === 'allow') return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: dec.reason };
