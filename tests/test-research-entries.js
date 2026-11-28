@@ -24,6 +24,7 @@ Object.assign(process.env, {
   DATABASE_DIR: tmp,
   YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'),
   YUI_OWNER_ID: '111',
+  REQUIRE_TOS: 'false', // o prefixo agora exige o aceite dos Termos de Uso do servidor; este teste é da pesquisa, não dos termos (test-leftovers-final/test-discord-guard cobrem o gate)
   YUI_PRIVATE_CHANNEL_IDS: 'priv1',
   YUI_MEMORY_ENABLED: 'true',
   YUI_ALERTS: 'false',
@@ -1300,8 +1301,9 @@ await test('manager.js e server.js: sem console.*, sem texto de usuário no log,
 });
 await test('o texto de nenhum arquivo do pacote mudou de fim de linha: ask.js, manager.js e server.js continuam LF puro', () => {
   for (const rel of ['src/discord/commands/ask.js', 'src/core/ai/manager.js', 'src/core/api/server.js']) {
-    const b = fs.readFileSync(path.join(repoRoot, rel));
-    assert.ok(!b.includes(13), `${rel} tem CR`);
+    const t = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+    // LF puro, ou CRLF inteiro quando o checkout converteu (core.autocrlf=true no Windows): o defeito é o arquivo MISTO ou com CR solto
+    assert.ok(!/\r(?!\n)/.test(t) && !(t.includes('\r\n') && /(?<!\r)\n/.test(t)), `${rel} tem fim de linha misto ou CR solto`);
   }
 });
 await test('exports usados pelos outros pacotes continuam: runResearchFor, isToolDisabled, stripThinking, isSystemReply (llmHandler)', () => {

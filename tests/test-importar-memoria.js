@@ -6,6 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
+import { criarBloqueioTemporario } from './helpers/bloqueioExternoTeste.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-importar-memoria-'));
 process.env.DATABASE_DIR = tmp;
@@ -28,6 +29,10 @@ const MEMBER = 'member-token-segredo-0123456789';
 const server = createApiServer({ tokens: parseTokens(`${MEMBER}=222,${OWNER}=111`) }); // o token de membro vem PRIMEIRO de propósito
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
+// O script roda como processo FILHO sob o bloqueio de integração externa: só alcança a API que este teste abriu no loopback (e a porta 1, fechada de propósito, do último caso)
+const bloqueio = criarBloqueioTemporario({ teste: 'test:importarmemoria' });
+bloqueio.portaDoTeste(server.address().port);
+bloqueio.portaDoTeste(1);
 const call = async (token, method, route) => {
   const res = await fetch(base + route, { method, headers: { Authorization: `Bearer ${token}` } });
   return { status: res.status, json: await res.json().catch(() => null) };
@@ -45,7 +50,7 @@ const loteFile = path.join(tmp, 'lote.json');
 fs.writeFileSync(loteFile, JSON.stringify(lote));
 // ASSÍNCRONO de propósito: a API do teste roda NESTE processo, e uma chamada síncrona travaria o servidor enquanto o script espera a resposta dele.
 const executar = (args) => new Promise((resolve) => {
-  const filho = spawn(process.execPath, ['scripts/importar-memoria-yui.mjs', ...args], { cwd: path.resolve(import.meta.dirname, '..'), windowsHide: true });
+  const filho = spawn(process.execPath, [...bloqueio.argv, 'scripts/importar-memoria-yui.mjs', ...args], { cwd: path.resolve(import.meta.dirname, '..'), windowsHide: true, env: { ...process.env, NODE_ENV: 'test', ...bloqueio.env('importar-memoria') } });
   let stdout = '';
   let stderr = '';
   filho.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
@@ -143,5 +148,6 @@ await test('erros claros e sem vazar token: lote inválido, tipo inválido, toke
 
 await new Promise((r) => server.close(r));
 fs.rmSync(tmp, { recursive: true, force: true });
+bloqueio.fechar('importarmemoria');
 console.log(`\n${passed} testes OK`);
 process.exit(0);

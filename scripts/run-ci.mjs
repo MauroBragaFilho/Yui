@@ -191,13 +191,31 @@ export const SUITES = [
   'test:painelgoogle',
   'test:painelescritas',
   'test:painelconfirmacao',
+  // CI COMPLETA (28/11/2026): as suítes offline que existiam no package.json mas nunca entraram aqui. Os que acessam serviços, voz, áudio ou programas de verdade
+  // continuam FORA, no registro tests/externos.json (npm run test:externos); o que ficou de fora e o motivo estão em README_TESTES.md ("Fora do CI e por quê").
+  // Pesquisa na web, limites de texto e de entrada: o agente de pesquisa, a fila, as entradas (/yui, +yui, app), os prompts e a lista de mods (Modrinth gravado). Sem rede.
+  'test:searchintent', 'test:research', 'test:researchqueue', 'test:researchentries', 'test:researchfixes', 'test:researchfixesqueue', 'test:llmprompts', 'test:leftoversfinal', 'test:modlist',
+  'test:searchlimits', 'test:llmlimits', 'test:embedlimits', 'test:uploadlimit', 'test:inputlimits', 'test:longreplylimits', 'test:interactionlimits', 'test:textinputs', 'test:http413',
+  'test:embedpanels', 'test:embedpublish', 'test:audiofit', 'test:longreply', 'test:lists', 'test:dbatomic', 'test:docssync',
+  // TTS: motor, saída, provedores (Azure e Edge com dublês) e o lado da IA (test:tts-ia). Os que abrem a voz do Windows, o ffprobe ou processos filhos de TTS ficam nos externos.
+  'test:tts-engine', 'test:tts-output', 'test:tts-azure', 'test:tts-edge', 'test:tts-ia',
+  // GTA Online, rádio, vídeo e mídia: leitores, notícias, tradução e o semanal do Reddit com a resposta gravada (RSS e navegador falsos). Sem rede.
+  'test:vision', 'test:gtachat', 'test:gtabase', 'test:gtacars', 'test:ask-gtacars', 'test:radiochat', 'test:translate', 'test:newswirepick', 'test:social',
+  'test:weekly-reddit', 'test:voicerobust', 'test:youtubeengine', 'test:youtubelive', 'test:binaries-spotdl',
+  // Operação: ponte do BDS (BDS de mentira), backup para fora do PC, importação de memória, pendências da integração, reconexão do Discord e bootstrap limpo.
+  'test:bdsproxy', 'test:backupoffsite', 'test:importarmemoria', 'test:pendencias', 'test:discordreconnect', 'test:cleanbootstrap',
+  // Scripts do PowerShell (Windows): as decisões do supervisor, a troca atômica do painel e o atualizador no modo dois processos (código em pasta temporária, token falso).
+  'test:supervisor', 'test:atualizarpainel', 'test:atualizador',
 ];
 
 function argvOf(command) {
   const parts = command.trim().split(/\s+/);
-  if (parts[0] !== 'node') throw new Error(`só scripts "node ..." são aceitos: ${command}`);
+  if (parts[0] !== 'node' && parts[0] !== 'powershell') throw new Error(`só scripts "node ..." ou "powershell ..." são aceitos: ${command}`);
   return parts.slice(1).map((p) => p.replace(/^"|"$/g, ''));
 }
+
+/** Suítes que, sozinhas, passam de 2 min (as esperas reais da fila de pesquisa): prazo maior que os 180 s de todas as outras, para não falharem numa máquina carregada. */
+const PRAZO_MS = { 'test:researchqueue': 360_000 };
 
 const filter = process.argv[2] ?? '';
 const results = [];
@@ -209,6 +227,8 @@ for (const name of SUITES) {
   // Como esta suíte roda: com o bloqueio dela mesma (proprio), SOB o bloqueio que o CI abre (envolvida) ou declarada no registro (veja o topo)
   const como = classificarSuite(name, { scripts, registro, raiz: root });
   let argv = argvOf(scripts[name]);
+  // Scripts do PowerShell (Windows PowerShell 5.1, do próprio sistema): o bloqueio por --import é do Node e não se aplica; o modo vem do registro (declarada) ou do próprio .ps1 (proprio)
+  const programa = scripts[name].trim().startsWith('powershell') ? 'powershell.exe' : process.execPath;
   let envExtra = {};
   let bloqueio = null;
   let pastaBloqueio = null;
@@ -218,7 +238,7 @@ for (const name of SUITES) {
     argv = [...bloqueio.argv, ...argv];
     envExtra = { NODE_ENV: 'test', ...bloqueio.env(name) };
   }
-  const r = spawnSync(process.execPath, argv, { cwd: root, encoding: 'utf8', timeout: 180_000, env: { ...process.env, NO_COLOR: '1', ...envExtra } });
+  const r = spawnSync(programa, argv, { cwd: root, encoding: 'utf8', timeout: PRAZO_MS[name] ?? 180_000, env: { ...process.env, NO_COLOR: '1', ...envExtra } });
   const tentativas = bloqueio ? bloqueio.lista() : [];
   const usosDasExcecoes = bloqueio ? bloqueio.resumo() : [];
   if (pastaBloqueio) { try { fs.rmSync(pastaBloqueio, { recursive: true, force: true, maxRetries: 3 }); } catch { /* sobra em %TEMP%: inofensiva */ } }

@@ -94,7 +94,12 @@ try {
 
   await test('a declaração do semBloqueio vale no código: os arquivos de tests/dev (rodados pelo `node --test`) não abrem processo, worker nem rede externa (só o servidor local, no loopback, que o próprio teste abre)', () => {
     const declaradas = [...classes].filter(([, c]) => c.modo === 'declarada').map(([n]) => n);
-    assert.deepEqual(declaradas, ['test:dev']);
+    assert.deepEqual(declaradas, ['test:dev', 'test:supervisor', 'test:atualizarpainel']);
+    // os dois .ps1 declarados só chamam funções puras: nenhum processo do Node, nenhuma rede e nada de git
+    for (const f of ['test-supervisor.ps1', 'test-atualizar-painel.ps1']) {
+      const ps = fs.readFileSync(path.join(RAIZ, 'tests', f), 'utf8').replace(/#.*$/gm, ''); // sem os comentários
+      assert.ok(!/Start-Process|Invoke-WebRequest|Invoke-RestMethod|\bnode(?:\.exe)?\s|\bgit(?:\.exe)?\s|Start-ScheduledTask|New-NetFirewallRule/i.test(ps), `tests/${f} abre processo, usa rede ou toca em git/tarefa`);
+    }
     const arquivos = fs.readdirSync(path.join(RAIZ, 'tests', 'dev')).filter((f) => /\.test\.js$/.test(f));
     // 27/11/2026: agent.test.js e dev-core.test.js saíram com os restos da aba Código; ficam os 3 das tarefas do Yui Dev (Fase 4).
     assert.ok(arquivos.length >= 3, `esperava ao menos 3 arquivos em tests/dev, achei ${arquivos.length}`);

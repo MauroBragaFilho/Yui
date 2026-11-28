@@ -10,9 +10,11 @@ import path from 'node:path';
 import { register } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { criarBloqueioTemporario } from './helpers/bloqueioExternoTeste.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-pendencias-'));
+const bloqueioFilhos = criarBloqueioTemporario({ teste: 'test:pendencias' });
 
 // ---- ambiente isolado -------------------------------------------------------------------------
 process.env.DATABASE_DIR = path.join(tmp, 'db');
@@ -641,7 +643,9 @@ await test('rodando de verdade (cwd temporário, sem YUI_AUDIT_FILE no ambiente)
     const env = { ...process.env, LOG_LEVEL: 'error' };
     delete env.YUI_AUDIT_FILE;
     delete env.DATABASE_DIR;
-    const run = spawnSync(process.execPath, [path.join(root, 'tests', `${name}.js`)], { cwd, env, encoding: 'utf8', timeout: 120000, windowsHide: true });
+    // os testes filhos sobem sob o bloqueio de integração externa (nenhum acessa serviço de fora)
+    Object.assign(env, { NODE_ENV: 'test', ...bloqueioFilhos.env(name) });
+    const run = spawnSync(process.execPath, [...bloqueioFilhos.argv, path.join(root, 'tests', `${name}.js`)], { cwd, env, encoding: 'utf8', timeout: 120000, windowsHide: true });
     assert.strictEqual(run.status, 0, `${name}: saiu com ${run.status}\n${String(run.stdout).slice(-300)}\n${String(run.stderr).slice(-300)}`);
     assert.ok(!/Assertion failed/.test(`${run.stdout}${run.stderr}`), `${name}: assertion do libuv ao sair`);
     assert.ok(!fs.existsSync(path.join(cwd, 'logs', 'core-audit.jsonl')), `${name}: gravou em logs/core-audit.jsonl`);
@@ -678,6 +682,7 @@ await test('interactionCreate/radioProviders/deezerMusicHandler/binaries/integra
 // ---- fim ---------------------------------------------------------------------------------------
 process.chdir(root); // o Windows não remove a pasta que é o diretório de trabalho
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* logs ainda abertos no Windows */ }
+try { bloqueioFilhos.fechar('pendencias'); } catch (err) { failed++; console.log(`FALHA: ${String(err?.message ?? err).split('\n')[0]}`); }
 console.log(`\n${failed === 0 ? 'ok' : 'FALHA'}: ${passed} teste(s) passaram${failed ? `, ${failed} falharam` : ''}.`);
 process.exitCode = failed === 0 ? 0 : 1;
 // Se algum módulo importado deixar um temporizador vivo, não segura o processo para sempre.

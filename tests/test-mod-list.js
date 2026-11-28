@@ -997,9 +997,9 @@ await test('ask.js (/yui e +yui) chama a Porta M ANTES da Porta A e a resposta d
   const ask = read('src/discord/commands/ask.js');
   assert.match(ask, /import \{ routeModList \} from '\.\.\/\.\.\/handlers\/modListResolver\.js';/);
   assert.ok(ask.indexOf('await routeModList(entry, deps)') > 0 && ask.indexOf('await routeModList(entry, deps)') < ask.indexOf('await routeExplicitResearch(entry, deps)'));
-  assert.match(ask, /const routed = modRouted\.handled \? modRouted : await routeExplicitResearch\(entry, deps\);/);
-  assert.equal(counts('src/discord/commands/ask.js').cr, 0, 'ask.js é LF puro');
-  assert.equal(counts('src/handlers/modListResolver.js').cr, 0, 'o resolvedor é LF puro');
+  assert.match(ask, /const routed = modRouted\.handled \|\| remoteYui \? modRouted : await routeExplicitResearch\(entry, deps\);/);
+  { const c = counts('src/discord/commands/ask.js'); assert.ok(c.cr === 0 || c.cr === c.lf, 'ask.js é LF puro (ou CRLF inteiro, se o checkout converteu: core.autocrlf)'); }
+  { const c = counts('src/handlers/modListResolver.js'); assert.ok(c.cr === 0 || c.cr === c.lf, 'o resolvedor é LF puro (ou CRLF inteiro, se o checkout converteu)'); }
   const llm = counts('src/handlers/llmHandler.js');
   assert.equal(llm.cr, llm.lf, 'llmHandler.js é CRLF puro');
 });
@@ -1030,14 +1030,13 @@ await test('o resolvedor não usa console.*, não importa llmHandler/ask/message
   assert.ok(!/execSync|spawn|exec\(/.test(src));
 });
 
-await test('persona: a regra de "anotei" agora manda trabalhar com o conteúdo da própria mensagem, sem prometer guardar, nos 5 lugares', () => {
+await test('persona: a regra de "anotei" agora manda trabalhar com o conteúdo da própria mensagem, sem prometer guardar, nos 4 lugares (a persona é única: o llmHandler não repete o texto)', () => {
   const phrase = /Se a pessoa mandar o conteúdo na própria mensagem \((?:uma )?lista, (?:um )?texto\), trabalhe com ele agora e entregue o resultado na resposta: não recuse nem prometa guardar\./;
   assert.match(read('persona/yui-publica.md'), phrase);
   const persona = read('src/core/persona.js');
   assert.equal((persona.match(new RegExp(phrase.source, 'g')) || []).length, 3, 'fallback público, perfil pessoal e perfil do assistente');
-  assert.match(read('src/handlers/llmHandler.js'), phrase);
   // continua proibindo a promessa
-  for (const f of ['persona/yui-publica.md', 'src/core/persona.js', 'src/handlers/llmHandler.js']) assert.match(read(f), /não agenda avisos nem guarda nada por conta própria/);
+  for (const f of ['persona/yui-publica.md', 'src/core/persona.js']) assert.match(read(f), /não agenda avisos nem guarda nada por conta própria/);
   assert.ok(!phrase.test('Anotei sua lista!') && longReply.promisesFutureAction('Anotei sua lista! Te mando depois.'), 'o filtro de promessas continua pegando o "anotei"');
   assert.ok(!longReply.promisesFutureAction('Se a pessoa mandar o conteúdo na própria mensagem (lista, texto), trabalhe com ele agora e entregue o resultado na resposta: não recuse nem prometa guardar.'));
 });

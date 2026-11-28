@@ -456,7 +456,7 @@ section('7. Estrutura e fim de linha dos arquivos tocados');
 await test('fins de linha preservados (CRLF puro nos CRLF, LF puro nos LF) e sem console.* novo nos módulos puros', () => {
   const eol = (rel) => { const raw = fs.readFileSync(path.join(repoRoot, rel), 'utf8'); return { crlf: (raw.match(/\r\n/g) || []).length, lf: (raw.match(/(?<!\r)\n/g) || []).length, cr: (raw.match(/\r(?!\n)/g) || []).length }; };
   for (const rel of ['src/handlers/llmHandler.js', 'src/handlers/searchManager.js', 'src/discord/longReply.js']) { const e = eol(rel); assert.ok(e.crlf > 0 && e.lf === 0 && e.cr === 0, `${rel}: ${JSON.stringify(e)}`); }
-  for (const rel of ['src/handlers/searchIntent.js', 'src/handlers/researchAgent.js', 'src/handlers/llmSafety.js', 'src/core/ai/manager.js', 'src/discord/commands/ask.js']) { const e = eol(rel); assert.ok(e.crlf === 0 && e.cr === 0, `${rel}: ${JSON.stringify(e)}`); }
+  for (const rel of ['src/handlers/searchIntent.js', 'src/handlers/researchAgent.js', 'src/handlers/llmSafety.js', 'src/core/ai/manager.js', 'src/discord/commands/ask.js']) { const e = eol(rel); assert.ok(e.cr === 0 && (e.crlf === 0 || e.lf === 0), `${rel}: ${JSON.stringify(e)}`); /* LF puro, ou CRLF inteiro quando o checkout converteu (core.autocrlf): o defeito é o arquivo MISTO */ }
   for (const rel of ['src/handlers/searchIntent.js', 'src/handlers/researchAgent.js', 'src/handlers/llmSafety.js']) assert.ok(!/\bconsole\.(?:log|warn|error)\(/.test(fs.readFileSync(path.join(repoRoot, rel), 'utf8')), rel);
 });
 
