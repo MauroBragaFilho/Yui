@@ -89,6 +89,10 @@ const TABELA = {
   googleReautorizarRetorno: ['POST', '/v1/admin/google/autorizar/retorno', [{ endereco: 'http://127.0.0.1:47615/' }], 'limite'],
   republicarGta: ['POST', '/v1/admin/gta/republicar', [{ tipo: 'diario', guildId: G, confirm: true }], 'limite'],
   removerContinuidade: ['DELETE', '/v1/admin/continuidade/1', ['1', { confirm: true }], 'idempotente'],
+  // Fase F: corrigir um item já corrigido (arquivado) é recusado; o conflito resolvido some; apagar de novo é 404
+  memoriaV2Corrigir: ['PUT', '/v1/admin/memoria-v2/1', ['1', { conteudo: 'x' }], 'idempotente'],
+  memoriaV2Apagar: ['DELETE', '/v1/admin/memoria-v2/1', ['1', { confirm: true }], 'idempotente'],
+  memoriaV2Resolver: ['POST', '/v1/admin/memoria-v2/conflitos/1', ['1', { manter: 'a' }], 'idempotente'],
   morningSend: ['POST', '/v1/admin/morning/send', [], 'freio'],
   configSet: ['PUT', '/v1/admin/config/YUI_ALERTS', ['YUI_ALERTS', 'false', true], 'idempotente'],
   configRemove: ['DELETE', '/v1/admin/config/YUI_ALERTS', ['YUI_ALERTS', true], 'idempotente'],

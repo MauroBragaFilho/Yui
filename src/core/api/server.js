@@ -410,6 +410,12 @@ export function createApiServer({
     if (m === 'GET' && p === '/v1/admin/listas') return admin.listas(ctx);
     if (m === 'GET' && p === '/v1/admin/skills') return admin.skills(ctx);
     if (m === 'GET' && p === '/v1/admin/continuidade') return admin.continuidade(ctx);
+    // Fase F (YUI_MEMORIA_V2): a memória estendida do dono e os conflitos pendentes.
+    if (m === 'GET' && p === '/v1/admin/memoria-v2') return admin.memoriaV2(ctx);
+    if (m === 'GET' && p === '/v1/admin/memoria-v2/conflitos') return admin.memoriaV2Conflitos(ctx);
+    if ((r = p.match(/^\/v1\/admin\/memoria-v2\/conflitos\/(\d{1,12})$/)) && m === 'POST') return admin.memoriaV2Resolver(ctx, r[1], await readJson(req));
+    if ((r = p.match(/^\/v1\/admin\/memoria-v2\/(\d{1,12})$/)) && m === 'PUT') return admin.memoriaV2Corrigir(ctx, r[1], await readJson(req));
+    if ((r = p.match(/^\/v1\/admin\/memoria-v2\/(\d{1,12})$/)) && m === 'DELETE') return admin.memoriaV2Apagar(ctx, r[1], await readJson(req));
     if ((r = p.match(/^\/v1\/admin\/continuidade\/(\d{1,12})$/)) && m === 'DELETE') return admin.removerContinuidade(ctx, r[1], await readJson(req));
     if (m === 'GET' && p === '/v1/admin/morning') return admin.morningPreview(ctx);
     if (m === 'POST' && p === '/v1/admin/morning/send') return admin.morningSend(ctx);

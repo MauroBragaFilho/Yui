@@ -128,7 +128,7 @@ export function isExpiredInteractionError(reason) {
 
 const ICON = { info: 'ℹ️', warn: '⚠️', error: '🚨' };
 
-export function createAlerter({ notify = null, ownerId = null, env = process.env, now = () => Date.now(), maxPerHour = 10, filtro = null } = {}) {
+export function createAlerter({ notify = null, ownerId = null, env = process.env, now = () => Date.now(), maxPerHour = 10, filtro = null, agrupador = null } = {}) {
   const last = new Map(); // chave -> quando foi avisado
   let sent = []; // horários dos avisos da última hora
   const defaultCooldown = Math.max(1, Number(env.YUI_ALERTS_COOLDOWN_MINUTES) || 30) * 60 * 1000;
@@ -165,6 +165,12 @@ export function createAlerter({ notify = null, ownerId = null, env = process.env
       audit('alert.adiado', null, { key });
       return 'adiado';
     };
+    // Fase F (YUI_AVISOS_AGRUPAR=ativo): rotina vai para o resumo periódico; exceção segue o caminho de sempre. Erro = segue.
+    if (agrupador) {
+      let r = null;
+      try { r = agrupador.receber({ chave: key, texto: text, nivel: level }); } catch { r = null; }
+      if (r?.acao === 'agrupado') return guardado();
+    }
     if (filtrar) {
       const acao = await consultar();
       if (acao === 'adiado') return guardado();

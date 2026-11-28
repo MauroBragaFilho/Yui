@@ -22,6 +22,7 @@ import { startGatewayServer } from './gateway/index.js';
 import { applyAiSettings } from './core/aiSettings.js';
 import { isChromeProfileCleanupError } from './utils/chromeProfile.js';
 import { alertOwner, configureAlerts, crashAlertKey, describeReason, firstProjectFrame, formatCrashDetail, isExpiredInteractionError, isHarmlessNetworkCrash, sendOwnerMessage } from './core/alerts.js';
+import { criarAgrupador, iniciarResumoAgrupado } from './core/avisos/agrupar.js';
 import { criarFiltroDeAvisos, criarFiltroRemoto, definirFiltroDoProcesso, iniciarDescarga } from './core/avisos/fila.js';
 import { ownerUserId } from './core/api/auth.js';
 import { jobAllowed } from './core/security/jobGuard.js';
@@ -275,7 +276,10 @@ async function bootstrap() {
   const alertOwnerId = ownerUserId();
   // Avisos na hora certa (modo ligar): com o cérebro separado a fila é dele e o bot só pergunta; no processo único é daqui.
   const avisos = SEPARADO ? criarFiltroRemoto(cerebroChannel) : criarFiltroDeAvisos({ logger });
-  configureAlerts({ ownerId: alertOwnerId, notify: async (id, text) => (await client.users.fetch(id)).send(text), filtro: avisos });
+  // Fase F: avisos agrupados (YUI_AVISOS_AGRUPAR, padrão off). No processo único o agrupador é daqui; com o cérebro separado, os avisos do bot seguem como antes.
+  const agrupador = SEPARADO ? null : criarAgrupador({ logger });
+  configureAlerts({ ownerId: alertOwnerId, notify: async (id, text) => (await client.users.fetch(id)).send(text), filtro: avisos, agrupador });
+  if (agrupador) iniciarResumoAgrupado(agrupador, { enviar: (text) => (client.isReady?.() && jobAllowed('alerts.send') ? sendOwnerMessage(text) : false) });
   if (!SEPARADO) {
     definirFiltroDoProcesso(avisos);
     iniciarDescarga(avisos, {

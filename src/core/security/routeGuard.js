@@ -43,6 +43,10 @@ const ROUTES = [
   ['DELETE', /^\/v1\/admin\/monitores\/\d+$/, 'admin.reminders_edit'], // etapa 16: cancelar um monitor de busca (mesma família dos lembretes)
   // lacunas do painel, item 12: apagar UM projeto ou decisão do dono (um item da memória PESSOAL dele, a mesma ação do DELETE /v1/memory/:id)
   ['DELETE', /^\/v1\/admin\/continuidade\/\d+$/, 'memory.forget_item'],
+  // Fase F: corrigir, apagar e resolver conflito na memória estendida do dono (a memória PESSOAL dele)
+  ['PUT', /^\/v1\/admin\/memoria-v2\/\d+$/, 'memory.write_own'],
+  ['DELETE', /^\/v1\/admin\/memoria-v2\/\d+$/, 'memory.forget_item'],
+  ['POST', /^\/v1\/admin\/memoria-v2\/conflitos\/\d+$/, 'memory.write_own'],
   // lacunas do painel, entrega E: aprovar ou recusar UM plano (item 3 v2, a mesma decidir() da DM) e entrar ou sair da live do YouTube (item 4 v2, o mesmo comando da conversa)
   ['POST', /^\/v1\/admin\/planos\/[^/]+\/decisao$/, 'admin.plan_decide'],
   // Fase E: pausar, retomar ou cancelar um objetivo/tarefa persistente (só o dono; mesma família de decidir um plano: não cria efeito novo, só para ou segue)

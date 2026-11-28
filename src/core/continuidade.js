@@ -83,6 +83,16 @@ export function descartarContinuidade(userId, interfaceId = null) {
 export function __resetContinuidadeForTests() { pendentes.clear(); }
 
 /**
+ * Fase F (memória v2): propõe ao dono uma hipótese recorrente pelo MESMO fluxo de propostas (RAM, 2 min, presa à interface, só um "sim"
+ * sozinho confirma). `confirmar`/`recusar`: funções da memória v2. Devolve false se não é o dono na conversa 1:1.
+ */
+export function proporHipotese(ctx, interfaceId, { confirmar, recusar }, now = Date.now()) {
+  if (!podeContinuidade(ctx) || typeof confirmar !== 'function') return false;
+  pendentes.set(chave(interfaceId, ctx.userId), { hipotese: true, confirmar, recusar: recusar ?? (() => {}), ate: now + VALIDADE_MS });
+  return true;
+}
+
+/**
  * Para a porta de entrada das mensagens: o que não for "sim"/"não" sozinho descarta a proposta, mesmo que a mensagem nunca chegue a
  * `rotearContinuidade` (comando por prefixo, anexo, fila recusada).
  */
@@ -121,12 +131,22 @@ async function listar(ctx, memory, type) {
  * @returns {Promise<{handled:false} | {handled:true, kind:string, text:string}>}
  */
 export async function rotearContinuidade({ text, ctx, interfaceId, memory, enabled = false, semProposta = false, env = process.env, now = Date.now() } = {}) {
-  if (!continuidadeLigada(env) || !podeContinuidade(ctx)) return NAO_TRATADO;
+  if (!podeContinuidade(ctx)) return NAO_TRATADO;
   const k = chave(interfaceId, ctx.userId);
+  const hipotese = pendentes.get(k)?.hipotese ? pendentes.get(k) : null;
+  if (!continuidadeLigada(env) && !hipotese) return NAO_TRATADO;
   const pendente = pendentes.get(k);
   pendentes.delete(k); // qualquer mensagem consome a proposta
   if (semProposta) return NAO_TRATADO;
   const dito = semAcento(limpar(text));
+  // Fase F: hipótese proposta pela memória v2 (só vira fato com o "sim"; qualquer outra mensagem descarta e ela fica como hipótese).
+  if (hipotese && now <= hipotese.ate) {
+    try {
+      if (SIM_RE.test(dito)) { await hipotese.confirmar(); return resposta('gravado', 'Certo, guardei como fato.'); }
+      if (NAO_RE.test(dito)) { await hipotese.recusar(); return resposta('descartado', 'Certo, não guardei como fato.'); }
+    } catch (_) { return resposta('erro', 'Não consegui mexer na sua memória agora. Tente de novo daqui a pouco.'); }
+  }
+  if (!continuidadeLigada(env)) return NAO_TRATADO;
   try {
     if (pendente && now <= pendente.ate) {
       if (SIM_RE.test(dito)) {
