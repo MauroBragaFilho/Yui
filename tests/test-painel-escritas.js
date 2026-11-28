@@ -82,6 +82,7 @@ const TABELA = {
   snoozeReminder: ['POST', '/v1/admin/reminders/1/snooze', ['1', { minutes: 10 }], 'freio'],
   removeMonitor: ['DELETE', '/v1/admin/monitores/1', ['1'], 'idempotente'],
   decidirPlano: ['POST', '/v1/admin/planos/abcdef12/decisao', ['abcdef12', { versao: 1, hash: 'a'.repeat(16), aprovar: false }], 'limite'],
+  acaoTarefa: ['POST', '/v1/admin/tarefas/objetivo/1/pausar', ['objetivo', '1', 'pausar'], 'idempotente'],
   pedirConfirmacao: ['POST', '/v1/admin/confirmacao/pedir', [{ acao: 'google.reautorizar' }], 'limite'], // correção C2: 10 pedidos em 15 min
   entrarNaLive: ['POST', '/v1/admin/live/entrar', [{ endereco: 'https://youtube.com/live/x' }], 'limite'],
   sairDaLive: ['POST', '/v1/admin/live/sair', [], 'sempre'],
