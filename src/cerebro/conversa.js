@@ -265,8 +265,8 @@ export function createChatBrain(deps = {}) {
   const lerLembretes = deps.lembretesLeitura ?? (({ userId, text }) => routeReminders({ text, userId }, { env }));
   const lerListas = deps.listasLeitura ?? (({ userId, text }) => routeLists({ text, userId }, { env }));
   const lerMemoria = deps.memoriaLeitura ?? (async ({ ctx }) => {
-    if (String(env?.YUI_MEMORY_ENABLED ?? 'false').trim().toLowerCase() !== 'true') return null; // sem memória ligada, o fluxo atual explica
-    const [{ runMemoryIntent }, { listMemories }] = await Promise.all([import('../handlers/chatIntents.js'), import('../core/memory/store.js')]);
+    const [{ runMemoryIntent }, { listMemories }, { isMemoryEnabled }] = await Promise.all([import('../handlers/chatIntents.js'), import('../core/memory/store.js'), import('../core/discordAdapter.js')]);
+    if (!isMemoryEnabled()) return null; // sem memória ligada, o fluxo atual explica (a mesma leitura da chave que as outras portas usam)
     const r = await runMemoryIntent({ kind: 'view' }, { userId: ctx.userId, isDM: true, enabled: true, scopeLabel: '🔒 memória pessoal (permanente)', memoryCtx: ctx, memory: { listMemories } });
     return r?.handled ? { handled: true, text: r.text } : null;
   });
