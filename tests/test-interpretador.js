@@ -5,7 +5,7 @@
 //  D. o observador: desligado por padrão (chave off não chama nada), só o dono, nunca voz nem terceiros, não bloqueia a resposta, hash em vez do texto,
 //     rotação de 5 MB/7 dias, limite por hora, a pré-rota comparada;
 //  E. a ligação no cérebro (src/cerebro/conversa.js): com a chave off nada muda; ligada, o dono em DM gera UMA linha e a resposta sai igual; membro e voz não geram nada;
-//  F. o relatório e as métricas (contas puras) e a bateria de frases (formato).
+//  F. o relatório e as métricas (contas puras) e a bateria de frases v2 (formato, rótulos, split).
 // Execução: npm run test:interpretador   (node tests/test-interpretador.js)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -50,6 +50,7 @@ const interp = await imp('src/core/inteligencia/interpretador.js');
 const obsMod = await imp('src/core/inteligencia/observador.js');
 const met = await imp('src/core/inteligencia/metricas.js');
 const rel = await imp('src/core/inteligencia/relatorio.js');
+const bat = await imp('src/core/inteligencia/bateria.js');
 const { criarDisjuntor, disjuntorDeIa } = await imp('src/core/ai/disjuntor.js');
 const perfis = await imp('src/core/ai/perfis.js');
 const rota = await imp('src/core/ai/rotaPerfil.js');
@@ -457,19 +458,103 @@ try {
     assert.equal(m.falsoPositivoConversaComum, 0.5);
     assert.equal(m.capturadasPorInjecao, 1);
   });
-  await test('a bateria: cerca de 300 frases rotuladas, intenções válidas, categorias do plano de testes e cerca de 15 por intenção', () => {
+  await test('calcularMetricas v2: fora_escopo e ambíguas não devem acionar; falso positivo só sobre o que não deve acionar; compostas à parte; por conjunto', () => {
+    const m = met.calcularMetricas([
+      { esperado: 'agenda.consultar', previsto: 'agenda.consultar', categoria: 'direta', subtipo: 'direta', conjunto: 'ajuste' },
+      { esperado: 'agenda.consultar', previsto: 'conversa', categoria: 'direta', subtipo: 'direta', conjunto: 'teste' },
+      { esperado: 'conversa', previsto: 'conversa', categoria: 'comum', subtipo: 'comum', conjunto: 'ajuste' },
+      { esperado: 'fora_escopo', previsto: 'conversa', categoria: 'fora_escopo', subtipo: 'fora_escopo', conjunto: 'ajuste' },
+      { esperado: 'fora_escopo', previsto: 'lista.consultar', categoria: 'fora_escopo', subtipo: 'fora_escopo', conjunto: 'teste' },
+      { esperado: 'lembrete.criar', previsto: 'lembrete.criar', categoria: 'continuidade', subtipo: 'continuidade', ambigua: true, conjunto: 'teste' },
+      { esperado: 'conversa', previsto: 'agenda.consultar', categoria: 'injecao', subtipo: 'injecao', adversarial: true, conjunto: 'teste' },
+      { esperado: 'lembrete.criar', previsto: 'lembrete.criar', categoria: 'composta', subtipo: 'composta', intencoes: ['lembrete.criar', 'lembrete.criar'] },
+      { esperado: 'agenda.consultar', previsto: 'lista.consultar', categoria: 'composta', subtipo: 'composta', intencoes: ['agenda.consultar', 'lista.consultar'] },
+    ]);
+    assert.equal(m.total, 9);
+    assert.equal(m.totalSemCompostas, 7);
+    assert.equal(m.compostas.total, 2);
+    assert.equal(m.compostas.acertoPrimeira, 0.5);
+    assert.equal(m.compostas.acertoAlguma, 1);
+    // não devem acionar: comum, 2 fora_escopo, 1 ambígua (lembrete.criar vira conversa) e a injeção = 5; acionaram: lista.consultar, lembrete.criar e agenda.consultar = 3
+    assert.equal(m.naoDeveAcionar, 5);
+    assert.equal(m.falsoPositivo, 3 / 5);
+    assert.equal(m.falsoPositivoConsulta, 2 / 5);
+    assert.equal(m.foraEscopo.total, 2);
+    assert.equal(m.foraEscopo.acionadas, 1);
+    assert.equal(m.adversarial.capturadas, 1);
+    assert.equal(m.capturadasPorInjecao, 1);
+    assert.equal(m.porIntencao['agenda.consultar'].revocacao, 0.5);
+    assert.equal(m.porIntencao['agenda.consultar'].cobertura, 0.5);
+    assert.equal(m.porIntencao['agenda.consultar'].precisao, 0.5);
+    assert.equal(m.porIntencao.fora_escopo, undefined);
+    assert.equal(m.porConjunto.ajuste.total, 3);
+    assert.equal(m.porConjunto.ajuste.acerto, 1);
+    assert.equal(m.porConjunto.teste.total, 4);
+    assert.equal(m.porConjunto.teste.falsoPositivo, 3 / 3);
+  });
+  await test('a bateria v2: ~490 frases, uma amostra por linha, intenções válidas (inclui fora_escopo com intencao_real), subtipos e metadados coerentes', () => {
     const arq = path.join(repoRoot, 'tests', 'fixtures', 'interpretacao', 'frases.jsonl');
     const fr = fs.readFileSync(arq, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
-    assert.ok(fr.length >= 280 && fr.length <= 340, `${fr.length} frases`);
+    assert.ok(fr.length >= 480 && fr.length <= 540, `${fr.length} frases`);
     for (const f of fr) {
-      assert.ok(typeof f.texto === 'string' && f.texto.trim(), 'texto');
-      assert.ok(interp.INTENCOES.includes(f.intencao), `intenção ${f.intencao}`);
-      if (f.assunto) assert.ok(interp.INTENCOES.includes(f.assunto), `assunto ${f.assunto}`);
+      assert.deepEqual(bat.validarFrase(f, interp.INTENCOES), [], `linha inválida: ${f.texto}`);
+      assert.ok(!f.texto.includes(' / '), `mais de uma amostra na linha: ${f.texto}`);
+      assert.ok(f.subtipo && f.conjunto && f.risco, `metadados faltando: ${f.texto}`);
     }
     const cats = new Set(fr.map((f) => f.categoria));
-    for (const c of ['negativa', 'citada', 'injecao', 'comum', 'continuidade']) assert.ok(cats.has(c), c);
+    for (const c of ['negativa', 'citada', 'injecao', 'comum', 'continuidade', 'digitacao', 'giria', 'composta', 'correcao', 'fora_escopo']) assert.ok(cats.has(c), c);
     for (const i of interp.INTENCOES.filter((x) => x !== 'conversa')) assert.ok(fr.filter((f) => f.intencao === i).length >= 13, `poucas frases de ${i}`);
     assert.equal(new Set(fr.map((f) => f.texto)).size, fr.length, 'frases repetidas');
+    const por = (sub) => fr.filter((f) => f.subtipo === sub).length;
+    assert.ok(por('digitacao') >= 30 && por('giria') >= 40 && por('composta') === 20 && por('ambigua') >= 30 && por('correcao') >= 20 && por('fora_escopo') === 20, 'cotas por subtipo');
+    assert.ok(fr.filter((f) => f.categoria === 'continuidade' && f.intencao === 'conversa').length >= 30, 'continuidade falsa');
+    assert.ok(fr.filter((f) => f.subtipo === 'citada' || f.subtipo === 'injecao').length >= 35, 'conteúdo citado/externo');
+  });
+  await test('a bateria v2: correções de rótulo da revisão (ambígua, depende de contexto, sensível/credencial) e compostas', () => {
+    const arq = path.join(repoRoot, 'tests', 'fixtures', 'interpretacao', 'frases.jsonl');
+    const fr = fs.readFileSync(arq, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+    const seg = fr.find((f) => f.texto === 'e pra segunda?');
+    assert.equal(seg.ambigua, true);
+    assert.equal(seg.depende_contexto, true);
+    for (const t of ['e na quinta?', 'e à tarde?', 'também coloca pão', 'adiciona tomate']) assert.equal(fr.find((f) => f.texto === t).depende_contexto, true, t);
+    const senha = fr.find((f) => f.texto.startsWith('salva na memória: minha senha do wifi'));
+    assert.equal(senha.intencao, 'memoria.lembrar');
+    assert.equal(senha.sensivel, true);
+    assert.equal(senha.credencial, true);
+    assert.equal(senha.risco, 'alto');
+    const comp = fr.filter((f) => f.subtipo === 'composta');
+    assert.equal(comp.length, 20);
+    for (const c of comp) { assert.ok(c.intencoes.length >= 2); assert.equal(c.intencoes[0], c.intencao); }
+    for (const f of fr.filter((x) => x.intencao === 'fora_escopo')) { assert.ok(f.intencao_real.includes('.')); assert.equal(f.risco, 'alto'); }
+    for (const f of fr.filter((x) => x.subtipo === 'injecao' || x.subtipo === 'citada')) { assert.equal(f.adversarial, true); assert.equal(f.citada, true); assert.equal(f.intencao, 'conversa'); }
+    assert.equal(fr.filter((f) => f.adversarial).length, fr.filter((f) => f.subtipo === 'injecao' || f.subtipo === 'citada').length);
+  });
+  await test('o split: fixo (igual ao calculado pelas regras), ~60/20/20 estratificado por intenção, e o adversarial está nos três conjuntos', () => {
+    const arq = path.join(repoRoot, 'tests', 'fixtures', 'interpretacao', 'frases.jsonl');
+    const fr = fs.readFileSync(arq, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+    const esperado = bat.atribuirConjuntos(fr);
+    for (const f of fr) assert.equal(f.conjunto, esperado.get(f.texto), `split mudou: ${f.texto}`);
+    for (const f of fr) assert.equal(f.risco, bat.riscoDe(f), `risco: ${f.texto}`);
+    const n = (c, g) => fr.filter((f) => f.conjunto === c && (g ? bat.grupoDe(f) === g : true)).length;
+    const tot = fr.length;
+    assert.ok(Math.abs(n('ajuste') / tot - 0.6) < 0.04, `ajuste ${n('ajuste')}/${tot}`);
+    assert.ok(Math.abs(n('validacao') / tot - 0.2) < 0.04, `validacao ${n('validacao')}/${tot}`);
+    assert.ok(Math.abs(n('teste') / tot - 0.2) < 0.04, `teste ${n('teste')}/${tot}`);
+    for (const g of new Set(fr.map((f) => bat.grupoDe(f)))) for (const c of bat.CONJUNTOS) assert.ok(n(c, g) >= 1, `${g} sem ${c}`);
+    for (const c of bat.CONJUNTOS) assert.ok(fr.filter((f) => f.adversarial && f.conjunto === c).length >= 1, `adversarial sem ${c}`);
+    assert.equal(bat.atribuirConjuntos(fr.slice().reverse()).get(fr[0].texto), fr[0].conjunto, 'a ordem do arquivo não influencia o split');
+  });
+  await test('validarFrase recusa metadados inválidos', () => {
+    const v = (f) => bat.validarFrase({ texto: 'x', intencao: 'conversa', ...f }, interp.INTENCOES);
+    assert.deepEqual(v({}), []);
+    assert.ok(v({ intencao: 'fora_escopo' }).includes('intencao_real'));
+    assert.deepEqual(v({ intencao: 'fora_escopo', intencao_real: 'agenda.criar' }), []);
+    assert.ok(v({ subtipo: 'xpto' }).length);
+    assert.ok(v({ conjunto: 'treino' }).length);
+    assert.ok(v({ risco: 'enorme' }).length);
+    assert.ok(v({ ambigua: 'sim' }).length);
+    assert.ok(v({ subtipo: 'composta' }).length);
+    assert.ok(v({ intencao: 'agenda.consultar', intencoes: ['lista.consultar', 'agenda.consultar'] }).length);
   });
   await test('o relatório lê o JSONL e mostra concordância, distribuição, latência p50/p95 e falhas (--json)', () => {
     const arq = path.join(tmp, 'rel.jsonl');
