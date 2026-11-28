@@ -16,6 +16,7 @@ import { confirmacoesDoPainel, marcarSessao, sessaoDe } from './confirmacao.js';
 import { guardRoute, actionForRoute } from '../security/routeGuard.js';
 import { startLocalApprovalChannel, isLocalRequest } from '../security/localChannel.js';
 import { getApprovalManager } from '../security/approvalManager.js';
+import { criarAutorizadorDesktop } from '../orquestracao/desktopAutorizar.js';
 import { createBdsProxy, BdsProxyError, JSON_ROUTES as BDS_JSON_ROUTES, LINK_TTL_MS } from './bds.js';
 import { perfilDoApp } from './perfilDoApp.js';
 import { fioCompartilhado } from './historicoCompartilhado.js';
@@ -224,6 +225,7 @@ export function createApiServer({
   aoApagarMemoria = null, // (userId) => avisa o bot (processo separado) para descartar a proposta de continuidade da DM
   identidade = criarIdentidade({ arquivo: null }), // prova de identidade do servidor (GET /v1/identidade, assinatura Ed25519); o startApi liga com a chave do arquivo. Sem ela, a rota responde 404
   agora = () => Date.now(), // o relógio da auditoria das negadas (abaixo). Injetável para teste.
+  desktop = criarAutorizadorDesktop(), // Yui Desktop (PoC): POST /v1/desktop/autorizar; chave YUI_DESKTOP (off = 404)
 } = {}) {
   const discordKeyEnabled = Boolean(notify && ownerId);
   const hits = new Map();       // userId -> [timestamps]
@@ -659,6 +661,9 @@ export function createApiServer({
         return send(res, 200, { token: s.token, expiresAt: s.expiresAt, userId: panel.userId });
       }
 
+      // Yui Desktop (PoC): desligado (YUI_DESKTOP=off, padrão), a rota nem existe (404), antes mesmo da autenticação.
+      if (route === 'POST /v1/desktop/autorizar' && !desktop.ligado()) return send(res, 404, { error: 'rota não encontrada' });
+
       // Freio contra adivinhação de token: muitas tentativas inválidas da mesma origem travam a origem por um tempo.
       const failKey = authFailKey(req);
       if (authBlocked(failKey)) return send(res, 429, { error: 'muitas tentativas inválidas; aguarde alguns minutos' });
@@ -682,6 +687,17 @@ export function createApiServer({
         const revoked = session.via === 'session' ? sessions.revoke(bearerOf(req)) : false;
         audit('auth.logout', ctx, { revoked });
         return send(res, 200, { ok: true, revoked });
+      }
+
+      // Yui Desktop (PoC): o PI pede, a Yui decide (allow | ask | deny). Só o dono; qualquer falha = deny. Nada é executado aqui.
+      if (route === 'POST /v1/desktop/autorizar') {
+        if (ctx.role !== 'OWNER') {
+          auditarNegadaComFreio(ctx, 'desktop.autorizar', 403);
+          return send(res, 403, { decisao: 'deny', motivo: 'só o dono usa o Yui Desktop' });
+        }
+        let body;
+        try { body = await readJson(req); } catch { return send(res, 400, { decisao: 'deny', motivo: 'corpo inválido' }); }
+        return send(res, 200, desktop.autorizar(ctx, body));
       }
 
       if (route === 'GET /v1/me') {
