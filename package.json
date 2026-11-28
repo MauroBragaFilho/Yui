@@ -124,6 +124,7 @@
     "test:translate": "node tests/test-translate.js",
     "test:memperm": "node tests/test-memory-permanent.js",
     "test:memret": "node tests/test-memory-retention.js",
+    "test:memorystore": "node tests/test-memorystore.js",
     "test:audiencia": "node tests/test-politica-audiencia.js",
     "test:vozaudaux": "node tests/test-voz-audiencia-aux.js",
     "test:vozaudcerebro": "node tests/test-voz-audiencia-cerebro.js",
