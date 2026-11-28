@@ -45,6 +45,8 @@ const ROUTES = [
   ['DELETE', /^\/v1\/admin\/continuidade\/\d+$/, 'memory.forget_item'],
   // lacunas do painel, entrega E: aprovar ou recusar UM plano (item 3 v2, a mesma decidir() da DM) e entrar ou sair da live do YouTube (item 4 v2, o mesmo comando da conversa)
   ['POST', /^\/v1\/admin\/planos\/[^/]+\/decisao$/, 'admin.plan_decide'],
+  // Fase E: pausar, retomar ou cancelar um objetivo/tarefa persistente (só o dono; mesma família de decidir um plano: não cria efeito novo, só para ou segue)
+  ['POST', /^\/v1\/admin\/tarefas\/[^/]+\/[^/]+\/(pausar|retomar|cancelar)$/, 'admin.plan_decide'],
   ['POST', /^\/v1\/admin\/live\/(entrar|sair)$/, 'admin.live_control'],
   // lacunas do painel, entrega F, parte 2 (item 14): reautorizar o Google pelo painel (o início devolve só o link de consentimento; o retorno recebe o endereço
   // colado, troca o código e grava o arquivo da autorização no servidor). As duas pontas são a mesma ação: mexe com credencial.

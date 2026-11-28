@@ -74,6 +74,17 @@ export async function preRotaDoApp({ ctx, message, histories }, {
       logger.warn(`[API] Fase D falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`);
     }
   }
+  // Fase E (YUI_TAREFAS, padrão off): comandos de objetivos (acompanha X, meus objetivos, pausa/cancela). Sem porta (off), nada acontece.
+  if (['observar', 'ativo'].includes(String(env.YUI_TAREFAS ?? '').trim().toLowerCase())) {
+    try {
+      const porta = (await import('../tarefas/porta.js')).portaDeTarefas();
+      const canal = ['android', 'desktop'].includes(ctx.platform) ? ctx.platform : 'panel';
+      const t = porta ? await porta.processar({ userId, texto: message, canal, tipoDeCanal: 'private', ehDono: true }) : null;
+      if (t?.handled) return { kind: 'tarefas', reply: t.text };
+    } catch (err) {
+      logger.warn(`[API] tarefas falharam: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`);
+    }
+  }
   if (!appComandosLigado(env)) return null;
 
   // Mesma ordem da DM: listas, lembretes, memória. Erro em algo que ESCREVE não cai na IA (ela poderia fingir que fez).

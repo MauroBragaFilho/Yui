@@ -42,6 +42,8 @@ import { planosLigados } from '../core/planos/pedido.js';
 import { youtubeLigado } from '../adaptadores/youtube/adaptador.js';
 import { definirPortaDaLive } from '../adaptadores/youtube/porta.js';
 import { definirPortaDePlanos } from '../core/planos/porta.js';
+import { definirPortaDeTarefas } from '../core/tarefas/porta.js';
+import { modoTarefas } from '../core/tarefas/modo.js';
 import { definirPortaLiveAmigos } from '../core/liveAmigos/porta.js';
 import { applyAiSettings } from '../core/aiSettings.js';
 import { recarregarAoVivo } from '../core/painelConfig.js';
@@ -331,6 +333,10 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
       rotear: ({ userId, texto, idem, digitado }) => channel.request('planos.pedir', { userId, texto, digitado: digitado === true }, { idem: idem ? `planos.pedir:${idem}` : effect('planos.pedir'), timeoutMs: 125_000 }),
       decidir: (p) => channel.request('planos.decidir', p, { idem: effect('planos.decidir') }),
     });
+  }
+  // Fase E (YUI_TAREFAS): os comandos de objetivos moram no cérebro; o bot só encaminha (off = sem porta, nada muda).
+  if (modoTarefas(process.env) !== 'off') {
+    definirPortaDeTarefas({ processar: ({ userId, texto }) => channel.request('tarefas.comando', { userId, texto }, { idem: effect('tarefas.comando'), timeoutMs: 35_000 }) });
   }
   if (youtubeLigado(process.env)) {
     definirPortaDaLive({ rotear: ({ userId, texto, idem }) => channel.request('youtube.comando', { userId, texto }, { idem: idem ? `youtube.comando:${idem}` : effect('youtube.comando'), timeoutMs: 65_000 }) });

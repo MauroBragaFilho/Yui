@@ -48,6 +48,7 @@ import { startCerebroReminders } from './cerebro/lembretes.js';
 import { planosLigados } from './core/planos/pedido.js';
 import { criarStoreDePlanos } from './core/planos/store.js';
 import { registrarPlanos } from './cerebro/planos.js';
+import { modoTarefas } from './core/tarefas/modo.js';
 import { youtubeLigado } from './adaptadores/youtube/adaptador.js';
 import { definirPortaDaLive } from './adaptadores/youtube/porta.js';
 import { criarServicoDaLive } from './core/live/servico.js';
@@ -79,6 +80,7 @@ let monitores = null; // etapa 16 (proatividade, YUI_MONITORES): os monitores "m
 let eventos = null; // etapa 16 (YUI_ALERTAS_EVENTOS): os alertas por evento (disco, memória, internet, religadas do supervisor)
 let descarga = null; // a descarga da fila dos avisos (YUI_AVISOS_FILTRO=ligar)
 let planos = null; // planos com aprovação (YUI_PLANOS; null = desligados)
+let tarefas = null; // Fase E, tarefas persistentes (YUI_TAREFAS; null = desligadas)
 let live = null; // a live do YouTube (YUI_YOUTUBE_LIVE; null = desligada)
 let shuttingDown = false;
 const startedAt = Date.now();
@@ -308,6 +310,18 @@ async function bootstrap() {
     if (planosLigados(process.env)) planos = registrarPlanos({ channel, logger });
     else criarStoreDePlanos().limpar();
   } catch (err) { planos = null; logger.error(`[Cérebro] os planos não subiram (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem eles.`); }
+  // Fase E, tarefas persistentes (YUI_TAREFAS, padrão off): com off nem carrega o módulo nem abre o tarefas.db. Ligada: o serviço mora aqui; o bot pede pelo canal.
+  try {
+    if (modoTarefas(process.env) !== 'off') {
+      const { iniciarTarefas } = await import('./core/tarefas/servico.js');
+      const { definirPortaDeTarefas } = await import('./core/tarefas/porta.js');
+      tarefas = await iniciarTarefas({ logger, ehDono: (id) => isOwnerId(id) || id === String(ownerId), avisar: async (dono, texto) => { await dmThroughBot(dono, texto, 'alerta'); } });
+      if (tarefas) {
+        definirPortaDeTarefas(tarefas.comandos);
+        channel.handle('tarefas.comando', async (p) => tarefas.comandos.processar({ userId: String(p?.userId ?? ''), texto: String(p?.texto ?? '').slice(0, 400), canal: 'discord', tipoDeCanal: 'dm', ehDono: isOwnerId(String(p?.userId ?? '')) || String(p?.userId ?? '') === String(ownerId) }), { roles: ['bot'], timeoutMs: 30_000 });
+      }
+    }
+  } catch (err) { tarefas = null; logger.error(`[Cérebro] as tarefas não subiram (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem elas.`); }
   // Live do YouTube (YUI_YOUTUBE_LIVE, padrão desligado): o serviço roda aqui; o bot pede pelo canal (youtube.comando). Depois de um reinício ela não volta: só avisa.
   try {
     if (youtubeLigado(process.env)) {
@@ -334,7 +348,7 @@ async function bootstrap() {
     // `reinicio` (etapa 10, piloto do app): "Reiniciar a Yui" pede ao SUPERVISOR o reinício dos dois processos (bot e cérebro); sem supervisor o pedido é recusado
     // e nada reinicia (o `process.exit` de sempre nunca é usado aqui: ninguém religaria o cérebro, e o bot ficaria sem ele).
     // `planos` (lacunas do painel, entrega E): aprovar e recusar pelo painel chama a MESMA decidir() do serviço que os botões da DM (com YUI_PLANOS_PAINEL).
-    admin: createCerebroAdmin({ channel, diagnostico: cerebroParaDiagnostico, reinicio: (pedido) => supervisor.pedirReinicio(pedido), monitores, planos }),
+    admin: createCerebroAdmin({ channel, diagnostico: cerebroParaDiagnostico, reinicio: (pedido) => supervisor.pedirReinicio(pedido), monitores, planos, tarefas: tarefas?.comandos ?? null }),
     notify: (id, text) => dmThroughBot(id, text, 'painel'),
     // Etapa 10 (piloto do app): o chat do app escolhe o perfil de IA com o MESMO seletor determinístico do Discord (a conversa do dono vai pelo privado se ele estiver
     // declarado e verificado; a escalada para o raciocínio pelos sinais de sempre). Sem nenhum perfil configurado o seletor devolve null e a chamada fica idêntica à de antes.
@@ -374,6 +388,7 @@ async function shutdown(reason) {
   try { reminders?.stop(); } catch { /* */ }
   try { descarga?.parar(); } catch { /* */ }
   try { planos?.parar(); } catch { /* */ }
+  try { await tarefas?.parar(); } catch { /* */ }
   try { await live?.parar(); } catch { /* */ }
   try { monitores?.parar(); } catch { /* */ }
   try { eventos?.parar(); } catch { /* */ }
