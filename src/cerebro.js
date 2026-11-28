@@ -317,6 +317,16 @@ async function bootstrap() {
       live.avisarReinicio();
     }
   } catch (err) { live = null; logger.error(`[Cérebro] a live não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ela.`); }
+  // Yui Desktop (YUI_DESKTOP, padrão off): o "ask" do /v1/desktop/autorizar avisa o dono por DM; a resposta seguinte dele chega do bot por desktop.resposta.
+  try {
+    const { desktopLigado } = await import('./core/orquestracao/desktopAutorizar.js');
+    if (desktopLigado(process.env)) {
+      const { aprovacoesDoDesktop } = await import('./core/orquestracao/desktopAprovacao.js');
+      const ap = aprovacoesDoDesktop();
+      ap.definirAviso(async (texto) => { await dmThroughBot(ownerId, texto, 'alerta'); });
+      channel.handle('desktop.resposta', async (p) => ap.responder({ texto: String(p?.texto ?? '').slice(0, 200), canal: 'discord_dm', ehDono: isOwnerId(String(p?.userId ?? '')) || String(p?.userId ?? '') === String(ownerId) }), { roles: ['bot'], timeoutMs: 10_000 });
+    }
+  } catch (err) { logger.error(`[Cérebro] a aprovação do Desktop não subiu (${err?.code ?? err?.message ?? 'erro'}); o "ask" do Desktop só expira.`); }
   // Live dos amigos, etapa 1 (vínculos): o serviço mora aqui SEMPRE (revogar e "apagar meus dados" funcionam com YUI_LIVE_AMIGOS desligado).
   try { registrarLiveAmigos({ channel, logger }); } catch (err) { logger.error(`[Cérebro] a live dos amigos não subiu (${err?.code ?? 'erro'}); o resto segue sem ela.`); }
   // Retenção da auditoria (prazo máximo, YUI_AUDIT_RETENCAO_DIAS): na subida e a cada 6 horas, mesmo sem gravação nova; só o arquivo DESTE processo.

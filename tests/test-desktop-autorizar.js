@@ -40,7 +40,7 @@ async function abrir({ env = envAtivo, registro = null } = {}) {
     const res = await fetch(`${base}/v1/desktop/autorizar`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(corpo) });
     return { status: res.status, json: await res.json().catch(() => null) };
   };
-  return { pedir, fechar: () => new Promise((r) => server.close(r)) };
+  return { pedir, base, fechar: () => new Promise((r) => server.close(r)) };
 }
 const chamada = (ferramenta, parametros = {}, extra = {}) => ({ sessao: 'sessao-1', ferramenta, parametros, cwd: PROJETO, origem: 'pi', ...extra });
 
@@ -188,6 +188,118 @@ await test('revisão de segurança: nome desktop.* do cliente é negado; Glob/Gr
   assert.equal(a.autorizar(dono, chamada('Grep', { pattern: 'x', glob: '../**/*.js' })).decisao, 'deny');
   assert.equal(a.autorizar(dono, chamada('Glob', { pattern: 'src/**/*.js' })).decisao, 'allow');
   assert.equal(a.autorizar(dono, chamada('Grep', { pattern: 'a:b' })).decisao, 'allow');
+});
+
+// ── Fluxo de aprovação do "ask" (autorização vinculada, DM do dono, uso único, TTL) ──
+const { createApprovalManager } = await import('../src/core/security/approvalManager.js');
+const dka = await import('../src/core/orquestracao/desktopAprovacao.js');
+function montarAprovacao() {
+  let t = 1_000_000;
+  const avisos = [];
+  const am = createApprovalManager({ auditFn: () => {}, now: () => t, persistFile: null });
+  const ap = dka.criarAprovacoesDoDesktop({ aprovacoes: am, avisar: async (txt) => { avisos.push(txt); }, agora: () => t });
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: ap });
+  return { a, ap, am, avisos, passar: (ms) => { t += ms; } };
+}
+const donoD = { userId: '111', role: 'OWNER' };
+const espera = () => new Promise((r) => setImmediate(r));
+
+await test('aprovação: ask cria autorização vinculada (ação, hash, versão, uso único, TTL 10 min) e avisa o dono com o resumo exato', async () => {
+  const { a, am, avisos } = montarAprovacao();
+  const r = a.autorizar(donoD, chamada('Edit', { file_path: 'src/x/arquivo.js', old_string: 'a', new_string: 'b' }));
+  assert.equal(r.decisao, 'ask');
+  const t = am.get(r.aprovacaoId);
+  assert.equal(t.action, 'desktop:desktop.edit');
+  assert.equal(t.maxUses, 1);
+  assert.equal(t.toolVersion, '1.0.0');
+  assert.equal(t.expiresAt - t.createdAt, 10 * 60 * 1000);
+  assert.match(t.paramsHash, /^[0-9a-f]{64}$/);
+  await espera();
+  assert.equal(avisos.length, 1);
+  assert.match(avisos[0], /^Desktop quer EDITAR d:\/projetos\/teste poc\/src\/x\/arquivo\.js — aprovar\? Responda "sim" ou "não"/);
+  assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'pendente');
+  // ainda pendente: repetir com o id continua ask (não executa)
+  assert.equal(a.autorizar(donoD, chamada('Edit', { file_path: 'src/x/arquivo.js', old_string: 'a', new_string: 'b' }, { aprovacaoId: r.aprovacaoId })).decisao, 'ask');
+});
+
+await test('aprovação: "sim" do dono, no mesmo canal, aprova; o mesmo pedido com o id vira allow UMA vez (reuso nega)', () => {
+  const { a, ap } = montarAprovacao();
+  const c = chamada('Write', { file_path: 'novo.txt', content: 'oi' });
+  const r = a.autorizar(donoD, c);
+  assert.deepEqual(ap.responder({ texto: 'oi', canal: 'discord_dm', ehDono: false }), { handled: false }); // outra pessoa: não conta nem consome
+  assert.deepEqual(ap.responder({ texto: 'sim', canal: 'app', ehDono: true }), { handled: false }); // outro canal: não conta
+  const resp = ap.responder({ texto: 'Sim!', canal: 'discord_dm', ehDono: true });
+  assert.equal(resp.decisao, 'aprovada');
+  assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'aprovada');
+  const ok = a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId });
+  assert.equal(ok.decisao, 'allow');
+  assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'usada');
+  assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'deny'); // reuso
+  assert.deepEqual(ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true }), { handled: false }); // só a mensagem seguinte valia
+});
+
+await test('aprovação: parâmetro, sessão, cwd ou ferramenta diferente nega (e invalida a aprovação)', () => {
+  const { a, ap } = montarAprovacao();
+  const c = chamada('Edit', { file_path: 'a.js', old_string: 'x', new_string: 'y' });
+  const r = a.autorizar(donoD, c);
+  ap.responder({ texto: 'aprovo', canal: 'discord_dm', ehDono: true });
+  for (const outra of [
+    { ...c, parametros: { ...c.parametros, new_string: 'Y' } },
+    { ...c, sessao: 'sessao-2' },
+    { ...c, ferramenta: 'Write' },
+  ]) assert.equal(a.autorizar(donoD, { ...outra, aprovacaoId: r.aprovacaoId }).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'deny'); // a aprovação caiu com a adulteração
+  assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: 'nao-existe' }).decisao, 'deny');
+});
+
+await test('aprovação: expiração (10 min) nega, mesmo aprovada; resposta depois de expirar não aprova', () => {
+  const m1 = montarAprovacao();
+  const c = chamada('Task', { prompt: 'x' });
+  const r1 = m1.a.autorizar(donoD, c);
+  m1.ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true });
+  m1.passar(10 * 60 * 1000 + 1);
+  assert.equal(m1.a.consultarAutorizacao(donoD, r1.aprovacaoId).estado, 'expirada');
+  assert.equal(m1.a.autorizar(donoD, { ...c, aprovacaoId: r1.aprovacaoId }).decisao, 'deny');
+  const m2 = montarAprovacao();
+  const r2 = m2.a.autorizar(donoD, c);
+  m2.passar(10 * 60 * 1000 + 1);
+  assert.deepEqual(m2.ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true }), { handled: false });
+  assert.equal(m2.a.autorizar(donoD, { ...c, aprovacaoId: r2.aprovacaoId }).decisao, 'deny');
+});
+
+await test('aprovação: resposta ambígua ("ok", "beleza", "pode") NÃO aprova e nega; "não" nega', () => {
+  for (const texto of ['ok', 'beleza', 'pode', 'sim, mas depois', 'uhum']) {
+    const { a, ap } = montarAprovacao();
+    const c = chamada('mcp_github_list', {});
+    const r = a.autorizar(donoD, c);
+    const resp = ap.responder({ texto, canal: 'discord_dm', ehDono: true });
+    assert.equal(resp.handled, true, texto);
+    assert.equal(resp.decisao, 'negada', texto);
+    assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'negada', texto);
+    assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'deny', texto);
+  }
+  const { a, ap } = montarAprovacao();
+  const r = a.autorizar(donoD, chamada('Write', { file_path: 'z.txt' }));
+  assert.equal(ap.responder({ texto: 'Não', canal: 'discord_dm', ehDono: true }).decisao, 'negada');
+  assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'negada');
+});
+
+await test('aprovação: bash fora da inspeção continua deny (nunca vira ask); GET /v1/desktop/autorizacao/:id só para o dono', async () => {
+  const { a } = montarAprovacao();
+  assert.equal(a.autorizar(donoD, chamada('Bash', { command: 'npm install' })).decisao, 'deny');
+  const s = await abrir();
+  const r = await s.pedir(chamada('Write', { file_path: 'g.txt' }));
+  assert.equal(r.json.decisao, 'ask');
+  const get = async (id, token) => { const res = await fetch(`${s.base}/v1/desktop/autorizacao/${id}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }); return { status: res.status, json: await res.json().catch(() => null) }; };
+  assert.equal((await get(r.json.aprovacaoId, DONO)).json.estado, 'pendente');
+  assert.equal((await get(r.json.aprovacaoId, MEMBRO)).status, 403);
+  assert.equal((await get(r.json.aprovacaoId, null)).status, 401);
+  assert.equal((await get('00000000-0000-4000-8000-000000000000', DONO)).status, 404);
+  await s.fechar();
+  const off = await abrir({ env: { YUI_DESKTOP: 'off' } });
+  const res = await fetch(`${off.base}/v1/desktop/autorizacao/${r.json.aprovacaoId}`, { headers: { Authorization: `Bearer ${DONO}` } });
+  assert.equal(res.status, 404);
+  await off.fechar();
 });
 
 console.log(`\n${passed} testes passaram.`);

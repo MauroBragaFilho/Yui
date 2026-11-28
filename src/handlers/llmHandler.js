@@ -2773,6 +2773,22 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return;
             }
         }
+        // Yui Desktop (YUI_DESKTOP, padrão off): a mensagem SEGUINTE do dono, digitada na DM, responde o pedido de aprovação do Desktop
+        // ("sim"/"aprovo" aprovam; "não" nega; qualquer outra coisa nega). Sem pedido pendente, segue o fluxo normal.
+        if (String(process.env.YUI_DESKTOP || '').trim().toLowerCase() === 'ativo' && directToYui && !isVoice && interaction?.isVoice !== true && !guildId && !options.guildId
+            && isOwnerId(userId) && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion
+            && interaction?.author?.id === userId && interaction.author.bot !== true && !interaction.webhookId && interaction.reference?.type !== 1 && !(interaction.messageSnapshots?.size > 0)) {
+            try {
+                const { portaDoDesktop } = await import('../core/orquestracao/desktopAprovacao.js');
+                const dk = portaDoDesktop() ? await portaDoDesktop().responder({ userId, texto: ownQuestion, canal: 'discord_dm', idem: interaction?.id }) : null;
+                if (dk?.handled) {
+                    await unifiedReply(dk.text);
+                    return;
+                }
+            } catch (_) {
+                logger.warn('[DESKTOP] resposta de aprovação falhou; segue o fluxo atual.');
+            }
+        }
         // Fase D (ações locais com confirmação, chave YUI_FASE_D, padrão off): só o DONO, na DM, mensagem digitada por ele (nunca voz, citação,
         // encaminhada ou terceiros). Escreve SEMPRE pela fachada da B2 (Security + Runtime); classe 3 só com confirmação vinculada. Com a chave off nem carrega.
         if (String(process.env.YUI_FASE_D || '').trim().toLowerCase() === 'ativo' && directToYui && !isVoice && interaction?.isVoice !== true && !guildId && !options.guildId

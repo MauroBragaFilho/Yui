@@ -653,7 +653,8 @@ export function createApiServer({
       }
 
       // Yui Desktop (PoC): desligado (YUI_DESKTOP=off, padrão), a rota nem existe (404), antes mesmo da autenticação.
-      if (route === 'POST /v1/desktop/autorizar' && !desktop.ligado()) return send(res, 404, { error: 'rota não encontrada' });
+      const idDaAutorizacao = /^GET \/v1\/desktop\/autorizacao\/([0-9a-f-]{36})$/i.exec(route)?.[1] ?? null;
+      if ((route === 'POST /v1/desktop/autorizar' || idDaAutorizacao || route.startsWith('GET /v1/desktop/autorizacao/')) && !desktop.ligado()) return send(res, 404, { error: 'rota não encontrada' });
 
       // Freio contra adivinhação de token: muitas tentativas inválidas da mesma origem travam a origem por um tempo.
       const failKey = authFailKey(req);
@@ -689,6 +690,15 @@ export function createApiServer({
         let body;
         try { body = await readJson(req); } catch { return send(res, 400, { decisao: 'deny', motivo: 'corpo inválido' }); }
         return send(res, 200, desktop.autorizar(ctx, body));
+      }
+      // Yui Desktop: o yui-guard consulta a autorização do "ask" (pendente | aprovada | negada | expirada | usada). Só o dono; não consome nada.
+      if (idDaAutorizacao) {
+        if (ctx.role !== 'OWNER') {
+          auditarNegadaComFreio(ctx, 'desktop.autorizacao', 403);
+          return send(res, 403, { estado: 'negada', motivo: 'só o dono usa o Yui Desktop' });
+        }
+        const e = desktop.consultarAutorizacao?.(ctx, idDaAutorizacao);
+        return e ? send(res, 200, { id: e.id, estado: e.estado, expiraEm: e.expiraEm }) : send(res, 404, { estado: 'inexistente' });
       }
 
       if (route === 'GET /v1/me') {
