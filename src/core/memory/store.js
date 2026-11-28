@@ -63,6 +63,17 @@ export async function initMemory() {
   }
 }
 
+// Migração falhou na subida? Sem a coluna `estado`, o recall segue como antes (sem o filtro) em vez de lançar.
+const _comEstado = new WeakSet();
+function temColunaEstado(db) {
+  if (_comEstado.has(db)) return true;
+  try {
+    const ok = db.prepare('PRAGMA table_info(memories)').all().some((c) => c.name === 'estado');
+    if (ok) _comEstado.add(db);
+    return ok;
+  } catch { return false; }
+}
+
 /**
  * Escolhe o banco SOMENTE a partir do contexto resolvido pelo backend.
  * Não existe parâmetro que permita ao chamador (ou ao LLM) pedir outro escopo.
@@ -160,7 +171,7 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
   if (!personal) { where.push('(expires_at IS NULL OR expires_at > ?)'); params.push(now); }
   if (type) { where.push('type = ?'); params.push(type); }
   // Fase F ligada: o histórico (arquivado) não volta para o prompt.
-  if (memoriaV2Ligada()) where.push("(estado IS NULL OR estado <> 'arquivado')");
+  if (memoriaV2Ligada() && temColunaEstado(db)) where.push("(estado IS NULL OR estado <> 'arquivado')");
   if (tokens.length) {
     const clause = "(lower(content) LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')";
     where.push('(' + tokens.map(() => clause).join(' OR ') + ')');

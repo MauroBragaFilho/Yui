@@ -62,12 +62,17 @@ export function migrarMemoriaV2(db, { arquivo = null, antesDaCopia = null, now =
   }
   const tem = colunas(db);
   const adicionadas = [];
-  for (const [c, tipo] of COLUNAS_V2) {
-    if (tem.has(c)) continue;
-    db.prepare(`ALTER TABLE memories ADD COLUMN ${c} ${tipo}`).run();
-    adicionadas.push(c);
-  }
-  db.prepare(TABELA_CONFLITOS).run();
+  // Tudo numa transação: se um ALTER falhar no meio, nada fica pela metade (e a próxima subida não copia um banco meio alterado).
+  const aplicar = () => {
+    for (const [c, tipo] of COLUNAS_V2) {
+      if (tem.has(c)) continue;
+      db.prepare(`ALTER TABLE memories ADD COLUMN ${c} ${tipo}`).run();
+      adicionadas.push(c);
+    }
+    db.prepare(TABELA_CONFLITOS).run();
+  };
+  if (typeof db.transaction === 'function') db.transaction(aplicar)();
+  else aplicar();
   return { migrado: true, backup, adicionadas };
 }
 

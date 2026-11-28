@@ -67,6 +67,22 @@ await test('initMemory migra os dois bancos memory-* (com a chave off)', async (
   }
 });
 
+await test('migração: ALTER que falha no meio não deixa o banco pela metade (transação)', async () => {
+  await initDatabase('memory-mig2', MEMORY_DISCORD_SCHEMA);
+  const real = getDbWrapper('memory-mig2');
+  const falho = { transaction: (fn) => real.transaction(fn), prepare: (sql) => { if (/ADD COLUMN projeto/.test(sql)) throw new Error('disco cheio'); return real.prepare(sql); } };
+  assert.throws(() => migrarMemoriaV2(falho, { now: 1 }), /disco cheio/);
+  assert.deepEqual(cols(real).filter((c) => COLUNAS_V2.some(([n]) => n === c)), [], 'nada ficou pela metade');
+  assert.equal(migrarMemoriaV2(real, { now: 2 }).adicionadas.length, COLUNAS_V2.length);
+});
+
+await test('recall com a chave ligada e sem a coluna estado (migração falhou): não lança', async () => {
+  reverterMemoriaV2(getDbWrapper('memory-personal'));
+  process.env.YUI_MEMORIA_V2 = 'ativo';
+  try { assert.ok(Array.isArray(store.recall(dono, 'qualquer'))); } finally { delete process.env.YUI_MEMORIA_V2; }
+  migrarMemoriaV2(getDbWrapper('memory-personal'), { now: 3 });
+});
+
 await test('chave off: nada muda (operações v2 não tocam no banco; recall igual)', () => {
   const antes = store.listMemories(dono).length;
   assert.deepEqual(v2.lembrarV2(dono, { texto: 'x', origem: 'dono_disse' }), { desligada: true });
