@@ -86,6 +86,7 @@
     "test:livefalar": "node tests/test-live-falar.js",
     "test:neonscripts": "node tests/test-neon-scripts.js",
     "test:interpretador": "node tests/test-interpretador.js",
+    "test:interpretadorativo": "node tests/test-interpretador-ativo.js",
     "interpretacao:relatorio": "node scripts/interpretacao-relatorio.mjs",
     "interpretacao:avaliar": "node scripts/interpretacao-avaliar.mjs --real",
     "youtube:autorizar": "node scripts/youtube-autorizar.mjs",

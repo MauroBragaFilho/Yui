@@ -32,6 +32,21 @@ export function preRotaGoogle({ ctx, call = {}, texto, prompt, env = process.env
   })();
 }
 
+/**
+ * Fase C (YUI_INTERPRETADOR=ativo): a leitura de agenda/tarefas que o interpretador entendeu, pelo mesmo caminho da pré-rota. null = nada a fazer (chave desligada, não é o dono, etc.).
+ * @param {{ ctx: object, call?: object, pedido: { tipo: 'agenda'|'tarefas', entidades: object, livre?: boolean }, prompt: string, env?: object }} p
+ */
+export function lerGooglePorPedido({ ctx, call = {}, pedido, prompt, env = process.env, deps = {} }) {
+  if (!googleLigado(env)) return null;
+  return (async () => {
+    try {
+      return await googleDoProcesso(env, deps).lerPorPedido({ ctx, call, pedido, prompt });
+    } catch {
+      return null;
+    }
+  })();
+}
+
 /** As linhas do relatório matinal ("Agenda e tarefas de hoje") ou null (desligado, sem conexão ou falha: o relatório fica idêntico). */
 export async function linhasDoRelatorioMatinal({ env = process.env, now = new Date(), deps = {} } = {}) {
   if (!googleLigado(env)) return null;

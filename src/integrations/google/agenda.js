@@ -57,12 +57,13 @@ export function eventoEnxuto(e) {
  * @param {{ autenticador: object, periodo?: 'hoje'|'amanha'|'semana', agora?: () => number, fuso?: string, fetchImpl?: Function, hosts?: () => object, maxEventos?: number, env?: object, estadoDaRota?: Function, tamanhoDaPagina?: number, maxPaginas?: number }} p
  * @returns {Promise<{ ok: true, eventos: object[], janela: object, fuso: string, truncado: boolean, portao: string } | { ok: false, motivo: string }>}
  */
-export async function listarEventos({ autenticador, periodo = 'hoje', agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
+export async function listarEventos({ autenticador, periodo = 'hoje', janela: janelaPronta = null, agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
   // O PORTÃO da rota privada (portao.js) ANTES de qualquer chamada ao Google, inclusive a renovação do token: sem ele, nada é baixado.
   const portao = portaoDoRecurso({ recurso: 'agenda', env, estadoDaRota });
   if (!portao.liberado) return { ok: false, motivo: portao.motivo };
   const tz = fuso ?? fusoDoGoogle(env);
-  const janela = janelaDeConsulta(periodo, agora(), tz);
+  // `janelaPronta` (Fase C): { de, ate, dias, rotulo } já resolvida no MESMO fuso (uma data pedida pelo interpretador); sem ela, hoje, amanhã ou a semana como sempre.
+  const janela = janelaPronta ?? janelaDeConsulta(periodo, agora(), tz);
   // Os dias (AAAA-MM-DD, no fuso do dono) que a janela cobre: [diaDe, diaAte). O `ate` da janela é a meia-noite do dia seguinte, então o seu dia já é o exclusivo.
   const diaDe = dataDeHoje(janela.de, tz);
   const diaAte = dataDeHoje(janela.ate, tz);

@@ -17,9 +17,10 @@ export const TEXTO_MAX = 1000;
 const ENTIDADES_MAX = 8;
 const VALOR_MAX = 120;
 
-/** Lê o modo da chave YUI_INTERPRETADOR: "off" (padrão) ou "observar". Qualquer outro valor = off. */
+/** Lê o modo da chave YUI_INTERPRETADOR: "off" (padrão), "observar" (só registra) ou "ativo" (Fase C: executa as LEITURAS). Qualquer outro valor = off. */
 export function modoDoInterpretador(env = process.env) {
-  return String(env?.YUI_INTERPRETADOR ?? '').trim().toLowerCase() === 'observar' ? 'observar' : 'off';
+  const v = String(env?.YUI_INTERPRETADOR ?? '').trim().toLowerCase();
+  return v === 'observar' || v === 'ativo' ? v : 'off';
 }
 
 export const SISTEMA = [
