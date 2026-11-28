@@ -924,6 +924,7 @@ function stripThinking(text) {
 }
 
 import { guardToolCall } from '../core/security/discordGuard.js';
+import { portaoDaFerramenta, portaoDaMemoria } from '../core/orquestracao/portaoDoLlm.js'; // B2.4: só age com YUI_FACHADA=ativo
 import { fusoDoDono } from '../core/fuso.js';
 import { checkBan, addBan, removeBan, getBans, checkAutoBan, getAutoBlock, getAutoBlockMode, forbiddenKeywords } from './banHandler.js';
 async function checkAndReportNSFW(prompt, userTag, userId, aiResponse, interaction) {
@@ -2841,6 +2842,8 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             };
             const memIntent = detectMemoryIntent(ownQuestion, { ...intentCtx, pendingForgetAll: hasForgetAllPending(userId) });
             if (memIntent.kind !== 'none' && !coreCtx.isBlocked) {
+                const fachadaNegaMem = portaoDaMemoria(memIntent.kind, { coreCtx, guildId, texto: ownQuestion }); // B2.4: null fora do modo ativo
+                if (fachadaNegaMem) { await unifiedReply(fachadaNegaMem.message); return; }
                 const memRun = await runMemoryIntent(memIntent, {
                     userId, isDM: !guildId, enabled: isMemoryEnabled(), memoryCtx: coreCtx, memory: coreMemory, audit: coreAudit,
                     scopeLabel: coreCtx.memoryScope === 'personal' ? '🔒 memória pessoal (permanente)' : (coreMemory.isPermanent?.() ? '🕒 memória do servidor (permanente)' : `🕒 memória temporária (${coreMemory.retentionDays()} dias sem interação)`),
@@ -3123,6 +3126,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     // Motor de políticas: em observe só registra a chamada de ferramenta da IA; em enforce pode negar.
                     const blockedTool = guardToolCall({ tool: toolData.tool, userId, guildId, channelId: interaction?.channelId ?? null, isDM: !guildId });
                     if (blockedTool) return await unifiedReply(blockedTool.message);
+                    // B2.4 (YUI_FACHADA=ativo): ferramenta de risco só executa depois do Security.evaluate da fachada. Em off/sombra devolve null.
+                    const fachadaNega = portaoDaFerramenta({ tool: toolData.tool, args: toolData.args, coreCtx, guildId, fonte: toolData.thought === 'auto-fallback' ? 'regex.fallback' : 'toolData', confirmacaoDoDominio: toolData.tool === 'ia_automod' && !aiBanIsAutomatic() });
+                    if (fachadaNega) return await unifiedReply(fachadaNega.message);
                 }
                 // Nome inventado (web_search, google_search, pesquisar, default_api.web_search...) vira search_web. Em search_web, `args` vira SEMPRE um objeto com a
                 // consulta: de args.query (ou q, search, consulta, term, lista, JSON em texto), de `query` fora de args ou, no fim, da fala do próprio autor.
