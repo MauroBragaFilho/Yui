@@ -34,7 +34,7 @@ const TEXTOS = Object.freeze({
   'sem-chat': 'Não achei o chat: a live ainda não começou ou o chat está desligado.',
   'cota-esgotada': 'A cota diária da API do YouTube acabou. Ela volta à meia-noite do horário do Pacífico.',
   'nao-autenticado': 'O YouTube recusou a autorização. Rode scripts/youtube-autorizar.mjs de novo.',
-  'sem-credencial': 'Falta a autorização do canal. Rode scripts/youtube-autorizar.mjs (veja docs/GUIA_YOUTUBE_LIVE.md).',
+  'sem-credencial': 'Falta a autorização do canal. Rode scripts/youtube-autorizar.mjs (veja docs/guias/GUIA_YOUTUBE_LIVE.md).',
   'sem-permissao': 'O YouTube negou o acesso (permissão, API desligada no projeto ou conta bloqueada).',
   'falha-temporaria': 'Não consegui falar com o YouTube agora. Tente de novo daqui a pouco.',
 });

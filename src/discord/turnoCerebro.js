@@ -1,4 +1,4 @@
-// A conversa do Discord respondida pelo CÉREBRO (etapa 5, docs/ETAPA3_DONOS_E_CONTRATO.md §8). Lado do BOT.
+// A conversa do Discord respondida pelo CÉREBRO (etapa 5, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §8). Lado do BOT.
 // Só vale com YUI_CEREBRO_EXTERNO=true: o canalCerebro.js instala o canal aqui (setChatRemote). Sem a chave nada daqui é usado e o
 // llmHandler segue exatamente como antes (isChatRemote() é false).
 //

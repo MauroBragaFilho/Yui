@@ -1,4 +1,4 @@
-// O SELETOR DE PERFIL DE IA do cérebro (etapa 9, docs/RELATORIO_ETAPA9_PERFIS_IA.md).
+// O SELETOR DE PERFIL DE IA do cérebro (etapa 9, docs/relatorios/RELATORIO_ETAPA9_PERFIS_IA.md).
 //
 // O cérebro escolhe o PERFIL (uma modalidade de execução: conversa, rapido, pesquisa, raciocinio, privado, visao) e o OmniRoute escolhe o provedor.
 // Esta escolha é DETERMINÍSTICA: regras simples, sem chamar IA, sem ler rede nem disco (a configuração dos perfis já vem em memória): o mesmo

@@ -1,4 +1,4 @@
-// RETENÇÃO DA AUDITORIA (decisão do Braga em 28/11/2026: prazo máximo de 2 meses; docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §10.1).
+// RETENÇÃO DA AUDITORIA (decisão do Braga em 28/11/2026: prazo máximo de 2 meses; docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §10.1).
 //
 // Vale para TODA a auditoria, em cada processo só para o PRÓPRIO arquivo (o cérebro do core-audit.jsonl; o bot, separado, do core-audit-bot.jsonl):
 //  - o arquivo atual gira quando a PRIMEIRA linha tem mais de 30 dias (além do giro por tamanho, que já existia);

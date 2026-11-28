@@ -1,4 +1,4 @@
-// Política de audiência da Yui (Fase 1, desenho em docs/DESENHO_FASE1_YUI_PERSONAL_AI.md, parecer da Liz de 25/11/2026).
+// Política de audiência da Yui (Fase 1, desenho em docs/fases/DESENHO_FASE1_YUI_PERSONAL_AI.md, parecer da Liz de 25/11/2026).
 //
 // Módulo PURO: sem Discord, sem IA, sem banco, sem relógio, sem rede. Recebe FATOS e devolve o que o turno pode usar.
 // A decisão é do CÓDIGO e vem ANTES da IA: o modelo nunca decide se pode ver algo privado.

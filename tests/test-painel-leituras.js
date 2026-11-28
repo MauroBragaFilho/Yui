@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA B (26/11/2026; docs/PLANO_LACUNAS_PAINEL.md itens 3 v1, 4 v1 e 5): as leituras SÓ DO DONO e SÓ DE LEITURA
+// Lacunas do painel, ENTREGA B (26/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md itens 3 v1, 4 v1 e 5): as leituras SÓ DO DONO e SÓ DE LEITURA
 //   GET /v1/admin/live, /v1/admin/google, /v1/admin/planos e /v1/admin/avisos, e o grupo "Contas da Yui" das Integrações.
 // A. As vistas (src/core/api/leiturasDoPainel.js) com fontes ENVENENADAS: só a lista fechada de campos sai.
 // B. As fontes de verdade, sem rede de fora: o serviço da live contra o YouTube FALSO (tests/helpers/youtubeFalso.js), o autenticador do Google contra o

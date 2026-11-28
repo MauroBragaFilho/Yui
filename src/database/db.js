@@ -21,7 +21,7 @@ const instances = new Map();
 const opening = new Map();
 let SQL = null;
 
-// ── Motor nativo (etapa 2 do cérebro único: docs/ANALISE_COMPARATIVA_CEREBRO_YUI.md §6.1) ──
+// ── Motor nativo (etapa 2 do cérebro único: docs/relatorios/ANALISE_COMPARATIVA_CEREBRO_YUI.md §6.1) ──
 // YUI_DB_NATIVE lista os bancos que abrem no node:sqlite com WAL (ex.: "newswire" ou "newswire,core"; "*" = todos).
 // Vazio (o padrão) = todos no sql.js, como sempre. O banco migra por nome, um de cada vez; a volta é o
 // scripts/banco-nativo.mjs reverter (checkpoint + journal_mode=DELETE), que devolve o arquivo ao formato que o sql.js lê.
@@ -192,7 +192,7 @@ export function databaseStats() {
   });
 }
 
-// ── Dono de cada banco (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §3; mapa em src/database/owners.js) ──
+// ── Dono de cada banco (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §3; mapa em src/database/owners.js) ──
 // Só com YUI_DB_OWNER_ROLE definido (cerebro ou bot). Sem ela (o processo único de hoje) nada disto roda.
 const ownerCounters = { notOwner: 0, waitedForDeadOwner: 0, lost: 0 };
 

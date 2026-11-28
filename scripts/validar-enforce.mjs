@@ -1,5 +1,5 @@
 // Validação do modo ENFORCE do motor de políticas, em ambiente ISOLADO (nada de produção, nada de rede, nada de chaves reais).
-//   npm run validar:enforce                grava docs/EVIDENCIA_ENFORCE.md com os resultados desta execução
+//   npm run validar:enforce                grava docs/relatorios/EVIDENCIA_ENFORCE.md com os resultados desta execução
 //   npm run validar:enforce -- --sem-doc   só imprime
 // Sobe a API de verdade em 127.0.0.1 (porta livre), com banco, auditoria e segredo do canal numa pasta temporária,
 // IA falsa e ferramenta falsa no lugar de commands.run (nada é executado de verdade).
@@ -202,7 +202,7 @@ if (!process.argv.includes('--sem-doc')) {
     '',
   ].join('\n');
   fs.writeFileSync(path.resolve(import.meta.dirname, '..', 'docs', 'EVIDENCIA_ENFORCE.md'), doc);
-  console.log('Evidência gravada em docs/EVIDENCIA_ENFORCE.md');
+  console.log('Evidência gravada em docs/relatorios/EVIDENCIA_ENFORCE.md');
 }
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(failed.length ? 1 : 0);

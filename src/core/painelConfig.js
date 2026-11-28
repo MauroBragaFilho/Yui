@@ -198,7 +198,7 @@ export function edicaoLigada(env = process.env) {
   return String(env.YUI_PAINEL_CONFIG_EDIT ?? 'true').trim().toLowerCase() !== 'false';
 }
 
-// `versoes`: um número por ajuste que só cresce (correção C5 do parecer da Liz, docs/PLANO_LACUNAS_PAINEL_CORRECOES.md). Cada gravação e cada remoção
+// `versoes`: um número por ajuste que só cresce (correção C5 do parecer da Liz, docs/fases/PLANO_LACUNAS_PAINEL_CORRECOES.md). Cada gravação e cada remoção
 // sobem o número; a remoção NÃO zera (o número continua no arquivo). Quem edita manda a versão que viu; se outro (o painel web ou o Discord) gravou
 // no meio, a gravação é recusada com 409 e nada é sobrescrito sem ninguém ver.
 const vazio = () => ({ version: 1, valores: {}, alteradoEm: {}, versoes: {} });

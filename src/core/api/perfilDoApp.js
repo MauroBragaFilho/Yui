@@ -1,4 +1,4 @@
-// O PERFIL DE IA do chat do app (etapa 10, piloto do app; o desenho dos perfis está em docs/RELATORIO_ETAPA9_PERFIS_IA.md).
+// O PERFIL DE IA do chat do app (etapa 10, piloto do app; o desenho dos perfis está em docs/relatorios/RELATORIO_ETAPA9_PERFIS_IA.md).
 //
 // O app (POST /v1/chat e POST /v1/agent) usa o MESMO seletor determinístico do cérebro (src/cerebro/seletorPerfil.js): o cérebro o entrega ao servidor da API
 // quando sobe (startApi(..., { selecionarPerfil })). Este arquivo só monta o campo da chamada de IA a partir dele e fica no Core de propósito: o Core não

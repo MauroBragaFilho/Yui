@@ -1,4 +1,4 @@
-// MÁQUINA DE ESTADOS do adaptador de YouTube Live (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7; docs/CANAIS_NOVOS.md §3). PURA: não lê, não escreve e não espera nada.
+// MÁQUINA DE ESTADOS do adaptador de YouTube Live (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7; docs/arquitetura/CANAIS_NOVOS.md §3). PURA: não lê, não escreve e não espera nada.
 //
 //   desligado ──ligar──▶ ociosa ──entrar──▶ procurando ──chat_encontrado──▶ ouvindo
 //                          ▲  ◀─sem_chat────┘   │                              │ │ │

@@ -1,4 +1,4 @@
-// TAREFAS DO YUI DEV: o agente de código em segundo plano (Fase 4 de docs/PROPOSTA_FASES_YUI_UNIFICADA.md; docs/PREPARO_ITEM_7.md). PREPARADO e DESLIGADO
+// TAREFAS DO YUI DEV: o agente de código em segundo plano (Fase 4 de docs/historico/PROPOSTA_FASES_YUI_UNIFICADA.md; docs/historico/PREPARO_ITEM_7.md). PREPARADO e DESLIGADO
 // (YUI_DEV_TAREFAS=false): este arquivo SÓ tem funções puras (a máquina de estados, as validações e o formato do pacote de revisão). Não executa comando, não lê nem grava
 // arquivo, não abre rede e não cria branch: o EXECUTOR é uma interface (`executarTarefa`) que hoje devolve "não implementado".
 //

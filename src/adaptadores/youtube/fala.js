@@ -1,4 +1,4 @@
-// QUANDO FALAR no chat de uma live (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7.2 e §7.4; docs/CANAIS_NOVOS.md §3.3). PURO: sem rede, sem disco, sem timers (o relógio é injetado).
+// QUANDO FALAR no chat de uma live (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7.2 e §7.4; docs/arquitetura/CANAIS_NOVOS.md §3.3). PURO: sem rede, sem disco, sem timers (o relógio é injetado).
 //
 //  - classificarMensagem:  o que fazer com uma mensagem do chat (ignorar, só contar como movimento do chat ou RESPONDER porque chamaram a Yui). Mensagem com link,
 //                          ofensa ou tentativa de instrução NUNCA vira resposta. É a primeira barreira (lista curta); a barreira de verdade é a lista fechada de

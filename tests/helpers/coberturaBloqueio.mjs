@@ -1,4 +1,4 @@
-// A COBERTURA do bloqueio de integração externa nos testes (etapa 8, rodada depois da revisão da Liz, §12 do docs/RELATORIO_ETAPA8_PRE_PILOTO.md).
+// A COBERTURA do bloqueio de integração externa nos testes (etapa 8, rodada depois da revisão da Liz, §12 do docs/relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md).
 // Regra: nenhum teste normal (da CI) acessa um serviço externo em silêncio, e não existe exceção global. Este módulo é a FONTE ÚNICA da classificação de
 // cada suíte da CI, usada pelo scripts/run-ci.mjs (que roda cada uma do jeito certo) e pelo tests/test-cobertura-bloqueio.js (que confere tudo contra o
 // código). O registro das exceções e dos testes externos é o tests/externos.json.

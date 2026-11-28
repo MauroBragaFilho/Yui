@@ -1056,7 +1056,7 @@ export function createAdmin({
       return { ok, texto: linhaCurta(r.text, 300) };
     },
 
-    // ── Lacunas do painel, entrega F, parte 2 (27/11/2026; item 14; docs/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 2): REAUTORIZAR O GOOGLE pelo painel, com
+    // ── Lacunas do painel, entrega F, parte 2 (27/11/2026; item 14; docs/fases/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 2): REAUTORIZAR O GOOGLE pelo painel, com
     //    YUI_GOOGLE_REAUTORIZAR_PAINEL (desligada = 404). SÓ O DONO, no routeGuard (admin.google_reauth) e fora do PANEL_ACTIONS: o Google vive no processo da API.
     //    A resposta e a auditoria nunca levam token, client_secret, código, verificador, `state` (fora do link) nem corpo de resposta do Google: só códigos fixos. ──
     /**

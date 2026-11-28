@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA E, parte 2, item 9 v2 (27/11/2026; docs/PLANO_LACUNAS_PAINEL.md): republicar o GTA pelo painel, SÓ DO DONO.
+// Lacunas do painel, ENTREGA E, parte 2, item 9 v2 (27/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md): republicar o GTA pelo painel, SÓ DO DONO.
 //   POST /v1/admin/gta/republicar { tipo: 'diario'|'semanal'|'noticia', guildId, confirm: true }
 // O diário, o semanal ou a notícia MAIS RECENTES, num servidor, no canal daquele tipo configurado nele (nunca um canal digitado), pelas MESMAS funções de
 // publicação do agendador (src/discord/publisher.js), sem montar texto novo, sem coletar de novo e sem chamar a IA.

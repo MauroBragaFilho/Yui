@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA E, parte 1 (27/11/2026; docs/PLANO_LACUNAS_PAINEL.md itens 3 v2 e 4 v2; docs/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 1): as AÇÕES
+// Lacunas do painel, ENTREGA E, parte 1 (27/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md itens 3 v2 e 4 v2; docs/fases/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 1): as AÇÕES
 // do painel sobre o que roda no processo da API, SÓ DO DONO, sem regra nova.
 //   POST /v1/admin/planos/:id/decisao   a MESMA decidir() dos botões da DM (src/core/planos/servico.js), com YUI_PLANOS_PAINEL (desligada = 404)
 //   POST /v1/admin/live/entrar | /sair   o MESMO comando da conversa ("entra na live <link> por N horas", "sai da live") pelo MESMO rotear() do serviço da live
@@ -446,7 +446,7 @@ try {
     try {
       const antes = pedidosAoYoutube();
       const r = await api('POST', '/v1/admin/live/entrar', { corpo: { endereco: LINK } });
-      assert.deepEqual([r.json.ok, r.json.texto], [false, 'Falta a autorização do canal. Rode scripts/youtube-autorizar.mjs (veja docs/GUIA_YOUTUBE_LIVE.md).']);
+      assert.deepEqual([r.json.ok, r.json.texto], [false, 'Falta a autorização do canal. Rode scripts/youtube-autorizar.mjs (veja docs/guias/GUIA_YOUTUBE_LIVE.md).']);
       assert.equal(pedidosAoYoutube(), antes);
     } finally { fs.renameSync(guardado, ARQ_YT); }
   });

@@ -4,13 +4,13 @@
 // o ESTADO para o diagnóstico: "desligado" (a chave está vazia), "sem resposta" ou "ok, N modelos".
 // O que NÃO existe: ativação. O perfil `local` continua RESERVADO e RECUSADO em src/core/ai/perfis.js (`habilitado: true` dá erro; `perfisAtivos` nunca o devolve), e nenhuma chamada
 // de conversa passa por aqui. Estar "ok" aqui NÃO liga nada: só diz que o endereço responde. A IA local fica adiada (por enquanto só provedores externos); os critérios de entrada
-// estão em docs/PREPARO_ITEM_7.md.
+// estão em docs/historico/PREPARO_ITEM_7.md.
 // Segurança: o endereço precisa ser da PRÓPRIA máquina ou da rede local (127.x, localhost, 10.x, 172.16 a 31.x, 192.168.x, 100.64 a 127.x do Tailscale), sem usuário e senha e sem
 // parâmetros; nada de nome de computador (um nome pode apontar para fora). Não segue redirecionamento (poderia levar para fora). Nenhuma chave de API é lida nem enviada (o
 // teste é um GET simples de leitura). A resposta é lida com limite de tamanho. O resultado nunca traz o endereço nem o conteúdo de uma resposta: só o estado, a contagem e
 // os ids dos modelos (curtos e limpos).
 export const VAR_URL = 'YUI_IA_LOCAL_URL';
-/** O perfil `local` NUNCA está ativo nesta fase (reservado). Constante de propósito: ligar a IA local é uma etapa futura, com os critérios do docs/PREPARO_ITEM_7.md. */
+/** O perfil `local` NUNCA está ativo nesta fase (reservado). Constante de propósito: ligar a IA local é uma etapa futura, com os critérios do docs/historico/PREPARO_ITEM_7.md. */
 export const PERFIL_LOCAL_ATIVO = false;
 export const TIMEOUT_PADRAO_MS = 3000;
 export const RESPOSTA_MAX_CARACTERES = 256 * 1024;

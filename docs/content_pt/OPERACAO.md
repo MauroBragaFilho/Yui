@@ -73,7 +73,7 @@ O laço da tarefa `YuiBot` já religa o `node` quando o processo **morre**. O wa
 
 ### 🧠 Modo dois processos: cérebro e bot (etapa 4, **ainda não ligado**)
 
-Com `YUI_CEREBRO_EXTERNO=true` no `.env`, a Yui roda em dois processos: o **cérebro** (`node src/cerebro.js`: memória, API, Gateway, lembretes) e o **bot** (`node src/index.js`: Discord). Quem cuida dos dois é o **supervisor** `node src/supervisor.js`, que a tarefa `YuiBot` passa a rodar no lugar de `node src/index.js` (`scripts/tarefa-dois-processos.ps1` troca a ação; só simula sem `-Aplicar`). Sem a chave, o supervisor roda o laço de hoje. Tudo em [RELATORIO_ETAPA4_OPERACAO.md](../RELATORIO_ETAPA4_OPERACAO.md).
+Com `YUI_CEREBRO_EXTERNO=true` no `.env`, a Yui roda em dois processos: o **cérebro** (`node src/cerebro.js`: memória, API, Gateway, lembretes) e o **bot** (`node src/index.js`: Discord). Quem cuida dos dois é o **supervisor** `node src/supervisor.js`, que a tarefa `YuiBot` passa a rodar no lugar de `node src/index.js` (`scripts/tarefa-dois-processos.ps1` troca a ação; só simula sem `-Aplicar`). Sem a chave, o supervisor roda o laço de hoje. Tudo em [RELATORIO_ETAPA4_OPERACAO.md](../relatorios/RELATORIO_ETAPA4_OPERACAO.md).
 
 - **Subida:** o cérebro primeiro; o bot só depois de o cérebro avisar que está pronto (ou depois de 2 min, sem ele).
 - **Saúde e religar:** o supervisor pergunta a saúde de cada processo a cada 15 s; 3 respostas perdidas = travado. Quem cai ou trava é religado sozinho, com espera crescente (5 s, 10 s, 20 s... até 60 s). Um processo derrubado à força deixa as travas dos bancos no disco: o novo espera elas vencerem (~75 s), sem apagar nada.

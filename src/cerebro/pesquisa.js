@@ -1,4 +1,4 @@
-// A PESQUISA na web do Discord no CÉREBRO (etapa 6, docs/ETAPA3_DONOS_E_CONTRATO.md §9 e docs/RELATORIO_ETAPA6_PESQUISA.md).
+// A PESQUISA na web do Discord no CÉREBRO (etapa 6, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §9 e docs/relatorios/RELATORIO_ETAPA6_PESQUISA.md).
 //
 // Até a etapa 5 a pesquisa da fila (buscas e leitura de páginas) e a do /yui inteira rodavam no BOT; só a síntese da fila ia ao cérebro.
 // Agora o cérebro faz a pesquisa INTEIRA: a busca automática (no passo do chat.turn, conversa.js), a escolha das fontes, a leitura das

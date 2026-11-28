@@ -1,4 +1,4 @@
-// Servidor do canal local cérebro ↔ adaptadores (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §4). Roda no YuiCerebro.
+// Servidor do canal local cérebro ↔ adaptadores (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §4). Roda no YuiCerebro.
 //
 // Proteções, todas antes de qualquer pedido chegar a um handler:
 //  - escuta só em 127.0.0.1 (porta própria: YUI_CHANNEL_PORT, padrão 3941); nunca passa pelo `tailscale serve`;

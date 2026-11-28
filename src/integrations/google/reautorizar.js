@@ -1,4 +1,4 @@
-// REAUTORIZAR O GOOGLE PELO PAINEL (lacunas do painel, entrega F, item 14, 27/11/2026; docs/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md, seção 2). Roda no processo que
+// REAUTORIZAR O GOOGLE PELO PAINEL (lacunas do painel, entrega F, item 14, 27/11/2026; docs/fases/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md, seção 2). Roda no processo que
 // serve a API (o cérebro, com os dois processos; o processo único, sem eles), o mesmo que lê o arquivo da autorização. O bot nunca faz isto.
 //
 // O fluxo é o do script (scripts/google-autorizar.mjs: cliente "App para computador", PKCE S256 e `state`), com o endereço do retorno COLADO de volta:

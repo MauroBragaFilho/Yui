@@ -1,4 +1,4 @@
-// CLIMA como ferramenta PRÓPRIA da Yui (etapa 11, docs/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md). Sem imports de Discord: só dados e texto.
+// CLIMA como ferramenta PRÓPRIA da Yui (etapa 11, docs/relatorios/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md). Sem imports de Discord: só dados e texto.
 //
 // O que este módulo faz (a decisão é por CÓDIGO, nunca do modelo):
 //  1. `detectarPedidoDeClima(texto)`: reconhece o pedido de clima, tempo, temperatura, chuva ou previsão em português do Brasil e tira o LOCAL e o

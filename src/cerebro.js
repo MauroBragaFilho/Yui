@@ -1,4 +1,4 @@
-// YuiCerebro: o processo do CÉREBRO da Yui, separado do bot do Discord (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §1).
+// YuiCerebro: o processo do CÉREBRO da Yui, separado do bot do Discord (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §1).
 //
 // Roda: persona, memória (dono dos bancos memory-*), política, agente, IA (backend "gateway", SEM a ponte do bot), a Yui API
 // (app e painel) sem o cliente do Discord, o Gateway de IA, os lembretes e o relatório matinal (o aviso sai pelo bot) e o

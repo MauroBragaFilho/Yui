@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA E, parte 2, item 10 (27/11/2026; docs/PLANO_LACUNAS_PAINEL.md): o rádio completo pelo painel, SÓ DO DONO.
+// Lacunas do painel, ENTREGA E, parte 2, item 10 (27/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md): o rádio completo pelo painel, SÓ DO DONO.
 //   GET  /v1/admin/radio                      as sessões, agora com a fila (as próximas faixas: só título e duração)
 //   GET  /v1/admin/radio/:guildId/canais      os canais de voz e de texto do servidor para iniciar (só leitura)
 //   POST /v1/admin/radio/:guildId { action }  as de sempre (pause, resume, stop, leave) e as novas: start { voiceChannelId, textChannelId }, skip,

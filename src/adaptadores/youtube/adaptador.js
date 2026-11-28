@@ -1,4 +1,4 @@
-// ADAPTADOR DE YOUTUBE LIVE: o esqueleto, DESLIGADO (YUI_YOUTUBE_LIVE=false) e SEM EFEITO (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7; docs/CANAIS_NOVOS.md §3).
+// ADAPTADOR DE YOUTUBE LIVE: o esqueleto, DESLIGADO (YUI_YOUTUBE_LIVE=false) e SEM EFEITO (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7; docs/arquitetura/CANAIS_NOVOS.md §3).
 //
 // O que ele faz, na ordem da §7.1:
 //  1. entrar({ link, canal, papel }): SÓ o dono, SÓ pelo Discord ou pelo app. Acha o chat da live (activeLiveChatId) com o cliente injetado;

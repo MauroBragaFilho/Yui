@@ -54,7 +54,7 @@ O modelo escolhe a ferramenta e o código executa (`src/data/mcp_tools.json`). N
 ## Ordem sugerida para fechar o que falta
 
 1. **Somente leitura e baixo risco:** ligar ao fluxo da conversa o que já está pronto em `chatIntents.js` (memória, resumo do chat, GTA e rádio já estão ligados) e completar o modo rádio.
-2. **Com permissão:** seguir/parar/listar canais, banir/desbanir. Depende do motor de política da Fase 1 do roadmap (`ROADMAP_EVOLUCAO.md`) para confirmar e auditar.
+2. **Com permissão:** seguir/parar/listar canais, banir/desbanir. Depende do motor de política da Fase 1 do roadmap (`docs/historico/ROADMAP_EVOLUCAO.md`) para confirmar e auditar.
 3. **Administração:** configuração do servidor, ferramentas, IA. Só dono, sempre com confirmação e auditoria.
 
 Cada item entra com a rota de conversa, o teste offline e a linha correspondente atualizada nesta tabela.

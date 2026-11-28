@@ -1,4 +1,4 @@
-// A SEPARAÇÃO dos testes que acessam algo de fora e a prova de que ela vale (etapa 8, rodada depois da revisão da Liz, §12 do docs/RELATORIO_ETAPA8_PRE_PILOTO.md).
+// A SEPARAÇÃO dos testes que acessam algo de fora e a prova de que ela vale (etapa 8, rodada depois da revisão da Liz, §12 do docs/relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md).
 // Regras da Liz: toda exceção identifica o teste, o recurso liberado e a justificativa; nenhuma exceção global; nenhum teste normal acessa serviço externo em silêncio.
 // Este teste roda SEM REDE (ele mesmo sobe sob o bloqueio de integração externa) e confere, sem executar nenhum teste externo:
 //  1. o registro único (tests/externos.json) é válido: cada exceção tem teste, recurso e justificativa, e não há exceção global;

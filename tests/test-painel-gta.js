@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA D, item 9 v1 (27/11/2026; docs/PLANO_LACUNAS_PAINEL.md): GET /v1/admin/gta, SÓ DO DONO e SÓ DE LEITURA.
+// Lacunas do painel, ENTREGA D, item 9 v1 (27/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md): GET /v1/admin/gta, SÓ DO DONO e SÓ DE LEITURA.
 // O último reset diário, o último semanal VÁLIDO, a última notícia do Newswire, onde cada um foi publicado e o estado das fontes. Os bancos do GTA são do BOT
 // (src/database/owners.js): o dado cru é lido lá (src/discord/gtaPainel.js) e a vista com lista fechada de campos é montada lá e limpa de novo no cérebro.
 // A. A vista (src/core/api/leiturasDoPainel.js: montarVistaDoGta e limparVistaDoGta) com o dado ENVENENADO: só o resumo legível sai; o Reddit desligado é

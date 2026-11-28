@@ -1,4 +1,4 @@
-// Grafo de imports do Core (etapa 1 do cérebro único, docs/ANALISE_COMPARATIVA_CEREBRO_YUI.md §3 e §6.1).
+// Grafo de imports do Core (etapa 1 do cérebro único, docs/relatorios/ANALISE_COMPARATIVA_CEREBRO_YUI.md §3 e §6.1).
 // Execução: npm run test:importgraph
 //
 // O núcleo do cérebro (src/core, menos a API) e o Gateway NÃO podem alcançar o Discord, a voz (TTS/STT), o rádio,

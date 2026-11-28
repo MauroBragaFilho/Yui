@@ -1,4 +1,4 @@
-// A RAZÃO DO CANCELAMENTO de uma busca (revisão da Liz na etapa 8, §14 do docs/RELATORIO_ETAPA8_PRE_PILOTO.md: a reutilização cancelada por outra pessoa).
+// A RAZÃO DO CANCELAMENTO de uma busca (revisão da Liz na etapa 8, §14 do docs/relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md: a reutilização cancelada por outra pessoa).
 //
 // Quem só aproveitava uma busca idêntica e pública em andamento (src/search/providers.js, o mapa das buscas em andamento) ficava sem resultado se quem a
 // iniciou (o "dono" da busca) a cancelava. A regra da Liz: quem esperava pode iniciar a PRÓPRIA busca, com cobrança normal, SE o cancelamento foi uma escolha de

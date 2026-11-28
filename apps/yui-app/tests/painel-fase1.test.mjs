@@ -1,4 +1,4 @@
-// Testes da Fase 1 do painel (correções de consistência; docs/PAINEL_FASE0_MATRIZ.md, seção 10): o dicionário único da auditoria (R9),
+// Testes da Fase 1 do painel (correções de consistência; docs/arquitetura/PAINEL_FASE0_MATRIZ.md, seção 10): o dicionário único da auditoria (R9),
 // os valores internos traduzidos (seção 8), um "Sair" só, os textos que apontavam para o lugar errado, a frase do resumo do dia com o
 // estado real do Google e a retenção da memória calculada pela própria memória. Execução: npm test (dentro de apps/yui-app).
 import test from 'node:test';

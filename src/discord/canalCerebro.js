@@ -1,4 +1,4 @@
-// O bot do Discord como ADAPTADOR do cérebro separado (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §1 e §4).
+// O bot do Discord como ADAPTADOR do cérebro separado (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §1 e §4).
 // Só roda com YUI_CEREBRO_EXTERNO=true (src/index.js). Sem a chave, nada daqui é carregado.
 //
 // 1. Conecta no canal local do cérebro (papel `bot`; reconecta sozinho, o segredo vem do arquivo restrito).

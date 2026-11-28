@@ -1,4 +1,4 @@
-// Etapa 8, rodada de fechamento depois da 3ª revisão da Liz (§14 do docs/RELATORIO_ETAPA8_PRE_PILOTO.md, §15): a REUTILIZAÇÃO CANCELADA por outra pessoa.
+// Etapa 8, rodada de fechamento depois da 3ª revisão da Liz (§14 do docs/relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md, §15): a REUTILIZAÇÃO CANCELADA por outra pessoa.
 //
 // Quem só aproveitava uma busca idêntica e PÚBLICA em andamento ficava sem resultado se quem a iniciou (o "dono" dela) a cancelava. A regra da Liz: quem esperava pode
 // fazer a PRÓPRIA busca, com cobrança normal, SE (a) obtiver uma reserva própria e válida (limite por pessoa, teto global e a porta de saída), (b) o cancelamento não

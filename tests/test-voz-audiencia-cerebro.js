@@ -1,4 +1,4 @@
-// Voz unificada, lado do CÉREBRO (Fase 1, docs/DESENHO_FASE1_YUI_PERSONAL_AI.md, parecer da Liz §11b): a política de audiência no chat.turn/chat.commit
+// Voz unificada, lado do CÉREBRO (Fase 1, docs/fases/DESENHO_FASE1_YUI_PERSONAL_AI.md, parecer da Liz §11b): a política de audiência no chat.turn/chat.commit
 // (src/cerebro/conversa.js + src/core/politicaAudiencia.js + a coluna `source` do contexto por horas).
 //  A. chave DESLIGADA: o turno de voz é idêntico ao de hoje (resultado sem o campo novo, escopo público, histórico em RAM, nenhuma auditoria, nenhum fato novo);
 //  B. privado VÁLIDO (dono sozinho na call, identidade confirmada, medição fresca): ctx remontado como a DM do dono, persona e memória pessoal forçadas,

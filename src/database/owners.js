@@ -1,4 +1,4 @@
-// DONO de cada banco (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §2 e §3).
+// DONO de cada banco (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §2 e §3).
 //
 // Com o cérebro separado do bot, cada banco tem UM processo dono, o único que o abre (para ler e escrever). Os outros
 // pedem ao dono pelo canal local (src/core/channel). A chave é YUI_DB_OWNER_ROLE ('cerebro' ou 'bot'):
