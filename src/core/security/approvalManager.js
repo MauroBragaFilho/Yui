@@ -80,12 +80,15 @@ export function createApprovalManager({ auditFn = audit, now = () => Date.now(),
   // Ticket antigo (sem toolVersion/maxUses) assina exatamente como antes.
   const sign = (t) => crypto.createHmac('sha256', key).update([t.id, t.action, t.paramsHash, t.levelRequired, t.expiresAt, t.requesterId, t.requesterOrigin,
     ...(t.toolVersion != null || t.maxUses !== 1 ? [t.toolVersion ?? '', t.maxUses] : [])].join('|')).digest('hex');
+  // Assinatura do ESTADO persistido (status, usos, aprovador, versão da política): editar o arquivo não aprova nem reabre ticket.
+  const signEstado = (t, sig) => crypto.createHmac('sha256', key).update(['estado', sig, t.status, t.uses ?? 0, t.approverId ?? '', t.approverOrigin ?? '', t.approvedAt ?? '', t.policyVersion ?? ''].join('|')).digest('hex');
+  const igual = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
   function persist() {
     if (!persistFile) return;
     try {
       const vivos = [];
-      for (const rec of records.values()) if (rec.ticket.status === STATUS.PENDING || rec.ticket.status === STATUS.APPROVED) vivos.push({ ticket: rec.ticket, sig: rec.sig });
+      for (const rec of records.values()) if (rec.ticket.status === STATUS.PENDING || rec.ticket.status === STATUS.APPROVED) vivos.push({ ticket: rec.ticket, sig: rec.sig, est: signEstado(rec.ticket, rec.sig) });
       fs.mkdirSync(path.dirname(persistFile), { recursive: true });
       const tmp = `${persistFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ v: 1, tickets: vivos }), { mode: 0o600 });
@@ -110,6 +113,8 @@ export function createApprovalManager({ auditFn = audit, now = () => Date.now(),
         if (!t?.id || typeof item.sig !== 'string') continue;
         const esperado = sign(t);
         if (item.sig.length !== esperado.length || !crypto.timingSafeEqual(Buffer.from(item.sig), Buffer.from(esperado))) { violation(t, 'ticket_persistido_adulterado'); continue; }
+        if (!igual(item.est, signEstado(t, item.sig))) { violation(t, 'ticket_persistido_adulterado'); continue; }
+        if (t.policyVersion !== POLICY_VERSION) continue; // aprovação de outra versão da política não sobrevive ao deploy
         if (now() >= t.expiresAt || (t.status !== STATUS.PENDING && t.status !== STATUS.APPROVED)) continue;
         const rec = { ticket: t, sig: item.sig, waiters: [], timer: null, settledAt: null };
         rec.timer = setTimeout(() => expire(rec), Math.max(0, t.expiresAt - now()));

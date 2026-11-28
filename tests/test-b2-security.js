@@ -158,6 +158,43 @@ await test('auditoria: HMAC desligado por padrão; ligado assina e a verificaç�
   assert.equal(v.ok, false);
   assert.match(v.errors[0].reason, /HMAC inválido/);
 });
+
+await test('autorização persistida: editar status/usos no arquivo ou trocar a versão da política invalida o ticket', () => {
+  const arq = path.join(tmp, 'aut-estado.json');
+  const m = createApprovalManager({ auditFn: () => {}, persistFile: arq });
+  const p = m.request({ action: 'bds.write', params: { a: 1 }, level: 'ASK' });
+  const dados = JSON.parse(fs.readFileSync(arq, 'utf8'));
+  dados.tickets[0].ticket.status = 'APPROVED';
+  fs.writeFileSync(arq, JSON.stringify(dados));
+  const viol = [];
+  const m2 = createApprovalManager({ auditFn: (ev) => viol.push(ev), persistFile: arq });
+  assert.equal(m2.get(p.id), null, 'PENDING virado APPROVED no arquivo não pode valer');
+  assert.equal(m2.consume(p.id, { action: 'bds.write', params: { a: 1 } }).ok, false);
+  assert.ok(viol.includes('policy.violation'));
+  // maxUses > 1: zerar uses no arquivo não reabre a aprovação
+  const arq2 = path.join(tmp, 'aut-usos.json');
+  const m3 = createApprovalManager({ auditFn: () => {}, persistFile: arq2 });
+  const q = m3.request({ action: 'bds.write', params: {}, level: 'ASK', maxUses: 2 });
+  m3.decide(q.id, { approve: true, approverRole: ROLES.OWNER, approverOrigin: ORIGINS.LOCAL_PC });
+  assert.equal(m3.consume(q.id, { action: 'bds.write', params: {} }).ok, true);
+  const d2 = JSON.parse(fs.readFileSync(arq2, 'utf8'));
+  d2.tickets[0].ticket.uses = 0;
+  fs.writeFileSync(arq2, JSON.stringify(d2));
+  assert.equal(createApprovalManager({ auditFn: () => {}, persistFile: arq2 }).get(q.id), null);
+  // versão da política diferente: descartado (o arquivo assinado com outra versão não sobrevive ao deploy)
+  const m4 = createApprovalManager({ auditFn: () => {}, persistFile: arq2 });
+  const r = m4.request({ action: 'bds.write', params: {}, level: 'ASK' });
+  const d3 = JSON.parse(fs.readFileSync(arq2, 'utf8'));
+  d3.tickets.find((x) => x.ticket.id === r.id).ticket.policyVersion = '0.9.0';
+  fs.writeFileSync(arq2, JSON.stringify(d3));
+  assert.equal(createApprovalManager({ auditFn: () => {}, persistFile: arq2 }).get(r.id), null);
+});
+
+await test('guardToolCall usa o env do motor (não o process.env) para saber se há classe imposta', () => {
+  const e = engine({ YUI_POLICY_ENFORCE_CLASSES: '4' });
+  assert.equal(e.env.YUI_POLICY_ENFORCE_CLASSES, '4');
+  assert.equal(guardToolCall({ tool: 'ferramenta_inventada', userId: '222', engine: e, auditFn: () => {} }), null, 'observe: segue como antes');
+});
 
 fs.rmSync(tmp, { recursive: true, force: true });
 if (falhas.length) { console.log(`\n${ok} verificações ok, ${falhas.length} FALHARAM:\n - ${falhas.join('\n - ')}`); process.exit(1); }

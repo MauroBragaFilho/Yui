@@ -119,7 +119,7 @@ export function guardToolCall({ tool, userId, channelId = null, guildId = null, 
     // B2.5: com enforce (ou alguma classe imposta) o guarda usa o REGISTRO: a ação vem do acaoMatriz/apelido da ferramenta, e em enforce
     // ferramenta fora do registro é recusada. Em observe sem classes impostas (padrão) a tabela acima é a única, como antes.
     const modo = typeof engine.mode === 'function' ? engine.mode() : 'observe';
-    if (modo === 'enforce' || classesImpostas().size > 0) {
+    if (modo === 'enforce' || classesImpostas(engine.env ?? process.env).size > 0) {
       const def = ferramentaDoRegistro(tool);
       if (!def && modo === 'enforce') {
         const ctx0 = buildContext({ platform: 'discord', userId, channelId, guildId, isDM });

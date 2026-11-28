@@ -140,7 +140,7 @@ export function createPolicyEngine({ env = process.env, auditFn = audit, readOnl
     return { decision, enforced: true, verdict };
   }
 
-  return { evaluate, observe, gate, mode, stats: () => JSON.parse(JSON.stringify(counters)) };
+  return { evaluate, observe, gate, mode, env, stats: () => JSON.parse(JSON.stringify(counters)) };
 }
 
 let shared = null;

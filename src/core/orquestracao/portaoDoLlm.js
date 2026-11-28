@@ -59,5 +59,5 @@ export function portaoDaFerramenta(p = {}, { env = process.env, avaliar = avalia
 /** Porta de memória por conversa: só os tipos destrutivos passam pelo portão; a confirmação de "apagar tudo" é a do próprio domínio. */
 export function portaoDaMemoria(kind, p = {}, o = {}) {
   if (!MEMORIA_DESTRUTIVA.has(kind)) return null;
-  return portaoDaFerramenta({ ...p, tool: 'prerota.memoria_conversa', args: { texto: String(p.texto ?? '').slice(0, 500) || '-' }, fonte: 'porta.memoria', confirmacaoDoDominio: true }, o);
+  return portaoDaFerramenta({ ...p, tool: 'prerota.memoria_conversa', args: { texto: String(p.texto ?? '').slice(0, 500) || '-' }, fonte: 'porta.memoria', confirmacaoDoDominio: kind === 'forget_all' || kind === 'confirm_forget_all' }, o);
 }

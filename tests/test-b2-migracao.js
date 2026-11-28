@@ -114,5 +114,11 @@ await t('llmHandler: portão ligado no despacho de toolData e na porta de memór
   assert.ok(src.indexOf('const fachadaNega = ') > src.indexOf('const blockedTool = guardToolCall'));
 });
 
+await t('ativo + confirm: só "apagar tudo" tem confirmação do domínio; esquecer um item/texto fica bloqueado', () => {
+  const o = { env: env('ativo'), avaliar: dubleQue('confirm'), registrar: semRegistro };
+  assert.equal(portaoDaMemoria('confirm_forget_all', { coreCtx: membro, texto: 'sim' }, o), null);
+  for (const k of ['forget_id', 'forget_text']) assert.equal(portaoDaMemoria(k, { coreCtx: membro, texto: 'esquece X' }, o)?.bloqueado, true, k);
+});
+
 console.log(`\n${ok} verificações passaram (test:b2migracao).`);
 fs.rmSync(tmp, { recursive: true, force: true });

@@ -183,13 +183,15 @@ export function esvaziarWal(name, db) {
     return Number(row?.busy ?? 0) === 0;
   } catch { return false; }
 }
+/** Checkpoint só quando algo foi apagado; o resultado vai para a auditoria (walLimpo=false: o texto pode seguir no -wal). */
+const walDepois = (name, db, changes) => (changes > 0 ? esvaziarWal(name, db) : null);
 const nomeDoBanco = (personal) => (personal ? DB_PERSONAL : DB_PUBLIC);
 
 export function forget(ctx, id) {
   const { db, personal } = dbFor(ctx);
   const { changes } = db.prepare('DELETE FROM memories WHERE id = ? AND user_id = ?').run(id, ctx.userId);
-  if (changes > 0) esvaziarWal(nomeDoBanco(personal), db);
-  audit('memory.forget', ctx, { id });
+  const walLimpo = walDepois(nomeDoBanco(personal), db, changes);
+  audit('memory.forget', ctx, { id, ...(walLimpo === false ? { walLimpo } : {}) });
   return changes > 0;
 }
 
@@ -198,8 +200,8 @@ export function forgetAll(ctx) {
   const { db, personal } = dbFor(ctx);
   const { changes } = db.prepare('DELETE FROM memories WHERE user_id = ?').run(ctx.userId);
   if (!personal) db.prepare('DELETE FROM memory_users WHERE user_id = ?').run(ctx.userId);
-  esvaziarWal(nomeDoBanco(personal), db);
-  audit('memory.forgetAll', ctx, { removed: changes });
+  const walLimpo = walDepois(nomeDoBanco(personal), db, changes);
+  audit('memory.forgetAll', ctx, { removed: changes, ...(walLimpo === false ? { walLimpo } : {}) });
   apagarPlanosDe(ctx.userId); // planos com aprovação (sem arquivo, nada acontece)
   apagarVinculoDe(ctx.userId); // vínculo da live dos amigos (só onde o serviço mora; sem vínculo, nada acontece)
   return changes;
@@ -284,8 +286,8 @@ export function adminListContent(ctx, userId, { limit = 100 } = {}) {
 export function adminForget(ctx, userId, id) {
   requireOwner(ctx);
   const { changes } = publicDb().prepare('DELETE FROM memories WHERE id = ? AND user_id = ?').run(id, String(userId));
-  if (changes > 0) esvaziarWal(DB_PUBLIC, publicDb());
-  audit('memory.admin.forget', ctx, { target: String(userId), id });
+  const walLimpo = walDepois(DB_PUBLIC, publicDb(), changes);
+  audit('memory.admin.forget', ctx, { target: String(userId), id, ...(walLimpo === false ? { walLimpo } : {}) });
   return changes > 0;
 }
 
@@ -294,7 +296,7 @@ export function adminForgetUser(ctx, userId) {
   const db = publicDb();
   const { changes } = db.prepare('DELETE FROM memories WHERE user_id = ?').run(String(userId));
   db.prepare('DELETE FROM memory_users WHERE user_id = ?').run(String(userId));
-  esvaziarWal(DB_PUBLIC, db);
-  audit('memory.admin.forgetUser', ctx, { target: String(userId), removed: changes });
+  const walLimpo = walDepois(DB_PUBLIC, db, changes);
+  audit('memory.admin.forgetUser', ctx, { target: String(userId), removed: changes, ...(walLimpo === false ? { walLimpo } : {}) });
   return changes;
 }
