@@ -41,7 +41,8 @@ export function arquivoDoScript(comando) {
 }
 
 // Só o USO de verdade (importar o ajudante ou CHAMAR as funções): uma menção em comentário ou texto não conta.
-const USA_BLOQUEIO_RE = /from\s+['"][^'"]*bloqueioExternoTeste\.js['"]|\b(?:criarBloqueio|criarBloqueioTemporario|rodarSobBloqueio)\s*\(/;
+// (a ponte do PowerShell, tests/helpers/bloqueioParaPowerShell.mjs, é o bloqueio dos .ps1 que abrem processos do Node)
+const USA_BLOQUEIO_RE = /from\s+['"][^'"]*bloqueioExternoTeste\.js['"]|\b(?:criarBloqueio|criarBloqueioTemporario|rodarSobBloqueio)\s*\(|bloqueioParaPowerShell\.mjs/;
 const IMPORTA_TESTE_RE = /(?:import\s*\(\s*|from\s*|import\s+)['"](\.\/[\w.-]+\.(?:js|mjs))['"]/g;
 
 /** O teste (ou um teste que ele importa, até 2 níveis) cria o próprio bloqueio para os processos que abre? */
@@ -74,6 +75,8 @@ export function classificarSuite(nome, { scripts = lerScripts(), registro = lerR
   const arquivo = arquivoDoScript(comando);
   if (registro.semBloqueio.some((s) => s.teste === nome)) return { modo: 'declarada', arquivo, excecoes: [] };
   if (arquivo && usaBloqueio(arquivo, raiz)) return { modo: 'proprio', arquivo, excecoes: excecoesDe(registro, nome) };
+  // Um .ps1 não sobe sob o --import do Node: sem a ponte própria, precisa estar declarado em semBloqueio (com o motivo)
+  if (arquivo?.endsWith('.ps1')) throw new Error(`${nome}: suíte PowerShell sem o bloqueio próprio precisa estar em semBloqueio (tests/externos.json)`);
   return { modo: 'envolvida', arquivo, excecoes: excecoesDe(registro, nome) };
 }
 

@@ -122,8 +122,13 @@ async function run() {
   assert(norm.id === 'ab12' && norm.url.includes('reddit.com'), 'normalização preserva id/url');
   assert(!isValidWeeklyItem({ id: 'x', title: 'Outro título', selftext: '' }), 'item com título errado é rejeitado');
 
-  console.log('\n6. Reddit (conexão real — pode falhar por bloqueio de rede):');
-  await runNetworkTest();
+  // A conexão real com o Reddit (abre o Chrome) só roda de propósito: LIVE=1 npm run test:weekly-reddit. Na CI nenhum teste acessa a rede.
+  if (process.env.LIVE === '1') {
+    console.log('\n6. Reddit (conexão real — pode falhar por bloqueio de rede):');
+    await runNetworkTest();
+  } else {
+    console.log('\n6. Reddit (conexão real): pulado (use LIVE=1 para rodar de propósito)');
+  }
 
   console.log('\n=== RESULTADO ===');
   console.log(`   Pass: ${pass} | Fail: ${fail}`);

@@ -566,6 +566,8 @@ function makeMsg({ content, authorId, attachments = [] }) {
   };
 }
 const realFetchText = attachmentDeps.fetchText;
+// A visão (descreveria a foto) baixaria a imagem do CDN do Discord de verdade; aqui ela fica desligada (nenhum teste da CI acessa a rede). O cenário "visão ligada" tem teste próprio (test:vision).
+process.env.YUI_VISION = 'off';
 /** Roda a menção e devolve [prompt, message, type, options] da chamada a addToQueue (ou null se não houve). */
 async function mention(msg, fetchImpl = fakeFetch()) {
   state.queue.length = 0;

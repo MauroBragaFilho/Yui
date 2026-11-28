@@ -414,8 +414,9 @@ console.log('\n12. RESTAURAÇÃO + PROBE DE REDE REAL (opcional):');
   // por isso restauramos o adapter real e reimportamos o módulo com
   // cache-busting (?live=1), recriando a instância sem o mock. Se não houver
   // rede, apenas registra e segue.
-  let livePing = 'skip (sem internet)';
-  try {
+  // Só roda de propósito (LIVE=1 npm run test:gtacars): na CI nenhum teste acessa a rede.
+  let livePing = 'pulado (use LIVE=1 para rodar de propósito)';
+  if (process.env.LIVE === '1') try {
     axios.defaults.adapter = ORIGINAL_ADAPTER;
     const liveClient = await import('../src/services/gta/vehicles/gtacars/client.js?live=1');
     const live = await liveClient.fetchPage({ page: 1, perPage: 24 });

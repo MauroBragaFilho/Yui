@@ -30,6 +30,10 @@
     { "teste": "test:perfisiaprocessos", "excecao": "programa:whoami", "recurso": "whoami.exe (programa local do Windows)", "justificativa": "o canal descobre o usuário atual para a permissão do arquivo do segredo; sem rede" },
     { "teste": "test:separacao", "excecao": "programa:icacls", "recurso": "icacls.exe (programa local do Windows)", "justificativa": "o canal cérebro <-> bot restringe a permissão do arquivo do segredo (src/core/channel/secret.js); sem rede" },
     { "teste": "test:separacao", "excecao": "programa:whoami", "recurso": "whoami.exe (programa local do Windows)", "justificativa": "o canal descobre o usuário atual para a permissão do arquivo do segredo; sem rede" },
+    { "teste": "test:tts-output", "excecao": "programa:ffmpeg", "recurso": "ffmpeg (programa local, só a sondagem de versão)", "justificativa": "o prism-media (voz do Discord) pergunta ao ffmpeg se ele existe ao carregar o player; é só `ffmpeg -h` local, sem rede e sem processar áudio" },
+    { "teste": "test:tts-output", "excecao": "programa:avconv", "recurso": "avconv (programa local, só a sondagem de versão)", "justificativa": "mesma sondagem do prism-media, na alternativa avconv; sem rede" },
+    { "teste": "test:voicerobust", "excecao": "programa:ffmpeg", "recurso": "ffmpeg (programa local, só a sondagem de versão)", "justificativa": "o prism-media (voz do Discord e rádio) pergunta ao ffmpeg se ele existe ao carregar o player; é só `ffmpeg -h` local, sem rede e sem processar áudio" },
+    { "teste": "test:voicerobust", "excecao": "programa:avconv", "recurso": "avconv (programa local, só a sondagem de versão)", "justificativa": "mesma sondagem do prism-media, na alternativa avconv; sem rede" },
     { "teste": "test:neonscripts", "excecao": "programa:powershell", "recurso": "powershell.exe (programa local do Windows), só lê os .ps1 e roda funções puras", "justificativa": "confere a sintaxe dos scripts do Neon e a decisão de ativar a reserva (scripts/neon-comum.ps1) carregando as funções no PowerShell; sem rede e sem tocar em git ou na reserva" },
     { "teste": "test:separacao", "excecao": "programa:powershell", "recurso": "powershell.exe (programa local do Windows), só leitura", "justificativa": "a trava de dono lê a hora de início do processo dono (src/database/ownerLock.js: Get-CimInstance); sem rede" },
     { "teste": "test:operacao", "excecao": "programa:icacls", "recurso": "icacls.exe (programa local do Windows)", "justificativa": "o canal cérebro <-> bot restringe a permissão do arquivo do segredo (src/core/channel/secret.js); sem rede" },
@@ -76,7 +80,9 @@
   ],
 
   "semBloqueio": [
-    { "teste": "test:dev", "justificativa": "o executor `node --test` abre um processo por arquivo (o bloqueio proíbe processos); os arquivos de tests/dev só usam dublês e o servidor local (loopback) que o próprio teste abre, sem rede externa e sem processos próprios (o test:cobertura-bloqueio confere isso olhando o código desses arquivos)" }
+    { "teste": "test:dev", "justificativa": "o executor `node --test` abre um processo por arquivo (o bloqueio proíbe processos); os arquivos de tests/dev só usam dublês e o servidor local (loopback) que o próprio teste abre, sem rede externa e sem processos próprios (o test:cobertura-bloqueio confere isso olhando o código desses arquivos)" },
+    { "teste": "test:supervisor", "justificativa": "roda no Windows PowerShell (não no Node): carrega as funções puras de scripts/supervisor-yui.ps1 e confere a DECISÃO do supervisor com objetos de estado; não abre processo do Node, não faz rede e não toca em tarefa agendada nem na pasta de produção" },
+    { "teste": "test:atualizarpainel", "justificativa": "roda no Windows PowerShell (não no Node): testa só a função Atualizar-Painel do atualizador (troca atômica de pastas) em pasta temporária; não abre processo do Node, não faz rede e não toca em git nem na pasta de produção" }
   ],
 
   "externos": [

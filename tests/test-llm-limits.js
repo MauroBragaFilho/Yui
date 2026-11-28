@@ -97,6 +97,9 @@ const test = async (name, fn) => {
 };
 const section = (title) => say(`\n${title}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Mantém o laço de eventos vivo: o drainErrorBody usa um prazo com unref (em produção há outros handles); aqui, com um fluxo de erro que nunca termina, o processo
+// fechava no meio do `await` de nível superior ("unsettled top-level await", código 13). O teste sai por process.exit no fim.
+setInterval(() => {}, 1000);
 const readSrc = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 const waitFor = async (pred, ms = 40000) => { const t0 = Date.now(); while (Date.now() - t0 < ms && !pred()) await sleep(20); return pred(); };
 
@@ -1095,11 +1098,13 @@ await test('F1 fila: resposta do modelo de uma palavra só (60 mil caracteres) �
 
 await test('F1 fontes: nome de ferramenta limitado a 64 caracteres nas 3 regex que varriam o texto inteiro', () => {
   // a única sobra sem limite é a do Gemini, ANCORADA no começo do texto (^): custo linear, não varre cada posição
-  assert.equal(src.split('(\\w+)\\(').length - 1, 1, 'sobrou o nome de ferramenta sem limite fora do ramo ancorado do Gemini');
-  assert.equal(src.split('(\\w{1,64})\\(').length - 1, 3, 'toolCodeGeneric, o replace de chamadas e a conversão da chamada escrita (writtenToolCallToJson)');
+  // (a limpeza do texto da IA saiu do llmHandler para src/core/ai/limpezaResposta.js: as regex contam nos dois arquivos)
+  const srcRegex = `${src}\n${readSrc('src/core/ai/limpezaResposta.js').replace(/\r\n/g, '\n')}`;
+  assert.equal(srcRegex.split('(\\w+)\\(').length - 1, 1, 'sobrou o nome de ferramenta sem limite fora do ramo ancorado do Gemini');
+  assert.equal(srcRegex.split('(\\w{1,64})\\(').length - 1, 3, 'toolCodeGeneric, o replace de chamadas e a conversão da chamada escrita (writtenToolCallToJson)');
   // O replace global de chamadas (F1) agora só varre até o ÚLTIMO ")" (mais a cerca que pode fechá-lo); a conversão da chamada escrita limita a entrada a TOOLCALL_SCAN_MAX.
-  assert.ok(src.includes("const lastParen = text.lastIndexOf(')');") && src.includes('if (lastParen !== -1) {'), 'o replace de chamadas só varre até o último ")"');
-  assert.ok(src.includes('raw.length > TOOLCALL_SCAN_MAX) return null'), 'a conversão da chamada escrita limita a entrada');
+  assert.ok(srcRegex.includes("const lastParen = text.lastIndexOf(')');") && srcRegex.includes('if (lastParen !== -1) {'), 'o replace de chamadas só varre até o último ")"');
+  assert.ok(src.includes('!raw || raw.length > TOOLCALL_SCAN_MAX) return null'), 'a conversão da chamada escrita limita a entrada');
 });
 
 await test('drainErrorBody: lê o corpo de erro em stream (JSON vira objeto, texto fica texto), com limite e prazo; nunca lança nem pendura', async () => {

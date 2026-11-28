@@ -8,6 +8,7 @@ log/
 *.tmp
 *.exe
 *.txt
+!tests/fixtures/**/*.txt
 
 # Memória pessoal/temporária da Yui Core (dados privados — nunca versionar)
 database/memory-*.db

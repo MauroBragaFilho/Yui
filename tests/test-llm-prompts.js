@@ -563,7 +563,7 @@ await test('sem import, sem console.*, sem process.env, sem rede e sem disco; ar
   assert.doesNotMatch(code, /\bconsole\.\w+\(/);
   assert.doesNotMatch(code, /process\.env/);
   assert.doesNotMatch(code, /\b(?:fetch|axios|require|readFile|writeFile|setTimeout|setInterval)\b\s*\(/);
-  assert.ok(!llmSafetySrc.includes('\r'), 'llmSafety.js é LF');
+  assert.ok(!/\r(?!\n)/.test(llmSafetySrc) && !(llmSafetySrc.includes('\r\n') && /(?<!\r)\n/.test(llmSafetySrc)), 'llmSafety.js é LF (ou CRLF inteiro pelo checkout), nunca misto');
 });
 await test('todas as exportações de antes continuam (os testes e o llmHandler dependem delas)', () => {
   for (const name of ['UNTRUSTED_OPEN', 'UNTRUSTED_CLOSE', 'sanitizeUntrusted', 'fenceUntrustedWeb', 'buildWebContextPrompt', 'buildSearchToolPrompt',
