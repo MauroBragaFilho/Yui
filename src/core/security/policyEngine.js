@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { audit } from '../audit.js';
 import { CHANNEL_KINDS, isReadOnlyMode, POLICY_STATES, ROLES } from '../permissions.js';
 import { canonicalAction, COLUMNS, MATRIX, ORIGINS, STRICTNESS, stricter } from './permissionMatrix.js';
+import { classeDaAcao, classesImpostas } from './classes.js';
 
 /**
  * Motor unificado de políticas (Fase 1): UMA decisão para qualquer interface.
@@ -114,7 +115,12 @@ export function createPolicyEngine({ env = process.env, auditFn = audit, readOnl
   function gate({ action, ctx, origin, guildAdmin = false, legacy, target = null }) {
     const old = LEGACY[legacy] ?? POLICY_STATES.DENY;
     const m = mode();
-    if (m !== 'enforce' || !canonicalAction(action)) {
+    // B2.5: YUI_POLICY_ENFORCE_CLASSES impõe a matriz só nas classes listadas, em qualquer modo (padrão vazio = nada muda).
+    let porClasse = false;
+    if (m !== 'enforce') {
+      try { const impostas = classesImpostas(env); porClasse = impostas.size > 0 && impostas.has(classeDaAcao(action)); } catch { porClasse = false; }
+    }
+    if ((m !== 'enforce' && !porClasse) || !canonicalAction(action)) {
       const verdict = observe({ action, ctx, origin, guildAdmin, legacy, target });
       return { decision: old, enforced: false, verdict };
     }
@@ -127,7 +133,8 @@ export function createPolicyEngine({ env = process.env, auditFn = audit, readOnl
       auditFn('policy.evaluate', ctx, {
         action: verdict.action, decision: verdict.decision, legacy: old, effective: decision,
         diverges: old !== verdict.decision ? (STRICTNESS[verdict.decision] > STRICTNESS[old] ? 'motor mais restritivo' : 'motor mais permissivo (ignorado)') : null,
-        origin: resolvedOrigin, column: verdict.column ?? null, reason: verdict.reason, targetHash: hashTarget(target), mode: 'enforce',
+        origin: resolvedOrigin, column: verdict.column ?? null, reason: verdict.reason, targetHash: hashTarget(target), mode: porClasse ? 'enforce_class' : 'enforce',
+        riskClass: porClasse ? classeDaAcao(action) : undefined,
       });
     } catch { /* auditoria nunca derruba a decisão */ }
     return { decision, enforced: true, verdict };

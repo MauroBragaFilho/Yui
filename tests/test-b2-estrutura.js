@@ -583,7 +583,8 @@ await test('nenhum arquivo de produção (src/ e scripts/) fora de src/core/runt
   const fachada = path.join(repoRoot, 'src', 'core', 'orquestracao');
   for (const dir of ['src', 'scripts']) {
     for (const f of arquivosJs(path.join(repoRoot, dir))) {
-      if (f.startsWith(dentro) || f.startsWith(fachada)) continue;
+      // B2.5: src/core/security/classes.js é o único ponto da segurança que consulta o registro (classe, acaoMatriz, default-deny).
+      if (f.startsWith(dentro) || f.startsWith(fachada) || f === path.join(repoRoot, 'src', 'core', 'security', 'classes.js')) continue;
       assert.ok(!/core\/runtime\/|runtime\/registro|runtime\/contratos|runtime\/toolDefinition/.test(fs.readFileSync(f, 'utf8').replaceAll('\\', '/')), `${path.relative(repoRoot, f)} importa o runtime: a produção não pode consultar o registro ainda (B2.3)`);
     }
   }

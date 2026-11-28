@@ -1,5 +1,8 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { audit } from '../audit.js';
+import { segredoLocal } from './segredoLocal.js';
 import { ROLES } from '../permissions.js';
 import { ORIGINS } from './permissionMatrix.js';
 
@@ -17,6 +20,13 @@ import { ORIGINS } from './permissionMatrix.js';
  *    reconhecer a tentativa.
  * Tudo é auditado (`policy.approval_created`, `policy.approved`, `policy.rejected`, `policy.expired`,
  * `policy.enacted`, `policy.violation`). A decisão de QUAL nível uma ação exige é do motor de políticas.
+ *
+ * B2.5 (autorização vinculada, doc 03 §1), tudo opcional e compatível com quem já chama `request`:
+ *  - `toolVersion`: a autorização vale só para essa versão da ferramenta; `consume` com outra versão cancela;
+ *  - `maxUses` (padrão 1): quantas execuções a mesma aprovação cobre (cada uma confere ação e parâmetros);
+ *  - `riskClass` 3 ou 4: TTL próprio, YUI_APPROVAL_TTL_CLASSE_3_4_MS (padrão 10 min); `ttlMs` explícito vence (limitado a 24 h);
+ *  - persistência opcional (`persistFile` ou YUI_APPROVALS_FILE): grava só metadados e o hash dos parâmetros (nunca os parâmetros), com a
+ *    assinatura feita pela chave do segredo LOCAL (segredoLocal.js), para que uma reinicialização não perca nem falsifique tickets.
  */
 
 export const LEVELS = Object.freeze({ ASK: 'ASK', CRITICAL: 'CRITICAL' });
@@ -47,18 +57,67 @@ export const hashParams = (params) => crypto.createHash('sha256').update(canonic
 const clip = (s, n) => String(s ?? '').slice(0, n);
 const clone = (v) => JSON.parse(JSON.stringify(v ?? {}));
 
-export function createApprovalManager({ auditFn = audit, now = () => Date.now(), key = crypto.randomBytes(32) } = {}) {
+const MAX_TTL_MS = 24 * 60 * 60 * 1000;
+export const TTL_CLASSE_3_4_PADRAO_MS = 10 * 60 * 1000;
+
+/** TTL efetivo do ticket (B2.5). Sem riskClass/ttlMs: o de sempre (ASK 120 s, CRITICAL 60 s). */
+export function ttlDoTicket({ level, riskClass = null, ttlMs = null } = {}, env = process.env) {
+  const n = Number(ttlMs);
+  if (ttlMs !== null && ttlMs !== undefined && Number.isFinite(n) && n > 0) return Math.min(n, MAX_TTL_MS);
+  if (riskClass === 3 || riskClass === 4) {
+    const v = Number(env.YUI_APPROVAL_TTL_CLASSE_3_4_MS);
+    return Number.isFinite(v) && v > 0 ? Math.min(v, MAX_TTL_MS) : TTL_CLASSE_3_4_PADRAO_MS;
+  }
+  return TTL_MS[level];
+}
+
+export function createApprovalManager({ auditFn = audit, now = () => Date.now(), key = null, persistFile = process.env.YUI_APPROVALS_FILE || null, env = process.env } = {}) {
   const records = new Map(); // id -> { ticket, sig, waiters, timer }
   const stats = { created: 0, approved: 0, rejected: 0, expired: 0, consumed: 0, violations: 0 };
+  // Com persistência a chave tem de sobreviver à reinicialização: vem do segredo local (nunca gravado junto dos tickets).
+  if (!key) key = persistFile ? segredoLocal(env) : crypto.randomBytes(32);
 
-  const sign = (t) => crypto.createHmac('sha256', key).update([t.id, t.action, t.paramsHash, t.levelRequired, t.expiresAt, t.requesterId, t.requesterOrigin].join('|')).digest('hex');
+  // Ticket antigo (sem toolVersion/maxUses) assina exatamente como antes.
+  const sign = (t) => crypto.createHmac('sha256', key).update([t.id, t.action, t.paramsHash, t.levelRequired, t.expiresAt, t.requesterId, t.requesterOrigin,
+    ...(t.toolVersion != null || t.maxUses !== 1 ? [t.toolVersion ?? '', t.maxUses] : [])].join('|')).digest('hex');
+
+  function persist() {
+    if (!persistFile) return;
+    try {
+      const vivos = [];
+      for (const rec of records.values()) if (rec.ticket.status === STATUS.PENDING || rec.ticket.status === STATUS.APPROVED) vivos.push({ ticket: rec.ticket, sig: rec.sig });
+      fs.mkdirSync(path.dirname(persistFile), { recursive: true });
+      const tmp = `${persistFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ v: 1, tickets: vivos }), { mode: 0o600 });
+      fs.renameSync(tmp, persistFile);
+    } catch { /* persistência nunca derruba a política */ }
+  }
   const ctxOf = (t) => ({ userId: t.requesterId ?? null, role: t.requesterRole ?? null, platform: 'policy', channelKind: null });
   const view = (t) => ({
     id: t.id, policyVersion: t.policyVersion, createdAt: t.createdAt, expiresAt: t.expiresAt, requesterId: t.requesterId, requesterRole: t.requesterRole,
     requesterOrigin: t.requesterOrigin, sessionId: t.sessionId, action: t.action, canonicalTarget: t.canonicalTarget, paramsHash: t.paramsHash,
     levelRequired: t.levelRequired, allowedApprovalOrigin: t.allowedApprovalOrigin, summary: t.summary, preview: t.preview, status: t.status,
     approvedAt: t.approvedAt, approverId: t.approverId, approverOrigin: t.approverOrigin,
+    toolVersion: t.toolVersion ?? null, riskClass: t.riskClass ?? null, maxUses: t.maxUses ?? 1, uses: t.uses ?? 0,
   });
+
+  // Recarrega o que estava pendente/aprovado (B2.5). Assinatura inválida ou vencido: descartado (e registrado).
+  if (persistFile) {
+    try {
+      const dados = JSON.parse(fs.readFileSync(persistFile, 'utf8'));
+      for (const item of Array.isArray(dados?.tickets) ? dados.tickets : []) {
+        const t = item?.ticket;
+        if (!t?.id || typeof item.sig !== 'string') continue;
+        const esperado = sign(t);
+        if (item.sig.length !== esperado.length || !crypto.timingSafeEqual(Buffer.from(item.sig), Buffer.from(esperado))) { violation(t, 'ticket_persistido_adulterado'); continue; }
+        if (now() >= t.expiresAt || (t.status !== STATUS.PENDING && t.status !== STATUS.APPROVED)) continue;
+        const rec = { ticket: t, sig: item.sig, waiters: [], timer: null, settledAt: null };
+        rec.timer = setTimeout(() => expire(rec), Math.max(0, t.expiresAt - now()));
+        rec.timer.unref?.();
+        records.set(t.id, rec);
+      }
+    } catch { /* arquivo ausente ou ilegível: começa vazio */ }
+  }
 
   function violation(ticket, violationType, extra = {}) {
     stats.violations += 1;
@@ -106,11 +165,17 @@ export function createApprovalManager({ auditFn = audit, now = () => Date.now(),
     prune();
     const t0 = now();
     const params = clone(plan.params);
+    const ttl = ttlDoTicket({ level, riskClass: plan.riskClass ?? null, ttlMs: plan.ttlMs ?? null }, env);
+    const maxUses = Number.isInteger(plan.maxUses) && plan.maxUses >= 1 ? Math.min(plan.maxUses, 100) : 1;
     const ticket = {
       id: crypto.randomUUID(),
       policyVersion: POLICY_VERSION,
       createdAt: t0,
-      expiresAt: t0 + TTL_MS[level],
+      expiresAt: t0 + ttl,
+      toolVersion: plan.toolVersion != null ? String(plan.toolVersion).slice(0, 40) : null,
+      riskClass: plan.riskClass ?? null,
+      maxUses,
+      uses: 0,
       requesterId: plan.requester?.userId ?? null,
       requesterRole: plan.requester?.role ?? null,
       requesterOrigin: plan.origin ?? null,
@@ -129,10 +194,11 @@ export function createApprovalManager({ auditFn = audit, now = () => Date.now(),
       consumptionNonce: null,
     };
     const rec = { ticket, sig: sign(ticket), waiters: [], timer: null, settledAt: null };
-    rec.timer = setTimeout(() => expire(rec), TTL_MS[level]);
+    rec.timer = setTimeout(() => expire(rec), ttl);
     rec.timer.unref?.();
     records.set(ticket.id, rec);
     stats.created += 1;
+    persist();
     try { auditFn('policy.approval_created', ctxOf(ticket), { approvalId: ticket.id, action: ticket.action, paramsHash: ticket.paramsHash, expiresAt: ticket.expiresAt, levelRequired: level }); } catch { /* */ }
     return view(ticket);
   }
@@ -171,6 +237,7 @@ export function createApprovalManager({ auditFn = audit, now = () => Date.now(),
     try { auditFn(approve ? 'policy.approved' : 'policy.rejected', { userId: approverId, role: approverRole, platform: 'policy', channelKind: null }, { approvalId: t.id, action: t.action, approverId, approverRole, approverOrigin, ...(approve ? {} : { reason: 'recusado' }) }); } catch { /* */ }
     if (!approve) rec.settledAt = now();
     settle(rec);
+    persist();
     return view(t);
   }
 
@@ -179,7 +246,7 @@ export function createApprovalManager({ auditFn = audit, now = () => Date.now(),
    * Síncrono de propósito: verificar e marcar CONSUMED acontece no mesmo tick (sem corrida).
    * @returns {{ ok: true, nonce: string } | { ok: false, reason: string }}
    */
-  function consume(id, { action, params } = {}) {
+  function consume(id, { action, params, toolVersion } = {}) {
     const rec = records.get(String(id));
     if (!rec) { violation(null, 'ticket_desconhecido', { approvalId: String(id).slice(0, 64) }); return { ok: false, reason: 'aprovação inexistente' }; }
     const t = rec.ticket;
@@ -196,11 +263,17 @@ export function createApprovalManager({ auditFn = audit, now = () => Date.now(),
       t.status = STATUS.REJECTED; rec.settledAt = now(); violation(t, 'parametros_adulterados');
       return { ok: false, reason: 'o que seria executado difere do que foi aprovado' };
     }
-    t.status = STATUS.CONSUMED;
+    if (t.toolVersion != null && String(toolVersion ?? '') !== t.toolVersion) {
+      t.status = STATUS.REJECTED; rec.settledAt = now(); violation(t, 'versao_da_ferramenta_diferente');
+      persist();
+      return { ok: false, reason: 'a versão da ferramenta mudou desde a aprovação' };
+    }
+    t.uses = (t.uses ?? 0) + 1;
     t.consumptionNonce = crypto.randomUUID();
-    rec.settledAt = now();
     stats.consumed += 1;
-    return { ok: true, nonce: t.consumptionNonce };
+    if (t.uses >= (t.maxUses ?? 1)) { t.status = STATUS.CONSUMED; rec.settledAt = now(); }
+    persist();
+    return { ok: true, nonce: t.consumptionNonce, usesLeft: (t.maxUses ?? 1) - t.uses };
   }
 
   /** Registra a execução concluída (ligada ao ticket consumido). */

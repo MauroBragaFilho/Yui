@@ -95,3 +95,7 @@ src/engines/gtao/systems/weekly/reddit-cookies-cache.json
 
 # Projeto Jarvis (abandonado, guardado dentro da Yui; reorganizar depois). Nunca vai para o GitHub.
 Projeto Jarvis/
+
+# B2.5: segredo local do HMAC (auditoria e autorizacoes)
+database/.segredo-local
+database/autorizacoes.json

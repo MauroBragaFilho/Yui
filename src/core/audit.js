@@ -4,6 +4,10 @@ import crypto from 'node:crypto';
 import { alertOwner } from './alerts.js';
 import { redact } from './api/panelLogs.js';
 import { girarAuditoria } from './auditRetencao.js';
+import { hmacLocal } from './security/segredoLocal.js';
+
+/** B2.5: YUI_AUDIT_HMAC=on acrescenta `hmac` = HMAC-SHA256(segredo local, hash) a cada linha. Padrão off (linhas como antes). */
+const hmacLigado = (env) => ['on', '1', 'true', 'sim'].includes(String(env.YUI_AUDIT_HMAC ?? '').trim().toLowerCase());
 
 const GENESIS_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
 let lastAuditErrorAlertTime = 0;
@@ -22,6 +26,7 @@ export function computeEntryHash(entry) {
   // Cria cópia omitindo o próprio campo hash se já existir
   const copy = { ...entry };
   delete copy.hash;
+  delete copy.hmac; // B2.5: o HMAC assina o hash; não entra nele (linhas antigas, sem hmac, dão o mesmo hash de sempre)
 
   // Ordena as chaves para garantir serialização canônica
   const sortedKeys = Object.keys(copy).sort();
@@ -131,6 +136,9 @@ export function audit(event, ctx, details = {}, { env = process.env, throwOnErro
     };
 
     entry.hash = computeEntryHash(entry);
+    if (hmacLigado(env)) {
+      try { entry.hmac = hmacLocal(entry.hash, env); } catch { /* sem segredo legível: a linha sai só com o hash, como antes */ }
+    }
 
     const line = JSON.stringify(entry) + '\n';
     fs.appendFileSync(file, line);
@@ -175,7 +183,7 @@ export function rotateAuditIfNeeded(file, env = process.env) {
  * @param {string} [filePath]
  * @returns {{ ok: boolean, total: number, chained: number, errors: Array<{ line: number, reason: string }> }}
  */
-export function verifyAudit(filePath = auditFilePath()) {
+export function verifyAudit(filePath = auditFilePath(), { env = process.env, exigirHmac = false } = {}) {
   if (!fs.existsSync(filePath)) {
     return { ok: true, total: 0, chained: 0, errors: [] };
   }
@@ -235,6 +243,14 @@ export function verifyAudit(filePath = auditFilePath()) {
         line: lineNum,
         reason: `Hash adulterado na linha ${lineNum}: gravado ${parsed.hash}, calculado ${computed}`,
       });
+    }
+
+    // 4. B2.5: HMAC com o segredo local (só confere linhas que têm hmac; com exigirHmac, linha encadeada sem hmac é erro).
+    if (parsed.hmac !== undefined || exigirHmac) {
+      let esperado = null;
+      try { esperado = hmacLocal(parsed.hash, env); } catch { esperado = null; }
+      if (parsed.hmac === undefined) errors.push({ line: lineNum, reason: `Linha ${lineNum} sem HMAC` });
+      else if (!esperado || parsed.hmac !== esperado) errors.push({ line: lineNum, reason: `HMAC inválido na linha ${lineNum}` });
     }
 
     expectedSeq = parsed.seq + 1;

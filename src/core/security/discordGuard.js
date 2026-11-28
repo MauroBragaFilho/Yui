@@ -1,7 +1,8 @@
 import { audit } from '../audit.js';
 import { buildContext, POLICY_STATES } from '../permissions.js';
 import { getPolicyEngine } from './policyEngine.js';
-import { ORIGINS } from './permissionMatrix.js';
+import { canonicalAction, ORIGINS } from './permissionMatrix.js';
+import { classesImpostas, ferramentaDoRegistro } from './classes.js';
 
 /**
  * Guarda das INTERAÇÕES do Discord (Fase 1): comandos, botões, menus e modais que gravam, banem, configuram ou
@@ -114,7 +115,19 @@ const LLM_TOOLS = {
 /** Guarda das ferramentas chamadas pela IA na conversa. Mesmo contrato de guardInteraction (null = segue). */
 export function guardToolCall({ tool, userId, channelId = null, guildId = null, isDM = false, guildAdmin = false, engine = getPolicyEngine(), auditFn = audit } = {}) {
   try {
-    const action = Object.hasOwn(LLM_TOOLS, tool) ? LLM_TOOLS[tool] : null;
+    let action = Object.hasOwn(LLM_TOOLS, tool) ? LLM_TOOLS[tool] : null;
+    // B2.5: com enforce (ou alguma classe imposta) o guarda usa o REGISTRO: a ação vem do acaoMatriz/apelido da ferramenta, e em enforce
+    // ferramenta fora do registro é recusada. Em observe sem classes impostas (padrão) a tabela acima é a única, como antes.
+    const modo = typeof engine.mode === 'function' ? engine.mode() : 'observe';
+    if (modo === 'enforce' || classesImpostas().size > 0) {
+      const def = ferramentaDoRegistro(tool);
+      if (!def && modo === 'enforce') {
+        const ctx0 = buildContext({ platform: 'discord', userId, channelId, guildId, isDM });
+        try { auditFn('policy.interaction_blocked', ctx0, { action: null, decision: POLICY_STATES.DENY, reason: 'ferramenta fora do registro (negada por padrão)', tool: String(tool ?? '').slice(0, 64) }); } catch { /* */ }
+        return { message: '🛑 Isso não é permitido pela política de segurança da Yui neste momento.' };
+      }
+      action ??= canonicalAction(def?.acaoMatriz ?? tool);
+    }
     if (!action) return null;
     const ctx = buildContext({ platform: 'discord', userId, channelId, guildId, isDM });
     const origin = isDM ? ORIGINS.DISCORD_DM : ORIGINS.DISCORD_GUILD;

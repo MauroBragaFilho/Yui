@@ -110,6 +110,21 @@ const ROWS = [
   ['live_amigos.retirar_consentimento', false, 'SSSSS', true],
   ['live_amigos.ver_perfil', false, 'AAAAA', true],
   ['live_amigos.mudar_perfil', true, 'SSSSS', true],
+  // B2.5 (28/11/2026): as lacunas do inventário da B2.2 (ferramentas do registro sem linha na matriz). Todas "proposed" e com a decisão que
+  // reproduz o comportamento de hoje (ninguém fica mais restrito do que já é, salvo onde anotado). Só passam a valer com YUI_POLICY_MODE=enforce
+  // ou com a classe delas em YUI_POLICY_ENFORCE_CLASSES (padrão vazio).
+  ['chat.read', false, 'AAAAA', true],             // consultas de leitura da conversa (jogos, cotação, pesquisa, GTA, menu, interpretador)
+  ['chat.tool_dispatch', false, 'AAAAA', true],    // interceptador ACTION_TOOLS: a ferramenta escolhida passa de novo pelo guarda dela
+  ['voice.call', false, 'AAAAA', true],            // entrar/sair da call, falar (TTS) e ouvir (STT) na call
+  ['reminders.own', false, 'AAAAA', true],         // os próprios lembretes (listar e criar)
+  ['lists.own', false, 'AAAAA', true],             // as próprias listas (pré-rota de listas)
+  // Moderação automática pela IA (ia_automod / moderacao.automod). Hoje o padrão é YUI_AUTOMOD_AI_BAN=review: a IA PROPÕE e o dono decide pelo
+  // botão. A matriz exige confirmação (ASK) de dono e admin e nega membro comum; o modo "auto" continua sendo uma escolha explícita do dono no
+  // painel (não mudamos o padrão: ele já é "review").
+  ['moderation.ai_automod', true, 'SSSSD', true],
+  ['live.chat_send', false, 'AAADD', true],        // a Yui falar no chat da live do YouTube (classe 4): só por pedido do dono
+  ['agent.chat', false, 'AADDD', true],            // chat do Agent pela API (as ferramentas dele têm linhas próprias)
+  ['mcp.bridge', true, 'CDDDD', true],             // ponte MCP (classe 6): só no PC, com aprovação crítica
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {
@@ -137,6 +152,28 @@ export const ACTION_ALIASES = Object.freeze({
   'dev:write_file': 'dev.write_apply_diff',
   'dev:apply_diff': 'dev.write_apply_diff',
   'dev:run_terminal': 'dev.run_terminal',
+  // B2.5: ids do registro (B2.2) que não tinham linha -> ação canônica.
+  search_game: 'chat.read', search_web: 'chat.read', generate_reply: 'chat.read', show_bot_menu: 'chat.read', get_help: 'chat.read',
+  check_steam: 'chat.read', convert_currency: 'chat.read', check_game_info: 'chat.read', check_pc_compatibility: 'chat.read', gta_online: 'chat.read',
+  'prerota.planos': 'chat.read', 'prerota.modrinth': 'chat.read', 'prerota.biblioteca': 'chat.read', 'prerota.gta': 'chat.read',
+  'prerota.resumo_chat': 'chat.read', 'prerota.pesquisa': 'chat.read', 'slash.consultas': 'chat.read', 'slash.conversa': 'chat.read',
+  'interpretador.leitura': 'chat.read',
+  'prerota.acao_falsa': 'chat.tool_dispatch',
+  join_voice_call: 'voice.call', leave_voice_call: 'voice.call', radio_leave_call: 'voice.call', radio_voice_stt: 'voice.call', voice_tts: 'voice.call',
+  'slash.voz': 'voice.call', 'voz.fala': 'voice.call',
+  radio_play_music: 'radio.play_control', radio_pause_resume: 'radio.play_control', radio_stop_music: 'radio.play_control', radio_next_track: 'radio.play_control',
+  radio_prev_track: 'radio.play_control', radio_skip_to: 'radio.play_control', radio_remove_track: 'radio.play_control', radio_toggle_shuffle: 'radio.play_control',
+  radio_set_repeat: 'radio.play_control', radio_show_queue: 'radio.play_control', radio_unknown_command: 'radio.play_control', get_current_music: 'radio.play_control',
+  listar_lembretes: 'reminders.own', criar_lembrete: 'reminders.own', 'prerota.lembretes': 'reminders.own',
+  'prerota.listas': 'lists.own',
+  'prerota.memoria_conversa': 'memory.wipe_own', 'slash.memoria_propria': 'memory.wipe_own', 'prerota.continuidade': 'memory.write_own',
+  'slash.aceitar_tos': 'admin.guild_configure',
+  ia_automod: 'moderation.ai_automod', 'moderacao.automod': 'moderation.ai_automod',
+  'live.falar_chat': 'live.chat_send',
+  'bds.buscar': 'bds.read', 'bds.listar': 'bds.read', 'bds.recentes': 'bds.read', 'bds.status': 'bds.read',
+  'google.leitura': 'plan.agenda_read',
+  'api.chat_agent': 'agent.chat', 'mcp.ponte': 'mcp.bridge',
+  'job.planos_tick': 'job.notify', 'job.sem_nome_em_jobs': 'job.data_cleanup',
 });
 
 export function canonicalAction(name) {
