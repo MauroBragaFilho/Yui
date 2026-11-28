@@ -15,7 +15,7 @@ import { normChars, parseWhen } from '../../reminders/when.js';
 import { escritaLigada, googleLigado, fusoDoGoogle } from './config.js';
 import { temEscopoDeEscrita } from './endpoints.js';
 import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa } from './escrita.js';
-import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia } from '../../core/fuso.js';
+import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO } from '../../core/fuso.js';
 
 const POLITE = '(?:(?:voce\\s+)?(?:poderia|podia|pode|consegue|conseguiria|daria)\\s+|da\\s+(?:pra|para)\\s+(?:voce\\s+)?|(?:queria|quero|gostaria|preciso)\\s+que\\s+(?:voce\\s+)?|por favor[, ]*)?';
 const VERBO_AGENDA = '(?:coloca|coloque|colocar|poe|ponha|por|bota|bote|botar|marca|marque|marcar|adiciona|adicione|adicionar|salva|salve|salvar|anota|anote|anotar|agenda|agende|agendar)';
@@ -46,7 +46,7 @@ const limparTitulo = (t) => maiuscula(String(t ?? '').replace(/^(?:de|do|da|para
  * Reconhece um pedido de escrita. null = não é. Pura (sem rede).
  * @returns {null | { tipo: 'agenda', itens: Array<{ titulo: string, inicio: Date }> } | { tipo: 'agenda-sem-horario' } | { tipo: 'tarefa', titulo: string, prazo: string|null } | { tipo: 'concluir', titulo: string }}
  */
-export function reconhecerPedido(texto, now = new Date(), fuso = 'America/Sao_Paulo') {
+export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
   const original = limparCabeca(texto);
   const head = normChars(original).trim();
   if (!head) return null;
