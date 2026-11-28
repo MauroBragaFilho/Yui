@@ -322,6 +322,30 @@ async function bootstrap() {
       }
     }
   } catch (err) { tarefas = null; logger.error(`[Cérebro] as tarefas não subiram (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem elas.`); }
+  // Fase G, automelhoria (YUI_AUTOMELHORIA, padrão off): com off nem carrega o módulo. Os comandos ("propostas de melhoria", "aprova melhoria N") vão pela
+  // porta das tarefas (precisa de YUI_TAREFAS ligada). Nunca faz merge, push nem deploy: só prepara o pacote de revisão.
+  try {
+    if (String(process.env.YUI_AUTOMELHORIA ?? 'off').trim().toLowerCase() !== 'off') {
+      const am = await import('./core/automelhoria/servico.js');
+      const { gitReal, testesReais } = await import('./core/automelhoria/executor.js');
+      const { medidorPadrao } = await import('./core/tarefas/orquestrador.js');
+      const { AVALIACAO_MS, TIQUE_MS: TIQUE_AM } = await import('./core/automelhoria/modo.js');
+      const automelhoria = am.criarAutomelhoria({ logger, tarefasStore: tarefas?.store ?? null, git: gitReal(), rodarTestes: testesReais(), medir: medidorPadrao(), dono: ownerId ? String(ownerId) : null, avisar: async (dono, texto) => { if (dono) await dmThroughBot(dono, texto, 'alerta'); } });
+      if (automelhoria && tarefas) {
+        const { definirPortaDeTarefas } = await import('./core/tarefas/porta.js');
+        const original = tarefas.comandos.processar;
+        const processar = async (p) => { const r = await automelhoria.processar(p); return r?.handled ? r : original(p); };
+        tarefas.comandos.processar = processar;
+        definirPortaDeTarefas(tarefas.comandos);
+      } else if (automelhoria) logger.warn('[Cérebro] automelhoria ligada sem YUI_TAREFAS: as propostas são geradas, mas os comandos pela DM precisam das tarefas ligadas.');
+      if (automelhoria) {
+        const avaliar = () => automelhoria.avaliar().catch(() => null);
+        setTimeout(avaliar, 120_000).unref?.();
+        setInterval(avaliar, AVALIACAO_MS).unref?.();
+        setInterval(() => { automelhoria.tique().catch(() => null); }, TIQUE_AM).unref?.();
+      }
+    }
+  } catch (err) { logger.error(`[Cérebro] a automelhoria não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ela.`); }
   // Live do YouTube (YUI_YOUTUBE_LIVE, padrão desligado): o serviço roda aqui; o bot pede pelo canal (youtube.comando). Depois de um reinício ela não volta: só avisa.
   try {
     if (youtubeLigado(process.env)) {
