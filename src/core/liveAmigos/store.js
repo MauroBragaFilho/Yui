@@ -1,5 +1,5 @@
 // OS DADOS da live dos amigos, etapa 1 (docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §3): dois arquivos JSON em DATABASE_DIR.
-//   vinculos-live-amigos.json  { versao, vinculos: [{ codigo, discordId, canalId, estado: 'ativo'|'encerrando', criadoEm }] }
+//   vinculos-live-amigos.json  { versao, vinculos: [{ codigo, discordId, canalId, estado: 'ativo'|'suspenso'|'encerrando', criadoEm, consentimento?: { versao, aceitoEm, provedor } }] }
 //   live-amigos-diario.json    { versao, encerramentos: [...], limpezas: [...] }
 //
 // DONO ÚNICO: só o cérebro (ou o processo único) abre estes arquivos; com YUI_DB_OWNER_ROLE=bot o store recusa. Gravação ATÔMICA
@@ -58,7 +58,7 @@ function apagarOrfaos(file) {
   return n;
 }
 
-const vinculoValido = (v) => v && typeof v.codigo === 'string' && typeof v.discordId === 'string' && typeof v.canalId === 'string' && ['ativo', 'encerrando'].includes(v.estado);
+const vinculoValido = (v) => v && typeof v.codigo === 'string' && typeof v.discordId === 'string' && typeof v.canalId === 'string' && ['ativo', 'suspenso', 'encerrando'].includes(v.estado);
 
 /**
  * @param {{ env?: object, arquivos?: { vinculos?: string, diario?: string }, gravar?: (file: string, data: object) => void }} [o]
@@ -100,6 +100,27 @@ export function criarStoreLiveAmigos({ env = process.env, arquivos = {}, gravar 
       if (resto.length === lista.length) return false;
       if (resto.length) gravar(fPerfis, { versao: VERSAO, perfis: resto }); else fs.rmSync(fPerfis, { force: true });
       return true;
+    },
+    /**
+     * VERIFICAÇÃO DA EXCLUSÃO: onde ainda resta algo de quem foi apagado (código, ID do Discord, ID do canal)? Olha o TEXTO CRU dos arquivos dos vínculos e dos perfis
+     * (e os temporários), as limpezas de DM e os encerramentos de OUTROS vínculos do diário. Só devolve NOMES de estruturas (nunca o conteúdo). Vazio = nada sobrou.
+     * @returns {string[]}
+     */
+    varrer({ codigo, discordId = null, canalId = null }) {
+      const chaves = [codigo, discordId, canalId].filter(Boolean);
+      const resto = [];
+      const tem = (txt) => chaves.some((c) => txt.includes(c));
+      const ler = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { if (err?.code === 'ENOENT') return ''; throw err; } };
+      if (tem(ler(fVinculos))) resto.push('vinculos');
+      if (tem(ler(fPerfis))) resto.push('perfis');
+      let d = { limpezas: [], encerramentos: [] };
+      try { const bruto = lerJson(fDiario, 'diario'); if (bruto) d = { limpezas: bruto.limpezas ?? [], encerramentos: bruto.encerramentos ?? [] }; } catch { resto.push('diario-ilegivel'); }
+      if (tem(JSON.stringify(d.limpezas))) resto.push('diario-limpezas');
+      if (tem(JSON.stringify(d.encerramentos.filter((e) => e?.codigo !== codigo)))) resto.push('diario-encerramentos');
+      for (const f of [fVinculos, fDiario, fPerfis]) {
+        try { for (const nome of fs.readdirSync(path.dirname(f))) if (nome.startsWith(`${path.basename(f)}.`) && nome.endsWith('.tmp') && tem(ler(path.join(path.dirname(f), nome)))) resto.push('temporario'); } catch { /* sem pasta, sem resto */ }
+      }
+      return resto;
     },
     orfaosApagados: orfaos,
     /** @returns {Array<object>} lança ErroIlegivel */

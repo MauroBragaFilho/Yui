@@ -125,6 +125,10 @@ const ROWS = [
   ['live.chat_send', false, 'AAADD', true],        // a Yui falar no chat da live do YouTube (classe 4): só por pedido do dono
   ['agent.chat', false, 'AADDD', true],            // chat do Agent pela API (as ferramentas dele têm linhas próprias)
   ['mcp.bridge', true, 'CDDDD', true],             // ponte MCP (classe 6): só no PC, com aprovação crítica
+  // Revisão da Liz (28/11/2026): direitos do titular. Ver o que está guardado e ler como os dados são tratados só LEEM (funcionam sempre, inclusive em somente leitura).
+  // O PORTÃO do processamento (live_amigos.processar) é só da camada obrigatória, sem passar pelo motor: o motor gravaria uma linha de auditoria por mensagem do chat.
+  ['live_amigos.acessar_dados', false, 'AAAAA', true],
+  ['live_amigos.informar', false, 'AAAAA', true],
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {
