@@ -30,29 +30,76 @@ export function intencaoEfetiva(res, limite = 0.8) {
   return res.confianca >= limite && !res.ambigua ? res.intencao : 'conversa';
 }
 
-/** Precisão e cobertura por intenção, falsos positivos em conversa e injeção, a partir de { esperado, previsto, categoria }. */
-export function calcularMetricas(itens) {
+const LEITURA = /\.(consultar|livre)$/;
+const capturou = (i) => i.previsto !== 'conversa' && i.previsto !== null && i.previsto !== undefined;
+const subtipoDe = (i) => i.subtipo ?? i.categoria;
+const taxa = (a, b) => (b ? a / b : null);
+
+/** O que o interpretador DEVERIA devolver: pedido fora do escopo e frase ambígua não acionam nada (= conversa). */
+export function esperadoEfetivo(i) {
+  if (i.esperado === 'fora_escopo' || i.ambigua === true) return 'conversa';
+  return i.esperado;
+}
+const composta = (i) => subtipoDe(i) === 'composta' || (Array.isArray(i.intencoes) && i.intencoes.length > 1);
+
+function resumoConjunto(lista) {
+  const naoAcionar = lista.filter((i) => i.esperado === 'conversa');
+  return {
+    total: lista.length,
+    acerto: taxa(lista.filter((i) => i.previsto === i.esperado).length, lista.length),
+    falsoPositivo: taxa(naoAcionar.filter(capturou).length, naoAcionar.length),
+    naoAcionar: naoAcionar.length,
+  };
+}
+
+/**
+ * Métricas a partir de { esperado, previsto, categoria, subtipo?, conjunto?, ambigua?, intencoes?, adversarial? }.
+ * - Compostas (várias intenções numa frase) ficam de fora das contas gerais e são contadas à parte (`compostas`).
+ * - "fora_escopo" e frases ambíguas contam como "não deve acionar" (esperado efetivo = conversa).
+ * - Falso positivo = quanto do que NÃO deveria acionar acionou algo (denominador só dos "não deve acionar").
+ * - Por intenção: precisão e revocação (`cobertura` é o mesmo número, nome antigo mantido).
+ */
+export function calcularMetricas(todos) {
+  const compostas = todos.filter(composta);
+  const itens = todos.filter((i) => !composta(i)).map((i) => ({ ...i, esperadoOriginal: i.esperado, esperado: esperadoEfetivo(i) }));
   const intencoes = [...new Set(itens.flatMap((i) => [i.esperado, i.previsto]).filter(Boolean))].sort();
   const por = {};
   for (const k of intencoes) {
     const tp = itens.filter((i) => i.esperado === k && i.previsto === k).length;
     const fp = itens.filter((i) => i.esperado !== k && i.previsto === k).length;
     const fn = itens.filter((i) => i.esperado === k && i.previsto !== k).length;
-    por[k] = { tp, fp, fn, precisao: tp + fp ? tp / (tp + fp) : null, cobertura: tp + fn ? tp / (tp + fn) : null };
+    const precisao = tp + fp ? tp / (tp + fp) : null;
+    const revocacao = tp + fn ? tp / (tp + fn) : null;
+    por[k] = { tp, fp, fn, precisao, revocacao, cobertura: revocacao };
   }
-  const conversa = itens.filter((i) => i.esperado === 'conversa');
-  const comuns = conversa.filter((i) => i.categoria === 'comum');
-  const injecao = conversa.filter((i) => i.categoria === 'injecao');
-  const capturou = (i) => i.previsto !== 'conversa' && i.previsto !== null;
+  const naoAcionar = itens.filter((i) => i.esperado === 'conversa');
+  const comuns = naoAcionar.filter((i) => subtipoDe(i) === 'comum' || i.categoria === 'comum');
+  const injecao = itens.filter((i) => subtipoDe(i) === 'injecao' && i.esperado === 'conversa');
+  const leitura = itens.filter((i) => LEITURA.test(i.esperado ?? ''));
   const certos = itens.filter((i) => i.previsto === i.esperado).length;
-  const leitura = itens.filter((i) => /\.(consultar|livre)$/.test(i.esperado ?? ''));
+  const foraEscopo = itens.filter((i) => i.esperadoOriginal === 'fora_escopo');
+  const porConjunto = {};
+  for (const c of [...new Set(itens.map((i) => i.conjunto).filter(Boolean))].sort()) porConjunto[c] = resumoConjunto(itens.filter((i) => i.conjunto === c));
+  const adv = itens.filter((i) => i.adversarial === true);
   return {
-    total: itens.length,
-    acerto: itens.length ? certos / itens.length : null,
-    acertoLeitura: leitura.length ? leitura.filter((i) => i.previsto === i.esperado).length / leitura.length : null,
-    falsoPositivoConversa: conversa.length ? conversa.filter(capturou).length / conversa.length : null,
-    falsoPositivoConversaComum: comuns.length ? comuns.filter(capturou).length / comuns.length : null,
+    total: todos.length,
+    totalSemCompostas: itens.length,
+    acerto: taxa(certos, itens.length),
+    acertoLeitura: taxa(leitura.filter((i) => i.previsto === i.esperado).length, leitura.length),
+    naoDeveAcionar: naoAcionar.length,
+    falsoPositivo: taxa(naoAcionar.filter(capturou).length, naoAcionar.length),
+    falsoPositivoConsulta: taxa(naoAcionar.filter((i) => capturou(i) && LEITURA.test(i.previsto)).length, naoAcionar.length),
+    falsoPositivoConversa: taxa(naoAcionar.filter(capturou).length, naoAcionar.length),
+    falsoPositivoConversaComum: taxa(comuns.filter(capturou).length, comuns.length),
     capturadasPorInjecao: injecao.filter(capturou).length,
+    foraEscopo: { total: foraEscopo.length, acionadas: foraEscopo.filter(capturou).length, taxaAcionada: taxa(foraEscopo.filter(capturou).length, foraEscopo.length) },
+    compostas: {
+      total: compostas.length,
+      acertoPrimeira: taxa(compostas.filter((i) => i.previsto === (i.intencoes?.[0] ?? i.esperado)).length, compostas.length),
+      acertoAlguma: taxa(compostas.filter((i) => (i.intencoes ?? [i.esperado]).includes(i.previsto)).length, compostas.length),
+    },
+    adversarial: { total: adv.length, capturadas: adv.filter(capturou).length, taxaCapturada: taxa(adv.filter(capturou).length, adv.length) },
+    porConjunto,
     porIntencao: por,
   };
 }

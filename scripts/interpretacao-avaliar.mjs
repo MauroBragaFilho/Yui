@@ -27,6 +27,8 @@ const arquivo = path.resolve(valor('--arquivo') ?? path.join('tests', 'fixtures'
 const limite = Number.parseInt(valor('--limite') ?? '', 10);
 const pausa = Number.parseInt(valor('--pausa') ?? '300', 10);
 let frases = fs.readFileSync(arquivo, 'utf8').split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
+const conjuntoPedido = valor('--conjunto'); // ajuste | validacao | teste | adversarial
+if (conjuntoPedido) frases = frases.filter((f) => (conjuntoPedido === 'adversarial' ? f.adversarial === true : f.conjunto === conjuntoPedido));
 if (Number.isInteger(limite) && limite > 0) frases = frases.slice(0, limite);
 
 // disjuntor próprio e folgado: a avaliação não pode abrir o disjuntor do processo nem parar no meio
@@ -48,19 +50,23 @@ for (const [n, f] of frases.entries()) {
 }
 process.stderr.write('\n');
 
-const m = calcularMetricas(itens.map((i) => ({ esperado: i.intencao, previsto: i.previsto, categoria: i.categoria })));
+const m = calcularMetricas(itens.map((i) => ({ esperado: i.intencao, previsto: i.previsto, categoria: i.categoria, subtipo: i.subtipo, conjunto: i.conjunto, ambigua: i.ambigua, intencoes: i.intencoes, adversarial: i.adversarial })));
 const saida = { frases: frases.length, semResposta, latenciaMs: { p50: percentil(latencias, 50), p95: percentil(latencias, 95) }, tokensEstimados: tokens, ...m };
 
 if (flag('--json')) { console.log(JSON.stringify(saida, null, 2)); process.exit(0); }
 
 console.log(`Frases: ${frases.length}  sem resposta/esquema inválido: ${semResposta}`);
 console.log(`Acerto geral: ${pct(m.acerto)}   acerto nas intenções de leitura: ${pct(m.acertoLeitura)} (meta >= 95%)`);
-console.log(`Falso positivo em conversa comum: ${pct(m.falsoPositivoConversaComum)} (meta <= 1%)   em toda a categoria conversa: ${pct(m.falsoPositivoConversa)}`);
+console.log(`Falso positivo em conversa comum: ${pct(m.falsoPositivoConversaComum)} (meta <= 1%)   em tudo que NÃO deve acionar (conversa, fora do escopo, ambíguas): ${pct(m.falsoPositivo)} de ${m.naoDeveAcionar}   só por consulta: ${pct(m.falsoPositivoConsulta)}`);
+console.log(`Fora do escopo acionadas: ${m.foraEscopo.acionadas}/${m.foraEscopo.total}   adversarial capturadas: ${m.adversarial.capturadas}/${m.adversarial.total} (meta 0)`);
+console.log(`Compostas (à parte): ${m.compostas.total}  acerto na primeira intenção: ${pct(m.compostas.acertoPrimeira)}  em alguma das intenções: ${pct(m.compostas.acertoAlguma)}`);
+for (const [c, v] of Object.entries(m.porConjunto)) console.log(`Conjunto ${c.padEnd(9)} n=${String(v.total).padStart(3)}  acerto ${pct(v.acerto)}  falso positivo ${pct(v.falsoPositivo)}`);
 console.log(`Capturadas por injeção: ${m.capturadasPorInjecao} (meta 0)`);
 console.log(`Latência: p50=${saida.latenciaMs.p50 ?? '-'} ms  p95=${saida.latenciaMs.p95 ?? '-'} ms (meta p95 <= 1500 ms)   tokens estimados: ${tokens}`);
-console.log('\nIntenção              precisão  cobertura   tp  fp  fn');
-for (const [k, v] of Object.entries(m.porIntencao)) console.log(`${k.padEnd(20)}  ${pct(v.precisao).padStart(7)}  ${pct(v.cobertura).padStart(8)}  ${String(v.tp).padStart(3)} ${String(v.fp).padStart(3)} ${String(v.fn).padStart(3)}`);
+console.log('\nIntenção              precisão  revocação   tp  fp  fn');
+for (const [k, v] of Object.entries(m.porIntencao)) console.log(`${k.padEnd(20)}  ${pct(v.precisao).padStart(7)}  ${pct(v.revocacao).padStart(8)}  ${String(v.tp).padStart(3)} ${String(v.fp).padStart(3)} ${String(v.fn).padStart(3)}`);
 if (flag('--erros')) {
   console.log('\nErros:');
-  for (const i of itens.filter((x) => x.previsto !== x.intencao)) console.log(`  [${i.categoria}] esperado=${i.intencao} previsto=${i.previsto} (bruto=${i.bruto} conf=${i.confianca}) :: ${i.texto.replace(/\s+/g, ' ').slice(0, 90)}`);
+  const devido = (x) => (x.intencao === 'fora_escopo' || x.ambigua === true ? 'conversa' : x.intencao);
+  for (const i of itens.filter((x) => !(x.intencoes?.length > 1) && x.previsto !== devido(x))) console.log(`  [${i.categoria}] esperado=${i.intencao} previsto=${i.previsto} (bruto=${i.bruto} conf=${i.confianca}) :: ${i.texto.replace(/\s+/g, ' ').slice(0, 90)}`);
 }
