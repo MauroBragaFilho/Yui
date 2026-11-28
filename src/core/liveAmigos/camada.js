@@ -4,7 +4,7 @@
 // (observe, enforce ou off): o motor só pode deixar a decisão mais restritiva, nunca transformar uma negação desta camada em autorização.
 // O interruptor geral (YUI_LIVE_AMIGOS) é conferido CONFORME A AÇÃO: desligado, ele nega autorizar, mas nunca impede listar, revogar ou apagar.
 import { RE_CANAL_ID, RE_CODIGO, RE_DISCORD_ID } from './frases.js';
-import { perfilValido } from './perfil.js';
+import { consentimentoVigente, perfilValido } from './perfil.js';
 
 export const ACOES = Object.freeze({
   listar: 'live_amigos.listar',
@@ -16,24 +16,36 @@ export const ACOES = Object.freeze({
   retirar_consentimento: 'live_amigos.retirar_consentimento',
   ver_perfil: 'live_amigos.ver_perfil',
   mudar_perfil: 'live_amigos.mudar_perfil',
+  // Revisão da Liz: direitos do titular (acesso e informação, do PRÓPRIO vínculo) e o PORTÃO do processamento (só a camada decide; o motor não entra, para não gravar uma linha por mensagem).
+  acessar_dados: 'live_amigos.acessar_dados',
+  informar: 'live_amigos.informar',
+  processar: 'live_amigos.processar',
 });
 
 export const MOTIVOS = Object.freeze(['nao-e-o-dono', 'sem-vinculo', 'vinculo-de-outro', 'ja-vinculado', 'desligado', 'formato-invalido', 'acao-desconhecida', 'limite', 'indisponivel',
-  'sem-consentimento', 'ja-consentiu', 'politica-nao-publicada', 'perfil-invalido']);
+  'sem-consentimento', 'ja-consentiu', 'politica-nao-publicada', 'perfil-invalido', 'politica-indisponivel', 'canal-diferente']);
 
-/** O vínculo tem um aceite DESTA versão da política? Qualquer outra forma (ausente, versão antiga, campo torto) vale como "não consentiu". */
-export function consentimentoVale(v, politica) {
-  const c = v?.consentimento;
-  return Boolean(politica && c && typeof c === 'object' && c.versao === politica.versao && typeof c.aceitoEm === 'string' && c.aceitoEm);
+/**
+ * O vínculo tem um aceite que VALE AGORA (versão e provedor do texto atual, data válida, dentro da validade) e NÃO está suspenso? Condição dinâmica:
+ * quem chama confere no momento de cada decisão, com o relógio de agora. Qualquer forma torta, ausente, antiga ou vencida vale como "não consentiu".
+ */
+export function consentimentoVale(v, politica, agora = Date.now()) {
+  return consentimentoDetalhe(v, politica, agora).ok;
+}
+/** O mesmo, com o código curto do motivo (para a auditoria): sem-aceite, versao-antiga, provedor-mudou, data-invalida, vencido, suspenso, sem-politica. */
+export function consentimentoDetalhe(v, politica, agora = Date.now()) {
+  if (!politica) return { ok: false, motivo: 'sem-politica' };
+  if (v?.estado === 'suspenso') return { ok: false, motivo: 'suspenso' };
+  return consentimentoVigente(v?.consentimento, politica, agora);
 }
 
 /** Estados em que um vínculo ainda "ocupa" a pessoa e o canal (unicidade) e ainda existe no arquivo. */
-const OCUPA = new Set(['ativo', 'encerrando']);
+const OCUPA = new Set(['ativo', 'suspenso', 'encerrando']);
 
 /** O vínculo ATIVO de quem pede (e só dele), fora de qualquer encerramento em andamento. */
-const proprio = (lista, userId, bloqueados) => {
+const proprio = (lista, userId, bloqueados, { suspenso = true } = {}) => {
   const v = lista.find((x) => x.discordId === String(userId));
-  return v && v.estado === 'ativo' && !bloqueados.has(v.codigo) ? v : null;
+  return v && (v.estado === 'ativo' || (suspenso && v.estado === 'suspenso')) && !bloqueados.has(v.codigo) ? v : null;
 };
 const nega = (motivo) => ({ ok: false, motivo });
 const OK = Object.freeze({ ok: true, motivo: null });
@@ -43,7 +55,7 @@ const OK = Object.freeze({ ok: true, motivo: null });
  * @param {{ ehDono: boolean, userId: string, alvo?: { discordId?: string, canalId?: string, codigo?: string }, vinculos: Array<object>, interruptor: boolean, bloqueados?: Set<string> }} c
  * @returns {{ ok: boolean, motivo: string|null }}
  */
-export function conferirLiveAmigos(acao, { ehDono = false, userId = '', alvo = {}, vinculos = [], interruptor = false, bloqueados = new Set(), politica = null } = {}) {
+export function conferirLiveAmigos(acao, { ehDono = false, userId = '', alvo = {}, vinculos = [], interruptor = false, bloqueados = new Set(), politica = null, agora = Date.now() } = {}) {
   const lista = Array.isArray(vinculos) ? vinculos : [];
   switch (acao) {
     case 'listar':
@@ -60,13 +72,13 @@ export function conferirLiveAmigos(acao, { ehDono = false, userId = '', alvo = {
       const codigo = String(alvo?.codigo ?? '');
       if (!RE_CODIGO.test(codigo)) return nega('formato-invalido');
       const v = lista.find((x) => x.codigo === codigo);
-      if (!v || v.estado !== 'ativo' || bloqueados.has(codigo)) return nega('sem-vinculo');
+      if (!v || !['ativo', 'suspenso'].includes(v.estado) || bloqueados.has(codigo)) return nega('sem-vinculo');
       return OK;
     }
     case 'apagar_meus_dados': {
       // Só sobre o PRÓPRIO vínculo: o alvo é sempre quem pede, nunca um ID vindo do texto.
-      const v = lista.find((x) => x.discordId === String(userId));
-      if (!v || v.estado !== 'ativo' || bloqueados.has(v.codigo)) return nega('sem-vinculo');
+      const v = proprio(lista, userId, bloqueados);
+      if (!v) return nega('sem-vinculo');
       if (alvo?.codigo && alvo.codigo !== v.codigo) return nega('vinculo-de-outro');
       return OK;
     }
@@ -77,14 +89,14 @@ export function conferirLiveAmigos(acao, { ehDono = false, userId = '', alvo = {
       if (!interruptor) return nega('desligado');
       if (!politica) return nega('politica-nao-publicada'); // sem a política publicada, o consentimento não vai para ninguém
       if (alvo?.codigo && alvo.codigo !== v.codigo) return nega('vinculo-de-outro');
-      return consentimentoVale(v, politica) ? nega('ja-consentiu') : OK;
+      return consentimentoVale(v, politica, agora) ? nega('ja-consentiu') : OK;
     }
     case 'retirar_consentimento': {
       // Como revogar e apagar: o interruptor e a política NUNCA impedem de tirar um consentimento.
       const v = proprio(lista, userId, bloqueados);
       if (!v) return nega('sem-vinculo');
       if (alvo?.codigo && alvo.codigo !== v.codigo) return nega('vinculo-de-outro');
-      return v.consentimento ? OK : nega('sem-consentimento');
+      return v.consentimento && v.estado === 'ativo' ? OK : nega('sem-consentimento');
     }
     case 'ver_perfil':
     case 'mudar_perfil': {
@@ -93,9 +105,33 @@ export function conferirLiveAmigos(acao, { ehDono = false, userId = '', alvo = {
       if (!interruptor) return nega('desligado');
       if (!politica) return nega('politica-nao-publicada');
       if (alvo?.codigo && alvo.codigo !== v.codigo) return nega('vinculo-de-outro');
-      if (!consentimentoVale(v, politica)) return nega('sem-consentimento');
+      const dc = consentimentoDetalhe(v, politica, agora);
+      if (!dc.ok) return { ...nega('sem-consentimento'), detalhe: dc.motivo };
       if (acao === 'mudar_perfil' && !perfilValido(alvo?.perfil)) return nega('perfil-invalido');
       return OK;
+    }
+    // ── Direitos do titular: ver o que está guardado e ler como os dados são tratados. Sempre do PRÓPRIO vínculo; o interruptor nunca impede o acesso. ──
+    case 'acessar_dados': {
+      const v = proprio(lista, userId, bloqueados);
+      if (!v) return nega('sem-vinculo');
+      if (alvo?.codigo && alvo.codigo !== v.codigo) return nega('vinculo-de-outro');
+      return OK;
+    }
+    case 'informar': {
+      const v = proprio(lista, userId, bloqueados);
+      if (!v) return nega('sem-vinculo');
+      if (!politica) return nega('politica-nao-publicada');
+      return OK;
+    }
+    // ── O PORTÃO DO PROCESSAMENTO (revisão da Liz): nada do chat sai para o provedor de IA sem passar aqui, NA HORA de cada processamento. ──
+    case 'processar': {
+      if (!interruptor) return nega('desligado');
+      if (!politica) return nega('politica-nao-publicada'); // inclui "provedor não informado"
+      const v = lista.find((x) => x.codigo === String(alvo?.codigo ?? ''));
+      if (!v || !['ativo', 'suspenso'].includes(v.estado) || bloqueados.has(v.codigo)) return nega('sem-vinculo'); // "encerrando" e revogado não existem mais
+      if (alvo?.canalId !== v.canalId) return nega('canal-diferente');
+      const dc = consentimentoDetalhe(v, politica, agora);
+      return dc.ok ? OK : { ...nega('sem-consentimento'), detalhe: dc.motivo };
     }
     default:
       return nega('acao-desconhecida');

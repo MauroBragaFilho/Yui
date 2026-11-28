@@ -77,7 +77,7 @@ npm run test:operacao     # operação dos dois processos (etapa 4): supervisor 
 npm run test:memoriaadmin # apagar a memória de outra pessoa: só o dono, confirmação do alvo, política e auditoria, igual nos dois modos
 npm run test:liveamigos # live dos amigos, etapa 1 (vínculos): camada obrigatória, interruptor, encerramento recuperável, Porta A, retenção da auditoria
 npm run test:liveamigoscanal # a mesma etapa com o cérebro e o bot separados pelo canal de verdade (papel bot, idempotência, queda do canal)
-npm run test:liveamigosetapa2 # live dos amigos, etapa 2 (perfil e consentimento): aceite só por clique, versão da política, perfil de lista fechada e isolado, retirar e apagar sempre funcionam
+npm run test:liveamigosetapa2 # live dos amigos, etapa 2 (perfil e consentimento) + revisão da Liz: aceite só por clique, consentimento como condição dinâmica (versão, provedor, validade) conferida a cada processamento, retirada que suspende o vínculo (também durante a live), exclusão verificada em todas as estruturas, perfil ilegível apagado sem ler, URL da política segura, acesso e informação do titular, oito eventos LIVE_* e nenhuma mensagem ao provedor sem consentimento válido
 npm run test:entregalembretes # entrega dos lembretes com estados e reconciliação: bot derrubado entre o envio e a confirmação, sem DM em dobro (~20 s)
 npm run test:chatturnunidade # etapa 5 num processo só: o prompt do cérebro igual ao do processo único, escopo, ordem, idempotência, canal falso (~11 s)
 npm run test:chatturn     # etapa 5 de ponta a ponta: a conversa do Discord respondida pelo cérebro, com quedas e reinícios no meio (~65 s)

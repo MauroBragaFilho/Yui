@@ -3,6 +3,7 @@
 // O serviço sobe SEMPRE (mesmo com YUI_LIVE_AMIGOS desligado): listar, revogar e "apagar meus dados" nunca param. Sem nenhum vínculo, não há arquivo.
 import { criarServicoLiveAmigos } from '../core/liveAmigos/servico.js';
 import { definirServicoLiveAmigos } from '../core/liveAmigos/porta.js';
+import { verificarPoliticaNoAr } from '../core/liveAmigos/politicaUrl.js';
 import { isOwnerId } from '../core/permissions.js';
 import { ownerUserId } from '../core/api/auth.js';
 
@@ -15,7 +16,7 @@ export const LIMPEZAS_MS = 60_000;
 export function registrarLiveAmigos({ channel, logger = console, env = process.env, opcoes = {}, agendar = true }) {
   const ehDono = (id) => isOwnerId(id) || (Boolean(ownerUserId(env)) && String(id) === String(ownerUserId(env)));
   const servico = criarServicoLiveAmigos({
-    env, logger, ehDono,
+    env, logger, ehDono, verificarPolitica: (url) => verificarPoliticaNoAr(url),
     avisar: async ({ userId, dono, texto, chave }) => {
       if (!channel.isConnected('bot')) return false;
       const r = await channel.request('bot', 'liveamigos.avisar', { userId, dono, texto, chave }, { idem: chave || undefined, timeoutMs: 30_000 });

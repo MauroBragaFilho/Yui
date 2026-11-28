@@ -5,9 +5,13 @@
 //   soChamado:    true | false                      (só responder quando chamam pelo nome)
 //   evitar:       subconjunto de ASSUNTOS            (assuntos que a Yui evita no chat daquele canal)
 // O "jeito de falar" NÃO é configurável (decisão do Braga, 27/11, pergunta 17): a Yui tem uma persona só.
+import { urlSegura } from './politicaUrl.js';
 
 /** A versão do TEXTO do consentimento. Mudou o texto: sobe o número e todo amigo concorda de novo. */
 export const POLITICA_VERSAO = 1;
+
+/** O aceite vale por este tempo; depois disso é preciso concordar de novo (a validade é conferida a cada processamento, não só no aceite). */
+export const CONSENTIMENTO_VALIDADE_MS = 365 * 86_400_000;
 
 export const PUXAR_ASSUNTO = Object.freeze(['desligado', 'pouco', 'padrao']);
 export const ASSUNTOS = Object.freeze(['politica', 'religiao', 'spoilers', 'outros-jogos']);
@@ -78,29 +82,70 @@ export function previaDoPerfil(p) {
 export const LINK_TERMOS_YOUTUBE = 'https://www.youtube.com/t/terms';
 export const LINK_PRIVACIDADE_GOOGLE = 'https://policies.google.com/privacy';
 
-/** A política de privacidade só vale como "publicada" se for um endereço https:// bem formado, sem espaços. */
-export function politicaPublicada(env = process.env) {
-  const bruto = String(env?.YUI_LIVE_AMIGOS_POLITICA_URL ?? '').trim();
-  if (!bruto || /\s/.test(bruto) || bruto.length > 300) return null;
-  try {
-    const u = new URL(bruto);
-    if (u.protocol !== 'https:' || !u.hostname.includes('.') || u.username || u.password) return null;
-    return { url: u.href, versao: POLITICA_VERSAO };
-  } catch { return null; }
+/** O provedor de IA (texto curto, YUI_LIVE_AMIGOS_PROVEDOR), ou null. Sem ele, o aceite não é apresentado: o amigo precisa saber para quem o chat vai. */
+export function provedorConfigurado(env = process.env) {
+  const cru = String(env?.YUI_LIVE_AMIGOS_PROVEDOR ?? '');
+  if (/[\u0000-\u001f\u007f]/.test(cru)) return null; // quebra de linha ou controle no nome: recusado, não consertado
+  const bruto = cru.replace(/\s+/g, ' ').trim();
+  if (bruto.length < 2 || bruto.length > 60 || !/^[\p{L}\p{N} ._()+/-]+$/u.test(bruto)) return null;
+  return bruto;
 }
 
-/** O texto do consentimento (proposta §3.8). O amigo só passa a usar a Yui depois de tocar em "Concordo" neste texto. */
-export function textoDoConsentimento(politica) {
-  return [
-    'Antes de usar a Yui na live, leia e decida:',
-    '• Quem responde por isto: o Braga, dono da Yui. Fale com ele por aqui, nesta DM.',
-    '• O que ela faz: lê o chat da live do seu canal e responde nele. O texto do chat vai para um provedor de IA na nuvem para gerar as respostas; lá valem as condições e a retenção do provedor, e a Yui não promete o que não controla.',
-    '• Ela avisa na live que é uma IA que lê o chat.',
-    '• O que a Yui guarda: o seu vínculo (ID do Discord e do canal), este aceite (versão e data), o seu perfil e uma auditoria só com códigos. O chat não fica guardado. O nome do canal não é guardado.',
-    `• Política de privacidade da Yui: <${politica.url}>`,
-    `• Termos de Serviço do YouTube: <${LINK_TERMOS_YOUTUBE}>`,
-    `• Política de Privacidade do Google: <${LINK_PRIVACIDADE_GOOGLE}>`,
-    '• Como sair: "retirar meu consentimento da live" (apaga o aceite e o perfil e deixa o vínculo parado). Como apagar tudo: "apagar meus dados da live".',
-    `Versão do texto: ${politica.versao}. Tocar em "Concordo" vale só para esta versão; se ela mudar, você decide de novo.`,
-  ].join('\n');
+/**
+ * O que a política precisa para valer: endereço https seguro (politicaUrl.js) E provedor de IA informado. Sem os dois, nada de termos e nenhum aceite vale.
+ * @returns {{ url: string, versao: number, provedor: string } | null}
+ */
+export function politicaPublicada(env = process.env) {
+  const u = urlSegura(env?.YUI_LIVE_AMIGOS_POLITICA_URL);
+  const provedor = provedorConfigurado(env);
+  return u && provedor ? { url: u.href, versao: POLITICA_VERSAO, provedor } : null;
+}
+
+const MAX_PARTE = 1800;
+function dividir(paragrafos) {
+  const partes = [];
+  let atual = '';
+  for (const p of paragrafos) {
+    if (atual && atual.length + p.length + 1 > MAX_PARTE) { partes.push(atual); atual = p; } else atual = atual ? `${atual}\n${p}` : p;
+  }
+  if (atual) partes.push(atual);
+  return partes;
+}
+
+/**
+ * O TEXTO DOS TERMOS, versão 1 (redação da Liz, 28/11/2026), em partes que cabem numa DM do Discord. `aceite` = false é a versão de INFORMAÇÃO (sem a frase do "Concordo").
+ * @returns {string[]}
+ */
+export function partesDoConsentimento(politica, { aceite = true } = {}) {
+  const linhas = [
+    `Termos de Participação — Yui Live com Amigos (versão ${politica.versao})`,
+    'Antes de participar da utilização da Yui na live, leia estas informações e decida livremente se deseja concordar.',
+    '1. Responsável: o responsável pela Yui é Mauro Braga, proprietário do sistema. Para dúvidas, solicitações ou questões sobre seus dados, fale com ele por esta conversa privada no Discord.',
+    `2. O que a Yui faz: pode acompanhar as mensagens do chat da live do seu canal e publicar respostas nesse chat. Para gerar respostas, o conteúdo das mensagens processadas é enviado a um provedor de inteligência artificial externo, na nuvem (${politica.provedor}), que tem suas próprias condições de uso, políticas de privacidade e regras de retenção. A Yui não controla integralmente as práticas do provedor e não promete condições fora do seu controle.`,
+    '3. Transparência: a Yui informa publicamente que é uma inteligência artificial que acompanha e responde ao chat. As respostas são automáticas e podem ter erros ou imprecisões.',
+    '4. Dados armazenados: seu identificador do Discord; o identificador do canal autorizado; seu consentimento (versão e data); seu perfil de preferências; registros técnicos de auditoria só com códigos, sem o conteúdo das mensagens. O nome do canal não é armazenado. O chat não é mantido como histórico pela Yui, mas durante o processamento as mensagens são transmitidas ao provedor externo.',
+    '5. Seu perfil: frequência com que a Yui pode puxar assunto (desligado, pouco ou padrão); responder só quando chamado (sim/não); assuntos a evitar (política, religião, spoilers, outros jogos). O perfil é privado e o proprietário da Yui não o consulta. As preferências não permitem ignorar as regras da live nem os limites de segurança.',
+    `6. Política de privacidade: <${politica.url}>. Recomendamos também: Termos do YouTube <${LINK_TERMOS_YOUTUBE}> e Política de Privacidade do Google <${LINK_PRIVACIDADE_GOOGLE}>.`,
+    "7. Retirada e exclusão: 'retirar meu consentimento da live' interrompe o tratamento, apaga aceite e perfil e deixa o vínculo suspenso. 'apagar meus dados da live' remove o vínculo e os dados pessoais associados, ressalvadas obrigações legítimas de retenção. Nenhuma das duas exige autorização do proprietário.",
+    '8. Consentimento e atualização: a autorização administrativa para participar não é consentimento para tratamento de dados; só você pode consentir. O aceite é voluntário, individual e vinculado à versão deste documento. Se os termos mudarem, uma nova confirmação é necessária antes de qualquer processamento.',
+  ];
+  if (aceite) linhas.push('Ao selecionar Concordo, você confirma que leu e compreendeu estas condições e consente com o tratamento descrito.');
+  return dividir(linhas);
+}
+
+/** Os termos numa peça só (para testes e leitura); a Yui manda `partesDoConsentimento`. */
+export const textoDoConsentimento = (politica, opcoes) => partesDoConsentimento(politica, opcoes).join('\n');
+
+/**
+ * O aceite deste vínculo vale AGORA? Condição dinâmica de autorização: confere a versão do texto, o provedor a que o amigo concordou, a data (válida, não futura)
+ * e a validade. Quem decide algo que depende do consentimento chama isto NA HORA, nunca guarda o resultado.
+ */
+export function consentimentoVigente(consentimento, politica, agora = Date.now()) {
+  const c = consentimento;
+  if (!politica || !c || typeof c !== 'object' || c.versao !== politica.versao || typeof c.aceitoEm !== 'string') return { ok: false, motivo: c ? 'versao-antiga' : 'sem-aceite' };
+  if (String(c.provedor ?? '').toLowerCase() !== String(politica.provedor ?? '').toLowerCase()) return { ok: false, motivo: 'provedor-mudou' };
+  const t = Date.parse(c.aceitoEm);
+  if (!Number.isFinite(t) || t > agora + 5 * 60_000) return { ok: false, motivo: 'data-invalida' };
+  if (agora - t > CONSENTIMENTO_VALIDADE_MS) return { ok: false, motivo: 'vencido' };
+  return { ok: true, motivo: null };
 }

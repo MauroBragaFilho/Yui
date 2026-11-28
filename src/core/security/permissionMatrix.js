@@ -110,6 +110,10 @@ const ROWS = [
   ['live_amigos.retirar_consentimento', false, 'SSSSS', true],
   ['live_amigos.ver_perfil', false, 'AAAAA', true],
   ['live_amigos.mudar_perfil', true, 'SSSSS', true],
+  // Revisão da Liz (28/11/2026): direitos do titular. Ver o que está guardado e ler como os dados são tratados só LEEM (funcionam sempre, inclusive em somente leitura).
+  // O PORTÃO do processamento (live_amigos.processar) é só da camada obrigatória, sem passar pelo motor: o motor gravaria uma linha de auditoria por mensagem do chat.
+  ['live_amigos.acessar_dados', false, 'AAAAA', true],
+  ['live_amigos.informar', false, 'AAAAA', true],
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

@@ -9,7 +9,11 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { FRASES_DE_AMIGO, reconhecerFrase } from '../core/liveAmigos/frases.js';
 import { portaLiveAmigos } from '../core/liveAmigos/porta.js';
 import { PREFIXO_BOTAO, TEXTOS } from '../core/liveAmigos/servico.js';
+import { verificarPoliticaNoAr } from '../core/liveAmigos/politicaUrl.js';
 import { isOwnerId } from '../core/permissions.js';
+
+/** Confere, sem seguir redirecionamento inseguro, que a política de privacidade está no ar (a Yui só mostra o aceite com ela). */
+export const verificarPoliticaDaYui = (url) => verificarPoliticaNoAr(url);
 import { ownerUserId } from '../core/api/auth.js';
 
 export const FALHA_FIXA = 'Não consegui agora; tente de novo daqui a pouco.';
@@ -67,6 +71,8 @@ export async function portaA(message, client, { porta = portaLiveAmigos(), ehDon
   }
   if (!resposta) return false;
   try {
+    // Os termos não cabem numa mensagem do Discord: as partes anteriores (só texto) saem primeiro; a última leva os botões.
+    for (const parte of (Array.isArray(resposta.antes) ? resposta.antes.slice(0, 4) : [])) await message.channel.send(await montarMensagem({ texto: String(parte) }, client));
     const enviada = await message.channel.send(await montarMensagem(resposta, client));
     if (resposta.ref && resposta.limpeza && enviada?.id) {
       await porta.mensagemEnviada({ ref: resposta.ref, messageId: String(enviada.id), channelId: String(enviada.channelId ?? message.channelId ?? message.channel?.id ?? ''), limpeza: resposta.limpeza }).catch(() => {});
@@ -102,7 +108,7 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
   const { definirPortaLiveAmigos, definirServicoLiveAmigos } = await import('../core/liveAmigos/porta.js');
   const acoes = acoesDoDiscord(getClient);
   const ehDono = (id) => isOwnerId(id) || (Boolean(ownerUserId(env)) && String(id) === String(ownerUserId(env)));
-  const servico = criarServicoLiveAmigos({ env, logger, ehDono, avisar: acoes.avisar, limparDm: acoes.limparDm });
+  const servico = criarServicoLiveAmigos({ env, logger, ehDono, avisar: acoes.avisar, limparDm: acoes.limparDm, verificarPolitica: verificarPoliticaDaYui });
   definirPortaLiveAmigos(servico);
   definirServicoLiveAmigos(servico);
   const timers = [];

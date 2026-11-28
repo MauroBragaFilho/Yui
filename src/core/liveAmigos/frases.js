@@ -23,11 +23,14 @@ const PADROES = [
   ['consentir', /^(?:ver|mostrar|mostra|mostre|aceitar|aceito|aceita)\s+(?:os\s+)?termos\s+da\s+live$/],
   ['retirar_consentimento', /^(?:retirar|retira|retire|revogar|revoga|revogue)\s+(?:o\s+)?meu\s+consentimento\s+(?:da|na|para\s+a)\s+live$/],
   ['ver_perfil', /^(?:ver|mostrar|mostra|mostre)\s+(?:o\s+)?meu\s+perfil\s+da\s+live$/],
+  // Direitos do titular (revisão da Liz): ACESSO ("meus dados da live") e INFORMAÇÃO sobre o tratamento. A CORREÇÃO é o "mudar meu perfil" acima.
+  ['acessar_dados', /^(?:(?:ver|mostrar|mostra|mostre|quais\s+sao)\s+)?(?:os\s+)?meus\s+dados\s+da\s+live$/],
+  ['informar', /^(?:como\s+(?:a\s+yui\s+)?(?:trata|usa)\s+(?:os\s+)?meus\s+dados\s+da\s+live|informacao\s+(?:sobre\s+)?(?:o\s+)?tratamento\s+(?:dos\s+)?(?:meus\s+)?dados\s+da\s+live|ver\s+(?:a\s+)?informacao\s+sobre\s+(?:o\s+)?tratamento\s+da\s+live)$/],
   ['mudar_perfil', /^(?:mudar|muda|mude|alterar|altera|altere|ajustar|ajusta|ajuste)\s+(?:o\s+)?meu\s+perfil\s+da\s+live\b\s*[:\-]?\s*(.*)$/],
 ];
 
 /** As frases que QUALQUER pessoa pode mandar (sempre só sobre o PRÓPRIO vínculo, conferido no serviço). As outras são só do dono. */
-export const FRASES_DE_AMIGO = Object.freeze(new Set(['apagar_meus_dados', 'consentir', 'retirar_consentimento', 'ver_perfil', 'mudar_perfil']));
+export const FRASES_DE_AMIGO = Object.freeze(new Set(['apagar_meus_dados', 'consentir', 'retirar_consentimento', 'ver_perfil', 'mudar_perfil', 'acessar_dados', 'informar']));
 
 const SEM_ESPACO = (s) => s.replace(/-/g, ' ');
 const ASSUNTO_POR_TEXTO = new Map([...ASSUNTOS.map((a) => [SEM_ESPACO(a), a]), ['religiao', 'religiao']]);
