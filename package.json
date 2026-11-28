@@ -73,6 +73,7 @@
     "test:fased": "node tests/test-fase-d.js",
     "test:tarefas": "node tests/test-tarefas.js",
     "test:automelhoria": "node tests/test-automelhoria.js",
+    "test:sync-offline": "node tests/test-sync-offline.js",
     "test:b2security": "node tests/test-b2-security.js",
     "test:b2integrado": "node tests/test-b2-integrado.js",
     "test:b2migracao": "node tests/test-b2-migracao.js",

@@ -46,6 +46,8 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_APP_IMAGEM',
     // entrega F parte 2 (27/11/2026, item 14): YUI_GOOGLE_REAUTORIZAR_PAINEL é lida a cada pedido só pela API (as rotas de reautorizar o Google); conferida em tests/test-painel-google.js
     'YUI_GOOGLE_REAUTORIZAR_PAINEL',
+    // Fase H (28/11/2026): YUI_SYNC_OFFLINE é lida a cada pedido só pela API (POST /v1/sync/acoes); conferida em tests/test-sync-offline.js
+    'YUI_SYNC_OFFLINE',
     // leitura do chat da live em fluxo (28/11/2026): YUI_YOUTUBE_LEITURA é lida a cada entrada na live, só pelo serviço da live (cérebro); conferida em tests/test-youtube-fluxo.js
     // Fase F (28/11/2026): YUI_MEMORIA_V2, YUI_AVISOS_AGRUPAR e YUI_AVISOS_RESUMO_MIN são lidas a cada uso; conferidas em tests/test-memoria-v2.js e tests/test-avisos-agrupar.js
     'YUI_MEMORIA_V2', 'YUI_AVISOS_AGRUPAR', 'YUI_AVISOS_RESUMO_MIN',

@@ -106,6 +106,7 @@ export const SUITES = [
   'test:tarefas',
   // Fase G: automelhoria (YUI_AUTOMELHORIA, padrão off): propostas a partir de sinais, área isolada e pacote de revisão com git, IA e testes dublês (sem rede).
   'test:automelhoria',
+  'test:sync-offline',
   'test:b2security',
   'test:b2integrado',
   'test:b2migracao',

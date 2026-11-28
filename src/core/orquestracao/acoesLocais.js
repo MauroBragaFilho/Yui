@@ -240,7 +240,7 @@ export function criarExecutor(adapt) {
     if (!fn) throw Object.assign(new Error('ferramenta sem executor na Fase D'), { code: 'SEM_EXECUTOR' });
     try { return await fn(params, String(ctx.principal.id)); } catch (e) {
       const msg = e?.name === 'ListError' || e?.name === 'ReminderError' || e?.code ? String(e.message ?? '').slice(0, 200) : '';
-      return { ok: false, mensagem: msg || 'Não consegui fazer isso agora.' };
+      return msg ? { ok: false, mensagem: msg } : { ok: false, mensagem: 'Não consegui fazer isso agora.', temporaria: true };
     }
   };
 }

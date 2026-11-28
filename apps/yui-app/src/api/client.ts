@@ -585,6 +585,9 @@ export function createClient(options: ClientOptions) {
     logout: () => request<{ ok: boolean; revoked: boolean }>('POST', '/v1/auth/logout', {}, 10_000),
 
     // ── Lembretes e relatório matinal (só o dono) ──
+    /** Fase H: envia a fila offline (o servidor responde 404 com YUI_SYNC_OFFLINE desligado). */
+    syncAcoes: (acoes: Array<{ id: string; toolId: string; params: Record<string, unknown>; criadaEm: number }>) =>
+      request<{ aplicadas: Array<{ id: string; toolId: string; replay?: boolean }>; naoAplicadas: Array<{ id: string | null; toolId: string | null; motivo: string; tipo: string }> }>('POST', '/v1/sync/acoes', { acoes }, 30_000),
     reminders: {
       list: () => request<RemindersResult>('GET', '/v1/admin/reminders', undefined, 20_000),
       /** `when` em português ("amanhã às 9h", "em 2 horas", "todo dia às 8h"): o servidor interpreta. */

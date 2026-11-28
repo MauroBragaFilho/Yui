@@ -28,6 +28,7 @@ import { apagarDoHistorico } from '../historico.js';
 import { criarIdentidade } from './identidade.js';
 import { emSombra } from '../orquestracao/fachada.js';
 import { doPedidoDaApi } from '../orquestracao/adaptadores.js';
+import { modoSyncOffline } from '../sync/syncOffline.js';
 
 // Limite de mensagens ao Discord pedidas pelo painel; o app lê estes valores em /v1/admin/overview (limits), nada de número fixo na tela.
 // Tentativas de Bearer inválido por origem antes de travar (adivinhação de token).
@@ -226,6 +227,7 @@ export function createApiServer({
   identidade = criarIdentidade({ arquivo: null }), // prova de identidade do servidor (GET /v1/identidade, assinatura Ed25519); o startApi liga com a chave do arquivo. Sem ela, a rota responde 404
   agora = () => Date.now(), // o relógio da auditoria das negadas (abaixo). Injetável para teste.
   desktop = criarAutorizadorDesktop(), // Yui Desktop (PoC): POST /v1/desktop/autorizar; chave YUI_DESKTOP (off = 404)
+  syncOffline = null, // Fase H: { aplicar(quem, acoes) } (dublê nos testes). Sem ele, com YUI_SYNC_OFFLINE=ativo, carrega o de produção na primeira chamada
 } = {}) {
   const discordKeyEnabled = Boolean(notify && ownerId);
   const hits = new Map();       // userId -> [timestamps]
@@ -702,6 +704,22 @@ export function createApiServer({
 
       if (route === 'GET /v1/me') {
         return send(res, 200, { userId: ctx.userId, role: ctx.role, memoryScope: ctx.memoryScope, auth: session.via });
+      }
+
+      // ── Fase H: fila offline do app (YUI_SYNC_OFFLINE; padrão off = a rota não existe: 404) ──
+      if (route === 'POST /v1/sync/acoes') {
+        if (modoSyncOffline() !== 'ativo') return send(res, 404, { error: 'rota não encontrada', sync: 'desligado' });
+        if (ctx.role !== 'OWNER') return send(res, 403, { error: 'só o dono' });
+        const body = await readJson(req);
+        const motor = syncOffline ?? (await import('../sync/syncOffline.js')).syncOfflinePadrao();
+        try {
+          const r = await motor.aplicar({ userId: ctx.userId, papel: ctx.role, cliente: req.headers['x-yui-cliente'] === 'desktop' ? 'desktop' : 'android' }, body?.acoes);
+          audit('api.sync.acoes', ctx, { recebidas: Array.isArray(body?.acoes) ? body.acoes.length : 0, aplicadas: r.aplicadas.length, naoAplicadas: r.naoAplicadas.length });
+          return send(res, 200, r);
+        } catch (err) {
+          if (err?.status) return send(res, err.status, { error: String(err.message) });
+          throw err;
+        }
       }
 
       // ── Arquivos do BDS Server pelo painel (só o dono; fluxo direto, sem limite de 64 KB do corpo JSON) ──
