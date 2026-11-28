@@ -22,6 +22,7 @@ import { preRouteDecision } from '../ai/searchIntent.js';
 import { imagensDoApp } from '../imagemDoApp.js';
 import { POLICY_STATES } from '../permissions.js';
 import { logger as defaultLogger } from '../../utils/logger.js';
+import { modoFaseD } from '../orquestracao/modoFaseD.js';
 
 export const FALHA_LEMBRETES = 'Não consegui mexer nos lembretes agora. Confira com "meus lembretes" e tente de novo daqui a pouco.';
 export const FALHA_LISTAS = 'Não consegui mexer nas listas agora. Confira a lista e tente de novo daqui a pouco.';
@@ -35,7 +36,7 @@ const chaveDoApp = (userId) => `app:${userId}`; // a confirmação de "apagar tu
  */
 export async function preRotaDoApp({ ctx, message, histories }, {
   env = process.env, memory = memoryStore, reminderStore = getReminderStore, listStore = null, aoMudar = null, aoApagarMemoria = null,
-  report = async () => (await import('../../reminders/service.js')).createMorningComposer()(), audit = coreAudit, logger = defaultLogger,
+  report = async () => (await import('../../reminders/service.js')).createMorningComposer()(), audit = coreAudit, logger = defaultLogger, faseD = null,
 } = {}) {
   if (!ctx?.userId || ctx.role !== 'OWNER' || ctx.memoryScope !== 'personal') return null;
   const userId = String(ctx.userId);
@@ -60,6 +61,17 @@ export async function preRotaDoApp({ ctx, message, histories }, {
       if (live.handled) return { kind: 'live', reply: live.text };
     } catch (err) {
       return falha('live', err, 'Não consegui falar com o serviço da live agora.');
+    }
+  }
+  // Fase D (YUI_FASE_D, padrão off): escrita com confirmação pela fachada da B2. Só o dono (já conferido acima); com a chave off nem carrega.
+  if (modoFaseD(env) === 'ativo') {
+    try {
+      const fd = faseD ?? (await import('../orquestracao/acoesLocais.js')).faseDPadrao();
+      const canal = ['android', 'desktop'].includes(ctx.platform) ? ctx.platform : 'panel';
+      const d = await fd.processar({ userId, texto: message, canal, ehDono: true, origem: 'direct' });
+      if (d?.handled) return { kind: 'faseD', reply: d.text };
+    } catch (err) {
+      logger.warn(`[API] Fase D falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`);
     }
   }
   if (!appComandosLigado(env)) return null;

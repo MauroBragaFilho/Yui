@@ -2773,6 +2773,22 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return;
             }
         }
+        // Fase D (ações locais com confirmação, chave YUI_FASE_D, padrão off): só o DONO, na DM, mensagem digitada por ele (nunca voz, citação,
+        // encaminhada ou terceiros). Escreve SEMPRE pela fachada da B2 (Security + Runtime); classe 3 só com confirmação vinculada. Com a chave off nem carrega.
+        if (String(process.env.YUI_FASE_D || '').trim().toLowerCase() === 'ativo' && directToYui && !isVoice && interaction?.isVoice !== true && !guildId && !options.guildId
+            && isOwnerId(userId) && options.radioMode !== true && options.thirdPartyPrompt !== true && options.disableTools !== true && ownQuestion) {
+            const encaminhada = interaction?.reference?.type === 1 || interaction?.messageSnapshots?.size > 0 || !!interaction?.webhookId || interaction?.author?.bot === true;
+            try {
+                const faseD = (await import('../core/orquestracao/acoesLocais.js')).faseDPadrao();
+                const d = await faseD.processar({ userId, texto: ownQuestion, canal: 'discord', tipoDeCanal: 'dm', ehDono: true, origem: encaminhada ? 'forwarded' : 'direct' });
+                if (d?.handled) {
+                    await unifiedReply(d.text);
+                    return;
+                }
+            } catch (_) {
+                logger.warn('[FASE D] falhou; segue o fluxo atual.');
+            }
+        }
         // Porta L (listas pessoais): "anota na lista X: ...", "mostra a lista X", "tira o item 3...": o CÓDIGO executa no arquivo da própria pessoa; nada vai ao histórico nem ao contexto.
         if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
             const listRouted = await routeLists({ text: ownQuestion, userId });
