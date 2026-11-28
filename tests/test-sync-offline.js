@@ -167,6 +167,29 @@ await test('só o dono; lista obrigatória; teto por envio', async () => {
   await assert.rejects(s.aplicar({ userId: DONO, papel: 'OWNER' }, Array.from({ length: MAX_ACOES_POR_ENVIO + 1 }, () => acao('memoria.lembrar', { texto: 'a' }))), (e) => e.status === 413);
 });
 
+await test('revisão: falha temporária do armazenamento não vira conflito guardado; o reenvio aplica', async () => {
+  const { dono, adapt } = montar();
+  const add = adapt.lembretes; let falhar = true;
+  adapt.lembretes = () => { const o = add(); const a0 = o.add; o.add = (x) => { if (falhar) throw new Error('EBUSY'); return a0(x); }; return o; };
+  const a = acao('lembrete.criar', { texto: 'dentista', quando: '2026-11-29T13:00:00Z' });
+  const r1 = await dono([a]);
+  assert.equal(r1.aplicadas.length, 0); assert.equal(r1.naoAplicadas[0].tipo, 'tentar-de-novo');
+  falhar = false;
+  const r2 = await dono([a]);
+  assert.equal(r2.aplicadas.length, 1, JSON.stringify(r2)); assert.equal(r2.aplicadas[0].replay, false); assert.equal(adapt._lem().length, 1);
+});
+await test('revisão: só a lista fixa de ações entra (classe <= 2 fora da lista é recusada sem chegar à fachada)', async () => {
+  const { dono, linhas } = montar();
+  const r = await dono([acao('lista.limpar', { lista: 'mercado' }), acao('download_video', { url: 'x' })]);
+  assert.equal(r.aplicadas.length, 0); assert.ok(r.naoAplicadas.every((n) => n.tipo === 'invalida' || n.tipo === 'precisa-conexao'));
+  assert.equal(linhas.length, 0);
+});
+await test('revisão: carimbo inválido no meio não inverte a ordem das válidas', async () => {
+  const { dono, adapt } = montar();
+  const r = await dono([acao('lembrete.cancelar', { id: 1 }, T0 - 1000), acao('memoria.lembrar', { texto: 'y' }, 'lixo'), acao('lembrete.criar', { texto: 'x', quando: '2026-11-29T13:00:00Z' }, T0 - 2000)]);
+  assert.equal(r.aplicadas.length, 2, JSON.stringify(r)); assert.equal(adapt._lem().length, 0); assert.equal(r.naoAplicadas.length, 1);
+});
+
 section('4. Rota POST /v1/sync/acoes');
 const OWNER_TOKEN = 'owner-token-sync-0123456789'; const MEMBER_TOKEN = 'member-token-sync-0123456789';
 async function comServidor(fn) {
