@@ -103,6 +103,13 @@ const ROWS = [
   ['live_amigos.autorizar', true, 'SSSDD', true],
   ['live_amigos.revogar', false, 'SSSDD', true],
   ['live_amigos.apagar_meus_dados', false, 'SSSSS', true],
+  // Etapa 2 (consentimento e perfil do amigo; docs/LIVE_AMIGOS_ETAPA2_RELATORIO.md). Dar o aceite e mudar o perfil gravam estado: com `modifies`
+  // (o modo somente leitura nega) e com confirmação por botão. TIRAR o consentimento é remoção de dados: sem `modifies`, como revogar e apagar, para funcionar sempre.
+  // Ver o próprio perfil só lê. A camada obrigatória confere que é o PRÓPRIO vínculo; o motor só aperta.
+  ['live_amigos.consentir', true, 'SSSSS', true],
+  ['live_amigos.retirar_consentimento', false, 'SSSSS', true],
+  ['live_amigos.ver_perfil', false, 'AAAAA', true],
+  ['live_amigos.mudar_perfil', true, 'SSSSS', true],
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

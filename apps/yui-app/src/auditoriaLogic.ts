@@ -127,6 +127,11 @@ const EXATOS: Record<string, Vista> = {
   'live_amigos.apagar_meus_dados': v('Amigo da live pediu para apagar os dados', 'delete'),
   'live_amigos.encerramento': v('Vínculo de amigo da live encerrado', 'delete'),
   'live_amigos.limpeza_dm': v('Mensagem com IDs limpa na DM', 'delete'),
+  // Etapa 2 (consentimento e perfil): só o código do vínculo e o resultado, nunca o conteúdo do perfil.
+  'live_amigos.consentir': v('Amigo da live concordou com os termos', 'live_tv', 'good'),
+  'live_amigos.retirar_consentimento': v('Amigo da live retirou o consentimento', 'delete'),
+  'live_amigos.ver_perfil': v('Amigo da live viu o próprio perfil', 'live_tv'),
+  'live_amigos.mudar_perfil': v('Amigo da live mudou o próprio perfil', 'live_tv'),
   'live_amigos.negado': v('Pedido de amigo da live negado', 'lock', 'bad'),
   'admin.radio': v('Comando do rádio pelo painel', 'radio'),
   'admin.monitor.remove': v('Monitor cancelado pelo painel', 'cancel'),

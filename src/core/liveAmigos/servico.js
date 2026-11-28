@@ -13,8 +13,9 @@ import { audit as auditPadrao, auditFilePath } from '../audit.js';
 import { getPolicyEngine } from '../security/policyEngine.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { POLICY_STATES, ROLES } from '../permissions.js';
-import { ACOES, conferirLiveAmigos } from './camada.js';
-import { reconhecerFrase } from './frases.js';
+import { ACOES, conferirLiveAmigos, consentimentoVale } from './camada.js';
+import { FRASES_DE_AMIGO, reconhecerFrase } from './frases.js';
+import { aplicarMudancas, PERFIL_PADRAO, perfilValido, politicaPublicada, previaDoPerfil, resumoDoPerfil, textoDoConsentimento } from './perfil.js';
 import { criarStoreLiveAmigos } from './store.js';
 
 export const liveAmigosLigado = (env = process.env) => String(env.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
@@ -36,6 +37,7 @@ export const TEXTOS = Object.freeze({
   cancelado: 'Cancelado. Nada foi feito.',
   falhaGravar: 'Não consegui: falha ao gravar. Nada foi apagado; tente de novo daqui a pouco.',
   limpezaFalhou: 'Não consegui apagar ou editar uma mensagem minha com IDs de amigos da live. Apague você, se quiser.',
+  feitoRetirar: 'Pronto: seu consentimento e o seu perfil foram apagados. O vínculo continua parado, sem uso, até você aceitar os termos de novo ("ver os termos da live") ou apagar tudo ("apagar meus dados da live").',
   ilegivel: 'O arquivo dos vínculos da live dos amigos está ilegível: nenhum vínculo vale até você confirmar o recomeço ("recomeça os vínculos da live").',
 });
 
@@ -49,6 +51,10 @@ const NEGADO = Object.freeze({
   limite: 'Muitos pedidos seguidos; tente daqui a pouco.',
   indisponivel: 'Os vínculos estão indisponíveis agora; o dono foi avisado.',
   'acao-desconhecida': 'Não entendi o pedido.',
+  'sem-consentimento': 'Você ainda não aceitou os termos desta versão. Escreva "ver os termos da live" para ler e decidir.',
+  'ja-consentiu': 'Você já aceitou esta versão dos termos.',
+  'politica-nao-publicada': 'Os termos ainda não estão disponíveis: a política de privacidade da Yui ainda não foi publicada.',
+  'perfil-invalido': 'Não entendi o perfil. Só vale a lista: "mudar meu perfil da live: puxar assunto (desligado, pouco ou padrao); so responder quando me chamam (sim ou nao); evitar (politica, religiao, spoilers, outros jogos ou nada)". Separe os itens com ponto e vírgula.',
 });
 
 const aleatorio = (n) => crypto.randomBytes(n).toString('hex');
@@ -110,6 +116,10 @@ export function criarServicoLiveAmigos({
         case 'live_amigos.listar': audit('live_amigos.listar', ctxDe(dono), campos); break;
         case 'live_amigos.revogar': audit('live_amigos.revogar', ctxDe(dono), campos); break;
         case 'live_amigos.apagar_meus_dados': audit('live_amigos.apagar_meus_dados', ctxDe(dono), campos); break;
+        case 'live_amigos.consentir': audit('live_amigos.consentir', ctxDe(dono), campos); break;
+        case 'live_amigos.retirar_consentimento': audit('live_amigos.retirar_consentimento', ctxDe(dono), campos); break;
+        case 'live_amigos.ver_perfil': audit('live_amigos.ver_perfil', ctxDe(dono), campos); break;
+        case 'live_amigos.mudar_perfil': audit('live_amigos.mudar_perfil', ctxDe(dono), campos); break;
         case 'live_amigos.encerramento': audit('live_amigos.encerramento', ctxDe(dono), campos); break;
         case 'live_amigos.limpeza_dm': audit('live_amigos.limpeza_dm', ctxDe(dono), campos); break;
         default: audit('live_amigos.negado', ctxDe(dono), campos);
@@ -135,11 +145,11 @@ export function criarServicoLiveAmigos({
   // ── Camada obrigatória + motor ──
   function decidir(acao, userId, { alvo = {}, vinculos = [], codigo = null } = {}) {
     const dono = ehDono(userId);
-    const camada = conferirLiveAmigos(acao, { ehDono: dono, userId, alvo, vinculos, interruptor: liveAmigosLigado(env), bloqueados });
+    const camada = conferirLiveAmigos(acao, { ehDono: dono, userId, alvo, vinculos, interruptor: liveAmigosLigado(env), bloqueados, politica: politicaPublicada(env) });
     let decision = POLICY_STATES.DENY;
     try {
       // A decisão da camada vai como "legacy": negação = deny; as ações confirmadas por botão (autorizar, revogar, apagar) = ask, que é o que acontece de fato.
-      const legacy = !camada.ok ? 'deny' : acao === 'listar' ? 'allow' : 'ask';
+      const legacy = !camada.ok ? 'deny' : (acao === 'listar' || acao === 'ver_perfil') ? 'allow' : 'ask';
       decision = engine.gate({ action: ACOES[acao], ctx: ctxDe(dono), origin: ORIGINS.DISCORD_DM, legacy, target: codigo }).decision;
     } catch { decision = POLICY_STATES.DENY; }
     const motor = decision === POLICY_STATES.AUTO || decision === POLICY_STATES.ASK;
@@ -157,13 +167,13 @@ export function criarServicoLiveAmigos({
     return false;
   }
 
-  function novaConfirmacao(acao, userId, extra) {
+  function novaConfirmacao(acao, userId, extra, rotulo = 'Confirmar') {
     const token = aleatorio(8);
     tokens.set(token, { acao, userId: String(userId), dados: extra, expiraEm: agora() + CONFIRMACAO_MS });
     return {
       token,
       botoes: [
-        { customId: `${PREFIXO_BOTAO}ok_${token}`, label: 'Confirmar', estilo: 'perigo' },
+        { customId: `${PREFIXO_BOTAO}ok_${token}`, label: rotulo, estilo: 'perigo' },
         { customId: `${PREFIXO_BOTAO}no_${token}`, label: 'Cancelar', estilo: 'secundario' },
       ],
     };
@@ -199,6 +209,13 @@ export function criarServicoLiveAmigos({
       const resto = vinculos.filter((v) => v.codigo !== entrada.codigo);
       if (resto.length !== vinculos.length) dados.gravarVinculos(resto);
       falhar('apagou');
+      // Etapa 2: o perfil vai junto (o consentimento já estava dentro do vínculo). Se não der, o passo não avança: a retomada repete e a auditoria só diz "concluída" depois.
+      try { dados.apagarPerfil(entrada.codigo); } catch {
+        entrada.tentativas = (entrada.tentativas ?? 0) + 1;
+        try { gravarDiario(d); } catch { /* a retomada repete */ }
+        return { completo: false };
+      }
+      falhar('perfil-apagado');
       entrada.passo = 'apagado';
       gravarDiario(d);
       falhar('apagado-anotado');
@@ -284,14 +301,14 @@ export function criarServicoLiveAmigos({
       if (excedeuLimite(uid)) return negar(frase.acao === 'recomecar' ? 'revogar' : frase.acao, uid, 'limite');
       if (frase.acao === 'recomecar') return pedirRecomeco(uid);
       const lidos = await lerVinculosOuAvisar();
-      if (lidos.ilegivel && frase.acao !== 'apagar_meus_dados') return negar(frase.acao, uid, ehDono(uid) ? 'indisponivel' : 'nao-e-o-dono');
+      if (lidos.ilegivel && frase.acao !== 'apagar_meus_dados') return negar(frase.acao, uid, ehDono(uid) || FRASES_DE_AMIGO.has(frase.acao) ? 'indisponivel' : 'nao-e-o-dono');
       const { vinculos } = lidos;
       if (frase.acao === 'listar') {
         const r = decidir('listar', uid, { vinculos });
         if (!r.ok) return negar('listar', uid, r.motivo);
         registrar('live_amigos.listar', true, { ator: 'dono', resultado: 'permitido', quantidade: vinculos.length });
         if (!vinculos.length) return { texto: 'Nenhum amigo autorizado na live.' };
-        const linhas = vinculos.map((v) => `• ${v.codigo}: ${NOME(v.discordId)} (ID ${v.discordId}), canal ${v.canalId} https://www.youtube.com/channel/${v.canalId}, desde ${String(v.criadoEm).slice(0, 10)}${v.estado === 'encerrando' ? ' (encerrando)' : ''}`);
+        const linhas = vinculos.map((v) => `• ${v.codigo}: ${NOME(v.discordId)} (ID ${v.discordId}), canal ${v.canalId} https://www.youtube.com/channel/${v.canalId}, desde ${String(v.criadoEm).slice(0, 10)}${v.estado === 'encerrando' ? ' (encerrando)' : ''}, ${v.consentimento ? `termos aceitos (versão ${Number(v.consentimento.versao) || '?'})` : 'termos pendentes'}`);
         const ref = `lista_${aleatorio(8)}`;
         return { texto: `Amigos da live (${vinculos.length}):\n${linhas.join('\n')}\n\nEsta lista some em 10 minutos.`, ref, limpeza: { acao: 'apagar', emMs: LISTA_MS } };
       }
@@ -322,8 +339,53 @@ export function criarServicoLiveAmigos({
         const conf = novaConfirmacao('apagar_meus_dados', uid, {});
         return { texto: 'Apagar seu vínculo com a Yui da live e os seus dados? A confirmação vale por 5 minutos.', botoes: conf.botoes, ref: conf.token };
       }
+      if (FRASES_DE_AMIGO.has(frase.acao)) return comandoDoAmigo(frase, uid, vinculos);
       return negar(frase.acao, uid, 'acao-desconhecida');
     });
+  }
+
+  // ── Etapa 2: consentimento e perfil. Sempre do PRÓPRIO amigo e sobre o PRÓPRIO vínculo (o alvo é quem pede, nunca um ID do texto). ──
+  function perfilGuardado(codigo) {
+    const p = dados.lerPerfis().find((x) => x.codigo === codigo);
+    return p && perfilValido(p) ? p : null;
+  }
+
+  function comandoDoAmigo(frase, uid, vinculos) {
+    const meu = vinculos.find((x) => x.discordId === uid);
+    const codigo = meu?.codigo ?? null;
+    if (frase.acao === 'consentir') {
+      const r = decidir('consentir', uid, { vinculos, codigo });
+      if (!r.ok) return negar('consentir', uid, r.motivo, codigo ? { vinculo: codigo } : {});
+      const conf = novaConfirmacao('consentir', uid, { codigo }, 'Concordo');
+      return { texto: textoDoConsentimento(politicaPublicada(env)), botoes: conf.botoes, ref: conf.token, limpeza: { acao: 'editar', emMs: CONFIRMACAO_MS, texto: TEXTOS.venceu } };
+    }
+    if (frase.acao === 'retirar_consentimento') {
+      const r = decidir('retirar_consentimento', uid, { vinculos, codigo });
+      if (!r.ok) return negar('retirar_consentimento', uid, r.motivo, codigo ? { vinculo: codigo } : {});
+      const conf = novaConfirmacao('retirar_consentimento', uid, { codigo });
+      return { texto: 'Retirar o seu consentimento? O aceite e o seu perfil serão apagados e o vínculo fica parado, sem uso. A confirmação vale por 5 minutos.', botoes: conf.botoes, ref: conf.token };
+    }
+    if (frase.acao === 'ver_perfil') {
+      const r = decidir('ver_perfil', uid, { vinculos, codigo });
+      if (!r.ok) return negar('ver_perfil', uid, r.motivo, codigo ? { vinculo: codigo } : {});
+      let guardado;
+      try { guardado = perfilGuardado(codigo); } catch { return negar('ver_perfil', uid, 'indisponivel', { vinculo: codigo }); }
+      const perfil = guardado ?? PERFIL_PADRAO;
+      registrar('live_amigos.ver_perfil', false, { vinculo: codigo, ator: 'amigo', resultado: 'permitido' });
+      return { texto: `Seu perfil na live${guardado ? '' : ' (você ainda não escolheu nada: este é o padrão)'}:\n${resumoDoPerfil(perfil)}\n\nComo a Yui vai se comportar:\n${previaDoPerfil(perfil)}\n\nPara mudar: "mudar meu perfil da live: puxar assunto pouco; so responder quando me chamam sim; evitar politica, spoilers".` };
+    }
+    if (frase.acao === 'mudar_perfil') {
+      let atual = null;
+      let leitura = true;
+      try { atual = codigo ? perfilGuardado(codigo) : null; } catch { leitura = false; }
+      if (!leitura) return negar('mudar_perfil', uid, 'indisponivel', codigo ? { vinculo: codigo } : {});
+      const novo = frase.formatoInvalido ? null : aplicarMudancas(atual, frase.mudancas);
+      const r = decidir('mudar_perfil', uid, { vinculos, codigo, alvo: { perfil: novo } });
+      if (!r.ok) return negar('mudar_perfil', uid, r.motivo, codigo ? { vinculo: codigo } : {});
+      const conf = novaConfirmacao('mudar_perfil', uid, { codigo, perfil: novo });
+      return { texto: `Mudar o seu perfil na live para:\n${resumoDoPerfil(novo)}\nVale a partir da próxima live, nunca numa live em andamento. A confirmação vale por 5 minutos.`, botoes: conf.botoes, ref: conf.token };
+    }
+    return negar(frase.acao, uid, 'acao-desconhecida');
   }
 
   function pedirRecomeco(uid) {
@@ -355,6 +417,9 @@ export function criarServicoLiveAmigos({
       if (c.acao === 'autorizar') return executarAutorizar(uid, c.dados, vinculos);
       if (c.acao === 'revogar') return executarRevogar(uid, c.dados.codigo, vinculos);
       if (c.acao === 'apagar_meus_dados') return executarApagar(uid, vinculos);
+      if (c.acao === 'consentir') return executarConsentir(uid, c.dados, vinculos);
+      if (c.acao === 'retirar_consentimento') return executarRetirar(uid, c.dados, vinculos);
+      if (c.acao === 'mudar_perfil') return executarMudarPerfil(uid, c.dados, vinculos);
       return { texto: 'Não entendi o pedido.' };
     });
   }
@@ -381,6 +446,53 @@ export function criarServicoLiveAmigos({
     }
     registrar('live_amigos.autorizar', true, { vinculo: codigo, ator: 'dono', resultado: 'concluido', op: aleatorio(6) });
     return { texto: `Pronto: amigo autorizado. Código do vínculo: ${codigo}.`, codigo };
+  }
+
+  function executarConsentir(uid, extra, vinculos) {
+    // Confere TUDO de novo no clique (vínculo, política, interruptor): o aceite vale para o vínculo e a versão de agora.
+    const r = decidir('consentir', uid, { vinculos, codigo: extra.codigo, alvo: { codigo: extra.codigo } });
+    if (!r.ok) return negar('consentir', uid, r.motivo, { vinculo: extra.codigo });
+    const politica = politicaPublicada(env);
+    const novos = vinculos.map((v) => (v.codigo === extra.codigo ? { ...v, consentimento: { versao: politica.versao, aceitoEm: new Date(agora()).toISOString() } } : v));
+    try { dados.gravarVinculos(novos); } catch {
+      registrar('live_amigos.consentir', false, { vinculo: extra.codigo, ator: 'amigo', resultado: 'falhou', motivo: 'gravar', politica: politica.versao });
+      return { texto: TEXTOS.falhaGravar };
+    }
+    registrar('live_amigos.consentir', false, { vinculo: extra.codigo, ator: 'amigo', resultado: 'concluido', politica: politica.versao });
+    return { texto: `Anotado: você concordou com os termos (versão ${politica.versao}). Ver ou mudar o perfil: "ver meu perfil da live". Retirar: "retirar meu consentimento da live".` };
+  }
+
+  function executarRetirar(uid, extra, vinculos) {
+    const r = decidir('retirar_consentimento', uid, { vinculos, codigo: extra.codigo, alvo: { codigo: extra.codigo } });
+    if (!r.ok) return negar('retirar_consentimento', uid, r.motivo, { vinculo: extra.codigo });
+    // Primeiro o aceite (para tudo na hora); depois o perfil. Se o perfil falhar, a retomada apaga o que sobrou (perfil sem aceite nunca vale).
+    const novos = vinculos.map((v) => { if (v.codigo !== extra.codigo) return v; const { consentimento, ...resto } = v; return resto; });
+    try { dados.gravarVinculos(novos); } catch {
+      registrar('live_amigos.retirar_consentimento', false, { vinculo: extra.codigo, ator: 'amigo', resultado: 'falhou', motivo: 'gravar' });
+      return { texto: TEXTOS.falhaGravar };
+    }
+    let perfil = 'apagado';
+    try { dados.apagarPerfil(extra.codigo); } catch { perfil = 'pendente'; }
+    registrar('live_amigos.retirar_consentimento', false, { vinculo: extra.codigo, ator: 'amigo', resultado: 'concluido', perfil });
+    return { texto: TEXTOS.feitoRetirar };
+  }
+
+  function executarMudarPerfil(uid, extra, vinculos) {
+    const r = decidir('mudar_perfil', uid, { vinculos, codigo: extra.codigo, alvo: { codigo: extra.codigo, perfil: extra.perfil } });
+    if (!r.ok) return negar('mudar_perfil', uid, r.motivo, { vinculo: extra.codigo });
+    let versao;
+    try {
+      const lista = dados.lerPerfis();
+      const antigo = lista.find((p) => p.codigo === extra.codigo);
+      versao = (Number(antigo?.versao) || 0) + 1;
+      const novo = { codigo: extra.codigo, versao, puxarAssunto: extra.perfil.puxarAssunto, soChamado: extra.perfil.soChamado, evitar: [...extra.perfil.evitar], atualizadoEm: new Date(agora()).toISOString() };
+      dados.gravarPerfis([...lista.filter((p) => p.codigo !== extra.codigo), novo]);
+    } catch {
+      registrar('live_amigos.mudar_perfil', false, { vinculo: extra.codigo, ator: 'amigo', resultado: 'falhou', motivo: 'gravar' });
+      return { texto: TEXTOS.falhaGravar };
+    }
+    registrar('live_amigos.mudar_perfil', false, { vinculo: extra.codigo, ator: 'amigo', resultado: 'concluido', versaoPerfil: versao });
+    return { texto: `Pronto: perfil atualizado (versão ${versao}). Vale a partir da próxima live.` };
   }
 
   async function executarRevogar(uid, codigo, vinculos) {
@@ -488,12 +600,39 @@ export function criarServicoLiveAmigos({
           if (r.completo) feitos++;
         }
       } catch { /* ilegível: fica para o recomeço */ }
+      // Etapa 2: um perfil sem vínculo ativo COM aceite não vale (sobrou de uma queda no meio da retirada ou do encerramento): é apagado.
+      try {
+        const vinculos = dados.lerVinculos();
+        const validos = new Set(vinculos.filter((v) => v.estado === 'ativo' && v.consentimento).map((v) => v.codigo));
+        const perfis = dados.lerPerfis();
+        const manter = perfis.filter((p) => validos.has(p.codigo));
+        if (manter.length !== perfis.length) dados.gravarPerfis(manter);
+      } catch (err) {
+        if (err?.code === 'ILEGIVEL' && err.qual === 'perfis') { try { dados.apagarTodosPerfis(); } catch { /* tenta na próxima */ } }
+      }
       return { feitos, pendentes };
     });
   }
 
+  /**
+   * Para a etapa 3 (live): o perfil que vale para um vínculo, ou null. SÓ devolve com o interruptor ligado, a política publicada, o vínculo ativo (fora de
+   * encerramento) e o aceite DESTA versão: sem aceite, não há perfil nem uso (nenhuma permissão implícita). Não devolve o ID do Discord.
+   */
+  function perfilParaLive(codigo) {
+    return naFila(async () => {
+      const politica = politicaPublicada(env);
+      if (!liveAmigosLigado(env) || !politica || bloqueados.has(codigo)) return null;
+      let v;
+      let guardado;
+      try { v = dados.lerVinculos().find((x) => x.codigo === codigo); guardado = v ? dados.lerPerfis().find((p) => p.codigo === codigo) : null; } catch { return null; }
+      if (!v || v.estado !== 'ativo' || !consentimentoVale(v, politica)) return null;
+      const perfil = guardado && perfilValido(guardado) ? guardado : { ...PERFIL_PADRAO, versao: 0 };
+      return { codigo, versao: Number(perfil.versao) || 0, puxarAssunto: perfil.puxarAssunto, soChamado: perfil.soChamado, evitar: [...perfil.evitar] };
+    });
+  }
+
   return {
-    comando, botao, mensagemEnviada, apagarVinculoDe, rodarLimpezas, retomar,
+    comando, botao, mensagemEnviada, apagarVinculoDe, rodarLimpezas, retomar, perfilParaLive,
     /** Para testes e diagnóstico: só números. */
     estado: () => ({ confirmacoes: tokens.size, bloqueados: bloqueados.size }),
   };

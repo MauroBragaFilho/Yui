@@ -6,7 +6,7 @@
 // O texto do pedido nunca vai para log, histórico, IA ou webhook: a Porta A retorna antes de tudo isso.
 import crypto from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { reconhecerFrase } from '../core/liveAmigos/frases.js';
+import { FRASES_DE_AMIGO, reconhecerFrase } from '../core/liveAmigos/frases.js';
 import { portaLiveAmigos } from '../core/liveAmigos/porta.js';
 import { PREFIXO_BOTAO, TEXTOS } from '../core/liveAmigos/servico.js';
 import { isOwnerId } from '../core/permissions.js';
@@ -55,7 +55,8 @@ export async function portaA(message, client, { porta = portaLiveAmigos(), ehDon
   if (!frase) return false;
   const dono = ehDono(message.author.id);
   // De quem não é o dono, só o "apagar meus dados". As frases do dono vindas de outra pessoa seguem o fluxo normal da DM.
-  if (!dono && frase.acao !== 'apagar_meus_dados') return false;
+  // Etapa 2: o amigo também pode pedir os termos, o perfil e a retirada do consentimento (sempre sobre o PRÓPRIO vínculo, conferido no serviço).
+  if (!dono && !FRASES_DE_AMIGO.has(frase.acao)) return false;
   let resposta;
   try {
     resposta = await porta.comando({ userId: String(message.author.id), texto, idem: String(message.id ?? '') });
