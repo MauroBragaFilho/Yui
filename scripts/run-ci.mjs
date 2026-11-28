@@ -93,6 +93,8 @@ export const SUITES = [
   // os processos de verdade (cérebro e bot com Discord falso e o OmniRoute falso, sob o bloqueio de integração externa).
   'test:perfisiaunidade',
   'test:perfisiarota',
+  // B2.2 e B2.8: registro central de ferramentas, contratos, cobertura, permissão ausente, queda do OmniRoute e idempotência do approvalManager (só metadados e dublês; sem rede).
+  'test:b2estrutura',
   'test:perfisiaprocessos',
   // Etapa 10 (piloto do app, só local): "Reiniciar a Yui" com os dois processos (o pedido vai ao supervisor; supervisor com processos falsos e o lado do filho; o chat do app com o
   // perfil de IA contra o OmniRoute falso; num processo só) e a ponta a ponta com o supervisor, o cérebro e o bot de verdade (Discord e IA falsos, ~15 s).
