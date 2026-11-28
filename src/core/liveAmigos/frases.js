@@ -4,6 +4,8 @@
 // Os IDs só são aceitos no formato imutável: Discord (17 a 20 dígitos, ou a menção <@id>) e canal do YouTube (UC + 22, ou o link /channel/UC...).
 // @handle e link de vídeo são recusados (resolvê-los exigiria chamar o YouTube, o que a etapa 1 não faz).
 
+import { ASSUNTOS, PUXAR_ASSUNTO } from './perfil.js';
+
 export const RE_DISCORD_ID = /^\d{17,20}$/;
 export const RE_CANAL_ID = /^UC[A-Za-z0-9_-]{22}$/;
 export const RE_CODIGO = /^amigo-[a-z2-9]{16}$/;
@@ -17,7 +19,49 @@ const PADROES = [
   ['revogar', /^revog(?:a|ar|ue)\s+(?:o\s+|a\s+)?amig[oa]\b(?:\s+da\s+live)?\s*(.*)$/],
   ['recomecar', /^recome[cç](?:a|ar|e)\s+(?:os\s+)?vinculos\s+da\s+live$/],
   ['apagar_meus_dados', /^(?:apag(?:a|ar|ue)|exclu(?:i|ir|a))\s+(?:os\s+)?meus\s+dados\s+da\s+live$/],
+  // Etapa 2 (do próprio amigo): consentimento e perfil. A frase NUNCA consente: ela só abre a tela com o texto e o botão "Concordo".
+  ['consentir', /^(?:ver|mostrar|mostra|mostre|aceitar|aceito|aceita)\s+(?:os\s+)?termos\s+da\s+live$/],
+  ['retirar_consentimento', /^(?:retirar|retira|retire|revogar|revoga|revogue)\s+(?:o\s+)?meu\s+consentimento\s+(?:da|na|para\s+a)\s+live$/],
+  ['ver_perfil', /^(?:ver|mostrar|mostra|mostre)\s+(?:o\s+)?meu\s+perfil\s+da\s+live$/],
+  ['mudar_perfil', /^(?:mudar|muda|mude|alterar|altera|altere|ajustar|ajusta|ajuste)\s+(?:o\s+)?meu\s+perfil\s+da\s+live\b\s*[:\-]?\s*(.*)$/],
 ];
+
+/** As frases que QUALQUER pessoa pode mandar (sempre só sobre o PRÓPRIO vínculo, conferido no serviço). As outras são só do dono. */
+export const FRASES_DE_AMIGO = Object.freeze(new Set(['apagar_meus_dados', 'consentir', 'retirar_consentimento', 'ver_perfil', 'mudar_perfil']));
+
+const SEM_ESPACO = (s) => s.replace(/-/g, ' ');
+const ASSUNTO_POR_TEXTO = new Map([...ASSUNTOS.map((a) => [SEM_ESPACO(a), a]), ['religiao', 'religiao']]);
+
+/**
+ * O "mudar perfil" em lista fechada, separado por ";" ou ",": "puxar assunto pouco; so responder quando me chamam sim; evitar politica, spoilers".
+ * Qualquer pedaço fora da lista deixa a frase inteira inválida (nada é aplicado pela metade). O texto já vem sem acento e em minúsculas.
+ * @returns {{ mudancas: { puxarAssunto?: string, soChamado?: boolean, evitar?: string[] }, formatoInvalido: boolean }}
+ */
+export function lerMudancasDePerfil(resto) {
+  const mudancas = {};
+  const texto = String(resto ?? '').trim();
+  if (!texto) return { mudancas, formatoInvalido: true };
+  let invalido = false;
+  // "evitar" pode levar vários assuntos separados por vírgula; os outros ficam separados por ";".
+  for (const parte of texto.split(';').map((x) => x.trim()).filter(Boolean)) {
+    let m;
+    if ((m = /^puxar\s+assunto\s+(\S+)$/.exec(parte))) {
+      const v = m[1] === 'normal' ? 'padrao' : m[1];
+      if (PUXAR_ASSUNTO.includes(v) && mudancas.puxarAssunto === undefined) mudancas.puxarAssunto = v; else invalido = true;
+    } else if ((m = /^(?:so\s+responder|responder\s+so)\s+quando\s+(?:me\s+)?(?:chamam|chamarem)(?:\s+pelo\s+nome)?\s+(sim|nao)$/.exec(parte))) {
+      if (mudancas.soChamado === undefined) mudancas.soChamado = m[1] === 'sim'; else invalido = true;
+    } else if ((m = /^evitar\s+(.+)$/.exec(parte))) {
+      if (mudancas.evitar !== undefined) { invalido = true; continue; }
+      if (m[1] === 'nada' || m[1] === 'nenhum') { mudancas.evitar = []; continue; }
+      const itens = m[1].split(/\s*(?:,|\be\b)\s*/).map((x) => x.trim()).filter(Boolean);
+      const lista = itens.map((i) => ASSUNTO_POR_TEXTO.get(i));
+      if (!itens.length || lista.some((x) => !x) || new Set(lista).size !== lista.length) invalido = true; else mudancas.evitar = lista;
+    } else {
+      invalido = true;
+    }
+  }
+  return { mudancas, formatoInvalido: invalido || !Object.keys(mudancas).length };
+}
 
 /** O ID do Discord de um trecho: "123..." ou "<@123...>" / "<@!123...>". */
 export function idDoDiscord(trecho) {
@@ -60,6 +104,7 @@ export function reconhecerFrase(texto) {
       const discordId = codigo ? null : idDoDiscord(alvo);
       return { acao, codigo, discordId, formatoInvalido: !codigo && !discordId };
     }
+    if (acao === 'mudar_perfil') return { acao, ...lerMudancasDePerfil(m[1]) };
     return { acao };
   }
   return null;

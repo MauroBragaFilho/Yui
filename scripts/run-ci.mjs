@@ -47,6 +47,8 @@ export const SUITES = [
   'test:memoriaadmin',
   // Live dos amigos, etapa 1 (vínculos): processo único e cérebro + bot pelo canal de verdade.
   'test:liveamigos', 'test:liveamigoscanal',
+  // Live dos amigos, etapa 2 (perfil e consentimento).
+  'test:liveamigosetapa2',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

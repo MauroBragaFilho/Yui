@@ -14,12 +14,14 @@ import { writeJsonAtomic } from '../channel/idemPersistente.js';
 
 export const NOME_VINCULOS = 'vinculos-live-amigos.json';
 export const NOME_DIARIO = 'live-amigos-diario.json';
+export const NOME_PERFIS = 'perfis-live-amigos.json'; // etapa 2: o perfil de cada amigo (chave: o código do vínculo); também fora de todo backup
 const VERSAO = 1;
 const MAX_BYTES = 2 * 1024 * 1024;
 
 const pasta = (env) => env.DATABASE_DIR || path.join(process.cwd(), 'database');
 export const arquivoDosVinculos = (env = process.env) => path.join(pasta(env), NOME_VINCULOS);
 export const arquivoDoDiario = (env = process.env) => path.join(pasta(env), NOME_DIARIO);
+export const arquivoDosPerfis = (env = process.env) => path.join(pasta(env), NOME_PERFIS);
 
 function pausar(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* */ } }
 
@@ -69,10 +71,36 @@ export function criarStoreLiveAmigos({ env = process.env, arquivos = {}, gravar 
   }
   const fVinculos = arquivos.vinculos ?? arquivoDosVinculos(env);
   const fDiario = arquivos.diario ?? arquivoDoDiario(env);
-  const orfaos = apagarOrfaos(fVinculos) + apagarOrfaos(fDiario);
+  const fPerfis = arquivos.perfis ?? arquivoDosPerfis(env);
+  const orfaos = apagarOrfaos(fVinculos) + apagarOrfaos(fDiario) + apagarOrfaos(fPerfis);
 
   return {
-    arquivos: { vinculos: fVinculos, diario: fDiario },
+    arquivos: { vinculos: fVinculos, diario: fDiario, perfis: fPerfis },
+    /**
+     * Etapa 2: os perfis [{ codigo, versao, puxarAssunto, soChamado, evitar, atualizadoEm }]. Ilegível = lança (falha fechada: ninguém lê nem muda perfil).
+     * @returns {Array<object>}
+     */
+    lerPerfis() {
+      const d = lerJson(fPerfis, 'perfis');
+      if (d === null) return [];
+      if (!d || d.versao !== VERSAO || !Array.isArray(d.perfis) || !d.perfis.every((p) => p && typeof p.codigo === 'string')) throw new ErroIlegivel('perfis');
+      return d.perfis.map((p) => ({ ...p, evitar: Array.isArray(p.evitar) ? [...p.evitar] : [] }));
+    },
+    gravarPerfis(lista) { gravar(fPerfis, { versao: VERSAO, perfis: lista }); },
+    /** Perfil ilegível: sem cópia, o arquivo inteiro é apagado (cada amigo escolhe de novo). */
+    apagarTodosPerfis() { fs.rmSync(fPerfis, { force: true }); },
+    /**
+     * Apaga o perfil de UM vínculo. Chamada pelo encerramento e pela retirada do consentimento: idempotente. Arquivo ilegível: a exclusão prevalece
+     * e o arquivo inteiro é apagado (perfil é preferência, se refaz; o que não pode é sobrar o de quem pediu para sair).
+     */
+    apagarPerfil(codigo) {
+      let lista;
+      try { lista = this.lerPerfis(); } catch { fs.rmSync(fPerfis, { force: true }); return true; }
+      const resto = lista.filter((p) => p.codigo !== codigo);
+      if (resto.length === lista.length) return false;
+      if (resto.length) gravar(fPerfis, { versao: VERSAO, perfis: resto }); else fs.rmSync(fPerfis, { force: true });
+      return true;
+    },
     orfaosApagados: orfaos,
     /** @returns {Array<object>} lança ErroIlegivel */
     lerVinculos() {
