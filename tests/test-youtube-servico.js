@@ -60,8 +60,8 @@ const yt = await criarYoutubeFalso();
 const VIDEO = 'abcdefghijk';
 const LINK = `https://youtube.com/live/${VIDEO}`;
 
-const { SAUDACOES_DA_LIVE } = await import('../src/core/live/servico.js');
-const respostas = () => yt.textosEnviados().filter((t) => !SAUDACOES_DA_LIVE.includes(t));
+const { SAUDACOES_DA_LIVE, DESPEDIDAS_DA_LIVE } = await import('../src/core/live/servico.js');
+const respostas = () => yt.textosEnviados().filter((t) => !SAUDACOES_DA_LIVE.includes(t) && !DESPEDIDAS_DA_LIVE.includes(t));
 const chegadas = () => yt.textosEnviados().filter((t) => SAUDACOES_DA_LIVE.includes(t));
 const pedidosIa = [];
 let respostaIa = 'oi, chat!';
@@ -195,7 +195,7 @@ try {
     assert.deepEqual(respostas(), ['oi, chat!']);
     assert.equal(chegadas().length, 1, 'cumprimenta uma vez ao entrar');
     assert.match((await m.manda('como está a live')).text, /respostas: 1/);
-    assert.equal((await m.manda('sai da live')).text, 'Saí da live.');
+    assert.equal((await m.manda('sai da live')).text, 'Saí da live. Mandei um tchau no chat.');
     assert.equal(m.fila.length, 0);
     assert.ok(!fs.existsSync(arquivoDaMarca({ DATABASE_DIR: tmp })));
     assert.deepEqual(m.avisos, []);
@@ -226,7 +226,7 @@ try {
     yt.definirVideo(VIDEO, { liveChatId: 'CHAT-FALSO' });
     const antes = montar();
     await antes.manda(`entra na live ${LINK}`);
-    antes.servico.parar();
+    await antes.servico.parar();
     assert.equal(antes.fila.length, 0);
     const depois = montar();
     yt.limpar();

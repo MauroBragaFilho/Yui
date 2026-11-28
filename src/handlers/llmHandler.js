@@ -16,7 +16,7 @@ import { toolsDefinitionText, toolsCompactText, radioPromptBlock, buildConversat
 import { localPrivadaLigada, chamarLocalPrivada, fallbackLocalPrivada, ErroRotaLocalFechada } from '../core/ai/localPrivada.js';
 import { LIMITES_PADRAO_CADEIA } from '../core/ai/limitesTokens.js';
 import { ligarAjustesDaCadeia, lerAjusteIa, maxTokensDoPainel, VARIAVEIS_GERAIS } from '../core/ai/ajustesIa.js';
-import { stripThinking as stripThinkingCore, extractThinkingFallback, isSystemReply, EMPTY_REPLY_TEXT } from '../core/ai/limpezaResposta.js';
+import { stripThinking as stripThinkingCore, extractThinkingFallback, isSystemReply, EMPTY_REPLY_TEXT, corrigirAfirmacaoSemAcao } from '../core/ai/limpezaResposta.js';
 import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CEREBRO_UNAVAILABLE_TEXT, forgetVoiceInCerebro } from '../discord/turnoCerebro.js';
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU } from './audienciaVoz.js';
@@ -4504,6 +4504,8 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 }
             }
             processedResponse = applyPromiseNotice(processedResponse, { savedSomething: savedMemories > 0 });
+            // Trava anti-alucinação: "mandei no chat", "agendei"... sem nenhuma ferramenta neste turno vira a correção honesta (limpezaResposta.js).
+            if (!toolRan && !options.radioMode) processedResponse = corrigirAfirmacaoSemAcao(processedResponse, { acaoExecutada: false });
             noteProcessando('entregando');
             // Voz unificada: a ÚLTIMA porta. Recontagem da call AGORA (revalidar); se mudou ou venceu o prazo, só a frase fixa (ou nada) e sem commit.
             if (await portaDeEntregaVoz()) return;

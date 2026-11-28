@@ -93,10 +93,11 @@ Só você, na **DM do Discord** (mensagem comum, digitada) ou no **chat do app**
 |---|---|
 | `entra na live <link>` | entra no chat (lê em fluxo, quase em tempo real; cabe uma live de cerca de 4 h na cota do dia) |
 | `entra na live <link> por 8 horas` | para live longa: a Yui faz uma pausa maior entre as conexões do fluxo para a cota durar (veja "Como ela lê o chat"). Na reserva (consulta), acima de 5 h lê a cada 20 s; acima de 7 h, a cada 30 s |
-| `sai da live` | sai na hora |
+| `sai da live` | manda um tchau no chat (uma frase curta de uma lista, com prazo de 3 s: se o YouTube demorar ou falhar, sai do mesmo jeito) e sai. Responde se o tchau foi enviado. O mesmo tchau sai quando acaba o tempo de `por N horas` e quando a Yui é desligada ou reiniciada de forma limpa. Não há tchau quando ela sai por erro, queda, remoção do chat ou live encerrada pelo YouTube |
+| `lança um desafio no chat da live, algo de warzone`, `fala pro chat que a live vai acabar em 10 minutos`, `manda no chat da live: bebam água`, `pergunta pro chat qual mapa eles preferem`, `avisa o chat que eu volto já` | a Yui escreve a mensagem **com as palavras dela**, seguindo a ideia (não repete o seu texto), com os mesmos filtros e limites de cota e de ritmo das respostas dela, e envia direto. Responde `Mandei no chat da live: “...”` só com o envio confirmado; se não mandou (fora de live, IA fora, cota, ritmo, erro do YouTube), diz que **não** mandou e por quê |
 | `como está a live` | diz se está na live, como está lendo (em fluxo, por consulta ou por consulta porque o fluxo falhou), quantas respostas deu e a cota contada |
 
-"agora" e "por favor" no fim também valem. Outras variações não são comando: confira se veio a resposta "Saí da live.".
+"agora" e "por favor" no fim também valem. Outras variações não são comando: confira se veio a resposta "Saí da live." (com o aviso do tchau).
 
 Não valem por voz, em servidor, em mensagem encaminhada ou com anexo. Nada do que for escrito no chat da live é comando. No app, a Yui não distingue o que foi ditado pelo teclado do que foi digitado.
 

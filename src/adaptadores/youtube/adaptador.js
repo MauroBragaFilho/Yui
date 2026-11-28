@@ -126,6 +126,61 @@ export function criarAdaptadorYoutube({ ligado = youtubeLigado(), cliente, cereb
     return true;
   }
 
+  /**
+   * A despedida (tchau no chat) antes de sair ou desligar: só com a live em andamento, escolhida pelo código, SEM reagir a erro (quem está saindo não para nem avisa por isso).
+   * Conta na cota. @returns {Promise<boolean>} true só se o YouTube aceitou a mensagem.
+   */
+  async function despedir(texto) {
+    const minha = live;
+    if (!minha || estado !== 'ouvindo' || proibido(texto) || !cota.podeGastar('liveChatMessages.insert')) return false;
+    try { await cliente.enviarMensagem({ liveChatId: minha.liveChatId, texto }); } catch { contar('falhas', 'despedida'); return false; }
+    cota.gastar('liveChatMessages.insert');
+    return true;
+  }
+
+  /**
+   * Pedido do DONO (DM ou app) para a Yui falar no chat da live onde ela está. A IA escreve com as palavras dela, seguindo a ideia (`cerebro.escrever`); o texto passa pelos mesmos filtros
+   * das respostas (ajuste ao canal, palavra proibida, contrato, repetição), pela guarda de fala e pela cota. Só devolve ok:true com o envio CONFIRMADO pelo YouTube.
+   * @returns {Promise<{ ok: true, texto: string } | { ok: false, codigo: string, esperarMs?: number, motivo?: string }>}
+   */
+  async function falar({ canal, papel, ideia } = {}) {
+    const quem = podeComandarALive({ canal, papel });
+    if (!quem.ok) return { ok: false, codigo: quem.codigo };
+    const minha = live;
+    if (!minha || estado !== 'ouvindo') return { ok: false, codigo: 'nao-esta-numa-live' };
+    if (typeof cerebro.escrever !== 'function') return { ok: false, codigo: 'ia-indisponivel' };
+    const pode = () => {
+      const av = minha.guarda.avaliar({ tipo: 'resposta', nivelDaCota: cota.nivel() });
+      if (!av.ok) return { ok: false, codigo: av.motivo === 'cota-esgotada' ? 'cota' : av.motivo, esperarMs: av.esperarMs };
+      if (!cota.podeGastar('liveChatMessages.insert')) return { ok: false, codigo: 'cota' };
+      return null;
+    };
+    const antes = pode();
+    if (antes) return antes;
+    minha.guarda.registrarPedido();
+    let resposta;
+    try { resposta = await cerebro.escrever({ ideia: String(ideia ?? '') }); } catch { contar('falhas', 'cerebro'); return { ok: false, codigo: 'ia-falhou' }; }
+    if (!resposta || typeof resposta.texto !== 'string') return { ok: false, codigo: 'ia-falhou' };
+    if (live !== minha || estado !== 'ouvindo') return { ok: false, codigo: 'nao-esta-numa-live' };
+    const ajustado = ajustarTextoAoCanal('youtube_live', resposta.texto);
+    if (!ajustado.texto) return { ok: false, codigo: 'texto-invalido' };
+    if (proibido(ajustado.texto)) { contar('descartadas', 'proibida'); return { ok: false, codigo: 'texto-proibido' }; }
+    if (!validarResposta('youtube_live', { texto: ajustado.texto }).ok) return { ok: false, codigo: 'texto-invalido' };
+    if (minha.guarda.repetido(ajustado.texto)) return { ok: false, codigo: 'repetida' };
+    const depois = pode(); // o tempo passou enquanto a IA escrevia
+    if (depois) return depois;
+    try {
+      await cliente.enviarMensagem({ liveChatId: minha.liveChatId, texto: ajustado.texto });
+    } catch (e) {
+      const motivo = e instanceof ErroYoutube ? e.code : 'ERRO';
+      if (live === minha) await reagirAoErro(e, 'enviar');
+      return { ok: false, codigo: 'envio-falhou', motivo };
+    }
+    cota.gastar('liveChatMessages.insert');
+    if (live === minha) { minha.guarda.registrarEnvio({ tipo: 'resposta', texto: ajustado.texto }); contadores.respondidas += 1; }
+    return { ok: true, texto: ajustado.texto };
+  }
+
   function sair({ canal, papel } = {}) {
     const quem = podeComandarALive({ canal, papel });
     if (!quem.ok) return { ok: false, codigo: quem.codigo };
@@ -318,5 +373,5 @@ export function criarAdaptadorYoutube({ ligado = youtubeLigado(), cliente, cereb
     };
   }
 
-  return { entrar, saudar, sair, calar, liberarComentarios, passo, desligar, retrato, get estado() { return estado; } };
+  return { entrar, saudar, despedir, falar, sair,calar, liberarComentarios, passo, desligar, retrato, get estado() { return estado; } };
 }

@@ -258,6 +258,7 @@ function personalPrompt(name) {
     '',
     'HONESTIDADE E LIMITES',
     '- Nunca invente fatos, resultados, arquivos ou ações. Se não sabe ou não consegue verificar, diga.',
+    '- Nunca diga que fez, enviou, criou ou agendou algo se nenhuma ferramenta fez isso neste turno.',
     '- Só afirme que fez algo no computador se uma ferramenta confirmou. Você não executa nada por conta própria: ações dependem das ferramentas e, quando sensíveis, da confirmação.',
     '- Você não envia DM, não agenda avisos nem guarda nada por conta própria (listas salvas só o sistema faz, quando a pessoa pede «anota na lista X: itens» ou «mostra a lista X»; nesse caso não responda você): não prometa isso ("te aviso depois", "anotei"). Se a pessoa mandar o conteúdo na própria mensagem (uma lista, um texto), trabalhe com ele agora e entregue o resultado na resposta: não recuse nem prometa guardar. Nunca invente link de download: sem fonte confirmada, diga que não consegue confirmar o link.',
     '- Se o pedido for ambíguo, faça UMA pergunta curta antes de agir.',

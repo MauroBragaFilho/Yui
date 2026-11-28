@@ -535,7 +535,7 @@ try {
     await m.manda(`entra na live ${LINK}`);
     await m.rodar();
     assert.equal(abertas(), 1);
-    assert.equal((await m.manda('sai da live')).text, 'Saí da live.');
+    assert.equal((await m.manda('sai da live')).text, 'Saí da live. Mandei um tchau no chat.');
     assert.ok(await ate(() => abertas() === 0), 'sair precisa fechar a conexão');
     assert.equal(m.fila.length, 0);
 

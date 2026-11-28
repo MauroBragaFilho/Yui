@@ -66,6 +66,23 @@ const MOTIVO_DA_PARADA = Object.freeze({
 
 /** Fala de chegada no chat (pedido do dono): frases fixas, uma sorteada a cada entrada. */
 export const SAUDACOES_DA_LIVE = Object.freeze(['Cheguei, galera!', 'Cheguei, galera! Bora de live?', 'Oi, galera, cheguei!']);
+/** Despedida no chat ao sair (pedido do dono, fim do tempo declarado ou desligamento limpo): frases fixas e curtas, uma sorteada. Nunca em saída por erro, queda ou live encerrada. */
+export const DESPEDIDAS_DA_LIVE = Object.freeze(['Tô indo nessa, galera! Valeu pela companhia 💜', 'Fui! Até a próxima live 👋', 'Tchau, galera! Foi ótimo estar aqui com vocês 💜', 'Já vou indo, pessoal! Obrigada pela companhia 👋', 'Até mais, galera! Cuidem-se 💜']);
+/** Prazo da despedida: passou disto, ela é abandonada e a saída/desligamento segue. */
+export const PRAZO_DA_DESPEDIDA_MS = 3000;
+const TEXTOS_DO_FALAR = Object.freeze({
+  'nao-esta-numa-live': 'Não estou em nenhuma live agora. Para entrar: entra na live <link>',
+  'ia-indisponivel': 'NÃO mandei nada no chat: não consegui escrever a mensagem agora (a IA está indisponível). Tente de novo daqui a pouco.',
+  'ia-falhou': 'NÃO mandei nada no chat: não consegui escrever a mensagem agora (a IA falhou ou a resposta não passou nos filtros). Tente de novo.',
+  cota: 'NÃO mandei nada no chat: a cota da API do YouTube não deixa mais mensagens agora.',
+  'texto-invalido': 'NÃO mandei nada no chat: a mensagem que escrevi não passou nos filtros do chat. Tente de novo.',
+  'texto-proibido': 'NÃO mandei nada no chat: a mensagem que escrevi não passou nos filtros do chat. Tente de novo.',
+  repetida: 'NÃO mandei nada no chat: ia ficar igual a algo que já falei. Peça de outro jeito.',
+  'envio-falhou': 'NÃO mandei nada no chat: o YouTube recusou o envio.',
+  'nao-e-o-dono': 'Só o dono pode mandar a Yui falar no chat da live.',
+  'canal-nao-permitido': 'Esse pedido só vale na DM ou no app.',
+});
+const ESPERAS_DO_FALAR = new Set(['intervalo-minimo', 'modo-lento', 'limite-por-minuto', 'teto-de-mensagens', 'limite-de-pedidos']);
 
 /**
  * Os códigos FIXOS do "último erro" que o painel mostra (GET /v1/admin/live): os da entrada (TEXTOS), os das paradas (MOTIVO_DA_PARADA), os do adaptador e
@@ -86,6 +103,7 @@ const codigoDeErro = (c) => (CODIGOS_DE_ERRO_DA_LIVE.includes(c) ? c : 'outro');
 export function criarServicoDaLive({
   env = process.env, ai, avisarDono, ehDono, logger = console, agora = Date.now, baseUrl = BASE_PADRAO, tokenUrl = null, fetchImpl = globalThis.fetch, config = {}, fluxo: fluxoCfg = null,
   agendar = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelar = clearTimeout,
+  prazoDaDespedidaMs = PRAZO_DA_DESPEDIDA_MS, agendarLimite = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelarLimite = clearTimeout,
 } = {}) {
   const marca = arquivoDaMarca(env);
   const arquivo = arquivoDaCredencial(env);
@@ -111,7 +129,25 @@ export function criarServicoDaLive({
   const gravarMarca = (aviso) => {
     try { fs.mkdirSync(path.dirname(marca), { recursive: true }); fs.writeFileSync(marca, JSON.stringify({ em: new Date(agora()).toISOString(), ...(aviso ? { aviso } : {}) })); } catch { logger.warn?.('[Live] não consegui gravar a marca da live.'); }
   };
-  const pararLaco = () => { geracao += 1; if (timer) cancelar(timer); if (timerDoAviso) cancelar(timerDoAviso); timer = null; timerDoAviso = null; composto?.fechar(); };
+  let timerDoLimite = null; // o fim do tempo declarado em "por N horas" (relógio próprio, fora da fila do laço)
+  const pararLaco = () => { geracao += 1; if (timer) cancelar(timer); if (timerDoAviso) cancelar(timerDoAviso); if (timerDoLimite) cancelarLimite(timerDoLimite); timer = null; timerDoAviso = null; timerDoLimite = null; composto?.fechar(); };
+
+  /**
+   * O tchau no chat, só com a live em andamento (sair por erro, queda ou live encerrada nunca passa por aqui). Com prazo curto: se o YouTube demorar ou falhar, devolve false e quem
+   * chamou segue saindo/desligando; a causa só vai ao log (códigos, nunca texto do chat). @returns {Promise<boolean>} true só com o envio confirmado.
+   */
+  async function despedida() {
+    if (!adaptador || adaptador.estado !== 'ouvindo') return false;
+    const texto = DESPEDIDAS_DA_LIVE[Math.floor(Math.random() * DESPEDIDAS_DA_LIVE.length)];
+    let t = null;
+    const prazo = new Promise((resolve) => { t = setTimeout(() => resolve('prazo'), prazoDaDespedidaMs); t.unref?.(); });
+    try {
+      const r = await Promise.race([adaptador.despedir(texto).catch(() => false), prazo]);
+      if (r === 'prazo') { logger.warn?.('[Live] despedida: estourou o prazo.'); return false; }
+      if (r !== true) logger.warn?.('[Live] despedida: não foi enviada.');
+      return r === true;
+    } catch { return false; } finally { clearTimeout(t); }
+  }
 
   /** A marca (com o texto do aviso) só é apagada quando o dono recebe: até lá tenta de novo, e a próxima subida também. */
   async function entregarAviso(texto, minha, tentativa = 1) {
@@ -244,6 +280,10 @@ export function criarServicoDaLive({
       await ad.saudar(SAUDACOES_DA_LIVE[Math.floor(Math.random() * SAUDACOES_DA_LIVE.length)]);
       if (ad.estado !== 'ouvindo') { anotarErro('nao-escreve'); desdeEm = null; composto.fechar(); return 'Entrei no chat, mas o YouTube não me deixou escrever e eu saí. Confira se a conta pode falar nesse chat.'; }
       laco(geracao, 0);
+      if (horas > 0) {
+        const minha = geracao;
+        timerDoLimite = agendarLimite(() => { void fimDoTempo(minha, horas); }, Math.min(horas * 3_600_000, 2_000_000_000));
+      }
       const abertura = `Entrei no chat da live${titulo ? ` "${titulo}"` : ''}. Respondo quando me chamarem pelo nome.`;
       if (!usarFluxo) return `${abertura} Leio o chat a cada ${ritmo.segundos} s, o que dá para cerca de ${ritmo.cabemHoras} h${horas > ritmo.cabemHoras ? `; as ${horas} h que você disse podem estourar a cota antes do fim` : ''}. Para parar: "sai da live".`;
       return `${abertura} Leio o chat em fluxo (quase em tempo real), o que dá para cerca de ${ritmo.fluxo.cabemHoras} h${horas > ritmo.fluxo.cabemHoras ? `; as ${horas} h que você disse podem estourar a cota antes do fim` : ''}. Se o fluxo falhar, passo para a consulta (a cada ${ritmo.segundos} s). Para parar: "sai da live".`;
@@ -252,13 +292,47 @@ export function criarServicoDaLive({
     }
   }
 
-  function sair(canal) {
+  /** O tempo declarado ("por N horas") acabou: tchau no chat, sai e avisa o dono. */
+  async function fimDoTempo(minha, horas) {
+    if (minha !== geracao) return;
+    timerDoLimite = null;
+    const enviada = await despedida();
+    if (minha !== geracao) return;
+    const r = adaptador?.sair({ canal: 'app', papel: 'dono' });
+    pararLaco();
+    apagarMarca();
+    desdeEm = null;
+    if (!r?.ok) return;
+    await avisar(`O tempo que você pediu (${horas} h) acabou: ${enviada ? 'mandei um tchau no chat e ' : 'não consegui mandar o tchau no chat, mas '}saí da live.`);
+  }
+
+  async function sair(canal) {
+    if (!adaptador || adaptador.estado !== 'ouvindo') {
+      const r = adaptador?.sair({ canal, papel: 'dono' }); // interrompida/procurando também saem; sem tchau (não está falando no chat)
+      if (!r?.ok) return 'Não estou em nenhuma live.';
+      pararLaco();
+      apagarMarca();
+      desdeEm = null;
+      return 'Saí da live.';
+    }
+    const enviada = await despedida();
     const r = adaptador?.sair({ canal, papel: 'dono' });
     if (!r?.ok) return 'Não estou em nenhuma live.';
     pararLaco();
     apagarMarca();
     desdeEm = null;
-    return 'Saí da live.';
+    return enviada ? 'Saí da live. Mandei um tchau no chat.' : 'Saí da live. Não consegui mandar o tchau no chat.';
+  }
+
+  /** O dono pediu para a Yui falar algo no chat da live: ela escreve com as palavras dela e a resposta diz só o que FOI enviado (ou que NÃO foi, e por quê). */
+  async function falarNoChat(ideia, canal) {
+    if (!adaptador || adaptador.estado !== 'ouvindo') return TEXTOS_DO_FALAR['nao-esta-numa-live'];
+    let r;
+    try { r = await adaptador.falar({ canal, papel: 'dono', ideia }); } catch { return TEXTOS_DO_FALAR['ia-falhou']; }
+    if (r.ok) return `Mandei no chat da live: “${r.texto}”`;
+    if (ESPERAS_DO_FALAR.has(r.codigo)) return `NÃO mandei nada no chat: acabei de falar e o chat tem limite de ritmo para eu não ser silenciada. Peça de novo em cerca de ${Math.max(1, Math.ceil((r.esperarMs ?? 0) / 1000))} s.`;
+    if (r.codigo === 'envio-falhou') return `${TEXTOS_DO_FALAR['envio-falhou']} (motivo: ${String(r.motivo ?? 'erro').toLowerCase().slice(0, 40)}).`;
+    return TEXTOS_DO_FALAR[r.codigo] ?? 'NÃO mandei nada no chat: algo deu errado.';
   }
 
   /**
@@ -308,14 +382,17 @@ export function criarServicoDaLive({
       const p = youtubeLigado(env) && ehDono(String(userId ?? '')) && (canal === 'discord_dm' || canal === 'app') ? pedidoDeLive(texto) : null;
       if (!p) return { handled: false };
       if (p.tipo === 'entrar') return { handled: true, text: await entrar(p.link, canal, p.horas) };
-      return { handled: true, text: p.tipo === 'sair' ? sair(canal) : status() };
+      if (p.tipo === 'falar') return { handled: true, text: await falarNoChat(p.ideia, canal) };
+      return { handled: true, text: p.tipo === 'sair' ? await sair(canal) : status() };
     },
     /** Na subida: se havia uma live aberta quando o processo parou, avisa o dono (tentando de novo enquanto o Discord não volta). Nunca volta para ela. */
     avisarReinicio,
     /** Encerramento do processo: para o laço sem apagar a marca (a próxima subida avisa o dono). */
     parar() {
-      pararLaco();
-      adaptador?.desligar();
+      const desligar = () => { pararLaco(); adaptador?.desligar(); };
+      if (!adaptador || adaptador.estado !== 'ouvindo') { desligar(); return Promise.resolve(false); }
+      // desligamento limpo com a live em andamento: tchau no chat (com prazo curto) e só então para; quem chama pode esperar a promessa
+      return despedida().then((enviada) => { desligar(); return enviada; }, () => { desligar(); return false; });
     },
     estado: () => adaptador?.estado ?? null,
     /** Só leitura, para o painel do dono (veja `painel` acima). */

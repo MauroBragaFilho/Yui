@@ -374,7 +374,7 @@ async function shutdown(reason) {
   try { reminders?.stop(); } catch { /* */ }
   try { descarga?.parar(); } catch { /* */ }
   try { planos?.parar(); } catch { /* */ }
-  try { live?.parar(); } catch { /* */ }
+  try { await live?.parar(); } catch { /* */ }
   try { monitores?.parar(); } catch { /* */ }
   try { eventos?.parar(); } catch { /* */ }
   try { cotaHora?.parar(); } catch { /* */ }

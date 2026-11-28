@@ -218,3 +218,39 @@ export function acabamentoSemFerramentas(text, { isKnownToolName = isKnownToolNa
     }
     return String(stripped ?? '').trim() || EMPTY_REPLY_TEXT;
 }
+
+// ── Trava anti-alucinação de ação externa ─────────────────────────────────────────────────────────────────────────────────────────────
+// A IA da conversa às vezes afirma que FEZ algo fora da conversa ("Mandei no chat: ...", "agendei", "coloquei na sua agenda") sem que nenhuma ferramenta tenha rodado no turno.
+// Conservador: só primeira pessoa no passado + ação externa, e não vale com negação por perto ("não enviei") nem em pergunta. Pura e testável.
+export const AVISO_ACAO_NAO_FEITA = 'Ainda não consigo fazer isso por aqui — nada foi enviado.';
+const semAcentos = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+const DESTINO_EXTERNO = String.raw`(?:no|na|pro|pra|para\s+o|para\s+a|em)\s+(?:o\s+|a\s+)?(?:chat|live|canal|grupo|servidor|discord|youtube|twitter|instagram|whatsapp|telegram|email|e-mail)`;
+const ACAO_EXTERNA_RES = [
+    new RegExp(String.raw`\b(?:mandei|enviei|postei|publiquei|escrevi|soltei|lancei)\b[^.!?\n]{0,45}\b${DESTINO_EXTERNO}\b`),
+    /\b(?:mandei|enviei)\s+(?:\S+\s+){0,3}(?:mensagem|e-?mail|dm|convite|recado|link|arquivo|pedido)\b/,
+    /\b(?:agendei|reagendei)\b/,
+    /\b(?:criei|cadastrei|adicionei|marquei|coloquei|anotei|botei|salvei)\b[^.!?\n]{0,40}\b(?:agenda|calendario|evento|compromisso|lembrete)\b/,
+    /\b(?:criei|cadastrei)\s+(?:o|um|uma)\s+(?:evento|compromisso|lembrete)\b/,
+];
+const NEGACAO_RE = /(?:\bnao\b|\bnunca\b|\bnem\b|\bse eu\b|\bcaso eu\b|\bquando eu\b|\bsem\b|\bpara eu\b)[^.!?\n]{0,25}$/;
+
+/** O texto afirma (em primeira pessoa, no passado) ter feito uma ação externa? */
+export function afirmaAcaoExterna(text) {
+    const t = semAcentos(String(text ?? '')).toLowerCase().replace(/```[\s\S]*?```/g, ' ').replace(/^-# .*$/gm, ' ');
+    for (const frase of t.split(/(?<=[.!?\n])/)) {
+        for (const re of ACAO_EXTERNA_RES) {
+            const m = new RegExp(re.source, 'g').exec(frase);
+            if (m && !NEGACAO_RE.test(frase.slice(0, m.index + 1).slice(-40))) return true;
+        }
+    }
+    return false;
+}
+
+/** Sem nenhuma ferramenta/ação no turno, uma afirmação de ação externa vira a correção honesta (acrescentada antes do rodapé "-# ..."). Com ação executada, não mexe. */
+export function corrigirAfirmacaoSemAcao(text, { acaoExecutada = false } = {}) {
+    const original = String(text ?? '');
+    if (acaoExecutada || !original || original.includes(AVISO_ACAO_NAO_FEITA) || !afirmaAcaoExterna(original)) return original;
+    const m = /\n(-# [\s\S]*)$/.exec(original);
+    const corpo = m ? original.slice(0, m.index) : original;
+    return `${corpo}\n\n⚠️ ${AVISO_ACAO_NAO_FEITA}${m ? `\n${m[1]}` : ''}`;
+}
