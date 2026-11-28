@@ -104,6 +104,8 @@ export const SUITES = [
   'test:fased',
   // Fase E: tarefas persistentes (YUI_TAREFAS, padrão off): banco WAL numa pasta temporária, fachada real com registro de teste, dublês (sem rede).
   'test:tarefas',
+  // Fase G: automelhoria (YUI_AUTOMELHORIA, padrão off): propostas a partir de sinais, área isolada e pacote de revisão com git, IA e testes dublês (sem rede).
+  'test:automelhoria',
   'test:b2security',
   'test:b2integrado',
   'test:b2migracao',
