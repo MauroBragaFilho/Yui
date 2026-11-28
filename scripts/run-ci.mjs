@@ -97,6 +97,8 @@ export const SUITES = [
   'test:perfisiarota',
   // B2.2 e B2.8: registro central de ferramentas, contratos, cobertura, permissão ausente, queda do OmniRoute e idempotência do approvalManager (só metadados e dublês; sem rede).
   'test:b2estrutura',
+  // B2.3 + B2.6: fachada única de orquestração (YUI_FACHADA, padrão off) e adaptadores dos pontos de entrada, só com dublês.
+  'test:b2fachada',
   'test:perfisiaprocessos',
   // Etapa 10 (piloto do app, só local): "Reiniciar a Yui" com os dois processos (o pedido vai ao supervisor; supervisor com processos falsos e o lado do filho; o chat do app com o
   // perfil de IA contra o OmniRoute falso; num processo só) e a ponta a ponta com o supervisor, o cérebro e o bot de verdade (Discord e IA falsos, ~15 s).

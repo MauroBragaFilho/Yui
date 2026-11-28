@@ -68,6 +68,7 @@
     "test:perfisiaunidade": "node tests/test-perfis-ia-unidade.js",
     "test:perfisiarota": "node tests/test-perfis-ia-rota.js",
     "test:b2estrutura": "node tests/test-b2-estrutura.js",
+    "test:b2fachada": "node tests/test-b2-fachada.js",
     "test:perfisiaprocessos": "node tests/test-perfis-ia-processos.js",
     "test:pilotoapp": "node tests/test-piloto-app.js",
     "test:reinicioprocessos": "node tests/test-reinicio-processos.js",

@@ -578,11 +578,12 @@ section('8. Regra de ouro: o registro não muda a produção');
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 const arquivosJs = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? arquivosJs(path.join(dir, e.name)) : e.name.endsWith('.js') || e.name.endsWith('.mjs') ? [path.join(dir, e.name)] : []));
 
-await test('nenhum arquivo de produção (src/ e scripts/) fora de src/core/runtime importa o registro, os contratos ou o catálogo', () => {
+await test('nenhum arquivo de produção (src/ e scripts/) fora de src/core/runtime e da fachada (B2.3, src/core/orquestracao) importa o registro, os contratos ou o catálogo', () => {
   const dentro = path.join(repoRoot, 'src', 'core', 'runtime');
+  const fachada = path.join(repoRoot, 'src', 'core', 'orquestracao');
   for (const dir of ['src', 'scripts']) {
     for (const f of arquivosJs(path.join(repoRoot, dir))) {
-      if (f.startsWith(dentro)) continue;
+      if (f.startsWith(dentro) || f.startsWith(fachada)) continue;
       assert.ok(!/core\/runtime\/|runtime\/registro|runtime\/contratos|runtime\/toolDefinition/.test(fs.readFileSync(f, 'utf8').replaceAll('\\', '/')), `${path.relative(repoRoot, f)} importa o runtime: a produção não pode consultar o registro ainda (B2.3)`);
     }
   }

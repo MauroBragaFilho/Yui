@@ -25,6 +25,8 @@ import { descartarContinuidade } from '../continuidade.js';
 import { forgetUserContext } from '../context/contextStore.js';
 import { apagarDoHistorico } from '../historico.js';
 import { criarIdentidade } from './identidade.js';
+import { emSombra } from '../orquestracao/fachada.js';
+import { doPedidoDaApi } from '../orquestracao/adaptadores.js';
 
 // Limite de mensagens ao Discord pedidas pelo painel; o app lê estes valores em /v1/admin/overview (limits), nada de número fixo na tela.
 // Tentativas de Bearer inválido por origem antes de travar (adivinhação de token).
@@ -663,6 +665,8 @@ export function createApiServer({
       // Motor de políticas nas rotas que mudam estado: em observe só registra; em enforce nega/exige aprovação local.
       const blocked = guardRoute({ ctx, method: req.method, pathname: url.pathname, local: isLocalRequest(req) });
       if (blocked) return send(res, blocked.status, blocked.body);
+      // B2.6: o mesmo RequestContext da fachada única, em SOMBRA (YUI_FACHADA; padrão off = nada é chamado). Agendado fora da resposta; nunca executa.
+      emSombra(() => doPedidoDaApi(ctx, { method: req.method, pathname: url.pathname, local: isLocalRequest(req), cliente: req.headers['x-yui-cliente'] }));
 
       if (route === 'POST /v1/auth/logout') {
         try { confirmacoesDoPainel().esquecerSessao(sessaoDe(ctx)); } catch { /* sair nunca falha por causa das chaves */ }

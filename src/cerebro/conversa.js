@@ -87,6 +87,8 @@ import { decidirLeitura, pedidoDoGoogle, textoDeConsultaDeLista, textoDeConsulta
 import { fusoDoDono } from '../core/fuso.js';
 import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
+import { emSombra } from '../core/orquestracao/fachada.js';
+import { doTurnoDoChat } from '../core/orquestracao/adaptadores.js';
 
 const LOGGER_MUDO = Object.freeze({ debug() {}, info() {}, warn() {}, error() {} });
 const TURN_ID_RE =/^[A-Za-z0-9_.:-]{1,80}$/;
@@ -1050,6 +1052,8 @@ export function createChatBrain(deps = {}) {
       audienciaDoTurno(f, p, meta, stepNo); // voz com a chave ligada: f.audiencia (e, se privado, f.ctx remontado como a DM do dono); senão nada muda
       if (f.audiencia?.invalidada) return Promise.resolve(comAudiencia(f, { text: '', model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }));
       f.decision = decide(f);
+      // B2.6: o mesmo RequestContext da fachada única, em SOMBRA (YUI_FACHADA; padrão off = nada é chamado). Agendado fora da resposta; nunca executa.
+      emSombra(() => doTurnoDoChat(f, { meta, prompt, step: stepNo }));
       if (!open.has(f.turnId)) open.set(f.turnId, { at: now(), steps: 0 });
       open.get(f.turnId).steps = stepNo;
       // A busca automática deste passo (o "jogo não encontrado" da fila) grava no diário da retomada pela chave do passo: a repetição do
