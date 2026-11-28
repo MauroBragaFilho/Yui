@@ -9,6 +9,7 @@ param(
     [string]$Hora = '12:00',             # o backup do notebook sai as 05:30; ao meio-dia o PC costuma estar ligado
     [string]$Destino = 'D:\YuiBackup\offsite',
     [string]$ChaveSsh = '',
+    [string]$RepoUrl = '',                    # vazio = o padrao do neon-backup-puxar.ps1 (ssh); https usa as credenciais do git do usuario
     [string]$Log = 'D:\YuiBackup\puxar.log'
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,7 @@ if (-not (Test-Path $script)) { throw "Nao achei $script" }
 
 $argumentos = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Destino "{1}" -Log "{2}"' -f $script, $Destino, $Log
 if ($ChaveSsh) { $argumentos += (' -ChaveSsh "{0}"' -f $ChaveSsh) }
+if ($RepoUrl) { $argumentos += (' -RepoUrl "{0}"' -f $RepoUrl) }
 $acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argumentos
 $gatilho = New-ScheduledTaskTrigger -Daily -At $Hora
 $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `

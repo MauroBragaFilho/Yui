@@ -69,7 +69,8 @@ if ($Preparar) {
         if (Test-Path $arqLock) { $lockAntigo = (Get-Content $arqLock -Raw).Trim() }
 
         # Copia o codigo por cima, SEM tocar em .env, bancos, logs, segredos, node_modules e nos 4 arquivos de dados que a Yui altera sozinha.
-        $rc = & robocopy $origem $Reserva /E /XD node_modules database logs secrets .git .claude /XF .env '.env.*' bans.json accepted_servers.json server_settings.json server_tools.json /NFL /NDL /NJH /NJS /NP
+        # /XD com nome solto vale para QUALQUER profundidade: database/logs/secrets vao com o caminho da raiz para nao pular src\database (codigo).
+        $rc = & robocopy $origem $Reserva /E /XD node_modules .git .claude (Join-Path $origem 'database') (Join-Path $origem 'logs') (Join-Path $origem 'secrets') /XF .env '.env.*' bans.json accepted_servers.json server_settings.json server_tools.json /NFL /NDL /NJH /NJS /NP
         if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (codigo $LASTEXITCODE)" }
 
         if ($lockAntigo -ne $lockNovo -or -not (Test-Path (Join-Path $Reserva 'node_modules'))) {
