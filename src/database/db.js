@@ -28,7 +28,10 @@ let SQL = null;
 export function nativeDatabaseNames(env = process.env) {
   return new Set(String(env.YUI_DB_NATIVE || '').split(',').map((s) => s.trim()).filter(Boolean));
 }
+// Bancos que NASCERAM no motor nativo (doc 02 §5: bancos novos em node:sqlite com WAL): nunca existiram no formato do sql.js.
+export const SEMPRE_NATIVOS = Object.freeze(new Set(['tarefas']));
 function isNative(name) {
+  if (SEMPRE_NATIVOS.has(name)) return true;
   const set = nativeDatabaseNames();
   return set.has('*') || set.has(name);
 }

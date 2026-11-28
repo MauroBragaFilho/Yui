@@ -387,6 +387,9 @@ export function createApiServer({
     if (m === 'GET' && p === '/v1/admin/live') return admin.live(ctx);
     if (m === 'GET' && p === '/v1/admin/google') return admin.google(ctx);
     if (m === 'GET' && p === '/v1/admin/planos') return admin.planos(ctx);
+    // Fase E (YUI_TAREFAS): a lista dos objetivos e tarefas persistentes (só leitura) e pausar/retomar/cancelar (no routeGuard, como decidir um plano).
+    if (m === 'GET' && p === '/v1/admin/tarefas') return admin.tarefas(ctx);
+    if ((r = p.match(/^\/v1\/admin\/tarefas\/(objetivo|tarefa)\/(\d{1,7})\/(pausar|retomar|cancelar)$/)) && m === 'POST') return admin.acaoTarefa(ctx, r[1], r[2], r[3]);
     if (m === 'GET' && p === '/v1/admin/avisos') return admin.avisos(ctx);
     // Lacunas do painel, entrega E (só o dono, no routeGuard): aprovar ou recusar UM plano (a MESMA decidir() dos botões da DM; YUI_PLANOS_PAINEL) e entrar ou
     // sair da live do YouTube (o MESMO comando da conversa; YUI_YOUTUBE_LIVE).

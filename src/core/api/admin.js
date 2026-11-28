@@ -386,6 +386,8 @@ export function createAdmin({
   // planos, que no processo único É o serviço. `live`: o serviço da live; sem ele, a porta da live, que no cérebro e no processo único É o serviço.
   planos = null,
   live = null,
+  // Fase E (YUI_TAREFAS): os comandos das tarefas persistentes do cérebro (src/core/tarefas/comandos.js); null = desligadas (a lista diz "ligado: false").
+  tarefas = null,
   // O relógio do freio de pedido repetido (correção C6). Injetável para teste.
   relogio = () => Date.now(),
   // Correção C2: as chaves de confirmação (o padrão é o lugar compartilhado deste processo, src/core/api/confirmacao.js) e quem manda a DM ao dono
@@ -814,6 +816,23 @@ export function createAdmin({
     async google(ctx) {
       requireOwner(ctx);
       return vistaDoGoogle(await ler().google());
+    },
+    /** Fase E: objetivos e tarefas persistentes do dono (só leitura: estado, motivo, escopo; nunca resultado). */
+    async tarefas(ctx) {
+      requireOwner(ctx);
+      if (!tarefas) return { ligado: false, objetivos: [] };
+      return { ligado: true, objetivos: tarefas.vistaDoPainel(String(ctx.userId ?? '')) };
+    },
+    /** Fase E: pausar, retomar ou cancelar um objetivo ou uma tarefa (a MESMA ação dos comandos da DM). */
+    async acaoTarefa(ctx, alvo, id, acao) {
+      requireOwner(ctx);
+      if (!tarefas) throw new AdminError(409, 'As tarefas estão desligadas.');
+      if (!['objetivo', 'tarefa'].includes(alvo) || !['pausar', 'retomar', 'cancelar'].includes(acao)) throw new AdminError(400, 'Ação inválida.');
+      const n = Number(id);
+      if (!Number.isInteger(n) || n < 1) throw new AdminError(400, 'Id inválido.');
+      const r = tarefas.acao(String(ctx.userId ?? ''), { tipo: acao, alvo, id: n });
+      audit('admin.tarefas.acao', ctx, { alvo, acao, ok: r.ok === true });
+      return { ok: r.ok === true, texto: linhaCurta(r.text, 200) };
     },
     /** Os últimos 20 planos: estado, datas e, dos passos, só a ferramenta e o estado. */
     async planos(ctx) {

@@ -104,10 +104,10 @@ function requireOwner(ctx) {
  * Google pelo painel (entrega F, item 14: googleReautorizarInicio e googleReautorizarRetorno) também: o arquivo da autorização é lido pelo cérebro.
  * @param {{ channel: {request: Function, isConnected: Function}, timeoutMs?: number, base?: object, diagnostico?: Function, fontes?: object, reinicio?: Function, monitores?: object|null, leituras?: object|null, planos?: object|null }} options
  */
-export function createCerebroAdmin({ channel, timeoutMs = 20_000, base = null, diagnostico = null, fontes = {}, reinicio = null, monitores = null, leituras = null, planos = null } = {}) {
+export function createCerebroAdmin({ channel, timeoutMs = 20_000, base = null, diagnostico = null, fontes = {}, reinicio = null, monitores = null, leituras = null, planos = null, tarefas = null } = {}) {
   // Sem `reinicio` o cérebro NUNCA cai no `exit` do createAdmin (ninguém religaria o cérebro): o pedido é recusado como "sem supervisor".
   // `monitores` (etapa 16, YUI_MONITORES): a lista e o cancelamento dos monitores do dono pela API (`GET` e `DELETE /v1/admin/monitores`); null = desligados.
-  const admin = base ?? createAdmin({ client: null, deps: CEREBRO_ADMIN_DEPS, reinicio: typeof reinicio === 'function' ? reinicio : async () => ({ aceito: false, motivo: 'sem-supervisor' }), monitores, processo: 'cerebro', leituras, planos });
+  const admin = base ?? createAdmin({ client: null, deps: CEREBRO_ADMIN_DEPS, reinicio: typeof reinicio === 'function' ? reinicio : async () => ({ aceito: false, motivo: 'sem-supervisor' }), monitores, processo: 'cerebro', leituras, planos, tarefas });
   let seq = 0;
 
   async function call(method, params, effect = false, espera = timeoutMs) {

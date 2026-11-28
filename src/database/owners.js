@@ -25,6 +25,8 @@ export const DB_OWNERS = Object.freeze({
   'memory-discord': 'cerebro',
   'memory-context': 'cerebro',
   'memory-context-personal': 'cerebro',
+  // Fase E (YUI_TAREFAS): objetivos, tarefas, passos e evidências da autonomia contínua; sempre no motor nativo (WAL). Só abre com a chave ligada.
+  tarefas: 'cerebro',
   // YuiBot: canais, publicações e motores que publicam no Discord (o painel pede pelo canal: guild.*)
   core: 'bot',
   newswire: 'bot',

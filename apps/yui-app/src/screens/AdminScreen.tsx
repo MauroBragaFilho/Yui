@@ -27,6 +27,7 @@ import { ConfigPainel } from './AdminConfig.tsx';
 import { GuildEditor } from './AdminGuild.tsx';
 import { Logs, Radio } from './AdminOps.tsx';
 import { Monitores } from './AdminMonitores.tsx';
+import { Tarefas } from './AdminTarefas.tsx';
 import { PlanosEAvisos } from './AdminPlanos.tsx';
 import { LiveDoYoutube } from './AdminLive.tsx';
 import { Gta } from './AdminGta.tsx';
@@ -37,7 +38,7 @@ import { colors, radius, spacing } from '../theme.ts';
 
 type Props = { client: YuiClient };
 type Section =
-  | 'config' | 'geral' | 'integracoes' | 'servidores' | 'gta' | 'radio' | 'monitores' | 'planos' | 'live' | 'logs' | 'bans' | 'memoria' | 'continuidade' | 'listas' | 'skills'
+  | 'config' | 'geral' | 'integracoes' | 'servidores' | 'gta' | 'radio' | 'monitores' | 'tarefas' | 'planos' | 'live' | 'logs' | 'bans' | 'memoria' | 'continuidade' | 'listas' | 'skills'
   | 'ia' | 'auditoria' | 'ferramentas';
 
 const GROUPS: { title: string; sections: { key: Section; label: string }[] }[] = [
@@ -49,6 +50,7 @@ const GROUPS: { title: string; sections: { key: Section; label: string }[] }[] =
       { key: 'gta', label: 'GTA' },
       { key: 'radio', label: 'Rádio' },
       { key: 'monitores', label: 'Monitores' },
+      { key: 'tarefas', label: 'Objetivos e tarefas' },
       { key: 'planos', label: 'Planos e avisos' },
       { key: 'live', label: 'Yui na live' },
       { key: 'bans', label: 'Bloqueios da Yui' },
@@ -684,6 +686,7 @@ export function AdminScreen({ client }: Props) {
         {section === 'gta' ? <Gta client={client} /> : null}
         {section === 'radio' ? <Radio client={client} /> : null}
         {section === 'monitores' ? <Monitores client={client} /> : null}
+        {section === 'tarefas' ? <Tarefas client={client} /> : null}
         {section === 'planos' ? <PlanosEAvisos client={client} /> : null}
         {section === 'live' ? <LiveDoYoutube client={client} /> : null}
         {section === 'logs' ? <Logs client={client} /> : null}

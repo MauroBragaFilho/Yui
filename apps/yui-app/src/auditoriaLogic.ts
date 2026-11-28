@@ -84,6 +84,7 @@ const EXATOS: Record<string, Vista> = {
   'admin.config.remove': v('Ajuste desfeito em Configuração e chaves', 'tune'),
   'admin.confirmacao.pedida': v('Chave de confirmação pedida pela DM', 'lock'),
   'admin.confirmacao.usada': v('Chave de confirmação usada', 'lock', 'good'),
+  'admin.tarefas.acao': v('Objetivo ou tarefa pausado, retomado ou cancelado pelo painel', 'tune'),
   'admin.confirmacao.recusada': v('Chave de confirmação recusada', 'lock', 'bad'),
   'admin.confirmacao.falhou': v('Falha ao enviar a chave de confirmação', 'warning', 'bad'),
   'admin.discord.dm': v('Mensagem enviada por DM pelo painel', 'notifications'),

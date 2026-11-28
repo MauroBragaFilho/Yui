@@ -100,6 +100,8 @@ export const SUITES = [
   // B2.3 + B2.6: fachada única de orquestração (YUI_FACHADA, padrão off) e adaptadores dos pontos de entrada, só com dublês.
   'test:b2fachada',
   'test:fased',
+  // Fase E: tarefas persistentes (YUI_TAREFAS, padrão off): banco WAL numa pasta temporária, fachada real com registro de teste, dublês (sem rede).
+  'test:tarefas',
   'test:b2security',
   'test:b2integrado',
   'test:b2migracao',

@@ -2789,6 +2789,22 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 logger.warn('[FASE D] falhou; segue o fluxo atual.');
             }
         }
+        // Fase E (tarefas persistentes, chave YUI_TAREFAS, padrão off): "acompanha X", "meus objetivos", "pausa objetivo N"... Só o DONO, na DM, digitado
+        // por ele (nunca voz, terceiros ou encaminhada). O serviço mora no cérebro; com a chave off não há porta e nada muda.
+        if (['observar', 'ativo'].includes(String(process.env.YUI_TAREFAS || '').trim().toLowerCase()) && directToYui && !isVoice && interaction?.isVoice !== true && !guildId && !options.guildId
+            && isOwnerId(userId) && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion
+            && !(interaction?.reference?.type === 1 || interaction?.messageSnapshots?.size > 0 || !!interaction?.webhookId || interaction?.author?.bot === true)) {
+            try {
+                const porta = (await import('../core/tarefas/porta.js')).portaDeTarefas();
+                const d = porta ? await porta.processar({ userId, texto: ownQuestion, canal: 'discord', tipoDeCanal: 'dm', ehDono: true }) : null;
+                if (d?.handled) {
+                    await unifiedReply(d.text);
+                    return;
+                }
+            } catch (_) {
+                logger.warn('[TAREFAS] falhou; segue o fluxo atual.');
+            }
+        }
         // Porta L (listas pessoais): "anota na lista X: ...", "mostra a lista X", "tira o item 3...": o CÓDIGO executa no arquivo da própria pessoa; nada vai ao histórico nem ao contexto.
         if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
             const listRouted = await routeLists({ text: ownQuestion, userId });

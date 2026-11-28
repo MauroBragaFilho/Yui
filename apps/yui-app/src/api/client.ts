@@ -243,6 +243,11 @@ export interface MonitorView {
 }
 /** `ligado: false` = monitores desligados (processo único ou YUI_MONITORES=false): a lista vem vazia. `resumo` só tem contadores. */
 export interface MonitoresResult { ligado: boolean; monitores: MonitorView[]; resumo?: Record<string, unknown> }
+// ── Fase E: objetivos e tarefas persistentes (só o dono; YUI_TAREFAS). Só estado, motivo e escopo: nunca o resultado de uma tarefa. ──
+export interface TarefaView { id: number; titulo: string; estado: string; rotulo: string; motivo: string | null; proximaEm: number | null }
+export interface ObjetivoView { id: number; titulo: string; estado: string; escopo: string[]; criadoEm: number; tarefas: TarefaView[] }
+export interface TarefasResult { ligado: boolean; objetivos: ObjetivoView[] }
+export type AcaoDeTarefa = 'pausar' | 'retomar' | 'cancelar';
 // ── Lacunas do painel, entrega B (só leitura, só o dono): live do YouTube, Google, planos e avisos ──
 // O servidor monta cada resposta com uma lista fechada de campos: nada de token, segredo, texto do chat, autor, argumentos de plano nem texto de aviso.
 export interface LiveView {
@@ -716,6 +721,10 @@ export function createClient(options: ClientOptions) {
       monitores: () => request<MonitoresResult>('GET', '/v1/admin/monitores', undefined, 20_000),
       /** Cancela um monitor (definitivo; a tela confirma antes). 404 se já encerrou ou se os monitores estão desligados. */
       cancelMonitor: (id: number) => request<{ ok: boolean }>('DELETE', `/v1/admin/monitores/${Math.trunc(Number(id))}`, undefined, 20_000),
+      /** Fase E: objetivos e tarefas persistentes (só leitura). `ligado: false` = YUI_TAREFAS desligada. */
+      tarefas: () => request<TarefasResult>('GET', '/v1/admin/tarefas', undefined, 20_000),
+      /** Fase E: pausa, retoma ou cancela um objetivo ou uma tarefa (a mesma ação dos comandos da DM). */
+      acaoTarefa: (alvo: 'objetivo' | 'tarefa', id: number, acao: AcaoDeTarefa) => request<{ ok: boolean; texto: string }>('POST', `/v1/admin/tarefas/${alvo}/${Math.trunc(Number(id))}/${acao}`, {}, 20_000),
       /** A live do YouTube (estado, qual live, mensagens desta live, cota e último erro). Só leitura. */
       live: () => request<LiveView>('GET', '/v1/admin/live', undefined, 20_000),
       /** A autorização do Google (escopos, validade, renovação, se precisa autorizar de novo). Só leitura; nunca token. */
