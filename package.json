@@ -120,6 +120,8 @@
     "test:alerts": "node tests/test-alerts.js",
     "test:avisos": "node tests/test-avisos.js",
     "test:avisosfila": "node tests/test-avisos-fila.js",
+    "test:avisos-agrupar": "node tests/test-avisos-agrupar.js",
+    "test:memoria-v2": "node tests/test-memoria-v2.js",
     "test:planos": "node tests/test-planos.js",
     "test:gateway": "node tests/test-gateway.js",
     "test:config": "node tests/test-config.js",

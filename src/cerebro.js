@@ -27,7 +27,10 @@ import { startApi } from './core/api/server.js';
 import { ownerUserId } from './core/api/auth.js';
 import { startGatewayServer } from './gateway/index.js';
 import { startChannelServer } from './core/channel/server.js';
-import { configureAlerts, alertOwner, crashAlertKey, describeReason, formatCrashDetail } from './core/alerts.js';
+import { criarAgrupador, iniciarResumoAgrupado } from './core/avisos/agrupar.js';
+import { perguntasDosConflitos } from './core/memory/v2/memoriaV2.js';
+import { MEMORY_SCOPES as ESCOPOS_F, ROLES as PAPEIS_F } from './core/permissions.js';
+import { configureAlerts, sendOwnerMessage, alertOwner, crashAlertKey, describeReason, formatCrashDetail } from './core/alerts.js';
 import { criarFiltroDeAvisos, definirFiltroDoProcesso, iniciarDescarga, registrarMetodoDosAvisos } from './core/avisos/fila.js';
 import { jobAllowed } from './core/security/jobGuard.js';
 import { audit } from './core/audit.js';
@@ -281,7 +284,10 @@ async function bootstrap() {
 
   // 4. Avisos ao dono: saem pelo bot (discord.dm.send). Sem o bot conectado, o aviso falha e fica na auditoria (alert.fail).
   const ownerId = ownerUserId();
-  configureAlerts({ ownerId, notify: (id, text) => dmThroughBot(id, text, 'alerta'), filtro: avisos });
+  // Fase F: avisos agrupados (YUI_AVISOS_AGRUPAR, padrão off = o agrupador devolve sempre "enviar") e, com YUI_MEMORIA_V2=ativo, a pergunta dos conflitos da memória no resumo.
+  const agrupador = criarAgrupador({ env: process.env, logger, extras: () => (ownerId ? perguntasDosConflitos({ userId: ownerId, role: PAPEIS_F.OWNER, memoryScope: ESCOPOS_F.PERSONAL }) : '') });
+  configureAlerts({ ownerId, notify: (id, text) => dmThroughBot(id, text, 'alerta'), filtro: avisos, agrupador });
+  iniciarResumoAgrupado(agrupador, { enviar: (texto) => (jobAllowed('alerts.send') ? sendOwnerMessage(texto) : false) });
 
   // 4b. Perfis de IA (etapa 9): se o dono declarou o perfil PRIVADO, a rota dele só liga depois de uma verificação prévia (uma sonda sem conteúdo privado,
   // pela mesma rota e chave do perfil, com o cabeçalho de decisão lido pelo leitor estrito). Em segundo plano: a subida não espera o OmniRoute. Sem a

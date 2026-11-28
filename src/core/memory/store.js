@@ -4,6 +4,11 @@ import { initDatabase, getDbWrapper, getDatabaseEngine } from '../../database/db
 import { MEMORY_PERSONAL_SCHEMA, MEMORY_DISCORD_SCHEMA } from './schemas.js';
 import { MEMORY_SCOPES, ROLES } from '../permissions.js';
 import { audit } from '../audit.js';
+import path from 'node:path';
+import { config } from '../../config/index.js';
+import { logger } from '../../utils/logger.js';
+import { migrarMemoriaV2 } from './v2/migracao.js';
+import { memoriaV2Ligada } from './v2/politica.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DB_PERSONAL = 'memory-personal';
@@ -41,6 +46,17 @@ function expiryFrom(now) {
 export async function initMemory() {
   await initDatabase(DB_PERSONAL, MEMORY_PERSONAL_SCHEMA);
   await initDatabase(DB_PUBLIC, MEMORY_DISCORD_SCHEMA);
+  // Fase F: migração ADITIVA (colunas novas + memory_conflitos), idempotente e com cópia do arquivo antes. Roda com a chave off
+  // também (as colunas existem, nada as usa). Falha aqui nunca derruba a memória de hoje.
+  for (const name of [DB_PERSONAL, DB_PUBLIC]) {
+    try {
+      const db = getDbWrapper(name);
+      const r = migrarMemoriaV2(db, { arquivo: path.join(path.resolve(config.database.dir), `${name}.db`), antesDaCopia: () => esvaziarWal(name, db) });
+      if (r.migrado) logger.info(`[Memória] "${name}": migração da Fase F aplicada (${r.adicionadas.length} coluna(s) nova(s); cópia antes: ${r.backup ? 'sim' : 'banco novo'}).`);
+    } catch (err) {
+      logger.warn(`[Memória] "${name}": migração da Fase F não aplicada (${String(err?.message ?? err).slice(0, 80)}); a memória segue como antes.`);
+    }
+  }
   // Modo permanente: o que ainda tinha prazo de validade passa a valer para sempre.
   if (isPermanent()) {
     try { getDbWrapper(DB_PUBLIC).prepare('UPDATE memories SET expires_at = NULL WHERE expires_at IS NOT NULL').run(); } catch { /* banco novo/sem tabela: nada a fazer */ }
@@ -143,6 +159,8 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
   const params = [ctx.userId];
   if (!personal) { where.push('(expires_at IS NULL OR expires_at > ?)'); params.push(now); }
   if (type) { where.push('type = ?'); params.push(type); }
+  // Fase F ligada: o histórico (arquivado) não volta para o prompt.
+  if (memoriaV2Ligada()) where.push("(estado IS NULL OR estado <> 'arquivado')");
   if (tokens.length) {
     const clause = "(lower(content) LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')";
     where.push('(' + tokens.map(() => clause).join(' OR ') + ')');

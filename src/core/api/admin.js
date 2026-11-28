@@ -22,6 +22,8 @@ import {
 import { planosLigados, planosPeloPainel } from '../planos/pedido.js';
 import { apagarDaContinuidade, continuidadeLigada, listarContinuidade, podeContinuidade } from '../continuidade.js';
 import { montarDiagnostico } from '../diagnostico.js';
+import * as memoriaV2 from '../memory/v2/memoriaV2.js';
+import { memoriaV2Ligada } from '../memory/v2/politica.js';
 import { criarPedidoDeVerificacao } from '../ai/verificacaoRotaPrivada.js';
 import { addCustom, addCustomKey, setCustomOptions, addKey, AiSettingsError, describeAi, isEditEnabled, removeCustom, removeKey, setCloudflareAccount, setEnabled } from '../aiSettings.js';
 
@@ -927,6 +929,50 @@ export function createAdmin({
       const r = await apagarDaContinuidade(ctx, deps?.memoria ?? memory, n);
       if (!r.apagado) throw new AdminError(404, 'Projeto ou decisão não encontrado (ou já apagado).');
       audit('admin.continuidade.remove', ctx, { tipo: r.tipo === 'project' ? 'projeto' : 'decisao' });
+      return { ok: true };
+    },
+
+    // ── Fase F (YUI_MEMORIA_V2=ativo): ver, corrigir e apagar a memória do dono com origem/confiança/estado, e os conflitos pendentes. SÓ O DONO,
+    //    na memória pessoal; as escritas no routeGuard. Com a chave off: { ligado: false } (leitura) ou 409 (escrita). Auditoria sem o texto. ──
+    async memoriaV2(ctx) {
+      requireOwner(ctx);
+      if (!podeContinuidade(ctx)) throw new AdminError(403, 'Só na memória pessoal do dono.');
+      if (!memoriaV2Ligada() || !isMemoryEnabled()) return { ligado: false, itens: [] };
+      return { ligado: true, ...memoriaV2.listarV2(ctx, { limit: 200 }) };
+    },
+    async memoriaV2Conflitos(ctx) {
+      requireOwner(ctx);
+      if (!podeContinuidade(ctx)) throw new AdminError(403, 'Só na memória pessoal do dono.');
+      if (!memoriaV2Ligada() || !isMemoryEnabled()) return { ligado: false, conflitos: [] };
+      return { ligado: true, ...memoriaV2.listarConflitos(ctx) };
+    },
+    async memoriaV2Corrigir(ctx, id, body = {}) {
+      requireOwner(ctx);
+      if (!podeContinuidade(ctx)) throw new AdminError(403, 'Só na memória pessoal do dono.');
+      if (!memoriaV2Ligada() || !isMemoryEnabled()) throw new AdminError(409, 'A memória estendida está desligada.');
+      const texto = String(body?.conteudo ?? '').trim();
+      if (!texto || texto.length > 2000) throw new AdminError(400, 'Conteúdo vazio ou longo demais.');
+      const r = memoriaV2.corrigirV2(ctx, Number(id), texto);
+      if (!r.ok) throw new AdminError(r.motivo === 'nao-encontrado' ? 404 : 400, r.motivo === 'credencial' ? 'Credenciais não são guardadas na memória.' : 'Não deu para corrigir esse item.');
+      audit('admin.memoria_v2.corrigir', ctx, {});
+      return { ok: true, id: r.id };
+    },
+    async memoriaV2Apagar(ctx, id, body = {}) {
+      requireOwner(ctx);
+      if (!podeContinuidade(ctx)) throw new AdminError(403, 'Só na memória pessoal do dono.');
+      if (!memoriaV2Ligada() || !isMemoryEnabled()) throw new AdminError(409, 'A memória estendida está desligada.');
+      requireConfirm(body, 'apagar um item da memória');
+      if (!memoriaV2.apagarV2(ctx, Number(id)).ok) throw new AdminError(404, 'Item não encontrado (ou já apagado).');
+      audit('admin.memoria_v2.apagar', ctx, {});
+      return { ok: true };
+    },
+    async memoriaV2Resolver(ctx, id, body = {}) {
+      requireOwner(ctx);
+      if (!podeContinuidade(ctx)) throw new AdminError(403, 'Só na memória pessoal do dono.');
+      if (!memoriaV2Ligada() || !isMemoryEnabled()) throw new AdminError(409, 'A memória estendida está desligada.');
+      const r = memoriaV2.resolverConflitoV2(ctx, Number(id), String(body?.manter ?? ''));
+      if (!r.ok) throw new AdminError(r.motivo === 'escolha' ? 400 : 404, r.motivo === 'escolha' ? 'Escolha "a", "b" ou "ambos".' : 'Conflito não encontrado (ou já resolvido).');
+      audit('admin.memoria_v2.conflito', ctx, { manter: String(body?.manter) });
       return { ok: true };
     },
 
