@@ -173,7 +173,7 @@ const styles = StyleSheet.create({
   section: { gap: spacing.md },
   card: { gap: spacing.sm },
   sectionTitle: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '700' },
-  cardTitle: { color: colors.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
+  cardTitle: { color: colors.text, fontSize: 16, fontWeight: '600', flexShrink: 1 },
   label: { color: colors.muted, fontSize: 13 },
   value: { color: colors.text, fontSize: 14, flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 13, lineHeight: 18 },

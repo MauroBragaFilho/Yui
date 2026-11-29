@@ -1,61 +1,58 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ApiError, type AdminOverview, type GatewayStatus, type GoogleView, type LiveView, type Me, type RadioSession, type ReminderView, type YuiClient } from '../api/client.ts';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ApiError, type Me, type ResumoDaYui, type YuiClient } from '../api/client.ts';
 import { AvisoDeResultado, Badge, Button, Card, Icon, PageHeader, SectionHeading, StateView, type TabKey } from '../components/ui.tsx';
-import { buildAlerts, chartBars, estadoDoNivel, estadoDosAlertas, rotuloDosAlertas, formatUptime, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, piorNivel, relativeTime, textoDosLimites, resumoDaVoz, resumoDasRespostas, RESPOSTAS_PARA_GRAFICO, systemSummary, type DiagnosticoResumo, type Level } from '../overviewLogic.ts';
-import { groupReminders, summarizeReminders } from '../remindersLogic.ts';
+import { chartBars, estadoDoNivel, estadoDosAlertas, rotuloDosAlertas, formatUptime, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, piorNivel, relativeTime, textoDosLimites, resumoDaVoz, resumoDasRespostas, RESPOSTAS_PARA_GRAFICO, type Level } from '../overviewLogic.ts';
+import { alertasDaCentral, estadoDaCentral, estadoDoBot, iaOperacional, leituraParcial, nivelDoComputador, numerosDoDia, pendenciasDoDono, resumoDosLembretes, ROTULO_DA_PRESENCA, type EstadoDaPresenca } from '../centralLogic.ts';
 import { cartaoDaLive, fraseDoResumoDoDia, type TomDaConta } from '../contasLogic.ts';
 import { corDoEstado, estadoDeLeitura, TEXTO_SEM_LEITURA, type Estado } from '../estadoLogic.ts';
 import { useAviso, useOcupado } from '../components/ocupado.ts';
-import { colors, fonts, radius, spacing } from '../theme.ts';
+import type { Rota } from '../nav.ts';
+import { colors, fonts, radius, spacing, type } from '../theme.ts';
 
-type Props = { client: YuiClient; me: Me; onNavigate: (tab: TabKey) => void };
+type Props = {
+  client: YuiClient;
+  me: Me;
+  /** Atalhos antigos por aba (TabKey). */
+  onNavigate: (tab: TabKey) => void;
+  /** Abre a tela exata (o "Abrir" de cada alerta e de cada pendência). */
+  onIr?: (rota: Rota) => void;
+};
 
 const REFRESH_MS = 30_000;
 const LEVEL_COLOR: Record<Level, string> = { ok: colors.success, warn: colors.warning, danger: colors.danger, unknown: colors.muted };
 const ESTADO_TEXTO: Record<Estado, string> = { ok: 'Normal', aviso: 'Atenção', problema: 'Problema', 'sem-leitura': TEXTO_SEM_LEITURA, neutro: 'Neutro' };
 const LEVEL_TEXT: Record<Level, string> = { ok: 'Folgado', warn: 'Apertado', danger: 'Crítico', unknown: 'Sem leitura' };
 const TOM_COR: Record<TomDaConta, string> = { ok: colors.success, atencao: colors.warning, critico: colors.danger, neutro: colors.muted };
+/** A cor do anel da presença: roxo da Yui no normal; amarelo quando espera por você; cinza sem leitura. Sem animação contínua. */
+const COR_DA_PRESENCA: Record<EstadoDaPresenca, string> = { aguardando: colors.accent, pensando: colors.accentText, executando: colors.success, autorizacao: colors.warning, 'sem-leitura': colors.muted };
 
-const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Não consegui carregar a visão geral.');
+const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Não consegui carregar a Central.');
 
 /**
- * Visão Geral (só o dono): estado da Yui, números do dia, saúde do computador e atividade recente.
- * Tudo vem da API; o que ela não mede (custo de IA, Yui Live) não aparece com número inventado.
+ * Central (só o dono): como a Yui está, o que precisa de você, alertas, atividade recente e números do dia; no detalhe, a saúde do computador e o
+ * diagnóstico. Uma única leitura leve do servidor (GET /v1/painel/resumo, sem IA) a cada 30 s. O que ela não mede não aparece com número inventado.
  */
-export function OverviewScreen({ client, onNavigate }: Props) {
-  const [data, setData] = useState<AdminOverview | null>(null);
-  const [gateway, setGateway] = useState<GatewayStatus | null>(null);
+export function OverviewScreen({ client, onNavigate, onIr }: Props) {
+  const [resumo, setResumo] = useState<ResumoDaYui | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-
-  const [reminders, setReminders] = useState<ReminderView[] | null>(null);
+  const [detalhes, setDetalhes] = useState(false);
   const { ocupado, rodar } = useOcupado();
   const { aviso: morningAviso, ok: avisoOk, erro: avisoErro } = useAviso();
-  // Diagnóstico (os mesmos motivos da aba Status) e sessões de voz: se o servidor não responder, o Início só não afirma nada sobre eles.
-  const [diag, setDiag] = useState<DiagnosticoResumo | null>(null);
-  const [voz, setVoz] = useState<RadioSession[] | null>(null);
-  // Live do YouTube (o cartão só aparece enquanto a Yui está numa live) e Google (avisos de autorização): servidor antigo ou falha = o Início não afirma nada.
-  const [live, setLive] = useState<LiveView | null>(null);
-  const [google, setGoogle] = useState<GoogleView | null>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
-    const [overview, gw, rem, dg, rd, lv, gg] = await Promise.allSettled([client.admin.overview(), client.admin.gateway(), client.reminders.list(), client.admin.diagnostico(), client.admin.radio(), client.admin.live(), client.admin.google()]);
-    setLive(lv.status === 'fulfilled' ? lv.value : null);
-    setGoogle(gg.status === 'fulfilled' ? gg.value : null);
-    setReminders(rem.status === 'fulfilled' ? rem.value.reminders : null); // servidor antigo sem lembretes: o cartão só diz que não há dado
-    setDiag(dg.status === 'fulfilled' ? { motivos: dg.value.motivos, bancosComAlerta: dg.value.bancos?.comAlerta, reconexoesDoDiscord24h: dg.value.erros?.reconexoesDoDiscord24h } : null);
-    setVoz(rd.status === 'fulfilled' ? rd.value : null);
-    if (overview.status === 'fulfilled') {
-      setData(overview.value);
+    try {
+      setResumo(await client.painel.resumo());
       setError(null);
       setUpdatedAt(Date.now());
-    } else {
-      setError(errText(overview.reason));
+    } catch (e) {
+      setError(errText(e)); // o resumo anterior (se houver) fica na tela: a recarga não faz a página piscar
+    } finally {
+      setLoading(false);
     }
-    setGateway(gw.status === 'fulfilled' ? gw.value : null); // sem o gateway a tela só não afirma nada sobre a IA
-    setLoading(false);
   }, [client]);
 
   useEffect(() => {
@@ -64,109 +61,128 @@ export function OverviewScreen({ client, onNavigate }: Props) {
     return () => clearInterval(timer);
   }, [load]);
 
-  const aiTargets = gateway?.providers.flatMap((p) => p.targets) ?? null;
-  const aiOk = aiTargets ? aiTargets.some((t) => t.available) : null;
-  const providersUp = gateway ? gateway.providers.filter((p) => p.targets.some((t) => t.available)).length : null;
-
+  const ir = (r: Rota) => { if (onIr) onIr(r); };
+  const data = resumo?.overview ?? null;
   const host = data?.host;
-  // Fase 1 do painel (R10): o nível vem do servidor, com os limites do alerta por DM; o app não tem regra própria de porcentagem.
   const ramLevel = nivelDoServidor(host?.alerta?.nivelRam);
   const diskLevel = nivelDoServidor(host?.alerta?.nivelDisco);
   const worst: Level = piorNivel(ramLevel, diskLevel);
   const unidade = nomeDaUnidade(host?.volume);
   const bars = chartBars(data?.interactions?.series);
-  const alerts = data ? buildAlerts({ discordOnline: data.discord.online, aiOk, hostLevel: worst, problems: data.problems, diagnostico: diag, google }) : [];
-  const cartaoLive = cartaoDaLive(live);
-  const vozResumo = resumoDaVoz(voz);
-  const totalRespostas = bars.reduce((s, b) => s + b.count, 0);
-  // RAM do processo que responde a API: o cérebro (dois processos) ou a Yui inteira (processo único).
-  const ramLabel = data?.cerebro ? 'RAM do cérebro' : 'RAM da Yui';
-  const summary = data ? systemSummary({ discordOnline: data.discord.online, aiOk, hostLevel: worst, alertas: alerts }) : null;
+  const alerts = resumo ? alertasDaCentral(resumo) : [];
+  const pendencias = resumo ? pendenciasDoDono(resumo) : [];
+  const cartaoLive = cartaoDaLive(resumo?.live ?? null);
+  const vozResumo = resumoDaVoz(resumo?.radio?.sessoes ?? null);
+  const totalRespostas = bars.reduce((sum, b) => sum + b.count, 0);
+  const aiOk = resumo ? iaOperacional(resumo) : null;
+  const providersUp = resumo?.ia ? resumo.ia.ativos : null;
+  const estado = resumo ? estadoDaCentral(resumo) : null;
+  const parcial = resumo ? leituraParcial(resumo) : null;
+  const numeros = resumo ? numerosDoDia(resumo, formatUptime) : [];
 
   return (
     <View style={styles.root}>
       <PageHeader
-        title="Início"
+        title="Central"
         subtitle="Estado da Yui"
-        right={<Button testID="overview-refresh" label="Atualizar" variant="ghost" onPress={load} loading={loading} />}
+        right={<Button testID="overview-refresh" label="Atualizar" variant="ghost" onPress={load} loading={loading && resumo !== null} />}
       />
       <ScrollView style={styles.root} contentContainerStyle={styles.content}>
         {error ? <StateView kind="error" testID="overview-error" title="Não consegui carregar o painel" message={error} onRetry={load} /> : null}
-        {!data && !error ? <StateView kind="loading" title="Carregando o estado da Yui…" /> : null}
+        {!resumo && !error ? <StateView kind="loading" title="Carregando o estado da Yui…" /> : null}
 
-        {data && summary ? (
+        {resumo && data && estado ? (
           <>
-            <View style={styles.status}>
-              <View style={[styles.dot, { backgroundColor: colors[corDoEstado(summary.estado)] }]} />
-              <Text testID="overview-summary" style={styles.summary}>{summary.text}</Text>
-            </View>
+            <Card style={styles.card}>
+              <View style={styles.presenca}>
+                <PresencaDaYui estado={estado.presenca} />
+                <View style={{ flexShrink: 1, gap: 2 }}>
+                  <Text testID="presenca-estado" style={styles.presencaEstado}>{ROTULO_DA_PRESENCA[estado.presenca]}</Text>
+                  <Text testID="presenca-voz" style={styles.presencaVoz}>{estado.voz}</Text>
+                </View>
+              </View>
+              <View style={styles.status}>
+                <View style={[styles.dot, { backgroundColor: colors[corDoEstado(estado.estado)] }]} />
+                <Text testID="overview-summary" style={styles.summary}>{estado.frase}</Text>
+              </View>
+              {parcial ? <Text testID="overview-parcial" style={styles.hint}>{parcial}</Text> : null}
+              <View style={styles.health}>
+                <HealthCard icon="psychology" title="Cérebro" estado="ok" text={`Tempo de atividade: ${formatUptime(data.uptimeSeconds)}`} />
+                <HealthCard
+                  icon="forum"
+                  title="Bot do Discord"
+                  estado={estadoDoBot(resumo)}
+                  text={!data.discord.online ? 'Desconectado' : data.cerebro?.botConectado === false ? 'Sem ligação com o cérebro' : `Conectado em ${data.discord.guilds} servidor${data.discord.guilds === 1 ? '' : 'es'}`}
+                />
+                <HealthCard
+                  icon="bolt"
+                  title="IA"
+                  estado={estadoDeLeitura(aiOk, { quandoRuim: 'problema' })}
+                  text={aiOk === null ? TEXTO_SEM_LEITURA : aiOk ? `Operacional${providersUp !== null ? ` (${providersUp} provedor${providersUp === 1 ? '' : 'es'})` : ''}` : 'Indisponível'}
+                />
+                <HealthCard icon="graphic_eq" title="Rádio" estado={estadoDoNivel(vozResumo.level)} text={vozResumo.text} />
+              </View>
+            </Card>
+
+            {pendencias.length > 0 ? (
+              <Card style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <SectionTitle icon="notifications" title="Precisa de você" />
+                  <Badge label={`${pendencias.length}`} color={colors.warning} />
+                </View>
+                {pendencias.map((p) => (
+                  <View key={p.id} style={styles.eventRow} testID="overview-pendencia">
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.eventLabel}>{p.titulo}</Text>
+                      <Text style={styles.hint}>{p.voz}</Text>
+                    </View>
+                    <Button testID={`pendencia-abrir-${p.id}`} label="Abrir" variant="ghost" compact onPress={() => ir(p.destino)} />
+                  </View>
+                ))}
+              </Card>
+            ) : null}
 
             {alerts.length > 0 ? (
               <Card style={styles.card}>
                 <View style={styles.rowBetween}>
-                  <SectionTitle icon="notifications" title="Alertas" />
+                  <SectionTitle icon="warning" title="Alertas" />
                   <Badge label={rotuloDosAlertas(alerts)} color={colors[corDoEstado(estadoDosAlertas(alerts))]} />
                 </View>
                 {alerts.map((a, i) => (
                   <View key={i} style={styles.eventRow} testID="overview-alert">
                     <Icon name={a.level === 'danger' ? 'error' : 'warning'} size={20} color={a.level === 'danger' ? colors.danger : colors.warning} />
                     <Text style={[styles.eventLabel, { flexShrink: 1 }]}>{a.text}</Text>
+                    <Button label="Resolver" variant="ghost" compact onPress={() => ir(a.destino)} />
                   </View>
                 ))}
                 <View style={styles.badges}>
-                  <Shortcut testID="alerts-go-status" icon="monitor_heart" label="Ver detalhes no Status" onPress={() => onNavigate('status')} />
+                  <Shortcut testID="alerts-go-status" icon="monitor_heart" label="Ver o diagnóstico" onPress={() => onNavigate('status')} />
                 </View>
               </Card>
             ) : null}
 
-            <SectionHeading title="Saúde" hint="Cérebro, bot, IA e voz de relance." />
-            <View style={styles.health}>
-              <HealthCard icon="psychology" title="Cérebro" estado="ok" text={`Tempo de atividade: ${formatUptime(data.uptimeSeconds)}`} />
-              <HealthCard
-                icon="forum"
-                title="Bot do Discord"
-                estado={estadoDeLeitura(data.discord.online && data.cerebro?.botConectado !== false, { quandoRuim: 'problema' })}
-                text={!data.discord.online ? 'Desconectado' : data.cerebro?.botConectado === false ? 'Sem ligação com o cérebro' : `Conectado em ${data.discord.guilds} servidor${data.discord.guilds === 1 ? '' : 'es'}`}
-              />
-              <HealthCard
-                icon="bolt"
-                title="IA"
-                estado={estadoDeLeitura(aiOk, { quandoRuim: 'problema' })}
-                text={aiOk === null ? TEXTO_SEM_LEITURA : aiOk ? `Operacional${providersUp !== null ? ` (${providersUp} provedor${providersUp === 1 ? '' : 'es'})` : ''}` : 'Indisponível'}
-              />
-              <HealthCard icon="graphic_eq" title="Rádio" estado={estadoDoNivel(vozResumo.level)} text={vozResumo.text} />
-            </View>
-
-            {cartaoLive ? (
-              <Card style={styles.card}>
-                <View style={styles.rowBetween}>
-                  <SectionTitle icon="chat_bubble" title="Yui na live" />
-                  <Badge label={cartaoLive.estado.texto} color={TOM_COR[cartaoLive.estado.tom]} />
-                </View>
-                <Text testID="overview-live-titulo" style={styles.eventLabel} numberOfLines={2}>{cartaoLive.titulo}</Text>
-                {cartaoLive.linhas.map((l) => (
-                  <View key={l.rotulo} style={styles.rowBetween}>
-                    <Text style={styles.hint}>{l.rotulo}</Text>
-                    <Text style={styles.meterLabel}>{l.valor}</Text>
-                  </View>
-                ))}
-                {cartaoLive.cota ? (
-                  <View style={styles.track} accessibilityLabel={`Cota de hoje: ${cartaoLive.cota.percentual}%`}>
-                    <View style={[styles.fill, { width: `${cartaoLive.cota.percentual}%`, backgroundColor: cartaoLive.cota.tom === 'ok' ? colors.accent : TOM_COR[cartaoLive.cota.tom] }]} />
-                  </View>
-                ) : null}
-                {cartaoLive.nota ? <Text style={styles.hint}>{cartaoLive.nota}</Text> : null}
-                <Text style={styles.hint}>Só números: o texto do chat e quem escreveu nunca saem do servidor. Para sair: "sai da live" na sua DM ou no Chat, ou o botão em Admin, Live do YouTube.</Text>
-              </Card>
-            ) : null}
+            <Card style={styles.card}>
+              <SectionTitle icon="history" title="Atividade recente" />
+              {data.activity && data.activity.length > 0 ? (
+                groupEvents(data.activity).map((v, i) => {
+                  const tone = v.tone === 'good' ? colors.success : v.tone === 'bad' ? colors.danger : colors.accentText;
+                  return (
+                    <View key={`${v.ts}-${i}`} style={styles.eventRow} testID="overview-event">
+                      {v.icon === 'history' ? <View style={[styles.dot, { backgroundColor: tone }]} /> : <Icon name={v.icon} size={20} color={tone} />}
+                      <Text style={styles.eventLabel} numberOfLines={1}>{v.label}{v.count > 1 ? ` ×${v.count}` : ''}</Text>
+                      <Text style={styles.eventTime}>{relativeTime(v.ts)}</Text>
+                    </View>
+                  );
+                })
+              ) : (
+                <Text style={styles.hint}>Nada registrado ainda.</Text>
+              )}
+              <Text style={styles.hint}>Vem do registro de auditoria. As conversas do Discord não aparecem aqui: o texto delas nunca é mostrado.</Text>
+            </Card>
 
             <SectionHeading title="Números do dia" />
             <View style={styles.grid}>
-              <Kpi testID="kpi-servers" value={String(data.discord.guilds)} label="Servidores ativos" />
-              <Kpi testID="kpi-memory-users" value={data.memoryUsers === null ? '—' : String(data.memoryUsers)} label="Outras pessoas com memória" />
-              <Kpi testID="kpi-interactions" value={data.interactions ? String(data.interactions.total) : '—'} label="Respostas da IA (24 h)" />
-              <Kpi testID="kpi-uptime" value={formatUptime(data.uptimeSeconds)} label="Tempo de atividade" />
-              <Kpi testID="kpi-ram" value={`${data.memoryMB} MB`} label={ramLabel} />
+              {numeros.map((n) => <Kpi key={n.id} testID={n.id} value={n.valor} label={n.rotulo} />)}
             </View>
 
             <Card style={styles.card}>
@@ -197,65 +213,44 @@ export function OverviewScreen({ client, onNavigate }: Props) {
               ) : <Text style={styles.hint}>Este servidor ainda não conta as respostas (atualize a Yui).</Text>}
             </Card>
 
-            <Card style={styles.card}>
-              <View style={styles.rowBetween}>
-                <SectionTitle icon="monitor_heart" title="Saúde do computador" />
-                <Badge label={LEVEL_TEXT[worst]} color={LEVEL_COLOR[worst]} />
-              </View>
-              <Meter testID="meter-ram" label="RAM em uso" medidor={medidorDeUso(host?.ramFreeMB, host?.ramTotalMB, 'MB')} level={ramLevel} />
-              <Meter testID="meter-disk" label={unidade ? `Disco dos dados da Yui (${unidade}) em uso` : 'Disco dos dados da Yui em uso'} medidor={medidorDeUso(host?.diskFreeGB, host?.diskTotalGB, 'GB')} level={diskLevel} />
-              {!host ? <Text style={styles.hint}>Este servidor ainda não informa a saúde do computador (atualize a Yui).</Text> : <Text testID="overview-limites" style={styles.hint}>{textoDosLimites(host.alerta)}</Text>}
-            </Card>
-
-            <Card style={styles.card}>
-              <SectionTitle icon="history" title="Atividade recente" />
-              {data.activity && data.activity.length > 0 ? (
-                groupEvents(data.activity).map((v, i) => {
-                  const tone = v.tone === 'good' ? colors.success : v.tone === 'bad' ? colors.danger : colors.accentText;
-                  return (
-                    <View key={`${v.ts}-${i}`} style={styles.eventRow} testID="overview-event">
-                      {v.icon === 'history' ? <View style={[styles.dot, { backgroundColor: tone }]} /> : <Icon name={v.icon} size={20} color={tone} />}
-                      <Text style={styles.eventLabel} numberOfLines={1}>{v.label}{v.count > 1 ? ` ×${v.count}` : ''}</Text>
-                      <Text style={styles.eventTime}>{relativeTime(v.ts)}</Text>
-                    </View>
-                  );
-                })
-              ) : (
-                <Text style={styles.hint}>Nada registrado ainda.</Text>
-              )}
-              <Text style={styles.hint}>Vem do registro de auditoria. As conversas do Discord não aparecem aqui: o texto delas nunca é mostrado.</Text>
-            </Card>
-
-            <Card style={styles.card}>
-              <SectionTitle icon="psychology" title="Memória da Yui" />
-              <View style={styles.memRow}>
-                <View style={styles.memBox}>
-                  <Text style={styles.memTitle}>Proprietário</Text>
-                  <Text style={styles.memValue}>Permanente</Text>
+            {cartaoLive ? (
+              <Card style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <SectionTitle icon="chat_bubble" title="Yui na live" />
+                  <Badge label={cartaoLive.estado.texto} color={TOM_COR[cartaoLive.estado.tom]} />
                 </View>
-                <View style={styles.memBox}>
-                  <Text style={styles.memTitle}>Demais usuários</Text>
-                  <Text style={styles.memValue}>{data.retention?.othersPermanent ? 'Permanente' : data.retention?.othersDays ? `${data.retention.othersDays} dias` : '—'}</Text>
-                </View>
-              </View>
-              <Text style={styles.hint}>As regras de retenção valem no servidor, não só nesta tela. {data.flags.memoryEnabled ? '' : 'A memória está desligada neste momento.'}</Text>
-            </Card>
+                <Text testID="overview-live-titulo" style={styles.eventLabel} numberOfLines={2}>{cartaoLive.titulo}</Text>
+                {cartaoLive.linhas.map((l) => (
+                  <View key={l.rotulo} style={styles.rowBetween}>
+                    <Text style={styles.hint}>{l.rotulo}</Text>
+                    <Text style={styles.meterLabel}>{l.valor}</Text>
+                  </View>
+                ))}
+                {cartaoLive.cota ? (
+                  <View style={styles.track} accessibilityLabel={`Cota de hoje: ${cartaoLive.cota.percentual}%`}>
+                    <View style={[styles.fill, { width: `${cartaoLive.cota.percentual}%`, backgroundColor: cartaoLive.cota.tom === 'ok' ? colors.accent : TOM_COR[cartaoLive.cota.tom] }]} />
+                  </View>
+                ) : null}
+                {cartaoLive.nota ? <Text style={styles.hint}>{cartaoLive.nota}</Text> : null}
+                <Text style={styles.hint}>Só números: o texto do chat e quem escreveu nunca saem do servidor. Para sair: "sai da live" na sua DM ou nas Conversas, ou o botão em Administração, Yui na live.</Text>
+              </Card>
+            ) : null}
 
             <Card style={styles.card}>
               <View style={styles.rowBetween}>
                 <SectionTitle icon="alarm" title="Lembretes" />
-                <Badge label={reminders ? summarizeReminders(reminders) : 'sem dado'} color={reminders && groupReminders(reminders).overdue.length ? colors.warning : colors.accentText} />
+                <Badge label={resumoDosLembretes(resumo.lembretes)} color={resumo.lembretes && resumo.lembretes.atrasados > 0 ? colors.warning : colors.accentText} />
               </View>
-              {reminders === null ? <Text style={styles.hint}>Este servidor ainda não tem lembretes (atualize a Yui).</Text> : (
+              {resumo.lembretes === null ? <Text style={styles.hint}>Sem leitura dos lembretes agora.</Text> : (
                 <>
-                  {[...groupReminders(reminders).overdue, ...groupReminders(reminders).today, ...groupReminders(reminders).upcoming].slice(0, 3).map((r) => (
+                  {resumo.lembretes.proximos.map((r) => (
                     <View key={r.id} style={styles.eventRow} testID="overview-reminder">
-                      <Icon name={r.repeat ? 'repeat' : 'alarm'} size={20} color={colors.accentText} />
+                      <Icon name="alarm" size={20} color={colors.accentText} />
                       <Text style={styles.eventLabel} numberOfLines={1}>{r.text}</Text>
-                      <Text style={styles.eventTime}>{r.repeatText ? r.repeatText : r.whenText}</Text>
+                      <Text style={styles.eventTime}>{new Date(r.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</Text>
                     </View>
                   ))}
-                  {reminders.length === 0 ? <Text style={styles.hint}>Nada marcado. Diga à Yui: “me lembra amanhã às 9h de pagar a conta”.</Text> : null}
+                  {resumo.lembretes.total === 0 ? <Text style={styles.hint}>Nada marcado. Diga à Yui: “me lembra amanhã às 9h de pagar a conta”.</Text> : null}
                 </>
               )}
               <View style={styles.badges}>
@@ -263,13 +258,62 @@ export function OverviewScreen({ client, onNavigate }: Props) {
                 <Shortcut testID="morning-now" icon="wb_sunny" label={ocupado === 'morning' ? 'Enviando o resumo…' : 'Enviar o resumo do dia agora'} disabled={ocupado !== null} onPress={() => rodar('morning', async () => { try { await client.reminders.morningSend(); avisoOk('Resumo enviado por mensagem privada.'); } catch (e) { avisoErro(errText(e)); } })} />
               </View>
               <AvisoDeResultado testID="morning-msg" aviso={morningAviso} />
-              <Text testID="overview-resumo-google" style={styles.hint}>{fraseDoResumoDoDia(google)}</Text>
+              <Text testID="overview-resumo-google" style={styles.hint}>{fraseDoResumoDoDia(resumo.google)}</Text>
             </Card>
+
+            <Button testID="btn-central-detalhes" label={detalhes ? 'Esconder os detalhes' : 'Ver os detalhes (computador, memória e diagnóstico)'} icon={detalhes ? 'expand_less' : 'expand_more'} variant="ghost" onPress={() => setDetalhes((v) => !v)} />
+
+            {detalhes ? (
+              <>
+                <Card style={styles.card}>
+                  <View style={styles.rowBetween}>
+                    <SectionTitle icon="monitor_heart" title="Saúde do computador" />
+                    <Badge label={LEVEL_TEXT[nivelDoComputador(resumo)]} color={LEVEL_COLOR[worst]} />
+                  </View>
+                  <Meter testID="meter-ram" label="RAM em uso" medidor={medidorDeUso(host?.ramFreeMB, host?.ramTotalMB, 'MB')} level={ramLevel} />
+                  <Meter testID="meter-disk" label={unidade ? `Disco dos dados da Yui (${unidade}) em uso` : 'Disco dos dados da Yui em uso'} medidor={medidorDeUso(host?.diskFreeGB, host?.diskTotalGB, 'GB')} level={diskLevel} />
+                  {!host ? <Text style={styles.hint}>Este servidor ainda não informa a saúde do computador (atualize a Yui).</Text> : <Text testID="overview-limites" style={styles.hint}>{textoDosLimites(host.alerta)}</Text>}
+                </Card>
+
+                <Card style={styles.card}>
+                  <SectionTitle icon="psychology" title="Memória da Yui" />
+                  <View style={styles.memRow}>
+                    <View style={styles.memBox}>
+                      <Text style={styles.memTitle}>Proprietário</Text>
+                      <Text style={styles.memValue}>Permanente</Text>
+                    </View>
+                    <View style={styles.memBox}>
+                      <Text style={styles.memTitle}>Demais usuários</Text>
+                      <Text style={styles.memValue}>{data.retention?.othersPermanent ? 'Permanente' : data.retention?.othersDays ? `${data.retention.othersDays} dias` : '—'}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.hint}>As regras de retenção valem no servidor, não só nesta tela. {data.flags?.memoryEnabled === false ? 'A memória está desligada neste momento.' : ''}</Text>
+                </Card>
+
+                <View style={styles.badges}>
+                  <Shortcut testID="go-diagnostico" icon="monitor_heart" label="Abrir o diagnóstico completo" onPress={() => onNavigate('status')} />
+                </View>
+              </>
+            ) : null}
 
             {updatedAt ? <Text style={styles.hint}>Atualizado às {new Date(updatedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} (a cada 30 s)</Text> : null}
           </>
         ) : null}
       </ScrollView>
+    </View>
+  );
+}
+
+/**
+ * A presença da Yui: o avatar num círculo roxo com um anel da cor do estado e um marcador. Muda de estado, mas não tem animação
+ * contínua (nada pulsando): a informação está no texto ao lado e no `accessibilityLabel`.
+ */
+function PresencaDaYui({ estado }: { estado: EstadoDaPresenca }) {
+  const cor = COR_DA_PRESENCA[estado];
+  return (
+    <View testID="presenca-circulo" accessibilityRole="image" accessibilityLabel={`Yui: ${ROTULO_DA_PRESENCA[estado]}`} style={[styles.circulo, { borderColor: cor }]}>
+      <Image source={require('../../assets/yui-avatar.webp')} style={styles.circuloImagem} accessibilityLabel="" />
+      <View style={[styles.circuloMarca, { backgroundColor: cor }]} />
     </View>
   );
 }
@@ -354,12 +398,18 @@ const styles = StyleSheet.create({
   healthTitle: { color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '600' },
   healthState: { color: colors.muted, fontSize: 12, lineHeight: 16 },
   healthText: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+  presenca: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+  presencaEstado: { ...type.section, color: colors.text, fontFamily: fonts.title },
+  presencaVoz: { ...type.body, color: colors.muted },
+  circulo: { width: 64, height: 64, borderRadius: 32, borderWidth: 3, backgroundColor: colors.accentLight, alignItems: 'center', justifyContent: 'center' },
+  circuloImagem: { width: 52, height: 52, borderRadius: 26 },
+  circuloMarca: { position: 'absolute', right: -2, bottom: -2, width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: colors.surface },
   status: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   summary: { color: colors.text, fontSize: 16, lineHeight: 22, flexShrink: 1 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   kpi: { flexGrow: 1, flexBasis: 150, gap: spacing.xs, padding: spacing.lg },
-  kpiValue: { color: colors.text, fontSize: 24, fontFamily: fonts.title, fontWeight: '700' },
+  kpiValue: { color: colors.text, fontSize: 22, fontFamily: fonts.title, fontWeight: '700' },
   kpiLabel: { color: colors.muted, fontSize: 12 },
   card: { gap: spacing.md, padding: spacing.lg },
   cardTitle: { color: colors.text, fontSize: 16, lineHeight: 22, fontFamily: fonts.title, fontWeight: '700' },
@@ -378,7 +428,7 @@ const styles = StyleSheet.create({
   memRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   memBox: { flexGrow: 1, flexBasis: 150, backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.md, gap: 2 },
   memTitle: { color: colors.muted, fontSize: 12 },
-  memValue: { color: colors.text, fontSize: 18, fontFamily: fonts.title, fontWeight: '700' },
+  memValue: { color: colors.text, fontSize: 16, fontFamily: fonts.title, fontWeight: '700' },
   shortcut: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt },
   dot: { width: 8, height: 8, borderRadius: 4, marginHorizontal: 4 },
   shortcutText: { color: colors.text, fontSize: 13 },

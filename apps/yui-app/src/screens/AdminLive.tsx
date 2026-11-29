@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type LiveView, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
-import { Badge, Button, Card, Chip, FieldLabel, SectionHeading, StateView } from '../components/ui.tsx';
+import { Badge, Button, Card, Chip, FieldLabel, SectionHeading, StateView, TextField } from '../components/ui.tsx';
 import { cartaoDaLive, textoDoErroDaLive, type TomDaConta } from '../contasLogic.ts';
 import { DURACOES_SUGERIDAS, confirmacaoDeSaida, resultadoDaAcao, rotuloDaDuracao, situacaoDaLive, validarEntrada } from '../liveLogic.ts';
 import { colors, radius, spacing } from '../theme.ts';
@@ -125,7 +125,7 @@ export function LiveDoYoutube({ client }: { client: YuiClient }) {
         <Card style={styles.card}>
           <Text style={styles.cardTitle}>Entrar numa live</Text>
           <FieldLabel>Link da live</FieldLabel>
-          <TextInput
+          <TextField
             testID="live-endereco"
             style={styles.input}
             value={endereco}
@@ -142,7 +142,7 @@ export function LiveDoYoutube({ client }: { client: YuiClient }) {
               <Chip key={h || 'sem'} testID={`live-horas-${h || 'sem'}`} label={rotuloDaDuracao(h)} on={horas === h} onPress={() => setHoras(h)} />
             ))}
           </View>
-          <TextInput
+          <TextField
             testID="live-horas"
             style={styles.input}
             value={horas}

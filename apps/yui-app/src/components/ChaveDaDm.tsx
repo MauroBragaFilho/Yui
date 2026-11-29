@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { TEXTOS_DA_CHAVE, chavePronta, mascaraDaChave, normalizarChave } from '../confirmacaoLogic.ts';
+import { TextField } from './ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 import { Button, FieldLabel } from './ui.tsx';
 
@@ -24,8 +25,9 @@ export function ChaveDaDm({
     <View style={styles.caixa} testID={testID}>
       <Text style={styles.hint}>{aviso}</Text>
       <FieldLabel>{TEXTOS_DA_CHAVE.rotulo}</FieldLabel>
-      <TextInput
+      <TextField
         testID={`${testID}-campo`}
+        accessibilityLabel={TEXTOS_DA_CHAVE.rotulo}
         style={styles.input}
         value={texto}
         onChangeText={(t) => setTexto(mascaraDaChave(t))}
@@ -62,7 +64,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     minHeight: 44,
     paddingVertical: spacing.sm,
-    fontSize: 20,
+    fontSize: 22,
     letterSpacing: 4,
     maxWidth: 200,
   },

@@ -96,6 +96,7 @@ const ROWS = [
   ['plan.reminders_read', false, 'AAADD', true],
   ['plan.lists_read', false, 'AAADD', true],
   ['bds.read', false, 'AAADD', true],
+  ['painel.resumo', false, 'AAADD', true], // painel v2, etapa 4: o resumo leve da Central (GET /v1/painel/resumo); só o dono, só leitura, sem IA
   ['bds.write', true, 'SSDDD', true],
   ['bds.delete', true, 'SSDDD', true],
   ['bds.purge', true, 'SCDDD', true],              // apagar de vez: no PC pede confirmação; remoto (app) é crítico = negado

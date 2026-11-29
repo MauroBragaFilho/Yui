@@ -90,6 +90,8 @@ const ROUTES = [
   ['POST', /^\/v1\/desktop\/lembretes\/\d+\/adiar$/, 'desktop.lembretes.adiar'],
   ['GET', /^\/v1\/desktop\/memoria$/, 'desktop.memoria.listar'],
   ['DELETE', /^\/v1\/desktop\/memoria\/\d+$/, 'desktop.memoria.apagar'],
+  // painel v2, etapa 4: o resumo leve da Central (só leitura, só o dono)
+  ['GET', /^\/v1\/painel\/resumo$/, 'painel.resumo'],
   // arquivos do BDS
   ['PUT', /^\/v1\/admin\/bds\/upload$/, 'bds.write'],
   ['POST', /^\/v1\/admin\/bds\/(mkdir|rename)$/, 'bds.write'],

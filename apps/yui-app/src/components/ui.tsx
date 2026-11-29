@@ -1,18 +1,20 @@
 import React from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
   type StyleProp,
+  type TextInputProps,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { colors, fonts, radius, spacing } from '../theme.ts';
-import { TABS, tabVisible, type TabKey } from '../tabs.ts';
+import { colors, fonts, radius, spacing, type } from '../theme.ts';
 
 /** Ícones Material Symbols (a mesma família do BDS) na web; no Android, um símbolo simples de texto. */
 const ICON_FALLBACK: Record<string, string> = {
@@ -72,7 +74,7 @@ export function Button({ label, onPress, variant: variantProp = 'primary', disab
   const variant = variantProp === 'secondary' ? 'ghost' : variantProp;
   const off = disabled || loading;
   // Desabilitado: superfície neutra com rótulo "muted" (contraste legível), sem opacidade sobre a cor cheia.
-  const fg = disabled ? colors.muted : variant === 'primary' ? colors.btnFg : variant === 'danger' ? '#ffffff' : variant === 'dangerOutline' ? colors.danger : colors.text;
+  const fg = disabled ? colors.disabledFg : variant === 'primary' ? colors.btnFg : variant === 'danger' ? colors.dangerFg : variant === 'dangerOutline' ? colors.danger : colors.text;
   return (
     <Pressable
       testID={testID}
@@ -86,9 +88,9 @@ export function Button({ label, onPress, variant: variantProp = 'primary', disab
         compact && styles.buttonCompact,
         variant === 'primary' && { backgroundColor: colors.btnBg, borderColor: 'transparent' },
         variant === 'danger' && { backgroundColor: colors.dangerSolid, borderColor: 'transparent' },
-        variant === 'ghost' && { backgroundColor: state.hovered ? colors.surfaceAlt : 'transparent', borderColor: colors.border },
+        variant === 'ghost' && { backgroundColor: state.hovered ? colors.surfaceAlt : 'transparent', borderColor: colors.borderStrong },
         variant === 'dangerOutline' && { backgroundColor: state.hovered ? colors.surfaceAlt : 'transparent', borderColor: colors.danger },
-        disabled && { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+        disabled && { backgroundColor: colors.disabledBg, borderColor: colors.border },
         { opacity: disabled ? 1 : loading ? 0.7 : state.pressed ? 0.85 : state.hovered && variant !== 'ghost' && variant !== 'dangerOutline' ? 0.9 : 1 },
         style,
       ]}
@@ -166,7 +168,7 @@ export function Badge({ label, color = colors.accentText }: { label: string; col
 }
 
 /** Cabeçalho de página: título da tela, subtítulo logo abaixo, linha embaixo e ações à direita. */
-export function PageHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
+export function PageHeader({ title, subtitle, right, voltar }: { title: string; subtitle?: string; right?: React.ReactNode; voltar?: { label: string; onPress: () => void; testID?: string } }) {
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const narrow = width < 600;
@@ -180,6 +182,12 @@ export function PageHeader({ title, subtitle, right }: { title: string; subtitle
       ]}
     >
       <View style={{ flexShrink: 1, minWidth: narrow ? undefined : 120 }}>
+        {voltar ? (
+          <Pressable testID={voltar.testID ?? 'btn-voltar'} accessibilityRole="button" accessibilityLabel={`Voltar para ${voltar.label}`} onPress={voltar.onPress} style={styles.voltar}>
+            <Icon name="chevron_right" size={20} color={colors.accentText} style={{ transform: [{ rotate: '180deg' }] }} />
+            <Text style={[type.label, { color: colors.accentText }]}>{voltar.label}</Text>
+          </Pressable>
+        ) : null}
         <Text accessibilityRole="header" numberOfLines={narrow ? 2 : 1} style={styles.pageTitle}>
           {title}
         </Text>
@@ -258,7 +266,94 @@ export function AvisoDeResultado({ aviso, testID }: { aviso: { tipo: 'ok' | 'err
       style={aviso ? { flexDirection: 'row', alignItems: 'flex-start', gap: 6 } : undefined}
     >
       {aviso ? <Icon name={erro ? 'error' : 'check_circle'} size={16} color={cor} /> : null}
-      {aviso ? <Text style={{ color: cor, fontSize: 13, lineHeight: 18, flexShrink: 1 }}>{erro ? 'Erro: ' : ''}{aviso.texto}</Text> : null}
+      {aviso ? <Text style={[type.hint, { color: cor, flexShrink: 1 }]}>{erro ? 'Erro: ' : ''}{aviso.texto}</Text> : null}
+    </View>
+  );
+}
+
+/**
+ * Diálogo de confirmação com o tema do painel (no lugar do window.confirm): título, mensagem, Cancelar e o botão com o VERBO da
+ * ação. `tom="perigo"` pinta o botão de vermelho; `normal`, de roxo. Esc, o toque fora e o botão Voltar cancelam.
+ */
+export function ConfirmDialog({ visible, titulo, mensagem, sim, tom = 'normal', onCancelar, onConfirmar }: { visible: boolean; titulo: string; mensagem: string; sim: string; tom?: 'perigo' | 'normal'; onCancelar: () => void; onConfirmar: () => void }) {
+  return (
+    <Modal transparent animationType="fade" visible={visible} onRequestClose={onCancelar} accessibilityViewIsModal>
+      <Pressable testID="confirm-fundo" accessibilityLabel="Fechar sem confirmar" style={styles.dialogFundo} onPress={onCancelar}>
+        <Pressable
+          testID="confirm-dialogo"
+          accessibilityRole="alert"
+          onPress={() => {}}
+          {...(Platform.OS === 'web' ? ({ role: 'alertdialog', 'aria-modal': true, 'aria-label': titulo } as any) : null)}
+          style={styles.dialogCaixa}
+        >
+          <Text accessibilityRole="header" style={styles.dialogTitulo}>{titulo}</Text>
+          <Text style={styles.dialogMensagem}>{mensagem}</Text>
+          <View style={styles.dialogBotoes}>
+            <Button testID="confirm-cancelar" label="Cancelar" variant="ghost" onPress={onCancelar} />
+            <Button testID="confirm-sim" label={sim} variant={tom === 'perigo' ? 'danger' : 'primary'} onPress={onConfirmar} />
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+/**
+ * Lista de ações de uma linha (o menu aberto pelo botão "⋮"): uma ação por linha de 44 px, a perigosa em vermelho.
+ * Quem usa decide quando abrir (estado da linha) e mostra a lista logo abaixo da linha. Escolher uma ação chama `onEscolher` (para fechar) e depois a ação.
+ */
+export function ListaDeAcoes({ itens, onEscolher, testID }: { itens: { key: string; label: string; onPress: () => void; perigo?: boolean; testID?: string }[]; onEscolher?: () => void; testID?: string }) {
+  return (
+    <View testID={testID} style={styles.listaAcoes} {...(Platform.OS === 'web' ? ({ role: 'menu' } as any) : null)}>
+      {itens.map((i) => (
+        <Pressable
+          key={i.key}
+          testID={i.testID}
+          accessibilityRole="button"
+          accessibilityLabel={i.label}
+          {...(Platform.OS === 'web' ? ({ role: 'menuitem' } as any) : null)}
+          onPress={() => { onEscolher?.(); i.onPress(); }}
+          style={(s: any) => [styles.itemDeAcao, s.hovered ? { backgroundColor: colors.surfaceAlt } : null]}
+        >
+          <Text style={[type.body, { color: i.perigo ? colors.danger : colors.text, fontWeight: '600' }]}>{i.label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/** Nome da etapa 2 do painel v2 para o aviso de resultado (ícone + texto, aria-live, sucesso some sozinho): o mesmo componente. */
+export const Feedback = AvisoDeResultado;
+
+/**
+ * Campo de texto único do painel: 44 px de altura, raio md, borda de contraste (3:1), fonte 16 (o iOS não dá zoom).
+ * `label` aparece acima e vira o nome acessível do campo; sem `label`, o nome acessível é o `accessibilityLabel` ou o `placeholder`
+ * (nenhum campo fica sem nome para o leitor de tela). `erro` aparece embaixo do campo, como alerta; `ajuda`, em uma linha de apoio.
+ */
+export function TextField({ label, erro, ajuda, style, ...rest }: TextInputProps & { label?: string; erro?: string | null; ajuda?: string }) {
+  const nome = rest.accessibilityLabel ?? label ?? rest.placeholder;
+  // Campo embutido numa moldura própria (busca da pílula): sem borda, não força uma segunda.
+  const semBorda = StyleSheet.flatten(style)?.borderWidth === 0;
+  const campo = (
+    <TextInput
+      placeholderTextColor={colors.muted}
+      {...rest}
+      accessibilityLabel={nome}
+      {...(Platform.OS === 'web' && erro ? ({ 'aria-invalid': true } as any) : null)}
+      style={semBorda ? [styles.input, style] : [styles.input, style, { borderColor: erro ? colors.danger : colors.borderStrong, borderRadius: radius.md }]}
+    />
+  );
+  if (!label && !erro && !ajuda) return campo;
+  return (
+    <View style={{ gap: spacing.xs }}>
+      {label ? <Text style={styles.fieldLabel}>{label}</Text> : null}
+      {campo}
+      {ajuda && !erro ? <Text style={styles.sectionHint}>{ajuda}</Text> : null}
+      {erro ? (
+        <Text accessibilityRole="alert" style={[type.hint, { color: colors.danger }]}>
+          {erro}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -286,33 +381,6 @@ export function Chip({ label, on, onPress, testID, disabled, loading, repetir = 
 
 export { TABS, tabVisible, type TabKey } from '../tabs.ts';
 
-/** Barra inferior (telas estreitas). Em telas largas o App usa a barra lateral. */
-export function TabBar({ active, onChange, showAdmin = false }: { active: TabKey; onChange: (k: TabKey) => void; showAdmin?: boolean }) {
-  return (
-    <View style={styles.tabBar}>
-      {TABS.filter((t) => tabVisible(t.key, { showAdmin })).map((t) => {
-        const on = t.key === active;
-        return (
-          <Pressable
-            key={t.key}
-            testID={`tab-${t.key}`}
-            accessibilityRole="tab"
-            accessibilityLabel={t.label}
-            accessibilityState={{ selected: on }}
-            onPress={() => onChange(t.key)}
-            style={styles.tab}
-          >
-            <View style={[styles.tabIcon, on && { backgroundColor: colors.accentLight }]}>
-              <Icon name={t.icon} size={22} color={on ? colors.accent : colors.muted} />
-            </View>
-            <Text style={[styles.tabLabel, { color: on ? colors.accentText : colors.muted }]}>{t.label}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   button: {
     minHeight: 44,
@@ -324,7 +392,7 @@ const styles = StyleSheet.create({
   },
   buttonCompact: { alignSelf: 'flex-start', paddingHorizontal: spacing.md },
   buttonInner: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  buttonText: { fontWeight: '600', fontSize: 14 },
+  buttonText: { ...type.body, fontWeight: '600' },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
@@ -333,7 +401,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
   },
   badge: { borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2, alignSelf: 'flex-start' },
-  badgeText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
+  badgeText: { ...type.caption, fontWeight: '600' },
   pageHeader: {
     minHeight: 72,
     flexDirection: 'row',
@@ -345,13 +413,14 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
     backgroundColor: colors.bg,
   },
-  pageTitle: { color: colors.text, fontFamily: fonts.title, fontSize: 22, lineHeight: 28, fontWeight: '700', letterSpacing: -0.2 },
-  pageSubtitle: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 },
+  voltar: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, alignSelf: 'flex-start', marginLeft: -4 },
+  pageTitle: { ...type.screen, color: colors.text, fontFamily: fonts.title, letterSpacing: -0.2 },
+  pageSubtitle: { ...type.hint, color: colors.muted, marginTop: 2 },
   pageRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 0 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.sm },
-  sectionTitle: { color: colors.text, fontFamily: fonts.title, fontSize: 16, lineHeight: 22, fontWeight: '700' },
-  sectionHint: { color: colors.muted, fontSize: 13, lineHeight: 18 },
-  fieldLabel: { color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  sectionTitle: { ...type.section, color: colors.text, fontFamily: fonts.title },
+  sectionHint: { ...type.hint, color: colors.muted },
+  fieldLabel: { ...type.label, color: colors.muted },
   stateBox: {
     alignItems: 'center',
     gap: spacing.sm,
@@ -361,19 +430,27 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderColor: colors.border,
   },
-  stateTitle: { color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '600', textAlign: 'center' },
-  stateText: { color: colors.muted, fontSize: 13, lineHeight: 18, textAlign: 'center', maxWidth: 420 },
-  chip: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
-  chipOn: { backgroundColor: colors.accentLight, borderColor: colors.accent },
-  chipText: { color: colors.muted, fontWeight: '600', fontSize: 13 },
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingBottom: spacing.sm,
+  stateTitle: { ...type.body, color: colors.text, fontWeight: '600', textAlign: 'center' },
+  stateText: { ...type.hint, color: colors.muted, textAlign: 'center', maxWidth: 420 },
+  listaAcoes: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, overflow: 'hidden' },
+  itemDeAcao: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.lg },
+  dialogFundo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
+  dialogCaixa: { width: '100%', maxWidth: 440, gap: spacing.md, padding: spacing.xl, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
+  dialogTitulo: { ...type.section, color: colors.text, fontFamily: fonts.title },
+  dialogMensagem: { ...type.body, color: colors.muted },
+  dialogBotoes: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: spacing.sm },
+  input: {
+    ...type.input,
+    backgroundColor: colors.inputBg,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    color: colors.text,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    minHeight: 44,
   },
-  tab: { flex: 1, minWidth: 0, minHeight: 56, alignItems: 'center', paddingTop: spacing.sm, paddingHorizontal: 0, gap: 2 },
-  tabIcon: { width: 48, maxWidth: '100%', height: 28, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  tabLabel: { fontSize: 11, lineHeight: 14, fontWeight: '600', letterSpacing: -0.2, textAlign: 'center' },
+  chip: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong },
+  chipOn: { backgroundColor: colors.accentLight, borderColor: colors.accent },
+  chipText: { ...type.label, color: colors.muted },
 });

@@ -57,6 +57,24 @@ export interface AdminOverview {
 /** Presente só quando a Yui roda em dois processos (cérebro + bot): diz se o bot está ligado ao cérebro. Ausente no processo único. */
 export interface AdminOverviewCerebro { botConectado: boolean }
 
+// ── Resumo leve da Central (painel v2, etapa 4): GET /v1/painel/resumo, só o dono, sem IA. Uma chamada no lugar de sete. ──
+// Só fatos e contagens; cada fonte que não respondeu vem null (e false em `fontes`): a Central diz "sem leitura", nunca inventa. Ver src/core/api/resumoDaYui.js.
+export interface ResumoDaYui {
+  versao: number;
+  geradoEm: string;
+  fontes: Record<string, boolean>;
+  fontesLidas: number;
+  overview: (Pick<AdminOverview, 'uptimeSeconds' | 'memoryMB' | 'discord' | 'bans' | 'memoryUsers' | 'host' | 'activity' | 'interactions' | 'problems' | 'flags' | 'cerebro' | 'ownerName' | 'retention'>) | null;
+  ia: { total: number; ativos: number } | null;
+  diagnostico: { estado: 'ok' | 'atencao' | 'problema' | null; motivos: { codigo: string; texto: string }[]; bancosComAlerta: string[]; reconexoesDoDiscord24h: number | null } | null;
+  google: GoogleView | null;
+  live: LiveView | null;
+  radio: { sessoes: { guildName: string | null; voiceChannel: string | null; connected: boolean; status: string | null; current: { title: string } | null }[] } | null;
+  planos: { ligado: boolean; painel: boolean; aguardando: number; maisAntigoEm: string | null } | null;
+  tarefas: { ligado: boolean; objetivos: number; aguardandoAprovacao: number; ativas: number; paradas: number } | null;
+  lembretes: { total: number; atrasados: number; proximos: { id: number; text: string; at: string }[] } | null;
+}
+
 // ── Diagnóstico (GET /v1/admin/diagnostico; só o dono, só leitura) ──
 // O servidor entrega SÓ números, booleanos, identificadores curtos e palavras fixas (uma lista de permitidos): nunca texto de conversa, pesquisa privada, id de pessoa,
 // segredo, caminho nem o texto de um erro. Estes tipos descrevem exatamente isso; o app não pede, não guarda em disco e não mostra nada além destes campos.
@@ -566,6 +584,8 @@ export function createClient(options: ClientOptions) {
     baseUrl,
     health: () => request<Health>('GET', '/v1/health', undefined, 15_000),
     me: () => request<Me>('GET', '/v1/me', undefined, 15_000),
+    /** O resumo leve da Central (só o dono). Uma chamada, sem IA, no lugar das várias leituras do Início. */
+    painel: { resumo: () => request<ResumoDaYui>('GET', '/v1/painel/resumo', undefined, 15_000) },
     /** Conversa pelo Agent: responde, executa ferramenta ou pede confirmação. */
     send: (message: string) => request<AgentReply>('POST', '/v1/agent', { message }),
     confirm: (id: string, approve: boolean) => request<AgentReply>('POST', '/v1/agent/confirm', { id, approve }),

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, createClient, type LoginResult, type Me } from '../api/client.ts';
-import { Button, Card, Chip } from '../components/ui.tsx';
+import { Button, Card, Chip, TextField } from '../components/ui.tsx';
 import type { Settings } from '../storage.ts';
 import { colors, fonts, radius, spacing } from '../theme.ts';
 
@@ -161,8 +161,9 @@ export function ConnectScreen({ serverUrl, notice = null, onConnected }: Props) 
             {status?.passwordLogin && mode === 'password' ? (
               <>
                 <Text style={styles.label}>Usuário</Text>
-                <TextInput
+                <TextField
                   testID="input-user"
+                  accessibilityLabel="Usuário"
                   style={styles.input}
                   value={user}
                   onChangeText={setUser}
@@ -174,8 +175,9 @@ export function ConnectScreen({ serverUrl, notice = null, onConnected }: Props) 
                   autoComplete="username"
                 />
                 <Text style={styles.label}>Senha</Text>
-                <TextInput
+                <TextField
                   testID="input-password"
+                  accessibilityLabel="Senha"
                   style={styles.input}
                   value={password}
                   onChangeText={setPassword}
@@ -207,8 +209,9 @@ export function ConnectScreen({ serverUrl, notice = null, onConnected }: Props) 
                   <>
                     {info ? <Text testID="key-info" style={styles.info}>{info}</Text> : null}
                     <Text style={styles.label}>Chave recebida</Text>
-                    <TextInput
+                    <TextField
                       testID="input-key"
+                      accessibilityLabel="Chave recebida"
                       style={[styles.input, styles.keyInput]}
                       value={code}
                       onChangeText={setCode}
@@ -270,7 +273,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     fontSize: 14,
   },
-  keyInput: { letterSpacing: 2, textAlign: 'center', fontSize: 18, fontWeight: '700' },
+  keyInput: { letterSpacing: 2, textAlign: 'center', fontSize: 16, fontWeight: '700' },
   modes: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
   error: { color: colors.danger, marginVertical: spacing.sm },
   info: { color: colors.success, lineHeight: 19 },

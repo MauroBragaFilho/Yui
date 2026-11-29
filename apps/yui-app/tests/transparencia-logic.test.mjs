@@ -96,11 +96,12 @@ test('cliente: as três leituras por GET (sem corpo) e o apagar por DELETE com {
   await assert.rejects(() => c.admin.listas(), (e) => e instanceof ApiError && e.status === 403);
 });
 
-test('a tela: as três no grupo "IA e memória"; apagar só depois da confirmação; listas e skills só leitura', () => {
+test('a tela: Projetos e decisões e Listas em Conhecimento, Skills em Inteligência; apagar só depois da confirmação; listas e skills só leitura', () => {
   const raiz = path.resolve(import.meta.dirname, '..', 'src', 'screens');
-  const admin = fs.readFileSync(path.join(raiz, 'AdminScreen.tsx'), 'utf8');
-  const ia = admin.slice(admin.indexOf("title: 'IA e memória'"), admin.indexOf("title: 'Segurança e registros'"));
-  for (const s of ["{ key: 'continuidade', label: 'Projetos e decisões' }", "{ key: 'listas', label: 'Listas' }", "{ key: 'skills', label: 'Skills' }"]) assert.ok(ia.includes(s), s);
+  const admin = fs.readFileSync(path.join(raiz, 'AreaScreen.tsx'), 'utf8');
+  const nav = fs.readFileSync(path.join(raiz, '..', 'nav.ts'), 'utf8');
+  // painel v2, etapa 3: Projetos e decisões e Listas moram em Conhecimento; Skills em Administração > Inteligência
+  for (const s of ["key: 'continuidade', area: 'conhecimento', label: 'Projetos e decisões'", "key: 'listas', area: 'conhecimento', label: 'Listas'", "key: 'skills', area: 'admin', grupo: 'inteligencia', label: 'Skills'"]) assert.ok(nav.includes(s), s);
   for (const s of ['<Continuidade client={client} />', '<Listas client={client} />', '<Skills client={client} />']) assert.ok(admin.includes(s), s);
   const tela = fs.readFileSync(path.join(raiz, 'AdminTransparencia.tsx'), 'utf8');
   assert.match(tela, /const c = confirmacaoDeApagar\(i\);\s*confirmAction\(c\.titulo, c\.mensagem,/);

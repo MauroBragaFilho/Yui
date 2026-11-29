@@ -167,12 +167,12 @@ test('cliente: POST /v1/admin/gta/republicar com { tipo, guildId, confirm: true 
   await assert.rejects(() => c.admin.republicarGta({ tipo: 'semanal', guildId: '20' }), (e) => e.status === 409);
 });
 
-test('a tela: "GTA" no grupo Operação do Admin, com carregando, erro, o aviso das leituras que falharam e o republicar com confirmação em cada card', () => {
+test('a tela: "GTA" em Administração > Operação, com carregando, erro, o aviso das leituras que falharam e o republicar com confirmação em cada card', () => {
   const raiz = path.resolve(import.meta.dirname, '..', 'src', 'screens');
-  const admin = fs.readFileSync(path.join(raiz, 'AdminScreen.tsx'), 'utf8');
-  const operacao = admin.slice(admin.indexOf("title: 'Operação'"), admin.indexOf("title: 'IA e memória'"));
-  assert.match(operacao, /\{ key: 'gta', label: 'GTA' \}/);
-  assert.match(admin, /section === 'gta' \? <Gta client=\{client\} \/>/);
+  const admin = fs.readFileSync(path.join(raiz, 'AreaScreen.tsx'), 'utf8');
+  const nav = fs.readFileSync(path.join(raiz, '..', 'nav.ts'), 'utf8');
+  assert.match(nav, /key: 'gta', area: 'admin', grupo: 'operacao', label: 'GTA'/);
+  assert.match(admin, /case 'gta': return pagina\(\(\) => <Gta client=\{client\} \/>\)/);
   const tela = fs.readFileSync(path.join(raiz, 'AdminGta.tsx'), 'utf8');
   for (const p of ['kind="loading"', 'kind="error"', 'avisoDeErros(', 'linhasDasFontes(', 'resumoDoDiario(', 'resumoDoSemanal(', 'resumoDaNoticia(', 'ondeSaiu(']) assert.ok(tela.includes(p), p);
   for (const p of ['alvosDoTipo(', 'semRepublicar(', 'confirmacaoDaRepublicacao(', 'confirmAction(', 'client.admin.republicarGta(', 'textoDaRepublicacao(']) assert.ok(tela.includes(p), p);

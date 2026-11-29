@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AiCustomProvider, type AiKeyHint, type AiOverview, type AiProvider, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useOcupado } from '../components/ocupado.ts';
-import { AvisoDeResultado, Badge, Button, Card, Chip } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, TextField } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 import { findOmniRoute, omniRouteUrl } from '../omniRouteUrl.ts';
 
@@ -34,7 +34,7 @@ function KeyForm({ onSubmit, testID }: { onSubmit: (key: string) => Promise<void
   }
   return (
     <View style={styles.formRow}>
-      <TextInput
+      <TextField
         testID={testID}
         style={[styles.input, { flex: 1 }]}
         value={key}
@@ -118,7 +118,7 @@ function ProviderCard({ p, editable, client, reload }: { p: AiProvider; editable
 
       {editable && p.needsAccount ? (
         <View style={styles.formRow}>
-          <TextInput
+          <TextField
             style={[styles.input, { flex: 1 }]}
             value={account}
             onChangeText={setAccount}
@@ -248,7 +248,7 @@ function CustomCard({ c, editable, client, reload }: { c: AiCustomProvider; edit
       ) : null}
       {editable && mine ? (
         <View style={styles.formRow}>
-          <TextInput
+          <TextField
             testID={`ai-models-${c.id}`}
             style={[styles.input, { flex: 1 }]}
             value={models}
@@ -341,15 +341,15 @@ function AddCustom({ data, client, reload }: { data: AiOverview; client: YuiClie
         ))}
       </View>
       <Text style={styles.label}>ID (letras minúsculas, números e hífen)</Text>
-      <TextInput testID="ai-custom-id" style={styles.input} value={id} onChangeText={setId} placeholder="omniroute" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
+      <TextField testID="ai-custom-id" style={styles.input} value={id} onChangeText={setId} placeholder="omniroute" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
       <Text style={styles.label}>Nome</Text>
-      <TextInput testID="ai-custom-label" style={styles.input} value={label} onChangeText={setLabel} placeholder="OmniRoute" placeholderTextColor={colors.muted} />
+      <TextField testID="ai-custom-label" style={styles.input} value={label} onChangeText={setLabel} placeholder="OmniRoute" placeholderTextColor={colors.muted} />
       <Text style={styles.label}>Endereço base</Text>
-      <TextInput testID="ai-custom-url" style={styles.input} value={baseUrl} onChangeText={setBaseUrl} placeholder="http://127.0.0.1:20128/v1" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
+      <TextField testID="ai-custom-url" style={styles.input} value={baseUrl} onChangeText={setBaseUrl} placeholder="http://127.0.0.1:20128/v1" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
       <Text style={styles.label}>Modelos (separados por vírgula)</Text>
-      <TextInput testID="ai-custom-models" style={styles.input} value={models} onChangeText={setModels} placeholder="free-stack" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
+      <TextField testID="ai-custom-models" style={styles.input} value={models} onChangeText={setModels} placeholder="free-stack" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
       <Text style={styles.label}>Chave de acesso (opcional para servidores da sua rede)</Text>
-      <TextInput testID="ai-custom-key" style={styles.input} value={key} onChangeText={setKey} placeholder="Colar chave" placeholderTextColor={colors.muted} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" />
+      <TextField testID="ai-custom-key" style={styles.input} value={key} onChangeText={setKey} placeholder="Colar chave" placeholderTextColor={colors.muted} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" />
       <View style={styles.chips}>
         <Chip testID="ai-custom-first" label="Logo após o LM Studio" on={first} onPress={() => setFirst(!first)} />
         <Chip testID="ai-custom-anon" label="Sem conversas pessoais" on={anonymous} onPress={() => setAnonymous(!anonymous)} />
@@ -440,7 +440,7 @@ const styles = StyleSheet.create({
   section: { gap: spacing.md },
   card: { gap: spacing.sm },
   cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700', flexShrink: 1 },
-  sectionTitle: { color: colors.text, fontSize: 15, fontWeight: '700', marginTop: spacing.sm },
+  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginTop: spacing.sm },
   label: { color: colors.muted, fontSize: 13 },
   value: { color: colors.text, fontSize: 14, flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },

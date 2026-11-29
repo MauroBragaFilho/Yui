@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type ReminderView, type YuiClient } from '../api/client.ts';
-import { Badge, Button, Card, Chip, Icon, PageHeader } from '../components/ui.tsx';
+import { Badge, Button, Card, Chip, Icon, PageHeader, TextField, IconButton, ListaDeAcoes } from '../components/ui.tsx';
 import { groupReminders, QUICK_WHEN, reminderInputProblem } from '../remindersLogic.ts';
 import { colors, fonts, radius, spacing } from '../theme.ts';
 
@@ -25,6 +25,7 @@ export function RemindersScreen({ client }: Props) {
   const [confirm, setConfirm] = useState<number | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [menu, setMenu] = useState<number | null>(null); // lembrete com o menu de ações aberto (as ações saíram da linha: só o texto e o horário ficam à vista)
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,20 +83,26 @@ export function RemindersScreen({ client }: Props) {
             #{r.id} · {r.repeatText ? `${r.repeatText} (próximo: ${r.whenText})` : r.whenText}{late ? ' · atrasado' : ''}{r.tries > 0 ? ' · a mensagem não saiu, tentando de novo' : ''}
           </Text>
         </View>
+        <IconButton testID={`reminder-menu-${r.id}`} icon="more_vert" label={`Ações do lembrete: ${r.text}`} size={44} onPress={() => { setConfirm(null); setMenu(menu === r.id ? null : r.id); }} />
       </View>
-      <View style={styles.actions}>
-        <Button label="+30 min" variant="ghost" onPress={() => act('Adiado 30 minutos.', () => client.reminders.snooze(r.id, { minutes: 30 }))} />
-        <Button label="+1 h" variant="ghost" onPress={() => act('Adiado 1 hora.', () => client.reminders.snooze(r.id, { minutes: 60 }))} />
-        <Button label="Amanhã 9h" variant="ghost" onPress={() => act('Adiado para amanhã às 9h.', () => client.reminders.snooze(r.id, { when: 'amanhã às 9h' }))} />
-        {confirm === r.id ? (
-          <>
-            <Button testID="reminder-delete-ok" label="Apagar mesmo" variant="danger" compact onPress={() => { setConfirm(null); act('Lembrete apagado.', () => client.reminders.remove(r.id)); }} />
-            <Button label="Cancelar" variant="ghost" compact onPress={() => setConfirm(null)} />
-          </>
+      {menu === r.id ? (
+        confirm === r.id ? (
+          <View style={styles.actions}>
+            <Button testID="reminder-delete-ok" label="Apagar mesmo" variant="danger" compact onPress={() => { setConfirm(null); setMenu(null); act('Lembrete apagado.', () => client.reminders.remove(r.id)); }} />
+            <Button label="Cancelar" variant="ghost" compact onPress={() => { setConfirm(null); setMenu(null); }} />
+          </View>
         ) : (
-          <Button testID="reminder-delete" label="Apagar" icon="delete" variant="dangerOutline" compact onPress={() => setConfirm(r.id)} />
-        )}
-      </View>
+          <ListaDeAcoes
+            testID="reminder-menu-lista"
+            itens={[
+              { key: 'm30', label: 'Adiar 30 minutos', onPress: () => { setMenu(null); act('Adiado 30 minutos.', () => client.reminders.snooze(r.id, { minutes: 30 })); } },
+              { key: 'h1', label: 'Adiar 1 hora', onPress: () => { setMenu(null); act('Adiado 1 hora.', () => client.reminders.snooze(r.id, { minutes: 60 })); } },
+              { key: 'am', label: 'Adiar para amanhã às 9h', onPress: () => { setMenu(null); act('Adiado para amanhã às 9h.', () => client.reminders.snooze(r.id, { when: 'amanhã às 9h' })); } },
+              { key: 'del', label: 'Apagar', perigo: true, testID: 'reminder-delete', onPress: () => setConfirm(r.id) },
+            ]}
+          />
+        )
+      ) : null}
     </View>
   );
 
@@ -108,8 +115,8 @@ export function RemindersScreen({ client }: Props) {
 
         <Card style={styles.card}>
           <View style={styles.title}><Icon name="add_alarm" size={22} color={colors.accent} /><Text style={styles.titleText}>Novo lembrete</Text></View>
-          <TextInput testID="reminder-text" value={text} onChangeText={setText} placeholder="Do que lembrar? Ex.: pagar a luz" placeholderTextColor={colors.muted} style={styles.input} maxLength={300} />
-          <TextInput testID="reminder-when" value={when} onChangeText={setWhen} placeholder="Quando? Ex.: amanhã às 9h" placeholderTextColor={colors.muted} style={styles.input} onSubmitEditing={create} />
+          <TextField testID="reminder-text" value={text} onChangeText={setText} placeholder="Do que lembrar? Ex.: pagar a luz" placeholderTextColor={colors.muted} style={styles.input} maxLength={300} />
+          <TextField testID="reminder-when" value={when} onChangeText={setWhen} placeholder="Quando? Ex.: amanhã às 9h" placeholderTextColor={colors.muted} style={styles.input} onSubmitEditing={create} />
           <Text style={styles.hint}>Também vale: em 2 horas · sexta às 10h · todo dia às 8h.</Text>
           <View style={styles.chips}>
             {QUICK_WHEN.map((q) => <Chip key={q.label} label={q.label} on={when === q.when} onPress={() => setWhen(q.when)} />)}
@@ -159,13 +166,13 @@ const styles = StyleSheet.create({
   card: { gap: spacing.md, padding: spacing.xl, borderRadius: radius.lg },
   title: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   titleBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  titleText: { color: colors.text, fontSize: 18, fontFamily: fonts.title, fontWeight: '700' },
+  titleText: { color: colors.text, fontSize: 16, fontFamily: fonts.title, fontWeight: '700' },
   input: { backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, color: colors.text, paddingHorizontal: spacing.md, paddingVertical: 12, minHeight: 44, fontSize: 16 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   rowWrap: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md, gap: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  name: { color: colors.text, fontSize: 15 },
+  name: { color: colors.text, fontSize: 16 },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },
   preview: { color: colors.text, fontSize: 13, lineHeight: 19, backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.md },
   error: { color: colors.danger, fontSize: 13 },

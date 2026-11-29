@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type YuiClient } from '../api/client.ts';
-import { Badge, Button, Card, Chip, Icon, IconButton, PageHeader, StateView } from '../components/ui.tsx';
+import { confirmAction } from '../components/confirm.ts';
+import { useLayout } from '../layout.ts';
+import { Badge, Button, Card, Chip, Icon, IconButton, PageHeader, StateView, TextField } from '../components/ui.tsx';
 import {
-  breadcrumbs, describeBdsAudit, describeBdsStatus, diskUsage, formatBytes, formatWhen, iconFor, joinPath, nameProblem, normalizeItems, parentPath, previewKind, sortItems,
+  alternarSelecao, avisoDoLote, emLote, perguntaDeApagarEmLote, perguntaDeEsvaziar, podarSelecao, resumoDaSelecao, breadcrumbs, describeBdsAudit, describeBdsStatus, diskUsage, formatBytes, formatWhen, iconFor, joinPath, nameProblem, normalizeItems, parentPath, previewKind, sortItems,
   type FileItem, type PreviewKind,
 } from '../filesLogic.ts';
 import { colors, fonts, radius, spacing } from '../theme.ts';
@@ -44,13 +46,20 @@ export function FilesScreen({ client }: Props) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [preview, setPreview] = useState<{ kind: Exclude<PreviewKind, null>; url: string; name: string; minutes: number | null } | null>(null);
   const [dragging, setDragging] = useState(false);
+  // Recarga silenciosa (Atualizar e depois de uma ação): a lista fica na tela, sem o spinner de carregamento que a escondia.
+  const [silencioso, setSilencioso] = useState(false);
+  // Seleção em lote (etapa 6): marcar vários e apagar de uma vez; no celular, o tamanho e a data vão para uma segunda linha e o nome ganha duas linhas.
+  const { compacto } = useLayout();
+  const [selecionando, setSelecionando] = useState(false);
+  const [selecao, setSelecao] = useState<string[]>([]);
+  const [lote, setLote] = useState<{ feitos: number; total: number } | null>(null);
   const fileInput = useRef<any>(null);
   const uploadId = useRef(0);
 
   const fail = (e: unknown) => { setError(errText(e)); setLoading(false); };
 
   const loadDir = useCallback(async (dir: string) => {
-    setLoading(true); setError(null); setOpen(null); setFound(null);
+    setLoading(true); setError(null); setOpen(null); setFound(null); setSelecao([]);
     try {
       const r = await client.bds.list(dir);
       const all = sortItems(normalizeItems(r, dir));
@@ -76,7 +85,7 @@ export function FilesScreen({ client }: Props) {
   }, [client, loadDir]);
 
   const loadMode = useCallback(async (m: Mode) => {
-    setMode(m); setError(null); setNotice(null); setOpen(null);
+    setMode(m); setError(null); setNotice(null); setOpen(null); setSelecao([]); setSelecionando(false);
     if (m === 'files') { if (path) await loadDir(path); return; }
     setLoading(true);
     try {
@@ -108,7 +117,10 @@ export function FilesScreen({ client }: Props) {
     } catch (e) { fail(e); }
   }
 
-  async function refresh() { await (mode === 'files' ? loadDir(path) : loadMode(mode)); }
+  async function refresh() {
+    setSilencioso(true);
+    try { await (mode === 'files' ? loadDir(path) : loadMode(mode)); } finally { setSilencioso(false); }
+  }
 
   async function act(label: string, fn: () => Promise<unknown>, reload = true) {
     setError(null);
@@ -147,8 +159,45 @@ export function FilesScreen({ client }: Props) {
     await loadDir(path);
   }
 
+  function sairDaSelecao() { setSelecionando(false); setSelecao([]); }
+
+  /** Apaga os marcados, um de cada vez (vão para a lixeira); no fim diz quantos deram certo e o motivo do primeiro que não deu. */
+  async function apagarSelecionados() {
+    const alvos = [...selecao];
+    if (alvos.length === 0) return;
+    setError(null); setNotice(null); setLote({ feitos: 0, total: alvos.length });
+    const r = await emLote(alvos, (c) => client.bds.remove(c), (feitos, total) => setLote({ feitos, total }));
+    setLote(null);
+    const aviso = avisoDoLote(r, { um: 'enviado para a lixeira', varios: 'enviados para a lixeira' });
+    if (aviso.tipo === 'ok') setNotice(aviso.texto); else setError(aviso.texto);
+    setSelecao([]);
+    await refresh();
+  }
+
+  function pedirApagarSelecionados() {
+    const q = perguntaDeApagarEmLote(selecao.length);
+    confirmAction(q.titulo, q.texto, () => { apagarSelecionados(); }, q.sim);
+  }
+
+  /** Esvazia a lixeira inteira (apaga de vez, um de cada vez). */
+  async function esvaziarLixeira() {
+    const alvos = trash.map((t) => t.path);
+    setError(null); setNotice(null); setLote({ feitos: 0, total: alvos.length });
+    const r = await emLote(alvos, (c) => client.bds.purge(c), (feitos, total) => setLote({ feitos, total }));
+    setLote(null);
+    const aviso = avisoDoLote(r, { um: 'apagado de vez', varios: 'apagados de vez' });
+    if (aviso.tipo === 'ok') setNotice(aviso.texto); else setError(aviso.texto);
+    await refresh();
+  }
+
+  function pedirEsvaziarLixeira() {
+    const q = perguntaDeEsvaziar(trash.length);
+    confirmAction(q.titulo, q.texto, () => { esvaziarLixeira(); }, q.sim);
+  }
+
   const crumbs = path ? breadcrumbs(path, roots) : [];
   const rows: FileItem[] = mode === 'files' ? (found ?? items) : mode === 'recent' ? recent : [];
+  const selecaoValida = podarSelecao(selecao, rows.map((r) => r.path));
   const atRoot = roots.some((r) => r.toLowerCase() === path.replace(/[\\/]+$/, '').toLowerCase());
 
   const dropProps: any = web ? {
@@ -165,6 +214,7 @@ export function FilesScreen({ client }: Props) {
         right={(
           <>
             {web && mode === 'files' ? <Button testID="files-upload" label="Enviar" icon="upload" onPress={() => fileInput.current?.click()} /> : null}
+            {mode === 'files' || mode === 'recent' ? <Button testID="files-selecionar" label={selecionando ? 'Concluir seleção' : 'Selecionar'} icon={selecionando ? 'close' : 'check_circle'} variant="ghost" onPress={() => (selecionando ? sairDaSelecao() : setSelecionando(true))} /> : null}
             {mode === 'files' ? <Button testID="files-mkdir" label="Nova pasta" icon="create_new_folder" variant="ghost" onPress={() => setMk('')} /> : null}
             <Button testID="files-refresh" label="Atualizar" variant="ghost" onPress={refresh} loading={loading} />
           </>
@@ -202,7 +252,7 @@ export function FilesScreen({ client }: Props) {
           <>
             <View style={styles.searchRow}>
               <Icon name="search" size={20} color={colors.muted} />
-              <TextInput
+              <TextField
                 testID="files-search"
                 value={query}
                 onChangeText={(t) => { setQuery(t); if (!t.trim()) setFound(null); }}
@@ -231,7 +281,7 @@ export function FilesScreen({ client }: Props) {
             {mk !== null ? (
               <Card style={styles.card}>
                 <Text style={styles.label}>Nome da nova pasta</Text>
-                <TextInput testID="files-mkdir-name" value={mk} onChangeText={setMk} autoFocus placeholder="Ex.: Filmes 2026" placeholderTextColor={colors.muted} style={styles.input} />
+                <TextField testID="files-mkdir-name" value={mk} onChangeText={setMk} autoFocus placeholder="Ex.: Filmes 2026" placeholderTextColor={colors.muted} style={styles.input} />
                 {nameProblem(mk) && mk ? <Text style={styles.error}>{nameProblem(mk)}</Text> : null}
                 <View style={styles.actions}>
                   <Button testID="files-mkdir-ok" label="Criar" disabled={Boolean(nameProblem(mk))} onPress={async () => { const n = mk.trim(); setMk(null); await act('Pasta criada.', () => client.bds.mkdir(joinPath(path, n))); }} />
@@ -263,9 +313,9 @@ export function FilesScreen({ client }: Props) {
           </>
         ) : null}
 
-        {loading ? <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.lg }} /> : null}
+        {loading && !silencioso ? <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.lg }} /> : null}
 
-        {(mode === 'files' || mode === 'recent') && !loading && !(error && rows.length === 0) ? (
+        {(mode === 'files' || mode === 'recent') && (!loading || silencioso) && !(error && rows.length === 0) ? (
           <Card style={[styles.card, { padding: 0, overflow: 'hidden' }]}>
             {mode === 'files' && !found && !atRoot && path ? (
               <Pressable testID="files-up" accessibilityRole="button" onPress={() => loadDir(parentPath(path))} style={styles.row}>
@@ -273,25 +323,37 @@ export function FilesScreen({ client }: Props) {
                 <Text style={styles.name}>Subir um nível</Text>
               </Pressable>
             ) : null}
+            {selecionando ? (
+              <View testID="files-barra-selecao" style={styles.barraSelecao}>
+                <Text testID="files-selecao-resumo" style={styles.name}>{lote ? `Apagando… ${lote.feitos} de ${lote.total}` : resumoDaSelecao(selecaoValida.length)}</Text>
+                <View style={styles.actions}>
+                  <Button testID="files-selecionar-tudo" label="Selecionar tudo" variant="ghost" compact disabled={lote !== null || rows.length === 0} onPress={() => setSelecao(rows.map((r) => r.path))} />
+                  <Button testID="files-selecao-limpar" label="Limpar" variant="ghost" compact disabled={lote !== null || selecaoValida.length === 0} onPress={() => setSelecao([])} />
+                  <Button testID="files-apagar-lote" label={selecaoValida.length ? `Apagar (${selecaoValida.length})` : 'Apagar'} icon="delete" variant="dangerOutline" compact disabled={selecaoValida.length === 0} loading={lote !== null} onPress={pedirApagarSelecionados} />
+                </View>
+              </View>
+            ) : null}
             {rows.length === 0 ? <View style={{ padding: spacing.lg }}><StateView kind="empty" title={found ? 'Nada encontrado.' : mode === 'recent' ? 'Nenhum arquivo recente.' : 'Esta pasta está vazia.'} /></View> : null}
             {rows.map((it) => (
               <View key={it.path} style={styles.rowWrap}>
-                <Pressable testID="files-row" accessibilityRole="button" onPress={() => (it.isDir ? openItem(it) : setOpen(open === it.path ? null : it.path))} style={styles.row}>
+                <Pressable testID="files-row" accessibilityRole="button" accessibilityState={selecionando ? { checked: selecaoValida.includes(it.path) } : undefined} onPress={() => (selecionando ? setSelecao((s) => alternarSelecao(s, it.path)) : it.isDir ? openItem(it) : setOpen(open === it.path ? null : it.path))} style={styles.row}>
+                  {selecionando ? (selecaoValida.includes(it.path) ? <Icon name="check_circle" size={24} color={colors.accentText} /> : <View style={styles.marca} />) : null}
                   <Icon name={iconFor(it.name, it.isDir ? 'dir' : 'arquivo')} size={24} color={it.isDir ? colors.warning : colors.accentText} />
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.name} numberOfLines={1}>{it.name}</Text>
+                    <Text style={styles.name} numberOfLines={compacto ? 2 : 1}>{it.name}</Text>
                     {found || mode === 'recent' ? <Text style={styles.hint} numberOfLines={1}>{parentPath(it.path)}</Text> : null}
+                    {compacto ? <Text testID="files-meta-linha" style={styles.hint}>{[!it.isDir ? formatBytes(it.size) : null, formatWhen(it.modified)].filter(Boolean).join(' · ')}</Text> : null}
                   </View>
-                  {!it.isDir ? <Text style={styles.meta}>{formatBytes(it.size)}</Text> : null}
-                  <Text style={[styles.meta, styles.metaDate]}>{formatWhen(it.modified)}</Text>
-                  {it.isDir ? <IconButton icon="more_vert" label={`Ações de ${it.name}`} size={32} onPress={() => setOpen(open === it.path ? null : it.path)} /> : null}
+                  {!compacto && !it.isDir ? <Text style={styles.meta}>{formatBytes(it.size)}</Text> : null}
+                  {!compacto ? <Text style={[styles.meta, styles.metaDate]}>{formatWhen(it.modified)}</Text> : null}
+                  {it.isDir && !selecionando ? <IconButton icon="more_vert" label={`Ações de ${it.name}`} size={32} onPress={() => setOpen(open === it.path ? null : it.path)} /> : null}
                 </Pressable>
 
                 {open === it.path ? (
                   <View style={styles.menu}>
                     {rename?.path === it.path ? (
                       <>
-                        <TextInput testID="files-rename-name" value={rename.name} onChangeText={(t) => setRename({ path: it.path, name: t })} autoFocus style={styles.input} placeholderTextColor={colors.muted} />
+                        <TextField testID="files-rename-name" accessibilityLabel="Novo nome" value={rename.name} onChangeText={(t) => setRename({ path: it.path, name: t })} autoFocus style={styles.input} placeholderTextColor={colors.muted} />
                         {nameProblem(rename.name) ? <Text style={styles.error}>{nameProblem(rename.name)}</Text> : null}
                         <View style={styles.actions}>
                           <Button testID="files-rename-ok" label="Renomear" disabled={Boolean(nameProblem(rename.name))} onPress={async () => { const n = rename.name.trim(); setRename(null); await act('Renomeado.', () => client.bds.rename(it.path, joinPath(parentPath(it.path), n))); }} />
@@ -322,9 +384,14 @@ export function FilesScreen({ client }: Props) {
           </Card>
         ) : null}
 
-        {mode === 'trash' && !loading ? (
+        {mode === 'trash' && (!loading || silencioso) ? (
           <Card style={[styles.card, { padding: 0, overflow: 'hidden' }]}>
-            {trash.length === 0 ? <Text style={[styles.hint, { padding: spacing.lg }]}>A lixeira está vazia.</Text> : null}
+            {trash.length === 0 ? <Text style={[styles.hint, { padding: spacing.lg }]}>A lixeira está vazia.</Text> : (
+              <View style={styles.barraSelecao}>
+                <Text testID="files-lixeira-resumo" style={styles.name}>{lote ? `Apagando… ${lote.feitos} de ${lote.total}` : `${trash.length} ${trash.length === 1 ? 'item' : 'itens'} na lixeira`}</Text>
+                <Button testID="files-esvaziar-lixeira" label="Esvaziar a lixeira" icon="delete_forever" variant="dangerOutline" compact loading={lote !== null} onPress={pedirEsvaziarLixeira} />
+              </View>
+            )}
             {trash.map((it) => (
               <View key={it.path} style={styles.rowWrap}>
                 <View style={styles.row}>
@@ -356,7 +423,7 @@ export function FilesScreen({ client }: Props) {
           </Card>
         ) : null}
 
-        {mode === 'server' && !loading ? (
+        {mode === 'server' && (!loading || silencioso) ? (
           <>
             <Card style={styles.card}>
               <View style={styles.rowBetween}>
@@ -409,8 +476,8 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   track: { height: 8, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
   fill: { height: 8, borderRadius: radius.pill },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: spacing.lg },
-  search: { flex: 1, color: colors.text, paddingVertical: 12, minHeight: 44, fontSize: 16 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.pill, paddingHorizontal: spacing.lg },
+  search: { flex: 1, borderWidth: 0, backgroundColor: 'transparent', color: colors.text, paddingVertical: 12, minHeight: 44, fontSize: 16 },
   crumbs: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
   crumb: { color: colors.accentText, fontSize: 14, fontWeight: '600', paddingVertical: 4 },
   rowWrap: { borderTopWidth: 1, borderTopColor: colors.border },
@@ -418,11 +485,13 @@ const styles = StyleSheet.create({
   name: { color: colors.text, fontSize: 14, flexShrink: 1 },
   meta: { color: colors.muted, fontSize: 12, minWidth: 64, textAlign: 'right' },
   metaDate: { minWidth: 110 },
+  marca: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: colors.borderStrong, margin: 1 },
+  barraSelecao: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, backgroundColor: colors.surfaceAlt },
   menu: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: spacing.sm },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   input: { backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, color: colors.text, paddingHorizontal: spacing.md, paddingVertical: 10, minHeight: 44, fontSize: 16 },
   label: { color: colors.muted, fontSize: 12 },
-  title: { color: colors.text, fontSize: 18, fontFamily: fonts.title, fontWeight: '700', flexShrink: 1 },
+  title: { color: colors.text, fontSize: 16, fontFamily: fonts.title, fontWeight: '700', flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },
   drop: { color: colors.muted, fontSize: 12, textAlign: 'center', paddingVertical: spacing.sm },
   warn: { color: colors.warning, fontSize: 13 },

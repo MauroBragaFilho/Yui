@@ -15,7 +15,10 @@ export const colors = {
   bg: v('bg', '#0e0e10'),
   surface: v('card', '#161619'),
   surfaceAlt: v('card-2', '#1e1e22'),
+  /** Divisórias e bordas de cartão (discretas). */
   border: v('line', '#2b2b31'),
+  /** Borda de controles (campo, chip, botão de contorno): contraste mínimo de 3:1 com o fundo (WCAG 1.4.11). */
+  borderStrong: v('line-strong', '#6b6b78'),
   text: v('text', '#f2f2f4'),
   muted: v('muted', '#a1a1aa'),
   /** Destaque (roxo). `accentText` é a versão legível sobre as superfícies. */
@@ -29,6 +32,10 @@ export const colors = {
   danger: v('danger', '#ff7a7f'),
   dangerBg: v('danger-bg', 'rgba(255,90,95,0.14)'),
   dangerSolid: v('danger-solid', '#b42318'),
+  /** Rótulo sobre o botão perigoso cheio e estado desabilitado (nada de cor fixa solta nas telas). */
+  dangerFg: v('danger-fg', '#ffffff'),
+  disabledBg: v('disabled-bg', '#1e1e22'),
+  disabledFg: v('disabled-fg', '#8b8b95'),
   success: v('success', '#3fb27f'),
   warning: v('warning', '#f59e0b'),
   // Nomes antigos, mantidos como alias.
@@ -43,13 +50,19 @@ export const radius = { sm: 8, md: 10, lg: 10, pill: 999 } as const;
 /** Escala única de espaçamento (múltiplos de 4). */
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 
-/** Escala tipográfica: título de tela, seção, corpo, rótulo de campo e apoio. */
+/** Os únicos tamanhos de fonte do painel (um teste confere que nenhuma tela usa outro). O 40 é só a marca da tela de entrada. */
+export const FONT_SIZES = [12, 13, 14, 16, 22, 40] as const;
+
+/** Escala tipográfica: título de tela, seção, corpo, rótulo de campo e apoio. Campos de texto usam 16 (o iOS não dá zoom). */
 export const type = {
   screen: { fontSize: 22, lineHeight: 28, fontWeight: '700' as const },
   section: { fontSize: 16, lineHeight: 22, fontWeight: '700' as const },
   body: { fontSize: 14, lineHeight: 20, fontWeight: '400' as const },
   label: { fontSize: 13, lineHeight: 18, fontWeight: '600' as const },
   caption: { fontSize: 12, lineHeight: 17, fontWeight: '400' as const },
+  /** Apoio e ajuda (13), com a mesma altura de linha do rótulo. */
+  hint: { fontSize: 13, lineHeight: 18, fontWeight: '400' as const },
+  input: { fontSize: 16, lineHeight: 22, fontWeight: '400' as const },
 } as const;
 
 /** Montserrat nos títulos e Inter no texto (só na web; no Android usa a fonte do sistema). */

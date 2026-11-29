@@ -185,6 +185,9 @@ export const SUITES = [
   // Integrações). As vistas com fontes envenenadas, a live contra o YouTube falso, o Google contra o Google falso, planos e fila em pasta temporária, as rotas HTTP
   // (dono x membro, nada de segredo nem conteúdo) e o cérebro separado com o bot. Num processo só, sem rede de fora.
   'test:painelleituras',
+  // Painel v2, etapa 4 (29/11/2026): o resumo leve da Central (GET /v1/painel/resumo) e o módulo puro resumoDaYui.js: nove fontes em paralelo com prazo, falha isolada, cache de 4 s,
+  // só fatos e contagens (nada de segredo), a ação painel.resumo na matriz, só o dono e a negada na auditoria. Num processo só, sem IA nem rede.
+  'test:painelresumo',
   // Lacunas do painel, item 6 (26/11/2026): a configuração da IA do painel do Discord (/yui-criador e /yui-config_ia) e a do painel web gravam no MESMO cofre.
   // Processo único e cérebro separado pelo canal de verdade: grava, relê, sobrevive ao reinício, a cadeia do bot usa na próxima chamada; não dono, fora da faixa,
   // cofre travado e cérebro fora não gravam. Num processo só, sem rede, cofre e auditoria numa pasta temporária.

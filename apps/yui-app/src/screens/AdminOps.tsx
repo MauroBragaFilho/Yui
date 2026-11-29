@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import {
   ApiError,
   type AdminGuild,
@@ -15,7 +15,7 @@ import {
 } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useOcupado } from '../components/ocupado.ts';
-import { AvisoDeResultado, Badge, Button, Card, Chip, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, SectionHeading, StateView, TextField } from '../components/ui.tsx';
 import {
   TEXTO_BUSCA_INVALIDA, buscaValida, canaisParaEscolher, linhasDaFila, podeIniciar, podePular, rotuloDaFaixa, servidoresParaIniciar, textoDoResultado,
 } from '../radioLogic.ts';
@@ -77,7 +77,7 @@ function Tocar({ client, guildId, onDone }: { client: YuiClient; guildId: string
   return (
     <View style={{ gap: spacing.sm }}>
       <View style={styles.formRow}>
-        <TextInput
+        <TextField
           testID={`radio-busca-${guildId}`}
           style={[styles.input, { flex: 1, minWidth: 180 }]}
           value={q}
@@ -288,7 +288,7 @@ function IniciarRadio({ client, sessions, onStarted }: { client: YuiClient; sess
             <View style={styles.badges}>{escolha.texto.map((c) => <Chip key={c.id} testID={`radio-texto-${c.id}`} label={c.rotulo} on={texto === c.id} onPress={() => setTexto(c.id)} />)}</View>
           ) : <Text style={styles.hint}>Nenhum canal de texto em que a Yui possa escrever.</Text>}
           {escolha.indisponiveis ? <Text style={styles.hint}>{escolha.indisponiveis}</Text> : null}
-          <TextInput
+          <TextField
             testID="radio-iniciar-busca"
             style={styles.input}
             value={q}
@@ -403,7 +403,7 @@ export function Logs({ client }: { client: YuiClient }) {
         </View>
       ) : null}
       <View style={styles.formRow}>
-        <TextInput
+        <TextField
           testID="logs-search"
           style={[styles.input, { flex: 1 }]}
           value={q}
