@@ -20,6 +20,8 @@ export const DEFAULT_HOUR = 9;
 const WEEKDAYS = { domingo: 0, segunda: 1, terca: 2, quarta: 3, quinta: 4, sexta: 5, sabado: 6 };
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const NUMS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, quinze: 15, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, meia: 0.5, meio: 0.5 };
+const MESES = { janeiro: 0, fevereiro: 1, marco: 2, abril: 3, maio: 4, junho: 5, julho: 6, agosto: 7, setembro: 8, outubro: 9, novembro: 10, dezembro: 11 };
+const MESES_RE = Object.keys(MESES).join('|');
 const MAX_AHEAD_DAYS = 366 * 2;
 
 /** Mesmo tamanho do original, sem acento e em minúsculas (assim a posição de um trecho vale para as duas versões). */
@@ -97,11 +99,11 @@ export function describeWhen(at, now = new Date(), fz = fusoDoDono()) {
   const diffDays = diasDeDiferenca(at, now, fz);
   const time = hm(d.hora, d.minuto);
   const date = `${pad(d.dia)}/${pad(d.mes)}${d.ano !== n.ano ? `/${d.ano}` : ''}`;
-  if (diffDays > 1 && diffDays < 7) return `${WEEKDAY_NAMES[d.semana]}, ${date} às ${time}`;
-  return `${date} às ${time}`;
   // Sempre com a data absoluta ao lado: um dia errado fica visível na confirmação ("amanhã (30/11) às 19:00").
   if (diffDays === 0) return `hoje (${pad(d.dia)}/${pad(d.mes)}) às ${time}`;
   if (diffDays === 1) return `amanhã (${pad(d.dia)}/${pad(d.mes)}) às ${time}`;
+  if (diffDays > 1 && diffDays < 7) return `${WEEKDAY_NAMES[d.semana]}, ${date} às ${time}`;
+  return `${date} às ${time}`;
 }
 
 function numberOf(tok) {
@@ -170,6 +172,14 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     let delta = (wd - pn.semana + 7) % 7;
     if (delta === 0 && proxima) delta = 7;
     day = { date: addDays(atTime(now, 0, 0, fz), delta, fz), kind: 'semana', weekday: wd, delta };
+  } else if ((m = new RegExp(`\\b(?:no |em |para |pra )?(?:dia )?(\\d{1,2}) de (${MESES_RE})(?: de (\\d{4}))?\\b`).exec(n))) {
+    take(m);
+    const mo = MESES[m[2]]; const dd = Number(m[1]);
+    const y = m[3] ? Number(m[3]) : pn.ano;
+    if (dd < 1 || dd > daysInMonth(y, mo)) return fail('invalido', 'Essa data não existe.');
+    let date = dayAt(y, mo, dd, fz);
+    if (!m[3] && date < atTime(now, 0, 0, fz)) date = dayAt(y + 1, mo, dd, fz);
+    day = { date, kind: 'data' };
   } else if ((m = /\b(?:no |em |para |pra )?(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/.exec(n))) {
     take(m);
     let y = m[3] ? Number(m[3]) : pn.ano;
@@ -189,14 +199,16 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     day = { date: dayAt(y, mo, dd, fz), kind: 'data', fromDayWord: true };
   }
 
+  const dayIdx = day ? spans.length - 1 : -1; // o trecho do dia é o último lido até aqui
+
   // ── 4) hora do dia ──
   let h = null; let min = 0; let hasTime = false;
   if ((m = /\bmeio[- ]?dia\b/.exec(n))) { take(m); h = 12; hasTime = true; }
   else if ((m = /\bmeia[- ]?noite\b/.exec(n))) { take(m); h = 0; hasTime = true; }
   else {
     // Três jeitos de dizer a hora: com preposição ("às 9", "às 9h30"), com marca ("9h", "9:30") ou com o período ("9 da noite").
-    const withPrep = /\b(?:as|a|pelas|ate as)\s+(\d{1,2})(?:\s*(?::|h|horas?)\s*(\d{2})?)?\b(?:\s+(?:da |de )?(manha|tarde|noite|madrugada))?/.exec(n);
-    const withMark = /\b(\d{1,2})\s*(?::|h|horas?)\s*(\d{2})?\b(?:\s+(?:da |de )?(manha|tarde|noite|madrugada))?/.exec(n);
+    const withPrep = /\b(?:as|a|pelas|ate as)\s+(\d{1,2})(?:\s*(?::|h|horas?)(?:\s?(\d{2})(?![\d/]|\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))?)?\b(?:\s+(?:da |de )?(manha|tarde|noite|madrugada))?/.exec(n);
+    const withMark = /\b(\d{1,2})\s*(?::|h|horas?)(?:\s?(\d{2})(?![\d/]|\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))?\b(?:\s+(?:da |de )?(manha|tarde|noite|madrugada))?/.exec(n);
     const withPeriod = /\b(\d{1,2})()\s+(?:da |de )?(manha|tarde|noite|madrugada)\b/.exec(n);
     const t = [withPrep, withMark, withPeriod].filter(Boolean).sort((a, b) => a.index - b.index || b[0].length - a[0].length)[0];
     if (t) {
@@ -243,7 +255,68 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     if (at <= new Date(now.getTime() + 30_000)) at = addDays(at, 1, fz); // só a hora ("às 15h") e já passou: amanhã
   }
   if (at.getTime() - now.getTime() > MAX_AHEAD_DAYS * 86400000) return fail('invalido', 'Isso é longe demais (o limite é 2 anos).');
+  // Conflito: sobrou no texto outra data que NÃO é a que foi lida ("amanhã às 19h ... 04/12"): não grava, pergunta qual vale.
+  if (day) {
+    const dayLabel = dayIdx >= 0 ? original.slice(...spans[dayIdx]).replace(/^(?:no|na|em|para|pra|o|a)\s+/i, '').trim() : '';
+    const outra = outraData({ n, original, spans, at, pn, fz, dayLabel });
+    if (outra) return fail('conflito', outra);
+  }
   return { ok: true, at, repeat: null, text: rest };
+}
+
+const SEM_DIA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'];
+/**
+ * Procura, no que sobrou do texto (sem os trechos já lidos), outra data diferente da escolhida. Devolve a pergunta pronta ou null.
+ * Entende dd/mm[/aa[aa]], "dia N de <mês> [de AAAA]", "hoje"/"amanhã"/"depois de amanhã" e dia da semana.
+ */
+function outraData({ n, original, spans, at, pn, fz, dayLabel }) {
+  const mask = n.split('');
+  for (const [a, b] of spans) for (let i = a; i < b && i < mask.length; i++) mask[i] = ' ';
+  const nm = mask.join('');
+  const alvo = partesNoFuso(at, fz);
+  const dm = (p) => `${pad(p.dia)}/${pad(p.mes)}`;
+  const ehData = (t) => /^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?$/.test(t.trim());
+  const ymd = (a, b, c) => ({ ano: a, mes: b, dia: c });
+  const hojeMeiaNoite = inicioDoDia(pn.ano, pn.mes, pn.dia, fz);
+  const achados = []; // { label, parts: { ano, mes, dia }, semana?: number, i, j }
+  // Só vale como conflito a data que está COLADA na expressão de tempo (sem palavras de assunto no meio): "amanhã às 19h 04/12".
+  // Uma data lá no fim do assunto ("amanhã às 9h de pagar o boleto 10/12") faz parte do que se quer lembrar.
+  const colada = (i, j) => spans.some(([a, b]) => {
+    const gap = b <= i ? n.slice(b, i) : a >= j ? n.slice(j, a) : null;
+    return gap !== null && /^(?:[\s,;:.()\-–—]|\b(?:e|tambem|no|na|em|ou|dia|para|pra|so|ate)\b)*$/.test(gap);
+  });
+  let m;
+  const reDm = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g;
+  while ((m = reDm.exec(nm))) {
+    let y = m[3] ? Number(m[3]) : pn.ano; if (y < 100) y += 2000;
+    const mo = Number(m[2]) - 1; const dd = Number(m[1]);
+    if (mo < 0 || mo > 11 || dd < 1 || dd > daysInMonth(y, mo)) continue;
+    if (!m[3] && dayAt(y, mo, dd, fz) < hojeMeiaNoite) y += 1;
+    achados.push({ i: m.index, j: m.index + m[0].length, label: original.slice(m.index, m.index + m[0].length), parts: ymd(y, mo + 1, dd) });
+  }
+  const reMes = new RegExp(`\\b(?:dia )?(\\d{1,2}) de (${MESES_RE})(?: de (\\d{4}))?\\b`, 'g');
+  while ((m = reMes.exec(nm))) {
+    const mo = MESES[m[2]]; const dd = Number(m[1]); let y = m[3] ? Number(m[3]) : pn.ano;
+    if (dd < 1 || dd > daysInMonth(y, mo)) continue;
+    if (!m[3] && dayAt(y, mo, dd, fz) < hojeMeiaNoite) y += 1;
+    achados.push({ i: m.index, j: m.index + m[0].length, label: original.slice(m.index, m.index + m[0].length), parts: ymd(y, mo + 1, dd) });
+  }
+  const palavras = [[/\bdepois de amanha\b/g, 2], [/\bamanha\b(?!\s+(?:de |a )?(?:manha|cedo))/g, 1], [/\bhoje\b/g, 0]];
+  for (const [re, k] of palavras) {
+    while ((m = re.exec(nm))) { const d = somarDias(pn, k); achados.push({ i: m.index, j: m.index + m[0].length, label: original.slice(m.index, m.index + m[0].length), parts: ymd(d.ano, d.mes, d.dia) }); }
+  }
+  const reSem = new RegExp(`\\b(${SEM_DIA.join('|')})(?:-feira)?\\b(?!\\s+(?:vez|via|parte|opcao|chamada|etapa|fase|temporada|rodada|tentativa|edicao|mao|guerra|pessoa))`, 'g');
+  while ((m = reSem.exec(nm))) {
+    const wd = WEEKDAYS[m[1]];
+    const d = somarDias(pn, (wd - pn.semana + 7) % 7);
+    achados.push({ i: m.index, j: m.index + m[0].length, label: original.slice(m.index, m.index + m[0].length), parts: ymd(d.ano, d.mes, d.dia), semana: wd });
+  }
+  const diferente = achados.filter((a) => colada(a.i, a.j)).find((a) => (a.semana !== undefined ? a.semana !== alvo.semana : !(a.parts.ano === alvo.ano && a.parts.mes === alvo.mes && a.parts.dia === alvo.dia)));
+  if (!diferente) return null;
+  const com = (label, parts) => (ehData(label) || /^\d{1,2} de /i.test(label.trim()) ? label.trim() : `${label.trim()} (${dm(parts)})`);
+  const primeira = dayLabel ? com(dayLabel, alvo) : dm(alvo);
+  const segunda = com(diferente.label, diferente.parts);
+  return `Você disse ${primeira} e também ${segunda}: qual vale?`;
 }
 
 /** Remove os trechos já lidos (índices do texto normalizado, que valem no original) e arruma os espaços. */

@@ -449,6 +449,45 @@ eq(await sendOwnerMessage('oi'), false, 'sem Discord configurado: false, sem lan
 configureAlerts({ ownerId: '1', notify: async () => { throw new Error('Discord fora'); } });
 eq(await sendOwnerMessage('oi'), false, 'DM que falha: false, sem lançar');
 
+// ───────────────────────── caso real de 29/11: data absoluta, "19h 04/12", "dia 4 de dezembro" e conflito ─────────────────────────
+console.log('Datas coladas ao horário e conflito de datas');
+r = when('às 19h 04/12/2026 de Lembrete: tem a 1ª Feira Geek');
+eq(r.at, L(2026, 12, 4, 19, 0), '"19h 04/12" é 19:00 do dia 04/12, nunca 19:04');
+eq(r.text, 'de Lembrete: tem a 1ª Feira Geek');
+eq(when('às 19h 04/12').at, L(2026, 12, 4, 19, 0));
+eq(when('dia 04/12/2026 às 19:30 feira').at, L(2026, 12, 4, 19, 30));
+eq(when('às 9:30 de pagar').at, L(2026, 11, 12, 9, 30), 'minutos colados continuam valendo');
+eq(when('às 9h30 de pagar').at, L(2026, 11, 12, 9, 30));
+eq(when('dia 4 de dezembro às 19h feira').at, L(2026, 12, 4, 19, 0));
+eq(when('dia 4 de dezembro às 19h feira').text, 'feira', '"de dezembro" não sobra no texto');
+eq(when('5 de dezembro de 2026 às 14h').at, L(2026, 12, 5, 14, 0));
+eq(when('dia 4 de março às 8h x').at, L(2027, 3, 4, 8, 0), 'mês que já passou: ano que vem');
+eq(when('dia 31 de novembro às 8h').reason, 'invalido');
+// conflito: duas datas diferentes coladas na expressão de tempo
+r = when('amanhã às 19h 04/12/2026 de feira');
+eq([r.ok, r.reason], [false, 'conflito']);
+eq(r.message, 'Você disse amanhã (12/11) e também 04/12/2026: qual vale?');
+eq(when('amanhã às 19h dia 4 de dezembro').message, 'Você disse amanhã (12/11) e também dia 4 de dezembro (04/12): qual vale?');
+eq(when('hoje às 23h na sexta').reason, 'conflito');
+eq(when('04/12 às 19h amanhã').reason, 'conflito', 'a ordem não importa');
+eq(when('sexta às 9h 13/11 x').ok, true, 'sexta é 13/11: é a mesma data, não há conflito');
+eq(when('amanhã às 9h de pagar o boleto 10/12').ok, true, 'data no fim do assunto faz parte do texto, não é conflito');
+eq(when('amanhã às 9h ligar amanhã').ok, true, 'a mesma data repetida não é conflito');
+// o assistente transforma o conflito numa pergunta curta e NÃO grava
+{
+  const stC = createReminderStore({ file: path.join(dir, 'conflito.json'), now: () => NOW.getTime() });
+  eq(parseReminderRequest('me lembra amanhã às 19:00 04/12/2026 de feira geek', NOW).action, 'conflict');
+  const resp = await runReminderRequest({ text: 'me lembra amanhã às 19:00 04/12/2026 de feira geek', store: stC, now: NOW });
+  eq(resp, 'Você disse amanhã (12/11) e também 04/12/2026: qual vale?');
+  eq(stC.list().length, 0, 'conflito não grava nada');
+  const ok1 = await runReminderRequest({ text: 'me lembra às 19h 04/12/2026 de feira geek', store: stC, now: NOW });
+  ok(ok1.includes('04/12') && ok1.includes('19:00'), ok1);
+  eq(stC.list()[0].at, L(2026, 12, 4, 19, 0).toISOString());
+}
+// confirmação sempre com a data absoluta
+eq(describeWhen(L(2026, 11, 11, 18, 0), NOW), 'hoje (11/11) às 18:00');
+eq(describeWhen(L(2026, 11, 12, 19, 0), NOW), 'amanhã (12/11) às 19:00');
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\nOK: lembretes e relatório matinal (${n} verificações)`);
 process.exit(0);
