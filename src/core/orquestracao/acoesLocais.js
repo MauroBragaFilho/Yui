@@ -17,7 +17,7 @@ import { getApprovalManager, LEVELS } from '../security/approvalManager.js';
 import { ROLES } from '../permissions.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { parseReminderRequest } from '../../reminders/assistant.js';
-import { parseWhen, normChars } from '../../reminders/when.js';
+import { parseWhen, normChars, describeWhen } from '../../reminders/when.js';
 import { parseListRequest } from '../../handlers/listAssistant.js';
 import { detectMemoryIntent } from '../../handlers/chatIntents.js';
 
@@ -194,7 +194,7 @@ export function criarExecutor(adapt) {
       const antes = await L().get(p.id);
       if (!dono(antes, u)) return { ok: false, mensagem: `Não achei o lembrete ${p.id}.` };
       await L().reschedule(p.id, p.quando);
-      return { ok: true, dados: { id: p.id, texto: antes.text }, desfazer: { toolId: 'lembrete.alterar', params: { id: p.id, quando: antes.at } } };
+      return { ok: true, dados: { id: p.id, texto: antes.text, quando: p.quando }, desfazer: { toolId: 'lembrete.alterar', params: { id: p.id, quando: antes.at } } };
     },
     async 'lembrete.cancelar'(p, u) {
       const antes = await L().get(p.id);
@@ -267,8 +267,9 @@ export async function verificar(adapt, toolId, params, resultado, userId) {
 }
 
 const FEITO = {
-  'lembrete.criar': (d) => `Feito: lembrete #${d.id} criado ("${d.texto}").`,
-  'lembrete.alterar': (d) => `Feito: lembrete #${d.id} remarcado.`,
+  // sempre com a data absoluta ("amanhã (30/11) às 19:00"): um dia errado fica visível
+  'lembrete.criar': (d, agora) => `Feito: lembrete #${d.id} criado para ${d.quando ? describeWhen(d.quando, new Date(agora)) : 'o horário combinado'} ("${d.texto}").`,
+  'lembrete.alterar': (d, agora) => `Feito: lembrete #${d.id} remarcado${d.quando ? ` para ${describeWhen(d.quando, new Date(agora))}` : ''}.`,
   'lembrete.cancelar': (d) => `Feito: lembrete #${d.id} cancelado ("${d.texto}").`,
   'lembrete.cancelar_todos': (d) => `Feito: apaguei ${d.total} lembrete(s).`,
   'lista.adicionar': (d) => `Feito: anotei ${d.added} item(ns) na lista **${d.lista}** (agora ela tem ${d.total}).`,
@@ -349,7 +350,7 @@ export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes =
     const ok = await verificar(await obterAdapt(), toolId, params, r.resultado, u);
     if (!ok) return { handled: true, text: 'Tentei, mas não consegui confirmar que deu certo. Confira e, se precisar, peça de novo.', decisao: r.decisao, executou: true, verificado: false };
     const def = reg.consultar(toolId);
-    let text = FEITO[toolId](r.resultado.dados);
+    let text = FEITO[toolId](r.resultado.dados, agora());
     if (def.riskClass === 2 && r.resultado.desfazer && !r.ehDesfazer) {
       desfazeres.set(u, { ...r.resultado.desfazer, expira: agora() + JANELA_MS });
       text += ' Se não era isso, diga "desfaz" (vale por 10 min).';

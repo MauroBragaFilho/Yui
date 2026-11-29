@@ -138,8 +138,8 @@ eq(await quando('todo dia às 8h', SP, T2), '2026-11-20T11:00:00.000Z');
   eq(await emFuso(CB, undefined, () => isoDe(nextOccurrence({ kind: 'weekdays', hour: 9, minute: 0 }, iso('2026-11-20T14:00:00Z')))), '2026-11-23T13:00:00.000Z', 'de segunda a sexta: depois de sexta 10h vem segunda');
   eq(await emFuso(CB, undefined, () => isoDe(nextOccurrence({ kind: 'monthly', day: 31, hour: 9, minute: 0 }, iso('2026-11-30T20:00:00Z')))), '2026-12-31T13:00:00.000Z');
 }
-eq(await emTodosOsProcessos(CB, () => describeWhen(iso('2026-11-20T13:00:00Z'), T2)), 'amanhã às 09:00');
-eq(await emTodosOsProcessos(SP, () => describeWhen(iso('2026-11-20T13:00:00Z'), T2)), 'hoje às 10:00');
+eq(await emTodosOsProcessos(CB, () => describeWhen(iso('2026-11-20T13:00:00Z'), T2)), 'amanhã (20/11) às 09:00');
+eq(await emTodosOsProcessos(SP, () => describeWhen(iso('2026-11-20T13:00:00Z'), T2)), 'hoje (20/11) às 10:00');
 eq(await emFuso(CB, undefined, () => describeWhen(iso('2026-11-23T13:00:00Z'), T1)), 'segunda, 23/11 às 09:00');
 eq(await emFuso(CB, undefined, () => describeWhen(iso('2027-01-05T13:00:00Z'), T1)), '05/01/2027 às 09:00');
 eq(await emFuso(CB, undefined, () => isoDe(parseWhen('amanhã às 9h', T1, { fuso: SP }).at)), '2026-11-20T12:00:00.000Z', 'o fuso também pode ser dado na chamada');
@@ -148,7 +148,7 @@ eq(await emFuso(CB, undefined, () => isoDe(parseWhen('amanhã às 9h', T1, { fus
 {
   const store = createReminderStore({ file: path.join(tmp, 'novo-cb.json'), now: () => T1.getTime() });
   const resp = await emFuso(CB, 'UTC', () => runReminderRequest({ text: 'me lembra amanhã às 9h de pagar a conta', store, now: T1 }));
-  ok(/amanhã às 09:00/.test(resp), resp);
+  ok(/amanhã \(20\/11\) às 09:00/.test(resp), resp);
   eq(store.list()[0].at, '2026-11-20T13:00:00.000Z', 'novo lembrete de Cuiabá grava 9h de Cuiabá (13:00Z)');
   const store2 = createReminderStore({ file: path.join(tmp, 'novo-sp.json'), now: () => T1.getTime() });
   await emFuso(undefined, 'UTC', () => runReminderRequest({ text: 'me lembra amanhã às 9h de pagar a conta', store: store2, now: T1 }));
@@ -193,8 +193,8 @@ console.log('4. Lembretes já gravados continuam no mesmo instante depois da tro
 
   // só a ESCRITA da hora na lista muda, porque ela é lida no relógio do dono; o instante é o mesmo
   const lista = (fuso) => emFuso(fuso, undefined, () => formatReminderList(createReminderStore({ file: arquivo }).list(), iso('2026-11-20T10:00:00Z')).split('\n').filter((l) => l.includes('#1')).join(''));
-  ok(/#1\*\* · hoje às 10:00/.test(await lista(SP)), await lista(SP));
-  ok(/#1\*\* · hoje às 09:00/.test(await lista(CB)), await lista(CB));
+  ok(/#1\*\* · hoje \(20\/11\) às 10:00/.test(await lista(SP)), await lista(SP));
+  ok(/#1\*\* · hoje \(20\/11\) às 09:00/.test(await lista(CB)), await lista(CB));
 
   // a mensagem de atraso diz a hora do relógio do dono
   const r2 = { id: 2, text: 'vitamina', at: '2026-11-20T11:00:00.000Z', repeat: null };

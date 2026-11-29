@@ -80,8 +80,8 @@ eq(nextOccurrence({ kind: 'daily', hour: 8, minute: 0 }, L(2026, 11, 11, 8, 0)),
 eq(nextOccurrence({ kind: 'weekdays', hour: 8, minute: 0 }, L(2026, 11, 13, 9, 0)), L(2026, 11, 16, 8, 0), 'sexta depois das 8h: segunda');
 eq(nextOccurrence({ kind: 'monthly', day: 31, hour: 9, minute: 0 }, L(2026, 11, 1, 0, 0)), L(2026, 11, 30, 9, 0), 'dia 31 em mês de 30 dias: último dia');
 // textos
-eq(describeWhen(L(2026, 11, 11, 15, 0), NOW), 'hoje às 15:00');
-eq(describeWhen(L(2026, 11, 12, 9, 5), NOW), 'amanhã às 09:05');
+eq(describeWhen(L(2026, 11, 11, 15, 0), NOW), 'hoje (11/11) às 15:00');
+eq(describeWhen(L(2026, 11, 12, 9, 5), NOW), 'amanhã (12/11) às 09:05');
 eq(describeWhen(L(2026, 11, 13, 10, 0), NOW), 'sexta, 13/11 às 10:00');
 eq(describeWhen(L(2027, 1, 2, 8, 0), NOW), '02/01/2027 às 08:00');
 eq(describeRepeat({ kind: 'weekly', weekday: 1, hour: 9, minute: 0 }), 'toda segunda às 09:00');
@@ -204,7 +204,7 @@ eq(p('resumo do dia').action, 'agenda'); eq(p('o que tenho pra hoje?').action, '
 const s4 = createReminderStore({ file: path.join(dir, 'r4.json'), now: () => clock });
 const run = (t) => runReminderRequest({ text: t, store: s4, now: NOW, report: async () => 'RELATÓRIO' });
 let out = await run('me lembra amanhã às 9h de pagar a conta');
-ok(out.includes('Anotado') && out.includes('amanhã às 09:00') && out.includes('#1'), out);
+ok(out.includes('Anotado') && out.includes('amanhã (12/11) às 09:00') && out.includes('#1'), out);
 await run('me lembra todo dia às 8h de tomar vitamina');
 await run('me lembra em 2 horas de ligar pro João');
 out = await run('meus lembretes');
