@@ -27,7 +27,7 @@ const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { config } = await import('../src/config/index.js');
 assertNotRealDatabaseDir(path.resolve(config.database.dir));
 const { criarServicoLiveAmigos, TEXTOS, minimizarParaProvedor } = await import('../src/core/liveAmigos/servico.js');
-const { criarStoreLiveAmigos, NOME_VINCULOS, NOME_DIARIO, NOME_PERFIS } = await import('../src/core/liveAmigos/store.js');
+const { criarStoreLiveAmigos, NOME_VINCULOS, NOME_DIARIO, NOME_PERFIS, NOME_PASTA_PERFIS, nomeDoArquivoDoPerfil } = await import('../src/core/liveAmigos/store.js');
 const { conferirLiveAmigos, consentimentoVale, ACOES } = await import('../src/core/liveAmigos/camada.js');
 const { reconhecerFrase, FRASES_DE_AMIGO, lerMudancasDePerfil } = await import('../src/core/liveAmigos/frases.js');
 const perfil = await import('../src/core/liveAmigos/perfil.js');
@@ -92,7 +92,11 @@ const motorObserve = () => createPolicyEngine({ env: { YUI_POLICY_MODE: 'observe
 /** Outro serviço (reinício, outra configuração) sobre o MESMO store e a mesma pasta. */
 const servicoCom = (m, envExtra = {}, extra = {}) => criarServicoLiveAmigos({ env: { ...m.env, ...envExtra }, store: m.store, engine: motorObserve(), ehDono, agora, logger: quiet, avisar: async () => true, limparDm: async () => ({ feito: true }), ...extra });
 const processar = (s, codigo, provedor, o = {}) => s.processarMensagem({ codigo, canalId: CANAL, texto: 'oi pessoal, tudo bem?', enviarAoProvedor: provedor.enviar, ...o });
-const todosOsArquivos = (dir) => fs.readdirSync(dir).map((n) => [n, fs.readFileSync(path.join(dir, n), 'utf8')]);
+/** Todos os arquivos da pasta, inclusive os da pasta dos perfis: [nome relativo, texto]. */
+const todosOsArquivos = (dir, pre = '') => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? todosOsArquivos(path.join(dir, e.name), `${pre}${e.name}/`) : [[`${pre}${e.name}`, fs.readFileSync(path.join(dir, e.name), 'utf8')]]));
+/** O arquivo do perfil de um vínculo (um por perfil). */
+const arqPerfil = (dir, codigo) => path.join(dir, NOME_PASTA_PERFIS, `${codigo}.json`);
+const perfisNaPasta = (dir) => (fs.existsSync(path.join(dir, NOME_PASTA_PERFIS)) ? fs.readdirSync(path.join(dir, NOME_PASTA_PERFIS)).sort() : []);
 
 try {
   console.log('Frases, perfil e política (funções puras)');
@@ -409,7 +413,7 @@ try {
     assert.equal(m.store.lerVinculos()[0].consentimento, undefined);
     assert.equal(m.store.lerVinculos()[0].estado, 'suspenso', 'o vínculo fica SUSPENSO (nunca reativa sozinho)');
     assert.equal(m.store.lerPerfis().length, 0);
-    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)) ? lerArquivo(m.dir, NOME_PERFIS).perfis.length : 0, 0);
+    assert.equal(fs.existsSync(arqPerfil(m.dir, codigo)), false, 'o arquivo do perfil sumiu');
     assert.equal(await m.s.perfilParaLive(codigo), null);
     const e = eventos('LIVE_CONSENT_WITHDRAWN').at(-1);
     assert.deepEqual([e.resultado, e.perfil, e.vinculo], ['concluido', 'apagado', codigo]);
@@ -454,7 +458,7 @@ try {
     await clicar(m.s, AMIGO2, ap);
     assert.equal(m.store.lerPerfis().length, 0);
     assert.equal(m.store.lerVinculos().length, 0);
-    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false, 'sem perfil, sem arquivo');
+    assert.deepEqual(perfisNaPasta(m.dir), [], 'sem perfil, sem arquivo');
     const cC = await autorizar(m, AMIGO, CANAL);
     await consentir(m);
     await mudar(m, AMIGO, 'evitar religiao');
@@ -484,57 +488,57 @@ try {
     assert.equal(store2.lerDiario().encerramentos.length, 0);
     assert.equal(eventos('live_amigos.encerramento').length, antes + 1);
   });
-  await test('perfil ilegível: apagado sem ler, copiar nem registrar o conteúdo; auditoria só com o código da falha; preferências desativadas (regras padrão); o resto continua', async () => {
+  await test('perfil ilegível: SÓ aquele arquivo é apagado, sem ler, copiar nem registrar o conteúdo; auditoria só com o código da falha; preferências desativadas (regras padrão); o resto continua', async () => {
     const SEGREDO = 'CONTEUDO-ILEGIVEL-QUE-NAO-PODE-VAZAR-9981';
     const m = montar();
     const codigo = await autorizar(m);
     await consentir(m);
     await mudar(m, AMIGO, 'evitar politica');
-    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), `{ isso nao e json ${SEGREDO}`);
+    fs.writeFileSync(arqPerfil(m.dir, codigo), `{ isso nao e json ${SEGREDO}`);
     folga();
     const ver = await m.s.comando({ userId: AMIGO, texto: 'ver meu perfil da live' });
     assert.match(ver.texto, /estava ilegível e foi apagado \(nada foi copiado\)/);
     assert.match(ver.texto, /este é o padrão/, 'valem as regras padrão: as preferências estão desativadas');
-    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false, 'o arquivo ilegível foi apagado');
-    assert.deepEqual(fs.readdirSync(m.dir).filter((n) => /corrompido|\.bak|\.old/.test(n)), [], 'sem cópia');
+    assert.equal(fs.existsSync(arqPerfil(m.dir, codigo)), false, 'o arquivo ilegível foi apagado');
+    assert.deepEqual(todosOsArquivos(m.dir).map(([n]) => n).filter((n) => /corrompido|\.bak|\.old/.test(n)), [], 'sem cópia');
     const inval = eventos('LIVE_PROFILE_INVALIDATED').filter((e) => e.motivo === 'leitura');
     assert.equal(inval.length, 1);
-    assert.deepEqual([inval[0].falha, inval[0].resultado, inval[0].vinculo], ['LEITURA_PERFIL', 'apagado', codigo]);
+    assert.deepEqual([inval[0].falha, inval[0].resultado, inval[0].vinculo, inval[0].escopo], ['LEITURA_PERFIL', 'apagado', codigo, 'perfil']);
     assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes(SEGREDO), 'o conteúdo ilegível nunca vai para a auditoria');
-    for (const f of fs.readdirSync(m.dir)) assert.ok(!fs.readFileSync(path.join(m.dir, f), 'utf8').includes(SEGREDO), `${f} não guarda o conteúdo`);
+    for (const [nome, texto] of todosOsArquivos(m.dir)) assert.ok(!texto.includes(SEGREDO), `${nome} não guarda o conteúdo`);
     assert.deepEqual(await m.s.perfilParaLive(codigo), { codigo, versao: 0, puxarAssunto: 'pouco', soChamado: false, evitar: [] }, 'a live recebe o padrão, não o que estava no arquivo');
     assert.match((await mudar(m, AMIGO, 'evitar spoilers')).texto, /versão 1/, 'o amigo escolhe de novo e funciona');
     // o portão de processamento também apaga, na leitura do perfil para a live
-    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), `### ${SEGREDO}`);
+    fs.writeFileSync(arqPerfil(m.dir, codigo), `### ${SEGREDO}`);
     relogio += 61_000;
     assert.equal((await m.s.perfilParaLive(codigo)).puxarAssunto, 'pouco');
-    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false);
+    assert.equal(fs.existsSync(arqPerfil(m.dir, codigo)), false);
     // "mudar" e "meus dados" com o arquivo ilegível
-    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), `@@@ ${SEGREDO}`);
+    fs.writeFileSync(arqPerfil(m.dir, codigo), `@@@ ${SEGREDO}`);
     folga();
     assert.match((await m.s.comando({ userId: AMIGO, texto: 'meus dados da live' })).texto, /Perfil: estava ilegível e foi apagado/);
     // a retomada e o encerramento também apagam sem ler
-    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), `%%% ${SEGREDO}`);
+    fs.writeFileSync(arqPerfil(m.dir, codigo), `%%% ${SEGREDO}`);
     await m.s.retomar();
-    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false);
+    assert.equal(fs.existsSync(arqPerfil(m.dir, codigo)), false);
     const m2 = montar();
     const c2 = await autorizar(m2);
     await consentir(m2);
     await mudar(m2, AMIGO, 'evitar politica');
-    fs.writeFileSync(path.join(m2.dir, NOME_PERFIS), '###');
+    fs.writeFileSync(arqPerfil(m2.dir, c2), '###');
     const rev = await m2.s.comando({ userId: OWNER, texto: `revoga o amigo ${c2}` });
     await clicar(m2.s, OWNER, rev);
-    assert.equal(fs.existsSync(path.join(m2.dir, NOME_PERFIS)), false);
+    assert.equal(fs.existsSync(arqPerfil(m2.dir, c2)), false);
     // outra falha de leitura (disco) NÃO é "ilegível": falha fechada, sem apagar nada e sem presumir permissão
     const m3 = montar();
     const c3 = await pronto(m3);
     await mudar(m3, AMIGO, 'evitar politica');
-    const orig = m3.store.lerPerfis.bind(m3.store);
-    m3.store.lerPerfis = () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); };
+    const orig = m3.store.lerPerfisDetalhado.bind(m3.store);
+    m3.store.lerPerfisDetalhado = () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); };
     folga();
     assert.match((await m3.s.comando({ userId: AMIGO, texto: 'ver meu perfil da live' })).texto, /indisponíveis/);
     assert.equal(await m3.s.perfilParaLive(c3), null);
-    m3.store.lerPerfis = orig;
+    m3.store.lerPerfisDetalhado = orig;
     assert.equal(m3.store.lerPerfis().length, 1, 'nada foi apagado por um erro de disco');
   });
   await test('retomada: perfil de vínculo que não existe mais, ou sem aceite, é apagado; o de quem tem aceite fica', async () => {
@@ -549,6 +553,151 @@ try {
     await m.s.retomar();
     assert.deepEqual(m.store.lerPerfis().map((p) => p.codigo), [cA]);
   });
+  await test('um perfil por arquivo: um perfil corrompido (JSON, formato, código trocado, grande demais) não apaga os outros', async () => {
+    const SEGREDO = 'SEGREDO-DO-PERFIL-QUEBRADO-4417';
+    const casos = [
+      ['json inválido', () => `{ nao e json ${SEGREDO}`],
+      ['formato errado', () => JSON.stringify({ versao: 1, perfis: [SEGREDO] })],
+      ['versão errada', () => JSON.stringify({ versao: 99, perfil: { codigo: 'x', nota: SEGREDO } })],
+      ['código trocado', (outro) => JSON.stringify({ versao: 1, perfil: { codigo: outro, puxarAssunto: 'muito', soChamado: false, evitar: [], nota: SEGREDO } })],
+      ['grande demais', () => `{"versao":1,"x":"${SEGREDO}${'a'.repeat(70 * 1024)}"}`],
+    ];
+    for (const [nome, conteudo] of casos) {
+      const m = montar();
+      const cA = await pronto(m, AMIGO, CANAL);
+      const cB = await pronto(m, AMIGO2, CANAL2);
+      await mudar(m, AMIGO, 'evitar politica');
+      await mudar(m, AMIGO2, 'evitar spoilers');
+      const antes = eventos('LIVE_PROFILE_INVALIDATED').length;
+      fs.writeFileSync(arqPerfil(m.dir, cA), conteudo(cB));
+      // o amigo B segue com o perfil dele, e a leitura apaga SÓ o arquivo de A
+      assert.deepEqual((await m.s.perfilParaLive(cB)).evitar, ['spoilers'], `${nome}: o perfil de B continua valendo`);
+      assert.equal(fs.existsSync(arqPerfil(m.dir, cA)), false, `${nome}: só o arquivo de A foi apagado`);
+      assert.equal(fs.existsSync(arqPerfil(m.dir, cB)), true, `${nome}: o arquivo de B ficou`);
+      assert.deepEqual(m.store.lerPerfis().map((p) => p.codigo), [cB]);
+      const novos = eventos('LIVE_PROFILE_INVALIDATED').slice(antes);
+      assert.equal(novos.length, 1, `${nome}: um registro só`);
+      assert.deepEqual([novos[0].vinculo, novos[0].escopo, novos[0].motivo, novos[0].falha, novos[0].resultado], [cA, 'perfil', 'leitura', 'LEITURA_PERFIL', 'apagado']);
+      assert.deepEqual((await m.s.perfilParaLive(cA)).evitar, [], `${nome}: A volta às regras padrão`);
+      folga();
+      const verB = await m.s.comando({ userId: AMIGO2, texto: 'ver meu perfil da live' });
+      assert.doesNotMatch(verB.texto, /ilegível/, `${nome}: B não recebe aviso de perfil ilegível`);
+      assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes(SEGREDO), `${nome}: o conteúdo nunca vai para a auditoria`);
+      for (const [n, texto] of todosOsArquivos(m.dir)) assert.ok(!texto.includes(SEGREDO), `${nome}: ${n} não guarda o conteúdo`);
+    }
+    // o aviso ao próprio amigo quando é o perfil DELE
+    const m = montar();
+    const cA = await pronto(m, AMIGO, CANAL);
+    const cB = await pronto(m, AMIGO2, CANAL2);
+    await mudar(m, AMIGO, 'evitar politica');
+    await mudar(m, AMIGO2, 'evitar spoilers');
+    fs.writeFileSync(arqPerfil(m.dir, cA), '###');
+    folga();
+    assert.match((await m.s.comando({ userId: AMIGO, texto: 'ver meu perfil da live' })).texto, /Seu perfil estava ilegível e foi apagado/);
+    assert.deepEqual(m.store.lerPerfis().map((p) => p.codigo), [cB]);
+    // erro de pasta (a pasta dos perfis virou um arquivo): falha fechada, nada é apagado nem presumido
+    const m4 = montar();
+    const c4 = await pronto(m4);
+    fs.writeFileSync(path.join(m4.dir, NOME_PASTA_PERFIS), 'nao e pasta');
+    assert.throws(() => m4.store.lerPerfis());
+    assert.equal(await m4.s.perfilParaLive(c4), null, 'erro de pasta: nada vale');
+    assert.equal(fs.readFileSync(path.join(m4.dir, NOME_PASTA_PERFIS), 'utf8'), 'nao e pasta', 'nada foi apagado');
+  });
+  await test('nome do arquivo do perfil: só de um código válido (sem path traversal); nomes estranhos na pasta nunca são abertos nem apagados', async () => {
+    assert.equal(nomeDoArquivoDoPerfil('amigo-abcdefghjkmnpqrs'), 'amigo-abcdefghjkmnpqrs.json');
+    for (const ruim of ['../vinculos-live-amigos', '..\\..\\x', 'amigo-abc/../../x', 'amigo-ABCDEFGHJKMNPQRS', 'amigo-abcdefghjkmnpqrs.json', '', null, undefined, 123, 'amigo-abcdefghjkmnpqr', 'amigo-abcdefghjkmnpqrs\0', 'C:\\Windows\\x', '/etc/passwd']) {
+      assert.throws(() => nomeDoArquivoDoPerfil(ruim), (e) => e.code === 'CODIGO_INVALIDO', String(ruim));
+    }
+    const m = montar();
+    const c = await pronto(m);
+    await mudar(m, AMIGO, 'evitar politica');
+    const vinculosAntes = fs.readFileSync(path.join(m.dir, NOME_VINCULOS), 'utf8');
+    assert.throws(() => m.store.gravarPerfil({ codigo: '../vinculos-live-amigos', versao: 1, evitar: [] }), (e) => e.code === 'CODIGO_INVALIDO');
+    assert.throws(() => m.store.apagarPerfil('../vinculos-live-amigos'), (e) => e.code === 'CODIGO_INVALIDO');
+    assert.throws(() => m.store.apagarPerfilIlegivel('..'), (e) => e.code === 'CODIGO_INVALIDO');
+    assert.equal(fs.readFileSync(path.join(m.dir, NOME_VINCULOS), 'utf8'), vinculosAntes, 'o arquivo dos vínculos não foi tocado');
+    assert.deepEqual(perfisNaPasta(m.dir), [`${c}.json`]);
+    // um arquivo de nome fora do formato na pasta: ignorado pela leitura (nem aberto, nem apagado)
+    fs.writeFileSync(path.join(m.dir, NOME_PASTA_PERFIS, 'lixo.json'), '{ nao e perfil');
+    assert.deepEqual(m.store.lerPerfis().map((p) => p.codigo), [c]);
+    assert.ok(fs.existsSync(path.join(m.dir, NOME_PASTA_PERFIS, 'lixo.json')));
+    assert.equal(eventos('LIVE_PROFILE_INVALIDATED').filter((e) => e.vinculo === 'lixo').length, 0);
+  });
+  await test('migração do arquivo único antigo: legível vira um arquivo por perfil e é apagado; ilegível é apagado uma vez, sem cópia', async () => {
+    const m = montar();
+    const cA = await pronto(m, AMIGO, CANAL);
+    const cB = await pronto(m, AMIGO2, CANAL2);
+    const p = (codigo, evitar) => ({ codigo, versao: 3, puxarAssunto: 'padrao', soChamado: false, evitar, atualizadoEm: '2026-11-28T00:00:00.000Z' });
+    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), JSON.stringify({ versao: 1, perfis: [p(cA, ['politica']), p(cB, ['spoilers']), p('../fora-da-pasta', [])] }));
+    const store2 = criarStoreLiveAmigos({ env: m.env });
+    assert.deepEqual(store2.lerPerfis().map((x) => [x.codigo, x.evitar]), [[cA, ['politica']], [cB, ['spoilers']]].sort((a, b) => a[0].localeCompare(b[0])));
+    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false, 'o arquivo antigo foi apagado');
+    assert.deepEqual(perfisNaPasta(m.dir), [`${cA}.json`, `${cB}.json`].sort(), 'o código inválido não virou arquivo');
+    assert.ok(!fs.existsSync(path.join(m.dir, 'fora-da-pasta.json')));
+    assert.deepEqual((await m.s.perfilParaLive(cA)).evitar, ['politica']);
+    assert.equal((await m.s.perfilParaLive(cA)).versao, 3, 'a versão do perfil veio junto');
+    // a exclusão de um vínculo com o arquivo antigo ainda presente: migra antes e apaga só o dele
+    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), JSON.stringify({ versao: 1, perfis: [p(cA, ['religiao'])] }));
+    assert.equal(m.store.apagarPerfil(cA), true);
+    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false);
+    assert.deepEqual(m.store.lerPerfis().map((x) => x.codigo), [cB]);
+    // ilegível: apagado sem cópia, com UM registro (escopo arquivo-antigo); os arquivos novos não são tocados
+    const SEGREDO = 'ANTIGO-ILEGIVEL-3391';
+    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), `{ ${SEGREDO}`);
+    const antes = eventos('LIVE_PROFILE_INVALIDATED').length;
+    assert.deepEqual((await m.s.perfilParaLive(cB)).evitar, ['spoilers'], 'o perfil já migrado continua valendo');
+    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false);
+    await m.s.perfilParaLive(cB);
+    const novos = eventos('LIVE_PROFILE_INVALIDATED').slice(antes);
+    assert.equal(novos.length, 1, 'uma vez só');
+    assert.deepEqual([novos[0].escopo, novos[0].motivo, novos[0].falha, novos[0].resultado, novos[0].vinculo], ['arquivo-antigo', 'leitura', 'LEITURA_PERFIL', 'apagado', undefined]);
+    assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes(SEGREDO));
+    for (const [n, texto] of todosOsArquivos(m.dir)) assert.ok(!texto.includes(SEGREDO), `${n} não guarda o conteúdo`);
+    // formato antigo com estrutura errada também é ilegível
+    fs.writeFileSync(path.join(m.dir, NOME_PERFIS), JSON.stringify({ versao: 1, perfis: 'x' }));
+    assert.equal(m.store.lerPerfisDetalhado().antigo, 'ilegivel');
+    assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false);
+  });
+  await test('exclusão verificada pelo varrer: acha o código, o ID do Discord e o do canal em QUALQUER arquivo da pasta dos perfis (temporários e nomes estranhos inclusive)', async () => {
+    const m = montar();
+    const cA = await pronto(m, AMIGO, CANAL);
+    const cB = await pronto(m, AMIGO2, CANAL2);
+    await mudar(m, AMIGO, 'evitar politica');
+    await mudar(m, AMIGO2, 'evitar spoilers');
+    const pastaP = path.join(m.dir, NOME_PASTA_PERFIS);
+    const vp = (x) => m.store.varrer(x).filter((e) => e !== 'vinculos'); // o vínculo segue existindo aqui: só os perfis interessam
+    assert.ok(vp({ codigo: cA }).includes('perfis'), 'o perfil de A ainda existe');
+    assert.equal(m.store.apagarPerfil(cA), true);
+    assert.equal(m.store.apagarPerfil(cA), false, 'idempotente');
+    assert.deepEqual(vp({ codigo: cA }), []);
+    // um temporário com o código no nome e outro com o ID do canal no conteúdo
+    fs.writeFileSync(path.join(pastaP, `${cA}.json.999.tmp`), '{}');
+    assert.deepEqual(vp({ codigo: cA }), ['temporario']);
+    fs.rmSync(path.join(pastaP, `${cA}.json.999.tmp`));
+    fs.writeFileSync(path.join(pastaP, 'qualquer.json.123.tmp'), `{"x":"${CANAL}"}`);
+    assert.deepEqual(vp({ codigo: cA, discordId: AMIGO, canalId: CANAL }), ['temporario']);
+    fs.rmSync(path.join(pastaP, 'qualquer.json.123.tmp'));
+    // um arquivo de nome estranho com o ID do Discord no conteúdo
+    fs.writeFileSync(path.join(pastaP, 'estranho.json'), `{"x":"${AMIGO}"}`);
+    assert.deepEqual(vp({ codigo: cA, discordId: AMIGO, canalId: CANAL }), ['perfis']);
+    fs.rmSync(path.join(pastaP, 'estranho.json'));
+    // apagarPerfil leva junto o temporário do próprio arquivo
+    fs.writeFileSync(path.join(pastaP, `${cB}.json.555.tmp`), '{}');
+    m.store.apagarPerfil(cB);
+    assert.deepEqual(perfisNaPasta(m.dir), []);
+    assert.deepEqual(vp({ codigo: cB, discordId: AMIGO2, canalId: CANAL2 }), []);
+    // ponta a ponta: "apagar meus dados" com o perfil e um temporário dele: a exclusão só conclui sem sobras
+    const m2 = montar();
+    const c2 = await pronto(m2);
+    await mudar(m2, AMIGO, 'evitar politica');
+    fs.writeFileSync(path.join(m2.dir, NOME_PASTA_PERFIS, `${c2}.json.777.tmp`), `{"x":"${AMIGO}"}`);
+    folga();
+    const ap = await m2.s.comando({ userId: AMIGO, texto: 'apagar meus dados da live' });
+    assert.match((await clicar(m2.s, AMIGO, ap)).texto, /Pronto: seu vínculo e seus dados foram apagados/);
+    assert.deepEqual(m2.store.varrer({ codigo: c2, discordId: AMIGO, canalId: CANAL }), []);
+    assert.deepEqual(perfisNaPasta(m2.dir), []);
+    assert.equal(eventos('LIVE_DATA_DELETION_COMPLETED').at(-1).vinculo, c2);
+  });
   await test('fora de todo backup: o arquivo de perfis não está em nenhuma lista, e o store do bot é recusado', async () => {
     for (const lista of [backup.MEMORY_DATABASES, backup.EXTRA_DATABASES, backup.DATA_FILES]) for (const n of [NOME_PERFIS, NOME_VINCULOS, NOME_DIARIO]) assert.ok(!lista.includes(n), `${n} fora do backup`);
     const dir = fs.mkdtempSync(path.join(isolated.dir, 'bot-'));
@@ -557,13 +706,15 @@ try {
     await autorizar(m);
     await consentir(m);
     await mudar(m, AMIGO, 'evitar politica');
-    const g = fs.readdirSync(m.dir);
-    assert.ok(g.includes(NOME_PERFIS));
-    assert.deepEqual(g.filter((n) => n.endsWith('.tmp')), [], 'sem temporário esquecido');
+    const codigoBk = m.store.lerVinculos()[0].codigo;
+    assert.ok(!fs.readdirSync(m.dir).includes(NOME_PERFIS), 'não existe mais o arquivo único');
+    assert.deepEqual(perfisNaPasta(m.dir), [`${codigoBk}.json`], 'um arquivo por perfil, com o código no nome');
+    assert.deepEqual(todosOsArquivos(m.dir).map(([n]) => n).filter((n) => n.endsWith('.tmp')), [], 'sem temporário esquecido');
+    for (const lista of [backup.MEMORY_DATABASES, backup.EXTRA_DATABASES, backup.DATA_FILES]) assert.ok(!lista.some((n) => n.includes(NOME_PASTA_PERFIS)), 'a pasta dos perfis fora do backup');
   });
   await test('gravação do perfil falha: nada é dado por feito e o perfil antigo continua', async () => {
     let falha = false;
-    const m = montar({ gravar: (f, d) => { if (falha && f.endsWith(NOME_PERFIS)) throw new Error('disco'); fs.writeFileSync(f, JSON.stringify(d)); } });
+    const m = montar({ gravar: (f, d) => { if (falha && f.includes(NOME_PASTA_PERFIS)) throw new Error('disco'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(d)); } });
     const codigo = await autorizar(m);
     await consentir(m);
     await mudar(m, AMIGO, 'evitar politica');
@@ -1157,7 +1308,7 @@ try {
     for (const a of ['acessar_dados', 'informar']) assert.ok(FRASES_DE_AMIGO.has(a));
   });
   await test('backup: nenhum arquivo da live dos amigos entra nas listas do backup (nem a auditoria por códigos leva dado pessoal): excluir já é excluir de tudo', () => {
-    for (const nome of [NOME_PERFIS, NOME_VINCULOS, NOME_DIARIO]) {
+    for (const nome of [NOME_PERFIS, NOME_PASTA_PERFIS, NOME_VINCULOS, NOME_DIARIO]) {
       for (const lista of [backup.MEMORY_DATABASES, backup.EXTRA_DATABASES, backup.DATA_FILES]) assert.ok(!lista.includes(nome));
     }
     const fonte = fs.readFileSync(path.join(RAIZ, 'src/core/memory/backup.js'), 'utf8');

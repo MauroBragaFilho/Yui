@@ -429,17 +429,20 @@ export function criarServicoLiveAmigos({
 
   // ── Etapa 2: consentimento e perfil. Sempre do PRÓPRIO amigo e sobre o PRÓPRIO vínculo (o alvo é quem pede, nunca um ID do texto). ──
   /**
-   * Os perfis guardados. Arquivo ILEGÍVEL: o conteúdo NUNCA é lido, copiado nem registrado: o arquivo inteiro é apagado e a auditoria leva só o código da falha de
-   * leitura (LEITURA_PERFIL); as preferências ficam desativadas (valem as regras padrão) até cada amigo escolher de novo. Outro erro: lança (falha fechada).
+   * Os perfis guardados (um arquivo por perfil). Perfil ILEGÍVEL: o conteúdo NUNCA é lido, copiado nem registrado: SÓ o arquivo daquele perfil é apagado (decisão 4
+   * da revisão da Liz: exclusão individual) e a auditoria leva só o código do vínculo e o da falha de leitura (LEITURA_PERFIL, escopo 'perfil'); as preferências
+   * daquele amigo ficam desativadas (valem as regras padrão) até ele escolher de novo, e os outros perfis seguem valendo. O arquivo único antigo, se ilegível,
+   * é apagado uma vez na migração (escopo 'arquivo-antigo'). Erro de pasta ou de disco: lança (falha fechada).
    * @returns {{ lista: object[], invalidado: boolean }}
    */
   function perfisOuInvalidar(codigo = null) {
-    try { return { lista: dados.lerPerfis(), invalidado: false }; } catch (err) {
-      if (err?.code !== 'ILEGIVEL') throw err;
-      dados.apagarTodosPerfis();
-      registrar('LIVE_PROFILE_INVALIDATED', false, { ...(codigo ? { vinculo: codigo } : {}), motivo: 'leitura', falha: 'LEITURA_PERFIL', escopo: 'arquivo', resultado: 'apagado' });
-      return { lista: [], invalidado: true };
+    const { lista, ilegiveis, antigo } = dados.lerPerfisDetalhado();
+    for (const c of ilegiveis) {
+      dados.apagarPerfilIlegivel(c);
+      registrar('LIVE_PROFILE_INVALIDATED', false, { vinculo: c, motivo: 'leitura', falha: 'LEITURA_PERFIL', escopo: 'perfil', resultado: 'apagado' });
     }
+    if (antigo === 'ilegivel') registrar('LIVE_PROFILE_INVALIDATED', false, { motivo: 'leitura', falha: 'LEITURA_PERFIL', escopo: 'arquivo-antigo', resultado: 'apagado' });
+    return { lista, invalidado: antigo === 'ilegivel' || (codigo !== null && ilegiveis.includes(codigo)) };
   }
   function perfilGuardado(codigo) {
     const { lista, invalidado } = perfisOuInvalidar(codigo);
@@ -667,7 +670,7 @@ export function criarServicoLiveAmigos({
       const antigo = lista.find((p) => p.codigo === extra.codigo);
       versao = (Number(antigo?.versao) || 0) + 1;
       const novo = { codigo: extra.codigo, versao, puxarAssunto: extra.perfil.puxarAssunto, soChamado: extra.perfil.soChamado, evitar: [...extra.perfil.evitar], atualizadoEm: new Date(agora()).toISOString() };
-      dados.gravarPerfis([...lista.filter((p) => p.codigo !== extra.codigo), novo]);
+      dados.gravarPerfil(novo);
     } catch {
       registrar('live_amigos.mudar_perfil', false, { vinculo: extra.codigo, ator: 'amigo', resultado: 'falhou', motivo: 'gravar' });
       return { texto: TEXTOS.falhaGravar };
@@ -791,14 +794,14 @@ export function criarServicoLiveAmigos({
         } catch { pendentes++; }
       }
       // Etapa 2: um perfil sem vínculo ativo COM aceite não vale (sobrou de uma queda no meio da retirada ou do encerramento): é apagado.
-      // Arquivo ilegível: apagado sem ler nem copiar (perfisOuInvalidar), com a auditoria só do código da falha.
+      // Perfil ilegível: só aquele arquivo é apagado, sem ler nem copiar (perfisOuInvalidar), com a auditoria só do código da falha.
       try {
         const vinculos = dados.lerVinculos();
         const validos = new Set(vinculos.filter((v) => v.estado === 'ativo' && v.consentimento).map((v) => v.codigo));
         const { lista } = perfisOuInvalidar();
         const manter = lista.filter((p) => validos.has(p.codigo));
         if (manter.length !== lista.length) {
-          if (manter.length) dados.gravarPerfis(manter); else dados.apagarTodosPerfis();
+          for (const p of lista) if (!validos.has(p.codigo)) dados.apagarPerfil(p.codigo);
           registrar('LIVE_PROFILE_INVALIDATED', false, { motivo: 'sem-vinculo-com-aceite', quantidade: lista.length - manter.length });
         }
       } catch { /* tenta na próxima rodada */ }
