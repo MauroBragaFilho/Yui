@@ -247,16 +247,29 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
 // "errado, ..." está CORRIGINDO esse lembrete: ele é alterado (nunca se cria um segundo). Sem horário novo legível, pergunta "Para quando, então?"
 // e a resposta seguinte altera o mesmo lembrete. O estado é por pessoa e vive na memória do processo (como o desfazer da Fase D).
 export const JANELA_CORRECAO_MS = 10 * 60_000;
-const ultimosLembretes = new Map(); // userId -> { id, em }
-const correcoesPendentes = new Map(); // userId -> { expira }
+// Garantias: só lembrete da MESMA pessoa (o do dono é o sem userId; o de outra pessoa nunca), criado na MESMA conversa (DM x canal; "desconhecido" não prova
+// diferença), de uma vez só (repetição nunca) e ainda no futuro. Mais de um candidato na janela: pergunta qual. "Cancela o lembrete" é o fluxo de cancelamento.
+const ultimosLembretes = new Map(); // userId -> [{ id, texto, em, conv }] (até 5, os da janela)
+const correcoesPendentes = new Map(); // userId -> { expira, id }   ("Para quando, então?")
+const escolhasPendentes = new Map(); // userId -> { expira, ids, bruto }   ("Qual deles?")
+
+/** A conversa de onde veio o pedido: 'dm' (qualquer DM da pessoa), 'guild:<canal>' ou 'desconhecido' (sem canal informado). */
+export function conversaDoPedido({ guildId = null, channelId = null } = {}) {
+  if (guildId) return channelId ? `guild:${channelId}` : 'desconhecido';
+  return channelId ? 'dm' : 'desconhecido';
+}
+const mesmaConversa = (a, b) => a === 'desconhecido' || b === 'desconhecido' || a === b;
 
 /** Guarda o lembrete recém-criado por esta pessoa (só os de uma vez; repetição não entra). */
-export function registrarUltimoLembrete(userId, r, now = new Date()) {
+export function registrarUltimoLembrete(userId, r, now = new Date(), conv = 'desconhecido') {
   if (!userId || !r || r.repeat) return;
-  ultimosLembretes.set(String(userId), { id: r.id, em: new Date(now).getTime() });
-  correcoesPendentes.delete(String(userId));
+  const k = String(userId); const t = new Date(now).getTime();
+  const lista = (ultimosLembretes.get(k) || []).filter((e) => t - e.em <= JANELA_CORRECAO_MS && e.id !== r.id);
+  lista.push({ id: r.id, texto: r.text, em: t, conv: String(conv || 'desconhecido') });
+  ultimosLembretes.set(k, lista.slice(-5));
+  correcoesPendentes.delete(k); escolhasPendentes.delete(k);
 }
-export function limparCorrecoesParaTestes() { ultimosLembretes.clear(); correcoesPendentes.clear(); }
+export function limparCorrecoesParaTestes() { ultimosLembretes.clear(); correcoesPendentes.clear(); escolhasPendentes.clear(); }
 
 const RE_REJEICAO = /\b(?:e|era|eh) (?:para|pra) (?:o lembrete |ele |isso )?ser\b/;
 const RE_RELEVANTE = /lembrete|\bser\b|\bdia\b|\bhora|\d|amanha|hoje|vespera|anterior|segunda|terca|quarta|quinta|sexta|sabado|domingo|antes|evento|depois/;
@@ -272,6 +285,7 @@ function reconhecerCorrecao(bruto, now) {
   else return null;
   rest = rest.replace(/[?!.\s]+$/, '').trim();
   if (!rest || !RE_RELEVANTE.test(rest)) return null;
+  if (/\b(?:cancel\w*|apag\w*|delet\w*|exclu\w*|remov\w*|esquec\w*|desfa\w*)\b/.test(rest)) return null; // "cancela o lembrete" é o fluxo de cancelamento, não correção
   if (tipo !== 'neg' && /\?\s*$/.test(String(bruto))) return null;
   const rejeicao = RE_REJEICAO.test(rest);
   const partes = rest.split(/\s*[,;]\s*|\s+mas\s+|\s+e sim\s+/).map((p) => p.trim()).filter(Boolean);
@@ -288,19 +302,59 @@ function reconhecerCorrecao(bruto, now) {
   return null;
 }
 
+/** Escolhe, entre os candidatos, o que a pessoa apontou: pelo número ("2", "#2", "o lembrete 2") ou por uma palavra do assunto que só um deles tem. */
+function escolherCandidato(bruto, candidatos) {
+  const n = normChars(String(bruto ?? ''));
+  const num = /(?:^|\D)#?(\d{1,6})(?:\D|$)/.exec(n);
+  if (num) return candidatos.find(({ r }) => r.id === Number(num[1])) || null;
+  const porTexto = candidatos.filter(({ r }) => normChars(r.text).split(/\s+/).filter((w) => w.length >= 4).some((w) => n.includes(w)));
+  return porTexto.length === 1 ? porTexto[0] : null;
+}
+
 /**
- * Trata a correção do último lembrete desta pessoa (ou a resposta ao "Para quando, então?"). @returns {string|null} a resposta pronta, ou null (não é correção).
- * `store` é o armazenamento SEM filtro: o dono dos lembretes é conferido aqui.
+ * Trata a correção do último lembrete desta pessoa (ou a resposta ao "Para quando, então?" / "Qual deles?"). @returns {string|null} a resposta pronta, ou null (não é correção).
+ * `store` é o armazenamento SEM filtro: o dono dos lembretes é conferido aqui (`ownerView`: o do dono é o sem userId; o de outra pessoa nunca é tocado).
  */
-function tratarCorrecao({ text, userId, store, now }) {
+function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'desconhecido' }) {
   const t = new Date(now).getTime();
-  const ult = ultimosLembretes.get(userId);
-  const solta = () => { ultimosLembretes.delete(userId); correcoesPendentes.delete(userId); return null; };
-  if (!ult || t - ult.em > JANELA_CORRECAO_MS) return solta();
-  const r = store.get?.(ult.id);
-  if (!r || (r.userId && String(r.userId) !== userId) || r.repeat || Date.parse(r.at) <= t) return solta();
+  const solta = () => { ultimosLembretes.delete(userId); correcoesPendentes.delete(userId); escolhasPendentes.delete(userId); return null; };
+  const meu = (r) => (ownerView ? !r.userId : String(r.userId ?? '') === userId);
+  const candidatos = [];
+  for (const e of ultimosLembretes.get(userId) || []) {
+    if (t - e.em > JANELA_CORRECAO_MS) continue;
+    const r = store.get?.(e.id);
+    if (r && r.text === e.texto && meu(r) && !r.repeat && Date.parse(r.at) > t) candidatos.push({ e, r });
+  }
+  if (!candidatos.length) return solta();
+  ultimosLembretes.set(userId, candidatos.map((c) => c.e));
+  const daConversa = candidatos.filter(({ e }) => mesmaConversa(e.conv, conv));
+  if (!daConversa.length) return null; // criado em outra conversa: não é desta
   const bruto = String(text ?? '').trim();
   if (!bruto || bruto.length > 300) return null;
+  const pedido = parseReminderRequest(bruto, now);
+  if (pedido && ['cancel', 'snooze', 'list', 'resend', 'discard', 'agenda'].includes(pedido.action)) return null; // comando explícito: fluxo normal
+
+  let alvo = null; let brutoEfetivo = bruto;
+  const esc = escolhasPendentes.get(userId);
+  if (esc) {
+    escolhasPendentes.delete(userId);
+    if (t <= esc.expira) {
+      const escolhido = escolherCandidato(bruto, daConversa.filter(({ r }) => esc.ids.includes(r.id)));
+      if (escolhido) { alvo = escolhido; brutoEfetivo = esc.bruto; }
+      else if (/^(?:nenhum|nao|deixa|deixa pra la|esquece|melhor nao)[\s.!]*$/.test(normChars(bruto).trim())) return 'Ok, deixei os lembretes como estavam.';
+    }
+  }
+  const pend = correcoesPendentes.get(userId);
+  if (!alvo && pend) alvo = daConversa.find(({ r }) => r.id === pend.id) || null;
+  if (!alvo) {
+    if (daConversa.length === 1) alvo = daConversa[0];
+    else {
+      if (!reconhecerCorrecao(bruto, now)) return null;
+      escolhasPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, ids: daConversa.map(({ r }) => r.id), bruto });
+      return `Você criou mais de um lembrete nos últimos 10 minutos. Qual devo corrigir? Responda com o número:\n${daConversa.map(({ r }) => `- #${r.id} (${r.text}) — ${describeWhen(r.at, now)}`).join('\n')}`;
+    }
+  }
+  const r = alvo.r;
 
   const aplicar = (w) => {
     const fz = fusoDoDono();
@@ -311,35 +365,34 @@ function tratarCorrecao({ text, userId, store, now }) {
       at = instanteNoFuso(dia.ano, dia.mes, dia.dia, hora.hora, hora.minuto, fz);
     }
     if (at.getTime() <= t) {
-      correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS });
+      correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
       return `Esse horário (${describeWhen(at, now)}) já passou. Para quando devo remarcar o lembrete #${r.id}?`;
     }
     const upd = store.reschedule(r.id, at);
     if (!upd) return solta();
     correcoesPendentes.delete(userId);
-    ultimosLembretes.set(userId, { id: r.id, em: t });
+    ultimosLembretes.set(userId, [...(ultimosLembretes.get(userId) || []).filter((e) => e.id !== r.id), { ...alvo.e, em: t }]);
     return `Corrigido! O lembrete #${upd.id} (${upd.text}) agora avisa **${describeWhen(upd.at, now)}**. Não criei outro.`;
   };
 
-  const pend = correcoesPendentes.get(userId);
-  if (pend) {
+  if (pend && pend.id === r.id) {
     correcoesPendentes.delete(userId);
     if (t > pend.expira) return null;
     if (/^(?:nao|deixa|deixa pra la|esquece|melhor nao|cancela)[\s.!]*$/.test(normChars(bruto).trim())) return `Ok, deixei o lembrete #${r.id} como estava.`;
-    if (parseReminderRequest(bruto, now)) return null; // é um pedido novo: segue o fluxo
+    if (pedido) return null; // é um pedido novo: segue o fluxo
     if (!reconhecerCorrecao(bruto, now)) { // resposta direta ("dia 4 às 19h"); uma nova frase de correção segue abaixo
       const w = parseWhen(bruto, now);
       if (w.ok) return aplicar(w);
-      if (w.reason === 'conflito') { correcoesPendentes.set(userId, { expira: pend.expira }); return w.message; }
+      if (w.reason === 'conflito') { correcoesPendentes.set(userId, { expira: pend.expira, id: r.id }); return w.message; }
       return null;
     }
   }
-  const c = reconhecerCorrecao(bruto, now);
+  const c = reconhecerCorrecao(brutoEfetivo, now);
   if (!c) return null;
-  if (c.conflito) { correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS }); return c.conflito; }
-  if (c.passado) { correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS }); return `${c.passado} Para quando devo remarcar o lembrete #${r.id}?`; }
+  if (c.conflito) { correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id }); return c.conflito; }
+  if (c.passado) { correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id }); return `${c.passado} Para quando devo remarcar o lembrete #${r.id}?`; }
   if (!c.w) {
-    correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS });
+    correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
     return `Para quando, então? Diga o dia e a hora do lembrete #${r.id} (${r.text}); por exemplo: “04/12 às 19h”.`;
   }
   return aplicar(c.w);
@@ -584,7 +637,8 @@ export async function routeReminders(pedido = {}, deps = {}) {
   const ownerView = Boolean(owner(String(userId)));
   if (!ownerView && String(env?.YUI_REMINDERS_ALL_USERS ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   // Correção do último lembrete (nos 10 min seguintes): "não é para ser amanhã", "muda para as 19h": altera o MESMO lembrete, não cria outro.
-  const corrigido = tratarCorrecao({ text, userId: String(userId), store: store || defaultStore(), now });
+  const conv = conversaDoPedido({ guildId, channelId });
+  const corrigido = tratarCorrecao({ text, userId: String(userId), store: store || defaultStore(), now, ownerView, conv });
   if (corrigido !== null) return { handled: true, text: corrigido, researched: true };
   // Fase 4 (YUI_GOOGLE_ESCRITA=ativo, padrão off): "coloca na agenda..." do DONO vira proposta de evento no Google com confirmação vinculada. Desligada, nada é
   // carregado e o fluxo é o de sempre. Sem a escrita liberada (escopo), o pedido de agenda segue para os lembretes e ganha a nota.
@@ -595,7 +649,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
     if (g?.handled) return { handled: true, text: String(g.text ?? ''), researched: true };
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }
-  const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo, onCriado: (r) => registrarUltimoLembrete(String(userId), r, now) });
+  const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo, onCriado: (r) => registrarUltimoLembrete(String(userId), r, now, conv) });
   // Fase B: o pedido de lembrete do DONO também entra na observação do interpretador (só registra; YUI_INTERPRETADOR=observar). Nunca atrasa nem lança.
   if (reply !== null && ownerView) observarLembrete(String(text ?? ''), String(userId), env);
   return reply === null ? { handled: false } : { handled: true, text: notaDoGoogle ? `${reply}\n${notaDoGoogle}` : reply, researched: true };

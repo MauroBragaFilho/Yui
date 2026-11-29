@@ -189,7 +189,7 @@ export function criarExecutor(adapt) {
     async 'lembrete.criar'(p, u) {
       // O lembrete do DONO fica sem userId (a mesma convenção da pré-rota): com o id dele, "meus lembretes" e "cancela o lembrete N" na visão do dono não o enxergavam.
       const r = await L().add({ text: p.texto, at: p.quando, repeat: p.repete ? JSON.parse(p.repete) : null, userId: isOwnerId(u) ? null : u });
-      try { registrarUltimoLembrete(u, r); } catch { /* só habilita a correção por conversa */ }
+      try { registrarUltimoLembrete(u, r, new Date(), 'dm'); } catch { /* só habilita a correção por conversa */ }
       return { ok: true, dados: { id: r.id, texto: r.text, quando: r.at }, desfazer: { toolId: 'lembrete.cancelar', params: { id: r.id } } };
     },
     async 'lembrete.alterar'(p, u) {

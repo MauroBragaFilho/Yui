@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parseWhen, nextOccurrence, describeWhen, describeRepeat, normChars } from '../src/reminders/when.js';
 import { createReminderStore, ReminderError, REMINDER_LIMITS } from '../src/reminders/store.js';
 import { runDueReminders, formatReminderMessage } from '../src/reminders/runner.js';
-import { reminderTextFromTool, parseReminderRequest, runReminderRequest, routeReminders, formatReminderList, prepararCriarLembrete, lerRelacao, limparAncorasParaTestes } from '../src/reminders/assistant.js';
+import { reminderTextFromTool, parseReminderRequest, runReminderRequest, routeReminders, formatReminderList, prepararCriarLembrete, lerRelacao, limparAncorasParaTestes, registrarUltimoLembrete } from '../src/reminders/assistant.js';
 import { buildMorningReport, composeMorningReport, morningSchedule, shouldCatchUp, sendMorningReport, readLastMorning, markMorningSent, dateTitle } from '../src/reminders/morning.js';
 import { splitForDiscord, sendOwnerMessage, configureAlerts } from '../src/core/alerts.js';
 
@@ -658,6 +658,99 @@ console.log('Correção do último lembrete');
   ok(o.text.startsWith('Para quando'), o.text);
   o = await diz(DONO, 'deixa', em(33));
   ok(o.text.includes('como estava'), o.text);
+}
+
+// ───────────────────────── garantias da correção: mesma pessoa, mesma conversa, um candidato só, nunca recorrente, cancelar é outro fluxo ─────────────────────
+console.log('Garantias da correção do último lembrete');
+{
+  const { limparCorrecoesParaTestes } = await import('../src/reminders/assistant.js');
+  const DONO = '111111111111111111'; const OUTRO = '222222222222222222';
+  const novo = (nome) => {
+    limparCorrecoesParaTestes();
+    const st = createReminderStore({ file: path.join(dir, `garantia-${nome}.json`), now: () => NOW.getTime() });
+    const dm = { guildId: null, channelId: '900' }; const canal = { guildId: 'g1', channelId: 'c9' };
+    const diz = (userId, text, min = 0, conv = dm) => routeReminders({ text, userId, ...conv }, { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: new Date(NOW.getTime() + min * 60_000), isOwner: (id) => id === DONO });
+    return { st, diz, dm, canal };
+  };
+  // 1) só a MESMA pessoa: cada um corrige o PRÓPRIO; o de outra pessoa nunca é tocado
+  {
+    const { st, diz } = novo('pessoa');
+    await diz(OUTRO, 'me lembra amanhã às 9h de levar o cachorro');
+    await diz(DONO, 'me lembra amanhã às 10h de pagar a conta', 1);
+    eq(st.list().length, 2);
+    let o = await diz(DONO, 'não, é dia 20', 2);
+    ok(o.text.includes('Corrigido') && o.text.includes('pagar a conta'), o.text);
+    eq(st.list().find((x) => x.text === 'levar o cachorro').at, L(2026, 11, 12, 9, 0).toISOString(), 'o lembrete da outra pessoa ficou como estava');
+    o = await diz(OUTRO, 'muda para as 21h', 3);
+    ok(o.text.includes('Corrigido') && o.text.includes('levar o cachorro'), o.text);
+    eq(st.list().find((x) => x.text === 'pagar a conta').at, L(2026, 11, 20, 10, 0).toISOString(), 'e o do dono também');
+    // um id de OUTRA pessoa que foi parar na lista do dono (ou um lembrete criado para outro) nunca é alterado
+    const alheio = st.add({ text: 'recado do dono para o outro', at: L(2026, 12, 1, 9, 0), userId: OUTRO, from: 'o dono', fromOwner: true });
+    registrarUltimoLembrete(DONO, alheio, new Date(NOW.getTime() + 4 * 60_000));
+    o = await diz(DONO, 'não, é dia 20', 5);
+    ok(!(o.text || '').includes('recado'), 'não corrige o lembrete de outra pessoa');
+    eq(st.get(alheio.id).at, L(2026, 12, 1, 9, 0).toISOString());
+  }
+  // 2) só a MESMA conversa: criado na DM, corrigir pelo canal do servidor não vale (e o inverso)
+  {
+    const { st, diz, dm, canal } = novo('canal');
+    await diz(DONO, 'me lembra amanhã às 10h de pagar a conta', 0, dm);
+    let o = await diz(DONO, 'muda para as 21h', 1, canal);
+    eq(o.handled, false, 'outra conversa: não é correção'); eq(st.list()[0].at, L(2026, 11, 12, 10, 0).toISOString());
+    o = await diz(DONO, 'muda para as 21h', 2, dm);
+    ok(o.text.includes('Corrigido'), o.text); eq(st.list()[0].at, L(2026, 11, 12, 21, 0).toISOString());
+    await diz(DONO, 'me lembra amanhã às 8h de ligar para a mãe', 3, canal);
+    o = await diz(DONO, 'muda para as 7h', 4, dm); ok(!o.text.includes('mãe'), 'criado no canal, corrigido na DM: o do canal não vale (só o da DM)'); eq(st.list().find((x) => x.text.includes('mãe')).at, L(2026, 11, 12, 8, 0).toISOString());
+  }
+  // 3) mais de um candidato na janela: pergunta qual; só altera depois da resposta (número ou assunto)
+  {
+    const { st, diz } = novo('varios');
+    await diz(DONO, 'me lembra amanhã às 10h de pagar a conta');
+    await diz(DONO, 'me lembra amanhã às 11h de feira geek', 1);
+    let o = await diz(DONO, 'não, é dia 20', 2);
+    ok(o.handled && /Qual devo corrigir/.test(o.text) && o.text.includes('#1') && o.text.includes('#2'), o.text);
+    eq(st.list().map((x) => x.at), [L(2026, 11, 12, 10, 0).toISOString(), L(2026, 11, 12, 11, 0).toISOString()], 'nada muda antes da resposta');
+    o = await diz(DONO, 'o 2', 3);
+    ok(o.text.includes('Corrigido') && o.text.includes('feira geek'), o.text);
+    eq(st.list().map((x) => x.at), [L(2026, 11, 12, 10, 0).toISOString(), L(2026, 11, 20, 11, 0).toISOString()], 'só o escolhido mudou (a hora dele foi mantida)');
+    // agora o primeiro fica fora da pergunta? não: continuam os dois candidatos; resposta por assunto
+    o = await diz(DONO, 'muda para as 19h', 4);
+    ok(/Qual devo corrigir/.test(o.text), o.text);
+    o = await diz(DONO, 'o da conta', 5);
+    ok(o.text.includes('Corrigido') && o.text.includes('pagar a conta') && o.text.includes('19:00'), o.text);
+    // resposta que não escolhe ninguém: nada muda
+    o = await diz(DONO, 'muda para as 8h', 6); ok(/Qual devo corrigir/.test(o.text), o.text);
+    o = await diz(DONO, 'nenhum', 7); ok(/como estavam/.test(o.text), o.text);
+    eq(st.list().map((x) => x.at), [L(2026, 11, 12, 19, 0).toISOString(), L(2026, 11, 20, 11, 0).toISOString()]);
+  }
+  // 4) recorrente nunca é alterado por correção
+  {
+    const { st, diz } = novo('recorrente');
+    await diz(DONO, 'me lembra todo dia às 8h de tomar água');
+    eq(st.list().length, 1); const antes = JSON.stringify(st.list());
+    const o = await diz(DONO, 'muda para as 9h', 1);
+    eq(o.handled, false, 'repetição não é corrigida por conversa'); eq(JSON.stringify(st.list()), antes);
+    await diz(DONO, 'me lembra amanhã às 10h de pagar a conta', 2);
+    const o2 = await diz(DONO, 'muda para as 21h', 3);
+    ok(o2.text.includes('pagar a conta'), 'com um lembrete de uma vez e um recorrente, o alvo é o de uma vez: ' + o2.text);
+    eq(st.list().find((x) => x.repeat).repeat.hour, 8, 'o recorrente continua às 8h');
+  }
+  // 5) "cancela o lembrete" explícito segue o fluxo de cancelamento (não é correção)
+  {
+    const { st, diz } = novo('cancelar');
+    await diz(DONO, 'me lembra amanhã às 10h de pagar a conta');
+    let o = await diz(DONO, 'não, cancela o lembrete 1', 1);
+    ok(!/Corrigido|Para quando/.test(o.text || ''), 'com "não," na frente também não vira correção: ' + o.text);
+    eq(st.list().length, 1, 'e nada foi alterado');
+    o = await diz(DONO, 'cancela o lembrete 1', 2);
+    ok(/Cancelei/.test(o.text || ''), o.text);
+    eq(st.list().length, 0);
+    await diz(DONO, 'me lembra amanhã às 10h de beber água', 2);
+    o = await diz(DONO, 'cancela o lembrete', 3);
+    ok(!/Corrigido|Para quando/.test(o.text || ''), 'sem número também não vira correção: ' + o.text);
+    o = await diz(DONO, 'cancela o lembrete 2', 4);
+    ok(/Cancelei/.test(o.text || ''), o.text); eq(st.list().length, 0);
+  }
 }
 
 fs.rmSync(dir, { recursive: true, force: true });
