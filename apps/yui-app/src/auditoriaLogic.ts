@@ -170,6 +170,24 @@ const EXATOS: Record<string, Vista> = {
   'google.reauth.start': v('Reautorização do Google iniciada', 'lock'),
   'google.reauth.ok': v('Google reautorizado', 'lock', 'good'),
   'google.reauth.fail': v('Reautorização do Google não concluída', 'lock', 'bad'),
+  // Yui Desktop v1 (aparelho, token, chat e telas)
+  'desktop.parear.pedido': v('Pedido de pareamento do Yui Desktop', 'computer'),
+  'desktop.parear.entregue': v('Yui Desktop pareado (credencial entregue)', 'computer', 'good'),
+  'desktop.parear.freio': v('Pedidos de pareamento freados', 'computer', 'bad'),
+  'desktop.token.renovado': v('Credencial do Yui Desktop renovada', 'lock'),
+  'desktop.token.reutilizado': v('Credencial do Yui Desktop reutilizada: aparelho revogado', 'lock', 'bad'),
+  'desktop.aparelho.revogado': v('Aparelho do Yui Desktop revogado', 'lock', 'bad'),
+  'desktop.negado': v('Pedido do Yui Desktop negado', 'lock', 'bad'),
+  'desktop.chat': v('Conversa pelo Yui Desktop', 'chat_bubble'),
+  'desktop.resumo': v('Central do Yui Desktop lida', 'computer'),
+  'desktop.aprovacoes': v('Aprovações vistas no Yui Desktop', 'computer'),
+  'desktop.aprovacoes.recusar': v('Pedido recusado pelo Yui Desktop', 'computer'),
+  'desktop.lembretes.listar': v('Lembretes vistos no Yui Desktop', 'alarm'),
+  'desktop.lembretes.criar': v('Lembrete criado pelo Yui Desktop', 'alarm'),
+  'desktop.lembretes.apagar': v('Lembrete apagado pelo Yui Desktop', 'delete'),
+  'desktop.lembretes.adiar': v('Lembrete adiado pelo Yui Desktop', 'alarm'),
+  'desktop.memoria.listar': v('Memória vista no Yui Desktop', 'psychology'),
+  'desktop.memoria.apagar': v('Lembrança apagada pelo Yui Desktop', 'delete'),
 };
 
 /** Grupos pelo prefixo, para eventos que não estão no dicionário (antigos ou novos): o mais específico primeiro. */
