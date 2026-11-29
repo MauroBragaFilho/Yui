@@ -71,7 +71,7 @@ export const MENSAGENS = {
 /** Nome do aparelho seguro para a DM: só letras, números, espaço e . _ ' + - (sem markdown nem menções). */
 export function nomeDoAparelho(bruto) {
   if (typeof bruto !== 'string' || bruto.length > 60) return null;
-  const n = bruto.normalize('NFC').replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ._'+-]/gu, '').replace(/\.+(?=\p{L})/gu, ' ').replace(/ {2,}/g, ' ').trim();
+  const n = bruto.normalize('NFC').replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ._'+-]/gu, '').replace(/\.+(?=\p{L})/gu, ' ').replace(/ {2,}/g, ' ').trim(); // ponto seguido de letra viraria link (a.com): vira espaço
   return n || null;
 }
 
@@ -286,6 +286,7 @@ export function criarAparelhos({
       return erroDesktop(401, 'renovacao-reutilizada', MENSAGENS['renovacao-reutilizada'], { falhou: true });
     }
     r.usadaEm = agora();
+    for (const [hh, ac] of Object.entries(dados.acessos)) if (ac.aparelhoId === aparelho.id) delete dados.acessos[hh]; // o acesso novo passa a ser o único válido
     const tokens = emitirTokens(aparelho);
     gravar();
     auditar('desktop.token.renovado', { aparelhoId: aparelho.id, resultado: 'ok' });

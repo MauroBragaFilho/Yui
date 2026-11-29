@@ -549,5 +549,19 @@ await test('DM de pareamento: o nome do aparelho não forma link (ponto seguido 
   assert.ok(!/\.\p{L}/u.test(nomeDoAparelho('x.y.z.example.org')));
 });
 
+await test('renovação: apaga os tokens de ACESSO anteriores do aparelho (só o acesso novo vale)', async () => {
+  const x = await abrir();
+  const p = await x.parear('Giro');
+  assert.equal((await x.http('GET', '/v1/desktop/nada', { token: p.tokens.acesso })).status, 404);
+  T += MIN;
+  const r = await x.http('POST', '/v1/desktop/token', { corpo: { renovacao: p.tokens.renovacao } });
+  assert.equal(r.status, 200);
+  assert.equal((await x.http('GET', '/v1/desktop/nada', { token: p.tokens.acesso })).status, 401, 'o acesso anterior (ainda dentro dos 15 min) deixou de valer');
+  assert.equal((await x.http('GET', '/v1/desktop/nada', { token: r.json.acesso })).status, 404, 'o novo vale');
+  const arq = JSON.parse(fs.readFileSync(x.arquivo, 'utf8'));
+  assert.equal(Object.values(arq.acessos).filter((a) => a.aparelhoId === p.tokens.aparelhoId).length, 1, 'um acesso só por aparelho');
+  await x.fechar();
+});
+
 await s.fechar();
 console.log(`\n${passed} testes passaram.`);
