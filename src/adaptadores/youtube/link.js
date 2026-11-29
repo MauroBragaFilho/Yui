@@ -1,4 +1,4 @@
-// O LINK DA LIVE e QUEM PODE MANDÁ-LO (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7.1 e §7.4; docs/CANAIS_NOVOS.md §3). PURO, sem rede.
+// O LINK DA LIVE e QUEM PODE MANDÁ-LO (docs/arquitetura/PROPOSTA_CEREBRO_UNICO_YUI.md §7.1 e §7.4; docs/arquitetura/CANAIS_NOVOS.md §3). PURO, sem rede.
 //
 // Só o dono manda o link, e só pelo Discord ou pelo app. O chat da própria live nunca manda (nem quando a mensagem é do dono: todo mundo ali é público).
 // O programa do PC também fica de fora desta etapa ("só por Discord ou app").

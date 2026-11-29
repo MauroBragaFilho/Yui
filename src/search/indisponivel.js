@@ -1,4 +1,4 @@
-// A PESQUISA TEMPORARIAMENTE INDISPONÍVEL (etapa 8, rodada depois da revisão da Liz, §12 do docs/RELATORIO_ETAPA8_PRE_PILOTO.md).
+// A PESQUISA TEMPORARIAMENTE INDISPONÍVEL (etapa 8, rodada depois da revisão da Liz, §12 do docs/relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md).
 //
 // Regra da Liz: nenhuma busca externa começa sem um dono (a trava do arquivo da cota por hora) e sem o registro persistente da operação (a cota
 // em disco e o diário da retomada). Quando uma dessas condições falta, a busca NÃO sai: a Yui continua conversando e, no lugar da pesquisa, avisa

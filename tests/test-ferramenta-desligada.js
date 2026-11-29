@@ -1,4 +1,4 @@
-// Ferramenta DESLIGADA no servidor vale em TODOS os caminhos (item 1 do plano das lacunas do painel, docs/PLANO_LACUNAS_PAINEL.md, 26/11/2026).
+// Ferramenta DESLIGADA no servidor vale em TODOS os caminhos (item 1 do plano das lacunas do painel, docs/fases/PLANO_LACUNAS_PAINEL.md, 26/11/2026).
 // Antes o painel dizia "desligada" e a função continuava: o /yui-imagem e a pré-rota de GTA (Porta G) não conferiam o interruptor, nem os outros
 // comandos de barra, o "+yui musica", a Porta T dos lembretes (na conversa e no /yui) e o atalho da música do status.
 //  A. o módulo puro src/handlers/ferramentaDesligada.js: a frase (a mesma do despachante), só em servidor, comando -> ferramenta e lembretes;

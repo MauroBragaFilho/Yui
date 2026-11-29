@@ -1,4 +1,4 @@
-// Lembretes, relatório matinal e limpeza da memória no YuiCerebro (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §2).
+// Lembretes, relatório matinal e limpeza da memória no YuiCerebro (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §2).
 //
 // O cérebro é o dono do lembretes.json (e das listas que o relatório lê). O aviso sai pelo canal: o cérebro pede ao bot a ação
 // `discord.dm.send`. Regras da entrega pelo canal:

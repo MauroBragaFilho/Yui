@@ -1,4 +1,4 @@
-// Prompt de sistema da conversa do Discord (etapa 5, docs/ETAPA3_DONOS_E_CONTRATO.md §8): as partes PURAS que o bot (processo único,
+// Prompt de sistema da conversa do Discord (etapa 5, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §8): as partes PURAS que o bot (processo único,
 // handlers/llmHandler.js generateResponse e buildToolsDefinition) e o cérebro (chat.turn, src/cerebro/conversa.js) montam do MESMO jeito.
 //
 // Por que aqui: com o cérebro separado (YUI_CEREBRO_EXTERNO=true) quem monta o prompt da conversa é o cérebro (persona, memória, histórico e a

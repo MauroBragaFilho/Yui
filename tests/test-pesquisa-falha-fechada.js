@@ -1,4 +1,4 @@
-// Etapa 8, rodada depois da revisão da Liz (§12 do docs/RELATORIO_ETAPA8_PRE_PILOTO.md), num processo só, com IA, busca (o "buscador" é o fetch) e Discord falsos:
+// Etapa 8, rodada depois da revisão da Liz (§12 do docs/relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md), num processo só, com IA, busca (o "buscador" é o fetch) e Discord falsos:
 //
 //  A. FALHAR FECHADO NA PESQUISA PÚBLICA TAMBÉM (item 2): nenhuma pesquisa externa começa sem o registro persistente (a marca do diário e a cota em disco) e sem o
 //     dono da cota (a trava; item 1). Em cada caminho (a pesquisa da fila `research.turn`, o ramo antigo `YUI_RESEARCH_ENABLED=false`, o `/yui` = `chat.yui` e a busca

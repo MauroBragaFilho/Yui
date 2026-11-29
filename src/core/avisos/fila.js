@@ -1,4 +1,4 @@
-// AVISOS NA HORA CERTA, modo LIGAR (Fase 3, parte 3A; docs/DESENHO_FASE3_YUI_PERSONAL_AI.md §2): a FILA DURÁVEL e a descarga.
+// AVISOS NA HORA CERTA, modo LIGAR (Fase 3, parte 3A; docs/fases/DESENHO_FASE3_YUI_PERSONAL_AI.md §2): a FILA DURÁVEL e a descarga.
 //
 // DONO ÚNICO: o arquivo <DATABASE_DIR>/avisos-fila.json é do CÉREBRO (ou do processo único). O bot separado nunca o abre: ele entrega o aviso
 // ao cérebro pelo método `avisos.entregar` (filtro remoto, mais abaixo).

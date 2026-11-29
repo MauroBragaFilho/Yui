@@ -1,4 +1,4 @@
-// Os COMENTÁRIOS fora da fila no CÉREBRO (etapa 7, docs/RELATORIO_ETAPA7_COMENTARIOS.md; contrato em docs/ETAPA3_DONOS_E_CONTRATO.md §10).
+// Os COMENTÁRIOS fora da fila no CÉREBRO (etapa 7, docs/relatorios/RELATORIO_ETAPA7_COMENTARIOS.md; contrato em docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §10).
 //
 // O que é: o comentário curto (até 15 palavras) que a Yui escreve embaixo do embed dos comandos manuais /steam_jogo e /converter_moeda. Até a
 // etapa 6, com o cérebro separado, ele ainda saía da cadeia de IA do PRÓPRIO bot (o último uso da IA pelo bot nesses comandos). Agora vem daqui:

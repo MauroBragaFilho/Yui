@@ -1,4 +1,4 @@
-// Voz unificada, lado do BOT (Fase 1, desenho em docs/DESENHO_FASE1_YUI_PERSONAL_AI.md, parecer da Liz).
+// Voz unificada, lado do BOT (Fase 1, desenho em docs/fases/DESENHO_FASE1_YUI_PERSONAL_AI.md, parecer da Liz).
 //
 // Toda a lógica nova da voz mora AQUI para o voiceHandler.js e o llmHandler.js (arquivos enormes) mudarem pouco: eles só chamam
 // este módulo atrás de YUI_VOZ_UNIFICADA. Com a chave desligada nada daqui roda e o comportamento é o de sempre.

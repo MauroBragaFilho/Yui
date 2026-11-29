@@ -1,4 +1,4 @@
-// Etapa 4: OPERAÇÃO DOS DOIS PROCESSOS (docs/RELATORIO_ETAPA4_OPERACAO.md).
+// Etapa 4: OPERAÇÃO DOS DOIS PROCESSOS (docs/relatorios/RELATORIO_ETAPA4_OPERACAO.md).
 // Execução: npm run test:operacao
 //
 // O que prova, com processos de verdade:

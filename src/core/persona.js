@@ -202,7 +202,7 @@ export function applyVoicePersona(basePrompt) {
   return `${String(basePrompt ?? '')}\n\n${voicePersonaText()}`;
 }
 
-// ── Persona do YouTube Live (canal `youtube_live`; PREPARADA e DESLIGADA: nada chama isto sem YUI_YOUTUBE_LIVE=true; docs/CANAIS_NOVOS.md) ──────────────────────────
+// ── Persona do YouTube Live (canal `youtube_live`; PREPARADA e DESLIGADA: nada chama isto sem YUI_YOUTUBE_LIVE=true; docs/arquitetura/CANAIS_NOVOS.md) ──────────────────────────
 
 /** Regras de chat ao vivo, de reserva (as do arquivo padrão persona/yui-youtube.md), se o arquivo faltar, estiver vazio ou o caminho for recusado. */
 export const YOUTUBE_PERSONA_FALLBACK = [

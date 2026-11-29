@@ -1,4 +1,4 @@
-// Cliente do canal local cérebro ↔ adaptadores (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §4). Roda no adaptador
+// Cliente do canal local cérebro ↔ adaptadores (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §4). Roda no adaptador
 // (YuiBot, app, PC, YouTube Live).
 //
 //  - lê o segredo (e a porta) do arquivo restrito que o cérebro grava a cada subida; relê a CADA tentativa de conexão,

@@ -1,5 +1,5 @@
 // A RETOMADA da pesquisa depois de um reinício do cérebro, sem repetição cega (etapa 6, ajustes da Liz: §10 e §11 do
-// docs/RELATORIO_ETAPA6_PESQUISA.md; contrato em docs/ETAPA3_DONOS_E_CONTRATO.md §9).
+// docs/relatorios/RELATORIO_ETAPA6_PESQUISA.md; contrato em docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §9).
 //
 // O problema: o cache de idempotência do canal vive na memória. Se o cérebro REINICIAR no meio de uma pesquisa, o bot repete o pedido com a
 // MESMA chave (`research.turn:<id da mensagem>:<n>`, `chat.yui:<id da interação>`, `chat.turn:<id>:<passo>`) e o cérebro novo, sem o cache,

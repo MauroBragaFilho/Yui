@@ -102,7 +102,7 @@ let cotaRegistrada = null;
 /**
  * @param {null | ((pedido: { prompt: string }) => Promise<null | { buffer: Buffer, modelo?: string|null } | { indisponivel: true }>)} fn
  * @param {{ cota?: (userId: string, o: { isOwner: boolean, limit: number }) => ({ ok: boolean, retryAfterMs?: number } | Promise<{ ok: boolean, retryAfterMs?: number }>) }} [o]
- *   cota: quem conta o limite por hora (correção C4 do parecer da Liz, docs/PLANO_LACUNAS_PAINEL_CORRECOES.md). Sem ela, conta aqui mesmo com a
+ *   cota: quem conta o limite por hora (correção C4 do parecer da Liz, docs/fases/PLANO_LACUNAS_PAINEL_CORRECOES.md). Sem ela, conta aqui mesmo com a
  *   takeImageQuota do imageIntent.js: no processo único é a MESMA memória do Discord. Com o cérebro separado, o src/cerebro.js registra `cotaPeloBot`,
  *   e o bot conta na memória dele, a mesma do Discord: um limite só por pessoa, somando Discord e app (antes cada processo contava o seu e o limite dobrava).
  */

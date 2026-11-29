@@ -1,5 +1,5 @@
 // Etapa 3 de ponta a ponta: o CÉREBRO (src/cerebro.js) e o BOT (src/index.js com YUI_CEREBRO_EXTERNO=true) em processos de
-// verdade, conversando pelo canal local (docs/ETAPA3_DONOS_E_CONTRATO.md).
+// verdade, conversando pelo canal local (docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md).
 // Execução: npm run test:separacao
 //
 // Isolamento (nada de produção, nada dos bancos reais):

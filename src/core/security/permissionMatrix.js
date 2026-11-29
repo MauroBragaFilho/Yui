@@ -2,7 +2,7 @@ import { POLICY_STATES } from '../permissions.js';
 
 /**
  * Matriz canônica Ação × Papel × Origem do motor de políticas (Fase 1).
- * Fonte: docs/ESPECIFICACAO_MOTOR_POLITICAS_FASE1.md §1.2. Linhas com `proposed: true` NÃO estão na
+ * Fonte: docs/arquitetura/ESPECIFICACAO_MOTOR_POLITICAS_FASE1.md §1.2. Linhas com `proposed: true` NÃO estão na
  * especificação: são a proposta para as ferramentas que já existem no Agent e dependem de aprovação do dono.
  *
  * Colunas (nesta ordem em cada linha):
@@ -99,7 +99,7 @@ const ROWS = [
   ['bds.write', true, 'SSDDD', true],
   ['bds.delete', true, 'SSDDD', true],
   ['bds.purge', true, 'SCDDD', true],              // apagar de vez: no PC pede confirmação; remoto (app) é crítico = negado
-  // Live dos amigos, etapa 1 (vínculos; docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §5, aprovado pela Liz em 27/11/2026). A CAMADA OBRIGATÓRIA
+  // Live dos amigos, etapa 1 (vínculos; docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §5, aprovado pela Liz em 27/11/2026). A CAMADA OBRIGATÓRIA
   // (src/core/liveAmigos/camada.js) roda antes, no serviço, e este motor só pode apertar. Revogar e "apagar meus dados" sem `modifies` de propósito, como
   // memory.wipe_own: a exclusão de dados de pessoas tem de funcionar sempre (inclusive em somente leitura). AUTORIZAR cria um vínculo novo e persistente:
   // com `modifies` (parecer da Liz de 28/11/2026), então o modo somente leitura (YUI_READ_ONLY=true, em enforce) nega.
@@ -107,7 +107,7 @@ const ROWS = [
   ['live_amigos.autorizar', true, 'SSSDD', true],
   ['live_amigos.revogar', false, 'SSSDD', true],
   ['live_amigos.apagar_meus_dados', false, 'SSSSS', true],
-  // Etapa 2 (consentimento e perfil do amigo; docs/LIVE_AMIGOS_ETAPA2_RELATORIO.md). Dar o aceite e mudar o perfil gravam estado: com `modifies`
+  // Etapa 2 (consentimento e perfil do amigo; docs/fases/LIVE_AMIGOS_ETAPA2_RELATORIO.md). Dar o aceite e mudar o perfil gravam estado: com `modifies`
   // (o modo somente leitura nega) e com confirmação por botão. TIRAR o consentimento é remoção de dados: sem `modifies`, como revogar e apagar, para funcionar sempre.
   // Ver o próprio perfil só lê. A camada obrigatória confere que é o PRÓPRIO vínculo; o motor só aperta.
   ['live_amigos.consentir', true, 'SSSSS', true],

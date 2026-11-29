@@ -1,4 +1,4 @@
-// Etapa 5 (chat.turn) por partes, num processo só (docs/ETAPA3_DONOS_E_CONTRATO.md §8):
+// Etapa 5 (chat.turn) por partes, num processo só (docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §8):
 //  A. persona única: o prompt de sistema que o CÉREBRO monta (src/cerebro/conversa.js + core/ai/promptConversa.js) é IGUAL ao que o bot monta
 //     no processo único (llmHandler.generateResponse) para a mesma situação: base, persona, memória, voz, ferramentas, rádio, canal, servidor;
 //  B. o cérebro da conversa: escopo e contexto decididos por ele (o do Braga separado do dos outros), voz fora do contexto, histórico em RAM

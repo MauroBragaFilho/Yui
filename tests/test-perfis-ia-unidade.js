@@ -1,4 +1,4 @@
-// Etapa 9: os PERFIS DE IA do Motor 0, as peças puras (docs/RELATORIO_ETAPA9_PERFIS_IA.md), num processo só, sem rede (nenhuma chamada de IA, de buscador ou de serviço):
+// Etapa 9: os PERFIS DE IA do Motor 0, as peças puras (docs/relatorios/RELATORIO_ETAPA9_PERFIS_IA.md), num processo só, sem rede (nenhuma chamada de IA, de buscador ou de serviço):
 //  A. a configuração dos perfis (YUI_IA_PERFIS e/ou arquivo): validada, com a privacidade explícita, o privado completo, nada de "agente" no perfil e o auto/chaos recusado;
 //  B. os DOIS leitores do cabeçalho X-OmniRoute-Decision: o TOLERANTE (só diagnóstico: nunca lança, nunca devolve um segredo) e o ESTRITO (a decisão de segurança do privado);
 //  C. o SELETOR determinístico do cérebro (qual perfil em cada ponto de chamada, a escalada para raciocínio, a imagem, a privacidade) e o limite de tokens efetivo;

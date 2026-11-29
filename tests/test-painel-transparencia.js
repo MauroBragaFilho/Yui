@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA D, item 12 (27/11/2026; docs/PLANO_LACUNAS_PAINEL.md): o que a Yui guarda, visto pelo dono. SÓ DO DONO.
+// Lacunas do painel, ENTREGA D, item 12 (27/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md): o que a Yui guarda, visto pelo dono. SÓ DO DONO.
 //   GET /v1/admin/listas          as listas pessoais DO DONO DA SESSÃO (src/handlers/listStore.js: lerListasDoUsuario), sem gravar nem renomear nada
 //   GET /v1/admin/skills          o catálogo das skills instaladas e quais estão permitidas (YUI_SKILLS_PERMITIDAS), só leitura
 //   GET /v1/admin/continuidade    os projetos e as decisões registrados na memória pessoal do dono (src/core/continuidade.js)

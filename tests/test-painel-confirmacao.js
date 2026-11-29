@@ -1,4 +1,4 @@
-// CORREÇÃO C2 do parecer da Liz (docs/PLANO_LACUNAS_PAINEL_CORRECOES.md, 27/11/2026): a CHAVE DE CONFIRMAÇÃO pela DM nas ações críticas do painel.
+// CORREÇÃO C2 do parecer da Liz (docs/fases/PLANO_LACUNAS_PAINEL_CORRECOES.md, 27/11/2026): a CHAVE DE CONFIRMAÇÃO pela DM nas ações críticas do painel.
 //  A. o módulo (src/core/api/confirmacao.js): 6 dígitos, só o hash guardado, uso único, presa ao dono, à sessão, à ação e ao alvo, validade de 5 min,
 //     pedir de novo invalida a anterior, 5 erros travam por 15 min, 10 pedidos em 15 min travam os pedidos, sair do painel leva as chaves da sessão;
 //  B. de ponta a ponta pela API de verdade (sessões = tokens diferentes do mesmo dono): pedir a chave (a resposta nunca a traz; ela chega só pela DM),

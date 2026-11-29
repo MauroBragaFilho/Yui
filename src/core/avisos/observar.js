@@ -1,4 +1,4 @@
-// MODO OBSERVAR dos avisos (Fase 3, parte 3A; docs/DESENHO_FASE3_YUI_PERSONAL_AI.md §2.6): decide e registra o que o filtro FARIA, mas tudo
+// MODO OBSERVAR dos avisos (Fase 3, parte 3A; docs/fases/DESENHO_FASE3_YUI_PERSONAL_AI.md §2.6): decide e registra o que o filtro FARIA, mas tudo
 // continua sendo enviado como hoje. Os pontos de saída chamam `observarAviso` DEPOIS do envio confirmado; ela é síncrona, não devolve nada que
 // mude o envio e nunca lança.
 //

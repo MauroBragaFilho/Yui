@@ -1,4 +1,4 @@
-// Canal local cérebro ↔ adaptadores (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §4): src/core/channel/.
+// Canal local cérebro ↔ adaptadores (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §4): src/core/channel/.
 // Execução: npm run test:channel
 //
 // Tudo em 127.0.0.1 com porta 0 (o sistema escolhe uma livre) e o arquivo do segredo numa pasta temporária: nada de

@@ -1,4 +1,4 @@
-// Live dos amigos, etapa 2 (perfil e consentimento): docs/LIVE_AMIGOS_ETAPA2_RELATORIO.md. Critério da Liz: "pronto quando o perfil e os consentimentos
+// Live dos amigos, etapa 2 (perfil e consentimento): docs/fases/LIVE_AMIGOS_ETAPA2_RELATORIO.md. Critério da Liz: "pronto quando o perfil e os consentimentos
 // estiverem documentados e testados, sem permissões implícitas". Nada toca o Discord, a IA nem o YouTube de verdade.
 // Execução: npm run test:liveamigosetapa2
 import assert from 'node:assert/strict';

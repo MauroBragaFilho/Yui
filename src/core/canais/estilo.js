@@ -1,4 +1,4 @@
-// AJUSTE DO TEXTO AO CANAL (docs/CANAIS_NOVOS.md §2): leva um texto qualquer ao tamanho e ao estilo do canal, na tabela de src/core/canais/contrato.js.
+// AJUSTE DO TEXTO AO CANAL (docs/arquitetura/CANAIS_NOVOS.md §2): leva um texto qualquer ao tamanho e ao estilo do canal, na tabela de src/core/canais/contrato.js.
 // PURO (sem rede, sem disco, sem estado). PREPARADO, SEM EFEITO: nada o chama ainda.
 //
 // YouTube Live: uma mensagem de até 200 caracteres, uma ideia só, sem lista, sem link, sem Markdown, sem menção (@), sem hashtag e no máximo um emoji.

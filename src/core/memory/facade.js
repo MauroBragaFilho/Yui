@@ -1,4 +1,4 @@
-// Fachada da memória que o bot do Discord usa (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §2 e §4).
+// Fachada da memória que o bot do Discord usa (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §2 e §4).
 //
 //  - PROCESSO ÚNICO (o padrão): cada função chama o store.js direto e devolve o MESMO valor de sempre, de forma síncrona.
 //    `await` num valor que não é promessa não muda nada, então os pontos de chamada com `await` funcionam igual.

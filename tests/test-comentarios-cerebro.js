@@ -1,4 +1,4 @@
-// Etapa 7 de ponta a ponta: os COMENTÁRIOS fora da fila no cérebro (docs/RELATORIO_ETAPA7_COMENTARIOS.md). Execução: npm run test:comentarios
+// Etapa 7 de ponta a ponta: os COMENTÁRIOS fora da fila no cérebro (docs/relatorios/RELATORIO_ETAPA7_COMENTARIOS.md). Execução: npm run test:comentarios
 //
 // Processos de verdade (como no test-pesquisa-cerebro.js): uma CÓPIA do código numa pasta temporária, bancos e segredo do canal em pastas
 // temporárias, portas livres; IA FALSA no cérebro e DISCORD FALSO no bot, agora também com COMANDOS DE BARRA (o /converter_moeda entra pelo

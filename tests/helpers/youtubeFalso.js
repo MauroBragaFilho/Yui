@@ -1,4 +1,4 @@
-// O SERVIDOR FALSO DA API DO YOUTUBE dos testes do adaptador de live (docs/CANAIS_NOVOS.md): um servidor HTTP em 127.0.0.1, aberto pelo PRÓPRIO teste, que imita só o que o adaptador
+// O SERVIDOR FALSO DA API DO YOUTUBE dos testes do adaptador de live (docs/arquitetura/CANAIS_NOVOS.md): um servidor HTTP em 127.0.0.1, aberto pelo PRÓPRIO teste, que imita só o que o adaptador
 // usa (videos.list, liveChatMessages.list e liveChatMessages.insert). Nada sai da máquina e a API de verdade nunca é tocada. Os ids, os textos e os tokens daqui são inventados pelo teste.
 //
 // O que ele guarda (sem o token: só se a autorização veio certa): cada requisição { metodo, caminho, consulta, corpo, autorizado }.

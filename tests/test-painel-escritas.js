@@ -1,4 +1,4 @@
-// CORREÇÃO C6 do parecer da Liz (docs/PLANO_LACUNAS_PAINEL_CORRECOES.md, 27/11/2026): TODA rota do painel que muda algo, conferida de uma vez.
+// CORREÇÃO C6 do parecer da Liz (docs/fases/PLANO_LACUNAS_PAINEL_CORRECOES.md, 27/11/2026): TODA rota do painel que muda algo, conferida de uma vez.
 //  A. o inventário: cada rota de escrita do painel (src/core/api/server.js) está na tabela abaixo, com a classe dela, e no routeGuard (uma ação da matriz).
 //     Rota nova que não entrar na tabela faz este teste falhar: alguém precisa decidir se ela é idempotente, se tem limite próprio ou se leva o freio;
 //  B. o dono é conferido no PRÓPRIO serviço (o createAdmin), não só na rota nem no PANEL_ACTIONS: membro chamando o método direto recebe 403;

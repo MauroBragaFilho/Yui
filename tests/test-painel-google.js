@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA F, parte 2 (27/11/2026; docs/PLANO_LACUNAS_PAINEL.md item 14; docs/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 2): REAUTORIZAR O
+// Lacunas do painel, ENTREGA F, parte 2 (27/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md item 14; docs/fases/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 2): REAUTORIZAR O
 // GOOGLE PELO PAINEL, só do dono, com YUI_GOOGLE_REAUTORIZAR_PAINEL.
 //   POST /v1/admin/google/autorizar/inicio    só com um arquivo de autorização que já existe: devolve SÓ o link de consentimento (PKCE S256, `state`, retorno fixo
 //                                             em http://127.0.0.1:47615, só Agenda e Tarefas; nunca o Gmail)

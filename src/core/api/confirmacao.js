@@ -1,4 +1,4 @@
-// CORREÇÃO C2 do parecer da Liz (docs/PLANO_LACUNAS_PAINEL_CORRECOES.md, 27/11/2026): a CHAVE DE CONFIRMAÇÃO pela DM nas ações críticas do painel.
+// CORREÇÃO C2 do parecer da Liz (docs/fases/PLANO_LACUNAS_PAINEL_CORRECOES.md, 27/11/2026): a CHAVE DE CONFIRMAÇÃO pela DM nas ações críticas do painel.
 // Reaproveita a identidade que já existe (o Discord do dono, o mesmo da chave de login), sem senha nova e sem outro sistema de credencial. Não é um segundo
 // fator independente (usa o mesmo Discord): é uma confirmação ligada à operação, para uma sessão roubada do painel não aprovar nem reautorizar sozinha.
 //

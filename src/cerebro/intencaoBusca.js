@@ -1,4 +1,4 @@
-// PESQUISA POR INTENÇÃO no chat (etapa 11, docs/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md). Determinístico: nenhuma IA, nenhuma rede, nenhum disco.
+// PESQUISA POR INTENÇÃO no chat (etapa 11, docs/relatorios/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md). Determinístico: nenhuma IA, nenhuma rede, nenhum disco.
 //
 // O problema: no chat (menção, DM) só "pesquise ..." disparava pesquisa. "Quem ganhou o jogo do Flamengo ontem?", "já saiu o trailer do GTA 6?" ou "o
 // Discord está fora do ar?" ficavam para o modelo, que prometia pesquisar e não pesquisava (ou, numa conversa privada, recebia a recusa de "só com pedido

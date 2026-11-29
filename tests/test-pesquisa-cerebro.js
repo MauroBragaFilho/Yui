@@ -1,5 +1,5 @@
 // Etapa 6 de ponta a ponta: a PESQUISA do Discord inteira no cérebro, o "Processando..." guardado e o JSON de ferramenta do cérebro tratado
-// como pedido (docs/RELATORIO_ETAPA6_PESQUISA.md). Execução: npm run test:pesquisa
+// como pedido (docs/relatorios/RELATORIO_ETAPA6_PESQUISA.md). Execução: npm run test:pesquisa
 //
 // Processos de verdade (como no test-chat-turn.js): uma CÓPIA do código numa pasta temporária, bancos e segredo do canal em pastas
 // temporárias, portas livres; IA FALSA e BUSCA FALSA no cérebro (só com NODE_ENV=test; nenhuma busca nem IA de verdade) e DISCORD FALSO no bot

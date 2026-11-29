@@ -1,4 +1,4 @@
-// Trava de dono dos bancos (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §3): src/database/ownerLock.js.
+// Trava de dono dos bancos (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §3): src/database/ownerLock.js.
 // Execução: npm run test:ownerlock
 //
 // Tudo numa pasta temporária: nenhum banco real é tocado. Os únicos processos encerrados aqui são os filhos que o

@@ -1,4 +1,4 @@
-// Lado do PROCESSO FILHO da conversa com o supervisor dos dois processos (etapa 4, docs/RELATORIO_ETAPA4_OPERACAO.md).
+// Lado do PROCESSO FILHO da conversa com o supervisor dos dois processos (etapa 4, docs/relatorios/RELATORIO_ETAPA4_OPERACAO.md).
 //
 // O YuiCerebro (src/cerebro.js) e o YuiBot separado (src/index.js com YUI_CEREBRO_EXTERNO=true) usam isto quando foram
 // abertos com canal IPC (pelo supervisor src/supervisor.js ou por um teste). Sem IPC (o laço da tarefa de hoje, ou um terminal)

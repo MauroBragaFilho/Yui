@@ -1,4 +1,4 @@
-// O CLIMA e a PESQUISA POR INTENÇÃO no cérebro, de ponta a ponta num processo só (etapa 11, docs/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md):
+// O CLIMA e a PESQUISA POR INTENÇÃO no cérebro, de ponta a ponta num processo só (etapa 11, docs/relatorios/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md):
 //  A. o clima no chat.turn (src/cerebro/conversa.js): o Open-Meteo FALSO num servidor em 127.0.0.1 (tests/helpers/climaFalso.js) e a IA falsa. O dado do clima chega ao
 //     prompt CERCADO como dado externo não confiável, as ferramentas saem da chamada, a resposta sai UMA vez; vale na DM do dono, na DM de um membro e no servidor, sem
 //     precisar de YUI_PRIVATE_SEARCH nem da chave da pesquisa por intenção; o servidor falso só viu o NOME DO LOCAL e as coordenadas (nunca o texto da conversa); falha,

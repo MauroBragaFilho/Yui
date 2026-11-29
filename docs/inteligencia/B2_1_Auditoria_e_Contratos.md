@@ -3,9 +3,9 @@
 **Versão:** 0.1, rascunho para a Liz. **Data:** 28/11/2026. **Base de código:** branch `integra-2` (commit `47ea2e7`). **Tipo:** documentação e leitura; nenhum arquivo de `src/` foi alterado.
 **Fontes lidas:** rodada 2 e rodada 3 da Liz (estrutura e contratos, parecer final), `docs/inteligencia/01..08`, e o código citado em cada linha abaixo.
 
-> **Ressalva 1.** `docs/Yui_Diagnostico_Tecnico_Atual.md` **não existe** neste branch (`git ls-files` não o lista). Os números de hardware vêm do doc 02 §1 (ASUS X450LD, 3,89 GB de RAM, HDD). O que depende dele está marcado "não verificado".
+> **Ressalva 1.** `docs/arquitetura/Yui_Diagnostico_Tecnico_Atual.md` **não existe** neste branch (`git ls-files` não o lista). Os números de hardware vêm do doc 02 §1 (ASUS X450LD, 3,89 GB de RAM, HDD). O que depende dele está marcado "não verificado".
 > **Ressalva 2.** Os números de linha são aproximados (`~`) e valem para `src/handlers/llmHandler.js` com 4.814 linhas, neste commit. O arquivo mudou várias vezes; reconfira com `grep` antes de editar.
-> **Ressalva 3.** O motor de políticas está em **modo `observe`** em produção (`YUI_POLICY_MODE` padrão `observe`, `docs/PLANO_ATIVACAO_ENFORCE.md` linha 3). Quase tudo que está na tabela de segurança abaixo **só registra** hoje; não bloqueia.
+> **Ressalva 3.** O motor de políticas está em **modo `observe`** em produção (`YUI_POLICY_MODE` padrão `observe`, `docs/historico/PLANO_ATIVACAO_ENFORCE.md` linha 3). Quase tudo que está na tabela de segurança abaixo **só registra** hoje; não bloqueia.
 
 ---
 
@@ -364,7 +364,7 @@ Esforço em dias de trabalho de uma pessoa (estimativa; o Braga trabalha com tes
 
 | # | Prioridade | Lacuna | Evidência | Esforço |
 |---|---|---|---|---|
-| 1 | **Alto** | Motor de políticas só **observa** (`YUI_POLICY_MODE=observe`): nenhuma rota, interação ou job é bloqueado hoje; só o Agent tem tickets em `enforce` | `docs/PLANO_ATIVACAO_ENFORCE.md:3`; `policyEngine.js` `gate()` | 1 (ligar com plano de volta já existente) + observação |
+| 1 | **Alto** | Motor de políticas só **observa** (`YUI_POLICY_MODE=observe`): nenhuma rota, interação ou job é bloqueado hoje; só o Agent tem tickets em `enforce` | `docs/historico/PLANO_ATIVACAO_ENFORCE.md:3`; `policyEngine.js` `gate()` | 1 (ligar com plano de volta já existente) + observação |
 | 2 | **Alto** | **17 das 21** entradas do `mcp_tools.json` não têm linha na matriz nem passam por `guardToolCall` (só 4; algumas são só chaves de funcionalidade, como `voice_tts`); inclui `ia_automod`, `join/leave_voice_call`, `criar_lembrete`, `search_game`, `radio_*` | `discordGuard.js` `LLM_TOOLS`; B.3 | 2 a 3 |
 | 3 | **Alto** | **Sem registro único**: 4 registros (Agent, planos, `mcp_tools.json` + `if` do handler, `radio_*`), cada um com validação própria; sem `riskClass`, `reversibility`, `idempotent`, `allowedChannels` | C.4 | 4 a 6 (B2.2/B2.3) |
 | 4 | **Alto** | Ferramentas e portas do `llmHandler` **executam fora do Runtime**; o interceptador `ACTION_TOOLS` escolhe a ferramenta por regex a partir do texto | B.2, B.3 | 8 a 12 (migração progressiva, B2.4) |
@@ -382,7 +382,7 @@ Esforço em dias de trabalho de uma pessoa (estimativa; o Braga trabalha com tes
 | 16 | **Médio** | Sem teste de injeção **na cadeia inteira**, kill switch único do interpretador e prova de equivalência antigo × novo (itens 13, 14 e 16 do checklist) | `YUI_INTERPRETADOR=off` existe; testes por camada existem; cadeia inteira não verificada | 4 a 5 |
 | 17 | **Baixo** | `processQueueItem` com 2.100 linhas numa função; difícil de testar por partes | B | refatorar junto de B2.4 |
 | 18 | **Baixo** | Persistência de persona/prompt/configuração de servidor gravada pelo handler (JSON em disco) | `llmHandler.js` 458 a 610 | 1 a 2 |
-| 19 | **Baixo** | Doc 03 pede confirmação válida por 10 min; o código usa 2 min (ASK) e 1 min (CRITICAL); `docs/Yui_Diagnostico_Tecnico_Atual.md` ausente | `approvalManager.js:23` | 0,5 (decisão) |
+| 19 | **Baixo** | Doc 03 pede confirmação válida por 10 min; o código usa 2 min (ASK) e 1 min (CRITICAL); `docs/arquitetura/Yui_Diagnostico_Tecnico_Atual.md` ausente | `approvalManager.js:23` | 0,5 (decisão) |
 | 20 | **Baixo** | Gmail está só leitura **travado** (`gmail.js`, portão do recurso); nenhuma ferramenta o expõe ainda | `gmail.js:1` | 0 (manter) |
 
 **Ordem sugerida (segue a da Liz):** 1) B2.2 registro de ferramentas (itens 3, 14); 2) B2.3 fachada (itens 8, 9); 3) B2.4 migração do `llmHandler` começando por **Runtime** das ferramentas de maior risco (itens 2, 5, 4); 4) B2.5 Security efetivo (itens 1, 7, 11, 13); 5) B2.7 `MemoryStore` (item 15); 6) B2.8 testes (item 16).

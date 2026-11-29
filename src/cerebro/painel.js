@@ -1,4 +1,4 @@
-// Painel (Yui API) no YuiCerebro, sem o cliente do Discord (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §2 e §4).
+// Painel (Yui API) no YuiCerebro, sem o cliente do Discord (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §2 e §4).
 //
 // O que o painel faz com o Discord vira PEDIDO AO BOT pelo canal (ação do adaptador):
 //  - guild.list, guild.get e guild.setChannel: a lista de servidores, o detalhe de um servidor e o canal de publicação (o

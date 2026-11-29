@@ -40,7 +40,7 @@ $usuario = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $principal = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
 
 Register-ScheduledTask -TaskName $Nome -Action $acao -Trigger $gatilho -Settings $config -Principal $principal `
-    -Description 'Baixa o backup cifrado da Yui (GitHub privado) para este PC. Ver docs/GUIA_BACKUP_NEON_E_RESERVA.md' -Force | Out-Null
+    -Description 'Baixa o backup cifrado da Yui (GitHub privado) para este PC. Ver docs/guias/GUIA_BACKUP_NEON_E_RESERVA.md' -Force | Out-Null
 Write-Host "Tarefa $Nome criada/atualizada: todo dia as $Hora, usuario $usuario, so ocioso, prioridade baixa."
 Write-Host "Destino: $Destino | Log: $Log"
 if ($Agora) {

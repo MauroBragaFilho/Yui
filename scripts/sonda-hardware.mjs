@@ -1,4 +1,4 @@
-// SONDA DE HARDWARE (docs/PREPARO_ITEM_7.md): mostra o que esta máquina aguenta de IA LOCAL, em palavras claras. Roda no PC ou no servidor.
+// SONDA DE HARDWARE (docs/historico/PREPARO_ITEM_7.md): mostra o que esta máquina aguenta de IA LOCAL, em palavras claras. Roda no PC ou no servidor.
 //   node scripts/sonda-hardware.mjs            relatório em texto
 //   node scripts/sonda-hardware.mjs --json     o mesmo, em JSON
 //   node scripts/sonda-hardware.mjs --pasta=D:\modelos   o disco livre dessa pasta (padrão: a pasta atual)
@@ -7,7 +7,7 @@
 // exata com `nvidia-smi` (também só leitura). Nada é gravado, instalado, baixado nem enviado. Os testes (tests/test-sonda-hardware.js) usam saídas SIMULADAS: não abrem programa algum.
 //
 // ATENÇÃO: os números das faixas abaixo são ESTIMATIVAS de referência (modelos de 4 bits ocupam algo perto de 0,6 GB por bilhão de parâmetros, mais o contexto) e mudam com o
-// modelo, o programa e o tamanho do contexto. A decisão de verdade vem de MEDIR dois ou três modelos na máquina (Fase M de docs/PROPOSTA_FASES_YUI_UNIFICADA.md).
+// modelo, o programa e o tamanho do contexto. A decisão de verdade vem de MEDIR dois ou três modelos na máquina (Fase M de docs/historico/PROPOSTA_FASES_YUI_UNIFICADA.md).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

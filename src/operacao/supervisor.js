@@ -1,4 +1,4 @@
-// SUPERVISOR dos dois processos da Yui (etapa 4, docs/RELATORIO_ETAPA4_OPERACAO.md §2). A lógica fica aqui, com tudo
+// SUPERVISOR dos dois processos da Yui (etapa 4, docs/relatorios/RELATORIO_ETAPA4_OPERACAO.md §2). A lógica fica aqui, com tudo
 // injetável para os testes (tests/test-operacao.js); a entrada de verdade é src/supervisor.js.
 //
 // Modo "dois" (YUI_CEREBRO_EXTERNO=true):

@@ -1,4 +1,4 @@
-// Lacunas do painel, ENTREGA F, parte 1, item 11 (27/11/2026; docs/PLANO_LACUNAS_PAINEL.md): a IMAGEM no Chat do app (princípio 9: toda função também por conversa).
+// Lacunas do painel, ENTREGA F, parte 1, item 11 (27/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md): a IMAGEM no Chat do app (princípio 9: toda função também por conversa).
 //   src/core/imagemDoApp.js      a regra: chave YUI_APP_IMAGEM (padrão desligada), política, filtro de conteúdo, limite por hora e o link curto (bytes na memória)
 //   src/core/agent/tools.js      a ferramenta imagem.gerar (papel MEMBER, acesso "read", só aparece quando disponível)
 //   src/core/api/preRotas.js     a pré-rota (a Porta I do Discord): "gera uma imagem de...", "desenha..."

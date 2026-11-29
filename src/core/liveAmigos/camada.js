@@ -1,4 +1,4 @@
-// A CAMADA OBRIGATÓRIA da live dos amigos (docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §5). PURA e determinística.
+// A CAMADA OBRIGATÓRIA da live dos amigos (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §5). PURA e determinística.
 //
 // Roda no serviço (no cérebro, ou no processo único) ANTES do motor de políticas, em toda operação, e não depende do modo do motor
 // (observe, enforce ou off): o motor só pode deixar a decisão mais restritiva, nunca transformar uma negação desta camada em autorização.

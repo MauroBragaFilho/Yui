@@ -1,4 +1,4 @@
-// AVISOS NA HORA CERTA (Fase 3, parte 3A; docs/DESENHO_FASE3_YUI_PERSONAL_AI.md §2): as REGRAS, em um módulo puro (sem disco, sem rede, sem log,
+// AVISOS NA HORA CERTA (Fase 3, parte 3A; docs/fases/DESENHO_FASE3_YUI_PERSONAL_AI.md §2): as REGRAS, em um módulo puro (sem disco, sem rede, sem log,
 // sem estado). Hoje só são usadas pelo modo OBSERVAR (observar.js): nada é adiado nem descartado de verdade.
 import { fusoDoDono, instanteNoFuso, partesNoFuso, somarDias } from '../fuso.js';
 

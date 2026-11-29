@@ -1,4 +1,4 @@
-// Trava de DONO de um banco (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §3).
+// Trava de DONO de um banco (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §3).
 //
 // Só o processo dono abre o banco para escrever. A posse fica registrada no arquivo `<banco>.owner`, ao lado do `.db`:
 //  - criação ATÔMICA com `fs.openSync(caminho, 'wx')`: o sistema garante que só um processo cria o arquivo (quem perde

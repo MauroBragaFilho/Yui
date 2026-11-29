@@ -1,4 +1,4 @@
-// A conversa do Discord no CÉREBRO (etapa 5, docs/ETAPA3_DONOS_E_CONTRATO.md §8): chat.turn, chat.commit e chat.forgetVoice (cérebro <- bot).
+// A conversa do Discord no CÉREBRO (etapa 5, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §8): chat.turn, chat.commit e chat.forgetVoice (cérebro <- bot).
 //
 // O cérebro é o DONO do contexto por horas (memory-context*.db, desde a etapa 3) e da MONTAGEM do histórico: o bot manda só os fatos do
 // Discord (quem, onde, DM ou servidor, ids, a fala do autor, o texto montado para o modelo, a configuração do canal) e o cérebro decide:
@@ -19,7 +19,7 @@
 //    em paralelo e nunca dividem histórico (cada pedido monta o seu, sem estado compartilhado);
 //  - IA fora: devolve o aviso de sempre ("Limites de Processamento Atingidos"), que o contexto reconhece como erro da IA.
 //
-// Etapa 6 (a pesquisa no cérebro, docs/RELATORIO_ETAPA6_PESQUISA.md):
+// Etapa 6 (a pesquisa no cérebro, docs/relatorios/RELATORIO_ETAPA6_PESQUISA.md):
 //  - BUSCA AUTOMÁTICA no passo (options.allowSearch + searchPrompt, a fala do próprio autor): a mesma do generateResponse do bot
 //    (smartSearchDetailed: porta, pergunta limpa, otimizador, buscador, leitura, contexto marcado como dado não confiável), agora AQUI.
 //    Nunca em conversa sensível nem com search_web desligada no servidor; YUI_CEREBRO_BUSCA_AUTOMATICA=false desliga. A web do turno fica
@@ -33,7 +33,7 @@
 //    depois de um reinício do cérebro, a repetição do mesmo passo reaproveita a web já achada, sem buscar de novo;
 //  - `searchDecided` (o /yui do cérebro já decidiu pelo contexto que a pergunta pede fonte): a busca não exige a palavra-gatilho;
 //  - o limite de tokens leva o ajuste do PAINEL do Discord (o fato do canal `maxTokens` que o bot manda).
-// Etapa 11 (docs/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md): duas decisões por CÓDIGO sobre a fala do PRÓPRIO autor, só na chamada principal do turno e só em
+// Etapa 11 (docs/relatorios/RELATORIO_ETAPA11_CLIMA_E_INTENCAO.md): duas decisões por CÓDIGO sobre a fala do PRÓPRIO autor, só na chamada principal do turno e só em
 // chamada dirigida à Yui (nunca espontânea, voz nem log de terceiros):
 //  - o CLIMA é ferramenta própria (src/core/tools/clima.js): o pedido de clima consulta o Open-Meteo AQUI (só o cérebro chama a rede; só o NOME do local
 //    sai), injeta os dados num bloco CERCADO como dado externo não confiável e o modelo responde na persona da Yui. Falha, cota ou local não achado:
@@ -77,7 +77,7 @@ import { comAvisoDeIndisponivel } from '../search/indisponivel.js';
 import { skillDoPasso } from '../core/skills/integracao.js';
 import { pareceRecusaGenerica, pedidoReforcado } from '../core/ai/recusa.js';
 import { isGtaTopic } from '../core/ai/temaGta.js';
-// Voz unificada (Fase 1, docs/DESENHO_FASE1_YUI_PERSONAL_AI.md): a política de audiência é do CÓDIGO e vem antes da IA. Tudo atrás de YUI_VOZ_UNIFICADA (padrão desligado).
+// Voz unificada (Fase 1, docs/fases/DESENHO_FASE1_YUI_PERSONAL_AI.md): a política de audiência é do CÓDIGO e vem antes da IA. Tudo atrás de YUI_VOZ_UNIFICADA (padrão desligado).
 import { decidirAudiencia, revalidar, fatosDaVoz, lerChavesVoz, NIVEL, MEDICAO_MAX_IDADE_MS } from '../core/politicaAudiencia.js';
 import { registrarAudiencia } from '../core/auditoriaAudiencia.js';
 // Interpretador de intenção (Fase B, YUI_INTERPRETADOR=observar, padrão off): roda ao lado das pré-rotas e só REGISTRA a comparação; nunca decide nem atrasa a resposta.

@@ -1,4 +1,4 @@
-// ENTRADA do supervisor dos dois processos da Yui (etapa 4, docs/RELATORIO_ETAPA4_OPERACAO.md §2). A lógica está em
+// ENTRADA do supervisor dos dois processos da Yui (etapa 4, docs/relatorios/RELATORIO_ETAPA4_OPERACAO.md §2). A lógica está em
 // src/operacao/supervisor.js.
 //
 //   node src/supervisor.js        (na pasta da Yui; a tarefa YuiBot passa a rodar isto no lugar de `node src/index.js`)

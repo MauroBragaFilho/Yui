@@ -261,7 +261,7 @@ Fluxo central = `policyEngine` (matriz) por `runAgent`, `routeGuard`, `discordGu
 
 | # | Gravidade | Lacuna | Onde | Sugestão (sem mudar código agora) |
 |---|---|---|---|---|
-| 1 | **Alta** | Motor em `observe`: **nenhuma** das rotas, interações e jobs bloqueia. Só planos e o Agent impõem. | `YUI_POLICY_MODE` padrão | Ligar `enforce` **por classe** (doc 03 regra 6), começando pelas rotas e pelos jobs que já têm evidência (`docs/EVIDENCIA_ENFORCE.md`, 39 de 39) |
+| 1 | **Alta** | Motor em `observe`: **nenhuma** das rotas, interações e jobs bloqueia. Só planos e o Agent impõem. | `YUI_POLICY_MODE` padrão | Ligar `enforce` **por classe** (doc 03 regra 6), começando pelas rotas e pelos jobs que já têm evidência (`docs/relatorios/EVIDENCIA_ENFORCE.md`, 39 de 39) |
 | 2 | **Alta** | Ban pela IA em modo `auto` e AutoMod por palavra mudam o acesso de terceiros fora da matriz e sem o dono | `llmHandler.js` ~2575, ~4177 | Linha própria (ex.: `moderation.auto_ban`, classe 3) e confirmação do dono como padrão; manter `review` |
 | 3 | **Alta** | `guardToolCall` cobre 4 de 21 ferramentas; **qualquer ferramenta nova do `mcp_tools.json` nasce sem política** (o oposto do "ferramenta sem classe é recusada" do doc 03 regra 2) | `discordGuard.js` `LLM_TOOLS` | Registro único com default-deny: ferramenta sem entrada no registro não executa |
 | 4 | **Alta** | Interceptador `ACTION_TOOLS` e `writtenToolCallToJson` **escolhem e disparam** ferramentas a partir de texto livre (do usuário e do modelo) | `llmHandler.js` ~3039, ~1190 | Mover para `Core.interpret` com `origin.trusted`; execução só via `Runtime.execute` com `Authorization` |

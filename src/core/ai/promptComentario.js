@@ -1,4 +1,4 @@
-// O COMENTÁRIO curto da Yui fora da fila (etapa 7, docs/RELATORIO_ETAPA7_COMENTARIOS.md): o texto que a Yui escreve embaixo do embed dos comandos
+// O COMENTÁRIO curto da Yui fora da fila (etapa 7, docs/relatorios/RELATORIO_ETAPA7_COMENTARIOS.md): o texto que a Yui escreve embaixo do embed dos comandos
 // manuais /steam_jogo e /converter_moeda (src/events/interactionCreate.js). UMA fonte só para o texto do pedido à IA, nos dois modos:
 //  - processo único (sem YUI_CEREBRO_EXTERNO): o interactionCreate monta o pedido aqui e chama o generateResponse do bot, como sempre (o texto
 //    é o MESMO de antes, byte a byte: conferido pelo retrato do que vai ao provedor);

@@ -1,4 +1,4 @@
-// IDEMPOTÊNCIA PERSISTENTE das ações com efeito pedidas pelo canal (etapa 4, docs/RELATORIO_ETAPA4_OPERACAO.md §3).
+// IDEMPOTÊNCIA PERSISTENTE das ações com efeito pedidas pelo canal (etapa 4, docs/relatorios/RELATORIO_ETAPA4_OPERACAO.md §3).
 //
 // O cache de idempotência do canal (protocol.js) vive na memória do processo: se o bot reiniciar no meio de uma DM, o
 // cérebro tenta de novo com a MESMA chave (ex.: `lembrete:<id>:<horário>`) e o bot novo, sem o cache, mandaria a DM outra

@@ -1,4 +1,4 @@
-// LEITURAS DO PAINEL (lacunas do painel, entrega B, 26/11/2026; docs/PLANO_LACUNAS_PAINEL.md itens 3, 4 e 5): SÓ LEITURA, SÓ O DONO.
+// LEITURAS DO PAINEL (lacunas do painel, entrega B, 26/11/2026; docs/fases/PLANO_LACUNAS_PAINEL.md itens 3, 4 e 5): SÓ LEITURA, SÓ O DONO.
 //   GET /v1/admin/live     a live do YouTube (src/core/live/servico.js -> painel())
 //   GET /v1/admin/google   a autorização do Google (src/integrations/google/auth.js -> estado())
 //   GET /v1/admin/planos   os planos com aprovação (src/core/planos/store.js)

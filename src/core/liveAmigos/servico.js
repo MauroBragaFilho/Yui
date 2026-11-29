@@ -1,4 +1,4 @@
-// O SERVIÇO da live dos amigos, etapa 1: vínculos (docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md, versão 3, aprovada pela Liz em 27/11/2026).
+// O SERVIÇO da live dos amigos, etapa 1: vínculos (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md, versão 3, aprovada pela Liz em 27/11/2026).
 //
 // Roda no cérebro (ou no processo único). O bot só faz entrada e saída: encaminha a frase e o clique e manda as mensagens.
 // Ordem de cada operação: (1) a origem já foi conferida pelo canal (só o papel bot chama); (2) a identidade: o userId do clique tem de ser o

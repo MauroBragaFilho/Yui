@@ -1,4 +1,4 @@
-// PERFIS DE IA (etapa 9, docs/RELATORIO_ETAPA9_PERFIS_IA.md): a camada de perfis do Motor 0 (o motor nativo da Yui).
+// PERFIS DE IA (etapa 9, docs/relatorios/RELATORIO_ETAPA9_PERFIS_IA.md): a camada de perfis do Motor 0 (o motor nativo da Yui).
 //
 // O que é um perfil: uma MODALIDADE DE EXECUÇÃO da IA (conversa, rapido, pesquisa, raciocinio, privado, visao, e o `local`, reservado e desligado).
 // Ele diz só COMO chamar a IA: qual `modelo` vai no campo "model" do pedido (o id de um combo do OmniRoute, ou um modelo), quantos tokens no

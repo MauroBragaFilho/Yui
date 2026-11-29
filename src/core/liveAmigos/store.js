@@ -1,4 +1,4 @@
-// OS DADOS da live dos amigos, etapa 1 (docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §3): dois arquivos JSON em DATABASE_DIR.
+// OS DADOS da live dos amigos, etapa 1 (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §3): dois arquivos JSON em DATABASE_DIR.
 //   vinculos-live-amigos.json  { versao, vinculos: [{ codigo, discordId, canalId, estado: 'ativo'|'suspenso'|'encerrando', criadoEm, consentimento?: { versao, aceitoEm, provedor } }] }
 //   live-amigos-diario.json    { versao, encerramentos: [...], limpezas: [...] }
 //

@@ -1,4 +1,4 @@
-// O DIAGNÓSTICO da Yui para a aba "Diagnóstico" do app (etapa 8, 18/11/2026; o plano está no §4 do docs/RELATORIO_ETAPA8_PRE_PILOTO.md).
+// O DIAGNÓSTICO da Yui para a aba "Diagnóstico" do app (etapa 8, 18/11/2026; o plano está no §4 do docs/relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md).
 //
 // É a rota `GET /v1/admin/diagnostico`: SÓ LEITURA e SÓ O DONO (o createAdmin confere o papel, como em todas as rotas /v1/admin/*). Junta o que já
 // existe espalhado (o /v1/health, o relatório de saúde, a saúde do cérebro, o Gateway de IA, os limites de tokens, a cota de busca) numa resposta

@@ -1,4 +1,4 @@
-// Etapa 6 (a pesquisa no cérebro e os ajustes da Liz na etapa 5) por partes, num processo só (docs/RELATORIO_ETAPA6_PESQUISA.md):
+// Etapa 6 (a pesquisa no cérebro e os ajustes da Liz na etapa 5) por partes, num processo só (docs/relatorios/RELATORIO_ETAPA6_PESQUISA.md):
 //  A. limites de tokens por provedor (core/ai/limitesTokens.js): configuração, capacidade e teto global; o roteador do Gateway manda a cada
 //     provedor o limite DELE; o AI Manager só faz isso com `tokensPorProvedor` (o cérebro); a tabela do bot é a mesma (uma fonte só);
 //  B. a pesquisa no cérebro (src/cerebro/pesquisa.js + conversa.js): research.turn (pública, privada, recusas, ramo antigo), a busca automática

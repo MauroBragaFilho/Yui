@@ -188,7 +188,7 @@ export function criarFerramentasDePlano({ env = process.env, deps = {} } = {}) {
   return new Map(lista.map((f) => [f.name, Object.freeze({ access: TOOL_ACCESS.READ, auto: false, preparar: (a) => a, ...f })]));
 }
 
-// ── O resumo SEGURO de um passo (correção C1 do parecer da Liz, docs/PLANO_LACUNAS_PAINEL_CORRECOES.md) ──
+// ── O resumo SEGURO de um passo (correção C1 do parecer da Liz, docs/fases/PLANO_LACUNAS_PAINEL_CORRECOES.md) ──
 // É o que o painel web mostra para o dono aprovar sem ver os argumentos (os textos livres nunca saem do servidor). Montado por CÓDIGO, a partir do MESMO
 // passo guardado que será executado (o hash continua conferido na aprovação e antes de cada passo). Os valores de lista fechada (período, pasta, parte
 // do computador) aparecem, porque não são da pessoa; o texto livre (o nome buscado, a consulta, o nome da lista) aparece só como "N caracteres".

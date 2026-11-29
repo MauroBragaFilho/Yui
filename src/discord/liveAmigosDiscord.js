@@ -1,4 +1,4 @@
-// A parte do Discord da live dos amigos, etapa 1 (docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §4 e §6). Só ENTRADA E SAÍDA:
+// A parte do Discord da live dos amigos, etapa 1 (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §4 e §6). Só ENTRADA E SAÍDA:
 //  - Porta A: reconhece a frase numa DM e encaminha ao serviço (pela porta: no processo único é o próprio serviço; separado, o canal com o cérebro);
 //  - os botões (prefixo liveamg_): encaminha o clique; a decisão é do serviço, no cérebro (o prefixo fica FORA do discordGuard de propósito, para o
 //    bot não gravar a linha policy.evaluate com o ID cru);

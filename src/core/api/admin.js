@@ -1121,7 +1121,7 @@ export function createAdmin({
       return { ok, texto: linhaCurta(r.text, 300) };
     },
 
-    // ── Lacunas do painel, entrega F, parte 2 (27/11/2026; item 14; docs/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 2): REAUTORIZAR O GOOGLE pelo painel, com
+    // ── Lacunas do painel, entrega F, parte 2 (27/11/2026; item 14; docs/fases/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 2): REAUTORIZAR O GOOGLE pelo painel, com
     //    YUI_GOOGLE_REAUTORIZAR_PAINEL (desligada = 404). SÓ O DONO, no routeGuard (admin.google_reauth) e fora do PANEL_ACTIONS: o Google vive no processo da API.
     //    A resposta e a auditoria nunca levam token, client_secret, código, verificador, `state` (fora do link) nem corpo de resposta do Google: só códigos fixos. ──
     /**
@@ -1627,7 +1627,7 @@ export function createAdmin({
 }
 
 /**
- * Correção C6 do parecer da Liz (docs/PLANO_LACUNAS_PAINEL_CORRECOES.md): as ações do painel que NÃO são idempotentes (repetir faz de novo: cria outro
+ * Correção C6 do parecer da Liz (docs/fases/PLANO_LACUNAS_PAINEL_CORRECOES.md): as ações do painel que NÃO são idempotentes (repetir faz de novo: cria outro
  * lembrete, manda outra DM, reinicia de novo, pula outra faixa, chama o provedor de novo) ganham um freio contra o clique duplo: o MESMO pedido (mesma
  * pessoa, mesma ação, mesmos argumentos) enquanto o primeiro roda ou até FREIO_DE_REPETICAO_MS depois que ele deu certo é recusado com 429, e nada é feito
  * de novo. Um pedido diferente passa na hora; um pedido que FALHOU não segura o próximo (nada foi feito, então tentar de novo é seguro).

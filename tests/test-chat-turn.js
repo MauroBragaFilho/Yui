@@ -1,5 +1,5 @@
 // Etapa 5 de ponta a ponta: a conversa do Discord respondida pelo CÉREBRO (chat.turn e chat.commit), com o contexto por horas no cérebro
-// (docs/ETAPA3_DONOS_E_CONTRATO.md §8 e docs/RELATORIO_ETAPA5_CHAT_TURN.md).
+// (docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §8 e docs/relatorios/RELATORIO_ETAPA5_CHAT_TURN.md).
 // Execução: npm run test:chatturn
 //
 // Processos de verdade (como no test-separacao.js e no test-operacao.js):

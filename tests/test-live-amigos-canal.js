@@ -1,5 +1,5 @@
 // Live dos amigos, etapa 1, com o CÉREBRO E O BOT SEPARADOS: o canal de verdade (WebSocket local) roda neste processo, como em test-memoria-admin.js.
-// Cobre os testes 35 a 41 e 50 do plano (docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §11.2 e §11.5). O Discord é falso; nada sai para a rede.
+// Cobre os testes 35 a 41 e 50 do plano (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §11.2 e §11.5). O Discord é falso; nada sai para a rede.
 // Execução: npm run test:liveamigoscanal
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

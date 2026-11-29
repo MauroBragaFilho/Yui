@@ -1,4 +1,4 @@
-// Métodos que o YuiCerebro atende pelo canal local (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §4): cérebro <- bot.
+// Métodos que o YuiCerebro atende pelo canal local (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §4): cérebro <- bot.
 //
 //  - memory.*: o cérebro é o dono dos bancos de memória. O contexto chega só com os dados de ORIGEM e é MONTADO DE NOVO aqui
 //    (buildContext): papel, tipo de canal e escopo da memória saem das regras do cérebro, nunca do que o bot mandou.

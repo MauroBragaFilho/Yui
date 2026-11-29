@@ -1,5 +1,5 @@
 // Apagar a memória de OUTRA pessoa (`memory.admin_wipe_user`): as mesmas regras nos dois modos (etapa 4, decisão da Liz de
-// 18/11/2026; docs/RELATORIO_ETAPA4_OPERACAO.md §5).
+// 18/11/2026; docs/relatorios/RELATORIO_ETAPA4_OPERACAO.md §5).
 //
 //  1. só o DONO (Braga) pode pedir: qualquer outro papel é recusado, nunca a pedido de outro usuário;
 //  2. CONFIRMAÇÃO EXPLÍCITA DO USUÁRIO-ALVO: o pedido precisa trazer `confirmacao: { alvo: '<id>' }` com o MESMO id que vai ser

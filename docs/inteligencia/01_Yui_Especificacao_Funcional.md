@@ -5,7 +5,7 @@
 **Base:**
 - `Yui_Especificacao_da_Inteligencia_Consolidada.md` v2.0
 - diretrizes de 28/11
-- `docs/Yui_Diagnostico_Tecnico_Atual.md`
+- `docs/arquitetura/Yui_Diagnostico_Tecnico_Atual.md`
 
 **Convenções:**
 - Os requisitos têm identificador `RF-xx` e citam a pergunta da spec (P1 a P30).

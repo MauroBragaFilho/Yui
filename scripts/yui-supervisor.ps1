@@ -165,7 +165,7 @@ function Stop-ControlledProcess {
 # sem cérebro nem duplicar o bot do supervisor novo.
 $envFile = Join-Path $WorkingDir ".env"
 if ((Test-Path $envFile) -and (Select-String -Path $envFile -Pattern '^\s*YUI_CEREBRO_EXTERNO\s*=\s*["'']?true["'']?\s*(#.*)?$' -Quiet)) {
-    Write-Log "YUI_CEREBRO_EXTERNO=true no .env: este supervisor antigo nao serve para os dois processos. Use node src/supervisor.js (tarefa YuiBot; veja docs/RELATORIO_ETAPA4_OPERACAO.md). Nada foi iniciado." "ERROR"
+    Write-Log "YUI_CEREBRO_EXTERNO=true no .env: este supervisor antigo nao serve para os dois processos. Use node src/supervisor.js (tarefa YuiBot; veja docs/relatorios/RELATORIO_ETAPA4_OPERACAO.md). Nada foi iniciado." "ERROR"
     exit 1
 }
 

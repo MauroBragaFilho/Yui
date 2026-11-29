@@ -1,4 +1,4 @@
-// CLIENTE DA API DO YOUTUBE para o adaptador de live (docs/CANAIS_NOVOS.md §3.2). DESLIGADO: sem `ligado` nada sai; o `fetch` é INJETADO (os testes usam um servidor FALSO em
+// CLIENTE DA API DO YOUTUBE para o adaptador de live (docs/arquitetura/CANAIS_NOVOS.md §3.2). DESLIGADO: sem `ligado` nada sai; o `fetch` é INJETADO (os testes usam um servidor FALSO em
 // 127.0.0.1; nada daqui chama a API de verdade). Três chamadas, e só elas:
 //   buscarLive(videoId)                  videos.list              achar o activeLiveChatId (e saber se a live já acabou)
 //   lerMensagens({ liveChatId, pageToken })  liveChatMessages.list    ler o chat, devolvendo o pollingIntervalMillis que a API manda respeitar

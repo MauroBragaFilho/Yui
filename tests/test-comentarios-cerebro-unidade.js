@@ -1,4 +1,4 @@
-// Etapa 7: os COMENTÁRIOS fora da fila no cérebro (docs/RELATORIO_ETAPA7_COMENTARIOS.md), num processo só:
+// Etapa 7: os COMENTÁRIOS fora da fila no cérebro (docs/relatorios/RELATORIO_ETAPA7_COMENTARIOS.md), num processo só:
 //  A. UMA fonte só para o pedido do comentário (core/ai/promptComentario.js): o texto é o MESMO que o interactionCreate montava (byte a byte); os
 //     dados que chegam do bot são conferidos (só os tipos conhecidos, nunca texto livre para a IA);
 //  B. o cérebro (src/cerebro/comentario.js): chamada isolada (sem histórico, sem memória, sem ferramentas, sem busca), público × privado

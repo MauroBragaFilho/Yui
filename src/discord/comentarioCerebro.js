@@ -1,4 +1,4 @@
-// O COMENTÁRIO curto da Yui embaixo do embed (/steam_jogo e /converter_moeda), lado do BOT (etapa 7, docs/RELATORIO_ETAPA7_COMENTARIOS.md).
+// O COMENTÁRIO curto da Yui embaixo do embed (/steam_jogo e /converter_moeda), lado do BOT (etapa 7, docs/relatorios/RELATORIO_ETAPA7_COMENTARIOS.md).
 //
 //  - Processo único (sem YUI_CEREBRO_EXTERNO, o padrão de hoje): EXATAMENTE como antes: o generateResponse do bot com o mesmo pedido (o texto
 //    sai de core/ai/promptComentario.js, idêntico byte a byte ao que o interactionCreate montava) e as mesmas opções.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// AUTORIZAÇÃO ÚNICA da conta do CANAL DA YUI no YouTube (docs/GUIA_YOUTUBE_LIVE.md). O dono roda num computador com navegador; o arquivo vai para secrets/.
+// AUTORIZAÇÃO ÚNICA da conta do CANAL DA YUI no YouTube (docs/guias/GUIA_YOUTUBE_LIVE.md). O dono roda num computador com navegador; o arquivo vai para secrets/.
 //
 //   node scripts/youtube-autorizar.mjs --cliente caminho/do/cliente.json [--saida arquivo] [--porta N] [--sem-navegador] [--tempo segundos]
 //
@@ -91,7 +91,7 @@ export async function autorizar({
 
     io.out(`\nPronto! Canal autorizado: "${canal.titulo}". Confira se é o canal da Yui; se não for, rode de novo e escolha o certo.`);
     io.out(`Gravado em: ${saida}`);
-    io.out('(o conteúdo é um SEGREDO e não foi impresso). Siga o guia: docs/GUIA_YOUTUBE_LIVE.md.');
+    io.out('(o conteúdo é um SEGREDO e não foi impresso). Siga o guia: docs/guias/GUIA_YOUTUBE_LIVE.md.');
     return 0;
   } catch (err) {
     io.err(`\nErro: ${String(err?.message ?? 'falha inesperada').slice(0, 200)}`);

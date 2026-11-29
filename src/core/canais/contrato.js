@@ -1,4 +1,4 @@
-// CONTRATO ÚNICO ENTRE CANAL E CÉREBRO (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §4.1; docs/CANAIS_NOVOS.md). PREPARADO, SEM EFEITO: nada o chama ainda.
+// CONTRATO ÚNICO ENTRE CANAL E CÉREBRO (docs/arquitetura/PROPOSTA_CEREBRO_UNICO_YUI.md §4.1; docs/arquitetura/CANAIS_NOVOS.md). PREPARADO, SEM EFEITO: nada o chama ainda.
 //
 // Todo canal (o bot do Discord, o app, o programa do PC e o bot de YouTube Live) fala com o cérebro do mesmo jeito:
 //   PEDIDO   canal -> cérebro:  { canal, pessoa, conversa, texto, anexos, capacidades }

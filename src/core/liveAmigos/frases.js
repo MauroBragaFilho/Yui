@@ -1,4 +1,4 @@
-// AS FRASES da Yui na live dos amigos, etapa 1 (docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §4). PURA: só reconhece o texto, não decide nada.
+// AS FRASES da Yui na live dos amigos, etapa 1 (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md §4). PURA: só reconhece o texto, não decide nada.
 //
 // Do dono: autorizar, listar, revogar e recomeçar (arquivo ilegível). De qualquer pessoa: "apagar meus dados da live".
 // Os IDs só são aceitos no formato imutável: Discord (17 a 20 dígitos, ou a menção <@id>) e canal do YouTube (UC + 22, ou o link /channel/UC...).

@@ -1,4 +1,4 @@
-// Protocolo do canal local cérebro ↔ adaptadores (etapa 3, docs/ETAPA3_DONOS_E_CONTRATO.md §4).
+// Protocolo do canal local cérebro ↔ adaptadores (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §4).
 //
 // Quadros (JSON em texto, um por mensagem WebSocket):
 //  - connect: { type: 'connect', role, version, capabilities: [...], secret }   (primeiro quadro, do cliente)

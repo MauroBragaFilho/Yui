@@ -10,7 +10,7 @@ import { criarPonteDoCerebro, temPalavraProibida } from './ponte.js';
 import { pedidoDeLive } from '../../adaptadores/youtube/pedido.js';
 import { hostsDoGoogle } from '../../integrations/google/endpoints.js';
 
-/** Os padrões que cabem numa live de 4 horas (docs/GUIA_YOUTUBE_LIVE.md): leitura a cada 15 s = 4.800 unidades; até 5 mensagens a cada 15 min = 1.600 nas 4 horas. */
+/** Os padrões que cabem numa live de 4 horas (docs/guias/GUIA_YOUTUBE_LIVE.md): leitura a cada 15 s = 4.800 unidades; até 5 mensagens a cada 15 min = 1.600 nas 4 horas. */
 export const PADROES_DA_LIVE = Object.freeze({ intervaloMinimoLeituraMs: 15_000 });
 /**
  * Ritmo de leitura pela duração que o dono informar: 15 s cabem cerca de 5 h da cota diária falando no limite, 20 s cerca de 7 h, 30 s cerca de 9 h.
@@ -54,7 +54,7 @@ const TEXTOS = Object.freeze({
   'sem-chat': 'Não achei o chat: a live ainda não começou ou o chat está desligado.',
   'cota-esgotada': 'A cota diária da API do YouTube acabou. Ela volta à meia-noite do horário do Pacífico.',
   'nao-autenticado': 'O YouTube recusou a autorização. Rode scripts/youtube-autorizar.mjs de novo.',
-  'sem-credencial': 'Falta a autorização do canal. Rode scripts/youtube-autorizar.mjs (veja docs/GUIA_YOUTUBE_LIVE.md).',
+  'sem-credencial': 'Falta a autorização do canal. Rode scripts/youtube-autorizar.mjs (veja docs/guias/GUIA_YOUTUBE_LIVE.md).',
   'sem-permissao': 'O YouTube negou o acesso (permissão, API desligada no projeto ou conta bloqueada).',
   'falha-temporaria': 'Não consegui falar com o YouTube agora. Tente de novo daqui a pouco.',
 });

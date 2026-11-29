@@ -1,4 +1,4 @@
-// Live dos amigos, etapa 1 (vínculos), no PROCESSO ÚNICO: docs/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md (versão 3, aprovada pela Liz em 27/11/2026), §11.
+// Live dos amigos, etapa 1 (vínculos), no PROCESSO ÚNICO: docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA1.md (versão 3, aprovada pela Liz em 27/11/2026), §11.
 // Cobre os testes 1 a 34 e 42 a 56 do plano (os de cérebro e bot separados ficam em test-live-amigos-canal.js). Nada toca o Discord nem o YouTube de verdade.
 // Execução: npm run test:liveamigos
 import assert from 'node:assert/strict';

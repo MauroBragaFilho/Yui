@@ -1,4 +1,4 @@
-// COTA DE UNIDADES DA API DO YOUTUBE (docs/PROPOSTA_CEREBRO_UNICO_YUI.md §7.5; docs/CANAIS_NOVOS.md §3.4). PURA: conta no código, nunca chama a API.
+// COTA DE UNIDADES DA API DO YOUTUBE (docs/arquitetura/PROPOSTA_CEREBRO_UNICO_YUI.md §7.5; docs/arquitetura/CANAIS_NOVOS.md §3.4). PURA: conta no código, nunca chama a API.
 //
 // A API do YouTube Data cobra em UNIDADES por projeto Google, por dia (o padrão de um projeto novo é 10.000 unidades; o contador zera à meia-noite do
 // fuso do Pacífico). Ler o chat e enviar uma mensagem gastam unidades, e ENVIAR gasta bem mais que LER. Os custos abaixo foram conferidos na página

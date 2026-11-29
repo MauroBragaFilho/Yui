@@ -1,4 +1,4 @@
-// Segunda revisão da Liz na etapa 6 (docs/RELATORIO_ETAPA6_PESQUISA.md §12 e §13), num processo só:
+// Segunda revisão da Liz na etapa 6 (docs/relatorios/RELATORIO_ETAPA6_PESQUISA.md §12 e §13), num processo só:
 //  A2. a reserva de 20% da cota de busca é CONFIGURÁVEL sem mexer no código (YUI_CEREBRO_BUSCA_RESERVA);
 //  A3. o ajuste do PAINEL do Discord vence só no Discord (painel > configuração do cérebro > padrão, dentro da capacidade e do teto); o APP
 //      nunca herda o ajuste do painel (nem pela cadeia do bot no processo único, nem pelo Gateway no cérebro);

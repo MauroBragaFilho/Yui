@@ -1,4 +1,4 @@
-// Ajustes da etapa 6 depois da revisão da Liz (docs/RELATORIO_ETAPA6_PESQUISA.md §11), num processo só:
+// Ajustes da etapa 6 depois da revisão da Liz (docs/relatorios/RELATORIO_ETAPA6_PESQUISA.md §11), num processo só:
 //  A. a RETOMADA da pesquisa sem repetição cega (src/cerebro/pesquisaRetomada.js): o cérebro "morre" em cada estado (antes da busca, durante a
 //     busca, depois de guardar a busca, durante a síntese) e um cérebro NOVO, com a mesma pasta e contadores de cota novos (como um processo
 //     novo), recebe a mesma chave: nenhuma busca concluída roda de novo, a busca incerta tem UMA nova tentativa, e a cota é contada certo;
