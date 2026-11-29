@@ -241,17 +241,23 @@ export function StateView({
   );
 }
 
-/** Chip de seleção (seções do painel, modos de entrada). */
-export function Chip({ label, on, onPress, testID }: { label: string; on: boolean; onPress: () => void; testID?: string }) {
+/**
+ * Chip de seleção (seções do painel, modos de entrada, valores de um ajuste).
+ * `loading`: este chip está gravando (mostra o indicador e não aceita toque). `disabled`: outro pedido está em andamento.
+ * `repetir={false}`: tocar no chip já marcado não faz nada (para chips que GRAVAM um valor: evita mandar o mesmo valor de novo).
+ */
+export function Chip({ label, on, onPress, testID, disabled, loading, repetir = true }: { label: string; on: boolean; onPress: () => void; testID?: string; disabled?: boolean; loading?: boolean; repetir?: boolean }) {
+  const off = disabled || loading;
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityState={{ selected: on }}
-      onPress={onPress}
-      style={(state: any) => [styles.chip, on ? styles.chipOn : state.hovered ? { backgroundColor: colors.surfaceAlt } : null]}
+      accessibilityState={{ selected: on, disabled: !!off, busy: !!loading }}
+      onPress={() => { if (off || (on && !repetir)) return; onPress(); }}
+      disabled={off}
+      style={(state: any) => [styles.chip, on ? styles.chipOn : state.hovered && !off ? { backgroundColor: colors.surfaceAlt } : null, disabled && !on ? { opacity: 0.6 } : null]}
     >
-      <Text style={[styles.chipText, on && { color: colors.accentText }]}>{label}</Text>
+      {loading ? <ActivityIndicator size="small" color={on ? colors.accentText : colors.muted} /> : <Text style={[styles.chipText, on && { color: colors.accentText }]}>{label}</Text>}
     </Pressable>
   );
 }
