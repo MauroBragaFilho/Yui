@@ -599,13 +599,52 @@ await test('(e) a proposta mostra título, data, início–fim, local e o fuso; 
   // sem dia: pergunta
   const semDia = await ROTEAR(m, 'adiciona esse evento no meu calendário:\nFeira Geek\n14h às 19h');
   assert.match(semDia.text, /Falta o dia/);
-  // sem local: a proposta não tem "local:"; sem fim: não finge um horário de término e diz que usa a duração padrão
-  const semLocal = await ROTEAR(m, 'adiciona esse evento no meu calendário:\nFeira Geek\n05/12/2026\n14h');
-  assert.doesNotMatch(semLocal.text, /local:/); assert.match(semLocal.text, /14:00 \(horário de Cuiabá\), duração 1 h \(não achei horário de término\)/, semLocal.text);
-  assert.doesNotMatch(semLocal.text, /14:00–/);
+  // sem fim: não inventa duração; pergunta "até que horas?" e só propõe depois da resposta
+  const semFim = await ROTEAR(m, 'adiciona esse evento no meu calendário:\nFeira Geek\n05/12/2026\n14h');
+  assert.equal(semFim.pergunta, true); assert.ok(semFim.text.includes('Até que horas vai o evento? (ex.: até 19h, ou 2 horas)'), semFim.text);
+  assert.doesNotMatch(semFim.text, /duração|1 h/); assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 0);
+  const semLocal = await ROTEAR(m, 'até 19h');
+  assert.doesNotMatch(semLocal.text, /local:/); assert.match(semLocal.text, /14:00–19:00 \(horário de Cuiabá\)/, semLocal.text);
+  assert.doesNotMatch(semLocal.text, /duração/);
   const ok = await ROTEAR(m, 'sim');
   const ev = [...estado.eventos.values()][0]; assert.equal(ev.location, undefined, 'sem local dito, nenhum local gravado');
   assert.equal(escritas().length, 1);
+});
+
+await test('(f) sem horário de término: pergunta; aceita término ou duração; inválido repete; "não sei" pergunta 1 h; outra fala segue o fluxo', async () => {
+  const SEMFIM = 'adiciona esse evento no meu calendário:\nFeira Geek\n05/12/2026\n14h';
+  const pend = (m) => m.aprovacoes.list({ status: 'PENDING' }).length;
+  for (const [resp, esperado] of [['até 19h', '14:00–19:00'], ['19h', '14:00–19:00'], ['19:30', '14:00–19:30'], ['às 19h', '14:00–19:00'], ['2 horas', '14:00–16:00'], ['1h30', '14:00–15:30'], ['90 minutos', '14:00–15:30']]) {
+    limpar(); const m = montar();
+    assert.equal((await ROTEAR(m, SEMFIM)).pergunta, true);
+    const r = await ROTEAR(m, resp);
+    assert.ok(r.text.includes(esperado), `${resp} -> ${r.text}`); assert.equal(pend(m), 1, resp);
+    assert.match((await ROTEAR(m, 'sim')).text, /^Feito/); assert.equal(escritas().length, 1);
+    const ev = [...estado.eventos.values()][0]; assert.equal((new Date(ev.end.dateTime) - new Date(ev.start.dateTime)) / 60000, resp === '19:30' ? 330 : esperado === '14:00–19:00' ? 300 : esperado === '14:00–16:00' ? 120 : 90, resp);
+  }
+  // inválido (término antes/igual ao início, duração zero): pergunta de novo, nada proposto
+  limpar(); const m = montar();
+  await ROTEAR(m, SEMFIM);
+  for (const ruim of ['até 13h', '14h', '0 horas']) { const r = await ROTEAR(m, ruim); assert.equal(r.pergunta, true, ruim); assert.ok(r.text.includes('Até que horas vai o evento?'), r.text); assert.equal(pend(m), 0, ruim); }
+  assert.ok((await ROTEAR(m, '2 horas')).text.includes('14:00–16:00'));
+  await m.assistente.descartar(OWNER);
+  // "não sei": pergunta se pode 1 h; "sim" mostra a proposta com a 1 h explícita; só o "sim" seguinte cria
+  await ROTEAR(m, SEMFIM);
+  const ns = await ROTEAR(m, 'não sei');
+  assert.equal(ns.pergunta, true); assert.match(ns.text, /1 hora/); assert.equal(pend(m), 0); assert.equal(escritas().length, 0);
+  const prop = await ROTEAR(m, 'sim');
+  assert.match(prop.text, /duração 1 h \(sem horário de término: marquei como evento de 1 hora/); assert.equal(pend(m), 1); assert.equal(escritas().length, 0);
+  assert.match((await ROTEAR(m, 'sim')).text, /^Feito/); assert.equal(escritas().length, 1);
+  // outra fala não é resposta: solta a pendência e segue o fluxo normal
+  limpar(); const m2 = montar();
+  await ROTEAR(m2, SEMFIM);
+  const fora = await ROTEAR(m2, 'que horas são?');
+  assert.equal(fora.handled, false); assert.equal(m2.assistente.pendente(OWNER), false);
+  assert.equal((await ROTEAR(m2, 'até 19h')).handled, false);
+  // pendência vence em 10 min e é só da mesma pessoa
+  limpar(); const m3 = montar();
+  await ROTEAR(m3, SEMFIM);
+  assert.equal((await ROTEAR(m3, 'até 19h', { userId: 'outro' })).handled, false);
 });
 
 section('I. Gmail nunca');

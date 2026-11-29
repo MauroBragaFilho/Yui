@@ -186,6 +186,38 @@ export function quandoNoFuso(instante, fuso) {
 }
 const duracaoTexto = (min) => (min % 60 === 0 ? `${min / 60} h` : `${min} min`);
 
+const PERGUNTA_FIM = 'Até que horas vai o evento? (ex.: até 19h, ou 2 horas)';
+const PERGUNTA_1H = 'Sem horário de término, posso marcar como evento de 1 hora? Responda **sim** para eu montar a proposta, ou diga até que horas vai (ex.: até 19h, ou 2 horas).';
+const SEM_FIM_RE = /^(?:nao sei|nao sei nao|sei la|sem horario|sem horario de termino|nao tem horario|nao tem|nao informaram|nao informado|sem fim|sem previsao)[\s.!]*$/;
+const HORA_FIM_RE = /^(?:(?:vai\s+)?ate\s+(?:as\s+)?|as\s+|termina\s+(?:as\s+)?)?(\d{1,2})(?::(\d{2})|h(\d{2})?)[\s.!]*$/;
+const HORA_FIM_NUM_RE = /^(?:(?:vai\s+)?ate|as|termina(?:\s+as)?)\s+(\d{1,2})[\s.!]*$/;
+const DUR_HORAS_RE = /^(?:dura\w*\s+)?(\d{1,2})\s*(?:horas?|hrs?)(?:\s*e\s*(?:(\d{1,2})\s*(?:min\w*)?|(meia)))?[\s.!]*$/;
+const DUR_MEIA_RE = /^(?:dura\w*\s+)?(?:uma\s+)?hora\s+e\s+meia[\s.!]*$/;
+const DUR_MIN_RE = /^(?:dura\w*\s+)?(\d{1,4})\s*(?:min\w*)[\s.!]*$/;
+
+/**
+ * Lê a resposta a "até que horas vai?": horário de término ("até 19h", "19:30", "às 19h") ou duração ("2 horas", "1h30", "90 minutos").
+ * @returns {{ tipo: 'fim', fim: {h,m} } | { tipo: 'duracao', min: number } | { tipo: 'invalido' } | { tipo: 'nao-sei' } | null} null = não é resposta
+ */
+export function lerFimOuDuracao(norm, ini) {
+  const t = String(norm ?? '').trim();
+  if (SEM_FIM_RE.test(t)) return { tipo: 'nao-sei' };
+  const dur = (min) => (min >= 1 && min < 1440 ? { tipo: 'duracao', min } : { tipo: 'invalido' });
+  let m;
+  if (DUR_MEIA_RE.test(t)) return dur(90);
+  if ((m = DUR_HORAS_RE.exec(t))) return dur(Number(m[1]) * 60 + (m[3] ? 30 : m[2] ? Number(m[2]) : 0));
+  if ((m = DUR_MIN_RE.exec(t))) return dur(Number(m[1]));
+  const hora = (h, mi) => {
+    const fim = { h: Number(h), m: mi ? Number(mi) : 0 };
+    if (fim.h > 23 || fim.m > 59) return { tipo: 'invalido' };
+    return fim.h * 60 + fim.m > ini.h * 60 + ini.m ? { tipo: 'fim', fim } : { tipo: 'invalido' };
+  };
+  if ((m = /^(\d{1,2})h(\d{2})[\s.!]*$/.exec(t)) && Number(m[1]) * 60 + Number(m[2]) <= ini.h * 60 + ini.m && Number(m[1]) < 12) return dur(Number(m[1]) * 60 + Number(m[2])); // "1h30" depois do início = duração
+  if ((m = HORA_FIM_RE.exec(t))) return hora(m[1], m[2] ?? m[3]);
+  if ((m = HORA_FIM_NUM_RE.exec(t))) return hora(m[1], null);
+  return null;
+}
+
 const FALHAS = Object.freeze({
   'sem-escopo-escrita': TEXTO_SEM_ESCOPO,
   'nao-verificado': 'o Google não confirmou na releitura, então não considero feito',
@@ -266,9 +298,16 @@ export function criarAssistenteDeEscrita(deps) {
       return { handled: true, text: `${aviso}${lido ? `Li ${lido}. ` : ''}Falta ${faltas.length > 1 ? `${faltas.slice(0, -1).join(', ')} e ${faltas.at(-1)}` : faltas[0]}: pode me dizer?`, pergunta: true };
     }
     esperando.delete(uid);
-    const { ini, fim } = dados.hora;
-    const inicio = instanteNoFuso(dados.data.ano, dados.data.mes, dados.data.dia, ini.h, ini.m, fuso);
+    const { ini } = dados.hora;
+    let fim = dados.hora.fim;
     const dur = fim ? (((fim.h * 60 + fim.m) - (ini.h * 60 + ini.m)) + 1440) % 1440 : 0;
+    if (dur <= 0 && !dados.padrao1h) {
+      // sem horário de término (ou faixa sem sentido): não invento; pergunto
+      esperando.set(uid, { tipo: 'fim', dados: { ...dados, hora: { ini, fim: null } }, canal: String(canal), expiraEm: agora() + JANELA_MS });
+      const lido = [`"${dados.titulo}"`, `${dois(dados.data.dia)}/${dois(dados.data.mes)}/${dados.data.ano}`, `início às ${dois(ini.h)}:${dois(ini.m)}`].join(', ');
+      return { handled: true, text: `Li ${lido}. ${PERGUNTA_FIM}`, pergunta: true };
+    }
+    const inicio = instanteNoFuso(dados.data.ano, dados.data.mes, dados.data.dia, ini.h, ini.m, fuso);
     const duracaoMin = dur > 0 ? dur : DURACAO_PADRAO_MIN;
     const fimInstante = new Date(inicio.getTime() + duracaoMin * 60_000);
     const quando = quandoNoFuso(inicio, fuso);
@@ -277,7 +316,7 @@ export function criarAssistenteDeEscrita(deps) {
     const params = { titulo: dados.titulo, inicio: inicio.toISOString(), duracaoMin, agenda: AGENDA_PADRAO, fuso, ...(dados.local ? { local: dados.local } : {}) };
     const item = {
       toolId: 'google.agenda.criar', params,
-      linha: `**${dados.titulo}** — ${faixa} (${rotuloDoFuso(fuso)}), ${dados.local ? `local: ${dados.local}, ` : ''}${fim ? '' : `duração ${duracaoTexto(duracaoMin)} (não achei horário de término), `}agenda principal`,
+      linha: `**${dados.titulo}** — ${faixa} (${rotuloDoFuso(fuso)}), ${dados.local ? `local: ${dados.local}, ` : ''}${fim ? '' : `duração ${duracaoTexto(duracaoMin)} (sem horário de término: marquei como evento de 1 hora, como você aceitou), `}agenda principal`,
       feito: `criei "${dados.titulo}" na agenda (${quando})`, naoFeito: `criei "${dados.titulo}"`,
     };
     return propor(uid, [item], 'Vou criar este evento na sua agenda do Google:', canal);
@@ -301,6 +340,19 @@ export function criarAssistenteDeEscrita(deps) {
     if (!vivo) return null;
     esperando.delete(uid);
     if (NAO_RE.test(norm)) return { handled: true, text: 'Tudo bem, não mexi no Google.' };
+    if (esp.tipo === 'fim' || esp.tipo === 'fim-1h') {
+      const { ini } = esp.dados.hora;
+      const r = lerFimOuDuracao(norm, ini);
+      const reperguntar = (msg) => { esperando.set(uid, { ...esp, expiraEm: agora() + JANELA_MS }); return { handled: true, text: msg, pergunta: true }; };
+      if (!r) {
+        if (esp.tipo === 'fim-1h' && SIM_RE.test(norm)) return completarEvento(uid, { ...esp.dados, padrao1h: true }, canal, fuso, agoraD);
+        return null; // não era resposta: segue a conversa normal
+      }
+      if (r.tipo === 'nao-sei') { esperando.set(uid, { ...esp, tipo: 'fim-1h', expiraEm: agora() + JANELA_MS }); return { handled: true, text: PERGUNTA_1H, pergunta: true }; }
+      if (r.tipo === 'invalido') return reperguntar(`Não consegui usar esse horário (o término tem de ser depois do início, ${dois(ini.h)}:${dois(ini.m)}). ${PERGUNTA_FIM}`);
+      const fim = r.tipo === 'fim' ? r.fim : { h: Math.floor(((ini.h * 60 + ini.m + r.min) % 1440) / 60), m: (ini.h * 60 + ini.m + r.min) % 60 };
+      return completarEvento(uid, { ...esp.dados, hora: { ini, fim } }, canal, fuso, agoraD);
+    }
     const lido = extrairEvento(text, agoraD, fuso);
     if (esp.tipo === 'texto') {
       if (!lido.data && !lido.hora) return null; // não era o anúncio: segue a conversa
