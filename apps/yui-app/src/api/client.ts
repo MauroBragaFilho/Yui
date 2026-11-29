@@ -291,7 +291,7 @@ export type InicioDaReautorizacao =
   | { ok: false; codigo: string; texto: string };
 /** O retorno (o endereço colado): "autorizado" com a nova validade e o que o Google não concedeu, ou um código fixo com a frase dele. */
 export type RetornoDaReautorizacao =
-  | { ok: true; codigo: 'autorizado'; venceEm: string; escopos: string[]; faltam: string[]; gmailFicaNoScript: boolean }
+  | { ok: true; codigo: 'autorizado'; venceEm: string | null; escopos: string[]; faltam: string[]; gmailFicaNoScript: boolean }
   | { ok: false; codigo: string; texto: string };
 export interface PlanoView {
   id: string;

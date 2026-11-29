@@ -17,6 +17,7 @@
 // SEGURANÇA: cada "vista" abaixo monta a resposta com uma LISTA FECHADA de campos, números, datas e palavras fixas, e corta o que não reconhece. Mesmo que
 // a fonte traga um segredo (token, client_id, client_secret, código, corpo de resposta, texto do chat, nome de quem escreveu, argumentos ou resultados de um
 // plano, texto de um aviso), ele não tem por onde sair. Os testes (tests/test-painel-leituras.js) envenenam as fontes e conferem a resposta inteira.
+import { appPublicado } from '../../integrations/google/config.js';
 import { CLASSES, TABELA, PREFIXOS } from '../avisos/regras.js';
 
 const DIA_MS = 86_400_000;
@@ -94,7 +95,7 @@ const FALHAS_DO_GOOGLE = Object.freeze(['rede', 'erro', 'precisa-autorizar']);
  * se a renovação está falhando e se é preciso autorizar de novo. NUNCA token, client_id, client_secret, código ou corpo de resposta.
  * `painel` (entrega F, item 14) vira `reautorizarPeloPainel`: só um booleano, para a tela saber se mostra o botão "Reautorizar o Google".
  */
-export function vistaDoGoogle(bruto) {
+export function vistaDoGoogle(bruto, { publicado = appPublicado(process.env) } = {}) {
   const b = obj(bruto);
   const ligado = b.ligado === true;
   const arquivo = ligado ? umDe(b.arquivo, ARQUIVO_DO_TOKEN, 'ilegivel') : null;
@@ -103,7 +104,7 @@ export function vistaDoGoogle(bruto) {
     ? ['agenda', 'tarefas', 'gmail', 'outro'].filter((n) => b.escopos.slice(0, 20).some((e) => nomeDoEscopo(e) === n))
     : null;
   const autorizadoEm = conectado ? dataIso(b.criadoEm) : null;
-  const venceEm = autorizadoEm ? new Date(Date.parse(autorizadoEm) + VALIDADE_TESTANDO_MS).toISOString() : null;
+  const venceEm = autorizadoEm && !publicado ? new Date(Date.parse(autorizadoEm) + VALIDADE_TESTANDO_MS).toISOString() : null;
   const ultimaRenovacaoEm = ligado ? dataIso(b.ultimaRenovacaoEm) : null;
   const falha = obj(b.ultimaFalha);
   const ultimoErro = ligado && umDe(falha.motivo, FALHAS_DO_GOOGLE) ? { codigo: falha.motivo, em: dataIso(falha.em) } : null;
@@ -118,7 +119,7 @@ export function vistaDoGoogle(bruto) {
     escopos,
     autorizadoEm,
     venceEm,
-    validade: venceEm ? 'testando-7-dias' : 'nao-informado',
+    validade: venceEm ? 'testando-7-dias' : autorizadoEm && publicado ? 'publicado' : 'nao-informado',
     ultimaRenovacaoEm,
     ultimoErro,
     renovacaoFalhou,

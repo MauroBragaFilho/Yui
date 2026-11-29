@@ -17,7 +17,7 @@
 //    nem o `state` (fora do próprio link), nem o corpo de resposta do Google. Nenhuma falha é lançada com conteúdo: tudo vira um código fixo.
 import crypto from 'node:crypto';
 import { hostsDoGoogle, ESCOPOS, ESCOPOS_ACEITOS, ESCOPOS_DE_ESCRITA, temEscopo, temEscopoDeEscrita } from './endpoints.js';
-import { arquivoDoToken, PRAZO_DA_CHAMADA_MS, escritaLigada } from './config.js';
+import { arquivoDoToken, PRAZO_DA_CHAMADA_MS, escritaLigada, appPublicado } from './config.js';
 import { lerArquivoDeToken, gravarArquivoDeToken } from './arquivoToken.js';
 import { trocarCodigoPorTokens } from './troca.js';
 import { criarPkce, montarUrlDeConsentimento, iguaisEmTempoConstante, CODIGO_DE_AUTORIZACAO_RE } from './consentimento.js';
@@ -120,7 +120,7 @@ export function criarReautorizacao(deps = {}) {
       const state = crypto.randomBytes(24).toString('hex');
       sessao = {
         userId: String(userId ?? ''), state, verificador: pkce.verificador, expiraEm: agora() + VALIDADE_DA_SESSAO_MS,
-        arquivo, cliente: impressao(lido.dados.client_id), gmail: temGmail(lido.dados.escopos), escrita: escritaLigada(env),
+        arquivo, cliente: impressao(lido.dados.client_id), gmail: temGmail(lido.dados.escopos), escrita: escritaLigada(env), publicado: appPublicado(env),
       };
       const escopos = sessao.escrita ? [...ESCOPOS_DO_PAINEL_COM_ESCRITA] : [...ESCOPOS_DO_PAINEL];
       const link = montarUrlDeConsentimento({ hosts: hosts(), clientId: lido.dados.client_id, redirectUri: ENDERECO_DO_RETORNO, escopos, desafio: pkce.desafio, state });
@@ -169,7 +169,7 @@ export function criarReautorizacao(deps = {}) {
         return falha('gravacao-falhou');
       }
       return {
-        ok: true, venceEm: new Date(Date.parse(criadoEm) + VALIDADE_TESTANDO_MS).toISOString(),
+        ok: true, venceEm: s.publicado ? null : new Date(Date.parse(criadoEm) + VALIDADE_TESTANDO_MS).toISOString(),
         escopos: ['agenda', 'tarefas'].filter((r) => !faltam.includes(r)), faltam, gmailFicaNoScript: s.gmail,
         ...(s.escrita ? { escrita: ['agenda', 'tarefas'].filter((r) => temEscopoDeEscrita(concedidos, r)) } : {}),
       };

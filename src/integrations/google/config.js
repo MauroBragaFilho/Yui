@@ -72,3 +72,11 @@ export function fusoDoGoogle(env = process.env) {
   const bruto = String(env?.YUI_GOOGLE_FUSO ?? '').trim();
   return bruto && fusoValido(bruto) ? bruto : fusoDoDono(env);
 }
+
+/**
+ * O projeto do Google está PUBLICADO (YUI_GOOGLE_APP_PUBLICADO = true | false, padrão false)? Publicado, a autorização não vence em 7 dias (só some se o dono
+ * revogar ou ficar 6 meses sem uso), então o painel não calcula "vence em" nem avisa vencimento. Em modo Testando (padrão) a regra dos 7 dias continua. Lida a cada uso.
+ */
+export function appPublicado(env = process.env) {
+  return String(env?.YUI_GOOGLE_APP_PUBLICADO ?? '').trim().toLowerCase() === 'true';
+}

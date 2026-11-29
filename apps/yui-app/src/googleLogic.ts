@@ -97,13 +97,15 @@ const NOMES: Record<string, string> = { agenda: 'a Agenda', tarefas: 'as Tarefas
 
 /** O resultado do retorno: "Autorizado até <data>" (com o que o Google não concedeu e o aviso do Gmail) ou a frase do código fixo. */
 export function resultadoDoRetorno(
-  r: { ok: true; venceEm: string; faltam?: string[]; gmailFicaNoScript?: boolean } | { ok: false; codigo: string; texto: string } | null | undefined,
+  r: { ok: true; venceEm: string | null; faltam?: string[]; gmailFicaNoScript?: boolean } | { ok: false; codigo: string; texto: string } | null | undefined,
   agora: Date = new Date(),
 ): { texto: string; tom: TomDaConta } | null {
   if (!r) return null;
   if (r.ok !== true) return { texto: String((r as { texto?: string }).texto ?? '').trim() || 'Não deu certo. Comece de novo.', tom: 'critico' };
   const faltam = (Array.isArray(r.faltam) ? r.faltam : []).map((f) => NOMES[f]).filter(Boolean);
-  const partes = [`Autorizado até ${formatarQuando(r.venceEm, agora)} (7 dias, no modo Testando do Google). A Agenda e as Tarefas voltam sozinhas.`];
+  const partes = [r.venceEm
+    ? `Autorizado até ${formatarQuando(r.venceEm, agora)} (7 dias, no modo Testando do Google). A Agenda e as Tarefas voltam sozinhas.`
+    : 'Autorizado. A Agenda e as Tarefas voltam sozinhas.'];
   if (faltam.length) partes.push(`Atenção: o Google não concedeu ${faltam.join(' nem ')}; reautorize marcando todas as caixas.`);
   if (r.gmailFicaNoScript === true) partes.push(TEXTO_GMAIL_NO_SCRIPT);
   return { texto: partes.join(' '), tom: faltam.length ? 'atencao' : 'ok' };

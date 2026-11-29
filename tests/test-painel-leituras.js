@@ -142,6 +142,9 @@ try {
     assert.equal(v.autorizadoEm, '2026-11-20T10:00:00.000Z');
     assert.equal(v.venceEm, '2026-11-27T10:00:00.000Z');
     assert.equal(v.validade, 'testando-7-dias');
+    const pub = L.vistaDoGoogle(bruto, { publicado: true });
+    assert.equal(pub.venceEm, null, 'app publicado: sem prazo de 7 dias');
+    assert.equal(pub.validade, 'publicado');
     assert.deepEqual(v.ultimoErro, { codigo: 'rede', em: '2026-11-26T11:00:00.000Z' });
     assert.equal(v.renovacaoFalhou, true, 'a falha veio depois da última renovação');
     assert.equal(L.vistaDoGoogle({ ...bruto, ultimaRenovacaoEm: '2026-11-26T12:00:00.000Z' }).renovacaoFalhou, false, 'renovou depois da falha');

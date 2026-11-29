@@ -199,7 +199,7 @@ export function itemDoGoogle(g, agora = Date.now()) {
   if (v.motivoDeAutorizar) return { key: 'google', name: nome, status: 'missing', detail: v.motivoDeAutorizar === 'sem-arquivo' ? 'falta autorizar (scripts/google-autorizar.mjs)' : 'o arquivo da autorização não pôde ser lido: autorize de novo' };
   const escopos = v.escopos ? (v.escopos.length ? v.escopos.join(', ') : 'nenhum escopo conhecido') : 'escopos não informados';
   const dias = v.venceEm ? Math.ceil((Date.parse(v.venceEm) - agora) / 86_400_000) : null;
-  const validade = dias === null ? 'validade não informada' : dias > 0 ? `em modo Testando vence em ${dias} dia${dias === 1 ? '' : 's'}` : 'em modo Testando já teria vencido';
+  const validade = dias === null ? (v.validade === 'publicado' ? 'app publicado (não vence em 7 dias)' : 'validade não informada') : dias > 0 ? `em modo Testando vence em ${dias} dia${dias === 1 ? '' : 's'}` : 'em modo Testando já teria vencido';
   if (v.renovacaoFalhou) return { key: 'google', name: nome, status: 'missing', detail: `${escopos}; a última renovação falhou (${v.ultimoErro?.codigo ?? 'erro'})` };
   return { key: 'google', name: nome, status: 'ok', detail: `${escopos}; ${validade}` };
 }

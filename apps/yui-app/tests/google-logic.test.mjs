@@ -85,6 +85,8 @@ test('depois do retorno: "Autorizado até <data>"; o que o Google não concedeu 
   const ok = resultadoDoRetorno({ ok: true, codigo: 'autorizado', venceEm: iso(new Date(2026, 11, 4, 15, 0).getTime()), escopos: ['agenda', 'tarefas'], faltam: [], gmailFicaNoScript: false }, AGORA);
   assert.equal(ok.tom, 'ok');
   assert.match(ok.texto, /^Autorizado até 04\/12 às 15:00 \(7 dias, no modo Testando do Google\)\. A Agenda e as Tarefas voltam sozinhas\.$/);
+  const semPrazo = resultadoDoRetorno({ ok: true, codigo: 'autorizado', venceEm: null, escopos: ['agenda', 'tarefas'], faltam: [], gmailFicaNoScript: false }, AGORA);
+  assert.ok(semPrazo && !/7 dias/.test(semPrazo.texto) && /^Autorizado\./.test(semPrazo.texto), 'app publicado: sem 7 dias');
   const parcial = resultadoDoRetorno({ ok: true, codigo: 'autorizado', venceEm: iso(AGORA.getTime()), escopos: ['tarefas'], faltam: ['agenda'], gmailFicaNoScript: true }, AGORA);
   assert.equal(parcial.tom, 'atencao');
   assert.match(parcial.texto, /não concedeu a Agenda; reautorize marcando todas as caixas/);
