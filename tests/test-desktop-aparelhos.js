@@ -491,6 +491,8 @@ await test('origem: com o proxy local vale o ÚLTIMO valor do X-Forwarded-For (o
   const corpo = (i) => ({ aparelho: `PC ${i}`, plataforma: 'windows', segredoHash: sha(`orig${i}`) });
   const r = await x.http('POST', '/v1/desktop/parear', { corpo: corpo(0), cab: { 'X-Forwarded-For': '6.6.6.6, 100.64.0.7' } });
   assert.equal(r.status, 200);
+  assert.match(x.dms.at(-1), /Origem: 100\.64\.0\.7 · plataforma: windows/);
+  assert.ok(!x.dms.at(-1).includes('6.6.6.6'));
   x.apl.responder({ texto: `não ${r.json.codigo}`, canal: 'discord_dm', ehDono: true });
   // forjar o primeiro valor não escapa do freio por origem (5 por hora)
   for (let i = 1; i < 5; i += 1) {
@@ -509,6 +511,8 @@ await test('pareamento: teto GLOBAL (10 por hora, qualquer origem) e no máximo 
   const nega = (r) => x.apl.responder({ texto: `não ${r.body.codigo.replace('-', '')}`, canal: 'discord_dm', ehDono: true });
   const pend = [];
   for (let i = 0; i < 3; i += 1) { const r = await pedir(i); assert.equal(r.status, 200); pend.push(r); }
+  assert.match(x.dms.at(-1), /3 pedidos de pareamento pendentes: confira o código no app antes de aprovar/);
+  assert.ok(!/pendentes/.test(x.dms[0]), 'o primeiro pedido não tem aviso de pendentes');
   const quarto = await pedir(3);
   assert.equal(quarto.status, 429, 'o 4º pendente, de outra origem, é barrado');
   assert.equal(quarto.body.error.code, 'muitas-requisicoes');
@@ -534,6 +538,15 @@ await test('pareamento: exige Content-Type application/json (415 entrada-invalid
   const ok = await x.http('POST', '/v1/desktop/parear', { cab: { 'Content-Type': 'application/json; charset=utf-8' }, bruto: corpo });
   assert.equal(ok.status, 200, 'application/json com charset passa');
   await x.fechar();
+});
+
+await test('DM de pareamento: o nome do aparelho não forma link (ponto seguido de letra vira espaço)', () => {
+  assert.equal(nomeDoAparelho('evil.com'), 'evil com');
+  assert.equal(nomeDoAparelho('PC.do.Braga'), 'PC do Braga');
+  assert.equal(nomeDoAparelho('a..b.c'), 'a b c');
+  assert.equal(nomeDoAparelho('Notebook v1.2'), 'Notebook v1.2', 'ponto entre números fica');
+  assert.equal(nomeDoAparelho('Casa.'), 'Casa.');
+  assert.ok(!/\.\p{L}/u.test(nomeDoAparelho('x.y.z.example.org')));
 });
 
 await s.fechar();

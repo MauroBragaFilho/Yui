@@ -71,7 +71,7 @@ export const MENSAGENS = {
 /** Nome do aparelho seguro para a DM: só letras, números, espaço e . _ ' + - (sem markdown nem menções). */
 export function nomeDoAparelho(bruto) {
   if (typeof bruto !== 'string' || bruto.length > 60) return null;
-  const n = bruto.normalize('NFC').replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ._'+-]/gu, '').replace(/ {2,}/g, ' ').trim();
+  const n = bruto.normalize('NFC').replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ._'+-]/gu, '').replace(/\.+(?=\p{L})/gu, ' ').replace(/ {2,}/g, ' ').trim();
   return n || null;
 }
 
@@ -199,7 +199,10 @@ export function criarAparelhos({
     const pedido = { id, ticketId: ticket.id, codigo, nome, plataforma, segredoHash, criadoEm: t, expiraEm: t + PAREAMENTO_MS, entregue: false };
     pedidos.set(id, pedido);
     porCodigo.set(codigo, id);
-    const texto = `O aparelho **${nome}** quer se conectar ao Yui Desktop. Código: ${codigoBonito(codigo)}. Se foi você, responda **sim ${codigo}** em até 5 minutos. Se não foi, ignore.`;
+    const ip = String(origem).replace(/^fwd:/, '').replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || 'desconhecida';
+    const outros = pendentes() - 1;
+    const texto = `O aparelho **${nome}** quer se conectar ao Yui Desktop. Origem: ${ip} · plataforma: ${plataforma}. Código: ${codigoBonito(codigo)}. Se foi você, responda **sim ${codigo}** em até 5 minutos. Se não foi, ignore.${outros > 0 ? `
+⚠️ Há ${outros + 1} pedidos de pareamento pendentes: confira o código no app antes de aprovar.` : ''}`;
     let avisado = false;
     try { avisado = (await Promise.race([Promise.resolve(avisarDono(texto)), new Promise((r) => setTimeout(() => r(false), 8000).unref?.())])) !== false; } catch { avisado = false; }
     if (!avisado) {
