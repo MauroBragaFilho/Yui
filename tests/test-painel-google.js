@@ -155,13 +155,14 @@ try {
     assert.equal(reautorizacaoPeloPainelLigada({}), false, 'padrão desligado');
   });
 
-  await test('as duas rotas estão no routeGuard como admin.google_reauth (só o dono, no PC e pelo app; ASK e "modifies": grava credencial); a leitura continua fora', () => {
+  await test('as duas rotas estão no routeGuard como admin.google_reauth (só o dono, no PC e pelo app; ASK; desde 29/11 sem "modifies"); a leitura continua fora', () => {
     assert.equal(actionForRoute('POST', '/v1/admin/google/autorizar/inicio'), 'admin.google_reauth');
     assert.equal(actionForRoute('POST', '/v1/admin/google/autorizar/retorno'), 'admin.google_reauth');
     for (const [m, p] of [['GET', '/v1/admin/google'], ['GET', '/v1/admin/google/autorizar/inicio'], ['POST', '/v1/admin/google/autorizar/outra']]) assert.equal(actionForRoute(m, p), null, `${m} ${p}`);
     const linha = MATRIX.get('admin.google_reauth');
     assert.ok(linha);
-    assert.equal(linha.modifies, true);
+    assert.equal(linha.modifies, false, 'o somente leitura não fecha a reautorização do dono');
+    assert.equal(MATRIX.get('commands.run').modifies, true);
     assert.deepEqual(linha.decisions, { OWNER_LOCAL: 'ASK', OWNER_REMOTE: 'ASK', OWNER_DM: 'DENY', ADMIN_GUILD: 'DENY', MEMBER: 'DENY' });
   });
 
@@ -520,7 +521,7 @@ try {
     assert.equal((await sem('POST', '/v1/admin/google/autorizar/inicio')).json?.ok, true, 'os sem-arquivo não contaram');
   });
 
-  await test('em enforce: o membro é barrado pela política (403 com a ação); o dono pelo app passa (ASK); em somente leitura, nem o dono (grava credencial)', async () => {
+  await test('em enforce: o membro é barrado pela política (403 com a ação); o dono pelo app passa (ASK); em somente leitura o dono segue (não é modifies)', async () => {
     try {
       process.env.YUI_POLICY_MODE = 'enforce';
       const membro = await api('POST', '/v1/admin/google/autorizar/inicio', { token: T_MEMBER });
@@ -532,8 +533,7 @@ try {
       process.env.YUI_READ_ONLY = 'true';
       for (const rota of ['/v1/admin/google/autorizar/inicio', '/v1/admin/google/autorizar/retorno']) {
         const r = await api('POST', rota, { corpo: { endereco: 'x' }, headers: { 'x-forwarded-for': '100.64.0.9' } });
-        assert.equal(r.status, 403, `${rota}: ${r.texto}`);
-        assert.equal(r.json.policy.action, 'admin.google_reauth');
+        assert.ok(!(r.status === 403 && r.json?.policy), `${rota}: somente leitura não barra pela política: ${r.texto}`);
       }
     } finally {
       process.env.YUI_POLICY_MODE = 'observe';

@@ -151,7 +151,7 @@ Regras:
 - **Uso único:** a sessão vale 10 minutos, é uma por vez (um novo início descarta a anterior), só de quem a iniciou, e é apagada na **primeira tentativa** de retorno, certa ou errada. Errou o endereço? Comece de novo.
 - **Limite:** 5 inícios por hora.
 - **Nada volta à tela:** nem token, nem `client_secret`, nem o código, nem o verificador, nem o corpo de resposta do Google. A auditoria registra `google.reauth.start`, `google.reauth.ok` e `google.reauth.fail` só com um código fixo.
-- **Rotas:** `POST /v1/admin/google/autorizar/inicio` e `POST /v1/admin/google/autorizar/retorno` (corpo `{ "endereco": "..." }`), só do dono, no guarda das rotas como `admin.google_reauth` (grava credencial: com `YUI_READ_ONLY=true` em modo `enforce`, é negada).
+- **Rotas:** `POST /v1/admin/google/autorizar/inicio` e `POST /v1/admin/google/autorizar/retorno` (corpo `{ "endereco": "..." }`), só do dono, no guarda das rotas como `admin.google_reauth` (grava credencial; desde 29/11 não é `modifies`, então `YUI_READ_ONLY=true` não a nega: o somente leitura fecha só as ferramentas que mexem no computador).
 - **Conta:** o arquivo novo é de quem autorizou. A tela não mostra qual conta foi (não se pede `openid email`).
 
 ---

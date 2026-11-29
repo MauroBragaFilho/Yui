@@ -69,10 +69,15 @@ await test('em observe nenhuma rota é bloqueada pelo motor, nem as críticas po
 console.log('enforce: somente leitura');
 await test('com YUI_READ_ONLY=true o motor nega ação que grava/apaga/bane, mesmo para o dono no PC', async () => {
   mode('enforce', true);
-  for (const [m, p] of [['POST', '/v1/admin/bans'], ['DELETE', '/v1/admin/memory/users/222'], ['POST', '/v1/admin/restart'], ['POST', '/v1/admin/bds/delete'], ['POST', '/v1/admin/ai/keys']]) {
+  for (const [m, p] of [['POST', '/v1/admin/bans'], ['POST', '/v1/admin/bds/delete'], ['POST', '/v1/admin/bds/purge']]) {
     const r = await call(m, p, { body: {} });
     assert.ok(policyBlocked(r), `${m} ${p} -> ${r.status}`);
     assert.equal(r.json.policy.decision, 'DENY');
+  }
+  // Desde 29/11 ("Sim, ajustar a matriz"): a administração do dono e a manutenção não são `modifies`; o somente leitura não as fecha.
+  for (const [m, p] of [['DELETE', '/v1/admin/memory/users/222'], ['POST', '/v1/admin/restart'], ['POST', '/v1/admin/ai/keys']]) {
+    const r = await call(m, p, { body: {} });
+    assert.equal(policyBlocked(r), false, `${m} ${p} em somente leitura -> ${r.status}`);
   }
   assert.equal(policyBlocked(await call('GET', '/v1/admin/overview')), false, 'leitura continua');
   assert.equal(policyBlocked(await call('DELETE', '/v1/memory')), false, 'a própria memória não é "modifica o computador"');
@@ -81,12 +86,15 @@ await test('com YUI_READ_ONLY=true o motor nega ação que grava/apaga/bane, mes
 console.log('enforce: origem e papel');
 await test('crítico pelo app/remoto é negado e pede o computador; no PC passa pelo guarda', async () => {
   mode('enforce', false);
-  for (const [m, p] of [['POST', '/v1/admin/ai/keys'], ['POST', '/v1/admin/bds/purge']]) {
+  for (const [m, p] of [['POST', '/v1/admin/bds/purge']]) {
     const remote = await call(m, p, { body: {}, remote: true });
     assert.ok(policyBlocked(remote) && remote.json.requiresLocalApproval === true, `${m} ${p} remoto -> ${remote.status}`);
     const local = await call(m, p, { body: {} });
     assert.equal(policyBlocked(local), false, `${m} ${p} local -> ${local.status}`);
   }
+  // Desde 29/11 ("Sim, ajustar a matriz"): admin.ai_configure é SSSDD; o dono pelo app não é mais crítico (a proteção remota é o token, a confirmação do painel e YUI_PANEL_AI_EDIT).
+  const aiRemoto = await call('POST', '/v1/admin/ai/keys', { body: {}, remote: true });
+  assert.equal(policyBlocked(aiRemoto), false, `ai/keys remoto -> ${aiRemoto.status}`);
 });
 await test('quem não é dono recebe 403 do motor nas rotas de administração', async () => {
   mode('enforce', false);

@@ -52,7 +52,8 @@ await test('/yui-criador memorias: listar e ver são inspeção; apagar e o bot�
   assert.match(guardInteraction({ data: mem('apagar_usuario'), userId: OWNER, guildId: '9', channelId: '8', engine: e })?.message ?? '', /não é permitido/, 'dono num canal público: negado');
   assert.match(guardInteraction({ data: mem('apagar'), userId: MEMBER, isDM: true, engine: e })?.message ?? '', /não é permitido/, 'nunca a pedido de outro usuário');
   assert.match(guardInteraction({ data: comp('memadm_ok_222_333_0_1'), userId: MEMBER, guildId: '9', guildAdmin: true, engine: e })?.message ?? '', /não é permitido/);
-  assert.match(guardInteraction({ data: mem('apagar_usuario'), userId: OWNER, isDM: true, engine: engine('enforce', true) })?.message ?? '', /não é permitido/, 'somente leitura vence sempre');
+  assert.equal(guardInteraction({ data: mem('apagar_usuario'), userId: OWNER, isDM: true, engine: engine('enforce', true) }), null, 'somente leitura não fecha a administração do dono (memory.admin_wipe_user não é modifies; a confirmação do alvo segue)');
+  assert.match(guardInteraction({ data: slash('yui-criador', 'banir'), userId: OWNER, guildId: '9', guildAdmin: true, engine: engine('enforce', true) })?.message ?? '', /não é permitido|somente leitura/i, 'somente leitura vence sempre para o que continua modifies (banir)');
   assert.equal(guardInteraction({ data: mem('apagar_usuario'), userId: MEMBER, isDM: true, engine: engine('observe', false) }), null, 'observe: só registra');
 });
 

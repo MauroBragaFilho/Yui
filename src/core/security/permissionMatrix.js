@@ -38,7 +38,9 @@ const ROWS = [
   // (core/memory/adminWipe.js; no Discord o botão do /yui-criador memorias; no painel a confirmação do app). Em enforce o dono
   // passa (ASK = segue com a confirmação); qualquer outro papel ou canal público é negado. Era 'CDDDD' (negado para todos fora
   // do PC). Continua `modifies`: com YUI_READ_ONLY=true a regra 1 (somente leitura vence sempre) segue negando.
-  ['memory.admin_wipe_user', true, 'SSSDD'],
+  // // Ajuste de 29/11/2026 (Braga: "Sim, ajustar a matriz"; auditoria da imposição das classes 5-7): o modo somente leitura (YUI_READ_ONLY) fecha as FERRAMENTAS que mexem no computador, não a administração do dono nem a manutenção do próprio sistema. Sem `modifies`; as colunas de terceiros seguem D e gate() continua usando a mais restritiva entre legado e matriz.
+  // Reverte a nota de 18/11 ('continua modifies'): apagar dados pessoais funciona sempre, como memory.wipe_own; a proteção real (só o dono + confirmação do alvo) está em adminWipe.js.
+  ['memory.admin_wipe_user', false, 'SSSDD'],
   ['chat.generate_image', false, 'AAAAA'],
   ['chat.summarize', false, 'AAAAA'],
   ['radio.play_control', false, 'AAAAA'],
@@ -59,14 +61,16 @@ const ROWS = [
   ['skills.use', false, 'AAADD', true],
   // Rotas da API (Fase 1, frente "API admin, BDS e memória"). Colunas OWNER_*: o painel é só do dono.
   ['memory.write_own', false, 'AAAAA', true],
-  ['admin.ai_configure', true, 'SCDDD', true],     // chaves, provedores e baseUrl de IA: no PC pede confirmação; remoto (app) é crítico = negado
-  ['admin.restart', true, 'SSDDD', true],
+  // // Ajuste de 29/11/2026 (Braga: "Sim, ajustar a matriz"; auditoria da imposição das classes 5-7): o modo somente leitura (YUI_READ_ONLY) fecha as FERRAMENTAS que mexem no computador, não a administração do dono nem a manutenção do próprio sistema. Sem `modifies`; as colunas de terceiros seguem D e gate() continua usando a mais restritiva entre legado e matriz.
+  // Remoto C->S e DM D->S: reverte de propósito o 'remoto é crítico = negado'; a proteção remota fica no token do dono, na confirmação do painel e em YUI_PANEL_AI_EDIT. Em servidor público continua negado (use a DM).
+  ['admin.ai_configure', false, 'SSSDD', true],     // chaves, provedores, baseUrl de IA e cofre
+  ['admin.restart', false, 'SSDDD', true],         // reiniciar o processo não grava nem apaga no PC (ajuste de 29/11)
   ['admin.ia_rota_privada', true, 'SSDDD', true],  // pedir a nova verificação da rota privada de IA (uma sonda paga, sem conteúdo): só o dono; nunca desbloqueia direto
   ['admin.reminders_edit', false, 'AAADD', true],
   ['admin.discord_dm', false, 'AADDD', true],
   ['admin.gateway_reset', false, 'AADDD', true],
   ['media.download', false, 'AAAAA', true],   // baixar música/vídeo/torrent (temporários); hoje qualquer não banido
-  ['admin.bot_config', true, 'SDSDD', true],    // painel global do bot (config.json): só o dono, no PC ou em DM
+  ['admin.bot_config', false, 'SDSDD', true],    // painel global do bot (config.json): só o dono, no PC ou em DM
   // Lacunas do painel, entrega E (27/11/2026): aprovar ou recusar um plano (item 3 v2; a MESMA decidir() dos botões da DM) e entrar ou sair da live do YouTube
   // (item 4 v2; o MESMO comando da conversa). Só o dono, no PC ou pelo app; as regras são as do serviço. Sem `modifies` de propósito: os planos só leem, e "sair da
   // live" tem de funcionar sempre (inclusive em somente leitura), como na DM e no chat do app, que não passam por esta tabela.
@@ -77,14 +81,14 @@ const ROWS = [
   ['admin.gta_republish', false, 'AADDD', true],
   // Entrega F, parte 2 (item 14): reautorizar o Google pelo painel (o início e o retorno). Só o dono, no PC ou pelo app (é para isso que existe: renovar sem o
   // script). ASK porque mexe com credencial: o painel confirma antes de começar, e a decisão fica na auditoria. Com `modifies`: grava o arquivo da autorização
-  // no servidor, então o modo somente leitura (YUI_READ_ONLY=true, em enforce) nega, como nega o cofre.
-  ['admin.google_reauth', true, 'SSDDD', true],
-  // Tarefas automáticas do processo (jobGuard.js): origem LOCAL_PC, papel dono. Só a manutenção altera o computador.
+  // no servidor; desde 29/11 sem `modifies` (a autorização do Google é conta do dono, não ferramenta), então o somente leitura não nega.
+  ['admin.google_reauth', false, 'SSDDD', true],
+  // Tarefas automáticas do processo (jobGuard.js): origem LOCAL_PC, papel dono. A manutenção (yt-dlp, binários, dados do GTA) é do próprio sistema: sem `modifies` desde 29/11, o somente leitura não a para.
   ['job.publish', false, 'ADDDD', true],
   ['job.notify', false, 'ADDDD', true],
   ['job.data_cleanup', false, 'ADDDD', true],
   ['job.cleanup_files', false, 'ADDDD', true],
-  ['job.maintenance', true, 'ADDDD', true],
+  ['job.maintenance', false, 'ADDDD', true],
   // Planos com aprovação (YUI_PLANOS, só leitura): as leituras que ainda não tinham linha. Só o dono.
   ['plan.agenda_read', false, 'AAADD', true],
   ['plan.tasks_read', false, 'AAADD', true],

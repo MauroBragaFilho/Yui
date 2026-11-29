@@ -23,7 +23,8 @@ const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'ut
 console.log('Tabela');
 await test('toda tarefa da tabela aponta para uma ação job.* que existe na matriz', () => {
   for (const [name, action] of Object.entries(JOBS)) assert.ok(MATRIX.has(action) && action.startsWith('job.'), `${name} -> ${action}`);
-  assert.equal(MATRIX.get('job.maintenance').modifies, true);
+  assert.equal(MATRIX.get('job.maintenance').modifies, false, 'desde 29/11 a manutenção do sistema não é modifies');
+  assert.equal(MATRIX.get('commands.run').modifies, true);
   for (const a of ['job.publish', 'job.notify', 'job.data_cleanup', 'job.cleanup_files']) assert.equal(MATRIX.get(a).modifies, false, a);
 });
 
@@ -39,15 +40,16 @@ await test('em observe toda tarefa roda, até a de manutenção em somente leitu
   jobAllowed('maintenance.ytdlp_update', { engine: e, now });
   assert.equal(events.filter((x) => x.ev === 'policy.evaluate').length, 2);
 });
-await test('enforce + somente leitura: manutenção para; publicar, lembrar e limpar seguem', () => {
+await test('enforce + somente leitura: manutenção segue (não é modifies); publicar, lembrar e limpar seguem; ferramentas que mexem no PC continuam negadas', () => {
   events.length = 0;
   const e = engine('enforce', true);
   const auditFn = (ev, c, d) => events.push({ ev, ...d });
-  for (const j of ['maintenance.ytdlp_update', 'maintenance.data_refresh']) assert.equal(jobAllowed(j, { engine: e, auditFn }), false, j);
+  for (const j of ['maintenance.ytdlp_update', 'maintenance.data_refresh']) assert.equal(jobAllowed(j, { engine: e, auditFn }), true, j);
+  for (const action of ['commands.run', 'bds.purge', 'dev.write_apply_diff']) assert.equal(e.evaluate({ action, role: 'OWNER', origin: 'LOCAL_PC' }).decision, 'DENY', `somente leitura ainda nega ${action}`);
   for (const j of ['scheduler.youtube', 'scheduler.daily', 'reminders.tick', 'reminders.morning', 'scheduler.memory_purge', 'cleanup.context', 'cleanup.radio_temp']) assert.equal(jobAllowed(j, { engine: e }), true, j);
-  assert.ok(events.some((x) => x.ev === 'policy.job_skipped' && x.job === 'maintenance.ytdlp_update'), 'pulo registrado');
+  assert.ok(!events.some((x) => x.ev === 'policy.job_skipped' && x.job === 'maintenance.ytdlp_update'), 'manutenção não é pulada');
 });
-await test('enforce com somente leitura desligado: a manutenção volta a rodar', () => {
+await test('enforce com somente leitura desligado: a manutenção roda', () => {
   assert.equal(jobAllowed('maintenance.ytdlp_update', { engine: engine('enforce', false) }), true);
 });
 await test('tarefa fora da tabela roda como antes, e o guarda nunca lança erro', () => {
@@ -59,8 +61,8 @@ await test('guardedJob só chama a função quando permitido e repassa os argume
   const calls = [];
   const fn = (a) => { calls.push(a); return 'ok'; };
   assert.equal(await guardedJob('maintenance.data_refresh', fn, { engine: engine('enforce', false) })(7), 'ok');
-  assert.equal(guardedJob('maintenance.data_refresh', fn, { engine: engine('enforce', true) })(8), undefined);
-  assert.deepEqual(calls, [7]);
+  assert.equal(guardedJob('maintenance.data_refresh', fn, { engine: engine('enforce', true) })(8), 'ok', 'somente leitura não para a manutenção (job.maintenance não é modifies)');
+  assert.deepEqual(calls, [7, 8]);
 });
 
 console.log('Vigias dos pontos de entrada');
@@ -101,9 +103,10 @@ await test('alertas por DM: em enforce + somente leitura continuam saindo; POLIC
     const c = mk(); assert.equal(await c.alerter.alert('k3', 'teste'), true, 'em observe nunca bloqueia');
   } finally { delete process.env.YUI_POLICY_MODE; delete process.env.YUI_READ_ONLY; delete process.env.POLICY_JOB_AUTONOMY; resetJobGuardForTests(); }
 });
-await test('download inicial de binários e atualização do GTACars: negados em enforce + somente leitura, liberados sem ela', () => {
+await test('download inicial de binários e atualização do GTACars: liberados em qualquer modo (job.maintenance não é modifies desde 29/11); só as ferramentas que mexem no PC seguem negadas em somente leitura', () => {
+  for (const action of ['commands.run', 'bds.purge', 'dev.write_apply_diff']) assert.equal(engine('enforce', true).evaluate({ action, role: 'OWNER', origin: 'LOCAL_PC' }).decision, 'DENY', action);
   for (const j of ['maintenance.binaries_download', 'maintenance.gtacars_update']) {
-    assert.equal(jobAllowed(j, { engine: engine('enforce', true) }), false, j);
+    assert.equal(jobAllowed(j, { engine: engine('enforce', true) }), true, j);
     resetJobGuardForTests();
     assert.equal(jobAllowed(j, { engine: engine('enforce', false) }), true, j);
     assert.equal(jobAllowed(j, { engine: engine('observe', true) }), true, j);

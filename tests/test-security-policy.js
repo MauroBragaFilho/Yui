@@ -57,14 +57,18 @@ await test('exemplos da especificação §1.2', () => {
   assert.equal(d('admin.ban_user', O, ORIGINS.LOCAL_PC), AUTO);
   assert.equal(d('memory.wipe_own', ROLES.MEMBER, ORIGINS.DISCORD_DM), ASK);
   // memory.admin_wipe_user (decisão da Liz, 18/11/2026): o dono pede COM confirmação (ASK) em qualquer origem dele; os
-  // outros papéis e o canal público são negados. Somente leitura continua negando (é `modifies`).
+  // outros papéis e o canal público são negados. Desde 29/11 (Braga: "Sim, ajustar a matriz") ela NÃO é mais `modifies`: o somente leitura não nega a administração do dono.
   for (const origin of [ORIGINS.LOCAL_PC, ORIGINS.REMOTE, ORIGINS.DISCORD_DM]) assert.equal(d('memory.admin_wipe_user', O, origin), ASK, `dono em ${origin}`);
   assert.equal(d('memory.admin_wipe_user', O, ORIGINS.DISCORD_GUILD), DENY, 'dono num canal público sem ManageGuild');
   assert.equal(d('memory.admin_wipe_user', O, ORIGINS.DISCORD_GUILD, true), DENY, 'nem como administrador do servidor');
   for (const role of [ROLES.TRUSTED, ROLES.MEMBER, ROLES.GUEST]) {
     for (const origin of [ORIGINS.DISCORD_DM, ORIGINS.DISCORD_GUILD, ORIGINS.REMOTE]) assert.equal(d('memory.admin_wipe_user', role, origin), DENY, `${role} em ${origin}`);
   }
-  assert.equal(createPolicyEngine({ env: {}, auditFn: () => {}, readOnly: () => true }).evaluate({ action: 'memory.admin_wipe_user', role: O, origin: ORIGINS.DISCORD_DM }).decision, DENY, 'somente leitura vence sempre');
+  const roEngine = createPolicyEngine({ env: {}, auditFn: () => {}, readOnly: () => true });
+  assert.equal(roEngine.evaluate({ action: 'memory.admin_wipe_user', role: O, origin: ORIGINS.DISCORD_DM }).decision, ASK, 'somente leitura não fecha a administração do dono (memory.admin_wipe_user não é modifies)');
+  for (const action of ['commands.run', 'bds.purge', 'dev.write_apply_diff']) assert.equal(roEngine.evaluate({ action, role: O, origin: ORIGINS.LOCAL_PC }).decision, DENY, `somente leitura vence sempre: ${action} continua negado`);
+  for (const action of ['admin.ai_configure', 'admin.restart', 'admin.bot_config', 'admin.google_reauth']) assert.equal(MATRIX.get(action).modifies, false, `${action} não é modifies`);
+  assert.deepEqual(MATRIX.get('admin.ai_configure').decisions, { OWNER_LOCAL: 'ASK', OWNER_REMOTE: 'ASK', OWNER_DM: 'ASK', ADMIN_GUILD: 'DENY', MEMBER: 'DENY' });
   assert.equal(d('radio.download_track', ROLES.MEMBER, ORIGINS.DISCORD_GUILD), DENY);
   assert.equal(d('radio.download_track', ROLES.TRUSTED, ORIGINS.DISCORD_GUILD, true), AUTO);
   assert.equal(d('admin.follow_social', ROLES.MEMBER, ORIGINS.DISCORD_GUILD, true), ASK);
