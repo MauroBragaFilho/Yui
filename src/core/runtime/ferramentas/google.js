@@ -5,7 +5,7 @@
 import { ferr } from './_ajuda.js';
 
 const G = { origem: 'google', risco: 4, conf: 'ask', central: true, matriz: 'google.write', dados: 'personal', timeout: 30_000, idem: false };
-const EVENTO = 'titulo:string!/300, inicio:string!/40, duracaoMin:integer, agenda:string/200, fuso:string/60';
+const EVENTO = 'titulo:string!/300, inicio:string!/40, duracaoMin:integer, agenda:string/200, fuso:string/60, local:string/300';
 
 export const FERRAMENTAS_DO_GOOGLE = [
   ferr({ ...G, id: 'google.agenda.criar', desc: 'Cria um evento na Agenda do Google do dono (título, início, duração, agenda).', op: 'create', rev: 'c', params: EVENTO, efeitos: ['cria um evento na conta Google do dono'] }),

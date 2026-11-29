@@ -51,7 +51,7 @@ const servidor = http.createServer((req, res) => {
     if ((m = /^\/calendar\/v3\/calendars\/([^/]+)\/events$/.exec(u.pathname)) && req.method === 'POST') {
       if (estado.falharPost) return json(500, { error: 'backend' });
       const b = JSON.parse(corpo); const id = `ev${++estado.seq}`;
-      const ev = { id, status: 'confirmed', summary: b.summary, start: b.start, end: b.end, htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
+      const ev = { id, status: 'confirmed', summary: b.summary, location: b.location, start: b.start, end: b.end, htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
       estado.eventos.set(id, ev); return json(200, ev);
     }
     if ((m = /^\/calendar\/v3\/calendars\/[^/]+\/events\/([^/]+)$/.exec(u.pathname))) {
@@ -333,6 +333,100 @@ await test('reconhecimento por código: as formas pedidas e o que não é pedido
   };
   for (const [t, tipo] of Object.entries(casos)) assert.equal(ass.reconhecerPedido(t, AGORA, 'America/Cuiaba')?.tipo, tipo, t);
   for (const t of ['o que tem na minha agenda hoje?', 'me lembra amanhã às 9h de pagar', 'quais minhas tarefas', 'oi']) assert.equal(ass.reconhecerPedido(t, AGORA, 'America/Cuiaba'), null, t);
+});
+
+section('G. evento a partir do texto colado do anúncio (caso real de 29/11)');
+const CANAL = 'discord-dm:999';
+const ANUNCIO = '🎄 1ª Feira Geek – Edição de Natal 🎄\n\n📅 05/12/26\n⏰ 14h às 19h\n📍 Le Jardin, Espaço para Eventos\n\n🎮📚🧸 Cosplay, jogos, quadrinhos e muito mais!\n#feirageek #natal';
+const ROTEAR = (m, text, extra = {}) => m.assistente.rotear({ text, userId: OWNER, isOwner: true, canal: CANAL, now: AGORA, ...extra });
+await test('o texto do anúncio é lido: título sem emoji, data (05/12/26), início e fim (14h às 19h) e local', () => {
+  const e = ass.extrairEvento(ANUNCIO, AGORA, 'America/Cuiaba');
+  assert.equal(e.titulo, '1ª Feira Geek – Edição de Natal');
+  assert.deepEqual(e.data, { ano: 2026, mes: 12, dia: 5, passada: false });
+  assert.deepEqual(e.hora, { ini: { h: 14, m: 0 }, fim: { h: 19, m: 0 } });
+  assert.equal(e.local, 'Le Jardin, Espaço para Eventos');
+  const b = ass.extrairEvento('Workshop de Pixel Art\n5 de dezembro de 2026\nàs 14h30\nLocal: Biblioteca Central', AGORA, 'America/Cuiaba');
+  assert.deepEqual([b.titulo, b.data.dia, b.data.mes, b.data.ano, b.hora.ini.h, b.hora.ini.m, b.hora.fim, b.local], ['Workshop de Pixel Art', 5, 12, 2026, 14, 30, null, 'Biblioteca Central']);
+  assert.equal(ass.extrairEvento('Show 05/12/2026 às 19:30 - 22:00', AGORA, 'America/Cuiaba').hora.fim.h, 22);
+  assert.equal(ass.extrairEvento('Show\n05/12/2025\n19h', AGORA, 'America/Cuiaba').data.passada, true, 'ano dito e já passado');
+  assert.equal(ass.extrairEvento('Show\n02/01\n19h', AGORA, 'America/Cuiaba').data.ano, 2027, 'sem ano e já passou: ano que vem');
+});
+await test('só o pedido com um link: a Yui diz que não abre o post, pede o texto e guarda a pendência; a escrita nunca é negada', async () => {
+  limpar();
+  const m = montar();
+  const r = await ROTEAR(m, 'você pode adicionar esse evento no meu calendário? https://www.instagram.com/p/ABCDEF/');
+  assert.equal(r.handled, true); assert.equal(r.text, ass.TEXTO_COLE_O_ANUNCIO);
+  assert.doesNotMatch(r.text, /não consigo inserir|não consigo adicionar/);
+  assert.equal(m.assistente.pendente(OWNER), true); assert.equal(escritas().length, 0);
+  const prop = await ROTEAR(m, `${ANUNCIO}\n\npode pegar as informações dele`);
+  assert.equal(prop.handled, true, prop.text);
+  assert.match(prop.text, /Vou criar este evento na sua agenda do Google:/);
+  assert.match(prop.text, /\*\*1ª Feira Geek – Edição de Natal\*\* — sábado, 5 de dezembro de 2026 às 14:00–19:00 \(horário de Cuiabá\), local: Le Jardin, Espaço para Eventos, agenda principal/);
+  assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 1); assert.equal(escritas().length, 0, 'nada antes do sim');
+  const ok = await ROTEAR(m, 'sim');
+  assert.match(ok.text, /^Feito: criei "1ª Feira Geek – Edição de Natal" na agenda/, ok.text);
+  const ev = [...estado.eventos.values()][0];
+  assert.deepEqual([ev.summary, ev.start.dateTime, ev.end.dateTime, ev.location], ['1ª Feira Geek – Edição de Natal', '2026-12-05T18:00:00.000Z', '2026-12-05T23:00:00.000Z', 'Le Jardin, Espaço para Eventos']);
+  assert.equal(estado.pedidos.filter((p) => p.metodo === 'GET' && /\/events\/ev/.test(p.caminho)).length, 1, 'releu pela API');
+});
+await test('pedido e anúncio na MESMA mensagem (várias linhas, pedido no fim ou no começo)', async () => {
+  limpar();
+  for (const texto of [`${ANUNCIO}\n\nPode adicionar esse evento no meu calendário?`, `Adiciona esse evento na minha agenda:\n${ANUNCIO}`]) {
+    const m = montar();
+    const r = await ROTEAR(m, texto);
+    assert.match(r.text, /Vou criar este evento/, r.text); assert.match(r.text, /14:00–19:00/);
+    await m.assistente.descartar(OWNER);
+  }
+  assert.equal(escritas().length, 0);
+});
+await test('falta o dia: UMA pergunta, a resposta completa a proposta', async () => {
+  limpar();
+  const m = montar();
+  const q = await ROTEAR(m, 'adiciona esse evento no meu calendário:\nFeira Geek de Natal\n14h às 19h\n📍 Le Jardin');
+  assert.equal(q.pergunta, true); assert.match(q.text, /Falta o dia: pode me dizer\?/); assert.equal(escritas().length, 0);
+  const r = await ROTEAR(m, 'dia 5 de dezembro');
+  assert.match(r.text, /Vou criar este evento/); assert.match(r.text, /Feira Geek de Natal.*5 de dezembro de 2026 às 14:00–19:00/);
+});
+await test('data que já passou: pergunta de novo em vez de propor', async () => {
+  const m = montar();
+  const q = await ROTEAR(m, 'adiciona esse evento no meu calendário:\nFeira Geek\n05/12/2025\n14h às 19h');
+  assert.match(q.text, /já passou/); assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 0);
+});
+await test('a pendência do "cole o texto" expira em 10 min e outra conversa não é tomada pelo evento', async () => {
+  const m = montar();
+  await ROTEAR(m, 'adiciona esse evento no meu calendário');
+  assert.equal((await ROTEAR(m, 'oi, tudo bem? vamos jogar hoje?')).handled, false, 'sem data nem hora: segue a conversa');
+  assert.equal(m.assistente.pendente(OWNER), false);
+  await ROTEAR(m, 'adiciona esse evento no meu calendário');
+  const tarde = await m.assistente.rotear({ text: ANUNCIO, userId: OWNER, isOwner: true, canal: CANAL, now: AGORA });
+  assert.match(tarde.text, /Vou criar este evento/, 'dentro da janela vale');
+  await m.assistente.descartar(OWNER);
+});
+await test('sem a escrita liberada (token só de leitura) a Yui diz a verdade, não "não consigo"', async () => {
+  const m = montar({ escopos: LEITURA });
+  const r = await ROTEAR(m, `${ANUNCIO}\nadiciona esse evento no meu calendário`);
+  assert.equal(r.handled, true); assert.equal(r.text, ass.TEXTO_ESCRITA_NAO_LIBERADA); assert.equal(escritas().length, 0);
+});
+await test('YUI_FACHADA=sombra (produção) NÃO impede a escrita: confirmada com "sim", ela executa e relê', async () => {
+  limpar();
+  const m = montar();
+  const env = { ...m.env, YUI_FACHADA: 'sombra' };
+  const fachada = criarFachada({ env, registro: criarRegistroPadrao(), aprovacoes: m.aprovacoes, execucaoLiberada: true, executar: esc.executorDoGoogle({ autenticador: m.autenticador, env, fetchImpl, hosts }), gravar: async () => {} });
+  const a = ass.criarAssistenteDeEscrita({ env, fachada, aprovacoes: m.aprovacoes, autenticador: m.autenticador, contexto: m.contexto, fetchImpl, hosts });
+  const p = await a.rotear({ text: `${ANUNCIO}\nadiciona esse evento no meu calendário`, userId: OWNER, isOwner: true, canal: CANAL, now: AGORA });
+  assert.match(p.text, /Vou criar este evento/);
+  const ok = await a.rotear({ text: 'sim', userId: OWNER, isOwner: true, canal: CANAL, now: AGORA });
+  assert.match(ok.text, /^Feito:/, ok.text); assert.equal(estado.eventos.size, 1);
+});
+await test('o prompt da conversa só orienta a criar evento com a escrita ligada (e nunca manda dizer "não consigo")', async () => {
+  const { agendaGoogleRule, buildConversationSystemPrompt } = await imp('src/core/ai/promptConversa.js');
+  assert.equal(agendaGoogleRule({}), ''); assert.equal(agendaGoogleRule({ YUI_GOOGLE_ESCRITA: 'off' }), '');
+  const r = agendaGoogleRule({ YUI_GOOGLE_ESCRITA: 'ativo' });
+  assert.match(r, /CONSEGUE criar eventos/); assert.match(r, /NUNCA diga que não consegue inserir eventos/); assert.match(r, /só cria depois do "sim"/);
+  const antes = process.env.YUI_GOOGLE_ESCRITA;
+  process.env.YUI_GOOGLE_ESCRITA = 'ativo';
+  try { assert.match(buildConversationSystemPrompt({}).withMemory, /\[AGENDA DO GOOGLE\]/); } finally { if (antes === undefined) delete process.env.YUI_GOOGLE_ESCRITA; else process.env.YUI_GOOGLE_ESCRITA = antes; }
+  assert.doesNotMatch(buildConversationSystemPrompt({}).withMemory, /\[AGENDA DO GOOGLE\]/);
 });
 
 section('F. verificação');

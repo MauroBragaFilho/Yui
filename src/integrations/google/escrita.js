@@ -55,11 +55,12 @@ export async function escreverNoGoogle({ autenticador, recurso, url, metodo, cor
 }
 
 /** O corpo do evento: título, início e fim (início + duração) com o fuso do dono. */
-export function corpoDoEvento({ titulo, inicio, duracaoMin = DURACAO_PADRAO_MIN, fuso }) {
+export function corpoDoEvento({ titulo, inicio, duracaoMin = DURACAO_PADRAO_MIN, fuso, local = '' }) {
   const ms = Date.parse(inicio);
   const dur = Number.isInteger(duracaoMin) && duracaoMin > 0 && duracaoMin <= 24 * 60 ? duracaoMin : DURACAO_PADRAO_MIN;
   return {
     summary: textoLimpo(titulo),
+    ...(textoLimpo(local) ? { location: textoLimpo(local) } : {}),
     start: { dateTime: new Date(ms).toISOString(), timeZone: fuso },
     end: { dateTime: new Date(ms + dur * 60_000).toISOString(), timeZone: fuso },
   };
@@ -90,7 +91,7 @@ export const EXECUTORES = Object.freeze({
     const fuso = p.fuso || fusoDoGoogle(d.env);
     if (!p.titulo || Number.isNaN(Date.parse(p.inicio ?? ''))) return falha('parametros');
     const agenda = agendaOk(p.agenda);
-    const corpo = corpoDoEvento({ titulo: p.titulo, inicio: p.inicio, duracaoMin: p.duracaoMin, fuso });
+    const corpo = corpoDoEvento({ titulo: p.titulo, inicio: p.inicio, duracaoMin: p.duracaoMin, fuso, local: p.local });
     const w = await escreverNoGoogle({ ...d, recurso: 'agenda', metodo: 'POST', url: `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events`, corpo });
     if (!w.ok) return w;
     const id = typeof w.json?.id === 'string' && ID_RE.test(w.json.id) ? w.json.id : null;

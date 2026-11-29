@@ -15,9 +15,10 @@ import { normChars, parseWhen } from '../../reminders/when.js';
 import { escritaLigada, googleLigado, fusoDoGoogle } from './config.js';
 import { temEscopoDeEscrita } from './endpoints.js';
 import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa } from './escrita.js';
-import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO } from '../../core/fuso.js';
+import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO, partesNoFuso, instanteNoFuso, diasNoMes } from '../../core/fuso.js';
 
 const POLITE = '(?:(?:voce\\s+)?(?:poderia|podia|pode|consegue|conseguiria|daria)\\s+|da\\s+(?:pra|para)\\s+(?:voce\\s+)?|(?:queria|quero|gostaria|preciso)\\s+que\\s+(?:voce\\s+)?|por favor[, ]*)?';
+const VERBO_AGENDA_EVENTO = '(?:adiciona|adicione|adicionar|coloca|coloque|colocar|poe|ponha|por|bota|bote|botar|cria|crie|criar|marca|marque|marcar|agenda|agende|agendar|salva|salve|salvar|insere|insira|inserir)';
 const VERBO_AGENDA = '(?:coloca|coloque|colocar|poe|ponha|por|bota|bote|botar|marca|marque|marcar|adiciona|adicione|adicionar|salva|salve|salvar|anota|anote|anotar|agenda|agende|agendar)';
 const RE = {
   agenda: new RegExp(`^${POLITE}${VERBO_AGENDA}\\s+(?:isso\\s+|isto\\s+)?(?:na|em|no)\\s+(?:minha\\s+)?agenda(?:\\s+do\\s+google)?\\b[:,]?(.*)$`),
@@ -75,6 +76,109 @@ export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
   return null;
 }
 
+// ── Evento a partir do TEXTO COLADO de um anúncio ("adiciona esse evento no meu calendário" + o texto do post) ──
+// A Yui não abre links (Instagram etc.): com o pedido sem texto, ela pede que o dono cole o anúncio e guarda a pendência por 10 min. Do texto tira título, data,
+// horário de início e fim e local; o que faltar vira UMA pergunta; com tudo, segue o fluxo de sempre (proposta + autorização vinculada + "sim" + releitura).
+export const TEXTO_COLE_O_ANUNCIO = 'Não consigo abrir o post; cole aqui o texto do anúncio (data, horário e local) que eu monto o evento.';
+export const TEXTO_ESCRITA_NAO_LIBERADA = 'A escrita na agenda do Google ainda não está liberada (é preciso reconectar a conta pelo painel com permissão de escrita), então não consigo criar o evento agora.';
+const JANELA_MS = 10 * 60_000;
+const OBJETO = '(?:isso|isto|esse|essa|este|esta|aquele|aquela|o|um|mais um)';
+const RE_PEDIDO_EVENTO = new RegExp(`^${POLITE}${VERBO_AGENDA_EVENTO}\\s+${OBJETO}\\s*(?:evento|compromisso|encontro|show|festa|feira|post|anuncio|programacao)?\\s*(?:(?:no|na|em|ao|para o|pra)\\s+)?(?:meu\\s+|minha\\s+|o\\s+|a\\s+)?(?:google\\s+)?(?:calendario|agenda)(?:\\s+do\\s+google)?\\b[\\s?!.,:;-]*(.*)$`);
+const MESES = { janeiro: 1, fevereiro: 2, marco: 3, abril: 4, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12 };
+const RE_URL = /(?:https?:\/\/|www\.)\S+/gi;
+const RE_EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200d\ufe0f\u20e3]/gu;
+const RE_DATA_NUM = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?!\d)/;
+const RE_DATA_EXT = new RegExp(`\\b(\\d{1,2})\\s*(?:de\\s+)?(${Object.keys(MESES).join('|')})(?:\\s+de\\s+(\\d{4}))?\\b`);
+const RE_FAIXA = /\b(\d{1,2})(?::(\d{2})|h(\d{2})?)\s*(?:as|a|ate|-|–|—)\s*(\d{1,2})(?::(\d{2})|h(\d{2})?)?(?![\d/])/;
+const RE_HORA = /\b(\d{1,2})(?::(\d{2})|h(\d{2})?)(?![\d/])/;
+const RE_HORA_AS = /\bas\s+(\d{1,2})(?![\d/:h])/;
+const EVENTO_PALAVRAS = /\b(?:feira|show|festa|encontro|edicao|workshop|palestra|evento|live|torneio|campeonato|convencao|expo|festival|meetup|aula|curso|lancamento|casamento|formatura|bazar|exposicao|stand|noite|dia)\b/;
+const LINHA_META = /^(?:data|hora|horario|local|onde|quando|endereco|ingresso|entrada|valor|preco|vagas|informacoes|mais info|garanta|siga|link|contato|duvidas|apoio|patrocinio|realizacao)\b/;
+const LINHA_RUIDO = /^(?:pode|poderia|por favor|pf|yui|pega|pegue|ai|entao|obrigad|valeu|olha|segue|aqui|oi|ola|esse|essa|isso|vc|voce)\b/;
+
+const semUrl = (t) => String(t ?? '').replace(RE_URL, ' ');
+const tiraEnfeite = (t) => String(t ?? '').replace(RE_EMOJI, ' ').replace(/(?:^|\s)[#@][\p{L}\p{N}_.]+/gu, ' ').replace(/[*_~`]+/g, '').replace(/\s+/g, ' ').trim();
+const dois = (n) => String(n).padStart(2, '0');
+
+/** Acha a primeira data do texto. @returns {null | { ano, mes, dia, passada: boolean }} */
+function acharData(n, now, fuso) {
+  const hoje = partesNoFuso(now, fuso);
+  const mn = RE_DATA_NUM.exec(n); const me = RE_DATA_EXT.exec(n);
+  const numerica = Boolean(mn) && (!me || mn.index <= me.index);
+  const m = numerica ? mn : me;
+  if (!m) return null;
+  const dia = Number(m[1]); const mes = numerica ? Number(m[2]) : MESES[m[2]];
+  let ano = m[3] ? Number(m[3]) : hoje.ano; if (ano < 100) ano += 2000;
+  if (mes < 1 || mes > 12 || dia < 1 || dia > diasNoMes(ano, mes)) return null;
+  const antes = (a) => a < hoje.ano || (a === hoje.ano && (mes < hoje.mes || (mes === hoje.mes && dia < hoje.dia)));
+  if (!m[3] && antes(ano)) ano += 1;
+  return { ano, mes, dia, passada: Boolean(m[3]) && antes(ano) };
+}
+
+/** Acha o horário de início (e o de fim, se for uma faixa "14h às 19h"). @returns {null | { ini: { h, m }, fim: { h, m } | null }} */
+function acharHora(n) {
+  const hm = (h, mi) => ({ h: Number(h), m: mi ? Number(mi) : 0 });
+  const valido = (x) => x.h >= 0 && x.h <= 23 && x.m >= 0 && x.m <= 59;
+  const f = RE_FAIXA.exec(n); const s = RE_HORA.exec(n);
+  if (f && (!s || f.index <= s.index)) {
+    const ini = hm(f[1], f[2] ?? f[3]); const fim = hm(f[4], f[5] ?? f[6]);
+    if (valido(ini) && valido(fim)) return { ini, fim };
+  }
+  if (s) { const ini = hm(s[1], s[2] ?? s[3]); if (valido(ini)) return { ini, fim: null }; }
+  const a = RE_HORA_AS.exec(n);
+  if (a) { const ini = hm(a[1]); if (valido(ini)) return { ini, fim: null }; }
+  return null;
+}
+
+/**
+ * Tira do texto colado: título, data, horário (início e fim) e local. Só leitura do texto (nunca abre link). Pura.
+ * @returns {{ titulo: string|null, data: object|null, hora: object|null, local: string|null }}
+ */
+export function extrairEvento(texto, now = new Date(), fuso = FUSO_PADRAO) {
+  const limpo = semUrl(texto).normalize('NFC');
+  const linhas = limpo.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const n = normChars(limpo);
+  const data = acharData(n, now, fuso);
+  const hora = acharHora(n);
+  let local = null;
+  for (const l of linhas) {
+    const ln = normChars(l);
+    if (l.includes('📍')) { local = tiraEnfeite(l.slice(l.indexOf('📍') + 2)); if (local) break; }
+    const m = /^[^\p{L}\p{N}]*(?:local|onde|endereco)\s*[:\-–]\s*(.+)$/u.exec(ln);
+    if (m) { local = tiraEnfeite(l.slice(l.length - m[1].length)); if (local) break; }
+  }
+  const candidatas = [];
+  linhas.forEach((l, i) => {
+    if (/[📅⏰🕐🕑🕒🕓🕔🕕🕖🕗🕘🕙🕚🕛🗓⌚📍]/u.test(l)) return;
+    const t = tiraEnfeite(l);
+    const tn = normChars(t).trim();
+    if (!t || (t.match(/\p{L}/gu) ?? []).length < 3 || LINHA_META.test(tn) || LINHA_RUIDO.test(tn) || /\?\s*$/.test(t)) return;
+    let titulo = t.replace(/^(?:evento|titulo|nome)\s*[:\-–]\s*/i, '');
+    titulo = titulo.replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ').replace(/\b\d{1,2}(?::\d{2}|h\d{0,2})(?:\s*(?:às|as|a|-|–|—)\s*\d{1,2}(?::\d{2}|h\d{0,2})?)?/gi, ' ').replace(/\b(?:dia|às|as)\s*$/i, ' ');
+    titulo = titulo.replace(/\s+/g, ' ').replace(/^[\s\-–—,:|·•.]+|[\s\-–—,:|·•.]+$/g, '').trim();
+    if ((titulo.match(/\p{L}/gu) ?? []).length < 3) return;
+    const pontos = (EVENTO_PALAVRAS.test(normChars(titulo)) ? 2 : 0) + (titulo.length <= 90 ? 1 : 0) - i * 0.01;
+    candidatas.push({ titulo, pontos });
+  });
+  candidatas.sort((a, b) => b.pontos - a.pontos);
+  return { titulo: candidatas[0] ? limparTitulo(candidatas[0].titulo) : null, data, hora, local: local ? local.slice(0, 300) : null };
+}
+
+/** Acha o pedido "adiciona esse evento no meu calendário" em qualquer linha. @returns {null | { conteudo: string }} (conteudo = o resto do texto, sem links) */
+export function pedidoDeEventoColado(texto) {
+  const linhas = String(texto ?? '').normalize('NFC').split(/\r?\n/);
+  for (let i = 0; i < linhas.length; i++) {
+    const original = linhas[i].replace(/^\s*@?yui[\s,:;!-]+/i, '').trim();
+    const head = normChars(original).trim();
+    const m = RE_PEDIDO_EVENTO.exec(head);
+    if (!m) continue;
+    const resto = original.slice(head.length - m[1].length).trim();
+    const conteudo = [resto, ...linhas.filter((_, j) => j !== i)].join('\n').trim();
+    return { conteudo: semUrl(conteudo).trim() };
+  }
+  return null;
+}
+
 /** "sábado, 28 de novembro de 2026 às 18:00" no fuso do dono. */
 export function quandoNoFuso(instante, fuso) {
   const { day, time } = dataEHoraNoFuso(instante, fuso);
@@ -102,6 +206,7 @@ export function criarAssistenteDeEscrita(deps) {
   const env = deps.env ?? process.env;
   const agora = deps.agora ?? Date.now;
   const pendentes = new Map(); // userId -> { itens: [{ ticketId, toolId, params, linha }], expiraEm }
+  const esperando = new Map(); // userId -> { tipo: 'texto' | 'complemento', dados?, canal, expiraEm }: pendência do evento a partir do texto colado
 
   const sessao = (userId) => `google-escrita:${userId}`;
   const descartar = (userId) => { pendentes.delete(userId); try { deps.aprovacoes.cancelPending?.(sessao(userId)); } catch { /* */ } };
@@ -148,6 +253,68 @@ export function criarAssistenteDeEscrita(deps) {
     return { handled: true, text: linhas.join('\n') };
   }
 
+  /** Junta o que foi lido; o que faltar vira UMA pergunta; com tudo, abre a proposta de sempre (autorização vinculada). */
+  function completarEvento(uid, dados, canal, fuso, agoraD) {
+    const faltas = [];
+    if (!dados.titulo) faltas.push('o título');
+    if (!dados.data || dados.data.passada) faltas.push('o dia');
+    if (!dados.hora) faltas.push('o horário de início');
+    if (faltas.length) {
+      esperando.set(uid, { tipo: 'complemento', dados, canal: String(canal), expiraEm: agora() + JANELA_MS });
+      const lido = [dados.titulo ? `"${dados.titulo}"` : null, dados.data && !dados.data.passada ? `${dois(dados.data.dia)}/${dois(dados.data.mes)}/${dados.data.ano}` : null].filter(Boolean).join(', ');
+      const aviso = dados.data?.passada ? `A data que li (${dois(dados.data.dia)}/${dois(dados.data.mes)}/${dados.data.ano}) já passou. ` : '';
+      return { handled: true, text: `${aviso}${lido ? `Li ${lido}. ` : ''}Falta ${faltas.length > 1 ? `${faltas.slice(0, -1).join(', ')} e ${faltas.at(-1)}` : faltas[0]}: pode me dizer?`, pergunta: true };
+    }
+    esperando.delete(uid);
+    const { ini, fim } = dados.hora;
+    const inicio = instanteNoFuso(dados.data.ano, dados.data.mes, dados.data.dia, ini.h, ini.m, fuso);
+    const dur = fim ? (((fim.h * 60 + fim.m) - (ini.h * 60 + ini.m)) + 1440) % 1440 : 0;
+    const duracaoMin = dur > 0 ? dur : DURACAO_PADRAO_MIN;
+    const fimInstante = new Date(inicio.getTime() + duracaoMin * 60_000);
+    const quando = quandoNoFuso(inicio, fuso);
+    const mesmoDia = chaveDoDia(inicio, fuso) === chaveDoDia(fimInstante, fuso);
+    const faixa = fim ? `${quando}–${mesmoDia ? dataEHoraNoFuso(fimInstante, fuso).time : quandoNoFuso(fimInstante, fuso)}` : quando;
+    const params = { titulo: dados.titulo, inicio: inicio.toISOString(), duracaoMin, agenda: AGENDA_PADRAO, fuso, ...(dados.local ? { local: dados.local } : {}) };
+    const item = {
+      toolId: 'google.agenda.criar', params,
+      linha: `**${dados.titulo}** — ${faixa} (${rotuloDoFuso(fuso)}), ${dados.local ? `local: ${dados.local}, ` : ''}${fim ? '' : `duração ${duracaoTexto(duracaoMin)} (não achei horário de término), `}agenda principal`,
+      feito: `criei "${dados.titulo}" na agenda (${quando})`, naoFeito: `criei "${dados.titulo}"`,
+    };
+    return propor(uid, [item], 'Vou criar este evento na sua agenda do Google:', canal);
+  }
+
+  /** Pedido de evento com o texto do anúncio (na mesma mensagem ou na seguinte) e as respostas às perguntas do que faltou. null = não é com este fluxo. */
+  function tratarEventoColado(uid, text, canal, fuso, agoraD, norm) {
+    const esp = esperando.get(uid);
+    const vivo = esp && agora() < esp.expiraEm && esp.canal === String(canal);
+    if (esp && !vivo) esperando.delete(uid);
+    const pedido = pedidoDeEventoColado(text);
+    if (pedido) {
+      if (!temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_ESCRITA_NAO_LIBERADA };
+      const lido = extrairEvento(pedido.conteudo, agoraD, fuso);
+      if (!lido.data && !lido.hora && !lido.titulo) {
+        esperando.set(uid, { tipo: 'texto', canal: String(canal), expiraEm: agora() + JANELA_MS });
+        return { handled: true, text: TEXTO_COLE_O_ANUNCIO, pergunta: true };
+      }
+      return completarEvento(uid, lido, canal, fuso, agoraD);
+    }
+    if (!vivo) return null;
+    esperando.delete(uid);
+    if (NAO_RE.test(norm)) return { handled: true, text: 'Tudo bem, não mexi no Google.' };
+    const lido = extrairEvento(text, agoraD, fuso);
+    if (esp.tipo === 'texto') {
+      if (!lido.data && !lido.hora) return null; // não era o anúncio: segue a conversa
+      return completarEvento(uid, lido, canal, fuso, agoraD);
+    }
+    // resposta ao que faltava: junta com o que já se tinha
+    const d = esp.dados;
+    let titulo = d.titulo;
+    if (!titulo) titulo = lido.titulo ?? (!lido.data && !lido.hora && String(text).trim().length <= 120 ? limparTitulo(tiraEnfeite(semUrl(text))) : null);
+    const novo = { titulo: titulo || null, data: lido.data ?? (d.data && !d.data.passada ? d.data : null), hora: lido.hora ?? d.hora, local: d.local ?? lido.local };
+    if (novo.titulo === d.titulo && novo.data === d.data && novo.hora === d.hora && !lido.data && !lido.hora) return null; // nada novo: não era resposta
+    return completarEvento(uid, novo, canal, fuso, agoraD);
+  }
+
   /**
    * @param {{ text: string, userId: string, isOwner: boolean, now?: Date }} p
    * @returns {Promise<{ handled: boolean, text?: string, nota?: string }>}
@@ -166,6 +333,11 @@ export function criarAssistenteDeEscrita(deps) {
     }
     const fuso = fusoDoGoogle(env);
     const pedido = reconhecerPedido(text, now, fuso);
+    if (!pedido || pedido.tipo === 'agenda-sem-horario') {
+      // Pedido de evento com o texto do anúncio (ou à espera dele): "adiciona esse evento no meu calendário" + o post colado.
+      const colado = tratarEventoColado(uid, String(text ?? ''), canal, fuso, now, norm);
+      if (colado) return colado;
+    }
     if (!pedido) return { handled: false };
     const escopos = escoposDeEscrita();
     if (pedido.tipo === 'agenda' || pedido.tipo === 'agenda-sem-horario') {
@@ -194,7 +366,7 @@ export function criarAssistenteDeEscrita(deps) {
     return propor(uid, [{ toolId: 'google.tarefas.concluir', params: { tarefaId: t.id, titulo: t.titulo, lista: '@default' }, linha: `**${t.titulo}** (lista principal) → concluída`, feito: `concluí a tarefa "${t.titulo}"`, naoFeito: `concluí a tarefa "${t.titulo}"` }], 'Vou marcar como concluída esta tarefa do Google:', canal);
   }
 
-  return { rotear, pendente: (userId) => pendentes.has(String(userId)), descartar };
+  return { rotear, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); descartar(userId); } };
 }
 
 let doProcesso = null;

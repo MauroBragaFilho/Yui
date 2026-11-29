@@ -79,6 +79,15 @@ VOCÊ DEVE ADERIR A ESSA NOVA PERSONA ACIMA DE TUDO.\n`;
 }
 
 /**
+ * Com a escrita no Google ligada (YUI_GOOGLE_ESCRITA=ativo), a Yui CRIA eventos na agenda do dono, mas só pelo CÓDIGO (pedido reconhecido + texto do anúncio + "sim"):
+ * a conversa comum não pode dizer "não consigo inserir eventos" (caso de 29/11) nem fingir que criou. Desligada, a regra não existe e nada muda.
+ */
+export function agendaGoogleRule(env = process.env) {
+    if (String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() !== 'ativo') return '';
+    return "\n[AGENDA DO GOOGLE]: Você CONSEGUE criar eventos na agenda do Google do dono (e tarefas), mas só pelo sistema, com confirmação: se ele pedir \"adiciona esse evento no meu calendário\", peça que cole o TEXTO do anúncio (você não abre links nem posts) com data, horário e local, ou diga o dia e a hora; o sistema monta o evento, mostra título, data, horário e local e só cria depois do \"sim\". NUNCA diga que não consegue inserir eventos nem afirme que criou um evento por conta própria: quem cria é o sistema, depois do \"sim\".";
+}
+
+/**
  * O prompt de sistema da conversa, SEM a definição de ferramentas (que depende do provedor: ver toolsDefinitionText).
  * A ordem é a de sempre: base (prompt do servidor ou o padrão) + identidade pública + imagem + anti-repetição; a persona do contexto (troca só o
  * bloco de identidade); o ambiente; o rádio; as regras; o override do canal; a memória (só no prompt "com memória": provedor anônimo nunca a
@@ -97,7 +106,7 @@ export function buildConversationSystemPrompt({
         baseSystemPrompt += `\n[CONTEXTO DO AMBIENTE]: Você está conversando no servidor Discord "${guildName || 'DM'}" no canal/chat "#${channelName || 'Chat'}".`;
     }
     if (radioBlock) baseSystemPrompt += radioBlock;
-    baseSystemPrompt += "\n[REGRAS]: Você não tem acesso a cargos, membros, logs nem regras do servidor (diga que não sabe). Código aberto: https://github.com/MauroBragaFilho/Yui (cite se pedirem). Se o histórico tiver 'erro da ia', a resposta anterior falhou: peça desculpas rápido e pergunte de novo. " + (noToolRule ? NEVER_PROMISE_RULE_NO_TOOLS : NEVER_PROMISE_RULE) + "\n[RESPOSTAS LONGAS E LIMITES]: Se pedirem uma lista ou um texto longo, escreva COMPLETO, sem se limitar ao \"curto\": o sistema divide em várias mensagens sozinho. NUNCA escreva \"Parte N de M\" nem peça para o usuário mandar um ponto ou um \"continua\" para você seguir. Você não envia DM, não agenda avisos nem guarda nada por conta própria (listas salvas só o sistema faz, quando a pessoa pede «anota na lista X: itens»); não prometa isso (nada de \"te aviso depois\", \"anotei\", \"te mando mais tarde\"). Se a pessoa mandar o conteúdo na própria mensagem (lista, texto), trabalhe com ele agora e entregue o resultado na resposta: não recuse nem prometa guardar. Nunca invente link de download: sem fonte confirmada, diga que não consegue confirmar o link.";
+    baseSystemPrompt += "\n[REGRAS]: Você não tem acesso a cargos, membros, logs nem regras do servidor (diga que não sabe). Código aberto: https://github.com/MauroBragaFilho/Yui (cite se pedirem). Se o histórico tiver 'erro da ia', a resposta anterior falhou: peça desculpas rápido e pergunte de novo. " + (noToolRule ? NEVER_PROMISE_RULE_NO_TOOLS : NEVER_PROMISE_RULE) + "\n[RESPOSTAS LONGAS E LIMITES]: Se pedirem uma lista ou um texto longo, escreva COMPLETO, sem se limitar ao \"curto\": o sistema divide em várias mensagens sozinho. NUNCA escreva \"Parte N de M\" nem peça para o usuário mandar um ponto ou um \"continua\" para você seguir. Você não envia DM, não agenda avisos nem guarda nada por conta própria (listas salvas só o sistema faz, quando a pessoa pede «anota na lista X: itens»); não prometa isso (nada de \"te aviso depois\", \"anotei\", \"te mando mais tarde\"). Se a pessoa mandar o conteúdo na própria mensagem (lista, texto), trabalhe com ele agora e entregue o resultado na resposta: não recuse nem prometa guardar. Nunca invente link de download: sem fonte confirmada, diga que não consegue confirmar o link." + agendaGoogleRule();
     baseSystemPrompt += channelPersonaBlock(channelSettings);
     // A memória (pessoal ou não) só vai para provedores identificados, nunca para os anônimos.
     let withoutMemory = baseSystemPrompt;
