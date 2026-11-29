@@ -137,6 +137,37 @@ try {
     assert.ok(codigos(perfis.validarPerfis({ privado: { ...p, modelo: 'auto/chaos' } })).includes('modelo-chaos'));
   });
 
+  await test('corpo da chamada por perfil: na Groq o limite vai em max_completion_tokens; nos demais provedores, em max_tokens', () => {
+    const msgs = [{ role: 'user', content: 'oi' }];
+    const g = rota.corpoDoPedido({ provedorId: 'groq', modelo: 'openai/gpt-oss-20b', messages: msgs, maxTokens: 600, temperatura: 0 });
+    assert.deepEqual(g, { model: 'openai/gpt-oss-20b', messages: msgs, max_completion_tokens: 600, temperature: 0, stream: false });
+    assert.ok(!('max_tokens' in g), 'a Groq não recebe max_tokens');
+    assert.ok(!('reasoning_effort' in g), 'sem raciocinio no perfil, nada é enviado');
+    const o = rota.corpoDoPedido({ provedorId: 'omniroute', modelo: 'auto', messages: msgs, maxTokens: 512 });
+    assert.deepEqual(o, { model: 'auto', messages: msgs, max_tokens: 512, stream: false });
+    assert.ok(!('max_completion_tokens' in o), 'os outros provedores seguem com max_tokens');
+  });
+
+  await test('raciocinio (opcional): low, medium ou high só com groq e openai/gpt-oss; vai como reasoning_effort; ausente não envia nada', () => {
+    const base = { modelo: 'openai/gpt-oss-20b', maxTokens: 600, privacidade: 'geral', provedor: 'groq' };
+    for (const nivel of ['low', 'medium', 'high']) {
+      const r = perfis.validarPerfil('interpretar', { ...base, raciocinio: nivel });
+      assert.equal(r.ok, true, nivel);
+      assert.equal(r.perfil.raciocinio, nivel);
+      const corpo = rota.corpoDoPedido({ provedorId: 'groq', modelo: base.modelo, messages: [], maxTokens: 600, raciocinio: r.perfil.raciocinio });
+      assert.equal(corpo.reasoning_effort, nivel);
+    }
+    const sem = perfis.validarPerfil('interpretar', base);
+    assert.equal(sem.ok, true);
+    assert.ok(!('raciocinio' in sem.perfil));
+    const cod = (r) => r.erros.map((e) => e.codigo);
+    assert.deepEqual(cod(perfis.validarPerfil('interpretar', { ...base, raciocinio: 'ultra' })), ['raciocinio-invalido']);
+    assert.deepEqual(cod(perfis.validarPerfil('interpretar', { ...base, raciocinio: true })), ['raciocinio-invalido']);
+    assert.deepEqual(cod(perfis.validarPerfil('interpretar', { ...base, provedor: 'omniroute', raciocinio: 'low' })), ['raciocinio-nao-suportado']);
+    assert.deepEqual(cod(perfis.validarPerfil('interpretar', { ...base, modelo: 'llama-3.3-70b-versatile', raciocinio: 'low' })), ['raciocinio-nao-suportado']);
+    assert.deepEqual(cod(perfis.validarPerfil('interpretar', { modelo: 'openai/gpt-oss-20b', maxTokens: 600, privacidade: 'geral', raciocinio: 'low' })), ['raciocinio-nao-suportado'], 'provedor padrão (omniroute): nunca ignorado em silêncio');
+  });
+
   await test('maxTokens: inteiro de 64 a 8192; fora disso, texto ou decimal é recusado', () => {
     for (const bad of [63, 8193, 0, -5, '1000', 1.5, null, undefined, NaN]) {
       assert.deepEqual(codigos(perfis.validarPerfis({ conversa: { modelo: 'auto', maxTokens: bad, privacidade: 'geral' } })), ['max-tokens-invalido'], String(bad));

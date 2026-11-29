@@ -34,11 +34,14 @@ export const MAX_TOKENS_MAX = 8192;
 /** O provedor padrão de um perfil: o OmniRoute cadastrado como provedor próprio (aiSettings TEMPLATES, id "omniroute"). */
 export const PROVEDOR_PADRAO = 'omniroute';
 
-const CHAVES_DO_PERFIL = new Set(['modelo', 'maxTokens', 'privacidade', 'provedor', 'habilitado', 'chaveVinculada', 'provedoresPermitidos', 'decisao', 'temperatura']);
+const CHAVES_DO_PERFIL = new Set(['modelo', 'maxTokens', 'privacidade', 'provedor', 'habilitado', 'chaveVinculada', 'provedoresPermitidos', 'decisao', 'temperatura', 'raciocinio']);
 /** Campos que fariam do perfil um "agente" (persona, memória, ferramentas, permissão...): recusados com um aviso próprio. */
 const CAMPO_DE_AGENTE_RE = /persona|memori|memory|permiss|ferrament|tool|system|prompt|agente|agent|papel|role|identidade|skill/i;
 const MODELO_RE = /^[A-Za-z0-9][\w.:@/-]{0,119}$/;
 const ID_DE_PROVEDOR_DO_PERFIL_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
+
+/** Os esforços de raciocínio aceitos no campo opcional `raciocinio` (vai como `reasoning_effort` na Groq). */
+export const ESFORCOS_DE_RACIOCINIO = Object.freeze(['low', 'medium', 'high']);
 
 const erro = (perfil, campo, codigo, texto) => ({ perfil, campo, codigo, texto });
 
@@ -87,6 +90,12 @@ export function validarPerfil(nome, bruto) {
   // temperatura (opcional, 0 a 2): o interpretador usa 0 (saída estável)
   if (bruto.temperatura !== undefined && !(typeof bruto.temperatura === 'number' && Number.isFinite(bruto.temperatura) && bruto.temperatura >= 0 && bruto.temperatura <= 2)) erros.push(erro(nome, 'temperatura', 'temperatura-invalida', '"temperatura" precisa ser um número de 0 a 2.'));
 
+  // raciocinio (opcional): o esforço de raciocínio do gpt-oss na Groq; qualquer outro uso é erro de configuração (nunca ignorado em silêncio)
+  if (bruto.raciocinio !== undefined) {
+    if (!ESFORCOS_DE_RACIOCINIO.includes(bruto.raciocinio)) erros.push(erro(nome, 'raciocinio', 'raciocinio-invalido', `"raciocinio" precisa ser "low", "medium" ou "high" (veio ${JSON.stringify(String(bruto.raciocinio).slice(0, 20))}).`));
+    else if (bruto.provedor !== 'groq' || !/^openai\/gpt-oss/i.test(modelo)) erros.push(erro(nome, 'raciocinio', 'raciocinio-nao-suportado', '"raciocinio" só vale para o provedor "groq" com um modelo "openai/gpt-oss..." (os outros não aceitam esse parâmetro).'));
+  }
+
   // privacidade (explícita)
   if (bruto.privacidade === undefined) erros.push(erro(nome, 'privacidade', 'privacidade-ausente', 'Informe a "privacidade" de forma explícita: "geral" ou "privada".'));
   else if (bruto.privacidade !== 'geral' && bruto.privacidade !== 'privada') erros.push(erro(nome, 'privacidade', 'privacidade-invalida', '"privacidade" só pode ser "geral" ou "privada".'));
@@ -126,7 +135,7 @@ export function validarPerfil(nome, bruto) {
     perfil: {
       nome, modelo, maxTokens, privacidade: bruto.privacidade, provedor, habilitado: habilitado && !reservado,
       ...(bruto.temperatura !== undefined ? { temperatura: bruto.temperatura } : {}),
-      ...(bruto.temperatura !== undefined ? { temperatura: bruto.temperatura } : {}),
+      ...(bruto.raciocinio !== undefined ? { raciocinio: bruto.raciocinio } : {}),
       ...(privado ? { chaveVinculada: true, provedoresPermitidos, decisao } : {}),
     },
   };
