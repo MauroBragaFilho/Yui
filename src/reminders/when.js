@@ -93,15 +93,15 @@ export function describeRepeat(r) {
   return '';
 }
 
-/** "hoje (29/11) às 15:00", "amanhã (30/11) às 09:00", "sexta, 14/11 às 10:00", "15/12/2027 às 08:00". */
+/** "hoje (29/11/2026) às 15:00", "amanhã (30/11/2026) às 09:00", "sexta, 14/11 às 10:00", "15/12/2027 às 08:00". */
 export function describeWhen(at, now = new Date(), fz = fusoDoDono()) {
   const d = partesNoFuso(at, fz); const n = partesNoFuso(now, fz);
   const diffDays = diasDeDiferenca(at, now, fz);
   const time = hm(d.hora, d.minuto);
   const date = `${pad(d.dia)}/${pad(d.mes)}${d.ano !== n.ano ? `/${d.ano}` : ''}`;
-  // Sempre com a data absoluta ao lado: um dia errado fica visível na confirmação ("amanhã (30/11) às 19:00").
-  if (diffDays === 0) return `hoje (${pad(d.dia)}/${pad(d.mes)}) às ${time}`;
-  if (diffDays === 1) return `amanhã (${pad(d.dia)}/${pad(d.mes)}) às ${time}`;
+  // Sempre com a data absoluta ao lado: um dia errado fica visível na confirmação ("amanhã (30/11/2026) às 19:00").
+  if (diffDays === 0) return `hoje (${pad(d.dia)}/${pad(d.mes)}/${d.ano}) às ${time}`;
+  if (diffDays === 1) return `amanhã (${pad(d.dia)}/${pad(d.mes)}/${d.ano}) às ${time}`;
   if (diffDays > 1 && diffDays < 7) return `${WEEKDAY_NAMES[d.semana]}, ${date} às ${time}`;
   return `${date} às ${time}`;
 }

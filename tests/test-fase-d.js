@@ -149,9 +149,22 @@ await test('âncora na conversa ("no dia anterior ao evento") não vira "Quando?
   }
 });
 await test('a confirmação do lembrete criado traz a data absoluta', async () => {
-  const { dm } = montar();
+  const { dm, adapt } = montar();
   const r = await dm('me lembra amanhã às 10h de pagar a conta');
-  assert.match(r.text, /para amanhã \(\d{2}\/\d{2}\) às 10:00/, r.text);
+  assert.match(r.text, /para amanhã \(\d{2}\/\d{2}\/\d{4}\) às 10:00/, r.text);
+  // a data mostrada e a gravada vêm do MESMO instante, no fuso do dono
+  const { fusoDoDono, instanteNoFuso } = await imp('src/core/fuso.js');
+  const m = /\((\d{2})\/(\d{2})\/(\d{4})\) às (\d{2}):(\d{2})/.exec(r.text);
+  const mostrado = instanteNoFuso(Number(m[3]), Number(m[2]), Number(m[1]), Number(m[4]), Number(m[5]), fusoDoDono());
+  assert.equal(mostrado.toISOString(), new Date(adapt._lem()[0].at).toISOString(), 'o que aparece é o que foi gravado');
+});
+await test('"hoje" também mostra o ano e vem do mesmo instante gravado', async () => {
+  const { dm, adapt } = montar();
+  const r = await dm('me lembra hoje às 20h de pagar a conta');
+  assert.match(r.text, /para hoje \(28\/11\/2026\) às 20:00/, r.text);
+  const { fusoDoDono, partesNoFuso } = await imp('src/core/fuso.js');
+  const p = partesNoFuso(new Date(adapt._lem()[0].at), fusoDoDono());
+  assert.deepEqual([p.dia, p.mes, p.ano, p.hora, p.minuto], [28, 11, 2026, 20, 0]);
 });
 await test('correção do lembrete criado pela Fase D ("não é para ser amanhã...") altera o MESMO, sem criar outro', async () => {
   const { routeReminders, limparCorrecoesParaTestes } = await imp('src/reminders/assistant.js');

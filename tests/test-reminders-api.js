@@ -50,7 +50,7 @@ await test('criar com "quando" em português, listar com os textos prontos', asy
   const a = await call('POST', '/v1/admin/reminders', { body: { text: 'pagar a conta', when: 'amanhã às 9h' } });
   assert.equal(a.status, 200, JSON.stringify(a.json));
   assert.equal(a.json.reminder.text, 'pagar a conta');
-  assert.match(a.json.reminder.whenText, /^amanhã \(\d{2}\/\d{2}\) às 09:00$/);
+  assert.match(a.json.reminder.whenText, /^amanhã \(\d{2}\/\d{2}\/\d{4}\) às 09:00$/);
   assert.equal(a.json.reminder.repeat, null);
   const b = await call('POST', '/v1/admin/reminders', { body: { text: 'vitamina', when: 'todo dia às 8h' } });
   assert.equal(b.json.reminder.repeatText, 'todo dia às 08:00');
@@ -77,7 +77,7 @@ await test('adiar por minutos ou por "quando"; apagar; id que não existe dá 40
   assert.equal(s.status, 200);
   const t = Date.parse(s.json.reminder.at);
   assert.ok(t >= antes + 29 * 60_000 && t <= Date.now() + 31 * 60_000, 'adiou 30 minutos a partir de agora');
-  assert.match((await call('POST', `/v1/admin/reminders/${id}/snooze`, { body: { when: 'amanhã às 10h' } })).json.reminder.whenText, /^amanhã \(\d{2}\/\d{2}\) às 10:00$/);
+  assert.match((await call('POST', `/v1/admin/reminders/${id}/snooze`, { body: { when: 'amanhã às 10h' } })).json.reminder.whenText, /^amanhã \(\d{2}\/\d{2}\/\d{4}\) às 10:00$/);
   assert.equal((await call('POST', `/v1/admin/reminders/${id}/snooze`, { body: { when: 'sei lá' } })).status, 400);
   assert.equal((await call('POST', '/v1/admin/reminders/9999/snooze', { body: { minutes: 5 } })).status, 404);
   assert.equal((await call('DELETE', `/v1/admin/reminders/${id}`)).status, 200);
