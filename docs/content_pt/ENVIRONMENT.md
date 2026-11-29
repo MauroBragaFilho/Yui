@@ -413,6 +413,7 @@ A voz precisa de um codificador **Opus**. O `package.json` traz o `opusscript` (
 | `YUI_PERSONA_FILE` | **Personalidade comum** a todos os lugares onde a Yui responde (Discord público, DM/app do dono, outros usuários da API e voz). Arquivo dentro de `persona/` (`.md`/`.txt`); `off` desliga. Os arquivos abaixo acrescentam as regras de cada contexto | `persona/yui-personalidade.md` |
 | `YUI_PERSONA_PUBLIC_FILE` | Arquivo das regras do Discord público (padrão `persona/yui-publica.md`, relido ao ser alterado); a personalidade e o jeito de falar são os mesmos de todos os contextos | `persona/yui-publica.md` |
 | `YUI_PERSONA_PERSONAL_FILE` | Arquivo de texto que substitui a personalidade pessoal (`{nome}` = nome do dono) | — |
+| `YUI_MANUTENCAO` | `off` desliga a manutenção automática (atualizar yt-dlp, baixar binários, dados do GTA). Usada pelos testes de arquitetura; em produção fica vazia | vazio |
 | `YUI_READ_ONLY` | **Modo somente leitura**: bloqueia ferramentas que apagam, gravam, movem ou executam | `true` |
 | `YUI_AUDIT_FILE` | Caminho do arquivo de auditoria | `logs/core-audit.jsonl` |
 | `YUI_BANS_FILE` | Caminho do arquivo de banimentos. Existe para os testes não tocarem o arquivo real; na prática não precisa mudar | `src/data/bans.json` |

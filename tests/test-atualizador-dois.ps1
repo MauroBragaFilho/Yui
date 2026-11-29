@@ -49,11 +49,11 @@ if ($criado -notmatch 'variaveis') { Write-Host "FALHOU: nao consegui criar o bl
 $script:varsBloqueio = ($criado | ConvertFrom-Json).variaveis
 function Ligar-Bloqueio {
     foreach ($p in $script:varsBloqueio.PSObject.Properties) { [Environment]::SetEnvironmentVariable($p.Name, [string]$p.Value, 'Process') }
-    [Environment]::SetEnvironmentVariable('YUI_POLICY_MODE', 'enforce', 'Process'); [Environment]::SetEnvironmentVariable('YUI_READ_ONLY', 'true', 'Process')
+    [Environment]::SetEnvironmentVariable('YUI_POLICY_MODE', 'enforce', 'Process'); [Environment]::SetEnvironmentVariable('YUI_READ_ONLY', 'true', 'Process'); [Environment]::SetEnvironmentVariable('YUI_MANUTENCAO', 'off', 'Process')
 }
 function Desligar-Bloqueio {
     foreach ($p in $script:varsBloqueio.PSObject.Properties) { [Environment]::SetEnvironmentVariable($p.Name, $null, 'Process') }
-    foreach ($k in 'YUI_POLICY_MODE', 'YUI_READ_ONLY') { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
+    foreach ($k in 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'YUI_MANUTENCAO') { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
 }
 # Confere as tentativas bloqueadas desde a ultima conferencia: so as ESPERADAS podem aparecer (e as nao opcionais tem de aparecer).
 function Conferir-Bloqueio([string]$onde, $esperados) {

@@ -131,7 +131,7 @@ async function roteiro() {
     semear(2);
     anota('enforce: dono em canal público', await clicar((await pedir()).ok, { guildId: GUILD, channelId: CANAL }));
     anota('enforce: dono na DM com confirmação', await clicar((await pedir()).ok));
-    // 12. enforce + somente leitura: a regra 1 (somente leitura vence sempre) continua negando, também para o dono
+    // 12. enforce + somente leitura: desde 29/11 apagar a memória de alguém (com a confirmação) não é barrado pelo somente leitura
     semear(1);
     process.env.YUI_READ_ONLY = 'true';
     anota('enforce + somente leitura', await clicar((await pedir()).ok));
@@ -180,8 +180,9 @@ await test('o roteiro inteiro no processo único', async () => {
   assert.match(p['enforce: dono em canal público'].saida, /Não permitido pela política/);
   assert.equal(p['enforce: dono em canal público'].restam, 2);
   assert.equal(p['enforce: dono na DM com confirmação'].restam, 0);
-  assert.match(p['enforce + somente leitura'].saida, /somente leitura/);
-  assert.equal(p['enforce + somente leitura'].restam, 1);
+  // Desde 29/11 ("Sim, ajustar a matriz"): memory.admin_wipe_user não é `modifies`; o somente leitura não fecha apagar dados pessoais (dono + confirmação do alvo).
+  assert.match(p['enforce + somente leitura'].saida, /apagada/);
+  assert.equal(p['enforce + somente leitura'].restam, 0);
 });
 
 console.log('Cérebro separado (o cérebro aplica a regra; pedido pelo canal de verdade)');

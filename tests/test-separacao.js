@@ -634,7 +634,7 @@ try {
   });
 
   console.log('Subida de verdade do bot (token falso)');
-  const botEnv = (extra = {}) => childEnv({ DISCORD_TOKEN: 'token-falso-de-teste', YUI_POLICY_MODE: 'enforce', YUI_READ_ONLY: 'true', ...extra });
+  const botEnv = (extra = {}) => childEnv({ DISCORD_TOKEN: 'token-falso-de-teste', YUI_POLICY_MODE: 'enforce', YUI_READ_ONLY: 'true', YUI_MANUTENCAO: 'off', ...extra });
   await test('bot separado com o cérebro rodando: conecta no canal, não abre a memória e chega até "Falha ao logar no Discord"', async () => {
     const c4 = startProc('cerebro#4', 'src/cerebro.js', cerebroEnv(), { ipc: true });
     await waitFor(c4, /YuiCerebro pronto/);

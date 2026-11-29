@@ -43,6 +43,14 @@ export function jobAllowed(name, { engine = getPolicyEngine(), auditFn = audit, 
   try {
     const action = Object.hasOwn(JOBS, name) ? JOBS[name] : null;
     if (!action) return true;
+    // YUI_MANUTENCAO=off: desliga a manutenção automática (yt-dlp, binários, dados do GTA). Os testes de arquitetura usam para não sair para a rede.
+    if (action === 'job.maintenance' && String(process.env.YUI_MANUTENCAO ?? '').trim().toLowerCase() === 'off') {
+      if (now() - (lastLogged.get(name) ?? 0) >= THROTTLE_MS) {
+        lastLogged.set(name, now());
+        try { auditFn('policy.job_skipped', SYSTEM_CTX, { job: name, action, decision: POLICY_STATES.DENY, reason: 'YUI_MANUTENCAO=off' }); } catch { /* */ }
+      }
+      return false;
+    }
     const due = now() - (lastLogged.get(name) ?? 0) >= THROTTLE_MS;
     if (engine.mode() === 'enforce') {
       const verdict = engine.evaluate({ action, role: SYSTEM_CTX.role, origin: ORIGINS.LOCAL_PC });
