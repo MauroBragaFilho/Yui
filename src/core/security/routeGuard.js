@@ -72,6 +72,8 @@ const ROUTES = [
   ['POST', /^\/v1\/admin\/restart$/, 'admin.restart'],
   ['POST', /^\/v1\/admin\/ia\/rota-privada\/verificar$/, 'admin.ia_rota_privada'],
   ['POST', /^\/v1\/admin\/discord\/dm$/, 'admin.discord_dm'],
+  // painel v2, etapa 4: o resumo leve da Central (só leitura, só o dono)
+  ['GET', /^\/v1\/painel\/resumo$/, 'painel.resumo'],
   // arquivos do BDS
   ['PUT', /^\/v1\/admin\/bds\/upload$/, 'bds.write'],
   ['POST', /^\/v1\/admin\/bds\/(mkdir|rename)$/, 'bds.write'],

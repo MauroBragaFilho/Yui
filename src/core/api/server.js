@@ -12,6 +12,7 @@ import { registerBuiltinTools, registerImageTool } from '../agent/tools.js';
 import { logger } from '../../utils/logger.js';
 import { loadPanelCredentials, createSessionStore, createLoginLimiter, createPairing, ownerUserId } from './auth.js';
 import { createAdmin, TEXTO_PEDIDO_REPETIDO } from './admin.js';
+import { criarResumoDaYui } from './resumoDaYui.js';
 import { confirmacoesDoPainel, marcarSessao, sessaoDe } from './confirmacao.js';
 import { guardRoute, actionForRoute } from '../security/routeGuard.js';
 import { startLocalApprovalChannel, isLocalRequest } from '../security/localChannel.js';
@@ -199,6 +200,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {object} [options.sessions]     armazenamento de sessões
  * @param {object} [options.limiter]      limite de tentativas de login
  * @param {object} [options.admin]        funções de administração (createAdmin)
+ * @param {object} [options.resumoDaYui]  serviço do resumo leve da Central (GET /v1/painel/resumo); sem ele, junta as leituras do `admin` (resumoDaYui.js)
  * @param {number} [options.loginDelayMs] atraso após uma falha de login (reduz força bruta)
  * @param {Function} [options.notify]     envia uma mensagem privada: (userId, texto) => Promise. Liga a "chave por DM".
  * @param {object} [options.pairing]      chave de uso único (createPairing)
@@ -227,9 +229,16 @@ export function createApiServer({
   identidade = criarIdentidade({ arquivo: null }), // prova de identidade do servidor (GET /v1/identidade, assinatura Ed25519); o startApi liga com a chave do arquivo. Sem ela, a rota responde 404
   agora = () => Date.now(), // o relógio da auditoria das negadas (abaixo). Injetável para teste.
   desktop = criarAutorizadorDesktop(), // Yui Desktop (PoC): POST /v1/desktop/autorizar; chave YUI_DESKTOP (off = 404)
+  resumoDaYui = null,
   syncOffline = null, // Fase H: { aplicar(quem, acoes) } (dublê nos testes). Sem ele, com YUI_SYNC_OFFLINE=ativo, carrega o de produção na primeira chamada
 } = {}) {
   const discordKeyEnabled = Boolean(notify && ownerId);
+  // Painel v2, etapa 4: UMA leitura leve para a Central (as mesmas fontes que o painel já pedia, juntas, em paralelo, com prazo e 4 s de cache). Sem IA.
+  const resumoSvc = resumoDaYui ?? criarResumoDaYui({
+    agora,
+    fontes: Object.fromEntries(['overview', 'gateway', 'diagnostico', 'planos', 'google', 'live', 'radio', 'tarefas'].map((k) => [k, (c) => admin[k]?.(c)])
+      .concat([['lembretes', (c) => admin.reminders?.(c)]])),
+  });
   const hits = new Map();       // userId -> [timestamps]
   // Auditoria das tentativas NEGADAS das rotas de escrita (correção C6), com freio de volume (achado na revisão da Liz, 27/11/2026): no máximo UMA linha
   // `admin.negado` por pessoa, ação e código a cada JANELA_DAS_NEGADAS_MS. As outras iguais nessa janela só são contadas, e a contagem sai na próxima
@@ -714,6 +723,15 @@ export function createApiServer({
 
       if (route === 'GET /v1/me') {
         return send(res, 200, { userId: ctx.userId, role: ctx.role, memoryScope: ctx.memoryScope, auth: session.via });
+      }
+
+      // Painel v2, etapa 4: o resumo leve da Central (só o dono; sem IA; a ação `painel.resumo` da matriz passa pelo routeGuard acima).
+      if (route === 'GET /v1/painel/resumo') {
+        if (ctx.role !== 'OWNER') {
+          auditarNegadaComFreio(ctx, 'painel.resumo', 403);
+          return send(res, 403, { error: 'somente o dono' });
+        }
+        return send(res, 200, await resumoSvc.resumo(ctx));
       }
 
       // ── Fase H: fila offline do app (YUI_SYNC_OFFLINE; padrão off = a rota não existe: 404) ──

@@ -263,14 +263,17 @@ test('saúde do computador: a barra mostra o que está EM USO (disco 91% livre =
   assert.equal(corDoMedidor(nivelDoServidor(null)), 'yui', 'sem leitura não acende alerta');
 });
 
-test('tela Início (etapa 1): alertas acima da Saúde e só quando existem, resumo e envio do resumo do dia', async () => {
+test('tela Central (etapas 1 e 4): alertas logo abaixo do estado e só quando existem, resumo e envio do resumo do dia', async () => {
   const { readFileSync } = await import('node:fs');
   const tela = readFileSync(new URL('../src/screens/OverviewScreen.tsx', import.meta.url), 'utf8');
-  assert.ok(tela.indexOf('title="Alertas"') < tela.indexOf('<SectionHeading title="Saúde"'), 'Alertas sobem para logo abaixo do resumo');
-  assert.match(tela, /\{alerts\.length > 0 \? \(\s*<Card[^>]*>\s*<View style=\{styles\.rowBetween\}>\s*<SectionTitle icon="notifications"/, 'sem seção vazia');
+  const logica = readFileSync(new URL('../src/centralLogic.ts', import.meta.url), 'utf8');
+  assert.ok(tela.indexOf('title="Alertas"') < tela.indexOf('title="Atividade recente"'), 'Alertas ficam no alto, antes da atividade e dos números');
+  assert.ok(tela.indexOf('title="Precisa de você"') < tela.indexOf('title="Alertas"'), 'o que precisa de você vem primeiro');
+  assert.match(tela, /\{alerts\.length > 0 \? \(\s*<Card[^>]*>\s*<View style=\{styles\.rowBetween\}>\s*<SectionTitle icon="warning"/, 'sem seção vazia');
+  assert.match(tela, /\{pendencias\.length > 0 \? \(/, 'sem "precisa de você" vazio');
   assert.doesNotMatch(tela, /Tudo certo/);
-  assert.match(tela, /alertas: alerts/);
-  assert.match(tela, /corDoEstado\(summary\.estado\)/);
+  assert.match(logica, /alertas,? ?\}\)|alertas \}\)/);
+  assert.match(tela, /corDoEstado\(estado\.estado\)/);
   assert.match(tela, /useOcupado\(\)/);
   assert.match(tela, /rodar\('morning'/);
   assert.match(tela, /disabled=\{ocupado !== null\}/);

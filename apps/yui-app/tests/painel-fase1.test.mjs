@@ -127,7 +127,7 @@ test('resumo do dia: a frase do Início segue o estado real do Google', () => {
   assert.match(fraseDoResumoDoDia(G({ ligado: false })), /não entra: a integração com o Google está desligada/);
   assert.match(fraseDoResumoDoDia(G({ conectado: false })), /não entra até a autorização do Google ser refeita/);
   assert.doesNotMatch(fraseDoResumoDoDia(null), /Google/, 'sem resposta do servidor, não afirma nada sobre o Google');
-  assert.match(tela('OverviewScreen.tsx'), /\{fraseDoResumoDoDia\(google\)\}/);
+  assert.match(tela('OverviewScreen.tsx'), /\{fraseDoResumoDoDia\(resumo\.google\)\}/);
 });
 
 test('RAM e disco do Início: sem regra de porcentagem no app; os limites do alerta explicam as cores', () => {

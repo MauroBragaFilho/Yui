@@ -59,7 +59,7 @@ function Conteudo({ client, me, rota, ir, onLogout }: Props) {
     <Pagina destino={d} rota={rota} ir={ir}>{render}</Pagina>
   );
   switch (d) {
-    case 'central': return <OverviewScreen client={client} me={me} onNavigate={(t: TabKey) => ir(rotaDaAba(t, dono))} />;
+    case 'central': return <OverviewScreen client={client} me={me} onNavigate={(t: TabKey) => ir(rotaDaAba(t, dono))} onIr={ir} />;
     case 'diagnostico': return <StatusScreen client={client} me={me} onLogout={onLogout} modo="diagnostico" onVoltar={() => ir({ area: 'central', destino: 'central' })} />;
     case 'voce': return <StatusScreen client={client} me={me} onLogout={onLogout} modo="voce" />;
     case 'chat': return <ChatScreen client={client} />;

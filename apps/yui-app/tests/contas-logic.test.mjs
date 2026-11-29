@@ -129,12 +129,15 @@ test('cliente: GET /v1/admin/live e /v1/admin/google com o token; os erros do se
   await assert.rejects(() => c.admin.google(), (e) => e instanceof ApiError && e.status === 403);
 });
 
-test('a tela: o Início busca a live e o Google sem travar o resto, mostra o cartão só quando há cartão e passa o Google ao buildAlerts', () => {
-  const tela = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'screens', 'OverviewScreen.tsx'), 'utf8');
-  assert.match(tela, /Promise\.allSettled\(\[[^\]]*client\.admin\.live\(\), client\.admin\.google\(\)\]\)/, 'junto com as outras leituras, sem derrubar o Início se falhar');
-  assert.match(tela, /setLive\(lv\.status === 'fulfilled' \? lv\.value : null\)/);
-  assert.match(tela, /buildAlerts\(\{[^}]*google \}\)/);
-  assert.match(tela, /const cartaoLive = cartaoDaLive\(live\);/);
+test('a tela: a Central lê a live e o Google no resumo leve (uma chamada), mostra o cartão só quando há cartão e passa o Google ao buildAlerts', () => {
+  const raiz = path.resolve(import.meta.dirname, '..', 'src');
+  const tela = fs.readFileSync(path.join(raiz, 'screens', 'OverviewScreen.tsx'), 'utf8');
+  const logica = fs.readFileSync(path.join(raiz, 'centralLogic.ts'), 'utf8');
+  // painel v2, etapa 4: no lugar de sete leituras, uma só (GET /v1/painel/resumo); a live e o Google vêm nele, e o que não respondeu vem null (não derruba a Central)
+  assert.match(tela, /client\.painel\.resumo\(\)/);
+  assert.doesNotMatch(tela, /client\.admin\.(live|google|overview|gateway|diagnostico|radio)\(/, 'a Central não faz mais as leituras separadas');
+  assert.match(logica, /buildAlerts\(\{[\s\S]*?google: r\.google/);
+  assert.match(tela, /const cartaoLive = cartaoDaLive\(resumo\?\.live \?\? null\);/);
   assert.match(tela, /\{cartaoLive \? \(\s*<Card/, 'o cartão só existe quando a lógica devolve um');
   assert.ok(tela.includes('title="Yui na live"'));
 });

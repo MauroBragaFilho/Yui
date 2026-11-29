@@ -209,6 +209,7 @@
     "test:interactionlimits": "node tests/test-interaction-limits.js",
     "test:ferramentadesligada": "node tests/test-ferramenta-desligada.js",
     "test:painelleituras": "node tests/test-painel-leituras.js",
+    "test:painelresumo": "node tests/test-painel-resumo.js",
     "test:painelia": "node tests/test-painel-ia-discord.js",
     "test:painelgta": "node tests/test-painel-gta.js",
     "test:paineltransparencia": "node tests/test-painel-transparencia.js",
