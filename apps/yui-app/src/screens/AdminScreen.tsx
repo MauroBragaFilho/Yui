@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import {
   ApiError,
   type AdminBans,
@@ -35,7 +35,7 @@ import { LiveDoYoutube } from './AdminLive.tsx';
 import { Gta } from './AdminGta.tsx';
 import { Continuidade, Listas, Skills } from './AdminTransparencia.tsx';
 import { ReautorizarGoogle } from './AdminGoogle.tsx';
-import { AvisoDeResultado, Badge, Button, Card, Chip, PageHeader, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, PageHeader, SectionHeading, StateView, TextField } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 
 type Props = { client: YuiClient };
@@ -104,23 +104,26 @@ function formatWhen(value: number | string | null | undefined): string {
 function useLoad<T>(fn: () => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [carregando, setCarregando] = useState(true);
   const reload = useCallback(async () => {
-    setLoading(true);
+    setCarregando(true);
     setError(null);
     try {
-      setData(await fn());
+      const r = await fn();
+      setData(r);
     } catch (e) {
       setError(errText(e));
     } finally {
-      setLoading(false);
+      setCarregando(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     reload();
   }, [reload]);
-  return { data, error, loading, reload, setData };
+  // Painel v2, etapa 2: recarga silenciosa. `loading` (esqueleto/spinner de tela) só vale enquanto NÃO há dados; depois, a lista fica
+  // na tela e só o botão mostra `refreshing`.
+  return { data, error, loading: carregando && data === null, refreshing: carregando && data !== null, reload, setData };
 }
 
 function Status({ loading, error }: { loading: boolean; error: string | null }) {
@@ -173,7 +176,7 @@ function DmCard({ client, limits }: Props & { limits?: AdminOverview['limits'] }
     <Card style={styles.card}>
       <Text style={styles.cardTitle}>Mensagem no meu Discord</Text>
       <Text style={styles.hint}>A Yui te manda uma mensagem privada (fora de servidores). Deixe em branco para enviar um teste.{limits ? ` Limite: ${limits.dmMax} a cada ${limits.dmWindowMinutes} minutos.` : ''}</Text>
-      <TextInput testID="dm-text" style={styles.input} value={text} onChangeText={setText} placeholder="Mensagem (opcional)" placeholderTextColor={colors.muted} maxLength={1500} multiline />
+      <TextField testID="dm-text" style={styles.input} value={text} onChangeText={setText} placeholder="Mensagem (opcional)" placeholderTextColor={colors.muted} maxLength={1500} multiline />
       <Button testID="btn-dm" label="Enviar para o meu Discord" onPress={send} loading={busy} />
       <AvisoDeResultado aviso={msg} />
     </Card>
@@ -371,7 +374,7 @@ const BAN_TYPES: { type: BanType; label: string }[] = [
 ];
 
 function Bans({ client }: Props) {
-  const { data, error, loading, reload } = useLoad<AdminBans>(() => client.admin.bans());
+  const { data, error, loading, refreshing, reload } = useLoad<AdminBans>(() => client.admin.bans());
   const [type, setType] = useState<BanType>('user');
   const [id, setId] = useState('');
   const [reason, setReason] = useState('');
@@ -418,7 +421,7 @@ function Bans({ client }: Props) {
 
   return (
     <View style={styles.section}>
-      <SectionHeading title="Bans" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={loading} />} />
+      <SectionHeading title="Bans" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={refreshing} />} />
       <Card style={styles.card}>
         <Text style={styles.cardTitle}>Novo banimento</Text>
         <View style={styles.chips}>
@@ -426,8 +429,8 @@ function Bans({ client }: Props) {
             <Chip key={o.type} testID={`ban-type-${o.type}`} label={o.label} on={type === o.type} repetir={false} disabled={ocupado !== null} onPress={() => setType(o.type)} />
           ))}
         </View>
-        <TextInput testID="ban-id" style={styles.input} value={id} onChangeText={setId} placeholder="ID (somente números)" placeholderTextColor={colors.muted} keyboardType="number-pad" />
-        <TextInput testID="ban-reason" style={styles.input} value={reason} onChangeText={setReason} placeholder="Motivo (opcional)" placeholderTextColor={colors.muted} maxLength={200} />
+        <TextField testID="ban-id" style={styles.input} value={id} onChangeText={setId} placeholder="ID (somente números)" placeholderTextColor={colors.muted} keyboardType="number-pad" />
+        <TextField testID="ban-reason" style={styles.input} value={reason} onChangeText={setReason} placeholder="Motivo (opcional)" placeholderTextColor={colors.muted} maxLength={200} />
         {err ? <Text testID="ban-error" style={styles.error}>{err}</Text> : null}
         <Button testID="btn-ban" label="Banir" variant="danger" compact onPress={add} loading={ocupado === 'ban'} disabled={!id.trim() || ocupado !== null} />
       </Card>
@@ -453,7 +456,7 @@ function Bans({ client }: Props) {
 }
 
 function Memoria({ client }: Props) {
-  const { data, error, loading, reload } = useLoad<AdminMemoryList>(() => client.admin.memoryUsers());
+  const { data, error, loading, refreshing, reload } = useLoad<AdminMemoryList>(() => client.admin.memoryUsers());
   const [open, setOpen] = useState<string | null>(null);
   const [metas, setMetas] = useState<AdminMemoryMeta[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -498,7 +501,7 @@ function Memoria({ client }: Props) {
 
   return (
     <View style={styles.section}>
-      <SectionHeading title="Memória dos usuários" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={loading} />} />
+      <SectionHeading title="Memória dos usuários" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={refreshing} />} />
       <Text style={styles.hint}>
         {data?.permanent ? 'A memória dos usuários é permanente: só some se você apagar aqui ou se a própria pessoa pedir para a Yui esquecer.' : 'A memória dos usuários expira por inatividade (MEMORY_RETENTION_DAYS; 0 deixa permanente).'}{' '}
         Como dono, você vê o conteúdo de cada lembrança e pode apagar uma a uma. Cada consulta fica na auditoria.
@@ -601,10 +604,10 @@ function Ia({ client, irParaConfig }: Props & { irParaConfig: () => void }) {
 }
 
 function Auditoria({ client }: Props) {
-  const { data, error, loading, reload } = useLoad<AuditEvent[]>(() => client.admin.audit(100));
+  const { data, error, loading, refreshing, reload } = useLoad<AuditEvent[]>(() => client.admin.audit(100));
   return (
     <View style={styles.section}>
-      <SectionHeading title="Auditoria" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={loading} />} />
+      <SectionHeading title="Auditoria" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={refreshing} />} />
       <Status loading={loading} error={error} />
       {data?.length === 0 ? <StateView kind="empty" title="Sem eventos." /> : null}
       {data?.map((e, i) => {
@@ -749,10 +752,6 @@ const styles = StyleSheet.create({
   rowGap: { flexDirection: 'row', gap: spacing.sm },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  chip: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
-  chipOn: { backgroundColor: colors.accentLight, borderColor: colors.accent },
-  chipText: { color: colors.muted, fontWeight: '600', fontSize: 13 },
-  chipTextOn: { color: colors.accentText },
   input: {
     backgroundColor: colors.inputBg,
     borderColor: colors.border,
@@ -765,7 +764,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   toolName: { flexShrink: 1, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.sm },
-  toolId: { color: colors.muted, fontSize: 11 },
+  toolId: { color: colors.muted, fontSize: 12 },
   integration: { gap: 2, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
   detail: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
   smallBtn: { minHeight: 44, paddingHorizontal: spacing.md },

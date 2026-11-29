@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type MemoryItem, type MemoryScope, type YuiClient } from '../api/client.ts';
-import { Badge, Button, Card, PageHeader } from '../components/ui.tsx';
+import { Badge, Button, Card, PageHeader, TextField } from '../components/ui.tsx';
 import { confirmAction } from '../components/confirm.ts';
 import { colors, radius, spacing } from '../theme.ts';
 
@@ -103,7 +103,7 @@ export function MemoryScreen({ client }: Props) {
           <View style={{ gap: spacing.sm, marginBottom: spacing.md }}>
             <Card style={{ gap: spacing.sm }}>
               <Text style={styles.label}>Pedir para a Yui lembrar</Text>
-              <TextInput
+              <TextField
                 testID="input-memory"
                 style={styles.input}
                 value={draft}
@@ -119,7 +119,7 @@ export function MemoryScreen({ client }: Props) {
           </View>
         }
         ListEmptyComponent={
-          loading ? null : (
+          loading && items.length === 0 ? null : (
             <Text style={styles.empty}>Nada guardado ainda. Diga “lembra que…” no chat ou use o campo acima.</Text>
           )
         }

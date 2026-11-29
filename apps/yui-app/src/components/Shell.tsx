@@ -140,7 +140,7 @@ function NavItem({
         styles.navItem,
         collapsed && styles.navItemCollapsed,
         // Só o item ativo tem fundo roxo; hover e foco só ganham um contorno discreto (sem fundo).
-        active ? { backgroundColor: colors.accentLight, borderColor: colors.accent } : state.hovered || state.focused ? { borderColor: colors.border } : null,
+        active ? { backgroundColor: colors.accentLight, borderColor: colors.accent } : state.hovered || state.focused ? { backgroundColor: colors.surfaceAlt } : null,
       ]}
     >
       <Icon name={icon} size={24} color={active ? colors.accentText : colors.muted} />

@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type ConfigItem, type ConfigOverview, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useAviso, useOcupado } from '../components/ocupado.ts';
 import { campoDoAjuste, filtrarAjustes, gruposDosAjustes } from '../configLogic.ts';
 import { perguntaDoAjuste } from '../guildLogic.ts';
 import { rotuloDoValor } from '../valoresLogic.ts';
-import { AvisoDeResultado, Badge, Button, Card, Chip, FieldLabel, Icon, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, FieldLabel, Icon, SectionHeading, StateView, TextField } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Algo deu errado.');
@@ -121,7 +121,7 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
         <View style={{ gap: spacing.xs }}>
           <FieldLabel>{item.tipo === 'segredo' ? 'Nova chave (o valor nunca é mostrado)' : 'Novo valor'}</FieldLabel>
           <View style={styles.formRow}>
-            <TextInput
+            <TextField
               testID={`config-input-${item.chave}`}
               accessibilityLabel={`${item.rotulo}: ${item.tipo === 'segredo' ? 'nova chave' : 'novo valor'}`}
               style={[styles.input, { flex: 1, minWidth: 180 }]}
@@ -218,7 +218,7 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
       {data.itens.length === 0 ? <StateView kind="empty" title="Nenhum ajuste disponível" message="Este servidor não listou ajustes para o painel." /> : null}
       {data.itens.length > 0 ? (
         <>
-          <TextInput testID="config-busca" accessibilityLabel="Buscar ajuste" style={styles.input} value={busca} onChangeText={setBusca} placeholder="Buscar ajuste" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
+          <TextField testID="config-busca" accessibilityLabel="Buscar ajuste" style={styles.input} value={busca} onChangeText={setBusca} placeholder="Buscar ajuste" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
           {busca.trim() ? null : (
             <View style={styles.chips}>
               {grupos.map((g) => <Chip key={g} testID={`config-grupo-${g}`} label={g} on={escolhido === g} onPress={() => escolherGrupo(g)} />)}
@@ -251,7 +251,7 @@ const styles = StyleSheet.create({
   intro: { backgroundColor: colors.surfaceAlt },
   valueBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   alertBox: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.danger, backgroundColor: colors.dangerBg },
-  cardTitle: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '600', flexShrink: 1 },
+  cardTitle: { color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: '600', flexShrink: 1 },
   value: { color: colors.text, fontSize: 14, flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 13, lineHeight: 18 },
   error: { color: colors.danger, fontSize: 13 },

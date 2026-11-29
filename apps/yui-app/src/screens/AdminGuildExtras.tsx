@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AdminGuildDetail, type ChannelConfig, type ChatterChange, type GuildTool, type GuildTosState, type TosPage, type YuiClient } from '../api/client.ts';
 import { ChannelPicker } from '../components/ChannelPicker.tsx';
 import { confirmAction } from '../components/confirm.ts';
 import { useAviso, useOcupado } from '../components/ocupado.ts';
-import { AvisoDeResultado, Badge, Button, Chip, FieldLabel, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Chip, FieldLabel, StateView, TextField } from '../components/ui.tsx';
 import {
   FREQUENCIAS, lerPorcentagem, mudancaDaPersona, perguntaDoAceite,
   resultadoDoAceite, resumoDosTermos, semEmoji, textoSemMarkdown, mudancaAoAlternarFalas,
@@ -283,9 +283,9 @@ function CanalEditor({ client, guildId, canalId }: { client: YuiClient; guildId:
   return (
     <View style={styles.body}>
       <FieldLabel>Instrução da persona ({instrucao.length}/{data.limites.instrucao})</FieldLabel>
-      <TextInput testID="canal-instrucao" accessibilityLabel="Instrução da persona" style={[styles.input, styles.multiline]} multiline value={instrucao} onChangeText={setInstrucao} placeholder="Sem instrução própria" placeholderTextColor={colors.muted} />
+      <TextField testID="canal-instrucao" accessibilityLabel="Instrução da persona" style={[styles.input, styles.multiline]} multiline value={instrucao} onChangeText={setInstrucao} placeholder="Sem instrução própria" placeholderTextColor={colors.muted} />
       <FieldLabel>Humor ({humor.length}/{data.limites.humor})</FieldLabel>
-      <TextInput testID="canal-humor" accessibilityLabel="Humor" style={styles.input} value={humor} onChangeText={setHumor} placeholder="Sem humor definido" placeholderTextColor={colors.muted} />
+      <TextField testID="canal-humor" accessibilityLabel="Humor" style={styles.input} value={humor} onChangeText={setHumor} placeholder="Sem humor definido" placeholderTextColor={colors.muted} />
       {longo ? <Text style={styles.error}>Texto acima do limite: encurte para salvar.</Text> : null}
       <View style={styles.row}>
         <Button testID="canal-persona-salvar" label="Salvar persona" onPress={salvarPersona} loading={persona.busy} disabled={!mudanca || longo} compact />
@@ -302,7 +302,7 @@ function CanalEditor({ client, guildId, canalId }: { client: YuiClient; guildId:
         ))}
       </View>
       <View style={styles.row}>
-        <TextInput testID="canal-porcentagem" accessibilityLabel="Porcentagem exata" style={[styles.input, { width: 170 }]} value={porcentagem} onChangeText={setPorcentagem} placeholder="% exata (0 a 100)" placeholderTextColor={colors.muted} keyboardType="numeric" maxLength={3} />
+        <TextField testID="canal-porcentagem" accessibilityLabel="Porcentagem exata" style={[styles.input, { width: 170 }]} value={porcentagem} onChangeText={setPorcentagem} placeholder="% exata (0 a 100)" placeholderTextColor={colors.muted} keyboardType="numeric" maxLength={3} />
         <Button testID="canal-porcentagem-salvar" label="Usar porcentagem" variant="ghost" onPress={() => { if (pct !== null) mudarFalas(`Usar ${pct}% de chance`, { porcentagem: pct }); }} loading={falas.busy} disabled={pct === null || (frequencia === 'custom' && pct === data.espontaneo.porcentagem)} compact />
       </View>
       <Aviso msg={falas.msg} />
@@ -373,7 +373,7 @@ const styles = StyleSheet.create({
   body: { gap: spacing.sm },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   box: { gap: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.md },
-  title: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '600', marginTop: spacing.sm },
+  title: { color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: '600', marginTop: spacing.sm },
   value: { color: colors.text, fontSize: 14, lineHeight: 20, flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },
   warn: { color: colors.warning, fontSize: 12, lineHeight: 17 },
@@ -381,7 +381,7 @@ const styles = StyleSheet.create({
   error: { color: colors.danger, fontSize: 13 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44, paddingVertical: spacing.xs, borderTopWidth: 1, borderTopColor: colors.border },
   kvRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, minHeight: 32 },
-  track: { width: 40, height: 24, borderRadius: radius.pill, padding: 3, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
+  track: { width: 40, height: 24, borderRadius: radius.pill, padding: 3, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.borderStrong },
   trackOn: { backgroundColor: colors.btnBg, borderColor: colors.btnBg },
   knob: { width: 16, height: 16, borderRadius: radius.pill, backgroundColor: colors.muted },
   knobOn: { backgroundColor: colors.btnFg, transform: [{ translateX: 16 }] },

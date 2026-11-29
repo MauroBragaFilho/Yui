@@ -3,6 +3,7 @@ import { ActivityIndicator, SafeAreaView, StyleSheet, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar';
 import { ApiError, createClient, type Me } from './src/api/client.ts';
 import { getServerUrl } from './src/config.ts';
+import { ConfirmHost } from './src/components/ConfirmHost.tsx';
 import { Shell } from './src/components/Shell.tsx';
 import { type TabKey } from './src/components/ui.tsx';
 import { AdminScreen } from './src/screens/AdminScreen.tsx';
@@ -116,6 +117,7 @@ export default function App() {
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
+      <ConfirmHost />
       {!session || !client ? (
         <ConnectScreen serverUrl={serverUrl} notice={notice} onConnected={onConnected} />
       ) : (

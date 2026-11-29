@@ -8,7 +8,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { ApiError, type YuiClient } from '../api/client.ts';
@@ -23,7 +22,7 @@ import {
   type ChatMessage,
 } from '../chat/messages.ts';
 import { confirmAction } from '../components/confirm.ts';
-import { Badge, Button, Icon, IconButton, PageHeader } from '../components/ui.tsx';
+import { Badge, Button, Icon, IconButton, PageHeader, TextField } from '../components/ui.tsx';
 import { clearHistory, loadHistory, saveHistory } from '../storage.ts';
 import { colors, fonts, radius, spacing } from '../theme.ts';
 
@@ -157,7 +156,7 @@ export function ChatScreen({ client }: Props) {
 
       <View style={styles.composer}>
         <View style={styles.composerInner}>
-          <TextInput
+          <TextField
             testID="input-message"
             style={styles.input}
             value={input}

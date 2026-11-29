@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type YuiClient } from '../api/client.ts';
-import { Badge, Button, Card, Chip, Icon, IconButton, PageHeader, StateView } from '../components/ui.tsx';
+import { Badge, Button, Card, Chip, Icon, IconButton, PageHeader, StateView, TextField } from '../components/ui.tsx';
 import {
   breadcrumbs, describeBdsAudit, describeBdsStatus, diskUsage, formatBytes, formatWhen, iconFor, joinPath, nameProblem, normalizeItems, parentPath, previewKind, sortItems,
   type FileItem, type PreviewKind,
@@ -44,6 +44,8 @@ export function FilesScreen({ client }: Props) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [preview, setPreview] = useState<{ kind: Exclude<PreviewKind, null>; url: string; name: string; minutes: number | null } | null>(null);
   const [dragging, setDragging] = useState(false);
+  // Recarga silenciosa (Atualizar e depois de uma ação): a lista fica na tela, sem o spinner de carregamento que a escondia.
+  const [silencioso, setSilencioso] = useState(false);
   const fileInput = useRef<any>(null);
   const uploadId = useRef(0);
 
@@ -108,7 +110,10 @@ export function FilesScreen({ client }: Props) {
     } catch (e) { fail(e); }
   }
 
-  async function refresh() { await (mode === 'files' ? loadDir(path) : loadMode(mode)); }
+  async function refresh() {
+    setSilencioso(true);
+    try { await (mode === 'files' ? loadDir(path) : loadMode(mode)); } finally { setSilencioso(false); }
+  }
 
   async function act(label: string, fn: () => Promise<unknown>, reload = true) {
     setError(null);
@@ -202,7 +207,7 @@ export function FilesScreen({ client }: Props) {
           <>
             <View style={styles.searchRow}>
               <Icon name="search" size={20} color={colors.muted} />
-              <TextInput
+              <TextField
                 testID="files-search"
                 value={query}
                 onChangeText={(t) => { setQuery(t); if (!t.trim()) setFound(null); }}
@@ -231,7 +236,7 @@ export function FilesScreen({ client }: Props) {
             {mk !== null ? (
               <Card style={styles.card}>
                 <Text style={styles.label}>Nome da nova pasta</Text>
-                <TextInput testID="files-mkdir-name" value={mk} onChangeText={setMk} autoFocus placeholder="Ex.: Filmes 2026" placeholderTextColor={colors.muted} style={styles.input} />
+                <TextField testID="files-mkdir-name" value={mk} onChangeText={setMk} autoFocus placeholder="Ex.: Filmes 2026" placeholderTextColor={colors.muted} style={styles.input} />
                 {nameProblem(mk) && mk ? <Text style={styles.error}>{nameProblem(mk)}</Text> : null}
                 <View style={styles.actions}>
                   <Button testID="files-mkdir-ok" label="Criar" disabled={Boolean(nameProblem(mk))} onPress={async () => { const n = mk.trim(); setMk(null); await act('Pasta criada.', () => client.bds.mkdir(joinPath(path, n))); }} />
@@ -263,9 +268,9 @@ export function FilesScreen({ client }: Props) {
           </>
         ) : null}
 
-        {loading ? <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.lg }} /> : null}
+        {loading && !silencioso ? <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.lg }} /> : null}
 
-        {(mode === 'files' || mode === 'recent') && !loading && !(error && rows.length === 0) ? (
+        {(mode === 'files' || mode === 'recent') && (!loading || silencioso) && !(error && rows.length === 0) ? (
           <Card style={[styles.card, { padding: 0, overflow: 'hidden' }]}>
             {mode === 'files' && !found && !atRoot && path ? (
               <Pressable testID="files-up" accessibilityRole="button" onPress={() => loadDir(parentPath(path))} style={styles.row}>
@@ -291,7 +296,7 @@ export function FilesScreen({ client }: Props) {
                   <View style={styles.menu}>
                     {rename?.path === it.path ? (
                       <>
-                        <TextInput testID="files-rename-name" value={rename.name} onChangeText={(t) => setRename({ path: it.path, name: t })} autoFocus style={styles.input} placeholderTextColor={colors.muted} />
+                        <TextField testID="files-rename-name" accessibilityLabel="Novo nome" value={rename.name} onChangeText={(t) => setRename({ path: it.path, name: t })} autoFocus style={styles.input} placeholderTextColor={colors.muted} />
                         {nameProblem(rename.name) ? <Text style={styles.error}>{nameProblem(rename.name)}</Text> : null}
                         <View style={styles.actions}>
                           <Button testID="files-rename-ok" label="Renomear" disabled={Boolean(nameProblem(rename.name))} onPress={async () => { const n = rename.name.trim(); setRename(null); await act('Renomeado.', () => client.bds.rename(it.path, joinPath(parentPath(it.path), n))); }} />
@@ -322,7 +327,7 @@ export function FilesScreen({ client }: Props) {
           </Card>
         ) : null}
 
-        {mode === 'trash' && !loading ? (
+        {mode === 'trash' && (!loading || silencioso) ? (
           <Card style={[styles.card, { padding: 0, overflow: 'hidden' }]}>
             {trash.length === 0 ? <Text style={[styles.hint, { padding: spacing.lg }]}>A lixeira está vazia.</Text> : null}
             {trash.map((it) => (
@@ -356,7 +361,7 @@ export function FilesScreen({ client }: Props) {
           </Card>
         ) : null}
 
-        {mode === 'server' && !loading ? (
+        {mode === 'server' && (!loading || silencioso) ? (
           <>
             <Card style={styles.card}>
               <View style={styles.rowBetween}>
@@ -409,8 +414,8 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   track: { height: 8, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
   fill: { height: 8, borderRadius: radius.pill },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: spacing.lg },
-  search: { flex: 1, color: colors.text, paddingVertical: 12, minHeight: 44, fontSize: 16 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.pill, paddingHorizontal: spacing.lg },
+  search: { flex: 1, borderWidth: 0, backgroundColor: 'transparent', color: colors.text, paddingVertical: 12, minHeight: 44, fontSize: 16 },
   crumbs: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
   crumb: { color: colors.accentText, fontSize: 14, fontWeight: '600', paddingVertical: 4 },
   rowWrap: { borderTopWidth: 1, borderTopColor: colors.border },
@@ -422,7 +427,7 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   input: { backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, color: colors.text, paddingHorizontal: spacing.md, paddingVertical: 10, minHeight: 44, fontSize: 16 },
   label: { color: colors.muted, fontSize: 12 },
-  title: { color: colors.text, fontSize: 18, fontFamily: fonts.title, fontWeight: '700', flexShrink: 1 },
+  title: { color: colors.text, fontSize: 16, fontFamily: fonts.title, fontWeight: '700', flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },
   drop: { color: colors.muted, fontSize: 12, textAlign: 'center', paddingVertical: spacing.sm },
   warn: { color: colors.warning, fontSize: 13 },

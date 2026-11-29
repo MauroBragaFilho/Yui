@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AdminGuildDetail, type ChannelRef, type GuildChannelType, type YoutubeLiveMode, type YuiClient } from '../api/client.ts';
 import { ChannelPicker } from '../components/ChannelPicker.tsx';
 import { confirmAction } from '../components/confirm.ts';
-import { AvisoDeResultado, Button, Chip } from '../components/ui.tsx';
+import { AvisoDeResultado, Button, Chip, TextField } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 import { GuildExtras, type Secao } from './AdminGuildExtras.tsx';
 
@@ -191,7 +191,7 @@ export function GuildEditor({ client, data, reload, onTosChange }: { client: Yui
       {open === 'youtube' ? (
         <View style={styles.form}>
           <Text style={styles.label}>Canal do YouTube (@handle, ID UC... ou URL)</Text>
-          <TextInput testID="yt-input" style={styles.input} value={ytInput} onChangeText={setYtInput} placeholder="@NomeDoCanal" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
+          <TextField testID="yt-input" style={styles.input} value={ytInput} onChangeText={setYtInput} placeholder="@NomeDoCanal" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
           <Text style={styles.label}>Publicar em</Text>
           <ChannelPicker testID="yt-pick" channels={data.textChannels} value={ytChannel} onPick={setYtChannel} />
           <Text style={styles.label}>Mencionar cargo (opcional)</Text>
@@ -239,7 +239,7 @@ export function GuildEditor({ client, data, reload, onTosChange }: { client: Yui
       {open === 'twitch' ? (
         <View style={styles.form}>
           <Text style={styles.label}>Streamer (login ou URL de twitch.tv)</Text>
-          <TextInput testID="tw-input" style={styles.input} value={twInput} onChangeText={setTwInput} placeholder="alanzoka" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
+          <TextField testID="tw-input" style={styles.input} value={twInput} onChangeText={setTwInput} placeholder="alanzoka" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
           <Text style={styles.label}>Publicar em</Text>
           <ChannelPicker testID="tw-pick" channels={data.textChannels} value={twChannel} onPick={setTwChannel} />
           <Text style={styles.label}>Mencionar cargo (opcional)</Text>

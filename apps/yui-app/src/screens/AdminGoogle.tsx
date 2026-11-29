@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type GoogleView, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { ChaveDaDm } from '../components/ChaveDaDm.tsx';
 import { TEXTOS_DA_CHAVE, erroDaChave, textoDaChaveEnviada } from '../confirmacaoLogic.ts';
-import { AvisoDeResultado, Button, Card, FieldLabel } from '../components/ui.tsx';
+import { AvisoDeResultado, Button, Card, FieldLabel, TextField } from '../components/ui.tsx';
 import type { TomDaConta } from '../contasLogic.ts';
 import {
   ENDERECO_DO_RETORNO, INSTRUCOES_DA_REAUTORIZACAO, TEXTO_GMAIL_NO_SCRIPT, confirmacaoDeInicio, podeReautorizar, resultadoDoInicio, resultadoDoRetorno, validarEnderecoColado,
@@ -139,7 +139,7 @@ export function ReautorizarGoogle({ client }: { client: YuiClient }) {
           <Text style={styles.hint}>{vista.validade}</Text>
           {vista.gmail ? <Text style={styles.hint}>{vista.gmail}</Text> : null}
           <FieldLabel>Endereço da página que não abriu</FieldLabel>
-          <TextInput
+          <TextField
             testID="google-endereco"
             style={styles.input}
             value={endereco}

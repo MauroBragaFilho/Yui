@@ -17,21 +17,23 @@ const CSS = `
 
 :root, [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0e0e10; --card: #161619; --card-2: #1e1e22; --line: #2b2b31;
+  --bg: #0e0e10; --card: #161619; --card-2: #1e1e22; --line: #2b2b31; --line-strong: #6b6b78;
   --text: #f2f2f4; --muted: #a1a1aa;
   --btn-bg: #8a3fe6; --btn-fg: #ffffff; --input-bg: #121214;
   --accent: #8a3fe6; --accent-text: #c9a0ff; --accent-light: rgba(138,63,230,0.24);
   --danger: #ff7a7f; --danger-bg: rgba(255,90,95,0.14); --danger-solid: #b42318;
   --success: #3fb27f; --warning: #f59e0b;
+  --danger-fg: #ffffff; --disabled-bg: #1e1e22; --disabled-fg: #8b8b95;
 }
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f6f7; --card: #ffffff; --card-2: #eeeef0; --line: #dedee3;
+  --bg: #f6f6f7; --card: #ffffff; --card-2: #eeeef0; --line: #dedee3; --line-strong: #85858f;
   --text: #161618; --muted: #62626b;
   --btn-bg: #6a28c0; --btn-fg: #ffffff; --input-bg: #ffffff;
   --accent: #7b34d6; --accent-text: #6a28c0; --accent-light: rgba(123,52,214,0.10);
   --danger: #c20000; --danger-bg: rgba(194,0,0,0.08); --danger-solid: #c62828;
   --success: #2a6f2e; --warning: #9a5b00;
+  --danger-fg: #ffffff; --disabled-bg: #eeeef0; --disabled-fg: #62626b;
 }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
 :where(#root) * { font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; }
@@ -76,5 +78,9 @@ export function initWeb(): void {
   style.textContent = CSS;
   document.head.appendChild(style);
   document.title = 'Yui';
+  // viewport-fit=cover: o env(safe-area-inset-bottom) da barra de baixo só vale com isso ligado.
+  const vp = document.querySelector('meta[name="viewport"]');
+  const conteudo = vp?.getAttribute('content') ?? '';
+  if (vp && !/viewport-fit/.test(conteudo)) vp.setAttribute('content', `${conteudo}${conteudo ? ', ' : ''}viewport-fit=cover`);
   setTheme(getTheme());
 }
