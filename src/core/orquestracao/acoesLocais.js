@@ -14,7 +14,7 @@ import { criarFachada } from '../orquestracao/fachada.js';
 import { criarRegistro, CATALOGO } from '../runtime/registro.js';
 import { FERRAMENTAS_DA_FASE_D, CANAIS_DA_FASE_D } from '../runtime/ferramentas/faseD.js';
 import { getApprovalManager, LEVELS } from '../security/approvalManager.js';
-import { ROLES } from '../permissions.js';
+import { ROLES, isOwnerId } from '../permissions.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { parseReminderRequest, registrarUltimoLembrete } from '../../reminders/assistant.js';
 import { parseWhen, normChars, describeWhen } from '../../reminders/when.js';
@@ -187,7 +187,8 @@ export function criarExecutor(adapt) {
   const dono = (r, userId) => r && (!r.userId || r.userId === String(userId));
   const f = {
     async 'lembrete.criar'(p, u) {
-      const r = await L().add({ text: p.texto, at: p.quando, repeat: p.repete ? JSON.parse(p.repete) : null, userId: u });
+      // O lembrete do DONO fica sem userId (a mesma convenção da pré-rota): com o id dele, "meus lembretes" e "cancela o lembrete N" na visão do dono não o enxergavam.
+      const r = await L().add({ text: p.texto, at: p.quando, repeat: p.repete ? JSON.parse(p.repete) : null, userId: isOwnerId(u) ? null : u });
       try { registrarUltimoLembrete(u, r); } catch { /* só habilita a correção por conversa */ }
       return { ok: true, dados: { id: r.id, texto: r.text, quando: r.at }, desfazer: { toolId: 'lembrete.cancelar', params: { id: r.id } } };
     },

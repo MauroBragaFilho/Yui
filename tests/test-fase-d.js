@@ -102,6 +102,7 @@ await test('criar lembrete: executa pela fachada, relê e diz "feito" com desfaz
   assert.equal(adapt._lem().length, 1);
   assert.ok(linhas.some((l) => l.toolId === 'lembrete.criar' && l.executou === true && l.ponto === 'faseD'), 'passou pela fachada (registro)');
   assert.ok(!JSON.stringify(linhas).includes('pagar a conta'), 'registro sem texto bruto');
+  assert.equal(adapt._lem()[0].userId ?? null, null, 'lembrete do dono sem userId: aparece em "meus lembretes" na visão do dono');
 });
 await test('alterar (adiar) e cancelar lembrete', async () => {
   const { dm, adapt } = montar();
