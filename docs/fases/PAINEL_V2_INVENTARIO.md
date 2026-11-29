@@ -9,17 +9,21 @@ Este documento é só leitura do código. Nada foi alterado no painel.
 
 ## 1. Tabela "de → para"
 
-### 1.1 As 7 abas
+### 1.1 As 7 abas, a tela de entrada e a moldura
 
 | Aba (chave) | Arquivo | O que faz | Chamadas `client.*` | Área nova |
 |---|---|---|---|---|
+| Entrada (`ConnectScreen`) | `screens/ConnectScreen.tsx` | Login, antes das abas: usuário e senha, ou chave enviada por DM do Discord. Grava a sessão. | `login`, `me`, `discordRequest`, `discordVerify`, `health` | Fica fora das áreas (tela de entrada) |
+| Shell (`Shell`) | `components/Shell.tsx` | Moldura com a barra lateral: tema claro/escuro e recolher o menu (grava `yui.sidebar.collapsed` no aparelho). | nenhuma | Navegação nova (etapa 3) |
 | Início (`home`) | `screens/OverviewScreen.tsx` | Estado da Yui: saúde (cérebro, bot, IA, rádio), Yui na live, alertas, números do dia, IA por hora, saúde do PC, atividade recente, memória, lembretes. | `admin.overview`, `admin.diagnostico`, `admin.gateway`, `admin.google`, `admin.live`, `admin.radio`, `reminders.list`, `reminders.morningSend` | **Central** |
-| Chat (`chat`) | `screens/ChatScreen.tsx` | Conversa com a Yui, confirmação de ação e "Nova conversa". | `send`, `confirm` | **Conversas** |
+| Chat (`chat`) | `screens/ChatScreen.tsx` | Conversa com a Yui, três sugestões na tela vazia, confirmação de ação e "Nova conversa" (só apaga o histórico local, sem API). | `send`, `confirm` | **Conversas** |
 | Lembretes (`reminders`) | `screens/RemindersScreen.tsx` | Lista, cria, adia e apaga lembretes; prévia e envio do resumo da manhã. | `reminders.list`, `add`, `remove`, `snooze`, `morningPreview`, `morningSend` | **Organização** |
-| Arquivos (`files`) | `screens/FilesScreen.tsx` | Servidor de arquivos (BDS): navegar, enviar, pasta, renomear, apagar, lixeira, link, busca, recentes, uso, auditoria. | `bds.roots`, `list`, `search`, `recent`, `usage`, `status`, `audit`, `upload`, `mkdir`, `rename`, `remove`, `trash`, `restore`, `purge`, `link`, `linkInfo` | **Conhecimento** (Arquivos) |
+| Arquivos (`files`) | `screens/FilesScreen.tsx` | Servidor de arquivos (BDS): navegar, enviar (botão ou arrastar e soltar), pasta, renomear, apagar, lixeira, baixar, pré-visualizar, busca, recentes, uso, auditoria. | `bds.roots`, `list`, `search`, `recent`, `usage`, `status`, `audit`, `upload`, `mkdir`, `rename`, `remove`, `trash`, `restore`, `purge`, `link`, `linkInfo` | **Conhecimento** (Arquivos) |
 | Memória (`memory`) | `screens/MemoryScreen.tsx` | Memória pessoal de quem está logado: ver, adicionar, apagar uma, apagar tudo. | `memories`, `addMemory`, `deleteMemory`, `clearMemories` | **Conhecimento** (Minha memória) |
 | Admin (`admin`) | `screens/AdminScreen.tsx` | Contêiner das 19 seções (tabela 1.2). | (ver 1.2) | **Administração** |
-| Status (`status`) | `screens/StatusScreen.tsx` | Serviço conectado, quem é você (papel), diagnóstico da IA e da segurança, botão Atualizar e **Sair**. | `health`, `admin.diagnostico` | Diagnóstico vai para **Central** (detalhe); "Você" e **Sair** vão para **Administração > Você** |
+| Status (`status`) | `screens/StatusScreen.tsx` | Serviço conectado, quem é você (papel), cartões de IA e segurança (vêm de `health`, todos veem), diagnóstico completo (só o dono), tema no celular, Atualizar e **Sair**. | `health`, `admin.diagnostico` (só dono, `podeVerDiagnostico`), `logout` (no Sair, em `App.tsx`) | Diagnóstico vai para **Central** (detalhe); "Você" e **Sair** vão para **Administração > Você** |
+
+Observação: o 401 do servidor faz logout automático (`handleUnauthorized`, `App.tsx`). O Sair chama `logout` (`POST /v1/auth/logout`), revoga a sessão e avisa se o servidor não confirmou.
 
 Observação: o Status também aparece para quem não é dono. Na v2, a parte "Você" e o Sair precisam continuar acessíveis a todos (menu do perfil), mesmo sem a Administração.
 
@@ -39,7 +43,7 @@ Chave interna = `Section` em `AdminScreen.tsx`. Grupo atual = título em `GROUPS
 | 8 | Yui na live | `live` | Operação | `LiveDoYoutube` (`AdminLive.tsx`) | Estado da Yui na live do YouTube, cota; entrar e sair da live. | `live`, `entrarNaLive`, `sairDaLive` | **Administração > Operação** |
 | 9 | Bloqueios da Yui | `bans` | Operação | `Bans` (`AdminScreen.tsx`) | Bloqueios de usuário, servidor e canal: ver, banir, remover. | `bans`, `addBan`, `removeBan` | **Administração > Operação** |
 | 10 | Configuração e chaves | `config` | IA e memória | `ConfigPainel` (`AdminConfig.tsx`) | Cofre de ajustes: 137 itens em 11 grupos; salvar, desfazer, ajuda por item. | `config`, `configSet`, `configRemove` | **Administração > Configuração** (por níveis, etapa 5) |
-| 11 | IA | `ia` | IA e memória | `Ia` (`AdminScreen.tsx`); `AiProviders` (`AdminAi.tsx`) | Estado dos provedores, chaves por provedor, provedores próprios, teste, ligar e desligar, OmniRoute, zerar descansos. | `gateway`, `gatewayReset`, `ai`, `aiAddKey`, `aiRemoveKey`, `aiSetEnabled`, `aiTest`, `aiAddCustom`, `aiAddCustomKey`, `aiRemoveCustom`, `aiCustomOptions`, `aiCloudflare` | **Administração > Inteligência** |
+| 11 | IA | `ia` | IA e memória | `Ia` (`AdminScreen.tsx`); `AiProviders` (`AdminAi.tsx`) | Estado dos provedores, chaves por provedor, provedores próprios, teste, ligar e desligar, OmniRoute, zerar descansos; por provedor próprio: "Logo após o LM Studio" e "Sem conversas pessoais". | `gateway`, `gatewayReset`, `ai`, `aiAddKey`, `aiRemoveKey`, `aiSetEnabled`, `aiTest`, `aiAddCustom`, `aiAddCustomKey`, `aiRemoveCustom`, `aiCustomOptions`, `aiCloudflare` | **Administração > Inteligência** |
 | 12 | Memória | `memoria` | IA e memória | `Memoria` (`AdminScreen.tsx`) | Memória de **outras pessoas**: contagem, ver itens, apagar um item, apagar tudo de um usuário. | `memoryUsers`, `memoryInspect`, `memoryForget`, `memoryForgetUser` | **Administração > Segurança** (ver 2.1) |
 | 13 | Projetos e decisões | `continuidade` | IA e memória | `Continuidade` (`AdminTransparencia.tsx`) | O que a Yui guardou de projetos e decisões; apagar. | `continuidade`, `apagarContinuidade` | **Conhecimento** |
 | 14 | Listas | `listas` | IA e memória | `Listas` (`AdminTransparencia.tsx`) | Listas guardadas (só leitura, ver itens). | `listas` | **Conhecimento** |
@@ -123,10 +127,21 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 - [ ] Atalhos para outras abas (`onNavigate`) continuam levando ao lugar certo.
 - [ ] Cartões: Saúde, Yui na live, Alertas, IA por hora, Saúde do PC, Atividade recente, Memória, Lembretes.
 
+### 4.1b Entrada (login) e Shell
+- [ ] Entrar com usuário e senha (`login`, depois `me`).
+- [ ] Pedir a chave por DM do Discord (`discordRequest`, com espera para reenviar).
+- [ ] Entrar com a chave (`discordVerify`).
+- [ ] Trocar entre as abas "Usuário e senha" e "Chave pelo Discord".
+- [ ] "Tentar de novo" quando o servidor não responde (`status-error` também existe aqui).
+- [ ] Barra lateral: alternar tema claro/escuro (`btn-theme`).
+- [ ] Barra lateral: recolher e expandir o menu (lembra a escolha).
+- [ ] Logout automático quando o servidor devolve 401.
+
 ### 4.2 Chat (Conversas)
 - [ ] Enviar mensagem.
+- [ ] Tocar numa das três sugestões da tela vazia (envia direto).
 - [ ] Confirmar ou recusar ação pedida pela Yui (`confirm`).
-- [ ] Nova conversa.
+- [ ] Nova conversa (só apaga o histórico local; o histórico é salvo no aparelho a cada mudança).
 
 ### 4.3 Lembretes (Organização)
 - [ ] Criar lembrete.
@@ -137,14 +152,15 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 - [ ] Enviar o resumo por mensagem.
 
 ### 4.4 Arquivos (Conhecimento)
-- [ ] Enviar arquivo.
+- [ ] Enviar arquivo (botão ou arrastar e soltar na pasta aberta).
 - [ ] Nova pasta (Criar, Cancelar).
-- [ ] Abrir ou Baixar.
+- [ ] Abrir pasta, subir um nível, migalhas de pão.
+- [ ] Baixar (abre o link do servidor em outra aba).
+- [ ] Pré-visualizar vídeo, áudio, imagem e PDF (modal com Fechar).
 - [ ] Renomear (Renomear, Cancelar).
 - [ ] Apagar para a lixeira (Apagar, Cancelar).
 - [ ] Lixeira: Restaurar e Apagar de vez (com Cancelar).
-- [ ] Gerar link de compartilhamento.
-- [ ] Buscar, ver recentes, ver uso, ver auditoria.
+- [ ] Buscar e Limpar busca; ver recentes, ver uso, ver auditoria.
 - [ ] Limpar a lista de envios.
 - [ ] Atualizar.
 
@@ -155,9 +171,11 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 - [ ] Apagar toda a memória (confirma).
 
 ### 4.6 Status (Central > diagnóstico; Você)
-- [ ] Atualizar diagnóstico.
+- [ ] Atualizar o serviço (`health`) e Atualizar diagnóstico (`admin.diagnostico`, só dono).
+- [ ] Mostrar ou esconder detalhes técnicos (`btn-diag-tecnicos`).
+- [ ] Tema Escuro ou Claro (`btn-theme-dark`, `btn-theme-light`; só aparece no celular).
 - [ ] Ver o papel de quem está logado e o endereço do serviço.
-- [ ] Sair.
+- [ ] Sair (`logout`: revoga a sessão no servidor e avisa se não confirmou).
 
 ### 4.7 Admin, uma seção por vez
 
@@ -168,14 +186,15 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 
 **Servidores**
 - [ ] Trocar o AutoMod por servidor (Desligado, Gatilho, MCP, Ambos).
-- [ ] Mudar o canal de cada aviso (confirma).
+- [ ] Mudar o canal de avisos "atualizacoes" (confirma).
+- [ ] Mudar os canais de notícias, diário e semanal (direto, sem confirmar).
 - [ ] Seguir canal do YouTube (e o modo de live), parar de seguir (confirma).
 - [ ] Seguir streamer da Twitch, parar de seguir (confirma).
 - [ ] Ferramentas do servidor: ligar, desligar, restaurar o padrão (confirma).
 - [ ] Persona por canal: salvar (confirma), restaurar (confirma).
 - [ ] Falas espontâneas: mudar frequência ou porcentagem (confirma).
-- [ ] Menções: mudar "responde a todos".
-- [ ] Termos de uso: ler, aceitar (confirma), revogar (confirma).
+- [ ] Menções: mudar "responde a todos" (confirma).
+- [ ] Termos de uso: ler e fechar, paginar (chips 1, 2, 3...), aceitar (confirma), revogar (confirma).
 
 **GTA**
 - [ ] Atualizar.
@@ -202,14 +221,15 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 - [ ] Atualizar.
 
 **Planos e avisos**
-- [ ] Aprovar plano.
-- [ ] Recusar plano (confirma).
+- [ ] Aprovar plano (confirma; depois pede a chave por DM: `pedirConfirmacao`).
+- [ ] Colar a chave e confirmar, pedir outra chave, cancelar.
+- [ ] Recusar plano (direto, sem confirmar nem chave).
 - [ ] Ver o modo dos avisos, a fila e os "só observando".
 - [ ] Atualizar.
 
 **Yui na live**
-- [ ] Entrar na live (colar o endereço).
-- [ ] Sair da live.
+- [ ] Entrar na live (colar o endereço; antes, escolher a duração em chips de horas ou no campo numérico).
+- [ ] Sair da live (confirma).
 - [ ] Ver cota e último erro.
 - [ ] Atualizar.
 
@@ -228,10 +248,13 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 - [ ] Avisos do cofre: ilegível, edição desligada, arquivo protegido, reinício necessário.
 
 **IA**
+- [ ] Salvar o ID da conta da Cloudflare (`aiCloudflare`).
 - [ ] Adicionar chave a um provedor; remover (confirma).
+- [ ] Link "Onde conseguir a chave" por provedor (abre página externa; não muda dados).
 - [ ] Salvar modelos, Testar provedor.
 - [ ] Ligar e desligar provedor.
 - [ ] Adicionar provedor próprio (id, endereço, modelos, chave); Cancelar.
+- [ ] Num provedor próprio que já existe: alternar "Logo após o LM Studio" e "Sem conversas pessoais" (`aiCustomOptions`).
 - [ ] Excluir provedor próprio (confirma).
 - [ ] Zerar descansos (confirma).
 - [ ] Abrir o painel do OmniRoute.
@@ -260,7 +283,7 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 
 **Integrações**
 - [ ] Ver o estado de cada integração.
-- [ ] Reautorizar o Google: começar, abrir o link, colar o retorno, concluir (confirma).
+- [ ] Reautorizar o Google: começar (confirma), colar a chave recebida por DM (`pedirConfirmacao`, `google.reautorizar`), abrir o link, colar o retorno e concluir (sem confirmar; valida o endereço colado).
 - [ ] Atualizar.
 
 **Ferramentas do computador**
@@ -279,7 +302,7 @@ Marque depois da mudança. "Confirma" = hoje já abre `confirmAction`.
 - [ ] Rolagem volta ao topo ao trocar de seção ou de filtro (corrigido na etapa 0).
 - [ ] No celular, nenhuma seção fica escondida fora da tela.
 - [ ] Atalho IA para Configuração abre o grupo "Inteligência".
-- [ ] Testes de `testID` usados pela suíte (`admin-tab-*`, `admin-grupo-*`, `admin-rolagem`, `btn-restart`, `restart-msg`, `overview-error`, `status-error`, `config-cofre-ilegivel`). Se a navegação mudar, os testes mudam junto, sem perder cobertura.
+- [ ] Testes de `testID` usados pela suíte (`admin-tab-*`, `admin-grupo-*`, `admin-rolagem`, `btn-restart`, `restart-msg`, `overview-error`, `status-error`, `config-cofre-ilegivel`). Atenção: `status-error` existe no Status e na tela de entrada (`ConnectScreen`); tratar os dois. Se a navegação mudar, os testes mudam junto, sem perder cobertura.
 
 ## 5. Achados de rolagem da etapa 0
 
