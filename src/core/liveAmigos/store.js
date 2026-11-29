@@ -191,15 +191,25 @@ export function criarStoreLiveAmigos({ env = process.env, arquivos = {}, gravar 
     apagarPerfilIlegivel(codigo) { fs.rmSync(arquivoDoPerfil(codigo), { force: true }); },
     /**
      * Apaga o perfil de UM vínculo (o arquivo dele e qualquer temporário dele), sem precisar ler o conteúdo: um arquivo ilegível de quem pediu para sair também
-     * some. Chamada pelo encerramento e pela retirada do consentimento: idempotente. O arquivo único antigo, se ainda existir, é migrado antes (para não sobrar nele).
+     * some. Chamada pelo encerramento e pela retirada do consentimento: idempotente.
+     * Revisão: o arquivo DELE (e os temporários) some PRIMEIRO, sem depender da migração. Depois o arquivo único antigo, se ainda existir, é migrado (para não
+     * sobrar nele) e o arquivo que a migração recriar para este código é apagado de novo. Se a migração falhar (disco travado, sem permissão de leitura), a
+     * exclusão prevalece: o antigo, que não dá para ler e pode ter dados de quem pediu para sair, é apagado inteiro, como antes da divisão. Só se nem isso der,
+     * lança (a exclusão fica pendente, mas o arquivo do perfil já não existe).
      * @returns {boolean} se havia arquivo
      */
     apagarPerfil(codigo) {
       const f = arquivoDoPerfil(codigo);
-      migrarAntigo();
-      const havia = fs.existsSync(f);
-      fs.rmSync(f, { force: true });
-      try { for (const nome of fs.readdirSync(dPerfis)) if (nome.startsWith(`${path.basename(f)}.`) && nome.endsWith('.tmp')) fs.rmSync(path.join(dPerfis, nome), { force: true }); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
+      const apagarDele = () => {
+        const tinha = fs.existsSync(f);
+        fs.rmSync(f, { force: true });
+        try { for (const nome of fs.readdirSync(dPerfis)) if (nome.startsWith(`${path.basename(f)}.`) && nome.endsWith('.tmp')) fs.rmSync(path.join(dPerfis, nome), { force: true }); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
+        return tinha;
+      };
+      const havia = apagarDele();
+      let migrou = false;
+      try { migrou = migrarAntigo() === 'migrado'; } catch { fs.rmSync(fPerfis, { force: true }); }
+      if (migrou && apagarDele()) return true;
       return havia;
     },
     /**

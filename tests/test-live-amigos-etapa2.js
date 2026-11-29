@@ -658,6 +658,39 @@ try {
     assert.equal(m.store.lerPerfisDetalhado().antigo, 'ilegivel');
     assert.equal(fs.existsSync(path.join(m.dir, NOME_PERFIS)), false);
   });
+  await test('revisão: a exclusão do perfil não depende da migração; arquivo antigo travado ou que é pasta não segura o arquivo do perfil', async () => {
+    const m = montar();
+    const cA = await pronto(m, AMIGO, CANAL);
+    const cB = await pronto(m, AMIGO2, CANAL2);
+    await mudar(m, AMIGO, 'evitar politica');
+    await mudar(m, AMIGO2, 'evitar spoilers');
+    const pastaP = path.join(m.dir, NOME_PASTA_PERFIS);
+    const antigo = path.join(m.dir, NOME_PERFIS);
+    // o antigo (legível no conteúdo) fica travado para leitura, sem novas tentativas: a exclusão prevalece e ele é apagado inteiro
+    fs.writeFileSync(antigo, JSON.stringify({ versao: 1, perfis: [{ codigo: cA, versao: 1, puxarAssunto: 'padrao', soChamado: false, evitar: ['religiao'], atualizadoEm: '2026-11-28T00:00:00.000Z' }] }));
+    fs.writeFileSync(path.join(pastaP, `${cA}.json.888.tmp`), '{}');
+    const original = fs.readFileSync;
+    fs.readFileSync = function (p, ...r) { if (path.resolve(String(p)) === path.resolve(antigo)) throw Object.assign(new Error('travado'), { code: 'EBUSY' }); return original.call(this, p, ...r); };
+    try {
+      assert.equal(m.store.apagarPerfil(cA), true);
+    } finally { fs.readFileSync = original; }
+    assert.equal(fs.existsSync(antigo), false, 'o antigo ilegível por disco foi apagado (a exclusão prevalece)');
+    assert.deepEqual(perfisNaPasta(m.dir), [`${cB}.json`], 'o arquivo de A e o temporário dele sumiram; o de B continua');
+    assert.deepEqual(m.store.varrer({ codigo: cA, discordId: AMIGO, canalId: CANAL }).filter((e) => e !== 'vinculos'), []);
+    assert.deepEqual((await m.s.perfilParaLive(cB)).evitar, ['spoilers'], 'B segue valendo');
+    // o caminho do antigo é uma PASTA (não dá para apagar sem recursão): o arquivo do perfil some mesmo assim; a exclusão fica pendente (lança)
+    fs.mkdirSync(antigo);
+    assert.ok(fs.existsSync(path.join(pastaP, `${cB}.json`)));
+    assert.throws(() => m.store.apagarPerfil(cB));
+    assert.equal(fs.existsSync(path.join(pastaP, `${cB}.json`)), false, 'o arquivo do perfil foi apagado antes da migração');
+    assert.ok(fs.statSync(antigo).isDirectory(), 'a pasta não foi apagada');
+    fs.rmdirSync(antigo);
+    // migração legível que recria o arquivo do próprio código: apagado de novo (nada sobra)
+    fs.writeFileSync(antigo, JSON.stringify({ versao: 1, perfis: [{ codigo: cB, versao: 1, puxarAssunto: 'padrao', soChamado: false, evitar: ['x'], atualizadoEm: '2026-11-28T00:00:00.000Z' }] }));
+    assert.equal(m.store.apagarPerfil(cB), true, 'havia o perfil dele no antigo');
+    assert.equal(fs.existsSync(antigo), false);
+    assert.deepEqual(perfisNaPasta(m.dir), []);
+  });
   await test('exclusão verificada pelo varrer: acha o código, o ID do Discord e o do canal em QUALQUER arquivo da pasta dos perfis (temporários e nomes estranhos inclusive)', async () => {
     const m = montar();
     const cA = await pronto(m, AMIGO, CANAL);
