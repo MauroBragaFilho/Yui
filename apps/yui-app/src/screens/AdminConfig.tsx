@@ -147,12 +147,13 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
 }
 
 /** Configuração e chaves da Yui pelo painel: tudo o que antes só dava para mudar editando o .env (lista fechada, segredo só entra). */
-export function ConfigPainel({ client, grupoInicial }: { client: YuiClient; grupoInicial?: string }) {
+export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client: YuiClient; grupoInicial?: string; aoTrocarFiltro?: () => void }) {
   const [data, setData] = useState<ConfigOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // undefined = primeiro grupo; null = todos. `grupoInicial`: quem abre a tela por um atalho (a aba IA abre direto em "Inteligência").
   const [grupo, setGrupo] = useState<string | null | undefined>(grupoInicial);
+  const escolherGrupo = (g: string | null) => { setGrupo(g); aoTrocarFiltro?.(); };
   const [busca, setBusca] = useState('');
   const [sobre, setSobre] = useState(false);
 
@@ -219,8 +220,8 @@ export function ConfigPainel({ client, grupoInicial }: { client: YuiClient; grup
           <TextInput testID="config-busca" accessibilityLabel="Buscar ajuste" style={styles.input} value={busca} onChangeText={setBusca} placeholder="Buscar ajuste" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
           {busca.trim() ? null : (
             <View style={styles.chips}>
-              {grupos.map((g) => <Chip key={g} testID={`config-grupo-${g}`} label={g} on={escolhido === g} onPress={() => setGrupo(g)} />)}
-              <Chip testID="config-grupo-todos" label="Todos" on={escolhido === null} onPress={() => setGrupo(null)} />
+              {grupos.map((g) => <Chip key={g} testID={`config-grupo-${g}`} label={g} on={escolhido === g} onPress={() => escolherGrupo(g)} />)}
+              <Chip testID="config-grupo-todos" label="Todos" on={escolhido === null} onPress={() => escolherGrupo(null)} />
             </View>
           )}
         </>

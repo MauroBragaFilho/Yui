@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
   ApiError,
@@ -642,6 +642,10 @@ export function AdminScreen({ client }: Props) {
   const [section, setSection] = useState<Section>('geral');
   const [grupoDaConfig, setGrupoDaConfig] = useState<string | undefined>(undefined); // o atalho da aba IA abre a configuração em "Inteligência"
   const abrirSecao = (s: Section) => { setGrupoDaConfig(undefined); setSection(s); };
+  // Trocar de seção ou de filtro volta a rolagem ao topo. Sem isso, a lista nova abria no meio (a rolagem da anterior ficava).
+  const rolagem = useRef<ScrollView>(null);
+  const voltarAoTopo = useCallback(() => rolagem.current?.scrollTo({ y: 0, animated: false }), []);
+  useEffect(() => { voltarAoTopo(); }, [section, voltarAoTopo]);
   const { width } = useWindowDimensions();
   const narrow = width < 700;
   const grupoAtual = GROUPS.find((g) => g.sections.some((x) => x.key === section)) ?? GROUPS[0];
@@ -678,8 +682,8 @@ export function AdminScreen({ client }: Props) {
           ))}
         </View>
       )}
-      <ScrollView contentContainerStyle={styles.content}>
-        {section === 'config' ? <ConfigPainel client={client} grupoInicial={grupoDaConfig} /> : null}
+      <ScrollView ref={rolagem} testID="admin-rolagem" contentContainerStyle={styles.content}>
+        {section === 'config' ? <ConfigPainel client={client} grupoInicial={grupoDaConfig} aoTrocarFiltro={voltarAoTopo} /> : null}
         {section === 'geral' ? <Geral client={client} /> : null}
         {section === 'integracoes' ? <Integracoes client={client} /> : null}
         {section === 'servidores' ? <Servidores client={client} /> : null}

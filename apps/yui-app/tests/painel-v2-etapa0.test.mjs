@@ -1,0 +1,22 @@
+// Painel v2, etapa 0 (docs/fases/PROPOSTA_PAINEL_V2.md): trocar de seção do Admin ou de filtro da Configuração volta a rolagem ao topo.
+// Antes, a lista nova abria no meio ou no fim, porque a rolagem da anterior ficava. Execução: npm test (dentro de apps/yui-app).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const tela = (nome) => fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'screens', nome), 'utf8');
+
+test('Admin: a rolagem volta ao topo quando a seção muda', () => {
+  const s = tela('AdminScreen.tsx');
+  assert.match(s, /<ScrollView ref=\{rolagem\}/);
+  assert.match(s, /rolagem\.current\?\.scrollTo\(\{ y: 0, animated: false \}\)/);
+  assert.match(s, /useEffect\(\(\) => \{ voltarAoTopo\(\); \}, \[section, voltarAoTopo\]\)/);
+  assert.match(s, /<ConfigPainel [^>]*aoTrocarFiltro=\{voltarAoTopo\}/);
+});
+
+test('Configuração: todo filtro de grupo (inclusive "Todos") passa pelo aviso de troca', () => {
+  const s = tela('AdminConfig.tsx');
+  assert.match(s, /const escolherGrupo = \(g: string \| null\) => \{ setGrupo\(g\); aoTrocarFiltro\?\.\(\); \}/);
+  assert.doesNotMatch(s, /onPress=\{\(\) => setGrupo\(/, 'chip de filtro chamando setGrupo direto não volta ao topo');
+});
