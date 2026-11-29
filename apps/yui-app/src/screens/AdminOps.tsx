@@ -14,6 +14,7 @@ import {
   type YuiClient,
 } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
+import { useOcupado } from '../components/ocupado.ts';
 import { Badge, Button, Card, Chip, SectionHeading, StateView } from '../components/ui.tsx';
 import {
   TEXTO_BUSCA_INVALIDA, buscaValida, canaisParaEscolher, linhasDaFila, podeIniciar, podePular, rotuloDaFaixa, servidoresParaIniciar, textoDoResultado,
@@ -102,17 +103,21 @@ function SessionCard({ s, client, reload }: { s: RadioSession; client: YuiClient
   const [verFila, setVerFila] = useState(false);
   const st = STATUS[s.status] ?? { label: s.status, color: colors.muted };
   const fila = linhasDaFila(s);
+  const { ocupado, rodar: rodarAcao } = useOcupado();
 
+  // Uma ação por vez: Pular duas vezes seguidas não pula duas faixas (o segundo toque é ignorado até a resposta chegar).
   async function act(action: RadioAction) {
-    setMsg(null);
-    setInfo(null);
-    try {
-      const r = await client.admin.radioAction(s.guildId, action);
-      if (action === 'skip') setInfo(textoDoResultado(r) || null);
-      await reload();
-    } catch (e) {
-      setMsg(errText(e));
-    }
+    await rodarAcao(action, async () => {
+      setMsg(null);
+      setInfo(null);
+      try {
+        const r = await client.admin.radioAction(s.guildId, action);
+        if (action === 'skip') setInfo(textoDoResultado(r) || null);
+        await reload();
+      } catch (e) {
+        setMsg(errText(e));
+      }
+    });
   }
 
   return (
@@ -146,23 +151,32 @@ function SessionCard({ s, client, reload }: { s: RadioSession; client: YuiClient
         </View>
       ) : null}
       <View style={styles.badges}>
-        {s.status === 'PLAYING' ? <Button testID={`radio-pause-${s.guildId}`} label="Pausar" variant="ghost" onPress={() => act('pause')} style={styles.smallBtn} /> : null}
-        {s.status === 'PAUSED' ? <Button testID={`radio-resume-${s.guildId}`} label="Retomar" variant="ghost" onPress={() => act('resume')} style={styles.smallBtn} /> : null}
-        {podePular(s) ? <Button testID={`radio-skip-${s.guildId}`} label="Pular" variant="ghost" onPress={() => act('skip')} style={styles.smallBtn} /> : null}
+        {s.status === 'PLAYING' ? <Button testID={`radio-pause-${s.guildId}`} label="Pausar" variant="ghost" onPress={() => act('pause')} loading={ocupado === 'pause'} disabled={ocupado !== null} style={styles.smallBtn} /> : null}
+        {s.status === 'PAUSED' ? <Button testID={`radio-resume-${s.guildId}`} label="Retomar" variant="ghost" onPress={() => act('resume')} loading={ocupado === 'resume'} disabled={ocupado !== null} style={styles.smallBtn} /> : null}
+        {podePular(s) ? <Button testID={`radio-skip-${s.guildId}`} label="Pular" variant="ghost" onPress={() => act('skip')} loading={ocupado === 'skip'} disabled={ocupado !== null} style={styles.smallBtn} /> : null}
         {s.status !== 'STOPPED' ? (
           <Button
             testID={`radio-stop-${s.guildId}`}
             label="Parar música"
             variant="ghost"
             onPress={() => confirmAction('Parar a música?', 'A fila será limpa. A Yui continua na call.', () => act('stop'), 'Parar')}
+            loading={ocupado === 'stop'}
+            disabled={ocupado !== null}
             style={styles.smallBtn}
           />
         ) : null}
         <Button
           testID={`radio-leave-${s.guildId}`}
           label="Tirar da call"
-          variant="ghost"
-          onPress={() => confirmAction('Tirar a Yui da call?', 'Encerra o rádio neste servidor.', () => act('leave'), 'Encerrar')}
+          variant="dangerOutline"
+          onPress={() => confirmAction(
+            `Tirar a Yui da call em ${s.guildName ?? `servidor ${s.guildId}`}?`,
+            'Encerra o rádio neste servidor: a Yui sai da call e a fila é perdida.',
+            () => act('leave'),
+            'Tirar da call',
+          )}
+          loading={ocupado === 'leave'}
+          disabled={ocupado !== null}
           style={styles.smallBtn}
         />
       </View>

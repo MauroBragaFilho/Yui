@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
   ApiError,
   type AdminBans,
@@ -18,6 +18,8 @@ import {
   type YuiClient,
 } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
+import { useAviso, useOcupado } from '../components/ocupado.ts';
+import { perguntaDeApagarLembranca, perguntaDeApagarTudo, perguntaDoBloqueio } from '../configLogic.ts';
 import { confirmacaoDeReinicio } from '../restartLogic.ts';
 import { avisoDeRecarga } from '../guildLogic.ts';
 import { describeEvent } from '../auditoriaLogic.ts';
@@ -303,22 +305,26 @@ function GuildDetail({ client, id, onTosChange }: { client: YuiClient; id: strin
 function Servidores({ client }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const { data, error, loading, setData } = useLoad<AdminGuild[]>(() => client.admin.guilds());
-  const [err, setErr] = useState<string | null>(null);
+  const { ocupado, rodar } = useOcupado();
+  const { aviso, ok: avisoOk, erro: avisoErro, limpar } = useAviso();
 
-  async function setMode(g: AdminGuild, mode: AutomodMode) {
-    setErr(null);
-    try {
-      await client.admin.setAutomod(g.id, mode);
-      setData((list) => (list ? list.map((x) => (x.id === g.id ? { ...x, automod: mode } : x)) : list));
-    } catch (e) {
-      setErr(errText(e));
-    }
+  function setMode(g: AdminGuild, mode: AutomodMode) {
+    return rodar(`${g.id}-${mode}`, async () => {
+      limpar();
+      try {
+        await client.admin.setAutomod(g.id, mode);
+        setData((list) => (list ? list.map((x) => (x.id === g.id ? { ...x, automod: mode } : x)) : list));
+        avisoOk('Salvo.');
+      } catch (e) {
+        avisoErro(errText(e));
+      }
+    });
   }
 
   return (
     <View style={styles.section}>
       <Status loading={loading} error={error} />
-      {err ? <Text style={styles.error}>{err}</Text> : null}
+      {aviso ? <Text accessibilityRole="alert" style={aviso.tipo === 'ok' ? styles.ok : styles.error}>{aviso.texto}</Text> : null}
       {data?.length === 0 ? <Text style={styles.hint}>A Yui não está em nenhum servidor.</Text> : null}
       {data?.map((g) => (
         <Card key={g.id} style={styles.card}>
@@ -330,14 +336,16 @@ function Servidores({ client }: Props) {
           <Text style={styles.label}>AutoMod</Text>
           <View style={styles.chips}>
             {AUTOMOD.map((o) => (
-              <Pressable
+              <Chip
                 key={o.mode}
                 testID={`automod-${g.id}-${o.mode}`}
+                label={o.label}
+                on={g.automod === o.mode}
+                repetir={false}
+                loading={ocupado === `${g.id}-${o.mode}`}
+                disabled={ocupado !== null}
                 onPress={() => setMode(g, o.mode)}
-                style={[styles.chip, g.automod === o.mode && styles.chipOn]}
-              >
-                <Text style={[styles.chipText, g.automod === o.mode && styles.chipTextOn]}>{o.label}</Text>
-              </Pressable>
+              />
             ))}
           </View>
           <Button
@@ -368,28 +376,33 @@ function Bans({ client }: Props) {
   const [id, setId] = useState('');
   const [reason, setReason] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const { ocupado, rodar } = useOcupado();
 
-  async function add() {
-    setErr(null);
-    try {
-      await client.admin.addBan(type, id.trim(), reason.trim());
-      setId('');
-      setReason('');
-      await reload();
-    } catch (e) {
-      setErr(errText(e));
-    }
+  function add() {
+    const alvo = id.trim();
+    const p = perguntaDoBloqueio(type, alvo);
+    confirmAction(p.titulo, p.texto, () => rodar('ban', async () => {
+      setErr(null);
+      try {
+        await client.admin.addBan(type, alvo, reason.trim());
+        setId('');
+        setReason('');
+        await reload();
+      } catch (e) {
+        setErr(errText(e));
+      }
+    }), p.sim);
   }
 
   function remove(t: BanType, target: string) {
-    confirmAction('Remover banimento?', `ID ${target}`, async () => {
+    confirmAction('Remover banimento?', `ID ${target}`, () => rodar(`rem-${t}-${target}`, async () => {
       try {
         await client.admin.removeBan(t, target);
         await reload();
       } catch (e) {
         setErr(errText(e));
       }
-    });
+    }));
   }
 
   const lists: { type: BanType; title: string; items: AdminBans['users'] }[] = data
@@ -407,15 +420,13 @@ function Bans({ client }: Props) {
         <Text style={styles.cardTitle}>Novo banimento</Text>
         <View style={styles.chips}>
           {BAN_TYPES.map((o) => (
-            <Pressable key={o.type} testID={`ban-type-${o.type}`} onPress={() => setType(o.type)} style={[styles.chip, type === o.type && styles.chipOn]}>
-              <Text style={[styles.chipText, type === o.type && styles.chipTextOn]}>{o.label}</Text>
-            </Pressable>
+            <Chip key={o.type} testID={`ban-type-${o.type}`} label={o.label} on={type === o.type} repetir={false} disabled={ocupado !== null} onPress={() => setType(o.type)} />
           ))}
         </View>
         <TextInput testID="ban-id" style={styles.input} value={id} onChangeText={setId} placeholder="ID (somente números)" placeholderTextColor={colors.muted} keyboardType="number-pad" />
         <TextInput testID="ban-reason" style={styles.input} value={reason} onChangeText={setReason} placeholder="Motivo (opcional)" placeholderTextColor={colors.muted} maxLength={200} />
         {err ? <Text testID="ban-error" style={styles.error}>{err}</Text> : null}
-        <Button testID="btn-ban" label="Banir" variant="danger" compact onPress={add} disabled={!id.trim()} />
+        <Button testID="btn-ban" label="Banir" variant="danger" compact onPress={add} loading={ocupado === 'ban'} disabled={!id.trim() || ocupado !== null} />
       </Card>
 
       <Status loading={loading} error={error} />
@@ -427,7 +438,7 @@ function Bans({ client }: Props) {
             <Card key={b.id} style={styles.card}>
               <View style={styles.rowBetween}>
                 <Text selectable style={styles.value}>{b.id}</Text>
-                <Button label="Remover" variant="ghost" onPress={() => remove(l.type, b.id)} style={styles.smallBtn} />
+                <Button label="Remover" variant="ghost" onPress={() => remove(l.type, b.id)} loading={ocupado === `rem-${l.type}-${b.id}`} disabled={ocupado !== null} style={styles.smallBtn} />
               </View>
               <Text style={styles.hint}>{b.reason || 'Sem motivo'} • {formatWhen(b.timestamp)}</Text>
             </Card>
@@ -443,6 +454,7 @@ function Memoria({ client }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const [metas, setMetas] = useState<AdminMemoryMeta[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const { ocupado, rodar } = useOcupado();
 
   async function inspect(userId: string) {
     setErr(null);
@@ -455,26 +467,30 @@ function Memoria({ client }: Props) {
     }
   }
 
-  async function forgetOne(userId: string, id: number) {
-    try {
-      await client.admin.memoryForget(userId, id);
-      setMetas((m) => m.filter((x) => x.id !== id));
-      await reload();
-    } catch (e) {
-      setErr(errText(e));
-    }
+  function forgetOne(userId: string, id: number) {
+    const p = perguntaDeApagarLembranca(id, userId);
+    confirmAction(p.titulo, p.texto, () => rodar(`mem-${id}`, async () => {
+      try {
+        await client.admin.memoryForget(userId, id);
+        setMetas((m) => m.filter((x) => x.id !== id));
+        await reload();
+      } catch (e) {
+        setErr(errText(e));
+      }
+    }), p.sim);
   }
 
-  function forgetAll(userId: string) {
-    confirmAction('Apagar toda a memória deste usuário?', `ID ${userId}. Não dá para desfazer.`, async () => {
+  function forgetAll(u: { userId: string; name?: string | null; count?: number }) {
+    const p = perguntaDeApagarTudo(u.userId, u.name, u.count);
+    confirmAction(p.titulo, p.texto, () => rodar(`tudo-${u.userId}`, async () => {
       try {
-        await client.admin.memoryForgetUser(userId);
+        await client.admin.memoryForgetUser(u.userId);
         setOpen(null);
         await reload();
       } catch (e) {
         setErr(errText(e));
       }
-    }, 'Apagar');
+    }), p.sim);
   }
 
   return (
@@ -496,7 +512,7 @@ function Memoria({ client }: Props) {
           <Text style={styles.hint}>Última interação {formatWhen(u.lastSeen)} • {u.expiresAt ? `expira ${formatWhen(u.expiresAt)}` : 'permanente'}</Text>
           <View style={styles.rowGap}>
             <Button testID={`mem-open-${u.userId}`} label={open === u.userId ? 'Ocultar' : 'Ver detalhes'} variant="ghost" onPress={() => inspect(u.userId)} style={styles.smallBtn} />
-            <Button label="Apagar tudo" variant="dangerOutline" compact onPress={() => forgetAll(u.userId)} style={styles.smallBtn} />
+            <Button label="Apagar tudo" variant="dangerOutline" compact onPress={() => forgetAll(u)} loading={ocupado === `tudo-${u.userId}`} disabled={ocupado !== null} style={styles.smallBtn} />
           </View>
           {open === u.userId
             ? metas.map((m) => (
@@ -507,7 +523,7 @@ function Memoria({ client }: Props) {
                       #{m.id} • {m.type} • origem {m.source || '—'} • salva {formatWhen(m.createdAt)} • {m.expiresAt ? `expira ${formatWhen(m.expiresAt)}` : 'permanente'}
                     </Text>
                   </View>
-                  <Button label="Apagar" variant="ghost" onPress={() => forgetOne(u.userId, m.id)} style={styles.smallBtn} testID={`mem-forget-${m.id}`} />
+                  <Button label="Apagar" variant="dangerOutline" onPress={() => forgetOne(u.userId, m.id)} loading={ocupado === `mem-${m.id}`} disabled={ocupado !== null} style={styles.smallBtn} testID={`mem-forget-${m.id}`} />
                 </View>
               ))
             : null}
@@ -724,6 +740,7 @@ const styles = StyleSheet.create({
   value: { color: colors.text, fontSize: 14, flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 13, lineHeight: 18 },
   error: { color: colors.danger },
+  ok: { color: colors.success },
   kv: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
   rowGap: { flexDirection: 'row', gap: spacing.sm },

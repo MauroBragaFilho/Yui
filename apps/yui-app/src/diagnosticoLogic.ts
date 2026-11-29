@@ -8,8 +8,53 @@
  *  - o diagnóstico NUNCA é guardado em disco pelo app (este arquivo não importa o armazenamento; um teste confere);
  *  - texto em português simples, sem jargão: os códigos fixos viram frases curtas; um código que o app não conhece aparece como o próprio código (já filtrado pelo servidor).
  */
-import type { Diagnostico, DiagnosticoChamadaPerfil, DiagnosticoContadoresPerfil, DiagnosticoErro, EstadoGeral, EstadoRotaPrivada, Role } from './api/client.ts';
+import type { Health, Diagnostico, DiagnosticoChamadaPerfil, DiagnosticoContadoresPerfil, DiagnosticoErro, EstadoGeral, EstadoRotaPrivada, Role } from './api/client.ts';
 import { RECONEXOES_ATENCAO } from './overviewLogic.ts';
+import { estadoDeLeitura, TEXTO_SEM_LEITURA, type Estado } from './estadoLogic.ts';
+
+// ── Indicadores da aba Status em 3 vias (painel v2, etapa 1): sem leitura é cinza, nunca verde por padrão ───────────────────────────
+
+/** "Somente leitura": só é verde com a leitura confirmada; sem leitura é cinza; desligado é atenção. */
+export function estadoDoSomenteLeitura(health: Pick<Health, 'readOnly'> | null | undefined): { estado: Estado; texto: string; explica: string } {
+  const e = estadoDeLeitura(health?.readOnly, { bom: true, quandoRuim: 'aviso' });
+  if (e === 'ok') return { estado: e, texto: 'Somente leitura', explica: 'A Yui só consulta e abre pastas: não apaga, grava nem move arquivos e não executa programas.' };
+  if (e === 'aviso') return { estado: e, texto: 'Modo somente leitura desligado', explica: 'Ferramentas que executam programas ou alteram arquivos podem estar liberadas.' };
+  return { estado: e, texto: TEXTO_SEM_LEITURA, explica: 'O servidor não informou se o modo somente leitura está ligado.' };
+}
+
+/** "Nuvem" ou "Local" é um modo normal, nem bom nem ruim: cor neutra. Sem backend ativo lido, sem leitura. */
+export function estadoDoModoDaIa(ativo: { local?: boolean | null } | null | undefined): { estado: Estado; texto: string } {
+  if (!ativo || typeof ativo.local !== 'boolean') return { estado: 'sem-leitura', texto: TEXTO_SEM_LEITURA };
+  return { estado: 'neutro', texto: ativo.local ? 'Local' : 'Nuvem' };
+}
+
+/** O serviço: verde só com a resposta do servidor dizendo que está de pé; erro de consulta é problema; ainda sem resposta, sem leitura (cinza). */
+export function estadoDoServico(health: Pick<Health, 'ok'> | null | undefined, erro: string | null | undefined): { estado: Estado; texto: string } {
+  if (health) return health.ok ? { estado: 'ok', texto: '● Online' } : { estado: 'problema', texto: '● Offline' };
+  return erro ? { estado: 'problema', texto: '● Offline' } : { estado: 'sem-leitura', texto: '● Verificando' };
+}
+
+/**
+ * O cérebro (o processo que pensa) segundo o diagnóstico real. Sem diagnóstico (não é o dono, ainda não chegou ou falhou) = sem leitura, nunca "Normal".
+ * Com diagnóstico: problema se o servidor diz problema ou se o cérebro separado não respondeu; atenção se o bot ou o Discord estão fora, se há travas perdidas ou
+ * se o servidor pede atenção; neutro no processo único (não há cérebro separado); verde só quando tudo isso está confirmado.
+ */
+export function estadoDoCerebro(d: Diagnostico | null | undefined): { estado: Estado; texto: string } {
+  if (!d || typeof d !== 'object') return { estado: 'sem-leitura', texto: TEXTO_SEM_LEITURA };
+  const c = d.cerebro;
+  if (d.modo === 'unico' && !c) {
+    if (d.estado === 'problema') return { estado: 'problema', texto: 'Problema' };
+    if (d.estado === 'atencao') return { estado: 'aviso', texto: 'Atenção' };
+    return d.estado === 'ok' ? { estado: 'neutro', texto: 'Processo único' } : { estado: 'sem-leitura', texto: TEXTO_SEM_LEITURA };
+  }
+  if (!c) return { estado: 'problema', texto: 'Sem resposta' };
+  if (d.estado === 'problema') return { estado: 'problema', texto: 'Problema' };
+  const fora = c.botConectado === false || c.discordOnline === false;
+  const travas = typeof c.travasPerdidas === 'number' && c.travasPerdidas > 0;
+  if (fora || travas || d.estado === 'atencao') return { estado: 'aviso', texto: 'Atenção' };
+  if (d.estado !== 'ok') return { estado: 'sem-leitura', texto: TEXTO_SEM_LEITURA };
+  return { estado: 'ok', texto: 'Normal' };
+}
 
 /** De quanto em quanto tempo a aba pede o diagnóstico de novo enquanto está aberta (o botão "Atualizar" pede na hora). */
 export const DIAGNOSTICO_ATUALIZA_MS = 30_000;

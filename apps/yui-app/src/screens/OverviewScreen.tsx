@@ -2,15 +2,18 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AdminOverview, type GatewayStatus, type GoogleView, type LiveView, type Me, type RadioSession, type ReminderView, type YuiClient } from '../api/client.ts';
 import { Badge, Button, Card, Icon, PageHeader, SectionHeading, StateView, type TabKey } from '../components/ui.tsx';
-import { buildAlerts, chartBars, formatUptime, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, piorNivel, relativeTime, textoDosLimites, resumoDaVoz, resumoDasRespostas, RESPOSTAS_PARA_GRAFICO, systemSummary, type DiagnosticoResumo, type Level } from '../overviewLogic.ts';
+import { buildAlerts, chartBars, estadoDoNivel, estadoDosAlertas, rotuloDosAlertas, formatUptime, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, piorNivel, relativeTime, textoDosLimites, resumoDaVoz, resumoDasRespostas, RESPOSTAS_PARA_GRAFICO, systemSummary, type DiagnosticoResumo, type Level } from '../overviewLogic.ts';
 import { groupReminders, summarizeReminders } from '../remindersLogic.ts';
 import { cartaoDaLive, fraseDoResumoDoDia, type TomDaConta } from '../contasLogic.ts';
+import { corDoEstado, estadoDeLeitura, TEXTO_SEM_LEITURA, type Estado } from '../estadoLogic.ts';
+import { useAviso, useOcupado } from '../components/ocupado.ts';
 import { colors, fonts, radius, spacing } from '../theme.ts';
 
 type Props = { client: YuiClient; me: Me; onNavigate: (tab: TabKey) => void };
 
 const REFRESH_MS = 30_000;
 const LEVEL_COLOR: Record<Level, string> = { ok: colors.success, warn: colors.warning, danger: colors.danger, unknown: colors.muted };
+const ESTADO_TEXTO: Record<Estado, string> = { ok: 'Normal', aviso: 'Atenção', problema: 'Problema', 'sem-leitura': TEXTO_SEM_LEITURA, neutro: 'Neutro' };
 const LEVEL_TEXT: Record<Level, string> = { ok: 'Folgado', warn: 'Apertado', danger: 'Crítico', unknown: 'Sem leitura' };
 const TOM_COR: Record<TomDaConta, string> = { ok: colors.success, atencao: colors.warning, critico: colors.danger, neutro: colors.muted };
 
@@ -28,7 +31,8 @@ export function OverviewScreen({ client, onNavigate }: Props) {
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
   const [reminders, setReminders] = useState<ReminderView[] | null>(null);
-  const [morningMsg, setMorningMsg] = useState<string | null>(null);
+  const { ocupado, rodar } = useOcupado();
+  const { aviso: morningAviso, ok: avisoOk, erro: avisoErro } = useAviso();
   // Diagnóstico (os mesmos motivos da aba Status) e sessões de voz: se o servidor não responder, o Início só não afirma nada sobre eles.
   const [diag, setDiag] = useState<DiagnosticoResumo | null>(null);
   const [voz, setVoz] = useState<RadioSession[] | null>(null);
@@ -77,7 +81,7 @@ export function OverviewScreen({ client, onNavigate }: Props) {
   const totalRespostas = bars.reduce((s, b) => s + b.count, 0);
   // RAM do processo que responde a API: o cérebro (dois processos) ou a Yui inteira (processo único).
   const ramLabel = data?.cerebro ? 'RAM do cérebro' : 'RAM da Yui';
-  const summary = data ? systemSummary({ discordOnline: data.discord.online, aiOk, hostLevel: worst, avisos: alerts.length }) : null;
+  const summary = data ? systemSummary({ discordOnline: data.discord.online, aiOk, hostLevel: worst, alertas: alerts }) : null;
 
   return (
     <View style={styles.root}>
@@ -93,26 +97,44 @@ export function OverviewScreen({ client, onNavigate }: Props) {
         {data && summary ? (
           <>
             <View style={styles.status}>
-              <View style={[styles.dot, { backgroundColor: summary.ok ? colors.success : colors.warning }]} />
+              <View style={[styles.dot, { backgroundColor: colors[corDoEstado(summary.estado)] }]} />
               <Text testID="overview-summary" style={styles.summary}>{summary.text}</Text>
             </View>
 
+            {alerts.length > 0 ? (
+              <Card style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <SectionTitle icon="notifications" title="Alertas" />
+                  <Badge label={rotuloDosAlertas(alerts)} color={colors[corDoEstado(estadoDosAlertas(alerts))]} />
+                </View>
+                {alerts.map((a, i) => (
+                  <View key={i} style={styles.eventRow} testID="overview-alert">
+                    <Icon name={a.level === 'danger' ? 'error' : 'warning'} size={20} color={a.level === 'danger' ? colors.danger : colors.warning} />
+                    <Text style={[styles.eventLabel, { flexShrink: 1 }]}>{a.text}</Text>
+                  </View>
+                ))}
+                <View style={styles.badges}>
+                  <Shortcut testID="alerts-go-status" icon="monitor_heart" label="Ver detalhes no Status" onPress={() => onNavigate('status')} />
+                </View>
+              </Card>
+            ) : null}
+
             <SectionHeading title="Saúde" hint="Cérebro, bot, IA e voz de relance." />
             <View style={styles.health}>
-              <HealthCard icon="psychology" title="Cérebro" level="ok" text={`Tempo de atividade: ${formatUptime(data.uptimeSeconds)}`} />
+              <HealthCard icon="psychology" title="Cérebro" estado="ok" text={`Tempo de atividade: ${formatUptime(data.uptimeSeconds)}`} />
               <HealthCard
                 icon="forum"
                 title="Bot do Discord"
-                level={data.discord.online && data.cerebro?.botConectado !== false ? 'ok' : 'danger'}
+                estado={estadoDeLeitura(data.discord.online && data.cerebro?.botConectado !== false, { quandoRuim: 'problema' })}
                 text={!data.discord.online ? 'Desconectado' : data.cerebro?.botConectado === false ? 'Sem ligação com o cérebro' : `Conectado em ${data.discord.guilds} servidor${data.discord.guilds === 1 ? '' : 'es'}`}
               />
               <HealthCard
                 icon="bolt"
                 title="IA"
-                level={aiOk === null ? 'unknown' : aiOk ? 'ok' : 'danger'}
-                text={aiOk === null ? 'Sem leitura' : aiOk ? `Operacional${providersUp !== null ? ` (${providersUp} provedor${providersUp === 1 ? '' : 'es'})` : ''}` : 'Indisponível'}
+                estado={estadoDeLeitura(aiOk, { quandoRuim: 'problema' })}
+                text={aiOk === null ? TEXTO_SEM_LEITURA : aiOk ? `Operacional${providersUp !== null ? ` (${providersUp} provedor${providersUp === 1 ? '' : 'es'})` : ''}` : 'Indisponível'}
               />
-              <HealthCard icon="graphic_eq" title="Rádio" level={vozResumo.level} text={vozResumo.text} />
+              <HealthCard icon="graphic_eq" title="Rádio" estado={estadoDoNivel(vozResumo.level)} text={vozResumo.text} />
             </View>
 
             {cartaoLive ? (
@@ -146,24 +168,6 @@ export function OverviewScreen({ client, onNavigate }: Props) {
               <Kpi testID="kpi-uptime" value={formatUptime(data.uptimeSeconds)} label="Tempo de atividade" />
               <Kpi testID="kpi-ram" value={`${data.memoryMB} MB`} label={ramLabel} />
             </View>
-
-            <Card style={styles.card}>
-              <View style={styles.rowBetween}>
-                <SectionTitle icon="notifications" title="Alertas" />
-                <Badge label={alerts.length === 0 ? 'Tudo certo' : `${alerts.length} aviso${alerts.length === 1 ? '' : 's'}`} color={alerts.some((a) => a.level === 'danger') ? colors.danger : alerts.length ? colors.warning : colors.success} />
-              </View>
-              {alerts.length === 0 ? <Text style={styles.hint}>Nada a avisar: Discord, IA, computador e diagnóstico normais, sem problemas registrados nas últimas 24 h.</Text> : alerts.map((a, i) => (
-                <View key={i} style={styles.eventRow} testID="overview-alert">
-                  <Icon name={a.level === 'danger' ? 'error' : 'warning'} size={20} color={a.level === 'danger' ? colors.danger : colors.warning} />
-                  <Text style={[styles.eventLabel, { flexShrink: 1 }]}>{a.text}</Text>
-                </View>
-              ))}
-              {alerts.length > 0 ? (
-                <View style={styles.badges}>
-                  <Shortcut testID="alerts-go-status" icon="monitor_heart" label="Ver detalhes no Status" onPress={() => onNavigate('status')} />
-                </View>
-              ) : null}
-            </Card>
 
             <Card style={styles.card}>
               <View style={styles.rowBetween}>
@@ -256,9 +260,9 @@ export function OverviewScreen({ client, onNavigate }: Props) {
               )}
               <View style={styles.badges}>
                 <Shortcut testID="go-reminders" icon="alarm" label="Abrir lembretes" onPress={() => onNavigate('reminders')} />
-                <Shortcut testID="morning-now" icon="wb_sunny" label="Enviar o resumo do dia agora" onPress={async () => { setMorningMsg(null); try { await client.reminders.morningSend(); setMorningMsg('Resumo enviado por mensagem privada.'); } catch (e) { setMorningMsg(errText(e)); } }} />
+                <Shortcut testID="morning-now" icon="wb_sunny" label={ocupado === 'morning' ? 'Enviando o resumo…' : 'Enviar o resumo do dia agora'} disabled={ocupado !== null} onPress={() => rodar('morning', async () => { try { await client.reminders.morningSend(); avisoOk('Resumo enviado por mensagem privada.'); } catch (e) { avisoErro(errText(e)); } })} />
               </View>
-              {morningMsg ? <Text testID="morning-msg" style={styles.hint}>{morningMsg}</Text> : null}
+              {morningAviso ? <Text testID="morning-msg" style={[styles.hint, morningAviso.tipo === 'erro' ? styles.error : null]}>{morningAviso.texto}</Text> : null}
               <Text testID="overview-resumo-google" style={styles.hint}>{fraseDoResumoDoDia(google)}</Text>
             </Card>
 
@@ -279,13 +283,11 @@ function SectionTitle({ icon, title }: { icon: string; title: string }) {
   );
 }
 
-const LEVEL_PT: Record<Level, string> = { ok: 'Normal', warn: 'Atenção', danger: 'Problema', unknown: 'Sem leitura' };
-
-/** Cartão pequeno de saúde: cor do estado (verde, amarelo, vermelho) e texto, nunca só a cor. */
-function HealthCard({ icon, title, level, text }: { icon: string; title: string; level: Level; text: string }) {
-  const color = LEVEL_COLOR[level];
+/** Cartão pequeno de saúde: cor do estado (verde só com leitura confirmada) e texto, nunca só a cor. */
+function HealthCard({ icon, title, estado, text }: { icon: string; title: string; estado: Estado; text: string }) {
+  const color = colors[corDoEstado(estado)];
   return (
-    <View style={styles.healthCard} accessibilityLabel={`${title}: ${LEVEL_PT[level]}. ${text}`}>
+    <View style={styles.healthCard} accessibilityLabel={`${title}: ${ESTADO_TEXTO[estado]}. ${text}`}>
       <View style={styles.rowBetween}>
         <View style={styles.sectionTitle}>
           <Icon name={icon} size={18} color={colors.muted} />
@@ -293,7 +295,7 @@ function HealthCard({ icon, title, level, text }: { icon: string; title: string;
         </View>
         <View style={styles.sectionTitle}>
           <View style={[styles.dot, { backgroundColor: color }]} />
-          <Text style={styles.healthState}>{LEVEL_PT[level]}</Text>
+          <Text style={styles.healthState}>{ESTADO_TEXTO[estado]}</Text>
         </View>
       </View>
       <Text style={styles.healthText}>{text}</Text>
@@ -335,9 +337,9 @@ function Meter({ label, medidor, level, testID }: { label: string; medidor: { us
   );
 }
 
-function Shortcut({ icon, label, onPress, testID }: { icon: string; label: string; onPress: () => void; testID?: string }) {
+function Shortcut({ icon, label, onPress, testID, disabled }: { icon: string; label: string; onPress: () => void; testID?: string; disabled?: boolean }) {
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.shortcut}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled, busy: !!disabled }} disabled={disabled} onPress={onPress} style={[styles.shortcut, disabled ? { opacity: 0.6 } : null]}>
       <Icon name={icon} size={18} color={colors.accentText} />
       <Text style={styles.shortcutText}>{label}</Text>
     </Pressable>

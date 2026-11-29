@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ApiError, type AiCustomProvider, type AiKeyHint, type AiOverview, type AiProvider, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
+import { useOcupado } from '../components/ocupado.ts';
 import { Badge, Button, Card, Chip } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 import { findOmniRoute, omniRouteUrl } from '../omniRouteUrl.ts';
@@ -55,16 +56,20 @@ function ProviderCard({ p, editable, client, reload }: { p: AiProvider; editable
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [account, setAccount] = useState('');
   const [testing, setTesting] = useState(false);
+  const { ocupado, rodar } = useOcupado();
 
-  async function run(fn: () => Promise<unknown>, okText?: string) {
-    setMsg(null);
-    try {
-      await fn();
-      await reload();
-      if (okText) setMsg({ text: okText, ok: true });
-    } catch (e) {
-      setMsg({ text: errText(e), ok: false });
-    }
+  // Uma ação por vez no cartão: o toque durante outra ação é ignorado (sem ligar/desligar em dobro).
+  async function run(fn: () => Promise<unknown>, okText?: string, chave = 'acao') {
+    await rodar(chave, async () => {
+      setMsg(null);
+      try {
+        await fn();
+        await reload();
+        if (okText) setMsg({ text: okText, ok: true });
+      } catch (e) {
+        setMsg({ text: errText(e), ok: false });
+      }
+    });
   }
 
   async function test() {
@@ -132,7 +137,9 @@ function ProviderCard({ p, editable, client, reload }: { p: AiProvider; editable
           <Button
             label={p.enabled ? 'Desligar' : 'Ligar'}
             variant="ghost"
-            onPress={() => run(() => client.admin.aiSetEnabled(p.id, !p.enabled))}
+            onPress={() => run(() => client.admin.aiSetEnabled(p.id, !p.enabled), undefined, 'toggle')}
+            loading={ocupado === 'toggle'}
+            disabled={ocupado !== null}
             style={styles.smallBtn}
             testID={`ai-toggle-${p.id}`}
           />
@@ -160,16 +167,28 @@ function CustomCard({ c, editable, client, reload }: { c: AiCustomProvider; edit
   const [testing, setTesting] = useState(false);
   const [models, setModels] = useState(c.models.join(', '));
   const mine = c.source === 'panel';
+  const { ocupado, rodar } = useOcupado();
 
-  async function run(fn: () => Promise<unknown>, okText?: string) {
-    setMsg(null);
-    try {
-      await fn();
-      await reload();
-      if (okText) setMsg({ text: okText, ok: true });
-    } catch (e) {
-      setMsg({ text: errText(e), ok: false });
-    }
+  // Desligar o anonimato manda as conversas pessoais e a memória para esse provedor: pede confirmação. Bloquear é o caminho seguro: não pede.
+  function alternarConversasPessoais() {
+    const permitir = c.anonymous;
+    const aplicar = () => run(() => client.admin.aiCustomOptions(c.id, { anonymous: !c.anonymous }), permitir ? 'Agora recebe conversas pessoais.' : 'Não receberá mais conversas pessoais.', 'privado');
+    if (!permitir) { aplicar(); return; }
+    confirmAction(`Permitir conversas pessoais em ${c.label}?`, `${c.label} passará a receber suas conversas pessoais e memória.`, aplicar, 'Permitir');
+  }
+
+  // Uma ação por vez no cartão: o toque durante outra ação é ignorado (sem ligar/desligar em dobro).
+  async function run(fn: () => Promise<unknown>, okText?: string, chave = 'acao') {
+    await rodar(chave, async () => {
+      setMsg(null);
+      try {
+        await fn();
+        await reload();
+        if (okText) setMsg({ text: okText, ok: true });
+      } catch (e) {
+        setMsg({ text: errText(e), ok: false });
+      }
+    });
   }
 
   async function test() {
@@ -211,14 +230,18 @@ function CustomCard({ c, editable, client, reload }: { c: AiCustomProvider; edit
             testID={`ai-first-${c.id}`}
             label={c.first ? 'Voltar para a ordem normal' : 'Colocar logo após o LM Studio'}
             variant={c.first ? 'ghost' : 'primary'}
-            onPress={() => run(() => client.admin.aiCustomOptions(c.id, { first: !c.first }), c.first ? 'Voltou para a ordem normal.' : 'Agora é o primeiro provedor depois do LM Studio.')}
+            onPress={() => run(() => client.admin.aiCustomOptions(c.id, { first: !c.first }), c.first ? 'Voltou para a ordem normal.' : 'Agora é o primeiro provedor depois do LM Studio.', 'primeiro')}
+            loading={ocupado === 'primeiro'}
+            disabled={ocupado !== null}
             style={styles.smallBtn}
           />
           <Button
             testID={`ai-private-${c.id}`}
             label={c.anonymous ? 'Permitir conversas pessoais' : 'Bloquear conversas pessoais'}
             variant="ghost"
-            onPress={() => run(() => client.admin.aiCustomOptions(c.id, { anonymous: !c.anonymous }), c.anonymous ? 'Agora recebe conversas pessoais.' : 'Não receberá mais conversas pessoais.')}
+            onPress={alternarConversasPessoais}
+            loading={ocupado === 'privado'}
+            disabled={ocupado !== null}
             style={styles.smallBtn}
           />
         </View>
@@ -243,7 +266,7 @@ function CustomCard({ c, editable, client, reload }: { c: AiCustomProvider; edit
         <Button label="Testar" variant="ghost" onPress={test} loading={testing} disabled={!c.active} style={styles.smallBtn} testID={`ai-test-${c.id}`} />
         {editable && mine ? (
           <>
-            <Button label={c.enabled ? 'Desligar' : 'Ligar'} variant="ghost" onPress={() => run(() => client.admin.aiSetEnabled(c.id, !c.enabled))} style={styles.smallBtn} />
+            <Button label={c.enabled ? 'Desligar' : 'Ligar'} variant="ghost" onPress={() => run(() => client.admin.aiSetEnabled(c.id, !c.enabled), undefined, 'toggle')} loading={ocupado === 'toggle'} disabled={ocupado !== null} style={styles.smallBtn} />
             <Button
               label="Excluir"
               variant="ghost"
@@ -283,7 +306,13 @@ function AddCustom({ data, client, reload }: { data: AiOverview; client: YuiClie
     setMsg(null);
   }
 
-  async function add() {
+  function add() {
+    if (anonymous) return enviar();
+    const nome = label.trim() || id.trim().toLowerCase() || 'O provedor';
+    confirmAction(`Adicionar ${nome}?`, `${nome} passará a receber suas conversas pessoais e memória.`, () => { void enviar(); }, 'Adicionar');
+  }
+
+  async function enviar() {
     setBusy(true);
     setMsg(null);
     try {

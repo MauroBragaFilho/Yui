@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ApiError, type AdminGuildDetail, type ChannelConfig, type ChatterChange, type GuildTool, type GuildTosState, type TosPage, type YuiClient } from '../api/client.ts';
 import { ChannelPicker } from '../components/ChannelPicker.tsx';
 import { confirmAction } from '../components/confirm.ts';
+import { useAviso, useOcupado } from '../components/ocupado.ts';
 import { Badge, Button, Chip, FieldLabel, StateView } from '../components/ui.tsx';
 import {
   FREQUENCIAS, lerPorcentagem, mudancaDaPersona, perguntaDoAceite,
@@ -37,21 +38,22 @@ function useDados<T>(fn: () => Promise<T>) {
 
 /** Uma ação por vez, com a mensagem de sucesso ou de erro. */
 function useAcao() {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<Msg>(null);
-  async function run(fn: () => Promise<string>) {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const text = await fn();
-      setMsg(text ? { text, ok: true } : null);
-    } catch (e) {
-      setMsg({ text: errText(e), ok: false });
-    } finally {
-      setBusy(false);
-    }
+  const { ocupado, rodar } = useOcupado();
+  const { aviso, ok, erro, limpar } = useAviso();
+  // Painel v2, etapa 1: um toque por vez (ignora o duplo), "Salvo" some em 6 s e o erro fica.
+  function run(fn: () => Promise<string>) {
+    return rodar('acao', async () => {
+      limpar();
+      try {
+        const text = await fn();
+        if (text) ok(text);
+      } catch (e) {
+        erro(errText(e));
+      }
+    });
   }
-  return { busy, msg, run };
+  const msg: Msg = aviso ? { text: aviso.texto, ok: aviso.tipo === 'ok' } : null;
+  return { busy: ocupado !== null, msg, run };
 }
 
 const Aviso = ({ msg }: { msg: Msg }) => (msg ? <Text accessibilityRole="alert" style={msg.ok ? styles.ok : styles.error}>{msg.text}</Text> : null);
@@ -296,7 +298,7 @@ function CanalEditor({ client, guildId, canalId }: { client: YuiClient; guildId:
       <FieldLabel>Frequência{frequencia === 'custom' ? ' (vale a porcentagem)' : ''}</FieldLabel>
       <View style={styles.row}>
         {FREQUENCIAS.map((f) => (
-          <Chip key={f.valor} testID={`canal-freq-${f.valor}`} label={f.rotulo} on={frequencia === f.valor} onPress={() => { if (frequencia !== f.valor) mudarFalas(`Usar frequência ${f.rotulo}`, { frequencia: f.valor }); }} />
+          <Chip key={f.valor} testID={`canal-freq-${f.valor}`} label={f.rotulo} on={frequencia === f.valor} repetir={false} disabled={falas.busy} onPress={() => { if (frequencia !== f.valor) mudarFalas(`Usar frequência ${f.rotulo}`, { frequencia: f.valor }); }} />
         ))}
       </View>
       <View style={styles.row}>

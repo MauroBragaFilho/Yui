@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ApiError, type Diagnostico, type Health, type Me, type YuiClient } from '../api/client.ts';
 import { Badge, Button, Card, PageHeader } from '../components/ui.tsx';
-import { DIAGNOSTICO_ATUALIZA_MS, podeVerDiagnostico, separarCartoes, visaoDoDiagnostico, type Cartao, type Tom } from '../diagnosticoLogic.ts';
+import { corDoEstado, type Estado } from '../estadoLogic.ts';
+import { useOcupado } from '../components/ocupado.ts';
+import { DIAGNOSTICO_ATUALIZA_MS, estadoDoCerebro, estadoDoModoDaIa, estadoDoServico, estadoDoSomenteLeitura, podeVerDiagnostico, separarCartoes, visaoDoDiagnostico, type Cartao, type Tom } from '../diagnosticoLogic.ts';
 import { colors, spacing } from '../theme.ts';
 import { getTheme, setTheme, type ThemeMode } from '../web.ts';
 
@@ -17,6 +19,9 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 const TOM_COR: Record<Tom, string> = { ok: colors.success, atencao: colors.warning, problema: colors.danger, neutro: colors.muted };
+
+/** Cor de um estado de 3 vias (verde só com leitura confirmada; cinza sem leitura ou neutro). */
+const corDe = (e: Estado): string => colors[corDoEstado(e)];
 
 /** Um cartão do diagnóstico: o título com o selo, as linhas (rótulo e valor), os itens e uma nota. Só mostra o que a lógica entregou. */
 function CartaoDoDiagnostico({ cartao }: { cartao: Cartao }) {
@@ -52,29 +57,30 @@ function CartaoDoDiagnostico({ cartao }: { cartao: Cartao }) {
  * O diagnóstico completo (só o dono; só leitura). Pede ao abrir, a cada 30 s enquanto a aba está aberta e no botão "Atualizar". Nada é guardado em disco: o dado vive só
  * na memória desta tela e some ao sair dela. Se o servidor recusar (403) ou a sessão acabar, para de pedir.
  */
-function DiagnosticoDoServidor({ client }: { client: YuiClient }) {
+function DiagnosticoDoServidor({ client, onDiag }: { client: YuiClient; onDiag: (d: Diagnostico | null) => void }) {
   const [diag, setDiag] = useState<Diagnostico | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const busy = useRef(false);
+  const { ocupado, rodar } = useOcupado();
+  const loading = ocupado === 'diag';
   const parado = useRef(false);
   const [verTecnicos, setVerTecnicos] = useState(false);
 
   const refresh = useCallback(async () => {
-    if (busy.current || parado.current) return;
-    busy.current = true;
-    setLoading(true);
-    try {
-      setDiag(await client.admin.diagnostico());
-      setError(null);
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) parado.current = true; // sem permissão: não insiste
-      setError(e instanceof ApiError ? e.message : 'Falha ao consultar o diagnóstico.');
-    } finally {
-      busy.current = false;
-      setLoading(false);
-    }
-  }, [client]);
+    if (parado.current) return;
+    await rodar('diag', async () => {
+      try {
+        const novo = await client.admin.diagnostico();
+        setDiag(novo);
+        onDiag(novo);
+        setError(null);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) parado.current = true; // sem permissão: não insiste
+        setDiag(null); // sem dado velho ao lado de "Sem leitura"
+        onDiag(null); // a leitura falhou: o cérebro volta a "Sem leitura"
+        setError(e instanceof ApiError ? e.message : 'Falha ao consultar o diagnóstico.');
+      }
+    });
+  }, [client, onDiag, rodar]);
 
   useEffect(() => {
     parado.current = false;
@@ -115,20 +121,21 @@ function DiagnosticoDoServidor({ client }: { client: YuiClient }) {
 export function StatusScreen({ client, me, onLogout }: Props) {
   const [health, setHealth] = useState<Health | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [diagnostico, setDiagnostico] = useState<Diagnostico | null>(null);
+  const { ocupado, rodar } = useOcupado();
+  const loading = ocupado === 'health';
 
   const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setHealth(await client.health());
-    } catch (e) {
-      setHealth(null);
-      setError(e instanceof ApiError ? e.message : 'Falha ao consultar o servidor.');
-    } finally {
-      setLoading(false);
-    }
-  }, [client]);
+    await rodar('health', async () => {
+      setError(null);
+      try {
+        setHealth(await client.health());
+      } catch (e) {
+        setHealth(null);
+        setError(e instanceof ApiError ? e.message : 'Falha ao consultar o servidor.');
+      }
+    });
+  }, [client, rodar]);
 
   useEffect(() => {
     refresh();
@@ -138,8 +145,12 @@ export function StatusScreen({ client, me, onLogout }: Props) {
   // Na tela larga o menu lateral já tem o botão de tema; aqui ele só aparece no celular (onde não há menu lateral).
   const { width } = useWindowDimensions();
   const mostrarTema = Platform.OS === 'web' && width < 900;
-  const online = Boolean(health?.ok);
+  const servico = estadoDoServico(health, error);
   const active = health?.backends.find((b) => b.active);
+  const modoIa = estadoDoModoDaIa(active);
+  const somenteLeitura = estadoDoSomenteLeitura(health);
+  const dono = podeVerDiagnostico(me.role);
+  const cerebro = estadoDoCerebro(dono ? diagnostico : null);
 
   return (
     <View style={styles.root}>
@@ -149,11 +160,14 @@ export function StatusScreen({ client, me, onLogout }: Props) {
       <Card style={styles.card}>
         <View style={styles.row}>
           <Text style={styles.label}>Serviço da Yui</Text>
-          <Badge
-            label={online ? '● Online' : health === null && !error ? '● Verificando' : '● Offline'}
-            color={online ? colors.success : health === null && !error ? colors.muted : colors.danger}
-          />
+          <Badge label={servico.texto} color={corDe(servico.estado)} />
         </View>
+        {dono ? (
+          <View style={styles.row}>
+            <Text style={styles.label}>Cérebro</Text>
+            <Badge label={cerebro.texto} color={corDe(cerebro.estado)} />
+          </View>
+        ) : null}
         <Text selectable style={styles.value}>{client.baseUrl}</Text>
         {error ? <Text testID="status-error" style={styles.error}>{error}</Text> : null}
         <Button label="Atualizar" variant="ghost" compact onPress={refresh} loading={loading} />
@@ -166,7 +180,7 @@ export function StatusScreen({ client, me, onLogout }: Props) {
           <Badge label={ROLE_LABEL[me.role] ?? me.role} color={colors.accentText} />
           <Badge
             label={me.memoryScope === 'personal' ? 'Memória pessoal' : 'Memória temporária'}
-            color={me.memoryScope === 'personal' ? colors.success : colors.warning}
+            color={me.memoryScope === 'personal' ? colors.success : colors.muted}
           />
         </View>
         <Text style={styles.hint}>
@@ -177,9 +191,7 @@ export function StatusScreen({ client, me, onLogout }: Props) {
       <Card style={styles.card}>
         <Text style={styles.label}>Inteligência artificial</Text>
         <Text style={styles.value}>{active ? active.name : '—'}</Text>
-        {active ? (
-          <Badge label={active.local ? 'Local' : 'Nuvem'} color={active.local ? colors.success : colors.warning} />
-        ) : null}
+        {active ? <Badge label={modoIa.texto} color={corDe(modoIa.estado)} /> : null}
         <Text style={styles.hint}>
           Memória: {health ? (health.memory ? 'ativada' : 'desativada') : '—'}
         </Text>
@@ -187,19 +199,11 @@ export function StatusScreen({ client, me, onLogout }: Props) {
 
       <Card style={styles.card}>
         <Text style={styles.label}>Segurança no computador</Text>
-        {health?.readOnly === false ? (
-          <Badge label="Modo somente leitura desligado" color={colors.warning} />
-        ) : (
-          <Badge label="Somente leitura" color={colors.success} />
-        )}
-        <Text style={styles.hint}>
-          {health?.readOnly === false
-            ? 'Ferramentas que executam programas ou alteram arquivos podem estar liberadas.'
-            : 'A Yui só consulta e abre pastas: não apaga, grava nem move arquivos e não executa programas.'}
-        </Text>
+        <Badge label={somenteLeitura.texto} color={corDe(somenteLeitura.estado)} />
+        <Text style={styles.hint}>{somenteLeitura.explica}</Text>
       </Card>
 
-      {podeVerDiagnostico(me.role) ? <DiagnosticoDoServidor client={client} /> : null}
+      {dono ? <DiagnosticoDoServidor client={client} onDiag={setDiagnostico} /> : null}
 
       {mostrarTema ? (
         <Card style={styles.card}>

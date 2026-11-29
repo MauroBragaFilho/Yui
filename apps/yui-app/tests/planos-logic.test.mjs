@@ -229,12 +229,12 @@ test('a tela: "Planos e avisos" no grupo Operação do Admin; Aprovar (com confi
   const tela = fs.readFileSync(path.join(raiz, 'AdminPlanos.tsx'), 'utf8');
   for (const t of ['kind="loading"', 'kind="error"', 'kind="empty"', 'o.indisponivel', 'avisos.fila.ilegivel', 'vistaDoPlano(p)', 'linhaDaFila(a)', 'linhaObservada(r)', 'ordenarObservados(']) assert.ok(tela.includes(t), t);
   assert.match(tela, /Promise\.allSettled\(\[client\.admin\.planos\(\), client\.admin\.avisos\(\)\]\)/, 'um erro em uma das listas não esconde a outra');
-  // os botões: só com podeDecidir(p, planos) (sem a chave, nenhum botão); aprovar confirma, recusar não; depois, a frase do servidor e o recarregar
+  // os botões: só com podeDecidir(p, planos) (sem a chave, nenhum botão); aprovar e recusar confirmam; depois, a frase do servidor e o recarregar
   assert.match(tela, /decide=\{podeDecidir\(p, planos\)\}/);
   assert.match(tela, /\{decide \? \(/, 'os botões só existem com decide');
-  // aprovar: a confirmação e depois a chave pela DM (correção C2; o detalhe está em confirmacao-logic.test.mjs); recusar não pede nenhuma das duas
+  // aprovar: a confirmação e depois a chave pela DM (correção C2; o detalhe está em confirmacao-logic.test.mjs); recusar pede só a confirmação, sem a chave
   assert.match(tela, /confirmacaoDeAprovacao\(p\)[\s\S]*confirmAction\(c\.titulo, c\.mensagem, \(\) => \{ pedirChave\(p\); \}, c\.sim\)/);
-  assert.match(tela, /if \(!aprovar\) \{\s*setChave\(null\);\s*enviarDecisao\(p, false\);/);
+  assert.match(tela, /if \(!aprovar\) \{\s*confirmAction\(\s*`Recusar o plano[\s\S]*?setChave\(null\); enviarDecisao\(p, false\);/);
   assert.match(tela, /client\.admin\.decidirPlano\(p\.id, \{ \.\.\.pedidoDeDecisao\(p, aprovar\), \.\.\.\(confirmacao \? \{ confirmacao \} : \{\}\) \}\)/);
   assert.match(tela, /setResposta\(resultadoDaDecisao\(/);
   assert.match(tela, /finally \{\s*setDecidindo\(null\);\s*\}\s*await reload\(\);/, 'a lista recarrega depois de decidir (os botões somem)');

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { ApiError, type ConfigItem, type ConfigOverview, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
+import { useAviso, useOcupado } from '../components/ocupado.ts';
 import { campoDoAjuste, filtrarAjustes, gruposDosAjustes } from '../configLogic.ts';
 import { perguntaDoAjuste } from '../guildLogic.ts';
 import { rotuloDoValor } from '../valoresLogic.ts';
@@ -30,46 +31,46 @@ const ORIGEM: Record<ConfigItem['origem'], { label: string; color: string }> = {
 /** Um ajuste: mostra o valor em vigor (segredo nunca: só os 4 últimos caracteres) e deixa trocar ou voltar ao .env. */
 function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; editable: boolean; client: YuiClient; reload: () => Promise<void> }) {
   const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const { ocupado, rodar } = useOcupado();
+  const { aviso, ok: avisoOk, erro: avisoErro, limpar } = useAviso();
+  const busy = ocupado !== null;
 
   /** Valor que afrouxa privacidade ou segurança pede confirmação antes; os outros gravam direto. */
-  function save(valor: string) {
+  function save(valor: string, chave = 'salvar') {
     const pergunta = perguntaDoAjuste(item, valor);
-    if (pergunta) confirmAction('Tem certeza?', pergunta, () => gravar(valor, true), 'Confirmar');
-    else gravar(valor, false);
+    if (pergunta) confirmAction('Tem certeza?', pergunta, () => gravar(valor, true, chave), 'Confirmar');
+    else gravar(valor, false, chave);
   }
 
-  async function gravar(valor: string, confirm: boolean) {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await client.admin.configSet(item.chave, valor, confirm, item.versao);
-      setText('');
-      await reload();
-      setMsg({ text: `Salvo. ${quandoVale(r)}`, ok: true });
-    } catch (e) {
-      // 409: o ajuste mudou no meio (Discord ou outra aba). Recarrega para mostrar o valor atual; nada foi gravado.
-      if (e instanceof ApiError && e.status === 409) await reload().catch(() => undefined);
-      setMsg({ text: errText(e), ok: false });
-    } finally {
-      setBusy(false);
-    }
+  // `chave` diz qual chip/botão está gravando (loading só nele; os outros do cartão ficam desabilitados).
+  function gravar(valor: string, confirm: boolean, chave = 'salvar') {
+    return rodar(chave, async () => {
+      limpar();
+      try {
+        const r = await client.admin.configSet(item.chave, valor, confirm, item.versao);
+        setText('');
+        await reload();
+        avisoOk(`Salvo. ${quandoVale(r)}`);
+      } catch (e) {
+        // 409: o ajuste mudou no meio (Discord ou outra aba). Recarrega para mostrar o valor atual; nada foi gravado.
+        if (e instanceof ApiError && e.status === 409) await reload().catch(() => undefined);
+        avisoErro(errText(e));
+      }
+    });
   }
 
-  async function removeNow() {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await client.admin.configRemove(item.chave, Boolean(item.confirmar), item.versao);
-      await reload();
-      setMsg({ text: `Removido do painel. ${quandoVale(r)}`, ok: true });
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) await reload().catch(() => undefined);
-      setMsg({ text: errText(e), ok: false });
-    } finally {
-      setBusy(false);
-    }
+  function removeNow() {
+    return rodar('desfazer', async () => {
+      limpar();
+      try {
+        const r = await client.admin.configRemove(item.chave, Boolean(item.confirmar), item.versao);
+        await reload();
+        avisoOk(`Removido do painel. ${quandoVale(r)}`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) await reload().catch(() => undefined);
+        avisoErro(errText(e));
+      }
+    });
   }
 
   const origem = ORIGEM[item.origem];
@@ -82,7 +83,7 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
   const campo = campoDoAjuste(item);
   const campoTexto = campo.digitado;
   const voltar = editable && item.origem === 'painel' ? (
-    <Button label="Desfazer ajuste" variant="ghost" compact onPress={() => confirmAction('Desfazer o ajuste?', `"${item.rotulo}" volta ao valor do .env (ou ao padrão); o valor salvo no painel será apagado.`, removeNow, 'Desfazer')} loading={busy} style={styles.smallBtn} testID={`config-remove-${item.chave}`} />
+    <Button label="Desfazer ajuste" variant="ghost" compact onPress={() => confirmAction('Desfazer o ajuste?', `"${item.rotulo}" volta ao valor do .env (ou ao padrão); o valor salvo no painel será apagado.`, removeNow, 'Desfazer')} loading={ocupado === 'desfazer'} disabled={busy} style={styles.smallBtn} testID={`config-remove-${item.chave}`} />
   ) : null;
 
   return (
@@ -105,14 +106,14 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
 
       {editable && item.tipo === 'bool' ? (
         <View style={styles.chips}>
-          <Chip label="Ligado" on={item.valor === 'true'} onPress={() => save('true')} testID={`config-${item.chave}-on`} />
-          <Chip label="Desligado" on={item.valor === 'false'} onPress={() => save('false')} testID={`config-${item.chave}-off`} />
+          <Chip label="Ligado" on={item.valor === 'true'} repetir={false} loading={ocupado === 'true'} disabled={busy} onPress={() => save('true', 'true')} testID={`config-${item.chave}-on`} />
+          <Chip label="Desligado" on={item.valor === 'false'} repetir={false} loading={ocupado === 'false'} disabled={busy} onPress={() => save('false', 'false')} testID={`config-${item.chave}-off`} />
           {voltar}
         </View>
       ) : null}
       {editable && item.tipo === 'enum' ? (
         <View style={styles.chips}>
-          {(item.opcoes ?? []).map((o) => <Chip key={o} label={rotuloDoValor(item.chave, o)} on={item.valor === o} onPress={() => save(o)} testID={`config-${item.chave}-${o}`} />)}
+          {(item.opcoes ?? []).map((o) => <Chip key={o} label={rotuloDoValor(item.chave, o)} on={item.valor === o} repetir={false} loading={ocupado === o} disabled={busy} onPress={() => save(o, o)} testID={`config-${item.chave}-${o}`} />)}
           {voltar}
         </View>
       ) : null}
@@ -133,15 +134,15 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="off"
-              onSubmitEditing={() => text.trim() && save(text.trim())}
+              onSubmitEditing={() => !busy && text.trim() && save(text.trim())}
             />
-            <Button label="Salvar" onPress={() => save(text.trim())} loading={busy} disabled={!text.trim()} style={styles.smallBtn} testID={`config-save-${item.chave}`} />
+            <Button label="Salvar" onPress={() => save(text.trim())} loading={ocupado === 'salvar'} disabled={!text.trim() || busy} style={styles.smallBtn} testID={`config-save-${item.chave}`} />
             {voltar}
           </View>
         </View>
       ) : null}
       {!campoTexto && !(editable && (item.tipo === 'bool' || item.tipo === 'enum')) ? voltar : null}
-      {msg ? <Text accessibilityRole="alert" style={msg.ok ? styles.ok : styles.error}>{msg.text}</Text> : null}
+      {aviso ? <Text accessibilityRole="alert" style={aviso.tipo === 'ok' ? styles.ok : styles.error}>{aviso.texto}</Text> : null}
     </Card>
   );
 }

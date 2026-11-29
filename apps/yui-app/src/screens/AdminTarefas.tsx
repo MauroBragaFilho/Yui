@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AcaoDeTarefa, type ObjetivoView, type TarefasResult, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
+import { useOcupado } from '../components/ocupado.ts';
 import { Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
 import { colors, spacing } from '../theme.ts';
 
@@ -15,6 +16,7 @@ export function Tarefas({ client }: { client: YuiClient }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ texto: string; ok: boolean } | null>(null);
+  const { ocupado, rodar } = useOcupado();
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -32,15 +34,18 @@ export function Tarefas({ client }: { client: YuiClient }) {
     reload();
   }, [reload]);
 
+  // Uma ação por vez em toda a tela: o toque durante outra ação é ignorado até a resposta e o recarregamento.
   async function agir(alvo: Alvo, id: number, acao: AcaoDeTarefa) {
-    setMsg(null);
-    try {
-      const r = await client.admin.acaoTarefa(alvo, id, acao);
-      setMsg({ texto: r.texto, ok: r.ok });
-    } catch (e) {
-      setMsg({ texto: errText(e), ok: false });
-    }
-    await reload();
+    await rodar(`${alvo}-${id}-${acao}`, async () => {
+      setMsg(null);
+      try {
+        const r = await client.admin.acaoTarefa(alvo, id, acao);
+        setMsg({ texto: r.texto, ok: r.ok });
+      } catch (e) {
+        setMsg({ texto: errText(e), ok: false });
+      }
+      await reload();
+    });
   }
   function cancelar(alvo: Alvo, id: number) {
     confirmAction(`Cancelar ${alvo} #${id}?`, 'Cancelar é definitivo: a Yui para de seguir isso.', () => agir(alvo, id, 'cancelar'), 'Cancelar');
@@ -81,19 +86,19 @@ export function Tarefas({ client }: { client: YuiClient }) {
                 {t.motivo ? ` (${t.motivo})` : ''}
               </Text>
               <View style={styles.row}>
-                {ATIVAS.has(t.estado) ? <Button label="Pausar" variant="ghost" compact onPress={() => agir('tarefa', t.id, 'pausar')} /> : null}
-                {t.estado === 'pausada' ? <Button label="Retomar" variant="ghost" compact onPress={() => agir('tarefa', t.id, 'retomar')} /> : null}
+                {ATIVAS.has(t.estado) ? <Button label="Pausar" variant="ghost" compact onPress={() => agir('tarefa', t.id, 'pausar')} loading={ocupado === `tarefa-${t.id}-pausar`} disabled={ocupado !== null} /> : null}
+                {t.estado === 'pausada' ? <Button label="Retomar" variant="ghost" compact onPress={() => agir('tarefa', t.id, 'retomar')} loading={ocupado === `tarefa-${t.id}-retomar`} disabled={ocupado !== null} /> : null}
                 {t.estado !== 'concluida' && t.estado !== 'cancelada' ? (
-                  <Button label="Cancelar" variant="dangerOutline" compact onPress={() => cancelar('tarefa', t.id)} />
+                  <Button label="Cancelar" variant="dangerOutline" compact onPress={() => cancelar('tarefa', t.id)} loading={ocupado === `tarefa-${t.id}-cancelar`} disabled={ocupado !== null} />
                 ) : null}
               </View>
             </View>
           ))}
           <View style={styles.row}>
-            {o.estado === 'ativo' ? <Button label="Pausar objetivo" variant="ghost" compact onPress={() => agir('objetivo', o.id, 'pausar')} /> : null}
-            {o.estado === 'pausado' ? <Button label="Retomar objetivo" variant="ghost" compact onPress={() => agir('objetivo', o.id, 'retomar')} /> : null}
+            {o.estado === 'ativo' ? <Button label="Pausar objetivo" variant="ghost" compact onPress={() => agir('objetivo', o.id, 'pausar')} loading={ocupado === `objetivo-${o.id}-pausar`} disabled={ocupado !== null} /> : null}
+            {o.estado === 'pausado' ? <Button label="Retomar objetivo" variant="ghost" compact onPress={() => agir('objetivo', o.id, 'retomar')} loading={ocupado === `objetivo-${o.id}-retomar`} disabled={ocupado !== null} /> : null}
             {o.estado !== 'cancelado' && o.estado !== 'concluido' ? (
-              <Button label="Cancelar objetivo" variant="dangerOutline" compact onPress={() => cancelar('objetivo', o.id)} />
+              <Button label="Cancelar objetivo" variant="dangerOutline" compact onPress={() => cancelar('objetivo', o.id)} loading={ocupado === `objetivo-${o.id}-cancelar`} disabled={ocupado !== null} />
             ) : null}
           </View>
         </Card>

@@ -5,6 +5,7 @@
  */
 import { alertasDoGoogle, type GoogleLike } from './contasLogic.ts';
 import { describeEvent, type EventView } from './auditoriaLogic.ts';
+import type { Estado } from './estadoLogic.ts';
 
 export type Level = 'ok' | 'warn' | 'danger' | 'unknown';
 
@@ -129,20 +130,52 @@ export function groupEvents(events: { ts: string | null; event: string }[]): Gro
 
 export interface SummaryInput { discordOnline: boolean; aiOk: boolean | null; hostLevel: Level }
 
-/** Frase do cartão de saudação: diz a verdade sobre o estado, sem prometer "tudo certo" quando não está. */
-export function systemSummary({ discordOnline, aiOk, hostLevel, avisos = 0 }: SummaryInput & { avisos?: number }): { text: string; ok: boolean } {
+/** Nível de RAM/disco/voz no estado de 3 vias do painel (etapa 1): sem leitura é cinza, nunca verde. */
+export function estadoDoNivel(level: Level): Estado {
+  return level === 'ok' ? 'ok' : level === 'warn' ? 'aviso' : level === 'danger' ? 'problema' : 'sem-leitura';
+}
+
+/** Estado do resumo do topo a partir dos alertas: sem alertas = ok; só avisos = aviso; algum "danger" = problema. */
+export function estadoDosAlertas(alertas: readonly { level: 'warn' | 'danger' }[]): Estado {
+  if (alertas.some((a) => a.level === 'danger')) return 'problema';
+  return alertas.length > 0 ? 'aviso' : 'ok';
+}
+
+/** Rótulo do selo do cartão de Alertas: só avisos = "N aviso(s)"; só problemas = "N problema(s)"; misturado = "N alertas". */
+export function rotuloDosAlertas(alertas: readonly { level: 'warn' | 'danger' }[]): string {
+  const n = alertas.length;
+  const perigos = alertas.filter((a) => a.level === 'danger').length;
+  if (perigos === 0) return `${n} aviso${n === 1 ? '' : 's'}`;
+  if (perigos === n) return `${n} problema${n === 1 ? '' : 's'}`;
+  return `${n} alertas`;
+}
+
+/**
+ * Frase do cartão de saudação: diz a verdade sobre o estado, sem prometer "tudo certo" quando não está.
+ * Etapa 1 do painel v2: o resumo depende dos alertas (inclusive os "danger") e tem 3 cores em `estado`:
+ * sem alertas = ok; só avisos = aviso; algum danger (ou problema medido direto) = problema.
+ */
+export function systemSummary({ discordOnline, aiOk, hostLevel, alertas = [] }: SummaryInput & { alertas?: readonly { level: 'warn' | 'danger' }[] }): { text: string; ok: boolean; estado: Estado } {
   const problems: string[] = [];
   if (!discordOnline) problems.push('o Discord está desconectado');
   if (aiOk === false) problems.push('nenhum provedor de IA está disponível');
   if (hostLevel === 'danger') problems.push('o computador está abaixo do limite de RAM ou de disco livre');
-  if (problems.length === 0) {
+  const perigos = alertas.filter((a) => a.level === 'danger').length;
+  const avisos = alertas.length - perigos;
+  if (problems.length === 0 && perigos === 0) {
     const watch = hostLevel === 'warn' ? ' O computador está perto do limite de RAM ou de disco livre (atenção preventiva, sem alerta por DM); vale ficar de olho.' : '';
     // Com aviso no cartão de alertas, a frase do topo não promete "todos operacionais" (os principais seguem no ar).
-    if (avisos > 0) return { ok: true, text: `Estou funcionando, mas há ${avisos === 1 ? '1 aviso' : `${avisos} avisos`} nos alertas abaixo.${watch}` };
-    return { ok: true, text: `Estou funcionando normalmente. Todos os sistemas principais estão operacionais.${watch}` };
+    if (avisos > 0) return { ok: true, estado: 'aviso', text: `Estou funcionando, mas há ${avisos === 1 ? '1 aviso' : `${avisos} avisos`} nos alertas abaixo.${watch}` };
+    // Sem leitura da IA ou do computador não dá para afirmar "tudo operacional": cinza, sem verde por padrão.
+    const semLeitura = [aiOk === null ? 'da IA' : '', hostLevel === 'unknown' ? 'da RAM e do disco' : ''].filter(Boolean);
+    if (semLeitura.length > 0) return { ok: true, estado: 'sem-leitura', text: `Estou no ar, mas ainda sem leitura ${semLeitura.join(' e ')}; não dá para confirmar que está tudo operacional.` };
+    return { ok: true, estado: 'ok', text: `Estou funcionando normalmente. Todos os sistemas principais estão operacionais.${watch}` };
+  }
+  if (problems.length === 0) {
+    return { ok: false, estado: 'problema', text: `Preciso de atenção: ${perigos === 1 ? 'há 1 problema' : `há ${perigos} problemas`} nos alertas abaixo.` };
   }
   const joined = problems.length === 1 ? problems[0] : `${problems.slice(0, -1).join(', ')} e ${problems[problems.length - 1]}`;
-  return { ok: false, text: `Preciso de atenção: ${joined}.` };
+  return { ok: false, estado: 'problema', text: `Preciso de atenção: ${joined}.` };
 }
 
 export interface Bar { hour: string; count: number; heightPercent: number; label: string }

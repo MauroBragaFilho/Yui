@@ -1,7 +1,7 @@
 // Testes da lógica da Visão Geral do painel (sem React e sem rede). Execução: npm test (dentro de apps/yui-app)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RECONEXOES_ATENCAO, RESPOSTAS_PARA_GRAFICO, alertasDoDiagnostico, buildAlerts, chartBars, describeEvent, formatUptime, greetingFor, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, percent, piorNivel, textoDosLimites, relativeTime, resumoDaVoz, resumoDasRespostas, systemSummary } from '../src/overviewLogic.ts';
+import { RECONEXOES_ATENCAO, RESPOSTAS_PARA_GRAFICO, alertasDoDiagnostico, buildAlerts, chartBars, describeEvent, formatUptime, greetingFor, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, percent, piorNivel, estadoDoNivel, estadoDosAlertas, rotuloDosAlertas, textoDosLimites, relativeTime, resumoDaVoz, resumoDasRespostas, systemSummary } from '../src/overviewLogic.ts';
 import { TABS, tabVisible } from '../src/tabs.ts';
 
 test('saudação por horário', () => {
@@ -70,15 +70,54 @@ test('frase de estado diz a verdade', () => {
   assert.equal(ok.ok, true);
   assert.match(ok.text, /funcionando normalmente/);
   assert.equal(systemSummary({ discordOnline: true, aiOk: null, hostLevel: 'unknown' }).ok, true, 'sem leitura da IA não afirma problema');
+  // Sem leitura nunca é verde nem promete "tudo operacional".
+  for (const [aiOk, hostLevel] of [[null, 'ok'], [true, 'unknown'], [null, 'unknown']]) {
+    const r = systemSummary({ discordOnline: true, aiOk, hostLevel });
+    assert.equal(r.estado, 'sem-leitura');
+    assert.doesNotMatch(r.text, /funcionando normalmente|Todos os sistemas/);
+  }
+  assert.match(systemSummary({ discordOnline: true, aiOk: null, hostLevel: 'ok' }).text, /sem leitura da IA/);
+  assert.equal(systemSummary({ discordOnline: true, aiOk: null, hostLevel: 'ok', alertas: [{ level: 'warn' }] }).estado, 'aviso');
+  assert.equal(systemSummary({ discordOnline: false, aiOk: null, hostLevel: 'unknown' }).estado, 'problema');
   assert.match(systemSummary({ discordOnline: true, aiOk: true, hostLevel: 'warn' }).text, /perto do limite/);
   const bad = systemSummary({ discordOnline: false, aiOk: false, hostLevel: 'danger' });
   assert.equal(bad.ok, false);
   assert.match(bad.text, /Discord está desconectado, nenhum provedor de IA está disponível e o computador/);
   assert.match(systemSummary({ discordOnline: false, aiOk: true, hostLevel: 'ok' }).text, /^Preciso de atenção: o Discord está desconectado\.$/);
   // Com aviso no cartão de alertas, a frase do topo não diz "todos operacionais".
-  assert.equal(systemSummary({ discordOnline: true, aiOk: true, hostLevel: 'ok', avisos: 1 }).text, 'Estou funcionando, mas há 1 aviso nos alertas abaixo.');
-  assert.match(systemSummary({ discordOnline: true, aiOk: true, hostLevel: 'ok', avisos: 3 }).text, /há 3 avisos/);
-  assert.doesNotMatch(systemSummary({ discordOnline: true, aiOk: true, hostLevel: 'ok', avisos: 2 }).text, /Todos os sistemas/);
+  assert.equal(systemSummary({ discordOnline: true, aiOk: true, hostLevel: 'ok', alertas: [{ level: 'warn' }] }).text, 'Estou funcionando, mas há 1 aviso nos alertas abaixo.');
+  assert.match(systemSummary({ discordOnline: true, aiOk: true, hostLevel: 'ok', alertas: [{ level: 'warn' }, { level: 'warn' }, { level: 'warn' }] }).text, /há 3 avisos/);
+  assert.doesNotMatch(systemSummary({ discordOnline: true, aiOk: true, hostLevel: 'ok', alertas: [{ level: 'warn' }, { level: 'warn' }] }).text, /Todos os sistemas/);
+});
+
+test('resumo do topo depende dos alertas, em 3 cores (etapa 1)', () => {
+  const base = { discordOnline: true, aiOk: true, hostLevel: 'ok' };
+  assert.equal(systemSummary({ ...base }).estado, 'ok');
+  assert.equal(systemSummary({ ...base, alertas: [] }).estado, 'ok');
+  assert.equal(systemSummary({ ...base, alertas: [{ level: 'warn' }] }).estado, 'aviso');
+  const vermelho = systemSummary({ ...base, alertas: [{ level: 'warn' }, { level: 'danger' }] });
+  assert.equal(vermelho.estado, 'problema');
+  assert.equal(vermelho.ok, false, 'nunca "tudo ok" com alerta vermelho');
+  assert.doesNotMatch(vermelho.text, /funcionando normalmente|Todos os sistemas/);
+  assert.match(vermelho.text, /há 1 problema nos alertas abaixo/);
+  assert.match(systemSummary({ ...base, alertas: [{ level: 'danger' }, { level: 'danger' }] }).text, /há 2 problemas/);
+  // Problema medido direto continua vermelho, com o texto próprio.
+  assert.equal(systemSummary({ ...base, discordOnline: false }).estado, 'problema');
+  assert.equal(estadoDosAlertas([]), 'ok');
+  assert.equal(estadoDosAlertas([{ level: 'warn' }]), 'aviso');
+  assert.equal(estadoDosAlertas([{ level: 'warn' }, { level: 'danger' }]), 'problema');
+  assert.equal(rotuloDosAlertas([{ level: 'warn' }]), '1 aviso');
+  assert.equal(rotuloDosAlertas([{ level: 'warn' }, { level: 'warn' }]), '2 avisos');
+  assert.equal(rotuloDosAlertas([{ level: 'danger' }]), '1 problema');
+  assert.equal(rotuloDosAlertas([{ level: 'danger' }, { level: 'danger' }]), '2 problemas');
+  assert.equal(rotuloDosAlertas([{ level: 'warn' }, { level: 'danger' }]), '2 alertas');
+});
+
+test('nível vira estado de 3 vias: sem leitura nunca é verde', () => {
+  assert.equal(estadoDoNivel('unknown'), 'sem-leitura');
+  assert.equal(estadoDoNivel('ok'), 'ok');
+  assert.equal(estadoDoNivel('warn'), 'aviso');
+  assert.equal(estadoDoNivel('danger'), 'problema');
 });
 
 test('abas: Visão Geral e Admin só para o dono; a aba Código foi removida', () => {
@@ -223,3 +262,18 @@ test('saúde do computador: a barra mostra o que está EM USO (disco 91% livre =
   assert.equal(corDoMedidor(nivelDoServidor('critico')), 'critico');
   assert.equal(corDoMedidor(nivelDoServidor(null)), 'yui', 'sem leitura não acende alerta');
 });
+
+test('tela Início (etapa 1): alertas acima da Saúde e só quando existem, resumo e envio do resumo do dia', async () => {
+  const { readFileSync } = await import('node:fs');
+  const tela = readFileSync(new URL('../src/screens/OverviewScreen.tsx', import.meta.url), 'utf8');
+  assert.ok(tela.indexOf('title="Alertas"') < tela.indexOf('<SectionHeading title="Saúde"'), 'Alertas sobem para logo abaixo do resumo');
+  assert.match(tela, /\{alerts\.length > 0 \? \(\s*<Card[^>]*>\s*<View style=\{styles\.rowBetween\}>\s*<SectionTitle icon="notifications"/, 'sem seção vazia');
+  assert.doesNotMatch(tela, /Tudo certo/);
+  assert.match(tela, /alertas: alerts/);
+  assert.match(tela, /corDoEstado\(summary\.estado\)/);
+  assert.match(tela, /useOcupado\(\)/);
+  assert.match(tela, /rodar\('morning'/);
+  assert.match(tela, /disabled=\{ocupado !== null\}/);
+  assert.match(tela, /useAviso\(\)/);
+});
+

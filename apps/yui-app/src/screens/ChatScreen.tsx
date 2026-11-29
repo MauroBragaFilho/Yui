@@ -22,6 +22,7 @@ import {
   userMessage,
   type ChatMessage,
 } from '../chat/messages.ts';
+import { confirmAction } from '../components/confirm.ts';
 import { Badge, Button, Icon, IconButton, PageHeader } from '../components/ui.tsx';
 import { clearHistory, loadHistory, saveHistory } from '../storage.ts';
 import { colors, fonts, radius, spacing } from '../theme.ts';
@@ -97,6 +98,11 @@ export function ChatScreen({ client }: Props) {
     await clearHistory();
     setMessages([]);
   }
+  // Com mensagens na tela, pergunta antes de apagar o histórico; tela vazia não pergunta.
+  function pedirNovaConversa() {
+    if (messages.length === 0) { newConversation(); return; }
+    confirmAction('Começar uma nova conversa?', 'O histórico desta conversa some deste aparelho.', () => { newConversation(); }, 'Começar');
+  }
 
   const suggestions = ['O que você lembra sobre mim?', 'Como está o meu computador?', 'Me ajuda a organizar o meu dia'];
 
@@ -106,7 +112,7 @@ export function ChatScreen({ client }: Props) {
         title="Chat"
         subtitle="Converse com a Yui"
         right={
-          <Button testID="btn-new-chat" label="Nova conversa" variant="ghost" icon="add_comment" onPress={newConversation} style={styles.newChat} />
+          <Button testID="btn-new-chat" label="Nova conversa" variant="ghost" icon="add_comment" onPress={pedirNovaConversa} style={styles.newChat} />
         }
       />
 

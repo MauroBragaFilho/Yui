@@ -122,7 +122,7 @@ export function PlanosEAvisos({ client }: { client: YuiClient }) {
     reload();
   }, [reload]);
 
-  // Aprovar pede confirmação e depois a chave que chega pela DM (correção C2); recusar não pede nenhuma das duas. Depois da resposta, a frase do servidor
+  // Aprovar pede confirmação e depois a chave que chega pela DM (correção C2); recusar pede só a confirmação (sem a chave da DM). Depois da resposta, a frase do servidor
   // aparece e a lista recarrega (os botões somem quando o plano sai de "aguardando").
   const enviarDecisao = async (p: PlanoView, aprovar: boolean, confirmacao?: string) => {
     setDecidindo(p.id);
@@ -164,8 +164,12 @@ export function PlanosEAvisos({ client }: { client: YuiClient }) {
   };
   const decidir: Decidir = (p, aprovar) => {
     if (!aprovar) {
-      setChave(null);
-      enviarDecisao(p, false);
+      confirmAction(
+        `Recusar o plano ${p.id.slice(0, 12)}?`,
+        'A Yui não vai executar este plano. Se quiser, é preciso pedir outro na DM.',
+        () => { setChave(null); enviarDecisao(p, false); },
+        'Recusar',
+      );
       return;
     }
     const c = confirmacaoDeAprovacao(p);

@@ -77,7 +77,7 @@ test('valores internos: cada opção do cofre tem nome em português, e a descri
   assert.equal(rotuloDoValor('OUTRO', 'x'), 'x', 'sem tradução: o próprio valor');
   // a tradução é só visual: o botão continua mandando o valor interno
   const config = tela('AdminConfig.tsx');
-  assert.match(config, /<Chip key=\{o\} label=\{rotuloDoValor\(item\.chave, o\)\} on=\{item\.valor === o\} onPress=\{\(\) => save\(o\)\}/);
+  assert.match(config, /<Chip key=\{o\} label=\{rotuloDoValor\(item\.chave, o\)\} on=\{item\.valor === o\}[^>]*onPress=\{\(\) => save\(o, o\)\}/);
   // o AutoMod tem o mesmo nome no padrão de todos os servidores e em cada servidor
   assert.equal(ROTULOS_DE_VALORES.YUI_AUTOMOD_MODO_PADRAO, ROTULOS_DO_AUTOMOD);
   assert.match(tela('AdminScreen.tsx'), /label: ROTULOS_DO_AUTOMOD\[mode\]/);

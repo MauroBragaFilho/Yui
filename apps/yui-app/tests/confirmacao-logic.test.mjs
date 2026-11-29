@@ -47,13 +47,13 @@ test('o cliente: pede a chave (só a ação e o plano), manda a chave ao aprovar
   ]);
 });
 
-test('as telas: aprovar pede a chave depois da confirmação e manda a chave; recusar não pede; o Google pede a chave antes do link; erro da chave mantém o campo', () => {
+test('as telas: aprovar pede a chave depois da confirmação e manda a chave; recusar só confirma (sem chave); o Google pede a chave antes do link; erro da chave mantém o campo', () => {
   const ler = (rel) => fs.readFileSync(path.join(import.meta.dirname, '..', 'src', ...rel.split('/')), 'utf8');
   const planos = ler('screens/AdminPlanos.tsx');
   assert.match(planos, /confirmAction\(c\.titulo, c\.mensagem, \(\) => \{ pedirChave\(p\); \}, c\.sim\)/);
   assert.match(planos, /client\.admin\.pedirConfirmacao\(\{ acao: 'plano\.aprovar', plano: \{ id: p\.id, versao: p\.versao, hash: String\(p\.hash \?\? ''\) \} \}\)/);
   assert.match(planos, /confirmar: \(p, c\) => \{ enviarDecisao\(p, true, c\); \}/);
-  assert.match(planos, /if \(!aprovar\) \{\s+setChave\(null\);\s+enviarDecisao\(p, false\);/);
+  assert.match(planos, /if \(!aprovar\) \{\s+confirmAction\(\s*`Recusar o plano[\s\S]*?setChave\(null\); enviarDecisao\(p, false\);/);
   assert.match(planos, /if \(confirmacao && e instanceof ApiError && erroDaChave\(e\.status\)\)/);
   const google = ler('screens/AdminGoogle.tsx');
   assert.match(google, /confirmAction\(c\.titulo, c\.mensagem, \(\) => \{ pedirChave\(\); \}, c\.sim\)/);
