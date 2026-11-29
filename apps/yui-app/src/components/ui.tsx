@@ -15,7 +15,6 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { colors, fonts, radius, spacing, type } from '../theme.ts';
-import { TABS, tabVisible, type TabKey } from '../tabs.ts';
 
 /** Ícones Material Symbols (a mesma família do BDS) na web; no Android, um símbolo simples de texto. */
 const ICON_FALLBACK: Record<string, string> = {
@@ -169,7 +168,7 @@ export function Badge({ label, color = colors.accentText }: { label: string; col
 }
 
 /** Cabeçalho de página: título da tela, subtítulo logo abaixo, linha embaixo e ações à direita. */
-export function PageHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
+export function PageHeader({ title, subtitle, right, voltar }: { title: string; subtitle?: string; right?: React.ReactNode; voltar?: { label: string; onPress: () => void; testID?: string } }) {
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const narrow = width < 600;
@@ -183,6 +182,12 @@ export function PageHeader({ title, subtitle, right }: { title: string; subtitle
       ]}
     >
       <View style={{ flexShrink: 1, minWidth: narrow ? undefined : 120 }}>
+        {voltar ? (
+          <Pressable testID={voltar.testID ?? 'btn-voltar'} accessibilityRole="button" accessibilityLabel={`Voltar para ${voltar.label}`} onPress={voltar.onPress} style={styles.voltar}>
+            <Icon name="chevron_right" size={20} color={colors.accentText} style={{ transform: [{ rotate: '180deg' }] }} />
+            <Text style={[type.label, { color: colors.accentText }]}>{voltar.label}</Text>
+          </Pressable>
+        ) : null}
         <Text accessibilityRole="header" numberOfLines={narrow ? 2 : 1} style={styles.pageTitle}>
           {title}
         </Text>
@@ -352,33 +357,6 @@ export function Chip({ label, on, onPress, testID, disabled, loading, repetir = 
 
 export { TABS, tabVisible, type TabKey } from '../tabs.ts';
 
-/** Barra inferior (telas estreitas). Em telas largas o App usa a barra lateral. */
-export function TabBar({ active, onChange, showAdmin = false }: { active: TabKey; onChange: (k: TabKey) => void; showAdmin?: boolean }) {
-  return (
-    <View style={styles.tabBar}>
-      {TABS.filter((t) => tabVisible(t.key, { showAdmin })).map((t) => {
-        const on = t.key === active;
-        return (
-          <Pressable
-            key={t.key}
-            testID={`tab-${t.key}`}
-            accessibilityRole="tab"
-            accessibilityLabel={t.label}
-            accessibilityState={{ selected: on }}
-            onPress={() => onChange(t.key)}
-            style={styles.tab}
-          >
-            <View style={[styles.tabIcon, on && { backgroundColor: colors.accentLight }]}>
-              <Icon name={t.icon} size={22} color={on ? colors.accentText : colors.muted} />
-            </View>
-            <Text style={[styles.tabLabel, { color: on ? colors.accentText : colors.muted }]}>{t.label}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   button: {
     minHeight: 44,
@@ -411,6 +389,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
     backgroundColor: colors.bg,
   },
+  voltar: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, alignSelf: 'flex-start', marginLeft: -4 },
   pageTitle: { ...type.screen, color: colors.text, fontFamily: fonts.title, letterSpacing: -0.2 },
   pageSubtitle: { ...type.hint, color: colors.muted, marginTop: 2 },
   pageRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 0 },
@@ -448,15 +427,4 @@ const styles = StyleSheet.create({
   chip: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong },
   chipOn: { backgroundColor: colors.accentLight, borderColor: colors.accent },
   chipText: { ...type.label, color: colors.muted },
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    // Respeita a área segura (iPhone sem botão): o viewport-fit=cover é ligado em web.ts.
-    paddingBottom: (Platform.OS === 'web' ? 'calc(8px + env(safe-area-inset-bottom))' : spacing.sm) as any,
-  },
-  tab: { flex: 1, minWidth: 0, minHeight: 56, alignItems: 'center', paddingTop: spacing.sm, paddingHorizontal: 0, gap: 2 },
-  tabIcon: { width: 48, maxWidth: '100%', height: 28, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  tabLabel: { ...type.caption, fontWeight: '600', textAlign: 'center' },
 });

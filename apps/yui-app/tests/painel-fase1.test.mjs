@@ -86,7 +86,10 @@ test('valores internos: cada opção do cofre tem nome em português, e a descri
 
 test('um "Sair" só, e ele encerra a sessão no servidor (ou avisa que não conseguiu)', () => {
   const shell = ler(APP, 'src', 'components', 'Shell.tsx');
-  assert.ok(!shell.includes('logout') && !shell.includes('onLogout'), 'a barra lateral não tem mais o seu Sair');
+  // painel v2, etapa 3: o Sair mora em Você e no menu do perfil do celular; os dois chamam o MESMO onLogout do App (uma só implementação).
+  assert.equal((shell.match(/icon="logout"/g) ?? []).length, 1, 'um item Sair no menu do perfil');
+  assert.equal((shell.match(/onLogout/g) ?? []).length >= 2, true);
+  assert.ok(!shell.includes('client.logout'), 'o Shell não faz logout por conta própria');
   const status = tela('StatusScreen.tsx');
   assert.equal((status.match(/icon="logout"/g) ?? []).length, 1);
   assert.match(status, /<Button testID="btn-logout" label="Sair" /);

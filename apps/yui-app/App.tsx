@@ -5,15 +5,11 @@ import { ApiError, createClient, type Me } from './src/api/client.ts';
 import { getServerUrl } from './src/config.ts';
 import { ConfirmHost } from './src/components/ConfirmHost.tsx';
 import { Shell } from './src/components/Shell.tsx';
-import { type TabKey } from './src/components/ui.tsx';
-import { AdminScreen } from './src/screens/AdminScreen.tsx';
-import { ChatScreen } from './src/screens/ChatScreen.tsx';
+import { AreaScreen } from './src/screens/AreaScreen.tsx';
 import { ConnectScreen } from './src/screens/ConnectScreen.tsx';
-import { FilesScreen } from './src/screens/FilesScreen.tsx';
-import { RemindersScreen } from './src/screens/RemindersScreen.tsx';
-import { MemoryScreen } from './src/screens/MemoryScreen.tsx';
-import { OverviewScreen } from './src/screens/OverviewScreen.tsx';
-import { StatusScreen } from './src/screens/StatusScreen.tsx';
+import { useLayout } from './src/layout.ts';
+import { areaDe, type AreaKey } from './src/nav.ts';
+import { useRota } from './src/useRota.ts';
 import { clearAll, loadSettings, saveSettings, type Settings } from './src/storage.ts';
 import { colors } from './src/theme.ts';
 
@@ -29,8 +25,12 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [session, setSession] = useState<Session | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabKey>('chat');
   const expiring = useRef(false);
+  const { largo } = useLayout();
+  const isOwner = session?.me.role === 'OWNER';
+  // A tela aberta fica no endereço (#/admin/logs). Sem sessão a rota não é usada; o endereço fica guardado para depois do login.
+  const { rota, ir, limpar: limparRota } = useRota({ dono: Boolean(isOwner), listaNoCelular: !largo, ativo: Boolean(session) });
+  const irParaArea = (a: AreaKey) => ir({ area: a, destino: a === 'admin' && !largo ? null : areaDe(a).padrao });
 
   /** Sessão/token recusado pelo servidor: esquece a sessão e volta ao login. */
   const handleUnauthorized = useCallback(async () => {
@@ -58,7 +58,6 @@ export default function App() {
             const client = createClient({ baseUrl, token: saved.token });
             const me = await client.me();
             setSession({ settings: { ...saved, baseUrl }, me });
-            if (me.role === 'OWNER') setTab('home'); // o dono abre na Visão Geral
           } catch (e) {
             // Token/sessão recusado: esquece. Servidor offline: mantém para tentar de novo.
             if (e instanceof ApiError && e.status === 401) {
@@ -84,7 +83,6 @@ export default function App() {
     await saveSettings(settings);
     setNotice(null);
     setSession({ settings, me });
-    setTab(me.role === 'OWNER' ? 'home' : 'chat');
   }
 
   async function logout() {
@@ -100,6 +98,7 @@ export default function App() {
       }
     }
     await clearAll();
+    limparRota();
     setNotice(aviso);
     setSession(null);
   }
@@ -112,8 +111,6 @@ export default function App() {
     );
   }
 
-  const isOwner = session?.me.role === 'OWNER';
-
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
@@ -121,14 +118,8 @@ export default function App() {
       {!session || !client ? (
         <ConnectScreen serverUrl={serverUrl} notice={notice} onConnected={onConnected} />
       ) : (
-        <Shell tab={tab} onChange={setTab} showAdmin={isOwner} roleLabel={ROLE_LABEL[session.me.role] ?? session.me.role}>
-          {tab === 'home' && isOwner ? <OverviewScreen client={client} me={session.me} onNavigate={setTab} /> : null}
-          {tab === 'chat' ? <ChatScreen client={client} /> : null}
-          {tab === 'reminders' && isOwner ? <RemindersScreen client={client} /> : null}
-          {tab === 'files' && isOwner ? <FilesScreen client={client} /> : null}
-          {tab === 'memory' ? <MemoryScreen client={client} /> : null}
-          {tab === 'admin' && isOwner ? <AdminScreen client={client} /> : null}
-          {tab === 'status' ? <StatusScreen client={client} me={session.me} onLogout={logout} /> : null}
+        <Shell rota={rota} onArea={irParaArea} dono={isOwner} roleLabel={ROLE_LABEL[session.me.role] ?? session.me.role} onLogout={logout}>
+          <AreaScreen client={client} me={session.me} rota={rota} ir={ir} onLogout={logout} />
         </Shell>
       )}
     </SafeAreaView>

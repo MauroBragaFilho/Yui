@@ -86,7 +86,7 @@ export function OverviewScreen({ client, onNavigate }: Props) {
   return (
     <View style={styles.root}>
       <PageHeader
-        title="Início"
+        title="Central"
         subtitle="Estado da Yui"
         right={<Button testID="overview-refresh" label="Atualizar" variant="ghost" onPress={load} loading={loading} />}
       />
@@ -114,7 +114,7 @@ export function OverviewScreen({ client, onNavigate }: Props) {
                   </View>
                 ))}
                 <View style={styles.badges}>
-                  <Shortcut testID="alerts-go-status" icon="monitor_heart" label="Ver detalhes no Status" onPress={() => onNavigate('status')} />
+                  <Shortcut testID="alerts-go-status" icon="monitor_heart" label="Ver o diagnóstico" onPress={() => onNavigate('status')} />
                 </View>
               </Card>
             ) : null}
@@ -156,7 +156,7 @@ export function OverviewScreen({ client, onNavigate }: Props) {
                   </View>
                 ) : null}
                 {cartaoLive.nota ? <Text style={styles.hint}>{cartaoLive.nota}</Text> : null}
-                <Text style={styles.hint}>Só números: o texto do chat e quem escreveu nunca saem do servidor. Para sair: "sai da live" na sua DM ou no Chat, ou o botão em Admin, Live do YouTube.</Text>
+                <Text style={styles.hint}>Só números: o texto do chat e quem escreveu nunca saem do servidor. Para sair: "sai da live" na sua DM ou no Chat, ou o botão em Administração, Yui na live.</Text>
               </Card>
             ) : null}
 

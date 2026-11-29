@@ -8,11 +8,12 @@ import path from 'node:path';
 const tela = (nome) => fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'screens', nome), 'utf8');
 
 test('Admin: a rolagem volta ao topo quando a seção muda', () => {
-  const s = tela('AdminScreen.tsx');
+  // painel v2, etapa 3: o contêiner das seções passou do AdminScreen para o AreaScreen (Pagina); a regra é a mesma.
+  const s = tela('AreaScreen.tsx');
   assert.match(s, /<ScrollView ref=\{rolagem\}/);
   assert.match(s, /rolagem\.current\?\.scrollTo\(\{ y: 0, animated: false \}\)/);
-  assert.match(s, /useEffect\(\(\) => \{ voltarAoTopo\(\); \}, \[section, voltarAoTopo\]\)/);
-  assert.match(s, /<ConfigPainel [^>]*aoTrocarFiltro=\{voltarAoTopo\}/);
+  assert.match(s, /useEffect\(\(\) => \{ voltarAoTopo\(\); \}, \[destino, voltarAoTopo\]\)/);
+  assert.match(s, /<ConfigPainel [^>]*aoTrocarFiltro=\{topo\}/);
 });
 
 test('Configuração: todo filtro de grupo (inclusive "Todos") passa pelo aviso de troca', () => {

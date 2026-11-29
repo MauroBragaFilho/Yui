@@ -220,12 +220,12 @@ test('cliente: POST /v1/admin/planos/:id/decisao só com versão, hash e aprovar
   await assert.rejects(() => c.admin.decidirPlano('a1b2c3d4e5f6', { versao: 1, hash: 'abcdef0123456789', aprovar: true }), (e) => e instanceof ApiError && e.status === 429);
 });
 
-test('a tela: "Planos e avisos" no grupo Operação do Admin; Aprovar (com confirmação) e Recusar só quando podeDecidir; a frase aparece e a lista recarrega', () => {
+test('a tela: "Planos e avisos" em Organização; Aprovar (com confirmação) e Recusar só quando podeDecidir; a frase aparece e a lista recarrega', () => {
   const raiz = path.resolve(import.meta.dirname, '..', 'src', 'screens');
-  const admin = fs.readFileSync(path.join(raiz, 'AdminScreen.tsx'), 'utf8');
-  const operacao = admin.slice(admin.indexOf("title: 'Operação'"), admin.indexOf("title: 'IA e memória'"));
-  assert.match(operacao, /\{ key: 'planos', label: 'Planos e avisos' \}/);
-  assert.match(admin, /section === 'planos' \? <PlanosEAvisos client=\{client\} \/>/);
+  const admin = fs.readFileSync(path.join(raiz, 'AreaScreen.tsx'), 'utf8');
+  const nav = fs.readFileSync(path.join(raiz, '..', 'nav.ts'), 'utf8');
+  assert.match(nav, /key: 'planos', area: 'organizacao', label: 'Planos e avisos'/);
+  assert.match(admin, /case 'planos': return pagina\(\(\) => <PlanosEAvisos client=\{client\} \/>\)/);
   const tela = fs.readFileSync(path.join(raiz, 'AdminPlanos.tsx'), 'utf8');
   for (const t of ['kind="loading"', 'kind="error"', 'kind="empty"', 'o.indisponivel', 'avisos.fila.ilegivel', 'vistaDoPlano(p)', 'linhaDaFila(a)', 'linhaObservada(r)', 'ordenarObservados(']) assert.ok(tela.includes(t), t);
   assert.match(tela, /Promise\.allSettled\(\[client\.admin\.planos\(\), client\.admin\.avisos\(\)\]\)/, 'um erro em uma das listas não esconde a outra');

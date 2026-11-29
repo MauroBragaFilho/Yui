@@ -94,12 +94,12 @@ test('cliente: POST /v1/admin/live/entrar (endereço e, só se houver, as horas)
   }
 });
 
-test('a tela: "Live do YouTube" no grupo Operação do Admin; Entrar com link e duração (validados antes), Sair com confirmação; a frase aparece e o estado recarrega', () => {
+test('a tela: "Live do YouTube" em Administração > Operação; Entrar com link e duração (validados antes), Sair com confirmação; a frase aparece e o estado recarrega', () => {
   const raiz = path.resolve(import.meta.dirname, '..', 'src', 'screens');
-  const admin = fs.readFileSync(path.join(raiz, 'AdminScreen.tsx'), 'utf8');
-  const operacao = admin.slice(admin.indexOf("title: 'Operação'"), admin.indexOf("title: 'IA e memória'"));
-  assert.match(operacao, /\{ key: 'live', label: 'Yui na live' \}/);
-  assert.match(admin, /section === 'live' \? <LiveDoYoutube client=\{client\} \/>/);
+  const admin = fs.readFileSync(path.join(raiz, 'AreaScreen.tsx'), 'utf8');
+  const nav = fs.readFileSync(path.join(raiz, '..', 'nav.ts'), 'utf8');
+  assert.match(nav, /key: 'live', area: 'admin', grupo: 'operacao', label: 'Yui na live'/);
+  assert.match(admin, /case 'live': return pagina\(\(\) => <LiveDoYoutube client=\{client\} \/>\)/);
   const tela = fs.readFileSync(path.join(raiz, 'AdminLive.tsx'), 'utf8');
   for (const t of ['kind="loading"', 'kind="error"', 'situacaoDaLive(live)', 'cartaoDaLive(live)', 's.podeSair ?', 's?.podeEntrar ?', 'DURACOES_SUGERIDAS.map', 'testID="live-endereco"', 'testID="live-entrar"', 'testID="live-sair"']) assert.ok(tela.includes(t), t);
   assert.match(tela, /const v = validarEntrada\(endereco, horas\);\s*if \(!v\.ok\)/, 'o formato é conferido antes de mandar');

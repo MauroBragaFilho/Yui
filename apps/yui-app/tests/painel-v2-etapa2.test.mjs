@@ -39,7 +39,7 @@ test('o tema tem os tokens novos e o botão/chip/campo usam a borda forte', () =
   const ui = ler('src/components/ui.tsx');
   assert.match(ui, /variant === 'ghost' && \{[^}]*borderColor: colors\.borderStrong/);
   assert.match(ui, /chip: \{[^}]*borderColor: colors\.borderStrong/);
-  assert.match(ui, /color=\{on \? colors\.accentText : colors\.muted\}/, 'ícone ativo da barra de baixo legível (accentText)');
+  assert.match(ler('src/components/Shell.tsx'), /color=\{ativo \? colors\.accentText : colors\.muted\}/, 'ícone ativo da barra de baixo legível (accentText)');
   assert.doesNotMatch(ui, /'#ffffff'/, 'sem branco fixo no componente');
 });
 
@@ -127,6 +127,6 @@ test('o painel não esconde a lista numa recarga: Admin (useLoad), Arquivos e Me
 });
 
 test('barra de baixo respeita a área segura e a página liga viewport-fit=cover', () => {
-  assert.match(ler('src/components/ui.tsx'), /env\(safe-area-inset-bottom\)/);
+  assert.match(ler('src/components/Shell.tsx'), /env\(safe-area-inset-bottom\)/);
   assert.match(ler('src/web.ts'), /viewport-fit=cover/);
 });

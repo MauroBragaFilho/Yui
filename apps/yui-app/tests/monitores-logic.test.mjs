@@ -140,12 +140,12 @@ test('cliente: GET /v1/admin/monitores e DELETE /v1/admin/monitores/:id (sem cor
   await assert.rejects(() => c.admin.monitores(), (e) => e instanceof ApiError && e.status === 403);
 });
 
-test('a tela: "Monitores" no grupo Operação do Admin, com confirmação antes de cancelar e os estados de carregando, erro, vazio e desligado', () => {
+test('a tela: "Monitores" em Administração > Operação, com confirmação antes de cancelar e os estados de carregando, erro, vazio e desligado', () => {
   const raiz = path.resolve(import.meta.dirname, '..', 'src', 'screens');
-  const admin = fs.readFileSync(path.join(raiz, 'AdminScreen.tsx'), 'utf8');
-  const operacao = admin.slice(admin.indexOf("title: 'Operação'"), admin.indexOf("title: 'IA e memória'"));
-  assert.match(operacao, /\{ key: 'monitores', label: 'Monitores' \}/);
-  assert.match(admin, /section === 'monitores' \? <Monitores client=\{client\} \/>/);
+  const admin = fs.readFileSync(path.join(raiz, 'AreaScreen.tsx'), 'utf8');
+  const nav = fs.readFileSync(path.join(raiz, '..', 'nav.ts'), 'utf8');
+  assert.match(nav, /key: 'monitores', area: 'admin', grupo: 'operacao', label: 'Monitores'/);
+  assert.match(admin, /case 'monitores': return pagina\(\(\) => <Monitores client=\{client\} \/>\)/);
   const tela = fs.readFileSync(path.join(raiz, 'AdminMonitores.tsx'), 'utf8');
   assert.match(tela, /const c = confirmacaoDeCancelamento\(m\);\s*confirmAction\(\s*c\.titulo,\s*c\.mensagem,/, 'cancelar só depois da confirmação');
   assert.ok(tela.indexOf('confirmAction(') < tela.indexOf('client.admin.cancelMonitor('), 'o pedido de cancelamento fica dentro da confirmação');

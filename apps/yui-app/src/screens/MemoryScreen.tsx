@@ -88,7 +88,7 @@ export function MemoryScreen({ client }: Props) {
   return (
     <View style={styles.root}>
       <PageHeader
-        title="Memória"
+        title="Minha memória"
         subtitle="O que a Yui lembra sobre você"
         right={<Badge label={personal ? 'Pessoal (permanente)' : retention.permanent ? 'Permanente' : retention.days ? `Temporária (${retention.days} dias)` : 'Temporária'} color={personal || retention.permanent ? colors.success : colors.warning} />}
       />

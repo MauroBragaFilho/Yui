@@ -8,7 +8,15 @@ import { DIAGNOSTICO_ATUALIZA_MS, estadoDoCerebro, estadoDoModoDaIa, estadoDoSer
 import { colors, spacing } from '../theme.ts';
 import { getTheme, setTheme, type ThemeMode } from '../web.ts';
 
-type Props = { client: YuiClient; me: Me; onLogout: () => void };
+type Props = {
+  client: YuiClient;
+  me: Me;
+  onLogout: () => void;
+  /** 'voce' (perfil, serviço, aparência e Sair, para todos) ou 'diagnostico' (o diagnóstico completo do servidor, só o dono). */
+  modo?: 'voce' | 'diagnostico';
+  /** No diagnóstico: volta para a Central. */
+  onVoltar?: () => void;
+};
 
 const ROLE_LABEL: Record<string, string> = {
   OWNER: 'Dono',
@@ -118,7 +126,7 @@ function DiagnosticoDoServidor({ client, onDiag }: { client: YuiClient; onDiag: 
   );
 }
 
-export function StatusScreen({ client, me, onLogout }: Props) {
+export function StatusScreen({ client, me, onLogout, modo = 'voce', onVoltar }: Props) {
   const [health, setHealth] = useState<Health | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [diagnostico, setDiagnostico] = useState<Diagnostico | null>(null);
@@ -154,7 +162,11 @@ export function StatusScreen({ client, me, onLogout }: Props) {
 
   return (
     <View style={styles.root}>
-    <PageHeader title="Status" subtitle="Servidor, permissões e segurança" />
+    <PageHeader
+      title={modo === 'diagnostico' ? 'Diagnóstico' : 'Você'}
+      subtitle={modo === 'diagnostico' ? 'Central › o que o servidor mede' : 'Perfil, serviço e segurança'}
+      voltar={modo === 'diagnostico' && onVoltar ? { label: 'Central', onPress: onVoltar, testID: 'btn-voltar-central' } : undefined}
+    />
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
 
       <Card style={styles.card}>
@@ -162,7 +174,7 @@ export function StatusScreen({ client, me, onLogout }: Props) {
           <Text style={styles.label}>Serviço da Yui</Text>
           <Badge label={servico.texto} color={corDe(servico.estado)} />
         </View>
-        {dono ? (
+        {dono && modo === 'diagnostico' ? (
           <View style={styles.row}>
             <Text style={styles.label}>Cérebro</Text>
             <Badge label={cerebro.texto} color={corDe(cerebro.estado)} />
@@ -173,6 +185,8 @@ export function StatusScreen({ client, me, onLogout }: Props) {
         <Button label="Atualizar" variant="ghost" compact onPress={refresh} loading={loading} />
       </Card>
 
+      {modo === 'voce' ? (
+      <>
       <Card style={styles.card}>
         <Text style={styles.label}>Você</Text>
         <Text style={styles.value}>ID {me.userId}</Text>
@@ -203,8 +217,13 @@ export function StatusScreen({ client, me, onLogout }: Props) {
         <Text style={styles.hint}>{somenteLeitura.explica}</Text>
       </Card>
 
-      {dono ? <DiagnosticoDoServidor client={client} onDiag={setDiagnostico} /> : null}
+      </>
+      ) : null}
 
+      {dono && modo === 'diagnostico' ? <DiagnosticoDoServidor client={client} onDiag={setDiagnostico} /> : null}
+
+      {modo === 'voce' ? (
+      <>
       {mostrarTema ? (
         <Card style={styles.card}>
           <Text style={styles.label}>Aparência</Text>
@@ -229,6 +248,8 @@ export function StatusScreen({ client, me, onLogout }: Props) {
 
       <Button testID="btn-logout" label="Sair" variant="danger" icon="logout" onPress={onLogout} />
       <Text style={styles.hint}>Encerra a sessão no servidor e apaga o acesso guardado neste aparelho.</Text>
+      </>
+      ) : null}
     </ScrollView>
     </View>
   );

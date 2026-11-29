@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import {
   ApiError,
   type AdminBans,
@@ -39,47 +39,6 @@ import { AvisoDeResultado, Badge, Button, Card, Chip, PageHeader, SectionHeading
 import { colors, radius, spacing } from '../theme.ts';
 
 type Props = { client: YuiClient };
-type Section =
-  | 'config' | 'geral' | 'integracoes' | 'servidores' | 'gta' | 'radio' | 'monitores' | 'tarefas' | 'planos' | 'live' | 'logs' | 'bans' | 'memoria' | 'continuidade' | 'listas' | 'skills'
-  | 'ia' | 'auditoria' | 'ferramentas';
-
-const GROUPS: { title: string; sections: { key: Section; label: string }[] }[] = [
-  {
-    title: 'Operação',
-    sections: [
-      { key: 'geral', label: 'Geral' },
-      { key: 'servidores', label: 'Servidores' },
-      { key: 'gta', label: 'GTA' },
-      { key: 'radio', label: 'Rádio' },
-      { key: 'monitores', label: 'Monitores' },
-      { key: 'tarefas', label: 'Objetivos e tarefas' },
-      { key: 'planos', label: 'Planos e avisos' },
-      { key: 'live', label: 'Yui na live' },
-      { key: 'bans', label: 'Bloqueios da Yui' },
-    ],
-  },
-  {
-    title: 'IA e memória',
-    sections: [
-      { key: 'config', label: 'Configuração e chaves' },
-      { key: 'ia', label: 'IA' },
-      { key: 'memoria', label: 'Memória' },
-      { key: 'continuidade', label: 'Projetos e decisões' },
-      { key: 'listas', label: 'Listas' },
-      { key: 'skills', label: 'Skills' },
-      { key: 'integracoes', label: 'Integrações' },
-    ],
-  },
-  {
-    title: 'Segurança e registros',
-    sections: [
-      { key: 'ferramentas', label: 'Ferramentas do computador' },
-      { key: 'auditoria', label: 'Auditoria' },
-      { key: 'logs', label: 'Logs' },
-    ],
-  },
-];
-
 // Os mesmos nomes do padrão de todos os servidores (valoresLogic.ts, Fase 1 do painel).
 const AUTOMOD: { mode: AutomodMode; label: string }[] = (['off', 'trigger', 'mcp', 'both'] as AutomodMode[]).map((mode) => ({ mode, label: ROTULOS_DO_AUTOMOD[mode] }));
 
@@ -183,7 +142,7 @@ function DmCard({ client, limits }: Props & { limits?: AdminOverview['limits'] }
   );
 }
 
-function Geral({ client }: Props) {
+export function Geral({ client }: Props) {
   const { data, error, loading, reload } = useLoad<AdminOverview>(() => client.admin.overview());
   const [msg, setMsg] = useState<Aviso | null>(null);
 
@@ -221,7 +180,7 @@ function Geral({ client }: Props) {
             <Row label="Tempo de atividade" value={formatUptime(data.uptimeSeconds)} />
             <Row label={data.cerebro ? 'RAM do cérebro' : 'RAM da Yui'} value={`${data.memoryMB} MB`} />
             <Row label="Outras pessoas com memória" value={data.memoryUsers === null ? '—' : String(data.memoryUsers)} />
-            <Text style={styles.hint}>"Outras pessoas" não conta a sua memória pessoal, que fica na aba Memória.</Text>
+            <Text style={styles.hint}>"Outras pessoas" não conta a sua memória pessoal, que fica em Conhecimento, Minha memória.</Text>
           </Card>
 
           <Card style={styles.card}>
@@ -238,7 +197,7 @@ function Geral({ client }: Props) {
               <Badge label={data.flags.memoryEnabled ? 'Memória ativa' : 'Memória desligada'} color={data.flags.memoryEnabled ? colors.success : colors.warning} />
               <Badge label={data.flags.pcToolsEnabled ? 'Ferramentas do computador' : 'Sem ferramentas do computador'} color={data.flags.pcToolsEnabled ? colors.success : colors.muted} />
             </View>
-            <Text style={styles.hint}>O modo somente leitura e a senha de entrada só mudam no arquivo de configuração do servidor, nunca por este painel. As chaves de IA ficam na seção IA.</Text>
+            <Text style={styles.hint}>O modo somente leitura e a senha de entrada só mudam no arquivo de configuração do servidor, nunca por este painel. As chaves de IA ficam em Inteligência, IA e modelos.</Text>
           </Card>
 
           <DmCard client={client} limits={data?.limits} />
@@ -261,7 +220,7 @@ const INTEGRATION_STATUS: Record<IntegrationStatus, { label: string; color: stri
 };
 
 /** Estado de cada integração (somente leitura: aqui só se vê; cada ajuste muda na seção do assunto ou em Configuração e chaves). */
-function Integracoes({ client }: Props) {
+export function Integracoes({ client }: Props) {
   const { data, error, loading, reload } = useLoad<IntegrationGroup[]>(() => client.admin.integrations());
   return (
     <View style={styles.section}>
@@ -269,7 +228,7 @@ function Integracoes({ client }: Props) {
       <Status loading={loading} error={error} />
       {data ? (
         <>
-          <Text style={styles.hint}>Mostra o que está configurado e ligado, sem expor chaves. Para mudar: as chaves de IA ficam na seção IA; as outras chaves e os ajustes, em Configuração e chaves (alguns pedem reinício). O token do Discord, a senha do painel e as regras de segurança só mudam no arquivo de configuração do servidor.</Text>
+          <Text style={styles.hint}>Mostra o que está configurado e ligado, sem expor chaves. Para mudar: as chaves de IA ficam em Inteligência, IA e modelos; as outras chaves e os ajustes, em Configuração (alguns pedem reinício). O token do Discord, a senha do painel e as regras de segurança só mudam no arquivo de configuração do servidor.</Text>
           {data.map((g) => (
             <Card key={g.title} style={styles.card}>
               <Text style={styles.cardTitle}>{g.title}</Text>
@@ -305,7 +264,7 @@ function GuildDetail({ client, id, onTosChange }: { client: YuiClient; id: strin
   );
 }
 
-function Servidores({ client }: Props) {
+export function Servidores({ client }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const { data, error, loading, setData } = useLoad<AdminGuild[]>(() => client.admin.guilds());
   const { ocupado, rodar } = useOcupado();
@@ -373,7 +332,7 @@ const BAN_TYPES: { type: BanType; label: string }[] = [
   { type: 'channel', label: 'Canal' },
 ];
 
-function Bans({ client }: Props) {
+export function Bans({ client }: Props) {
   const { data, error, loading, refreshing, reload } = useLoad<AdminBans>(() => client.admin.bans());
   const [type, setType] = useState<BanType>('user');
   const [id, setId] = useState('');
@@ -421,7 +380,7 @@ function Bans({ client }: Props) {
 
   return (
     <View style={styles.section}>
-      <SectionHeading title="Bans" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={refreshing} />} />
+      <SectionHeading title="Bloqueios" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={refreshing} />} />
       <Card style={styles.card}>
         <Text style={styles.cardTitle}>Novo banimento</Text>
         <View style={styles.chips}>
@@ -455,7 +414,7 @@ function Bans({ client }: Props) {
   );
 }
 
-function Memoria({ client }: Props) {
+export function Memoria({ client }: Props) {
   const { data, error, loading, refreshing, reload } = useLoad<AdminMemoryList>(() => client.admin.memoryUsers());
   const [open, setOpen] = useState<string | null>(null);
   const [metas, setMetas] = useState<AdminMemoryMeta[]>([]);
@@ -501,7 +460,7 @@ function Memoria({ client }: Props) {
 
   return (
     <View style={styles.section}>
-      <SectionHeading title="Memória dos usuários" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={refreshing} />} />
+      <SectionHeading title="Memória de outras pessoas" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={refreshing} />} />
       <Text style={styles.hint}>
         {data?.permanent ? 'A memória dos usuários é permanente: só some se você apagar aqui ou se a própria pessoa pedir para a Yui esquecer.' : 'A memória dos usuários expira por inatividade (MEMORY_RETENTION_DAYS; 0 deixa permanente).'}{' '}
         Como dono, você vê o conteúdo de cada lembrança e pode apagar uma a uma. Cada consulta fica na auditoria.
@@ -539,7 +498,7 @@ function Memoria({ client }: Props) {
   );
 }
 
-function Ia({ client, irParaConfig }: Props & { irParaConfig: () => void }) {
+export function Ia({ client, irParaConfig }: Props & { irParaConfig: () => void }) {
   const { data, error, loading, reload } = useLoad<GatewayStatus>(() => client.admin.gateway());
   const [msg, setMsg] = useState<Aviso | null>(null);
 
@@ -603,7 +562,7 @@ function Ia({ client, irParaConfig }: Props & { irParaConfig: () => void }) {
   );
 }
 
-function Auditoria({ client }: Props) {
+export function Auditoria({ client }: Props) {
   const { data, error, loading, refreshing, reload } = useLoad<AuditEvent[]>(() => client.admin.audit(100));
   return (
     <View style={styles.section}>
@@ -625,7 +584,7 @@ function Auditoria({ client }: Props) {
   );
 }
 
-function Ferramentas({ client }: Props) {
+export function Ferramentas({ client }: Props) {
   const { data, error, loading } = useLoad<{ readOnly: boolean; tools: AdminTool[] }>(() => client.admin.tools());
   return (
     <View style={styles.section}>
@@ -658,86 +617,8 @@ function Ferramentas({ client }: Props) {
   );
 }
 
-// ───────────────────────── tela ─────────────────────────
-
-export function AdminScreen({ client }: Props) {
-  const [section, setSection] = useState<Section>('geral');
-  const [grupoDaConfig, setGrupoDaConfig] = useState<string | undefined>(undefined); // o atalho da aba IA abre a configuração em "Inteligência"
-  const abrirSecao = (s: Section) => { setGrupoDaConfig(undefined); setSection(s); };
-  // Trocar de seção ou de filtro volta a rolagem ao topo. Sem isso, a lista nova abria no meio (a rolagem da anterior ficava).
-  const rolagem = useRef<ScrollView>(null);
-  const voltarAoTopo = useCallback(() => rolagem.current?.scrollTo({ y: 0, animated: false }), []);
-  useEffect(() => { voltarAoTopo(); }, [section, voltarAoTopo]);
-  const { width } = useWindowDimensions();
-  const narrow = width < 700;
-  const grupoAtual = GROUPS.find((g) => g.sections.some((x) => x.key === section)) ?? GROUPS[0];
-  return (
-    <View style={styles.root}>
-      <PageHeader title="Administração" subtitle="Servidores, memória, IA e auditoria" />
-      {narrow ? (
-        // Celular: primeiro os três grupos (Operação, IA e memória, Segurança e registros), depois as seções do grupo escolhido.
-        // Tudo quebra linha em vez de rolar de lado, então nenhuma seção fica escondida fora da tela.
-        <View style={styles.navNarrow}>
-          <View style={styles.chips}>
-            {GROUPS.map((g) => (
-              <Chip key={g.title} testID={`admin-grupo-${g.sections[0].key}`} label={g.title} on={grupoAtual.title === g.title} onPress={() => abrirSecao(g.sections[0].key)} />
-            ))}
-          </View>
-          <View style={styles.navLine} />
-          <View style={styles.chips}>
-            {grupoAtual.sections.map((x) => (
-              <Chip key={x.key} testID={`admin-tab-${x.key}`} label={x.label} on={section === x.key} onPress={() => abrirSecao(x.key)} />
-            ))}
-          </View>
-        </View>
-      ) : (
-        <View style={styles.nav}>
-          {GROUPS.map((g) => (
-            <View key={g.title} style={styles.navGroup}>
-              <Text style={styles.navTitle}>{g.title}</Text>
-              <View style={styles.chips}>
-                {g.sections.map((x) => (
-                  <Chip key={x.key} testID={`admin-tab-${x.key}`} label={x.label} on={section === x.key} onPress={() => abrirSecao(x.key)} />
-                ))}
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-      <ScrollView ref={rolagem} testID="admin-rolagem" contentContainerStyle={styles.content}>
-        {section === 'config' ? <ConfigPainel client={client} grupoInicial={grupoDaConfig} aoTrocarFiltro={voltarAoTopo} /> : null}
-        {section === 'geral' ? <Geral client={client} /> : null}
-        {section === 'integracoes' ? <Integracoes client={client} /> : null}
-        {section === 'servidores' ? <Servidores client={client} /> : null}
-        {section === 'gta' ? <Gta client={client} /> : null}
-        {section === 'radio' ? <Radio client={client} /> : null}
-        {section === 'monitores' ? <Monitores client={client} /> : null}
-        {section === 'tarefas' ? <Tarefas client={client} /> : null}
-        {section === 'planos' ? <PlanosEAvisos client={client} /> : null}
-        {section === 'live' ? <LiveDoYoutube client={client} /> : null}
-        {section === 'logs' ? <Logs client={client} /> : null}
-        {section === 'bans' ? <Bans client={client} /> : null}
-        {section === 'memoria' ? <Memoria client={client} /> : null}
-        {section === 'continuidade' ? <Continuidade client={client} /> : null}
-        {section === 'listas' ? <Listas client={client} /> : null}
-        {section === 'skills' ? <Skills client={client} /> : null}
-        {section === 'ia' ? <Ia client={client} irParaConfig={() => { setGrupoDaConfig('Inteligência'); setSection('config'); }} /> : null}
-        {section === 'auditoria' ? <Auditoria client={client} /> : null}
-        {section === 'ferramentas' ? <Ferramentas client={client} /> : null}
-      </ScrollView>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  nav: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.xl, rowGap: spacing.md, padding: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.border },
-  navNarrow: { gap: spacing.sm, paddingVertical: spacing.md, paddingHorizontal: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.border },
-  navLine: { height: 1, backgroundColor: colors.border },
   actionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
-  navGroup: { gap: spacing.xs, maxWidth: '100%' },
-  navTitle: { color: colors.muted, fontSize: 12, lineHeight: 16, fontWeight: '600' },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, width: '100%', maxWidth: 860, alignSelf: 'center' },
   section: { gap: spacing.md },
   card: { gap: spacing.sm },
   cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700', flexShrink: 1 },

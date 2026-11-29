@@ -108,7 +108,7 @@ export function ChatScreen({ client }: Props) {
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <PageHeader
-        title="Chat"
+        title="Conversas"
         subtitle="Converse com a Yui"
         right={
           <Button testID="btn-new-chat" label="Nova conversa" variant="ghost" icon="add_comment" onPress={pedirNovaConversa} style={styles.newChat} />
