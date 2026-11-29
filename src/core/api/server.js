@@ -513,7 +513,7 @@ export function createApiServer({
   const authFails = new Map(); // origem -> horários das tentativas inválidas
   const authFailKey = (req) => {
     const addr = String(req.socket?.remoteAddress ?? '?');
-    const fwd = String(req.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim();
+    const fwd = String(req.headers?.['x-forwarded-for'] ?? '').split(',').map((x) => x.trim()).filter(Boolean).pop() ?? ''; // o ÚLTIMO valor é o que o proxy confiável (tailscale serve) acrescentou; o primeiro o cliente forja
     return (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') && fwd ? `fwd:${fwd}` : addr; // atrás do tailscale serve a origem real vem no cabeçalho
   };
   const recentFails = (key) => { const now = Date.now(); const l = (authFails.get(key) || []).filter((x) => now - x < AUTH_FAIL.windowMs); authFails.set(key, l); return l; };
@@ -563,6 +563,7 @@ export function createApiServer({
     // Pareamento: sem autenticação, com freio por origem (5 por hora, dentro do serviço).
     if (route === 'POST /v1/desktop/parear') {
       if (barradaPelaPolitica(anonimo())) return;
+      if (!/^application\/json\s*(?:;|$)/i.test(String(req.headers['content-type'] ?? ''))) return erroDoDesktop(res, 415, 'entrada-invalida'); // sem Content-Type JSON uma página web dispararia o pedido sem preflight
       const c = await corpo();
       if (c.ok) responder(await apl().pedirPareamento({ corpo: c.valor, origem: chave }));
       return;

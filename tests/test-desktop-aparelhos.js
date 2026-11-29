@@ -45,11 +45,11 @@ async function abrir({ ligado = true, hook = null, nomeArquivo = `ap-${crypto.ra
   const server = createApiServer({ tokens: parseTokens(`${DONO}=111,${MEMBRO}=222`), desktop, aparelhos: apl, rotasDoDesktop: hook, ownerId: '111' });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const http = async (metodo, rota, { token = null, corpo, cab = {} } = {}) => {
+  const http = async (metodo, rota, { token = null, corpo, cab = {}, bruto } = {}) => {
     const res = await fetch(`${base}${rota}`, {
       method: metodo,
       headers: { ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...cab },
-      body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+      body: bruto ?? (corpo !== undefined ? JSON.stringify(corpo) : undefined),
     });
     return { status: res.status, json: await res.json().catch(() => null), cab: res.headers };
   };
@@ -197,7 +197,11 @@ await test('pareamento: entrada inválida = 400 entrada-invalida; sem DM não cr
 await test('pareamento: freio por origem, 5 por hora (o 6º = 429 muitas-requisicoes com Retry-After)', async () => {
   const x = await abrir();
   const corpo = (i) => ({ aparelho: `PC ${i}`, plataforma: 'windows', segredoHash: sha(`seg${i}`) });
-  for (let i = 0; i < 5; i += 1) assert.equal((await x.http('POST', '/v1/desktop/parear', { corpo: corpo(i) })).status, 200);
+  for (let i = 0; i < 5; i += 1) {
+    const ok = await x.http('POST', '/v1/desktop/parear', { corpo: corpo(i) });
+    assert.equal(ok.status, 200);
+    x.apl.responder({ texto: `não ${ok.json.codigo}`, canal: 'discord_dm', ehDono: true }); // recusa para liberar a vaga de pendente (teto de 3 ao mesmo tempo)
+  }
   const r = await x.http('POST', '/v1/desktop/parear', { corpo: corpo(6) });
   assert.equal(r.status, 429);
   assert.equal(r.json.error.code, 'muitas-requisicoes');
@@ -479,6 +483,56 @@ await test('persistência: o serviço lê o arquivo de novo (o aparelho sobreviv
   // e se o dono mudou, o aparelho antigo não vale
   const outroDono = criarAparelhos({ arquivo: path.join(tmp, 'x2.json'), agora: () => T, avisar: async () => {}, aprovacoes: () => x.aprov, dono: () => '' });
   assert.equal(outroDono.autenticarAparelho({ headers: {} }).ok, false);
+  await x.fechar();
+});
+
+await test('origem: com o proxy local vale o ÚLTIMO valor do X-Forwarded-For (o primeiro o cliente forja); a DM diz origem e plataforma', async () => {
+  const x = await abrir();
+  const corpo = (i) => ({ aparelho: `PC ${i}`, plataforma: 'windows', segredoHash: sha(`orig${i}`) });
+  const r = await x.http('POST', '/v1/desktop/parear', { corpo: corpo(0), cab: { 'X-Forwarded-For': '6.6.6.6, 100.64.0.7' } });
+  assert.equal(r.status, 200);
+  x.apl.responder({ texto: `não ${r.json.codigo}`, canal: 'discord_dm', ehDono: true });
+  // forjar o primeiro valor não escapa do freio por origem (5 por hora)
+  for (let i = 1; i < 5; i += 1) {
+    const ok = await x.http('POST', '/v1/desktop/parear', { corpo: corpo(i), cab: { 'X-Forwarded-For': `10.0.0.${i}, 100.64.0.7` } });
+    assert.equal(ok.status, 200);
+    x.apl.responder({ texto: `não ${ok.json.codigo}`, canal: 'discord_dm', ehDono: true });
+  }
+  assert.equal((await x.http('POST', '/v1/desktop/parear', { corpo: corpo(9), cab: { 'X-Forwarded-For': '10.0.0.99, 100.64.0.7' } })).status, 429);
+  await x.fechar();
+});
+
+await test('pareamento: teto GLOBAL (10 por hora, qualquer origem) e no máximo 3 pendentes ao mesmo tempo', async () => {
+  const x = await abrir();
+  const corpo = (i) => ({ aparelho: `PC ${i}`, plataforma: 'windows', segredoHash: sha(`glob${i}`) });
+  const pedir = (i) => x.apl.pedirPareamento({ corpo: corpo(i), origem: `fwd:9.9.9.${i}` });
+  const nega = (r) => x.apl.responder({ texto: `não ${r.body.codigo.replace('-', '')}`, canal: 'discord_dm', ehDono: true });
+  const pend = [];
+  for (let i = 0; i < 3; i += 1) { const r = await pedir(i); assert.equal(r.status, 200); pend.push(r); }
+  const quarto = await pedir(3);
+  assert.equal(quarto.status, 429, 'o 4º pendente, de outra origem, é barrado');
+  assert.equal(quarto.body.error.code, 'muitas-requisicoes');
+  for (const r of pend) nega(r);
+  for (let i = 3; i < 10; i += 1) { const r = await pedir(i); assert.equal(r.status, 200, `pedido ${i}`); nega(r); }
+  const onze = await pedir(10);
+  assert.equal(onze.status, 429, 'o 11º na hora, de origem nova, é barrado pelo teto global');
+  assert.ok(onze.retryAfter > 0);
+  T += 61 * MIN;
+  assert.equal((await pedir(11)).status, 200, 'passada a hora, volta');
+  await x.fechar();
+});
+
+await test('pareamento: exige Content-Type application/json (415 entrada-invalida, sem criar pedido nem DM)', async () => {
+  const x = await abrir();
+  const corpo = JSON.stringify({ aparelho: 'Web', plataforma: 'windows', segredoHash: sha('web') });
+  for (const tipo of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data']) {
+    const r = await x.http('POST', '/v1/desktop/parear', { cab: { 'Content-Type': tipo }, bruto: corpo });
+    assert.equal(r.status, 415, tipo);
+    assert.equal(r.json.error.code, 'entrada-invalida');
+  }
+  assert.equal(x.dms.length, 0);
+  const ok = await x.http('POST', '/v1/desktop/parear', { cab: { 'Content-Type': 'application/json; charset=utf-8' }, bruto: corpo });
+  assert.equal(ok.status, 200, 'application/json com charset passa');
   await x.fechar();
 });
 

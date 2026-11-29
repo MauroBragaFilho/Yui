@@ -37,6 +37,8 @@ export const ACESSO_MS = 15 * 60 * 1000;
 export const RENOVACAO_MS = 30 * 24 * 60 * 60 * 1000;
 export const PAREAMENTO_MS = 5 * 60 * 1000;
 export const PAREAMENTOS_POR_HORA = 5;
+export const PAREAMENTOS_POR_HORA_GLOBAL = 10; // teto independente da origem
+export const PAREAMENTOS_PENDENTES_MAX = 3;
 const HORA_MS = 60 * 60 * 1000;
 const REVOGADO_GUARDADO_MS = 30 * 24 * 60 * 60 * 1000; // o aparelho revogado continua na lista por 30 dias
 const USO_GRAVA_A_CADA_MS = 60 * 1000; // "último uso" só vai ao disco a cada minuto
@@ -95,6 +97,7 @@ export function criarAparelhos({
   const pedidos = new Map(); // pedidoId -> pedido do pareamento (só na memória: vale 5 min)
   const porCodigo = new Map(); // código ativo -> pedidoId
   const pedidosPorOrigem = new Map(); // origem -> horários dos pedidos
+  let pedidosGlobais = []; // horários de todos os pedidos, de qualquer origem
   let ultimaGravacaoDeUso = 0;
 
   // ── Armazenamento (só hashes) ──
@@ -143,11 +146,16 @@ export function criarAparelhos({
   }
 
   // ── Pareamento ──
+  const pendentes = () => { const t = agora(); let n = 0; for (const [id, p] of pedidos) if (!p.entregue && t < p.expiraEm && porCodigo.get(p.codigo) === id) n += 1; return n; };
   function freioDeOrigem(origem) {
     const t = agora();
+    pedidosGlobais = pedidosGlobais.filter((x) => t - x < HORA_MS);
+    if (pedidosGlobais.length >= PAREAMENTOS_POR_HORA_GLOBAL) return Math.max(1, Math.ceil((HORA_MS - (t - pedidosGlobais[0])) / 1000));
+    if (pendentes() >= PAREAMENTOS_PENDENTES_MAX) return 60;
     const lista = (pedidosPorOrigem.get(origem) ?? []).filter((x) => t - x < HORA_MS);
     if (lista.length >= PAREAMENTOS_POR_HORA) { pedidosPorOrigem.set(origem, lista); return Math.max(1, Math.ceil((HORA_MS - (t - lista[0])) / 1000)); }
     lista.push(t);
+    pedidosGlobais.push(t);
     pedidosPorOrigem.set(origem, lista);
     if (pedidosPorOrigem.size > 2000) for (const [k, l] of pedidosPorOrigem) if (!l.some((x) => t - x < HORA_MS)) pedidosPorOrigem.delete(k);
     return 0;
