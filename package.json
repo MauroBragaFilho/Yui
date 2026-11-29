@@ -39,6 +39,7 @@
     "test:liveamigoscanal": "node tests/test-live-amigos-canal.js",
     "test:liveamigosetapa2": "node tests/test-live-amigos-etapa2.js",
     "test:desktopautorizar": "node tests/test-desktop-autorizar.js",
+    "test:desktopaparelhos": "node tests/test-desktop-aparelhos.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",
     "test:chatturn": "node tests/test-chat-turn.js",
     "test:chatturnunidade": "node tests/test-chat-turn-unidade.js",

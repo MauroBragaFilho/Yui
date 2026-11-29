@@ -17,6 +17,7 @@ import { guardRoute, actionForRoute } from '../security/routeGuard.js';
 import { startLocalApprovalChannel, isLocalRequest } from '../security/localChannel.js';
 import { getApprovalManager } from '../security/approvalManager.js';
 import { criarAutorizadorDesktop } from '../orquestracao/desktopAutorizar.js';
+import { aparelhosDoDesktop, erroDesktop, MENSAGENS as MENSAGENS_DESKTOP, PREFIXO_ACESSO } from '../desktop/aparelhos.js';
 import { createBdsProxy, BdsProxyError, JSON_ROUTES as BDS_JSON_ROUTES, LINK_TTL_MS } from './bds.js';
 import { perfilDoApp } from './perfilDoApp.js';
 import { fioCompartilhado } from './historicoCompartilhado.js';
@@ -227,6 +228,8 @@ export function createApiServer({
   identidade = criarIdentidade({ arquivo: null }), // prova de identidade do servidor (GET /v1/identidade, assinatura Ed25519); o startApi liga com a chave do arquivo. Sem ela, a rota responde 404
   agora = () => Date.now(), // o relógio da auditoria das negadas (abaixo). Injetável para teste.
   desktop = criarAutorizadorDesktop(), // Yui Desktop (PoC): POST /v1/desktop/autorizar; chave YUI_DESKTOP (off = 404)
+  aparelhos = null, // Yui Desktop v1 (aparelho e token, core/desktop/aparelhos.js). Sem ele, o serviço do processo (criado só quando uma rota do desktop é chamada)
+  rotasDoDesktop = null, // Yui Desktop v1 (S2): async ({ req, res, url, route, ctx, send, readJson }) => boolean. Despacha o chat e as telas, já com o aparelho autenticado
   syncOffline = null, // Fase H: { aplicar(quem, acoes) } (dublê nos testes). Sem ele, com YUI_SYNC_OFFLINE=ativo, carrega o de produção na primeira chamada
 } = {}) {
   const discordKeyEnabled = Boolean(notify && ownerId);
@@ -525,6 +528,80 @@ export function createApiServer({
     return list.length > RATE_LIMIT[bucket];
   }
 
+  // ── Yui Desktop v1: aparelho e token (contrato DESKTOP_API_V1.md, seção 1) ──
+  const apl = () => { aparelhos ??= aparelhosDoDesktop(); return aparelhos; };
+  const erroDoDesktop = (res, status, code, extra = {}) => send(res, status, { error: { code, message: MENSAGENS_DESKTOP[code] ?? code }, ...extra });
+
+  /**
+   * Rotas /v1/desktop/* que NÃO são do guarda (autorizar, autorizacao) nem do dono (aparelhos): parear, token (a renovação), sair e as de chat/telas (S2).
+   * Roda ANTES da autenticação comum: o token de aparelho (ydk_a_) nunca passa por ela. Sempre responde.
+   */
+  async function rotaDoAparelho(req, res, url, route, bruto) {
+    const chave = authFailKey(req);
+    const p = url.pathname;
+    const local = isLocalRequest(req);
+    const anonimo = () => buildContext({ platform: 'api', userId: 'desktop-anonimo', isDM: true });
+    const barradaPelaPolitica = (ctx) => {
+      const b = guardRoute({ ctx, method: req.method, pathname: p, local });
+      if (!b) return false;
+      send(res, b.status, { error: { code: 'politica-negada', message: String(b.body?.error ?? 'Não permitido pela política de segurança.') } });
+      return true;
+    };
+    const corpo = async () => {
+      try { return { ok: true, valor: await readJson(req) }; } catch (err) {
+        send(res, err?.status === 413 ? 413 : 400, erroDesktop(400, 'entrada-invalida', MENSAGENS_DESKTOP['entrada-invalida']).body);
+        return { ok: false };
+      }
+    };
+    const responder = (r) => {
+      if (r.falhou) recordAuthFail(chave);
+      if (r.retryAfter) res.setHeader('Retry-After', String(r.retryAfter));
+      send(res, r.status, r.body);
+    };
+
+    // Pareamento: sem autenticação, com freio por origem (5 por hora, dentro do serviço).
+    if (route === 'POST /v1/desktop/parear') {
+      if (barradaPelaPolitica(anonimo())) return;
+      const c = await corpo();
+      if (c.ok) responder(await apl().pedirPareamento({ corpo: c.valor, origem: chave }));
+      return;
+    }
+    const idDoPedido = /^GET \/v1\/desktop\/parear\/([^/]{1,64})$/.exec(route)?.[1] ?? null;
+    if (idDoPedido) {
+      if (authBlocked(chave)) return erroDoDesktop(res, 429, 'muitas-requisicoes');
+      return responder(apl().consultarPareamento({ id: idDoPedido, segredo: String(req.headers['x-yui-segredo'] ?? '') }));
+    }
+    // Renovação: o token de renovação é a credencial (gira a cada uso; reuso revoga o aparelho).
+    if (route === 'POST /v1/desktop/token') {
+      if (authBlocked(chave)) return erroDoDesktop(res, 429, 'muitas-requisicoes');
+      if (barradaPelaPolitica(anonimo())) return;
+      const c = await corpo();
+      if (c.ok) responder(await apl().renovar({ renovacao: c.valor?.renovacao }));
+      return;
+    }
+    // Daqui para a frente a rota exige o token de ACESSO do aparelho.
+    if (authBlocked(chave)) return erroDoDesktop(res, 429, 'muitas-requisicoes');
+    if (!bruto) { recordAuthFail(chave); return erroDoDesktop(res, 401, 'aparelho-nao-autorizado'); }
+    if (!bruto.startsWith(PREFIXO_ACESSO)) { auditarNegadaComFreio({ userId: 'desktop-aparelho' }, 'desktop.escopo', 403); return erroDoDesktop(res, 403, 'escopo-negado'); }
+    const auth = apl().autenticarAparelho(req);
+    if (!auth.ok) { recordAuthFail(chave); return erroDoDesktop(res, 401, 'aparelho-nao-autorizado'); }
+    const dono = buildContext({ platform: 'desktop', userId: auth.principal.userId, isDM: true });
+    if (dono.role !== 'OWNER') return erroDoDesktop(res, 401, 'aparelho-nao-autorizado');
+    // O ctx do aparelho: o dono, com canal e principal definidos AQUI pelo servidor (nada do corpo decide quem é a pessoa nem o canal).
+    const ctx = Object.freeze({ ...dono, principal: Object.freeze({ ...auth.principal }), canal: 'desktop:owner' });
+    if (rateLimited(`desktop:${auth.principal.aparelhoId}`, 'other')) return erroDoDesktop(res, 429, 'muitas-requisicoes');
+    if (barradaPelaPolitica(ctx)) return;
+
+    if (route === 'POST /v1/desktop/sair') {
+      apl().sair(auth.principal.aparelhoId);
+      return send(res, 200, { ok: true });
+    }
+    // S2: despachar as rotas de chat e telas aqui (já autenticado com token de aparelho; `ctx.principal` e `ctx.canal` vêm do servidor).
+    // Devolva true se tratou (a resposta já foi escrita). `send(res, status, corpo)` e `readJson(req)` seguem no escopo; erros no formato { error: { code, message } }.
+    if (rotasDoDesktop && await rotasDoDesktop({ req, res, url, route, ctx, send, readJson })) return;
+    return erroDoDesktop(res, 404, 'rota-nao-encontrada');
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -663,6 +740,19 @@ export function createApiServer({
         return send(res, 200, { token: s.token, expiresAt: s.expiresAt, userId: panel.userId });
       }
 
+      // Yui Desktop v1: tudo em /v1/desktop/* só existe com YUI_DESKTOP=ativo (404 antes mesmo da autenticação). O token de APARELHO (ydk_a_) só vale
+      // em /v1/desktop/* (menos autorizar e autorizacao, que seguem com o token do guarda, e aparelhos, que é do dono): fora disso, 403 escopo-negado.
+      const ehDoDesktop = url.pathname.startsWith('/v1/desktop/');
+      const ehDoGuarda = route === 'POST /v1/desktop/autorizar' || url.pathname.startsWith('/v1/desktop/autorizacao/');
+      const ehDoDono = /^\/v1\/desktop\/aparelhos(\/[^/]{1,64})?$/.test(url.pathname);
+      const bearerBruto = bearerOf(req);
+      if (ehDoDesktop && !desktop.ligado()) return ehDoGuarda ? send(res, 404, { error: 'rota não encontrada' }) : erroDoDesktop(res, 404, 'desktop-desligado');
+      if (bearerBruto?.startsWith(PREFIXO_ACESSO) && (!ehDoDesktop || ehDoGuarda || ehDoDono)) {
+        auditarNegadaComFreio({ userId: 'desktop-aparelho' }, 'desktop.escopo', 403);
+        return erroDoDesktop(res, 403, 'escopo-negado');
+      }
+      if (ehDoDesktop && !ehDoGuarda && !ehDoDono) return await rotaDoAparelho(req, res, url, route, bearerBruto);
+
       // Yui Desktop (PoC): desligado (YUI_DESKTOP=off, padrão), a rota nem existe (404), antes mesmo da autenticação.
       const idDaAutorizacao = /^GET \/v1\/desktop\/autorizacao\/([0-9a-f-]{36})$/i.exec(route)?.[1] ?? null;
       if ((route === 'POST /v1/desktop/autorizar' || idDaAutorizacao || route.startsWith('GET /v1/desktop/autorizacao/')) && !desktop.ligado()) return send(res, 404, { error: 'rota não encontrada' });
@@ -710,6 +800,22 @@ export function createApiServer({
         }
         const e = desktop.consultarAutorizacao?.(ctx, idDaAutorizacao);
         return e ? send(res, 200, { id: e.id, estado: e.estado, expiraEm: e.expiraEm }) : send(res, 404, { estado: 'inexistente' });
+      }
+
+      // Yui Desktop v1: os aparelhos do dono (a sessão do painel ou o token estático do dono; o token de aparelho nem chega aqui).
+      if (ehDoDono) {
+        if (ctx.role !== 'OWNER') {
+          auditarNegadaComFreio(ctx, 'desktop.aparelhos', 403);
+          return erroDoDesktop(res, 403, 'escopo-negado');
+        }
+        if (route === 'GET /v1/desktop/aparelhos') return send(res, 200, apl().listar());
+        const idDoAparelho = /^DELETE \/v1\/desktop\/aparelhos\/([^/]{1,64})$/.exec(route)?.[1] ?? null;
+        if (idDoAparelho) {
+          if (!apl().listar().some((a) => a.id === idDoAparelho)) return send(res, 404, { error: { code: 'aparelho-nao-encontrado', message: 'Não achei esse aparelho.' } });
+          apl().revogar(idDoAparelho, 'dono');
+          return send(res, 200, { ok: true, id: idDoAparelho });
+        }
+        return erroDoDesktop(res, 404, 'rota-nao-encontrada');
       }
 
       if (route === 'GET /v1/me') {

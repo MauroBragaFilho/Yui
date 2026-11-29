@@ -52,6 +52,7 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
   let aviso = avisar;
   let aguardando = null; // { ticketId, canal, codigo }: a ÚNICA que uma resposta COM o código responde
   const trocados = []; // códigos de pedidos substituídos (recusados): responder com eles não aprova nada
+  const respostas = new Set(); // ganchos que também respondem na DM do dono (core/desktop/aparelhos.js: "sim 123456" do pareamento e "meus aparelhos do desktop")
 
   const recusar = (id, motivo = null) => { try { am().decide(id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: motivo }); } catch { /* já decidida ou expirada */ } };
 
@@ -111,6 +112,9 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
    */
   function responder({ texto, canal, ehDono = false } = {}) {
     if (!ehDono || canal !== CANAL_DA_APROVACAO) return { handled: false };
+    for (const gancho of respostas) {
+      try { const r = gancho({ texto, canal, ehDono }); if (r?.handled) return r; } catch { /* um gancho com defeito nunca derruba a aprovação do Desktop */ }
+    }
     const m = RE_COM_CODIGO.exec(norm(texto));
     if (!m) return { handled: false };
     const palavra = m[1].trim();
@@ -137,7 +141,14 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     return { handled: true, decisao: 'negada', text: `Não entendi como aprovação, então NEGUEI o pedido ${codigo} do Desktop. Para aprovar, responda só "sim" + o código quando ele pedir de novo.` };
   }
 
-  return { abrir, estado, conferir, responder, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };
+  /** DM ao dono (o mesmo aviso do "ask"). false = sem canal de aviso. */
+  const avisarDono = async (texto) => {
+    if (typeof aviso !== 'function') return false;
+    await aviso(texto);
+    return true;
+  };
+
+  return { abrir, estado, conferir, responder, avisarDono, registrarResposta: (fn) => { if (typeof fn === 'function') respostas.add(fn); }, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };
 }
 
 let compartilhado = null;

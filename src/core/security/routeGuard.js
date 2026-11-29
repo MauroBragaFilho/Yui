@@ -61,6 +61,12 @@ const ROUTES = [
   // O rádio completo (item 10: iniciar, pular, tocar e escolher) usa o MESMO POST /v1/admin/radio/:guildId de sempre (radio.play_control, acima).
   ['POST', /^\/v1\/admin\/gta\/republicar$/, 'admin.gta_republish'],
   ['POST', /^\/v1\/admin\/morning\/send$/, 'admin.reminders_edit'],
+  // Yui Desktop v1 (aparelho e token): parear, renovar e sair são avaliados pelo server.js; listar e revogar passam pelo mesmo guarda do painel
+  ['POST', /^\/v1\/desktop\/parear$/, 'desktop.parear'],
+  ['POST', /^\/v1\/desktop\/token$/, 'desktop.renovar'],
+  ['POST', /^\/v1\/desktop\/sair$/, 'desktop.sair'],
+  ['GET', /^\/v1\/desktop\/aparelhos$/, 'desktop.aparelhos_listar'],
+  ['DELETE', /^\/v1\/desktop\/aparelhos\/[\w-]{1,64}$/, 'desktop.aparelhos_revogar'],
   ['POST', /^\/v1\/admin\/ai\/(keys|providers\/[\w-]+|custom(\/[\w-]+\/(keys|options))?)$/, 'admin.ai_configure'],
   ['PUT', /^\/v1\/admin\/ai\/cloudflare$/, 'admin.ai_configure'],
   ['DELETE', /^\/v1\/admin\/ai\/(keys\/[\w-]+\/\d+|custom\/[\w-]+)$/, 'admin.ai_configure'],

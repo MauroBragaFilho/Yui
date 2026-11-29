@@ -23,6 +23,7 @@ import { imagensDoApp } from '../imagemDoApp.js';
 import { POLICY_STATES } from '../permissions.js';
 import { logger as defaultLogger } from '../../utils/logger.js';
 import { modoFaseD } from '../orquestracao/modoFaseD.js';
+import { aparelhosDoDesktop } from '../desktop/aparelhos.js';
 
 export const FALHA_LEMBRETES = 'Não consegui mexer nos lembretes agora. Confira com "meus lembretes" e tente de novo daqui a pouco.';
 export const FALHA_LISTAS = 'Não consegui mexer nas listas agora. Confira a lista e tente de novo daqui a pouco.';
@@ -50,6 +51,15 @@ export async function preRotaDoApp({ ctx, message, histories }, {
   const apagarPendente = hasForgetAllPending(chaveDoApp(userId));
   clearForgetAllPending(chaveDoApp(userId));
 
+  // Yui Desktop v1 (YUI_DESKTOP=ativo): "meus aparelhos do desktop" e "revoga o aparelho X". Só listar e revogar: APROVAR um pareamento ("sim 123456") nunca vale aqui, só pela DM.
+  if (String(env.YUI_DESKTOP ?? 'off').trim().toLowerCase() === 'ativo') {
+    try {
+      const a = aparelhosDoDesktop().comando({ texto: message });
+      if (a.handled) return { kind: 'desktop.aparelhos', reply: a.text };
+    } catch (err) {
+      return falha('desktop.aparelhos', err, 'Não consegui mexer nos aparelhos do desktop agora. Tente de novo daqui a pouco.');
+    }
+  }
   const cont = await rotearContinuidade({ text: message, ctx, interfaceId: 'app', memory, enabled: isMemoryEnabled(), env });
   if (cont.handled) {
     return { kind: `continuidade.${cont.kind}`, reply: cont.text };

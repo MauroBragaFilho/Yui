@@ -144,6 +144,15 @@ const ROWS = [
   ['desktop.mcp', false, 'SSDDD', true],
   ['desktop.subagente', false, 'SSDDD', true],
   ['desktop.bash', true, 'CDDDD', true],
+  // Yui Desktop v1, aparelho e token (contrato DESKTOP_API_V1.md, seção 1; parecer da Liz de 29/11/2026). NENHUMA tem `modifies`: o somente leitura da Yui protege o
+  // servidor dela, e estas ações são o dono usando (ou desligando) o PRÓPRIO desktop; travar o pareamento, a renovação ou a revogação em somente leitura deixaria o
+  // dono sem como entrar ou, pior, sem como expulsar um aparelho. Pedir o pareamento e renovar não têm papel (quem chama ainda não tem token; valem pelo código aprovado
+  // na DM e pelo token de renovação), por isso 'A' em todas as colunas; o efeito só acontece depois do "sim CÓDIGO" do dono. Sair e listar/revogar são do dono.
+  ['desktop.parear', false, 'AAAAA', true],
+  ['desktop.renovar', false, 'AAAAA', true],
+  ['desktop.sair', false, 'AADDD', true],
+  ['desktop.aparelhos_listar', false, 'AAADD', true],
+  ['desktop.aparelhos_revogar', false, 'AAADD', true],
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {
