@@ -4,7 +4,7 @@ import { ApiError, type GoogleView, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { ChaveDaDm } from '../components/ChaveDaDm.tsx';
 import { TEXTOS_DA_CHAVE, erroDaChave, textoDaChaveEnviada } from '../confirmacaoLogic.ts';
-import { Button, Card, FieldLabel } from '../components/ui.tsx';
+import { AvisoDeResultado, Button, Card, FieldLabel } from '../components/ui.tsx';
 import type { TomDaConta } from '../contasLogic.ts';
 import {
   ENDERECO_DO_RETORNO, INSTRUCOES_DA_REAUTORIZACAO, TEXTO_GMAIL_NO_SCRIPT, confirmacaoDeInicio, podeReautorizar, resultadoDoInicio, resultadoDoRetorno, validarEnderecoColado,
@@ -153,7 +153,7 @@ export function ReautorizarGoogle({ client }: { client: YuiClient }) {
           <Button testID="google-enviar" label="Concluir a reautorização" compact onPress={enviar} loading={enviando === 'retorno'} disabled={enviando !== null || !endereco.trim()} />
         </View>
       ) : null}
-      {resposta ? <Text accessibilityRole="alert" testID="google-resultado" style={[styles.resposta, { color: COR[resposta.tom] }]}>{resposta.texto}</Text> : null}
+      <AvisoDeResultado testID="google-resultado" aviso={resposta ? { tipo: resposta.tom === 'ok' || resposta.tom === 'neutro' ? 'ok' : 'erro', texto: resposta.texto } : null} />
     </Card>
   );
 }

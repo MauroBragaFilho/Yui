@@ -242,6 +242,28 @@ export function StateView({
 }
 
 /**
+ * Aviso de resultado de uma ação (etapa 1 do painel v2, parecer da Liz): ícone + texto (não só a cor), anunciado pelo leitor de tela
+ * (região "polite"; erro como alerta). Sucesso some sozinho (useAviso); erro fica.
+ */
+export function AvisoDeResultado({ aviso, testID }: { aviso: { tipo: 'ok' | 'erro'; texto: string } | null | undefined; testID?: string }) {
+  const erro = aviso?.tipo === 'erro';
+  const cor = erro ? colors.danger : colors.success;
+  // O contêiner da região viva fica sempre montado (vazio, sem altura): leitor de tela só anuncia mudança numa região que já existia.
+  return (
+    <View
+      testID={testID}
+      accessibilityRole={erro ? 'alert' : undefined}
+      accessibilityLiveRegion={erro ? 'assertive' : 'polite'}
+      {...(Platform.OS === 'web' ? ({ 'aria-live': erro ? 'assertive' : 'polite', role: erro ? 'alert' : 'status' } as any) : null)}
+      style={aviso ? { flexDirection: 'row', alignItems: 'flex-start', gap: 6 } : undefined}
+    >
+      {aviso ? <Icon name={erro ? 'error' : 'check_circle'} size={16} color={cor} /> : null}
+      {aviso ? <Text style={{ color: cor, fontSize: 13, lineHeight: 18, flexShrink: 1 }}>{erro ? 'Erro: ' : ''}{aviso.texto}</Text> : null}
+    </View>
+  );
+}
+
+/**
  * Chip de seleção (seções do painel, modos de entrada, valores de um ajuste).
  * `loading`: este chip está gravando (mostra o indicador e não aceita toque). `disabled`: outro pedido está em andamento.
  * `repetir={false}`: tocar no chip já marcado não faz nada (para chips que GRAVAM um valor: evita mandar o mesmo valor de novo).

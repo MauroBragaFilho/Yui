@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AdminOverview, type GatewayStatus, type GoogleView, type LiveView, type Me, type RadioSession, type ReminderView, type YuiClient } from '../api/client.ts';
-import { Badge, Button, Card, Icon, PageHeader, SectionHeading, StateView, type TabKey } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Icon, PageHeader, SectionHeading, StateView, type TabKey } from '../components/ui.tsx';
 import { buildAlerts, chartBars, estadoDoNivel, estadoDosAlertas, rotuloDosAlertas, formatUptime, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, piorNivel, relativeTime, textoDosLimites, resumoDaVoz, resumoDasRespostas, RESPOSTAS_PARA_GRAFICO, systemSummary, type DiagnosticoResumo, type Level } from '../overviewLogic.ts';
 import { groupReminders, summarizeReminders } from '../remindersLogic.ts';
 import { cartaoDaLive, fraseDoResumoDoDia, type TomDaConta } from '../contasLogic.ts';
@@ -262,7 +262,7 @@ export function OverviewScreen({ client, onNavigate }: Props) {
                 <Shortcut testID="go-reminders" icon="alarm" label="Abrir lembretes" onPress={() => onNavigate('reminders')} />
                 <Shortcut testID="morning-now" icon="wb_sunny" label={ocupado === 'morning' ? 'Enviando o resumo…' : 'Enviar o resumo do dia agora'} disabled={ocupado !== null} onPress={() => rodar('morning', async () => { try { await client.reminders.morningSend(); avisoOk('Resumo enviado por mensagem privada.'); } catch (e) { avisoErro(errText(e)); } })} />
               </View>
-              {morningAviso ? <Text testID="morning-msg" style={[styles.hint, morningAviso.tipo === 'erro' ? styles.error : null]}>{morningAviso.texto}</Text> : null}
+              <AvisoDeResultado testID="morning-msg" aviso={morningAviso} />
               <Text testID="overview-resumo-google" style={styles.hint}>{fraseDoResumoDoDia(google)}</Text>
             </Card>
 

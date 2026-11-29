@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AcaoDeTarefa, type ObjetivoView, type TarefasResult, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useOcupado } from '../components/ocupado.ts';
-import { Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
 import { colors, spacing } from '../theme.ts';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Algo deu errado.');
@@ -60,7 +60,7 @@ export function Tarefas({ client }: { client: YuiClient }) {
       </Text>
       {loading && !data ? <StateView kind="loading" /> : null}
       {error ? <StateView kind="error" testID="admin-error" message={error} onRetry={reload} /> : null}
-      {msg ? <Text testID="tarefas-msg" style={msg.ok ? styles.ok : styles.error}>{msg.texto}</Text> : null}
+      <AvisoDeResultado testID="tarefas-msg" aviso={msg ? { tipo: msg.ok ? 'ok' : 'erro', texto: msg.texto } : null} />
       {data && !data.ligado ? (
         <Card style={styles.card}>
           <Badge label="Desligadas" color={colors.muted} />

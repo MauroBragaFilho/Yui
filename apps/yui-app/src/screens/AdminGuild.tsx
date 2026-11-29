@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { ApiError, type AdminGuildDetail, type ChannelRef, type GuildChannelType, type YoutubeLiveMode, type YuiClient } from '../api/client.ts';
 import { ChannelPicker } from '../components/ChannelPicker.tsx';
 import { confirmAction } from '../components/confirm.ts';
-import { Button, Chip } from '../components/ui.tsx';
+import { AvisoDeResultado, Button, Chip } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 import { GuildExtras, type Secao } from './AdminGuildExtras.tsx';
 
@@ -253,7 +253,7 @@ export function GuildEditor({ client, data, reload, onTosChange }: { client: Yui
         <Button testID="tw-add" label="Seguir um streamer da Twitch" variant="ghost" onPress={() => setOpen('twitch')} style={styles.smallBtn} />
       )}
 
-      {msg ? <Text style={msg.ok ? styles.ok : styles.error}>{msg.text}</Text> : null}
+      <AvisoDeResultado aviso={msg ? { tipo: msg.ok ? 'ok' : 'erro', texto: msg.text } : null} />
       </View>
     </View>
   );

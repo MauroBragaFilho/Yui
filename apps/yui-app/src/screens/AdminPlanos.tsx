@@ -5,7 +5,7 @@ import { confirmAction } from '../components/confirm.ts';
 import { ChaveDaDm } from '../components/ChaveDaDm.tsx';
 import { TEXTOS_DA_CHAVE, erroDaChave, textoDaChaveEnviada } from '../confirmacaoLogic.ts';
 import { rotuloDoValor } from '../valoresLogic.ts';
-import { Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
 import {
   avisoDosPlanos,
   confirmacaoDeAprovacao,
@@ -166,7 +166,7 @@ export function PlanosEAvisos({ client }: { client: YuiClient }) {
     if (!aprovar) {
       confirmAction(
         `Recusar o plano ${p.id.slice(0, 12)}?`,
-        'A Yui não vai executar este plano. Se quiser, é preciso pedir outro na DM.',
+        'A Yui não executará este plano.',
         () => { setChave(null); enviarDecisao(p, false); },
         'Recusar',
       );
@@ -193,7 +193,7 @@ export function PlanosEAvisos({ client }: { client: YuiClient }) {
       {loading && !planos && !erroPlanos ? <StateView kind="loading" /> : null}
       {erroPlanos ? <StateView kind="error" testID="planos-erro" message={erroPlanos} onRetry={reload} /> : null}
       {aviso ? <Text testID="planos-aviso" style={styles.hint}>{aviso}</Text> : null}
-      {resposta ? <Text testID="planos-resposta" style={[styles.resposta, { color: COR[resposta.tom] }]}>{resposta.texto}</Text> : null}
+      <AvisoDeResultado testID="planos-resposta" aviso={resposta ? { tipo: resposta.tom === 'ok' || resposta.tom === 'neutro' ? 'ok' : 'erro', texto: resposta.texto } : null} />
       {planos && planos.planos.length === 0 ? (
         <StateView testID="planos-vazio" kind="empty" title="Nenhum plano." message={'Na sua DM, diga por exemplo: "monta um plano: o que tenho hoje e o que chegou na biblioteca".'} />
       ) : null}

@@ -15,7 +15,7 @@ import {
 } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useOcupado } from '../components/ocupado.ts';
-import { Badge, Button, Card, Chip, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, SectionHeading, StateView } from '../components/ui.tsx';
 import {
   TEXTO_BUSCA_INVALIDA, buscaValida, canaisParaEscolher, linhasDaFila, podeIniciar, podePular, rotuloDaFaixa, servidoresParaIniciar, textoDoResultado,
 } from '../radioLogic.ts';
@@ -91,8 +91,8 @@ function Tocar({ client, guildId, onDone }: { client: YuiClient; guildId: string
         <Button testID={`radio-tocar-${guildId}`} label="Tocar" onPress={tocar} loading={busy} style={styles.smallBtn} />
       </View>
       {opcoes ? <OpcoesDaBusca opcoes={opcoes} busy={busy} testID={`radio-opcao-${guildId}`} onEscolher={(i) => rodar(() => client.admin.radioEscolher(guildId, i))} /> : null}
-      {info ? <Text style={styles.ok}>{info}</Text> : null}
-      {erro ? <Text style={styles.error}>{erro}</Text> : null}
+      <AvisoDeResultado aviso={info ? { tipo: 'ok', texto: info } : null} />
+      <AvisoDeResultado aviso={erro ? { tipo: 'erro', texto: erro } : null} />
     </View>
   );
 }
@@ -170,18 +170,18 @@ function SessionCard({ s, client, reload }: { s: RadioSession; client: YuiClient
           label="Tirar da call"
           variant="dangerOutline"
           onPress={() => confirmAction(
-            `Tirar a Yui da call em ${s.guildName ?? `servidor ${s.guildId}`}?`,
-            'Encerra o rádio neste servidor: a Yui sai da call e a fila é perdida.',
+            `Retirar a Yui da call em ${s.guildName ?? `servidor ${s.guildId}`}?`,
+            'O rádio será encerrado e a fila atual será perdida.',
             () => act('leave'),
-            'Tirar da call',
+            'Retirar',
           )}
           loading={ocupado === 'leave'}
           disabled={ocupado !== null}
           style={styles.smallBtn}
         />
       </View>
-      {info ? <Text style={styles.ok}>{info}</Text> : null}
-      {msg ? <Text style={styles.error}>{msg}</Text> : null}
+      <AvisoDeResultado aviso={info ? { tipo: 'ok', texto: info } : null} />
+      <AvisoDeResultado aviso={msg ? { tipo: 'erro', texto: msg } : null} />
       <Tocar client={client} guildId={s.guildId} onDone={reload} />
     </Card>
   );
@@ -302,8 +302,8 @@ function IniciarRadio({ client, sessions, onStarted }: { client: YuiClient; sess
         </>
       ) : null}
       {opcoes ? <OpcoesDaBusca opcoes={opcoes} busy={busy} testID="radio-iniciar-opcao" onEscolher={escolher} /> : null}
-      {info ? <Text style={styles.ok}>{info}</Text> : null}
-      {erro ? <Text style={styles.error}>{erro}</Text> : null}
+      <AvisoDeResultado aviso={info ? { tipo: 'ok', texto: info } : null} />
+      <AvisoDeResultado aviso={erro ? { tipo: 'erro', texto: erro } : null} />
     </Card>
   );
 }

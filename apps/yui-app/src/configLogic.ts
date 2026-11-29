@@ -30,23 +30,30 @@ export function filtrarAjustes<T extends Ajuste>(itens: T[], grupo: string | nul
  */
 export type Pergunta = { titulo: string; texto: string; sim: string };
 
-const ALVO_DO_BLOQUEIO: Record<string, string> = { user: 'o usuário', guild: 'o servidor', channel: 'o canal' };
+const ALVO_DO_BLOQUEIO: Record<string, string> = { user: 'usuário', guild: 'servidor', channel: 'canal' };
+// O que o bloqueio faz de verdade (banHandler.checkBan): usuário = ignorado em todo lugar; servidor/canal = a Yui não atende ninguém ali.
+const EFEITO_DO_BLOQUEIO: Record<string, string> = {
+  user: 'Ele perde o acesso às funções da Yui.',
+  guild: 'A Yui deixa de atender comandos e conversas neste servidor.',
+  channel: 'A Yui deixa de atender comandos e conversas neste canal.',
+};
 
 export function perguntaDoBloqueio(tipo: string, id: string): Pergunta {
-  const alvo = ALVO_DO_BLOQUEIO[tipo] ?? 'o alvo';
+  const alvo = ALVO_DO_BLOQUEIO[tipo] ?? 'alvo';
   return {
-    titulo: `Bloquear o ID ${id}?`,
-    texto: `A Yui passa a ignorar ${alvo} com este ID, em qualquer lugar onde ela esteja. Dá para remover o bloqueio depois, na lista abaixo.`,
+    titulo: `Bloquear o ${alvo} ${id}?`,
+    texto: EFEITO_DO_BLOQUEIO[tipo] ?? 'A Yui deixa de atender este alvo.',
     sim: 'Bloquear',
   };
 }
 
 export function perguntaDeApagarLembranca(id: number | string, userId: string): Pergunta {
-  return { titulo: 'Apagar esta lembrança?', texto: `A lembrança #${id} do ID ${userId} será apagada e não dá para desfazer.`, sim: 'Apagar' };
+  return { titulo: 'Apagar esta lembrança?', texto: 'Esta ação não pode ser desfeita.', sim: 'Apagar' };
 }
 
 export function perguntaDeApagarTudo(userId: string, nome?: string | null, quantidade?: number): Pergunta {
-  const quem = nome ? `${nome} (ID ${userId})` : `o ID ${userId}`;
-  const qtd = typeof quantidade === 'number' ? `As ${quantidade} lembrança(s) de ${quem}` : `Toda a memória de ${quem}`;
-  return { titulo: `Apagar toda a memória de ${nome || `ID ${userId}`}?`, texto: `${qtd} serão apagadas e não dá para desfazer.`, sim: 'Apagar tudo' };
+  // A ação apaga só a memória da pessoa (memories e memory_users); por isso o texto diz "lembranças", não "dados".
+  const quem = nome ? `${nome} (${userId})` : `o ID ${userId}`;
+  const qtd = typeof quantidade === 'number' ? `Serão apagadas ${quantidade} ${quantidade === 1 ? 'lembrança' : 'lembranças'}.` : 'Serão apagadas todas as lembranças desta pessoa.';
+  return { titulo: `Apagar todas as lembranças de ${quem}?`, texto: `${qtd} Esta ação não pode ser desfeita.`, sim: 'Apagar tudo' };
 }

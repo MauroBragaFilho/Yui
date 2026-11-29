@@ -18,7 +18,7 @@ import {
   type YuiClient,
 } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
-import { useAviso, useOcupado } from '../components/ocupado.ts';
+import { useAviso, useOcupado, type Aviso } from '../components/ocupado.ts';
 import { perguntaDeApagarLembranca, perguntaDeApagarTudo, perguntaDoBloqueio } from '../configLogic.ts';
 import { confirmacaoDeReinicio } from '../restartLogic.ts';
 import { avisoDeRecarga } from '../guildLogic.ts';
@@ -35,7 +35,7 @@ import { LiveDoYoutube } from './AdminLive.tsx';
 import { Gta } from './AdminGta.tsx';
 import { Continuidade, Listas, Skills } from './AdminTransparencia.tsx';
 import { ReautorizarGoogle } from './AdminGoogle.tsx';
-import { Badge, Button, Card, Chip, PageHeader, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, PageHeader, SectionHeading, StateView } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 
 type Props = { client: YuiClient };
@@ -155,16 +155,16 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 function DmCard({ client, limits }: Props & { limits?: AdminOverview['limits'] }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
   async function send() {
     setBusy(true);
     setMsg(null);
     try {
       await client.admin.sendDiscordDm(text.trim());
       setText('');
-      setMsg({ text: 'Mensagem enviada. Veja suas mensagens privadas no Discord.', ok: true });
+      setMsg({ tipo: 'ok', texto: 'Mensagem enviada. Veja suas mensagens privadas no Discord.' });
     } catch (e) {
-      setMsg({ text: errText(e), ok: false });
+      setMsg({ tipo: 'erro', texto: errText(e) });
     } finally {
       setBusy(false);
     }
@@ -175,14 +175,14 @@ function DmCard({ client, limits }: Props & { limits?: AdminOverview['limits'] }
       <Text style={styles.hint}>A Yui te manda uma mensagem privada (fora de servidores). Deixe em branco para enviar um teste.{limits ? ` Limite: ${limits.dmMax} a cada ${limits.dmWindowMinutes} minutos.` : ''}</Text>
       <TextInput testID="dm-text" style={styles.input} value={text} onChangeText={setText} placeholder="Mensagem (opcional)" placeholderTextColor={colors.muted} maxLength={1500} multiline />
       <Button testID="btn-dm" label="Enviar para o meu Discord" onPress={send} loading={busy} />
-      {msg ? <Text style={msg.ok ? { color: colors.success, fontSize: 13 } : styles.error}>{msg.text}</Text> : null}
+      <AvisoDeResultado aviso={msg} />
     </Card>
   );
 }
 
 function Geral({ client }: Props) {
   const { data, error, loading, reload } = useLoad<AdminOverview>(() => client.admin.overview());
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
 
   function restart() {
     // O texto diz a verdade sobre o que reinicia: com o cérebro separado são os DOIS (cérebro e bot); no processo único, a Yui inteira.
@@ -193,10 +193,10 @@ function Geral({ client }: Props) {
       async () => {
         try {
           const r = await client.admin.restart();
-          setMsg(r.message);
+          setMsg({ tipo: 'ok', texto: r.message });
         } catch (e) {
           // 503/409/504: o servidor diz que NADA foi reiniciado e por quê; a mensagem dele é mostrada como veio.
-          setMsg(errText(e));
+          setMsg({ tipo: 'erro', texto: errText(e) });
         }
       },
       c.sim
@@ -244,7 +244,7 @@ function Geral({ client }: Props) {
             <Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} />
             <Button testID="btn-restart" label="Reiniciar a Yui" variant="danger" onPress={restart} style={{ marginLeft: 'auto' }} />
           </View>
-          {msg ? <Text testID="restart-msg" style={styles.hint}>{msg}</Text> : null}
+          <AvisoDeResultado testID="restart-msg" aviso={msg} />
         </>
       ) : null}
     </View>
@@ -324,7 +324,7 @@ function Servidores({ client }: Props) {
   return (
     <View style={styles.section}>
       <Status loading={loading} error={error} />
-      {aviso ? <Text accessibilityRole="alert" style={aviso.tipo === 'ok' ? styles.ok : styles.error}>{aviso.texto}</Text> : null}
+      <AvisoDeResultado aviso={aviso} />
       {data?.length === 0 ? <Text style={styles.hint}>A Yui não está em nenhum servidor.</Text> : null}
       {data?.map((g) => (
         <Card key={g.id} style={styles.card}>
@@ -379,12 +379,15 @@ function Bans({ client }: Props) {
   const { ocupado, rodar } = useOcupado();
 
   function add() {
+    // Alvo, tipo e motivo são copiados no toque: a ação confirmada usa exatamente o que a pergunta mostrou.
     const alvo = id.trim();
-    const p = perguntaDoBloqueio(type, alvo);
+    const tipo = type;
+    const motivo = reason.trim();
+    const p = perguntaDoBloqueio(tipo, alvo);
     confirmAction(p.titulo, p.texto, () => rodar('ban', async () => {
       setErr(null);
       try {
-        await client.admin.addBan(type, alvo, reason.trim());
+        await client.admin.addBan(tipo, alvo, motivo);
         setId('');
         setReason('');
         await reload();
@@ -535,16 +538,16 @@ function Memoria({ client }: Props) {
 
 function Ia({ client, irParaConfig }: Props & { irParaConfig: () => void }) {
   const { data, error, loading, reload } = useLoad<GatewayStatus>(() => client.admin.gateway());
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
 
   function reset() {
     confirmAction('Zerar os descansos?', 'Todos os provedores voltam a ser tentados agora, mesmo os que estavam descansando por erro ou falta de crédito.', async () => {
       try {
         await client.admin.gatewayReset();
-        setMsg('Descansos zerados.');
+        setMsg({ tipo: 'ok', texto: 'Descansos zerados.' });
         await reload();
       } catch (e) {
-        setMsg(errText(e));
+        setMsg({ tipo: 'erro', texto: errText(e) });
       }
     }, 'Zerar');
   }
@@ -590,7 +593,7 @@ function Ia({ client, irParaConfig }: Props & { irParaConfig: () => void }) {
           ))}
           <Button label="Atualizar" variant="ghost" compact onPress={reload} />
           <Button testID="btn-gateway-reset" label="Zerar descansos" variant="ghost" compact onPress={reset} />
-          {msg ? <Text style={styles.hint}>{msg}</Text> : null}
+          <AvisoDeResultado aviso={msg} />
         </>
       ) : null}
     </View>

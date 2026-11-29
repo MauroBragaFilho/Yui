@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Platform, StyleSheet, Text, TextInput, View
 import { ApiError, type AiCustomProvider, type AiKeyHint, type AiOverview, type AiProvider, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useOcupado } from '../components/ocupado.ts';
-import { Badge, Button, Card, Chip } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 import { findOmniRoute, omniRouteUrl } from '../omniRouteUrl.ts';
 
@@ -157,7 +157,7 @@ function ProviderCard({ p, editable, client, reload }: { p: AiProvider; editable
           </Text>
         </Text>
       ) : null}
-      {msg ? <Text style={msg.ok ? styles.ok : styles.error}>{msg.text}</Text> : null}
+      <AvisoDeResultado aviso={msg ? { tipo: msg.ok ? 'ok' : 'erro', texto: msg.text } : null} />
     </Card>
   );
 }
@@ -174,7 +174,7 @@ function CustomCard({ c, editable, client, reload }: { c: AiCustomProvider; edit
     const permitir = c.anonymous;
     const aplicar = () => run(() => client.admin.aiCustomOptions(c.id, { anonymous: !c.anonymous }), permitir ? 'Agora recebe conversas pessoais.' : 'Não receberá mais conversas pessoais.', 'privado');
     if (!permitir) { aplicar(); return; }
-    confirmAction(`Permitir conversas pessoais em ${c.label}?`, `${c.label} passará a receber suas conversas pessoais e memória.`, aplicar, 'Permitir');
+    confirmAction(`Permitir conversas pessoais em ${c.label}?`, `${c.label} poderá atender conversas privadas: recebe o texto dessas conversas e as lembranças pessoais que a Yui usar para responder.`, aplicar, 'Permitir');
   }
 
   // Uma ação por vez no cartão: o toque durante outra ação é ignorado (sem ligar/desligar em dobro).
@@ -277,7 +277,7 @@ function CustomCard({ c, editable, client, reload }: { c: AiCustomProvider; edit
           </>
         ) : null}
       </View>
-      {msg ? <Text style={msg.ok ? styles.ok : styles.error}>{msg.text}</Text> : null}
+      <AvisoDeResultado aviso={msg ? { tipo: msg.ok ? 'ok' : 'erro', texto: msg.text } : null} />
     </Card>
   );
 }
@@ -307,16 +307,18 @@ function AddCustom({ data, client, reload }: { data: AiOverview; client: YuiClie
   }
 
   function add() {
-    if (anonymous) return enviar();
+    // O que vai para o servidor é copiado no toque: o que foi confirmado é o que é enviado.
+    const dados = { id: id.trim().toLowerCase(), label: label.trim(), baseUrl: baseUrl.trim(), models, key: key.trim() || undefined, first, anonymous };
+    if (anonymous) return enviar(dados);
     const nome = label.trim() || id.trim().toLowerCase() || 'O provedor';
-    confirmAction(`Adicionar ${nome}?`, `${nome} passará a receber suas conversas pessoais e memória.`, () => { void enviar(); }, 'Adicionar');
+    confirmAction(`Permitir conversas pessoais em ${nome}?`, `${nome} poderá atender conversas privadas: recebe o texto dessas conversas e as lembranças pessoais que a Yui usar para responder.`, () => { void enviar(dados); }, 'Adicionar');
   }
 
-  async function enviar() {
+  async function enviar(dados: Parameters<typeof client.admin.aiAddCustom>[0]) {
     setBusy(true);
     setMsg(null);
     try {
-      await client.admin.aiAddCustom({ id: id.trim().toLowerCase(), label: label.trim(), baseUrl: baseUrl.trim(), models, key: key.trim() || undefined, first, anonymous });
+      await client.admin.aiAddCustom(dados);
       setId(''); setLabel(''); setBaseUrl(''); setModels(''); setKey('');
       setOpen(false);
       await reload();
@@ -355,7 +357,7 @@ function AddCustom({ data, client, reload }: { data: AiOverview; client: YuiClie
       <Text style={styles.hint}>
         "Sem conversas pessoais" mantém suas conversas privadas (memória pessoal) fora deste provedor. Use para roteadores que repassam a serviços de terceiros, como o OmniRoute.
       </Text>
-      {msg ? <Text style={styles.error}>{msg.text}</Text> : null}
+      <AvisoDeResultado aviso={msg ? { tipo: 'erro', texto: msg.text } : null} />
       <View style={styles.formRow}>
         <Button testID="ai-custom-save" label="Adicionar" onPress={add} loading={busy} disabled={!id.trim() || !baseUrl.trim() || !models.trim()} style={{ flex: 1 }} />
         <Button label="Cancelar" variant="ghost" onPress={() => setOpen(false)} />

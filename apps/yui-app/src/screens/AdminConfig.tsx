@@ -6,7 +6,7 @@ import { useAviso, useOcupado } from '../components/ocupado.ts';
 import { campoDoAjuste, filtrarAjustes, gruposDosAjustes } from '../configLogic.ts';
 import { perguntaDoAjuste } from '../guildLogic.ts';
 import { rotuloDoValor } from '../valoresLogic.ts';
-import { Badge, Button, Card, Chip, FieldLabel, Icon, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, FieldLabel, Icon, SectionHeading, StateView } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Algo deu errado.');
@@ -142,7 +142,7 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
         </View>
       ) : null}
       {!campoTexto && !(editable && (item.tipo === 'bool' || item.tipo === 'enum')) ? voltar : null}
-      {aviso ? <Text accessibilityRole="alert" style={aviso.tipo === 'ok' ? styles.ok : styles.error}>{aviso.texto}</Text> : null}
+      <AvisoDeResultado aviso={aviso} />
     </Card>
   );
 }

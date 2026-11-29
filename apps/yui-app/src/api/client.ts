@@ -541,7 +541,7 @@ export function createClient(options: ClientOptions) {
       throw new ApiError(
         0,
         aborted
-          ? 'O servidor demorou demais para responder.'
+          ? 'O servidor demorou demais para responder. Se era uma ação, o resultado não foi confirmado: confira antes de repetir.'
           : 'Não foi possível conectar ao servidor. Verifique o endereço, o Tailscale e se o PC está ligado.'
       );
     } finally {

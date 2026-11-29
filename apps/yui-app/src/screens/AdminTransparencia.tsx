@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type ContinuidadeItem, type ContinuidadeView, type ListasView, type SkillsView, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
-import { Badge, Button, Card, Chip, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, Chip, SectionHeading, StateView } from '../components/ui.tsx';
 import {
   TEXTO_CONTINUIDADE_DESLIGADA, TEXTO_CONTINUIDADE_SEM_MEMORIA, TEXTO_CONTINUIDADE_VAZIA, TEXTO_LISTAS_DESLIGADAS, TEXTO_LISTAS_ILEGIVEIS, TEXTO_LISTAS_VAZIAS,
   confirmacaoDeApagar, filtrarContinuidade, motivoDaSkill, resumoDaContinuidade, resumoDasListas, textoDoFiltro, vistaDaLista, vistaDaSkill, vistaDoItem,
@@ -142,7 +142,7 @@ export function Continuidade({ client }: { client: YuiClient }) {
       <Text style={styles.hint}>O que você pediu para a Yui guardar como projeto ou decisão. Ela usa isso para lembrar do contexto nas conversas com você.</Text>
       {loading && !data ? <StateView kind="loading" /> : null}
       {error ? <StateView kind="error" testID="admin-error" message={error} onRetry={reload} /> : null}
-      {msg ? <Text testID="continuidade-msg" style={msg.ok ? styles.ok : styles.error}>{msg.texto}</Text> : null}
+      <AvisoDeResultado testID="continuidade-msg" aviso={msg ? { tipo: msg.ok ? 'ok' : 'erro', texto: msg.texto } : null} />
       {data && !data.memoria ? <Text testID="continuidade-sem-memoria" style={styles.warn}>{TEXTO_CONTINUIDADE_SEM_MEMORIA}</Text> : null}
       {data?.memoria && !data.ligado ? <Text style={styles.hint}>{TEXTO_CONTINUIDADE_DESLIGADA}</Text> : null}
       {data?.memoria && data.total > 0 ? (

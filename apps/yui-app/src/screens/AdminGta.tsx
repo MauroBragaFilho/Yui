@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type GtaAlvo, type GtaPublicacao, type GtaView, type TipoDoGta, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
-import { Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
 import {
   TEXTO_SEM_DIARIO, TEXTO_SEM_NOTICIA, TEXTO_SEM_SEMANAL, alvosDoTipo, avisoDeErros, confirmacaoDaRepublicacao, dataEHora, linhasDasFontes, ondeSaiu,
   resumoDaNoticia, resumoDoDiario, resumoDoSemanal, rotuloDoAlvo, semRepublicar, textoDaRepublicacao,
@@ -63,8 +63,8 @@ function Republicar({ client, tipo, view, onDone }: { client: YuiClient; tipo: T
       {aberto ? alvos.map((a) => (
         <Button key={a.servidorId} testID={`gta-republicar-${tipo}-${a.servidorId}`} label={rotuloDoAlvo(a)} variant="ghost" compact loading={busy === a.servidorId} disabled={busy !== null && busy !== a.servidorId} onPress={() => pedir(a)} />
       )) : null}
-      {info ? <Text style={styles.ok}>{info}</Text> : null}
-      {erro ? <Text accessibilityRole="alert" style={styles.warn}>{erro}</Text> : null}
+      <AvisoDeResultado aviso={info ? { tipo: 'ok', texto: info } : null} />
+      <AvisoDeResultado aviso={erro ? { tipo: 'erro', texto: erro } : null} />
     </View>
   );
 }

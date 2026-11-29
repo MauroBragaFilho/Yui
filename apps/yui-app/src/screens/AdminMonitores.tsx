@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type MonitorView, type MonitoresResult, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
-import { Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Card, SectionHeading, StateView } from '../components/ui.tsx';
 import {
   TEXTO_MONITORES_DESLIGADOS,
   confirmacaoDeCancelamento,
@@ -96,7 +96,7 @@ export function Monitores({ client }: { client: YuiClient }) {
       </Text>
       {loading && !data ? <StateView kind="loading" /> : null}
       {error ? <StateView kind="error" testID="admin-error" message={error} onRetry={reload} /> : null}
-      {msg ? <Text testID="monitores-msg" style={msg.ok ? styles.ok : styles.error}>{msg.texto}</Text> : null}
+      <AvisoDeResultado testID="monitores-msg" aviso={msg ? { tipo: msg.ok ? 'ok' : 'erro', texto: msg.texto } : null} />
       {data && !data.ligado ? (
         <Card style={styles.card}>
           <Badge label="Desligados" color={colors.muted} />

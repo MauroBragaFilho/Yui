@@ -101,7 +101,7 @@ export function ChatScreen({ client }: Props) {
   // Com mensagens na tela, pergunta antes de apagar o histórico; tela vazia não pergunta.
   function pedirNovaConversa() {
     if (messages.length === 0) { newConversation(); return; }
-    confirmAction('Começar uma nova conversa?', 'O histórico desta conversa some deste aparelho.', () => { newConversation(); }, 'Começar');
+    confirmAction('Iniciar uma nova conversa?', 'O histórico desta conversa será removido deste aparelho. As memórias da Yui e os registros do servidor não são apagados.', () => { newConversation(); }, 'Iniciar');
   }
 
   const suggestions = ['O que você lembra sobre mim?', 'Como está o meu computador?', 'Me ajuda a organizar o meu dia'];

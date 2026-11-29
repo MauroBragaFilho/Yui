@@ -4,7 +4,7 @@ import { ApiError, type AdminGuildDetail, type ChannelConfig, type ChatterChange
 import { ChannelPicker } from '../components/ChannelPicker.tsx';
 import { confirmAction } from '../components/confirm.ts';
 import { useAviso, useOcupado } from '../components/ocupado.ts';
-import { Badge, Button, Chip, FieldLabel, StateView } from '../components/ui.tsx';
+import { AvisoDeResultado, Badge, Button, Chip, FieldLabel, StateView } from '../components/ui.tsx';
 import {
   FREQUENCIAS, lerPorcentagem, mudancaDaPersona, perguntaDoAceite,
   resultadoDoAceite, resumoDosTermos, semEmoji, textoSemMarkdown, mudancaAoAlternarFalas,
@@ -56,7 +56,7 @@ function useAcao() {
   return { busy: ocupado !== null, msg, run };
 }
 
-const Aviso = ({ msg }: { msg: Msg }) => (msg ? <Text accessibilityRole="alert" style={msg.ok ? styles.ok : styles.error}>{msg.text}</Text> : null);
+const Aviso = ({ msg }: { msg: Msg }) => <AvisoDeResultado aviso={msg ? { tipo: msg.ok ? 'ok' : 'erro', texto: msg.text } : null} />;
 
 /** Interruptor em linha inteira (alvo de toque de pelo menos 44). `estado`: o texto ao lado (sem ele, "Ligado" ou "Desligado"). */
 function Interruptor({ label, hint, aviso, on, disabled, onPress, testID, estado }: {

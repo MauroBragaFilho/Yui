@@ -8,33 +8,37 @@ const fonte = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 test('bloquear: título com o ID, consequência e verbo no botão', () => {
   const p = perguntaDoBloqueio('user', '123');
-  assert.equal(p.titulo, 'Bloquear o ID 123?');
-  assert.match(p.texto, /ignorar o usuário/);
+  assert.equal(p.titulo, 'Bloquear o usuário 123?');
+  assert.equal(p.texto, 'Ele perde o acesso às funções da Yui.');
   assert.equal(p.sim, 'Bloquear');
-  assert.match(perguntaDoBloqueio('guild', '9').texto, /o servidor/);
+  assert.equal(perguntaDoBloqueio('guild', '9').titulo, 'Bloquear o servidor 9?');
+  assert.match(perguntaDoBloqueio('guild', '9').texto, /neste servidor/);
+  assert.equal(perguntaDoBloqueio('channel', '8').titulo, 'Bloquear o canal 8?');
+  assert.match(perguntaDoBloqueio('channel', '8').texto, /neste canal/);
 });
 
 test('apagar lembrança: avisa que não dá para desfazer', () => {
   const p = perguntaDeApagarLembranca(7, '55');
   assert.equal(p.titulo, 'Apagar esta lembrança?');
-  assert.match(p.texto, /#7/);
-  assert.match(p.texto, /não dá para desfazer/);
+  assert.equal(p.texto, 'Esta ação não pode ser desfeita.');
+  assert.equal(p.sim, 'Apagar');
 });
 
 test('apagar tudo: nome, ID, quantidade e consequência', () => {
   const p = perguntaDeApagarTudo('55', 'Ana', 3);
-  assert.match(p.titulo, /Ana/);
-  assert.match(p.texto, /3 lembrança\(s\) de Ana \(ID 55\)/);
-  assert.match(p.texto, /não dá para desfazer/);
+  assert.equal(p.titulo, 'Apagar todas as lembranças de Ana (55)?');
+  assert.equal(p.texto, 'Serão apagadas 3 lembranças. Esta ação não pode ser desfeita.');
+  assert.equal(p.sim, 'Apagar tudo');
   const s = perguntaDeApagarTudo('55');
   assert.match(s.titulo, /ID 55/);
-  assert.match(s.texto, /ID 55/);
+  assert.match(s.texto, /todas as lembranças/);
 });
 
 test('AdminScreen: bans confirmam, memória apaga em vermelho, AutoMod usa o Chip do ui', () => {
   const s = fonte('../src/screens/AdminScreen.tsx');
-  assert.match(s, /perguntaDoBloqueio\(type, alvo\)/);
+  assert.match(s, /perguntaDoBloqueio\(tipo, alvo\)/);
   assert.match(s, /rodar\('ban'/);
+  assert.match(s, /addBan\(tipo, alvo, motivo\)/, 'a ação usa o alvo copiado no toque');
   assert.match(s, /label="Apagar" variant="dangerOutline"/);
   assert.match(s, /perguntaDeApagarLembranca/);
   assert.match(s, /perguntaDeApagarTudo/);
