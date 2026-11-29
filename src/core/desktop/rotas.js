@@ -23,6 +23,7 @@ import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
+import { aoEsquecerTudo } from './gancho.js';
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
 export const CANAL_DESKTOP = 'desktop:owner';
@@ -109,6 +110,8 @@ export function criarFioDoDesktop({ max = MAX_TURNOS_NO_FIO } = {}) {
 const fioPadrao = criarFioDoDesktop();
 /** "Esquecer tudo" (e os testes) apagam o fio do desktop. */
 export const esquecerFioDoDesktop = () => fioPadrao.esquecer();
+// O "esquecer tudo" da memória pessoal do dono (forgetUserContext: DM, painel, /v1/memory) também chama esquecerFioDoDesktop().
+aoEsquecerTudo((userId) => { if (userId && userId === String(process.env.YUI_OWNER_ID ?? '')) esquecerFioDoDesktop(); });
 
 // ───────────────────────── dependências (injetáveis) ─────────────────────────
 
@@ -289,13 +292,14 @@ async function planosAguardando(ctx, d) {
 async function lerParaOResumo(ctx, d) {
   const agora = d.agora().getTime();
   if (d.cache.valor && agora - d.cache.em < VALIDADE_DAS_LEITURAS_MS) return d.cache.valor;
-  const [overview, gateway, diagnostico, planos] = await Promise.all([
+  const [overview, gateway, diagnostico, google, planos] = await Promise.all([
     comPrazo(d.admin?.overview?.(ctx), PRAZO_DA_LEITURA_MS),
     comPrazo(d.admin?.gateway?.(ctx), PRAZO_DA_LEITURA_MS),
     comPrazo(d.admin?.diagnostico?.(ctx), PRAZO_DA_LEITURA_MS),
+    comPrazo(d.admin?.google?.(ctx), PRAZO_DA_LEITURA_MS),
     comPrazo(planosAguardando(ctx, d), PRAZO_DA_LEITURA_MS),
   ]);
-  const lidas = { overview, gateway, diagnostico, planos };
+  const lidas = { overview, gateway, diagnostico, google, planos };
   // leitura que não chegou no prazo não fica guardada (a próxima chamada tenta de novo)
   if (overview) { d.cache.valor = lidas; d.cache.em = agora; }
   return lidas;
@@ -311,7 +315,7 @@ async function resumo(ctx, res, d) {
   let guarda = { decisoesHoje: 0, negadasHoje: 0 };
   try { guarda = contarDecisoesDeHoje(textoDoRegistroDaGuarda(d), { agora, chaveDoDia: (data) => chaveDoDia(data, fusoDoDono(d.env)) }); } catch { /* sem registro: zero */ }
   const corpo = montarResumo({
-    overview: lidas.overview, gateway: lidas.gateway, diagnostico: lidas.diagnostico, lembretes: lembretes.filter((r) => Date.parse(r.at) >= agora.getTime() - 60_000),
+    overview: lidas.overview, gateway: lidas.gateway, diagnostico: lidas.diagnostico, google: lidas.google, lembretes: lembretes.filter((r) => Date.parse(r.at) >= agora.getTime() - 60_000),
     autorizacoesDesktop: pendentesDoDesktop, planos: Array.isArray(lidas.planos) ? lidas.planos.length : 0, guarda, versao: versaoCurta(d), agora,
   });
   auditar('desktop.resumo', ctx, { estado: corpo.yui.estado });

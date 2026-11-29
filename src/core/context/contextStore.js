@@ -25,6 +25,7 @@
 // VARIÁVEIS: YUI_CONTEXT_ENABLED, YUI_CONTEXT_SCOPE, YUI_CONTEXT_TTL_HOURS, YUI_CONTEXT_MAX_CHARS, YUI_CONTEXT_MAX_TURNS.
 import { apagarPlanosDe } from '../planos/store.js';
 import { apagarVinculoDe } from '../liveAmigos/porta.js';
+import { esquecerDoDesktop } from '../desktop/gancho.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -866,6 +867,7 @@ export function recordContextExchangeOnce(target, payload = {}) {
  */
 export async function forgetUserContext(userId) {
   if (!userId) return { scopes: 0, turns: 0 };
+  esquecerDoDesktop(userId); // o fio do Yui Desktop (na memória do processo da API) também some
   if (contextRemote) return contextRemote.forgetUser(String(userId)); // o cérebro é o dono dos arquivos (pode lançar: quem chama trata)
   apagarPlanosDe(userId); // planos com aprovação (sem arquivo, nada acontece)
   apagarVinculoDe(userId); // vínculo da live dos amigos (só onde o serviço mora; sem vínculo, nada acontece)

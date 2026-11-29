@@ -64,8 +64,46 @@ export function alertasDoDiagnostico(d) {
   return out;
 }
 
+/** Menos de 2 dias para os 7 do modo Testando: o painel avisa (o mesmo número de contasLogic.ts: AVISO_DE_VENCIMENTO_MS). */
+export const AVISO_DE_VENCIMENTO_MS = 2 * 86_400_000;
+
+/** "em 1 dia e 3 h", "em 5 h", "em 40 min" (a mesma frase do painel). */
+function faltam(ms) {
+  const min = Math.max(1, Math.round(ms / 60_000));
+  if (min < 60) return `em ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `em ${h} h`;
+  const d = Math.floor(h / 24);
+  const r = h % 24;
+  return `em ${d} dia${d === 1 ? '' : 's'}${r ? ` e ${r} h` : ''}`;
+}
+
+/**
+ * Os avisos do Google (GET /v1/admin/google, a mesma leitura do painel), portados de alertasDoGoogle (apps/yui-app/src/contasLogic.ts).
+ * Lista vazia = nada a avisar (desligado, sem leitura ou tudo certo).
+ */
+export function alertasDoGoogle(g, agora = new Date()) {
+  if (!g || typeof g !== 'object' || g.ligado !== true) return [];
+  if (g.motivoDeAutorizar === 'recusada') return [{ level: 'danger', text: 'O Google recusou a autorização guardada: a Agenda e as Tarefas pararam. Autorize de novo (scripts/google-autorizar.mjs).' }];
+  if (g.motivoDeAutorizar === 'sem-arquivo') return [{ level: 'danger', text: 'O Google está ligado, mas falta a autorização (rode scripts/google-autorizar.mjs).' }];
+  if (g.precisaAutorizar || !g.conectado) return [{ level: 'danger', text: 'O arquivo da autorização do Google não pôde ser lido: autorize de novo (scripts/google-autorizar.mjs).' }];
+  const out = [];
+  if (g.renovacaoFalhou) out.push({ level: 'warn', text: `A renovação do acesso ao Google falhou${g.ultimoErro?.codigo === 'rede' ? ' (rede)' : ''}. A Yui tenta de novo sozinha; se continuar, a Agenda para.` });
+  const vence = Date.parse(String(g.venceEm ?? ''));
+  if (!Number.isNaN(vence)) {
+    const resta = vence - agora.getTime();
+    const renovou = Date.parse(String(g.ultimaRenovacaoEm ?? ''));
+    if (resta <= 0) {
+      if (Number.isNaN(renovou) || renovou < vence) out.push({ level: 'danger', text: 'A autorização do Google passou dos 7 dias do modo Testando: se a Agenda parou, autorize de novo (scripts/google-autorizar.mjs).' });
+    } else if (resta < AVISO_DE_VENCIMENTO_MS) {
+      out.push({ level: 'warn', text: `A autorização do Google vence ${faltam(resta)} (modo Testando): renove com scripts/google-autorizar.mjs antes que a Agenda pare.` });
+    }
+  }
+  return out;
+}
+
 /** Os alertas, com o que a API mediu (a mesma ordem do painel). `level` interno: 'warn' | 'danger'. */
-export function montarAlertas({ discordOnline, aiOk, hostLevel, problemas = null, diagnostico = null }) {
+export function montarAlertas({ discordOnline, aiOk, hostLevel, problemas = null, diagnostico = null, google = null, agora = new Date() }) {
   const out = [];
   if (!discordOnline) out.push({ level: 'danger', text: 'O Discord está desconectado.' });
   if (aiOk === false) out.push({ level: 'danger', text: 'Nenhum provedor de IA está disponível.' });
@@ -78,6 +116,7 @@ export function montarAlertas({ discordOnline, aiOk, hostLevel, problemas = null
   if (n(problemas?.toolDenied)) out.push({ level: 'warn', text: `${plural(n(problemas.toolDenied), 'ferramenta negada', 'ferramentas negadas')} nas últimas 24 h.` });
   if (n(problemas?.alertFail)) out.push({ level: 'danger', text: `${plural(n(problemas.alertFail), 'aviso ao dono que não foi entregue', 'avisos ao dono que não foram entregues')} nas últimas 24 h.` });
   out.push(...alertasDoDiagnostico(diagnostico));
+  out.push(...alertasDoGoogle(google, agora));
   return out;
 }
 
@@ -111,6 +150,7 @@ const inteiro = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
  * @param {object|null} e.overview     GET /v1/admin/overview (discord, host.alerta, problems, uptimeSeconds) ou null (sem leitura)
  * @param {object|null} e.gateway      GET /v1/admin/gateway ou null
  * @param {object|null} e.diagnostico  GET /v1/admin/diagnostico ou null
+ * @param {object|null} e.google       GET /v1/admin/google (a vista do painel) ou null
  * @param {Array}       e.lembretes    lembretes do dono (do mais cedo ao mais tarde): { id, text, at }
  * @param {number}      e.autorizacoesDesktop  pedidos pendentes do autorizador do desktop
  * @param {number}      e.planos               planos aguardando a decisão do dono
@@ -118,12 +158,12 @@ const inteiro = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
  * @param {string|null} e.versao
  * @param {Date}        e.agora
  */
-export function montarResumo({ overview = null, gateway = null, diagnostico = null, lembretes = [], autorizacoesDesktop = 0, planos = 0, guarda = null, versao = null, agora = new Date() } = {}) {
+export function montarResumo({ overview = null, gateway = null, diagnostico = null, google = null, lembretes = [], autorizacoesDesktop = 0, planos = 0, guarda = null, versao = null, agora = new Date() } = {}) {
   const lido = overview && typeof overview === 'object';
   const discordOnline = lido ? overview.discord?.online === true : false;
   const aiOk = iaDisponivel(gateway);
   const hostLevel = lido ? piorNivel(nivelDoServidor(overview.host?.alerta?.nivelRam), nivelDoServidor(overview.host?.alerta?.nivelDisco)) : 'unknown';
-  const alertasInternos = lido ? montarAlertas({ discordOnline, aiOk, hostLevel, problemas: overview.problems, diagnostico }) : [];
+  const alertasInternos = lido ? montarAlertas({ discordOnline, aiOk, hostLevel, problemas: overview.problems, diagnostico, google, agora }) : [];
   const { estado, frase } = lido ? fraseDoEstado({ discordOnline, aiOk, hostLevel, alertas: alertasInternos }) : { estado: 'sem-leitura', frase: FRASE_SEM_LEITURA };
   const subiuHa = lido && Number.isFinite(overview.uptimeSeconds) ? overview.uptimeSeconds : null;
   return {

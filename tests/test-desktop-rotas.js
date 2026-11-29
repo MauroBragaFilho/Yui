@@ -677,6 +677,56 @@ await test('server.js tem UM trecho para estas rotas (marcado com "S2:") e nenhu
   assert.match(src, /ehRotaDesktopS2\(p\) && await despacharRotaDesktop/);
 });
 
+await test('"esquecer tudo" do dono (forgetUserContext) apaga o fio do desktop; o de outra pessoa não mexe nele', async () => {
+  const { forgetUserContext } = await import('../src/core/context/contextStore.js');
+  (await import('../src/core/desktop/rotas.js')).esquecerFioDoDesktop(); // começa limpo (o fio padrão é do processo)
+  const ia = iaFalsa();
+  usar({ ai: ia, montarMemoria: () => '', capturar: () => {} }); // sem `fio`: vale o fio padrão do processo, o mesmo que o gancho apaga
+  const pedir = (texto) => chamar('POST', '/v1/desktop/chat/completions', { body: { model: 'yui', stream: false, messages: [{ role: 'user', content: texto }] } });
+  assert.equal((await pedir('lembra disto: um')).status, 200);
+  assert.equal((await pedir('dois')).status, 200);
+  assert.deepEqual(ia.chamadas[1].history.map((m) => m.content), ['lembra disto: um', 'Oi, dono.'], 'o fio guardou a primeira troca');
+  await forgetUserContext(OUTRO);
+  assert.equal((await pedir('três')).status, 200);
+  assert.equal(ia.chamadas[2].history.length, 4, 'esquecer o de outra pessoa não apaga o fio do dono');
+  await forgetUserContext(DONO);
+  assert.equal((await pedir('quatro')).status, 200);
+  assert.deepEqual(ia.chamadas[3].history, [], 'esquecer tudo do dono apagou o fio do desktop');
+});
+
+await test('resumo: os alertas do Google do painel entram (a mesma leitura GET /v1/admin/google), com paridade com o alertasDoGoogle do app', async () => {
+  const { alertasDoGoogle: doPainel } = await import('../apps/yui-app/src/contasLogic.ts');
+  const { alertasDoGoogle } = await import('../src/core/desktop/resumo.js');
+  const A = new Date('2026-11-29T15:00:00Z');
+  const base = { ligado: true, conectado: true, venceEm: null, ultimaRenovacaoEm: null, ultimoErro: null, renovacaoFalhou: false, precisaAutorizar: false, motivoDeAutorizar: null };
+  const casos = [
+    null, undefined, { ...base, ligado: false }, base,
+    { ...base, precisaAutorizar: true, motivoDeAutorizar: 'recusada' },
+    { ...base, precisaAutorizar: true, motivoDeAutorizar: 'sem-arquivo', conectado: false },
+    { ...base, precisaAutorizar: true, motivoDeAutorizar: 'arquivo-invalido', conectado: false },
+    { ...base, renovacaoFalhou: true, ultimoErro: { codigo: 'rede', em: '2026-11-29T14:00:00.000Z' } },
+    { ...base, renovacaoFalhou: true, ultimoErro: { codigo: 'outro', em: null } },
+    { ...base, venceEm: '2026-11-30T18:00:00.000Z' },
+    { ...base, venceEm: '2026-12-01T10:00:00.000Z' },
+    { ...base, venceEm: '2026-11-29T15:20:00.000Z' },
+    { ...base, venceEm: '2026-12-20T00:00:00.000Z' },
+    { ...base, venceEm: '2026-11-28T00:00:00.000Z' },
+    { ...base, venceEm: '2026-11-28T00:00:00.000Z', ultimaRenovacaoEm: '2026-11-29T00:00:00.000Z' },
+  ];
+  for (const c of casos) assert.deepEqual(alertasDoGoogle(c, A), doPainel(c, A), JSON.stringify(c));
+  assert.ok(alertasDoGoogle(casos[4], A).length === 1);
+  // de ponta a ponta: o resumo traz o alerta e o estado vira "problema"
+  const admin = adminSaudavel({ google: async () => ({ ...base, precisaAutorizar: true, motivoDeAutorizar: 'recusada' }) });
+  usar({ admin, lembretes: { store: createReminderStore({ file: path.join(tmp, 'vazio-g.json') }) }, aprovacoes: { pendentes: () => [] }, registroDaGuarda: () => '' });
+  const r = await chamar('GET', '/v1/desktop/resumo');
+  assert.equal(r.status, 200, r.texto);
+  assert.deepEqual(r.json.alertas, [{ nivel: 'problema', texto: 'O Google recusou a autorização guardada: a Agenda e as Tarefas pararam. Autorize de novo (scripts/google-autorizar.mjs).' }]);
+  assert.equal(r.json.yui.estado, 'problema');
+  // sem a leitura do Google (servidor sem a rota ou fora do prazo): nenhum alerta inventado
+  usar({ admin: adminSaudavel({ google: async () => { throw new Error('x'); } }), lembretes: { store: createReminderStore({ file: path.join(tmp, 'vazio-g2.json') }) }, aprovacoes: { pendentes: () => [] }, registroDaGuarda: () => '' });
+  assert.deepEqual((await chamar('GET', '/v1/desktop/resumo')).json.alertas, []);
+});
+
 srv.close(); apiSrv.close();
 console.log(`\n${passed} testes OK`);
 process.exit(0);
