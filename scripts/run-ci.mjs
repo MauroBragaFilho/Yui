@@ -53,6 +53,8 @@ export const SUITES = [
   'test:desktopautorizar',
   // Yui Desktop v1 (S1): aparelho e token (pareamento por DM com código, token de dispositivo de 15 min, renovação que gira e reuso que revoga, escopo só em /v1/desktop/*, aparelhos pela API e pela DM).
   'test:desktopaparelhos',
+  // Yui Desktop, S2: chat pela Yui (OpenAI, com e sem stream, ferramentas desligadas no servidor, fio desktop:owner) e telas (resumo, aprovações só listar/recusar, lembretes, memória), off = 404, políticas.
+  'test:desktoprotas',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

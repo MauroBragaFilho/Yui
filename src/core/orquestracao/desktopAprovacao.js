@@ -148,7 +148,32 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     return true;
   };
 
-  return { abrir, estado, conferir, responder, avisarDono, registrarResposta: (fn) => { if (typeof fn === 'function') respostas.add(fn); }, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };
+  /** As autorizações do Desktop ainda PENDENTES (para a tela de aprovações do app): só leitura. */
+  function pendentes() {
+    return am().list()
+      .filter((t) => String(t.action).startsWith('desktop:') && t.status === STATUS.PENDING && agora() < t.expiresAt)
+      .map((t) => ({ id: t.id, toolId: String(t.action).slice('desktop:'.length), alvo: t.canonicalTarget ?? '', resumo: t.summary ?? '', criadaEm: t.createdAt, expiraEm: t.expiresAt }));
+  }
+
+  /**
+   * RECUSAR um pedido pendente pelo app (só recusa: aprovar continua só pela DM, com o código, de propósito: o agente com o controle do computador não
+   * aprova a si mesmo). Um "sim CÓDIGO" tardio de um pedido recusado aqui responde que ele já está NEGADO.
+   * @returns {{ ok: boolean, motivo?: 'inexistente' | 'pendente' | string }} `motivo` = o estado atual quando não estava pendente
+   */
+  function recusarPedido(id) {
+    const e = estado(id);
+    if (!e) return { ok: false, motivo: 'inexistente' };
+    if (e.estado !== 'pendente') return { ok: false, motivo: e.estado };
+    recusar(e.id, ORIGINS.REMOTE);
+    if (aguardando && aguardando.ticketId === e.id) {
+      trocados.push(aguardando.codigo);
+      if (trocados.length > 50) trocados.shift();
+      aguardando = null;
+    }
+    return { ok: true };
+  }
+
+  return { abrir, estado, conferir, responder, pendentes, recusarPedido, avisarDono, registrarResposta: (fn) => { if (typeof fn === 'function') respostas.add(fn); }, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };
 }
 
 let compartilhado = null;

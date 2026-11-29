@@ -78,6 +78,18 @@ const ROUTES = [
   ['POST', /^\/v1\/admin\/restart$/, 'admin.restart'],
   ['POST', /^\/v1\/admin\/ia\/rota-privada\/verificar$/, 'admin.ia_rota_privada'],
   ['POST', /^\/v1\/admin\/discord\/dm$/, 'admin.discord_dm'],
+  // Yui Desktop, S2: chat e telas (src/core/desktop/rotas.js); o dono, pelo aparelho. As leituras também passam pelo motor (a decisão fica na auditoria).
+  ['GET', /^\/v1\/desktop\/models$/, 'desktop.chat'],
+  ['POST', /^\/v1\/desktop\/chat\/completions$/, 'desktop.chat'],
+  ['GET', /^\/v1\/desktop\/resumo$/, 'desktop.resumo'],
+  ['GET', /^\/v1\/desktop\/aprovacoes$/, 'desktop.aprovacoes.listar'],
+  ['POST', /^\/v1\/desktop\/aprovacoes\/[0-9a-fA-F-]+\/recusar$/, 'desktop.aprovacoes.recusar'],
+  ['GET', /^\/v1\/desktop\/lembretes$/, 'desktop.lembretes.listar'],
+  ['POST', /^\/v1\/desktop\/lembretes$/, 'desktop.lembretes.criar'],
+  ['DELETE', /^\/v1\/desktop\/lembretes\/\d+$/, 'desktop.lembretes.apagar'],
+  ['POST', /^\/v1\/desktop\/lembretes\/\d+\/adiar$/, 'desktop.lembretes.adiar'],
+  ['GET', /^\/v1\/desktop\/memoria$/, 'desktop.memoria.listar'],
+  ['DELETE', /^\/v1\/desktop\/memoria\/\d+$/, 'desktop.memoria.apagar'],
   // arquivos do BDS
   ['PUT', /^\/v1\/admin\/bds\/upload$/, 'bds.write'],
   ['POST', /^\/v1\/admin\/bds\/(mkdir|rename)$/, 'bds.write'],

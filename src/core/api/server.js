@@ -18,6 +18,7 @@ import { startLocalApprovalChannel, isLocalRequest } from '../security/localChan
 import { getApprovalManager } from '../security/approvalManager.js';
 import { criarAutorizadorDesktop } from '../orquestracao/desktopAutorizar.js';
 import { aparelhosDoDesktop, erroDesktop, MENSAGENS as MENSAGENS_DESKTOP, PREFIXO_ACESSO } from '../desktop/aparelhos.js';
+import { despacharRotaDesktop, ehRotaDesktopS2 } from '../desktop/rotas.js';
 import { createBdsProxy, BdsProxyError, JSON_ROUTES as BDS_JSON_ROUTES, LINK_TTL_MS } from './bds.js';
 import { perfilDoApp } from './perfilDoApp.js';
 import { fioCompartilhado } from './historicoCompartilhado.js';
@@ -598,7 +599,8 @@ export function createApiServer({
     }
     // S2: despachar as rotas de chat e telas aqui (já autenticado com token de aparelho; `ctx.principal` e `ctx.canal` vêm do servidor).
     // Devolva true se tratou (a resposta já foi escrita). `send(res, status, corpo)` e `readJson(req)` seguem no escopo; erros no formato { error: { code, message } }.
-    if (rotasDoDesktop && await rotasDoDesktop({ req, res, url, route, ctx, send, readJson })) return;
+    if (rotasDoDesktop) { if (await rotasDoDesktop({ req, res, url, route, ctx, send, readJson })) return; }
+    else if (ehRotaDesktopS2(p) && await despacharRotaDesktop({ route, req, res, url, ctx, deps: { admin, selecionarPerfil, ligado: () => desktop.ligado(), limiteDeIA: (c) => rateLimited(c.userId, 'ai') } })) return;
     return erroDoDesktop(res, 404, 'rota-nao-encontrada');
   }
 
