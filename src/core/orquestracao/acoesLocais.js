@@ -16,7 +16,7 @@ import { FERRAMENTAS_DA_FASE_D, CANAIS_DA_FASE_D } from '../runtime/ferramentas/
 import { getApprovalManager, LEVELS } from '../security/approvalManager.js';
 import { ROLES } from '../permissions.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
-import { parseReminderRequest } from '../../reminders/assistant.js';
+import { parseReminderRequest, registrarUltimoLembrete } from '../../reminders/assistant.js';
 import { parseWhen, normChars, describeWhen } from '../../reminders/when.js';
 import { parseListRequest } from '../../handlers/listAssistant.js';
 import { detectMemoryIntent } from '../../handlers/chatIntents.js';
@@ -188,6 +188,7 @@ export function criarExecutor(adapt) {
   const f = {
     async 'lembrete.criar'(p, u) {
       const r = await L().add({ text: p.texto, at: p.quando, repeat: p.repete ? JSON.parse(p.repete) : null, userId: u });
+      try { registrarUltimoLembrete(u, r); } catch { /* só habilita a correção por conversa */ }
       return { ok: true, dados: { id: r.id, texto: r.text, quando: r.at }, desfazer: { toolId: 'lembrete.cancelar', params: { id: r.id } } };
     },
     async 'lembrete.alterar'(p, u) {

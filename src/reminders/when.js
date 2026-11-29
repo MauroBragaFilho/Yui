@@ -1,8 +1,8 @@
 /**
  * Interpretador de "quando" em português (pt-BR) para lembretes. Sem IA e sem rede: só regras, para dar sempre o mesmo resultado.
  *
- *   parseWhen(texto, agora)  -> { ok: true, at: Date, repeat: null | {...}, text }   (text = o que sobrou da frase, sem a parte de tempo)
- *                            -> { ok: false, reason: 'sem-horario' | 'passado' | 'invalido', message }
+ *   parseWhen(texto, agora)  -> { ok: true, at: Date, repeat: null | {...}, text, hasDay, hasTime }   (text = o que sobrou da frase, sem a parte de tempo)
+ *                            -> { ok: false, reason: 'sem-horario' | 'passado' | 'invalido' | 'conflito', message }
  *   nextOccurrence(repeat, depois)  -> Date da próxima vez que a repetição cai
  *   describeWhen(at, agora) / describeRepeat(repeat)  -> texto curto para mostrar ("amanhã às 09:00", "toda segunda às 08:00")
  *
@@ -156,7 +156,7 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
   }
   if (relative) {
     if (relative.getTime() - now.getTime() > MAX_AHEAD_DAYS * 86400000) return fail('invalido', 'Isso é longe demais (o limite é 2 anos).');
-    return { ok: true, at: relative, repeat: null, text: stripSpans(original, spans) };
+    return { ok: true, at: relative, repeat: null, text: stripSpans(original, spans), hasDay: true, hasTime: true };
   }
 
   // ── 3) dia (hoje, amanhã, dia da semana, dia 15, 15/11) ──
@@ -235,7 +235,7 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     const r = { ...repeat, hour: h, minute: min };
     const at = nextOccurrence(r, now, fz);
     if (!at) return fail('invalido', 'Não consegui calcular essa repetição.');
-    return { ok: true, at, repeat: r, text: rest };
+    return { ok: true, at, repeat: r, text: rest, hasDay: true, hasTime: true };
   }
   if (!day && !hasTime) return fail('sem-horario', 'Não achei quando.');
   let at;
@@ -261,7 +261,7 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     const outra = outraData({ n, original, spans, at, pn, fz, dayLabel });
     if (outra) return fail('conflito', outra);
   }
-  return { ok: true, at, repeat: null, text: rest };
+  return { ok: true, at, repeat: null, text: rest, hasDay: Boolean(day), hasTime };
 }
 
 const SEM_DIA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'];

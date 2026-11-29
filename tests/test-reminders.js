@@ -507,6 +507,67 @@ eq(parseReminderRequest('cria um lembrete de pagar a conta', NOW).action, 'ask-w
   eq(stD.list().length, 1);
 }
 
+// ───────────────────────── correção do último lembrete (caso real de 29/11: criou um SEGUNDO igual) ─────────────────────────
+console.log('Correção do último lembrete');
+{
+  const { limparCorrecoesParaTestes } = await import('../src/reminders/assistant.js');
+  limparCorrecoesParaTestes();
+  const DONO = '111111111111111111'; const OUTRO = '222222222222222222';
+  const stR = createReminderStore({ file: path.join(dir, 'correcao.json'), now: () => NOW.getTime() });
+  const dep = (agora = NOW) => ({ store: stR, env: { YUI_GOOGLE_ESCRITA: '' }, now: agora, isOwner: (id) => id === DONO });
+  const diz = (userId, text, agora = NOW) => routeReminders({ text, userId }, dep(agora));
+  const em = (min) => new Date(NOW.getTime() + min * 60_000);
+
+  let o = await diz(DONO, 'me lembra amanhã às 19h de feira geek');
+  ok(o.handled && o.text.includes('amanhã (12/11) às 19:00'), o.text);
+  eq(stR.list().length, 1);
+  // 1) rejeição sem horário novo: pergunta, não cria outro
+  o = await diz(DONO, 'não é para o lembrete ser amanhã, ele deverá ser no dia anterior do evento', em(2));
+  ok(o.handled && o.text.startsWith('Para quando, então?'), o.text);
+  eq(stR.list().length, 1, 'nada de lembrete duplicado');
+  // 2) a resposta seguinte ALTERA o mesmo lembrete (data dita, hora mantida)
+  o = await diz(DONO, 'dia 4 de dezembro', em(3));
+  ok(o.handled && o.text.includes('Corrigido') && o.text.includes('04/12') && o.text.includes('19:00') && o.text.includes('#1'), o.text);
+  eq(stR.list().length, 1); eq(stR.list()[0].at, L(2026, 12, 4, 19, 0).toISOString());
+  // 3) só a hora: mantém o dia
+  o = await diz(DONO, 'muda para as 20h', em(4));
+  ok(o.text.includes('04/12') && o.text.includes('20:00'), o.text);
+  eq(stR.list()[0].at, L(2026, 12, 4, 20, 0).toISOString());
+  // 4) só o dia: mantém a hora
+  o = await diz(DONO, 'não, é dia 20', em(5));
+  eq(stR.list()[0].at, L(2026, 11, 20, 20, 0).toISOString(), 'dia 20 às 20h (hora mantida)');
+  // 5) dia e hora completos
+  o = await diz(DONO, 'errado, 05/12 às 14h', em(6));
+  eq(stR.list()[0].at, L(2026, 12, 5, 14, 0).toISOString()); eq(stR.list().length, 1);
+  // 6) conflito na própria correção: pergunta, não grava
+  o = await diz(DONO, 'não, é amanhã às 9h 04/12', em(7));
+  ok(o.text.includes('qual vale'), o.text); eq(stR.list()[0].at, L(2026, 12, 5, 14, 0).toISOString());
+  // conversa comum e outros comandos NÃO são tomados por correção
+  eq((await diz(DONO, 'não, obrigado', em(8))).handled, false, '"não, obrigado" é conversa');
+  eq((await diz(DONO, 'não sei', em(8))).handled, false);
+  ok((await diz(DONO, 'meus lembretes', em(8))).text.includes('#1'), 'listar continua funcionando');
+  // outra pessoa não corrige o lembrete do dono
+  eq((await diz(OUTRO, 'muda para as 21h', em(8))).handled, false);
+  eq(stR.list()[0].at, L(2026, 12, 5, 14, 0).toISOString());
+  // depois de 10 minutos da criação, vira conversa de novo
+  eq((await diz(DONO, 'muda para as 9h', em(17))).handled, false, 'janela de 10 min vencida (conta da última correção)');
+  eq(stR.list().length, 1);
+  // "cancela o lembrete 1" segue igual
+  o = await diz(DONO, 'me lembra amanhã às 9h de outra coisa', em(20));
+  o = await diz(DONO, 'cancela o lembrete 2', em(21));
+  ok(o.text.includes('Cancelei'), o.text);
+  // horário novo já passado: pergunta de novo, sem gravar
+  o = await diz(DONO, 'me lembra amanhã às 10h de terceira', em(30));
+  o = await diz(DONO, 'não, é hoje às 10h', em(31));
+  ok(/passou/.test(o.text), o.text);
+  eq(stR.list().find((x) => x.text.includes('terceira')).at, L(2026, 11, 12, 10, 0).toISOString());
+  // "não" na pergunta pendente deixa como estava
+  o = await diz(DONO, 'não é para ser amanhã', em(32));
+  ok(o.text.startsWith('Para quando'), o.text);
+  o = await diz(DONO, 'deixa', em(33));
+  ok(o.text.includes('como estava'), o.text);
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\nOK: lembretes e relatório matinal (${n} verificações)`);
 process.exit(0);

@@ -152,6 +152,21 @@ await test('a confirmação do lembrete criado traz a data absoluta', async () =
   const r = await dm('me lembra amanhã às 10h de pagar a conta');
   assert.match(r.text, /para amanhã \(\d{2}\/\d{2}\) às 10:00/, r.text);
 });
+await test('correção do lembrete criado pela Fase D ("não é para ser amanhã...") altera o MESMO, sem criar outro', async () => {
+  const { routeReminders, limparCorrecoesParaTestes } = await imp('src/reminders/assistant.js');
+  limparCorrecoesParaTestes();
+  const { dm, adapt } = montar();
+  await dm('me lembra daqui a 600 dias de feira geek'); // longe, para continuar no futuro mesmo com o relógio de verdade
+  assert.equal(adapt._lem().length, 1);
+  const dep = { store: adapt.lembretes(), env: {}, isOwner: (id) => id === DONO };
+  const p = await routeReminders({ text: 'não é para o lembrete ser amanhã, ele deverá ser no dia anterior do evento', userId: DONO }, dep);
+  assert.equal(p.handled, true); assert.match(p.text, /^Para quando, então\?/);
+  const r = await routeReminders({ text: 'em 2 horas', userId: DONO }, dep);
+  assert.match(r.text, /Corrigido/, r.text);
+  assert.equal(adapt._lem().length, 1, 'nenhum lembrete a mais');
+  const falta = Date.parse(adapt._lem()[0].at) - Date.now();
+  assert.ok(falta > 100 * 60_000 && falta < 125 * 60_000, `remarcado para daqui a ~2h (${falta})`);
+});
 await test('a pergunta expira em 10 min', async () => {
   const { dm, adapt, relogio } = montar();
   await dm('me lembra de pagar a conta');
