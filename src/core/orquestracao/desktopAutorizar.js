@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { avaliarSeguranca, gravadorEmArquivo, hashCurto, hashDosParametros } from './fachada.js';
 import { registroPadrao } from '../runtime/registro.js';
+import { aprovacoesDoDesktop, vinculoDaChamada } from './desktopAprovacao.js';
 
 export const POLITICA_DO_DESKTOP = 'desktop-poc-v1';
 
@@ -128,7 +129,8 @@ export function contextoDoDesktop(ctx, { agora = Date.now() } = {}) {
 /**
  * Cria o autorizador. Tudo injetável (os testes usam dublês). `autorizar(ctx, corpo)` nunca lança: erro vira deny.
  */
-export function criarAutorizadorDesktop({ env = process.env, registro = null, raiz = process.cwd(), gravar = null, agora = () => Date.now() } = {}) {
+export function criarAutorizadorDesktop({ env = process.env, registro = null, raiz = process.cwd(), gravar = null, agora = () => Date.now(), aprovacoes = null } = {}) {
+  const aprov = () => aprovacoes ?? aprovacoesDoDesktop();
   let gravador = gravar;
   const registrar = (linha) => {
     try {
@@ -167,7 +169,20 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
 
     const dec = avaliarSeguranca(contextoDoDesktop(ctx, { agora: agora() }), { toolId }, { registro: registro ?? registroPadrao() });
     if (dec.decision === 'allow') return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: dec.reason };
-    if (dec.decision === 'confirm') return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: dec.reason, aprovacaoId: crypto.randomUUID() };
+    if (dec.decision === 'confirm') {
+      // Fluxo do "ask": autorização VINCULADA (ação, hash da chamada inteira, versão da ferramenta, uso único, TTL 10 min) aprovada pelo dono na DM.
+      const toolVersion = (registro ?? registroPadrao()).consultar(toolId)?.version ?? null;
+      const vinculo = vinculoDaChamada({ ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao });
+      if (c.aprovacaoId !== undefined && c.aprovacaoId !== null) {
+        const r = aprov().conferir({ id: String(c.aprovacaoId).slice(0, 64), toolId, toolVersion, vinculo });
+        if (r.ok) return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: r.motivo, aprovacaoId: String(c.aprovacaoId).slice(0, 64), aprovada: true };
+        if (r.estado === 'pendente') return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: 'aguardando a resposta do dono', aprovacaoId: String(c.aprovacaoId).slice(0, 64) };
+        return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: r.motivo };
+      }
+      const alvo = normalizarCaminho(caminhosDaChamada(parametros)[0] ?? cwd, cwd) ?? cwd;
+      const a = aprov().abrir({ ctx, toolId, riskClass: dec.riskClass, toolVersion, ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao, alvo });
+      return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: `${dec.reason ?? 'exige aprovação'}; aprovação pedida ao dono${a.avisado ? ' pela DM' : ' (sem canal de aviso: aprove pelo painel)'}`, aprovacaoId: a.id };
+    }
     return { decisao: 'deny', toolId, riskClass: dec.riskClass ?? null, motivo: dec.reason };
   }
 
@@ -189,5 +204,10 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     return { decisao: r.decisao, motivo: r.motivo, ...(r.aprovacaoId ? { aprovacaoId: r.aprovacaoId } : {}), politica: POLITICA_DO_DESKTOP };
   }
 
-  return { autorizar, ligado: () => desktopLigado(env) };
+  /** GET /v1/desktop/autorizacao/:id: { estado: pendente|aprovada|negada|expirada|usada } (inexistente = null). Nunca lança. */
+  function consultarAutorizacao(ctx, id) {
+    try { return aprov().estado(id); } catch { return null; }
+  }
+
+  return { autorizar, consultarAutorizacao, ligado: () => desktopLigado(env) };
 }

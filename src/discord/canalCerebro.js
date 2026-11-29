@@ -341,6 +341,12 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
   if (youtubeLigado(process.env)) {
     definirPortaDaLive({ rotear: ({ userId, texto, idem }) => channel.request('youtube.comando', { userId, texto }, { idem: idem ? `youtube.comando:${idem}` : effect('youtube.comando'), timeoutMs: 65_000 }) });
   }
+  // Yui Desktop: a resposta do dono a um pedido de aprovação do Desktop vai ao cérebro (onde mora a Yui API e o approvalManager).
+  if (String(process.env.YUI_DESKTOP ?? 'off').trim().toLowerCase() === 'ativo') {
+    import('../core/orquestracao/desktopAprovacao.js').then(({ definirPortaDoDesktop }) => definirPortaDoDesktop({
+      responder: ({ userId, texto, canal, idem }) => channel.request('desktop.resposta', { userId, texto, canal }, { idem: idem ? `desktop.resposta:${idem}` : effect('desktop.resposta'), timeoutMs: 10_000 }),
+    })).catch(() => { /* sem porta: a aprovação do Desktop só expira */ });
+  }
   // Live dos amigos (etapa 1): o serviço mora no cérebro; o bot só encaminha (sempre, mesmo com YUI_LIVE_AMIGOS desligado: revogar e apagar nunca param).
   definirPortaLiveAmigos({
     comando: ({ userId, texto, idem }) => channel.request('liveamigos.comando', { userId, texto }, { idem: idem ? `liveamigos.comando:${idem}` : effect('liveamigos.comando'), timeoutMs: 30_000 }),

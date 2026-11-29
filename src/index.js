@@ -340,6 +340,21 @@ async function bootstrap() {
       logger.warn(`[Bootstrap] Live do YouTube indisponível: ${String(err?.message ?? err).slice(0, 100)}`);
     }
   }
+  // Yui Desktop (YUI_DESKTOP, padrão off): no processo único a aprovação do "ask" mora aqui; o aviso vai por DM ao dono e a porta é o próprio serviço.
+  if (!SEPARADO && String(process.env.YUI_DESKTOP ?? 'off').trim().toLowerCase() === 'ativo') {
+    try {
+      const { aprovacoesDoDesktop, definirPortaDoDesktop } = await import('./core/orquestracao/desktopAprovacao.js');
+      const { isOwnerId } = await import('./core/permissions.js');
+      const ap = aprovacoesDoDesktop();
+      ap.definirAviso(async (texto) => {
+        if (!client.isReady?.() || !alertOwnerId) return;
+        await (await client.users.fetch(alertOwnerId)).send({ content: texto, allowedMentions: { parse: [] } });
+      });
+      definirPortaDoDesktop({ responder: async ({ userId, texto, canal }) => ap.responder({ texto, canal, ehDono: isOwnerId(String(userId)) || String(userId) === String(alertOwnerId) }) });
+    } catch (err) {
+      logger.warn(`[Bootstrap] Aprovação do Desktop indisponível (${String(err?.code ?? 'erro').slice(0, 40)}).`);
+    }
+  }
   // Live dos amigos, etapa 1 (vínculos): no processo único o serviço mora aqui; separado, mora no cérebro e o bot encaminha pela porta do canal.
   if (!SEPARADO) {
     try {
