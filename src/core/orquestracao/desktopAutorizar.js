@@ -103,15 +103,90 @@ export function ferramentaDoRegistro(nome, parametros = {}) {
   return null;
 }
 
-/** Os caminhos que a chamada toca (campos usuais do PI). Ferramenta de arquivo sem caminho usa o cwd. */
+// Apelidos de "path" que o agente do PI pode mandar: equivalentes entre si. Dois valores diferentes = parâmetros ambíguos (deny).
+const APELIDOS_DE_CAMINHO = ['path', 'file_path', 'filepath', 'filePath', 'filename', 'fileName', 'file', 'caminho', 'notebook_path', 'notebookPath'];
+// Outros campos que também apontam para o disco (conferidos, mas não equivalentes a "path").
+const OUTROS_CAMINHOS = ['dir', 'directory', 'folder', 'cwd', 'source', 'destination', 'destino', 'target', 'old_path', 'new_path', 'oldPath', 'newPath'];
+const chaveDeCaminho = (v) => v.trim().replace(/\\/g, '/').toLowerCase();
+
+/**
+ * Normaliza os parâmetros CRUS do agente antes de decidir: todos os apelidos de caminho -> `path`; listas -> `paths`;
+ * `query` -> `pattern` em Glob/Grep. Dois campos de caminho (ou pattern/query) com valores diferentes = { erro }.
+ */
+export function normalizarParametros(ferramenta, parametros) {
+  const p = { ...(parametros && typeof parametros === 'object' && !Array.isArray(parametros) ? parametros : {}) };
+  const escalares = [];
+  const listas = [];
+  for (const k of APELIDOS_DE_CAMINHO) {
+    if (!(k in p)) continue;
+    const v = p[k];
+    delete p[k];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v === 'string') { if (v.trim()) escalares.push(v); } else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) listas.push(...v);
+    else return { erro: 'parâmetros inválidos (caminho com tipo inesperado)' };
+  }
+  if (new Set(escalares.map(chaveDeCaminho)).size > 1) return { erro: 'parâmetros ambíguos (campos de caminho com valores diferentes)' };
+  if (escalares.length) p.path = escalares[0];
+  if (Array.isArray(p.paths)) listas.unshift(...p.paths.filter((x) => typeof x === 'string'));
+  if (listas.length) p.paths = listas;
+  if (['glob', 'grep'].includes(String(ferramenta ?? '').trim().toLowerCase()) && p.query !== undefined) {
+    if (typeof p.query !== 'string') return { erro: 'parâmetros inválidos (query com tipo inesperado)' };
+    if (typeof p.pattern === 'string' && p.pattern && p.pattern !== p.query) return { erro: 'parâmetros ambíguos (pattern e query diferentes)' };
+    if (!p.pattern) p.pattern = p.query;
+    delete p.query;
+  }
+  return { parametros: p };
+}
+
+/** Os caminhos que a chamada toca (campos usuais do PI, já normalizados ou crus). Ferramenta de arquivo sem caminho usa o cwd. */
 export function caminhosDaChamada(parametros = {}) {
   const p = parametros && typeof parametros === 'object' ? parametros : {};
   const lista = [];
-  for (const k of ['path', 'file_path', 'filePath', 'caminho', 'notebook_path', 'dir', 'directory', 'cwd']) if (typeof p[k] === 'string' && p[k]) lista.push(p[k]);
+  for (const k of [...APELIDOS_DE_CAMINHO, ...OUTROS_CAMINHOS]) if (typeof p[k] === 'string' && p[k]) lista.push(p[k]);
   if (Array.isArray(p.paths)) for (const x of p.paths) if (typeof x === 'string') lista.push(x);
-  if (Array.isArray(p.edits)) for (const e of p.edits) if (typeof e?.file_path === 'string') lista.push(e.file_path);
+  if (Array.isArray(p.edits)) for (const e of p.edits) for (const k of APELIDOS_DE_CAMINHO) if (typeof e?.[k] === 'string') lista.push(e[k]);
   return lista;
 }
+
+// CAMINHOS PROTEGIDOS (fixos): o guarda, os dados e a instalação do Yui Desktop. Escrever/mover/apagar aqui = deny, nunca ask.
+const PROTEGIDOS = [
+  [/appdata\/roaming\/yui ?desktop/, 'a pasta de dados do Yui Desktop (AppData\\Roaming\\YuiDesktop)'],
+  [/appdata\/roaming\/pi-desktop/, 'a pasta de dados do app (PI-Desktop)'],
+  [/appdata\/local\/programs\/yui desktop/, 'a pasta de instalação do Yui Desktop'],
+  [/program files( \(x86\))?\/yui desktop/, 'a pasta de instalação do Yui Desktop'],
+  [/resources\/plugins/, 'a pasta de plugins do Yui Desktop (resources\\plugins)'],
+  [/yui[.-]guard/, 'o guarda do Yui Desktop (yui.guard)'],
+  [/projetos\/yui desktop/, 'o repositório do Yui Desktop'],
+];
+const LEITURA_PROIBIDA = /(^|\/)(yui-token\.dpapi|aparelho\.dpapi)$|appdata\/roaming\/yui ?desktop\/config\.json$/;
+
+/** Texto comparável: minúsculas, '/', aspas fora, variáveis de ambiente (%APPDATA%, $env:APPDATA...) expandidas. */
+export function textoParaProtecao(t) {
+  return String(t ?? '').toLowerCase().replace(/\\/g, '/').replace(/["'`]/g, '')
+    .replace(/%localappdata%|\$\{?env:localappdata\}?/g, 'appdata/local')
+    .replace(/%appdata%|\$\{?env:appdata\}?/g, 'appdata/roaming')
+    .replace(/%programfiles%|\$\{?env:programfiles\}?/g, 'program files')
+    .replace(/\/\.(?=\/)/g, '').replace(/\/{2,}/g, '/');
+}
+
+/** O alvo toca algo protegido? Devolve o motivo ou null. `ehLeitura`: só a lista de segredos do app vale. */
+export function protecaoDoAlvo({ caminhos = [], comando = null, cwd = null, ehLeitura = false } = {}) {
+  const textos = [];
+  for (const c of caminhos) {
+    textos.push(textoParaProtecao(c));
+    const r = normalizarCaminho(textoParaProtecao(c), cwd ? textoParaProtecao(cwd) : null);
+    if (r) textos.push(r);
+  }
+  if (comando) textos.push(textoParaProtecao(comando));
+  if (cwd) textos.push(textoParaProtecao(cwd));
+  for (const t of textos) {
+    if (ehLeitura) { if (LEITURA_PROIBIDA.test(t)) return 'segredo do Yui Desktop (token, aparelho ou configuração): leitura negada'; continue; }
+    for (const [re, nome] of PROTEGIDOS) if (re.test(t)) return `caminho protegido: ${nome}; o agente nunca altera isso, nem com aprovação`;
+    if (LEITURA_PROIBIDA.test(t)) return 'segredo do Yui Desktop: o agente nunca altera isso, nem com aprovação';
+  }
+  return null;
+}
+const FERRAMENTAS_DE_LEITURA = ['read', 'glob', 'grep', 'ls', 'list', 'notebookread'];
 
 const PAPEL = { OWNER: 'owner', TRUSTED: 'trusted', MEMBER: 'member', GUEST: 'guest', BLOCKED: 'blocked' };
 
@@ -144,7 +219,15 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     if (c.origem !== 'pi') return { decisao: 'deny', motivo: 'origem desconhecida (esperado "pi")' };
     if (typeof c.ferramenta !== 'string' || !c.ferramenta.trim()) return { decisao: 'deny', motivo: 'ferramenta ausente' };
     if (typeof c.sessao !== 'string' || !c.sessao.trim() || c.sessao.length > 200) return { decisao: 'deny', motivo: 'sessão ausente ou inválida' };
-    const parametros = c.parametros && typeof c.parametros === 'object' && !Array.isArray(c.parametros) ? c.parametros : {};
+    const brutos = c.parametros && typeof c.parametros === 'object' && !Array.isArray(c.parametros) ? c.parametros : {};
+    // Os parâmetros crus do agente viram um conjunto canônico (apelidos -> path, query -> pattern); a decisão e o vínculo usam só ele.
+    const norm = normalizarParametros(c.ferramenta, brutos);
+    if (norm.erro) return { decisao: 'deny', motivo: norm.erro };
+    const parametros = norm.parametros;
+    const ehLeitura = FERRAMENTAS_DE_LEITURA.includes(c.ferramenta.trim().toLowerCase());
+    const comandoTexto = ehLeitura ? null : ([parametros.command, parametros.comando, parametros.script, parametros.cmd].filter((x) => typeof x === 'string').join(' ') || null);
+    const protegido = protecaoDoAlvo({ caminhos: caminhosDaChamada(parametros), comando: comandoTexto, cwd: typeof c.cwd === 'string' ? c.cwd : null, ehLeitura });
+    if (protegido) return { decisao: 'deny', motivo: protegido };
     const toolId = ferramentaDoRegistro(c.ferramenta, parametros);
     if (!toolId) return { decisao: 'deny', motivo: 'ferramenta fora do registro (negada por padrão)' };
     if (toolId === 'desktop.bash') return { decisao: 'deny', toolId, motivo: 'terminal começa negado: só comandos de inspeção (git status, git diff, ls, dir) passam' };

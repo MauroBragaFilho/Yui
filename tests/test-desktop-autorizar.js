@@ -345,4 +345,86 @@ await test('aprovação: bash fora da inspeção continua deny (nunca vira ask);
   await off.fechar();
 });
 
+await test('normalização: apelidos de caminho (file_path, filepath, filePath, filename, fileName, file) valem como path; query vale como pattern', () => {
+  const { a } = montarAprovacao();
+  for (const k of ['path', 'file_path', 'filepath', 'filePath', 'filename', 'fileName', 'file']) {
+    assert.equal(a.autorizar(donoD, chamada('Read', { [k]: 'src/a.js' })).decisao, 'allow', k);
+    assert.equal(a.autorizar(donoD, chamada('Read', { [k]: 'D:/Projetos/outro/a.txt' })).decisao, 'deny', k);
+    assert.equal(a.autorizar(donoD, chamada('Read', { [k]: '.env' })).decisao, 'deny', k);
+    assert.equal(a.autorizar(donoD, chamada('Write', { [k]: '%APPDATA%\\YuiDesktop\\x.json' })).decisao, 'deny', k);
+  }
+  assert.equal(a.autorizar(donoD, chamada('Grep', { query: 'TODO', path: 'src' })).decisao, 'allow');
+  assert.equal(a.autorizar(donoD, chamada('Grep', { query: '.env', path: 'src' })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Glob', { query: '../**/*.js' })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Glob', { query: 'src/**/*.js' })).decisao, 'allow');
+  assert.equal(a.autorizar(donoD, chamada('Read', { paths: ['src/a.js', 'D:/Projetos/outro/b.txt'] })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Read', { file: ['src/a.js', '.env'] })).decisao, 'deny');
+  const n = dk.normalizarParametros('Grep', { file_path: 'a', query: 'x' });
+  assert.deepEqual(n.parametros, { path: 'a', pattern: 'x' });
+});
+
+await test('normalização: dois campos de caminho diferentes = deny "parâmetros ambíguos"; iguais passam', () => {
+  const { a } = montarAprovacao();
+  const r = a.autorizar(donoD, chamada('Read', { path: 'src/a.js', file_path: '.env' }));
+  assert.equal(r.decisao, 'deny');
+  assert.match(r.motivo, /ambíguos/);
+  assert.equal(a.autorizar(donoD, chamada('Read', { path: 'src/a.js', filename: 'src/b.js' })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Read', { path: 'src/a.js', file_path: 'src\\A.js' })).decisao, 'allow');
+  assert.match(a.autorizar(donoD, chamada('Grep', { pattern: 'a', query: 'b' })).motivo, /ambíguos/);
+  assert.equal(a.autorizar(donoD, chamada('Read', { path: 'src/a.js', file: { x: 1 } })).decisao, 'deny');
+});
+
+await test('protegidos: escrever, editar, mover ou apagar no guarda e nos dados do Yui Desktop = deny fixo, nunca ask', () => {
+  const { a } = montarAprovacao();
+  const alvos = [
+    '%APPDATA%\\YuiDesktop\\yui.guard.json', 'C:\\Users\\mauri\\AppData\\Roaming\\YuiDesktop\\config.json', 'c:/users/x/appdata/roaming/yuidesktop/aparelho.dpapi',
+    '$env:APPDATA/YuiDesktop/x', '~/AppData/Roaming/YuiDesktop/x', 'C:\\Users\\m\\AppData\\Roaming\\PI-Desktop\\settings.json', 'C:\\Users\\m\\AppData\\Roaming\\PI-Desktop Dev\\x',
+    'C:\\Users\\m\\AppData\\Local\\Programs\\Yui Desktop\\app.exe', 'C:\\Program Files\\Yui Desktop\\a.dll', 'C:\\Users\\m\\AppData\\Local\\Programs\\Yui Desktop\\resources\\plugins\\p.js',
+    'src/yui.guard', 'src/Yui-Guard/regras.json', 'D:\\Projetos\\Yui Desktop\\src\\main.rs', 'd:/projetos/yui desktop/package.json', 'D:/Projetos/Teste PoC/../Yui Desktop/x',
+  ];
+  for (const f of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+    for (const alvo of alvos) {
+      const r = a.autorizar(donoD, chamada(f, { file_path: alvo, content: 'x', old_string: 'a', new_string: 'b' }));
+      assert.equal(r.decisao, 'deny', `${f} ${alvo}`);
+      assert.match(r.motivo, /protegido/, `${f} ${alvo}`);
+      assert.equal(r.aprovacaoId, undefined);
+    }
+  }
+  assert.equal(a.autorizar(donoD, chamada('MultiEdit', { edits: [{ file_path: 'src/ok.js' }, { filePath: 'src/yui.guard' }] })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'src/ok.js', content: 'x' }, { cwd: 'D:\\Projetos\\Yui Desktop' })).decisao, 'deny');
+  // Bash/PowerShell: o texto do comando conta.
+  for (const [f, cmd] of [['Bash', 'rm -rf "%APPDATA%\\YuiDesktop"'], ['Bash', 'mv x.txt ~/AppData/Roaming/YuiDesktop/'], ['PowerShell', 'Remove-Item $env:APPDATA\\YuiDesktop\\yui.guard -Force'], ['PowerShell', "Set-Content 'D:\\Projetos\\Yui Desktop\\a.txt' x"], ['Bash', 'echo x > yui-guard.json']]) {
+    const r = a.autorizar(donoD, chamada(f, { command: cmd }));
+    assert.equal(r.decisao, 'deny', cmd);
+    assert.match(r.motivo, /protegido/, cmd);
+  }
+  // Ferramenta de movimentação/remoção desconhecida mirando o protegido: deny.
+  assert.equal(a.autorizar(donoD, chamada('Move', { source: 'a.txt', destination: '%APPDATA%\\YuiDesktop\\a.txt' })).decisao, 'deny');
+  // Escrita comum no projeto segue ask.
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'src/novo.js', content: 'x' })).decisao, 'ask');
+});
+
+await test('protegidos: ler yui-token.dpapi, aparelho.dpapi e config.json da pasta YuiDesktop = deny; leitura comum segue como antes', () => {
+  const { a } = montarAprovacao();
+  for (const f of ['%APPDATA%\\YuiDesktop\\yui-token.dpapi', 'C:\\Users\\m\\AppData\\Roaming\\YuiDesktop\\aparelho.dpapi', 'C:/Users/m/AppData/Roaming/YuiDesktop/config.json', 'yui-token.dpapi', 'x/aparelho.dpapi']) {
+    for (const k of ['path', 'file_path', 'filename']) {
+      const r = a.autorizar(donoD, chamada('Read', { [k]: f }));
+      assert.equal(r.decisao, 'deny', f);
+      assert.match(r.motivo, /Yui Desktop/, f);
+    }
+  }
+  assert.equal(a.autorizar(donoD, chamada('Read', { file_path: 'src/config.json' })).decisao, 'allow');
+  assert.equal(a.autorizar(donoD, chamada('Read', { file_path: 'src/yui.guard' })).decisao, 'allow'); // ler o guarda de um projeto comum não é escrever
+});
+
+await test('default-deny: ferramenta desconhecida ou parecida com nome conhecido = deny; "desktop.*" do cliente não escolhe a classe', () => {
+  const { a } = montarAprovacao();
+  for (const f of ['Write2', 'Writer', 'xwrite', 'Reads', 'Bash2', 'PowerShell', 'pwsh', 'Delete', 'Remove', 'Move', 'Rename', 'Fetch', 'WebFetch', 'desktop.write', 'desktop.read', 'Grep2', 'Glob*', 'Re ad', '__proto__', 'constructor', 'toString']) {
+    const r = a.autorizar(donoD, chamada(f, { file_path: 'src/a.js' }));
+    assert.equal(r.decisao, 'deny', f);
+  }
+  // A comparação de nome é sem diferença de maiúsculas ("write", "WRITE" são a Write real): ask, nunca allow.
+  for (const f of ['write', 'WRITE', 'Write']) assert.equal(a.autorizar(donoD, chamada(f, { file_path: 'src/n.js', content: 'x' })).decisao, 'ask', f);
+});
+
 console.log(`\n${passed} testes passaram.`);
