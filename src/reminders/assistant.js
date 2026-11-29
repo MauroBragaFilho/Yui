@@ -408,7 +408,7 @@ export async function runReminderRequest({ text, store, now = new Date(), report
     if (req.action === 'ask-when') return `Quando devo te lembrar${req.text ? ` de “${req.text}”` : ''}? Diga o horário, por exemplo: “me lembra amanhã às 9h ${req.text ? `de ${req.text}` : 'de pagar a conta'}” ou “daqui a 2 horas”.`;
     if (req.action === 'ask-text') return 'Do que devo te lembrar? Por exemplo: “me lembra amanhã às 9h de pagar a conta”.';
     if (req.action === 'conflict') return req.message;
-    if (req.action === 'error') return `Não consegui marcar: ${req.message}`;
+    if (req.action === 'error') return /já passou/.test(req.message) ? `Não gravei nada: ${req.message} Para quando devo marcar?` : `Não consegui marcar: ${req.message}`;
     if (req.action === 'too-many-items') return `São muitos lembretes de uma vez (${req.total}). O limite é de 10 por pedido: por favor, divida em pedidos menores.`;
     if (req.action === 'add-multiple') {
       const criados = [];

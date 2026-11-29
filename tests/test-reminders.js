@@ -487,6 +487,33 @@ eq(when('amanhã às 9h ligar amanhã').ok, true, 'a mesma data repetida não é
 // confirmação sempre com a data absoluta
 eq(describeWhen(L(2026, 11, 11, 18, 0), NOW), 'hoje (11/11/2026) às 18:00');
 eq(describeWhen(L(2026, 11, 12, 19, 0), NOW), 'amanhã (12/11/2026) às 19:00');
+// "amanhã, dia 12/11" quando 12/11 É amanhã não é conflito; "amanhã, dia 04/12" é. Horários com e sem minutos.
+{
+  const N29 = new Date(2026, 10, 29, 10, 0, 0); // domingo 29/11/2026
+  r = when('amanhã, dia 30/11 às 19h', N29); eq([r.ok, r.at], [true, L(2026, 11, 30, 19, 0)], '30/11 É amanhã: sem conflito');
+  r = when('amanhã, dia 30/11 às 19h30', N29); eq([r.ok, r.at], [true, L(2026, 11, 30, 19, 30)]);
+  r = when('amanhã, dia 30/11 às 19:05 de pagar', N29); eq([r.ok, r.at], [true, L(2026, 11, 30, 19, 5)]);
+  eq(describeWhen(r.at, N29), 'amanhã (30/11/2026) às 19:05');
+  r = when('amanhã, dia 04/12 às 19h', N29); eq([r.ok, r.reason], [false, 'conflito']);
+  eq(r.message, 'Você disse amanhã (30/11) e também 04/12: qual vale?');
+  r = when('amanhã, dia 04/12 às 19:30', N29); eq([r.ok, r.reason], [false, 'conflito'], 'com minutos também');
+  r = when('hoje (29/11) às 20h', N29); eq([r.ok, r.at], [true, L(2026, 11, 29, 20, 0)], 'a própria confirmação lida de volta não é conflito');
+  // virada do ano: dia sem ano que já passou vai para o ano seguinte
+  const N1229 = new Date(2026, 11, 29, 10, 0, 0);
+  r = when('dia 2/1 às 19h', N1229); eq([r.ok, r.at], [true, L(2027, 1, 2, 19, 0)], 'hoje 29/12, "dia 2/1": 02/01/2027');
+  r = when('dia 2/1 às 9:30', N1229); eq(r.at, L(2027, 1, 2, 9, 30));
+  r = when('02/01 às 19h', N1229); eq(r.at, L(2027, 1, 2, 19, 0));
+  r = when('dia 31/12 às 9h', N1229); eq(r.at, L(2026, 12, 31, 9, 0), 'ainda este ano');
+  r = when('dia 2 de janeiro às 19h', N1229); eq(r.at, L(2027, 1, 2, 19, 0));
+  eq(describeWhen(L(2027, 1, 2, 19, 0), N1229), 'sábado, 02/01/2027 às 19:00', 'o ano aparece na virada');
+  // data no passado: não grava, pergunta para quando
+  const stP = createReminderStore({ file: path.join(dir, 'passado.json'), now: () => N29.getTime() });
+  for (const f of ['me lembra dia 10/11/2026 às 19h de feira', 'me lembra 28/11/2026 às 19:30 de feira', 'me lembra hoje às 9h de feira', 'me lembra ontem às 19h de feira']) {
+    const resp = await runReminderRequest({ text: f, store: stP, now: N29 });
+    ok(/já passou/.test(resp) && /Para quando/.test(resp), `${f} => ${resp}`);
+  }
+  eq(stP.list().length, 0, 'data no passado não grava nada');
+}
 
 // ───────────────────────── âncora na conversa: o código não responde "Quando?", deixa para o modelo ─────────────────────────
 console.log('Âncora relativa a algo da conversa');
