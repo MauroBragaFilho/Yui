@@ -137,10 +137,12 @@ const ROWS = [
   // Yui Desktop (prova de conceito): ferramentas do PI-Desktop pedidas pela API (coluna OWNER_REMOTE); o autorizador ainda nega caminho fora dos projetos, segredo e bash fora da inspeção.
   ['desktop.read', false, 'AADDD', true],
   ['desktop.bash_inspecao', false, 'AADDD', true],
-  ['desktop.write', true, 'SSDDD', true],
-  ['desktop.edit', true, 'SSDDD', true],
-  ['desktop.mcp', true, 'SSDDD', true],
-  ['desktop.subagente', true, 'SSDDD', true],
+  // 29/11/2026 (Braga: "Liberar com aprovação"): escrita, edição, MCP e subagente do Desktop sem `modifies`: o somente leitura da Yui protege o servidor dela,
+  // e o Desktop grava no PC do dono, só nos projetos de YUI_DESKTOP_PROJETOS e sempre com o "sim CÓDIGO" do dono na DM (ASK). O bash livre segue CRÍTICO/negado.
+  ['desktop.write', false, 'SSDDD', true],
+  ['desktop.edit', false, 'SSDDD', true],
+  ['desktop.mcp', false, 'SSDDD', true],
+  ['desktop.subagente', false, 'SSDDD', true],
   ['desktop.bash', true, 'CDDDD', true],
 ];
 

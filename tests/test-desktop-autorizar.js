@@ -150,13 +150,14 @@ await test('sem projetos (YUI_DESKTOP_PROJETOS vazio) = nada permitido', () => {
   assert.equal(a.autorizar({ userId: '111', role: 'OWNER' }, chamada('Read', { file_path: 'a.txt' })).decisao, 'deny');
 });
 
-await test('modo somente leitura da Yui (YUI_READ_ONLY, padrão true): escrita/MCP/subagente viram deny; leitura continua', () => {
+await test('modo somente leitura da Yui (YUI_READ_ONLY, padrão true): desde 29/11 escrita/subagente seguem pedindo o sim do dono (ask), bash livre negado; leitura continua', () => {
   process.env.YUI_READ_ONLY = 'true';
   try {
     const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {} });
     const dono = { userId: '111', role: 'OWNER' };
-    assert.equal(a.autorizar(dono, chamada('Write', { file_path: 'x.txt' })).decisao, 'deny');
-    assert.equal(a.autorizar(dono, chamada('Task', {})).decisao, 'deny');
+    assert.equal(a.autorizar(dono, chamada('Write', { file_path: 'x.txt' })).decisao, 'ask');
+    assert.equal(a.autorizar(dono, chamada('Task', {})).decisao, 'ask');
+    assert.equal(a.autorizar(dono, chamada('Bash', { command: 'rm -rf x' })).decisao, 'deny');
     assert.equal(a.autorizar(dono, chamada('Read', { file_path: 'x.txt' })).decisao, 'allow');
   } finally { process.env.YUI_READ_ONLY = 'false'; }
 });
