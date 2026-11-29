@@ -176,8 +176,10 @@ await test('o resumo foi registrado nas suítes (package.json, run-ci e README_T
   assert.match(fs.readFileSync(path.join(raiz, 'README_TESTES.md'), 'utf8'), /\| `test:painelresumo` \|/);
 });
 
-server.close();
+// fecha as conexões e ESPERA o servidor fechar antes de sair (process.exit com o fechamento pela metade derruba o Node no Windows: libuv async.c)
+server.closeAllConnections?.();
+await new Promise((r) => server.close(() => r()));
 try { (await import('../src/database/db.js')).closeAllDatabases(); } catch { /* sem banco aberto */ }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${passed} testes do resumo da Yui passaram.`);
-setTimeout(() => process.exit(0), 50);
+process.exitCode = 0;
