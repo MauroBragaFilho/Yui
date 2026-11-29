@@ -30,7 +30,7 @@ export const SUITES = [
   // Lacunas do painel, entrega F, item 11: a imagem no Chat do app (YUI_APP_IMAGEM, desligada): política, pré-rota dos dois lados, link curto, filtro, limite,
   // auditoria sem o pedido e a entrega bot -> cérebro pelo canal de verdade (gerador falso, sem rede).
   'test:imagemapp',
-  'test:reminders', 'test:remindersapi', 'test:fusodono','test:llmsafety', 'test:context', 'test:safefetch', 'test:netdefaults',
+  'test:reminders', 'test:remindersapi', 'test:lembretesdono', 'test:fusodono','test:llmsafety', 'test:context', 'test:safefetch', 'test:netdefaults',
   'test:healthreport', 'test:guilddelete', 'test:redditguard', 'test:chromeprofile', 'test:interactionstats',
   'test:dev', 'test:security', 'test:approvals', 'test:routes', 'test:discordguard', 'test:jobguard', 'test:binverify', 'test:aibaseurl', 'test:lockverify',
   'test:importgraph', 'test:dbnative', 'test:backupwal', 'test:contextnative',
