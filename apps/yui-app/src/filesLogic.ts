@@ -182,3 +182,62 @@ export function describeBdsAudit(e: { module?: unknown; action?: unknown; user?:
   const user = typeof e?.user === 'string' && e.user ? (e.user === 'anonimo' ? null : e.user) : null;
   return { text, who: user, failed: typeof e?.result === 'string' && e.result !== 'ok' };
 }
+
+// ───────────────────────── Painel v2, etapa 6: seleção em lote ─────────────────────────
+
+/** Marca ou desmarca um item da seleção (a ordem em que foram marcados se mantém). */
+export function alternarSelecao(selecao: readonly string[], caminho: string): string[] {
+  return selecao.includes(caminho) ? selecao.filter((c) => c !== caminho) : [...selecao, caminho];
+}
+
+/** Os caminhos da lista que ainda existem (depois de recarregar, o que sumiu sai da seleção). */
+export function podarSelecao(selecao: readonly string[], caminhosVisiveis: readonly string[]): string[] {
+  const existe = new Set(caminhosVisiveis);
+  return selecao.filter((c) => existe.has(c));
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+/** "3 selecionados" / "Nenhum selecionado". */
+export function resumoDaSelecao(n: number): string {
+  return n === 0 ? 'Nenhum selecionado' : `${n} ${n === 1 ? 'selecionado' : 'selecionados'}`;
+}
+
+/** Confirmação de apagar vários para a lixeira (dá para restaurar de lá). */
+export function perguntaDeApagarEmLote(n: number): { titulo: string; texto: string; sim: string } {
+  return { titulo: `Apagar ${plural(n, 'item', 'itens')}?`, texto: `${n === 1 ? 'Ele vai' : 'Eles vão'} para a lixeira e dá para restaurar de lá.`, sim: 'Apagar' };
+}
+
+/** Confirmação de esvaziar a lixeira: aqui não tem volta. */
+export function perguntaDeEsvaziar(n: number): { titulo: string; texto: string; sim: string } {
+  return { titulo: 'Esvaziar a lixeira?', texto: `${plural(n, 'item será apagado', 'itens serão apagados')} de vez. Isso não pode ser desfeito.`, sim: 'Esvaziar' };
+}
+
+export type ResultadoDoLote = { feitos: number; falhas: { caminho: string; erro: string }[] };
+
+/**
+ * Roda uma ação em cada caminho, UM DE CADA VEZ (sem sobrecarregar o servidor), e segue mesmo se um falhar: no fim diz quantos deram certo e quais não.
+ * `aoAndar(feitos, total)` avisa o progresso.
+ */
+export async function emLote(caminhos: readonly string[], acao: (caminho: string) => Promise<unknown>, aoAndar?: (feitos: number, total: number) => void): Promise<ResultadoDoLote> {
+  const out: ResultadoDoLote = { feitos: 0, falhas: [] };
+  for (const caminho of caminhos) {
+    try {
+      await acao(caminho);
+      out.feitos += 1;
+    } catch (e) {
+      out.falhas.push({ caminho, erro: e instanceof Error ? e.message : 'Falhou.' });
+    }
+    aoAndar?.(out.feitos + out.falhas.length, caminhos.length);
+  }
+  return out;
+}
+
+/** A frase do resultado: sucesso total ou quantos falharam (e o motivo do primeiro). `feito` diz o que aconteceu no singular e no plural. */
+export function avisoDoLote(r: ResultadoDoLote, feito: { um: string; varios: string }): { tipo: 'ok' | 'erro'; texto: string } {
+  if (r.falhas.length === 0) return { tipo: 'ok', texto: `${plural(r.feitos, 'item', 'itens')} ${r.feitos === 1 ? feito.um : feito.varios}.` };
+  const primeiro = r.falhas[0];
+  const total = r.feitos + r.falhas.length;
+  const sobre = r.feitos > 0 ? `${r.feitos} de ${total} ${feito.varios}. ` : '';
+  return { tipo: 'erro', texto: `${sobre}${plural(r.falhas.length, 'item não deu certo', 'itens não deram certo')} (o primeiro: ${baseName(primeiro.caminho)}: ${primeiro.erro})` };
+}

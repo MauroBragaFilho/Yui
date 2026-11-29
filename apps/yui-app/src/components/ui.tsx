@@ -298,6 +298,30 @@ export function ConfirmDialog({ visible, titulo, mensagem, sim, tom = 'normal', 
   );
 }
 
+/**
+ * Lista de ações de uma linha (o menu aberto pelo botão "⋮"): uma ação por linha de 44 px, a perigosa em vermelho.
+ * Quem usa decide quando abrir (estado da linha) e mostra a lista logo abaixo da linha. Escolher uma ação chama `onEscolher` (para fechar) e depois a ação.
+ */
+export function ListaDeAcoes({ itens, onEscolher, testID }: { itens: { key: string; label: string; onPress: () => void; perigo?: boolean; testID?: string }[]; onEscolher?: () => void; testID?: string }) {
+  return (
+    <View testID={testID} style={styles.listaAcoes} {...(Platform.OS === 'web' ? ({ role: 'menu' } as any) : null)}>
+      {itens.map((i) => (
+        <Pressable
+          key={i.key}
+          testID={i.testID}
+          accessibilityRole="button"
+          accessibilityLabel={i.label}
+          {...(Platform.OS === 'web' ? ({ role: 'menuitem' } as any) : null)}
+          onPress={() => { onEscolher?.(); i.onPress(); }}
+          style={(s: any) => [styles.itemDeAcao, s.hovered ? { backgroundColor: colors.surfaceAlt } : null]}
+        >
+          <Text style={[type.body, { color: i.perigo ? colors.danger : colors.text, fontWeight: '600' }]}>{i.label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 /** Nome da etapa 2 do painel v2 para o aviso de resultado (ícone + texto, aria-live, sucesso some sozinho): o mesmo componente. */
 export const Feedback = AvisoDeResultado;
 
@@ -408,6 +432,8 @@ const styles = StyleSheet.create({
   },
   stateTitle: { ...type.body, color: colors.text, fontWeight: '600', textAlign: 'center' },
   stateText: { ...type.hint, color: colors.muted, textAlign: 'center', maxWidth: 420 },
+  listaAcoes: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, overflow: 'hidden' },
+  itemDeAcao: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.lg },
   dialogFundo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
   dialogCaixa: { width: '100%', maxWidth: 440, gap: spacing.md, padding: spacing.xl, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
   dialogTitulo: { ...type.section, color: colors.text, fontFamily: fonts.title },

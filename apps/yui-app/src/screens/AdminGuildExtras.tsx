@@ -348,11 +348,11 @@ function Canal({ client, guild, reload }: { client: YuiClient; guild: AdminGuild
         <Text style={[styles.value, { flex: 1 }]}>Canal de avisos da Yui: {nomeAvisos}</Text>
         <Button testID="guild-channel-atualizacoes" label={escolhendo ? 'Fechar' : 'Alterar'} variant="ghost" onPress={() => setEscolhendo(!escolhendo)} loading={busy} compact />
       </View>
-      {escolhendo ? <ChannelPicker testID="pick-atualizacoes" channels={guild.textChannels} value={avisos?.id ?? null} allowNone onPick={escolherAvisos} /> : null}
+      {escolhendo ? <ChannelPicker testID="pick-atualizacoes" titulo="Canal dos avisos de atualização" channels={guild.textChannels} value={avisos?.id ?? null} allowNone onPick={escolherAvisos} /> : null}
       <Aviso msg={msg} />
 
       <Text style={styles.title}>Persona e falas por canal</Text>
-      <ChannelPicker testID="canal-pick" channels={guild.textChannels} value={canalId} onPick={setCanalId} />
+      <ChannelPicker testID="canal-pick" titulo="Canal da persona" channels={guild.textChannels} value={canalId} onPick={setCanalId} />
       {canalId ? <CanalEditor key={canalId} client={client} guildId={guild.id} canalId={canalId} /> : <Text style={styles.hint}>Escolha um canal para ver e mudar.</Text>}
     </View>
   );

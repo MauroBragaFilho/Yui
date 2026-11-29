@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type AdminGuildDetail, type ChannelRef, type GuildChannelType, type YoutubeLiveMode, type YuiClient } from '../api/client.ts';
 import { ChannelPicker } from '../components/ChannelPicker.tsx';
+import { SearchablePicker } from '../components/SearchablePicker.tsx';
 import { confirmAction } from '../components/confirm.ts';
 import { AvisoDeResultado, Button, Chip, TextField } from '../components/ui.tsx';
 import { colors, radius, spacing } from '../theme.ts';
@@ -24,15 +25,9 @@ const ABAS: { key: Aba; label: string }[] = [
   { key: 'canal', label: 'Conversa' },
 ];
 
+/** Cargo a mencionar, com busca (todos os cargos: nada é cortado em silêncio). */
 function RolePicker({ roles, value, onPick }: { roles: { id: string; name: string }[]; value: string | null; onPick: (id: string | null) => void }) {
-  return (
-    <ScrollView style={styles.picker} nestedScrollEnabled contentContainerStyle={styles.chips}>
-      <Chip label="Sem cargo" on={value === null} onPress={() => onPick(null)} />
-      {roles.slice(0, 80).map((r) => (
-        <Chip key={r.id} label={`@${r.name}`} on={value === r.id} onPress={() => onPick(r.id)} />
-      ))}
-    </ScrollView>
-  );
+  return <SearchablePicker titulo="Cargo a mencionar" options={roles.map((r) => ({ id: r.id, label: `@${r.name}` }))} value={value} onPick={onPick} noneLabel="Sem cargo" vazio="Este servidor não tem cargos que a Yui possa mencionar." />;
 }
 
 const LIVE_MODE_OPTIONS: { value: YoutubeLiveMode; label: string; hint: string }[] = [
@@ -150,7 +145,7 @@ export function GuildEditor({ client, data, reload, onTosChange }: { client: Yui
             style={styles.smallBtn}
           />
           {editing === type ? (
-            <ChannelPicker testID={`pick-${type}`} channels={data.textChannels} value={data.channels[type]?.id ?? null} allowNone onPick={(c) => pickChannel(type, c)} />
+            <ChannelPicker testID={`pick-${type}`} titulo={`Canal: ${label}`} channels={data.textChannels} value={data.channels[type]?.id ?? null} allowNone onPick={(c) => pickChannel(type, c)} />
           ) : null}
         </View>
       ))}
@@ -193,7 +188,7 @@ export function GuildEditor({ client, data, reload, onTosChange }: { client: Yui
           <Text style={styles.label}>Canal do YouTube (@handle, ID UC... ou URL)</Text>
           <TextField testID="yt-input" style={styles.input} value={ytInput} onChangeText={setYtInput} placeholder="@NomeDoCanal" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
           <Text style={styles.label}>Publicar em</Text>
-          <ChannelPicker testID="yt-pick" channels={data.textChannels} value={ytChannel} onPick={setYtChannel} />
+          <ChannelPicker testID="yt-pick" titulo="Canal para publicar os avisos do YouTube" channels={data.textChannels} value={ytChannel} onPick={setYtChannel} />
           <Text style={styles.label}>Mencionar cargo (opcional)</Text>
           <RolePicker roles={data.roles} value={ytRole} onPick={setYtRole} />
           <Text style={styles.label}>Avisar</Text>
@@ -241,7 +236,7 @@ export function GuildEditor({ client, data, reload, onTosChange }: { client: Yui
           <Text style={styles.label}>Streamer (login ou URL de twitch.tv)</Text>
           <TextField testID="tw-input" style={styles.input} value={twInput} onChangeText={setTwInput} placeholder="alanzoka" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
           <Text style={styles.label}>Publicar em</Text>
-          <ChannelPicker testID="tw-pick" channels={data.textChannels} value={twChannel} onPick={setTwChannel} />
+          <ChannelPicker testID="tw-pick" titulo="Canal para publicar os avisos da Twitch" channels={data.textChannels} value={twChannel} onPick={setTwChannel} />
           <Text style={styles.label}>Mencionar cargo (opcional)</Text>
           <RolePicker roles={data.roles} value={twRole} onPick={setTwRole} />
           <View style={styles.chips}>
@@ -275,7 +270,6 @@ const styles = StyleSheet.create({
   ok: { color: colors.success, fontSize: 13 },
   error: { color: colors.danger, fontSize: 13 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  picker: { maxHeight: 150 },
   form: { gap: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.md },
   followRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
   smallBtn: { minHeight: 44, paddingHorizontal: spacing.md, alignSelf: 'flex-start' },

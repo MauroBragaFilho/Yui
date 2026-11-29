@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError, type ReminderView, type YuiClient } from '../api/client.ts';
-import { Badge, Button, Card, Chip, Icon, PageHeader, TextField } from '../components/ui.tsx';
+import { Badge, Button, Card, Chip, Icon, PageHeader, TextField, IconButton, ListaDeAcoes } from '../components/ui.tsx';
 import { groupReminders, QUICK_WHEN, reminderInputProblem } from '../remindersLogic.ts';
 import { colors, fonts, radius, spacing } from '../theme.ts';
 
@@ -25,6 +25,7 @@ export function RemindersScreen({ client }: Props) {
   const [confirm, setConfirm] = useState<number | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [menu, setMenu] = useState<number | null>(null); // lembrete com o menu de ações aberto (as ações saíram da linha: só o texto e o horário ficam à vista)
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,20 +83,26 @@ export function RemindersScreen({ client }: Props) {
             #{r.id} · {r.repeatText ? `${r.repeatText} (próximo: ${r.whenText})` : r.whenText}{late ? ' · atrasado' : ''}{r.tries > 0 ? ' · a mensagem não saiu, tentando de novo' : ''}
           </Text>
         </View>
+        <IconButton testID={`reminder-menu-${r.id}`} icon="more_vert" label={`Ações do lembrete: ${r.text}`} size={44} onPress={() => { setConfirm(null); setMenu(menu === r.id ? null : r.id); }} />
       </View>
-      <View style={styles.actions}>
-        <Button label="+30 min" variant="ghost" onPress={() => act('Adiado 30 minutos.', () => client.reminders.snooze(r.id, { minutes: 30 }))} />
-        <Button label="+1 h" variant="ghost" onPress={() => act('Adiado 1 hora.', () => client.reminders.snooze(r.id, { minutes: 60 }))} />
-        <Button label="Amanhã 9h" variant="ghost" onPress={() => act('Adiado para amanhã às 9h.', () => client.reminders.snooze(r.id, { when: 'amanhã às 9h' }))} />
-        {confirm === r.id ? (
-          <>
-            <Button testID="reminder-delete-ok" label="Apagar mesmo" variant="danger" compact onPress={() => { setConfirm(null); act('Lembrete apagado.', () => client.reminders.remove(r.id)); }} />
-            <Button label="Cancelar" variant="ghost" compact onPress={() => setConfirm(null)} />
-          </>
+      {menu === r.id ? (
+        confirm === r.id ? (
+          <View style={styles.actions}>
+            <Button testID="reminder-delete-ok" label="Apagar mesmo" variant="danger" compact onPress={() => { setConfirm(null); setMenu(null); act('Lembrete apagado.', () => client.reminders.remove(r.id)); }} />
+            <Button label="Cancelar" variant="ghost" compact onPress={() => { setConfirm(null); setMenu(null); }} />
+          </View>
         ) : (
-          <Button testID="reminder-delete" label="Apagar" icon="delete" variant="dangerOutline" compact onPress={() => setConfirm(r.id)} />
-        )}
-      </View>
+          <ListaDeAcoes
+            testID="reminder-menu-lista"
+            itens={[
+              { key: 'm30', label: 'Adiar 30 minutos', onPress: () => { setMenu(null); act('Adiado 30 minutos.', () => client.reminders.snooze(r.id, { minutes: 30 })); } },
+              { key: 'h1', label: 'Adiar 1 hora', onPress: () => { setMenu(null); act('Adiado 1 hora.', () => client.reminders.snooze(r.id, { minutes: 60 })); } },
+              { key: 'am', label: 'Adiar para amanhã às 9h', onPress: () => { setMenu(null); act('Adiado para amanhã às 9h.', () => client.reminders.snooze(r.id, { when: 'amanhã às 9h' })); } },
+              { key: 'del', label: 'Apagar', perigo: true, testID: 'reminder-delete', onPress: () => setConfirm(r.id) },
+            ]}
+          />
+        )
+      ) : null}
     </View>
   );
 
