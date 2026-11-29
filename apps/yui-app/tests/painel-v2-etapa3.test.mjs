@@ -134,7 +134,8 @@ test('PC: barra lateral com as 5 áreas e subnavegação em coluna na Administra
 test('nada se perde: todo testID da etapa 2 continua existindo em algum lugar', () => {
   const antes = JSON.parse(ler('tests/fixtures/testids-etapa2.json'));
   const navTexto = ler('src/nav.ts');
-  const trocados = new Map(); // testID antigo que mudou de nome de propósito -> onde procurar o novo
+  // testID antigo que saiu de propósito -> o que o substitui (conferido logo abaixo)
+  const trocados = new Map([['config-grupo-todos', 'config-nivel-${n.nivel}']]); // etapa 5: o filtro "Todos" (os 137 cartões de uma vez) virou os três níveis
   const faltando = [];
   for (const id of antes.estaticos) {
     if (trocados.has(id)) continue;
@@ -142,9 +143,13 @@ test('nada se perde: todo testID da etapa 2 continua existindo em algum lugar', 
     if (!achou) faltando.push(id);
   }
   assert.deepEqual(faltando, []);
+  for (const novo of trocados.values()) assert.ok(textoDasFontes.includes(novo), `o substituto ${novo} existe`);
 
   // os modelos com variável (testID={`...${x}`}): o texto do modelo continua nas fontes; os da navegação são conferidos um a um
   const daNavegacao = new Set(['tab-${t.key}', 'admin-tab-${x.key}', 'admin-grupo-${g.sections[0].key}']);
+  // etapa 5: o chip de grupo da Configuração mudou só o nome da variável (config-grupo-${g} -> config-grupo-${g.grupo}); o id gerado é o mesmo
+  if (antes.modelos.includes('config-grupo-${g}')) assert.ok(textoDasFontes.includes('config-grupo-${g.grupo}'));
+  daNavegacao.add('config-grupo-${g}');
   const semModelo = antes.modelos.filter((m) => !daNavegacao.has(m) && !textoDasFontes.includes(m));
   assert.deepEqual(semModelo, []);
 

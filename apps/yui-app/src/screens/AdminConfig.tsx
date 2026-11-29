@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type ConfigItem, type ConfigOverview, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useAviso, useOcupado } from '../components/ocupado.ts';
-import { campoDoAjuste, filtrarAjustes, gruposDosAjustes } from '../configLogic.ts';
+import { ajustesDoGrupo, buscarAjustes, campoDoAjuste, escolherConfig, gruposDoNivel, LIMITE_DA_BUSCA, NIVEIS, nivelDoAjuste, rotuloDoGrupo, textoDoPadrao, TEXTO_SEM_HISTORICO, type NivelDoAjuste } from '../configLogic.ts';
 import { perguntaDoAjuste } from '../guildLogic.ts';
 import { rotuloDoValor } from '../valoresLogic.ts';
 import { AvisoDeResultado, Badge, Button, Card, Chip, FieldLabel, Icon, SectionHeading, StateView, TextField } from '../components/ui.tsx';
@@ -29,7 +29,7 @@ const ORIGEM: Record<ConfigItem['origem'], { label: string; color: string }> = {
 };
 
 /** Um ajuste: mostra o valor em vigor (segredo nunca: só os 4 últimos caracteres) e deixa trocar ou voltar ao .env. */
-function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; editable: boolean; client: YuiClient; reload: () => Promise<void> }) {
+function ConfigCard({ item, editable, client, reload, mostrarChave = false }: { item: ConfigItem; editable: boolean; client: YuiClient; reload: () => Promise<void>; mostrarChave?: boolean }) {
   const [text, setText] = useState('');
   const { ocupado, rodar } = useOcupado();
   const { aviso, ok: avisoOk, erro: avisoErro, limpar } = useAviso();
@@ -82,8 +82,9 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
   const estado = item.secreto && !item.definido ? { label: 'Não definida', color: colors.warning } : origem;
   const campo = campoDoAjuste(item);
   const campoTexto = campo.digitado;
+  const padrao = textoDoPadrao(item, (v) => mostra(item, v));
   const voltar = editable && item.origem === 'painel' ? (
-    <Button label="Desfazer ajuste" variant="ghost" compact onPress={() => confirmAction('Desfazer o ajuste?', `"${item.rotulo}" volta ao valor do .env (ou ao padrão); o valor salvo no painel será apagado.`, removeNow, 'Desfazer')} loading={ocupado === 'desfazer'} disabled={busy} style={styles.smallBtn} testID={`config-remove-${item.chave}`} />
+    <Button label="Restaurar o padrão" variant="ghost" compact onPress={() => confirmAction('Restaurar o padrão?', `"${item.rotulo}" volta ao valor do .env (ou ao padrão); o valor salvo no painel será apagado.`, removeNow, 'Restaurar')} loading={ocupado === 'desfazer'} disabled={busy} style={styles.smallBtn} testID={`config-remove-${item.chave}`} />
   ) : null;
 
   return (
@@ -93,8 +94,11 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
         <View style={styles.badges}>
           {item.origem === 'painel' || estado.color === colors.warning ? <Badge label={estado.label} color={estado.color} /> : <Text style={styles.hint}>{estado.label}</Text>}
           {item.reinicio ? <Badge label="Pede reinício" color={colors.warning} /> : null}
+          {item.secreto || item.tipo === 'segredo' ? <Badge label="Segredo" color={colors.muted} /> : null}
+          {item.confirmar && item.confirmar.length > 0 ? <Badge label="Protegido: pede confirmação" color={colors.accentText} /> : null}
         </View>
       </View>
+      {mostrarChave ? <Text selectable testID={`config-chave-${item.chave}`} style={styles.chave}>{item.chave}</Text> : null}
       <Text style={styles.hint}>{item.reinicio ? semReinicio(item.descricao) : item.descricao}</Text>
       {escolhaVisivel ? null : (
         <View style={styles.valueBox}>
@@ -102,6 +106,7 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
           <Text style={styles.value} testID={`config-atual-${item.chave}`}>{atual}</Text>
         </View>
       )}
+      {padrao && item.definido ? <Text testID={`config-padrao-${item.chave}`} style={styles.hint}>{padrao}</Text> : null}
       {item.alteradoEm ? <Text style={styles.hint}>Última alteração: {new Date(item.alteradoEm).toLocaleString('pt-BR')}</Text> : null}
 
       {editable && item.tipo === 'bool' ? (
@@ -147,15 +152,18 @@ function ConfigCard({ item, editable, client, reload }: { item: ConfigItem; edit
   );
 }
 
-/** Configuração e chaves da Yui pelo painel: tudo o que antes só dava para mudar editando o .env (lista fechada, segredo só entra). */
+/**
+ * Configuração da Yui pelo painel (painel v2, etapa 5): três níveis (Do dia a dia, Avançado, Técnico), busca em todos, e a tela desenha SÓ o grupo
+ * escolhido (antes eram os 137 cartões de uma vez, uma página de ~30 mil px que podia sumir ao rolar). Lista fechada; segredo só entra, nunca volta.
+ * `grupoInicial`: quem abre por um atalho (a IA abre "Inteligência", a Voz abre "Voz").
+ */
 export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client: YuiClient; grupoInicial?: string; aoTrocarFiltro?: () => void }) {
   const [data, setData] = useState<ConfigOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // undefined = primeiro grupo; null = todos. `grupoInicial`: quem abre a tela por um atalho (a aba IA abre direto em "Inteligência").
-  const [grupo, setGrupo] = useState<string | null | undefined>(grupoInicial);
-  const escolherGrupo = (g: string | null) => { setGrupo(g); aoTrocarFiltro?.(); };
+  const [escolha, setEscolha] = useState<{ nivel: NivelDoAjuste; grupo: string | null } | null>(null);
   const [busca, setBusca] = useState('');
+  const [limiteDaBusca, setLimiteDaBusca] = useState(LIMITE_DA_BUSCA);
   const [sobre, setSobre] = useState(false);
 
   const reload = useCallback(async () => {
@@ -172,12 +180,19 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (error) return <StateView kind="error" testID="config-error" title="Não consegui abrir a configuração" message={error} onRetry={reload} />;
+  if (error && !data) return <StateView kind="error" testID="config-error" title="Não consegui abrir a configuração" message={error} onRetry={reload} />;
   if (!data) return <StateView kind="loading" title="Abrindo a configuração…" />;
 
-  const grupos = gruposDosAjustes(data.itens);
-  const escolhido = grupo === undefined || (grupo !== null && !grupos.includes(grupo)) ? (grupos[0] ?? null) : grupo;
-  const visiveis = filtrarAjustes(data.itens, escolhido, busca);
+  const atual = escolha ?? escolherConfig(data.itens, { grupo: grupoInicial ?? null });
+  const escolher = (nivel: NivelDoAjuste, grupo?: string | null) => {
+    setEscolha(escolherConfig(data.itens, { nivel, grupo: grupo ?? null }));
+    aoTrocarFiltro?.();
+  };
+  const grupos = gruposDoNivel(data.itens, atual.nivel);
+  const termo = busca.trim();
+  const achados = termo ? buscarAjustes(data.itens, termo, limiteDaBusca) : null;
+  // Só o que está na tela entra na árvore: o grupo escolhido, ou os achados da busca.
+  const visiveis = achados ? achados.itens : ajustesDoGrupo(data.itens, atual.nivel, atual.grupo);
   const editavel = data.edicaoLigada && data.problema !== 'cofre-ilegivel';
   return (
     <View style={styles.section}>
@@ -201,6 +216,8 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
               'O que você salvar aqui fica só neste computador (pasta secrets/, fora do Git) e vale por cima do .env. Uma chave nunca volta do servidor: só os 4 últimos caracteres aparecem.',
               'O token do Discord, a senha do painel e as regras de segurança continuam só no .env.',
               'Itens sem o selo "Pede reinício" valem na hora (com o bot desconectado, nele valem quando reconectar; se ele não conseguir ler o ajuste, o log dele avisa). Os marcados só valem depois de reiniciar a Yui.',
+              'Os ajustes com o selo "Protegido" pedem a sua confirmação antes de mudar para um valor que afrouxa a privacidade ou a segurança.',
+              TEXTO_SEM_HISTORICO,
               ...(data.protegido ? ['O arquivo é gravado protegido (DPAPI do Windows).'] : []),
             ].map((t) => (
               <View key={t} style={styles.bulletRow}>
@@ -218,27 +235,28 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
       {data.itens.length === 0 ? <StateView kind="empty" title="Nenhum ajuste disponível" message="Este servidor não listou ajustes para o painel." /> : null}
       {data.itens.length > 0 ? (
         <>
-          <TextField testID="config-busca" accessibilityLabel="Buscar ajuste" style={styles.input} value={busca} onChangeText={setBusca} placeholder="Buscar ajuste" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
-          {busca.trim() ? null : (
-            <View style={styles.chips}>
-              {grupos.map((g) => <Chip key={g} testID={`config-grupo-${g}`} label={g} on={escolhido === g} onPress={() => escolherGrupo(g)} />)}
-              <Chip testID="config-grupo-todos" label="Todos" on={escolhido === null} onPress={() => escolherGrupo(null)} />
-            </View>
+          <TextField testID="config-busca" accessibilityLabel="Buscar ajuste" style={styles.input} value={busca} onChangeText={(t) => { setBusca(t); setLimiteDaBusca(LIMITE_DA_BUSCA); }} placeholder="Buscar ajuste (nome, descrição ou a chave YUI_...)" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} />
+          {termo ? null : (
+            <>
+              <View style={styles.chips}>
+                {NIVEIS.map((n) => <Chip key={n.nivel} testID={`config-nivel-${n.nivel}`} label={`${n.rotulo} (${data.itens.filter((i) => nivelDoAjuste(i) === n.nivel).length})`} on={atual.nivel === n.nivel} onPress={() => escolher(n.nivel)} />)}
+              </View>
+              <Text testID="config-nivel-ajuda" style={styles.ajudaDoNivel}>{NIVEIS.find((n) => n.nivel === atual.nivel)?.ajuda}</Text>
+              <View style={styles.chips}>
+                {grupos.map((g) => <Chip key={g.grupo} testID={`config-grupo-${g.grupo}`} label={`${rotuloDoGrupo(g.grupo)} (${g.total})`} on={atual.grupo === g.grupo} onPress={() => escolher(atual.nivel, g.grupo)} />)}
+              </View>
+            </>
           )}
         </>
       ) : null}
-      {data.itens.length > 0 && visiveis.length === 0 ? <StateView kind="empty" title="Nenhum ajuste com esse texto" /> : null}
-      {/* Os cartões fora do filtro ficam só escondidos: o que foi digitado e o aviso de "Salvo" não se perdem. */}
-      {grupos.map((g) => (
-        <View key={g} style={visiveis.some((i) => i.grupo === g) ? styles.section : styles.hidden}>
-          <SectionHeading title={g} />
-          {data.itens.filter((i) => i.grupo === g).map((i) => (
-            <View key={i.chave} style={visiveis.includes(i) ? null : styles.hidden}>
-              <ConfigCard item={i} editable={editavel} client={client} reload={reload} />
-            </View>
-          ))}
-        </View>
+      {achados ? <Text testID="config-busca-resumo" style={styles.hint}>{achados.total === 0 ? 'Nenhum ajuste com esse texto.' : `${achados.total} ${achados.total === 1 ? 'ajuste encontrado' : 'ajustes encontrados'} em todos os níveis.`}</Text> : null}
+      {data.itens.length > 0 && visiveis.length === 0 && !achados ? <StateView kind="empty" title="Nenhum ajuste neste grupo" /> : null}
+      {visiveis.map((i) => (
+        <ConfigCard key={i.chave} item={i} editable={editavel} client={client} reload={reload} mostrarChave={atual.nivel === 3 || Boolean(achados)} />
       ))}
+      {achados && achados.restantes > 0 ? (
+        <Button testID="config-busca-mais" label={`Mostrar mais ${Math.min(achados.restantes, LIMITE_DA_BUSCA)} (faltam ${achados.restantes})`} variant="ghost" onPress={() => setLimiteDaBusca((l) => l + LIMITE_DA_BUSCA)} />
+      ) : null}
     </View>
   );
 }
@@ -246,6 +264,8 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
 const styles = StyleSheet.create({
   section: { gap: spacing.md },
   hidden: { display: 'none' },
+  chave: { color: colors.muted, fontSize: 12, lineHeight: 17, fontFamily: 'monospace' },
+  ajudaDoNivel: { color: colors.muted, fontSize: 13, lineHeight: 18 },
   warn: { color: colors.warning, fontSize: 13, lineHeight: 18 },
   card: { gap: spacing.sm },
   intro: { backgroundColor: colors.surfaceAlt },
