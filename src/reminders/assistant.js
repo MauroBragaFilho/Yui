@@ -11,7 +11,7 @@
  * ("me lembra de pagar a conta"). O horário vem do interpretador por regras (when.js), sem IA.
  */
 import { createReminderStore, ReminderError, cleanReminderText } from './store.js';
-import { parseWhen, normChars, describeWhen, describeRepeat } from './when.js';
+import { parseWhen, normChars, describeWhen, describeRepeat, describeAbsoluto } from './when.js';
 import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, instanteNoFuso } from '../core/fuso.js';
 
 const MAX_HEAD = 400;
@@ -562,9 +562,15 @@ function observarLembrete(texto, userId, env) {
   }).catch(() => {});
 }
 
-export async function routeReminders({ text, userId, authorName = '', canal = null, guildId = null, channelId = null, deModelo = false } = {}, { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = {}) {
+export async function routeReminders(pedido = {}, deps = {}) {
+  const { text, userId, authorName = '', canal = null, guildId = null, channelId = null, deModelo = false } = pedido ?? {};
+  const { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = deps ?? {};
   if (String(env?.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
+  // Resposta à confirmação da âncora ("Para confirmar: o evento é em ...? Então o lembrete fica em ... — confirma?"): "sim" grava o instante calculado pelo código.
+  const respAncora = respostaDaAncora(String(userId), text, now);
+  if (respAncora?.sim === false) return { handled: true, text: 'Ok, não criei o lembrete.', researched: true };
+  if (respAncora?.sim) return routeReminders({ ...pedido, text: respAncora.texto, deModelo: true }, deps);
   if (remindersRemote && !store) {
     // Cérebro separado: ele interpreta e grava. Fora do ar: se a frase É um pedido de lembrete, avisa; senão segue a conversa.
     try {
@@ -607,3 +613,98 @@ export function reminderTextFromTool(args = {}) {
   if (!quando || !assunto) return null;
   return `me lembra ${quando} de ${assunto}`;
 }
+
+// ── Âncora validada pelo CÓDIGO (criar_lembrete com referencia + relacao) ──
+// Quando a frase da PESSOA ancora o lembrete numa coisa dita na conversa ("um dia antes da feira às 19h", "na véspera", "1 hora antes da reunião"), o
+// modelo não decide a data sozinho: ele passa a data ABSOLUTA da coisa citada (`referencia`) e a `relacao` ("véspera", "N dias antes", "N horas antes",
+// "N minutos antes", "no dia", "N dias depois"). O código calcula o instante, no fuso do dono, e compara com o `quando` do modelo: se bate, grava; se não
+// bate, ou faltou referencia/relacao, NÃO grava e pergunta (a confirmação "sim" grava o instante calculado pelo código).
+const RE_ANCORA_G = new RegExp(RE_ANCORA.source, 'g');
+const NUM_REL = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
+export const JANELA_ANCORA_MS = 10 * 60_000;
+const ancorasPendentes = new Map(); // userId -> { assunto, at (ms), expira }
+
+/** Lê a `relacao`. @returns {null | { dias: number } | { ms: number }}  (negativo = antes; null = não reconhecida) */
+export function lerRelacao(bruto) {
+  const n = normChars(String(bruto ?? '')).replace(/[.!?\s]+$/, '').trim();
+  if (!n || n.length > 60) return null;
+  if (/^(?:na |a )?vespera(?: d.*)?$/.test(n) || /^(?:no )?dia anterior(?: .*)?$/.test(n)) return { dias: -1 };
+  if (/^(?:no )?dia seguinte(?: .*)?$/.test(n)) return { dias: 1 };
+  if (/^(?:no|mesmo) dia(?: mesmo| d.*)?$/.test(n) || n === 'mesmo dia') return { dias: 0 };
+  const m = /^(\d+|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(dia|hora|minuto|min|semana)s?\s+(antes|depois)(?: d.*)?$/.exec(n);
+  if (!m) return null;
+  const k = /^\d+$/.test(m[1]) ? Number(m[1]) : NUM_REL[m[1]];
+  if (!(k > 0) || k > 400) return null;
+  const sinal = m[3] === 'antes' ? -1 : 1;
+  if (m[2] === 'dia') return { dias: sinal * k };
+  if (m[2] === 'semana') return { dias: sinal * k * 7 };
+  return { ms: sinal * k * (m[2] === 'hora' ? 3_600_000 : 60_000) };
+}
+
+/** O horário que a PESSOA disse na frase ("pelas 19h"), sem contar as expressões de âncora ("1 hora antes"). */
+function horaDoPedido(pedido, now) {
+  const orig = String(pedido ?? '').normalize('NFC');
+  const chars = orig.split('');
+  for (const m of normChars(orig).matchAll(RE_ANCORA_G)) for (let i = m.index; i < m.index + m[0].length && i < chars.length; i++) chars[i] = ' ';
+  const w = parseWhen(chars.join(''), now);
+  if (!w.ok || !w.hasTime || w.hasDay || w.repeat) return null;
+  const p = partesNoFuso(w.at, fusoDoDono());
+  return { hora: p.hora, minuto: p.minuto };
+}
+
+const dmaHm = (at) => { const p = partesNoFuso(at, fusoDoDono()); const z = (x) => String(x).padStart(2, '0'); return `${z(p.dia)}/${z(p.mes)}/${p.ano} às ${z(p.hora)}:${z(p.minuto)}`; };
+
+/**
+ * Valida o que o modelo mandou em criar_lembrete contra a frase da pessoa. @returns {{ ok: true, args } | { ok: false, text }}
+ * `ok: true` devolve os args com `quando` reescrito para o instante calculado pelo código (DD/MM/AAAA às HH:MM).
+ * Sem âncora na frase e sem referencia/relacao nos args: nada a validar (ok: true com os args como vieram).
+ */
+export function prepararCriarLembrete({ pedido, args, userId = null, now = new Date() } = {}) {
+  const a = args && typeof args === 'object' ? args : {};
+  const referencia = String(a.referencia ?? '').trim(); const relacaoBruta = String(a.relacao ?? '').trim();
+  const ancorada = temAncoraNaConversa(pedido, now);
+  if (!ancorada && !referencia && !relacaoBruta) return { ok: true, args: a };
+  const pergunta = (text) => ({ ok: false, text });
+  const pedirData = 'Qual é a data do evento (dia, mês e ano; e a hora, se for o caso)? Preciso dela para calcular o lembrete sem errar.';
+  if (!referencia) return pergunta(pedirData);
+  const ref = parseWhen(referencia, now);
+  if (!ref.ok || !ref.hasDay || ref.repeat) return pergunta(`Não consegui entender a data do evento (“${referencia.slice(0, 60)}”). ${pedirData}`);
+  if (!relacaoBruta) return pergunta('O lembrete é na véspera, no dia do evento ou quanto tempo antes ou depois? Diga, por exemplo: “na véspera” ou “1 hora antes”.');
+  const rel = lerRelacao(relacaoBruta);
+  if (!rel) return pergunta(`Não entendi a relação com o evento (“${relacaoBruta.slice(0, 40)}”). O lembrete é na véspera, no dia do evento ou quanto tempo antes ou depois?`);
+  const fz = fusoDoDono();
+  const descEvento = ref.hasTime ? describeAbsoluto(ref.at, fz) : describeAbsoluto(ref.at, fz).slice(0, -9); // sem a hora quando só a data foi dita
+  let alvo;
+  if (rel.ms !== undefined) {
+    if (!ref.hasTime) return pergunta('A que horas é o evento? Preciso da hora para calcular o lembrete.');
+    alvo = new Date(ref.at.getTime() + rel.ms);
+  } else {
+    const hora = horaDoPedido(pedido, now) || (!ancorada ? (() => { const q = parseWhen(String(a.quando ?? ''), now); if (!q.ok || !q.hasTime) return null; const p = partesNoFuso(q.at, fz); return { hora: p.hora, minuto: p.minuto }; })() : null);
+    if (!hora) return pergunta('A que horas devo te avisar? Diga o horário do lembrete, por exemplo: “às 19h”.');
+    const dia = somarDias(partesNoFuso(ref.at, fz), rel.dias);
+    alvo = instanteNoFuso(dia.ano, dia.mes, dia.dia, hora.hora, hora.minuto, fz);
+  }
+  if (alvo.getTime() <= new Date(now).getTime() + 30_000) {
+    return pergunta(`Pelo que entendi o lembrete cairia em ${describeAbsoluto(alvo, fz)}, e isso já passou. Confira a data do evento (${describeAbsoluto(ref.at, fz).replace(/ às \d\d:\d\d$/, ref.hasTime ? '$&' : '')}): qual é a certa?`);
+  }
+  const q = parseWhen(String(a.quando ?? ''), now);
+  if (q.ok && !q.repeat && Math.abs(q.at.getTime() - alvo.getTime()) < 60_000) return { ok: true, args: { ...a, quando: dmaHm(alvo) } };
+  // Não bateu: o modelo calculou outra data. Nada é gravado; a pessoa confirma a conta do código.
+  const assunto = String(a.texto ?? '').replace(/<@[!&]?\d+>|<#\d+>|@\S+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (userId && assunto) ancorasPendentes.set(String(userId), { assunto, at: alvo.getTime(), expira: new Date(now).getTime() + JANELA_ANCORA_MS });
+  const evento = ref.hasTime ? describeAbsoluto(ref.at, fz) : describeAbsoluto(ref.at, fz).replace(/ às \d\d:\d\d$/, '');
+  return pergunta(`Para confirmar: o evento é em ${descEvento}? Então o lembrete fica em ${describeAbsoluto(alvo, fz)} — confirma?`);
+}
+
+/** A resposta ("sim"/"não") à confirmação acima. @returns {null | { sim: true, texto } | { sim: false }}  (null = a mensagem não é a resposta) */
+function respostaDaAncora(userId, text, now) {
+  const p = ancorasPendentes.get(userId);
+  if (!p) return null;
+  ancorasPendentes.delete(userId);
+  if (new Date(now).getTime() > p.expira) return null;
+  const n = normChars(String(text ?? '')).replace(/[.!\s]+$/, '').trim();
+  if (/^(?:sim|s|isso|isso mesmo|confirmo|confirma|confirmado|pode|pode sim|pode criar|ok|certo|claro|positivo|isso ai)$/.test(n)) return { sim: true, texto: `me lembra ${dmaHm(new Date(p.at))} de ${p.assunto}` };
+  if (/^(?:nao|n|nao confirmo|cancela|deixa|deixa pra la|esquece|melhor nao)$/.test(n)) return { sim: false };
+  return null;
+}
+export function limparAncorasParaTestes() { ancorasPendentes.clear(); }

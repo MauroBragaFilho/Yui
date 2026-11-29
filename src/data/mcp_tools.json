@@ -569,7 +569,7 @@
     "type": "function",
     "function": {
       "name": "criar_lembrete",
-      "description": "Cria um lembrete para a PRÓPRIA pessoa que está falando (o aviso chega por mensagem privada). CRÍTICO: nunca para outra pessoa e nunca cite menções. Passe o horário exatamente como a pessoa disse em 'quando' (ex.: 'daqui a 5 minutos', 'amanhã às 9h', 'toda segunda às 8h') e só o assunto em 'texto' (ex.: 'abrir arknights'). EXCEÇÃO: quando a pessoa ancora o lembrete numa data dita na conversa (\"no dia anterior ao evento\", \"na véspera\", \"um dia antes da feira\", \"1 hora antes da reunião\"), CALCULE a data ABSOLUTA e passe em 'quando' como DD/MM/AAAA e hora (ex.: '04/12/2026 às 19h'); se a pessoa não disse a hora, pergunte antes de chamar. NUNCA misture 'amanhã', 'hoje' ou dia da semana com uma data no mesmo 'quando': use só a data absoluta. Se a data da âncora não aparece na conversa, pergunte em vez de chamar.",
+      "description": "Cria um lembrete para a PRÓPRIA pessoa que está falando (o aviso chega por mensagem privada). CRÍTICO: nunca para outra pessoa e nunca cite menções. Passe o horário exatamente como a pessoa disse em 'quando' (ex.: 'daqui a 5 minutos', 'amanhã às 9h', 'toda segunda às 8h') e só o assunto em 'texto' (ex.: 'abrir arknights'). EXCEÇÃO: quando a pessoa ancora o lembrete numa data dita na conversa (\"no dia anterior ao evento\", \"na véspera\", \"um dia antes da feira\", \"1 hora antes da reunião\"), CALCULE a data ABSOLUTA e passe em 'quando' como DD/MM/AAAA e hora (ex.: '04/12/2026 às 19h'); se a pessoa não disse a hora, pergunte antes de chamar. Nesse caso passe TAMBÉM 'referencia' (a data/hora ABSOLUTA da coisa citada, ex.: '05/12/2026 14h') e 'relacao' ('véspera', 'N dias antes', 'N horas antes', 'N minutos antes', 'no dia' ou 'N dias depois'): o código recalcula a data e só grava se bater com 'quando'. NUNCA misture 'amanhã', 'hoje' ou dia da semana com uma data no mesmo 'quando': use só a data absoluta. Se a data da âncora não aparece na conversa, pergunte em vez de chamar.",
       "textual_triggers": "Gatilhos: \"me lembra de X daqui a 10 minutos\", \"me avisa amanhã às 9h para Y\", \"cria um lembrete para Z\", \"cria um lembrete no dia anterior ao evento às 19h\" (calcule a data absoluta)",
       "textual_args": "{ \"quando\": \"daqui a 5 minutos\", \"texto\": \"abrir arknights\" }",
       "parameters": {
@@ -582,6 +582,14 @@
           "texto": {
             "type": "string",
             "description": "Do que lembrar, curto (ex.: 'abrir arknights')"
+          },
+          "referencia": {
+            "type": "string",
+            "description": "SÓ quando o lembrete é ancorado numa coisa da conversa: a data/hora ABSOLUTA dessa coisa (ex.: '05/12/2026 14h'). Obrigatório nesse caso; o código confere a conta."
+          },
+          "relacao": {
+            "type": "string",
+            "description": "SÓ com 'referencia': a relação do lembrete com ela: 'véspera', 'N dias antes', 'N horas antes', 'N minutos antes', 'no dia' ou 'N dias depois'"
           }
         },
         "required": [

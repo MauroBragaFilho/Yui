@@ -40,7 +40,7 @@ import { portaDePlanos } from '../core/planos/porta.js';
 import { youtubeLigado } from '../adaptadores/youtube/adaptador.js';
 import { pedidoDeLive } from '../adaptadores/youtube/pedido.js';
 import { portaDaLive } from '../adaptadores/youtube/porta.js';
-import { routeReminders, formatReminderList, scopedReminderStore, getReminderStore, reminderTextFromTool, isRemindersRemote, listRemindersFor, parseReminderRequest } from '../reminders/assistant.js';
+import { routeReminders, formatReminderList, scopedReminderStore, getReminderStore, reminderTextFromTool, prepararCriarLembrete, isRemindersRemote, listRemindersFor, parseReminderRequest } from '../reminders/assistant.js';
 import { textoFerramentaDesligada, recusaSeDesligada, recusaDeLembrete } from './ferramentaDesligada.js';
 import { logger } from '../utils/logger.js';
 import { getMediaUserMessage, formatDeezerDelivery, codeSafe, isUploadTooLargeError, MEDIA_MESSAGES } from '../utils/mediaUrls.js';
@@ -3684,8 +3684,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 }
                 if (toolData.tool === 'criar_lembrete') {
                     // Só para quem pediu: menções e @ somem do que o modelo mandou (nada de lembrar OUTRA pessoa por esta via).
-                    const remAsk = reminderTextFromTool(toolData.args);
-                    let remText = 'Não entendi o horário nem o assunto. Diga, por exemplo: “me lembra amanhã às 9h de pagar a conta”.';
+                    // Âncora na frase da PESSOA ("um dia antes da feira às 19h"): o código exige referencia + relacao, calcula o instante e só grava se bater com o
+                    // `quando` do modelo; senão pergunta (nada é gravado). O pedido é a fala do próprio autor, nunca os args que o modelo mandou.
+                    const remPedido = typeof options?.searchPrompt === 'string' ? options.searchPrompt : '';
+                    const remAncora = prepararCriarLembrete({ pedido: remPedido, args: toolData.args, userId });
+                    const remAsk = remAncora.ok ? reminderTextFromTool(remAncora.args) : null;
+                    let remText = remAncora.ok ? 'Não entendi o horário nem o assunto. Diga, por exemplo: “me lembra amanhã às 9h de pagar a conta”.' : remAncora.text;
                     if (remAsk) {
                         const remRes = await routeReminders({ text: remAsk, userId, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
                         remText = remRes.handled ? remRes.text : 'Não entendi o horário. Diga, por exemplo: “me lembra daqui 10 minutos de ...” ou “me lembra amanhã às 9h de ...”.';

@@ -106,6 +106,12 @@ export function describeWhen(at, now = new Date(), fz = fusoDoDono()) {
   return `${date} às ${time}`;
 }
 
+/** "sexta, 04/12/2026 às 19:00": dia da semana e data completa, sem "hoje/amanhã" (para perguntas de confirmação). */
+export function describeAbsoluto(at, fz = fusoDoDono()) {
+  const d = partesNoFuso(at, fz);
+  return `${WEEKDAY_NAMES[d.semana]}, ${pad(d.dia)}/${pad(d.mes)}/${d.ano} às ${hm(d.hora, d.minuto)}`;
+}
+
 function numberOf(tok) {
   if (tok === undefined || tok === null) return null;
   if (/^\d+(?:[.,]\d+)?$/.test(tok)) return Number(tok.replace(',', '.'));

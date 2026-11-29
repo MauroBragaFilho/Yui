@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parseWhen, nextOccurrence, describeWhen, describeRepeat, normChars } from '../src/reminders/when.js';
 import { createReminderStore, ReminderError, REMINDER_LIMITS } from '../src/reminders/store.js';
 import { runDueReminders, formatReminderMessage } from '../src/reminders/runner.js';
-import { parseReminderRequest, runReminderRequest, routeReminders, formatReminderList } from '../src/reminders/assistant.js';
+import { reminderTextFromTool, parseReminderRequest, runReminderRequest, routeReminders, formatReminderList, prepararCriarLembrete, lerRelacao, limparAncorasParaTestes } from '../src/reminders/assistant.js';
 import { buildMorningReport, composeMorningReport, morningSchedule, shouldCatchUp, sendMorningReport, readLastMorning, markMorningSent, dateTitle } from '../src/reminders/morning.js';
 import { splitForDiscord, sendOwnerMessage, configureAlerts } from '../src/core/alerts.js';
 
@@ -532,6 +532,71 @@ eq(parseReminderRequest('cria um lembrete de pagar a conta', NOW).action, 'ask-w
   const mistura = await runReminderRequest({ text: 'me lembra amanhã às 19:00 04/12/2026 de Lembrete: feira', store: stD, now: NOW, deModelo: true });
   ok(mistura.includes('qual vale'), 'o modelo misturando "amanhã" com data absoluta cai no conflito');
   eq(stD.list().length, 1);
+}
+
+// ───────────────────────── âncora validada pelo CÓDIGO: referencia + relacao (a conta é do código, não do modelo) ─────────────────────
+console.log('Âncora validada pelo código');
+{
+  const prep = (pedido, args, extra = {}) => prepararCriarLembrete({ pedido, args, userId: '111111111111111111', now: NOW, ...extra });
+  const PEDIDO = 'me lembra um dia antes da feira às 19h';
+  const base = { texto: 'ir na feira geek', referencia: '05/12/2026 14h', relacao: '1 dia antes' };
+  eq(lerRelacao('véspera'), { dias: -1 }); eq(lerRelacao('Na véspera do evento'), { dias: -1 }); eq(lerRelacao('1 dia antes'), { dias: -1 }); eq(lerRelacao('dois dias antes'), { dias: -2 });
+  eq(lerRelacao('3 horas antes'), { ms: -3 * 3_600_000 }); eq(lerRelacao('30 minutos antes'), { ms: -30 * 60_000 }); eq(lerRelacao('no dia'), { dias: 0 }); eq(lerRelacao('2 dias depois'), { dias: 2 });
+  eq(lerRelacao('quando der'), null); eq(lerRelacao(''), null);
+  // evento 05/12, "um dia antes às 19h": o modelo manda 04/12 19h -> grava (com o instante calculado pelo código)
+  let p = prep(PEDIDO, { ...base, quando: '04/12/2026 às 19h' });
+  ok(p.ok && p.args.quando === '04/12/2026 às 19:00', JSON.stringify(p));
+  eq(reminderTextFromTool(p.args), 'me lembra 04/12/2026 às 19:00 de ir na feira geek');
+  ok(prep(PEDIDO, { ...base, quando: 'dia 4 de dezembro às 19h' }).ok, 'outro jeito de escrever a MESMA data também bate');
+  // o modelo manda o dia do evento (05/12) ou outro (03/12): NÃO grava, pergunta com a conta do código
+  for (const errado of ['05/12/2026 às 19h', '03/12/2026 às 19h', 'amanhã às 19h', '04/12/2026 às 20h']) {
+    p = prep(PEDIDO, { ...base, quando: errado });
+    ok(!p.ok && /^Para confirmar: o evento é em sábado, 05\/12\/2026 às 14:00\? Então o lembrete fica em sexta, 04\/12\/2026 às 19:00 — confirma\?$/.test(p.text), `${errado} => ${p.text}`);
+  }
+  // sem referencia/relacao: a âncora na frase EXIGE os dois
+  p = prep(PEDIDO, { texto: 'ir na feira', quando: '04/12/2026 às 19h' }); ok(!p.ok && /Qual é a data do evento/.test(p.text), p.text);
+  p = prep(PEDIDO, { texto: 'ir na feira', quando: '04/12/2026 às 19h', referencia: '05/12/2026' }); ok(!p.ok && /véspera|quanto tempo/.test(p.text), p.text);
+  p = prep(PEDIDO, { texto: 'ir na feira', quando: '04/12/2026 às 19h', referencia: 'a feira', relacao: 'véspera' }); ok(!p.ok && /Não consegui entender a data do evento/.test(p.text), p.text);
+  p = prep(PEDIDO, { ...base, relacao: 'qualquer hora', quando: '04/12/2026 às 19h' }); ok(!p.ok && /Não entendi a relação/.test(p.text), p.text);
+  // horas e minutos antes (a hora do evento é obrigatória)
+  p = prep('me lembra 1 hora antes da reunião', { texto: 'reunião', referencia: '05/12/2026 14h', relacao: '1 hora antes', quando: '05/12/2026 às 13h' }); ok(p.ok && p.args.quando === '05/12/2026 às 13:00', JSON.stringify(p));
+  p = prep('me lembra 1 hora antes da reunião', { texto: 'reunião', referencia: '05/12/2026 14h', relacao: '1 hora antes', quando: '05/12/2026 às 12h' }); ok(!p.ok && /05\/12\/2026 às 13:00/.test(p.text), p.text);
+  p = prep('me lembra 30 minutos antes do jogo', { texto: 'jogo', referencia: '05/12/2026 às 20:15', relacao: '30 minutos antes', quando: '05/12/2026 às 19:45' }); ok(p.ok, JSON.stringify(p));
+  p = prep('me lembra 1 hora antes da reunião', { texto: 'reunião', referencia: '05/12/2026', relacao: '1 hora antes', quando: '05/12/2026 às 8h' }); ok(!p.ok && /A que horas é o evento/.test(p.text), p.text);
+  // "no dia" e "depois"; sem hora na frase pergunta a hora; horário com minutos
+  p = prep('me lembra no dia da feira às 8h30', { texto: 'feira', referencia: '05/12/2026 14h', relacao: 'no dia', quando: '05/12/2026 às 8:30' }); ok(p.ok && p.args.quando === '05/12/2026 às 08:30', JSON.stringify(p));
+  p = prep('me lembra na véspera da feira', { texto: 'feira', referencia: '05/12/2026 14h', relacao: 'véspera', quando: '04/12/2026 às 9h' }); ok(!p.ok && /A que horas devo te avisar/.test(p.text), 'o horário do lembrete quem diz é a pessoa: ' + p.text);
+  p = prep('me lembra 2 dias depois da feira às 10h', { texto: 'ver as fotos', referencia: '05/12/2026 14h', relacao: '2 dias depois', quando: '07/12/2026 às 10h' }); ok(p.ok, JSON.stringify(p));
+  p = prep('me lembra na véspera às 7 da noite', { texto: 'feira', referencia: '01/01/2027 14h', relacao: 'véspera', quando: '31/12/2026 às 19h' }); ok(p.ok, 'virada do ano: véspera de 01/01/2027 é 31/12/2026');
+  // lembrete que já passou: pergunta a data certa, sem confirmar
+  p = prep('me lembra 1 hora antes da reunião', { texto: 'reunião', referencia: '11/11/2026 15h', relacao: '1 hora antes', quando: '11/11/2026 às 14h' }); ok(!p.ok && /já passou/.test(p.text) && !/confirma/.test(p.text), p.text);
+  // sem âncora na frase e sem referencia/relacao: nada muda (pedidos comuns seguem como sempre)
+  eq(prep('me lembra amanhã às 9h de pagar a conta', { quando: 'amanhã às 9h', texto: 'pagar a conta' }), { ok: true, args: { quando: 'amanhã às 9h', texto: 'pagar a conta' } });
+  ok(prep('me lembra amanhã às 9h de ligar antes do almoço', { quando: 'amanhã às 9h', texto: 'ligar antes do almoço' }).ok, '"antes do almoço" é assunto');
+  // o assunto (args) não vira âncora: só a frase da PESSOA conta; mas se o modelo mandar referencia/relacao por conta própria, também é validado
+  ok(prep('me lembra amanhã às 9h de pagar a conta', { quando: 'amanhã às 9h', texto: 'véspera do evento' }).ok, 'âncora só nos args não obriga nada');
+  p = prep('às 19h', { ...base, quando: '05/12/2026 às 19h' }); ok(!p.ok && /Para confirmar/.test(p.text), 'referencia+relacao mandadas pelo modelo também são conferidas');
+  p = prep('às 19h', { ...base, quando: '04/12/2026 às 19h' }); ok(p.ok, 'e passam quando batem');
+
+  // a confirmação: "sim" grava o instante do CÓDIGO (04/12 19:00), "não" não grava, outra frase solta a pergunta, a de outra pessoa não vale, expira em 10 min
+  const DONO = '111111111111111111'; const OUTRO = '222222222222222222';
+  const stA = createReminderStore({ file: path.join(dir, 'ancora-confirma.json'), now: () => NOW.getTime() });
+  const dep = (agora = NOW) => ({ store: stA, env: { YUI_GOOGLE_ESCRITA: '' }, now: agora, isOwner: (id) => id === DONO });
+  const diz = (userId, text, agora = NOW) => routeReminders({ text, userId }, dep(agora));
+  limparAncorasParaTestes();
+  prep(PEDIDO, { ...base, quando: '05/12/2026 às 19h' });
+  let o = await diz(OUTRO, 'sim'); eq(stA.list().length, 0, 'o "sim" de outra pessoa não grava o lembrete do dono'); eq(o.handled, false);
+  o = await diz(DONO, 'sim');
+  ok(o.handled && o.text.includes('04/12') && o.text.includes('19:00'), o.text);
+  eq(stA.list().length, 1); eq(stA.list()[0].at, L(2026, 12, 4, 19, 0).toISOString()); eq(stA.list()[0].text, 'ir na feira geek');
+  o = await diz(DONO, 'sim'); eq(stA.list().length, 1, 'repetir o "sim" não cria outro');
+  prep(PEDIDO, { ...base, quando: '05/12/2026 às 19h' });
+  o = await diz(DONO, 'não'); ok(o.handled && /não criei/.test(o.text), o.text); eq(stA.list().length, 1);
+  o = await diz(DONO, 'sim'); eq(stA.list().length, 1, 'depois do "não" não sobra confirmação');
+  prep(PEDIDO, { ...base, quando: '05/12/2026 às 19h' });
+  o = await diz(DONO, 'que horas são?'); eq(o.handled, false, 'outra frase solta a pergunta'); o = await diz(DONO, 'sim'); eq(stA.list().length, 1);
+  prep(PEDIDO, { ...base, quando: '05/12/2026 às 19h' });
+  o = await diz(DONO, 'sim', new Date(NOW.getTime() + 11 * 60_000)); eq(stA.list().length, 1, 'confirmação expirada não grava');
 }
 
 // ───────────────────────── correção do último lembrete (caso real de 29/11: criou um SEGUNDO igual) ─────────────────────────
