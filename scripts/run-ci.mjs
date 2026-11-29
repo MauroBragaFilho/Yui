@@ -51,6 +51,8 @@ export const SUITES = [
   'test:liveamigosetapa2',
   // Yui Desktop (prova de conceito): POST /v1/desktop/autorizar (o PI propõe, a Yui decide): projetos permitidos, segredos, pasta da Yui, bash de inspeção, só o dono, off = 404, falha = deny.
   'test:desktopautorizar',
+  // Yui Desktop, S2: chat pela Yui (OpenAI, com e sem stream, ferramentas desligadas no servidor, fio desktop:owner) e telas (resumo, aprovações só listar/recusar, lembretes, memória), off = 404, políticas.
+  'test:desktoprotas',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

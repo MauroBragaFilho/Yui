@@ -17,6 +17,7 @@ import { guardRoute, actionForRoute } from '../security/routeGuard.js';
 import { startLocalApprovalChannel, isLocalRequest } from '../security/localChannel.js';
 import { getApprovalManager } from '../security/approvalManager.js';
 import { criarAutorizadorDesktop } from '../orquestracao/desktopAutorizar.js';
+import { despacharRotaDesktop, ehRotaDesktopS2 } from '../desktop/rotas.js';
 import { createBdsProxy, BdsProxyError, JSON_ROUTES as BDS_JSON_ROUTES, LINK_TTL_MS } from './bds.js';
 import { perfilDoApp } from './perfilDoApp.js';
 import { fioCompartilhado } from './historicoCompartilhado.js';
@@ -711,6 +712,9 @@ export function createApiServer({
         const e = desktop.consultarAutorizacao?.(ctx, idDaAutorizacao);
         return e ? send(res, 200, { id: e.id, estado: e.estado, expiraEm: e.expiraEm }) : send(res, 404, { estado: 'inexistente' });
       }
+
+      // S2: rotas de chat e telas do Yui Desktop
+      if (ehRotaDesktopS2(url.pathname) && await despacharRotaDesktop({ route, req, res, url, ctx, deps: { admin, selecionarPerfil, ligado: () => desktop.ligado(), limiteDeIA: (c) => rateLimited(c.userId, 'ai') } })) return;
 
       if (route === 'GET /v1/me') {
         return send(res, 200, { userId: ctx.userId, role: ctx.role, memoryScope: ctx.memoryScope, auth: session.via });

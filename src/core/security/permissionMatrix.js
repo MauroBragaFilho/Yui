@@ -144,6 +144,21 @@ const ROWS = [
   ['desktop.mcp', false, 'SSDDD', true],
   ['desktop.subagente', false, 'SSDDD', true],
   ['desktop.bash', true, 'CDDDD', true],
+  // Yui Desktop, S2 (29/11/2026): as rotas de CHAT e de TELAS de /v1/desktop/* (src/core/desktop/rotas.js), sempre do dono pelo aparelho (coluna OWNER_REMOTE; o app
+  // no mesmo PC da Yui cai em OWNER_LOCAL). As classes são as das equivalentes do painel e da DM: o chat é o do agent.chat; ler o resumo, as aprovações, os lembretes e a
+  // memória são leituras do dono (como plan.*_read); criar, apagar e adiar lembretes é o admin.reminders_edit; APAGAR um item da memória é o memory.forget_item; RECUSAR é o
+  // admin.plan_decide. Nenhuma tem `modifies` (como as do painel): o modo somente leitura fecha as FERRAMENTAS do computador, não o dono mexendo nos próprios dados.
+  // NÃO há linha para APROVAR: aprovar ação ou plano é só pela DM, de propósito (o agente com o controle do computador não aprova a si mesmo).
+  ['desktop.chat', false, 'AADDD', true],
+  ['desktop.resumo', false, 'AAADD', true],
+  ['desktop.aprovacoes.listar', false, 'AAADD', true],
+  ['desktop.aprovacoes.recusar', false, 'AADDD', true],
+  ['desktop.lembretes.listar', false, 'AAADD', true],
+  ['desktop.lembretes.criar', false, 'AAADD', true],
+  ['desktop.lembretes.apagar', false, 'AAADD', true],
+  ['desktop.lembretes.adiar', false, 'AAADD', true],
+  ['desktop.memoria.listar', false, 'AAADD', true],
+  ['desktop.memoria.apagar', false, 'AADDD', true],
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

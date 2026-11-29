@@ -1,0 +1,517 @@
+// Yui Desktop, S2: as rotas de CHAT e de TELAS de /v1/desktop/* (contrato: Yui Desktop/yui-desktop/docs/DESKTOP_API_V1.md, seções "Regras gerais", 2 e 3).
+//   GET  /v1/desktop/models                       POST /v1/desktop/chat/completions (formato OpenAI; com ou sem stream)
+//   GET  /v1/desktop/resumo                       GET  /v1/desktop/aprovacoes        POST /v1/desktop/aprovacoes/<id>/recusar
+//   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
+//   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
+//
+// Regras que valem para TODAS (e que os testes de tests/test-desktop-rotas.js seguram):
+//  - o servidor (server.js) já AUTENTICOU o pedido (S1: token de aparelho) e o ctx traz o dono; aqui só se confere o papel (OWNER) e, qualquer falha, nega;
+//  - YUI_DESKTOP != ativo: 404 `desktop-desligado` (a rota não existe);
+//  - erros no formato { error: { code, message } } com os códigos do contrato; nenhum detalhe interno nem segredo na mensagem;
+//  - auditoria SEM conteúdo (só tamanho, resultado e o aparelho);
+//  - NÃO existe rota de APROVAR: aprovar ação ou plano é só pela DM ("sim CÓDIGO"), de propósito (o agente com o controle do computador não aprova a si mesmo).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as aiPadrao from '../ai/manager.js';
+import * as memoriaPadrao from '../memory/store.js';
+import { buildMemoryBlock, captureFromUserText, isMemoryEnabled } from '../discordAdapter.js';
+import { perfilDoApp } from '../api/perfilDoApp.js';
+import { audit } from '../audit.js';
+import { isRawToolLeak } from '../ai/searchIntent.js';
+import { chaveDoDia, fusoDoDono } from '../fuso.js';
+import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
+import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
+import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
+
+/** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
+export const CANAL_DESKTOP = 'desktop:owner';
+export const MODELO_DESKTOP = 'yui';
+const MAX_CORPO = 2 * 1024 * 1024; // o cliente OpenAI manda o histórico inteiro (que o servidor ignora): cabe bem mais que os 64 KB do resto da API
+const MAX_MENSAGEM = 4000;
+const MAX_TURNOS_NO_FIO = 10;
+const PRAZO_DO_CHAT_MS = 110_000; // abaixo do requestTimeout (120 s) do servidor
+const PRAZO_DA_LEITURA_MS = 220; // cada leitura do resumo; o resumo todo responde em < 300 ms
+const VALIDADE_DAS_LEITURAS_MS = 5_000;
+
+const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria)(\/|$)/;
+/** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
+export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
+
+// ───────────────────────── respostas ─────────────────────────
+
+function enviarJson(res, status, corpo) {
+  const dados = JSON.stringify(corpo);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(dados), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(dados);
+}
+const enviarErro = (res, status, code, message) => enviarJson(res, status, { error: { code, message } });
+
+class ErroDeRota extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+const entradaInvalida = (message) => new ErroDeRota(400, 'entrada-invalida', message);
+
+/** Lê o corpo JSON (até MAX_CORPO). Corpo vazio = {}. */
+function lerCorpo(req) {
+  return new Promise((resolve, reject) => {
+    let tamanho = 0; let fim = false;
+    const pedacos = [];
+    const falhar = (e) => { if (!fim) { fim = true; pedacos.length = 0; reject(e); } };
+    if (Number(req.headers['content-length']) > MAX_CORPO) { req.resume(); return falhar(new ErroDeRota(413, 'entrada-invalida', 'O pedido é grande demais.')); }
+    req.on('data', (c) => {
+      if (fim) return;
+      tamanho += c.length;
+      if (tamanho > MAX_CORPO) { req.resume(); return falhar(new ErroDeRota(413, 'entrada-invalida', 'O pedido é grande demais.')); }
+      pedacos.push(c);
+    });
+    req.on('error', () => falhar(entradaInvalida('Não consegui ler o pedido.')));
+    req.on('end', () => {
+      if (fim) return;
+      fim = true;
+      if (!pedacos.length) return resolve({});
+      try {
+        const v = JSON.parse(Buffer.concat(pedacos).toString('utf8'));
+        resolve(v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+      } catch { reject(entradaInvalida('O corpo do pedido não é um JSON válido.')); }
+    });
+  });
+}
+
+/** Resolve `promessa` ou desiste em `ms` (a leitura em curso segue, mas ninguém espera por ela). */
+function comPrazo(promessa, ms, valorSeEsgotar = null) {
+  let timer;
+  const esgotou = new Promise((resolve) => { timer = setTimeout(() => resolve(valorSeEsgotar), ms); timer.unref?.(); });
+  return Promise.race([Promise.resolve(promessa).catch(() => valorSeEsgotar), esgotou]).finally(() => clearTimeout(timer));
+}
+
+function auditar(evento, ctx, dados = {}) {
+  try { audit(evento, ctx, { aparelho: ctx?.principal?.aparelhoId ? String(ctx.principal.aparelhoId).slice(0, 64) : null, ...dados }); } catch { /* a auditoria nunca muda a resposta */ }
+}
+
+// ───────────────────────── fio do desktop (separado da DM) ─────────────────────────
+
+/** O fio `desktop:owner`, na memória do processo (o histórico DO SERVIDOR; o que o cliente manda é ignorado). */
+export function criarFioDoDesktop({ max = MAX_TURNOS_NO_FIO } = {}) {
+  const fios = new Map();
+  return {
+    ler: (canal = CANAL_DESKTOP) => [...(fios.get(canal) ?? [])],
+    gravar(canal, fala, resposta) {
+      const l = fios.get(canal) ?? [];
+      l.push({ role: 'user', content: String(fala).slice(0, 500) }, { role: 'assistant', content: String(resposta).slice(0, 800) });
+      fios.set(canal, l.slice(-max * 2));
+    },
+    esquecer(canal = CANAL_DESKTOP) { fios.delete(canal); },
+  };
+}
+const fioPadrao = criarFioDoDesktop();
+/** "Esquecer tudo" (e os testes) apagam o fio do desktop. */
+export const esquecerFioDoDesktop = () => fioPadrao.esquecer();
+
+// ───────────────────────── dependências (injetáveis) ─────────────────────────
+
+function carregarDeps(deps = {}) {
+  const env = deps.env ?? process.env;
+  return {
+    env,
+    ligado: deps.ligado ?? (() => desktopLigado(env)),
+    ai: deps.ai ?? aiPadrao,
+    memoria: deps.memoria ?? memoriaPadrao,
+    memoriaLigada: deps.memoriaLigada ?? isMemoryEnabled,
+    montarMemoria: deps.montarMemoria ?? buildMemoryBlock,
+    capturar: deps.capturar ?? captureFromUserText,
+    selecionarPerfil: deps.selecionarPerfil ?? null,
+    fio: deps.fio ?? fioPadrao,
+    limiteDeIA: deps.limiteDeIA ?? null, // (ctx) => true quando passou do limite de IA (o mesmo balde `ai` da API)
+    admin: deps.admin ?? null, // as leituras do painel (overview, diagnostico, gateway, planos)
+    lembretes: deps.lembretes ?? null, // { store }
+    aprovacoes: deps.aprovacoes ?? null, // o serviço do autorizador do desktop (pendentes, recusarPedido)
+    planos: deps.planos ?? null, // { listar(ctx), recusar(ctx, plano) } para os planos aguardando
+    registroDaGuarda: deps.registroDaGuarda ?? null, // () => texto do registro de decisões do autorizador (logs/desktop.jsonl)
+    versao: deps.versao ?? null,
+    agora: deps.agora ?? (() => new Date()),
+    prazoDoChatMs: deps.prazoDoChatMs ?? PRAZO_DO_CHAT_MS,
+    cache: deps.cache ?? cacheDasLeituras,
+  };
+}
+const cacheDasLeituras = { em: 0, valor: null };
+
+async function lembretesDoDono(d) {
+  const store = d.lembretes?.store ?? (await import('../../reminders/assistant.js')).getReminderStore();
+  const { scopedReminderStore } = await import('../../reminders/assistant.js');
+  // a convenção do dono: os lembretes SEM userId (e os que ele criou para outros) são os dele; cada pessoa só mexe nos próprios
+  return scopedReminderStore(store, null, true);
+}
+async function servicoDeAprovacoes(d) {
+  if (d.aprovacoes) return d.aprovacoes;
+  return (await import('../orquestracao/desktopAprovacao.js')).aprovacoesDoDesktop();
+}
+
+// ───────────────────────── chat ─────────────────────────
+
+/** O texto da ÚLTIMA mensagem `user` (string, ou a lista de partes `text` do formato OpenAI). Nada mais do corpo vale. */
+export function ultimaFalaDoUsuario(messages) {
+  if (!Array.isArray(messages)) return null;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (!m || typeof m !== 'object' || m.role !== 'user') continue;
+    const c = m.content;
+    const texto = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === 'object' && p.type === 'text' && typeof p.text === 'string' ? p.text : '')).filter(Boolean).join('\n') : '';
+    return texto.trim();
+  }
+  return null;
+}
+
+const ehTempoEsgotado = (err) => err?.code === 'TEMPO_ESGOTADO' || ['ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT', 'ABORT_ERR'].includes(String(err?.code ?? '').toUpperCase()) || ['TimeoutError', 'AbortError'].includes(err?.name);
+
+function pedacosDoTexto(texto, tamanho = 600) {
+  const out = [];
+  let resto = String(texto);
+  while (resto.length > tamanho) {
+    let corte = resto.lastIndexOf(' ', tamanho);
+    if (corte < tamanho / 2) corte = tamanho;
+    out.push(resto.slice(0, corte));
+    resto = resto.slice(corte);
+  }
+  if (resto || !out.length) out.push(resto);
+  return out;
+}
+
+async function conversar(ctx, req, res, d) {
+  const corpo = await lerCorpo(req);
+  const fala = ultimaFalaDoUsuario(corpo.messages);
+  if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
+  if (!fala) throw entradaInvalida('A mensagem do usuário está vazia.');
+  if (fala.length > MAX_MENSAGEM) throw entradaInvalida(`A mensagem passa de ${MAX_MENSAGEM} caracteres.`);
+  const stream = corpo.stream === true;
+  if (d.limiteDeIA?.(ctx)) {
+    auditar('desktop.chat', ctx, { chars: fala.length, stream, resultado: 'muitas-requisicoes' });
+    return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
+  }
+  // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos: o fio é o do servidor e as ferramentas ficam desligadas aqui (ver ai.chatTurn).
+  const historico = d.fio.ler(CANAL_DESKTOP);
+  const memoryBlock = (await d.montarMemoria(ctx, fala)) ?? '';
+  let turno;
+  let resposta;
+  try {
+    let timer;
+    const prazo = new Promise((_, rejeitar) => { timer = setTimeout(() => rejeitar(Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' })), d.prazoDoChatMs); timer.unref?.(); });
+    try {
+      turno = await Promise.race([
+        d.ai.chatTurn({ prompt: fala, history: [...historico], ctx, memoryBlock, text: fala, ...perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico }) }),
+        prazo,
+      ]);
+    } finally { clearTimeout(timer); }
+    resposta = String(turno?.text ?? '').trim();
+  } catch (err) {
+    if (err?.code === 'PERFIL_FECHADO') {
+      // a rota privada está fechada: nada foi a nenhum provedor; a pessoa lê a frase curta (a mesma do app), sem histórico e sem erro interno
+      turno = { text: String(err.mensagemCurta ?? ''), fechado: true };
+      resposta = String(turno.text).trim();
+    } else {
+      const esgotou = ehTempoEsgotado(err);
+      auditar('desktop.chat', ctx, { chars: fala.length, stream, resultado: esgotou ? 'tempo-esgotado' : 'inteligencia-indisponivel' });
+      return esgotou
+        ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')
+        : enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
+    }
+  }
+  if (!resposta) {
+    auditar('desktop.chat', ctx, { chars: fala.length, stream, resultado: 'inteligencia-indisponivel' });
+    return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
+  }
+  // JSON de ferramenta cru nunca é resposta (o desktop não executa ferramentas nem devolve tool_calls)
+  if (isRawToolLeak(resposta)) resposta = 'Desculpe, tive um erro ao montar essa resposta. Pode perguntar de novo?';
+  else if (!turno?.fechado) {
+    // a resposta de pesquisa vai ao fio como uma linha neutra (nunca o texto derivado da web); turno que pesquisou nunca entra com a resposta
+    d.fio.gravar(CANAL_DESKTOP, fala, turno?.historyLine ?? resposta);
+    try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
+  }
+  auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, resultado: 'ok' });
+
+  const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+  const criado = Math.floor(d.agora().getTime() / 1000);
+  if (!stream) {
+    return enviarJson(res, 200, {
+      id, object: 'chat.completion', created: criado, model: MODELO_DESKTOP,
+      choices: [{ index: 0, message: { role: 'assistant', content: resposta }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    });
+  }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
+  const pedacos = pedacosDoTexto(resposta);
+  const chunk = (delta, fim) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: MODELO_DESKTOP, choices: [{ index: 0, delta, finish_reason: fim }] })}\n\n`;
+  pedacos.forEach((p, i) => res.write(chunk(i === 0 ? { role: 'assistant', content: p } : { content: p }, null)));
+  res.write(chunk({}, 'stop'));
+  res.write('data: [DONE]\n\n');
+  return res.end();
+}
+
+// ───────────────────────── resumo ─────────────────────────
+
+function versaoCurta(d) {
+  if (typeof d.versao === 'function') { try { return d.versao(); } catch { return null; } }
+  if (typeof d.versao === 'string') return d.versao;
+  if (versaoEmCache !== undefined) return versaoEmCache;
+  try {
+    const raiz = process.cwd();
+    const head = fs.readFileSync(path.join(raiz, '.git', 'HEAD'), 'utf8').trim();
+    const ref = /^ref: (.+)$/.exec(head)?.[1];
+    const hash = ref ? fs.readFileSync(path.join(raiz, '.git', ...ref.split('/')), 'utf8').trim() : head;
+    versaoEmCache = /^[0-9a-f]{7,40}$/i.test(hash) ? hash.slice(0, 7) : null;
+  } catch { versaoEmCache = null; }
+  return versaoEmCache;
+}
+let versaoEmCache;
+
+function textoDoRegistroDaGuarda(d) {
+  if (d.registroDaGuarda) return d.registroDaGuarda();
+  const arquivo = d.env.YUI_DESKTOP_LOG || path.join(process.cwd(), 'logs', 'desktop.jsonl');
+  let fd;
+  try {
+    fd = fs.openSync(arquivo, 'r');
+    const tam = fs.fstatSync(fd).size;
+    const n = Math.min(tam, 1024 * 1024);
+    const buf = Buffer.alloc(n);
+    fs.readSync(fd, buf, 0, n, tam - n);
+    return buf.toString('utf8');
+  } catch { return ''; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* */ } }
+}
+
+async function planosAguardando(ctx, d) {
+  if (d.planos?.listar) return d.planos.listar(ctx);
+  const r = await d.admin?.planos?.(ctx);
+  return (Array.isArray(r?.planos) ? r.planos : []).filter((p) => p.estado === 'aguardando');
+}
+
+async function lerParaOResumo(ctx, d) {
+  const agora = d.agora().getTime();
+  if (d.cache.valor && agora - d.cache.em < VALIDADE_DAS_LEITURAS_MS) return d.cache.valor;
+  const [overview, gateway, diagnostico, planos] = await Promise.all([
+    comPrazo(d.admin?.overview?.(ctx), PRAZO_DA_LEITURA_MS),
+    comPrazo(d.admin?.gateway?.(ctx), PRAZO_DA_LEITURA_MS),
+    comPrazo(d.admin?.diagnostico?.(ctx), PRAZO_DA_LEITURA_MS),
+    comPrazo(planosAguardando(ctx, d), PRAZO_DA_LEITURA_MS),
+  ]);
+  const lidas = { overview, gateway, diagnostico, planos };
+  // leitura que não chegou no prazo não fica guardada (a próxima chamada tenta de novo)
+  if (overview) { d.cache.valor = lidas; d.cache.em = agora; }
+  return lidas;
+}
+
+async function resumo(ctx, res, d) {
+  const agora = d.agora();
+  const lidas = await lerParaOResumo(ctx, d);
+  let lembretes = [];
+  try { lembretes = (await lembretesDoDono(d)).list(); } catch { lembretes = []; }
+  let pendentesDoDesktop = 0;
+  try { pendentesDoDesktop = (await servicoDeAprovacoes(d)).pendentes().length; } catch { pendentesDoDesktop = 0; }
+  let guarda = { decisoesHoje: 0, negadasHoje: 0 };
+  try { guarda = contarDecisoesDeHoje(textoDoRegistroDaGuarda(d), { agora, chaveDoDia: (data) => chaveDoDia(data, fusoDoDono(d.env)) }); } catch { /* sem registro: zero */ }
+  const corpo = montarResumo({
+    overview: lidas.overview, gateway: lidas.gateway, diagnostico: lidas.diagnostico, lembretes: lembretes.filter((r) => Date.parse(r.at) >= agora.getTime() - 60_000),
+    autorizacoesDesktop: pendentesDoDesktop, planos: Array.isArray(lidas.planos) ? lidas.planos.length : 0, guarda, versao: versaoCurta(d), agora,
+  });
+  auditar('desktop.resumo', ctx, { estado: corpo.yui.estado });
+  return enviarJson(res, 200, corpo);
+}
+
+// ───────────────────────── aprovações (só LISTAR e RECUSAR) ─────────────────────────
+
+const FERRAMENTAS = {
+  'desktop.write': { nome: 'Criar ou sobrescrever arquivo', consequencia: 'Cria o arquivo no seu computador; se ele já existir, o conteúdo atual é substituído.' },
+  'desktop.edit': { nome: 'Editar arquivo', consequencia: 'Altera o arquivo no seu computador.' },
+  'desktop.mcp': { nome: 'Usar ferramenta externa (MCP)', consequencia: 'Usa uma ferramenta externa dentro do projeto; o efeito depende da ferramenta.' },
+  'desktop.subagente': { nome: 'Abrir um subagente', consequencia: 'Abre um agente auxiliar com acesso ao projeto, que pode ler e pedir mudanças.' },
+};
+const dataIso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+
+function visaoDaAutorizacao(p) {
+  const f = FERRAMENTAS[p.toolId] ?? { nome: 'Ação do Desktop', consequencia: 'Uma ação no seu computador que precisa da sua aprovação.' };
+  return { id: p.id, ferramenta: f.nome, alvo: String(p.alvo ?? '').slice(0, 300), consequencia: f.consequencia, pedidaEm: dataIso(p.criadaEm), expiraEm: dataIso(p.expiraEm) };
+}
+/** O plano aguardando, do jeito que o app mostra: título e resumo curtos, sem argumentos (a vista do painel só traz a ferramenta e o resumo seguro). */
+function visaoDoPlano(p) {
+  const passos = Array.isArray(p.passos) ? p.passos : [];
+  const acoes = passos.map((s) => String(s?.resumo?.acao ?? s?.ferramenta ?? '')).filter(Boolean);
+  return {
+    id: p.id,
+    titulo: `Plano com ${passos.length} ${passos.length === 1 ? 'passo' : 'passos'}`,
+    resumo: acoes.slice(0, 5).join('; ').slice(0, 300),
+    pedidaEm: p.criadoEm ?? null,
+  };
+}
+
+async function aprovacoes(ctx, res, d) {
+  let autorizacoes = [];
+  try { autorizacoes = (await servicoDeAprovacoes(d)).pendentes().map(visaoDaAutorizacao); } catch { autorizacoes = []; }
+  let planos = [];
+  try { planos = (await planosAguardando(ctx, d)).map(visaoDoPlano); } catch { planos = []; }
+  auditar('desktop.aprovacoes', ctx, { autorizacoes: autorizacoes.length, planos: planos.length });
+  return enviarJson(res, 200, { autorizacoes, planos });
+}
+
+async function recusar(ctx, res, d, id) {
+  if (/^[0-9a-f-]{36}$/i.test(id)) {
+    const r = (await servicoDeAprovacoes(d)).recusarPedido(id);
+    if (!r.ok) {
+      auditar('desktop.aprovacoes.recusar', ctx, { tipo: 'autorizacao', resultado: r.motivo });
+      return r.motivo === 'inexistente'
+        ? enviarErro(res, 404, 'nao-encontrado', 'Não encontrei esse pedido de aprovação.')
+        : enviarErro(res, 409, 'ja-decidido', 'Esse pedido já foi decidido ou expirou.');
+    }
+    auditar('desktop.aprovacoes.recusar', ctx, { tipo: 'autorizacao', resultado: 'recusada' });
+    return enviarJson(res, 200, { ok: true, estado: 'recusada' });
+  }
+  if (/^[0-9a-f]{6,32}$/.test(id)) {
+    const aguardando = (await planosAguardando(ctx, d)).find((p) => p.id === id);
+    if (!aguardando) {
+      auditar('desktop.aprovacoes.recusar', ctx, { tipo: 'plano', resultado: 'nao-encontrado' });
+      return enviarErro(res, 404, 'nao-encontrado', 'Não encontrei esse plano aguardando a sua decisão.');
+    }
+    let r;
+    try {
+      r = d.planos?.recusar ? await d.planos.recusar(ctx, aguardando) : await d.admin.decidirPlano(ctx, id, { versao: aguardando.versao, hash: aguardando.hash, aprovar: false });
+    } catch (err) {
+      auditar('desktop.aprovacoes.recusar', ctx, { tipo: 'plano', resultado: 'indisponivel' });
+      return enviarErro(res, Number(err?.status) === 429 ? 429 : 409, Number(err?.status) === 429 ? 'muitas-requisicoes' : 'ja-decidido', 'Não consegui recusar esse plano agora (ele pode já ter sido decidido).');
+    }
+    auditar('desktop.aprovacoes.recusar', ctx, { tipo: 'plano', resultado: r?.ok === true ? 'recusado' : 'nao-recusado' });
+    return r?.ok === true ? enviarJson(res, 200, { ok: true, estado: 'recusado' }) : enviarErro(res, 409, 'ja-decidido', 'Esse plano já foi decidido.');
+  }
+  throw entradaInvalida('Identificador de pedido inválido.');
+}
+
+// ───────────────────────── lembretes ─────────────────────────
+
+const ID_NUMERICO = /^\d{1,9}$/;
+const visaoDoLembrete = (r, agora) => ({ id: r.id, texto: r.text, quando: r.at, quandoTexto: describeWhen(new Date(r.at), agora), repete: r.repeat ? describeRepeat(r.repeat) : null });
+
+/** O leitor de datas do dono: erro (conflito, passado, sem horário) vira `entrada-invalida` com a PERGUNTA na message. */
+function lerQuando(quando, agora) {
+  const w = parseWhen(String(quando ?? ''), agora);
+  if (!w.ok) throw entradaInvalida(w.reason === 'sem-horario' ? (w.message || 'Diga quando, por exemplo: "amanhã às 9h" ou "em 2 horas".') : w.message);
+  return w;
+}
+
+async function lembretes(ctx, req, res, d, metodo, id, acao) {
+  const agora = d.agora();
+  const store = await lembretesDoDono(d);
+  if (!id && metodo === 'GET') {
+    auditar('desktop.lembretes.listar', ctx, {});
+    return enviarJson(res, 200, store.list().map((r) => visaoDoLembrete(r, agora)));
+  }
+  if (!id && metodo === 'POST') {
+    const b = await lerCorpo(req);
+    const texto = typeof b.texto === 'string' ? b.texto.trim() : '';
+    if (!texto) throw entradaInvalida('Do que devo te lembrar?');
+    const w = lerQuando(b.quando, agora);
+    try {
+      const novo = store.add({ text: texto, at: w.at, repeat: w.repeat ?? null });
+      auditar('desktop.lembretes.criar', ctx, { repete: Boolean(w.repeat) });
+      return enviarJson(res, 201, visaoDoLembrete(novo, agora));
+    } catch (err) {
+      if (err?.name === 'ReminderError' || err?.code === 'vazio' || err?.code === 'limite' || err?.code === 'data') throw entradaInvalida(String(err.message).slice(0, 200));
+      throw err;
+    }
+  }
+  if (id && !acao && metodo === 'DELETE') {
+    if (!store.remove(Number(id))) throw new ErroDeRota(404, 'nao-encontrado', 'Lembrete não encontrado.');
+    auditar('desktop.lembretes.apagar', ctx, {});
+    return enviarJson(res, 200, { ok: true });
+  }
+  if (id && acao === 'adiar' && metodo === 'POST') {
+    const b = await lerCorpo(req);
+    let para;
+    const min = Number(b.minutos);
+    if (b.minutos !== undefined && b.minutos !== null && Number.isFinite(min) && min > 0) para = new Date(agora.getTime() + Math.min(min, 60 * 24 * 365) * 60_000);
+    else if (b.quando !== undefined) para = lerQuando(b.quando, agora).at;
+    else throw entradaInvalida('Diga por quantos minutos ("minutos") ou para quando ("quando") adiar.');
+    const r = store.reschedule(Number(id), para);
+    if (!r) throw new ErroDeRota(404, 'nao-encontrado', 'Lembrete não encontrado.');
+    auditar('desktop.lembretes.adiar', ctx, {});
+    return enviarJson(res, 200, visaoDoLembrete(r, agora));
+  }
+  return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
+}
+
+// ───────────────────────── memória (só a pessoal do dono) ─────────────────────────
+
+const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+function exigirMemoria(ctx, d) {
+  if (!d.memoriaLigada()) throw new ErroDeRota(503, 'memoria-desativada', 'A memória da Yui está desativada.');
+  if (ctx?.memoryScope !== 'personal') throw new ErroDeRota(403, 'escopo-negado', 'Só a memória pessoal do dono fica disponível aqui.');
+}
+
+async function memoria(ctx, res, d, metodo, id, url) {
+  exigirMemoria(ctx, d);
+  if (!id && metodo === 'GET') {
+    const busca = semAcento(String(url.searchParams.get('busca') ?? '').slice(0, 100)).trim();
+    const todas = d.memoria.listMemories(ctx, { limit: 500 }).filter((m) => m && m.estado !== 'arquivado');
+    const itens = (busca ? todas.filter((m) => semAcento(m.content).includes(busca)) : todas).slice(0, 100);
+    auditar('desktop.memoria.listar', ctx, { busca: busca ? busca.length : 0, itens: itens.length });
+    return enviarJson(res, 200, itens.map((m) => ({ id: m.id, texto: String(m.content ?? ''), criadaEm: dataIso(Number(m.created_at)) })));
+  }
+  if (id && metodo === 'DELETE') {
+    if (!d.memoria.forget(ctx, Number(id))) throw new ErroDeRota(404, 'nao-encontrado', 'Item de memória não encontrado.');
+    auditar('desktop.memoria.apagar', ctx, {});
+    return enviarJson(res, 200, { ok: true });
+  }
+  return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
+}
+
+// ───────────────────────── o despachante ─────────────────────────
+
+/**
+ * Atende uma rota de chat ou de tela do Desktop. Devolve `true` se tratou (e RESPONDEU) e `false` se a rota não é destas.
+ * @param {object} p
+ * @param {string} p.route  "MÉTODO /caminho"
+ * @param {import('http').IncomingMessage} p.req
+ * @param {import('http').ServerResponse} p.res
+ * @param {URL} p.url
+ * @param {object} p.ctx    já autenticado: { role: 'OWNER', memoryScope, principal: { tipo: 'aparelho', aparelhoId, userId }, canal: 'desktop:owner' }
+ * @param {object} [p.deps]
+ */
+export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {} }) {
+  const caminho = String(url?.pathname ?? '');
+  if (!ehRotaDesktopS2(caminho)) return false;
+  const d = carregarDeps(deps);
+  try {
+    if (!d.ligado()) { enviarErro(res, 404, 'desktop-desligado', 'O Yui Desktop está desligado neste servidor.'); return true; }
+    if (!ctx || ctx.role !== 'OWNER') {
+      auditar('desktop.negado', ctx, { rota: caminho.slice(0, 60) });
+      enviarErro(res, 403, 'escopo-negado', 'Só o dono usa o Yui Desktop.');
+      return true;
+    }
+    const metodo = String(req.method ?? '').toUpperCase();
+    let m;
+    if (route === 'GET /v1/desktop/models') {
+      enviarJson(res, 200, { object: 'list', data: [{ id: MODELO_DESKTOP, object: 'model', owned_by: 'yui' }] });
+    } else if (route === 'POST /v1/desktop/chat/completions') {
+      await conversar(ctx, req, res, d);
+    } else if (route === 'GET /v1/desktop/resumo') {
+      await resumo(ctx, res, d);
+    } else if (route === 'GET /v1/desktop/aprovacoes') {
+      await aprovacoes(ctx, res, d);
+    } else if (metodo === 'POST' && (m = /^\/v1\/desktop\/aprovacoes\/([0-9a-fA-F-]{6,36})\/recusar$/.exec(caminho))) {
+      await recusar(ctx, res, d, m[1].toLowerCase());
+    } else if ((m = /^\/v1\/desktop\/lembretes(?:\/(\d+)(?:\/(adiar))?)?$/.exec(caminho))) {
+      if (m[1] !== undefined && !ID_NUMERICO.test(m[1])) throw entradaInvalida('Identificador de lembrete inválido.');
+      await lembretes(ctx, req, res, d, metodo, m[1] ?? null, m[2] ?? null);
+    } else if ((m = /^\/v1\/desktop\/memoria(?:\/(\d+))?$/.exec(caminho))) {
+      if (m[1] !== undefined && !ID_NUMERICO.test(m[1])) throw entradaInvalida('Identificador de item inválido.');
+      await memoria(ctx, res, d, metodo, m[1] ?? null, url);
+    } else {
+      // inclusive POST /v1/desktop/aprovacoes/<id>/aprovar: NÃO existe (aprovar é só pela DM)
+      enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
+    }
+  } catch (err) {
+    if (res.headersSent) { try { res.end(); } catch { /* */ } return true; }
+    if (err instanceof ErroDeRota) enviarErro(res, err.status, err.code, err.message);
+    else enviarErro(res, 500, 'erro-interno', 'Algo deu errado aqui. Tente de novo.'); // nunca o detalhe interno
+  }
+  return true;
+}
