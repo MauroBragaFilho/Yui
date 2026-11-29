@@ -44,6 +44,7 @@ npm run test:healthreport   # relatório diário de saúde (logs, RAM, disco, at
 npm run test:reminders   # lembretes: horários em português, armazenamento, entrega, conversa e relatório matinal (relógio fixo)
 npm run test:fusodono   # o fuso do dono (YUI_FUSO): hora, "hoje", "amanhã", lembretes, relatório matinal, persona, Google, pesquisa e clima em Cuiabá e em Brasília, com o fuso do processo variando; a infraestrutura em UTC não muda
 npm run test:remindersapi   # API dos lembretes e do resumo do dia (só o dono, sem texto na auditoria)
+npm run test:lembretesdono   # lembrete do dono com o armazenamento real: o criado pela Fase D é o mesmo que "meus lembretes", a visão do dono e o painel listam, adiam e cancelam; o de outra pessoa fica de fora
 npm run test:vision      # visão: escolha das imagens, Gemini primeiro e Groq de reserva, limites e bloco cercado no prompt (sem rede)
 npm run test:translate    # tradução (MyMemory): pedaços de até 450 caracteres e mensagens de erro da API nunca viram texto (sem rede)
 npm run test:newswirepick  # semanal do Newswire: escolha do artigo por pontuação (nunca o brinde do GTA+), idade máxima e envelhecimento do cache (sem rede)
