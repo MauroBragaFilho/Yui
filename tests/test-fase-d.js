@@ -140,6 +140,18 @@ await test('"me lembra de pagar a conta" -> "Quando?" -> "amanhã às 10h" cria'
   const r = await dm('amanhã às 10h');
   assert.equal(r.verificado, true, r.text); assert.equal(adapt._lem()[0].text, 'pagar a conta');
 });
+await test('âncora na conversa ("no dia anterior ao evento") não vira "Quando?": segue para o modelo', async () => {
+  const { dm, adapt } = montar();
+  for (const f of ['pode criar um lembrete para mim no dia anterior ao evento?', 'então, cria um lembrete no dia anterior, pelas 19h', 'me lembra um dia antes da feira às 19h']) {
+    const r = await dm(f);
+    assert.equal(r.handled, false, f); assert.equal(adapt._lem().length, 0);
+  }
+});
+await test('a confirmação do lembrete criado traz a data absoluta', async () => {
+  const { dm } = montar();
+  const r = await dm('me lembra amanhã às 10h de pagar a conta');
+  assert.match(r.text, /para amanhã \(\d{2}\/\d{2}\) às 10:00/, r.text);
+});
 await test('a pergunta expira em 10 min', async () => {
   const { dm, adapt, relogio } = montar();
   await dm('me lembra de pagar a conta');

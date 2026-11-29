@@ -488,6 +488,25 @@ eq(when('amanhã às 9h ligar amanhã').ok, true, 'a mesma data repetida não é
 eq(describeWhen(L(2026, 11, 11, 18, 0), NOW), 'hoje (11/11) às 18:00');
 eq(describeWhen(L(2026, 11, 12, 19, 0), NOW), 'amanhã (12/11) às 19:00');
 
+// ───────────────────────── âncora na conversa: o código não responde "Quando?", deixa para o modelo ─────────────────────────
+console.log('Âncora relativa a algo da conversa');
+for (const f of ['pode criar um lembrete para mim no dia anterior ao evento?', 'cria um lembrete na véspera às 19h', 'me lembra um dia antes da feira às 19h', 'me lembra 1 hora antes da reunião', 'cria um lembrete no dia do evento', 'me lembra 2 horas antes disso', 'cria um lembrete no dia anterior, pelas 19h']) {
+  eq(parseReminderRequest(f, NOW), null, `âncora segue para o modelo: ${f}`);
+}
+eq(parseReminderRequest('me lembra amanhã às 9h de ligar antes do almoço', NOW).action, 'add', '"antes do almoço" é assunto, não âncora');
+eq(parseReminderRequest('me lembra daqui a 2 horas de tirar o bolo antes da festa', NOW).action, 'add');
+eq(parseReminderRequest('cria um lembrete de pagar a conta', NOW).action, 'ask-when', 'sem âncora, continua perguntando Quando?');
+// o que o MODELO manda já vem calculado (04/12/2026 às 19h): o código valida e grava, mesmo que o assunto cite "véspera"
+{
+  const stD = createReminderStore({ file: path.join(dir, 'ancora.json'), now: () => NOW.getTime() });
+  const resp = await runReminderRequest({ text: 'me lembra 04/12/2026 às 19h de Lembrete: feira geek, o lembrete é na véspera do evento', store: stD, now: NOW, deModelo: true });
+  ok(resp.includes('04/12') && !resp.includes('Quando'), resp);
+  eq(stD.list()[0].at, L(2026, 12, 4, 19, 0).toISOString());
+  const mistura = await runReminderRequest({ text: 'me lembra amanhã às 19:00 04/12/2026 de Lembrete: feira', store: stD, now: NOW, deModelo: true });
+  ok(mistura.includes('qual vale'), 'o modelo misturando "amanhã" com data absoluta cai no conflito');
+  eq(stD.list().length, 1);
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\nOK: lembretes e relatório matinal (${n} verificações)`);
 process.exit(0);

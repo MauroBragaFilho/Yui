@@ -3687,7 +3687,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     const remAsk = reminderTextFromTool(toolData.args);
                     let remText = 'Não entendi o horário nem o assunto. Diga, por exemplo: “me lembra amanhã às 9h de pagar a conta”.';
                     if (remAsk) {
-                        const remRes = await routeReminders({ text: remAsk, userId, authorName: interaction?.author?.username || interaction?.user?.username || '' }, {});
+                        const remRes = await routeReminders({ text: remAsk, userId, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
                         remText = remRes.handled ? remRes.text : 'Não entendi o horário. Diga, por exemplo: “me lembra daqui 10 minutos de ...” ou “me lembra amanhã às 9h de ...”.';
                     }
                     await unifiedReply(remText);

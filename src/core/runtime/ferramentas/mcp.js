@@ -26,5 +26,5 @@ export const FERRAMENTAS_DO_MODELO = [
   ferr({ ...M, id: 'check_pc_compatibility', desc: 'Compara as especificações do PC com os requisitos de um jogo.', risco: 1, params: 'game:string!,cpu:string,gpu:string,ram:string', dados: 'public', lacuna: MEMBRO_FORA }),
   ferr({ ...M, id: 'gta_online', desc: 'Resumo do GTA Online (semanal, diário ou notícias).', risco: 1, params: 'tipo:string!=semanal|diario|noticias', dados: 'public', lacuna: MEMBRO_FORA }),
   ferr({ ...M, id: 'listar_lembretes', desc: 'Lista os lembretes da própria pessoa.', risco: 1, lacuna: 'fora da matriz (travas do domínio: escopo por pessoa)' }),
-  ferr({ ...M, id: 'criar_lembrete', desc: 'Grava um lembrete que avisa por DM no horário.', risco: 2, op: 'create', rev: 'r', idem: false, params: 'quando:string!,texto:string!', efeitos: ['lembrete gravado', 'aviso por DM no horário'], lacuna: 'fora da matriz; sem idempotência (duas chamadas criam dois lembretes)' }),
+  ferr({ ...M, id: 'criar_lembrete', desc: 'Grava um lembrete que avisa por DM no horário (quando ancorado numa data da conversa, o modelo passa a data absoluta calculada em `quando`).', risco: 2, op: 'create', rev: 'r', idem: false, params: 'quando:string!,texto:string!', efeitos: ['lembrete gravado', 'aviso por DM no horário'], lacuna: 'fora da matriz; sem idempotência (duas chamadas criam dois lembretes)' }),
 ];

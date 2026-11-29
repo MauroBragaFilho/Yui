@@ -135,7 +135,19 @@ function parseConjuncao(body, now) {
   return null;
 }
 
-export function parseReminderRequest(raw, now = new Date()) {
+// Âncora numa coisa dita na CONVERSA ("no dia anterior ao evento", "na véspera", "1 hora antes da reunião", "no dia da feira"): o código não tem a
+// conversa, então não adivinha nem pergunta "Quando?": deixa seguir para o modelo, que pode chamar criar_lembrete com a data absoluta calculada.
+const ALVO_ANCORA = '(?:evento|feira|reuniao|compromisso|show|festa|jogo|prova|consulta|encontro|aniversario|viagem|voo|aula|live|lancamento|casamento|formatura|entrevista|apresentacao|palestra|culto|missa|partida|campeonato|churrasco|passeio|exame|prazo|vencimento|inscricao|sorteio|estreia)';
+const RE_ANCORA = new RegExp(`\\b(?:dia anterior|vespera|dia seguinte|dia d[oae]s? ${ALVO_ANCORA}|dia d(?:esse|este|aquele|essa|esta|aquela) ${ALVO_ANCORA}|(?:\\d+|um|uma|dois|duas|tres|meia|meio)\\s*(?:dias?|horas?|h|semanas?|minutos?|min)(?: e meia)?\\s+antes\\b)`);
+// "antes da festa" sozinho pode ser só o assunto ("tirar o bolo antes da festa"): só é âncora quando o pedido não traz horário próprio.
+const RE_ANCORA_FRACA = new RegExp(`\\bantes d(?:[oae]s?|esse|este|aquele|essa|esta|aquela) ${ALVO_ANCORA}\\b|\\bantes d(?:isso|aquilo)\\b`);
+export function temAncoraNaConversa(texto, now = new Date()) {
+  const n = normChars(String(texto ?? ''));
+  if (RE_ANCORA.test(n)) return true;
+  return RE_ANCORA_FRACA.test(n) && !parseWhen(String(texto ?? ''), now).ok;
+}
+
+export function parseReminderRequest(raw, now = new Date(), { deModelo = false } = {}) {
   const original = String(raw ?? '').normalize('NFC').slice(0, MAX_HEAD * 4);
   const lines = original.split(/\r?\n/);
   const headOriginal = lines[0].slice(0, MAX_HEAD).replace(/^\s*@?yui[\s,:;!-]+/i, '').trim();
@@ -173,7 +185,7 @@ export function parseReminderRequest(raw, now = new Date()) {
     // "me lembra/me avisa". Só vale se acha um horário (action 'add'); sem horário continua sendo conversa comum.
     const loose = /^(.{1,60}?\s)(me (?:lembra|lembre|lembrar|lembrasse|avisa|avise|avisar)\b.*)$/.exec(head);
     if (loose && !loose[1].includes('?')) {
-      const sub = parseReminderRequest(headOriginal.slice(loose[1].length), now);
+      const sub = parseReminderRequest(headOriginal.slice(loose[1].length), now, { deModelo });
       if (sub?.action === 'add') return sub;
     }
     return null;
@@ -192,6 +204,9 @@ export function parseReminderRequest(raw, now = new Date()) {
   const body = (tm ? tm[2] : rawBody).trim();
   const T = (o) => (target ? { ...o, target } : o);
   if (!body) return trigger === 'noun' ? { action: 'ask-text' } : (target ? { action: 'ask-text', target } : null);
+
+  // Âncora na conversa: não é com o código (a não ser que o MODELO já tenha calculado a data e chamado a ferramenta: `deModelo`).
+  if (!deModelo && temAncoraNaConversa(body, now)) return null;
 
   // Lembretes em lista (vários itens separados por quebra de linha ou '/')
   const listResult = parseListItems(body, now);
@@ -255,8 +270,8 @@ export function formatReminderList(items, now = new Date(), scope = null) {
   return [`**${head}** (${list.length})`, ...list.slice(0, 30).map((r) => line(r, now)), ...(list.length > 30 ? [`… e mais ${list.length - 30}.`] : [])].join('\n');
 }
 
-export async function runReminderRequest({ text, store, now = new Date(), report = null, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null }) {
-  const req = parseReminderRequest(text, now);
+export async function runReminderRequest({ text, store, now = new Date(), report = null, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null, deModelo = false }) {
+  const req = parseReminderRequest(text, now, { deModelo });
   if (!req) return null;
   if (req.action === 'agenda' && !isOwner) return null; // o resumo do dia é do dono
   try {
@@ -443,7 +458,7 @@ function observarLembrete(texto, userId, env) {
   }).catch(() => {});
 }
 
-export async function routeReminders({ text, userId, authorName = '', canal = null, guildId = null, channelId = null } = {}, { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = {}) {
+export async function routeReminders({ text, userId, authorName = '', canal = null, guildId = null, channelId = null, deModelo = false } = {}, { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = {}) {
   if (String(env?.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
   if (remindersRemote && !store) {
@@ -467,7 +482,7 @@ export async function routeReminders({ text, userId, authorName = '', canal = nu
     if (g?.handled) return { handled: true, text: String(g.text ?? ''), researched: true };
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }
-  const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar });
+  const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo });
   // Fase B: o pedido de lembrete do DONO também entra na observação do interpretador (só registra; YUI_INTERPRETADOR=observar). Nunca atrasa nem lança.
   if (reply !== null && ownerView) observarLembrete(String(text ?? ''), String(userId), env);
   return reply === null ? { handled: false } : { handled: true, text: notaDoGoogle ? `${reply}\n${notaDoGoogle}` : reply, researched: true };
