@@ -41,6 +41,7 @@
     "test:desktopautorizar": "node tests/test-desktop-autorizar.js",
     "test:desktopaparelhos": "node tests/test-desktop-aparelhos.js",
     "test:desktoprotas": "node tests/test-desktop-rotas.js",
+    "test:desktopagente": "node tests/test-desktop-agente.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",
     "test:chatturn": "node tests/test-chat-turn.js",
     "test:chatturnunidade": "node tests/test-chat-turn-unidade.js",

@@ -24,11 +24,16 @@ import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
 import { aoEsquecerTudo } from './gancho.js';
+import {
+  ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
+  usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls,
+} from './agente.js';
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
 export const CANAL_DESKTOP = 'desktop:owner';
 export const MODELO_DESKTOP = 'yui';
 const MAX_CORPO = 2 * 1024 * 1024; // o cliente OpenAI manda o histórico inteiro (que o servidor ignora): cabe bem mais que os 64 KB do resto da API
+const MAX_CORPO_DO_CHAT = 8 * 1024 * 1024; // o modo agente manda também as ferramentas (até 400 KB) e a cauda do turno (até 1,5 MB), além do histórico do app
 const MAX_MENSAGEM = 4000;
 const MAX_TURNOS_NO_FIO = 10;
 const PRAZO_DO_CHAT_MS = 110_000; // abaixo do requestTimeout (120 s) do servidor
@@ -56,16 +61,16 @@ class ErroDeRota extends Error {
 const entradaInvalida = (message) => new ErroDeRota(400, 'entrada-invalida', message);
 
 /** Lê o corpo JSON (até MAX_CORPO). Corpo vazio = {}. */
-function lerCorpo(req) {
+function lerCorpo(req, max = MAX_CORPO) {
   return new Promise((resolve, reject) => {
     let tamanho = 0; let fim = false;
     const pedacos = [];
     const falhar = (e) => { if (!fim) { fim = true; pedacos.length = 0; reject(e); } };
-    if (Number(req.headers['content-length']) > MAX_CORPO) { req.resume(); return falhar(new ErroDeRota(413, 'entrada-invalida', 'O pedido é grande demais.')); }
+    if (Number(req.headers['content-length']) > max) { req.resume(); return falhar(new ErroDeRota(413, 'entrada-invalida', 'O pedido é grande demais.')); }
     req.on('data', (c) => {
       if (fim) return;
       tamanho += c.length;
-      if (tamanho > MAX_CORPO) { req.resume(); return falhar(new ErroDeRota(413, 'entrada-invalida', 'O pedido é grande demais.')); }
+      if (tamanho > max) { req.resume(); return falhar(new ErroDeRota(413, 'entrada-invalida', 'O pedido é grande demais.')); }
       pedacos.push(c);
     });
     req.on('error', () => falhar(entradaInvalida('Não consegui ler o pedido.')));
@@ -136,10 +141,15 @@ function carregarDeps(deps = {}) {
     versao: deps.versao ?? null,
     agora: deps.agora ?? (() => new Date()),
     prazoDoChatMs: deps.prazoDoChatMs ?? PRAZO_DO_CHAT_MS,
+    // modo agente (ferramentas do app): a chamada do modelo, o limite próprio das continuações (240 por 10 min) e a persona
+    modeloAgente: deps.modeloAgente ?? null,
+    limiteDeContinuacao: deps.limiteDeContinuacao ?? limiteDeContinuacaoPadrao,
+    persona: deps.persona ?? undefined,
     cache: deps.cache ?? cacheDasLeituras,
   };
 }
 const cacheDasLeituras = { em: 0, valor: null };
+const limiteDeContinuacaoPadrao = criarLimitador();
 
 async function lembretesDoDono(d) {
   const store = d.lembretes?.store ?? (await import('../../reminders/assistant.js')).getReminderStore();
@@ -182,31 +192,107 @@ function pedacosDoTexto(texto, tamanho = 600) {
   return out;
 }
 
+/** Os tokens: os do provedor quando ele os devolveu; senão uma ESTIMATIVA (4 caracteres por token), para o app nunca registrar o turno com zero. */
+function usoDoTurno(real, charsDoPedido, charsDaResposta) {
+  const r = usageDe(real);
+  if (r.total_tokens > 0) return r;
+  const p = estimarTokens(charsDoPedido); const c = estimarTokens(charsDaResposta);
+  return { prompt_tokens: p, completion_tokens: c, total_tokens: p + c };
+}
+
+/** O corpo da resposta de chat (texto) e a saída SSE, iguais nos dois modos. */
+function responderTexto(res, d, { resposta, stream, usage }) {
+  const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+  const criado = Math.floor(d.agora().getTime() / 1000);
+  if (!stream) {
+    return enviarJson(res, 200, {
+      id, object: 'chat.completion', created: criado, model: MODELO_DESKTOP,
+      choices: [{ index: 0, message: { role: 'assistant', content: resposta }, finish_reason: 'stop' }],
+      usage,
+    });
+  }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
+  const pedacos = pedacosDoTexto(resposta);
+  const chunk = (delta, fim, extra = {}) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: MODELO_DESKTOP, choices: [{ index: 0, delta, finish_reason: fim }], ...extra })}\n\n`;
+  pedacos.forEach((p, i) => res.write(chunk(i === 0 ? { role: 'assistant', content: p } : { content: p }, null)));
+  res.write(chunk({}, 'stop', { usage }));
+  res.write('data: [DONE]\n\n');
+  return res.end();
+}
+
+/** A resposta do modo agente com tool_calls: JSON (finish_reason "tool_calls") ou SSE no formato OpenAI. */
+function responderToolCalls(res, d, { texto, calls, stream, usage }) {
+  const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+  const criado = Math.floor(d.agora().getTime() / 1000);
+  if (!stream) {
+    return enviarJson(res, 200, {
+      id, object: 'chat.completion', created: criado, model: MODELO_DESKTOP,
+      choices: [{ index: 0, message: { role: 'assistant', content: texto || null, tool_calls: calls }, finish_reason: 'tool_calls' }],
+      usage,
+    });
+  }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
+  const chunk = (delta, fim, extra = {}) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: MODELO_DESKTOP, choices: [{ index: 0, delta, finish_reason: fim }], ...extra })}\n\n`;
+  for (const linha of sseDeToolCalls({ chunk, texto, calls, pedacos: pedacosDoTexto })) res.write(linha);
+  res.write(chunk({}, 'tool_calls', { usage }));
+  res.write('data: [DONE]\n\n');
+  return res.end();
+}
+
+const TEXTO_FERRAMENTA_INVALIDA = 'Não consegui montar o pedido de ferramenta direito agora. Pode pedir de novo?';
+const TEXTO_SO_IMAGEM = 'Ainda não consigo ver imagens por aqui. Escreva em texto o que você precisa.';
+const CONTEXTO_MAX_CHARS_PADRAO = 300_000; // ~75 mil tokens: cabe nos 128k que o app assume, com folga para a saída
+
+/** Corre `fazer(deadlineAt)` contra o prazo do chat (rejeita com TEMPO_ESGOTADO). */
+async function comPrazoDoChat(d, fazer) {
+  let timer;
+  const prazo = new Promise((_, rejeitar) => { timer = setTimeout(() => rejeitar(Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' })), d.prazoDoChatMs); timer.unref?.(); });
+  try { return await Promise.race([fazer(Date.now() + d.prazoDoChatMs), prazo]); } finally { clearTimeout(timer); }
+}
+
+/** O modo agente chegou com erro de entrada (ferramentas, cauda): 400 no formato de sempre. */
+function lerEntradaDoAgente(corpo) {
+  try {
+    const { tools, nomes } = validarFerramentas(corpo.tools);
+    const cauda = lerCauda(corpo.messages);
+    return { tools, nomes, cauda, contextoApp: contextoTecnicoDoApp(corpo.messages), escolha: lerEscolhaDeFerramenta(corpo.tool_choice, nomes) };
+  } catch (err) {
+    if (err instanceof ErroDeEntradaDoAgente) throw entradaInvalida(err.message);
+    throw err;
+  }
+}
+
+/** A última mensagem `user` só tem imagem (sem texto)? */
+function soImagem(messages) {
+  const m = [...messages].reverse().find((x) => x && typeof x === 'object' && x.role === 'user');
+  return Array.isArray(m?.content) && m.content.some((p) => p && typeof p === 'object' && p.type === 'image_url');
+}
+
 async function conversar(ctx, req, res, d) {
-  const corpo = await lerCorpo(req);
+  const corpo = await lerCorpo(req, MAX_CORPO_DO_CHAT);
   const fala = ultimaFalaDoUsuario(corpo.messages);
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
-  if (!fala) throw entradaInvalida('A mensagem do usuário está vazia.');
+  if (!fala) throw entradaInvalida(soImagem(corpo.messages) ? TEXTO_SO_IMAGEM : 'A mensagem do usuário está vazia.');
   if (fala.length > MAX_MENSAGEM) throw entradaInvalida(`A mensagem passa de ${MAX_MENSAGEM} caracteres.`);
   const stream = corpo.stream === true;
-  if (d.limiteDeIA?.(ctx)) {
-    auditar('desktop.chat', ctx, { chars: fala.length, stream, resultado: 'muitas-requisicoes' });
+  // MODO AGENTE: só com `tools` não vazio. Sem elas (ou vazio) vale o chat de sempre, idêntico. Campos desconhecidos do corpo (store, stream_options, prompt_cache_key...) são ignorados.
+  const agente = corpo.tools !== undefined && corpo.tools !== null && !(Array.isArray(corpo.tools) && corpo.tools.length === 0);
+  const entrada = agente ? lerEntradaDoAgente(corpo) : null;
+  const continuacao = Boolean(entrada?.cauda.length);
+  // Um turno de agente faz dezenas de requisições (continuações com a cauda de ferramentas): elas têm teto próprio (240 por 10 min); só a mensagem NOVA conta no limite de IA.
+  const passou = continuacao ? d.limiteDeContinuacao(String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop'), d.agora().getTime()) : d.limiteDeIA?.(ctx);
+  if (passou) {
+    auditar('desktop.chat', ctx, { chars: fala.length, stream, ...(agente ? { modo: 'agente' } : {}), resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
   }
-  // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos: o fio é o do servidor e as ferramentas ficam desligadas aqui (ver ai.chatTurn).
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada });
+  // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui: o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   const historico = d.fio.ler(CANAL_DESKTOP);
   const memoryBlock = (await d.montarMemoria(ctx, fala)) ?? '';
   let turno;
   let resposta;
   try {
-    let timer;
-    const prazo = new Promise((_, rejeitar) => { timer = setTimeout(() => rejeitar(Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' })), d.prazoDoChatMs); timer.unref?.(); });
-    try {
-      turno = await Promise.race([
-        d.ai.chatTurn({ prompt: fala, history: [...historico], ctx, memoryBlock, text: fala, ...perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico }) }),
-        prazo,
-      ]);
-    } finally { clearTimeout(timer); }
+    turno = await comPrazoDoChat(d, () => d.ai.chatTurn({ prompt: fala, history: [...historico], ctx, memoryBlock, text: fala, ...perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico }) }));
     resposta = String(turno?.text ?? '').trim();
   } catch (err) {
     if (err?.code === 'PERFIL_FECHADO') {
@@ -225,7 +311,7 @@ async function conversar(ctx, req, res, d) {
     auditar('desktop.chat', ctx, { chars: fala.length, stream, resultado: 'inteligencia-indisponivel' });
     return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
   }
-  // JSON de ferramenta cru nunca é resposta (o desktop não executa ferramentas nem devolve tool_calls)
+  // JSON de ferramenta cru nunca é resposta (sem `tools`, o desktop não executa ferramentas nem devolve tool_calls)
   if (isRawToolLeak(resposta)) resposta = 'Desculpe, tive um erro ao montar essa resposta. Pode perguntar de novo?';
   else if (!turno?.fechado) {
     // a resposta de pesquisa vai ao fio como uma linha neutra (nunca o texto derivado da web); turno que pesquisou nunca entra com a resposta
@@ -233,23 +319,81 @@ async function conversar(ctx, req, res, d) {
     try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, resultado: 'ok' });
+  const charsDoPedido = fala.length + memoryBlock.length + historico.reduce((n, h) => n + String(h.content).length, 0);
+  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(turno?.usage, charsDoPedido, resposta.length) });
+}
 
-  const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
-  const criado = Math.floor(d.agora().getTime() / 1000);
-  if (!stream) {
-    return enviarJson(res, 200, {
-      id, object: 'chat.completion', created: criado, model: MODELO_DESKTOP,
-      choices: [{ index: 0, message: { role: 'assistant', content: resposta }, finish_reason: 'stop' }],
-      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-    });
+/**
+ * O MODO AGENTE (docs/fases/DESKTOP_MODO_AGENTE.md): o modelo recebe as ferramentas do app e PROPÕE chamadas; o servidor não executa nada. Resposta com tool_calls
+ * não grava o fio nem a memória (o turno ainda não acabou); a resposta final em texto grava o fio UMA vez.
+ */
+async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada }) {
+  const { tools, nomes, cauda, contextoApp, escolha } = entrada;
+  const continuacao = cauda.length > 0;
+  const base = { chars: fala.length, stream, modo: 'agente', ferramentas: tools.length, continuacao };
+  const historico = d.fio.ler(CANAL_DESKTOP);
+  const memoryBlock = (await d.montarMemoria(ctx, fala)) ?? '';
+  const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
+  const messages = ajustarJanela([
+    { role: 'system', content: montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, ...(d.persona ? { persona: d.persona } : {}) }) },
+    ...historico.map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: fala },
+    ...cauda,
+  ], Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO);
+  const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify(tools).length;
+  const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico });
+  const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: d.env }));
+  let norm;
+  let usageReal = null;
+  let fechado = null;
+  try {
+    ({ norm, usageReal } = await comPrazoDoChat(d, async (deadlineAt) => {
+      let r = await modelo({ messages, tools, toolChoice: escolha, ctx, deadlineAt, ...perfil });
+      let n = normalizarMensagemDoModelo(r?.message, nomes);
+      if (n.tipo === 'invalido') { // arguments que não são JSON: UMA nova tentativa
+        r = await modelo({ messages, tools, toolChoice: escolha, ctx, deadlineAt, ...perfil });
+        n = normalizarMensagemDoModelo(r?.message, nomes);
+      }
+      return { norm: n, usageReal: r?.usage ?? null };
+    }));
+  } catch (err) {
+    if (err?.code === 'PERFIL_FECHADO') {
+      fechado = String(err.mensagemCurta ?? '');
+    } else {
+      const esgotou = ehTempoEsgotado(err);
+      auditar('desktop.chat', ctx, { ...base, resultado: esgotou ? 'tempo-esgotado' : 'inteligencia-indisponivel' });
+      return esgotou
+        ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')
+        : enviarErro(res, 503, 'inteligencia-indisponivel', err instanceof SemRotaDeIA ? 'A Yui não tem uma rota de IA com ferramentas liberada agora.' : 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
+    }
   }
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
-  const pedacos = pedacosDoTexto(resposta);
-  const chunk = (delta, fim) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: MODELO_DESKTOP, choices: [{ index: 0, delta, finish_reason: fim }] })}\n\n`;
-  pedacos.forEach((p, i) => res.write(chunk(i === 0 ? { role: 'assistant', content: p } : { content: p }, null)));
-  res.write(chunk({}, 'stop'));
-  res.write('data: [DONE]\n\n');
-  return res.end();
+  if (fechado !== null) {
+    if (!fechado.trim()) { auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' }); return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.'); }
+    auditar('desktop.chat', ctx, { ...base, respostaChars: fechado.length, toolCalls: 0, resultado: 'ok' });
+    return responderTexto(res, d, { resposta: fechado.trim(), stream, usage: usoDoTurno(null, 0, fechado.length) });
+  }
+  if (norm.tipo === 'tool_calls') {
+    let texto = norm.texto;
+    if (texto && isRawToolLeak(texto)) texto = '';
+    auditar('desktop.chat', ctx, { ...base, toolCalls: norm.calls.length, nomes: norm.calls.map((c) => c.function.name).slice(0, 16), respostaChars: texto.length, resultado: 'ok' });
+    const dosArgumentos = norm.calls.reduce((n, c) => n + c.function.arguments.length + c.function.name.length, 0);
+    return responderToolCalls(res, d, { texto, calls: norm.calls, stream, usage: usoDoTurno(usageReal, charsDoPedido, texto.length + dosArgumentos) });
+  }
+  // texto final (ou o erro amigável: nunca entra no fio nem na memória)
+  let resposta = norm.tipo === 'texto' ? norm.texto : '';
+  let gravar = Boolean(resposta);
+  if (norm.tipo === 'invalido' || norm.tipo === 'nenhuma') { resposta = TEXTO_FERRAMENTA_INVALIDA; gravar = false; }
+  if (!resposta) {
+    auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' });
+    return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
+  }
+  if (isRawToolLeak(resposta)) { resposta = 'Desculpe, tive um erro ao montar essa resposta. Pode perguntar de novo?'; gravar = false; }
+  if (gravar) {
+    d.fio.gravar(CANAL_DESKTOP, fala, resposta);
+    try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
+  }
+  auditar('desktop.chat', ctx, { ...base, toolCalls: 0, respostaChars: resposta.length, resultado: 'ok' });
+  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length) });
 }
 
 // ───────────────────────── resumo ─────────────────────────

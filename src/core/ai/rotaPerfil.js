@@ -118,7 +118,7 @@ function codigoDoHttp(status) {
  * O corpo OpenAI-compatível de UMA chamada por perfil. Na Groq o limite de saída vai em `max_completion_tokens` (o parâmetro que ela recomenda; os modelos de
  * raciocínio, como o gpt-oss, contam o raciocínio nesse limite); nos demais provedores continua `max_tokens`. `reasoning_effort` só vai quando o perfil o declara.
  */
-export function corpoDoPedido({ provedorId, modelo, messages, maxTokens, temperatura = null, raciocinio = null }) {
+export function corpoDoPedido({ provedorId, modelo, messages, maxTokens, temperatura = null, raciocinio = null, tools = null, toolChoice = null }) {
   const groq = provedorId === 'groq';
   return {
     model: modelo,
@@ -126,6 +126,8 @@ export function corpoDoPedido({ provedorId, modelo, messages, maxTokens, tempera
     ...(groq ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
     ...(temperatura === null ? {} : { temperature: temperatura }),
     ...(raciocinio ? { reasoning_effort: raciocinio } : {}),
+    // modo agente do Yui Desktop: as ferramentas do APP (a Yui só deixa o modelo propor chamadas; quem executa é o app). Sem `tools`, o corpo é o de sempre.
+    ...(Array.isArray(tools) && tools.length ? { tools, tool_choice: toolChoice ?? 'auto' } : {}),
     stream: false,
   };
 }
@@ -134,7 +136,7 @@ export function corpoDoPedido({ provedorId, modelo, messages, maxTokens, tempera
  * UMA chamada ao OmniRoute. Lança um objeto { codigo } (só palavras fixas) em qualquer falha; nunca um texto de rede, de corpo ou de cabeçalho.
  * @returns {Promise<{ texto: string, cabecalho: string|null, status: number, latenciaMs: number }>}
  */
-async function postar({ provedor, modelo, messages, maxTokens, temperatura = null, raciocinio = null, deadlineAt, cabecalho = CABECALHO_DA_DECISAO, env = process.env }) {
+async function postar({ provedor, modelo, messages, maxTokens, temperatura = null, raciocinio = null, deadlineAt, cabecalho = CABECALHO_DA_DECISAO, env = process.env, tools = null, toolChoice = null }) {
   const t0 = deps.agora();
   let limite = tempoLimiteDoPerfilMs(env);
   if (deadlineAt) limite = Math.min(limite, Math.max(0, Number(deadlineAt) - t0));
@@ -145,17 +147,24 @@ async function postar({ provedor, modelo, messages, maxTokens, temperatura = nul
   if (provedor.chave) headers.Authorization = `Bearer ${provedor.chave}`;
   let res;
   try {
-    res = await fetchDaRota(provedor.endpoint, { method: 'POST', headers, body: JSON.stringify(corpoDoPedido({ provedorId: provedor.id, modelo, messages, maxTokens, temperatura, raciocinio })), signal: controlador.signal });
+    res = await fetchDaRota(provedor.endpoint, { method: 'POST', headers, body: JSON.stringify(corpoDoPedido({ provedorId: provedor.id, modelo, messages, maxTokens, temperatura, raciocinio, tools, toolChoice })), signal: controlador.signal });
     if (!res.ok) throw { codigo: codigoDoHttp(res.status), status: res.status };
     let texto;
     try { texto = await res.text(); } catch { throw { codigo: controlador.signal.aborted ? 'tempo-esgotado' : 'rede' }; }
     let json;
     try { json = JSON.parse(texto); } catch { throw { codigo: 'resposta-invalida' }; }
-    const conteudo = json?.choices?.[0]?.message?.content;
-    if (typeof conteudo !== 'string' || !conteudo.trim()) throw { codigo: 'resposta-vazia' };
+    const mensagem = json?.choices?.[0]?.message;
+    const conteudo = mensagem?.content;
+    const comFerramentas = Array.isArray(tools) && tools.length > 0;
+    // com ferramentas, a resposta só com tool_calls (conteúdo nulo) é válida; sem ferramentas, o de sempre
+    const chamouFerramenta = comFerramentas && Array.isArray(mensagem?.tool_calls) && mensagem.tool_calls.length > 0;
+    if (!chamouFerramenta && (typeof conteudo !== 'string' || !conteudo.trim())) throw { codigo: 'resposta-vazia' };
     let valorDoCabecalho = null;
     try { valorDoCabecalho = res.headers?.get?.(cabecalho) ?? null; } catch { valorDoCabecalho = null; }
-    return { texto: conteudo.trim(), cabecalho: valorDoCabecalho, status: res.status, latenciaMs: Math.max(0, deps.agora() - t0) };
+    return {
+      texto: typeof conteudo === 'string' ? conteudo.trim() : '', cabecalho: valorDoCabecalho, status: res.status, latenciaMs: Math.max(0, deps.agora() - t0),
+      ...(comFerramentas ? { mensagem, usage: json?.usage ?? null } : {}),
+    };
   } catch (e) {
     if (e && typeof e === 'object' && typeof e.codigo === 'string') throw e;
     throw { codigo: controlador.signal.aborted ? 'tempo-esgotado' : 'rede' };
@@ -323,7 +332,7 @@ function fechar(motivo, { ponto = null, combo = null, avisarODono = true } = {})
   return new ErroDePerfil(motivo);
 }
 
-async function chamarPrivado({ messages, deadlineAt, ponto, env }) {
+async function chamarPrivado({ messages, deadlineAt, ponto, env, tools = null, toolChoice = null }) {
   const cfg = carregarPerfis(env);
   sincronizar(cfg);
   const c = estado.porPerfil.privado;
@@ -339,7 +348,7 @@ async function chamarPrivado({ messages, deadlineAt, ponto, env }) {
   const limite = limiteDoPerfil(perfil, provedor, env);
   let r;
   try {
-    r = await postar({ provedor, modelo: perfil.modelo, messages, maxTokens: limite.efetivo, deadlineAt, cabecalho: perfil.decisao.cabecalho, env });
+    r = await postar({ provedor, modelo: perfil.modelo, messages, maxTokens: limite.efetivo, deadlineAt, cabecalho: perfil.decisao.cabecalho, env, tools, toolChoice });
   } catch (err) {
     c.erros += 1;
     const codigo = typeof err?.codigo === 'string' ? err.codigo : 'rede';
@@ -364,7 +373,7 @@ async function chamarPrivado({ messages, deadlineAt, ponto, env }) {
   const t = lerDecisaoTolerante(r.cabecalho, { conhecidos: perfil.provedoresPermitidos });
   c.ok += 1;
   registrar({ ponto, perfil: 'privado', combo: perfil.modelo, provedor: e.provedor, estrategia: t.estrategia, fallback: false, limiteTokens: limite.efetivo, latenciaMs: r.latenciaMs, resultado: 'ok', motivo: null, decisao: 'verificada' });
-  return { texto: r.texto, nome: 'privado', combo: perfil.modelo, provedor: e.provedor, latenciaMs: r.latenciaMs };
+  return { texto: r.texto, nome: 'privado', combo: perfil.modelo, provedor: e.provedor, latenciaMs: r.latenciaMs, ...(r.mensagem !== undefined ? { mensagem: r.mensagem, usage: r.usage } : {}) };
 }
 
 // ── A porta de entrada (o AI Manager chama só esta) ─────────────────────────────────────────────────────────────────────────────────
@@ -388,7 +397,7 @@ function lerPedido(perfil) {
  *   `nenhum`: sem rota por perfil (nada configurado, perfil não ativo, ...): o fluxo de hoje. `fallback`: a rota do perfil geral falhou: o fluxo de hoje, já registrado.
  * @throws {ErroDePerfil} só o perfil privado: a falha fechada.
  */
-export async function tentarPerfil({ perfil, privada = false, messages, deadlineAt = null, somenteLocal = false, env = process.env }) {
+export async function tentarPerfil({ perfil, privada = false, messages, deadlineAt = null, somenteLocal = false, env = process.env, tools = null, toolChoice = null }) {
   const pedido = lerPedido(perfil);
   if (!pedido) return { via: 'nenhum' };
   const cfg = carregarPerfis(env);
@@ -399,7 +408,7 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
 
   if (nome === 'privado') {
     if (!privadoDeclarado(env)) return { via: 'nenhum' };
-    const r = await chamarPrivado({ messages, deadlineAt, ponto, env });
+    const r = await chamarPrivado({ messages, deadlineAt, ponto, env, tools, toolChoice });
     return { via: 'perfil', ...r };
   }
 
@@ -427,7 +436,7 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
   let resposta;
   const t0 = deps.agora();
   try {
-    resposta = await postar({ provedor: r.provedor, modelo: p.modelo, messages, maxTokens: limite.efetivo, temperatura: typeof p.temperatura === 'number' ? p.temperatura : null, raciocinio: p.raciocinio ?? null, deadlineAt, env });
+    resposta = await postar({ provedor: r.provedor, modelo: p.modelo, messages, maxTokens: limite.efetivo, temperatura: typeof p.temperatura === 'number' ? p.temperatura : null, raciocinio: p.raciocinio ?? null, deadlineAt, env, tools, toolChoice });
   } catch (err) {
     return falhou(typeof err?.codigo === 'string' ? err.codigo : 'rede', { limite: limite.efetivo, latenciaMs: Math.max(0, deps.agora() - t0) });
   }
@@ -436,7 +445,7 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
   const d = lerDecisaoTolerante(resposta.cabecalho, { conhecidos });
   c.ok += 1;
   registrar({ ponto, perfil: nome, combo: p.modelo, provedor: d.provedor, estrategia: d.estrategia, fallback: false, limiteTokens: limite.efetivo, latenciaMs: d.latenciaMs ?? resposta.latenciaMs, resultado: 'ok', motivo: null, decisao: d.confirmada ? 'confirmada' : 'nao-confirmada' });
-  return { via: 'perfil', texto: resposta.texto, nome, combo: p.modelo, provedor: d.provedor, latenciaMs: resposta.latenciaMs };
+  return { via: 'perfil', texto: resposta.texto, nome, combo: p.modelo, provedor: d.provedor, latenciaMs: resposta.latenciaMs, ...(resposta.mensagem !== undefined ? { mensagem: resposta.mensagem, usage: resposta.usage } : {}) };
 }
 
 // ── O diagnóstico (só palavras fixas, nomes já filtrados e números) ─────────────────────────────────────────────────────────────

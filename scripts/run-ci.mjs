@@ -55,6 +55,7 @@ export const SUITES = [
   'test:desktopaparelhos',
   // Yui Desktop, S2: chat pela Yui (OpenAI, com e sem stream, ferramentas desligadas no servidor, fio desktop:owner) e telas (resumo, aprovações só listar/recusar, lembretes, memória), off = 404, políticas.
   'test:desktoprotas',
+  'test:desktopagente',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo
