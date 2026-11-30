@@ -129,6 +129,8 @@ export function bashDeInspecao(comando) {
  * O nome da ferramenta do PI -> a FAMÍLIA da chamada: 'leitura' | 'escrita' | 'comando' | 'subagente' | 'mcp' | 'plugin'. Desconhecida = null (deny).
  * (A ferramenta do registro sai depois: desktop.projeto_* dentro do projeto, desktop.fora_* fora, desktop.destrutivo na exceção.)
  */
+export const FERRAMENTAS_INTERNAS = Object.freeze(['asktool', 'askuserquestion', 'enterplanmode', 'exitplanmode', 'toolsearch', 'new_context', 'todowrite', 'todoread']);
+
 export function ferramentaDoRegistro(nome) {
   const l = String(nome ?? '').trim().toLowerCase();
   // Só o nome real da ferramenta do PI conta: nomes 'desktop.*' vindos do cliente caem em null (deny), não escolhem a própria classe.
@@ -138,6 +140,9 @@ export function ferramentaDoRegistro(nome) {
   if (l.startsWith('mcp_') || l.startsWith('mcp__')) return 'mcp';
   if (l.startsWith('plugin_')) return 'plugin';
   if (/^task(wait|list|stop|output)?$/.test(l) || l === 'agent' || l === 'subagent') return 'subagente';
+  // Ferramentas INTERNAS do app (perguntar na tela, planejar, lista de tarefas, achar ferramentas, conversa nova): não tocam disco, comando
+  // nem rede; negar essas quebrava o agente (30/11: "asktool" negada por estar fora do registro).
+  if (FERRAMENTAS_INTERNAS.includes(l)) return 'interna';
   return null;
 }
 
@@ -253,7 +258,29 @@ export function analisarCaminhosDoComando(cmd, { cwd, projeto, env = process.env
   let fora = null;
   const mexe = /(rm|rmdir|rd|del|erase|remove-item|ri|unlink|mv|move|move-item|robocopy|xcopy|format)/i.test(String(cmd)); // pasta ACIMA da Yui só é protegida quando o comando apaga ou move
   const marcar = (m) => { fora ??= m; };
-  for (const bruto of tokensDoComando(cmd)) {
+  const tokens = tokensDoComando(cmd);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const bruto = tokens[i];
+    // Caminho com espaço SEM aspas (ex.: cd D:\Projetos\Braga Boost) chega partido em tokens: se juntar os seguintes (até 4) cair dentro do
+    // projeto, é o projeto (30/11: "D:\Projetos\Braga" virava "fora do projeto" e pedia aprovação à toa).
+    const tAbs = textoParaProtecao(bruto);
+    if ((/^[a-z]:\//.test(tAbs) || tAbs.startsWith('/')) && projeto?.emProjeto) {
+      const sozinho = normalizarCaminho(tAbs, cwd);
+      if (sozinho && !projeto.emProjeto(sozinho)) {
+        let juntou = 0;
+        for (let k = 1; k <= 4 && i + k < tokens.length; k += 1) {
+          const junto = normalizarCaminho(textoParaProtecao(tokens.slice(i, i + k + 1).join(' ')), cwd);
+          if (junto && projeto.emProjeto(junto)) { juntou = k; break; }
+        }
+        if (juntou) {
+          const junto = normalizarCaminho(textoParaProtecao(tokens.slice(i, i + juntou + 1).join(' ')), cwd);
+          const r = conferirCaminho(junto, { cwd, env, raiz });
+          if (!r.ok) return { negado: r.motivo, fora };
+          i += juntou;
+          continue;
+        }
+      }
+    }
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(bruto)) continue; // URL: rede é livre dentro do projeto
     if (SEM_CAMINHO.test(bruto)) continue;
     const t = textoParaProtecao(bruto);
@@ -396,6 +423,7 @@ const FAMILIA_PARA_TOOL = {
   escrita: { dentro: 'desktop.projeto_escrita', fora: 'desktop.fora_escrita' },
   comando: { dentro: 'desktop.projeto_comando', fora: 'desktop.fora_comando' },
   subagente: { dentro: 'desktop.projeto_subagente', fora: 'desktop.projeto_subagente' },
+  interna: { dentro: 'desktop.read', fora: 'desktop.read' },
 };
 
 /**
