@@ -72,6 +72,8 @@ export const SUITES = [
   'test:desktopservidor',
   // Yui Desktop: origem "programa" (outros programas usando a Yui como modelo, com persona, sem tocar o fio do app) e cumprimento só no começo da conversa.
   'test:desktopprograma',
+  // Yui Desktop, fase D0 (30/11): a porta do app para o painel (/v1/desktop/painel/*): lista fechada, mesmo despacho e política da rota original, confirmação pela DM, BDS em fluxo, limite de taxa próprio e auditoria sem ids.
+  'test:desktoppainel',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

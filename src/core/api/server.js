@@ -20,6 +20,7 @@ import { getApprovalManager } from '../security/approvalManager.js';
 import { criarAutorizadorDesktop } from '../orquestracao/desktopAutorizar.js';
 import { aparelhosDoDesktop, erroDesktop, MENSAGENS as MENSAGENS_DESKTOP, PREFIXO_ACESSO } from '../desktop/aparelhos.js';
 import { despacharRotaDesktop, ehRotaDesktopS2 } from '../desktop/rotas.js';
+import { ehRotaDoPainel, resolverRotaDoPainel } from '../desktop/painelApi.js';
 import { createBdsProxy, BdsProxyError, JSON_ROUTES as BDS_JSON_ROUTES, LINK_TTL_MS } from './bds.js';
 import { perfilDoApp } from './perfilDoApp.js';
 import { fioCompartilhado } from './historicoCompartilhado.js';
@@ -57,7 +58,7 @@ const DM_LIMIT = { max: 5, windowMs: 10 * 60 * 1000 };
 const MAX_BODY = 64 * 1024;
 const MAX_MESSAGE = 4000;
 // Dois baldes por usuário: rotas de IA (custam tokens) e todo o resto (painel, memória, status).
-const RATE_LIMIT = { windowMs: 60_000, ai: 30, other: 240 };
+const RATE_LIMIT = { windowMs: 60_000, ai: 30, other: 240, painel: 240 }; // `painel`: a porta do app para o painel (/v1/desktop/painel/*), por aparelho, separado do resto
 const AI_ROUTES = new Set(['POST /v1/chat', 'POST /v1/agent', 'POST /v1/agent/confirm']);
 const MAX_HISTORY_TURNS = 10;
 const IMAGEM_RE = /^\/v1\/imagem\/([A-Za-z0-9_-]{16,64})$/;
@@ -607,8 +608,20 @@ export function createApiServer({
     if (dono.role !== 'OWNER') return erroDoDesktop(res, 401, 'aparelho-nao-autorizado');
     // O ctx do aparelho: o dono, com canal e principal definidos AQUI pelo servidor (nada do corpo decide quem é a pessoa nem o canal).
     const ctx = Object.freeze({ ...dono, principal: Object.freeze({ ...auth.principal }), canal: 'desktop:owner' });
-    if (rateLimited(`desktop:${auth.principal.aparelhoId}`, 'other')) return erroDoDesktop(res, 429, 'muitas-requisicoes');
+    const doPainel = ehRotaDoPainel(p);
+    if (doPainel ? rateLimited(`desktop-painel:${auth.principal.aparelhoId}`, 'painel') : rateLimited(`desktop:${auth.principal.aparelhoId}`, 'other')) return erroDoDesktop(res, 429, 'muitas-requisicoes');
     if (barradaPelaPolitica(ctx)) return;
+
+    // Fase D0: a porta do app para o painel. Lista FECHADA (core/desktop/painelApi.js); a rota original executa de verdade, pelo MESMO despacho (atender), com o ctx do dono.
+    if (doPainel) {
+      const r = resolverRotaDoPainel(req.method, req.url);
+      if (!r.ok) return erroDoDesktop(res, r.status, r.codigo);
+      res.on('finish', () => { try { audit('desktop.painel', ctx, { metodo: req.method, rota: r.padrao, status: res.statusCode }); } catch { /* a auditoria nunca muda a resposta */ } });
+      req.url = `${r.caminho}${r.busca}`; // o despacho abaixo lê o caminho de req.url (o original, /v1/<resto>)
+      // A sessão da confirmação pela DM é o APARELHO (o token de acesso gira a cada 15 min; a chave pedida num token ainda vale no seguinte).
+      marcarSessao(ctx, `desktop-aparelho:${auth.principal.aparelhoId}`);
+      return await atender(req, res, { ctx, session: { userId: ctx.userId, via: 'aparelho' } });
+    }
 
     if (route === 'POST /v1/desktop/sair') {
       apl().sair(auth.principal.aparelhoId);
@@ -621,15 +634,20 @@ export function createApiServer({
     return erroDoDesktop(res, 404, 'rota-nao-encontrada');
   }
 
-  const server = http.createServer(async (req, res) => {
+  /**
+   * O despacho de TODA rota. `reentrada` ({ ctx, session }) só vem da porta do painel do app (/v1/desktop/painel/*): o aparelho já foi autenticado (ctx do dono) e o
+   * pedido já foi reescrito para a rota original (`req.url`); aí o CORS, a autenticação e o limite geral não rodam de novo, e todo o resto (guarda de rotas, políticas,
+   * confirmações, handlers, auditoria) é exatamente o da rota original.
+   */
+  const atender = async (req, res, reentrada = null) => {
     try {
       const url = new URL(req.url, 'http://localhost');
       const route = `${req.method} ${url.pathname}`;
 
       // CORS (apps web). A pré-verificação OPTIONS não leva token, então é
       // respondida antes da autenticação; origens fora da allowlist não recebem cabeçalhos.
-      const corsOk = applyCors(req, res, corsOrigins);
-      if (req.method === 'OPTIONS') {
+      const corsOk = reentrada ? true : applyCors(req, res, corsOrigins);
+      if (!reentrada && req.method === 'OPTIONS') {
         res.writeHead(corsOk ? 204 : 403);
         return res.end();
       }
@@ -765,28 +783,32 @@ export function createApiServer({
       const ehDoGuarda = route === 'POST /v1/desktop/autorizar' || url.pathname.startsWith('/v1/desktop/autorizacao/');
       const ehDoDono = /^\/v1\/desktop\/aparelhos(\/[^/]{1,64})?$/.test(url.pathname);
       const bearerBruto = bearerOf(req);
-      if (ehDoDesktop && !desktop.ligado()) return ehDoGuarda ? send(res, 404, { error: 'rota não encontrada' }) : erroDoDesktop(res, 404, 'desktop-desligado');
-      if (bearerBruto?.startsWith(PREFIXO_ACESSO) && (!ehDoDesktop || ehDoGuarda || ehDoDono)) {
-        auditarNegadaComFreio({ userId: 'desktop-aparelho' }, 'desktop.escopo', 403);
-        return erroDoDesktop(res, 403, 'escopo-negado');
-      }
-      if (ehDoDesktop && !ehDoGuarda && !ehDoDono) return await rotaDoAparelho(req, res, url, route, bearerBruto);
-
-      // Yui Desktop (PoC): desligado (YUI_DESKTOP=off, padrão), a rota nem existe (404), antes mesmo da autenticação.
       const idDaAutorizacao = /^GET \/v1\/desktop\/autorizacao\/([0-9a-f-]{36})$/i.exec(route)?.[1] ?? null;
-      if ((route === 'POST /v1/desktop/autorizar' || idDaAutorizacao || route.startsWith('GET /v1/desktop/autorizacao/')) && !desktop.ligado()) return send(res, 404, { error: 'rota não encontrada' });
+      let session; let ctx;
+      if (reentrada) ({ ctx, session } = reentrada);
+      else {
+        if (ehDoDesktop && !desktop.ligado()) return ehDoGuarda ? send(res, 404, { error: 'rota não encontrada' }) : erroDoDesktop(res, 404, 'desktop-desligado');
+        if (bearerBruto?.startsWith(PREFIXO_ACESSO) && (!ehDoDesktop || ehDoGuarda || ehDoDono)) {
+          auditarNegadaComFreio({ userId: 'desktop-aparelho' }, 'desktop.escopo', 403);
+          return erroDoDesktop(res, 403, 'escopo-negado');
+        }
+        if (ehDoDesktop && !ehDoGuarda && !ehDoDono) return await rotaDoAparelho(req, res, url, route, bearerBruto);
 
-      // Freio contra adivinhação de token: muitas tentativas inválidas da mesma origem travam a origem por um tempo.
-      const failKey = authFailKey(req);
-      if (authBlocked(failKey)) return send(res, 429, { error: 'muitas tentativas inválidas; aguarde alguns minutos' });
-      const session = authenticate(req, tokens, sessions);
-      if (!session) { recordAuthFail(failKey); return send(res, 401, { error: 'não autorizado' }); }
-      if (rateLimited(session.userId, AI_ROUTES.has(route) ? 'ai' : 'other')) return send(res, 429, { error: 'muitas requisições' });
+        // Yui Desktop (PoC): desligado (YUI_DESKTOP=off, padrão), a rota nem existe (404), antes mesmo da autenticação.
+        if ((route === 'POST /v1/desktop/autorizar' || idDaAutorizacao || route.startsWith('GET /v1/desktop/autorizacao/')) && !desktop.ligado()) return send(res, 404, { error: 'rota não encontrada' });
 
-      const ctx = buildContext({ platform: 'api', userId: session.userId, isDM: true });
-      if (ctx.role === 'BLOCKED') return send(res, 403, { error: 'acesso negado' });
-      // Correção C2: a sessão deste pedido (só um resumo do Bearer), para a chave de confirmação pela DM valer só na sessão que a pediu.
-      marcarSessao(ctx, bearerOf(req));
+        // Freio contra adivinhação de token: muitas tentativas inválidas da mesma origem travam a origem por um tempo.
+        const failKey = authFailKey(req);
+        if (authBlocked(failKey)) return send(res, 429, { error: 'muitas tentativas inválidas; aguarde alguns minutos' });
+        session = authenticate(req, tokens, sessions);
+        if (!session) { recordAuthFail(failKey); return send(res, 401, { error: 'não autorizado' }); }
+        if (rateLimited(session.userId, AI_ROUTES.has(route) ? 'ai' : 'other')) return send(res, 429, { error: 'muitas requisições' });
+
+        ctx = buildContext({ platform: 'api', userId: session.userId, isDM: true });
+        if (ctx.role === 'BLOCKED') return send(res, 403, { error: 'acesso negado' });
+        // Correção C2: a sessão deste pedido (só um resumo do Bearer), para a chave de confirmação pela DM valer só na sessão que a pediu.
+        marcarSessao(ctx, bearerOf(req));
+      }
 
       // Motor de políticas nas rotas que mudam estado: em observe só registra; em enforce nega/exige aprovação local.
       const blocked = guardRoute({ ctx, method: req.method, pathname: url.pathname, local: isLocalRequest(req) });
@@ -1036,7 +1058,8 @@ export function createApiServer({
       if (status === 500) logger.error(`[API] ${err.stack || err.message}`);
       return send(res, status, { error: status === 500 ? 'erro interno' : err.message });
     }
-  });
+  };
+  const server = http.createServer((req, res) => atender(req, res));
 
   server.requestTimeout = 120_000; // respostas de LLM podem demorar
   return server;
