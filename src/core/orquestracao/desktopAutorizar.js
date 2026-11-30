@@ -356,7 +356,8 @@ export function contextoDoDesktop(ctx, { agora = Date.now() } = {}) {
 }
 
 const MCP_LEITURA = new Set(['get', 'list', 'search', 'read', 'fetch', 'query', 'describe', 'find', 'status', 'ver', 'ler', 'buscar', 'listar']);
-const MCP_SERVIDOR = /^[A-Za-z0-9._-]{1,64}$/;
+// O id do servidor como o app grava (até 128, com hífen); no nome da ferramenta o app troca o que não é [A-Za-z0-9_] por "_".
+const MCP_SERVIDOR = /^[A-Za-z0-9._-]{1,128}$/;
 const MCP_NAO_CADASTRADO = 'servidor MCP não cadastrado no app';
 
 /** O servidor MCP do pedido, só se o campo for válido (para a auditoria: só o nome do servidor). */
@@ -378,7 +379,8 @@ export function classificarMcp(nome, campo) {
   const n = String(nome ?? '').trim();
   const l = n.toLowerCase();
   const srv = servidor.toLowerCase();
-  const prefixo = [`mcp__${srv}__`, `mcp_${srv}_`].find((p) => l.startsWith(p) && l.length > p.length);
+  const srvNoNome = srv.replace(/[^a-z0-9_]/g, '_');
+  const prefixo = [...new Set([srvNoNome, srv])].flatMap((s) => [`mcp__${s}__`, `mcp_${s}_`]).find((p) => l.startsWith(p) && l.length > p.length);
   if (!prefixo) return { motivo: `${MCP_NAO_CADASTRADO} (servidor diferente do nome da ferramenta)` };
   if (confianca === 'desconhecido') return { motivo: MCP_NAO_CADASTRADO };
   const ferramenta = n.slice(prefixo.length).slice(0, 120);
