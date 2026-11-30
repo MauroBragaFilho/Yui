@@ -9,7 +9,7 @@
  *  - texto em português simples, sem jargão: os códigos fixos viram frases curtas; um código que o app não conhece aparece como o próprio código (já filtrado pelo servidor).
  */
 import type { Health, Diagnostico, DiagnosticoChamadaPerfil, DiagnosticoContadoresPerfil, DiagnosticoErro, EstadoGeral, EstadoRotaPrivada, Role } from './api/client.ts';
-import { RECONEXOES_ATENCAO } from './overviewLogic.ts';
+import { avisoDasReconexoes } from './overviewLogic.ts';
 import { estadoDeLeitura, TEXTO_SEM_LEITURA, type Estado } from './estadoLogic.ts';
 
 // ── Indicadores da aba Status em 3 vias (painel v2, etapa 1): sem leitura é cinza, nunca verde por padrão ───────────────────────────
@@ -236,8 +236,8 @@ function cartaoGeral(d: Diagnostico): Cartao {
     titulo: m?.codigo === 'banco-com-alerta' && bancos.length ? `${bancos.length === 1 ? 'Banco de dados com alerta' : 'Bancos de dados com alerta'}: ${bancos.join(', ')}.` : seguro(m?.texto, 160),
     tom: d.estado === 'problema' ? 'problema' : 'atencao',
   } as Item));
-  const rec = numero(d.erros?.reconexoesDoDiscord24h) ?? 0;
-  if (rec >= RECONEXOES_ATENCAO) itens.push({ titulo: `${Math.round(rec)} reconexões do Discord nas últimas 24 h (a rede da máquina da Yui pode estar instável).`, tom: 'atencao' });
+  const avisoRec = avisoDasReconexoes(numero(d.erros?.reconexoesDoDiscord24h), numero(d.erros?.reconexoesPicoUmaHora));
+  if (avisoRec) itens.push({ titulo: avisoRec, tom: 'atencao' });
   // Com aviso na lista, o selo nunca diz "Tudo certo".
   const selo = itens.length && e.tom === 'ok' ? { texto: 'Atenção', tom: 'atencao' as Tom } : e;
   return {

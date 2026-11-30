@@ -103,7 +103,7 @@ test('alertas: cada um leva ao lugar certo (IA, computador, diagnóstico, Google
   assert.deepEqual(destinoDoAlerta('Qualquer coisa nova do servidor'), { area: 'central', destino: 'diagnostico' });
   const r = resumo({ ia: { total: 2, ativos: 0 } });
   r.overview.host.alerta.nivelRam = 'critico';
-  r.diagnostico = { estado: 'atencao', motivos: [{ codigo: 'banco-com-alerta', texto: 'x' }], bancosComAlerta: ['memoria'], reconexoesDoDiscord24h: 7 };
+  r.diagnostico = { estado: 'atencao', motivos: [{ codigo: 'banco-com-alerta', texto: 'x' }], bancosComAlerta: ['memoria'], reconexoesDoDiscord24h: 18, reconexoesPicoUmaHora: 7 };
   const textos = alertasDaCentral(r, AGORA).map((a) => a.text);
   assert.ok(textos.some((t) => /provedor de IA/.test(t)));
   assert.ok(textos.some((t) => /limite de RAM/.test(t)));

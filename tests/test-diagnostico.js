@@ -167,7 +167,7 @@ try {
     assert.deepEqual(chaves(u.cotasDeBusca.hora.persistencia), ['aguardandoTrava', 'buscasQueVoltaram', 'dono', 'falhasDeGravacao', 'gravacaoComFalha', 'gravacoes', 'gravando', 'motivo', 'papel', 'perdeuATrava', 'pesquisaDisponivel']);
     assert.equal(u.cotasDeBusca.hora.persistencia.pesquisaDisponivel, true);
     assert.deepEqual(chaves(u.cotasDeBusca.mes[0]), ['provedor', 'teto', 'usadas']);
-    assert.deepEqual(chaves(u.erros), ['porEtiqueta', 'reconexoesDoDiscord24h', 'ultimas24h']);
+    assert.deepEqual(chaves(u.erros), ['porEtiqueta', 'reconexoesDoDiscord24h', 'reconexoesPicoUmaHora', 'ultimas24h']);
     assert.deepEqual(chaves(u.bancos), ['comAlerta', 'motores', 'tamanhoTotalMB', 'total']);
     const c = montar({}, 'cerebro-separado', cerebroLimpo());
     assert.equal(c.modo, 'cerebro-separado');

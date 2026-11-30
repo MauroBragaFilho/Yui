@@ -294,6 +294,7 @@ function secaoErros(fontes) {
   return {
     ultimas24h: inteiro(e.errors),
     reconexoesDoDiscord24h: inteiro(e.reconnects),
+    reconexoesPicoUmaHora: inteiro(e.reconnectsPeakHour),
     // só a ETIQUETA do módulo (ex.: "IA", "Search") e a quantidade; nunca a mensagem do erro
     porEtiqueta: [...porEtiqueta].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([etiqueta, quantidade]) => ({ etiqueta, quantidade })),
   };

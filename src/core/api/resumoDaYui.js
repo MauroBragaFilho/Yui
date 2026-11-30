@@ -79,6 +79,7 @@ export function montarResumo(lidas = {}, agora = Date.now()) {
     motivos: lista(dg.motivos).slice(0, 20).map((m) => ({ codigo: String(m?.codigo ?? '').slice(0, 60), texto: String(m?.texto ?? '').slice(0, 200) })),
     bancosComAlerta: lista(dg.bancos?.comAlerta).slice(0, 10).map((n) => String(n).slice(0, 40)),
     reconexoesDoDiscord24h: Number.isFinite(Number(dg.erros?.reconexoesDoDiscord24h)) ? inteiro(dg.erros.reconexoesDoDiscord24h) : null,
+    reconexoesPicoUmaHora: Number.isFinite(Number(dg.erros?.reconexoesPicoUmaHora)) ? inteiro(dg.erros.reconexoesPicoUmaHora) : null,
   } : null;
 
   const pl = L.planos;

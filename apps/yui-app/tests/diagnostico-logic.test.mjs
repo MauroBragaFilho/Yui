@@ -330,13 +330,15 @@ test('Estado geral: o motivo do banco diz qual banco; muitas reconexões do Disc
   assert.equal(dois.itens[0].titulo, 'Bancos de dados com alerta: a, b.');
   const semNome = cartao(visaoDoDiagnostico(payload({ estado: 'atencao', motivos: [{ codigo: 'banco-com-alerta', texto: 'Algum banco de dados tem alerta.' }] }), AGORA), 'geral');
   assert.equal(semNome.itens[0].titulo, 'Algum banco de dados tem alerta.', 'sem o nome do banco, fica a frase do servidor');
-  // Reconexões: abaixo de 5 não avisa; a partir de 5 avisa e o selo sobe para Atenção mesmo com o servidor dizendo "ok".
-  const poucas = cartao(visaoDoDiagnostico(payload({ erros: { ...payload().erros, reconexoesDoDiscord24h: 4 } }), AGORA), 'geral');
+  // Reconexões (30/11): só RAJADA avisa (6+ numa hora ou 40+ em 24 h); 18 espalhadas pelo dia não avisam; com aviso o selo sobe para Atenção.
+  const poucas = cartao(visaoDoDiagnostico(payload({ erros: { ...payload().erros, reconexoesDoDiscord24h: 18, reconexoesPicoUmaHora: 2 } }), AGORA), 'geral');
   assert.equal(poucas.selo.tom, 'ok');
   assert.equal(poucas.itens.length, 0);
-  const muitas = cartao(visaoDoDiagnostico(payload({ erros: { ...payload().erros, reconexoesDoDiscord24h: 10 } }), AGORA), 'geral');
+  const muitas = cartao(visaoDoDiagnostico(payload({ erros: { ...payload().erros, reconexoesDoDiscord24h: 10, reconexoesPicoUmaHora: 7 } }), AGORA), 'geral');
   assert.equal(muitas.selo.texto, 'Atenção');
-  assert.match(muitas.itens[0].titulo, /^10 reconexões do Discord nas últimas 24 h/);
+  assert.match(muitas.itens[0].titulo, /^7 reconexões do Discord numa mesma hora/);
+  const dia = cartao(visaoDoDiagnostico(payload({ erros: { ...payload().erros, reconexoesDoDiscord24h: 40, reconexoesPicoUmaHora: 3 } }), AGORA), 'geral');
+  assert.match(dia.itens[0].titulo, /^40 reconexões do Discord nas últimas 24 h/);
   assert.equal(muitas.nota, undefined, 'com aviso, não diz "nenhum motivo de atenção"');
 });
 

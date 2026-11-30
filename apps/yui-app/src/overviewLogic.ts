@@ -204,10 +204,24 @@ export interface DiagnosticoResumo {
   motivos?: { codigo: string; texto: string }[] | null;
   bancosComAlerta?: string[] | null;
   reconexoesDoDiscord24h?: number | null;
+  reconexoesPicoUmaHora?: number | null;
 }
 
-/** A partir de quantas reconexões do Discord em 24 h vale avisar (o Início e a aba Status usam o mesmo número). */
-export const RECONEXOES_ATENCAO = 5;
+/**
+ * Retomadas da conexão do Discord (30/11): o Discord pede retomadas de rotina e o Wi-Fi do notebook causa algumas, então o aviso é só para RAJADA:
+ * 6 ou mais numa mesma hora, ou 40 ou mais em 24 h. A mesma regra do servidor (healthReport.js e desktop/resumo.js); o Início e a aba Status usam esta.
+ */
+export const RECONEXOES_PICO_HORA = 6;
+export const RECONEXOES_DIA = 40;
+
+/** O aviso das retomadas, ou null quando não merece aviso. */
+export function avisoDasReconexoes(total: unknown, pico: unknown): string | null {
+  const t = typeof total === 'number' && Number.isFinite(total) ? Math.round(total) : 0;
+  const p = typeof pico === 'number' && Number.isFinite(pico) ? Math.round(pico) : 0;
+  if (p >= RECONEXOES_PICO_HORA) return `${p} reconexões do Discord numa mesma hora (a rede da máquina da Yui pode estar instável).`;
+  if (t >= RECONEXOES_DIA) return `${t} reconexões do Discord nas últimas 24 h (a rede da máquina da Yui pode estar instável).`;
+  return null;
+}
 /** Motivos que o Início já mede direto (não repete o aviso). */
 const MOTIVOS_JA_COBERTOS = new Set(['discord-fora', 'sem-provedor-de-ia']);
 /** Motivos que o servidor trata como problema (os outros são atenção). */
@@ -243,8 +257,8 @@ export function alertasDoDiagnostico(d: DiagnosticoResumo | null | undefined): A
       : linha(m?.texto, 160) || codigo;
     out.push({ level: MOTIVOS_PROBLEMA.has(codigo) ? 'danger' : 'warn', text: texto });
   }
-  const rec = typeof d.reconexoesDoDiscord24h === 'number' && Number.isFinite(d.reconexoesDoDiscord24h) ? Math.round(d.reconexoesDoDiscord24h) : 0;
-  if (rec >= RECONEXOES_ATENCAO) out.push({ level: 'warn', text: `${rec} reconexões do Discord nas últimas 24 h (a rede da máquina da Yui pode estar instável).` });
+  const avisoRec = avisoDasReconexoes(d.reconexoesDoDiscord24h, d.reconexoesPicoUmaHora);
+  if (avisoRec) out.push({ level: 'warn', text: avisoRec });
   return out;
 }
 

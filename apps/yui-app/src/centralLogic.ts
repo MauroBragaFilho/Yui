@@ -69,7 +69,7 @@ export function alertasDaCentral(r: ResumoDaYui, agora: Date = new Date()): Aler
     aiOk: iaOperacional(r),
     hostLevel: nivelDoComputador(r),
     problems: ov.problems ?? null,
-    diagnostico: r.diagnostico ? { motivos: r.diagnostico.motivos, bancosComAlerta: r.diagnostico.bancosComAlerta, reconexoesDoDiscord24h: r.diagnostico.reconexoesDoDiscord24h } : null,
+    diagnostico: r.diagnostico ? { motivos: r.diagnostico.motivos, bancosComAlerta: r.diagnostico.bancosComAlerta, reconexoesDoDiscord24h: r.diagnostico.reconexoesDoDiscord24h, reconexoesPicoUmaHora: r.diagnostico.reconexoesPicoUmaHora ?? null } : null,
     google: r.google,
     agora,
   });

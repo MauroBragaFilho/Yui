@@ -7,7 +7,7 @@ import path from 'node:path';
 const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-health-db-'));
 process.env.DATABASE_DIR = dbDir;
 process.env.YUI_DB_NATIVE = '';
-const { parseLogLine, readSupervisorStats, readLogStats, readLastUpdate, collectHealth, buildHealthReport, sendHealthReport, healthReportSchedule, formatUptime, formatBytes, summarizeDatabases } = await import('../src/core/healthReport.js');
+const { parseLogLine, readSupervisorStats, readLogStats, readLastUpdate, collectHealth, buildHealthReport, sendHealthReport, healthReportSchedule, formatUptime, formatBytes, summarizeDatabases, picoNaJanela, reconexoesMerecemAviso } = await import('../src/core/healthReport.js');
 
 let ok = 0;
 const eq = (a, b, m) => { assert.deepEqual(a, b, m); ok += 1; };
@@ -41,7 +41,8 @@ const s = readLogStats({ logDir: dir, now });
 eq(s.errors, 3, 'só erros das últimas 24 h');
 eq(s.byTag, { Weekly: 2, Scheduler: 1 });
 eq(s.reconnects, 2);
-eq(readLogStats({ logDir: path.join(dir, 'nao-existe'), now }), { errors: 0, byTag: {}, reconnects: 0 }, 'sem pasta de log não quebra');
+eq(s.reconnectsPeakHour, 2, 'as duas retomadas estão a exatamente 1 h uma da outra: contam na mesma janela de 1 h');
+eq(readLogStats({ logDir: path.join(dir, 'nao-existe'), now }), { errors: 0, byTag: {}, reconnects: 0, reconnectsPeakHour: 0 }, 'sem pasta de log não quebra');
 
 // log do atualizador
 const up = path.join(dir, 'atualizar.log');
@@ -68,9 +69,9 @@ assert.match(r.body, /Erros no log \(24 h\): 3 \(Weekly 2, Scheduler 1\)/); ok +
 assert.ok(r.body.length <= 480, 'cabe no aviso');
 
 // relatório: com problemas
-const bad = buildHealthReport({ ...base, discordOnline: false, ramFreeGB: 0.2, errors: 40, reconnects: 7, uptimeSeconds: 600, lastUpdate: { ok: false, text: 'ERRO (11/11 04:02)' } });
+const bad = buildHealthReport({ ...base, discordOnline: false, ramFreeGB: 0.2, errors: 40, reconnects: 18, reconnectsPeakHour: 7, uptimeSeconds: 600, lastUpdate: { ok: false, text: 'ERRO (11/11 04:02)' } });
 eq(bad.level, 'warn');
-for (const t of ['Discord desconectado', 'pouca RAM livre', '40 erros no log', '7 reconexões', 'a última atualização falhou', 'reiniciou há 10min']) assert.ok(bad.issues.includes(t), t);
+for (const t of ['Discord desconectado', 'pouca RAM livre', '40 erros no log', '18 reconexões (pico de 7 numa hora)', 'a última atualização falhou', 'reiniciou há 10min']) assert.ok(bad.issues.includes(t), t);
 ok += 6;
 
 // envio: usa o alerta injetado, com cooldown de ~10 h e nivel certo
@@ -192,6 +193,16 @@ eq(buildHealthReport({ ...boom, databases: [null, 42, { name: 'x', sizes: 'lixo'
 const sentDb = [];
 await sendHealthReport({ alert: (...a) => sentDb.push(a), collect: () => boom });
 eq(sentDb.length, 1, 'o relatório sai mesmo sem a seção dos bancos');
+
+// reconexões do Discord (30/11): aviso só em RAJADA (6+ numa hora ou 40+ em 24 h); retomadas de rotina espalhadas pelo dia não avisam
+const M = 60_000;
+eq(picoNaJanela([0, 10 * M, 20 * M, 70 * M, 200 * M]), 3, '0, 10 e 20 min na mesma hora; 70 min já cai fora da janela do 0');
+eq(picoNaJanela([]), 0);
+eq(reconexoesMerecemAviso(18, 2), false, '18 no dia, espalhadas: sem aviso');
+eq(reconexoesMerecemAviso(18, 6), true, '6 numa hora: aviso');
+eq(reconexoesMerecemAviso(40, 1), true, '40 no dia: aviso');
+const calmo = buildHealthReport({ ...base, reconnects: 18, reconnectsPeakHour: 2 });
+assert.ok(!calmo.issues.some((t) => t.includes('reconexões')), 'retomadas de rotina não viram problema no relatório'); ok += 1;
 
 fs.rmSync(dir, { recursive: true, force: true });
 fs.rmSync(dbDir, { recursive: true, force: true });

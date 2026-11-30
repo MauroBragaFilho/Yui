@@ -5,8 +5,9 @@
 import { describeWhen } from '../../reminders/when.js';
 
 export const ESTADOS = Object.freeze(['ok', 'aviso', 'problema', 'sem-leitura']);
-/** A partir de quantas reconexões do Discord em 24 h vale avisar (o mesmo número do painel: RECONEXOES_ATENCAO). */
-export const RECONEXOES_ATENCAO = 5;
+/** Retomadas da conexão do Discord: aviso só em RAJADA (6+ numa hora ou 40+ em 24 h), a mesma regra do painel e do relatório (healthReport.js). */
+export const RECONEXOES_PICO_HORA = 6;
+export const RECONEXOES_DIA = 40;
 const MAX_ALERTAS = 12;
 const MAX_LEMBRETES = 5;
 
@@ -60,7 +61,9 @@ export function alertasDoDiagnostico(d) {
     out.push({ level: MOTIVOS_PROBLEMA.has(codigo) ? 'danger' : 'warn', text: texto });
   }
   const rec = Number.isFinite(d.erros?.reconexoesDoDiscord24h) ? Math.round(d.erros.reconexoesDoDiscord24h) : 0;
-  if (rec >= RECONEXOES_ATENCAO) out.push({ level: 'warn', text: `${rec} reconexões do Discord nas últimas 24 h (a rede da máquina da Yui pode estar instável).` });
+  const pico = Number.isFinite(d.erros?.reconexoesPicoUmaHora) ? Math.round(d.erros.reconexoesPicoUmaHora) : 0;
+  if (pico >= RECONEXOES_PICO_HORA) out.push({ level: 'warn', text: `${pico} reconexões do Discord numa mesma hora (a rede da máquina da Yui pode estar instável).` });
+  else if (rec >= RECONEXOES_DIA) out.push({ level: 'warn', text: `${rec} reconexões do Discord nas últimas 24 h (a rede da máquina da Yui pode estar instável).` });
   return out;
 }
 

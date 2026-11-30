@@ -1,7 +1,7 @@
 // Testes da lógica da Visão Geral do painel (sem React e sem rede). Execução: npm test (dentro de apps/yui-app)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RECONEXOES_ATENCAO, RESPOSTAS_PARA_GRAFICO, alertasDoDiagnostico, buildAlerts, chartBars, describeEvent, formatUptime, greetingFor, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, percent, piorNivel, estadoDoNivel, estadoDosAlertas, rotuloDosAlertas, textoDosLimites, relativeTime, resumoDaVoz, resumoDasRespostas, systemSummary } from '../src/overviewLogic.ts';
+import { RECONEXOES_DIA, RECONEXOES_PICO_HORA, RESPOSTAS_PARA_GRAFICO, alertasDoDiagnostico, buildAlerts, chartBars, describeEvent, formatUptime, greetingFor, groupEvents, corDoMedidor, medidorDeUso, nivelDoServidor, nomeDaUnidade, percent, piorNivel, estadoDoNivel, estadoDosAlertas, rotuloDosAlertas, textoDosLimites, relativeTime, resumoDaVoz, resumoDasRespostas, systemSummary } from '../src/overviewLogic.ts';
 import { TABS, tabVisible } from '../src/tabs.ts';
 
 test('saudação por horário', () => {
@@ -192,8 +192,8 @@ test('alertas só com o que foi medido', () => {
   assert.equal(a.find((x) => /perto do limite/.test(x.text)).level, 'warn');
 });
 
-test('Início usa os mesmos motivos do Status: banco com nome, sem repetir Discord e IA, problema em vermelho, reconexões a partir de 5', () => {
-  assert.equal(RECONEXOES_ATENCAO, 5);
+test('Início usa os mesmos motivos do Status: banco com nome, sem repetir Discord e IA, problema em vermelho, reconexões só em rajada', () => {
+  assert.equal(RECONEXOES_PICO_HORA, 6); assert.equal(RECONEXOES_DIA, 40);
   assert.deepEqual(alertasDoDiagnostico(null), []);
   const a = alertasDoDiagnostico({
     motivos: [
@@ -206,15 +206,16 @@ test('Início usa os mesmos motivos do Status: banco com nome, sem repetir Disco
     ],
     bancosComAlerta: ['memory-discord'],
     reconexoesDoDiscord24h: 10,
+    reconexoesPicoUmaHora: 6,
   });
   assert.deepEqual(a.map((x) => x.text), [
     'Banco de dados com alerta: memory-discord.',
     'Uma trava de dono foi perdida.',
     'Muitos erros no log.',
-    '10 reconexões do Discord nas últimas 24 h (a rede da máquina da Yui pode estar instável).',
+    '6 reconexões do Discord numa mesma hora (a rede da máquina da Yui pode estar instável).',
   ]);
   assert.deepEqual(a.map((x) => x.level), ['warn', 'danger', 'warn', 'warn']);
-  assert.deepEqual(alertasDoDiagnostico({ motivos: [], reconexoesDoDiscord24h: 4 }), [], 'abaixo de 5 reconexões não avisa');
+  assert.deepEqual(alertasDoDiagnostico({ motivos: [], reconexoesDoDiscord24h: 18, reconexoesPicoUmaHora: 2 }), [], 'retomadas de rotina espalhadas não avisam');
   // buildAlerts junta os do diagnóstico depois dos medidos direto, e o badge deixa de dizer "Tudo certo".
   const b = buildAlerts({ discordOnline: true, aiOk: true, hostLevel: 'ok', diagnostico: { motivos: [{ codigo: 'banco-com-alerta', texto: 'x' }], bancosComAlerta: ['memory-discord'] } });
   assert.equal(b.length, 1);

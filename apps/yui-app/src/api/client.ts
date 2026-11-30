@@ -66,7 +66,7 @@ export interface ResumoDaYui {
   fontesLidas: number;
   overview: (Pick<AdminOverview, 'uptimeSeconds' | 'memoryMB' | 'discord' | 'bans' | 'memoryUsers' | 'host' | 'activity' | 'interactions' | 'problems' | 'flags' | 'cerebro' | 'ownerName' | 'retention'>) | null;
   ia: { total: number; ativos: number } | null;
-  diagnostico: { estado: 'ok' | 'atencao' | 'problema' | null; motivos: { codigo: string; texto: string }[]; bancosComAlerta: string[]; reconexoesDoDiscord24h: number | null } | null;
+  diagnostico: { estado: 'ok' | 'atencao' | 'problema' | null; motivos: { codigo: string; texto: string }[]; bancosComAlerta: string[]; reconexoesDoDiscord24h: number | null; reconexoesPicoUmaHora?: number | null } | null;
   google: GoogleView | null;
   live: LiveView | null;
   radio: { sessoes: { guildName: string | null; voiceChannel: string | null; connected: boolean; status: string | null; current: { title: string } | null }[] } | null;
@@ -135,7 +135,7 @@ export interface Diagnostico {
     reservaPercentual: number | null;
   };
   avisosDeConfiguracao: { variavel: string; problema: string; usando: string | number }[];
-  erros: { ultimas24h: number; reconexoesDoDiscord24h: number; porEtiqueta: { etiqueta: string; quantidade: number }[] };
+  erros: { ultimas24h: number; reconexoesDoDiscord24h: number; reconexoesPicoUmaHora?: number; porEtiqueta: { etiqueta: string; quantidade: number }[] };
   bancos: { total: number; motores: Record<string, number>; tamanhoTotalMB: number; comAlerta: string[] };
   /** Desde a etapa 9. Ausente em servidores mais antigos: a tela só mostra o que veio. */
   perfisDeIa?: DiagnosticoPerfisIa;

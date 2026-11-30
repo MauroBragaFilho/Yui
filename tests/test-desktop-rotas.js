@@ -327,7 +327,7 @@ await test('GET /resumo: formato do contrato, sem IA, em menos de 300 ms, com le
 await test('GET /resumo com problema: o Discord fora vira estado "problema", frase e alerta iguais aos do painel; diagnóstico vira aviso', async () => {
   const admin = adminSaudavel({
     overview: async () => ({ discord: { online: false }, host: { alerta: { nivelRam: 'atencao', nivelDisco: 'ok' } }, problems: { loginFail: 2, toolError: 0, toolDenied: 0, alertFail: 0 }, uptimeSeconds: 60 }),
-    diagnostico: async () => ({ motivos: [{ codigo: 'banco-com-alerta', texto: 'x' }, { codigo: 'discord-fora', texto: 'repetido' }], bancos: { comAlerta: ['memoria'] }, erros: { reconexoesDoDiscord24h: 7 } }),
+    diagnostico: async () => ({ motivos: [{ codigo: 'banco-com-alerta', texto: 'x' }, { codigo: 'discord-fora', texto: 'repetido' }], bancos: { comAlerta: ['memoria'] }, erros: { reconexoesDoDiscord24h: 18, reconexoesPicoUmaHora: 7 } }),
   });
   usar({ admin, lembretes: { store: createReminderStore({ file: path.join(tmp, 'vazio1.json') }) }, aprovacoes: { pendentes: () => [] }, registroDaGuarda: () => '' });
   const r = await chamar('GET', '/v1/desktop/resumo');
@@ -339,7 +339,7 @@ await test('GET /resumo com problema: o Discord fora vira estado "problema", fra
     'aviso|Atenção preventiva: o computador está perto do limite de RAM ou de disco livre (o alerta por DM ainda não saiu).',
     'aviso|2 tentativas de login recusadas nas últimas 24 h.',
     'aviso|Banco de dados com alerta: memoria.',
-    'aviso|7 reconexões do Discord nas últimas 24 h (a rede da máquina da Yui pode estar instável).',
+    'aviso|7 reconexões do Discord numa mesma hora (a rede da máquina da Yui pode estar instável).',
   ]);
   assert.deepEqual(r.json.guarda, { decisoesHoje: 0, negadasHoje: 0 });
   assert.deepEqual(r.json.proximosLembretes, []);

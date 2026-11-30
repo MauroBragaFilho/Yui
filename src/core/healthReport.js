@@ -46,9 +46,29 @@ function readTail(file, readFile = fs.readFileSync, statFile = fs.statSync) {
 const pad = (n) => String(n).padStart(2, '0');
 const dayName = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-/** Conta, nas últimas 24 h dos logs, os erros (por etiqueta) e as reconexões do Discord. */
+/**
+ * Quando as retomadas da conexão do Discord merecem aviso (30/11, pedido do Braga): o Discord pede retomadas de rotina e o Wi-Fi do notebook causa
+ * algumas, então o aviso é para RAJADA: 6 ou mais numa mesma hora, ou 40 ou mais em 24 h. O painel (overviewLogic.ts) e o resumo do Desktop usam o mesmo.
+ */
+export const RECONEXOES_PICO_HORA = 6;
+export const RECONEXOES_DIA = 40;
+export const reconexoesMerecemAviso = (total24h, picoUmaHora) => (Number(picoUmaHora) || 0) >= RECONEXOES_PICO_HORA || (Number(total24h) || 0) >= RECONEXOES_DIA;
+
+/** O maior número de horários (ms) dentro de uma mesma janela de `janelaMs`. */
+export function picoNaJanela(horarios, janelaMs = 3_600_000) {
+  const t = [...horarios].filter(Number.isFinite).sort((a, b) => a - b);
+  let max = 0;
+  for (let i = 0, j = 0; i < t.length; i += 1) {
+    while (t[i] - t[j] > janelaMs) j += 1;
+    max = Math.max(max, i - j + 1);
+  }
+  return max;
+}
+
+/** Conta, nas últimas 24 h dos logs, os erros (por etiqueta), as reconexões do Discord e o pico delas numa hora. */
 export function readLogStats({ logDir, now = Date.now(), readFile, statFile } = {}) {
-  const out = { errors: 0, byTag: {}, reconnects: 0 };
+  const out = { errors: 0, byTag: {}, reconnects: 0, reconnectsPeakHour: 0 };
+  const horariosDasRetomadas = [];
   const days = [new Date(now - DAY), new Date(now)].map(dayName);
   for (const day of [...new Set(days)]) {
     for (const kind of ['app', 'error']) {
@@ -61,10 +81,11 @@ export function readLogStats({ logDir, now = Date.now(), readFile, statFile } = 
           out.errors += 1;
           out.byTag[e.tag] = (out.byTag[e.tag] || 0) + 1;
         }
-        if (kind === 'app' && /Conexão retomada|Conex.o retomada/.test(e.text)) out.reconnects += 1;
+        if (kind === 'app' && /Conexão retomada|Conex.o retomada/.test(e.text)) { out.reconnects += 1; horariosDasRetomadas.push(e.ts); }
       }
     }
   }
+  out.reconnectsPeakHour = picoNaJanela(horariosDasRetomadas);
   return out;
 }
 
@@ -245,7 +266,7 @@ export function buildHealthReport(d) {
     const names = db.alertNames.slice(0, 3).join(', ') + (db.alertNames.length > 3 ? ` e mais ${db.alertNames.length - 3}` : '');
     issues.push(db.alertNames.length === 1 ? `alerta no banco ${names}` : `alerta nos bancos ${names}`);
   }
-  if (d.reconnects >= 5) issues.push(`${d.reconnects} reconexões`);
+  if (reconexoesMerecemAviso(d.reconnects, d.reconnectsPeakHour)) issues.push(`${d.reconnects} reconexões (pico de ${d.reconnectsPeakHour ?? '?'} numa hora)`);
   if (d.errors >= 20) issues.push(`${d.errors} erros no log`);
   if (d.lastUpdate && !d.lastUpdate.ok) issues.push('a última atualização falhou');
   if (d.lastBackup && !d.lastBackup.ok) issues.push('o último backup falhou');
