@@ -15,7 +15,7 @@ import { stripThinking } from '../ai/limpezaResposta.js';
 import { carregarPerfis, perfisAtivos, resolverProvedorDoPerfil, ehComboVirtual, ehModeloChaos } from '../ai/perfis.js';
 import { personaDoCanalTexto } from '../persona.js';
 import { provedorConfigurado } from './perfil.js';
-import { cercar, dadoSensivel, filtrarEntrada, filtrarSaida, prepararFalas, prepararTitulo } from './filtros.js';
+import { cercar, dadoSensivel, filtrarEntrada, filtrarSaida, jogosDoTitulo, prepararFalas, prepararTitulo } from './filtros.js';
 
 export const PERFIL_LIVE_AMIGOS = 'live_amigos';
 /** A Groq responde em segundos; passou deste prazo, a mensagem fica sem resposta (a do dono é 45 s). YUI_LIVE_AMIGOS_IA_PRAZO_MS (2 a 60 s). */
@@ -67,7 +67,7 @@ export function avaliarRotaLiveAmigos(env = process.env) {
 // ── O pedido: o que vai e o que NÃO vai à Groq ──────────────────────────────────────────────────────────────────────────────────
 
 const FRASE_DE_ASSUNTO = Object.freeze({
-  politica: 'política', religiao: 'religião', spoilers: 'spoilers', 'outros-jogos': 'outros jogos',
+  politica: 'política', religiao: 'religião', spoilers: 'spoilers', 'outros-jogos': 'outros jogos (diferentes do jogo desta live)',
 });
 
 /** As frases FIXAS derivadas do perfil do amigo (nunca o perfil literal, nunca texto livre). */
@@ -170,14 +170,16 @@ export function criarGroqLiveAmigos(deps = {}) {
     /**
      * O contexto de UMA live: o perfil do amigo (`perfilParaLive`), os segredos em memória (código do vínculo, ID do canal, nomes), o nome do dono e o que a Yui disse há pouco.
      * O que `responder` recebe é o que o `processarMensagem` da etapa 2 entrega a `enviarAoProvedor`: `{ texto }` já minimizado.
+     * `titulo`: o título da live na entrada; o jogo que aparece nele não conta como "outros jogos" (jogosDoTitulo).
      */
-    paraLive({ perfil = null, segredos = [], nomeDoDono = null, recentes = () => [] } = {}) {
+    paraLive({ perfil = null, segredos = [], nomeDoDono = null, recentes = () => [], titulo = '' } = {}) {
       const evitar = Array.isArray(perfil?.evitar) ? perfil.evitar : [];
+      const jogosDaLive = jogosDoTitulo(titulo);
       const lerRecentes = () => { try { return typeof recentes === 'function' ? recentes() : recentes; } catch { return []; } };
       return {
         /** Responde a UMA mensagem. `null` = silêncio. */
         async responder({ texto } = {}) {
-          const e = filtrarEntrada(texto, { evitar, segredos });
+          const e = filtrarEntrada(texto, { evitar, segredos, jogosDaLive });
           if (!e.ok) { contar(`entrada:${e.motivo}`); return null; }
           const sistema = montarSistema(perfil);
           const r = await rodar({ sistema, prompt: montarPedidoDeResposta(e.texto), entrada: e.texto, segredos, nomeDoDono, recentes: lerRecentes() });
@@ -186,8 +188,9 @@ export function criarGroqLiveAmigos(deps = {}) {
         /** Puxa assunto (só com perfil `pouco` ou `padrao`): título (cercado, se passar) e até 5 falas sem nome. Nada sobrando para dizer: `null`. */
         async puxarAssunto({ titulo = '', recentes: falasCruas = [] } = {}) {
           if (perfil?.puxarAssunto === 'desligado') { contar('puxar:desligado'); return null; }
-          const falas = prepararFalas(falasCruas, { evitar, segredos });
-          const t = prepararTitulo(titulo, { evitar, segredos });
+          const jogos = [...new Set([...jogosDaLive, ...jogosDoTitulo(titulo)])];
+          const falas = prepararFalas(falasCruas, { evitar, segredos, jogosDaLive: jogos });
+          const t = prepararTitulo(titulo, { evitar, segredos, jogosDaLive: jogos });
           if (!falas.length && !t) { contar('puxar:sem-material'); return null; }
           const sistema = montarSistema(perfil);
           const r = await rodar({ sistema, prompt: montarPedidoDePuxarAssunto({ titulo: t, falas }), entrada: '', segredos, nomeDoDono, recentes: lerRecentes() });

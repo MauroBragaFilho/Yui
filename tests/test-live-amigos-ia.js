@@ -408,6 +408,30 @@ try {
     }
     assert.equal(filtros.filtrarEntrada('Yui, que linda a paisagem desse jogo', { evitar: ['politica', 'religiao', 'spoilers', 'outros-jogos'] }).ok, true, 'palavras parecidas não pegam');
   });
+  await test('"outros jogos" = jogos DIFERENTES do jogo da live: o jogo do título (e os outros nomes dele) passa; outro jogo segue em silêncio; sem o nome no título, nada é liberado', async () => {
+    const evitar = ['outros-jogos'];
+    assert.deepEqual(filtros.jogosDoTitulo('MINECRAFT hardcore dia 30!'), ['minecraft']);
+    assert.deepEqual(filtros.jogosDoTitulo('ranked de LoL até o diamante').sort(), ['league of legends', 'lol']);
+    assert.deepEqual(filtros.jogosDoTitulo('Counter-Strike 2 com os amigos').sort(), ['counter strike', 'counter-strike', 'cs2', 'csgo']);
+    assert.deepEqual(filtros.jogosDoTitulo('live de sábado'), []);
+    assert.deepEqual(filtros.jogosDoTitulo(null), []);
+    const jogosDaLive = filtros.jogosDoTitulo('Minecraft hardcore dia 30');
+    assert.equal(filtros.filtrarEntrada('Yui, qual a melhor seed de Minecraft?', { evitar, jogosDaLive }).ok, true, 'o jogo da live passa');
+    assert.deepEqual(filtros.filtrarEntrada('Yui, Minecraft é melhor que Fortnite?', { evitar, jogosDaLive }), { ok: false, motivo: 'tema-evitado' }, 'outro jogo junto: silêncio');
+    assert.deepEqual(filtros.filtrarEntrada('Yui, qual a melhor seed de Minecraft?', { evitar }), { ok: false, motivo: 'tema-evitado' }, 'sem o jogo da live: silêncio');
+    assert.deepEqual(filtros.temaEvitado('fala de política e de minecraft', ['politica', 'outros-jogos'], { jogosDaLive }), 'politica', 'os outros temas não mudam');
+    // o título com o jogo vai à IA (antes era descartado como tema evitado)
+    assert.equal(filtros.prepararTitulo('Minecraft hardcore dia 30', { evitar }), 'Minecraft hardcore dia 30');
+    assert.equal(filtros.prepararTitulo('Minecraft vs Fortnite: qual é melhor?', { evitar }), 'Minecraft vs Fortnite: qual é melhor?', 'os dois estão no título: os dois são da live');
+    // pelo cliente: com o título na entrada da live, a pergunta sobre o próprio jogo chega à Groq; outro jogo não
+    zerar();
+    const cliente = groq.criarGroqLiveAmigos({ env: envBase() });
+    const live = cliente.paraLive({ perfil: { puxarAssunto: 'pouco', soChamado: false, evitar }, segredos: [CODIGO], nomeDoDono: DONO, titulo: 'Minecraft hardcore dia 30' });
+    assert.ok(await live.responder({ texto: minimizarParaProvedor('Yui, qual a melhor seed de Minecraft?') }), 'responde sobre o jogo da live');
+    assert.equal(chamadas.length, 1);
+    assert.equal(await live.responder({ texto: minimizarParaProvedor('Yui, e Fortnite, você joga?') }), null, 'outro jogo: silêncio');
+    assert.equal(chamadas.length, 1, 'outro jogo: nenhuma chamada a mais');
+  });
   await test('mensagem que contém um segredo em memória (nome do canal, código, nome de quem escreve) não vai', () => {
     assert.deepEqual(filtros.filtrarEntrada('Yui, o canal CanalDoAmigoXyz é bom', { segredos: [NOME_DO_CANAL] }), { ok: false, motivo: 'segredo' });
     assert.equal(filtros.filtrarEntrada('Yui, o canal é bom', { segredos: [NOME_DO_CANAL, 'ab'] }).ok, true);

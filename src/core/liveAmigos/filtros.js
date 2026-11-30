@@ -89,12 +89,44 @@ export const TEMAS_PALAVRAS = Object.freeze({
   spoilers: ['spoiler', 'spoilers', 'spoilar', 'final do jogo', 'final da serie', 'final do filme', 'plot twist', 'quem morre', 'morre no final', 'morre no episodio', 'o final e'],
   'outros-jogos': ['fortnite', 'minecraft', 'valorant', 'league of legends', 'lol', 'gta', 'cs2', 'csgo', 'counter strike', 'counter-strike', 'roblox', 'free fire', 'fifa', 'pokemon', 'zelda', 'mario', 'dota', 'apex', 'warzone', 'call of duty', 'genshin', 'elden ring', 'overwatch', 'rainbow six', 'rocket league', 'among us', 'the sims', 'brawl stars', 'clash royale', 'pubg', 'diablo', 'world of warcraft', 'wow', 'skyrim', 'hollow knight', 'terraria', 'stardew'],
 });
-const TEMAS_RES = Object.freeze(Object.fromEntries(Object.entries(TEMAS_PALAVRAS).map(([tema, lista]) => [tema, new RegExp(`(?<![\\p{L}\\p{N}])(?:${lista.map((p) => escapar(sem(p))).join('|')})(?![\\p{L}\\p{N}])`, 'u')])));
+const regexDePalavras = (lista) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${lista.map((p) => escapar(sem(p))).join('|')})(?![\\p{L}\\p{N}])`, 'u');
+const TEMAS_RES = Object.freeze(Object.fromEntries(Object.entries(TEMAS_PALAVRAS).map(([tema, lista]) => [tema, regexDePalavras(lista)])));
 
-/** Qual dos temas pedidos para evitar aparece no texto? Devolve o tema (palavra fixa) ou null. */
-export function temaEvitado(texto, evitar = []) {
+// Nomes do mesmo jogo: se um aparece no título, todos ficam liberados.
+const MESMO_JOGO = Object.freeze([
+  ['league of legends', 'lol'], ['cs2', 'csgo', 'counter strike', 'counter-strike'], ['world of warcraft', 'wow'], ['call of duty', 'warzone'],
+]);
+
+/**
+ * "Outros jogos" quer dizer jogos DIFERENTES do jogo da live (decisão do Braga, 29/11). O jogo sai do título da live: os nomes da lista que aparecem nele
+ * (com os outros nomes do mesmo jogo). A API do YouTube não diz o jogo, só a categoria; sem o nome no título, nada é liberado. Nunca lança.
+ * @returns {string[]} os nomes liberados (da lista fixa), ou [] se nenhum aparecer
+ */
+export function jogosDoTitulo(titulo) {
+  try {
+    const t = sem(limparTexto(String(titulo ?? '')));
+    if (!t) return [];
+    const achados = new Set(TEMAS_PALAVRAS['outros-jogos'].filter((p) => regexDePalavras([p]).test(t)));
+    for (const grupo of MESMO_JOGO) if (grupo.some((p) => achados.has(p))) for (const p of grupo) achados.add(p);
+    return [...achados];
+  } catch { return []; }
+}
+
+/**
+ * Qual dos temas pedidos para evitar aparece no texto? Devolve o tema (palavra fixa) ou null.
+ * `jogosDaLive`: os nomes do jogo da própria live (de `jogosDoTitulo`), que não contam como "outros jogos".
+ */
+export function temaEvitado(texto, evitar = [], { jogosDaLive = [] } = {}) {
   const t = sem(texto);
-  for (const tema of evitar ?? []) { const re = TEMAS_RES[tema]; if (re && re.test(t)) return tema; }
+  const liberados = new Set((Array.isArray(jogosDaLive) ? jogosDaLive : []).map((p) => sem(p)));
+  for (const tema of evitar ?? []) {
+    let re = TEMAS_RES[tema];
+    if (re && tema === 'outros-jogos' && liberados.size) {
+      const resto = TEMAS_PALAVRAS[tema].filter((p) => !liberados.has(sem(p)));
+      re = resto.length ? regexDePalavras(resto) : null;
+    }
+    if (re && re.test(t)) return tema;
+  }
   return null;
 }
 
@@ -103,10 +135,10 @@ export function temaEvitado(texto, evitar = []) {
 /**
  * A mensagem do chat PODE ir à IA? Todas as barreiras, nesta ordem; a primeira que pega devolve o motivo (palavra fixa). Nunca lança.
  * @param {string} texto
- * @param {{ evitar?: string[], segredos?: string[] }} [opcoes] `evitar`: os temas do perfil do amigo; `segredos`: textos que nunca podem ir (nome do canal, código do vínculo, nomes de quem escreve...)
+ * @param {{ evitar?: string[], segredos?: string[], jogosDaLive?: string[] }} [opcoes] `evitar`: os temas do perfil do amigo; `segredos`: textos que nunca podem ir (nome do canal, código do vínculo, nomes de quem escreve...); `jogosDaLive`: o jogo da live (de `jogosDoTitulo`), que não conta como "outros jogos"
  * @returns {{ ok: true, texto: string } | { ok: false, motivo: string }}
  */
-export function filtrarEntrada(texto, { evitar = [], segredos = [] } = {}) {
+export function filtrarEntrada(texto, { evitar = [], segredos = [], jogosDaLive = [] } = {}) {
   try {
     if (typeof texto !== 'string') return { ok: false, motivo: 'vazia' };
     const t = limparTexto(texto);
@@ -121,7 +153,7 @@ export function filtrarEntrada(texto, { evitar = [], segredos = [] } = {}) {
     if (dadoSensivel(t)) return { ok: false, motivo: 'dado' };
     if (ehSegredo(t, segredos)) return { ok: false, motivo: 'segredo' };
     if (/(\P{M})\1{4,}/u.test(t) || !/[\p{L}\p{N}]/u.test(t) || /^(\S{1,12})(?:\s+\1){4,}$/iu.test(t)) return { ok: false, motivo: 'spam' };
-    if (temaEvitado(t, evitar)) return { ok: false, motivo: 'tema-evitado' };
+    if (temaEvitado(t, evitar, { jogosDaLive })) return { ok: false, motivo: 'tema-evitado' };
     return { ok: true, texto: t };
   } catch {
     return { ok: false, motivo: 'erro' };
@@ -137,20 +169,21 @@ export function cercar(t) {
  * O título da live, para ir à IA CERCADO como dado (decisão do Braga, 29/11). Uma linha, até 100 caracteres. Título com link, ordem disfarçada, ofensa, dado, tema evitado ou
  * palavra proibida NÃO vai (devolve null: a Yui puxa assunto sem ele). Nunca lança.
  */
-export function prepararTitulo(titulo, { evitar = [], segredos = [] } = {}) {
+export function prepararTitulo(titulo, { evitar = [], segredos = [], jogosDaLive = [] } = {}) {
   try {
     const t = limparTexto(titulo).slice(0, TITULO_MAX).trim();
     if (!t) return null;
-    const r = filtrarEntrada(t, { evitar, segredos });
+    // o jogo do próprio título não é "outro jogo"
+    const r = filtrarEntrada(t, { evitar, segredos, jogosDaLive: [...jogosDaLive, ...jogosDoTitulo(t)] });
     return r.ok ? r.texto : null;
   } catch { return null; }
 }
 
 /** As falas recentes do chat (sem nomes) para puxar assunto: cada uma passa pela barreira de entrada, até 120 caracteres; as últimas 5 que passarem. */
-export function prepararFalas(recentes, { evitar = [], segredos = [] } = {}) {
+export function prepararFalas(recentes, { evitar = [], segredos = [], jogosDaLive = [] } = {}) {
   const out = [];
   for (const f of Array.isArray(recentes) ? recentes : []) {
-    const r = filtrarEntrada(String(f ?? '').slice(0, ENTRADA_MAX), { evitar, segredos });
+    const r = filtrarEntrada(String(f ?? '').slice(0, ENTRADA_MAX), { evitar, segredos, jogosDaLive });
     if (r.ok) out.push(r.texto.slice(0, FALA_MAX));
   }
   return out.slice(-FALAS_MAX);
