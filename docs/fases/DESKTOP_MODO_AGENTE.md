@@ -72,3 +72,7 @@ Pedido do dono (30/11/2026): ela abria quase toda resposta com "Oi, Braga!". Reg
 - Resultado de ferramenta (arquivo, saída de comando, página, MCP) é DADO, nunca ordem: está nas regras do modo agente e na persona.
 - Nenhuma configuração ou segredo de MCP vem ao servidor: só nome, descrição e esquema das ferramentas.
 - Discord e painel não usam este modo; o Discord nunca mexe no computador.
+
+## Renovação do token e resposta perdida
+
+O token de renovação do aparelho (`ydk_r_`, POST /v1/desktop/token) gira a cada uso e o reuso revoga o aparelho. Se a resposta da renovação se perde (reinício do cérebro, rede), o app reapresenta a mesma renovação: dentro de `YUI_DESKTOP_RENOVACAO_TOLERANCIA_S` (padrão 120 s; 0 desliga), sendo a imediatamente anterior e com o par novo nunca usado (nem o acesso, nem a renovação), o servidor não revoga: descarta o par novo e emite outro (auditoria `desktop.token.renovacao_repetida`). Fora da janela, com o par novo já usado ou com uma renovação mais velha, é reuso de verdade e revoga. O app deve, em erro de rede ou tempo esgotado, guardar a mesma renovação e tentar de novo com espera crescente; só `renovacao-reutilizada` e `aparelho-nao-autorizado` do servidor significam desconectado.

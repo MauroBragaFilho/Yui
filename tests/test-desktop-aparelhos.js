@@ -293,7 +293,7 @@ await test('renovação: entrada inválida (400) e renovação desconhecida (401
 
 await test('renovação REUTILIZADA: 401 renovacao-reutilizada, a família cai, o dono é avisado e há auditoria', async () => {
   const antes = s.dms.length;
-  const r = await s.http('POST', '/v1/desktop/token', { corpo: { renovacao: par.penultima } });
+  const r = await s.http('POST', '/v1/desktop/token', { corpo: { renovacao: par.velha } });
   assert.equal(r.status, 401);
   assert.equal(r.json.error.code, 'renovacao-reutilizada');
   await new Promise((ok) => setTimeout(ok, 30));
@@ -561,6 +561,131 @@ await test('renovação: apaga os tokens de ACESSO anteriores do aparelho (só o
   const arq = JSON.parse(fs.readFileSync(x.arquivo, 'utf8'));
   assert.equal(Object.values(arq.acessos).filter((a) => a.aparelhoId === p.tokens.aparelhoId).length, 1, 'um acesso só por aparelho');
   await x.fechar();
+});
+
+// ── Resposta perdida na renovação (30/11: o cérebro reiniciou no meio do giro) ──
+const renovarCom = (x, renovacao) => x.http('POST', '/v1/desktop/token', { corpo: { renovacao } });
+const pareado = async (x) => (await x.parear('Perdida')).tokens;
+const auditado = (ev) => fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes(ev);
+
+await test('resposta perdida: a antiga reapresentada dentro da janela NÃO revoga, gira de novo e o par novo funciona', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += MIN;
+  const r1 = await renovarCom(x, p.renovacao);
+  assert.equal(r1.status, 200); // a resposta se perde: o app nunca viu r1
+  T += 1000;
+  const r2 = await renovarCom(x, p.renovacao);
+  assert.equal(r2.status, 200, JSON.stringify(r2.json));
+  assert.notEqual(r2.json.renovacao, r1.json.renovacao);
+  assert.equal(x.apl.listar().find((a) => a.id === p.aparelhoId).revogado, false);
+  assert.equal((await x.http('GET', '/v1/desktop/nada', { token: r2.json.acesso })).status, 404, 'o par novo funciona');
+  assert.equal((await renovarCom(x, r2.json.renovacao)).status, 200, 'e renova de novo');
+  assert.ok(auditado('desktop.token.renovacao_repetida'));
+  const disco = fs.readFileSync(x.arquivo, 'utf8');
+  for (const tk of [p.renovacao, r1.json.renovacao, r2.json.renovacao, r2.json.acesso]) assert.ok(!disco.includes(tk), 'sem token cru no disco');
+  await x.fechar();
+});
+
+await test('resposta perdida: o par sucessor nunca usado deixa de valer', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += MIN;
+  const r1 = await renovarCom(x, p.renovacao);
+  T += 1000;
+  assert.equal((await renovarCom(x, p.renovacao)).status, 200);
+  assert.equal((await x.http('GET', '/v1/desktop/nada', { token: r1.json.acesso })).status, 401, 'o acesso do par perdido caiu');
+  const r = await renovarCom(x, r1.json.renovacao);
+  assert.equal(r.status, 401, 'a renovação do par perdido também');
+  await x.fechar();
+});
+
+await test('antiga reapresentada FORA da janela revoga (reuso de verdade)', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += MIN;
+  assert.equal((await renovarCom(x, p.renovacao)).status, 200);
+  T += 121_000;
+  const r = await renovarCom(x, p.renovacao);
+  assert.equal(r.status, 401);
+  assert.equal(r.json.error.code, 'renovacao-reutilizada');
+  assert.equal(x.apl.listar().find((a) => a.id === p.aparelhoId).revogado, true);
+  await x.fechar();
+});
+
+await test('sucessora com o ACESSO já usado + antiga reapresentada = revoga', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += MIN;
+  const r1 = await renovarCom(x, p.renovacao);
+  assert.equal((await x.http('GET', '/v1/desktop/nada', { token: r1.json.acesso })).status, 404);
+  T += 1000;
+  assert.equal((await renovarCom(x, p.renovacao)).json.error.code, 'renovacao-reutilizada');
+  assert.equal(x.apl.listar().find((a) => a.id === p.aparelhoId).revogado, true);
+  await x.fechar();
+});
+
+await test('sucessora com a RENOVAÇÃO já usada + antiga reapresentada = revoga', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += MIN;
+  const r1 = await renovarCom(x, p.renovacao);
+  assert.equal((await renovarCom(x, r1.json.renovacao)).status, 200);
+  T += 1000;
+  assert.equal((await renovarCom(x, p.renovacao)).json.error.code, 'renovacao-reutilizada');
+  assert.equal(x.apl.listar().find((a) => a.id === p.aparelhoId).revogado, true);
+  await x.fechar();
+});
+
+await test('renovação mais velha que a imediatamente anterior revoga, mesmo dentro da janela', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += 1000;
+  const r1 = await renovarCom(x, p.renovacao);
+  T += 1000;
+  assert.equal((await renovarCom(x, r1.json.renovacao)).status, 200); // A -> B -> C: A é a mais velha
+  T += 1000;
+  assert.equal((await renovarCom(x, p.renovacao)).json.error.code, 'renovacao-reutilizada');
+  await x.fechar();
+});
+
+await test('duas reapresentações seguidas: a 2ª, depois do par gerado pela 1ª ter sido usado, revoga', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += MIN;
+  assert.equal((await renovarCom(x, p.renovacao)).status, 200);
+  T += 1000;
+  const r2 = await renovarCom(x, p.renovacao);
+  assert.equal(r2.status, 200);
+  assert.equal((await x.http('GET', '/v1/desktop/nada', { token: r2.json.acesso })).status, 404, 'o par da 1ª reapresentação foi usado');
+  T += 1000;
+  assert.equal((await renovarCom(x, p.renovacao)).json.error.code, 'renovacao-reutilizada');
+  assert.equal(x.apl.listar().find((a) => a.id === p.aparelhoId).revogado, true);
+  await x.fechar();
+});
+
+await test('YUI_DESKTOP_RENOVACAO_TOLERANCIA_S=0 desliga a tolerância; valor próprio muda a janela', async () => {
+  const mk = (tol) => {
+    const arquivo = path.join(tmp, `tol-${crypto.randomBytes(3).toString('hex')}.json`);
+    const aprov = createApprovalManager({ now: () => T, auditFn: () => {}, persistFile: null });
+    return criarAparelhos({ arquivo, env: { YUI_OWNER_ID: '111', YUI_DESKTOP_RENOVACAO_TOLERANCIA_S: tol }, agora: () => T, avisar: async () => {}, aprovacoes: () => aprov, dono: () => '111' });
+  };
+  const emitir = async (apl) => {
+    const segredo = crypto.randomBytes(32).toString('hex');
+    const r = await apl.pedirPareamento({ corpo: { aparelho: 'X', plataforma: 'windows', segredoHash: sha(Buffer.from(segredo, 'hex')) }, origem: 'o' });
+    apl.responder({ texto: `sim ${r.body.codigo.replace('-', '')}`, canal: 'discord_dm', ehDono: true });
+    return apl.consultarPareamento({ id: r.body.pedidoId, segredo }).body;
+  };
+  const a0 = mk('0'); const t0 = await emitir(a0);
+  assert.equal((await a0.renovar({ renovacao: t0.renovacao })).status, 200);
+  T += 1000;
+  assert.equal((await a0.renovar({ renovacao: t0.renovacao })).status, 401, 'com 0 a tolerância está desligada');
+  const a5 = mk('5'); const t5 = await emitir(a5);
+  assert.equal((await a5.renovar({ renovacao: t5.renovacao })).status, 200);
+  T += 4000;
+  assert.equal((await a5.renovar({ renovacao: t5.renovacao })).status, 200, 'dentro de 5 s');
+  T += 6000;
+  assert.equal((await a5.renovar({ renovacao: t5.renovacao })).status, 401, 'fora de 5 s');
 });
 
 await s.fechar();

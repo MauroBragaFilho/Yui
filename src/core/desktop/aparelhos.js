@@ -5,6 +5,9 @@
 //    responde "sim 123456" (ou "não 123456"). A aprovação usa o approvalManager (a mesma família do "sim K7QD" do desktopAprovacao.js).
 //  - Tokens de DISPOSITIVO (nunca o token do guarda): acesso `ydk_a_...` (15 min) e renovação `ydk_r_...` (30 dias, GIRA a cada uso).
 //    Renovação já usada de novo = a família (o aparelho) é revogada, auditoria e DM ao dono. Só o sha256 vai para o disco.
+//    EXCEÇÃO (resposta perdida, ex.: o cérebro reiniciou no meio da renovação): a renovação ANTIGA, imediatamente anterior, reapresentada dentro de
+//    YUI_DESKTOP_RENOVACAO_TOLERANCIA_S (padrão 120 s; 0 desliga) e com o par sucessor NUNCA usado, não revoga: o par sucessor deixa de valer e sai um par
+//    novo (auditoria desktop.token.renovacao_repetida). Fora da janela, com o par novo já usado, ou com renovação mais velha = reuso de verdade.
 //  - Aparelhos: listar e revogar (API do dono, e pela DM: "meus aparelhos do desktop" / "revoga o aparelho <nome ou id>"), sair (o próprio aparelho).
 //
 // CONTRATO COM O server.js E COM A FRENTE S2 (chat e telas)
@@ -43,6 +46,7 @@ const HORA_MS = 60 * 60 * 1000;
 const REVOGADO_GUARDADO_MS = 30 * 24 * 60 * 60 * 1000; // o aparelho revogado continua na lista por 30 dias
 const USO_GRAVA_A_CADA_MS = 60 * 1000; // "último uso" só vai ao disco a cada minuto
 const ACAO_PAREAMENTO = 'desktop-pareamento';
+export const RENOVACAO_TOLERANCIA_S_PADRAO = 120; // resposta perdida na renovação: a antiga reapresentada nesse prazo não é roubo
 
 const RE_ACESSO = /^ydk_a_[A-Za-z0-9_-]{43}$/;
 const RE_RENOVACAO = /^ydk_r_[A-Za-z0-9_-]{43}$/;
@@ -126,12 +130,20 @@ export function criarAparelhos({
     return aprovacoesDoDesktop().avisarDono(texto);
   };
 
+  /** Janela (ms) em que a renovação antiga reapresentada vale como "resposta perdida". YUI_DESKTOP_RENOVACAO_TOLERANCIA_S: padrão 120; 0 desliga. */
+  const toleranciaMs = () => {
+    const bruto = env.YUI_DESKTOP_RENOVACAO_TOLERANCIA_S;
+    if (bruto === undefined || String(bruto).trim() === '') return RENOVACAO_TOLERANCIA_S_PADRAO * 1000;
+    const n = Number(bruto);
+    return Number.isFinite(n) && n >= 0 ? Math.min(n, 3600) * 1000 : RENOVACAO_TOLERANCIA_S_PADRAO * 1000;
+  };
+
   function emitirTokens(aparelho) {
     const t = agora();
     const acesso = novoToken(PREFIXO_ACESSO);
     const renovacao = novoToken(PREFIXO_RENOVACAO);
-    dados.acessos[sha256(acesso)] = { aparelhoId: aparelho.id, expiraEm: t + ACESSO_MS };
-    dados.renovacoes[sha256(renovacao)] = { aparelhoId: aparelho.id, expiraEm: t + RENOVACAO_MS, usadaEm: null };
+    dados.acessos[sha256(acesso)] = { aparelhoId: aparelho.id, expiraEm: t + ACESSO_MS, usado: false };
+    dados.renovacoes[sha256(renovacao)] = { aparelhoId: aparelho.id, expiraEm: t + RENOVACAO_MS, usadaEm: null, sucessora: null, sucessoraAcesso: null };
     aparelho.ultimoUsoEm = t;
     return { acesso, acessoExpiraEm: iso(t + ACESSO_MS), renovacao, renovacaoExpiraEm: iso(t + RENOVACAO_MS) };
   }
@@ -278,18 +290,28 @@ export function criarAparelhos({
     const r = dados.renovacoes[h];
     const aparelho = r ? dados.aparelhos[r.aparelhoId] : null;
     if (!r || !aparelho || aparelho.revogadoEm || agora() >= r.expiraEm) return negadoGenerico();
+    let repetida = false; // resposta perdida: a antiga reapresentada dentro da janela, com o par novo nunca usado
     if (r.usadaEm) {
+      const tol = toleranciaMs();
+      const suc = r.sucessora ? dados.renovacoes[r.sucessora] : null;
+      const sucAcesso = r.sucessoraAcesso ? dados.acessos[r.sucessoraAcesso] : null;
+      repetida = tol > 0 && agora() - r.usadaEm <= tol && Boolean(suc) && suc.aparelhoId === aparelho.id && !suc.usadaEm && !(sucAcesso && sucAcesso.usado);
+    }
+    if (r.usadaEm && !repetida) {
       // Reuso: a renovação antiga voltou. A família inteira cai, o fato é auditado e o dono é avisado.
       revogarAparelho(aparelho, 'renovacao-reutilizada');
       auditar('desktop.token.reutilizado', { aparelhoId: aparelho.id, resultado: 'familia-revogada' });
       Promise.resolve().then(() => avisarDono(`⚠️ A renovação do aparelho **${aparelho.nome}** do Yui Desktop foi usada DE NOVO depois de já ter sido trocada. Por segurança, desconectei o aparelho. Se não foi você, o token pode ter vazado: confira seus aparelhos ("meus aparelhos do desktop") e só conecte de novo o que for seu.`)).catch(() => {});
       return erroDesktop(401, 'renovacao-reutilizada', MENSAGENS['renovacao-reutilizada'], { falhou: true });
     }
-    r.usadaEm = agora();
+    if (repetida) delete dados.renovacoes[r.sucessora]; // o par sucessor nunca usado deixa de valer (a resposta dele se perdeu)
+    else r.usadaEm = agora();
     for (const [hh, ac] of Object.entries(dados.acessos)) if (ac.aparelhoId === aparelho.id) delete dados.acessos[hh]; // o acesso novo passa a ser o único válido
     const tokens = emitirTokens(aparelho);
+    r.sucessora = sha256(tokens.renovacao); // só hashes: a anterior aponta para a sucessora; usadaEm é a hora do giro
+    r.sucessoraAcesso = sha256(tokens.acesso);
     gravar();
-    auditar('desktop.token.renovado', { aparelhoId: aparelho.id, resultado: 'ok' });
+    auditar(repetida ? 'desktop.token.renovacao_repetida' : 'desktop.token.renovado', { aparelhoId: aparelho.id, resultado: 'ok' });
     return { status: 200, body: tokens };
   }
 
@@ -305,6 +327,7 @@ export function criarAparelhos({
       const t = agora();
       if (!a || !aparelho || aparelho.revogadoEm || t >= a.expiraEm || String(aparelho.userId) !== donoId() || !donoId()) return { ok: false, motivo: 'invalido' };
       aparelho.ultimoUsoEm = t;
+      if (!a.usado) { a.usado = true; try { gravar(); } catch { /* */ } } // o par novo foi de fato usado: a renovação antiga não é mais "resposta perdida"
       if (t - ultimaGravacaoDeUso > USO_GRAVA_A_CADA_MS) { ultimaGravacaoDeUso = t; try { gravar(); } catch { /* */ } }
       return { ok: true, principal: { tipo: 'aparelho', aparelhoId: aparelho.id, userId: aparelho.userId }, aparelho: { id: aparelho.id, nome: aparelho.nome, plataforma: aparelho.plataforma } };
     } catch { return { ok: false, motivo: 'invalido' }; }
