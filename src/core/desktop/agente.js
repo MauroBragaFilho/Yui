@@ -11,9 +11,18 @@ import { buildPersonaPrompt } from '../persona.js';
 
 // ───────────────────────── limites do contrato ─────────────────────────
 export const MAX_FERRAMENTAS = 128;
-export const MAX_DESCRICAO_BYTES = 4 * 1024;
-export const MAX_PARAMETROS_BYTES = 32 * 1024;
-export const MAX_FERRAMENTAS_BYTES = 400 * 1024;
+export const MAX_DESCRICAO_BYTES = 16 * 1024;
+export const MAX_PARAMETROS_BYTES = 64 * 1024;
+export const MAX_FERRAMENTAS_BYTES = 1024 * 1024;
+
+/** Corta o texto para caber em `n` bytes UTF-8 sem partir um caractere. */
+function cortarBytes(texto, n) {
+  const b = Buffer.from(texto, 'utf8');
+  if (b.length <= n) return texto;
+  let fim = n;
+  while (fim > 0 && (b[fim] & 0xc0) === 0x80) fim -= 1;
+  return b.subarray(0, fim).toString('utf8');
+}
 export const MAX_CAUDA_MENSAGENS = 200;
 export const MAX_RESULTADO_BYTES = 64 * 1024;
 export const MAX_CAUDA_BYTES = 1.5 * 1024 * 1024;
@@ -68,18 +77,20 @@ export function validarFerramentas(tools) {
     const { name, description, parameters } = t.function;
     if (typeof name !== 'string' || !NOME_RE.test(name)) throw invalida('Nome de ferramenta inválido (use letras, números e _ . : -, até 128).');
     if (nomes.has(name)) throw invalida('Há ferramentas com o mesmo nome.');
-    if (description !== undefined && description !== null && (typeof description !== 'string' || bytes(description) > MAX_DESCRICAO_BYTES)) throw invalida('A descrição de uma ferramenta passa de 4 KB.');
+    if (description !== undefined && description !== null && typeof description !== 'string') throw invalida('A descrição de uma ferramenta precisa ser texto.');
+    // descrição longa (as do app passam de 4 KB: Bash, Edit...) é CORTADA com marcador, nunca 400 no meio do turno
+    const descricao = typeof description === 'string' && bytes(description) > MAX_DESCRICAO_BYTES ? `${cortarBytes(description, MAX_DESCRICAO_BYTES - 16)}\n[cortado]` : description;
     let esquema = { type: 'object', properties: {} };
     if (parameters !== undefined && parameters !== null) {
       if (typeof parameters !== 'object' || Array.isArray(parameters)) throw invalida('Os "parameters" de uma ferramenta precisam ser um objeto JSON.');
       let json;
       try { json = JSON.stringify(parameters); } catch { throw invalida('Os "parameters" de uma ferramenta não são JSON.'); }
-      if (bytes(json) > MAX_PARAMETROS_BYTES) throw invalida('Os "parameters" de uma ferramenta passam de 32 KB.');
+      if (bytes(json) > MAX_PARAMETROS_BYTES) throw invalida('Os "parameters" de uma ferramenta passam de 64 KB.');
       esquema = parameters;
     }
-    const limpa = { type: 'function', function: { name, ...(typeof description === 'string' && description ? { description } : {}), parameters: esquema } };
+    const limpa = { type: 'function', function: { name, ...(typeof descricao === 'string' && descricao ? { description: descricao } : {}), parameters: esquema } };
     total += bytes(JSON.stringify(limpa));
-    if (total > MAX_FERRAMENTAS_BYTES) throw invalida('As ferramentas passam de 400 KB no total.');
+    if (total > MAX_FERRAMENTAS_BYTES) throw invalida('As ferramentas passam de 1 MB no total.');
     nomes.add(name);
     limpas.push(limpa);
   }

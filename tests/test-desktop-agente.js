@@ -175,9 +175,8 @@ await test('validações (400 entrada-invalida): tools, cauda, tool_call_id sem 
     'nome inválido': { tools: [t({ name: 'a b' })] },
     'nome longo': { tools: [t({ name: 'a'.repeat(129) })] },
     'nome repetido': { tools: [t({ name: 'a' }), t({ name: 'a' })] },
-    'descrição de 5 KB': { tools: [t({ name: 'a', description: 'd'.repeat(5000) })] },
-    'parameters de 33 KB': { tools: [t({ name: 'a', parameters: { type: 'object', properties: { x: { description: 'p'.repeat(33 * 1024) } } } })] },
-    'total de 401 KB': { tools: Array.from({ length: 101 }, (_, i) => t({ name: `f${i}`, parameters: { type: 'object', description: 'p'.repeat(4000) } })) },
+    'parameters de 65 KB': { tools: [t({ name: 'a', parameters: { type: 'object', properties: { x: { description: 'p'.repeat(65 * 1024) } } } })] },
+    'total acima de 1 MB': { tools: Array.from({ length: 20 }, (_, i) => t({ name: `f${i}`, parameters: { type: 'object', description: 'p'.repeat(60 * 1024) } })) },
     'tool sem par': { tools: FERR, extra: [{ role: 'tool', tool_call_id: 'nada', content: 'x' }] },
     'system na cauda': { tools: FERR, extra: [{ role: 'system', content: 'x' }] },
     'assistant sem tool_calls na cauda': { tools: FERR, extra: [{ role: 'assistant', content: 'texto' }] },
@@ -192,6 +191,22 @@ await test('validações (400 entrada-invalida): tools, cauda, tool_call_id sem 
   const gordo = Array.from({ length: 30 }, (_, i) => ({ role: 'assistant', content: null, tool_calls: [chamada('Read', JSON.stringify({ p: 'x'.repeat(60 * 1024) }), `c${i}`)] }));
   const r = await chat({ model: 'yui', messages: [U('oi'), ...gordo], tools: FERR });
   assert.equal(r.status, 400); assert.match(r.json.error.message, /1,5 MB/);
+});
+
+await test('descrição de ferramenta longa (as do app passam de 4 KB) é CORTADA em 16 KB com "[cortado]", nunca 400; até 16 KB passa inteira; acentos não se partem', async () => {
+  const media = 'm'.repeat(9 * 1024);
+  const longa = `${'é'.repeat(12 * 1024)}FIM`;
+  const { tools } = A.validarFerramentas([
+    { type: 'function', function: { name: 'Bash', description: media, parameters: { type: 'object', properties: {} } } },
+    { type: 'function', function: { name: 'Edit', description: longa, parameters: { type: 'object', properties: {} } } },
+  ]);
+  assert.equal(tools[0].function.description, media);
+  const cortada = tools[1].function.description;
+  assert.ok(Buffer.byteLength(cortada, 'utf8') <= A.MAX_DESCRICAO_BYTES, 'cabe em 16 KB');
+  assert.match(cortada, /\n\[cortado\]$/);
+  assert.ok(!cortada.includes('FIM') && !cortada.includes('�'), 'cortou o fim sem partir caractere');
+  const r = await chat({ model: 'yui', messages: [U('lê o projeto')], tools: [{ type: 'function', function: { name: 'Read', description: 'd'.repeat(20 * 1024), parameters: { type: 'object', properties: {} } } }] });
+  assert.equal(r.status, 200, r.texto);
 });
 
 await test('resultado de ferramenta acima de 64 KB é cortado com o marcador "[cortado]"; o system do app acima de 120 KB corta o MEIO (começo e fim ficam, nunca 400)', async () => {
