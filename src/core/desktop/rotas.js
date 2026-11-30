@@ -29,6 +29,7 @@ import {
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
+import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
 export const CANAL_DESKTOP = 'desktop:owner';
@@ -158,8 +159,21 @@ function carregarDeps(deps = {}) {
     limiteDePrograma: deps.limiteDePrograma ?? limiteDeProgramaPadrao, // (chave, agoraMs, max) => true quando passou (origem programa: 30 por 10 min por aparelho)
     persona: deps.persona ?? undefined,
     cache: deps.cache ?? cacheDasLeituras,
+    // modo agente: as ferramentas da PRÓPRIA Yui no servidor (yui_*), oferecidas junto das do app. `servidor: null` desliga; sem a chave, vale o padrão (ligadas), exceto com
+    // YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off. Nunca na origem "programa" nem sem `tools`.
+    servidor: deps.servidor !== undefined ? deps.servidor : servidorDoDesktopLigado(env) ? criarFerramentasDoServidor({
+      env,
+      deps: {
+        lembretes: deps.lembretes ?? null, memoria: deps.memoria ?? memoriaPadrao, memoriaLigada: deps.memoriaLigada ?? isMemoryEnabled, agora: deps.agora ?? (() => new Date()),
+        imagens: deps.imagens ?? undefined, aprovacoes: () => servicoDeAprovacoes({ aprovacoes: deps.aprovacoes ?? null }),
+      },
+    }) : null,
+    memoriaDoTurno: deps.memoriaDoTurno ?? memoriaDoTurnoPadrao,
   };
 }
+/** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
+const servidorDoDesktopLigado = (env) => !['off', 'false', '0', 'nao', 'não'].includes(String(env?.YUI_DESKTOP_FERRAMENTAS_SERVIDOR ?? '').trim().toLowerCase());
+const memoriaDoTurnoPadrao = criarMemoriaDoTurno();
 const cacheDasLeituras = { em: 0, valor: null };
 const limiteDeContinuacaoPadrao = criarLimitador();
 const limiteDeProgramaPadrao = criarLimitador({ max: PROGRAMA_LIMITE_PADRAO, janelaMs: PROGRAMA_JANELA_MS });
@@ -413,6 +427,11 @@ async function conversar(ctx, req, res, d) {
  * O MODO AGENTE (docs/fases/DESKTOP_MODO_AGENTE.md): o modelo recebe as ferramentas do app e PROPÕE chamadas; o servidor não executa nada. Resposta com tool_calls
  * não grava o fio nem a memória (o turno ainda não acabou); a resposta final em texto grava o fio UMA vez.
  */
+/** A data e a hora de agora no fuso do dono, por extenso (vai ao prompt do agente para o modelo calcular "amanhã às 15h"). */
+function agoraNoFuso(d) {
+  try { return new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(d.env), dateStyle: 'full', timeStyle: 'short' }).format(d.agora()); } catch { return ''; }
+}
+
 async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null }) {
   const { tools, nomes, cauda, contextoApp, escolha } = entrada;
   const continuacao = cauda.length > 0;
@@ -421,28 +440,40 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   const memoryBlock = (await d.montarMemoria(ctx, fala)) ?? '';
   const cumprimento = cumprimentoDoDesktop(d, { historico, sessao, continuacao });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
-  const messages = ajustarJanela([
-    { role: 'system', content: montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, ...(d.persona ? { persona: d.persona } : {}) }) },
+  const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
+  // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.
+  let toolsServidor = [];
+  try { toolsServidor = d.servidor && escolha !== 'none' ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
+  const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
+  const chaveDoCache = chaveDoTurno({ aparelho, sessao, fala });
+  // os pares chamada/resultado das yui_* que o servidor já executou neste turno (o app só manda as chamadas DELE): voltam antes da cauda; turno novo zera
+  const guardados = continuacao ? d.memoriaDoTurno.ler(chaveDoCache) : [];
+  if (!continuacao) d.memoriaDoTurno.apagar(chaveDoCache);
+  const servidorNoPrompt = toolsServidor.length ? { nomes: toolsServidor.map((t) => t.function.name), agoraTexto: agoraNoFuso(d) } : null;
+  const mensagens = [
+    { role: 'system', content: montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, ...(d.persona ? { persona: d.persona } : {}) }) },
     ...historico.map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: fala },
+    ...guardados,
     ...cauda,
-  ], Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO);
-  const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify(tools).length;
+  ];
+  const messages = ajustarJanela(mensagens, limiteDaJanela);
+  const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify([...tools, ...toolsServidor]).length;
   const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico });
   const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: d.env }));
   let norm;
   let usageReal = null;
   let fechado = null;
+  let laco = { execucoes: [], novos: [], voltas: 0 };
   try {
-    ({ norm, usageReal } = await comPrazoDoChat(d, async (deadlineAt) => {
-      let r = await modelo({ messages, tools, toolChoice: escolha, ctx, deadlineAt, ...perfil });
-      let n = normalizarMensagemDoModelo(r?.message, nomes);
-      if (n.tipo === 'invalido') { // arguments que não são JSON: UMA nova tentativa
-        r = await modelo({ messages, tools, toolChoice: escolha, ctx, deadlineAt, ...perfil });
-        n = normalizarMensagemDoModelo(r?.message, nomes);
-      }
-      return { norm: n, usageReal: r?.usage ?? null };
+    laco = await comPrazoDoChat(d, (deadlineAt) => executarLaco({
+      chamar: (msgs, ferramentas) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil }),
+      normalizar: normalizarMensagemDoModelo,
+      mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
+      executar: (nome, argumentos, oferecidas) => d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho }),
+      ajustar: (m) => ajustarJanela(m, limiteDaJanela), deadlineAt,
     }));
+    ({ norm, usageReal } = laco);
   } catch (err) {
     if (err?.code === 'PERFIL_FECHADO') {
       fechado = String(err.mensagemCurta ?? '');
@@ -454,6 +485,12 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
         : enviarErro(res, 503, 'inteligencia-indisponivel', err instanceof SemRotaDeIA ? 'A Yui não tem uma rota de IA com ferramentas liberada agora.' : 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
     }
   }
+  // auditoria SEM conteúdo e sem argumentos: só o nome e a decisão de cada yui_* executada (ou recusada) neste pedido
+  for (const e of laco.execucoes) auditar('desktop.ferramenta_servidor', ctx, { ferramenta: e.nome, decisao: e.decisao, executou: e.executou, ms: e.ms });
+  if (toolsServidor.length) Object.assign(base, { servidor: toolsServidor.length, yuiVoltas: laco.voltas, ...(laco.execucoes.length ? { yui: laco.execucoes.map((e) => e.nome).slice(0, 16), yuiDecisoes: laco.execucoes.map((e) => e.decisao).slice(0, 16) } : {}) });
+  // o turno continua (a resposta ao app traz chamadas DO APP): guarda os pares das yui_* para a continuação; texto final ou erro fecha o turno
+  if (norm?.tipo === 'tool_calls' && (guardados.length || laco.novos.length)) d.memoriaDoTurno.gravar(chaveDoCache, [...guardados, ...laco.novos]);
+  else d.memoriaDoTurno.apagar(chaveDoCache);
   if (fechado !== null) {
     if (!fechado.trim()) { auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' }); return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.'); }
     auditar('desktop.chat', ctx, { ...base, respostaChars: fechado.length, toolCalls: 0, resultado: 'ok' });
@@ -564,6 +601,9 @@ const FERRAMENTAS = {
   'desktop.fora_leitura': { nome: 'Ler fora do projeto aberto', consequencia: 'Lê arquivos fora da pasta do projeto aberto no app.' },
   'desktop.fora_escrita': { nome: 'Gravar ou apagar fora do projeto aberto', consequencia: 'Cria, altera ou apaga arquivos fora da pasta do projeto aberto no app.' },
   'desktop.fora_comando': { nome: 'Rodar comando fora do projeto aberto', consequencia: 'Executa um comando no seu computador que mexe fora da pasta do projeto aberto.' },
+  'yui.google.agenda.criar': { nome: 'Criar evento na Agenda do Google', consequencia: 'A Yui cria um evento na Agenda do Google do dono (pedido pelo chat do Desktop).' },
+  'yui.google.tarefas.criar': { nome: 'Criar tarefa no Google Tarefas', consequencia: 'A Yui cria uma tarefa no Google Tarefas do dono (pedido pelo chat do Desktop).' },
+  'yui.google.tarefas.concluir': { nome: 'Concluir tarefa no Google Tarefas', consequencia: 'A Yui marca uma tarefa do Google Tarefas do dono como concluída (pedido pelo chat do Desktop).' },
   'desktop.destrutivo': { nome: 'Operação destrutiva', consequencia: 'Uma operação que pode apagar trabalho não salvo, reescrever histórico ou ter efeito fora do código; veja o motivo no aviso da DM.' },
 };
 const dataIso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);

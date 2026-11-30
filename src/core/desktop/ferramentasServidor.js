@@ -1,0 +1,452 @@
+// Yui Desktop, modo agente: as FERRAMENTAS DA PRÓPRIA YUI (no servidor) oferecidas ao modelo junto das ferramentas do APP (as do PC do dono).
+// Decisão do dono (Braga, 30/11/2026): "Ligo as ferramentas do servidor no chat do Desktop agora? Sim, agora". Contrato: docs/fases/DESKTOP_MODO_AGENTE.md.
+//
+// Regras (e o que os testes de tests/test-desktop-servidor.js seguram):
+//  - o chat do Desktop é o DONO (token de aparelho): só entram as ferramentas que o dono já tem na DM, pela MESMA política (motor de políticas, origem DM do dono);
+//    NADA a mais. Nenhuma age sobre um computador (commands.*, projects.open, apps.open, files.search, system.info e afins ficam FORA: arquivo e comando no
+//    Desktop são só as ferramentas do app), nenhuma exige canal do Discord (moderação, música, voz, downloads), e o Gmail nunca;
+//  - os nomes vão ao modelo com o prefixo `yui_` (que o app nunca usa); se um nome do app colidir, o do app vence e o do servidor sai;
+//  - decisão: AUTO executa; ASK abre a MESMA aprovação do Desktop (DM "sim CÓDIGO", ticket vinculado à chamada, uso único; src/core/orquestracao/desktopAprovacao.js)
+//    e a chamada só roda quando o dono aprovou e a MESMA chamada é repetida; CRITICAL e DENY viram resultado de ferramenta explicando (nunca executam);
+//  - o resultado da ferramenta é DADO para o modelo (a persona diz isso); cada resultado é cortado em 64 KB; a auditoria só leva nomes e decisões (nunca argumentos).
+import crypto from 'node:crypto';
+import { getPolicyEngine } from '../security/policyEngine.js';
+import { ORIGINS } from '../security/permissionMatrix.js';
+import { hashParams } from '../security/approvalManager.js';
+import { POLICY_STATES } from '../permissions.js';
+import { criarFerramentasDePlano, argumentosValidos } from '../planos/ferramentas.js';
+import { parseWhen, describeWhen, describeRepeat } from '../../reminders/when.js';
+import { instanteNoFuso } from '../fuso.js';
+import { portaoDoRecurso, fraseDoPortaoFechado } from '../../integrations/google/portao.js';
+import { escritaLigada, googleLigado, fusoDoGoogle } from '../../integrations/google/config.js';
+import { temEscopoDeEscrita } from '../../integrations/google/endpoints.js';
+import { executorDoGoogle, procurarTarefa, TEXTO_SEM_ESCOPO } from '../../integrations/google/escrita.js';
+import { googleDoProcesso } from '../../integrations/google/index.js';
+import { vinculoDaChamada } from '../orquestracao/desktopAprovacao.js';
+import { imagensDoApp } from '../imagemDoApp.js';
+import { cortarEmBytes, MAX_RESULTADO_BYTES } from './agente.js';
+
+export const PREFIXO_DO_SERVIDOR = 'yui_';
+export const MAX_VOLTAS_DO_SERVIDOR = 6;
+export const MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA = 8;
+export const PRAZO_DA_FERRAMENTA_MS = 30_000;
+export const TTL_DO_CACHE_MS = 30 * 60_000;
+export const CACHE_MAX_BYTES_POR_TURNO = 256 * 1024;
+export const CACHE_MAX_TURNOS = 100;
+const VERSAO_DA_FERRAMENTA = '1';
+// hash da chamada -> { ticketId, codigo, toolId }: a aprovação aberta para ESTA chamada (a repetição a consome). No módulo (não na fábrica): a fábrica é refeita a cada pedido.
+const pendentes = new Map();
+/** Só para teste. */
+export const esquecerAprovacoesPendentesDoServidor = () => pendentes.clear();
+
+/** O que NUNCA entra (documentação executável: o teste confere que nenhum destes aparece na lista). */
+export const FICAM_DE_FORA = Object.freeze([
+  'commands.run', 'commands.list', 'projects.open', 'apps.open', 'files.search', 'system.info', // agem sobre um computador (no Desktop: só as do app)
+  'download_audio', 'download_video', 'search_and_download_music', 'media.download', // downloads para o computador da Yui
+  'ia_automod', 'moderation', 'join_voice_call', 'leave_voice_call', 'voice_tts', 'radio', // Discord: moderação, voz e música
+  'gmail', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.alterar', // sem caminho por conversa na DM
+]);
+
+const falha = (m) => Object.assign(new Error(m), { expor: true });
+const semControle = (t, max = 300) => String(t ?? '').replace(/[\p{Cc}\p{Cf}`]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+
+// ───────────────────────── argumentos ─────────────────────────
+
+/**
+ * Confere os argumentos do modelo contra as propriedades declaradas (string, integer, enum, tamanho). Chave desconhecida é ignorada (modelos mandam extras);
+ * tipo errado ou obrigatório ausente = erro (texto curto para o modelo corrigir).
+ */
+export function lerArgumentos(props, required, brutos) {
+  let src = brutos;
+  if (typeof src === 'string') { try { src = src.trim() ? JSON.parse(src) : {}; } catch { throw falha('Os argumentos não são um JSON válido.'); } }
+  if (src === undefined || src === null) src = {};
+  if (typeof src !== 'object' || Array.isArray(src)) throw falha('Os argumentos precisam ser um objeto JSON.');
+  const out = {};
+  for (const [k, spec] of Object.entries(props)) {
+    let v = src[k];
+    if (v === undefined || v === null || v === '') { if (required.includes(k)) throw falha(`Falta o argumento "${k}".`); continue; }
+    if (spec.type === 'integer') {
+      v = typeof v === 'string' && /^-?\d{1,9}$/.test(v.trim()) ? Number(v) : v;
+      if (!Number.isInteger(v)) throw falha(`O argumento "${k}" precisa ser um número inteiro.`);
+      if (spec.minimum !== undefined && v < spec.minimum) throw falha(`O argumento "${k}" é pequeno demais.`);
+      if (spec.maximum !== undefined && v > spec.maximum) throw falha(`O argumento "${k}" é grande demais.`);
+    } else {
+      if (typeof v !== 'string') throw falha(`O argumento "${k}" precisa ser texto.`);
+      v = v.trim();
+      if (spec.enum && !spec.enum.includes(v) && spec.enum.includes(v.toLowerCase())) v = v.toLowerCase();
+      if (spec.enum && !spec.enum.includes(v)) throw falha(`O argumento "${k}" precisa ser um de: ${spec.enum.join(', ')}.`);
+      if (v.length > (spec.maxLength ?? 400)) throw falha(`O argumento "${k}" é longo demais.`);
+      if (required.includes(k) && !v) throw falha(`Falta o argumento "${k}".`);
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+const DESC = 'Roda na Yui (no servidor), NÃO no PC do dono. ';
+
+// ───────────────────────── a fábrica das ferramentas ─────────────────────────
+
+/**
+ * @param {object} [o]
+ * @param {object} [o.env]
+ * @param {object} [o.deps]  (testes) engine, plano, google { autenticador, fetchImpl }, lembretes { store }, memoria, memoriaLigada, imagens, aprovacoes (() => serviço), agora, executorGoogle
+ */
+export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}) {
+  const agora = () => (deps.agora ? deps.agora() : new Date());
+  const engine = () => deps.engine ?? getPolicyEngine();
+  const plano = () => (deps.plano ??= criarFerramentasDePlano({ env, deps: deps.planoDeps ?? {} }));
+  const aprovacoes = async () => (typeof deps.aprovacoes === 'function' ? deps.aprovacoes() : deps.aprovacoes ?? (await import('../orquestracao/desktopAprovacao.js')).aprovacoesDoDesktop());
+
+  const fusoDoDono = () => fusoDoGoogle(env);
+  const formatarData = (d) => new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(), dateStyle: 'short', timeStyle: 'short' }).format(d);
+  const autenticador = () => deps.google?.autenticador ?? (googleLigado(env) ? googleDoProcesso(env).autenticador : null);
+
+  // ── lembretes (o MESMO armazenamento e a MESMA leitura de datas das telas de lembretes do Desktop) ──
+  async function storeDoDono() {
+    const m = await import('../../reminders/assistant.js');
+    return m.scopedReminderStore(deps.lembretes?.store ?? m.getReminderStore(), null, true);
+  }
+  const visaoDoLembrete = (r) => `#${r.id} ${semControle(r.text, 200)} (${describeWhen(new Date(r.at), agora(), fusoDoDono())}${r.repeat ? `, repete: ${describeRepeat(r.repeat)}` : ''})`;
+  function lerQuando(quando) {
+    const w = parseWhen(String(quando ?? ''), agora());
+    if (!w.ok) throw falha(w.reason === 'sem-horario' ? (w.message || 'Diga quando, por exemplo: "amanhã às 9h" ou "em 2 horas".') : w.message);
+    return w;
+  }
+
+  // ── a ferramenta do plano (leitura), como o plano aprovado a executa ──
+  function doPlano(nome, { id, descricao, props, required = [], dados = null }) {
+    const f = () => plano().get(nome);
+    return {
+      id, descricao: `${DESC}${descricao}`, props, required, acao: f().action, legado: 'allow', recurso: dados,
+      disponivel: () => { try { return f().disponivel?.() !== false; } catch { return false; } },
+      async executar(args, ctx) {
+        if (dados) {
+          const p = portaoDoRecurso({ recurso: dados, env });
+          if (!p.liberado) return fraseDoPortaoFechado(dados);
+        }
+        const a = argumentosValidos(f(), args);
+        if (!a) throw falha('Argumentos inválidos para esta ferramenta.');
+        try { return await f().run(a, { userId: String(ctx?.userId ?? '') }); } catch (err) {
+          throw err?.expor ? err : falha('Não consegui fazer isso agora.');
+        }
+      },
+    };
+  }
+
+  const PERIODO = { type: 'string', enum: ['hoje', 'amanha', 'semana'], description: 'hoje, amanha ou semana (próximos 7 dias)' };
+  const defs = [
+    doPlano('agenda', { id: 'agenda_ler', descricao: 'Lê os compromissos da Agenda do Google do dono.', props: { periodo: PERIODO }, required: ['periodo'], dados: 'agenda' }),
+    doPlano('tarefas', { id: 'tarefas_ler', descricao: 'Lê as tarefas pendentes do Google Tarefas do dono.', props: { periodo: { ...PERIODO, enum: ['hoje', 'amanha', 'semana', 'todas'] } }, required: ['periodo'], dados: 'tarefas' }),
+    doPlano('listas', { id: 'listas_ler', descricao: 'Lê as listas salvas do dono (sem "lista": só os nomes).', props: { lista: { type: 'string', maxLength: 60, description: 'nome da lista' } } }),
+    doPlano('pesquisa', { id: 'pesquisa_web', descricao: 'Pesquisa na web (devolve títulos e links). As palavras saem para o buscador: use só quando o dono pedir ou o assunto exigir.', props: { consulta: { type: 'string', maxLength: 120, description: 'o que pesquisar' } }, required: ['consulta'] }),
+    doPlano('biblioteca_buscar', { id: 'bds_buscar', descricao: 'Procura arquivos pelo nome na biblioteca (servidor de arquivos: filmes, séries, importações do BDS). Somente leitura.', props: { nome: { type: 'string', maxLength: 80, description: 'parte do nome' } }, required: ['nome'] }),
+    doPlano('biblioteca_listar', { id: 'bds_listar', descricao: 'Lista uma pasta da biblioteca (BDS). Somente leitura.', props: { pasta: { type: 'string', maxLength: 20, description: 'nome da pasta' } }, required: ['pasta'] }),
+    doPlano('biblioteca_recentes', { id: 'bds_recentes', descricao: 'Mostra os últimos arquivos que chegaram na biblioteca (BDS).', props: {} }),
+    doPlano('biblioteca_estado', { id: 'bds_status', descricao: 'Mostra se o servidor de arquivos (BDS) está no ar e quanto espaço ainda tem.', props: {} }),
+    {
+      id: 'lembretes_listar', descricao: `${DESC}Lista os lembretes do dono (id, texto e quando).`, props: {}, required: [], acao: 'reminders.own', legado: 'allow', disponivel: () => true,
+      async executar() {
+        const itens = (await storeDoDono()).list().filter((r) => !Number.isNaN(Date.parse(r.at))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+        return itens.length ? itens.slice(0, 30).map(visaoDoLembrete).join('\n') : 'Nenhum lembrete.';
+      },
+    },
+    {
+      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega na DM dele). "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h"); "texto" só o assunto.`,
+      props: { texto: { type: 'string', maxLength: 300, description: 'do que lembrar, curto' }, quando: { type: 'string', maxLength: 120, description: 'quando avisar' } }, required: ['texto', 'quando'],
+      acao: 'reminders.own', legado: 'allow', disponivel: () => true,
+      async executar({ texto, quando }) {
+        const w = lerQuando(quando);
+        try {
+          const novo = (await storeDoDono()).add({ text: texto, at: w.at, repeat: w.repeat ?? null });
+          return `Lembrete criado: ${visaoDoLembrete(novo)}`;
+        } catch (err) {
+          if (err?.name === 'ReminderError' || ['vazio', 'limite', 'data'].includes(err?.code)) throw falha(String(err.message).slice(0, 200));
+          throw err;
+        }
+      },
+    },
+    {
+      id: 'lembretes_adiar', descricao: `${DESC}Adia um lembrete do dono: informe o id e "minutos" (adiar por) ou "quando" (para quando).`,
+      props: { id: { type: 'integer', minimum: 1, maximum: 999999999, description: 'id do lembrete' }, minutos: { type: 'integer', minimum: 1, maximum: 525600 }, quando: { type: 'string', maxLength: 120 } }, required: ['id'],
+      acao: 'admin.reminders_edit', legado: 'allow', disponivel: () => true,
+      async executar({ id, minutos, quando }) {
+        let para;
+        if (minutos) para = new Date(agora().getTime() + minutos * 60_000);
+        else if (quando) para = lerQuando(quando).at;
+        else throw falha('Diga por quantos minutos ("minutos") ou para quando ("quando") adiar.');
+        const r = (await storeDoDono()).reschedule(id, para);
+        if (!r) throw falha('Lembrete não encontrado.');
+        return `Lembrete adiado: ${visaoDoLembrete(r)}`;
+      },
+    },
+    {
+      id: 'lembretes_apagar', descricao: `${DESC}Apaga um lembrete do dono pelo id.`, props: { id: { type: 'integer', minimum: 1, maximum: 999999999, description: 'id do lembrete' } }, required: ['id'],
+      acao: 'admin.reminders_edit', legado: 'allow', disponivel: () => true,
+      async executar({ id }) {
+        if (!(await storeDoDono()).remove(id)) throw falha('Lembrete não encontrado.');
+        return `Lembrete #${id} apagado.`;
+      },
+    },
+    {
+      id: 'memoria_buscar', descricao: `${DESC}Busca na memória pessoal do dono (o que a Yui já guardou sobre ele) por palavras-chave.`,
+      props: { busca: { type: 'string', maxLength: 120, description: 'palavras-chave' } }, required: ['busca'], acao: 'memory.read_own', legado: 'allow',
+      disponivel: (ctx) => (deps.memoriaLigada ?? (() => String(env.YUI_MEMORY_ENABLED ?? 'false').toLowerCase() === 'true'))() && ctx?.memoryScope === 'personal',
+      async executar({ busca }, ctx) {
+        const memoria = deps.memoria ?? (await import('../memory/facade.js'));
+        const achadas = (await memoria.recall(ctx, busca, { limit: 8 })).filter((m) => m && m.estado !== 'arquivado');
+        return achadas.length ? achadas.map((m) => `- [${m.type}] ${semControle(m.content, 400)}`).join('\n') : 'Nada encontrado na memória.';
+      },
+    },
+    {
+      id: 'imagem_gerar', descricao: `${DESC}Gera uma imagem NOVA a partir de uma descrição (não edita nem vê imagens). Este chat ainda não mostra imagens: avise o dono.`,
+      props: { prompt: { type: 'string', maxLength: 400, description: 'o que desenhar' } }, required: ['prompt'], acao: 'imagem.gerar', legado: 'allow',
+      disponivel: (ctx) => { try { return (deps.imagens ?? imagensDoApp()).disponivel(ctx) === true; } catch { return false; } },
+      async executar({ prompt }, ctx) {
+        const r = await (deps.imagens ?? imagensDoApp()).gerar({ ctx, prompt, via: 'ferramenta', conferirPolitica: false });
+        return `${r?.texto ?? 'Pronto.'}${r?.imagem?.url ? ` (a imagem fica num link temporário da Yui; este chat ainda não a mostra: diga ao dono)` : ''}`;
+      },
+    },
+    // ── escritas no Google (a MESMA ação google.write da DM: SEMPRE com confirmação do dono pelo "sim CÓDIGO") ──
+    {
+      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`,
+      props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 } }, required: ['titulo', 'inicio'],
+      acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
+      disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
+      async preparar(a) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(a.inicio);
+        if (!m) throw falha('"inicio" precisa ser AAAA-MM-DD HH:MM.');
+        const [, ano, mes, dia, h, mi] = m.map(Number);
+        if (mes < 1 || mes > 12 || dia < 1 || dia > 31 || h > 23 || mi > 59) throw falha('"inicio" não é uma data e hora válidas.');
+        const fuso = fusoDoDono();
+        const ini = instanteNoFuso(ano, mes, dia, h, mi, fuso);
+        if (Number.isNaN(ini.getTime())) throw falha('"inicio" não é uma data e hora válidas.');
+        if (ini.getTime() < agora().getTime() - 60_000) throw falha('Essa data e hora já passaram.');
+        checarEscopo('agenda');
+        const titulo = semControle(a.titulo, 300);
+        if (!titulo) throw falha('Falta o título.');
+        const duracaoMin = a.duracao_min ?? 60;
+        const params = { titulo, inicio: ini.toISOString(), duracaoMin, agenda: 'primary', fuso, ...(a.local ? { local: semControle(a.local, 300) } : {}) };
+        return { params, alvo: `"${titulo}" em ${formatarData(ini)} (${duracaoMin} min${params.local ? `, local: ${params.local}` : ''}, agenda principal)` };
+      },
+    },
+    {
+      id: 'google_tarefas_criar', descricao: `${DESC}Cria uma tarefa no Google Tarefas do dono. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "prazo" opcional: AAAA-MM-DD.`,
+      props: { titulo: { type: 'string', maxLength: 300 }, prazo: { type: 'string', maxLength: 10, description: 'AAAA-MM-DD' } }, required: ['titulo'],
+      acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.criar', riscoClasse: 4, verbo: 'CRIAR NO GOOGLE TAREFAS a tarefa',
+      disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
+      async preparar(a) {
+        if (a.prazo && !/^\d{4}-\d{2}-\d{2}$/.test(a.prazo)) throw falha('"prazo" precisa ser AAAA-MM-DD.');
+        checarEscopo('tarefas');
+        const titulo = semControle(a.titulo, 300);
+        if (!titulo) throw falha('Falta o título.');
+        return { params: { titulo, lista: '@default', ...(a.prazo ? { prazo: a.prazo } : {}) }, alvo: `"${titulo}"${a.prazo ? ` (prazo ${a.prazo.split('-').reverse().join('/')})` : ' (sem prazo)'}, lista principal` };
+      },
+    },
+    {
+      id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.`,
+      props: { titulo: { type: 'string', maxLength: 300 } }, required: ['titulo'],
+      acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.concluir', riscoClasse: 4, verbo: 'CONCLUIR NO GOOGLE TAREFAS a tarefa',
+      disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
+      async preparar(a) {
+        checarEscopo('tarefas');
+        const p = portaoDoRecurso({ recurso: 'tarefas', env });
+        if (!p.liberado) throw falha(fraseDoPortaoFechado('tarefas'));
+        const achada = await (deps.procurarTarefa ?? procurarTarefa)({ autenticador: autenticador(), titulo: a.titulo, fetchImpl: deps.google?.fetchImpl });
+        if (!achada.ok) throw falha('Não consegui ler as tarefas do Google agora.');
+        if (!achada.tarefa) throw falha(achada.varias ? `Achei mais de uma tarefa pendente com "${semControle(a.titulo, 80)}"; use o nome completo.` : `Não achei tarefa pendente com "${semControle(a.titulo, 80)}".`);
+        return { params: { tarefaId: achada.tarefa.id, titulo: achada.tarefa.titulo, lista: '@default' }, alvo: `"${achada.tarefa.titulo}" (lista principal) → concluída` };
+      },
+    },
+  ];
+
+  function checarEscopo(recurso) {
+    let est = null;
+    try { est = autenticador()?.estado?.() ?? null; } catch { est = null; }
+    if (!est || est.arquivo !== 'ok') throw falha('A conta Google não está conectada.');
+    if (!temEscopoDeEscrita(est.escopos ?? null, recurso)) throw falha(TEXTO_SEM_ESCOPO);
+  }
+
+  const MOTIVOS = {
+    'sem-escopo-escrita': TEXTO_SEM_ESCOPO, 'escrita-desligada': 'A escrita no Google está desligada.', 'nao-conectado': 'A conta Google não está conectada.', desligado: 'O Google está desligado.',
+    cota: 'O Google recusou por limite de uso; tente mais tarde.', rede: 'Não consegui falar com o Google agora.', 'nao-encontrado': 'Não achei o item no Google.', 'nao-verificado': 'Não consegui conferir que o Google gravou.', parametros: 'Parâmetros inválidos.',
+  };
+  async function rodarGoogle(def, params) {
+    const exec = deps.executorGoogle ?? executorDoGoogle({ autenticador: autenticador(), env, fetchImpl: deps.google?.fetchImpl });
+    const r = await exec({ id: def.toolId }, params);
+    if (r?.ok === true && r.verificado === true) return `Feito no Google${r.link ? `: ${r.link}` : '.'}`;
+    throw falha(MOTIVOS[r?.motivo] ?? 'Não consegui concluir no Google.');
+  }
+
+  const porNome = new Map(defs.map((d) => [`${PREFIXO_DO_SERVIDOR}${d.id}`, d]));
+  const ctxDoMotor = (ctx) => ({ ...ctx, role: 'OWNER' });
+
+  /** A decisão da política para o dono neste chat: a MESMA da DM do dono (origem DISCORD_DM), nunca mais frouxa. */
+  function decidir(def, ctx) {
+    if (ctx?.role !== 'OWNER') return { decisao: 'deny', motivo: 'só o dono usa as ferramentas da Yui aqui' };
+    let g;
+    try { g = engine().gate({ action: def.acao, ctx: ctxDoMotor(ctx), origin: ORIGINS.DISCORD_DM, legacy: def.legado, target: def.id }); } catch { return { decisao: 'deny', motivo: 'não consegui conferir a política' }; }
+    if (g.decision === POLICY_STATES.AUTO) return { decisao: 'allow' };
+    if (g.decision === POLICY_STATES.ASK) return { decisao: 'confirm' };
+    if (g.decision === POLICY_STATES.CRITICAL) return { decisao: 'deny', motivo: 'ação crítica: só pode ser aprovada no computador da Yui, não pelo chat do Desktop' };
+    return { decisao: 'deny', motivo: g.verdict?.reason ?? 'a política de segurança da Yui não permite isso aqui' };
+  }
+
+  return {
+    nomes: () => [...porNome.keys()],
+    /** As ferramentas disponíveis AGORA, no formato OpenAI (nome com prefixo), sem as que colidem com um nome do app (o do app vence). */
+    listar(ctx, nomesDoApp = new Set()) {
+      const out = [];
+      for (const [nome, d] of porNome) {
+        if (nomesDoApp.has(nome)) continue;
+        let ok = false;
+        try { ok = d.disponivel(ctx) === true; } catch { ok = false; }
+        if (!ok) continue;
+        out.push({ type: 'function', function: { name: nome, description: d.descricao, parameters: { type: 'object', properties: d.props, ...(d.required.length ? { required: d.required } : {}), additionalProperties: false } } });
+      }
+      return out;
+    },
+    /**
+     * Executa UMA chamada `yui_*` pedida pelo modelo. Nunca lança.
+     * @param {{ ctx: object, nome: string, argumentos: string|object, oferecidas: Set<string>, sessao?: string }} p
+     * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean }>}
+     */
+    async executar({ ctx, nome, argumentos, oferecidas, sessao = 'desktop' }) {
+      const out = (conteudo, decisao, executou = false) => ({ conteudo: cortarEmBytes(conteudo, MAX_RESULTADO_BYTES), decisao, executou });
+      const def = porNome.get(nome);
+      if (!def || !oferecidas?.has(nome)) return out(`Erro: a ferramenta "${String(nome).slice(0, 60)}" não está disponível nesta conversa. Nada foi executado.`, 'desconhecida');
+      const d = decidir(def, ctx);
+      if (d.decisao === 'deny') return out(`Negado pela política da Yui: ${d.motivo}. Nada foi executado.`, 'deny');
+      let args;
+      try { args = lerArgumentos(def.props, def.required, argumentos); } catch (err) { return out(`Erro nos argumentos: ${err.message}`, 'argumentos'); }
+      const comPrazo = (p) => {
+        let t;
+        const prazo = new Promise((_, rej) => { t = setTimeout(() => rej(falha('A ferramenta demorou demais.')), PRAZO_DA_FERRAMENTA_MS); t.unref?.(); });
+        return Promise.race([p, prazo]).finally(() => clearTimeout(t));
+      };
+      try {
+        const prep = def.preparar ? await comPrazo(def.preparar(args, ctx)) : { params: args, alvo: nome };
+        const rodar = async () => String((await comPrazo(def.toolId ? rodarGoogle(def, prep.params) : def.executar(args, ctx))) ?? 'Pronto.');
+        if (d.decisao === 'allow') return out(await rodar(), 'allow', true);
+        // ASK: a aprovação do Desktop (DM, "sim CÓDIGO", uso único, vinculada a esta chamada)
+        const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
+        const toolId = `yui.${def.toolId ?? def.id}`;
+        const vinculo = vinculoDaChamada({ ferramenta: nome, parametros: prep.params, cwd: null, sessao: aparelho });
+        const chave = hashParams({ toolId, vinculo });
+        const serv = await aprovacoes();
+        const aberta = pendentes.get(chave);
+        if (aberta) {
+          const e = serv.estado(aberta.ticketId);
+          if (e?.estado === 'pendente') return out(`Ainda aguardando o dono aprovar na DM (código ${aberta.codigo}). Não repita agora: avise o dono e pare.`, 'confirm');
+          if (e?.estado === 'negada') { pendentes.delete(chave); return out('O dono NEGOU este pedido. Nada foi feito; não insista.', 'deny'); }
+          if (e?.estado === 'aprovada') {
+            const c = serv.conferir({ id: aberta.ticketId, toolId, toolVersion: VERSAO_DA_FERRAMENTA, vinculo });
+            pendentes.delete(chave);
+            if (!c.ok) return out(`A aprovação não vale mais (${c.motivo}). Nada foi feito.`, 'deny');
+            return out(await rodar(), 'allow', true);
+          }
+          pendentes.delete(chave); // expirada ou já usada: pede de novo abaixo
+        }
+        const ab = serv.abrir({ ctx, toolId, riskClass: def.riscoClasse ?? 3, toolVersion: VERSAO_DA_FERRAMENTA, ferramenta: nome, parametros: prep.params, cwd: null, sessao: aparelho, alvo: prep.alvo });
+        pendentes.set(chave, { ticketId: ab.id, codigo: ab.codigo, toolId });
+        if (pendentes.size > 50) pendentes.delete(pendentes.keys().next().value);
+        return out(ab.avisado
+          ? `Aguardando a aprovação do dono: pedi na DM dele ("sim ${ab.codigo}" ou "não ${ab.codigo}", vale 10 minutos, uma vez). Nada foi feito ainda. Avise o dono e, quando ele disser que aprovou, repita EXATAMENTE a mesma chamada.`
+          : 'Não consegui avisar o dono na DM para aprovar, então nada foi feito. Diga isso a ele.', 'confirm');
+      } catch (err) {
+        return out(`Erro: ${err?.expor ? err.message : 'não consegui executar isso agora.'}`, 'erro');
+      }
+    },
+  };
+}
+
+// ───────────────────────── a memória do turno (pares chamada/resultado das yui_*) ─────────────────────────
+
+/** Chave do turno: aparelho + sessão do app (prompt_cache_key, só o hash) + hash da fala. */
+export const chaveDoTurno = ({ aparelho, sessao, fala }) => `${aparelho}|${sessao ?? ''}|${crypto.createHash('sha256').update(String(fala)).digest('hex').slice(0, 16)}`;
+
+/** Guarda em memória (TTL 30 min, até 256 KB por turno e 100 turnos) as mensagens `assistant`+`tool` das yui_* de um turno em andamento. Melhor esforço. */
+export function criarMemoriaDoTurno({ ttlMs = TTL_DO_CACHE_MS, maxBytes = CACHE_MAX_BYTES_POR_TURNO, maxTurnos = CACHE_MAX_TURNOS, agora = () => Date.now() } = {}) {
+  const mapa = new Map();
+  const tam = (msgs) => msgs.reduce((n, m) => n + Buffer.byteLength(JSON.stringify(m), 'utf8'), 0);
+  const limpar = () => { const t = agora(); for (const [k, v] of mapa) if (t - v.em > ttlMs) mapa.delete(k); };
+  return {
+    ler(chave) { limpar(); const v = mapa.get(chave); return v ? v.mensagens.map((m) => structuredClone(m)) : []; },
+    gravar(chave, mensagens) {
+      limpar();
+      let m = mensagens.map((x) => structuredClone(x));
+      // corta os lotes mais antigos (assistant + resultados) até caber
+      while (m.length && tam(m) > maxBytes) { m.shift(); while (m.length && m[0].role === 'tool') m.shift(); }
+      if (!m.length) { mapa.delete(chave); return; }
+      mapa.delete(chave);
+      mapa.set(chave, { em: agora(), mensagens: m });
+      while (mapa.size > maxTurnos) mapa.delete(mapa.keys().next().value);
+    },
+    apagar(chave) { mapa.delete(chave); },
+    tamanho: () => { limpar(); return mapa.size; },
+  };
+}
+
+// ───────────────────────── o laço no servidor ─────────────────────────
+
+const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+
+/**
+ * O laço: chama o modelo com as ferramentas do app + as do servidor. Resposta SÓ com `yui_*`: executa e chama de novo (até `maxVoltas` por requisição); MISTURADA: executa só as
+ * `yui_*` e chama de novo (o modelo repete as do app); só texto ou só do app: devolve. Passadas as voltas, uma última chamada SÓ com as ferramentas do app.
+ * @param {object} p
+ * @param {(msgs: object[], tools: object[]) => Promise<{ message: object, usage: object|null }>} p.chamar
+ * @param {(message: object, ofertadas: object) => object} p.normalizar  normalizarMensagemDoModelo
+ * @param {object[]} p.mensagens  system, histórico, fala e (se houver) pares guardados + cauda do app
+ * @param {object[]} p.toolsApp
+ * @param {Set<string>} p.nomesApp
+ * @param {object[]} p.toolsServidor
+ * @param {(ctx, nome, argumentos, oferecidas) => Promise<object>} p.executar
+ * @param {(msgs: object[]) => object[]} [p.ajustar]
+ * @param {number} [p.deadlineAt]
+ * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number }>}
+ */
+export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR }) {
+  const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
+  const ofertadas = { has: (n) => nomesApp.has(n) || (typeof n === 'string' && n.startsWith(PREFIXO_DO_SERVIDOR)) };
+  const soApp = { has: (n) => nomesApp.has(n) };
+  const execucoes = [];
+  const novos = [];
+  let soma = null;
+  const somar = (u) => {
+    if (!u) return;
+    soma ??= { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+    const n = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.round(Number(x)) : 0);
+    soma.prompt_tokens += n(u.prompt_tokens); soma.completion_tokens += n(u.completion_tokens); soma.total_tokens += n(u.total_tokens) || n(u.prompt_tokens) + n(u.completion_tokens);
+  };
+  const todas = [...toolsApp, ...toolsServidor];
+  const atuais = () => ajustar([...mensagens, ...novos]);
+  let voltas = 0;
+  for (;;) {
+    const ultima = voltas >= maxVoltas || !toolsServidor.length;
+    const ferramentas = ultima ? toolsApp : todas;
+    const aceitas = ultima ? soApp : ofertadas;
+    let r = await chamar(atuais(), ferramentas);
+    somar(r?.usage);
+    let n = normalizar(r?.message, aceitas);
+    if (n.tipo === 'invalido') { r = await chamar(atuais(), ferramentas); somar(r?.usage); n = normalizar(r?.message, aceitas); }
+    if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas };
+    const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));
+    if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas };
+    if (deadlineAt && Date.now() > deadlineAt - 3000) throw Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' });
+    voltas += 1;
+    const chamadas = doServidor.slice(0, MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));
+    const extras = doServidor.slice(MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));
+    novos.push({ role: 'assistant', content: n.texto || null, tool_calls: [...chamadas, ...extras].map((c) => ({ id: c.id, type: 'function', function: c.function })) });
+    for (const c of chamadas) {
+      const inicio = Date.now();
+      const res = await executar(c.function.name, c.function.arguments, nomesServidor);
+      execucoes.push({ nome: c.function.name, decisao: res.decisao, executou: res.executou, ms: Date.now() - inicio });
+      novos.push({ role: 'tool', tool_call_id: c.id, content: res.conteudo });
+    }
+    for (const c of extras) {
+      execucoes.push({ nome: c.function.name, decisao: 'erro', executou: false, ms: 0 });
+      novos.push({ role: 'tool', tool_call_id: c.id, content: `Erro: no máximo ${MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA} chamadas yui_* por vez. Nada foi executado; peça de novo com menos.` });
+    }
+  }
+}

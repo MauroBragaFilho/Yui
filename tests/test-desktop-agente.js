@@ -70,7 +70,7 @@ function iaFalsa() {
   const chamadas = [];
   return { chamadas, chatTurn: async (a) => { chamadas.push(a); return { text: 'Oi, dono.', researched: false }; } };
 }
-const usar = (deps) => { cfg.deps = { montarMemoria: () => '', capturar: () => {}, ...deps }; };
+const usar = (deps) => { cfg.deps = { montarMemoria: () => '', capturar: () => {}, servidor: null, ...deps }; }; // servidor: null = sem as ferramentas yui_* (elas têm o teste próprio, test-desktop-servidor.js)
 
 console.log('Modo agente do Yui Desktop');
 
@@ -414,7 +414,7 @@ await test('Discord nunca entra no modo agente: nada do bot, do cérebro nem do 
     if (e.isDirectory()) { if (e.name !== 'node_modules') varrer(p); } else if (/\.(js|mjs|ts)$/.test(e.name) && /from '(?:\.\/|[^']*\/)agente\.js'/.test(fs.readFileSync(p, 'utf8'))) usam.push(path.relative(raiz, p));
   } };
   varrer(path.join(raiz, 'src'));
-  assert.deepEqual(usam.map((x) => x.replace(/\\/g, '/')).sort(), ['src/core/desktop/rotas.js']);
+  assert.deepEqual(usam.map((x) => x.replace(/\\/g, '/')).sort(), ['src/core/desktop/ferramentasServidor.js', 'src/core/desktop/rotas.js']);
   const pc = fs.readFileSync(path.join(raiz, 'src/core/ai/promptConversa.js'), 'utf8');
   assert.match(pc, /Pelo Discord você NÃO mexe em arquivos/);
 });

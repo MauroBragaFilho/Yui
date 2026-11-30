@@ -29,6 +29,8 @@ const VERBO = {
   'desktop.write': 'CRIAR/SOBRESCREVER', 'desktop.edit': 'EDITAR', 'desktop.mcp': 'USAR A FERRAMENTA', 'desktop.subagente': 'ABRIR UM SUBAGENTE em',
   'desktop.fora_leitura': 'LER (fora do projeto aberto)', 'desktop.fora_escrita': 'GRAVAR/EDITAR/APAGAR (fora do projeto aberto)', 'desktop.fora_comando': 'RODAR (fora do projeto aberto) o comando',
   'desktop.destrutivo': 'RODAR O COMANDO DESTRUTIVO',
+  // ferramentas da PRÓPRIA Yui no servidor, pedidas pelo chat do Desktop (src/core/desktop/ferramentasServidor.js)
+  'yui.google.agenda.criar': 'CRIAR NA AGENDA DO GOOGLE o evento', 'yui.google.tarefas.criar': 'CRIAR NO GOOGLE TAREFAS a tarefa', 'yui.google.tarefas.concluir': 'CONCLUIR NO GOOGLE TAREFAS a tarefa',
 };
 const ESTADO = { [STATUS.PENDING]: 'pendente', [STATUS.APPROVED]: 'aprovada', [STATUS.REJECTED]: 'negada', [STATUS.EXPIRED]: 'expirada', [STATUS.CONSUMED]: 'usada' };
 

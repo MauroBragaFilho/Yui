@@ -64,6 +64,8 @@ export const SUITES = [
   // Yui Desktop, S2: chat pela Yui (OpenAI, com e sem stream, ferramentas desligadas no servidor, fio desktop:owner) e telas (resumo, aprovações só listar/recusar, lembretes, memória), off = 404, políticas.
   'test:desktoprotas',
   'test:desktopagente',
+  // Yui Desktop, modo agente: as ferramentas da PRÓPRIA Yui no servidor (yui_*) junto das do app: lista, laço, continuação, política (allow/confirm/deny), aprovação pela DM, auditoria sem conteúdo.
+  'test:desktopservidor',
   // Yui Desktop: origem "programa" (outros programas usando a Yui como modelo, com persona, sem tocar o fio do app) e cumprimento só no começo da conversa.
   'test:desktopprograma',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.

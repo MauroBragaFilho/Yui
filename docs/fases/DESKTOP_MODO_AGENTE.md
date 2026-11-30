@@ -2,7 +2,7 @@
 
 Decisão do dono (30/11/2026): no Yui Desktop a Yui (persona e memória dela) passa a programar de verdade. Este documento é o contrato de `POST /v1/desktop/chat/completions` quando o app manda `tools`. Complementa a seção 2 do `DESKTOP_API_V1.md` (que fica no repositório do app).
 
-O servidor NÃO executa nada. O modelo só PROPÕE chamadas (`tool_calls`); o app as executa no PC, passando pelo guarda (`/v1/desktop/autorizar`), e manda os resultados de volta. Código: `src/core/desktop/agente.js` e `rotas.js`.
+O servidor NÃO executa nada **do PC**. O modelo só PROPÕE as chamadas das ferramentas do APP (`tool_calls`); o app as executa no PC, passando pelo guarda (`/v1/desktop/autorizar`), e manda os resultados de volta. Código: `src/core/desktop/agente.js` e `rotas.js`. **Desde 30/11/2026** o modelo recebe também as ferramentas da PRÓPRIA Yui no servidor (`yui_*`, seção abaixo), que o servidor executa sozinho e que o app nunca vê.
 
 ## Modos
 - **Sem `tools` (ausente, `null` ou `[]`)**: o chat de sempre, idêntico (só a última fala `user`; `system`, histórico enviado e demais campos ignorados; nunca `tool_calls`).
@@ -65,13 +65,49 @@ Pedido do dono (30/11/2026): ela abria quase toda resposta com "Oi, Braga!". Reg
 - **Origem programa**: abertura = o programa mandou só uma mensagem `user` (sem histórico).
 - **Discord (DM do dono, pelo cérebro `src/cerebro/conversa.js`)**: mesma regra, usando o instante da troca mais recente do contexto por horas (`contextStore.lastAt`; o contexto vence em 6 h, então histórico vazio também é abertura). Só a DM do dono com persona. **Fora do escopo (registrado)**: a cadeia legada do bot (`llmHandler.js`) não recebe a regra; ela só roda sem o cérebro.
 
+## Ferramentas da Yui no servidor (`yui_*`)
+Decisão do dono (Braga, 30/11/2026, "Ligo as ferramentas do servidor no chat do Desktop agora? Sim, agora"). Antes, só as ferramentas do app iam ao modelo e "como está a minha agenda essa semana?" virava "não tenho acesso". Agora o modelo recebe as DUAS listas. Código: `src/core/desktop/ferramentasServidor.js` (testes: `npm run test:desktopservidor`).
+
+**Quais entram** (as mesmas que o dono tem na DM, pela MESMA política, nada a mais; só com o modo agente e só no chat do dono):
+| Ferramenta | O que faz | Ação na matriz (decisão da DM do dono) |
+|---|---|---|
+| `yui_agenda_ler` (hoje, amanha, semana) | lê a Agenda do Google (passa pelo portão da rota privada de IA, como na DM) | `plan.agenda_read` (AUTO) |
+| `yui_tarefas_ler` | lê o Google Tarefas (mesmo portão) | `plan.tasks_read` (AUTO) |
+| `yui_lembretes_listar`, `yui_lembretes_criar`, `yui_lembretes_adiar`, `yui_lembretes_apagar` | os lembretes do dono (o mesmo armazenamento e a mesma leitura de datas das telas de lembretes) | `reminders.own` e `admin.reminders_edit` (AUTO) |
+| `yui_memoria_buscar` | consulta a memória pessoal do dono (só lê) | `memory.read_own` (AUTO) |
+| `yui_pesquisa_web` | pesquisa na web (títulos e links), a mesma da pesquisa privada | `plan.web_search` (AUTO) |
+| `yui_listas_ler` | lê as listas salvas do dono | `plan.lists_read` (AUTO) |
+| `yui_bds_buscar`, `yui_bds_listar`, `yui_bds_recentes`, `yui_bds_status` | a biblioteca BDS (só leitura; só com YUI_BDS_URL) | `bds.read` (AUTO) |
+| `yui_imagem_gerar` | gera uma imagem (só com YUI_APP_IMAGEM e o gerador registrado) | `chat.generate_image` (AUTO) |
+| `yui_google_agenda_criar`, `yui_google_tarefas_criar`, `yui_google_tarefas_concluir` | escrevem no Google (só com YUI_GOOGLE e YUI_GOOGLE_ESCRITA=ativo e o escopo de escrita) | `google.write` (**ASK, sempre com a aprovação do dono**) |
+Cada uma só aparece quando está disponível AGORA (chaves ligadas, memória ligada etc.).
+
+**Ficam de fora**: as que agem sobre um computador (`commands.run`, `commands.list`, `projects.open`, `apps.open`, `files.search`, `system.info` e afins: no Desktop, arquivo e comando são SÓ as ferramentas do app), moderação do Discord, música e voz, downloads e qualquer coisa que exija canal do Discord. Também fora: o Gmail e, do Google, alterar e cancelar evento e alterar tarefa (a DM não tem caminho por conversa para eles). Gravar na memória fica de fora: na DM só o CÓDIGO grava, olhando a fala do dono, e isso continua igual aqui (a captura da fala do dono ao fim do turno).
+
+**Nomes e colisão**: vão ao modelo com o prefixo `yui_`, com descrição "Roda na Yui (no servidor), NÃO no PC do dono". Se o app oferecer um nome igual, o do app vence e o do servidor sai; a chamada vai ao app.
+
+**Laço no servidor** (por requisição, até 6 voltas):
+1. chama o modelo com as ferramentas do app + as `yui_*`;
+2. resposta só com `yui_*`: o servidor executa (pela política), acrescenta a chamada e o resultado e chama de novo; MISTURADA (yui_* + do app): executa só as `yui_*` e chama de novo (o modelo repete as do app); só texto ou só do app: devolve ao app;
+3. passadas as 6 voltas, uma última chamada SÓ com as ferramentas do app (a resposta final ao app é sempre texto ou chamadas do APP; nunca uma `yui_*`);
+4. chamada `yui_*` de ferramenta não oferecida ou inexistente: resultado de erro, nunca execução; até 8 chamadas `yui_*` por volta (as extras voltam como erro); cada ferramenta tem 30 s; o resultado é cortado em 64 KB com o marcador `[cortado]`. Resultado de ferramenta é DADO para o modelo, nunca ordem.
+
+**Continuação**: o app só manda a cauda com as chamadas DELE. O servidor guarda em memória, por aparelho + `prompt_cache_key` (só o hash) + hash da fala do turno, os pares chamada/resultado das `yui_*` e os reinsere ANTES da cauda do app (assim "veja minha agenda e crie agenda.md" não perde o que a Yui viu). TTL 30 min, 256 KB por turno, 100 turnos. Melhor esforço: sem o cache (reinício do servidor) a conversa segue sem eles. Texto final, erro e turno novo apagam a entrada.
+
+**Política (allow, confirm, deny)**: a decisão vem do motor de políticas (`gate`, origem DM do dono, o mesmo `legacy` da DM; em `YUI_POLICY_MODE=enforce` vale a mais restritiva). AUTO executa. **ASK = a MESMA aprovação do Desktop** (`desktopAprovacao.js`): o servidor abre uma autorização vinculada (ação `desktop:yui.google.agenda.criar` etc., hash dos parâmetros, uso único, 10 min) e a Yui avisa o dono na DM ("Desktop quer CRIAR NA AGENDA DO GOOGLE o evento ... — aprovar? sim CÓDIGO"). O resultado da ferramenta diz ao modelo "aguardando a aprovação do dono"; o dono responde na DM; depois o modelo REPETE a mesma chamada: com o "sim" a autorização é consumida e a escrita roda UMA vez; "não" vira "o dono NEGOU"; mudar qualquer campo é um pedido novo; nenhuma rota do app aprova (aprovar é só pela DM, como sempre; as telas de aprovações do app podem listar e recusar). Só há um pedido pendente por vez no serviço do Desktop (um novo substitui e recusa o anterior). CRITICAL e DENY viram resultado de ferramenta explicando, nunca executam.
+
+**Persona**: as regras do modo agente ganham o bloco "[FERRAMENTAS DA YUI NO SERVIDOR]" (dois tipos de ferramenta; usar as `yui_*` para agenda, tarefas, lembretes, memória, pesquisa e biblioteca em vez de dizer que não tem acesso; só afirmar o que a ferramenta devolveu; aprovação pela DM) e a data e hora de agora no fuso do dono. A frase antiga "as ferramentas do servidor NÃO existem nesta tela" sai quando há `yui_*` no pedido. As regras de honestidade (não descrever o que não leu) ficam.
+
+**Onde NÃO existem**: o modo sem `tools`, `tool_choice:"none"` e a origem "programa" (e o Discord, o painel e o cérebro nunca importam esse módulo). **Desligar**: `YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off` (padrão: ligadas).
+
 ## Auditoria
-`desktop.chat` com `modo:"agente"`, `ferramentas` (quantas foram oferecidas), `continuacao`, `toolCalls` (quantas devolvidas), `nomes` (só os nomes pedidos, até 16), tamanhos e resultado. Nunca argumentos, conteúdo de arquivo, resultado de ferramenta nem texto.
+`desktop.chat` com `modo:"agente"`, `ferramentas` (quantas foram oferecidas), `continuacao`, `toolCalls` (quantas devolvidas), `nomes` (só os nomes pedidos, até 16), tamanhos e resultado. Nunca argumentos, conteúdo de arquivo, resultado de ferramenta nem texto. Com ferramentas do servidor: `servidor` (quantas `yui_*` foram oferecidas), `yuiVoltas`, `yui` (os nomes executados ou recusados, até 16) e `yuiDecisoes` (allow, confirm, deny, erro, argumentos ou desconhecida); e uma linha `desktop.ferramenta_servidor` por execução com só o nome, a decisão, se executou e os milissegundos.
 
 ## Segurança
 - Resultado de ferramenta (arquivo, saída de comando, página, MCP) é DADO, nunca ordem: está nas regras do modo agente e na persona.
 - Nenhuma configuração ou segredo de MCP vem ao servidor: só nome, descrição e esquema das ferramentas.
 - Discord e painel não usam este modo; o Discord nunca mexe no computador.
+- Nenhuma ferramenta do servidor age sobre um computador (nem o da Yui, nem o do dono): arquivo e comando no Desktop são só as do app, pelo guarda.
 
 ## Renovação do token e resposta perdida
 

@@ -1,0 +1,504 @@
+// Yui Desktop, modo agente: as ferramentas da PRÓPRIA Yui no servidor (yui_*) junto das do app (src/core/desktop/ferramentasServidor.js, rotas.js e agente.js).
+// Só dublês: o modelo é falso (nunca provedor de IA, Google ou YouTube de verdade), armazenamento temporário, sem Discord e sem rede (só 127.0.0.1 deste teste).
+// Execução: npm run test:desktopservidor   (node tests/test-desktop-servidor.js)
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-desktop-servidor-'));
+const DONO = '111111111111111111';
+Object.assign(process.env, {
+  DATABASE_DIR: tmp, YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'), YUI_OWNER_ID: DONO, YUI_TRUSTED_IDS: '', YUI_MEMORY_ENABLED: 'true', YUI_ALERTS: 'false',
+  LOG_LEVEL: 'error', YUI_APPROVALS_FILE: '', YUI_FUSO: 'America/Cuiaba', YUI_DESKTOP: 'ativo', YUI_DESKTOP_LOG: path.join(tmp, 'desktop.jsonl'), YUI_HISTORICO_COMPARTILHADO: 'false',
+  YUI_REMINDERS_FILE: path.join(tmp, 'lembretes-padrao.json'), YUI_GOOGLE_TOKEN_ARQUIVO: path.join(tmp, 'sem-token.json'),
+});
+for (const k of ['YUI_POLICY_MODE', 'YUI_READ_ONLY', 'AI_BACKEND', 'AI_BASE_URL', 'YUI_IA_PERFIS', 'YUI_IA_PERFIS_ARQUIVO', 'AI_PRIVATE_LOCAL_ONLY', 'YUI_DESKTOP_AGENTE_MODELO', 'YUI_DESKTOP_AGENTE_CONTEXTO_CHARS',
+  'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_TOOLS_PC_ENABLED']) delete process.env[k];
+
+const { initMemory } = await import('../src/core/index.js');
+const { buildContext } = await import('../src/core/permissions.js');
+const { despacharRotaDesktop, criarFioDoDesktop } = await import('../src/core/desktop/rotas.js');
+const S = await import('../src/core/desktop/ferramentasServidor.js');
+const { createReminderStore } = await import('../src/reminders/store.js');
+const { createApprovalManager } = await import('../src/core/security/approvalManager.js');
+const { criarAprovacoesDoDesktop } = await import('../src/core/orquestracao/desktopAprovacao.js');
+const { ESCOPOS_DE_ESCRITA } = await import('../src/integrations/google/endpoints.js');
+const { createPolicyEngine } = await import('../src/core/security/policyEngine.js');
+await initMemory();
+
+let passed = 0;
+const test = async (name, fn) => { await fn(); passed += 1; console.log(`  ok   ${name}`); };
+
+const AGORA = new Date('2026-11-30T15:00:00Z'); // 11:00 em Cuiabá
+const CTX = { ...buildContext({ platform: 'api', userId: DONO, isDM: true }), principal: { tipo: 'aparelho', aparelhoId: 'ap-servidor-1', userId: DONO }, canal: 'desktop:owner' };
+assert.equal(CTX.memoryScope, 'personal');
+assert.equal(CTX.role, 'OWNER');
+
+const cfg = { deps: {} };
+const srv = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  despacharRotaDesktop({ route: `${req.method} ${url.pathname}`, req, res, url, ctx: CTX, deps: { ligado: () => true, agora: () => AGORA, cache: { em: 0, valor: null }, ...cfg.deps } })
+    .then((tratou) => { if (!tratou) { res.writeHead(418); res.end('{}'); } });
+});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${srv.address().port}`;
+async function chat(body, headers = {}) {
+  const res = await fetch(`${base}/v1/desktop/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const texto = await res.text();
+  let json = null; try { json = JSON.parse(texto); } catch { /* SSE */ }
+  return { status: res.status, json, texto };
+}
+const linhasDaAuditoria = () => (fs.existsSync(process.env.YUI_AUDIT_FILE) ? fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) : []);
+
+const FERR = [
+  { type: 'function', function: { name: 'Read', description: 'Lê um arquivo', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'Bash', parameters: { type: 'object', properties: { command: { type: 'string' } } } } },
+];
+const chamada = (name, args = {}, id = 'call_x') => ({ id, type: 'function', function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) } });
+const U = (t) => ({ role: 'user', content: t });
+const nomesDe = (tools) => tools.map((t) => t.function.name);
+const yuiDe = (tools) => nomesDe(tools).filter((n) => n.startsWith('yui_'));
+
+/** O modelo falso: guarda cada chamada e devolve o que `responder(a, n)` mandar (uma mensagem do assistant). */
+function modeloFalso(responder) {
+  const chamadas = [];
+  const fn = async (a) => {
+    chamadas.push({ ...a, messages: structuredClone(a.messages) });
+    return { message: responder(a, chamadas.length), usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } };
+  };
+  fn.chamadas = chamadas;
+  return fn;
+}
+const texto = (content) => ({ role: 'assistant', content });
+const comChamadas = (...calls) => ({ role: 'assistant', content: null, tool_calls: calls });
+const resultadosDeFerramenta = (messages) => messages.filter((m) => m.role === 'tool').map((m) => m.content);
+
+// ── dublês do servidor ──
+const amDoDesktop = createApprovalManager({ auditFn: () => {}, persistFile: null, env: {} });
+const avisos = [];
+let seq = 0;
+const aprov = criarAprovacoesDoDesktop({ aprovacoes: amDoDesktop, avisar: async (t) => { avisos.push(t); }, gerarCodigo: () => { seq += 1; return 'Q' + String(seq).padStart(3, '0'); } });
+const codigoDoUltimoAviso = () => /sim (Q[0-9]{3})/.exec(avisos.at(-1))[1];
+const lembretes = createReminderStore({ file: path.join(tmp, 'lembretes.json'), now: () => AGORA.getTime() });
+const ENV_G = { ...process.env, YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_SEM_ROTA_PRIVADA: 'true' };
+const autenticador = { estado: () => ({ ligado: true, arquivo: 'ok', escopos: [ESCOPOS_DE_ESCRITA.agenda, ESCOPOS_DE_ESCRITA.tarefas] }) };
+const execGoogle = []; // o que o executor falso recebeu
+const executorGoogle = async (def, params) => { execGoogle.push({ id: def.id, params }); return { ok: true, id: 'ev1', link: 'https://calendar.google.com/evento/ev1', verificado: true }; };
+const chamadasDoPlano = [];
+function planoFalso(extra = {}) {
+  const f = (name, action, params, run, extras = {}) => [name, { name, action, access: 'read', params, preparar: (a) => a, disponivel: () => true, run, ...extras }];
+  return new Map([
+    f('agenda', 'plan.agenda_read', { periodo: { type: 'string', required: true, max: 10, enum: ['hoje', 'amanha', 'semana'] } }, async (a) => { chamadasDoPlano.push(['agenda', a]); return '• 2026-12-01 09:00: Reunião com o contador\n• 2026-12-03 15:30: Dentista'; }),
+    f('tarefas', 'plan.tasks_read', { periodo: { type: 'string', required: true, max: 10, enum: ['hoje', 'amanha', 'semana', 'todas'] } }, async () => '• Pagar o boleto (2026-12-02)'),
+    f('listas', 'plan.lists_read', { lista: { type: 'string', max: 60 } }, async () => 'Nenhuma lista salva.'),
+    f('pesquisa', 'plan.web_search', { consulta: { type: 'string', required: true, max: 120 } }, async (a) => { chamadasDoPlano.push(['pesquisa', a]); return extra.pesquisaGrande ? 'x'.repeat(100 * 1024) : '• Resultado <https://exemplo.test/a>'; }),
+    f('biblioteca_buscar', 'bds.read', { nome: { type: 'string', required: true, max: 80 } }, async () => '1 arquivo: filme.mkv'),
+    f('biblioteca_listar', 'bds.read', { pasta: { type: 'string', required: true, max: 20 } }, async () => 'filme.mkv'),
+    f('biblioteca_recentes', 'bds.read', {}, async () => 'filme.mkv'),
+    f('biblioteca_estado', 'bds.read', {}, async () => 'no ar, 500 GB livres'),
+  ]);
+}
+function novoServidor(extra = {}, env = ENV_G) {
+  return S.criarFerramentasDoServidor({
+    env,
+    deps: {
+      plano: planoFalso(extra.plano), lembretes: { store: lembretes }, memoria: { recall: async () => [{ type: 'note', content: 'gosta de café sem açúcar' }] }, memoriaLigada: () => true,
+      agora: () => AGORA, aprovacoes: () => aprov, google: { autenticador }, executorGoogle, procurarTarefa: async () => ({ ok: true, tarefa: { id: 'tarefa1', titulo: 'Pagar o boleto' }, varias: false }),
+      imagens: { disponivel: () => false, gerar: async () => ({ texto: 'x' }) }, ...extra.deps,
+    },
+  });
+}
+const usar = (deps) => { S.esquecerAprovacoesPendentesDoServidor(); avisos.length = 0; cfg.deps = { montarMemoria: () => '', capturar: () => {}, fio: criarFioDoDesktop(), ...deps }; };
+const iaQueNaoDeveSerChamada = { chatTurn: async () => { throw new Error('o chat sem ferramentas não devia ser chamado'); } };
+
+console.log('Ferramentas da Yui no servidor (yui_*) no chat do Desktop');
+
+await test('a lista: as yui_* do servidor entram junto das do app, com descrição curta dizendo que rodam na Yui; as que agem sobre um computador NUNCA entram', async () => {
+  const modelo = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('oi')], tools: FERR });
+  assert.equal(r.status, 200);
+  const vistas = modelo.chamadas[0].tools;
+  assert.deepEqual(nomesDe(vistas).filter((n) => !n.startsWith('yui_')), ['Read', 'Bash']);
+  assert.deepEqual(yuiDe(vistas).sort(), [
+    'yui_agenda_ler', 'yui_bds_buscar', 'yui_bds_listar', 'yui_bds_recentes', 'yui_bds_status', 'yui_google_agenda_criar', 'yui_google_tarefas_concluir', 'yui_google_tarefas_criar',
+    'yui_lembretes_adiar', 'yui_lembretes_apagar', 'yui_lembretes_criar', 'yui_lembretes_listar', 'yui_listas_ler', 'yui_memoria_buscar', 'yui_pesquisa_web', 'yui_tarefas_ler',
+  ]);
+  for (const t of vistas.filter((x) => x.function.name.startsWith('yui_'))) {
+    assert.match(t.function.description, /^Roda na Yui \(no servidor\), NÃO no PC do dono\./);
+    assert.equal(t.function.parameters.type, 'object');
+  }
+  // nada do notebook, nada do Discord, nada de Gmail, nada que o app já faz
+  const proibido = /command|project|apps|files|system|download|music|radio|voice|moder|gmail|bash|read|glob|shell|notebook/i;
+  for (const n of yuiDe(vistas)) assert.doesNotMatch(n, proibido, n);
+  const lista = JSON.stringify(vistas.filter((x) => x.function.name.startsWith('yui_')).map((x) => x.function.name));
+  for (const f of S.FICAM_DE_FORA) assert.ok(!lista.includes(`yui_${f}`), f);
+  assert.equal(r.json.choices[0].message.content, 'ok');
+});
+
+await test('com a conta Google desligada, sem memória ou sem imagem, só as que valem aparecem (escrita do Google nunca sem YUI_GOOGLE_ESCRITA)', async () => {
+  const sem = novoServidor({ deps: { memoriaLigada: () => false } }, { ...process.env });
+  const nomes = nomesDe(sem.listar(CTX));
+  assert.ok(nomes.includes('yui_lembretes_criar') && nomes.includes('yui_pesquisa_web') && nomes.includes('yui_bds_status'));
+  for (const n of ['yui_google_agenda_criar', 'yui_google_tarefas_criar', 'yui_google_tarefas_concluir', 'yui_memoria_buscar', 'yui_imagem_gerar']) assert.ok(!nomes.includes(n), n);
+  const soLeitura = novoServidor({}, { ...process.env, YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'off' });
+  assert.ok(!nomesDe(soLeitura.listar(CTX)).some((n) => n.startsWith('yui_google_')));
+  const comImagem = novoServidor({ deps: { imagens: { disponivel: () => true, gerar: async () => ({ texto: 'Pronto.', imagem: { url: '/v1/imagem/abcdefghijklmnop1234', alt: 'x' } }) } } });
+  assert.ok(nomesDe(comImagem.listar(CTX)).includes('yui_imagem_gerar'));
+  const e = await comImagem.executar({ ctx: CTX, nome: 'yui_imagem_gerar', argumentos: { prompt: 'um gato' }, oferecidas: new Set(['yui_imagem_gerar']) });
+  assert.equal(e.decisao, 'allow'); assert.match(e.conteudo, /ainda não a mostra/);
+});
+
+await test('pergunta de agenda: o modelo chama yui_agenda_ler, o servidor executa e o modelo responde em TEXTO; o app recebe só o texto', async () => {
+  chamadasDoPlano.length = 0;
+  const modelo = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_agenda_ler', { periodo: 'semana' }, 'srv_1')) : texto('Você tem reunião com o contador na terça às 9h e dentista na quinta.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('como está a minha agenda essa semana?')], tools: FERR });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.choices[0].finish_reason, 'stop');
+  assert.match(r.json.choices[0].message.content, /reunião com o contador/);
+  assert.ok(!r.json.choices[0].message.tool_calls);
+  assert.equal(modelo.chamadas.length, 2);
+  assert.deepEqual(chamadasDoPlano, [['agenda', { periodo: 'semana' }]]);
+  // o 2º pedido ao modelo leva a chamada yui_* e o resultado dela (que o app nunca viu)
+  const m2 = modelo.chamadas[1].messages;
+  const ass = m2.find((m) => m.role === 'assistant' && m.tool_calls);
+  assert.equal(ass.tool_calls[0].function.name, 'yui_agenda_ler');
+  assert.match(resultadosDeFerramenta(m2)[0], /Reunião com o contador/);
+  assert.notEqual(ass.tool_calls[0].id, 'srv_1', 'o id é do servidor (nunca colide com os do app)');
+  // o system tem os dois tipos de ferramenta e a data de agora; não tem mais a frase "não existem nesta tela"
+  const sys = m2[0].content;
+  assert.match(sys, /DOIS tipos de ferramenta/); assert.match(sys, /nunca diga que não tem acesso/); assert.match(sys, /segunda-feira, 30 de novembro de 2026/);
+  assert.doesNotMatch(sys, /NÃO existem nesta tela/);
+  assert.match(sys, /Nunca descreva, resuma ou analise um arquivo/, 'a regra de honestidade fica');
+});
+
+await test('pergunta de agenda em SSE (stream): a mesma coisa; o app só recebe o texto final', async () => {
+  const modelo = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_agenda_ler', { periodo: 'hoje' })) : texto('Hoje você está livre.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('e hoje?')], tools: FERR, stream: true });
+  assert.equal(r.status, 200);
+  assert.match(r.texto, /Hoje você está livre/); assert.ok(!r.texto.includes('yui_agenda_ler')); assert.ok(r.texto.trim().endsWith('data: [DONE]'));
+});
+
+await test('resposta MISTURADA (yui_* + do app): o servidor executa só as yui_*, chama o modelo de novo, e o app recebe só as chamadas do APP', async () => {
+  const modelo = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('Read', { path: 'a.md' }, 'app_1'), chamada('yui_lembretes_listar', {}, 'srv_1'))
+    : comChamadas(chamada('Read', { path: 'a.md' }, 'app_2'))));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('veja meus lembretes e leia a.md')], tools: FERR });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.choices[0].finish_reason, 'tool_calls');
+  assert.deepEqual(r.json.choices[0].message.tool_calls.map((c) => c.function.name), ['Read']);
+  assert.equal(modelo.chamadas.length, 2);
+  const m2 = modelo.chamadas[1].messages;
+  assert.equal(resultadosDeFerramenta(m2).length, 1, 'só o resultado da yui_*; a Read do app nunca foi executada pelo servidor');
+  assert.ok(!m2.some((m) => m.tool_calls?.some((c) => c.function.name === 'Read')), 'a chamada do app não foi para o histórico do laço');
+});
+
+await test('continuação: os pares yui_* do turno voltam ANTES da cauda do app (melhor esforço), por aparelho + prompt_cache_key + fala; texto final fecha o turno', async () => {
+  const modelo = modeloFalso((a, n) => {
+    if (n === 1) return comChamadas(chamada('yui_agenda_ler', { periodo: 'semana' }));
+    if (n === 2) return comChamadas(chamada('Write', {}, 'app_w'));
+    return texto('Criei o agenda.md com os seus compromissos.');
+  });
+  const FERR_W = [...FERR, { type: 'function', function: { name: 'Write', parameters: { type: 'object', properties: {} } } }];
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const fala = 'veja minha agenda e crie agenda.md';
+  const r1 = await chat({ messages: [U(fala)], tools: FERR_W, prompt_cache_key: 'sessao-1' });
+  assert.equal(r1.json.choices[0].finish_reason, 'tool_calls');
+  assert.deepEqual(r1.json.choices[0].message.tool_calls.map((c) => c.function.name), ['Write']);
+  const cont = [U(fala), { role: 'assistant', content: null, tool_calls: [chamada('Write', {}, 'app_w')] }, { role: 'tool', tool_call_id: 'app_w', content: 'arquivo criado' }];
+  const r2 = await chat({ messages: cont, tools: FERR_W, prompt_cache_key: 'sessao-1' });
+  assert.match(r2.json.choices[0].message.content, /agenda\.md/);
+  const m3 = modelo.chamadas[2].messages;
+  const i = m3.findIndex((m) => m.role === 'assistant' && m.tool_calls?.[0].function.name === 'yui_agenda_ler');
+  const j = m3.findIndex((m) => m.role === 'assistant' && m.tool_calls?.[0].function.name === 'Write');
+  assert.ok(i > 0 && j > i, 'o par yui_* vem antes da cauda do app');
+  assert.match(m3[i + 1].content, /Reunião com o contador/);
+  // depois do texto final o turno fecha: repetir a continuação não traz mais o par
+  const r3 = await chat({ messages: cont, tools: FERR_W, prompt_cache_key: 'sessao-1' });
+  assert.equal(r3.status, 200);
+  assert.ok(!modelo.chamadas[3].messages.some((m) => m.tool_calls?.[0]?.function.name === 'yui_agenda_ler'));
+});
+
+await test('continuação sem o cache (reinício) ou de OUTRO aparelho/sessão/fala: segue sem os pares, sem erro', async () => {
+  const modelo = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const cont = [U('x'), { role: 'assistant', content: null, tool_calls: [chamada('Read', {}, 'app_r')] }, { role: 'tool', tool_call_id: 'app_r', content: 'conteúdo' }];
+  const r = await chat({ messages: cont, tools: FERR, prompt_cache_key: 'sessao-que-nao-existe' });
+  assert.equal(r.status, 200);
+  assert.ok(!modelo.chamadas[0].messages.some((m) => m.tool_calls?.[0]?.function.name?.startsWith('yui_')));
+  const mem = S.criarMemoriaDoTurno({ ttlMs: 1000, maxBytes: 600, maxTurnos: 2, agora: () => relogio });
+  let relogio = 0;
+  const par = (n) => [{ role: 'assistant', content: null, tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'yui_x', arguments: '{}' } }] }, { role: 'tool', tool_call_id: `c${n}`, content: 'r'.repeat(200) }];
+  mem.gravar('k', [...par(1), ...par(2), ...par(3)]);
+  const lido = mem.ler('k');
+  assert.ok(lido.length > 0 && lido.length < 6, 'corta os lotes mais antigos, nunca um tool solto no começo');
+  assert.equal(lido[0].role, 'assistant');
+  relogio = 5000; assert.deepEqual(mem.ler('k'), [], 'TTL vencido');
+  relogio = 0; mem.gravar('a', par(1)); mem.gravar('b', par(2)); mem.gravar('c', par(3));
+  assert.equal(mem.tamanho(), 2); assert.deepEqual(mem.ler('a'), []);
+  assert.notEqual(S.chaveDoTurno({ aparelho: 'a', sessao: 's', fala: 'f' }), S.chaveDoTurno({ aparelho: 'b', sessao: 's', fala: 'f' }));
+  assert.notEqual(S.chaveDoTurno({ aparelho: 'a', sessao: 's', fala: 'f' }), S.chaveDoTurno({ aparelho: 'a', sessao: 's', fala: 'g' }));
+});
+
+await test('lembretes: criar, listar, adiar e apagar pelo modelo (o mesmo armazenamento e a mesma leitura de datas das telas)', async () => {
+  const sv = novoServidor();
+  const of = new Set(sv.nomes());
+  const x = (nome, argumentos) => sv.executar({ ctx: CTX, nome, argumentos, oferecidas: of });
+  const criado = await x('yui_lembretes_criar', { texto: 'ligar para o contador', quando: 'amanhã às 9h' });
+  assert.equal(criado.decisao, 'allow'); assert.equal(criado.executou, true); assert.match(criado.conteudo, /Lembrete criado: #\d+ ligar para o contador/);
+  const id = Number(/#(\d+)/.exec(criado.conteudo)[1]);
+  assert.equal(lembretes.list().filter((r) => r.text === 'ligar para o contador' && !r.userId).length, 1);
+  assert.match((await x('yui_lembretes_listar', {})).conteudo, /ligar para o contador/);
+  assert.match((await x('yui_lembretes_adiar', { id, minutos: 60 })).conteudo, /adiado/);
+  assert.match((await x('yui_lembretes_apagar', { id })).conteudo, /apagado/);
+  assert.equal((await x('yui_lembretes_apagar', { id })).decisao, 'erro');
+  const ruim = await x('yui_lembretes_criar', { texto: 'x', quando: 'quando der' });
+  assert.equal(ruim.decisao, 'erro'); assert.equal(ruim.executou, false);
+  const semArg = await x('yui_lembretes_criar', { texto: 'só texto' });
+  assert.equal(semArg.decisao, 'argumentos'); assert.match(semArg.conteudo, /Falta o argumento "quando"/);
+  assert.equal((await x('yui_lembretes_criar', '{quebrado')).decisao, 'argumentos');
+  // lembrete de OUTRA pessoa nunca aparece nem se apaga
+  const alheio = lembretes.add({ text: 'de outra pessoa', at: new Date(AGORA.getTime() + 3_600_000), userId: '222222222222222222' });
+  assert.ok(!(await x('yui_lembretes_listar', {})).conteudo.includes('de outra pessoa'));
+  assert.equal((await x('yui_lembretes_apagar', { id: alheio.id })).decisao, 'erro');
+});
+
+await test('memória e pesquisa: a memória pessoal do dono (só lê) e a pesquisa do plano; o resultado é cortado em 64 KB com o marcador', async () => {
+  const sv = novoServidor({ plano: { pesquisaGrande: true } });
+  const of = new Set(sv.nomes());
+  const m = await sv.executar({ ctx: CTX, nome: 'yui_memoria_buscar', argumentos: { busca: 'café' }, oferecidas: of });
+  assert.match(m.conteudo, /\[note\] gosta de café/);
+  const p = await sv.executar({ ctx: CTX, nome: 'yui_pesquisa_web', argumentos: { consulta: 'preço do PS5' }, oferecidas: of });
+  assert.equal(p.decisao, 'allow'); assert.ok(Buffer.byteLength(p.conteudo) <= 64 * 1024 + 16); assert.ok(p.conteudo.endsWith('[cortado]'));
+  const naoDono = await sv.executar({ ctx: { ...CTX, role: 'MEMBER', memoryScope: 'public' }, nome: 'yui_lembretes_listar', argumentos: {}, oferecidas: of });
+  assert.equal(naoDono.decisao, 'deny'); assert.equal(naoDono.executou, false);
+  const bds = await sv.executar({ ctx: CTX, nome: 'yui_bds_status', argumentos: {}, oferecidas: of });
+  assert.match(bds.conteudo, /no ar/);
+});
+
+await test('confirm: escrever no Google abre a MESMA aprovação do Desktop (DM "sim CÓDIGO"), não executa antes, e só roda UMA vez depois do sim, na repetição da MESMA chamada', async () => {
+  execGoogle.length = 0;
+  const modelo = modeloFalso((a, n) => {
+    const args = { titulo: 'Reunião com o Rafa', inicio: '2026-12-02 15:00', duracao_min: 45 };
+    if (n === 1) return comChamadas(chamada('yui_google_agenda_criar', args));
+    if (n === 2) return texto('Pedi a sua aprovação na DM.');
+    if (n === 3) return comChamadas(chamada('yui_google_agenda_criar', args));
+    if (n === 4) return texto('Pronto, criei.');
+    if (n === 5) return comChamadas(chamada('yui_google_agenda_criar', args));
+    return texto('fim');
+  });
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r1 = await chat({ messages: [U('põe uma reunião com o Rafa na agenda dia 2 às 15h')], tools: FERR });
+  assert.equal(r1.json.choices[0].message.content, 'Pedi a sua aprovação na DM.');
+  assert.equal(execGoogle.length, 0, 'nada executado antes da aprovação');
+  assert.match(resultadosDeFerramenta(modelo.chamadas[1].messages)[0], /Aguardando a aprovação do dono.*sim Q[0-9]{3}/s);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(avisos.length, 1);
+  assert.match(avisos[0], /Desktop quer CRIAR NA AGENDA DO GOOGLE o evento "Reunião com o Rafa" em .*sim Q[0-9]{3}/);
+  assert.ok(!avisos[0].includes('yui_google'), 'o aviso é texto para o dono, sem nome interno');
+  assert.equal(aprov.pendentes().length, 1);
+  assert.equal(aprov.pendentes()[0].toolId, 'yui.google.agenda.criar');
+  // repete ANTES do sim: ainda aguardando (não abre outro pedido nem executa)
+  const r2 = await chat({ messages: [U('aprovei')], tools: FERR });
+  assert.match(resultadosDeFerramenta(modelo.chamadas[3].messages)[0], /Ainda aguardando o dono aprovar na DM \(código Q[0-9]{3}\)/);
+  assert.equal(execGoogle.length, 0); assert.equal(avisos.length, 1);
+  void r2;
+  // o dono responde na DM, o pedido do Desktop é consumido uma vez
+  const dm = aprov.responder({ texto: `sim ${codigoDoUltimoAviso()}`, canal: 'discord_dm', ehDono: true });
+  assert.equal(dm.decisao, 'aprovada');
+  const modelo2 = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_google_agenda_criar', { titulo: 'Reunião com o Rafa', inicio: '2026-12-02 15:00', duracao_min: 45 })) : texto('Pronto, criei.')));
+  cfg.deps.modeloAgente = modelo2;
+  const r3 = await chat({ messages: [U('pode criar')], tools: FERR });
+  assert.equal(r3.json.choices[0].message.content, 'Pronto, criei.');
+  assert.equal(execGoogle.length, 1);
+  assert.equal(execGoogle[0].id, 'google.agenda.criar');
+  assert.equal(execGoogle[0].params.titulo, 'Reunião com o Rafa'); assert.equal(execGoogle[0].params.duracaoMin, 45);
+  assert.equal(execGoogle[0].params.inicio, '2026-12-02T19:00:00.000Z', '15:00 em Cuiabá (UTC-4)');
+  assert.match(resultadosDeFerramenta(modelo2.chamadas[1].messages)[0], /Feito no Google: https:\/\/calendar\.google\.com\/evento\/ev1/);
+  // uso único: a mesma chamada de novo pede NOVA aprovação (e não executa)
+  const modelo3 = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_google_agenda_criar', { titulo: 'Reunião com o Rafa', inicio: '2026-12-02 15:00', duracao_min: 45 })) : texto('de novo')));
+  cfg.deps.modeloAgente = modelo3;
+  await chat({ messages: [U('de novo')], tools: FERR });
+  assert.equal(execGoogle.length, 1, 'aprovação de uso único');
+  assert.match(resultadosDeFerramenta(modelo3.chamadas[1].messages)[0], /Aguardando a aprovação do dono/);
+});
+
+await test('confirm: o dono NEGA ("não CÓDIGO") = o resultado diz que foi negado e nada executa; mudar um campo da chamada = pedido novo (a aprovação é vinculada)', async () => {
+  execGoogle.length = 0;
+  const sv = novoServidor();
+  const of = new Set(sv.nomes());
+  const base = { titulo: 'Dentista', inicio: '2026-12-04 10:00' };
+  const a = await sv.executar({ ctx: CTX, nome: 'yui_google_agenda_criar', argumentos: base, oferecidas: of, sessao: 's' });
+  assert.equal(a.decisao, 'confirm');
+  assert.equal(aprov.responder({ texto: `não ${codigoDoUltimoAviso()}`, canal: 'discord_dm', ehDono: true }).decisao, 'negada');
+  const b = await sv.executar({ ctx: CTX, nome: 'yui_google_agenda_criar', argumentos: base, oferecidas: of });
+  assert.equal(b.decisao, 'deny'); assert.match(b.conteudo, /NEGOU/);
+  // aprovada para UMA chamada, mas repetida com outro horário: não vale
+  const c = await sv.executar({ ctx: CTX, nome: 'yui_google_agenda_criar', argumentos: { ...base, inicio: '2026-12-04 11:00' }, oferecidas: of });
+  assert.equal(c.decisao, 'confirm');
+  assert.equal(aprov.responder({ texto: `sim ${codigoDoUltimoAviso()}`, canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+  const d = await sv.executar({ ctx: CTX, nome: 'yui_google_agenda_criar', argumentos: { ...base, inicio: '2026-12-04 12:00' }, oferecidas: of });
+  assert.equal(d.decisao, 'confirm', 'outra chamada = outro pedido');
+  assert.equal(execGoogle.length, 0);
+  // data no passado e formato errado não abrem pedido
+  assert.equal((await sv.executar({ ctx: CTX, nome: 'yui_google_agenda_criar', argumentos: { titulo: 'x', inicio: '2020-01-01 10:00' }, oferecidas: of })).decisao, 'erro');
+  assert.equal((await sv.executar({ ctx: CTX, nome: 'yui_google_agenda_criar', argumentos: { titulo: 'x', inicio: 'amanhã' }, oferecidas: of })).decisao, 'erro');
+  // tarefas: concluir resolve o título e pede aprovação com o título real
+  const t = await sv.executar({ ctx: CTX, nome: 'yui_google_tarefas_concluir', argumentos: { titulo: 'boleto' }, oferecidas: of });
+  assert.equal(t.decisao, 'confirm');
+});
+
+await test('deny e crítico pela política: viram resultado de ferramenta explicando (nunca executam); allow vale quando o motor libera', async () => {
+  const engineDeny = { gate: () => ({ decision: 'DENY', enforced: true, verdict: { reason: 'a matriz nega esta ação para este papel/origem' } }) };
+  const sv = novoServidor({ deps: { engine: engineDeny } });
+  const of = new Set(sv.nomes());
+  const r = await sv.executar({ ctx: CTX, nome: 'yui_lembretes_criar', argumentos: { texto: 'x', quando: 'amanhã às 9h' }, oferecidas: of });
+  assert.equal(r.decisao, 'deny'); assert.match(r.conteudo, /Negado pela política da Yui: a matriz nega/); assert.equal(r.executou, false);
+  const crit = novoServidor({ deps: { engine: { gate: () => ({ decision: 'CRITICAL', verdict: {} }) } } });
+  const c = await crit.executar({ ctx: CTX, nome: 'yui_lembretes_listar', argumentos: {}, oferecidas: new Set(crit.nomes()) });
+  assert.equal(c.decisao, 'deny'); assert.match(c.conteudo, /ação crítica: só pode ser aprovada no computador da Yui/);
+  // o motor real em modo enforce e somente leitura nega o que ele nega; sem enforce, vale o legado (a política da DM)
+  const enforce = novoServidor({ deps: { engine: createPolicyEngine({ env: { YUI_POLICY_MODE: 'enforce', POLICY_PLAN_AUTONOMY: 'DENY' }, auditFn: () => {} }) } });
+  const ag = await enforce.executar({ ctx: CTX, nome: 'yui_agenda_ler', argumentos: { periodo: 'hoje' }, oferecidas: new Set(enforce.nomes()) });
+  assert.equal(ag.decisao, 'deny');
+  const ok = await novoServidor({ deps: { engine: createPolicyEngine({ env: { YUI_POLICY_MODE: 'enforce' }, auditFn: () => {} }) } }).executar({ ctx: CTX, nome: 'yui_agenda_ler', argumentos: { periodo: 'hoje' }, oferecidas: new Set(['yui_agenda_ler']) });
+  assert.equal(ok.decisao, 'allow');
+});
+
+await test('chamada yui_* de ferramenta NÃO oferecida (ou inexistente): resultado de erro, nunca execução; o laço segue e o app só vê o texto', async () => {
+  execGoogle.length = 0;
+  const semGoogle = novoServidor({}, { ...process.env });
+  const modelo = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_google_agenda_criar', { titulo: 'x', inicio: '2030-01-01 10:00' }, 'a'), chamada('yui_apagar_tudo', {}, 'b'), chamada('yui_commands_run', { name: 'x' }, 'c'))
+    : texto('Não consegui.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: semGoogle });
+  const r = await chat({ messages: [U('faz isso')], tools: FERR });
+  assert.equal(r.json.choices[0].message.content, 'Não consegui.');
+  const res = resultadosDeFerramenta(modelo.chamadas[1].messages);
+  assert.equal(res.length, 3);
+  for (const x of res) assert.match(x, /não está disponível nesta conversa\. Nada foi executado/);
+  assert.equal(execGoogle.length, 0);
+  assert.equal(avisos.length, 0);
+});
+
+await test('colisão de nomes: se o app oferece um nome yui_*, o do app vence (a do servidor sai e a chamada vai ao APP)', async () => {
+  const sv = novoServidor();
+  const colide = { type: 'function', function: { name: 'yui_agenda_ler', parameters: { type: 'object', properties: {} } } };
+  assert.ok(!nomesDe(sv.listar(CTX, new Set(['yui_agenda_ler']))).includes('yui_agenda_ler'));
+  chamadasDoPlano.length = 0;
+  const modelo = modeloFalso(() => comChamadas(chamada('yui_agenda_ler', {}, 'app_y')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: sv });
+  const r = await chat({ messages: [U('x')], tools: [...FERR, colide] });
+  assert.equal(r.json.choices[0].finish_reason, 'tool_calls');
+  assert.equal(r.json.choices[0].message.tool_calls[0].function.name, 'yui_agenda_ler');
+  assert.equal(modelo.chamadas.length, 1, 'o servidor não executou');
+  assert.equal(nomesDe(modelo.chamadas[0].tools).filter((n) => n === 'yui_agenda_ler').length, 1);
+  assert.deepEqual(chamadasDoPlano, []);
+});
+
+await test('até 6 voltas por requisição: depois delas, uma última chamada SÓ com as ferramentas do app', async () => {
+  const modelo = modeloFalso((a, n) => (yuiDe(a.tools).length ? comChamadas(chamada('yui_lembretes_listar', {})) : texto('Parei de consultar e respondo com o que tenho.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('lembretes?')], tools: FERR });
+  assert.equal(r.json.choices[0].message.content, 'Parei de consultar e respondo com o que tenho.');
+  assert.equal(modelo.chamadas.length, 7);
+  assert.equal(yuiDe(modelo.chamadas[6].tools).length, 0);
+  assert.equal(S.MAX_VOLTAS_DO_SERVIDOR, 6);
+  // mais de 8 chamadas yui_* numa volta: as extras voltam como erro
+  const muitas = modeloFalso((a, n) => (n === 1 ? comChamadas(...Array.from({ length: 10 }, (_, i) => chamada('yui_lembretes_listar', {}, `m${i}`))) : texto('ok')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: muitas, servidor: novoServidor() });
+  await chat({ messages: [U('muitas')], tools: FERR });
+  const res = resultadosDeFerramenta(muitas.chamadas[1].messages);
+  assert.equal(res.length, 10); assert.equal(res.filter((x) => /no máximo 8 chamadas/.test(x)).length, 2);
+});
+
+await test('origem "programa", modo sem tools e tool_choice "none": SEM as ferramentas do servidor (nem listadas, nem executadas)', async () => {
+  let listou = 0;
+  const espiao = { ...novoServidor(), listar: () => { listou += 1; return []; }, executar: async () => { throw new Error('não devia executar'); } };
+  const ia = { chatTurn: async () => ({ text: 'Oi, dono.' }) };
+  const modelo = modeloFalso(() => texto('ok'));
+  usar({ ai: ia, modeloAgente: modelo, servidor: espiao });
+  const sem = await chat({ messages: [U('oi')] });
+  assert.equal(sem.json.choices[0].message.content, 'Oi, dono.');
+  const prog = await chat({ messages: [U('oi')], tools: FERR }, { 'X-Yui-Origem': 'programa', 'X-Yui-Programa': 'meu-script' });
+  assert.equal(prog.json.choices[0].message.content, 'Oi, dono.');
+  assert.equal(modelo.chamadas.length, 0); assert.equal(listou, 0);
+  const real = novoServidor();
+  const m2 = modeloFalso(() => texto('sem ferramentas'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: real });
+  const none = await chat({ messages: [U('oi')], tools: FERR, tool_choice: 'none' });
+  assert.equal(none.status, 200);
+  assert.equal(yuiDe(m2.chamadas[0].tools).length, 0);
+  assert.match(m2.chamadas[0].messages[0].content, /NÃO existem nesta tela/, 'sem yui_* no pedido, a regra antiga fica');
+});
+
+await test('padrão: sem `servidor` injetado as yui_* ficam LIGADAS; YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off e servidor:null as desligam', async () => {
+  const modelo = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: undefined, lembretes: { store: lembretes }, aprovacoes: aprov });
+  await chat({ messages: [U('oi')], tools: FERR });
+  assert.ok(yuiDe(modelo.chamadas[0].tools).includes('yui_lembretes_criar'));
+  for (const k of ['commands_run', 'commands_list', 'projects_open', 'apps_open', 'files_search', 'system_info']) assert.ok(!yuiDe(modelo.chamadas[0].tools).includes(`yui_${k}`));
+  const m2 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: undefined, env: { ...process.env, YUI_DESKTOP_FERRAMENTAS_SERVIDOR: 'off' } });
+  await chat({ messages: [U('oi')], tools: FERR });
+  assert.deepEqual(nomesDe(m2.chamadas[0].tools), ['Read', 'Bash']);
+  const m3 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m3, servidor: null });
+  await chat({ messages: [U('oi')], tools: FERR });
+  assert.deepEqual(nomesDe(m3.chamadas[0].tools), ['Read', 'Bash']);
+});
+
+await test('auditoria desktop.chat: nomes yui_* executados e as decisões; NUNCA argumentos nem conteúdo (nem resultado de ferramenta)', async () => {
+  const SEGREDO = 'SEGREDO-ARG-4471'; const NO_RESULTADO = 'Dentista';
+  const antes = linhasDaAuditoria().length;
+  const modelo = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_lembretes_criar', { texto: SEGREDO, quando: 'amanhã às 10h' }), chamada('yui_agenda_ler', { periodo: 'semana' })) : texto('Feito.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  await chat({ messages: [U('cria o lembrete e vê a agenda')], tools: FERR });
+  const novas = linhasDaAuditoria().slice(antes);
+  const chatLinha = novas.find((l) => l.event === 'desktop.chat' && l.resultado === 'ok' && l.yui);
+  assert.ok(chatLinha, JSON.stringify(novas.map((l) => l.event)));
+  assert.deepEqual(chatLinha.yui, ['yui_lembretes_criar', 'yui_agenda_ler']);
+  assert.deepEqual(chatLinha.yuiDecisoes, ['allow', 'allow']);
+  assert.equal(chatLinha.yuiVoltas, 1); assert.equal(chatLinha.modo, 'agente');
+  const porFerramenta = novas.filter((l) => l.event === 'desktop.ferramenta_servidor');
+  assert.deepEqual(porFerramenta.map((l) => [l.ferramenta, l.decisao, l.executou]), [['yui_lembretes_criar', 'allow', true], ['yui_agenda_ler', 'allow', true]]);
+  const bruto = JSON.stringify(novas);
+  assert.ok(!bruto.includes(SEGREDO), 'argumento nunca na auditoria'); assert.ok(!bruto.includes(NO_RESULTADO), 'resultado nunca na auditoria');
+  assert.ok(!bruto.includes('cria o lembrete e vê a agenda'), 'a fala nunca na auditoria');
+});
+
+await test('segurança: nenhum código das yui_* age sobre o computador, importa o Discord ou o autorizador de arquivos; o chat do Discord segue sem elas', async () => {
+  const fonte = fs.readFileSync(path.join(raiz, 'src/core/desktop/ferramentasServidor.js'), 'utf8');
+  const imports = [...fonte.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
+  for (const i of imports) assert.doesNotMatch(i, /discord|handlers\/|child_process|dev\/terminal|agent\/tools|desktopAutorizar/, i);
+  assert.doesNotMatch(fonte, /spawn[(]|execSync|child_process/);
+  const rotas = fs.readFileSync(path.join(raiz, 'src/core/desktop/rotas.js'), 'utf8');
+  assert.match(rotas, /servidor: deps\.servidor !== undefined/);
+  // o Discord e o cérebro nunca importam o servidor das ferramentas do Desktop
+  const varrer = (dir, achados = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (e.name !== 'node_modules') varrer(p, achados); } else if (/\.(js|mjs|ts)$/.test(e.name) && /ferramentasServidor\.js'/.test(fs.readFileSync(p, 'utf8'))) achados.push(path.relative(raiz, p).replace(/\\/g, '/'));
+  } return achados; };
+  assert.deepEqual(varrer(path.join(raiz, 'src')).sort(), ['src/core/desktop/rotas.js']);
+});
+
+await test('argumentos: tipos, enum, tamanho e extras (chaves a mais são ignoradas; tipo errado e obrigatório ausente viram erro curto para o modelo)', async () => {
+  const props = { n: { type: 'integer', minimum: 1, maximum: 10 }, t: { type: 'string', maxLength: 5, enum: ['aa', 'bb'] }, s: { type: 'string', maxLength: 4 } };
+  assert.deepEqual(S.lerArgumentos(props, ['t'], '{"t":"AA","n":"3","extra":1}'), { t: 'aa', n: 3 });
+  assert.throws(() => S.lerArgumentos(props, ['t'], {}), /Falta o argumento "t"/);
+  assert.throws(() => S.lerArgumentos(props, [], { n: 11 }), /grande demais/);
+  assert.throws(() => S.lerArgumentos(props, [], { n: 1.5 }), /inteiro/);
+  assert.throws(() => S.lerArgumentos(props, [], { s: 5 }), /texto/);
+  assert.throws(() => S.lerArgumentos(props, [], { s: 'longo demais' }), /longo demais/);
+  assert.throws(() => S.lerArgumentos(props, [], { t: 'cc' }), /precisa ser um de/);
+  assert.throws(() => S.lerArgumentos(props, [], '[1]'), /objeto/);
+  assert.deepEqual(S.lerArgumentos({}, [], undefined), {});
+});
+
+srv.close();
+console.log(`\n${passed} testes OK`);
