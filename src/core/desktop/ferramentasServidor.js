@@ -201,7 +201,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     {
       id: 'imagem_gerar', descricao: `${DESC}Gera uma imagem NOVA a partir de uma descrição (não edita nem vê imagens). Este chat ainda não mostra imagens: avise o dono.`,
       props: { prompt: { type: 'string', maxLength: 400, description: 'o que desenhar' } }, required: ['prompt'], acao: 'imagem.gerar', legado: 'allow',
-      disponivel: (ctx) => { try { return (deps.imagens ?? imagensDoApp()).disponivel(ctx) === true; } catch { return false; } },
+      // DESLIGADA por padrão (30/11): o chat do Desktop ainda não mostra imagem (o link /v1/imagem não vale com o token do aparelho);
+      // gerar e não mostrar é gasto à toa. Liga com YUI_DESKTOP_IMAGEM=ativo quando o app passar a mostrar.
+      disponivel: (ctx) => { try { return String(env.YUI_DESKTOP_IMAGEM ?? 'off').trim().toLowerCase() === 'ativo' && (deps.imagens ?? imagensDoApp()).disponivel(ctx) === true; } catch { return false; } },
       async executar({ prompt }, ctx) {
         const r = await (deps.imagens ?? imagensDoApp()).gerar({ ctx, prompt, via: 'ferramenta', conferirPolitica: false });
         return `${r?.texto ?? 'Pronto.'}${r?.imagem?.url ? ` (a imagem fica num link temporário da Yui; este chat ainda não a mostra: diga ao dono)` : ''}`;

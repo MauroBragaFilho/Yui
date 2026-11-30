@@ -147,7 +147,10 @@ await test('com a conta Google desligada, sem memória ou sem imagem, só as que
   for (const n of ['yui_google_agenda_criar', 'yui_google_tarefas_criar', 'yui_google_tarefas_concluir', 'yui_memoria_buscar', 'yui_imagem_gerar']) assert.ok(!nomes.includes(n), n);
   const soLeitura = novoServidor({}, { ...process.env, YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'off' });
   assert.ok(!nomesDe(soLeitura.listar(CTX)).some((n) => n.startsWith('yui_google_')));
-  const comImagem = novoServidor({ deps: { imagens: { disponivel: () => true, gerar: async () => ({ texto: 'Pronto.', imagem: { url: '/v1/imagem/abcdefghijklmnop1234', alt: 'x' } }) } } });
+  const imagens = { disponivel: () => true, gerar: async () => ({ texto: 'Pronto.', imagem: { url: '/v1/imagem/abcdefghijklmnop1234', alt: 'x' } }) };
+  // desligada por padrão: o chat do Desktop ainda não mostra imagem
+  assert.ok(!nomesDe(novoServidor({ deps: { imagens } }).listar(CTX)).includes('yui_imagem_gerar'));
+  const comImagem = novoServidor({ deps: { imagens } }, { ...ENV_G, YUI_DESKTOP_IMAGEM: 'ativo' });
   assert.ok(nomesDe(comImagem.listar(CTX)).includes('yui_imagem_gerar'));
   const e = await comImagem.executar({ ctx: CTX, nome: 'yui_imagem_gerar', argumentos: { prompt: 'um gato' }, oferecidas: new Set(['yui_imagem_gerar']) });
   assert.equal(e.decisao, 'allow'); assert.match(e.conteudo, /ainda não a mostra/);
