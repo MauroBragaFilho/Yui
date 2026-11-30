@@ -191,7 +191,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     {
       id: 'memoria_buscar', descricao: `${DESC}Busca na memória pessoal do dono (o que a Yui já guardou sobre ele) por palavras-chave.`,
       props: { busca: { type: 'string', maxLength: 120, description: 'palavras-chave' } }, required: ['busca'], acao: 'memory.read_own', legado: 'allow',
-      disponivel: (ctx) => (deps.memoriaLigada ?? (() => String(env.YUI_MEMORY_ENABLED ?? 'false').toLowerCase() === 'true'))() && ctx?.memoryScope === 'personal',
+      // o interruptor da memória é lido SÓ por isMemoryEnabled (o painel muda ao vivo; test:painelconfig confere quem lê a chave): a rota passa
+      // deps.memoriaLigada = isMemoryEnabled; sem ela, a memória fica fora (falha fechada)
+      disponivel: (ctx) => (deps.memoriaLigada ?? (() => false))() && ctx?.memoryScope === 'personal',
       async executar({ busca }, ctx) {
         const memoria = deps.memoria ?? (await import('../memory/facade.js'));
         const achadas = (await memoria.recall(ctx, busca, { limit: 8 })).filter((m) => m && m.estado !== 'arquivado');
