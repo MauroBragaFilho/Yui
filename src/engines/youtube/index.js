@@ -92,6 +92,17 @@ export function createYoutubeEngine({
   log = logger,
 } = {}) {
   let quotaBlockedUntil = 0;
+  // Medição (E3.0, só leitura e só números): quantos canais o ciclo checou (o N do plano da etapa 3 da live dos amigos) e quantas unidades de cota ele gastou.
+  let ultimaMedicao = null;
+  const unidadesDoDia = { dia: null, total: 0, ciclos: 0 };
+  function registrarMedicao({ canais, unidades }) {
+    const dia = new Date(now()).toISOString().slice(0, 10);
+    if (unidadesDoDia.dia !== dia) { unidadesDoDia.dia = dia; unidadesDoDia.total = 0; unidadesDoDia.ciclos = 0; }
+    unidadesDoDia.total += unidades;
+    unidadesDoDia.ciclos += 1;
+    ultimaMedicao = { canais, unidades, emMs: now(), diaTotal: unidadesDoDia.total, diaCiclos: unidadesDoDia.ciclos };
+    log.info(`[YoutubeEngine] Medição: ${canais} canal(is) checado(s), ${unidades} unidade(s) de cota neste ciclo (${unidadesDoDia.total} no dia UTC, ${unidadesDoDia.ciclos} ciclos).`);
+  }
 
   function blockForQuota(where) {
     quotaBlockedUntil = now() + QUOTA_BACKOFF_MS;
@@ -99,6 +110,9 @@ export function createYoutubeEngine({
   }
 
   return {
+    /** O retrato do último ciclo (só números): canais checados, unidades gastas e o acumulado do dia. Null antes do primeiro ciclo com canais. */
+    medicao: () => (ultimaMedicao ? { ...ultimaMedicao } : null),
+
     /**
      * Checa todos os canais cadastrados, detecta itens novos e transições de
      * estado de lives, e retorna uma lista de eventos a publicar.
@@ -126,6 +140,8 @@ export function createYoutubeEngine({
 
       isCheckingYoutube = true;
       const events = [];
+      let unidades = 0; // cota gasta neste ciclo (playlistItems e channels.list: 1 cada; videos.list: 1 por lote)
+      let canaisChecados = 0;
 
       try {
         if (now() < quotaBlockedUntil) return [];
@@ -145,6 +161,7 @@ export function createYoutubeEngine({
         }
 
         const playlistCache = new Map(); // channelId -> uploadsPlaylistId (fallback dinâmico)
+        canaisChecados = channelsById.size;
 
         // Fase 1: itens recentes de cada canal. Falha em um canal não aborta os outros.
         const channels = [];
@@ -157,6 +174,7 @@ export function createYoutubeEngine({
               if (playlistCache.has(channelId)) {
                 uploadsPlaylistId = playlistCache.get(channelId);
               } else {
+                unidades += 1;
                 const resolved = await api.resolveChannel(channelId);
                 uploadsPlaylistId = resolved?.uploadsPlaylistId || null;
                 playlistCache.set(channelId, uploadsPlaylistId);
@@ -168,6 +186,7 @@ export function createYoutubeEngine({
               continue;
             }
 
+            unidades += 1;
             const items = await api.getLatestChannelItems(uploadsPlaylistId, 5);
             if (!items || items.length === 0) continue;
             channels.push({ channelId, meta, items });
@@ -209,6 +228,7 @@ export function createYoutubeEngine({
         let detailsFailed = false;
         if (wanted.size > 0) {
           try {
+            unidades += Math.ceil(wanted.size / VIDEOS_BATCH_SIZE);
             detailsById = await api.fetchVideoDetails([...wanted]);
           } catch (err) {
             detailsFailed = true;
@@ -258,6 +278,7 @@ export function createYoutubeEngine({
         return events;
       } finally {
         isCheckingYoutube = false;
+        if (canaisChecados > 0) { try { registrarMedicao({ canais: canaisChecados, unidades }); } catch { /* a medição nunca derruba o ciclo */ } }
       }
     },
   };

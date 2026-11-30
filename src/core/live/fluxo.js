@@ -9,6 +9,7 @@
 // O módulo do gRPC só é carregado na primeira leitura; se não carregar, o fluxo fica indisponível (FLUXO_INDISPONIVEL) e o serviço cai para a consulta. O token nunca vai para log nem para erro.
 import path from 'node:path';
 import { ErroYoutube } from '../../adaptadores/youtube/api.js';
+import { atrasoDaMensagem } from './metricas.js';
 
 export const ARQUIVO_PROTO = path.join(import.meta.dirname, 'stream_list.proto');
 export const ENDERECO_PADRAO = 'dns:///youtube.googleapis.com:443';
@@ -57,11 +58,13 @@ function converterItem(item) {
  *   cancelar?: (t: any) => void,
  *   pausaMs?: number | (() => number),
  *   log?: (codigo: string) => void,
+ *   metricas?: ReturnType<import('./metricas.js').criarMetricasDoFluxo> | null,
  * }} o
+ * `metricas` (E3.0): medição só de números (duração de cada conexão, código de fim, mensagens, atraso). Sem ela, o leitor funciona igual.
  */
 export function criarLeitorEmFluxo({
   obterToken, carregarGrpc = carregarGrpcPadrao, endereco = ENDERECO_PADRAO, credenciais = null, agora = Date.now,
-  agendar = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelar = clearTimeout, pausaMs = 0, log = () => {},
+  agendar = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelar = clearTimeout, pausaMs = 0, log = () => {}, metricas = null,
 } = {}) {
   let modulo = null; // { grpc, Servico }
   let cliente = null;
@@ -111,6 +114,7 @@ export function criarLeitorEmFluxo({
 
   function tratarFim(codigoGrpc, nomeDoCodigo) {
     const t = agora();
+    try { metricas?.fechar(nomeDoCodigo); } catch { /* a medição nunca derruba a leitura */ }
     aberta = false;
     chamada = null;
     if (nomeDoCodigo === 'OK' || codigoGrpc === undefined) {
@@ -163,6 +167,7 @@ export function criarLeitorEmFluxo({
     const pedido = { liveChatId: chat, part: PEDIDO_PARTES, ...(pageToken ? { pageToken } : {}) };
     aguardandoHistorico = !pageToken;
     conexoes += 1;
+    try { metricas?.abrir(); } catch { /* idem */ }
     aberta = true;
     dadosNaConexao = false;
     abertaEm = agora();
@@ -181,14 +186,21 @@ export function criarLeitorEmFluxo({
       ultimaAtividadeEm = agora();
       if (typeof resp?.nextPageToken === 'string' && resp.nextPageToken) buffer.token = resp.nextPageToken;
       let ignorar = false;
+      const eraHistorico = aguardandoHistorico; // a 1ª resposta de uma conexão sem token é o histórico: não entra na medição de mensagens nem de atraso
       if (aguardandoHistorico) { aguardandoHistorico = false; ignorar = primeiraFeita; }
+      let novas = 0;
+      const atrasosMs = [];
       for (const it of Array.isArray(resp?.items) ? resp.items : []) {
         const tipo = it?.snippet?.type;
         if (tipo === 'CHAT_ENDED_EVENT') { erroPendente = erroPendente ?? new ErroYoutube('LIVE_ACABOU', { reason: 'chat-ended' }); continue; }
         if (ignorar) continue;
         buffer.itens.push(converterItem(it));
         if (buffer.itens.length > BUFFER_MAX) buffer.itens.shift();
+        if (eraHistorico) continue;
+        novas += 1;
+        if (metricas) { const a = atrasoDaMensagem(it, ultimaAtividadeEm); if (a !== null) atrasosMs.push(a); }
       }
+      try { metricas?.dados({ mensagens: novas, atrasosMs }); } catch { /* idem */ }
       if (resp?.offlineAt) erroPendente = erroPendente ?? new ErroYoutube('LIVE_ACABOU', { reason: 'offline' });
       acordar();
     });
@@ -252,6 +264,7 @@ export function criarLeitorEmFluxo({
       fechado = true;
       const c = chamada;
       chamada = null;
+      if (aberta) { try { metricas?.fechar('FECHADO'); } catch { /* idem */ } }
       aberta = false;
       try { c?.cancel?.(); } catch { /* já fechada */ }
       try { cliente?.close?.(); } catch { /* já fechado */ }
@@ -264,7 +277,7 @@ export function criarLeitorEmFluxo({
 
     /** Para o diagnóstico (só números e estado, nenhum texto do chat). */
     modo() {
-      return { tipo: 'fluxo', fechado, conexaoAberta: aberta, conexoesAbertas: conexoes, naFila: buffer.itens.length, falhasSeguidas, backoffMs, carregado: Boolean(modulo) };
+      return { tipo: 'fluxo', fechado, conexaoAberta: aberta, conexoesAbertas: conexoes, naFila: buffer.itens.length, falhasSeguidas, backoffMs, carregado: Boolean(modulo), metricas: metricas ? metricas.resumo() : null };
     },
   };
 }

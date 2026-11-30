@@ -163,6 +163,7 @@ Superados não são apagados: ficam em `historico/`.
 - [LEVANTAMENTO_LACUNAS_PAINEL.md](relatorios/LEVANTAMENTO_LACUNAS_PAINEL.md) — Levantamento: lacunas do painel web (26/11/2026)
 - [LEVANTAMENTO_YUI_NO_NEON.md](relatorios/LEVANTAMENTO_YUI_NO_NEON.md) — Yui no Neon por um fim de semana: levantamento (26/11/2026)
 - [LIVE_AMIGOS_ETAPA1_RELATORIO.md](relatorios/LIVE_AMIGOS_ETAPA1_RELATORIO.md) — Live dos amigos, etapa 1 (vínculos): relatório da implementação
+- [LIVE_AMIGOS_ETAPA3_RELATORIO.md](relatorios/LIVE_AMIGOS_ETAPA3_RELATORIO.md) — Live dos amigos, etapa 3 (passos E3.0 a E3.2: medição, orçamento e descoberta): relatório
 - [MEDICAO_GPU_NOTEBOOK.md](relatorios/MEDICAO_GPU_NOTEBOOK.md) — Medição das placas de vídeo do notebook (ASUS X450LD)
 - [PAINEL_FASE1_RELATORIO.md](relatorios/PAINEL_FASE1_RELATORIO.md) — Painel da Yui: Fase 1 (correções de consistência)
 - [RELATORIO_ETAPA10_PILOTO_APP.md](relatorios/RELATORIO_ETAPA10_PILOTO_APP.md) — Relatório da etapa 10: o piloto do app com os dois processos (18/11/2026)
