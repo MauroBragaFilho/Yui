@@ -210,6 +210,7 @@
     "test:dbatomic": "node tests/test-db-atomic.js",
     "test:http413": "node tests/test-http-413.js",
     "test:textinputs": "node tests/test-text-inputs.js",
+    "test:interacaovencida": "node tests/test-interacao-vencida.js",
     "test:embedpanels": "node tests/test-embed-panels.js",
     "test:embedpublish": "node tests/test-embed-publish.js",
     "test:audiofit": "node tests/test-audio-fit.js",

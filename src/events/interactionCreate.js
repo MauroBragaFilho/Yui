@@ -81,6 +81,7 @@ import { clampText, makeEmbed } from '../discord/embedLimits.js';
 import { neutralizeMassMentions } from '../discord/mentions.js';
 import { logger } from '../utils/logger.js';
 import { fusoDoDono } from '../core/fuso.js';
+import { protegerInteracao } from '../discord/interacaoVencida.js';
 
 // Títulos, artistas e descrições vêm de sites externos: nunca marcam ninguém.
 const NO_MENTIONS = { parse: [] };
@@ -407,10 +408,14 @@ function getHelpRegrasPages(regrasAnswer) {
     }];
 }
 
-export default {
+const evento = {
     name: 'interactionCreate',
     once: false,
+    // Interação vencida (10062/40060) em qualquer caminho: aviso com contagem e um recado, nunca "Erro grave" (discord/interacaoVencida.js).
     async execute(interaction, client) {
+        return protegerInteracao(interaction, () => evento.tratar(interaction, client));
+    },
+    async tratar(interaction, client) {
         // Usar um comando é "outro assunto": encerra um "apagar tudo" que esperava confirmação.
         if (interaction.isChatInputCommand?.()) clearForgetAllPending(interaction.user.id);
         if (interaction.guildId) {
@@ -1127,3 +1132,5 @@ export default {
         }
     },
 };
+
+export default evento;

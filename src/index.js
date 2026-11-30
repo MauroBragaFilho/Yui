@@ -21,6 +21,7 @@ import path from 'node:path';
 import { startGatewayServer } from './gateway/index.js';
 import { applyAiSettings } from './core/aiSettings.js';
 import { isChromeProfileCleanupError } from './utils/chromeProfile.js';
+import { contarInteracaoVencida } from './discord/interacaoVencida.js';
 import { alertOwner, configureAlerts, crashAlertKey, describeReason, firstProjectFrame, formatCrashDetail, isExpiredInteractionError, isHarmlessNetworkCrash, sendOwnerMessage } from './core/alerts.js';
 import { criarAgrupador, iniciarResumoAgrupado } from './core/avisos/agrupar.js';
 import { criarFiltroDeAvisos, criarFiltroRemoto, definirFiltroDoProcesso, iniciarDescarga } from './core/avisos/fila.js';
@@ -433,7 +434,8 @@ function logHarmlessNetworkCrash(reason) {
 // Interação vencida (o comando chegou depois dos 3 s do Discord, ou já tinha resposta): aviso no log com a origem, sem DM de "Erro grave".
 function logExpiredInteraction(reason) {
   const origem = firstProjectFrame(reason.stack) || 'sem origem em src/';
-  logger.warn(`[Discord] Interação vencida (${reason.code}): o comando chegou depois do prazo de 3 s do Discord ou já tinha resposta. Origem: ${origem}.`);
+  const n = contarInteracaoVencida();
+  logger.warn(`[Discord] Interação vencida (${reason.code}): o comando chegou depois do prazo de 3 s do Discord ou já tinha resposta. Origem: ${origem}. Contagem: ${n.hora} nesta hora, ${n.dia} hoje (UTC).`);
 }
 
 process.on('unhandledRejection', (reason) => {

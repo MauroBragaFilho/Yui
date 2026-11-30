@@ -193,6 +193,7 @@ npm run test:longreplylimits # respostas longas: plano B de envio, aviso do que 
 npm run test:dbatomic     # gravação atômica dos bancos (.db), inclusive com processos mortos no meio da gravação
 npm run test:http413      # API e Gateway: corpo grande responde 413 em vez de ECONNRESET
 npm run test:textinputs   # entradas de texto: anexos .txt/.md/.log, limite do /yui, texto livre do prefixo, trava por pessoa (leva ~25 s)
+npm run test:interacaovencida   # interação vencida (10062/40060) em qualquer comando: aviso com contagem, um recado por canal, sem "Erro grave"
 npm run test:embedpanels  # painéis e listas (seguindo, fila do rádio, ferramentas MCP, ajuda, memória) dentro dos limites do Discord
 npm run test:embedpublish # publicações (notícias, diário, semanal), banimentos e consultas: um item ruim não derruba o lote
 npm run test:audiofit     # MP3 acima do limite de anexo: recompressão, tags de origem, Modo Rádio intacto
@@ -311,6 +312,7 @@ node tests/test-weekly-combined-embed.js   # composição de todas as páginas
 | `test:dbatomic` | 14 | Gravação em temporário e rename, falha antes do rename sem tocar o `.db`, `EPERM` passageiro, plano B, limpeza de sobras, 6 processos mortos em instantes aleatórios com `integrity_check` |
 | `test:http413` | 21 | API (64 KB) e Gateway (2 MB): 413 com e sem `Content-Length`, keep-alive, `Connection: close`, HTTP/1.0, cliente que desiste no meio |
 | `test:textinputs` | 66 | Anexos `.txt`/`.md`/`.log` (host do CDN, sem redirecionamento, cerco de dado não confiável, sem ferramentas, recusa de fila antes do download, resposta fixa a cada 30 s), limite do `/yui`, texto livre do `+yui perguntar`, uma resposta por pessoa, prefixo de comando e ban, adaptador do prefixo (conversa sensível do dono, `+yui musica` sem erro interno), teto de 9000 do contexto |
+| `test:interacaovencida` | 10 | 10062/40060 em qualquer caminho de interação: `protegerInteracao` engole e conta, um recado por canal a cada 5 min, outros erros sobem, contagem por hora e dia, cérebro ignora |
 | `test:embedpanels` | 62 | Lista de seguindo em várias mensagens, janela da fila do rádio, painel MCP e ajuda com mais de 25 itens, memória sem cortar linha, painel de configuração (o `config.json` aposentado no item 6 das lacunas do painel), ecos de busca, menções do rádio limitadas a quem pediu |
 | `test:embedpublish` | 57 | Notícias, diário e semanal com item ruim, versão mínima, 3ª falha seguida do semanal, motivo de ban, lista de bans, ecos de entrada, `os` do Steam |
 | `test:audiofit` | 37 | Recompressão a 192, 128 e 96 kbps, prazo e semáforo do ffmpeg, Modo Rádio intacto, `YUI_AUDIO_REENCODE=false`, tags de URL, comentário, sinopse e ID do vídeo tiradas, mensagens sem citar a origem |
