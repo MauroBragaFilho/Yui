@@ -1,0 +1,188 @@
+// Letras de música pelo LRCLIB (https://lrclib.net), a API pública e gratuita que o app Braga Music também usa. Sem chave nenhuma.
+//
+// Regras:
+//  - o cliente se identifica (o LRCLIB recusa quem vem sem User-Agent próprio) e NUNCA manda e-mail, chave ou dado de quem pediu: só o texto da busca;
+//  - a busca é por texto livre (GET /api/search?q=) e o CÓDIGO escolhe o melhor resultado: o artista e o título têm de bater com o pedido; entre os que batem,
+//    vence o que tem letra em texto (plainLyrics). A letra com tempos (syncedLyrics, formato LRC) nunca é usada;
+//  - prazo de 8 s por busca; erro de rede, prazo, resposta que não é JSON e status 5xx/429 = "indisponivel" (nunca vai para o cache);
+//  - cache em memória (só neste processo): até 100 músicas por 24 h e os "não achei" por 1 h;
+//  - `fetch` injetável (os testes nunca chamam o LRCLIB de verdade).
+// A letra é conteúdo de terceiros mostrado como DADO: nada daqui vira ordem para a Yui nem vai a um modelo de IA.
+
+export const LRCLIB_BASE = 'https://lrclib.net';
+export const USER_AGENT = 'Yui/1.0 (assistente pessoal; +https://github.com/MauroBragaFilho)';
+export const PRAZO_MS = 8000;
+export const CACHE_MAX = 100;
+export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const NAO_ACHEI_TTL_MS = 60 * 60 * 1000;
+export const NAO_ACHEI_MAX = 200;
+export const BUSCA_MAX_CHARS = 120;
+export const LETRA_MAX_CHARS = 12000;
+const MAX_RESULTADOS = 25;
+
+/** Sem acento, minúsculo, sem apóstrofo (Letter's = Letters) e só letras e números separados por espaço. */
+export function normalizar(s) {
+  return String(s ?? '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/['’‘`´]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+const tokens = (s) => normalizar(s).split(' ').filter(Boolean);
+// "Letters to You (Remastered 2020)" e "Nome [Live]": o que vem entre parênteses ou colchetes não conta para saber se é a música pedida.
+const tokensDoTitulo = (s) => tokens(String(s ?? '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' '));
+// Palavras que não decidem nada na comparação (artigos e "feat").
+const SEM_PESO = new Set(['a', 'o', 'as', 'os', 'de', 'da', 'do', 'the', 'feat', 'ft', 'featuring', 'com', 'e', 'and', 'ao', 'um', 'uma']);
+const uteis = (ts) => { const u = ts.filter((t) => !SEM_PESO.has(t)); return u.length ? u : ts; };
+
+/** Quanto do conjunto `alvo` aparece em `fonte` (0 a 1). */
+function cobertura(alvo, fonte) {
+  if (!alvo.length) return 0;
+  const f = new Set(fonte);
+  let n = 0;
+  for (const t of alvo) if (f.has(t)) n += 1;
+  return n / alvo.length;
+}
+
+const temLetra = (r) => typeof r?.plainLyrics === 'string' && r.plainLyrics.trim().length > 0;
+
+/**
+ * Pontua um resultado do LRCLIB para o pedido (0 a 4). Mede (a) quanto do pedido aparece no artista + título + álbum, (b) quanto do TÍTULO do resultado está no
+ * pedido e (c) quanto do artista. Sem o título dentro do pedido, não serve (evita a "Letter" quando se pediu "Letters to You").
+ */
+export function pontuar(r, pedido) {
+  const q = uteis(tokens(pedido));
+  const titulo = uteis(tokensDoTitulo(r?.trackName ?? r?.name));
+  const artista = uteis(tokens(r?.artistName));
+  const album = tokens(r?.albumName);
+  if (!q.length || !titulo.length) return { pontos: 0, titulo: 0, cobertura: 0, extras: 0 };
+  const tudo = [...titulo, ...artista, ...album];
+  const cob = cobertura(q, tudo);
+  const frTitulo = cobertura(titulo, q);
+  const frArtista = artista.length ? cobertura(artista, q) : 0;
+  // o que a pessoa escreveu além do título (o artista) tem de aparecer no artista ou no álbum do resultado: "Outro - Letters to You" não vira a música da Finch
+  const sobras = q.filter((t) => !titulo.includes(t));
+  const extras = sobras.length ? cobertura(sobras, [...artista, ...album]) : 1;
+  return { pontos: cob * 2 + frTitulo + frArtista * 0.5 + (cob === 1 ? 0.5 : 0), titulo: frTitulo, cobertura: cob, extras };
+}
+
+/**
+ * Escolhe o melhor resultado. Passa só quem tem (quase) o título inteiro no pedido e, se a pessoa escreveu o artista, ele bate com o do resultado; entre os que passam, vence quem tem
+ * letra em texto, depois a maior pontuação (empate: o primeiro, na ordem do LRCLIB). Sem letra em nenhum, um instrumental
+ * que bate vale ("é instrumental"). Devolve null quando nada serve.
+ */
+export function escolherMelhor(resultados, pedido) {
+  const lista = (Array.isArray(resultados) ? resultados : []).filter((r) => r && typeof r === 'object').slice(0, MAX_RESULTADOS);
+  const candidatos = [];
+  lista.forEach((r, i) => {
+    const p = pontuar(r, pedido);
+    if (p.titulo >= 0.75 && p.extras >= 0.5) candidatos.push({ r, p: p.pontos, i });
+  });
+  if (!candidatos.length) return null;
+  const rank = (c) => (temLetra(c.r) && c.r.instrumental !== true ? 2 : (c.r.instrumental === true ? 1 : 0));
+  candidatos.sort((a, b) => rank(b) - rank(a) || b.p - a.p || a.i - b.i);
+  const melhor = candidatos[0];
+  if (rank(melhor) === 0) return null; // bateu, mas sem letra e sem ser instrumental: não há o que mostrar
+  return melhor.r;
+}
+
+const limpar = (s, max) => String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === '\n' ? '\n' : ' ')).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
+const umaLinha = (s, max) => String(s ?? '').replace(/[\p{Cc}\p{Cf}`*_~|<>@]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** O texto da letra em linhas (sem os tempos do LRC, sem caracteres de controle), cortado no teto. */
+export function letraEmTexto(r) {
+  const texto = limpar(String(r?.plainLyrics ?? '').replace(/\r\n?/g, '\n'), LETRA_MAX_CHARS + 1);
+  return texto.length > LETRA_MAX_CHARS ? `${texto.slice(0, LETRA_MAX_CHARS).replace(/\s+\S*$/, '')}\n[...]` : texto;
+}
+
+/**
+ * O cliente do LRCLIB, com cache próprio.
+ * @param {{ fetchImpl?: typeof fetch, agora?: () => number, base?: string, prazoMs?: number, cacheMax?: number, ttlMs?: number, naoAcheiTtlMs?: number }} [o]
+ */
+export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(), base = LRCLIB_BASE, prazoMs = PRAZO_MS, cacheMax = CACHE_MAX, ttlMs = CACHE_TTL_MS, naoAcheiTtlMs = NAO_ACHEI_TTL_MS } = {}) {
+  const achadas = new Map(); // chave -> { em, valor }
+  const naoAchadas = new Map(); // chave -> { em }
+  const f = () => fetchImpl ?? globalThis.fetch;
+  const chaveDe = (q) => normalizar(q);
+
+  function guardar(mapa, chave, valor, max) {
+    mapa.delete(chave);
+    mapa.set(chave, valor);
+    while (mapa.size > max) mapa.delete(mapa.keys().next().value);
+  }
+
+  async function pedir(q) {
+    const ctl = new AbortController();
+    let timer;
+    const prazo = new Promise((_, rej) => { timer = setTimeout(() => { ctl.abort(); rej(Object.assign(new Error('prazo'), { code: 'PRAZO' })); }, prazoMs); });
+    try {
+      const url = `${base}/api/search?q=${encodeURIComponent(q)}`;
+      const res = await Promise.race([
+        f()(url, { method: 'GET', headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: ctl.signal }),
+        prazo,
+      ]);
+      if (!res || typeof res.status !== 'number') return { estado: 'indisponivel' };
+      if (res.status === 404) return { estado: 'ok', dados: [] };
+      if (!res.ok) return { estado: 'indisponivel' };
+      const dados = await Promise.race([res.json(), prazo]);
+      if (!Array.isArray(dados)) return { estado: 'indisponivel' };
+      return { estado: 'ok', dados };
+    } catch {
+      return { estado: 'indisponivel' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    /**
+     * Busca a letra de UMA música pelo texto livre do pedido ("Finch - Letter's to You", "Letters to You").
+     * @returns {Promise<{ ok: true, artista: string, musica: string, album: string, letra: string, instrumental: boolean } | { ok: false, motivo: 'nao-achei'|'indisponivel' }>}
+     */
+    async buscar(texto) {
+      const q = String(texto ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, BUSCA_MAX_CHARS);
+      const chave = chaveDe(q);
+      if (!chave) return { ok: false, motivo: 'nao-achei' };
+      const t = agora();
+      const a = achadas.get(chave);
+      if (a && t - a.em <= ttlMs) return { ...a.valor };
+      if (a) achadas.delete(chave);
+      const n = naoAchadas.get(chave);
+      if (n && t - n.em <= naoAcheiTtlMs) return { ok: false, motivo: 'nao-achei' };
+      if (n) naoAchadas.delete(chave);
+
+      const r = await pedir(q);
+      if (r.estado !== 'ok') return { ok: false, motivo: 'indisponivel' };
+      const melhor = escolherMelhor(r.dados, q);
+      if (!melhor) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
+      const instrumental = melhor.instrumental === true;
+      const valor = {
+        ok: true,
+        artista: umaLinha(melhor.artistName, 120),
+        musica: umaLinha(melhor.trackName ?? melhor.name, 160),
+        album: umaLinha(melhor.albumName, 160),
+        letra: instrumental ? '' : letraEmTexto(melhor),
+        instrumental,
+      };
+      if (!valor.instrumental && !valor.letra) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
+      guardar(achadas, chave, { em: agora(), valor }, cacheMax);
+      return { ...valor };
+    },
+    /** Só para teste e diagnóstico: quantas músicas e quantos "não achei" estão guardados. */
+    tamanhoDoCache: () => ({ achadas: achadas.size, naoAchadas: naoAchadas.size }),
+    limparCache() { achadas.clear(); naoAchadas.clear(); },
+  };
+}
+
+let padrao = null;
+/** O cliente do processo (cache compartilhado entre Discord, app e Desktop do MESMO processo). `fetchImpl` só nos testes. */
+export function clienteLrclibDoProcesso(deps = null) {
+  if (deps?.cliente) return deps.cliente;
+  if (deps?.fetchImpl) return criarClienteLrclib({ fetchImpl: deps.fetchImpl, agora: deps.agora });
+  padrao ??= criarClienteLrclib();
+  return padrao;
+}
+/** Só para teste. */
+export const esquecerClienteDoProcesso = () => { padrao = null; };

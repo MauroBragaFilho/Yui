@@ -30,6 +30,7 @@ export const ROTULOS_DE_VALORES: Readonly<Record<string, Readonly<Record<string,
   YUI_AUTOMOD_AI_BAN: { review: 'A IA sugere e você decide', auto: 'A IA bane sozinha' },
   YUI_AUTOMOD_MODO_PADRAO: ROTULOS_DO_AUTOMOD,
   YUI_PESQUISA_POR_INTENCAO: { off: 'Nunca', servidor: 'Só nos servidores', dono: 'Nos servidores e na sua DM' },
+  YUI_LETRAS: { ativo: 'Ativo', off: 'Desligado' },
 });
 
 /** Como um valor de um ajuste aparece: a tradução, se houver; senão o próprio valor. */

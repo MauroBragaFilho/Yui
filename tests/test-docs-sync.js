@@ -76,6 +76,8 @@ const NEW_VARS = [
   ['YUI_HISTORICO_DIAS', '7'],
   // a imagem no Chat do app (lacunas do painel, item 11; desligada por padrão)
   ['YUI_APP_IMAGEM', 'false'],
+  // as letras de música por conversa (LRCLIB; ligadas por padrão)
+  ['YUI_LETRAS', 'ativo'],
   // reautorizar o Google pelo painel (lacunas do painel, item 14; desligada por padrão)
   ['YUI_GOOGLE_REAUTORIZAR_PAINEL', 'false'],
   // as conversas por conversa do Yui Desktop e do celular (30/11)

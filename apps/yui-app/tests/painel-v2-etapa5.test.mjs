@@ -10,15 +10,15 @@ import { ajustesDoGrupo, ajustesDoNivel, buscarAjustes, escolherConfig, gruposDo
 const raiz = path.resolve(import.meta.dirname, '..');
 const ler = (rel) => fs.readFileSync(path.join(raiz, rel), 'utf8').replace(/\r\n/g, '\n');
 
-// O catálogo real do servidor (os 140 ajustes): a classificação tem que cobrir todos, hoje e quando alguém acrescentar um.
+// O catálogo real do servidor (os 141 ajustes): a classificação tem que cobrir todos, hoje e quando alguém acrescentar um.
 const { CATALOGO } = await import(pathToFileURL(path.resolve(raiz, '..', '..', 'src', 'core', 'painelConfig.js')).href);
 const itens = CATALOGO.map((i) => ({ chave: i.chave, rotulo: i.rotulo, grupo: i.grupo, tipo: i.tipo, descricao: i.descricao ?? '', secreto: i.tipo === 'segredo', confirmar: i.confirmar ?? undefined, padrao: i.padrao }));
 
-test('o catálogo tem 140 ajustes e cada um cai em exatamente um dos três níveis', () => {
-  assert.equal(itens.length, 140);
+test('o catálogo tem 141 ajustes e cada um cai em exatamente um dos três níveis', () => {
+  assert.equal(itens.length, 141);
   const porNivel = { 1: 0, 2: 0, 3: 0 };
   for (const i of itens) { const n = nivelDoAjuste(i); assert.ok([1, 2, 3].includes(n), i.chave); porNivel[n] += 1; }
-  assert.equal(porNivel[1] + porNivel[2] + porNivel[3], 140);
+  assert.equal(porNivel[1] + porNivel[2] + porNivel[3], 141);
   // cada nível tem conteúdo de verdade (nenhum fica vazio nem engole tudo)
   for (const n of [1, 2, 3]) assert.ok(porNivel[n] >= 20 && porNivel[n] <= 70, `nível ${n} com ${porNivel[n]}`);
   assert.deepEqual(NIVEIS.map((n) => n.rotulo), ['Do dia a dia', 'Avançado', 'Técnico']);
@@ -52,7 +52,7 @@ test('grupos por nível, com contagem; Geral aparece como "Região e fontes" sem
   assert.ok(gruposDoNivel(itens, 1).some((g) => g.grupo === 'Geral'), 'a chave interna continua Geral (o filtro e os atalhos usam ela)');
 });
 
-test('só o grupo escolhido é desenhado: dezenas de ajustes, nunca os 140', () => {
+test('só o grupo escolhido é desenhado: dezenas de ajustes, nunca os 141', () => {
   let maior = 0;
   for (const n of [1, 2, 3]) for (const g of gruposDoNivel(itens, n)) maior = Math.max(maior, ajustesDoGrupo(itens, n, g.grupo).length);
   assert.ok(maior > 0 && maior < 40, `o maior grupo de um nível tem ${maior} cartões (eram 140 de uma vez)`);

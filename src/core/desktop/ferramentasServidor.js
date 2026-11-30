@@ -24,6 +24,8 @@ import { executorDoGoogle, procurarTarefa, TEXTO_SEM_ESCOPO } from '../../integr
 import { googleDoProcesso } from '../../integrations/google/index.js';
 import { vinculoDaChamada } from '../orquestracao/desktopAprovacao.js';
 import { imagensDoApp } from '../imagemDoApp.js';
+import { clienteLrclibDoProcesso } from '../letras/lrclib.js';
+import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letras/servico.js';
 import { cortarEmBytes, MAX_RESULTADO_BYTES } from './agente.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
@@ -198,6 +200,19 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         const memoria = deps.memoria ?? (await import('../memory/facade.js'));
         const achadas = (await memoria.recall(ctx, busca, { limit: 8 })).filter((m) => m && m.estado !== 'arquivado');
         return achadas.length ? achadas.map((m) => `- [${m.type}] ${semControle(m.content, 400)}`).join('\n') : 'Nada encontrado na memória.';
+      },
+    },
+    {
+      id: 'letra_buscar', descricao: `${DESC}Busca a LETRA de uma música no LRCLIB (artista, música, álbum e a letra em texto). Somente leitura, sem aprovação. USE ESTA FERRAMENTA para pedidos de letra em vez de abrir sites de letras (Genius, Letras.mus.br e parecidos): a leitura dessas páginas não funciona. "busca" é o que o dono escreveu (ex.: "Artista - Música"); "artista" e "musica" são opcionais e deixam a busca mais exata. Mostre a letra inteira ao dono, com a fonte (LRCLIB). Se a música for instrumental ou não for achada, a própria ferramenta diz.`,
+      props: { busca: { type: 'string', maxLength: 120, description: 'artista e música como o dono escreveu, ex.: "Artista - Música"' }, artista: { type: 'string', maxLength: 80, description: 'nome do artista (opcional)' }, musica: { type: 'string', maxLength: 80, description: 'nome da música (opcional)' } }, required: ['busca'],
+      acao: 'chat.read', legado: 'allow', disponivel: () => letrasLigado(env),
+      async executar({ busca, artista, musica }, ctx) {
+        const q = artista && musica ? `${semControle(artista, 80)} - ${semControle(musica, 80)}` : semControle(busca, 120);
+        if (!q) throw falha('Diga a música em "busca".');
+        const r = await clienteLrclibDoProcesso(deps.letras ?? null).buscar(q);
+        const out = respostaDoResultado(r, { markdown: false });
+        auditarPedidoDeLetra(ctx, { resultado: out.tipo, canal: 'desktop', chars: out.chars }, deps.auditoriaDaLetra);
+        return out.texto;
       },
     },
     {

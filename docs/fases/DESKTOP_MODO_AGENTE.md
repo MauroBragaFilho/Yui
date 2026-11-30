@@ -82,6 +82,7 @@ Decisão do dono (Braga, 30/11/2026, "Ligo as ferramentas do servidor no chat do
 | `yui_pesquisa_web` | pesquisa na web (títulos e links), a mesma da pesquisa privada | `plan.web_search` (AUTO) |
 | `yui_listas_ler` | lê as listas salvas do dono | `plan.lists_read` (AUTO) |
 | `yui_bds_buscar`, `yui_bds_listar`, `yui_bds_recentes`, `yui_bds_status` | a biblioteca BDS (só leitura; só com YUI_BDS_URL) | `bds.read` (AUTO) |
+| `yui_letra_buscar` (`busca`, opcionais `artista` e `musica`) | busca a LETRA de uma música no LRCLIB (só leitura, sem chave; só com `YUI_LETRAS` ativo, que é o padrão). A descrição manda usar esta ferramenta em vez de abrir sites de letras (a leitura deles não funciona). A auditoria (`letra.pedido`) leva só o resultado e o tamanho, nunca a letra | `chat.read` (AUTO) |
 | `yui_imagem_gerar` | gera uma imagem (só com YUI_APP_IMAGEM e o gerador registrado) | `chat.generate_image` (AUTO) |
 | `yui_google_agenda_criar`, `yui_google_tarefas_criar`, `yui_google_tarefas_concluir` | escrevem no Google (só com YUI_GOOGLE e YUI_GOOGLE_ESCRITA=ativo e o escopo de escrita) | `google.write` (**ASK, sempre com a aprovação do dono**) |
 Cada uma só aparece quando está disponível AGORA (chaves ligadas, memória ligada etc.).

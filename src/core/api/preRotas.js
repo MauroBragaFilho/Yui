@@ -3,6 +3,7 @@
 //  - listas, lembretes/resumo do dia e memória por conversa, chave YUI_APP_COMANDOS: as MESMAS funções da DM do Discord.
 //  - comandos da live do YouTube, chave YUI_YOUTUBE_LIVE (adaptadores/youtube/pedido.js);
 //  - imagem por conversa (preRotaDeImagem, abaixo), chave YUI_APP_IMAGEM: a Porta I do Discord; esta vale para quem a política permite, não só o dono.
+//  - letra de música por conversa (preRotaDeLetra, abaixo), chave YUI_LETRAS (padrão ativo): "qual a letra de X" busca no LRCLIB pelo código; vale para qualquer pessoa autenticada.
 // As chaves nascem desligadas e (menos a imagem) só valem para o DONO na memória pessoal. A resposta daqui não entra no histórico, no fio
 // compartilhado nem na captura automática de memória; a auditoria leva só o tipo e o tamanho, nunca o texto.
 import * as memoryStore from '../memory/store.js';
@@ -26,6 +27,7 @@ import { POLICY_STATES } from '../permissions.js';
 import { logger as defaultLogger } from '../../utils/logger.js';
 import { modoFaseD } from '../orquestracao/modoFaseD.js';
 import { aparelhosDoDesktop } from '../desktop/aparelhos.js';
+import { resolverPedidoDeLetra, auditarPedidoDeLetra } from '../letras/servico.js';
 
 export const FALHA_LEMBRETES = 'Não consegui mexer nos lembretes agora. Confira com "meus lembretes" e tente de novo daqui a pouco.';
 export const FALHA_LISTAS = 'Não consegui mexer nas listas agora. Confira a lista e tente de novo daqui a pouco.';
@@ -156,4 +158,22 @@ export async function preRotaDeImagem({ ctx, message, origin }, { env = process.
   const r = await imagens.gerar({ ctx, prompt: pedido.vague ? pickCreativePrompt(rnd) : pedido.subject, via: 'prerota', origin });
   if (r.kind === 'imagem.negada' && (r.decisao === POLICY_STATES.ASK || r.decisao === POLICY_STATES.CRITICAL)) return null;
   return { kind: r.kind, reply: r.texto, ...(r.imagem ? { imagem: r.imagem } : {}), ...(r.limite ? { limiteImagem: { minutos: r.limite.minutos } } : {}) };
+}
+
+/**
+ * Letra de música por conversa (a Porta de letras do Discord, no chat do app): "qual a letra de X", "me manda a letra da música X". O CÓDIGO reconhece a frase
+ * (só a fala literal da pessoa) e busca no LRCLIB; devolve a letra inteira (o app é conversa privada), o "não achei" ou o "fora do ar". YUI_LETRAS=off desliga.
+ * Nunca lança: qualquer falha segue o fluxo normal. A auditoria leva só o resultado e o tamanho, nunca a letra nem o nome da música.
+ * @returns {Promise<null | { kind: string, reply: string }>}
+ */
+export async function preRotaDeLetra({ ctx, message }, { env = process.env, cliente = null, fetchImpl = null, audit = undefined } = {}) {
+  try {
+    if (!ctx?.userId) return null;
+    const r = await resolverPedidoDeLetra({ texto: message, env, markdown: false, contexto: { direct: true } }, { cliente, fetchImpl });
+    if (!r.handled) return null;
+    auditarPedidoDeLetra(ctx, { resultado: r.tipo, canal: 'app', chars: r.chars }, audit);
+    return { kind: `letra.${r.tipo}`, reply: r.texto };
+  } catch {
+    return null;
+  }
 }

@@ -126,7 +126,7 @@ await test('a lista: as yui_* do servidor entram junto das do app, com descriç�
   assert.deepEqual(nomesDe(vistas).filter((n) => !n.startsWith('yui_')), ['Read', 'Bash']);
   assert.deepEqual(yuiDe(vistas).sort(), [
     'yui_agenda_ler', 'yui_bds_buscar', 'yui_bds_listar', 'yui_bds_recentes', 'yui_bds_status', 'yui_google_agenda_criar', 'yui_google_tarefas_concluir', 'yui_google_tarefas_criar',
-    'yui_lembretes_adiar', 'yui_lembretes_apagar', 'yui_lembretes_criar', 'yui_lembretes_listar', 'yui_listas_ler', 'yui_memoria_buscar', 'yui_pesquisa_web', 'yui_tarefas_ler',
+    'yui_lembretes_adiar', 'yui_lembretes_apagar', 'yui_lembretes_criar', 'yui_lembretes_listar', 'yui_letra_buscar', 'yui_listas_ler', 'yui_memoria_buscar', 'yui_pesquisa_web', 'yui_tarefas_ler',
   ]);
   for (const t of vistas.filter((x) => x.function.name.startsWith('yui_'))) {
     assert.match(t.function.description, /^Roda na Yui \(no servidor\), NÃO no PC do dono\./);

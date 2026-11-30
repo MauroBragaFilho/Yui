@@ -34,6 +34,7 @@ import { isOwnerId } from '../core/permissions.js';
 // Lista de mods (Minecraft): o CÓDIGO procura cada nome no Modrinth e monta a lista com os links (Porta M, antes da Porta A).
 import { routeModList } from './modListResolver.js';
 import { routeLibrary } from './libraryIntent.js';
+import { rotearLetraDoDiscord } from './letrasHandler.js';
 import { routeLists } from './listAssistant.js';
 import { planosLigados, pedidoDePlano } from '../core/planos/pedido.js';
 import { portaDePlanos } from '../core/planos/porta.js';
@@ -2877,6 +2878,25 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 logger.info(formatDeliveryLog({
                     chars: libRouted.text.length, parts: libDelivery.parts, sentParts: libDelivery.sentParts, mode: libDelivery.mode, ok: libDelivery.ok,
                     channelKind: guildId ? 'servidor' : 'DM', durationMs: Date.now() - startTime, deliveryMs: libDelivery.durationMs
+                }));
+                return;
+            }
+        }
+        // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
+        // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.
+        // Servidor: a letra nunca vai para o canal (vai na DM de quem pediu e o canal só avisa). "Toca a música X" e o rádio não passam por aqui (não têm a palavra "letra").
+        if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
+            const letraRouted = await rotearLetraDoDiscord({
+                text: ownQuestion, guildId: options.guildId || guildId, author: interaction?.author ?? interaction?.user ?? null, ctx: coreCtx,
+                direct: directToYui, voice: isVoice, radioMode: options.radioMode === true, disableTools: options.disableTools === true,
+                thirdPartyPrompt: options.thirdPartyPrompt === true, hasAttachment: typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0
+            });
+            if (letraRouted.handled) {
+                await unifiedReply(letraRouted.text);
+                const letraDelivery = unifiedReply.lastDelivery || { ok: false, mode: 'failed', parts: 1, sentParts: 0, durationMs: 0 };
+                logger.info(formatDeliveryLog({
+                    chars: letraRouted.text.length, parts: letraDelivery.parts, sentParts: letraDelivery.sentParts, mode: letraDelivery.mode, ok: letraDelivery.ok,
+                    channelKind: guildId ? 'servidor' : 'DM', durationMs: Date.now() - startTime, deliveryMs: letraDelivery.durationMs
                 }));
                 return;
             }

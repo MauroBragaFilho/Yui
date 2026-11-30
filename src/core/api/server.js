@@ -24,7 +24,7 @@ import { ehRotaDoPainel, resolverRotaDoPainel } from '../desktop/painelApi.js';
 import { createBdsProxy, BdsProxyError, JSON_ROUTES as BDS_JSON_ROUTES, LINK_TTL_MS } from './bds.js';
 import { perfilDoApp } from './perfilDoApp.js';
 import { fioCompartilhado } from './historicoCompartilhado.js';
-import { preRotaDoApp, preRotaDeImagem } from './preRotas.js';
+import { preRotaDoApp, preRotaDeImagem, preRotaDeLetra } from './preRotas.js';
 import { imagensDoApp, FERRAMENTA_DE_IMAGEM } from '../imagemDoApp.js';
 import { descartarContinuidade } from '../continuidade.js';
 import { forgetUserContext } from '../context/contextStore.js';
@@ -262,12 +262,13 @@ export function createApiServer({
   const histories = new Map();  // userId -> [{role, content}]
 
   /**
-   * Pré-rotas por código do chat (preRotas.js): as do dono e, depois, a da imagem (lacunas do painel, item 11). A auditoria leva só o tipo e o tamanho.
+   * Pré-rotas por código do chat (preRotas.js): as do dono e, depois, a da imagem (lacunas do painel, item 11) e a da letra de música (YUI_LETRAS). A auditoria leva só o tipo e o tamanho.
    * `origin`: LOCAL_PC ou REMOTE (isLocalRequest), para o motor de políticas da imagem.
    */
   async function preRota(ctx, message, origin) {
     const pre = (await preRotaDoApp({ ctx, message, histories }, { aoMudar: lembretesMudaram, aoApagarMemoria }))
-      ?? (await preRotaDeImagem({ ctx, message, origin }));
+      ?? (await preRotaDeImagem({ ctx, message, origin }))
+      ?? (await preRotaDeLetra({ ctx, message }));
     if (pre) audit('api.prerota', ctx, { kind: pre.kind, chars: message.length });
     return pre;
   }

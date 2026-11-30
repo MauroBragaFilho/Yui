@@ -40,7 +40,7 @@ type AjusteDeNivel = { chave: string; rotulo: string; grupo: string; tipo: strin
 
 /** Ajustes que a regra por tipo não acerta: do dia a dia (texto ou opção que a pessoa realmente escolhe). */
 const NIVEL_1 = new Set([
-  'YUI_FUSO', 'YUI_CLIMA_CIDADE_PADRAO', 'YUI_SILENCIO', 'YUI_AUTOMOD_AI_BAN', 'YUI_AUTOMOD_MODO_PADRAO', 'YUI_GOOGLE_ESCRITA', 'YUI_PESQUISA_POR_INTENCAO',
+  'YUI_FUSO', 'YUI_CLIMA_CIDADE_PADRAO', 'YUI_SILENCIO', 'YUI_AUTOMOD_AI_BAN', 'YUI_AUTOMOD_MODO_PADRAO', 'YUI_GOOGLE_ESCRITA', 'YUI_PESQUISA_POR_INTENCAO', 'YUI_LETRAS',
   // Voz: só os quatro liga/desliga (os demais são limites e ajustes finos)
   'YUI_TTS_OMNIROUTE', 'YUI_TTS_CLOUD', 'YUI_TTS_ENABLED', 'YUI_TTS_BARGE_IN',
 ]);
