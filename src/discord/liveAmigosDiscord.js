@@ -123,6 +123,10 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
   });
   definirPortaLiveAmigos(servico);
   definirServicoLiveAmigos(servico);
+  // Entrada automática por moderação (plano §13): a verificação só é montada aqui; com YUI_LIVE_ENTRADA_AUTO desligada ela não faz nada.
+  const { criarEntradaAutoPadrao } = await import('../core/liveAmigos/entradaAuto.js');
+  const entradaAuto = criarEntradaAutoPadrao({ env, logger, orcamento, registro: () => servico.registroDeCanais() });
+  servico.definirEntradaAuto(entradaAuto);
   const timers = [];
   if (agendar) {
     const rodar = (fn) => fn().catch((err) => logger.warn?.(`[LiveAmigos] rotina falhou (${semIds(err?.code ?? 'erro')})`));
@@ -131,7 +135,7 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
     for (const t of timers) t.unref?.();
   }
   void servico.sincronizarCanais({ forcar: true }).catch(() => {}); // a lista inicial (vazia sem amigos ou com o interruptor desligado)
-  return { servico, orcamento, parar: () => { for (const t of timers) clearInterval(t); try { orcamento.fechar(); } catch { /* */ } definirCanaisInternos([]); definirOrcamento(null); definirPortaLiveAmigos(null); definirServicoLiveAmigos(null); } };
+  return { servico, orcamento, entradaAuto, parar: () => { for (const t of timers) clearInterval(t); try { entradaAuto.parar(); } catch { /* */ } try { orcamento.fechar(); } catch { /* */ } definirCanaisInternos([]); definirOrcamento(null); definirPortaLiveAmigos(null); definirServicoLiveAmigos(null); } };
 }
 
 /**

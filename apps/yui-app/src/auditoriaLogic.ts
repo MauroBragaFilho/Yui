@@ -144,6 +144,7 @@ const EXATOS: Record<string, Vista> = {
   'live_amigos.canal_perfil': v('Perfil do canal da live mudado', 'live_tv'),
   'live_amigos.canal_moderacao': v('Moderação do canal da live verificada', 'live_tv'),
   'live_amigos.canal_negado': v('Pedido sobre canal da live negado', 'lock', 'bad'),
+  'live_amigos.moderacao_fim': v('Verificação de moderação numa live encerrada', 'live_tv'),
   'live_amigos.acessar_dados': v('Amigo da live viu os próprios dados guardados', 'live_tv'),
   // Revisão da Liz (28/11/2026): os oito eventos de consentimento e exclusão. Só códigos: nunca o texto dos termos, mensagens privadas ou preferências.
   // Os nomes live_amigos.consentir, .retirar_consentimento e .mudar_perfil seguem aqui para ler as linhas antigas da auditoria.

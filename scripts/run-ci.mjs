@@ -59,6 +59,8 @@ export const SUITES = [
   'test:liveamigosia',
   // Entrada automática por moderação (30/11), passos 2 e 3: o registro de canais autorizados (frases do dono, painel, app), a exclusão que tira do orçamento e do avisador, e a descoberta pelo registro.
   'test:livecanais',
+  // Entrada automática por moderação (30/11), passo 4: a verificação de moderação (marca da própria conta, prazo, reconexão, perda, 403, 4 h, cota; nada à Groq nem ao chat, nada do chat guardado).
+  'test:liveverificacao',
   // Yui Desktop (prova de conceito): POST /v1/desktop/autorizar (o PI propõe, a Yui decide): projetos permitidos, segredos, pasta da Yui, bash de inspeção, só o dono, off = 404, falha = deny.
   'test:desktopautorizar',
   // Yui Desktop v1 (S1): aparelho e token (pareamento por DM com código, token de dispositivo de 15 min, renovação que gira e reuso que revoga, escopo só em /v1/desktop/*, aparelhos pela API e pela DM).

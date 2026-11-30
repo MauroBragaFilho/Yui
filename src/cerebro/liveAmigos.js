@@ -5,6 +5,7 @@ import { criarServicoLiveAmigos, liveAmigosLigado } from '../core/liveAmigos/ser
 import { definirOrcamento, definirServicoLiveAmigos } from '../core/liveAmigos/porta.js';
 import { criarOrcamento } from '../core/liveAmigos/orcamento.js';
 import { verificarPoliticaNoAr } from '../core/liveAmigos/politicaUrl.js';
+import { criarEntradaAutoPadrao } from '../core/liveAmigos/entradaAuto.js';
 import { isOwnerId } from '../core/permissions.js';
 import { ownerUserId } from '../core/api/auth.js';
 
@@ -54,6 +55,9 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
   }), { roles: ['bot'] });
   channel.handle('liveamigos.canaisPedir', async () => servico.sincronizarCanais({ forcar: true }), { roles: ['bot'] });
   definirServicoLiveAmigos(servico);
+  // Entrada automática por moderação (plano §13): a verificação só é montada aqui; com YUI_LIVE_ENTRADA_AUTO desligada ela não faz nada.
+  const entradaAuto = criarEntradaAutoPadrao({ env, logger, orcamento, registro: () => servico.registroDeCanais() });
+  servico.definirEntradaAuto(entradaAuto);
   const timers = [];
   if (agendar) {
     const rodar = (nome, fn) => fn().catch((err) => logger.warn?.(`[LiveAmigos] ${nome} falhou (${String(err?.code ?? 'erro').slice(0, 40)})`));
@@ -62,5 +66,5 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
     timers.push(setInterval(() => rodar('limpezas', servico.rodarLimpezas), LIMPEZAS_MS));
     for (const t of timers) t.unref?.();
   }
-  return { servico, orcamento, parar: () => { for (const t of timers) clearInterval(t); try { orcamento.fechar(); } catch { /* */ } definirOrcamento(null); definirServicoLiveAmigos(null); } };
+  return { servico, orcamento, entradaAuto, parar: () => { for (const t of timers) clearInterval(t); try { entradaAuto.parar(); } catch { /* */ } try { orcamento.fechar(); } catch { /* */ } definirOrcamento(null); definirServicoLiveAmigos(null); } };
 }

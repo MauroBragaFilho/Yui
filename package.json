@@ -43,6 +43,7 @@
     "test:livedescoberta": "node tests/test-live-descoberta.js",
     "test:liveamigosia": "node tests/test-live-amigos-ia.js",
     "test:livecanais": "node tests/test-live-canais.js",
+    "test:liveverificacao": "node tests/test-live-verificacao.js",
     "test:desktopautorizar": "node tests/test-desktop-autorizar.js",
     "test:desktopaparelhos": "node tests/test-desktop-aparelhos.js",
     "test:desktoprotas": "node tests/test-desktop-rotas.js",

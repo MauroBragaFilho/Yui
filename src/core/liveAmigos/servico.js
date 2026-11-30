@@ -397,15 +397,16 @@ export function criarServicoLiveAmigos({
   // ── Fluxos ──
   // ── Entrada automática por moderação (plano §13): o registro de canais autorizados. Só nasce quando alguém o usa (sem uso, nenhum arquivo e nenhuma leitura). ──
   let registroDeCanaisAtual = canais;
+  let entradaAutoAtual = entradaAuto; // a verificação de moderação (verificacaoModeracao.js); quem monta o serviço a entrega com definirEntradaAuto
   const registroDeCanais = () => {
     if (!registroDeCanaisAtual) {
-      registroDeCanaisAtual = criarRegistroDeCanais({ env, ehDono, orcamento, auditFn, agora, logger, aoMudar: () => { void sincronizarCanais({ forcar: true }).catch(() => {}); } });
+      registroDeCanaisAtual = criarRegistroDeCanais({ env, ehDono, orcamento, auditFn, agora, logger, aoMudar: () => { try { entradaAutoAtual?.revalidar?.(); } catch { /* */ } void sincronizarCanais({ forcar: true }).catch(() => {}); } });
     }
     return registroDeCanaisAtual;
   };
   /** As frases do dono para o registro de canais (DM e app). Erro de arquivo ou de papel nunca cai na IA: devolve a frase fixa. */
   function comandoDeCanais({ userId, texto, canal = 'dm' }) {
-    try { return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm' }); } catch { return { texto: TEXTOS_CANAIS.indisponivel }; }
+    try { return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm', aoSair: (alvo) => entradaAutoAtual?.sair?.(alvo) ?? 0 }); } catch { return { texto: TEXTOS_CANAIS.indisponivel }; }
   }
 
   async function comando({ userId, texto, canal = 'dm' }) {
@@ -997,7 +998,7 @@ export function criarServicoLiveAmigos({
     } else {
       livesNoAr.set(c.codigo, { videoId, chatId, desdeMs: agora() });
     }
-    try { entradaAuto?.liveEvento?.({ tipo, canal: { codigo: c.codigo, canalId: c.canalId }, videoId, chatId: tipo === 'live_started' ? chatId : null }); } catch { /* a verificação nunca derruba o aviso do avisador */ }
+    try { entradaAutoAtual?.liveEvento?.({ tipo, canal: { codigo: c.codigo, canalId: c.canalId }, videoId, chatId: tipo === 'live_started' ? chatId : null }); } catch { /* a verificação nunca derruba o aviso do avisador */ }
     return { ok: true };
   }
 
@@ -1059,6 +1060,10 @@ export function criarServicoLiveAmigos({
     liveEvento, liveNoAr, conferirNaHora, sincronizarCanais, canaisParaOAvisador,
     /** O registro de canais autorizados (plano §13): criado na primeira vez que é usado. */
     registroDeCanais,
+    /** A verificação de moderação (plano §13, passo 4): quem monta o serviço a entrega aqui (a montagem de produção está em entradaAuto.js). */
+    definirEntradaAuto: (v) => { entradaAutoAtual = v ?? null; },
+    /** As verificações de moderação em andamento (só números e o código do canal). */
+    verificacoes: () => { try { return entradaAutoAtual?.sessoes?.() ?? []; } catch { return []; } },
     /** Quantas lives de amigos estão marcadas no ar e há quanto tempo (só números e códigos; nada de IDs do YouTube). */
     livesNoAr: () => [...livesNoAr.entries()].filter(([c]) => liveNoAr(c)).map(([codigo, l]) => ({ codigo, desdeMs: l.desdeMs })),
     /** O orçamento de cota (E3.1): para a live dos amigos (E3.4 em diante) pedir a cota de cada amigo. Null sem orçamento. */
