@@ -33,6 +33,7 @@ import {
 } from '../../core/context/contextStore.js';
 import { logger } from '../../utils/logger.js';
 import { isExpiredInteractionError } from '../../core/alerts.js';
+import { contarInteracaoVencida } from '../interacaoVencida.js';
 import { searchVehicles } from '../../utils/vehicleData.js';
 import { searchWeapons } from '../../utils/weaponData.js';
 import {
@@ -432,7 +433,8 @@ export function idadeDaInteracao(interaction, agora = Date.now()) {
  */
 export async function avisarInteracaoVencida(interaction, { ephemeral = false, code = null, agora = Date.now() } = {}) {
   const idade = idadeDaInteracao(interaction, agora);
-  logger.warn(`[Ask] O Discord cancelou o /yui (${code ?? 'interação vencida'}): o comando chegou aqui ${idade === null ? 'sem horário' : `${idade} ms`} depois de enviado (o prazo é 3000 ms).`);
+  const n = contarInteracaoVencida(agora);
+  logger.warn(`[Ask] O Discord cancelou o /yui (${code ?? 'interação vencida'}): o comando chegou aqui ${idade === null ? 'sem horário' : `${idade} ms`} depois de enviado (o prazo é 3000 ms). Contagem: ${n.hora} nesta hora, ${n.dia} hoje (UTC).`);
   if (ephemeral && interaction?.guildId) return null;
   const userId = interaction?.user?.id;
   try {

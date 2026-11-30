@@ -651,6 +651,47 @@ try {
     await s.parar('fim');
   });
 
+  await test('máquina lenta: todos os processos prontos mudos juntos NÃO são religados; um mudo sozinho é', async () => {
+    const mudo = { v: false };
+    const { spawnFilho, abertos } = fakeSpawner({ comportamento: { cerebro: { responde: () => !mudo.v, ignoraDesligar: true }, bot: { responde: () => !mudo.v, ignoraDesligar: true } } });
+    const logs0 = logs.length;
+    const s = mkSup({ spawnFilho });
+    s.iniciar();
+    await waitUntil(() => s.estado().processos.bot.estado === 'pronto' && s.estado().processos.cerebro.estado === 'pronto', 5_000, 'os dois prontos');
+    mudo.v = true; // disco saturado: os dois mudos
+    await new Promise((r) => setTimeout(r, 400)); // bem mais que 3 rodadas de 30 ms
+    assert.equal(abertos.length, 2, 'ninguém foi religado');
+    assert.ok(logs.slice(logs0).some((l) => /máquina lenta/.test(l)), 'o log diz máquina lenta');
+    assert.ok(!logs.slice(logs0).some((l) => /RELIGANDO/.test(l)));
+    mudo.v = false;
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(s.estado().processos.cerebro.falhasSaude ?? 0, 0);
+    await s.parar('fim');
+  });
+
+  await test('máquina lenta: o relógio do supervisor atrasado dá graça; passada a graça, o travado sozinho é religado', async () => {
+    const mudo = { v: false };
+    const { spawnFilho, abertos } = fakeSpawner({ comportamento: { cerebro: { responde: (p) => !(mudo.v && p.pid === 5001), ignoraDesligar: true } } });
+    const logs0 = logs.length;
+    const s = mkSup({ spawnFilho, specs: especificacoes('dois').slice(0, 1), tempos: { ...T_RAPIDO, maquinaLentaMs: 40, rodadasDeGraca: 3 } });
+    s.iniciar();
+    await waitUntil(() => s.estado().processos.cerebro.estado === 'pronto', 5_000, 'cérebro pronto');
+    mudo.v = true;
+    const fim = Date.now() + 250; while (Date.now() < fim) { /* trava o laço do teste, como o disco travou o supervisor */ }
+    await waitUntil(() => logs.slice(logs0).some((l) => /relógio do supervisor atrasou/.test(l)), 2_000, 'o atraso do relógio');
+    assert.ok(!logs.slice(logs0).some((l) => /RELIGANDO/.test(l)), 'na graça não religa');
+    await waitUntil(() => abertos.length >= 2, 5_000, 'passada a graça, o mudo sozinho é religado');
+    assert.ok(logs.slice(logs0).some((l) => /RELIGANDO cerebro/.test(l)));
+    await s.parar('fim');
+  });
+
+  await test('tempos do ambiente: máquina lenta (atraso, graça, teto) e valores inválidos voltam ao padrão', async () => {
+    const t = temposDoAmbiente({ YUI_SUPERVISOR_MAQUINA_LENTA_MS: '20000', YUI_SUPERVISOR_GRACA_RODADAS: '2', YUI_SUPERVISOR_LENTAS_MAX: 'abc' });
+    assert.equal(t.maquinaLentaMs, 20000);
+    assert.equal(t.rodadasDeGraca, 2);
+    assert.equal(t.rodadasLentasMax, TEMPOS_PADRAO.rodadasLentasMax);
+  });
+
   await test('ordem: o bot espera o cérebro ficar pronto; sem o cérebro pronto no prazo, sobe assim mesmo; a parada é bot -> cérebro', async () => {
     const ordem = [];
     const { spawnFilho, abertos } = fakeSpawner({ comportamento: { cerebro: { prontoMs: 120 } } });

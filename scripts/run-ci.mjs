@@ -233,7 +233,7 @@ export const SUITES = [
   // continuam FORA, no registro tests/externos.json (npm run test:externos); o que ficou de fora e o motivo estão em README_TESTES.md ("Fora do CI e por quê").
   // Pesquisa na web, limites de texto e de entrada: o agente de pesquisa, a fila, as entradas (/yui, +yui, app), os prompts e a lista de mods (Modrinth gravado). Sem rede.
   'test:searchintent', 'test:research', 'test:researchqueue', 'test:researchentries', 'test:researchfixes', 'test:researchfixesqueue', 'test:llmprompts', 'test:leftoversfinal', 'test:modlist',
-  'test:searchlimits', 'test:llmlimits', 'test:embedlimits', 'test:uploadlimit', 'test:inputlimits', 'test:longreplylimits', 'test:interactionlimits', 'test:textinputs', 'test:http413',
+  'test:searchlimits', 'test:llmlimits', 'test:embedlimits', 'test:uploadlimit', 'test:inputlimits', 'test:longreplylimits', 'test:interactionlimits', 'test:textinputs', 'test:interacaovencida', 'test:http413',
   'test:embedpanels', 'test:embedpublish', 'test:audiofit', 'test:longreply', 'test:lists', 'test:dbatomic', 'test:docssync',
   // TTS: motor, saída, provedores (Azure e Edge com dublês) e o lado da IA (test:tts-ia). Os que abrem a voz do Windows, o ffprobe ou processos filhos de TTS ficam nos externos.
   'test:tts-engine', 'test:tts-output', 'test:tts-azure', 'test:tts-edge', 'test:tts-ia',

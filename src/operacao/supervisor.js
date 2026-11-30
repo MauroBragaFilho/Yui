@@ -31,6 +31,13 @@ export const TEMPOS_PADRAO = Object.freeze({
   saudeMs: 15_000, // intervalo entre as perguntas de saúde
   prazoSaudeMs: 5_000, // prazo de cada resposta
   falhasParaReligar: 3, // respostas perdidas seguidas = travado
+  // MÁQUINA LENTA (não é travamento de um processo): à meia-noite o notebook (HD, 4 GB) tem o disco saturado por 5 a 10 min pelo
+  // Windows/Defender e TODOS os processos, o supervisor inclusive, ficam parados. Religar nessa hora só piora (a subida lê mais disco). Duas pistas:
+  //  - o relógio do próprio supervisor atrasou mais que isto (ele também parou): as respostas perdidas das próximas rodadas não contam;
+  //  - todos os processos prontos deixaram de responder NA MESMA rodada: não contam (um travado de verdade falha sozinho).
+  maquinaLentaMs: 10_000,
+  rodadasDeGraca: 4, // rodadas sem contar falha depois de um atraso do relógio do supervisor
+  rodadasLentasMax: 12, // teto: com todos mudos por tanto tempo seguido (12 x 15 s = 3 min), conta como travado de verdade
   // Prazo para avisar "pronto" antes de religar. Longo de propósito: no notebook (HD, 4 GB) a subida baixa dados do GTA e às
   // vezes binários; religar por lentidão criaria um laço. Processo travado de verdade (sem responder à saúde) é pego antes.
   subidaMs: 900_000,
@@ -46,10 +53,11 @@ export const TEMPOS_PADRAO = Object.freeze({
   reinicioAtrasoMs: 700, // reinício controlado (pedido do dono pelo app): espera isto antes de parar o bot, para a resposta HTTP do cérebro sair
 });
 
-const MINIMOS = { saudeMs: 50, prazoSaudeMs: 20, falhasParaReligar: 1, subidaMs: 200, discordForaMs: 100, canalForaMs: 100, esperaMinMs: 10, esperaMaxMs: 10, estavelMs: 50, paradaMs: 100, esperaCerebroMs: 0, unicoReinicioMs: 10, estadoMs: 0, reinicioAtrasoMs: 0 };
+const MINIMOS = { saudeMs: 50, prazoSaudeMs: 20, falhasParaReligar: 1, subidaMs: 200, discordForaMs: 100, canalForaMs: 100, esperaMinMs: 10, esperaMaxMs: 10, estavelMs: 50, maquinaLentaMs: 1, rodadasDeGraca: 0, rodadasLentasMax: 1, paradaMs: 100, esperaCerebroMs: 0, unicoReinicioMs: 10, estadoMs: 0, reinicioAtrasoMs: 0 };
 const VARIAVEIS = {
   reinicioAtrasoMs: 'YUI_SUPERVISOR_REINICIO_ATRASO_MS',
   estadoMs: 'YUI_SUPERVISOR_ESTADO_MS',
+  maquinaLentaMs: 'YUI_SUPERVISOR_MAQUINA_LENTA_MS', rodadasDeGraca: 'YUI_SUPERVISOR_GRACA_RODADAS', rodadasLentasMax: 'YUI_SUPERVISOR_LENTAS_MAX',
   saudeMs: 'YUI_SUPERVISOR_SAUDE_MS', prazoSaudeMs: 'YUI_SUPERVISOR_PRAZO_SAUDE_MS', falhasParaReligar: 'YUI_SUPERVISOR_FALHAS',
   subidaMs: 'YUI_SUPERVISOR_SUBIDA_MS', discordForaMs: 'YUI_SUPERVISOR_DISCORD_FORA_MS', canalForaMs: 'YUI_SUPERVISOR_CANAL_FORA_MS',
   esperaMinMs: 'YUI_SUPERVISOR_ESPERA_MIN_MS', esperaMaxMs: 'YUI_SUPERVISOR_ESPERA_MAX_MS', estavelMs: 'YUI_SUPERVISOR_ESTAVEL_MS',
@@ -126,6 +134,9 @@ export function createSupervisor({
   let iniciadoEm = null;
   let saudeTimer = null;
   let rodadaSaude = false;
+  let ultimoTick = 0; // quando o intervalo da saúde disparou da última vez (atraso = máquina travada)
+  let graca = 0; // rodadas que ainda não contam falha de saúde (relógio do supervisor atrasado)
+  let lentasSeguidas = 0; // rodadas seguidas com todos os processos prontos mudos
   let seq = 0;
   // Reinício controlado (pedido do dono pelo app): `emCurso` só existe enquanto o supervisor para e sobe os dois de novo.
   let reinicioEmCurso = null; // { motivo, desde }
@@ -451,15 +462,25 @@ export function createSupervisor({
     });
   }
 
-  async function verificarSlot(slot) {
-    if (!slot.proc || !slot.spec.ipc || slot.pedidoReinicio || slot.estado === 'parando') return;
+  /** Pergunta a saúde (ou religa por subida longa). Devolve { slot, r } para aplicarSaude, ou null se não há o que aplicar. */
+  async function perguntarSlot(slot) {
+    if (!slot.proc || !slot.spec.ipc || slot.pedidoReinicio || slot.estado === 'parando') return null;
     if (slot.estado === 'subindo' && agora() - slot.iniciadoEm > t.subidaMs) {
       await religar(slot, `não avisou "pronto" em ${Math.round(t.subidaMs / 1000)} s`);
-      return;
+      return null;
     }
     const r = await perguntarSaude(slot);
-    if (!slot.proc || slot.pedidoReinicio) return;
+    if (!slot.proc || slot.pedidoReinicio) return null;
+    return { slot, r };
+  }
+
+  async function aplicarSaude(slot, r, { maquinaLenta = false } = {}) {
     if (!r || r.ok !== true) {
+      if (maquinaLenta) {
+        slot.falhasSaude = 0;
+        log('aviso', `${slot.spec.papel}: sem resposta de saúde, mas a máquina inteira está lenta (não conta para religar).`);
+        return;
+      }
       slot.falhasSaude += 1;
       log('aviso', `${slot.spec.papel}: sem resposta de saúde (${slot.falhasSaude} de ${t.falhasParaReligar}).`);
       if (slot.estado === 'pronto' && slot.falhasSaude >= t.falhasParaReligar) await religar(slot, `não respondeu à saúde ${slot.falhasSaude} vezes seguidas (travado)`);
@@ -487,7 +508,15 @@ export function createSupervisor({
     if (rodadaSaude || estadoGeral !== 'rodando') return;
     rodadaSaude = true;
     try {
-      await Promise.all([...slots.values()].map((s) => verificarSlot(s).catch((err) => log('aviso', `${s.spec.papel}: falha na verificação (${err?.message})`))));
+      const respostas = (await Promise.all([...slots.values()].map((s) => perguntarSlot(s).catch((err) => { log('aviso', `${s.spec.papel}: falha na verificação (${err?.message})`); return null; })))).filter(Boolean);
+      // Máquina lenta: o relógio do supervisor atrasou (graça) ou todos os processos prontos ficaram mudos nesta rodada.
+      const prontos = respostas.filter((x) => x.slot.estado === 'pronto');
+      const todosMudos = prontos.length >= 2 && prontos.every((x) => !x.r || x.r.ok !== true);
+      lentasSeguidas = todosMudos ? lentasSeguidas + 1 : 0;
+      const lenta = graca > 0 || (todosMudos && lentasSeguidas <= t.rodadasLentasMax);
+      if (graca > 0) graca -= 1;
+      if (todosMudos && lentasSeguidas === 1) log('aviso', 'Todos os processos ficaram sem responder juntos: máquina lenta (disco/antivírus?); as falhas não contam para religar por até 3 min.');
+      for (const x of respostas) await aplicarSaude(x.slot, x.r, { maquinaLenta: lenta }).catch((err) => log('aviso', `${x.slot.spec.papel}: falha na verificação (${err?.message})`));
     } finally {
       rodadaSaude = false;
       salvar(false);
@@ -503,7 +532,16 @@ export function createSupervisor({
       log('info', `Supervisor no modo ${modo === 'dois' ? 'DOIS PROCESSOS (cérebro + bot)' : 'PROCESSO ÚNICO (como o laço da tarefa)'}; ordem de subida: ${ordem.join(' -> ')}.`);
       for (const papel of ordem) tentarSubir(slots.get(papel));
       if (modo === 'dois') {
-        saudeTimer = relogio.setInterval(() => { rodadaDeSaude(); }, t.saudeMs);
+        ultimoTick = agora();
+        saudeTimer = relogio.setInterval(() => {
+          const atraso = agora() - ultimoTick - t.saudeMs;
+          ultimoTick = agora();
+          if (atraso > t.maquinaLentaMs && t.rodadasDeGraca > 0) {
+            graca = t.rodadasDeGraca;
+            log('aviso', `O relógio do supervisor atrasou ${Math.round(atraso / 1000)} s: a máquina inteira travou (disco/antivírus?). As falhas de saúde das próximas ${graca} rodadas não contam para religar.`);
+          }
+          rodadaDeSaude();
+        }, t.saudeMs);
         saudeTimer?.unref?.();
       }
       salvar();

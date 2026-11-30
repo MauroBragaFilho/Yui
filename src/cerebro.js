@@ -30,7 +30,7 @@ import { startChannelServer } from './core/channel/server.js';
 import { criarAgrupador, iniciarResumoAgrupado } from './core/avisos/agrupar.js';
 import { perguntasDosConflitos } from './core/memory/v2/memoriaV2.js';
 import { MEMORY_SCOPES as ESCOPOS_F, ROLES as PAPEIS_F } from './core/permissions.js';
-import { configureAlerts, sendOwnerMessage, alertOwner, crashAlertKey, describeReason, formatCrashDetail } from './core/alerts.js';
+import { configureAlerts, isExpiredInteractionError, sendOwnerMessage, alertOwner, crashAlertKey, describeReason, formatCrashDetail } from './core/alerts.js';
 import { criarFiltroDeAvisos, definirFiltroDoProcesso, iniciarDescarga, registrarMetodoDosAvisos } from './core/avisos/fila.js';
 import { jobAllowed } from './core/security/jobGuard.js';
 import { audit } from './core/audit.js';
@@ -453,12 +453,14 @@ const supervisor = ligarAoSupervisor({ papel: CEREBRO_ROLE, saude: saudeParaSupe
 
 process.on('unhandledRejection', (reason) => {
   try {
+    if (isExpiredInteractionError(reason)) return logger.warn(`[Cérebro] Interação vencida (${reason.code}) ignorada: não é defeito do cérebro.`);
     logger.error(`[Cérebro] Unhandled Rejection: ${describeReason(reason)}`);
     alertOwner(crashAlertKey(reason), 'Erro inesperado no cérebro (promessa rejeitada)', formatCrashDetail(reason, { maxLines: 3 }), { level: 'error' });
   } catch { /* */ }
 });
 process.on('uncaughtException', (error) => {
   try {
+    if (isExpiredInteractionError(error)) return logger.warn(`[Cérebro] Interação vencida (${error.code}) ignorada: não é defeito do cérebro.`);
     logger.error(`[Cérebro] Uncaught Exception: ${describeReason(error)}`);
     alertOwner(crashAlertKey(error), 'Erro grave no cérebro', formatCrashDetail(error, { maxLines: 4 }), { level: 'error' });
   } catch { /* */ }
