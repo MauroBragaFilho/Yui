@@ -310,6 +310,30 @@ export function prazosDoAgente(deadlineAt, agora = Date.now()) {
   return { attemptTimeoutMs: ms, deadlineMs: ms };
 }
 
+/** Quanto um modelo que NÃO é o último da lista pode demorar (o resto do prazo fica para a reserva). */
+export const TENTATIVA_DA_LISTA_MS = 45_000;
+/** O mínimo que sobra para o último da lista quando o primeiro desiste. */
+const RESERVA_DO_ULTIMO_MS = 25_000;
+
+/**
+ * Os modelos do modo agente, em ordem: `YUI_DESKTOP_AGENTE_MODELO` aceita uma LISTA separada por vírgula (até 4), por exemplo
+ * "omniroute/agnes/agnes-2.5-flash,omniroute/auto/best-chat": o primeiro tenta; se falhar ou passar de 45 s, o próximo tenta com o resto do prazo.
+ * Sem a chave, `AI_MODEL` ou "auto" (um só). Pedido do Braga (30/11): o "auto" do OmniRoute às vezes escolhe um provedor que trava (GLM-5.2 do Cloudflare Playground).
+ */
+export function modelosDoAgente(env = process.env) {
+  const lista = String(env.YUI_DESKTOP_AGENTE_MODELO || env.AI_MODEL || 'auto').split(',').map((m) => m.trim()).filter(Boolean).slice(0, 4);
+  return lista.length ? lista : ['auto'];
+}
+
+/** Os prazos de UMA tentativa da lista: o último usa o que resta (como prazosDoAgente); os outros, até 45 s, deixando ao menos 25 s para o último. */
+export function prazosDaTentativa(deadlineAt, { ultimo = true, agora = Date.now() } = {}) {
+  const total = prazosDoAgente(deadlineAt, agora);
+  if (ultimo) return total;
+  const resta = Number.isFinite(deadlineAt) ? deadlineAt - agora - 2000 : 100_000;
+  const ms = Math.max(10_000, Math.min(TENTATIVA_DA_LISTA_MS, Math.floor(resta - RESERVA_DO_ULTIMO_MS)));
+  return { attemptTimeoutMs: ms, deadlineMs: ms };
+}
+
 /** Não há rota de IA que possa atender (nenhum provedor, ou somente local com memória pessoal). */
 export class SemRotaDeIA extends Error { constructor() { super('sem rota de IA com ferramentas'); this.code = 'SEM_ROTA'; } }
 
@@ -334,20 +358,32 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
   // a saída do agente (escrita de arquivo grande): o pedido (padrão 8192) vale no lugar do teto global de 4096 e dos limites de conversa; cada provedor corta só pela capacidade DELE
   const saidaPedida = saidaMaximaDoAgente(env);
   const envDaSaida = { ...env, YUI_MAX_TOKENS_TETO: String(saidaPedida), YUI_REPLY_MAX_TOKENS: String(saidaPedida), YUI_CEREBRO_MAX_TOKENS: '' };
-  const resultado = await gw.chat({
-    model: String(env.YUI_DESKTOP_AGENTE_MODELO || env.AI_MODEL || 'auto').trim() || 'auto',
-    messages,
-    ...(ferramentas ? { tools: ferramentas, tool_choice: escolha } : {}),
-    max_tokens: saidaPedida,
-  }, {
-    sensitive: true, maxTokensFor: (prov) => limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null }).limite,
-    // o prompt do agente é grande (dezenas de ferramentas e o histórico da conversa): a tentativa espera até o prazo do chat (máx. 100 s), não os 25 s do chat comum,
-    // que derrubavam o pedido quando o OmniRoute escolhia um provedor lento para começar (30/11: GLM-5.2 do Cloudflare Playground, > 24 s)
-    ...prazosDoAgente(deadlineAt),
-  });
-  const message = resultado?.choices?.[0]?.message;
-  if (!message) throw new Error('resposta vazia do gateway');
-  return { message, usage: resultado?.usage ?? null, via: `gateway:${resultado?.x_gateway?.provider ?? '?'}` };
+  // A lista de modelos (YUI_DESKTOP_AGENTE_MODELO pode ter reserva): cada um tenta na ordem; falha, resposta vazia ou demora (45 s nos que não são o último) passa ao próximo.
+  const modelos = modelosDoAgente(env);
+  let ultimoErro = null;
+  for (let i = 0; i < modelos.length; i += 1) {
+    const ultimo = i === modelos.length - 1;
+    if (i > 0 && Number.isFinite(deadlineAt) && deadlineAt - Date.now() < 5000) break; // sem tempo para a reserva: devolve o erro do anterior
+    try {
+      const resultado = await gw.chat({
+        model: modelos[i],
+        messages,
+        ...(ferramentas ? { tools: ferramentas, tool_choice: escolha } : {}),
+        max_tokens: saidaPedida,
+      }, {
+        sensitive: true, maxTokensFor: (prov) => limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null }).limite,
+        // o prompt do agente é grande (dezenas de ferramentas e o histórico da conversa): a tentativa espera até o prazo do chat (máx. 100 s), não os 25 s do chat comum,
+        // que derrubavam o pedido quando o OmniRoute escolhia um provedor lento para começar (30/11: GLM-5.2 do Cloudflare Playground, > 24 s); com reserva, o primeiro só 45 s
+        ...prazosDaTentativa(deadlineAt, { ultimo }),
+      });
+      const message = resultado?.choices?.[0]?.message;
+      if (!message) throw new Error('resposta vazia do gateway');
+      return { message, usage: resultado?.usage ?? null, via: `gateway:${resultado?.x_gateway?.provider ?? '?'}${modelos.length > 1 ? `:${i + 1}` : ''}` };
+    } catch (err) {
+      ultimoErro = err;
+    }
+  }
+  throw ultimoErro ?? new Error('nenhum modelo do agente respondeu');
 }
 
 // ───────────────────────── limite de continuações ─────────────────────────

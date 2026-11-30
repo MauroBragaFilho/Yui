@@ -379,6 +379,37 @@ await test('chamarModeloComFerramentas: perfil geral vai pelo OmniRoute com tool
   await assert.rejects(A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env: {}, gateway: { hasTargets: () => false } }), (e) => e instanceof A.SemRotaDeIA);
 });
 
+await test('lista de modelos com reserva (YUI_DESKTOP_AGENTE_MODELO separado por vírgula): o primeiro tenta até 45 s; erro ou resposta vazia passa ao próximo com o resto do prazo', async () => {
+  assert.deepEqual(A.modelosDoAgente({ YUI_DESKTOP_AGENTE_MODELO: ' omniroute/agnes/agnes-2.5-flash , omniroute/auto/best-chat ,, ' }), ['omniroute/agnes/agnes-2.5-flash', 'omniroute/auto/best-chat']);
+  assert.deepEqual(A.modelosDoAgente({}), ['auto']);
+  assert.deepEqual(A.modelosDoAgente({ AI_MODEL: 'smart' }), ['smart']);
+  assert.equal(A.modelosDoAgente({ YUI_DESKTOP_AGENTE_MODELO: 'a,b,c,d,e,f' }).length, 4, 'no máximo 4');
+  const t = 1_000_000;
+  assert.deepEqual(A.prazosDaTentativa(t + 110_000, { ultimo: false, agora: t }), { attemptTimeoutMs: 45_000, deadlineMs: 45_000 });
+  assert.deepEqual(A.prazosDaTentativa(t + 50_000, { ultimo: false, agora: t }), { attemptTimeoutMs: 23_000, deadlineMs: 23_000 }, 'deixa ao menos 25 s para a reserva');
+  assert.deepEqual(A.prazosDaTentativa(t + 110_000, { ultimo: true, agora: t }), { attemptTimeoutMs: 100_000, deadlineMs: 100_000 });
+  const env = { YUI_DESKTOP_AGENTE_MODELO: 'omniroute/agnes/agnes-2.5-flash,omniroute/auto/best-chat' };
+  // o primeiro falha (prazo esgotado no gateway): o segundo responde
+  const pedidos = [];
+  const falhaNoPrimeiro = { hasTargets: () => true, chat: async (req, opts) => { pedidos.push({ req, opts }); if (req.model.includes('agnes')) throw new Error('Todos os provedores falharam.'); return { choices: [{ message: { role: 'assistant', content: 'ok' } }], x_gateway: { provider: 'omniroute' } }; } };
+  const r = await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'x' }], tools: A.validarFerramentas(FERR).tools, ctx: CTX, env, gateway: falhaNoPrimeiro, deadlineAt: Date.now() + 108_000 });
+  assert.equal(r.message.content, 'ok'); assert.equal(r.via, 'gateway:omniroute:2');
+  assert.deepEqual(pedidos.map((p) => p.req.model), ['omniroute/agnes/agnes-2.5-flash', 'omniroute/auto/best-chat']);
+  assert.ok(pedidos[0].opts.attemptTimeoutMs <= 45_000, 'o primeiro espera no máximo 45 s');
+  assert.ok(pedidos[1].opts.attemptTimeoutMs > 45_000, 'a reserva usa o resto do prazo');
+  // resposta vazia também passa ao próximo; o primeiro que responde encerra
+  pedidos.length = 0;
+  const vazioNoPrimeiro = { hasTargets: () => true, chat: async (req) => { pedidos.push({ req }); return req.model.includes('agnes') ? { choices: [{}] } : { choices: [{ message: { role: 'assistant', content: 'reserva' } }] }; } };
+  assert.equal((await A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env, gateway: vazioNoPrimeiro })).message.content, 'reserva');
+  pedidos.length = 0;
+  const primeiroBom = { hasTargets: () => true, chat: async (req) => { pedidos.push({ req }); return { choices: [{ message: { role: 'assistant', content: 'primeiro' } }] }; } };
+  assert.equal((await A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env, gateway: primeiroBom })).message.content, 'primeiro');
+  assert.equal(pedidos.length, 1, 'a reserva não é chamada quando o primeiro responde');
+  // todos falham: o erro do último sobe (a rota devolve 503)
+  const todosFalham = { hasTargets: () => true, chat: async (req) => { throw new Error(`falhou ${req.model}`); } };
+  await assert.rejects(A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env, gateway: todosFalham }), /falhou omniroute\/auto\/best-chat/);
+});
+
 await test('rotaPerfil real com tools: o corpo leva tools/tool_choice, a mensagem só com tool_calls é aceita e volta com usage; sem tools nada muda (resposta vazia continua erro)', async () => {
   const { tentarPerfil, configurarRotaPerfilParaTeste, restaurarRotaPerfilParaTeste, corpoDoPedido } = await import('../src/core/ai/rotaPerfil.js');
   const { esquecerConfigDePerfisParaTeste } = await import('../src/core/ai/perfis.js');
