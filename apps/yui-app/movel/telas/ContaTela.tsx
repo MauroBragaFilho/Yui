@@ -1,16 +1,20 @@
 // Conta: nome do aparelho, servidor e "Desconectar".
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, spacing, type } from '../../src/theme.ts';
 import type { YuiEstadoConexao } from '../api/tiposCompartilhados.ts';
 import { textoDaConfirmacao } from '../centralLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
-import { conexao } from '../servicos.ts';
+import { ROTULO_DO_CAMINHO, type CaminhoDaYui } from '../caminhoLogic.ts';
+import { conexao, roteador } from '../servicos.ts';
 import { Botao, Cabecalho, Cartao, confirmar } from '../ui.tsx';
+import { CampoChave } from './CampoChave.tsx';
 
 export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { estado: 'conectado' }> }) {
   const [saindo, setSaindo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [caminho, setCaminho] = useState<CaminhoDaYui | null>(roteador.caminhoAtual());
+  useEffect(() => roteador.aoMudarCaminho(setCaminho), []);
 
   const desconectar = () => confirmar(textoDaConfirmacao('desconectar'), 'Desconectar', async () => {
     setSaindo(true);
@@ -27,7 +31,9 @@ export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { esta
         <Cartao style={{ gap: spacing.md }}>
           <Linha rotulo="Aparelho" valor={estado.aparelho} />
           <Linha rotulo="Servidor" valor={estado.servidor.replace(/^https:\/\//, '')} />
+          {roteador.temPublico ? <Linha rotulo="Caminho em uso" valor={caminho ? ROTULO_DO_CAMINHO[caminho] : 'Ainda não definido'} /> : null}
         </Cartao>
+        {roteador.temPublico ? <Cartao><CampoChave /></Cartao> : null}
         {erro ? <Text style={[type.body, { color: colors.danger }]} accessibilityRole="alert">{erro}</Text> : null}
         <Botao rotulo="Desconectar" variante="perigo" onPress={desconectar} ocupado={saindo} />
         <Text style={[type.hint, { color: colors.muted }]}>Desconectar revoga este aparelho na Yui. Para voltar, você pareia de novo pelo Discord.</Text>

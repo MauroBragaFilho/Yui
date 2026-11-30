@@ -6,7 +6,9 @@ import { formatarCodigo, formatarContagem, instrucaoDeResposta, segundosRestante
 import type { YuiEstadoConexao } from '../api/tiposCompartilhados.ts';
 import { FRASE_SEM_TAILSCALE, type BaseDaYui } from '../enderecoLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
+import { roteador } from '../servicos.ts';
 import { Botao, Cartao, Orbe } from '../ui.tsx';
+import { CampoChave } from './CampoChave.tsx';
 
 export function PareamentoTela({
   estado, base, onConectar, onCancelar,
@@ -70,6 +72,7 @@ export function PareamentoTela({
             <Botao rotulo="Conectar" onPress={conectar} ocupado={enviando} desabilitado={!nome.trim()} />
           </Cartao>
         )}
+        {base.ok && !pareando && roteador.temPublico ? <Cartao><CampoChave /></Cartao> : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
