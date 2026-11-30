@@ -82,10 +82,57 @@ export function atrasoDaMensagem(item, agoraMs) {
 }
 
 /**
- * O retrato da medição da live inteira: tempo, unidades por hora, memória antes e depois. Todos os campos são números (ou null quando não dá para saber).
- * @param {{ desdeMs: number, agoraMs: number, usadoAntes: number|null, usadoAgora: number|null, rssAntes: number|null, rssAgora: number|null, fluxo: object|null }} p
+ * A MARCA DE MODERADORA NA LIVE DO DONO (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA3.md §13): responde à pergunta aberta "a marca de moderadora aparece antes de a Yui escrever no chat?". SÓ NÚMEROS, em memória.
+ * Conta as mensagens da PRÓPRIA conta da Yui que o leitor vê, separadas em ANTES e DEPOIS da primeira fala dela (o instante é tomado logo antes do envio), e quantas vieram com a marca de moderadora
+ * (`authorDetails.isChatModerator`) ou de dona do chat (`isChatOwner`). O ID da conta fica só nesta memória e NUNCA sai no resumo; nada do texto, do nome nem do ID de outra pessoa é lido. NÃO muda nada do que a live faz.
+ * A divisão usa `snippet.publishedAt` contra o relógio local, com folga de 5 s (o relógio do YouTube e o daqui não são o mesmo): a mensagem da própria Yui publicada até 5 s antes do envio já conta como "depois".
  */
-export function resumoDaLive({ desdeMs, agoraMs, usadoAntes, usadoAgora, rssAntes, rssAgora, fluxo }) {
+export const FOLGA_DA_FALA_MS = 5000;
+const MENSAGENS_VISTAS_MAX = 2000;
+
+/** @param {{ agora?: () => number }} [o] */
+export function criarMedicaoDaMarca({ agora = Date.now } = {}) {
+  let conta = null; // o ID do canal da própria Yui: só em memória
+  let primeiraFalaEm = null;
+  const grupo = () => ({ n: 0, moderadora: 0, dona: 0, semMarca: 0 });
+  const antes = grupo();
+  const depois = grupo();
+  const vistas = new Set(); // IDs das mensagens próprias já contadas (o mesmo item não conta duas vezes)
+  const copia = (g) => ({ n: g.n, moderadora: g.moderadora, dona: g.dona, semMarca: g.semMarca });
+  // true: veio com a marca; false: havia mensagem própria e nenhuma tinha marca; null: não havia mensagem própria para olhar (não dá para saber)
+  const marcou = (g) => (g.n === 0 ? null : g.moderadora + g.dona > 0);
+  return {
+    definirConta(id) { conta = typeof id === 'string' && id ? id : null; },
+    /** A Yui vai escrever no chat: a primeira vez marca o instante (logo antes do envio). */
+    vaiFalar() { if (primeiraFalaEm === null) primeiraFalaEm = agora(); },
+    /** Olha o lote que o leitor entregou: só as mensagens da própria conta, só as marcas. Nunca lança. */
+    mensagens(itens) {
+      if (!conta || !Array.isArray(itens)) return;
+      for (const it of itens) {
+        const autor = it?.authorDetails;
+        if (!(autor?.channelId === conta || it?.snippet?.authorChannelId === conta)) continue;
+        const id = typeof it?.id === 'string' ? it.id : null;
+        if (id) { if (vistas.has(id)) continue; if (vistas.size >= MENSAGENS_VISTAS_MAX) vistas.clear(); vistas.add(id); }
+        const t = Date.parse(it?.snippet?.publishedAt ?? '');
+        const g = primeiraFalaEm === null ? antes : (Number.isFinite(t) && t < primeiraFalaEm - FOLGA_DA_FALA_MS ? antes : depois);
+        g.n += 1;
+        if (autor?.isChatModerator === true) g.moderadora += 1;
+        if (autor?.isChatOwner === true) g.dona += 1;
+        if (autor?.isChatModerator !== true && autor?.isChatOwner !== true) g.semMarca += 1;
+      }
+    },
+    /** Só números (e três sim/não/null). */
+    resumo() {
+      return { falou: primeiraFalaEm !== null, antes: copia(antes), depois: copia(depois), marcaAntesDaFala: marcou(antes), marcaDepoisDaFala: marcou(depois) };
+    },
+  };
+}
+
+/**
+ * O retrato da medição da live inteira: tempo, unidades por hora, memória antes e depois. Todos os campos são números (ou null quando não dá para saber).
+ * @param {{ desdeMs: number, agoraMs: number, usadoAntes: number|null, usadoAgora: number|null, rssAntes: number|null, rssAgora: number|null, fluxo: object|null, moderacao?: object|null }} p
+ */
+export function resumoDaLive({ desdeMs, agoraMs, usadoAntes, usadoAgora, rssAntes, rssAgora, fluxo, moderacao }) {
   const duracaoS = Math.max(0, Math.round((agoraMs - desdeMs) / 1000));
   const unidades = Number.isFinite(usadoAntes) && Number.isFinite(usadoAgora) && usadoAgora >= usadoAntes ? usadoAgora - usadoAntes : null; // o dia virou: não dá para saber
   const horas = duracaoS / 3600;
@@ -97,6 +144,7 @@ export function resumoDaLive({ desdeMs, agoraMs, usadoAntes, usadoAgora, rssAnte
     rssAntesMb: mb(rssAntes),
     rssAgoraMb: mb(rssAgora),
     fluxo,
+    ...(moderacao ? { moderacao } : {}),
   };
 }
 
@@ -114,5 +162,10 @@ export function textoDoResumo(r) {
   }
   if (r.unidadesPorHora !== null) partes.push(`cerca de ${r.unidadesPorHora} unidades/h contadas por mim`);
   if (r.rssAntesMb !== null && r.rssAgoraMb !== null) partes.push(`memória: ${r.rssAntesMb} MB na entrada, ${r.rssAgoraMb} MB agora`);
+  const mo = r.moderacao;
+  if (mo) {
+    const g = (x) => `${x.n} mensagem(ns) da minha conta, ${x.moderadora} com a marca de moderadora e ${x.dona} com a de dona`;
+    partes.push(`marca de moderadora: antes da minha primeira fala ${g(mo.antes)}; ${mo.falou ? `depois dela ${g(mo.depois)}` : 'ainda não falei'}${mo.falou && mo.marcaAntesDaFala === null ? ' (sem mensagem minha antes da fala: não dá para saber se a marca aparece antes)' : ''}`);
+  }
   return partes.join('; ');
 }

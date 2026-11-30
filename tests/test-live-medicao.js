@@ -14,7 +14,7 @@ const isolada = useIsolatedDatabaseDir('yui-test-medicao-');
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const imp = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
 const { criarLeitorEmFluxo, carregarGrpcPadrao } = await imp('src/core/live/fluxo.js');
-const { criarMetricasDoFluxo, codigoSeguro, atrasoDaMensagem, resumoDaLive, textoDoResumo, AMOSTRAS_MAX } = await imp('src/core/live/metricas.js');
+const { criarMetricasDoFluxo, criarMedicaoDaMarca, codigoSeguro, atrasoDaMensagem, resumoDaLive, textoDoResumo, AMOSTRAS_MAX } = await imp('src/core/live/metricas.js');
 const { criarServicoDaLive } = await imp('src/core/live/servico.js');
 const { gravarCredencial } = await imp('src/core/live/credencial.js');
 const { createYoutubeEngine } = await imp('src/engines/youtube/index.js');
@@ -329,6 +329,80 @@ try {
     const med2 = eng.medicao();
     assert.deepEqual([med2.diaCiclos, med2.unidades, med2.diaTotal], [2, 4, 8]);
     assert.ok(logsAv.some((l) => /Medição: 3 canal\(is\) checado\(s\), 4 unidade\(s\)/.test(l)));
+  });
+
+  // ── A marca de moderadora na live do dono (plano da entrada automática, §13, passo 5): só números, sem mudar nada da live ──────────────────────────
+  await test('marca de moderadora (unidade): conta as mensagens da PRÓPRIA conta antes e depois da primeira fala, com e sem a marca; outra pessoa, mesmo moderadora, não entra; sem conta não conta nada', () => {
+    const r = relogio(Date.parse('2026-11-28T20:00:00Z'));
+    const m = criarMedicaoDaMarca({ agora: r.agora });
+    const item = (id, canal, { mod = false, dono = false, em = r.t } = {}) => ({ id, snippet: { publishedAt: new Date(em).toISOString(), textMessageDetails: { messageText: SEGREDO } }, authorDetails: { channelId: canal, displayName: SEGREDO, isChatModerator: mod, isChatOwner: dono } });
+    m.mensagens([item('x', CANAL, { mod: true })]); // sem conta definida: nada
+    assert.deepEqual(m.resumo(), { falou: false, antes: { n: 0, moderadora: 0, dona: 0, semMarca: 0 }, depois: { n: 0, moderadora: 0, dona: 0, semMarca: 0 }, marcaAntesDaFala: null, marcaDepoisDaFala: null });
+    m.definirConta(CANAL);
+    m.mensagens([item('a', CANAL), item('b', 'UCoutra000000000000000001', { mod: true }), item('c', CANAL, { dono: true })]); // antes da fala: uma sem marca, uma de dona; a de outra pessoa não entra
+    assert.deepEqual([m.resumo().antes, m.resumo().marcaAntesDaFala, m.resumo().falou], [{ n: 2, moderadora: 0, dona: 1, semMarca: 1 }, true, false]);
+    m.vaiFalar();
+    m.vaiFalar(); // só a primeira fala marca o instante
+    r.avanca(60_000);
+    m.mensagens([item('d', CANAL, { mod: true, em: r.t }), item('d', CANAL, { mod: true, em: r.t }), item('e', CANAL, { em: r.t }), item('f', CANAL, { em: r.t - 70_000 })]); // d repetida conta uma vez; f é anterior à fala (depois da folga)
+    const s = m.resumo();
+    assert.deepEqual([s.depois, s.antes.n, s.marcaDepoisDaFala, s.falou], [{ n: 2, moderadora: 1, dona: 0, semMarca: 1 }, 3, true, true]);
+    // a folga de 5 s: a mensagem própria publicada até 5 s antes do envio (relógios diferentes) já conta como depois
+    const n = criarMedicaoDaMarca({ agora: r.agora });
+    n.definirConta(CANAL);
+    n.vaiFalar();
+    n.mensagens([item('g', CANAL, { mod: true, em: r.t - 3000 }), item('h', CANAL, { em: r.t - 6000 })]);
+    assert.deepEqual([n.resumo().depois.n, n.resumo().antes.n], [1, 1]);
+    assert.equal(n.resumo().marcaAntesDaFala, false, 'havia mensagem própria antes e nenhuma tinha a marca');
+    assert.equal(criarMedicaoDaMarca().resumo().marcaDepoisDaFala, null, 'sem mensagem própria, não dá para saber');
+    for (const lixo of [null, undefined, 'x', [null], [{}], [{ authorDetails: null }]]) { const k = criarMedicaoDaMarca(); k.definirConta(CANAL); k.mensagens(lixo); }
+    semTexto(m.resumo(), 'resumo da marca');
+    assert.ok(!JSON.stringify(m.resumo()).includes(CANAL), 'o ID da conta nunca vai para o resumo');
+    assert.match(textoDoResumo({ duracaoS: 1, unidadesPorHora: null, rssAntesMb: null, rssAgoraMb: null, fluxo: null, moderacao: s }), /marca de moderadora: antes da minha primeira fala 3 mensagem\(ns\) da minha conta, 0 com a marca de moderadora e 1 com a de dona; depois dela 2 mensagem\(ns\)/);
+    assert.match(textoDoResumo({ duracaoS: 1, unidadesPorHora: null, rssAntesMb: null, rssAgoraMb: null, fluxo: null, moderacao: criarMedicaoDaMarca().resumo() }), /ainda não falei/);
+    assert.equal(resumoDaLive({ desdeMs: 0, agoraMs: 1000, usadoAntes: 1, usadoAgora: 2, rssAntes: null, rssAgora: null, fluxo: null }).moderacao, undefined, 'sem a medição o resumo é o de sempre');
+  });
+
+  await test('serviço: o "como está a live", a medicao() e o resumo do fim respondem se a marca de moderadora aparece antes de a Yui escrever; só números, e a live faz o mesmo de sempre (uma única mensagem enviada: a de chegada)', async () => {
+    const m = montar();
+    const base = Date.parse('2026-11-28T20:00:00Z'); // o relógio da live nos testes: o instante da chegada
+    const propria = (id, { marca = false, dono = false, em }) => ({
+      id, snippet: { type: 'TEXT_MESSAGE_EVENT', publishedAt: new Date(em).toISOString(), displayMessage: SEGREDO, textMessageDetails: { messageText: SEGREDO } },
+      authorDetails: { channelId: CANAL, displayName: SEGREDO, isChatModerator: marca, isChatOwner: dono },
+    });
+    servidor.roteiro = (call) => escrever(call, [propria('p0', { em: base - 600_000 }), msg('h1', 'velha')], 't1'); // o histórico: uma mensagem antiga da própria conta, SEM a marca
+    const antesDosEnvios = yt.requisicoes.filter((r) => r.metodo === 'POST').length;
+    await m.manda(`entra na live ${LINK}`);
+    await m.rodar();
+    assert.equal(yt.requisicoes.filter((r) => r.metodo === 'POST' && /liveChat\/messages/.test(r.caminho)).length - antesDosEnvios, 1, 'só a saudação foi enviada: a medição não escreve nada');
+    m.avanca(60_000);
+    servidor.enviar([propria('p1', { marca: true, em: base + 30_000 }), msg('m1', `oi yui ${SEGREDO}`)], 't2');
+    servidor.enviar([propria('p1', { marca: true, em: base + 30_000 })], 't3'); // o mesmo item de novo não conta duas vezes
+    await m.rodar();
+    const st = (await m.manda('como está a live')).text;
+    assert.match(st, /marca de moderadora: antes da minha primeira fala 1 mensagem\(ns\) da minha conta, 0 com a marca de moderadora e 0 com a de dona; depois dela 1 mensagem\(ns\) da minha conta, 1 com a marca de moderadora e 0 com a de dona/);
+    const atual = m.servico.medicao().atual.moderacao;
+    assert.deepEqual([atual.falou, atual.antes, atual.depois, atual.marcaAntesDaFala, atual.marcaDepoisDaFala], [true, { n: 1, moderadora: 0, dona: 0, semMarca: 1 }, { n: 1, moderadora: 1, dona: 0, semMarca: 0 }, false, true]);
+    semTexto(st, 'como está');
+    assert.ok(!JSON.stringify(m.servico.medicao()).includes(CANAL) && !st.includes(CANAL), 'o ID da conta da Yui não aparece');
+    assert.equal((await m.manda('sai da live')).text, 'Saí da live. Mandei um tchau no chat.', 'a resposta de "sai da live" é a de sempre');
+    const ultima = m.servico.medicao().ultima.moderacao;
+    assert.equal(ultima.depois.moderadora, 1);
+    const resumo = logs.find((l) => /\[Live\] resumo:/.test(l));
+    assert.match(resumo, /marca de moderadora: antes da minha primeira fala 1 mensagem/);
+    assert.ok(!logs.join('\n').includes(SEGREDO), 'texto do chat no log');
+    assert.deepEqual(m.avisos, [], 'nenhum aviso novo');
+  });
+
+  await test('serviço: sem nenhuma mensagem própria antes da fala o resumo diz que não dá para saber (e a live não muda)', async () => {
+    const m = montar();
+    servidor.roteiro = (call) => escrever(call, [msg('h1', 'velha')], 't1');
+    await m.manda(`entra na live ${LINK}`);
+    await m.rodar();
+    const st = (await m.manda('como está a live')).text;
+    assert.match(st, /marca de moderadora: antes da minha primeira fala 0 mensagem\(ns\) da minha conta, 0 com a marca de moderadora e 0 com a de dona; depois dela 0 mensagem\(ns\) da minha conta, 0 com a marca de moderadora e 0 com a de dona \(sem mensagem minha antes da fala: não dá para saber se a marca aparece antes\)/);
+    assert.equal(m.servico.medicao().atual.moderacao.marcaAntesDaFala, null);
+    await m.manda('sai da live');
   });
 } finally {
   servidor.reiniciar();

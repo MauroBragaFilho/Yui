@@ -7,7 +7,7 @@ import { criarCota, cotaComRelato } from '../../adaptadores/youtube/cota.js';
 import { orcamentoDoProcesso } from '../liveAmigos/porta.js';
 import { criarClienteYoutube, BASE_PADRAO, ErroYoutube } from '../../adaptadores/youtube/api.js';
 import { criarLeitorEmFluxo } from './fluxo.js';
-import { criarMetricasDoFluxo, resumoDaLive, textoDoResumo } from './metricas.js';
+import { criarMetricasDoFluxo, criarMedicaoDaMarca, resumoDaLive, textoDoResumo } from './metricas.js';
 import { arquivoDaCredencial, lerCredencial, criarObterToken } from './credencial.js';
 import { criarPonteDoCerebro, temPalavraProibida } from './ponte.js';
 import { pedidoDeLive } from '../../adaptadores/youtube/pedido.js';
@@ -145,7 +145,7 @@ export function criarServicoDaLive({
     try { usadoAgora = adaptador?.retrato().cota.usado ?? null; } catch { /* sem cota */ }
     let rssAgora = null;
     try { rssAgora = memoria(); } catch { /* sem medida de memória */ }
-    return resumoDaLive({ desdeMs: medicao.desdeMs, agoraMs: agora(), usadoAntes: medicao.usadoAntes, usadoAgora, rssAntes: medicao.rssAntes, rssAgora, fluxo: medicao.metricas.resumo() });
+    return resumoDaLive({ desdeMs: medicao.desdeMs, agoraMs: agora(), usadoAntes: medicao.usadoAntes, usadoAgora, rssAntes: medicao.rssAntes, rssAgora, fluxo: medicao.metricas.resumo(), moderacao: medicao.marca.resumo() });
   }
   /** A live acabou (por qualquer motivo): guarda o resumo (números), escreve uma linha no log e, só com YUI_LIVE_RESUMO_DM=true, manda ao dono. Nunca lança. */
   function fecharMedicao() {
@@ -251,7 +251,13 @@ export function criarServicoDaLive({
     canalDoAdaptador = canalId;
     const ligado = youtubeLigado(env);
     const obterToken = criarObterToken({ arquivo, tokenUrl: tokenUrl ?? hostsDoGoogle().token, fetchImpl, agora });
-    composto = criarClienteComposto({ rest: criarClienteYoutube({ ligado, obterToken, baseUrl, fetchImpl }), obterToken });
+    const bruto = criarClienteComposto({ rest: criarClienteYoutube({ ligado, obterToken, baseUrl, fetchImpl }), obterToken });
+    // A medição da marca de moderadora (só números; nada do que a live faz muda): olha o lote que o leitor entrega e anota o instante da primeira fala, logo antes do envio.
+    composto = {
+      ...bruto,
+      async lerMensagens(args) { const p = await bruto.lerMensagens(args); try { medicao?.marca.mensagens(p?.mensagens); } catch { /* a medição nunca derruba a leitura */ } return p; },
+      enviarMensagem(args) { try { medicao?.marca.vaiFalar(); } catch { /* idem */ } return bruto.enviarMensagem(args); },
+    };
     adaptador = criarAdaptadorYoutube({
       ligado,
       cliente: composto,
@@ -308,7 +314,9 @@ export function criarServicoDaLive({
       composto.iniciar({ fluxo: usarFluxo, pausaMs: ritmo.fluxo.pausaMs, metricas });
       titulo = r.titulo;
       desdeEm = agora();
-      medicao = { metricas, desdeMs: desdeEm, usadoAntes: ad.retrato().cota.usado, rssAntes: (() => { try { return memoria(); } catch { return null; } })() };
+      const marca = criarMedicaoDaMarca({ agora });
+      marca.definirConta(lida.dados.canalId);
+      medicao = { metricas, marca, desdeMs: desdeEm, usadoAntes: ad.retrato().cota.usado, rssAntes: (() => { try { return memoria(); } catch { return null; } })() };
       const c = ad.retrato().contadores;
       baseDosContadores = { lidas: c.lidas, respondidas: c.respondidas, espontaneas: c.espontaneas };
       gravarMarca();
@@ -402,7 +410,7 @@ export function criarServicoDaLive({
       : r.estado === 'interrompida' ? 'Parei por um problema e não estou em live.'
         : r.estado === 'procurando' ? 'Estou procurando o chat.' : 'Não estou em nenhuma live.';
     const espera = r.guarda?.esperaDoTetoMs > 0 ? ` Atingi o teto de mensagens; volto a responder em cerca de ${Math.ceil(r.guarda.esperaDoTetoMs / 60_000)} min.` : '';
-    const med = r.ativo && medicao?.metricas.resumo().conexoes ? textoDoResumo(retratoDaMedicao()) : '';
+    const med = r.ativo && medicao && (medicao.metricas.resumo().conexoes || medicao.marca.resumo().falou) ? textoDoResumo(retratoDaMedicao()) : '';
     return `${onde}${espera} Mensagens lidas: ${r.contadores.lidas}; respostas: ${r.contadores.respondidas}; assuntos puxados: ${r.contadores.espontaneas}.${r.ativo && LEITURA_NO_STATUS[composto?.modo()] ? ` ${LEITURA_NO_STATUS[composto.modo()]}` : ''} Cota de hoje contada por mim: ${r.cota.usado} de ${r.cota.limiteDiario} unidades.${med ? ` Medição (só números): ${med}.` : ''}`;
   }
 
