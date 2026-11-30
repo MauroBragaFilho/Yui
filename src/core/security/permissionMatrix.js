@@ -145,6 +145,8 @@ const ROWS = [
   ['desktop.projeto_comando', false, 'AADDD', true],
   ['desktop.projeto_subagente', false, 'AADDD', true],
   ['desktop.fora_leitura', false, 'SSDDD', true],
+  ['desktop.navegador_ler', false, 'AADDD', true],          // navegador do app (30/11/2026): navegar e ler página pública = AUTO; endereço local/Gmail e evaluate/cdp = DENY no autorizador
+  ['desktop.navegador_agir', false, 'SSDDD', true],         // clicar e preencher na página aberta = ASK ("sim CÓDIGO" do dono)
   ['desktop.fora_escrita', false, 'SSDDD', true],
   ['desktop.fora_comando', false, 'SSDDD', true],
   ['desktop.destrutivo', false, 'SSDDD', true],

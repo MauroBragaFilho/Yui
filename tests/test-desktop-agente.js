@@ -473,6 +473,26 @@ await test('regras do agente: nunca descrever o que não leu nesta conversa (mem
   assert.ok(REGRAS_DO_AGENTE.includes('O que você lembra de um projeto (memória) é lembrança, não o código: leia antes de afirmar. Se não conseguiu ler, diga isso em vez de supor.'));
 });
 
+await test('regras do agente: navegador do app (ToolSearch "browser", plugin_pi_browser_Browser, navigate+snapshot, buscador, aprovação de click/fill, sem local nem Gmail) sem proibir a ativação pela ToolSearch', async () => {
+  const { REGRAS_DO_AGENTE, montarSistemaDoAgente } = await import('../src/core/desktop/agente.js');
+  for (const trecho of ['ToolSearch "browser"', 'plugin_pi_browser_Browser', 'action navigate', 'action snapshot', 'https://duckduckgo.com/html/?q=', 'Clicar e preencher (click, fill) pedem a aprovação do dono', 'Nunca abra endereços locais nem o Gmail']) assert.ok(REGRAS_DO_AGENTE.includes(trecho), trecho);
+  assert.ok(!REGRAS_DO_AGENTE.includes('só existem nesta lista: não invente'), 'não pode mais proibir ferramentas sob demanda');
+  assert.ok(REGRAS_DO_AGENTE.includes('e as que a ToolSearch ativar'));
+  const sistema = montarSistemaDoAgente({ ctx: {}, persona: 'P', servidor: { nomes: ['yui_lembretes'] } });
+  assert.ok(sistema.includes('plugin_pi_browser_Browser'), 'a regra também vale com as ferramentas do servidor');
+  // link = abrir; pesquisa = navegador primeiro, yui_* de reserva; falha = dizer (coerente nas duas listas de regras)
+  for (const texto of [REGRAS_DO_AGENTE, sistema]) {
+    assert.ok(texto.includes('Um LINK que o dono mandar é sempre ABERTO no navegador do app (navigate + snapshot), nunca pesquisado'));
+    assert.ok(texto.includes('Para pesquisa geral na web, prefira o navegador do app'));
+    assert.ok(texto.includes('Se o navegador não ativar ou não abrir, diga isso em vez de desistir'));
+  }
+  const { regrasDoServidor } = await import('../src/core/desktop/agente.js');
+  const rs = regrasDoServidor({ nomes: ['yui_pesquisa'] });
+  assert.ok(rs.includes('LINK que o dono mandar: abra no navegador do app'));
+  assert.ok(rs.includes('use a pesquisa yui_* só se o navegador não estiver disponível ou falhar'));
+  assert.ok(!rs.includes('memória, pesquisa e biblioteca use as yui_*'), 'a pesquisa não é mais empurrada para as yui_*');
+});
+
 await test('prazos do agente no gateway: até o prazo do chat (menos 2 s), entre 25 s e 100 s; sem prazo, 100 s (30/11: 25 s derrubava provedor lento)', async () => {
   const { prazosDoAgente } = await import('../src/core/desktop/agente.js');
   const t = 1_000_000;

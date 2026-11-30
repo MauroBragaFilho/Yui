@@ -50,7 +50,7 @@ console.log('Yui Desktop: /v1/desktop/autorizar');
 
 await test('registro: as ferramentas do Desktop existem com a classificação nova (canal desktop, só o dono); matriz: projeto = AUTO, fora/destrutivo = ASK, MCP por confiança', () => {
   const r = registroPadrao();
-  const classes = { 'desktop.read': 1, 'desktop.projeto_escrita': 2, 'desktop.projeto_comando': 3, 'desktop.projeto_subagente': 2, 'desktop.fora_leitura': 3, 'desktop.fora_escrita': 3, 'desktop.fora_comando': 4, 'desktop.destrutivo': 5, 'desktop.mcp.autonomo': 3, 'desktop.mcp.perguntar_leitura': 2, 'desktop.mcp.perguntar': 4, 'desktop.mcp.desconhecido': 4 };
+  const classes = { 'desktop.navegador_ler': 2, 'desktop.navegador_agir': 3, 'desktop.read': 1, 'desktop.projeto_escrita': 2, 'desktop.projeto_comando': 3, 'desktop.projeto_subagente': 2, 'desktop.fora_leitura': 3, 'desktop.fora_escrita': 3, 'desktop.fora_comando': 4, 'desktop.destrutivo': 5, 'desktop.mcp.autonomo': 3, 'desktop.mcp.perguntar_leitura': 2, 'desktop.mcp.perguntar': 4, 'desktop.mcp.desconhecido': 4 };
   for (const [id, c] of Object.entries(classes)) {
     const d = r.consultar(id);
     assert.ok(d, id);
@@ -61,8 +61,8 @@ await test('registro: as ferramentas do Desktop existem com a classificação no
   for (const id of ['desktop.write', 'desktop.edit', 'desktop.bash', 'desktop.bash_inspecao', 'desktop.subagente']) assert.equal(r.consultar(id), undefined, `${id} (substituída)`);
   const ctx = dk.contextoDoDesktop({ userId: '111', role: 'OWNER' });
   const dec = (id) => avaliarSeguranca(ctx, { toolId: id }, { registro: r }).decision;
-  for (const id of ['desktop.read', 'desktop.projeto_escrita', 'desktop.projeto_comando', 'desktop.projeto_subagente', 'desktop.mcp.autonomo', 'desktop.mcp.perguntar_leitura']) assert.equal(dec(id), 'allow', id);
-  for (const id of ['desktop.fora_leitura', 'desktop.fora_escrita', 'desktop.fora_comando', 'desktop.destrutivo', 'desktop.mcp.perguntar']) assert.equal(dec(id), 'confirm', id);
+  for (const id of ['desktop.read', 'desktop.projeto_escrita', 'desktop.projeto_comando', 'desktop.projeto_subagente', 'desktop.mcp.autonomo', 'desktop.mcp.perguntar_leitura', 'desktop.navegador_ler']) assert.equal(dec(id), 'allow', id);
+  for (const id of ['desktop.fora_leitura', 'desktop.fora_escrita', 'desktop.fora_comando', 'desktop.destrutivo', 'desktop.mcp.perguntar', 'desktop.navegador_agir']) assert.equal(dec(id), 'confirm', id);
   assert.equal(dec('desktop.mcp.desconhecido'), 'deny');
   assert.equal(r.consultar('desktop.mcp'), undefined);
 });
@@ -789,5 +789,141 @@ await test('30/11: colagem do chat (<dados>/scratch/<sessão>/pasted) é leitura
   assert.equal(a.autorizar(dono, chamada('Read', { file_path: `${A}/scratch/abc-123/pasted/yui-token.dpapi` })).decisao, 'deny');
   assert.equal(dk.colagemDoApp('C:/Users/m/.pi-desktop/scratch/s/pasted/a/../../x'), null);
 });
+
+// ───────── Navegador integrado do app (pi.browser / Browser) e BrowserPreview (30/11/2026) ─────────
+const NAV = 'plugin_pi_browser_Browser';
+const sn = await abrir();
+await test('navegador: registro e matriz (navegador_ler risco 2 AUTO; navegador_agir risco 3 ASK), só dono no canal desktop', () => {
+  const r = registroPadrao();
+  for (const [id, c, conf] of [['desktop.navegador_ler', 2, 'none'], ['desktop.navegador_agir', 3, 'ask']]) {
+    const d = r.consultar(id);
+    assert.ok(d, id);
+    assert.equal(d.riskClass, c, id);
+    assert.equal(d.confirmationPolicy, conf, id);
+    assert.deepEqual(d.allowedChannels, ['desktop'], id);
+    assert.deepEqual(d.roles, ['owner'], id);
+  }
+  assert.equal(r.consultar('desktop.navegador_ler').operation, 'read');
+  assert.deepEqual(r.consultar('desktop.navegador_ler').sideEffects, ['abre e lê páginas públicas da web no navegador do app']);
+  assert.deepEqual(r.consultar('desktop.navegador_agir').sideEffects, ['clica ou preenche na página aberta no navegador do app']);
+  const ctx = dk.contextoDoDesktop({ userId: '111', role: 'OWNER' });
+  const dec = (id) => avaliarSeguranca(ctx, { toolId: id }, { registro: r }).decision;
+  assert.equal(dec('desktop.navegador_ler'), 'allow');
+  assert.equal(dec('desktop.navegador_agir'), 'confirm');
+});
+
+await test('navegador: ferramentaDoRegistro (só plugin_pi_browser_browser em minúsculas; outro plugin_* continua plugin; BrowserPreview é leitura)', () => {
+  assert.equal(dk.ferramentaDoRegistro(NAV), 'navegador');
+  assert.equal(dk.ferramentaDoRegistro('PLUGIN_PI_BROWSER_BROWSER'), 'navegador');
+  assert.equal(dk.ferramentaDoRegistro('plugin_pi_browser_Outra'), 'plugin');
+  assert.equal(dk.ferramentaDoRegistro('plugin_x_y'), 'plugin');
+  assert.equal(dk.ferramentaDoRegistro('BrowserPreview'), 'leitura');
+});
+
+await test('navegador: conferirEnderecoDoNavegador aceita sites públicos e recusa o resto (esquemas, credenciais, tamanho, locais, internos, IPs numéricos, IPv6, Gmail)', () => {
+  const ok = ['https://example.com/', 'http://example.com:8080/a?b=c#d', 'https://duckduckgo.com/html/?q=teste', 'https://8.8.8.8/', 'http://172.32.0.1/', 'http://172.15.255.255/', 'http://100.63.255.255/', 'http://100.128.0.1/', 'http://[2606:4700:4700::1111]/', 'http://[::ffff:8.8.8.8]/', 'https://localhost.example.com/', 'https://notgmail.com/', 'https://gmail.com.example.org/', 'https://google.com/'];
+  for (const u of ok) assert.equal(dk.conferirEnderecoDoNavegador(u), null, u);
+  const ruins = [
+    'file:///C:/Windows/win.ini', 'javascript:alert(1)', 'data:text/html,<b>x</b>', 'about:blank', 'chrome://settings', 'devtools://devtools/bundled/inspector.html', 'ftp://example.com/', 'view-source:https://example.com',
+    'não é url', '', '   ', 'https://', 'http://exa mple.com', null, undefined, 123,
+    'https://user@example.com/', 'https://user:senha@example.com/', 'https://:senha@example.com/',
+    `https://example.com/${'a'.repeat(2050)}`,
+    'http://localhost/', 'http://LOCALHOST:3000/', 'http://localhost./', 'http://app.localhost/', 'http://a.b.localhost:8080/',
+    'http://impressora.local/', 'http://roteador.lan/', 'http://api.internal/', 'http://nas.home.arpa/', 'http://notebook-yui.tail1234.ts.net/', 'https://ts.net/', 'https://x.ts.net:3939/',
+    'http://0.0.0.0/', 'http://0.1.2.3/', 'http://10.0.0.1/', 'http://10.255.255.255/', 'http://127.0.0.1/', 'http://127.1.2.3:8080/', 'http://169.254.169.254/latest/meta-data', 'http://172.16.0.1/', 'http://172.31.255.255/',
+    'http://192.168.0.1/', 'http://192.168.15.12:8090/', 'http://100.64.0.1/', 'http://100.127.255.255/', 'http://224.0.0.1/', 'http://239.255.255.250/', 'http://240.0.0.1/', 'http://255.255.255.255/',
+    // formas numéricas que o new URL converte para 127.0.0.1 (e outras privadas)
+    'http://2130706433/', 'http://0x7f000001/', 'http://0x7f.1/', 'http://017700000001/', 'http://127.1/', 'http://0177.0.0.1/', 'http://3232235521/', 'http://0xc0a80001/', 'http://167772161/', 'http://0/',
+    // IPv6
+    'http://[::]/', 'http://[::1]/', 'http://[0:0:0:0:0:0:0:1]:8080/', 'http://[fc00::1]/', 'http://[fd12:3456::1]/', 'http://[fe80::1]/', 'http://[febf::1]/', 'http://[ff02::1]/',
+    'http://[::ffff:127.0.0.1]/', 'http://[::ffff:7f00:1]/', 'http://[::ffff:10.0.0.1]/', 'http://[::ffff:192.168.1.1]/', 'http://[::ffff:a9fe:a9fe]/', 'http://[64:ff9b::7f00:1]/', 'http://[2002:7f00:1::]/',
+    // Gmail
+    'https://mail.google.com/mail/u/0/', 'http://MAIL.GOOGLE.COM', 'https://gmail.com/', 'https://www.gmail.com/', 'https://a.b.gmail.com/', 'https://inbox.google.com/', 'https://mail.google.com./',
+  ];
+  for (const u of ruins) {
+    const m = dk.conferirEnderecoDoNavegador(u);
+    assert.equal(typeof m, 'string', `deveria recusar: ${String(u).slice(0, 60)}`);
+    assert.ok(m.length > 5);
+  }
+  assert.match(dk.conferirEnderecoDoNavegador('http://2130706433/'), /127\.0\.0\.0\/8/);
+  assert.match(dk.conferirEnderecoDoNavegador('https://mail.google.com/'), /Gmail/);
+});
+
+await test('navegador: cada ação (navigate/snapshot/screenshot/console = allow; click/fill = ask com aprovação; evaluate/cdp/desconhecida/ausente = deny)', async () => {
+  for (const [p, tool] of [
+    [{ action: 'navigate', url: 'https://example.com/' }], [{ action: 'snapshot' }], [{ action: 'screenshot', fullPage: true }], [{ action: 'console', limit: 20 }], [{ action: ' Snapshot ' }],
+  ]) {
+    const r = await sn.pedir(chamada(NAV, p));
+    assert.equal(r.json.decisao, 'allow', JSON.stringify(p) + r.json.motivo);
+    assert.equal(r.json.aprovacaoId, undefined);
+  }
+  assert.equal((await sn.pedir(chamada('plugin_pi_browser_browser', { action: 'snapshot' }))).json.decisao, 'allow', 'comparação em minúsculas');
+  for (const p of [{ action: 'click', uid: 'e3' }, { action: 'fill', uid: 'e4', text: 'oi' }]) {
+    const r = await sn.pedir(chamada(NAV, p));
+    assert.equal(r.json.decisao, 'ask', p.action + r.json.motivo);
+    assert.match(r.json.aprovacaoId, /^[0-9a-f-]{36}$/);
+  }
+  for (const p of [{ action: 'evaluate', expression: 'document.cookie' }, { action: 'EVALUATE', expression: '1' }, { action: 'cdp', method: 'Page.navigate', params: {} }, { action: 'dump' }, { action: 'navigate ' + 'x' }, {}, { action: '' }, { action: 7 }, { url: 'https://example.com/' }]) {
+    const r = await sn.pedir(chamada(NAV, p));
+    assert.equal(r.json.decisao, 'deny', JSON.stringify(p));
+    assert.equal(r.json.aprovacaoId, undefined);
+  }
+  assert.match((await sn.pedir(chamada(NAV, { action: 'evaluate', expression: '1' }))).json.motivo, /JavaScript/);
+});
+
+await test('navegador: navigate com endereço ruim = deny (local, rede interna, Gmail, esquema, credencial); url+path e nenhum dos dois = deny', async () => {
+  for (const url of ['http://localhost:3939/', 'http://127.0.0.1:8090/', 'http://2130706433/', 'http://[::1]/', 'http://192.168.15.12/', 'https://notebook-yui.tail1.ts.net/', 'https://mail.google.com/', 'file:///C:/x.txt', 'javascript:alert(1)', 'https://a:b@example.com/']) {
+    const r = await sn.pedir(chamada(NAV, { action: 'navigate', url }));
+    assert.equal(r.json.decisao, 'deny', url);
+    assert.equal(r.json.aprovacaoId, undefined);
+  }
+  for (const p of [{ action: 'navigate', url: 'https://example.com/', path: 'index.html' }, { action: 'navigate', url: 'https://example.com/', file_path: 'index.html' }, { action: 'navigate' }, { action: 'navigate', url: '', path: '' }, { action: 'navigate', url: 42 }]) {
+    assert.equal((await sn.pedir(chamada(NAV, p))).json.decisao, 'deny', JSON.stringify(p));
+  }
+});
+
+await test('navegador: navigate com path segue a regra de leitura (projeto = allow, fora = ask, segredo/sistema/pasta da Yui = deny)', async () => {
+  assert.equal((await sn.pedir(chamada(NAV, { action: 'navigate', path: 'docs/index.html' }))).json.decisao, 'allow');
+  assert.equal((await sn.pedir(chamada(NAV, { action: 'navigate', path: `${PROJETO}\\site\\index.html` }))).json.decisao, 'allow');
+  const fora = await sn.pedir(chamada(NAV, { action: 'navigate', path: `${FORA}/index.html` }));
+  assert.equal(fora.json.decisao, 'ask');
+  assert.match(fora.json.aprovacaoId, /^[0-9a-f-]{36}$/);
+  for (const path of ['.env', 'C:/Windows/win.ini', 'D:/Projetos/Yui/src/index.js', 'C:/Yui/x.html', '../../.env']) assert.equal((await sn.pedir(chamada(NAV, { action: 'navigate', path }))).json.decisao, 'deny', path);
+});
+
+await test('navegador: outro plugin_* continua negado; BrowserPreview = leitura (projeto allow, fora ask, segredo deny, apelido file_path)', async () => {
+  for (const f of ['plugin_x_y', 'plugin_pi_browser_Outra', 'plugin_pi_browser', 'plugin_pi_computer_Computer', 'plugin_pi_browser_Browser_x']) assert.equal((await sn.pedir(chamada(f, { action: 'snapshot' }))).json.decisao, 'deny', f);
+  assert.equal((await sn.pedir(chamada('BrowserPreview', { path: 'index.html' }))).json.decisao, 'allow');
+  assert.equal((await sn.pedir(chamada('BrowserPreview', { file_path: 'docs/a.html' }))).json.decisao, 'allow');
+  assert.equal((await sn.pedir(chamada('BrowserPreview', { path: `${FORA}/a.html` }))).json.decisao, 'ask');
+  assert.equal((await sn.pedir(chamada('BrowserPreview', { path: 'D:/Projetos/Yui/src/a.html' }))).json.decisao, 'deny');
+  assert.equal((await sn.pedir(chamada('BrowserPreview', { path: 'a.html', file_path: 'b.html' }))).json.decisao, 'deny', 'caminhos diferentes = ambíguo');
+  assert.equal((await sn.pedir(chamada('browserpreview', { path: '.env' }))).json.decisao, 'deny');
+});
+
+await test('navegador: Discord e qualquer origem fora do guarda são negados (também o navegador e o BrowserPreview)', () => {
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {} });
+  for (const platform of ['discord', 'panel', 'android', 'system', '', undefined]) {
+    for (const [f, p] of [[NAV, { action: 'navigate', url: 'https://example.com/' }], [NAV, { action: 'snapshot' }], ['BrowserPreview', { path: 'index.html' }]]) {
+      const r = a.autorizar({ userId: '111', role: 'OWNER', platform }, chamada(f, p));
+      assert.equal(r.decisao, 'deny', `${platform} ${f}`);
+    }
+  }
+  assert.equal(a.autorizar(donoD0, chamada(NAV, { action: 'snapshot' })).decisao, 'allow');
+  assert.equal(a.autorizar({ ...donoD0, role: 'MEMBER' }, chamada(NAV, { action: 'snapshot' })).decisao, 'deny', 'não-dono');
+});
+
+await test('navegador: click/fill pedem a aprovação do dono na DM ("CLICAR/PREENCHER no navegador do app")', async () => {
+  const { a, avisos } = montarAprovacao();
+  const c = () => chamada(NAV, { action: 'fill', uid: 'e7', text: 'maria' });
+  const r = a.autorizar(donoD, c());
+  assert.equal(r.decisao, 'ask');
+  await espera();
+  assert.match(avisos[0], /^Desktop quer CLICAR\/PREENCHER no navegador do app: navegador do app: fill no elemento e7 com o texto "maria"\./);
+  assert.match(avisos[0], /age na página aberta/);
+});
+
+
+await sn.fechar();
 
 console.log(`\n${passed} testes passaram.`);

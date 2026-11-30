@@ -126,7 +126,7 @@ export function bashDeInspecao(comando) {
 }
 
 /**
- * O nome da ferramenta do PI -> a FAMÍLIA da chamada: 'leitura' | 'escrita' | 'comando' | 'subagente' | 'mcp' | 'plugin'. Desconhecida = null (deny).
+ * O nome da ferramenta do PI -> a FAMÍLIA da chamada: 'leitura' | 'escrita' | 'comando' | 'subagente' | 'mcp' | 'plugin' | 'navegador'. Desconhecida = null (deny).
  * (A ferramenta do registro sai depois: desktop.projeto_* dentro do projeto, desktop.fora_* fora, desktop.destrutivo na exceção.)
  */
 export const FERRAMENTAS_INTERNAS = Object.freeze(['asktool', 'askuserquestion', 'enterplanmode', 'exitplanmode', 'toolsearch', 'new_context', 'todowrite', 'todoread']);
@@ -138,6 +138,7 @@ export function ferramentaDoRegistro(nome) {
   if (['write', 'edit', 'multiedit', 'notebookedit'].includes(l)) return 'escrita';
   if (['bash', 'powershell', 'pwsh'].includes(l)) return 'comando';
   if (l.startsWith('mcp_') || l.startsWith('mcp__')) return 'mcp';
+  if (l === 'plugin_pi_browser_browser') return 'navegador'; // o navegador do app (plugin pi.browser, ferramenta Browser): regra própria por ação
   if (l.startsWith('plugin_')) return 'plugin';
   if (/^task(wait|list|stop|output)?$/.test(l) || l === 'agent' || l === 'subagent') return 'subagente';
   // Ferramentas INTERNAS do app (perguntar na tela, planejar, lista de tarefas, achar ferramentas, conversa nova): não tocam disco, comando
@@ -229,7 +230,114 @@ export function protecaoDoAlvo({ caminhos = [], comando = null, cwd = null, ehLe
   }
   return null;
 }
-const FERRAMENTAS_DE_LEITURA = ['read', 'glob', 'grep', 'ls', 'list', 'notebookread'];
+const FERRAMENTAS_DE_LEITURA = ['read', 'glob', 'grep', 'ls', 'list', 'notebookread', 'browserpreview']; // BrowserPreview: mostra um HTML do projeto no painel (path), mesma regra do Read
+
+// ───────── Navegador integrado do app (plugin pi.browser, ferramenta Browser; regras do dono, 30/11/2026) ─────────
+// navigate/snapshot/screenshot/console = allow (desktop.navegador_ler); click/fill = ask (desktop.navegador_agir); evaluate/cdp = deny; ação ausente ou desconhecida = deny.
+export const ACOES_DO_NAVEGADOR_LER = Object.freeze(['navigate', 'snapshot', 'screenshot', 'console']);
+export const ACOES_DO_NAVEGADOR_AGIR = Object.freeze(['click', 'fill']);
+const TAMANHO_MAXIMO_DA_URL = 2048;
+const SUFIXOS_DE_REDE_INTERNA = ['.local', '.lan', '.internal', '.home.arpa', '.ts.net'];
+
+/** IPv4 em 4 números -> motivo se for faixa local/interna/reservada, senão null. */
+function motivoDeIpv4(o) {
+  const [a, b] = o;
+  if (a === 0) return 'endereço 0.0.0.0/8';
+  if (a === 10) return 'rede privada (10.0.0.0/8)';
+  if (a === 127) return 'endereço local (127.0.0.0/8)';
+  if (a === 169 && b === 254) return 'endereço de link local (169.254.0.0/16)';
+  if (a === 172 && b >= 16 && b <= 31) return 'rede privada (172.16.0.0/12)';
+  if (a === 192 && b === 168) return 'rede privada (192.168.0.0/16)';
+  if (a === 100 && b >= 64 && b <= 127) return 'rede do Tailscale (100.64.0.0/10)';
+  if (a >= 224) return 'endereço de multicast ou reservado (224.0.0.0 em diante)';
+  return null;
+}
+
+/** IPv6 (sem colchetes) -> 8 grupos de 16 bits, ou null se não for IPv6 válido. */
+function gruposDoIpv6(h) {
+  if (!h.includes(':') || !/^[0-9a-f:.]+$/.test(h)) return null;
+  let t = h;
+  const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(t);
+  if (v4) {
+    const n = v4.slice(1).map(Number);
+    if (n.some((x) => x > 255)) return null;
+    t = `${t.slice(0, v4.index)}${((n[0] << 8) | n[1]).toString(16)}:${((n[2] << 8) | n[3]).toString(16)}`;
+  }
+  const partes = t.split('::');
+  if (partes.length > 2) return null;
+  const lado = (s) => (s === '' ? [] : s.split(':'));
+  const esq = lado(partes[0]);
+  const dir = partes.length === 2 ? lado(partes[1]) : [];
+  const falta = 8 - esq.length - dir.length;
+  if (partes.length === 1 ? falta !== 0 : falta < 1) return null;
+  const todos = [...esq, ...Array(partes.length === 2 ? falta : 0).fill('0'), ...dir];
+  if (todos.length !== 8 || todos.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return todos.map((g) => parseInt(g, 16));
+}
+
+function motivoDeIpv6(g) {
+  const v4de = (i) => [g[i] >> 8, g[i] & 255, g[i + 1] >> 8, g[i + 1] & 255];
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return motivoDeIpv4(v4de(6)) ? `IPv4 mapeado em IPv6 para ${motivoDeIpv4(v4de(6))}` : null;
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return motivoDeIpv4(v4de(6)) ? 'IPv6 NAT64 para endereço interno' : null;
+  if (g[0] === 0x2002) return motivoDeIpv4(v4de(1)) ? 'IPv6 6to4 para endereço interno' : null;
+  if (g.slice(0, 6).every((x) => x === 0)) return 'endereço IPv6 local (:: ou ::1)';
+  if ((g[0] & 0xfe00) === 0xfc00) return 'rede privada IPv6 (fc00::/7)';
+  if ((g[0] & 0xffc0) === 0xfe80) return 'endereço IPv6 de link local (fe80::/10)';
+  if ((g[0] & 0xff00) === 0xff00) return 'endereço IPv6 de multicast';
+  return null;
+}
+
+/**
+ * O endereço que o agente quer abrir no navegador do app. Devolve null (pode abrir) ou o MOTIVO da recusa, em português.
+ * Só http/https; sem usuário/senha; até 2048 caracteres; sem localhost, redes internas (.local, .lan, .internal, .home.arpa, .ts.net), IPs privados/locais
+ * (IPv4 e IPv6, inclusive formas numéricas, que o new URL já converte) nem Gmail.
+ */
+export function conferirEnderecoDoNavegador(url) {
+  if (typeof url !== 'string' || !url.trim()) return 'endereço ausente';
+  if (url.length > TAMANHO_MAXIMO_DA_URL) return `endereço grande demais (máximo ${TAMANHO_MAXIMO_DA_URL} caracteres)`;
+  let u;
+  try { u = new URL(url.trim()); } catch { return 'endereço inválido (não foi possível interpretar a URL)'; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return `só endereços http e https abrem no navegador do app (recebi ${u.protocol})`;
+  if (u.username || u.password) return 'endereço com usuário ou senha embutidos não é aceito';
+  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!h) return 'endereço sem servidor';
+  if (h === 'localhost' || h.endsWith('.localhost')) return 'localhost (este computador) não pode ser aberto pelo agente';
+  const sufixo = SUFIXOS_DE_REDE_INTERNA.find((s) => h.endsWith(s) || h === s.slice(1));
+  if (sufixo) return `endereço de rede local ou interna (${sufixo}) não pode ser aberto pelo agente`;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const motivo = motivoDeIpv4(v4.slice(1).map(Number));
+    if (motivo) return `${motivo} não pode ser aberto pelo agente`;
+  }
+  const g6 = gruposDoIpv6(h);
+  if (g6) {
+    const motivo = motivoDeIpv6(g6);
+    if (motivo) return `${motivo} não pode ser aberto pelo agente`;
+  }
+  if (h === 'mail.google.com' || h === 'inbox.google.com' || h === 'gmail.com' || h.endsWith('.gmail.com')) return 'o Gmail não pode ser aberto pelo agente (e-mail é do dono)';
+  return null;
+}
+
+/**
+ * A chamada da ferramenta Browser do app -> { deny: motivo } | { acao, toolId, comPath }. Parâmetros já normalizados (apelidos de caminho -> path).
+ * navigate com url: confere o endereço; com path (sem url): vale a regra de leitura de arquivo (comPath); url e path juntos ou nenhum = deny.
+ */
+export function classificarNavegador(parametros = {}) {
+  const acao = typeof parametros.action === 'string' ? parametros.action.trim().toLowerCase() : '';
+  if (!acao) return { deny: 'ação do navegador ausente (negada por padrão)' };
+  if (acao === 'evaluate' || acao === 'cdp') return { deny: `a ação "${acao}" do navegador (rodar JavaScript ou comando CDP na página) nunca é liberada ao agente` };
+  if (ACOES_DO_NAVEGADOR_AGIR.includes(acao)) return { acao, toolId: 'desktop.navegador_agir' };
+  if (!ACOES_DO_NAVEGADOR_LER.includes(acao)) return { deny: `ação do navegador desconhecida ("${String(parametros.action).slice(0, 40)}"): negada por padrão` };
+  if (acao !== 'navigate') return { acao, toolId: 'desktop.navegador_ler' };
+  const temUrl = parametros.url !== undefined && parametros.url !== null && parametros.url !== '';
+  const temPath = typeof parametros.path === 'string' && parametros.path.trim() !== '';
+  if (temUrl && temPath) return { deny: 'navigate com url e path ao mesmo tempo é ambíguo: mande só um' };
+  if (!temUrl && !temPath) return { deny: 'navigate sem url nem path' };
+  if (temPath) return { acao, toolId: 'desktop.navegador_ler', comPath: true };
+  const motivo = conferirEnderecoDoNavegador(parametros.url);
+  if (motivo) return { deny: motivo };
+  return { acao, toolId: 'desktop.navegador_ler' };
+}
 
 // Colagem do chat: o app salva o texto grande colado em `<dados>/scratch/<sessão>/pasted/` e a mensagem cita o arquivo. SÓ a LEITURA disso
 // é permitida (o resto da pasta de dados continua como está, a escrita também). Sem '..' (nem cru nem depois de normalizar).
@@ -464,7 +572,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     const norm = normalizarParametros(c.ferramenta, brutos);
     if (norm.erro) return { decisao: 'deny', motivo: norm.erro };
     const parametros = norm.parametros;
-    const ehLeitura = FERRAMENTAS_DE_LEITURA.includes(c.ferramenta.trim().toLowerCase());
+    const ehLeitura = FERRAMENTAS_DE_LEITURA.includes(c.ferramenta.trim().toLowerCase()) || ferramentaDoRegistro(c.ferramenta) === 'navegador';
     const comandoTexto = ehLeitura ? null : ([parametros.command, parametros.comando, parametros.script, parametros.cmd].filter((x) => typeof x === 'string').join(' ') || null);
     const cwd = typeof c.cwd === 'string' ? c.cwd : null;
     const protegido = protecaoDoAlvo({ caminhos: caminhosDaChamada(parametros), comando: comandoTexto, cwd, ehLeitura });
@@ -472,6 +580,11 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     const familia = ferramentaDoRegistro(c.ferramenta);
     if (!familia) return { decisao: 'deny', motivo: 'ferramenta fora do registro (negada por padrão)' };
     if (familia === 'plugin') return { decisao: 'deny', toolId: 'desktop.mcp.desconhecido', motivo: 'plugin do app ainda não liberado (use um servidor MCP cadastrado no app)' };
+    let nav = null;
+    if (familia === 'navegador') {
+      nav = classificarNavegador(parametros);
+      if (nav.deny) return { decisao: 'deny', toolId: 'desktop.navegador_ler', motivo: nav.deny };
+    }
     let mcp = null;
     if (familia === 'mcp') {
       mcp = classificarMcp(c.ferramenta, c.mcp);
@@ -531,11 +644,13 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     }
 
     // MCP: a confiança vem do app; caminho fora do projeto não pergunta (o protegido já foi negado acima).
-    const fora = mcp ? false : foraDe.length > 0;
-    let toolId = mcp ? mcp.toolId : FAMILIA_PARA_TOOL[familia][fora ? 'fora' : 'dentro'];
+    // Navegador: só navigate com path de arquivo segue a regra de fora do projeto; o resto tem toolId fixo e não depende do tamanho do projeto.
+    const fora = mcp || (nav && !nav.comPath) ? false : foraDe.length > 0;
+    let toolId = mcp ? mcp.toolId : nav ? (nav.comPath && fora ? 'desktop.fora_leitura' : nav.toolId) : FAMILIA_PARA_TOOL[familia][fora ? 'fora' : 'dentro'];
     let explicacao = null;
+    if (nav && nav.toolId === 'desktop.navegador_agir') explicacao = `a ação "${nav.acao}" no navegador do app age na página aberta (pode enviar formulário ou mudar algo no site)`;
     if (mcp) explicacao = mcp.toolId === 'desktop.mcp.perguntar' ? `o servidor MCP ${mcp.servidor} vai executar ${mcp.ferramenta} em seu nome lá fora (servidor marcado para perguntar)` : null;
-    else if (familia === 'subagente') explicacao = null;
+    else if (familia === 'subagente' || (nav && !nav.comPath)) { /* explicação do navegador já definida acima */ }
     else if (fora) explicacao = `${foraDe[0]}; fora do projeto o agente precisa da sua aprovação`;
     if (destrutivo && familia === 'comando') {
       if (!fora) toolId = 'desktop.destrutivo';
@@ -556,7 +671,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
         return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: r.motivo };
       }
       const alvoCaminho = normalizarCaminho(caminhosDaChamada(parametros)[0] ?? cwd, cwd) ?? cwd;
-      const alvo = familia === 'comando' ? `${comandoTexto.trim().replace(/\s+/g, ' ').slice(0, 200)} (em ${cwdN})` : alvoCaminho;
+      const alvo = nav && nav.toolId === 'desktop.navegador_agir' ? `navegador do app: ${nav.acao} no elemento ${String(parametros.uid ?? '?').slice(0, 40)}${typeof parametros.text === 'string' ? ` com o texto "${parametros.text.slice(0, 80)}"` : ''}` : familia === 'comando' ? `${comandoTexto.trim().replace(/\s+/g, ' ').slice(0, 200)} (em ${cwdN})` : alvoCaminho;
       const motivo = explicacao ?? dec.reason ?? 'exige aprovação';
       const a = aprov().abrir({ ctx, toolId, riskClass: dec.riskClass, toolVersion, ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao, alvo, motivo });
       return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: `${motivo}; aprovação pedida ao dono${a.avisado ? ' pela DM' : ' (sem canal de aviso: aprove pelo painel)'}`, aprovacaoId: a.id };
