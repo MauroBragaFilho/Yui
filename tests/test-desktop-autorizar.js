@@ -733,4 +733,26 @@ await test('Discord: a pré-rota do app com "apaga o arquivo X do meu pc" não g
   assert.equal(typeof aprovacoesDoDesktop, 'function');
 });
 
+await test('30/11: ferramentas internas do app (perguntar na tela, planejar, achar ferramentas, conversa nova, lista de tarefas) são allow; caminho com espaço SEM aspas que é o projeto não vira "fora"; a pasta acima continua pedindo', () => {
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: { abrir: () => ({ id: 'x', avisado: false }) } });
+  const dono = { userId: '111', role: 'OWNER', platform: 'api' };
+  for (const f of ['asktool', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'ToolSearch', 'new_context', 'TodoWrite']) {
+    const r = a.autorizar(dono, chamada(f, { question: 'qual pasta?' }));
+    assert.equal(r.decisao, 'allow', `${f}: ${r.motivo}`);
+  }
+  assert.equal(a.autorizar(dono, chamada('desktop.read', {})).decisao, 'deny', 'nome de classe vindo do cliente continua negado');
+  // o projeto é "D:\Projetos\Teste PoC" (com espaço)
+  for (const cmd of ['cd D:\\Projetos\\Teste PoC; dir', 'Get-ChildItem D:/Projetos/Teste PoC/src -Recurse', 'dir "D:\\Projetos\\Teste PoC"']) {
+    const r = a.autorizar(dono, chamada('Bash', { command: cmd }));
+    assert.equal(r.decisao, 'allow', `${cmd}: ${r.motivo}`);
+  }
+  for (const cmd of ['Get-ChildItem D:\\Projetos', 'dir D:\\Projetos\\Outro Projeto', 'type D:\\Projetos\\Teste PoCX\\a.txt']) {
+    assert.equal(a.autorizar(dono, chamada('Bash', { command: cmd })).decisao, 'ask', cmd);
+  }
+  assert.equal(a.autorizar(dono, chamada('Glob', { pattern: '**/*.js', path: 'D:\\Outros' })).decisao, 'ask', 'Glob fora do projeto pede');
+  // (aqui a raiz de teste é D:/Projetos/Yui, então D:\Projetos é a pasta ACIMA da Yui: negada; em produção a Yui fica em C:\Yui e ela só pede)
+  assert.equal(a.autorizar(dono, chamada('Glob', { pattern: '**/*.js', path: 'D:\\Projetos' })).decisao, 'deny');
+  assert.equal(a.autorizar(dono, chamada('Glob', { pattern: '**/*.js', path: 'D:\\Projetos\\Teste PoC' })).decisao, 'allow');
+});
+
 console.log(`\n${passed} testes passaram.`);
