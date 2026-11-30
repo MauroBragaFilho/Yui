@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["App.tsx", "App.native.tsx", "index.ts", "src/**/*", "movel/**/*"]
+}
