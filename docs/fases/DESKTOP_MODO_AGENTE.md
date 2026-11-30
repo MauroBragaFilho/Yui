@@ -65,6 +65,10 @@ Pedido do dono (30/11/2026): ela abria quase toda resposta com "Oi, Braga!". Reg
 - **Origem programa**: abertura = o programa mandou só uma mensagem `user` (sem histórico).
 - **Discord (DM do dono, pelo cérebro `src/cerebro/conversa.js`)**: mesma regra, usando o instante da troca mais recente do contexto por horas (`contextStore.lastAt`; o contexto vence em 6 h, então histórico vazio também é abertura). Só a DM do dono com persona. **Fora do escopo (registrado)**: a cadeia legada do bot (`llmHandler.js`) não recebe a regra; ela só roda sem o cérebro.
 
+## Conversas e compactação
+
+Desde 30/11/2026 o servidor guarda CADA conversa separada (`<DATABASE_DIR>/desktop-conversas/<id>.json`), com o texto inteiro e a trilha de ferramentas do turno, e compacta sozinho quando o histórico passa de 30% do orçamento (perto de 80% do contexto total, contando o system, as ferramentas e o turno atual) (`YUI_DESKTOP_CONTEXTO_TOKENS`, padrão 128000; retenção `YUI_DESKTOP_CONVERSAS_DIAS`, padrão 30). A conversa vem de `X-Yui-Conversa: <id>` (12 a 32 hex) ou, sem ele, do `prompt_cache_key`; sem nenhum dos dois vale o fio antigo `desktop:owner`. O botão "Compactar" é um pedido com `X-Yui-Tarefa: compactar`. Rotas novas: `GET /v1/desktop/conversas?limite=`, `GET /v1/desktop/conversas/<id>` e `DELETE /v1/desktop/conversas/<id>`. Contrato completo em `docs/fases/CONVERSAS_E_MOVEL.md`; código em `src/core/desktop/conversas.js`; testes em `npm run test:desktopconversas`.
+
 ## Ferramentas da Yui no servidor (`yui_*`)
 Decisão do dono (Braga, 30/11/2026, "Ligo as ferramentas do servidor no chat do Desktop agora? Sim, agora"). Antes, só as ferramentas do app iam ao modelo e "como está a minha agenda essa semana?" virava "não tenho acesso". Agora o modelo recebe as DUAS listas. Código: `src/core/desktop/ferramentasServidor.js` (testes: `npm run test:desktopservidor`).
 

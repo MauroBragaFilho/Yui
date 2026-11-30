@@ -52,6 +52,8 @@ const RE_ACESSO = /^ydk_a_[A-Za-z0-9_-]{43}$/;
 const RE_RENOVACAO = /^ydk_r_[A-Za-z0-9_-]{43}$/;
 const RE_HASH = /^[0-9a-f]{64}$/;
 const RE_PLATAFORMA = /^[a-z0-9._-]{1,20}$/;
+/** Como os textos da DM chamam o app: "app da Yui no celular" para android/ios (M0 do app mobile), "Yui Desktop" para o resto. */
+export const nomeDoApp = (plataforma) => (['android', 'ios'].includes(String(plataforma ?? '').toLowerCase()) ? 'app da Yui no celular' : 'Yui Desktop');
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const iguais = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -213,7 +215,7 @@ export function criarAparelhos({
     porCodigo.set(codigo, id);
     const ip = String(origem).replace(/^fwd:/, '').replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || 'desconhecida';
     const outros = pendentes() - 1;
-    const texto = `O aparelho **${nome}** quer se conectar ao Yui Desktop. Origem: ${ip} · plataforma: ${plataforma}. Código: ${codigoBonito(codigo)}. Se foi você, responda **sim ${codigo}** em até 5 minutos. Se não foi, ignore.${outros > 0 ? `
+    const texto = `O aparelho **${nome}** quer se conectar ao ${nomeDoApp(plataforma)}. Origem: ${ip} · plataforma: ${plataforma}. Código: ${codigoBonito(codigo)}. Se foi você, responda **sim ${codigo}** em até 5 minutos. Se não foi, ignore.${outros > 0 ? `
 ⚠️ Há ${outros + 1} pedidos de pareamento pendentes: confira o código no app antes de aprovar.` : ''}`;
     let avisado = false;
     try { avisado = (await Promise.race([Promise.resolve(avisarDono(texto)), new Promise((r) => setTimeout(() => r(false), 8000).unref?.())])) !== false; } catch { avisado = false; }
@@ -277,7 +279,7 @@ export function criarAparelhos({
     porCodigo.delete(codigo);
     auditar(aprova ? 'desktop.parear.aprovado' : 'desktop.parear.negado', { pedidoId: p.id });
     return aprova
-      ? { handled: true, decisao: 'aprovada', text: `Conexão aprovada: o aparelho **${p.nome}** vai entrar no Yui Desktop. Para desconectar depois: "revoga o aparelho ${p.nome}".` }
+      ? { handled: true, decisao: 'aprovada', text: `Conexão aprovada: o aparelho **${p.nome}** vai entrar no ${nomeDoApp(p.plataforma)}. Para desconectar depois: "revoga o aparelho ${p.nome}".` }
       : { handled: true, decisao: 'negada', text: `Conexão recusada: o aparelho **${p.nome}** não vai entrar.` };
   }
 
@@ -301,7 +303,7 @@ export function criarAparelhos({
       // Reuso: a renovação antiga voltou. A família inteira cai, o fato é auditado e o dono é avisado.
       revogarAparelho(aparelho, 'renovacao-reutilizada');
       auditar('desktop.token.reutilizado', { aparelhoId: aparelho.id, resultado: 'familia-revogada' });
-      Promise.resolve().then(() => avisarDono(`⚠️ A renovação do aparelho **${aparelho.nome}** do Yui Desktop foi usada DE NOVO depois de já ter sido trocada. Por segurança, desconectei o aparelho. Se não foi você, o token pode ter vazado: confira seus aparelhos ("meus aparelhos do desktop") e só conecte de novo o que for seu.`)).catch(() => {});
+      Promise.resolve().then(() => avisarDono(`⚠️ A renovação do aparelho **${aparelho.nome}** do ${nomeDoApp(aparelho.plataforma)} foi usada DE NOVO depois de já ter sido trocada. Por segurança, desconectei o aparelho. Se não foi você, o token pode ter vazado: confira seus aparelhos ("meus aparelhos do desktop") e só conecte de novo o que for seu.`)).catch(() => {});
       return erroDesktop(401, 'renovacao-reutilizada', MENSAGENS['renovacao-reutilizada'], { falhou: true });
     }
     if (repetida) delete dados.renovacoes[r.sucessora]; // o par sucessor nunca usado deixa de valer (a resposta dele se perdeu)
@@ -368,7 +370,8 @@ export function criarAparelhos({
     if (RE_LISTAR.test(t)) {
       if (!permitido('desktop.aparelhos_listar', origem)) return { handled: true, text: 'A política de segurança não permite listar os aparelhos agora.' };
       const l = listar().filter((a) => !a.revogado);
-      return { handled: true, text: l.length ? `Aparelhos do Yui Desktop conectados:\n${l.map(linha).join('\n')}\nPara desconectar um: "revoga o aparelho <nome ou id>".` : 'Nenhum aparelho do Yui Desktop está conectado.' };
+      const titulo = l.some((a) => nomeDoApp(a.plataforma) !== 'Yui Desktop') ? 'Aparelhos da Yui conectados (Desktop e celular)' : 'Aparelhos do Yui Desktop conectados';
+      return { handled: true, text: l.length ? `${titulo}:\n${l.map(linha).join('\n')}\nPara desconectar um: "revoga o aparelho <nome ou id>".` : 'Nenhum aparelho da Yui (Desktop ou celular) está conectado.' };
     }
     const m = RE_REVOGAR.exec(t);
     if (!m) return { handled: false };

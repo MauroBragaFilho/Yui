@@ -50,6 +50,7 @@
     "test:desktopagente": "node tests/test-desktop-agente.js",
     "test:desktopservidor": "node tests/test-desktop-servidor.js",
     "test:desktopprograma": "node tests/test-desktop-programa.js",
+    "test:desktopconversas": "node tests/test-desktop-conversas.js",
     "test:desktoppainel": "node tests/test-desktop-painel.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",
     "test:chatturn": "node tests/test-chat-turn.js",

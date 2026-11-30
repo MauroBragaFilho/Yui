@@ -3,6 +3,7 @@
 //   GET  /v1/desktop/resumo                       GET  /v1/desktop/aprovacoes        POST /v1/desktop/aprovacoes/<id>/recusar
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
+//   GET  /v1/desktop/conversas?limite=            GET/DELETE /v1/desktop/conversas/<id>   (as conversas por conversa e a compactação: src/core/desktop/conversas.js)
 //
 // Regras que valem para TODAS (e que os testes de tests/test-desktop-rotas.js seguram):
 //  - o servidor (server.js) já AUTENTICOU o pedido (S1: token de aparelho) e o ctx traz o dono; aqui só se confere o papel (OWNER) e, qualquer falha, nega;
@@ -29,6 +30,9 @@ import {
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
+import {
+  criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa,
+} from './conversas.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
@@ -49,7 +53,7 @@ const PRAZO_DO_CHAT_MS = 110_000; // abaixo do requestTimeout (120 s) do servido
 const PRAZO_DA_LEITURA_MS = 220; // cada leitura do resumo; o resumo todo responde em < 300 ms
 const VALIDADE_DAS_LEITURAS_MS = 5_000;
 
-const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria)(\/|$)/;
+const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas)(\/|$)/;
 /** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
 export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
 
@@ -128,7 +132,9 @@ const fioPadrao = criarFioDoDesktop();
 /** "Esquecer tudo" (e os testes) apagam o fio do desktop. */
 export const esquecerFioDoDesktop = () => fioPadrao.esquecer();
 // O "esquecer tudo" da memória pessoal do dono (forgetUserContext: DM, painel, /v1/memory) também chama esquecerFioDoDesktop().
-aoEsquecerTudo((userId) => { if (userId && userId === String(process.env.YUI_OWNER_ID ?? '')) esquecerFioDoDesktop(); });
+// As conversas por conversa (src/core/desktop/conversas.js) também saem: o "esquecer tudo" do dono apaga todas.
+const conversasPadrao = criarConversas({ env: process.env });
+aoEsquecerTudo((userId) => { if (userId && userId === String(process.env.YUI_OWNER_ID ?? '')) { esquecerFioDoDesktop(); conversasPadrao.apagarTodas(); } });
 
 // ───────────────────────── dependências (injetáveis) ─────────────────────────
 
@@ -169,6 +175,9 @@ function carregarDeps(deps = {}) {
       },
     }) : null,
     memoriaDoTurno: deps.memoriaDoTurno ?? memoriaDoTurnoPadrao,
+    // as conversas por conversa: o armazenamento (a pasta é <DATABASE_DIR>/desktop-conversas) e o resumidor (sem ele, o padrão chama o modelo pela rota do chat do dono)
+    conversas: deps.conversas ?? (deps.env || deps.agora ? criarConversas({ env, agora: () => (deps.agora ? deps.agora().getTime() : Date.now()) }) : conversasPadrao),
+    resumir: deps.resumir ?? null,
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -345,17 +354,120 @@ export function contextoDoPrograma(messages, nomeDoPrograma) {
 }
 
 /** A instrução de cumprimento do turno do dono no desktop (ver src/core/cumprimento.js). `continuacao`: o modo agente depois de resultados de ferramenta nunca cumprimenta. */
-function cumprimentoDoDesktop(d, { historico, sessao, continuacao = false }) {
+function cumprimentoDoDesktop(d, { historico, sessao, continuacao = false, conversa }) {
   if (continuacao) return instrucaoDeCumprimento(false);
+  // com conversa escolhida (id): o cumprimento é POR CONVERSA (vazia ou última troca há YUI_CUMPRIMENTO_HORAS ou mais); `conversa` null = o id ainda não existe
+  if (conversa !== undefined) {
+    return instrucaoDeCumprimento(conversaNova({
+      historicoVazio: !conversa || !conversa.mensagens.length, ultimaTrocaMs: conversa ? d.conversas.ultimaTrocaEm(conversa) : null, agoraMs: d.agora().getTime(), horas: horasDoCumprimento(d.env),
+    }));
+  }
   const m = typeof d.fio.meta === 'function' ? d.fio.meta(CANAL_DESKTOP) : null;
   return instrucaoDeCumprimento(conversaNova({
     historicoVazio: historico.length === 0, sessao, sessaoAnterior: m?.sessao ?? null, ultimaTrocaMs: m?.em ?? null, agoraMs: d.agora().getTime(), horas: horasDoCumprimento(d.env),
   }));
 }
 
+// ───────────────────────── conversas por conversa e compactação ─────────────────────────
+
+/** O id no cabeçalho X-Yui-Conversa (12 a 32 hex minúsculos); ausente = null; qualquer outro valor = 400. */
+export function lerIdDoCabecalho(headers) {
+  const bruto = headers?.['x-yui-conversa'];
+  if (bruto === undefined) return null;
+  const id = typeof bruto === 'string' ? bruto.trim() : '';
+  if (!ID_CONVERSA_RE.test(id)) throw entradaInvalida('Id de conversa inválido em X-Yui-Conversa (use 12 a 32 caracteres hexadecimais minúsculos).');
+  return id;
+}
+/** A tarefa em X-Yui-Tarefa: ausente = null; "compactar" é a única aceita; qualquer outro valor = 400. */
+export function lerTarefaDoPedido(headers) {
+  const bruto = headers?.['x-yui-tarefa'];
+  if (bruto === undefined) return null;
+  if (typeof bruto !== 'string' || bruto.trim().toLowerCase() !== 'compactar') throw entradaInvalida('Tarefa inválida em X-Yui-Tarefa (o único valor aceito é "compactar").');
+  return 'compactar';
+}
+/** Qual conversa: o cabeçalho vale mais; senão o hash do prompt_cache_key (o id da sessão do Desktop); senão null (o fio antigo). */
+const idDaConversa = (idDoCabecalho, corpo) => idDoCabecalho ?? hashDaSessao(corpo?.prompt_cache_key);
+/** `celular` para android/ios; o resto é `desktop`. */
+const origemDoAparelho = (ctx) => (['android', 'ios'].includes(String(ctx?.plataformaDoAparelho ?? '').toLowerCase()) ? 'celular' : 'desktop');
+
+/** O resumidor padrão: chama o modelo pela MESMA rota do chat do dono (perfil, rota privada, gateway), sem ferramentas e sem a persona; saída até 4096 tokens. */
+function resumidorDoChat(ctx, d) {
+  if (d.resumir) return d.resumir;
+  return async ({ sistema, usuario, deadlineAt }) => {
+    const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: { ...d.env, YUI_DESKTOP_AGENTE_MAX_TOKENS: String(SAIDA_DO_RESUMO_TOKENS) } }));
+    const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: 'resumir a conversa', history: [{ role: 'user', content: usuario }] });
+    const r = await modelo({ messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuario }], tools: [], toolChoice: 'none', ctx, deadlineAt, ...perfil });
+    return textoDoConteudo(r?.message?.content).trim();
+  };
+}
+
+/** Compacta (o resumidor do chat; falha ou perfil fechado = corte de reserva) e audita SEM conteúdo. Nunca lança. */
+async function compactarEAuditar(ctx, d, id, modo, { minTurnosAntigos = 1, prazoMs } = {}) {
+  try {
+    const r = await d.conversas.compactar(id, { orcamento: d.conversas.orcamento(), minTurnosAntigos, prazoMs: prazoMs ?? Math.floor(d.prazoDoChatMs / 2), resumir: resumidorDoChat(ctx, d) });
+    if (!(modo === 'auto' && r.resultado === 'nada')) auditar('desktop.conversa', ctx, { acao: 'compactar', id, antes: r.antes, depois: r.depois, modo, resultado: r.resultado });
+    return r;
+  } catch {
+    return { resultado: 'nada', antes: 0, depois: 0, resumo: null };
+  }
+}
+
+/** A conversa do turno. No começo de um turno NOVO (não continuação), acima de FRACAO_LIMITE do orçamento compacta antes (prazo curto; falha = corte de reserva). */
+async function conversaDoTurno(ctx, d, id, { continuacao }) {
+  if (!id) return undefined; // sem id: o fio antigo
+  let c = d.conversas.obter(id);
+  if (c && !continuacao && d.conversas.tokens(c) > FRACAO_LIMITE * d.conversas.orcamento()) {
+    await compactarEAuditar(ctx, d, id, 'auto');
+    c = d.conversas.obter(id) ?? c;
+  }
+  return c;
+}
+
+/** Depois de ENVIAR a resposta: acima de FRACAO_DE_ALERTA (30%) do orçamento, compacta em segundo plano (uma por conversa; nunca derruba nada). */
+function compactarDepois(ctx, d, id) {
+  if (!id) return;
+  try {
+    const c = d.conversas.obter(id);
+    if (!c || d.conversas.tokens(c) <= FRACAO_DE_ALERTA * d.conversas.orcamento()) return;
+    compactarEAuditar(ctx, d, id, 'auto').catch(() => {});
+  } catch { /* a compactação nunca muda a resposta */ }
+}
+
+/** Grava o turno terminado na conversa (e audita a criação). A falha do disco nunca derruba a resposta. */
+function gravarNaConversa(ctx, d, id, { fala, trilha = [], resposta }) {
+  try {
+    const { criada } = d.conversas.anexarTurno(id, { origem: origemDoAparelho(ctx), fala, trilha, resposta });
+    if (criada) auditar('desktop.conversa', ctx, { acao: 'criar', id });
+  } catch { /* sem disco: a conversa segue sem guardar */ }
+}
+
+/** "Compactar" do app (X-Yui-Tarefa: compactar): compacta a conversa apontada AGORA e responde o resumo no formato OpenAI de sempre. Não grava fala nem resposta. */
+async function compactarManual(ctx, res, d, { id, stream }) {
+  const base = { tarefa: 'compactar', stream };
+  const chave = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
+  if (d.limiteDeContinuacao(chave, d.agora().getTime())) {
+    auditar('desktop.chat', ctx, { ...base, resultado: 'muitas-requisicoes' });
+    return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
+  }
+  let r = { resultado: 'nada', antes: 0, depois: 0, resumo: null };
+  if (id && d.conversas.obter(id)) r = await compactarEAuditar(ctx, d, id, 'manual', { minTurnosAntigos: 2, prazoMs: Math.max(1000, d.prazoDoChatMs - 5000) });
+  else if (id) auditar('desktop.conversa', ctx, { acao: 'compactar', id, antes: 0, depois: 0, modo: 'manual', resultado: 'nada' });
+  const atual = id ? d.conversas.obter(id) : null;
+  const texto = String((r.resultado === 'nada' ? atual?.resumo : r.resumo) || TEXTO_NADA_PARA_COMPACTAR);
+  auditar('desktop.chat', ctx, { ...base, respostaChars: texto.length, resultado: 'ok' });
+  return responderTexto(res, d, { resposta: texto, stream, usage: usoDoTurno(null, r.antes * 4, texto.length) });
+}
+
 async function conversar(ctx, req, res, d) {
   const origem = lerOrigemDoPedido(req.headers); // 400 antes de ler o corpo
+  const tarefa = lerTarefaDoPedido(req.headers);
+  if (tarefa && origem) throw entradaInvalida('X-Yui-Tarefa não vale na origem "programa".');
+  const idDoCabecalho = origem ? null : lerIdDoCabecalho(req.headers); // a origem "programa" nunca usa conversa (o cabeçalho é ignorado)
   const corpo = await lerCorpo(req, MAX_CORPO_DO_CHAT);
+  // a conversa escolhida: cabeçalho > prompt_cache_key > nenhuma (o fio antigo desktop:owner); a origem "programa" nunca grava em conversa
+  const conversaId = origem ? null : idDaConversa(idDoCabecalho, corpo);
+  // o botão "Compactar": o corpo traz o pedido de resumo do app (ignorado, e sem o limite de 4000 da fala): quem resume é o servidor, com a conversa DELE
+  if (tarefa) return compactarManual(ctx, res, d, { id: conversaId, stream: corpo.stream === true });
   const fala = ultimaFalaDoUsuario(corpo.messages);
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
   if (!fala) throw entradaInvalida(soImagem(corpo.messages) ? TEXTO_SO_IMAGEM : 'A mensagem do usuário está vazia.');
@@ -380,13 +492,14 @@ async function conversar(ctx, req, res, d) {
     auditar('desktop.chat', ctx, { chars: fala.length, stream, ...(agente ? { modo: 'agente' } : {}), ...(programa ? { origem: 'programa', programa: programa.nome } : {}), resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
   }
-  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao });
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId });
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   // Origem "programa": o histórico é o que o PROGRAMA mandou (sem ler nem gravar o fio do app) e o `system` dele entra cercado, depois da persona.
-  const historico = programa ? programa.historico : d.fio.ler(CANAL_DESKTOP);
-  const cumprimento = programa ? instrucaoDeCumprimento(historico.length === 0) : cumprimentoDoDesktop(d, { historico, sessao });
+  const conversa = programa ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao: false });
+  const historico = programa ? programa.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
+  const cumprimento = programa ? instrucaoDeCumprimento(historico.length === 0) : cumprimentoDoDesktop(d, { historico, sessao, conversa });
   const memoriaBase = (await d.montarMemoria(ctx, fala)) ?? '';
-  const memoryBlock = `${memoriaBase}\n\n${[programa?.contexto, cumprimento].filter(Boolean).join('\n\n')}`;
+  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento].filter(Boolean).join('\n\n')}`;
   const extraDeAuditoria = programa ? { origem: 'programa', programa: programa.nome } : {};
   let turno;
   let resposta;
@@ -415,12 +528,15 @@ async function conversar(ctx, req, res, d) {
   else if (!turno?.fechado && !programa) {
     // a resposta de pesquisa vai ao fio como uma linha neutra (nunca o texto derivado da web); turno que pesquisou nunca entra com a resposta
     // (origem "programa": nada vai ao fio do app e nenhuma memória é capturada)
-    d.fio.gravar(CANAL_DESKTOP, fala, turno?.historyLine ?? resposta, { sessao, em: d.agora().getTime() });
+    if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta: turno?.historyLine ?? resposta });
+    else d.fio.gravar(CANAL_DESKTOP, fala, turno?.historyLine ?? resposta, { sessao, em: d.agora().getTime() });
     try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...extraDeAuditoria, resultado: 'ok' });
   const charsDoPedido = fala.length + memoryBlock.length + historico.reduce((n, h) => n + String(h.content).length, 0);
-  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(turno?.usage, charsDoPedido, resposta.length) });
+  const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(turno?.usage, charsDoPedido, resposta.length) });
+  if (!turno?.fechado && !programa) compactarDepois(ctx, d, conversaId);
+  return enviada;
 }
 
 /**
@@ -432,27 +548,29 @@ function agoraNoFuso(d) {
   try { return new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(d.env), dateStyle: 'full', timeStyle: 'short' }).format(d.agora()); } catch { return ''; }
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null }) {
+async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null }) {
   const { tools, nomes, cauda, contextoApp, escolha } = entrada;
   const continuacao = cauda.length > 0;
   const base = { chars: fala.length, stream, modo: 'agente', ferramentas: tools.length, continuacao };
-  const historico = d.fio.ler(CANAL_DESKTOP);
+  const conversa = await conversaDoTurno(ctx, d, conversaId, { continuacao });
+  const historico = conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
   const memoryBlock = (await d.montarMemoria(ctx, fala)) ?? '';
-  const cumprimento = cumprimentoDoDesktop(d, { historico, sessao, continuacao });
+  const cumprimento = cumprimentoDoDesktop(d, { historico, sessao, continuacao, conversa });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
   const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
   // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.
   let toolsServidor = [];
   try { toolsServidor = d.servidor && escolha !== 'none' ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
   const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
-  const chaveDoCache = chaveDoTurno({ aparelho, sessao, fala });
+  const chaveDoCache = chaveDoTurno({ aparelho, sessao: conversaId ?? sessao, fala });
   // os pares chamada/resultado das yui_* que o servidor já executou neste turno (o app só manda as chamadas DELE): voltam antes da cauda; turno novo zera
   const guardados = continuacao ? d.memoriaDoTurno.ler(chaveDoCache) : [];
   if (!continuacao) d.memoriaDoTurno.apagar(chaveDoCache);
   const servidorNoPrompt = toolsServidor.length ? { nomes: toolsServidor.map((t) => t.function.name), agoraTexto: agoraNoFuso(d) } : null;
   const mensagens = [
     { role: 'system', content: montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, ...(d.persona ? { persona: d.persona } : {}) }) },
-    ...historico.map((m) => ({ role: m.role, content: m.content })),
+    // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
+    ...(conversaId ? d.conversas.mensagensParaOPrompt(conversa) : historico.map((m) => ({ role: m.role, content: m.content }))),
     { role: 'user', content: fala },
     ...guardados,
     ...cauda,
@@ -513,11 +631,15 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   }
   if (isRawToolLeak(resposta)) { resposta = 'Desculpe, tive um erro ao montar essa resposta. Pode perguntar de novo?'; gravar = false; }
   if (gravar) {
-    d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
+    // a trilha do turno (as yui_* guardadas, a cauda do app e as yui_* novas) vai junto, cada resultado cortado em 8 KB
+    if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, trilha: [...guardados, ...cauda, ...laco.novos], resposta });
+    else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
     try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { ...base, toolCalls: 0, respostaChars: resposta.length, resultado: 'ok' });
-  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length) });
+  const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length) });
+  if (gravar) compactarDepois(ctx, d, conversaId);
+  return enviada;
 }
 
 // ───────────────────────── resumo ─────────────────────────
@@ -743,6 +865,35 @@ async function memoria(ctx, res, d, metodo, id, url) {
   return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
 }
 
+// ───────────────────────── conversas (listar, abrir, apagar) ─────────────────────────
+
+async function conversasRota(ctx, res, d, metodo, id, url) {
+  if (!id && metodo === 'GET') {
+    const bruto = url.searchParams.get('limite');
+    let limite = 50;
+    if (bruto !== null) {
+      limite = /^\d{1,4}$/.test(bruto) ? Number(bruto) : 0;
+      if (limite < 1 || limite > 200) throw entradaInvalida('"limite" precisa ser um número de 1 a 200.');
+    }
+    const conversas = d.conversas.listar({ limite });
+    auditar('desktop.conversa', ctx, { acao: 'listar', itens: conversas.length });
+    return enviarJson(res, 200, { conversas });
+  }
+  if (id && (metodo === 'GET' || metodo === 'DELETE')) {
+    if (!ID_CONVERSA_RE.test(id)) throw entradaInvalida('Id de conversa inválido.');
+    if (metodo === 'GET') {
+      const c = d.conversas.obter(id);
+      if (!c) throw new ErroDeRota(404, 'nao-encontrada', 'Conversa não encontrada.');
+      auditar('desktop.conversa', ctx, { acao: 'abrir', id });
+      return enviarJson(res, 200, visaoDaConversa(c));
+    }
+    if (!d.conversas.apagar(id)) throw new ErroDeRota(404, 'nao-encontrada', 'Conversa não encontrada.');
+    auditar('desktop.conversa', ctx, { acao: 'apagar', id });
+    return enviarJson(res, 200, { ok: true });
+  }
+  return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
+}
+
 // ───────────────────────── o despachante ─────────────────────────
 
 /**
@@ -784,6 +935,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
     } else if ((m = /^\/v1\/desktop\/memoria(?:\/(\d+))?$/.exec(caminho))) {
       if (m[1] !== undefined && !ID_NUMERICO.test(m[1])) throw entradaInvalida('Identificador de item inválido.');
       await memoria(ctx, res, d, metodo, m[1] ?? null, url);
+    } else if ((m = /^\/v1\/desktop\/conversas(?:\/([^/]{1,64}))?$/.exec(caminho))) {
+      await conversasRota(ctx, res, d, metodo, m[1] ?? null, url);
     } else {
       // inclusive POST /v1/desktop/aprovacoes/<id>/aprovar: NÃO existe (aprovar é só pela DM)
       enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');

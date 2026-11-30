@@ -78,6 +78,9 @@ const NEW_VARS = [
   ['YUI_APP_IMAGEM', 'false'],
   // reautorizar o Google pelo painel (lacunas do painel, item 14; desligada por padrão)
   ['YUI_GOOGLE_REAUTORIZAR_PAINEL', 'false'],
+  // as conversas por conversa do Yui Desktop e do celular (30/11)
+  ['YUI_DESKTOP_CONTEXTO_TOKENS', '128000'],
+  ['YUI_DESKTOP_CONVERSAS_DIAS', '30'],
 ];
 
 // Scripts novos desta rodada e o arquivo de teste de cada um.

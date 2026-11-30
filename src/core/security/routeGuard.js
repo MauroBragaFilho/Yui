@@ -93,6 +93,9 @@ const ROUTES = [
   ['POST', /^\/v1\/desktop\/lembretes\/\d+\/adiar$/, 'desktop.lembretes.adiar'],
   ['GET', /^\/v1\/desktop\/memoria$/, 'desktop.memoria.listar'],
   ['DELETE', /^\/v1\/desktop\/memoria\/\d+$/, 'desktop.memoria.apagar'],
+  // as conversas por conversa (src/core/desktop/conversas.js): listar e abrir são leituras do dono; apagar é o dono mexendo nos próprios dados
+  ['GET', /^\/v1\/desktop\/conversas(\/[\w-]{1,64})?$/, 'desktop.conversas.listar'],
+  ['DELETE', /^\/v1\/desktop\/conversas\/[\w-]{1,64}$/, 'desktop.conversas.apagar'],
   // painel v2, etapa 4: o resumo leve da Central (só leitura, só o dono)
   ['GET', /^\/v1\/painel\/resumo$/, 'painel.resumo'],
   // arquivos do BDS

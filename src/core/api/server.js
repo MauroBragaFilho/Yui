@@ -607,7 +607,8 @@ export function createApiServer({
     const dono = buildContext({ platform: 'desktop', userId: auth.principal.userId, isDM: true });
     if (dono.role !== 'OWNER') return erroDoDesktop(res, 401, 'aparelho-nao-autorizado');
     // O ctx do aparelho: o dono, com canal e principal definidos AQUI pelo servidor (nada do corpo decide quem é a pessoa nem o canal).
-    const ctx = Object.freeze({ ...dono, principal: Object.freeze({ ...auth.principal }), canal: 'desktop:owner' });
+    // `plataformaDoAparelho` (android, ios, windows...): vem do cadastro do aparelho; só serve para marcar a origem das conversas (desktop ou celular)
+    const ctx = Object.freeze({ ...dono, principal: Object.freeze({ ...auth.principal }), canal: 'desktop:owner', plataformaDoAparelho: String(auth.aparelho?.plataforma ?? '').slice(0, 20) });
     const doPainel = ehRotaDoPainel(p);
     if (doPainel ? rateLimited(`desktop-painel:${auth.principal.aparelhoId}`, 'painel') : rateLimited(`desktop:${auth.principal.aparelhoId}`, 'other')) return erroDoDesktop(res, 429, 'muitas-requisicoes');
     if (barradaPelaPolitica(ctx)) return;

@@ -176,6 +176,9 @@ const ROWS = [
   ['desktop.lembretes.adiar', false, 'AAADD', true],
   ['desktop.memoria.listar', false, 'AAADD', true],
   ['desktop.memoria.apagar', false, 'AADDD', true],
+  // as conversas por conversa (listar e abrir = leituras do dono; apagar = o dono apagando o que é dele, como a memória)
+  ['desktop.conversas.listar', false, 'AAADD', true],
+  ['desktop.conversas.apagar', false, 'AADDD', true],
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

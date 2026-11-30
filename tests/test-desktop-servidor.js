@@ -225,7 +225,8 @@ await test('continuação: os pares yui_* do turno voltam ANTES da cauda do app 
   // depois do texto final o turno fecha: repetir a continuação não traz mais o par
   const r3 = await chat({ messages: cont, tools: FERR_W, prompt_cache_key: 'sessao-1' });
   assert.equal(r3.status, 200);
-  assert.ok(!modelo.chamadas[3].messages.some((m) => m.tool_calls?.[0]?.function.name === 'yui_agenda_ler'));
+  // o par aparece UMA vez só: o do histórico guardado da conversa (a trilha do turno terminado), nunca de novo como par pendente do turno
+  assert.equal(modelo.chamadas[3].messages.filter((m) => m.tool_calls?.[0]?.function.name === 'yui_agenda_ler').length, 1);
 });
 
 await test('continuação sem o cache (reinício) ou de OUTRO aparelho/sessão/fala: segue sem os pares, sem erro', async () => {

@@ -200,16 +200,20 @@ await test('desktop: fio vazio cumprimenta; a mensagem seguinte não; sessão do
   rel.t += 60_000; await fala('segue', 'sessao-B'); assert.ok(!comSaudacao(ia.chamadas.at(-1)));
   rel.t += (2 * 60 + 59) * 60_000; await fala('quase 3 h', 'sessao-B'); assert.ok(!comSaudacao(ia.chamadas.at(-1)), '2 h 59 ainda continua');
   rel.t += 3 * 3_600_000; await fala('depois de 3 h', 'sessao-B'); assert.ok(comSaudacao(ia.chamadas.at(-1)), '3 h ou mais');
-  rel.t += 60_000; await fala('sem sessão no corpo', null); assert.ok(!comSaudacao(ia.chamadas.at(-1)));
+  // sem sessão e sem cabeçalho vale o fio antigo (desktop:owner), que as conversas por id (30/11) não alimentam: ele está vazio aqui, então abre com saudação, e a seguinte continua direto
+  rel.t += 60_000; await fala('sem sessão no corpo', null); assert.ok(comSaudacao(ia.chamadas.at(-1)), 'fio antigo vazio');
+  rel.t += 60_000; await fala('mais uma sem sessão', null); assert.ok(!comSaudacao(ia.chamadas.at(-1)), 'o fio antigo continua direto');
   assert.ok(!JSON.stringify(ia.chamadas).includes('sessao-A'), 'o id da sessão nunca vai ao modelo');
 });
 
-await test('YUI_CUMPRIMENTO_HORAS configura o intervalo; o fio guarda só o hash curto da sessão', async () => {
+await test('YUI_CUMPRIMENTO_HORAS configura o intervalo; a conversa tem só o hash curto da sessão como id (o fio antigo não é tocado)', async () => {
   const ia = iaFalsa();
   const fio = criarFioDoDesktop();
   cfg.deps = { ai: ia, fio, montarMemoria: () => '', capturar: () => {}, env: { ...process.env, YUI_CUMPRIMENTO_HORAS: '1' } };
   await chat({ messages: [U('oi')], prompt_cache_key: 's1' });
-  assert.deepEqual(Object.keys(fio.meta()).sort(), ['em', 'sessao']); assert.equal(fio.meta().sessao, C.hashDaSessao('s1'));
+  assert.equal(fio.meta(), null, 'com sessão, quem guarda é a conversa, não o fio');
+  assert.ok(fs.existsSync(path.join(tmp, 'desktop-conversas', `${C.hashDaSessao('s1')}.json`)), 'o id da conversa é o hash curto da sessão');
+  assert.ok(!fs.readdirSync(path.join(tmp, 'desktop-conversas')).some((n) => n.includes('s1')));
   rel.t += 61 * 60_000; await chat({ messages: [U('de novo')], prompt_cache_key: 's1' });
   assert.ok(comSaudacao(ia.chamadas.at(-1)), '1 h configurada');
   fio.esquecer(); assert.equal(fio.meta(), null);
