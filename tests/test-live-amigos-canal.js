@@ -33,6 +33,7 @@ const { criarStoreLiveAmigos } = await import('../src/core/liveAmigos/store.js')
 const { TEXTOS } = await import('../src/core/liveAmigos/servico.js');
 const { portaA, FALHA_FIXA } = await import('../src/discord/liveAmigosDiscord.js');
 const { verifyAudit } = await import('../src/core/audit.js');
+const { relatarGastoDoAvisador } = await import('../src/core/liveAmigos/porta.js');
 
 let passed = 0;
 let finished = false;
@@ -70,7 +71,7 @@ const clicar = (userId, customId, id) => portaLiveAmigos().botao({ userId, custo
 
 const secretFile = path.join(work, 'secrets', 'canal.json');
 const server = await startChannelServer({ port: 0, secretFile, logger: quiet });
-const { servico, parar } = registrarLiveAmigos({ channel: server, logger: quiet, agendar: false });
+const { servico, parar, orcamento } = registrarLiveAmigos({ channel: server, logger: quiet, agendar: false });
 let bot = null;
 const ligarBot = () => startBotChannel({ getClient: () => clienteFalso, logger: quiet, idemFile: null, connect: (o) => connectChannel({ ...o, secretFile, logger: quiet, minBackoffMs: 50, maxBackoffMs: 200 }) });
 const store = criarStoreLiveAmigos();
@@ -200,6 +201,23 @@ try {
     const texto = JSON.stringify(linhas);
     for (const id of [OWNER, AMIGO, OUTRO, CANAL]) assert.ok(!texto.includes(id), `a auditoria tem ${id}`);
     assert.equal(verifyAudit(process.env.YUI_AUDIT_FILE).ok, true);
+  });
+  await test('42. (E3.1) o avisador, no bot, relata ao cérebro SÓ um número pela ponte liveamigos.gastoAvisador; outro papel é recusado; o orçamento soma', async () => {
+    assert.equal(orcamento.retrato().avisador, 0);
+    await portaLiveAmigos().gastoAvisador({ unidades: 9 });
+    assert.equal(orcamento.retrato().avisador, 9);
+    assert.equal(await relatarGastoDoAvisador(3), true, 'o caminho do agendador (com YUI_LIVE_AMIGOS ligado)');
+    assert.equal(orcamento.retrato().avisador, 12);
+    assert.equal(await relatarGastoDoAvisador(0), false);
+    const app = connectChannel({ role: 'app', secretFile, logger: quiet, minBackoffMs: 50, maxBackoffMs: 200 });
+    try {
+      await app.ready(10_000);
+      await assert.rejects(app.request('liveamigos.gastoAvisador', { unidades: 500 }), (e) => e.code === 'METHOD_NOT_ALLOWED');
+    } finally { await app.close(); }
+    assert.equal(orcamento.retrato().avisador, 12, 'o pedido recusado não somou');
+    // o valor que chega é validado no cérebro
+    for (const ruim of [-4, 'x', 1.5, null, 1e9]) await portaLiveAmigos().gastoAvisador({ unidades: ruim }).catch(() => {});
+    assert.equal(orcamento.retrato().avisador, 12);
   });
 
   console.log(`\n${passed} testes OK`);

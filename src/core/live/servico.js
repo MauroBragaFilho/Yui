@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { criarAdaptadorYoutube, youtubeLigado } from '../../adaptadores/youtube/adaptador.js';
+import { criarCota, cotaComRelato } from '../../adaptadores/youtube/cota.js';
+import { orcamentoDoProcesso } from '../liveAmigos/porta.js';
 import { criarClienteYoutube, BASE_PADRAO, ErroYoutube } from '../../adaptadores/youtube/api.js';
 import { criarLeitorEmFluxo } from './fluxo.js';
 import { criarMetricasDoFluxo, resumoDaLive, textoDoResumo } from './metricas.js';
@@ -106,6 +108,7 @@ export function criarServicoDaLive({
   agendar = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelar = clearTimeout,
   prazoDaDespedidaMs = PRAZO_DA_DESPEDIDA_MS, agendarLimite = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelarLimite = clearTimeout,
   memoria = () => process.memoryUsage().rss,
+  relatarGasto = (unidades) => { orcamentoDoProcesso()?.gastarDono(unidades); }, // E3.1: cada gasto do dono também é anotado no orçamento do dia (sem orçamento no processo, não faz nada)
 } = {}) {
   const marca = arquivoDaMarca(env);
   const arquivo = arquivoDaCredencial(env);
@@ -257,7 +260,7 @@ export function criarServicoDaLive({
       avisarDono: ({ evento }) => { anotarErro(evento); return notificar(`Saí da live: ${MOTIVO_DA_PARADA[evento] ?? 'algo deu errado'}.`); },
       proibido: temPalavraProibida,
       log: (codigo) => logger.info?.(`[Live] ${codigo}`),
-      config: { ...PADROES_DA_LIVE, ...config, canalDaYui: canalId },
+      config: { ...PADROES_DA_LIVE, ...config, canalDaYui: canalId, cotaInjetada: config.cotaInjetada ?? cotaComRelato(criarCota({ agora, ...(config.cota ?? {}) }), relatarGasto) },
     });
     return adaptador;
   }

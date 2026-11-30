@@ -3,6 +3,9 @@
 // O modo só vale com o interruptor geral (YUI_LIVE_AMIGOS=true); sem ele, é sempre off.
 export const MODOS_DA_LIVE_AMIGOS = Object.freeze(['off', 'observar', 'ligado']);
 
+/** O interruptor geral da live dos amigos (YUI_LIVE_AMIGOS=true). */
+export const liveAmigosGeralLigado = (env = process.env) => String(env?.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
+
 /** O modo pedido na chave, já validado: um dos três nomes, ou 'off' para qualquer outra coisa. */
 export function modoPedidoDaLiveAmigos(env = process.env) {
   const v = String(env?.YUI_LIVE_AMIGOS_LIVE ?? 'off').trim().toLowerCase();
@@ -11,6 +14,5 @@ export function modoPedidoDaLiveAmigos(env = process.env) {
 
 /** O modo que vale agora: o pedido, mas só com YUI_LIVE_AMIGOS=true. */
 export function modoDaLiveAmigos(env = process.env) {
-  const geral = String(env?.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
-  return geral ? modoPedidoDaLiveAmigos(env) : 'off';
+  return liveAmigosGeralLigado(env) ? modoPedidoDaLiveAmigos(env) : 'off';
 }

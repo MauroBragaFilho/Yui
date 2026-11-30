@@ -94,13 +94,15 @@ export function createYoutubeEngine({
   let quotaBlockedUntil = 0;
   // Medição (E3.0, só leitura e só números): quantos canais o ciclo checou (o N do plano da etapa 3 da live dos amigos) e quantas unidades de cota ele gastou.
   let ultimaMedicao = null;
+  let seqMedicao = 0; // sobe a cada ciclo medido: quem relata o gasto (o agendador) sabe se o ciclo já foi relatado
   const unidadesDoDia = { dia: null, total: 0, ciclos: 0 };
   function registrarMedicao({ canais, unidades }) {
     const dia = new Date(now()).toISOString().slice(0, 10);
     if (unidadesDoDia.dia !== dia) { unidadesDoDia.dia = dia; unidadesDoDia.total = 0; unidadesDoDia.ciclos = 0; }
     unidadesDoDia.total += unidades;
     unidadesDoDia.ciclos += 1;
-    ultimaMedicao = { canais, unidades, emMs: now(), diaTotal: unidadesDoDia.total, diaCiclos: unidadesDoDia.ciclos };
+    seqMedicao += 1;
+    ultimaMedicao = { seq: seqMedicao, canais, unidades, emMs: now(), diaTotal: unidadesDoDia.total, diaCiclos: unidadesDoDia.ciclos };
     log.info(`[YoutubeEngine] Medição: ${canais} canal(is) checado(s), ${unidades} unidade(s) de cota neste ciclo (${unidadesDoDia.total} no dia UTC, ${unidadesDoDia.ciclos} ciclos).`);
   }
 

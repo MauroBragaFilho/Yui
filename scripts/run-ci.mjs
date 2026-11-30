@@ -51,6 +51,8 @@ export const SUITES = [
   'test:liveamigosetapa2',
   // Live dos amigos, etapa 3, E3.0: a medição do fluxo (só números), do "como está" do dono e do avisador.
   'test:livemedicao',
+  // Live dos amigos, etapa 3, E3.1: o orçamento de cota (tetos, reserva atômica, persistência só com números, dono e avisador relatando, exclusão do vínculo).
+  'test:liveorcamento',
   // Yui Desktop (prova de conceito): POST /v1/desktop/autorizar (o PI propõe, a Yui decide): projetos permitidos, segredos, pasta da Yui, bash de inspeção, só o dono, off = 404, falha = deny.
   'test:desktopautorizar',
   // Yui Desktop v1 (S1): aparelho e token (pareamento por DM com código, token de dispositivo de 15 min, renovação que gira e reuso que revoga, escopo só em /v1/desktop/*, aparelhos pela API e pela DM).

@@ -111,12 +111,13 @@ export function correlacaoNaAuditoria(correlacao, file = auditFilePath()) {
  *   limparDm?: (p: { messageId: string, channelId: string, acao: 'editar'|'apagar', texto?: string }) => Promise<{ feito: boolean, motivo?: string }>,
  *   jaAuditado?: (correlacao: string) => boolean, agora?: () => number, logger?: object, falhar?: (passo: string) => void,
  *   verificarPolitica?: (url: string) => Promise<{ ok: boolean, motivo?: string|null }>,   (a política está no ar num destino seguro? sem ela, só a conferência do endereço)
+ *   orcamento?: ReturnType<import('./orcamento.js').criarOrcamento> | null,   (E3.1: o orçamento de cota; a exclusão do vínculo apaga a linha do código dele)
  * }} o
  */
 export function criarServicoLiveAmigos({
   env = process.env, store = null, auditFn = auditPadrao, engine = getPolicyEngine(), ehDono,
   avisar = async () => false, limparDm = async () => ({ feito: false, motivo: 'sem-bot' }),
-  jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null,
+  jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null, orcamento = null,
 } = {}) {
   if (typeof ehDono !== 'function') throw new TypeError('criarServicoLiveAmigos: informe ehDono');
   const dados = store ?? criarStoreLiveAmigos({ env });
@@ -263,7 +264,7 @@ export function criarServicoLiveAmigos({
     if (discordId && pedidos.has(discordId)) resto.push('memoria-pedidos');
     return resto;
   }
-  const ESTRUTURAS_VERIFICADAS = ['vinculos', 'perfis', 'diario-limpezas', 'diario-encerramentos', 'temporarios', 'memoria-confirmacoes', 'memoria-pedidos'];
+  const ESTRUTURAS_VERIFICADAS = ['vinculos', 'perfis', 'orcamento', 'diario-limpezas', 'diario-encerramentos', 'temporarios', 'memoria-confirmacoes', 'memoria-pedidos'];
 
   // ── Encerramento recuperável (plano §7) ──
   async function continuarEncerramento(entrada, d, { retomada = false } = {}) {
@@ -280,6 +281,16 @@ export function criarServicoLiveAmigos({
         return { completo: false };
       }
       falhar('perfil-apagado');
+      // E3.1: a linha do código no orçamento de cota também sai. Se não der, o passo não avança (a retomada repete).
+      if (orcamento) {
+        let apagou = false;
+        try { apagou = orcamento.apagarCodigo(entrada.codigo) === true; } catch { apagou = false; }
+        if (!apagou) {
+          entrada.tentativas = (entrada.tentativas ?? 0) + 1;
+          try { gravarDiario(d); } catch { /* a retomada repete */ }
+          return { completo: false };
+        }
+      }
       // Revisão da Liz: limpezas de DM, memória e uma VARREDURA em todas as estruturas. Sobrou algo: o passo não avança e a retomada repete.
       let sobras;
       try {
@@ -873,8 +884,19 @@ export function criarServicoLiveAmigos({
     return { codigo, versao: Number(perfil.versao) || 0, puxarAssunto: perfil.puxarAssunto, soChamado: perfil.soChamado, evitar: [...perfil.evitar] };
   }
 
+  /**
+   * O avisador de YouTube relata o gasto do ciclo (E3.1; só um número, vindo do bot pela ponte `liveamigos.gastoAvisador` ou direto no processo único).
+   * @param {{ unidades: number }} p
+   */
+  async function gastoAvisador({ unidades } = {}) {
+    if (!liveAmigosLigado(env) || !orcamento) return { ok: false };
+    return { ok: orcamento.gastarAvisador(Number(unidades)) === true };
+  }
+
   return {
-    comando, botao, mensagemEnviada, apagarVinculoDe, rodarLimpezas, retomar, perfilParaLive, autorizarProcessamento, processarMensagem,
+    comando, botao, mensagemEnviada, apagarVinculoDe, rodarLimpezas, retomar, perfilParaLive, autorizarProcessamento, processarMensagem, gastoAvisador,
+    /** O orçamento de cota (E3.1): para a live dos amigos (E3.4 em diante) pedir a cota de cada amigo. Null sem orçamento. */
+    orcamento,
     /** Para testes e diagnóstico: só números. */
     estado: () => ({ confirmacoes: tokens.size, bloqueados: bloqueados.size }),
   };

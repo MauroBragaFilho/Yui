@@ -112,6 +112,7 @@ export function criarStoreLiveAmigos({ env = process.env, arquivos = {}, gravar 
   const fVinculos = arquivos.vinculos ?? arquivoDosVinculos(env);
   const fDiario = arquivos.diario ?? arquivoDoDiario(env);
   const fPerfis = arquivos.perfis ?? arquivoDosPerfis(env);
+  const fOrcamento = arquivos.orcamento ?? path.join(pasta(env), 'orcamento-live.json'); // E3.1: o orçamento de cota (só o `varrer` olha; quem grava é orcamento.js)
   const dPerfis = arquivos.pastaPerfis ?? path.join(path.dirname(fPerfis), NOME_PASTA_PERFIS);
   const arquivoDoPerfil = (codigo) => path.join(dPerfis, nomeDoArquivoDoPerfil(codigo));
   const orfaosDosPerfis = () => {
@@ -224,6 +225,7 @@ export function criarStoreLiveAmigos({ env = process.env, arquivos = {}, gravar 
       const ler = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { if (err?.code === 'ENOENT') return ''; throw err; } };
       if (tem(ler(fVinculos))) resto.push('vinculos');
       if (tem(ler(fPerfis))) resto.push('perfis');
+      if (tem(ler(fOrcamento))) resto.push('orcamento');
       let nomesPerfis = [];
       try { nomesPerfis = fs.readdirSync(dPerfis); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
       for (const nome of nomesPerfis) {
@@ -239,7 +241,7 @@ export function criarStoreLiveAmigos({ env = process.env, arquivos = {}, gravar 
       try { const bruto = lerJson(fDiario, 'diario'); if (bruto) d = { limpezas: bruto.limpezas ?? [], encerramentos: bruto.encerramentos ?? [] }; } catch { resto.push('diario-ilegivel'); }
       if (tem(JSON.stringify(d.limpezas))) resto.push('diario-limpezas');
       if (tem(JSON.stringify(d.encerramentos.filter((e) => e?.codigo !== codigo)))) resto.push('diario-encerramentos');
-      for (const f of [fVinculos, fDiario, fPerfis]) {
+      for (const f of [fVinculos, fDiario, fPerfis, fOrcamento]) {
         try { for (const nome of fs.readdirSync(path.dirname(f))) if (nome.startsWith(`${path.basename(f)}.`) && nome.endsWith('.tmp') && tem(ler(path.join(path.dirname(f), nome)))) resto.push('temporario'); } catch { /* sem pasta, sem resto */ }
       }
       return resto;

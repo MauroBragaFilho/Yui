@@ -105,10 +105,15 @@ export async function handleLiveAmigosButton(interaction, { porta = portaLiveAmi
  */
 export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = console, env = process.env, agendar = true } = {}) {
   const { criarServicoLiveAmigos } = await import('../core/liveAmigos/servico.js');
-  const { definirPortaLiveAmigos, definirServicoLiveAmigos } = await import('../core/liveAmigos/porta.js');
+  const { definirPortaLiveAmigos, definirServicoLiveAmigos, definirOrcamento } = await import('../core/liveAmigos/porta.js');
+  const { criarOrcamento } = await import('../core/liveAmigos/orcamento.js');
+  const { liveAmigosLigado } = await import('../core/liveAmigos/servico.js');
   const acoes = acoesDoDiscord(getClient);
   const ehDono = (id) => isOwnerId(id) || (Boolean(ownerUserId(env)) && String(id) === String(ownerUserId(env)));
-  const servico = criarServicoLiveAmigos({ env, logger, ehDono, avisar: acoes.avisar, limparDm: acoes.limparDm, verificarPolitica: verificarPoliticaDaYui });
+  // E3.1: o orçamento de cota do dia (só números); a live do dono e o avisador relatam o gasto, nada é anotado sem YUI_LIVE_AMIGOS ligado.
+  const orcamento = criarOrcamento({ env, logger, ativo: () => liveAmigosLigado(env) });
+  definirOrcamento(orcamento);
+  const servico = criarServicoLiveAmigos({ env, logger, ehDono, orcamento, avisar: acoes.avisar, limparDm: acoes.limparDm, verificarPolitica: verificarPoliticaDaYui });
   definirPortaLiveAmigos(servico);
   definirServicoLiveAmigos(servico);
   const timers = [];
@@ -118,7 +123,7 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
     timers.push(setInterval(() => rodar(servico.retomar), 10 * 60_000), setInterval(() => rodar(servico.rodarLimpezas), 60_000));
     for (const t of timers) t.unref?.();
   }
-  return { servico, parar: () => { for (const t of timers) clearInterval(t); definirPortaLiveAmigos(null); definirServicoLiveAmigos(null); } };
+  return { servico, orcamento, parar: () => { for (const t of timers) clearInterval(t); try { orcamento.fechar(); } catch { /* */ } definirOrcamento(null); definirPortaLiveAmigos(null); definirServicoLiveAmigos(null); } };
 }
 
 /**

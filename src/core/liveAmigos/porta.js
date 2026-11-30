@@ -6,9 +6,28 @@
 let porta = null;
 let servicoLocal = null;
 
-/** @param {{ comando: Function, botao: Function, mensagemEnviada: Function } | null} p */
+import { liveAmigosGeralLigado } from './modo.js';
+
+/** @param {{ comando: Function, botao: Function, mensagemEnviada: Function, gastoAvisador?: Function } | null} p */
 export function definirPortaLiveAmigos(p) { porta = p ?? null; }
 export function portaLiveAmigos() { return porta; }
+
+// O orçamento de cota (E3.1): quem mora no cérebro (ou no processo único) registra aqui, e a live do dono anota o gasto dela por aqui. No bot separado não há orçamento (só a ponte do avisador).
+let orcamentoLocal = null;
+export function definirOrcamento(o) { orcamentoLocal = o ?? null; }
+export function orcamentoDoProcesso() { return orcamentoLocal; }
+
+/**
+ * O AVISADOR de YouTube relata as unidades que gastou no ciclo (só um número). No processo único a porta é o serviço; no bot separado, o canal até o cérebro.
+ * Só com YUI_LIVE_AMIGOS=true (sem ele não há orçamento a alimentar). Nunca lança. @returns {Promise<boolean>} true se o relato saiu
+ */
+export async function relatarGastoDoAvisador(unidades, env = process.env) {
+  try {
+    if (!liveAmigosGeralLigado(env) || !Number.isInteger(unidades) || unidades <= 0 || typeof porta?.gastoAvisador !== 'function') return false;
+    await porta.gastoAvisador({ unidades });
+    return true;
+  } catch { return false; }
+}
 
 /** O serviço que mora NESTE processo (cérebro ou processo único), para os "esquecer". */
 export function definirServicoLiveAmigos(s) { servicoLocal = s ?? null; }

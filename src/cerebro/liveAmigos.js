@@ -1,8 +1,9 @@
 // A live dos amigos no cérebro (etapa 1): o serviço mora aqui; o bot encaminha a frase e o clique pelo canal e devolve só a saída.
 // Os métodos só atendem a conexão autenticada do papel bot (o canal confere o segredo e o papel no aperto de mão).
 // O serviço sobe SEMPRE (mesmo com YUI_LIVE_AMIGOS desligado): listar, revogar e "apagar meus dados" nunca param. Sem nenhum vínculo, não há arquivo.
-import { criarServicoLiveAmigos } from '../core/liveAmigos/servico.js';
-import { definirServicoLiveAmigos } from '../core/liveAmigos/porta.js';
+import { criarServicoLiveAmigos, liveAmigosLigado } from '../core/liveAmigos/servico.js';
+import { definirOrcamento, definirServicoLiveAmigos } from '../core/liveAmigos/porta.js';
+import { criarOrcamento } from '../core/liveAmigos/orcamento.js';
 import { verificarPoliticaNoAr } from '../core/liveAmigos/politicaUrl.js';
 import { isOwnerId } from '../core/permissions.js';
 import { ownerUserId } from '../core/api/auth.js';
@@ -15,8 +16,11 @@ export const LIMPEZAS_MS = 60_000;
  */
 export function registrarLiveAmigos({ channel, logger = console, env = process.env, opcoes = {}, agendar = true }) {
   const ehDono = (id) => isOwnerId(id) || (Boolean(ownerUserId(env)) && String(id) === String(ownerUserId(env)));
+  // E3.1: o orçamento de cota do dia (só números; o dono e o avisador relatam o gasto). Sem YUI_LIVE_AMIGOS ligado, nada é anotado e o arquivo nem nasce.
+  const orcamento = criarOrcamento({ env, logger, ativo: () => liveAmigosLigado(env) });
+  definirOrcamento(orcamento);
   const servico = criarServicoLiveAmigos({
-    env, logger, ehDono, verificarPolitica: (url) => verificarPoliticaNoAr(url),
+    env, logger, ehDono, orcamento, verificarPolitica: (url) => verificarPoliticaNoAr(url),
     avisar: async ({ userId, dono, texto, chave }) => {
       if (!channel.isConnected('bot')) return false;
       const r = await channel.request('bot', 'liveamigos.avisar', { userId, dono, texto, chave }, { idem: chave || undefined, timeoutMs: 30_000 });
@@ -34,6 +38,7 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
     ref: String(p?.ref ?? '').slice(0, 40), messageId: String(p?.messageId ?? '').slice(0, 25), channelId: String(p?.channelId ?? '').slice(0, 25),
     limpeza: p?.limpeza && typeof p.limpeza === 'object' ? { acao: p.limpeza.acao, emMs: Number(p.limpeza.emMs), texto: typeof p.limpeza.texto === 'string' ? p.limpeza.texto.slice(0, 200) : null } : null,
   }), { roles: ['bot'] });
+  channel.handle('liveamigos.gastoAvisador', async (p) => servico.gastoAvisador({ unidades: Number(p?.unidades) }), { roles: ['bot'] });
   definirServicoLiveAmigos(servico);
   const timers = [];
   if (agendar) {
@@ -43,5 +48,5 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
     timers.push(setInterval(() => rodar('limpezas', servico.rodarLimpezas), LIMPEZAS_MS));
     for (const t of timers) t.unref?.();
   }
-  return { servico, parar: () => { for (const t of timers) clearInterval(t); definirServicoLiveAmigos(null); } };
+  return { servico, orcamento, parar: () => { for (const t of timers) clearInterval(t); try { orcamento.fechar(); } catch { /* */ } definirOrcamento(null); definirServicoLiveAmigos(null); } };
 }

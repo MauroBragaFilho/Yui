@@ -352,6 +352,8 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
     comando: ({ userId, texto, idem }) => channel.request('liveamigos.comando', { userId, texto }, { idem: idem ? `liveamigos.comando:${idem}` : effect('liveamigos.comando'), timeoutMs: 30_000 }),
     botao: ({ userId, customId, idem }) => channel.request('liveamigos.botao', { userId, customId }, { idem: idem ? `liveamigos.botao:${idem}` : effect('liveamigos.botao'), timeoutMs: 30_000 }),
     mensagemEnviada: (p) => channel.request('liveamigos.mensagem', p, { idem: effect('liveamigos.mensagem'), timeoutMs: 15_000 }),
+    // E3.1: o avisador de YouTube (neste processo) relata ao cérebro só um número: as unidades de cota que o ciclo gastou.
+    gastoAvisador: ({ unidades }) => channel.request('liveamigos.gastoAvisador', { unidades: Number(unidades) }, { idem: effect('liveamigos.gastoAvisador'), timeoutMs: 10_000 }),
   });
   channel.onState(({ state }) => {
     if (state !== 'open') return;
