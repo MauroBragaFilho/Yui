@@ -57,6 +57,8 @@ export const SUITES = [
   'test:livedescoberta',
   // Live dos amigos, etapa 3, passo E3.3 (IA SÓ pela Groq): perfil live_amigos sem fallback, persona que não nega ser IA (e as outras iguais), filtros de entrada e saída, privacidade do que vai à Groq e a injeção da seção 6.4; Groq falsa.
   'test:liveamigosia',
+  // Entrada automática por moderação (30/11), passos 2 e 3: o registro de canais autorizados (frases do dono, painel, app), a exclusão que tira do orçamento e do avisador, e a descoberta pelo registro.
+  'test:livecanais',
   // Yui Desktop (prova de conceito): POST /v1/desktop/autorizar (o PI propõe, a Yui decide): projetos permitidos, segredos, pasta da Yui, bash de inspeção, só o dono, off = 404, falha = deny.
   'test:desktopautorizar',
   // Yui Desktop v1 (S1): aparelho e token (pareamento por DM com código, token de dispositivo de 15 min, renovação que gira e reuso que revoga, escopo só em /v1/desktop/*, aparelhos pela API e pela DM).

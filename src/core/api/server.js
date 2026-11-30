@@ -413,6 +413,13 @@ export function createApiServer({
     if ((r = p.match(/^\/v1\/admin\/planos\/([0-9a-f]{6,32})\/decisao$/)) && m === 'POST') return admin.decidirPlano(ctx, r[1], await readJson(req));
     if (m === 'POST' && p === '/v1/admin/live/entrar') return admin.entrarNaLive(ctx, await readJson(req));
     if (m === 'POST' && p === '/v1/admin/live/sair') return admin.sairDaLive(ctx);
+    // Entrada automática por moderação (plano §13; só o dono): o registro de canais autorizados da live. As mesmas operações das frases da DM e do app.
+    if (m === 'GET' && p === '/v1/admin/live/canais') return admin.canaisDaLive(ctx);
+    if (m === 'POST' && p === '/v1/admin/live/canais') return admin.registrarCanalDaLive(ctx, await readJson(req));
+    if ((r = p.match(/^\/v1\/admin\/live\/canais\/(amigo-[a-z2-9]{16})$/)) && m === 'GET') return admin.mostrarCanalDaLive(ctx, r[1]);
+    if ((r = p.match(/^\/v1\/admin\/live\/canais\/(amigo-[a-z2-9]{16})\/revogar$/)) && m === 'POST') return admin.revogarCanalDaLive(ctx, r[1]);
+    if ((r = p.match(/^\/v1\/admin\/live\/canais\/(amigo-[a-z2-9]{16})\/perfil$/)) && m === 'POST') return admin.perfilDoCanalDaLive(ctx, r[1], await readJson(req));
+    if ((r = p.match(/^\/v1\/admin\/live\/canais\/(amigo-[a-z2-9]{16})$/)) && m === 'DELETE') return admin.apagarCanalDaLive(ctx, r[1]);
     // Lacunas do painel, entrega F, parte 2 (item 14; só o dono, no routeGuard como admin.google_reauth): reautorizar o Google pelo painel
     // (YUI_GOOGLE_REAUTORIZAR_PAINEL). O início devolve só o link; o retorno recebe { endereco } (o endereço colado) e grava o token só no servidor.
     // Correção C2: a chave de confirmação pela DM (aprovar plano e começar a reautorização do Google pedem; a chave chega só pela DM).

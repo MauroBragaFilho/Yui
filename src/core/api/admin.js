@@ -436,6 +436,21 @@ export function createAdmin({
     if (typeof s?.rotear !== 'function') throw new AdminError(503, 'A live está indisponível agora (o serviço não subiu neste processo).');
     return s;
   }
+  // Entrada automática por moderação (plano §13): o registro de canais autorizados mora no serviço da live dos amigos (cérebro ou processo único). Nunca no bot separado.
+  async function registroDeCanaisDaLive() {
+    const indisponivel = new AdminError(503, 'O registro de canais da live está indisponível agora (o serviço não subiu neste processo).');
+    if (processo === 'bot') throw indisponivel;
+    const { servicoDaLiveAmigos } = await import('../liveAmigos/porta.js');
+    const s = servicoDaLiveAmigos();
+    if (typeof s?.registroDeCanais !== 'function') throw indisponivel;
+    try { return s.registroDeCanais(); } catch { throw indisponivel; }
+  }
+  /** O resultado de uma operação do registro vira resposta da API: ok, ou o erro com a frase fixa (nunca ID, nome nem caminho). */
+  function respostaDoRegistro(r) {
+    if (r?.ok === true) return { ok: true, ...(r.canal ? { canal: r.canal } : {}), texto: linhaCurta(r.texto ?? '', 600) };
+    const status = { 'nao-encontrado': 404, 'ja-registrado': 409, limite: 409, indisponivel: 503, incompleto: 500, desligado: 409 }[r?.motivo] ?? 400;
+    throw new AdminError(status, linhaCurta(r?.texto ?? 'Não consegui agora.', 400));
+  }
   const decisoesRecentes = [];
   const entradasRecentes = [];
   // Entrega F, parte 2 (item 14): a reautorização do Google (src/integrations/google/reautorizar.js). A sessão, com o verificador do PKCE, vive SÓ na memória
@@ -1119,6 +1134,49 @@ export function createAdmin({
       const ok = antes.ativo && !retratoDaLive(servico).ativo;
       audit('admin.live.leave', ctx, { origem: 'painel', ok });
       return { ok, texto: linhaCurta(r.text, 300) };
+    },
+
+    // ── Entrada automática por moderação (plano §13; só o dono): o registro de canais autorizados da live. As MESMAS operações das frases da DM e do app; a auditoria leva só o código do canal. ──
+    /** Os canais registrados (sem o ID inteiro), com a política vigente. */
+    async canaisDaLive(ctx) {
+      requireOwner(ctx);
+      const reg = await registroDeCanaisDaLive();
+      try { return { politicaVigente: reg.politicaVigente, canais: reg.listar({ origem: 'painel' }) }; } catch { throw new AdminError(503, 'O registro de canais está ilegível ou indisponível agora.'); }
+    },
+    async mostrarCanalDaLive(ctx, codigo) {
+      requireOwner(ctx);
+      const r = (await registroDeCanaisDaLive()).mostrar({ codigo }, { origem: 'painel' });
+      if (r.ok !== true) return respostaDoRegistro(r);
+      return { ok: true, canal: r.canal };
+    },
+    /** Registra um canal: { canalId (UC... ou link), responsavel, politicaVersao, autorizacao: true, perfil? }. Sem a confirmação da autorização, não registra. */
+    async registrarCanalDaLive(ctx, body = {}) {
+      requireOwner(ctx);
+      const [{ liveAmigosGeralLigado }, { idDoCanal }] = await Promise.all([import('../liveAmigos/modo.js'), import('../liveAmigos/frases.js')]);
+      if (!liveAmigosGeralLigado(process.env)) throw new AdminError(409, 'A Yui na live dos amigos está desligada (YUI_LIVE_AMIGOS): não registro canais novos agora.');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AdminError(400, 'Corpo inválido.');
+      const canalId = typeof body.canalId === 'string' ? idDoCanal(body.canalId) : null;
+      if (!canalId) throw new AdminError(400, 'Esse canal não é um ID de canal do YouTube (UC...) nem um link youtube.com/channel/...');
+      const perfil = body.perfil && typeof body.perfil === 'object' && !Array.isArray(body.perfil) ? { puxarAssunto: body.perfil.puxarAssunto, soChamado: body.perfil.soChamado, evitar: body.perfil.evitar } : null;
+      const limpo = perfil ? Object.fromEntries(Object.entries(perfil).filter(([, v]) => v !== undefined)) : null;
+      const r = (await registroDeCanaisDaLive()).registrar({ canalId, responsavel: body.responsavel, politicaVersao: body.politicaVersao, autorizacao: body.autorizacao === true, perfil: limpo, origem: 'painel' });
+      return respostaDoRegistro(r);
+    },
+    async revogarCanalDaLive(ctx, codigo) {
+      requireOwner(ctx);
+      return respostaDoRegistro((await registroDeCanaisDaLive()).revogar({ codigo }, { origem: 'painel' }));
+    },
+    async perfilDoCanalDaLive(ctx, codigo, body = {}) {
+      requireOwner(ctx);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AdminError(400, 'Corpo inválido.');
+      const mudancas = Object.fromEntries(['puxarAssunto', 'soChamado', 'evitar'].filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+      if (!Object.keys(mudancas).length) throw new AdminError(400, 'Diga ao menos uma preferência: puxarAssunto, soChamado ou evitar.');
+      return respostaDoRegistro((await registroDeCanaisDaLive()).mudarPerfil({ codigo }, mudancas, { origem: 'painel' }));
+    },
+    /** Apaga o canal (registro, orçamento e avisador) e confere que nada sobrou. É o único que não volta: o painel pede a confirmação do lado dele, como as outras exclusões. */
+    async apagarCanalDaLive(ctx, codigo) {
+      requireOwner(ctx);
+      return respostaDoRegistro((await registroDeCanaisDaLive()).apagar({ codigo }, { origem: 'painel' }));
     },
 
     // ── Lacunas do painel, entrega F, parte 2 (27/11/2026; item 14; docs/fases/DESENHO_PAINEL_APROVACAO_E_GOOGLE.md seção 2): REAUTORIZAR O GOOGLE pelo painel, com

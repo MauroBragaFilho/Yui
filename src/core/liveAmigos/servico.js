@@ -18,6 +18,8 @@ import { FRASES_DE_AMIGO, RE_CODIGO, reconhecerFrase } from './frases.js';
 import { aplicarMudancas, CONSENTIMENTO_VALIDADE_MS, partesDoConsentimento, PERFIL_PADRAO, perfilValido, politicaPublicada, previaDoPerfil, resumoDoPerfil } from './perfil.js';
 import { criarStoreLiveAmigos } from './store.js';
 import { RE_CANAL_ID } from './canaisInternos.js';
+import { criarRegistroDeCanais, TEXTOS_CANAIS } from './canaisAutorizados.js';
+import { reconhecerFraseDeCanal } from './canaisFrases.js';
 
 export const liveAmigosLigado = (env = process.env) => String(env.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
 
@@ -121,7 +123,7 @@ export function criarServicoLiveAmigos({
   env = process.env, store = null, auditFn = auditPadrao, engine = getPolicyEngine(), ehDono,
   avisar = async () => false, limparDm = async () => ({ feito: false, motivo: 'sem-bot' }),
   jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null, orcamento = null,
-  publicarCanais = null, verificarCanal = null,
+  publicarCanais = null, verificarCanal = null, canais = null,
 } = {}) {
   if (typeof ehDono !== 'function') throw new TypeError('criarServicoLiveAmigos: informe ehDono');
   const dados = store ?? criarStoreLiveAmigos({ env });
@@ -392,7 +394,21 @@ export function criarServicoLiveAmigos({
   }
 
   // ── Fluxos ──
-  async function comando({ userId, texto }) {
+  // ── Entrada automática por moderação (plano §13): o registro de canais autorizados. Só nasce quando alguém o usa (sem uso, nenhum arquivo e nenhuma leitura). ──
+  let registroDeCanaisAtual = canais;
+  const registroDeCanais = () => {
+    if (!registroDeCanaisAtual) {
+      registroDeCanaisAtual = criarRegistroDeCanais({ env, ehDono, orcamento, auditFn, agora, logger, aoMudar: () => { void sincronizarCanais({ forcar: true }).catch(() => {}); } });
+    }
+    return registroDeCanaisAtual;
+  };
+  /** As frases do dono para o registro de canais (DM e app). Erro de arquivo ou de papel nunca cai na IA: devolve a frase fixa. */
+  function comandoDeCanais({ userId, texto, canal = 'dm' }) {
+    try { return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm' }); } catch { return { texto: TEXTOS_CANAIS.indisponivel }; }
+  }
+
+  async function comando({ userId, texto, canal = 'dm' }) {
+    if (reconhecerFraseDeCanal(texto)) return comandoDeCanais({ userId, texto, canal });
     const uid = String(userId ?? '');
     const frase = reconhecerFrase(texto);
     if (!frase) return null;
@@ -1018,6 +1034,8 @@ export function criarServicoLiveAmigos({
     comando: sincronizando(comando), botao: sincronizando(botao), mensagemEnviada, apagarVinculoDe: sincronizando(apagarVinculoDe), rodarLimpezas, retomar: sincronizando(retomar, { forcar: true }),
     perfilParaLive, autorizarProcessamento, processarMensagem, gastoAvisador,
     liveEvento, liveNoAr, conferirNaHora, sincronizarCanais, canaisParaOAvisador,
+    /** O registro de canais autorizados (plano §13): criado na primeira vez que é usado. */
+    registroDeCanais,
     /** Quantas lives de amigos estão marcadas no ar e há quanto tempo (só números e códigos; nada de IDs do YouTube). */
     livesNoAr: () => [...livesNoAr.entries()].filter(([c]) => liveNoAr(c)).map(([codigo, l]) => ({ codigo, desdeMs: l.desdeMs })),
     /** O orçamento de cota (E3.1): para a live dos amigos (E3.4 em diante) pedir a cota de cada amigo. Null sem orçamento. */

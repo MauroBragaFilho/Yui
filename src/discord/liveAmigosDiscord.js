@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { FRASES_DE_AMIGO, reconhecerFrase } from '../core/liveAmigos/frases.js';
+import { reconhecerFraseDeCanal } from '../core/liveAmigos/canaisFrases.js';
 import { portaLiveAmigos } from '../core/liveAmigos/porta.js';
 import { PREFIXO_BOTAO, TEXTOS } from '../core/liveAmigos/servico.js';
 import { verificarPoliticaNoAr } from '../core/liveAmigos/politicaUrl.js';
@@ -55,7 +56,7 @@ export async function portaA(message, client, { porta = portaLiveAmigos(), ehDon
   if (!porta || message?.guildId || message?.author?.bot) return false;
   const texto = String(message?.content ?? '');
   if (!texto.trim() || (message.attachments?.size ?? 0) > 0 || message.reference) return false;
-  const frase = reconhecerFrase(texto);
+  const frase = reconhecerFrase(texto) ?? reconhecerFraseDeCanal(texto); // as frases do registro de canais (plano §13) são só do dono: não estão em FRASES_DE_AMIGO
   if (!frase) return false;
   const dono = ehDono(message.author.id);
   // De quem não é o dono, só o "apagar meus dados". As frases do dono vindas de outra pessoa seguem o fluxo normal da DM.

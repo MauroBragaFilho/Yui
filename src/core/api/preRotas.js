@@ -17,6 +17,8 @@ import { routeReminders, parseReminderRequest, getReminderStore } from '../../re
 import { youtubeLigado } from '../../adaptadores/youtube/adaptador.js';
 import { pedidoDeLive } from '../../adaptadores/youtube/pedido.js';
 import { portaDaLive } from '../../adaptadores/youtube/porta.js';
+import { reconhecerFraseDeCanal } from '../liveAmigos/canaisFrases.js';
+import { servicoDaLiveAmigos } from '../liveAmigos/porta.js';
 import { detectImageRequest, imagePreRouteEnabled, pickCreativePrompt } from '../../handlers/imageIntent.js';
 import { preRouteDecision } from '../ai/searchIntent.js';
 import { imagensDoApp } from '../imagemDoApp.js';
@@ -63,6 +65,16 @@ export async function preRotaDoApp({ ctx, message, histories }, {
   const cont = await rotearContinuidade({ text: message, ctx, interfaceId: 'app', memory, enabled: isMemoryEnabled(), env });
   if (cont.handled) {
     return { kind: `continuidade.${cont.kind}`, reply: cont.text };
+  }
+  // Registro de canais autorizados da live (entrada automática por moderação, plano §13): as MESMAS frases da DM, só o dono. Erro nunca cai na IA (ela poderia fingir que registrou ou apagou).
+  if (reconhecerFraseDeCanal(message)) {
+    try {
+      const servico = servicoDaLiveAmigos();
+      const r = typeof servico?.comando === 'function' ? await servico.comando({ userId, texto: message, canal: 'app' }) : null;
+      return { kind: 'live.canais', reply: r?.texto ?? 'O registro de canais da live está indisponível agora.' };
+    } catch (err) {
+      return falha('live.canais', err, 'Não consegui mexer no registro de canais da live agora.');
+    }
   }
   // Comandos da live do YouTube (chave própria, YUI_YOUTUBE_LIVE). Erro nunca cai na IA (ela poderia fingir que entrou ou saiu).
   if (youtubeLigado(env) && pedidoDeLive(message)) {

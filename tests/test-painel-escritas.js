@@ -86,6 +86,11 @@ const TABELA = {
   pedirConfirmacao: ['POST', '/v1/admin/confirmacao/pedir', [{ acao: 'google.reautorizar' }], 'limite'], // correção C2: 10 pedidos em 15 min
   entrarNaLive: ['POST', '/v1/admin/live/entrar', [{ endereco: 'https://youtube.com/live/x' }], 'limite'],
   sairDaLive: ['POST', '/v1/admin/live/sair', [], 'sempre'],
+  // entrada automática por moderação (plano §13): o registro de canais autorizados; quem audita é o próprio registro (uma linha live_amigos.canal_* só com o código)
+  registrarCanalDaLive: ['POST', '/v1/admin/live/canais', [{ canalId: 'UCaaaaaaaaaaaaaaaaaaaaaa', responsavel: 'Ana', politicaVersao: '1.1', autorizacao: true }], 'duplicata'],
+  revogarCanalDaLive: ['POST', '/v1/admin/live/canais/amigo-abcdefghjkmnpqrs/revogar', ['amigo-abcdefghjkmnpqrs'], 'idempotente'],
+  perfilDoCanalDaLive: ['POST', '/v1/admin/live/canais/amigo-abcdefghjkmnpqrs/perfil', ['amigo-abcdefghjkmnpqrs', { soChamado: true }], 'idempotente'],
+  apagarCanalDaLive: ['DELETE', '/v1/admin/live/canais/amigo-abcdefghjkmnpqrs', ['amigo-abcdefghjkmnpqrs'], 'idempotente'],
   googleReautorizarInicio: ['POST', '/v1/admin/google/autorizar/inicio', [], 'limite'],
   googleReautorizarRetorno: ['POST', '/v1/admin/google/autorizar/retorno', [{ endereco: 'http://127.0.0.1:47615/' }], 'limite'],
   republicarGta: ['POST', '/v1/admin/gta/republicar', [{ tipo: 'diario', guildId: G, confirm: true }], 'limite'],
@@ -183,7 +188,7 @@ try {
   });
   section('C. Cada ação concluída é auditada (no método ou no serviço que ela chama)');
   await test('o corpo de cada método de escrita audita, ou chama o serviço que audita (aiChange, a memória, a decidir() dos planos, o radio)', () => {
-    const delega = /\baudit\(|aiChange\(|memory\.admin(Forget|ForgetUser)\(|servico\.decidir\(|iniciarRadio\(|exigirReautorizacaoLigada\(/;
+    const delega = /\baudit\(|aiChange\(|memory\.admin(Forget|ForgetUser)\(|servico\.decidir\(|iniciarRadio\(|exigirReautorizacaoLigada\(|registroDeCanaisDaLive\(/;
     for (const nome of Object.keys(TABELA)) {
       const corpo = corpoDoMetodo(nome);
       assert.ok(corpo, `${nome}: método não encontrado no admin.js`);

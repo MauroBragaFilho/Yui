@@ -1,0 +1,328 @@
+// O REGISTRO DE CANAIS AUTORIZADOS da entrada automática por moderação (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA3.md §13). Sem Discord: só o dono (Braga) registra, por conversa ou pela API do painel.
+//
+// UM arquivo: <DATABASE_DIR>/canais-live-autorizados.json = { versao, canais: [{ codigo, canalId, responsavel, politicaVersao, registradoEm, autorizacaoConfirmada,
+//   moderacao: { status: 'sim'|'nao'|'desconhecido', em: ISO|null }, perfil: { puxarAssunto, soChamado, evitar }, estado: 'ativo'|'revogado', revogadoEm? }] }
+// MINIMIZAÇÃO: nada de nome do canal, título, texto de chat nem ID do Discord. O `responsavel` é um nome curto que o dono digitou; o `canalId` é público no YouTube. A auditoria e o orçamento usam só o
+// `codigo` (amigo- + 16 letras, o mesmo formato do vínculo: o orçamento, os filtros e o perfil reaproveitam a chave).
+// DONO ÚNICO e FORA DE TODO BACKUP (como os vínculos): só o cérebro (ou o processo único) abre; YUI_DB_OWNER_ROLE=bot recusa; nenhum nome daqui está nas listas do backup (um teste confere).
+// Leitura: só ENOENT é "vazio"; JSON inválido, grande demais ou de formato errado é ILEGÍVEL (falha fechada: nenhum canal vale), sem guardar cópia ".corrompido" (ela teria IDs).
+// Troca de dono do canal = o dono REVOGA e REGISTRA DE NOVO (nova autorização, novo código): o registro antigo sai do arquivo e a linha dele sai do orçamento. Um canal revogado nunca volta sozinho.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { audit as auditPadrao } from '../audit.js';
+import { writeJsonAtomic } from '../channel/idemPersistente.js';
+import { ROLES } from '../permissions.js';
+import { RE_CODIGO } from './frases.js';
+import { aplicarMudancas, PERFIL_PADRAO, perfilValido, resumoDoPerfil } from './perfil.js';
+import { RE_CANAL_ID } from './canaisInternos.js';
+import { alvoDoCanal, reconhecerFraseDeCanal } from './canaisFrases.js';
+import { liveAmigosGeralLigado } from './modo.js';
+
+export const NOME_CANAIS = 'canais-live-autorizados.json';
+/** A versão da política de privacidade da live que vale AGORA para o aceite do dono do canal (a v1.1 é a da entrada automática por moderação). Subiu: os registros antigos deixam de valer até serem refeitos. */
+export const POLITICA_CANAIS_VERSAO = '1.1';
+export const MAX_CANAIS_REGISTRADOS = 20;
+const VERSAO = 1;
+const MAX_BYTES = 256 * 1024;
+const ALFABETO = 'abcdefghijkmnpqrstuvwxyz23456789'; // sem l, o, 0 e 1
+const RE_RESPONSAVEL = /^[\p{L}\p{N} ._'-]{2,40}$/u;
+export const STATUS_MODERACAO = Object.freeze(['sim', 'nao', 'desconhecido']);
+
+/** aplicarMudancas que nunca lança (um corpo da API com tipo errado vira perfil inválido, não erro). */
+const aplicar = (base, mudancas) => { try { return aplicarMudancas(base, mudancas); } catch { return null; } };
+
+export const arquivoDosCanais = (env = process.env) => path.join(env.DATABASE_DIR || path.join(process.cwd(), 'database'), NOME_CANAIS);
+
+/** `amigo-` + 16 caracteres aleatórios (80 bits). */
+export function novoCodigoDeCanal() {
+  const bytes = crypto.randomBytes(16);
+  let s = '';
+  for (let i = 0; i < 16; i++) s += ALFABETO[bytes[i] & 31];
+  return `amigo-${s}`;
+}
+
+/** O ID de canal mostrado em conversa: só começo e fim (o dono sabe qual é; a mensagem não vira lista de IDs). */
+export const canalAbreviado = (canalId) => (RE_CANAL_ID.test(String(canalId)) ? `${canalId.slice(0, 6)}…${canalId.slice(-4)}` : 'canal inválido');
+
+export const TEXTOS_CANAIS = Object.freeze({
+  'nao-e-o-dono': 'Só o dono da Yui pode fazer isso.',
+  desligado: 'A Yui na live dos amigos está desligada (YUI_LIVE_AMIGOS): não registro canais novos agora. Listar, mostrar, revogar e apagar continuam valendo.',
+  'formato-invalido': 'Não entendi. Use: "registra o canal da live <ID do canal (UC...) ou link youtube.com/channel/...> responsavel <nome curto> politica 1.1 autorizacao sim", "lista os canais da live", "mostra o canal da live <código>", "revoga o canal da live <código>" ou "apaga o canal da live <código> confirmo".',
+  'perfil-invalido': 'Não entendi o perfil. Só vale a lista: "puxar assunto (desligado, pouco ou padrao); so responder quando me chamam (sim ou nao); evitar (politica, religiao, spoilers, outros jogos ou nada)". Separe os itens com ponto e vírgula.',
+  'sem-confirmacao': 'NÃO registrei: falta a confirmação de que o responsável pelo canal autorizou ("autorizacao sim"). Sem ela eu não registro.',
+  'politica-desatualizada': `NÃO registrei: a política aceita precisa ser a versão ${POLITICA_CANAIS_VERSAO} (a vigente). Confira com o responsável e escreva "politica ${POLITICA_CANAIS_VERSAO}".`,
+  'canal-invalido': 'Esse canal não é um ID de canal do YouTube (UC...) nem um link youtube.com/channel/...',
+  'responsavel-invalido': 'O responsável precisa ser um nome curto (2 a 40 letras, números, espaço ou . _ \' -).',
+  'ja-registrado': 'Esse canal já está registrado e ativo. Para trocar o responsável (troca de dono do canal), revogue e registre de novo.',
+  limite: `Já há ${MAX_CANAIS_REGISTRADOS} canais ativos: o limite. Revogue ou apague algum antes.`,
+  'nao-encontrado': 'Não achei esse canal no registro.',
+  indisponivel: 'O registro de canais está ilegível ou indisponível agora: nenhum canal vale até isso ser resolvido.',
+  'apagar-sem-confirmo': 'Apagar tira o registro, a linha do orçamento e o canal do avisador, e não dá para desfazer. Para confirmar, repita a frase terminando com "confirmo".',
+  'acao-desconhecida': 'Não entendi o pedido.',
+});
+
+/**
+ * @param {{ env?: object, arquivo?: string, gravar?: (file: string, data: object) => void, agora?: () => number, auditFn?: Function,
+ *   ehDono?: (id: string) => boolean, orcamento?: { apagarCodigo?: Function } | null, aoMudar?: () => void, logger?: object }} [o]
+ */
+export function criarRegistroDeCanais({
+  env = process.env, arquivo = arquivoDosCanais(env), gravar = writeJsonAtomic, agora = Date.now, auditFn = auditPadrao,
+  ehDono = () => false, orcamento = null, aoMudar = () => {}, logger = console,
+} = {}) {
+  if (String(env?.YUI_DB_OWNER_ROLE ?? '').trim().toLowerCase() === 'bot') {
+    const err = new Error('O registro de canais da live é do cérebro: o bot não abre este arquivo.');
+    err.code = 'PAPEL_ERRADO';
+    throw err;
+  }
+  const audit = auditFn;
+  const orfaos = (() => {
+    let n = 0;
+    try {
+      const base = path.basename(arquivo);
+      for (const nome of fs.readdirSync(path.dirname(arquivo))) if (nome.startsWith(`${base}.`) && nome.endsWith('.tmp')) { try { fs.rmSync(path.join(path.dirname(arquivo), nome), { force: true }); n++; } catch { /* */ } }
+    } catch { /* sem pasta, sem órfão */ }
+    return n;
+  })();
+  const pausar = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* */ } };
+  const ilegivel = () => Object.assign(new Error('registro de canais ilegível'), { code: 'ILEGIVEL' });
+
+  const canalValido = (c) => c && typeof c === 'object' && RE_CODIGO.test(String(c.codigo)) && RE_CANAL_ID.test(String(c.canalId)) && typeof c.responsavel === 'string'
+    && typeof c.politicaVersao === 'string' && typeof c.registradoEm === 'string' && typeof c.autorizacaoConfirmada === 'boolean' && ['ativo', 'revogado'].includes(c.estado)
+    && c.moderacao && STATUS_MODERACAO.includes(c.moderacao.status) && perfilValido(c.perfil);
+
+  /** Lê o arquivo. Ausente = []. Ilegível lança { code: 'ILEGIVEL' }. */
+  function ler() {
+    for (let tentativa = 1; ; tentativa++) {
+      let texto;
+      try {
+        const st = fs.statSync(arquivo);
+        if (st.size > MAX_BYTES) throw ilegivel();
+        texto = fs.readFileSync(arquivo, 'utf8');
+      } catch (err) {
+        if (err?.code === 'ENOENT') return [];
+        if (err?.code === 'ILEGIVEL') throw err;
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(err?.code) && tentativa < 4) { pausar(30 * tentativa); continue; }
+        throw ilegivel();
+      }
+      let d;
+      try { d = JSON.parse(texto); } catch { throw ilegivel(); }
+      if (!d || d.versao !== VERSAO || !Array.isArray(d.canais) || !d.canais.every(canalValido)) throw ilegivel();
+      return d.canais.map((c) => ({ ...c, moderacao: { ...c.moderacao }, perfil: { ...c.perfil, evitar: [...c.perfil.evitar] } }));
+    }
+  }
+  const salvar = (lista) => gravar(arquivo, { versao: VERSAO, canais: lista });
+
+  // A auditoria leva só o CÓDIGO (nunca o ID do canal, o nome do responsável nem o ID de quem pediu).
+  const registrar = (evento, origem, campos) => {
+    const ctx = { role: ROLES.OWNER, platform: origem === 'dm' ? 'discord' : 'api', channelKind: 'dm' };
+    try {
+      switch (evento) { // literais: o dicionário do painel (auditoriaLogic.ts) enxerga cada nome pelo prefixo live_amigos.
+        case 'live_amigos.canal_registrar': audit('live_amigos.canal_registrar', ctx, campos); break;
+        case 'live_amigos.canal_listar': audit('live_amigos.canal_listar', ctx, campos); break;
+        case 'live_amigos.canal_mostrar': audit('live_amigos.canal_mostrar', ctx, campos); break;
+        case 'live_amigos.canal_revogar': audit('live_amigos.canal_revogar', ctx, campos); break;
+        case 'live_amigos.canal_apagar': audit('live_amigos.canal_apagar', ctx, campos); break;
+        case 'live_amigos.canal_perfil': audit('live_amigos.canal_perfil', ctx, campos); break;
+        case 'live_amigos.canal_moderacao': audit('live_amigos.canal_moderacao', ctx, campos); break;
+        default: audit('live_amigos.canal_negado', ctx, campos);
+      }
+    } catch { /* a auditoria nunca derruba a operação */ }
+  };
+  const negar = (acao, origem, motivo, extra = {}) => {
+    registrar('live_amigos.canal_negado', origem, { acao, resultado: 'negado', motivo, ...extra });
+    return { ok: false, motivo, texto: TEXTOS_CANAIS[motivo] ?? TEXTOS_CANAIS['acao-desconhecida'] };
+  };
+  const notificar = () => { try { aoMudar(); } catch { /* quem escuta nunca derruba a operação */ } };
+
+  /** O canal vale para o avisador e para a verificação AGORA? (ativo, com a confirmação e com a política vigente) */
+  const vale = (c) => c.estado === 'ativo' && c.autorizacaoConfirmada === true && c.politicaVersao === POLITICA_CANAIS_VERSAO;
+  const acharPor = (lista, alvo) => lista.find((c) => (alvo?.codigo ? c.codigo === alvo.codigo : alvo?.canalId ? c.canalId === alvo.canalId : false)) ?? null;
+  const publico = (c) => ({
+    codigo: c.codigo, canal: canalAbreviado(c.canalId), responsavel: c.responsavel, politicaVersao: c.politicaVersao, registradoEm: c.registradoEm, autorizacaoConfirmada: c.autorizacaoConfirmada,
+    moderacao: { ...c.moderacao }, perfil: { ...c.perfil, evitar: [...c.perfil.evitar] }, estado: c.estado, vale: vale(c), ...(c.revogadoEm ? { revogadoEm: c.revogadoEm } : {}),
+  });
+
+  const api = {
+    arquivo,
+    orfaosApagados: orfaos,
+    politicaVigente: POLITICA_CANAIS_VERSAO,
+
+    /** Registra um canal. Recusa sem confirmação da autorização, com política que não é a vigente, canal repetido, perfil fora da lista ou acima do limite. */
+    registrar({ canalId, responsavel, politicaVersao, autorizacao, perfil = null, origem = 'dm' } = {}) {
+      const nome = String(responsavel ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+      if (!RE_CANAL_ID.test(String(canalId ?? ''))) return negar('registrar', origem, 'canal-invalido');
+      if (!RE_RESPONSAVEL.test(nome)) return negar('registrar', origem, 'responsavel-invalido');
+      if (autorizacao !== true) return negar('registrar', origem, 'sem-confirmacao');
+      if (String(politicaVersao ?? '') !== POLITICA_CANAIS_VERSAO) return negar('registrar', origem, 'politica-desatualizada');
+      let lista;
+      try { lista = ler(); } catch { return negar('registrar', origem, 'indisponivel'); }
+      const existente = lista.find((c) => c.canalId === canalId);
+      if (existente?.estado === 'ativo') return negar('registrar', origem, 'ja-registrado');
+      if (lista.filter((c) => c.estado === 'ativo').length >= MAX_CANAIS_REGISTRADOS) return negar('registrar', origem, 'limite');
+      const perfilFinal = perfil ? aplicar(PERFIL_PADRAO, perfil) : { ...PERFIL_PADRAO, evitar: [] };
+      if (!perfilFinal) return negar('registrar', origem, 'perfil-invalido');
+      let codigo = novoCodigoDeCanal();
+      while (lista.some((c) => c.codigo === codigo)) codigo = novoCodigoDeCanal();
+      const novo = {
+        codigo, canalId, responsavel: nome, politicaVersao: POLITICA_CANAIS_VERSAO, registradoEm: new Date(agora()).toISOString(), autorizacaoConfirmada: true,
+        moderacao: { status: 'desconhecido', em: null }, perfil: perfilFinal, estado: 'ativo',
+      };
+      // Troca de dono: o registro revogado do mesmo canal sai do arquivo e a linha dele sai do orçamento (nada do dono anterior fica).
+      const resto = lista.filter((c) => c !== existente);
+      try { salvar([...resto, novo]); } catch { return negar('registrar', origem, 'indisponivel'); }
+      if (existente) { try { orcamento?.apagarCodigo?.(existente.codigo); } catch { /* o orçamento tenta de novo na exclusão */ } }
+      registrar('live_amigos.canal_registrar', origem, { resultado: 'permitido', canal: codigo, politica: POLITICA_CANAIS_VERSAO, ...(existente ? { trocaDeDono: true } : {}) });
+      notificar();
+      return { ok: true, canal: publico(novo), texto: `Registrei o canal ${canalAbreviado(canalId)} (responsável: ${nome}) com o código ${codigo}. Política ${POLITICA_CANAIS_VERSAO} aceita e autorização confirmada. A moderação ainda não foi verificada: ela só é conferida quando uma live desse canal começar (YUI_LIVE_ENTRADA_AUTO).` };
+    },
+
+    /** Os canais (visão pública: sem o ID inteiro). Ilegível lança. */
+    listar({ origem = 'dm', auditar = true } = {}) {
+      const lista = ler();
+      if (auditar) registrar('live_amigos.canal_listar', origem, { resultado: 'permitido', quantidade: lista.length });
+      return lista.map(publico);
+    },
+    mostrar(alvo, { origem = 'dm' } = {}) {
+      let lista;
+      try { lista = ler(); } catch { return negar('mostrar', origem, 'indisponivel'); }
+      const c = acharPor(lista, alvo);
+      if (!c) return negar('mostrar', origem, 'nao-encontrado');
+      registrar('live_amigos.canal_mostrar', origem, { resultado: 'permitido', canal: c.codigo });
+      return { ok: true, canal: publico(c) };
+    },
+    /** Revoga (para de valer na hora; a linha fica para a auditoria do dono ver). Já revogado: ok, igual. */
+    revogar(alvo, { origem = 'dm' } = {}) {
+      let lista;
+      try { lista = ler(); } catch { return negar('revogar', origem, 'indisponivel'); }
+      const c = acharPor(lista, alvo);
+      if (!c) return negar('revogar', origem, 'nao-encontrado');
+      if (c.estado !== 'revogado') {
+        c.estado = 'revogado';
+        c.revogadoEm = new Date(agora()).toISOString();
+        try { salvar(lista); } catch { return negar('revogar', origem, 'indisponivel'); }
+      }
+      registrar('live_amigos.canal_revogar', origem, { resultado: 'permitido', canal: c.codigo });
+      notificar();
+      return { ok: true, canal: publico(c), texto: `Revoguei o canal ${c.codigo}. A Yui sai de qualquer verificação dele agora e ele não volta a valer sozinho. Para um novo responsável, registre de novo.` };
+    },
+    /** Apaga o registro, a linha do orçamento e o canal do avisador, e confere que nada sobrou. */
+    apagar(alvo, { origem = 'dm' } = {}) {
+      let lista;
+      try { lista = ler(); } catch { return negar('apagar', origem, 'indisponivel'); }
+      const c = acharPor(lista, alvo);
+      if (!c) return negar('apagar', origem, 'nao-encontrado');
+      try { salvar(lista.filter((x) => x !== c)); } catch { return negar('apagar', origem, 'indisponivel'); }
+      let orcamentoOk = true;
+      try { if (orcamento?.apagarCodigo) orcamentoOk = orcamento.apagarCodigo(c.codigo) !== false; } catch { orcamentoOk = false; }
+      notificar();
+      const resto = api.varrer({ codigo: c.codigo, canalId: c.canalId });
+      const ok = orcamentoOk && resto.length === 0;
+      registrar('live_amigos.canal_apagar', origem, { resultado: ok ? 'permitido' : 'incompleto', canal: c.codigo, ...(resto.length ? { resto } : {}) });
+      return ok
+        ? { ok: true, texto: `Apaguei o canal ${c.codigo}: registro, linha do orçamento e canal do avisador. Conferi os arquivos e nada sobrou.` }
+        : { ok: false, motivo: 'incompleto', texto: `Apaguei o registro do canal ${c.codigo}, mas ainda resta algo em: ${[...resto, ...(orcamentoOk ? [] : ['orcamento'])].join(', ')}. Tente de novo.` };
+    },
+    /** Muda o perfil do canal (lista fechada; nenhuma preferência desliga avisos, filtros, orçamento ou privacidade). */
+    mudarPerfil(alvo, mudancas, { origem = 'dm' } = {}) {
+      let lista;
+      try { lista = ler(); } catch { return negar('perfil', origem, 'indisponivel'); }
+      const c = acharPor(lista, alvo);
+      if (!c) return negar('perfil', origem, 'nao-encontrado');
+      const novo = aplicar(c.perfil, mudancas);
+      if (!novo) return negar('perfil', origem, 'perfil-invalido', { canal: c.codigo });
+      c.perfil = novo;
+      try { salvar(lista); } catch { return negar('perfil', origem, 'indisponivel'); }
+      registrar('live_amigos.canal_perfil', origem, { resultado: 'permitido', canal: c.codigo });
+      notificar();
+      return { ok: true, canal: publico(c), texto: `Perfil do canal ${c.codigo} atualizado:\n${resumoDoPerfil(c.perfil)}\nValem a partir da próxima live. Nenhuma preferência desliga avisos, filtros, orçamento ou privacidade.` };
+    },
+    /** O verificador anota o último status de moderação (sem texto, sem ID de autor). `sim`, `nao` ou `desconhecido`. Nunca lança. @returns {boolean} */
+    marcarModeracao(codigo, status, { origem = 'sistema' } = {}) {
+      try {
+        if (!STATUS_MODERACAO.includes(status)) return false;
+        const lista = ler();
+        const c = lista.find((x) => x.codigo === codigo);
+        if (!c) return false;
+        const antes = c.moderacao.status;
+        c.moderacao = { status, em: new Date(agora()).toISOString() };
+        salvar(lista);
+        registrar('live_amigos.canal_moderacao', origem, { resultado: 'permitido', canal: codigo, status, ...(antes !== status ? { antes } : {}) });
+        return true;
+      } catch { return false; }
+    },
+    /** Os IDs dos canais que o avisador deve checar: ativos, com a confirmação e com a política vigente. Ilegível ou qualquer dúvida = lista vazia (falha fechada). */
+    canaisParaOAvisador() {
+      try { return ler().filter(vale).map((c) => c.canalId); } catch { return []; }
+    },
+    /** O registro (completo, para quem verifica) de um canal que vale agora, por ID de canal ou por código. null se não vale ou se o arquivo está ilegível. */
+    valido(alvo) {
+      try { const c = acharPor(ler(), typeof alvo === 'string' ? (RE_CODIGO.test(alvo) ? { codigo: alvo } : { canalId: alvo }) : alvo); return c && vale(c) ? { ...c } : null; } catch { return null; }
+    },
+    /** Onde ainda resta algo de um canal apagado (código ou ID): no texto cru do arquivo do registro, nos temporários e no orçamento. @returns {string[]} */
+    varrer({ codigo, canalId }) {
+      const chaves = [codigo, canalId].filter(Boolean);
+      const tem = (txt) => chaves.some((k) => txt.includes(k));
+      const lerTexto = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { if (err?.code === 'ENOENT') return ''; throw err; } };
+      const resto = [];
+      try { if (tem(lerTexto(arquivo))) resto.push('registro'); } catch { resto.push('registro-ilegivel'); }
+      const orc = path.join(path.dirname(arquivo), 'orcamento-live.json');
+      try { if (tem(lerTexto(orc))) resto.push('orcamento'); } catch { resto.push('orcamento-ilegivel'); }
+      for (const f of [arquivo, orc]) {
+        try { for (const nome of fs.readdirSync(path.dirname(f))) if (nome.startsWith(`${path.basename(f)}.`) && nome.endsWith('.tmp') && tem(lerTexto(path.join(path.dirname(f), nome)))) resto.push('temporario'); } catch { /* sem pasta */ }
+      }
+      return resto;
+    },
+
+    /**
+     * As frases do dono (DM e app). Só o dono; registrar também pede YUI_LIVE_AMIGOS=true (as outras, que só tiram ou mostram, valem sempre, como o revogar da etapa 1).
+     * Devolve { texto } ou null quando o texto não é uma frase deste registro. `sair`/`sairTodas` são entregues ao verificador por `aoSair`.
+     */
+    comando({ userId, texto, origem = 'dm', aoSair = null } = {}) {
+      const frase = reconhecerFraseDeCanal(texto);
+      if (!frase) return null;
+      const uid = String(userId ?? '');
+      if (!ehDono(uid)) return negar(frase.acao, origem, 'nao-e-o-dono');
+      if (frase.formatoInvalido) return { texto: frase.perfilInvalido ? TEXTOS_CANAIS['perfil-invalido'] : TEXTOS_CANAIS['formato-invalido'] };
+      const alvo = frase.codigo ? { codigo: frase.codigo } : frase.canalId ? { canalId: frase.canalId } : null;
+      if (frase.acao === 'canal_registrar') {
+        if (!liveAmigosGeralLigado(env)) return negar('registrar', origem, 'desligado');
+        const r = api.registrar({ canalId: frase.canalId, responsavel: frase.responsavel, politicaVersao: frase.politicaVersao, autorizacao: frase.autorizacao, perfil: frase.mudancas, origem });
+        return { texto: r.texto };
+      }
+      if (frase.acao === 'canal_listar') {
+        let lista;
+        try { lista = api.listar({ origem }); } catch { return negar('listar', origem, 'indisponivel'); }
+        if (!lista.length) return { texto: 'Nenhum canal registrado na live.' };
+        const linhas = lista.map((c) => `• ${c.codigo}: canal ${c.canal}, ${c.responsavel}, ${c.estado === 'revogado' ? 'REVOGADO' : c.vale ? 'ativo' : 'ativo, mas sem valer (política desatualizada)'}, moderação: ${c.moderacao.status}${c.moderacao.em ? ` (${c.moderacao.em.slice(0, 16).replace('T', ' ')} UTC)` : ''}`);
+        return { texto: `Canais da live (${lista.length}):\n${linhas.join('\n')}` };
+      }
+      if (frase.acao === 'canal_mostrar') {
+        const r = api.mostrar(alvo, { origem });
+        if (!r.ok) return { texto: r.texto };
+        const c = r.canal;
+        return { texto: `Canal ${c.codigo} (${c.canal})\n• Responsável: ${c.responsavel}\n• Política aceita: ${c.politicaVersao} em ${c.registradoEm.slice(0, 10)}; autorização confirmada: ${c.autorizacaoConfirmada ? 'sim' : 'não'}\n• Estado: ${c.estado}${c.vale ? '' : ' (não vale agora)'}\n• Moderação: ${c.moderacao.status}${c.moderacao.em ? ` (verificada em ${c.moderacao.em.slice(0, 16).replace('T', ' ')} UTC)` : ' (ainda não verificada)'}\n${resumoDoPerfil(c.perfil)}` };
+      }
+      if (frase.acao === 'canal_revogar') {
+        const r = api.revogar(alvo, { origem });
+        return { texto: r.texto };
+      }
+      if (frase.acao === 'canal_apagar') {
+        if (!frase.confirmo) return { texto: TEXTOS_CANAIS['apagar-sem-confirmo'] };
+        return { texto: api.apagar(alvo, { origem }).texto };
+      }
+      if (frase.acao === 'canal_perfil') {
+        return { texto: api.mudarPerfil(alvo, frase.mudancas, { origem }).texto };
+      }
+      if (frase.acao === 'canal_sair' || frase.acao === 'canal_sair_todas') {
+        if (typeof aoSair !== 'function') return { texto: 'Não estou verificando nenhuma live de canal agora.' };
+        const n = aoSair(frase.acao === 'canal_sair' ? alvo : null);
+        return { texto: n > 0 ? `Saí de ${n} live(s) de canal. Não volto a elas sozinha.` : 'Não estou verificando nenhuma live desse canal agora.' };
+      }
+      return negar(frase.acao, origem, 'acao-desconhecida');
+    },
+  };
+  return api;
+}
+
+export { alvoDoCanal, reconhecerFraseDeCanal };

@@ -52,6 +52,9 @@ const ROUTES = [
   // Fase E: pausar, retomar ou cancelar um objetivo/tarefa persistente (só o dono; mesma família de decidir um plano: não cria efeito novo, só para ou segue)
   ['POST', /^\/v1\/admin\/tarefas\/[^/]+\/[^/]+\/(pausar|retomar|cancelar)$/, 'admin.plan_decide'],
   ['POST', /^\/v1\/admin\/live\/(entrar|sair)$/, 'admin.live_control'],
+  // entrada automática por moderação (plano §13): registrar, revogar, mudar o perfil e apagar um canal autorizado da live (só o dono; a mesma família da live)
+  ['POST', /^\/v1\/admin\/live\/canais(\/amigo-[a-z2-9]{16}\/(revogar|perfil))?$/, 'admin.live_control'],
+  ['DELETE', /^\/v1\/admin\/live\/canais\/amigo-[a-z2-9]{16}$/, 'admin.live_control'],
   // lacunas do painel, entrega F, parte 2 (item 14): reautorizar o Google pelo painel (o início devolve só o link de consentimento; o retorno recebe o endereço
   // colado, troca o código e grava o arquivo da autorização no servidor). As duas pontas são a mesma ação: mexe com credencial.
   ['POST', /^\/v1\/admin\/google\/autorizar\/(inicio|retorno)$/, 'admin.google_reauth'],
