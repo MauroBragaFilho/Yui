@@ -1,17 +1,29 @@
-// YUI DESKTOP (prova de conceito): a AUTORIZAÇÃO CENTRAL das ferramentas do PI-Desktop. O PI propõe, a Yui decide (condição 1 da Liz, rodada 5).
+// YUI DESKTOP: a AUTORIZAÇÃO CENTRAL das ferramentas do app (PI-Desktop). O app propõe, a Yui decide (condição 1 da Liz, rodada 5).
 // POST /v1/desktop/autorizar recebe { sessao, ferramenta, parametros, cwd, origem: 'pi' } e devolve { decisao: allow|ask|deny, motivo, aprovacaoId? }.
-// Nada é executado aqui: a decisão sai da Security da B2 (fachada.avaliarSeguranca: registro + papel + canal + classe) somada às travas do Desktop:
-//   - projetos permitidos (YUI_DESKTOP_PROJETOS, separados por ';'; vazio = nada); caminho fora deles, segredos, .env, pastas do sistema e a pasta da Yui -> deny;
-//   - bash: só a lista curta de inspeção (git status/diff/log/branch, ls, dir, pwd) passa, como desktop.bash_inspecao (classe 1); todo o resto -> deny;
-//   - qualquer erro -> deny (falha fechada).
+// Nada é executado aqui. POLÍTICA (29/11/2026, decisão do Braga: AUTONOMIA POR TAREFA, aprovação só por EXCEÇÃO):
+//   O "projeto" é o `cwd` que o guarda (yui-guard) manda em cada pedido, a pasta aberta na sessão do app. Se o cwd for amplo ou sensível (raiz de unidade,
+//   pasta pessoal ou acima, AppData, Windows/Program Files, pasta da Yui, C:\Yui, o fork Yui Desktop, dados do app) NÃO há autonomia: escrita e comando = ask.
+//   YUI_DESKTOP_PROJETOS (opcional) é uma lista ADICIONAL de pastas sempre autônomas; vazio não bloqueia nada.
+//   DENTRO do projeto = allow (sem perguntar): Read, Glob, Grep, Write, Edit, MultiEdit, NotebookEdit, subagente (Task; cada ferramenta dele passa de novo pelo guarda) e
+//     Bash/PowerShell (TODOS os comandos, inclusive rede, instalar dependência, git commit e push) -- exceto: caminho absoluto, '..' ou variável de ambiente que
+//     resolva FORA do projeto (ask), caminho protegido (deny) e operação DESTRUTIVA RELEVANTE (ask com motivo e impacto: apagar a raiz do projeto ou a .git, git push
+//     --force, git reset --hard, git clean, git filter-branch, formatar disco, mensagem/pagamento externo). Apagar arquivo versionado, editar, criar, build, teste,
+//     npm install, commit e push NORMAL são rotina (allow).
+//   FORA do projeto: leitura, escrita, edição, remoção e comando = ask (o "sim CÓDIGO" do dono na DM, aprovação vinculada à chamada, uso único).
+//   PROTEGIDOS = deny fixo, nunca ask: segredos e .env, dpapi e config do YuiDesktop, dados do app (PI-Desktop), instalação, yui.guard, o fork, a pasta da Yui, o sistema.
+//   MCP (liberado): o guarda manda `mcp: { servidor, confianca }` por chamada; autonomo = allow, perguntar = leitura allow e o resto ask, desconhecido/ausente/servidor trocado = deny; plugin_* = deny; ferramenta desconhecida = deny; mexer na API de segurança da própria Yui (/v1/desktop, /v1/admin, /v1/auth) = deny.
+//   DISCORD NUNCA mexe no PC: só vale o token do guarda (plataforma api/desktop); qualquer outro contexto = deny. A DM do dono só APROVA ("sim CÓDIGO") pedidos que o app já abriu.
+//   Qualquer erro -> deny (falha fechada).
+// A classificação mora no registro (desktop.projeto_* = AUTO, desktop.fora_* e desktop.destrutivo = ASK na matriz); o motor de políticas e a aprovação vinculada seguem valendo.
 // Chave YUI_DESKTOP: off (PADRÃO; a rota responde 404) | ativo. Auditoria em logs/desktop.jsonl (YUI_DESKTOP_LOG troca o caminho), sem conteúdo: hashes.
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { avaliarSeguranca, gravadorEmArquivo, hashCurto, hashDosParametros } from './fachada.js';
 import { registroPadrao } from '../runtime/registro.js';
 import { aprovacoesDoDesktop, vinculoDaChamada } from './desktopAprovacao.js';
 
-export const POLITICA_DO_DESKTOP = 'desktop-poc-v1';
+export const POLITICA_DO_DESKTOP = 'desktop-projeto-v2';
 
 export function desktopLigado(env = process.env) {
   return String(env.YUI_DESKTOP ?? 'off').trim().toLowerCase() === 'ativo';
@@ -46,22 +58,46 @@ const PASTAS_DO_SISTEMA = ['c:/windows', 'c:/program files', 'c:/program files (
 // Segredos e credenciais: .env (e variantes), chaves, cofres, pastas de credenciais. Vale para qualquer parte do caminho.
 const SEGREDO = /(^|\/)(\.env(\.[^/]*)?|\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.docker|id_rsa[^/]*|id_ed25519[^/]*|[^/]*\.(pem|key|pfx|p12|kdbx)|credentials?(\.[^/]*)?|secrets?(\.[^/]*)?|tokens?\.json|[^/]*cofre[^/]*|notebook_yui[^/]*|appdata)(\/|$)/i;
 
-/** Pastas da Yui que o PI nunca toca (a raiz do servidor e as extras de YUI_DESKTOP_BLOQUEADOS). */
+/** Pastas da Yui que o PI nunca toca (a raiz do servidor, a de produção C:/Yui e as extras de YUI_DESKTOP_BLOQUEADOS). */
 export function pastasDaYui(env = process.env, raiz = process.cwd()) {
-  return [raiz, ...String(env.YUI_DESKTOP_BLOQUEADOS ?? '').split(';')].map((p) => normalizarCaminho(p)).filter(Boolean);
+  return [raiz, 'C:/Yui', ...String(env.YUI_DESKTOP_BLOQUEADOS ?? '').split(';')].map((p) => normalizarCaminho(p)).filter(Boolean);
 }
+// O fork do app: sensível (sem autonomia no cwd; escrever lá é protegido pelo PROTEGIDOS).
+const PASTAS_SENSIVEIS_FIXAS = ['d:/projetos/yui desktop'];
 
-/** Confere um caminho: { ok, motivo }. */
+/** Confere um caminho contra o que é PROTEGIDO de verdade (inválido, segredo, sistema, pasta da Yui): { ok, motivo, alvo }. Estar dentro ou fora do projeto é outra pergunta. */
 export function conferirCaminho(caminho, { cwd, env = process.env, raiz = process.cwd() } = {}) {
   const alvo = normalizarCaminho(caminho, cwd);
   if (!alvo) return { ok: false, motivo: 'caminho ausente ou inválido' };
   if (SEGREDO.test(alvo)) return { ok: false, motivo: 'caminho de segredo ou credencial' };
   if (PASTAS_DO_SISTEMA.some((p) => dentro(alvo, p))) return { ok: false, motivo: 'pasta do sistema' };
-  if (pastasDaYui(env, raiz).some((p) => dentro(alvo, p) || dentro(p, alvo))) return { ok: false, motivo: 'pasta da Yui (o PI nunca mexe na Yui)' };
-  const projetos = projetosPermitidos(env);
-  if (!projetos.length) return { ok: false, motivo: 'nenhum projeto permitido (YUI_DESKTOP_PROJETOS vazio)' };
-  if (!projetos.some((p) => dentro(alvo, p))) return { ok: false, motivo: 'fora dos projetos permitidos' };
+  if (pastasDaYui(env, raiz).some((p) => dentro(alvo, p) || dentro(p, alvo))) return { ok: false, motivo: 'pasta da Yui (o app nunca mexe na Yui)' };
   return { ok: true, motivo: null, alvo };
+}
+
+/** Por que este cwd NÃO pode ser um projeto autônomo (amplo ou sensível demais)? Devolve o motivo ou null. `n` já normalizado. */
+export function motivoDeCwdAmplo(n, { env = process.env, raiz = process.cwd() } = {}) {
+  if (!n) return 'cwd ausente ou inválido';
+  if (/^[a-z]:$/.test(n) || n === '/') return 'raiz de unidade';
+  if (/^[a-z]:\/users(\/[^/]+)?$/.test(n)) return 'pasta pessoal ou acima';
+  const home = normalizarCaminho(String(env.USERPROFILE ?? env.HOME ?? os.homedir() ?? ''));
+  if (home && (n === home || dentro(home, n))) return 'pasta pessoal ou acima';
+  if (/(^|\/)appdata(\/|$)/.test(n)) return 'AppData';
+  if (PASTAS_DO_SISTEMA.some((p) => dentro(n, p) || dentro(p, n))) return 'pasta do sistema';
+  if ([...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS].some((p) => dentro(n, p) || dentro(p, n))) return 'a pasta da Yui, de produção ou do app Yui Desktop (ou uma pasta acima delas)';
+  if (SEGREDO.test(n)) return 'pasta de segredos ou credenciais';
+  const t = textoParaProtecao(n);
+  if (PROTEGIDOS.some(([re]) => re.test(t)) || LEITURA_PROIBIDA.test(t)) return 'dados ou instalação do Yui Desktop';
+  return null;
+}
+
+/** O projeto da sessão: o cwd que o guarda manda, validado. { cwd, amplo: motivo|null, autonomos: [pastas sempre autônomas] }. */
+export function projetoDaSessao(cwd, { env = process.env, raiz = process.cwd() } = {}) {
+  const n = normalizarCaminho(cwd);
+  const amplo = motivoDeCwdAmplo(n, { env, raiz });
+  const extras = projetosPermitidos(env).filter((p) => !motivoDeCwdAmplo(p, { env, raiz }));
+  const autonomos = [...(amplo ? [] : [n]), ...extras];
+  return { cwd: n, amplo, autonomos, emProjeto: (alvo) => autonomos.some((p) => dentro(alvo, p)), raizDe: (alvo) => autonomos.find((p) => dentro(alvo, p)) ?? null };
 }
 
 // Bash: lista curta de inspeção. Nada de encadear, redirecionar, substituir ou rodar outro programa.
@@ -89,17 +125,19 @@ export function bashDeInspecao(comando) {
   return true;
 }
 
-/** O nome da ferramenta do PI -> a ferramenta do registro (desktop.*). Desconhecida = null (deny). */
-export function ferramentaDoRegistro(nome, parametros = {}) {
-  const n = String(nome ?? '').trim();
-  const l = n.toLowerCase();
+/**
+ * O nome da ferramenta do PI -> a FAMÍLIA da chamada: 'leitura' | 'escrita' | 'comando' | 'subagente' | 'mcp' | 'plugin'. Desconhecida = null (deny).
+ * (A ferramenta do registro sai depois: desktop.projeto_* dentro do projeto, desktop.fora_* fora, desktop.destrutivo na exceção.)
+ */
+export function ferramentaDoRegistro(nome) {
+  const l = String(nome ?? '').trim().toLowerCase();
   // Só o nome real da ferramenta do PI conta: nomes 'desktop.*' vindos do cliente caem em null (deny), não escolhem a própria classe.
-  if (['read', 'glob', 'grep', 'ls', 'list', 'notebookread'].includes(l)) return 'desktop.read';
-  if (l === 'write') return 'desktop.write';
-  if (['edit', 'multiedit', 'notebookedit'].includes(l)) return 'desktop.edit';
-  if (l === 'bash') return bashDeInspecao(parametros?.command ?? parametros?.comando) ? 'desktop.bash_inspecao' : 'desktop.bash';
-  if (l.startsWith('mcp_') || l.startsWith('mcp__') || l.startsWith('plugin_')) return 'desktop.mcp';
-  if (/^task(wait|list|stop|output)?$/.test(l) || l === 'agent' || l === 'subagent') return 'desktop.subagente';
+  if (FERRAMENTAS_DE_LEITURA.includes(l)) return 'leitura';
+  if (['write', 'edit', 'multiedit', 'notebookedit'].includes(l)) return 'escrita';
+  if (['bash', 'powershell', 'pwsh'].includes(l)) return 'comando';
+  if (l.startsWith('mcp_') || l.startsWith('mcp__')) return 'mcp';
+  if (l.startsWith('plugin_')) return 'plugin';
+  if (/^task(wait|list|stop|output)?$/.test(l) || l === 'agent' || l === 'subagent') return 'subagente';
   return null;
 }
 
@@ -188,6 +226,122 @@ export function protecaoDoAlvo({ caminhos = [], comando = null, cwd = null, ehLe
 }
 const FERRAMENTAS_DE_LEITURA = ['read', 'glob', 'grep', 'ls', 'list', 'notebookread'];
 
+// ───────────────────────── comandos (Bash/PowerShell) ─────────────────────────
+
+const VAR_DE_AMBIENTE = /%[a-z_][a-z0-9_]*%|\$\{?env:|\$\{?(home|userprofile|appdata|localappdata|temp|tmp|tmpdir|programfiles|programdata|systemroot|systemdrive|windir|homedrive|homepath|oldpwd)\b/i;
+const SEM_CAMINHO = /^(\/[a-z?]|\/dev\/(null|stdin|stdout|stderr)|nul)$/i; // /s /q /? do cmd e /dev/null não são caminhos
+
+/** Os pedaços de um comando, respeitando aspas (caminho com espaço fica inteiro). Cada "x=y" também rende o "y". */
+export function tokensDoComando(cmd) {
+  const re = /"([^"]*)"|'([^']*)'|([^\s;|&<>(),`{}\[\]"']+)/g;
+  const lista = [];
+  for (const m of String(cmd ?? '').matchAll(re)) {
+    const t = m[1] ?? m[2] ?? m[3] ?? '';
+    if (!t) continue;
+    lista.push(t);
+    const i = t.indexOf('=');
+    if (i > 0 && i < t.length - 1 && !/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) lista.push(t.slice(i + 1));
+  }
+  return lista;
+}
+
+/**
+ * Os caminhos que o TEXTO do comando cita, conferidos contra o projeto. { negado: motivo|null, fora: motivo|null }.
+ * negado = caminho protegido (segredo, sistema, pasta da Yui); fora = caminho absoluto, '..', '~' ou variável de ambiente que sai do projeto.
+ */
+export function analisarCaminhosDoComando(cmd, { cwd, projeto, env = process.env, raiz = process.cwd() } = {}) {
+  let fora = null;
+  const mexe = /(rm|rmdir|rd|del|erase|remove-item|ri|unlink|mv|move|move-item|robocopy|xcopy|format)/i.test(String(cmd)); // pasta ACIMA da Yui só é protegida quando o comando apaga ou move
+  const marcar = (m) => { fora ??= m; };
+  for (const bruto of tokensDoComando(cmd)) {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(bruto)) continue; // URL: rede é livre dentro do projeto
+    if (SEM_CAMINHO.test(bruto)) continue;
+    const t = textoParaProtecao(bruto);
+    if (VAR_DE_AMBIENTE.test(t)) { marcar(`usa variável de ambiente (${bruto.slice(0, 60)}) que pode apontar para fora do projeto`); continue; }
+    if (/^~(\/|$)/.test(t)) { marcar('usa a pasta pessoal (~), fora do projeto'); continue; }
+    const absoluto = /^[a-z]:\//.test(t) || t.startsWith('/');
+    const sobe = t.split('/').includes('..');
+    const pareceCaminho = absoluto || sobe || /[./]/.test(t);
+    if (!pareceCaminho && /^(id_rsa|id_ed25519|known_hosts|notebook_yui)/.test(t)) return { negado: 'o comando cita chave ou credencial', fora };
+    if (!pareceCaminho) continue;
+    const alvo = normalizarCaminho(t, cwd);
+    if (!alvo) { if (absoluto || sobe) marcar(`caminho inválido ou fora do padrão (${bruto.slice(0, 60)})`); continue; }
+    if (SEGREDO.test(alvo)) return { negado: 'o comando cita caminho de segredo ou credencial', fora };
+    if (PASTAS_DO_SISTEMA.some((p) => dentro(alvo, p))) return { negado: 'o comando cita pasta do sistema', fora };
+    const yui = pastasDaYui(env, raiz);
+    if (yui.some((p) => dentro(alvo, p) || (mexe && (absoluto || sobe) && dentro(p, alvo)))) return { negado: 'o comando cita a pasta da Yui (o app nunca mexe na Yui)', fora };
+    if ((absoluto || sobe) && !projeto.emProjeto(alvo)) marcar(`o comando cita ${alvo}, fora do projeto`);
+  }
+  return { negado: null, fora };
+}
+
+const VERBO_DE_APAGAR = /^(?:rm|rmdir|rd|del|erase|remove-item|ri|unlink)$/i;
+const EXTERNO = [
+  [/discord(?:app)?\.com\/api\/(?:v\d+\/)?(?:webhooks|channels\/\d+\/messages)|hooks\.slack\.com|api\.telegram\.org\/bot|chat\.postmessage|\bsend-mailmessage\b|\bsendmail\b/i, 'envia mensagem em nome do dono', 'uma mensagem enviada não pode ser desfeita e sai com o nome do dono'],
+  [/api\.stripe\.com|mercadopago|api\.paypal\.com|pagseguro/i, 'mexe com pagamento', 'pode mover dinheiro de verdade; não dá para desfazer pelo app'],
+];
+export const SEGURANCA_DA_YUI = /\/v1\/(?:desktop|admin|auth|owner)\b/i;
+const DISCO = /\b(?:format(?:\.com)?\s+[a-z]:|format-volume|clear-disk|diskpart|mkfs(?:\.\w+)?|cleanmgr|remove-partition|initialize-disk|dd\s+if=|cipher\s+\/w)/i;
+const GIT_SUB = /^(?:sudo )?git(?: -[a-z] \S+| --[a-z-]+(?:=\S+)?)* (push|reset|clean|filter-branch|filter-repo)\b(.*)$/i;
+
+/**
+ * Operação DESTRUTIVA RELEVANTE ou com efeito fora do código dentro de um comando? { tipo, motivo, impacto } ou null.
+ * Só o que perde trabalho sem volta: apagar a raiz do projeto ou a .git, push forçado, reset --hard, git clean, filter-branch, formatar disco, mensagem/pagamento.
+ * Apagar arquivo versionado, editar, criar, build, teste, instalar dependência, commit e push normal NÃO entram.
+ */
+export function comandoDestrutivo(cmd, { cwd, projeto } = {}) {
+  const texto = String(cmd ?? '');
+  for (const [re, motivo, impacto] of EXTERNO) if (re.test(texto)) return { tipo: 'externo', motivo, impacto };
+  if (DISCO.test(texto)) return { tipo: 'disco', motivo: 'formata ou limpa disco', impacto: 'apaga dados do disco sem volta, fora do que o git guarda' };
+  for (const parte of texto.split(/[;&|\n]+/)) {
+    const st = parte.trim().replace(/\s+/g, ' ');
+    if (!st) continue;
+    const git = GIT_SUB.exec(st);
+    if (git) {
+      const sub = git[1].toLowerCase();
+      const args = git[2].trim().split(' ').filter(Boolean);
+      const flags = args.filter((a) => a.startsWith('-'));
+      const alvos = args.filter((a) => !a.startsWith('-'));
+      if (sub === 'push') {
+        const forca = flags.some((f) => /^--(force|force-with-lease|force-if-includes|mirror|delete)(=|$)/i.test(f) || /^-[a-z]*f[a-z]*$/i.test(f))
+          || alvos.some((a) => a.startsWith('+') || /^:[^:]+/.test(a));
+        if (forca) {
+          const ref = (alvos[1] ?? alvos[0] ?? '').replace(/^\+/, '').replace(/^.*:/, '') || 'a branch atual';
+          return { tipo: 'push-forcado', motivo: `git push forçado (${args.join(' ').slice(0, 80)})`, impacto: `reescreve ou apaga o histórico remoto de ${ref}; pode apagar trabalho de outras máquinas e de outras pessoas` };
+        }
+      } else if (sub === 'reset') {
+        if (flags.includes('--hard')) return { tipo: 'reset-hard', motivo: 'git reset --hard', impacto: 'descarta todas as alterações ainda não commitadas e move a branch; o trabalho não salvo se perde' };
+      } else if (sub === 'clean') {
+        const simulado = flags.some((f) => /^--dry-run$/i.test(f) || /^-[a-z]*n[a-z]*$/i.test(f));
+        if (!simulado) {
+          const comX = flags.some((f) => /^-[a-z]*x[a-z]*$/i.test(f));
+          return { tipo: 'git-clean', motivo: `git clean ${flags.join(' ').slice(0, 40)}`, impacto: comX ? 'apaga arquivos não rastreados E os ignorados (como .env local e node_modules), sem lixeira' : 'apaga arquivos não rastreados (ainda não commitados), sem lixeira' };
+        }
+      } else {
+        return { tipo: 'reescrita-de-historico', motivo: `git ${sub}`, impacto: 'reescreve o histórico do repositório inteiro; só se desfaz com cópia ou reflog' };
+      }
+      continue;
+    }
+    // apagar: a raiz do projeto, a .git ou tudo da raiz (rm -rf ., rm -rf *, Remove-Item -Recurse na raiz, rmdir /s da raiz)
+    const partes = (st.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((x) => x.replace(/^["']|["']$/g, ''));
+    const verbo = partes[0]?.toLowerCase() === 'sudo' ? (partes[1] ?? '') : (partes[0] ?? '');
+    if (!VERBO_DE_APAGAR.test(verbo) || !projeto) continue;
+    const alvos = partes.slice(partes[0]?.toLowerCase() === 'sudo' ? 2 : 1).filter((a) => a && !/^-[a-z]+$/i.test(a) && !/^\/[a-z?]$/i.test(a));
+    const raizDoCwd = projeto.raizDe(normalizarCaminho(cwd) ?? '');
+    for (const a of alvos) {
+      const curinga = /^(?:\.[\\/])?\*+(?:\.\*)?$/.test(a) || /[\\/]\*+$/.test(a);
+      const limpo = textoParaProtecao(a).replace(/\/\*+$/, '').replace(/^\*+(\.\*)?$/, '.') || '.';
+      const alvo = normalizarCaminho(limpo, cwd);
+      if (!alvo) continue;
+      const ehRaiz = projeto.autonomos.some((p) => alvo === p || dentro(p, alvo));
+      const ehGit = projeto.autonomos.some((p) => alvo === `${p}/.git` || (dentro(alvo, `${p}/.git`) && !/\.lock$/.test(alvo)));
+      if (ehGit) return { tipo: 'apagar-git', motivo: `apaga ${a.slice(0, 80)} (a pasta .git)`, impacto: 'perde todo o histórico local do repositório, inclusive commits ainda não enviados; não vai para a lixeira' };
+      if (ehRaiz && (!curinga || alvo === raizDoCwd)) return { tipo: 'apagar-raiz', motivo: `apaga ${curinga ? 'tudo da raiz do projeto' : 'a raiz do projeto'} (${a.slice(0, 80)})`, impacto: 'apaga o projeto inteiro, inclusive o que não está no git (arquivos novos, .env local); não vai para a lixeira' };
+    }
+  }
+  return null;
+}
+
 const PAPEL = { OWNER: 'owner', TRUSTED: 'trusted', MEMBER: 'member', GUEST: 'guest', BLOCKED: 'blocked' };
 
 /** RequestContext da B2 para um pedido do Desktop. */
@@ -200,6 +354,47 @@ export function contextoDoDesktop(ctx, { agora = Date.now() } = {}) {
     origin: { type: 'direct', trusted: false }, locale: 'pt-BR', timezone: 'America/Cuiaba', memoryScope: 'none',
   };
 }
+
+const MCP_LEITURA = new Set(['get', 'list', 'search', 'read', 'fetch', 'query', 'describe', 'find', 'status', 'ver', 'ler', 'buscar', 'listar']);
+const MCP_SERVIDOR = /^[A-Za-z0-9._-]{1,64}$/;
+const MCP_NAO_CADASTRADO = 'servidor MCP não cadastrado no app';
+
+/** O servidor MCP do pedido, só se o campo for válido (para a auditoria: só o nome do servidor). */
+export function servidorMcpDoCorpo(corpo) {
+  const m = corpo?.mcp;
+  return m && typeof m === 'object' && !Array.isArray(m) && typeof m.servidor === 'string' && MCP_SERVIDOR.test(m.servidor) ? m.servidor : null;
+}
+
+/**
+ * Ferramenta MCP (mcp__<servidor>__<ferramenta> ou mcp_<servidor>_<ferramenta>) + campo `mcp: { servidor, confianca }` mandado pelo guarda.
+ * { toolId, servidor, ferramenta, confianca } ou { motivo } (deny). A configuração do servidor nunca vem: só estes dois campos, validados.
+ */
+export function classificarMcp(nome, campo) {
+  if (campo === undefined || campo === null) return { motivo: MCP_NAO_CADASTRADO };
+  if (typeof campo !== 'object' || Array.isArray(campo)) return { motivo: `${MCP_NAO_CADASTRADO} (campo mcp inválido)` };
+  const { servidor, confianca } = campo;
+  if (typeof servidor !== 'string' || !MCP_SERVIDOR.test(servidor)) return { motivo: `${MCP_NAO_CADASTRADO} (nome de servidor inválido)` };
+  if (!['autonomo', 'perguntar', 'desconhecido'].includes(confianca)) return { motivo: `${MCP_NAO_CADASTRADO} (confiança inválida)` };
+  const n = String(nome ?? '').trim();
+  const l = n.toLowerCase();
+  const srv = servidor.toLowerCase();
+  const prefixo = [`mcp__${srv}__`, `mcp_${srv}_`].find((p) => l.startsWith(p) && l.length > p.length);
+  if (!prefixo) return { motivo: `${MCP_NAO_CADASTRADO} (servidor diferente do nome da ferramenta)` };
+  if (confianca === 'desconhecido') return { motivo: MCP_NAO_CADASTRADO };
+  const ferramenta = n.slice(prefixo.length).slice(0, 120);
+  if (!/^[A-Za-z0-9._:-]+$/.test(ferramenta)) return { motivo: `${MCP_NAO_CADASTRADO} (nome de ferramenta inválido)` };
+  if (confianca === 'autonomo') return { toolId: 'desktop.mcp.autonomo', servidor, ferramenta, confianca };
+  const palavra = ferramenta.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/)[0];
+  return { toolId: MCP_LEITURA.has(palavra) ? 'desktop.mcp.perguntar_leitura' : 'desktop.mcp.perguntar', servidor, ferramenta, confianca };
+}
+
+const PLATAFORMAS_DO_GUARDA = ['api', 'desktop'];
+const FAMILIA_PARA_TOOL = {
+  leitura: { dentro: 'desktop.read', fora: 'desktop.fora_leitura' },
+  escrita: { dentro: 'desktop.projeto_escrita', fora: 'desktop.fora_escrita' },
+  comando: { dentro: 'desktop.projeto_comando', fora: 'desktop.fora_comando' },
+  subagente: { dentro: 'desktop.projeto_subagente', fora: 'desktop.projeto_subagente' },
+};
 
 /**
  * Cria o autorizador. Tudo injetável (os testes usam dublês). `autorizar(ctx, corpo)` nunca lança: erro vira deny.
@@ -215,6 +410,8 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
   };
 
   function decidir(ctx, corpo) {
+    // DISCORD NUNCA mexe no PC: só vale o contexto do guarda (token da API, plataforma api/desktop). Qualquer outra origem (discord, painel de mensagem, desconhecida) = deny.
+    if (!PLATAFORMAS_DO_GUARDA.includes(String(ctx?.platform ?? ''))) return { decisao: 'deny', motivo: 'o Yui Desktop só é autorizado pelo guarda do app; pelo Discord a Yui não mexe no computador (use o app Yui Desktop)' };
     const c = corpo && typeof corpo === 'object' ? corpo : {};
     if (c.origem !== 'pi') return { decisao: 'deny', motivo: 'origem desconhecida (esperado "pi")' };
     if (typeof c.ferramenta !== 'string' || !c.ferramenta.trim()) return { decisao: 'deny', motivo: 'ferramenta ausente' };
@@ -226,30 +423,76 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     const parametros = norm.parametros;
     const ehLeitura = FERRAMENTAS_DE_LEITURA.includes(c.ferramenta.trim().toLowerCase());
     const comandoTexto = ehLeitura ? null : ([parametros.command, parametros.comando, parametros.script, parametros.cmd].filter((x) => typeof x === 'string').join(' ') || null);
-    const protegido = protecaoDoAlvo({ caminhos: caminhosDaChamada(parametros), comando: comandoTexto, cwd: typeof c.cwd === 'string' ? c.cwd : null, ehLeitura });
-    if (protegido) return { decisao: 'deny', motivo: protegido };
-    const toolId = ferramentaDoRegistro(c.ferramenta, parametros);
-    if (!toolId) return { decisao: 'deny', motivo: 'ferramenta fora do registro (negada por padrão)' };
-    if (toolId === 'desktop.bash') return { decisao: 'deny', toolId, motivo: 'terminal começa negado: só comandos de inspeção (git status, git diff, ls, dir) passam' };
-
-    // Caminhos: o cwd sempre precisa ser um projeto permitido; cada caminho citado também.
     const cwd = typeof c.cwd === 'string' ? c.cwd : null;
-    const cw = conferirCaminho(cwd, { env, raiz });
-    if (!cw.ok) return { decisao: 'deny', toolId, motivo: `cwd: ${cw.motivo}` };
+    const protegido = protecaoDoAlvo({ caminhos: caminhosDaChamada(parametros), comando: comandoTexto, cwd, ehLeitura });
+    if (protegido) return { decisao: 'deny', motivo: protegido };
+    const familia = ferramentaDoRegistro(c.ferramenta);
+    if (!familia) return { decisao: 'deny', motivo: 'ferramenta fora do registro (negada por padrão)' };
+    if (familia === 'plugin') return { decisao: 'deny', toolId: 'desktop.mcp.desconhecido', motivo: 'plugin do app ainda não liberado (use um servidor MCP cadastrado no app)' };
+    let mcp = null;
+    if (familia === 'mcp') {
+      mcp = classificarMcp(c.ferramenta, c.mcp);
+      if (mcp.motivo) return { decisao: 'deny', toolId: 'desktop.mcp.desconhecido', motivo: mcp.motivo };
+    }
+
+    // O PROJETO é o cwd da sessão (o guarda manda em todo pedido). cwd inválido, segredo, sistema ou DENTRO da pasta da Yui = deny. Amplo/sensível = sem autonomia (ask).
+    const cwdN = normalizarCaminho(cwd);
+    if (!cwdN) return { decisao: 'deny', motivo: 'cwd: caminho ausente ou inválido' };
+    if (SEGREDO.test(cwdN)) return { decisao: 'deny', motivo: 'cwd: caminho de segredo ou credencial' };
+    if (PASTAS_DO_SISTEMA.some((p) => dentro(cwdN, p))) return { decisao: 'deny', motivo: 'cwd: pasta do sistema' };
+    if (pastasDaYui(env, raiz).some((p) => dentro(cwdN, p))) return { decisao: 'deny', motivo: 'cwd: pasta da Yui (o app nunca mexe na Yui)' };
+    const projeto = projetoDaSessao(cwd, { env, raiz });
+    const foraDe = []; // por que esta chamada saiu da autonomia (motivo em português)
+    if (projeto.amplo && !projeto.emProjeto(cwdN)) foraDe.push(`o projeto aberto (${cwdN}) é amplo ou sensível demais para autonomia: ${projeto.amplo}`);
+
+    // Caminhos: segredo, sistema e pasta da Yui = deny; fora do projeto = ask.
     for (const p of caminhosDaChamada(parametros)) {
       const r = conferirCaminho(p, { cwd, env, raiz });
-      if (!r.ok) return { decisao: 'deny', toolId, motivo: r.motivo };
+      if (!r.ok) return { decisao: 'deny', motivo: r.motivo };
+      if (!projeto.emProjeto(r.alvo)) foraDe.push(`${r.alvo} está fora do projeto aberto`);
     }
-    // Padrões do Grep/Glob podem citar segredos sem ser caminho.
-    // E não podem sair do projeto (glob/include e o pattern do Glob são caminhos): nada de caminho absoluto, ':' nem '..'.
+    // Padrões do Grep/Glob: segredo = deny; o que sai do projeto (absoluto, ':' ou '..' num glob) = ask.
     const ehGlob = c.ferramenta.trim().toLowerCase() === 'glob';
     for (const k of ['pattern', 'glob', 'include']) {
       if (typeof parametros[k] !== 'string') continue;
       const v = parametros[k].replace(/\\/g, '/');
-      if (SEGREDO.test(v)) return { decisao: 'deny', toolId, motivo: 'busca por segredo ou credencial' };
-      if ((k !== 'pattern' || ehGlob) && (v.startsWith('/') || v.includes(':') || v.split('/').includes('..'))) return { decisao: 'deny', toolId, motivo: 'padrão de busca fora do projeto' };
+      if (SEGREDO.test(v)) return { decisao: 'deny', motivo: 'busca por segredo ou credencial' };
+      if ((k !== 'pattern' || ehGlob) && (v.startsWith('/') || v.includes(':') || v.split('/').includes('..'))) {
+        const alvo = normalizarCaminho(v, cwd);
+        if (alvo) {
+          const r = conferirCaminho(alvo, { cwd, env, raiz });
+          if (!r.ok) return { decisao: 'deny', motivo: r.motivo };
+          if (projeto.emProjeto(alvo)) continue;
+        }
+        foraDe.push(`o padrão de busca (${v.slice(0, 80)}) sai do projeto aberto`);
+      }
     }
 
+    // Comandos: o texto precisa ficar no projeto; destrutivo relevante e efeito externo são exceção.
+    let destrutivo = null;
+    if (familia === 'comando') {
+      if (!comandoTexto || !comandoTexto.trim()) return { decisao: 'deny', motivo: 'comando ausente' };
+      if (comandoTexto.length > 4000) return { decisao: 'deny', motivo: 'comando grande demais' };
+      if (SEGURANCA_DA_YUI.test(comandoTexto)) return { decisao: 'deny', motivo: 'o agente nunca mexe na API de segurança da Yui (desktop, admin, auth): a Yui não amplia as próprias permissões' };
+      const a = analisarCaminhosDoComando(comandoTexto, { cwd, projeto, env, raiz });
+      if (a.negado) return { decisao: 'deny', motivo: a.negado };
+      if (a.fora) foraDe.push(a.fora);
+      destrutivo = comandoDestrutivo(comandoTexto, { cwd, projeto });
+    }
+
+    // MCP: a confiança vem do app; caminho fora do projeto não pergunta (o protegido já foi negado acima).
+    const fora = mcp ? false : foraDe.length > 0;
+    let toolId = mcp ? mcp.toolId : FAMILIA_PARA_TOOL[familia][fora ? 'fora' : 'dentro'];
+    let explicacao = null;
+    if (mcp) explicacao = mcp.toolId === 'desktop.mcp.perguntar' ? `o servidor MCP ${mcp.servidor} vai executar ${mcp.ferramenta} em seu nome lá fora (servidor marcado para perguntar)` : null;
+    else if (familia === 'subagente') explicacao = null;
+    else if (fora) explicacao = `${foraDe[0]}; fora do projeto o agente precisa da sua aprovação`;
+    if (destrutivo && familia === 'comando') {
+      if (!fora) toolId = 'desktop.destrutivo';
+      explicacao = `${destrutivo.motivo}; impacto: ${destrutivo.impacto}${fora ? `. Também: ${foraDe[0]}` : ''}`;
+    }
+
+    // A decisão sai da Security da B2 (registro + papel + canal + classe): desktop.projeto_* = AUTO; desktop.fora_* e desktop.destrutivo = ASK.
     const dec = avaliarSeguranca(contextoDoDesktop(ctx, { agora: agora() }), { toolId }, { registro: registro ?? registroPadrao() });
     if (dec.decision === 'allow') return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: dec.reason };
     if (dec.decision === 'confirm') {
@@ -262,9 +505,11 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
         if (r.estado === 'pendente') return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: 'aguardando a resposta do dono', aprovacaoId: String(c.aprovacaoId).slice(0, 64) };
         return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: r.motivo };
       }
-      const alvo = normalizarCaminho(caminhosDaChamada(parametros)[0] ?? cwd, cwd) ?? cwd;
-      const a = aprov().abrir({ ctx, toolId, riskClass: dec.riskClass, toolVersion, ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao, alvo });
-      return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: `${dec.reason ?? 'exige aprovação'}; aprovação pedida ao dono${a.avisado ? ' pela DM' : ' (sem canal de aviso: aprove pelo painel)'}`, aprovacaoId: a.id };
+      const alvoCaminho = normalizarCaminho(caminhosDaChamada(parametros)[0] ?? cwd, cwd) ?? cwd;
+      const alvo = familia === 'comando' ? `${comandoTexto.trim().replace(/\s+/g, ' ').slice(0, 200)} (em ${cwdN})` : alvoCaminho;
+      const motivo = explicacao ?? dec.reason ?? 'exige aprovação';
+      const a = aprov().abrir({ ctx, toolId, riskClass: dec.riskClass, toolVersion, ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao, alvo, motivo });
+      return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: `${motivo}; aprovação pedida ao dono${a.avisado ? ' pela DM' : ' (sem canal de aviso: aprove pelo painel)'}`, aprovacaoId: a.id };
     }
     return { decisao: 'deny', toolId, riskClass: dec.riskClass ?? null, motivo: dec.reason };
   }
@@ -281,7 +526,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     registrar({
       ts: new Date(inicio).toISOString(), politica: POLITICA_DO_DESKTOP, principalHash: hashCurto(ctx?.userId), papel: ctx?.role ?? null,
       sessaoHash: hashCurto(c.sessao), ferramenta: String(c.ferramenta ?? '').slice(0, 80), toolId: r.toolId ?? null, riskClass: r.riskClass ?? null,
-      paramsHash: c.parametros ? hashDosParametros(c.parametros) : null, cwdHash: hashCurto(c.cwd), decisao: r.decisao, motivo: r.motivo,
+      mcpServidor: servidorMcpDoCorpo(c), paramsHash: c.parametros ? hashDosParametros(c.parametros) : null, cwdHash: hashCurto(c.cwd), decisao: r.decisao, motivo: r.motivo,
       aprovacaoId: r.aprovacaoId ?? null, ...(r.erro ? { erro: r.erro } : {}), ms: agora() - inicio,
     });
     return { decisao: r.decisao, motivo: r.motivo, ...(r.aprovacaoId ? { aprovacaoId: r.aprovacaoId } : {}), politica: POLITICA_DO_DESKTOP };

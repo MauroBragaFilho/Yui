@@ -25,7 +25,11 @@ const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const novoCodigo = () => Array.from({ length: 4 }, () => ALFABETO[randomInt(ALFABETO.length)]).join('');
 const RE_COM_CODIGO = /^(.+?)[\s,:-]+([a-z0-9]{4})[\s.!]*$/;
 
-const VERBO = { 'desktop.write': 'CRIAR/SOBRESCREVER', 'desktop.edit': 'EDITAR', 'desktop.mcp': 'USAR A FERRAMENTA', 'desktop.subagente': 'ABRIR UM SUBAGENTE em' };
+const VERBO = {
+  'desktop.write': 'CRIAR/SOBRESCREVER', 'desktop.edit': 'EDITAR', 'desktop.mcp': 'USAR A FERRAMENTA', 'desktop.subagente': 'ABRIR UM SUBAGENTE em',
+  'desktop.fora_leitura': 'LER (fora do projeto aberto)', 'desktop.fora_escrita': 'GRAVAR/EDITAR/APAGAR (fora do projeto aberto)', 'desktop.fora_comando': 'RODAR (fora do projeto aberto) o comando',
+  'desktop.destrutivo': 'RODAR O COMANDO DESTRUTIVO',
+};
 const ESTADO = { [STATUS.PENDING]: 'pendente', [STATUS.APPROVED]: 'aprovada', [STATUS.REJECTED]: 'negada', [STATUS.EXPIRED]: 'expirada', [STATUS.CONSUMED]: 'usada' };
 
 export const acaoDoDesktop = (toolId) => `desktop:${toolId}`;
@@ -38,9 +42,11 @@ export function ttlDaAprovacao(env = process.env) {
 }
 
 /** Texto exato da operação para o dono. */
-export function resumoDaOperacao({ toolId, ferramenta, alvo }) {
+export function resumoDaOperacao({ toolId, ferramenta, alvo, motivo = null }) {
   const onde = String(alvo ?? '').slice(0, 300) || '(sem caminho)';
-  if (toolId === 'desktop.mcp') return `Desktop quer USAR A FERRAMENTA ${String(ferramenta).slice(0, 80)} no projeto ${onde}`;
+  const porque = motivo ? ` Motivo e impacto: ${String(motivo).slice(0, 400)}.` : '';
+  if (toolId.startsWith('desktop.mcp')) return `Desktop quer USAR A FERRAMENTA MCP ${String(ferramenta).slice(0, 80)} no projeto ${onde}.${porque}`;
+  if (porque) return `Desktop quer ${VERBO[toolId] ?? String(ferramenta).slice(0, 40).toUpperCase()} ${onde}.${porque}`;
   return `Desktop quer ${VERBO[toolId] ?? String(ferramenta).slice(0, 40).toUpperCase()} ${onde}`;
 }
 
@@ -57,8 +63,8 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
   const recusar = (id, motivo = null) => { try { am().decide(id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: motivo }); } catch { /* já decidida ou expirada */ } };
 
   /** Abre a autorização vinculada e avisa o dono. Uma nova substitui (e recusa) a anterior ainda pendente. */
-  function abrir({ ctx, toolId, riskClass, toolVersion, ferramenta, parametros, cwd, sessao, alvo }) {
-    const summary = resumoDaOperacao({ toolId, ferramenta, alvo });
+  function abrir({ ctx, toolId, riskClass, toolVersion, ferramenta, parametros, cwd, sessao, alvo, motivo = null }) {
+    const summary = resumoDaOperacao({ toolId, ferramenta, alvo, motivo });
     const t = am().request({
       action: acaoDoDesktop(toolId), params: vinculoDaChamada({ ferramenta, parametros, cwd, sessao }), level: LEVELS.ASK, riskClass, toolVersion, maxUses: 1,
       ttlMs: ttlDaAprovacao(env), requester: { userId: String(ctx?.userId ?? ''), role: ROLES.OWNER }, origin: ORIGINS.REMOTE,

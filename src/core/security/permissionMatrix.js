@@ -137,14 +137,21 @@ const ROWS = [
   ['google.write', false, 'SSSDD', true],          // Fase 4: escrever na Agenda e nas Tarefas do Google (classe 4, ação externa como live.chat_send): só o dono, sempre com confirmação
   // Yui Desktop (prova de conceito): ferramentas do PI-Desktop pedidas pela API (coluna OWNER_REMOTE); o autorizador ainda nega caminho fora dos projetos, segredo e bash fora da inspeção.
   ['desktop.read', false, 'AADDD', true],
-  ['desktop.bash_inspecao', false, 'AADDD', true],
-  // 29/11/2026 (Braga: "Liberar com aprovação"): escrita, edição, MCP e subagente do Desktop sem `modifies`: o somente leitura da Yui protege o servidor dela,
-  // e o Desktop grava no PC do dono, só nos projetos de YUI_DESKTOP_PROJETOS e sempre com o "sim CÓDIGO" do dono na DM (ASK). O bash livre segue CRÍTICO/negado.
-  ['desktop.write', false, 'SSDDD', true],
-  ['desktop.edit', false, 'SSDDD', true],
-  ['desktop.mcp', false, 'SSDDD', true],
-  ['desktop.subagente', false, 'SSDDD', true],
-  ['desktop.bash', true, 'CDDDD', true],
+  // 29/11/2026 (Braga, autonomia por TAREFA, aprovação só por EXCEÇÃO). A causa dos "sim" repetidos era a CLASSIFICAÇÃO: write/edit/mcp/subagente = 'SSDDD' (ASK sempre) e bash 'CDDDD'.
+  // Agora o autorizador classifica cada chamada: rotina DENTRO do projeto aberto na sessão (cwd) = AUTO ('A'); fora do projeto e destrutivo relevante = ASK ('S', "sim CÓDIGO" do dono na DM,
+  // aprovação vinculada à chamada, uso único); MCP segue a confiança do servidor que o app manda (autônomo AUTO; perguntar: leitura AUTO e o resto ASK; desconhecido DENY). Protegidos (segredos, guarda, dados do app, sistema, pasta da Yui) são DENY no autorizador, antes da matriz. Nenhuma tem
+  // `modifies`: o somente leitura da Yui protege o servidor dela, não o computador do dono.
+  ['desktop.projeto_escrita', false, 'AADDD', true],
+  ['desktop.projeto_comando', false, 'AADDD', true],
+  ['desktop.projeto_subagente', false, 'AADDD', true],
+  ['desktop.fora_leitura', false, 'SSDDD', true],
+  ['desktop.fora_escrita', false, 'SSDDD', true],
+  ['desktop.fora_comando', false, 'SSDDD', true],
+  ['desktop.destrutivo', false, 'SSDDD', true],
+  ['desktop.mcp.autonomo', false, 'AADDD', true],           // MCP (liberado 29/11/2026): o app manda a confiança do servidor em cada chamada
+  ['desktop.mcp.perguntar_leitura', false, 'AADDD', true],
+  ['desktop.mcp.perguntar', false, 'SSDDD', true],
+  ['desktop.mcp.desconhecido', false, 'DDDDD', true],
   // Yui Desktop v1, aparelho e token (contrato DESKTOP_API_V1.md, seção 1; parecer da Liz de 29/11/2026). NENHUMA tem `modifies`: o somente leitura da Yui protege o
   // servidor dela, e estas ações são o dono usando (ou desligando) o PRÓPRIO desktop; travar o pareamento, a renovação ou a revogação em somente leitura deixaria o
   // dono sem como entrar ou, pior, sem como expulsar um aparelho. Pedir o pareamento e renovar não têm papel (quem chama ainda não tem token; valem pelo código aprovado

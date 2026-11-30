@@ -21,6 +21,7 @@ process.on('exit', () => { try { process.chdir(raiz); fs.rmSync(tmp, { recursive
 const { createApiServer, parseTokens } = await import('../src/core/api/server.js');
 const dk = await import('../src/core/orquestracao/desktopAutorizar.js');
 const { registroPadrao } = await import('../src/core/runtime/registro.js');
+const { avaliarSeguranca } = await import('../src/core/orquestracao/fachada.js');
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log(`  ✔ ${name}`); };
@@ -29,7 +30,8 @@ const DONO = 'token-do-dono-0123456789';
 const MEMBRO = 'token-do-membro-0123456789';
 const PROJETO = 'D:\\Projetos\\Teste PoC';
 const linhas = [];
-const envAtivo = { YUI_DESKTOP: 'ativo', YUI_DESKTOP_PROJETOS: `${PROJETO};E:/outro`, YUI_DESKTOP_BLOQUEADOS: 'C:/Yui' };
+const envAtivo = { YUI_DESKTOP: 'ativo', YUI_DESKTOP_BLOQUEADOS: 'C:/Yui' }; // sem YUI_DESKTOP_PROJETOS: o projeto é o cwd da sessão
+const FORA = 'E:/fora'; // uma pasta fora do projeto, mas comum
 
 async function abrir({ env = envAtivo, registro = null } = {}) {
   const desktop = dk.criarAutorizadorDesktop({ env, registro, raiz: 'D:/Projetos/Yui', gravar: (l) => { linhas.push(l); } });
@@ -46,9 +48,9 @@ const chamada = (ferramenta, parametros = {}, extra = {}) => ({ sessao: 'sessao-
 
 console.log('Yui Desktop: /v1/desktop/autorizar');
 
-await test('registro: as ferramentas do Desktop existem com as classes combinadas (canal desktop, só o dono)', () => {
+await test('registro: as ferramentas do Desktop existem com a classificação nova (canal desktop, só o dono); matriz: projeto = AUTO, fora/destrutivo = ASK, MCP por confiança', () => {
   const r = registroPadrao();
-  const classes = { 'desktop.read': 1, 'desktop.bash_inspecao': 1, 'desktop.write': 3, 'desktop.edit': 3, 'desktop.mcp': 4, 'desktop.subagente': 4, 'desktop.bash': 6 };
+  const classes = { 'desktop.read': 1, 'desktop.projeto_escrita': 2, 'desktop.projeto_comando': 3, 'desktop.projeto_subagente': 2, 'desktop.fora_leitura': 3, 'desktop.fora_escrita': 3, 'desktop.fora_comando': 4, 'desktop.destrutivo': 5, 'desktop.mcp.autonomo': 3, 'desktop.mcp.perguntar_leitura': 2, 'desktop.mcp.perguntar': 4, 'desktop.mcp.desconhecido': 4 };
   for (const [id, c] of Object.entries(classes)) {
     const d = r.consultar(id);
     assert.ok(d, id);
@@ -56,8 +58,16 @@ await test('registro: as ferramentas do Desktop existem com as classes combinada
     assert.deepEqual(d.allowedChannels, ['desktop'], id);
     assert.deepEqual(d.roles, ['owner'], id);
   }
+  for (const id of ['desktop.write', 'desktop.edit', 'desktop.bash', 'desktop.bash_inspecao', 'desktop.subagente']) assert.equal(r.consultar(id), undefined, `${id} (substituída)`);
+  const ctx = dk.contextoDoDesktop({ userId: '111', role: 'OWNER' });
+  const dec = (id) => avaliarSeguranca(ctx, { toolId: id }, { registro: r }).decision;
+  for (const id of ['desktop.read', 'desktop.projeto_escrita', 'desktop.projeto_comando', 'desktop.projeto_subagente', 'desktop.mcp.autonomo', 'desktop.mcp.perguntar_leitura']) assert.equal(dec(id), 'allow', id);
+  for (const id of ['desktop.fora_leitura', 'desktop.fora_escrita', 'desktop.fora_comando', 'desktop.destrutivo', 'desktop.mcp.perguntar']) assert.equal(dec(id), 'confirm', id);
+  assert.equal(dec('desktop.mcp.desconhecido'), 'deny');
+  assert.equal(r.consultar('desktop.mcp'), undefined);
 });
 
+const donoD0 = { userId: '111', role: 'OWNER', platform: 'api' };
 const s = await abrir();
 
 await test('allow: leitura dentro do projeto permitido', async () => {
@@ -68,11 +78,12 @@ await test('allow: leitura dentro do projeto permitido', async () => {
   assert.equal(g.json.decisao, 'allow', g.json.motivo);
 });
 
-await test('deny: leitura fora dos projetos, com ".." escapando, e cwd fora', async () => {
-  assert.equal((await s.pedir(chamada('Read', { file_path: 'D:/Projetos/outro/a.txt' }))).json.decisao, 'deny');
-  assert.equal((await s.pedir(chamada('Read', { file_path: '..\\..\\Windows\\win.ini' }))).json.decisao, 'deny');
-  assert.equal((await s.pedir(chamada('Read', {}, { cwd: 'D:/Projetos' }))).json.decisao, 'deny');
+await test('leitura fora do projeto = ask (".." que escapa, cwd amplo); sistema e pasta da Yui = deny', async () => {
+  assert.equal((await s.pedir(chamada('Read', { file_path: 'D:/Projetos/outro/a.txt' }))).json.decisao, 'ask');
+  assert.equal((await s.pedir(chamada('Read', { file_path: '..\\..\\x\\win.ini' }))).json.decisao, 'ask');
+  assert.equal((await s.pedir(chamada('Read', {}, { cwd: 'D:/Projetos' }))).json.decisao, 'ask'); // cwd amplo: sem autonomia, nem para ler
   assert.equal((await s.pedir(chamada('Read', { file_path: 'C:/Windows/System32/drivers/etc/hosts' }))).json.decisao, 'deny');
+  assert.equal((await s.pedir(chamada('Read', {}, { cwd: 'C:/Windows' }))).json.decisao, 'deny');
 });
 
 await test('deny: segredo (.env, chave, .ssh) mesmo dentro do projeto', async () => {
@@ -86,26 +97,32 @@ await test('deny: segredo (.env, chave, .ssh) mesmo dentro do projeto', async ()
 await test('deny: pasta da Yui (raiz do servidor e as bloqueadas), mesmo se estiver na lista de projetos', async () => {
   const env = { ...envAtivo, YUI_DESKTOP_PROJETOS: 'D:/Projetos/Yui;C:/Yui' };
   const a = dk.criarAutorizadorDesktop({ env, raiz: 'D:/Projetos/Yui', gravar: () => {} });
-  const dono = { userId: '111', role: 'OWNER' };
+  const dono = { userId: '111', role: 'OWNER', platform: 'api' };
   assert.equal(a.autorizar(dono, { ...chamada('Read', { file_path: 'D:/Projetos/Yui/src/index.js' }), cwd: 'D:/Projetos/Yui' }).decisao, 'deny');
   assert.equal(a.autorizar(dono, { ...chamada('Read', { file_path: 'C:/Yui/x.js' }), cwd: 'C:/Yui' }).decisao, 'deny');
 });
 
-await test('bash: inspeção curta passa; escrita, instalação, exclusão e encadeamento são negados', async () => {
-  for (const c of ['git status', 'git diff --stat', 'ls -la', 'dir']) assert.equal((await s.pedir(chamada('Bash', { command: c }))).json.decisao, 'allow', c);
-  for (const c of ['rm -rf src', 'npm install x', 'git status; rm -rf .', 'git status && del a', 'echo a > b.txt', 'git push', 'git diff --output=x', 'powershell -c x', 'git log $(whoami)']) {
+await test('bash no projeto: TODOS os comandos passam (rede, instalar, commit, push, apagar versionado); destrutivo relevante e caminho fora = ask; protegido = deny', async () => {
+  for (const c of ['git status', 'git diff --stat', 'ls -la', 'dir', 'npm install x', 'git commit -m "feat: x"', 'git push origin main', 'curl https://example.com/a.json -o dados.json', 'node tests/a.js', 'rm src/velho.js', 'rm -rf node_modules', 'echo a > b.txt', 'git log $(whoami)', 'git diff --output=x', 'powershell -c "Get-Date"']) {
     const r = await s.pedir(chamada('Bash', { command: c }));
-    assert.equal(r.json.decisao, 'deny', c);
+    assert.equal(r.json.decisao, 'allow', `${c}: ${r.json.motivo}`);
   }
+  for (const c of ['git status; rm -rf .', 'git push --force origin main', 'rm -rf C:/Users/x/Documentos', 'type ..\\..\\x.txt']) assert.equal((await s.pedir(chamada('Bash', { command: c }))).json.decisao, 'ask', c);
+  for (const c of ['type .env', 'cat C:/Windows/win.ini', 'rm -rf "%APPDATA%\\YuiDesktop"']) assert.equal((await s.pedir(chamada('Bash', { command: c }))).json.decisao, 'deny', c);
 });
 
-await test('ask: escrita/edição no projeto, MCP, plugin e subagente pedem aprovação (com aprovacaoId)', async () => {
-  for (const [f, p] of [['Write', { file_path: 'novo.txt' }], ['Edit', { file_path: 'src/a.js' }], ['mcp_github_list', {}], ['plugin_x_y', {}], ['Task', { prompt: 'x' }]]) {
+await test('escrita/edição/subagente no projeto = allow sem aprovação; MCP e plugin = deny; escrita fora do projeto = ask (com aprovacaoId)', async () => {
+  for (const [f, p] of [['Write', { file_path: 'novo.txt' }], ['Edit', { file_path: 'src/a.js' }], ['MultiEdit', { file_path: 'src/a.js' }], ['NotebookEdit', { notebook_path: 'n.ipynb' }], ['Task', { prompt: 'x' }]]) {
     const r = await s.pedir(chamada(f, p));
+    assert.equal(r.json.decisao, 'allow', `${f}: ${r.json.motivo}`);
+    assert.equal(r.json.aprovacaoId, undefined);
+  }
+  for (const f of ['mcp_github_list', 'mcp__x__y', 'plugin_x_y']) assert.equal((await s.pedir(chamada(f, {}))).json.decisao, 'deny', f);
+  for (const f of ['Write', 'Edit']) {
+    const r = await s.pedir(chamada(f, { file_path: `${FORA}/x.txt` }));
     assert.equal(r.json.decisao, 'ask', f);
     assert.match(r.json.aprovacaoId, /^[0-9a-f-]{36}$/);
   }
-  assert.equal((await s.pedir(chamada('Write', { file_path: 'D:/fora/x.txt' }))).json.decisao, 'deny');
 });
 
 await test('deny: ferramenta desconhecida, origem errada, sessão ausente', async () => {
@@ -145,19 +162,26 @@ await test('falha -> deny (registro que lança)', async () => {
   await f.fechar();
 });
 
-await test('sem projetos (YUI_DESKTOP_PROJETOS vazio) = nada permitido', () => {
-  const a = dk.criarAutorizadorDesktop({ env: { YUI_DESKTOP: 'ativo' }, gravar: () => {} });
-  assert.equal(a.autorizar({ userId: '111', role: 'OWNER' }, chamada('Read', { file_path: 'a.txt' })).decisao, 'deny');
+await test('YUI_DESKTOP_PROJETOS vazio NÃO bloqueia: o projeto é o cwd da sessão (e a lista vira pastas ADICIONAIS sempre autônomas)', () => {
+  const a = dk.criarAutorizadorDesktop({ env: { YUI_DESKTOP: 'ativo' }, raiz: 'D:/Projetos/Yui', gravar: () => {} });
+  assert.equal(a.autorizar(donoD0, chamada('Read', { file_path: 'a.txt' })).decisao, 'allow');
+  assert.equal(a.autorizar(donoD0, chamada('Write', { file_path: 'a.txt' })).decisao, 'allow');
+  const b = dk.criarAutorizadorDesktop({ env: { YUI_DESKTOP: 'ativo', YUI_DESKTOP_PROJETOS: 'E:/outro;D:/Projetos/Yui;C:/Users' }, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: { abrir: () => ({ id: 'x', avisado: false }) } });
+  assert.equal(b.autorizar(donoD0, chamada('Write', { file_path: 'E:/outro/x.txt' })).decisao, 'allow'); // lista adicional: autônoma mesmo fora do cwd
+  assert.equal(b.autorizar(donoD0, chamada('Write', { file_path: 'E:/fora/x.txt' })).decisao, 'ask');
+  assert.equal(b.autorizar(donoD0, chamada('Write', { file_path: 'D:/Projetos/Yui/x.txt' })).decisao, 'deny'); // a Yui nunca vira projeto
+  assert.equal(b.autorizar(donoD0, chamada('Write', { file_path: 'C:/Users/x/a.txt' })).decisao, 'ask'); // pasta pessoal amplo demais para a lista também
 });
 
-await test('modo somente leitura da Yui (YUI_READ_ONLY, padrão true): desde 29/11 escrita/subagente seguem pedindo o sim do dono (ask), bash livre negado; leitura continua', () => {
+await test('modo somente leitura da Yui (YUI_READ_ONLY): protege o servidor dela, não o computador do dono; a classificação do Desktop segue igual', () => {
   process.env.YUI_READ_ONLY = 'true';
   try {
-    const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {} });
-    const dono = { userId: '111', role: 'OWNER' };
-    assert.equal(a.autorizar(dono, chamada('Write', { file_path: 'x.txt' })).decisao, 'ask');
-    assert.equal(a.autorizar(dono, chamada('Task', {})).decisao, 'ask');
-    assert.equal(a.autorizar(dono, chamada('Bash', { command: 'rm -rf x' })).decisao, 'deny');
+    const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: { abrir: () => ({ id: 'x', avisado: false }) } });
+    const dono = { userId: '111', role: 'OWNER', platform: 'api' };
+    assert.equal(a.autorizar(dono, chamada('Write', { file_path: 'x.txt' })).decisao, 'allow');
+    assert.equal(a.autorizar(dono, chamada('Task', {})).decisao, 'allow');
+    assert.equal(a.autorizar(dono, chamada('Bash', { command: 'git push --force' })).decisao, 'ask');
+    assert.equal(a.autorizar(dono, chamada('Write', { file_path: `${FORA}/x.txt` })).decisao, 'ask');
     assert.equal(a.autorizar(dono, chamada('Read', { file_path: 'x.txt' })).decisao, 'allow');
   } finally { process.env.YUI_READ_ONLY = 'false'; }
 });
@@ -179,14 +203,15 @@ await test('revisão de segurança: streams NTFS e caminho relativo a outro driv
   assert.equal(dk.conferirCaminho('a.txt', op).ok, true);
 });
 
-await test('revisão de segurança: nome desktop.* do cliente é negado; Glob/Grep não saem do projeto', () => {
+await test('revisão de segurança: nome desktop.* do cliente é negado; Glob/Grep que saem do projeto viram ask', () => {
   const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {} });
-  const dono = { userId: '111', role: 'OWNER' };
+  const dono = { userId: '111', role: 'OWNER', platform: 'api' };
   assert.equal(dk.ferramentaDoRegistro('desktop.bash_inspecao', { command: 'rm -rf /' }), null);
   assert.equal(dk.ferramentaDoRegistro('desktop.read'), null);
   assert.equal(a.autorizar(dono, chamada('desktop.bash_inspecao', { command: 'rm -rf /' })).decisao, 'deny');
-  for (const pattern of ['../../**/*', 'C:/Users/**/*', '/etc/*']) assert.equal(a.autorizar(dono, chamada('Glob', { pattern })).decisao, 'deny', pattern);
-  assert.equal(a.autorizar(dono, chamada('Grep', { pattern: 'x', glob: '../**/*.js' })).decisao, 'deny');
+  for (const pattern of ['../../**/*', 'C:/Users/**/*']) assert.equal(a.autorizar(dono, chamada('Glob', { pattern })).decisao, 'ask', pattern); // sai do projeto: exceção
+  assert.equal(a.autorizar(dono, chamada('Glob', { pattern: '/etc/*' })).decisao, 'deny'); // sistema: protegido
+  assert.equal(a.autorizar(dono, chamada('Grep', { pattern: 'x', glob: '../**/*.js' })).decisao, 'ask');
   assert.equal(a.autorizar(dono, chamada('Glob', { pattern: 'src/**/*.js' })).decisao, 'allow');
   assert.equal(a.autorizar(dono, chamada('Grep', { pattern: 'a:b' })).decisao, 'allow');
 });
@@ -204,30 +229,32 @@ function montarAprovacao() {
   const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: ap });
   return { a, ap, am, avisos, passar: (ms) => { t += ms; } };
 }
-const donoD = { userId: '111', role: 'OWNER' };
+const donoD = { userId: '111', role: 'OWNER', platform: 'api' };
 const espera = () => new Promise((r) => setImmediate(r));
 
-await test('aprovação: ask cria autorização vinculada (ação, hash, versão, uso único, TTL 10 min) e avisa o dono com o resumo exato', async () => {
+await test('aprovação: ask cria autorização vinculada (ação, hash, versão, uso único, TTL 10 min) e avisa o dono com o resumo exato, o motivo e o impacto', async () => {
   const { a, am, avisos } = montarAprovacao();
-  const r = a.autorizar(donoD, chamada('Edit', { file_path: 'src/x/arquivo.js', old_string: 'a', new_string: 'b' }));
+  const c = () => chamada('Edit', { file_path: `${FORA}/arquivo.js`, old_string: 'a', new_string: 'b' });
+  const r = a.autorizar(donoD, c());
   assert.equal(r.decisao, 'ask');
+  assert.match(r.motivo, /fora do projeto aberto/);
   const t = am.get(r.aprovacaoId);
-  assert.equal(t.action, 'desktop:desktop.edit');
+  assert.equal(t.action, 'desktop:desktop.fora_escrita');
   assert.equal(t.maxUses, 1);
   assert.equal(t.toolVersion, '1.0.0');
   assert.equal(t.expiresAt - t.createdAt, 10 * 60 * 1000);
   assert.match(t.paramsHash, /^[0-9a-f]{64}$/);
   await espera();
   assert.equal(avisos.length, 1);
-  assert.match(avisos[0], /^Desktop quer EDITAR d:\/projetos\/teste poc\/src\/x\/arquivo\.js — aprovar\? Responda "sim K7QD" ou "não K7QD"/);
+  assert.match(avisos[0], /^Desktop quer GRAVAR\/EDITAR\/APAGAR \(fora do projeto aberto\) e:\/fora\/arquivo\.js\. Motivo e impacto: .*fora do projeto aberto.* — aprovar\? Responda "sim K7QD" ou "não K7QD"/);
   assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'pendente');
   // ainda pendente: repetir com o id continua ask (não executa)
-  assert.equal(a.autorizar(donoD, chamada('Edit', { file_path: 'src/x/arquivo.js', old_string: 'a', new_string: 'b' }, { aprovacaoId: r.aprovacaoId })).decisao, 'ask');
+  assert.equal(a.autorizar(donoD, { ...c(), aprovacaoId: r.aprovacaoId }).decisao, 'ask');
 });
 
 await test('aprovação: "sim" do dono, no mesmo canal, aprova; o mesmo pedido com o id vira allow UMA vez (reuso nega)', () => {
   const { a, ap } = montarAprovacao();
-  const c = chamada('Write', { file_path: 'novo.txt', content: 'oi' });
+  const c = chamada('Write', { file_path: `${FORA}/novo.txt`, content: 'oi' });
   const r = a.autorizar(donoD, c);
   assert.deepEqual(ap.responder({ texto: 'oi', canal: 'discord_dm', ehDono: false }), { handled: false }); // outra pessoa: não conta nem consome
   assert.deepEqual(ap.responder({ texto: 'sim K7QD', canal: 'app', ehDono: true }), { handled: false }); // outro canal: não conta
@@ -243,7 +270,7 @@ await test('aprovação: "sim" do dono, no mesmo canal, aprova; o mesmo pedido c
 
 await test('aprovação: parâmetro, sessão, cwd ou ferramenta diferente nega (e invalida a aprovação)', () => {
   const { a, ap } = montarAprovacao();
-  const c = chamada('Edit', { file_path: 'a.js', old_string: 'x', new_string: 'y' });
+  const c = chamada('Edit', { file_path: `${FORA}/a.js`, old_string: 'x', new_string: 'y' });
   const r = a.autorizar(donoD, c);
   ap.responder({ texto: 'aprovo K7QD', canal: 'discord_dm', ehDono: true });
   for (const outra of [
@@ -257,7 +284,7 @@ await test('aprovação: parâmetro, sessão, cwd ou ferramenta diferente nega (
 
 await test('aprovação: expiração (10 min) nega, mesmo aprovada; resposta depois de expirar não aprova', () => {
   const m1 = montarAprovacao();
-  const c = chamada('Task', { prompt: 'x' });
+  const c = chamada('Write', { file_path: `${FORA}/t.txt`, content: 'x' });
   const r1 = m1.a.autorizar(donoD, c);
   m1.ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true });
   m1.passar(10 * 60 * 1000 + 1);
@@ -273,7 +300,7 @@ await test('aprovação: expiração (10 min) nega, mesmo aprovada; resposta dep
 await test('aprovação: resposta ambígua ("ok", "beleza", "pode") NÃO aprova e nega; "não" nega', () => {
   for (const texto of ['ok', 'beleza', 'pode', 'sim, mas depois', 'uhum']) {
     const { a, ap } = montarAprovacao();
-    const c = chamada('mcp_github_list', {});
+    const c = chamada('Write', { file_path: `${FORA}/m.txt`, content: 'x' });
     const r = a.autorizar(donoD, c);
     const resp = ap.responder({ texto: `${texto} K7QD`, canal: 'discord_dm', ehDono: true });
     assert.equal(resp.handled, true, texto);
@@ -282,15 +309,15 @@ await test('aprovação: resposta ambígua ("ok", "beleza", "pode") NÃO aprova 
     assert.equal(a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'deny', texto);
   }
   const { a, ap } = montarAprovacao();
-  const r = a.autorizar(donoD, chamada('Write', { file_path: 'z.txt' }));
+  const r = a.autorizar(donoD, chamada('Write', { file_path: `${FORA}/z.txt` }));
   assert.equal(ap.responder({ texto: 'Não K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'negada');
   assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'negada');
 });
 
 await test('revisão de segurança (ALTA): pedido trocado antes da resposta; "sim" com o código do pedido antigo NÃO aprova o novo', async () => {
   const { a, ap, avisos } = montarAprovacao();
-  const cA = chamada('Edit', { file_path: 'src/x.js', old_string: 'a', new_string: 'b' });
-  const cB = chamada('Write', { file_path: 'src/outro.js', content: 'mal' });
+  const cA = chamada('Edit', { file_path: `${FORA}/x.js`, old_string: 'a', new_string: 'b' });
+  const cB = chamada('Write', { file_path: `${FORA}/outro.js`, content: 'mal' });
   const rA = a.autorizar(donoD, cA);
   await espera();
   assert.match(avisos[0], /"sim K7QD"/);
@@ -312,7 +339,7 @@ await test('revisão de segurança (ALTA): pedido trocado antes da resposta; "si
 
 await test('revisão de segurança (MÉDIA): "sim" sem código (resposta a outra pergunta) ou "bom dia" não toca o pedido do Desktop e segue o fluxo normal', () => {
   const { a, ap } = montarAprovacao();
-  const c = chamada('Write', { file_path: 'novo.txt', content: 'oi' });
+  const c = chamada('Write', { file_path: `${FORA}/novo.txt`, content: 'oi' });
   const r = a.autorizar(donoD, c);
   for (const texto of ['sim', 'Sim!', 'aprovo', 'bom dia', 'não', 'confirmo', 'sim, pode apagar o lembrete']) {
     assert.deepEqual(ap.responder({ texto, canal: 'discord_dm', ehDono: true }), { handled: false }, texto);
@@ -327,11 +354,11 @@ await test('código do pedido: 4 caracteres sem ambíguos, gerado com crypto', (
   for (let i = 0; i < 200; i += 1) assert.match(dka.novoCodigo(), /^[A-HJKMNP-Z2-9]{4}$/);
 });
 
-await test('aprovação: bash fora da inspeção continua deny (nunca vira ask); GET /v1/desktop/autorizacao/:id só para o dono', async () => {
+await test('aprovação: npm install no projeto é allow (sem aprovação); GET /v1/desktop/autorizacao/:id só para o dono', async () => {
   const { a } = montarAprovacao();
-  assert.equal(a.autorizar(donoD, chamada('Bash', { command: 'npm install' })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Bash', { command: 'npm install' })).decisao, 'allow');
   const s = await abrir();
-  const r = await s.pedir(chamada('Write', { file_path: 'g.txt' }));
+  const r = await s.pedir(chamada('Write', { file_path: `${FORA}/g.txt` }));
   assert.equal(r.json.decisao, 'ask');
   const get = async (id, token) => { const res = await fetch(`${s.base}/v1/desktop/autorizacao/${id}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }); return { status: res.status, json: await res.json().catch(() => null) }; };
   assert.equal((await get(r.json.aprovacaoId, DONO)).json.estado, 'pendente');
@@ -349,15 +376,15 @@ await test('normalização: apelidos de caminho (file_path, filepath, filePath, 
   const { a } = montarAprovacao();
   for (const k of ['path', 'file_path', 'filepath', 'filePath', 'filename', 'fileName', 'file']) {
     assert.equal(a.autorizar(donoD, chamada('Read', { [k]: 'src/a.js' })).decisao, 'allow', k);
-    assert.equal(a.autorizar(donoD, chamada('Read', { [k]: 'D:/Projetos/outro/a.txt' })).decisao, 'deny', k);
+    assert.equal(a.autorizar(donoD, chamada('Read', { [k]: 'D:/Projetos/outro/a.txt' })).decisao, 'ask', k);
     assert.equal(a.autorizar(donoD, chamada('Read', { [k]: '.env' })).decisao, 'deny', k);
     assert.equal(a.autorizar(donoD, chamada('Write', { [k]: '%APPDATA%\\YuiDesktop\\x.json' })).decisao, 'deny', k);
   }
   assert.equal(a.autorizar(donoD, chamada('Grep', { query: 'TODO', path: 'src' })).decisao, 'allow');
   assert.equal(a.autorizar(donoD, chamada('Grep', { query: '.env', path: 'src' })).decisao, 'deny');
-  assert.equal(a.autorizar(donoD, chamada('Glob', { query: '../**/*.js' })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Glob', { query: '../**/*.js' })).decisao, 'ask');
   assert.equal(a.autorizar(donoD, chamada('Glob', { query: 'src/**/*.js' })).decisao, 'allow');
-  assert.equal(a.autorizar(donoD, chamada('Read', { paths: ['src/a.js', 'D:/Projetos/outro/b.txt'] })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Read', { paths: ['src/a.js', 'D:/Projetos/outro/b.txt'] })).decisao, 'ask');
   assert.equal(a.autorizar(donoD, chamada('Read', { file: ['src/a.js', '.env'] })).decisao, 'deny');
   const n = dk.normalizarParametros('Grep', { file_path: 'a', query: 'x' });
   assert.deepEqual(n.parametros, { path: 'a', pattern: 'x' });
@@ -400,8 +427,8 @@ await test('protegidos: escrever, editar, mover ou apagar no guarda e nos dados 
   }
   // Ferramenta de movimentação/remoção desconhecida mirando o protegido: deny.
   assert.equal(a.autorizar(donoD, chamada('Move', { source: 'a.txt', destination: '%APPDATA%\\YuiDesktop\\a.txt' })).decisao, 'deny');
-  // Escrita comum no projeto segue ask.
-  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'src/novo.js', content: 'x' })).decisao, 'ask');
+  // Escrita comum no projeto é rotina (allow).
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'src/novo.js', content: 'x' })).decisao, 'allow');
 });
 
 await test('protegidos: ler yui-token.dpapi, aparelho.dpapi e config.json da pasta YuiDesktop = deny; leitura comum segue como antes', () => {
@@ -419,12 +446,284 @@ await test('protegidos: ler yui-token.dpapi, aparelho.dpapi e config.json da pas
 
 await test('default-deny: ferramenta desconhecida ou parecida com nome conhecido = deny; "desktop.*" do cliente não escolhe a classe', () => {
   const { a } = montarAprovacao();
-  for (const f of ['Write2', 'Writer', 'xwrite', 'Reads', 'Bash2', 'PowerShell', 'pwsh', 'Delete', 'Remove', 'Move', 'Rename', 'Fetch', 'WebFetch', 'desktop.write', 'desktop.read', 'Grep2', 'Glob*', 'Re ad', '__proto__', 'constructor', 'toString']) {
+  for (const f of ['Write2', 'Writer', 'xwrite', 'Reads', 'Bash2', 'Delete', 'Remove', 'Move', 'Rename', 'Fetch', 'WebFetch', 'desktop.write', 'desktop.read', 'Grep2', 'Glob*', 'Re ad', '__proto__', 'constructor', 'toString']) {
     const r = a.autorizar(donoD, chamada(f, { file_path: 'src/a.js' }));
     assert.equal(r.decisao, 'deny', f);
   }
-  // A comparação de nome é sem diferença de maiúsculas ("write", "WRITE" são a Write real): ask, nunca allow.
-  for (const f of ['write', 'WRITE', 'Write']) assert.equal(a.autorizar(donoD, chamada(f, { file_path: 'src/n.js', content: 'x' })).decisao, 'ask', f);
+  // A comparação de nome é sem diferença de maiúsculas ("write", "WRITE" são a Write real); PowerShell e pwsh são comandos como o Bash.
+  for (const f of ['write', 'WRITE', 'Write']) assert.equal(a.autorizar(donoD, chamada(f, { file_path: 'src/n.js', content: 'x' })).decisao, 'allow', f);
+  for (const f of ['PowerShell', 'pwsh', 'powershell']) assert.equal(a.autorizar(donoD, chamada(f, { command: 'Get-ChildItem src' })).decisao, 'allow', f);
+});
+
+// ── Autonomia por tarefa (decisão do Braga, 29/11): o projeto é o cwd; rotina = AUTO; exceção = ASK com motivo e impacto; protegido = DENY; Discord nunca mexe no PC ──
+await test('cwd amplo ou sensível = SEM autonomia: escrita e comando viram ask (ou deny se for protegido); a pasta da Yui nunca é projeto', () => {
+  const { a, avisos } = montarAprovacao();
+  const amplos = ['D:/', 'C:\\', 'C:/Users', 'C:\\Users\\mauri', 'D:/Projetos', 'C:/Program Files/Qualquer', 'C:/Windows/Temp'];
+  for (const cwd of amplos) {
+    const w = a.autorizar(donoD, chamada('Write', { file_path: 'a.txt' }, { cwd }));
+    const b = a.autorizar(donoD, chamada('Bash', { command: 'npm test' }, { cwd }));
+    if (/windows|program files/i.test(cwd)) { assert.equal(w.decisao, 'deny', cwd); assert.equal(b.decisao, 'deny', cwd); continue; }
+    assert.equal(w.decisao, 'ask', `Write em ${cwd}: ${w.motivo}`);
+    assert.equal(b.decisao, 'ask', `Bash em ${cwd}: ${b.motivo}`);
+    assert.match(w.motivo, /amplo ou sensível|pessoal|raiz de unidade/i, cwd);
+  }
+  // Yui, produção, fork e dados do app: deny (nunca ask), mesmo ler.
+  for (const cwd of ['D:/Projetos/Yui', 'D:/Projetos/Yui/src', 'C:/Yui', 'D:/Projetos/Yui Desktop', 'C:/Users/m/AppData/Roaming/YuiDesktop', 'C:/Users/m/AppData/Roaming/PI-Desktop']) {
+    assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'a.txt' }, { cwd })).decisao, 'deny', cwd);
+    assert.equal(a.autorizar(donoD, chamada('Bash', { command: 'npm test' }, { cwd })).decisao, 'deny', cwd);
+  }
+  assert.equal(a.autorizar(donoD, chamada('Read', { file_path: 'a.txt' }, { cwd: 'D:/Projetos/Yui' })).decisao, 'deny');
+  assert.ok(avisos.length >= 0);
+  // cwd ausente ou inválido = deny
+  for (const cwd of [null, '', 'relativo/x', 'E:foo']) assert.equal(a.autorizar(donoD, chamada('Read', { file_path: 'a.txt' }, { cwd })).decisao, 'deny', String(cwd));
+  // o projeto é o cwd mandado pelo guarda: outro cwd comum é outro projeto, igualmente autônomo
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'a.txt' }, { cwd: 'E:/Outro Projeto' })).decisao, 'allow');
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'E:/Outro Projeto/sub/a.txt' }, { cwd: 'E:/Outro Projeto' })).decisao, 'allow');
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'E:/Outro Projeto2/a.txt' }, { cwd: 'E:/Outro Projeto' })).decisao, 'ask'); // prefixo parecido não é dentro
+});
+
+await test('comando no projeto: caminho absoluto, "..", ~ e variável de ambiente que saem do projeto = ask; dentro do projeto e URL = allow; protegido = deny', () => {
+  const { a } = montarAprovacao();
+  const cmd = (command) => a.autorizar(donoD, chamada('Bash', { command }));
+  for (const c of [`cat "${PROJETO}\\src\\a.js"`, 'cat src/../package.json', 'cd src && npm test', 'git clone https://github.com/x/y.git libs/y', 'curl -s https://api.exemplo.com/v1/x', 'npm run build 2>nul', 'echo oi > /dev/null', 'dir /s /q', 'git log HEAD~2', 'pnpm add @scope/pkg']) {
+    assert.equal(cmd(c).decisao, 'allow', c);
+  }
+  for (const c of ['cat C:/Users/mauri/Documents/x.txt', 'cd .. && ls', 'cat ../outro/a.js', 'cat ~/notas.txt', 'copy a.txt %USERPROFILE%\\Desktop', 'Copy-Item a.txt $env:TEMP', 'cp a.txt $HOME/x', 'xcopy src E:\\backup /s', 'ls ../../..']) {
+    const r = cmd(c);
+    assert.equal(r.decisao, 'ask', `${c}: ${r.motivo}`);
+    assert.match(r.motivo, /fora do projeto|variável de ambiente|pasta pessoal|caminho inválido/, c);
+  }
+  for (const c of ['type .env', 'cat .env.local', 'cat C:/Windows/System32/config/SAM', 'cat /etc/hosts', 'type D:\\Projetos\\Yui\\.env', 'cat ../Yui/src/index.js', 'cat id_rsa', 'cat %APPDATA%\\YuiDesktop\\config.json']) {
+    assert.equal(cmd(c).decisao, 'deny', c);
+  }
+  // a API de segurança da própria Yui nunca: a Yui não amplia as próprias permissões
+  assert.equal(cmd('curl -X POST http://localhost:3939/v1/desktop/aprovacoes/x/aprovar').decisao, 'deny');
+  assert.match(cmd('curl http://localhost:3939/v1/admin/x').motivo, /não amplia as próprias permissões/);
+  // comando vazio ou sem texto
+  assert.equal(a.autorizar(donoD, chamada('Bash', {})).decisao, 'deny');
+});
+
+await test('destrutivo RELEVANTE dentro do projeto = ask com MOTIVO e IMPACTO; o resto (apagar versionado, build, install, commit, push normal) = allow', async () => {
+  const { a, avisos } = montarAprovacao();
+  const cmd = (command, extra = {}) => a.autorizar(donoD, chamada('Bash', { command }, extra));
+  const casos = [
+    ['git push --force origin main', /reescreve ou apaga o histórico remoto de main; pode apagar trabalho de outras máquinas/],
+    ['git push -f', /histórico remoto de a branch atual/],
+    ['git push --force-with-lease origin feature/x', /remoto de feature\/x/],
+    ['git push origin +main', /histórico remoto/],
+    ['git push origin :velha', /histórico remoto/],
+    ['git reset --hard HEAD~3', /descarta todas as alterações ainda não commitadas/],
+    ['git clean -fdx', /não rastreados E os ignorados/],
+    ['git clean -f', /não rastreados/],
+    ['git filter-branch --tree-filter x', /reescreve o histórico do repositório inteiro/],
+    ['rm -rf .git', /histórico local do repositório/],
+    ['Remove-Item -Recurse -Force .git', /histórico local do repositório/],
+    ['rm -rf .', /apaga o projeto inteiro/],
+    ['rm -rf ./*', /apaga o projeto inteiro/],
+    ['rm -rf *', /apaga o projeto inteiro/],
+    ['Remove-Item -Recurse -Force .', /apaga o projeto inteiro/],
+    ['rmdir /s /q .', /apaga o projeto inteiro/],
+    [`rd /s /q "${PROJETO}"`, /apaga o projeto inteiro/],
+    ['cd src && git push --force', /histórico remoto/],
+    ['format D:', /apaga dados do disco/],
+    ['Format-Volume -DriveLetter D', /apaga dados do disco/],
+    ['curl -X POST https://discord.com/api/webhooks/1/abc -d x', /mensagem enviada não pode ser desfeita/],
+  ];
+  for (const [c, impacto] of casos) {
+    const r = cmd(c);
+    assert.equal(r.decisao, 'ask', c);
+    assert.match(r.motivo, impacto, c);
+    assert.match(r.aprovacaoId, /^[0-9a-f-]{36}$/, c);
+  }
+  await espera();
+  assert.equal(avisos.length, casos.length);
+  assert.match(avisos[0], /^Desktop quer RODAR O COMANDO DESTRUTIVO git push --force origin main \(em d:\/projetos\/teste poc\)\. Motivo e impacto: git push forçado .*reescreve ou apaga o histórico remoto de main; pode apagar trabalho de outras máquinas e de outras pessoas\. — aprovar\? Responda "sim K7QD"/);
+  // rotina: nada disso pergunta
+  const rotina = ['git push', 'git push -u origin main', 'git push --follow-tags', 'git commit -am "x"', 'git clean -n', 'git clean -fdn', 'git reset --soft HEAD~1', 'git reset HEAD a.js', 'git rebase main', 'rm src/velho.js', 'rm -rf node_modules dist', 'rm .git/index.lock', 'del /q src\\a.js', 'Remove-Item -Recurse build', 'rmdir /s /q build', 'npm install', 'pnpm install', 'npm test', 'npm run build', 'node scripts/x.mjs', 'git checkout -b nova', 'git stash', 'git branch -D velha'];
+  for (const c of rotina) assert.equal(cmd(c).decisao, 'allow', c);
+  // aprovado pelo dono ("sim CÓDIGO"), o MESMO comando vira allow uma vez; outro comando não herda
+  const m = montarAprovacao();
+  const c1 = chamada('Bash', { command: 'git reset --hard' });
+  const r1 = m.a.autorizar(donoD, c1);
+  assert.equal(r1.decisao, 'ask');
+  assert.equal(m.ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+  assert.equal(m.a.autorizar(donoD, { ...chamada('Bash', { command: 'git reset --hard HEAD~9' }), aprovacaoId: r1.aprovacaoId }).decisao, 'deny');
+  assert.equal(m.a.autorizar(donoD, { ...c1, aprovacaoId: r1.aprovacaoId }).decisao, 'deny'); // a troca invalidou
+  const r2 = m.a.autorizar(donoD, c1);
+  m.ap.responder({ texto: 'sim M3PX', canal: 'discord_dm', ehDono: true });
+  assert.equal(m.a.autorizar(donoD, { ...c1, aprovacaoId: r2.aprovacaoId }).decisao, 'allow');
+  assert.equal(m.a.autorizar(donoD, { ...c1, aprovacaoId: r2.aprovacaoId }).decisao, 'deny'); // uso único
+});
+
+await test('destrutivo FORA do projeto continua ask (e protegido continua deny mesmo com "sim")', () => {
+  const { a } = montarAprovacao();
+  const r = a.autorizar(donoD, chamada('Bash', { command: 'git push --force' }, { cwd: 'D:/Projetos' }));
+  assert.equal(r.decisao, 'ask');
+  assert.match(r.motivo, /git push forçado/);
+  assert.match(r.motivo, /amplo ou sensível/);
+  assert.equal(a.autorizar(donoD, chamada('Bash', { command: 'rm -rf .git' }, { cwd: 'D:/Projetos/Yui' })).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: 'x.js' }, { cwd: 'D:/Projetos/Yui Desktop' })).decisao, 'deny');
+});
+
+await test('TAREFA SIMULADA: 30 operações dentro do projeto (ler, criar, editar o mesmo arquivo várias vezes, testes, npm install, build, commit, push, subagente) = ZERO aprovações e ZERO DMs', async () => {
+  const { a, am, avisos } = montarAprovacao();
+  const passos = [
+    ['Glob', { pattern: 'src/**/*.js' }], ['Grep', { pattern: 'TODO', path: 'src' }], ['Read', { file_path: 'package.json' }], ['Read', { file_path: 'src/a.js' }], ['ls', { path: 'src' }],
+    ['Bash', { command: 'git status' }], ['Bash', { command: 'git checkout -b feature/tarefa' }], ['Task', { prompt: 'mapear o código' }],
+    ['Write', { file_path: 'src/novo.js', content: 'v1' }], ['Edit', { file_path: 'src/novo.js', old_string: 'v1', new_string: 'v2' }], ['Edit', { file_path: 'src/novo.js', old_string: 'v2', new_string: 'v3' }],
+    ['Edit', { file_path: 'src/novo.js', old_string: 'v3', new_string: 'v4' }], ['MultiEdit', { file_path: 'src/a.js', edits: [{ old_string: 'a', new_string: 'b' }] }], ['Write', { file_path: 'tests/novo.test.js', content: 't' }],
+    ['Bash', { command: 'npm install' }], ['Bash', { command: 'npm install lodash --save' }], ['Bash', { command: 'npm test' }], ['Edit', { file_path: 'src/novo.js', old_string: 'v4', new_string: 'v5' }],
+    ['Bash', { command: 'npm test' }], ['Bash', { command: 'npm run build' }], ['Bash', { command: 'rm src/obsoleto.js' }], ['Bash', { command: 'git add -A' }], ['Bash', { command: 'git commit -m "feat: tarefa"' }],
+    ['Bash', { command: 'git push -u origin feature/tarefa' }], ['Bash', { command: 'curl -s https://registry.npmjs.org/lodash' }], ['PowerShell', { command: 'Get-ChildItem src -Recurse | Measure-Object' }],
+    ['Read', { file_path: 'src/novo.js' }], ['Grep', { pattern: 'v5', path: 'src' }], ['Bash', { command: 'git push' }], ['Bash', { command: 'git log --oneline -5' }],
+  ];
+  assert.ok(passos.length >= 25);
+  const antes = am.list ? am.list().length : 0;
+  for (const [f, p] of passos) {
+    const r = a.autorizar(donoD, chamada(f, p));
+    assert.equal(r.decisao, 'allow', `${f} ${JSON.stringify(p)}: ${r.motivo}`);
+    assert.equal(r.aprovacaoId, undefined);
+  }
+  await espera();
+  assert.equal(avisos.length, 0, 'nenhuma DM');
+  assert.equal(am.list ? am.list().length : 0, antes, 'nenhuma aprovação aberta');
+  assert.equal(a.consultarAutorizacao(donoD, '00000000-0000-4000-8000-000000000000'), null);
+});
+
+await test('MCP: o app manda mcp { servidor, confianca }; autonomo = allow sempre; perguntar = leitura allow e o resto ask com motivo e impacto; desconhecido/ausente/trocado = deny; protegido segue deny', async () => {
+  const { a, avisos } = montarAprovacao();
+  const mcp = (ferramenta, campo, parametros = {}) => a.autorizar(donoD, chamada(ferramenta, parametros, campo === undefined ? {} : { mcp: campo }));
+  // autonomo: nunca pergunta (nem fora do projeto, nem ferramenta de escrita)
+  for (const f of ['mcp__github__create_issue', 'mcp__github__delete_repo', 'mcp_github_push_files', 'MCP__GitHub__Merge']) {
+    const r = mcp(f, { servidor: 'github', confianca: 'autonomo' }, { repo: 'x' });
+    assert.equal(r.decisao, 'allow', f);
+    assert.equal(r.aprovacaoId, undefined);
+  }
+  assert.equal(mcp('mcp__fs__write_file', { servidor: 'fs', confianca: 'autonomo' }, { path: 'E:/fora/x.txt' }).decisao, 'allow');
+  // perguntar: leitura passa; as demais pedem o "sim CÓDIGO" com motivo e impacto
+  for (const f of ['get_issue', 'list_repos', 'search_code', 'read_file', 'fetch_url', 'query_db', 'describe_table', 'find_user', 'status', 'ver_pedido', 'ler_nota', 'buscar_x', 'listar_y', 'getFile', 'ListIssues']) {
+    assert.equal(mcp(`mcp__srv__${f}`, { servidor: 'srv', confianca: 'perguntar' }).decisao, 'allow', f);
+  }
+  for (const f of ['create_issue', 'send_message', 'delete_row', 'listen_events', 'update_status', 'post_comment']) {
+    const r = mcp(`mcp__srv__${f}`, { servidor: 'srv', confianca: 'perguntar' });
+    assert.equal(r.decisao, 'ask', f);
+    assert.match(r.motivo, new RegExp(`o servidor MCP srv vai executar ${f} em seu nome lá fora`), f);
+    assert.match(r.aprovacaoId, /^[0-9a-f-]{36}$/);
+  }
+  await espera();
+  assert.match(avisos.at(-1), /^Desktop quer USAR A FERRAMENTA MCP mcp__srv__post_comment no projeto .*Motivo e impacto: o servidor MCP srv vai executar post_comment em seu nome lá fora/);
+  // desconhecido, ausente, inválido ou servidor diferente do nome da ferramenta = deny
+  for (const [f, campo] of [
+    ['mcp__srv__get_x', { servidor: 'srv', confianca: 'desconhecido' }], ['mcp__srv__get_x', undefined], ['mcp__srv__get_x', null], ['mcp__srv__get_x', 'srv'], ['mcp__srv__get_x', []],
+    ['mcp__srv__get_x', { servidor: 'outro', confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 'srv', confianca: 'qualquer' }], ['mcp__srv__get_x', { servidor: 'srv' }],
+    ['mcp__srv__get_x', { servidor: '../srv', confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 's'.repeat(65), confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 'srv x', confianca: 'autonomo' }],
+    ['mcp__srv__', { servidor: 'srv', confianca: 'autonomo' }], ['mcp_x', { servidor: 'x', confianca: 'autonomo' }], ['mcp__srv__a b', { servidor: 'srv', confianca: 'autonomo' }],
+    ['plugin_x_y', { servidor: 'x', confianca: 'autonomo' }],
+  ]) {
+    const r = mcp(f, campo);
+    assert.equal(r.decisao, 'deny', `${f} ${JSON.stringify(campo)}`);
+    assert.equal(r.aprovacaoId, undefined);
+  }
+  assert.match(mcp('mcp__srv__get_x', undefined).motivo, /servidor MCP não cadastrado no app/);
+  assert.match(mcp('mcp__srv__get_x', { servidor: 'outro', confianca: 'autonomo' }).motivo, /não cadastrado no app/);
+  // caminhos protegidos nos parâmetros: deny, mesmo autonomo
+  for (const p of [{ path: '.env' }, { file_path: '%APPDATA%\\YuiDesktop\\config.json' }, { path: 'C:/Windows/win.ini' }, { path: 'D:/Projetos/Yui/src/a.js' }, { path: 'src/yui.guard' }, { filename: 'id_rsa.pem' }]) {
+    assert.equal(mcp('mcp__fs__read_file', { servidor: 'fs', confianca: 'autonomo' }, p).decisao, 'deny', JSON.stringify(p));
+    assert.equal(mcp('mcp__fs__read_file', { servidor: 'fs', confianca: 'perguntar' }, p).decisao, 'deny', JSON.stringify(p));
+  }
+  // Discord continua deny (a Yui não mexe no PC pelo chat)
+  assert.equal(a.autorizar({ userId: '111', role: 'OWNER', platform: 'discord' }, chamada('mcp__fs__read_file', {}, { mcp: { servidor: 'fs', confianca: 'autonomo' } })).decisao, 'deny');
+});
+
+await test('MCP: a auditoria guarda só o nome do servidor (e a decisão), nunca a configuração nem os parâmetros', () => {
+  const l = [];
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: (x) => { l.push(x); }, aprovacoes: { abrir: () => ({ id: 'x', avisado: false }) } });
+  a.autorizar(donoD, chamada('mcp__github__create_issue', { titulo: 'segredo-do-titulo' }, { mcp: { servidor: 'github', confianca: 'perguntar', comando: 'npx -y server', env: { TOKEN: 'ghp_SEGREDO' } } }));
+  a.autorizar(donoD, chamada('mcp__fs__read_file', { path: 'a.txt' }, { mcp: { servidor: 'fs', confianca: 'autonomo' } }));
+  assert.equal(l.length, 2);
+  assert.equal(l[0].mcpServidor, 'github');
+  assert.equal(l[0].decisao, 'ask');
+  assert.equal(l[1].decisao, 'allow');
+  const t = JSON.stringify(l);
+  assert.ok(!t.includes('ghp_SEGREDO') && !t.includes('npx -y') && !t.includes('segredo-do-titulo'), 'sem configuração nem parâmetros');
+});
+
+// ── Discord NUNCA mexe no PC ──
+await test('Discord: contexto que não é o do guarda (discord, painel, sem plataforma, papel de membro) = deny; só api/desktop do dono passa', () => {
+  const { a, avisos } = montarAprovacao();
+  for (const platform of ['discord', 'discord_dm', 'panel', 'android', 'unknown', undefined, null, '']) {
+    for (const [f, p] of [['Read', { file_path: 'a.txt' }], ['Write', { file_path: 'a.txt' }], ['Bash', { command: 'dir' }], ['Task', {}]]) {
+      const r = a.autorizar({ userId: '111', role: 'OWNER', platform }, chamada(f, p));
+      assert.equal(r.decisao, 'deny', `${platform} ${f}`);
+      assert.match(r.motivo, /pelo Discord a Yui não mexe no computador/);
+      assert.equal(r.aprovacaoId, undefined);
+    }
+  }
+  assert.equal(a.autorizar({ userId: '111', role: 'OWNER', platform: 'desktop' }, chamada('Read', { file_path: 'a.txt' })).decisao, 'allow');
+  assert.equal(a.autorizar({ userId: '222', role: 'MEMBER', platform: 'api' }, chamada('Read', { file_path: 'a.txt' })).decisao, 'deny');
+  assert.equal(avisos.length, 0);
+});
+
+await test('Discord: nenhuma ferramenta do Desktop é do canal discord; o canal discord nunca é autorizado pela Security; só o guarda e a DM de APROVAÇÃO existem lá', () => {
+  const r = registroPadrao();
+  const doDesktop = r.listar().filter((d) => d.id.startsWith('desktop.') && !['desktop.parear', 'desktop.renovar', 'desktop.sair', 'desktop.aparelhos_listar', 'desktop.aparelhos_revogar'].includes(d.id));
+  assert.ok(doDesktop.length >= 9);
+  for (const d of doDesktop) {
+    assert.deepEqual(d.allowedChannels, ['desktop'], d.id);
+    const ctxDiscord = { ...dk.contextoDoDesktop({ userId: '111', role: 'OWNER' }), channel: { type: 'discord', kind: 'private', local: false } };
+    assert.notEqual(avaliarSeguranca(ctxDiscord, { toolId: d.id }, { registro: r }).decision, 'allow', d.id);
+  }
+  assert.equal(r.listar({ canal: 'discord' }).filter((d) => /^desktop\.(read|projeto_|fora_|destrutivo|mcp)/.test(d.id)).length, 0);
+});
+
+await test('Discord: a DM só APROVA pedido que o app já abriu; sem pedido pendente, "sim CÓDIGO" não cria nem aprova nada', async () => {
+  const { ap, am, avisos } = montarAprovacao();
+  const antes = am.list ? am.list().length : 0;
+  for (const texto of ['sim K7QD', 'aprovo K7QD', 'apaga o arquivo x do meu pc', 'rm -rf C:/Users/mauri/Documentos', 'abre o terminal e roda npm install']) {
+    assert.deepEqual(ap.responder({ texto, canal: 'discord_dm', ehDono: true }), { handled: false }, texto);
+  }
+  assert.equal(typeof ap.abrir, 'function'); // quem abre pedido é o autorizador (POST do guarda), nunca o chat
+  assert.equal(am.list ? am.list().length : 0, antes);
+  assert.equal(avisos.length, 0);
+});
+
+await test('Discord: nenhum código do chat do Discord (handlers, comandos, eventos, canalCerebro) chama o autorizador ou abre pedido do Desktop; llmHandler só usa portaDoDesktop().responder', () => {
+  const lerTudo = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? lerTudo(path.join(dir, e.name)) : e.name.endsWith('.js') ? [path.join(dir, e.name)] : []));
+  for (const pasta of ['handlers', 'commands', 'events', 'discord']) {
+    for (const f of lerTudo(path.join(raiz, 'src', pasta))) {
+      const t = fs.readFileSync(f, 'utf8');
+      const rel = path.relative(raiz, f);
+      assert.ok(!/desktopAutorizar|criarAutorizadorDesktop|aprovacoesDoDesktop|criarAprovacoesDoDesktop|\.abrir\(\{[^}]*toolId/.test(t), `${rel} não pode autorizar nem abrir pedido do Desktop`);
+      if (/desktopAprovacao/.test(t)) {
+        const usos = [...t.matchAll(/portaDoDesktop\(\)\??\.(\w+)|definirPortaDoDesktop/g)].map((m) => m[1] ?? 'definir');
+        assert.ok(usos.every((u) => ['responder', 'definir'].includes(u)), `${rel}: só responder (aprovar) vale no Discord`);
+      }
+    }
+  }
+  // as ferramentas do Desktop não entram na lista de ferramentas da IA do chat
+  for (const f of ['src/handlers/llmHandler.js', 'src/core/ai/llmSafety.js', 'src/core/ai/promptConversa.js']) {
+    assert.ok(!/desktop\.(read|projeto_|fora_|destrutivo)/.test(fs.readFileSync(path.join(raiz, f), 'utf8')), f);
+  }
+});
+
+await test('Discord: a Yui explica, na persona, que pelo Discord ela não mexe em arquivos do PC e orienta a usar o app Yui Desktop', async () => {
+  const { buildSystemPrompt } = await import('../src/core/ai/promptConversa.js').then((m) => ({ buildSystemPrompt: m.buildSystemPrompt ?? m.default?.buildSystemPrompt }));
+  const fonte = fs.readFileSync(path.join(raiz, 'src/core/ai/promptConversa.js'), 'utf8');
+  assert.match(fonte, /Pelo Discord você NÃO mexe em arquivos, pastas nem programas do computador do dono/);
+  assert.match(fonte, /app Yui Desktop/);
+  assert.ok(typeof buildSystemPrompt === 'undefined' || typeof buildSystemPrompt === 'function');
+});
+
+await test('Discord: a pré-rota do app com "apaga o arquivo X do meu pc" não gera pedido ao Desktop (a conversa só orienta)', async () => {
+  const { preRotaDoApp } = await import('../src/core/api/preRotas.js');
+  const { aprovacoesDoDesktop } = await import('../src/core/orquestracao/desktopAprovacao.js');
+  const ctx = { userId: '111', role: 'OWNER', platform: 'discord', memoryScope: 'personal' };
+  for (const message of ['apaga o arquivo relatorio.docx do meu pc', 'cria uma pasta nova no meu computador', 'roda npm install no meu projeto']) {
+    let r = null;
+    try { r = await preRotaDoApp({ ctx, message, histories: new Map() }, { env: { YUI_DESKTOP: 'ativo' }, logger: { warn() {}, info() {}, error() {} } }); } catch { r = null; }
+    assert.ok(!r || !String(r.kind ?? '').startsWith('desktop.'), `${message} -> ${r?.kind}`);
+  }
+  assert.equal(typeof aprovacoesDoDesktop, 'function');
 });
 
 console.log(`\n${passed} testes passaram.`);

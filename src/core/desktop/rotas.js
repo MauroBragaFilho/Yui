@@ -329,6 +329,11 @@ const FERRAMENTAS = {
   'desktop.edit': { nome: 'Editar arquivo', consequencia: 'Altera o arquivo no seu computador.' },
   'desktop.mcp': { nome: 'Usar ferramenta externa (MCP)', consequencia: 'Usa uma ferramenta externa dentro do projeto; o efeito depende da ferramenta.' },
   'desktop.subagente': { nome: 'Abrir um subagente', consequencia: 'Abre um agente auxiliar com acesso ao projeto, que pode ler e pedir mudanças.' },
+  'desktop.mcp.perguntar': { nome: 'Usar ferramenta externa (MCP)', consequencia: 'O servidor MCP age em seu nome fora do computador; o efeito depende da ferramenta.' },
+  'desktop.fora_leitura': { nome: 'Ler fora do projeto aberto', consequencia: 'Lê arquivos fora da pasta do projeto aberto no app.' },
+  'desktop.fora_escrita': { nome: 'Gravar ou apagar fora do projeto aberto', consequencia: 'Cria, altera ou apaga arquivos fora da pasta do projeto aberto no app.' },
+  'desktop.fora_comando': { nome: 'Rodar comando fora do projeto aberto', consequencia: 'Executa um comando no seu computador que mexe fora da pasta do projeto aberto.' },
+  'desktop.destrutivo': { nome: 'Operação destrutiva', consequencia: 'Uma operação que pode apagar trabalho não salvo, reescrever histórico ou ter efeito fora do código; veja o motivo no aviso da DM.' },
 };
 const dataIso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 
