@@ -847,6 +847,13 @@ await test('navegador: conferirEnderecoDoNavegador aceita sites públicos e recu
   }
   assert.match(dk.conferirEnderecoDoNavegador('http://2130706433/'), /127\.0\.0\.0\/8/);
   assert.match(dk.conferirEnderecoDoNavegador('https://mail.google.com/'), /Gmail/);
+  // nome de computador sem domínio (rede de casa): MNBF-NEON, notebook-yui
+  assert.match(dk.conferirEnderecoDoNavegador('http://MNBF-NEON:20128/v1/models'), /sem domínio/);
+  assert.match(dk.conferirEnderecoDoNavegador('https://notebook-yui:3939/'), /sem domínio/);
+  assert.match(dk.conferirEnderecoDoNavegador('http://intranet./'), /sem domínio/);
+  assert.equal(dk.conferirEnderecoDoNavegador('https://www.youtube.com/watch?v=M77g3KH92XU'), null);
+  assert.equal(dk.conferirEnderecoDoNavegador('https://duckduckgo.com/html/?q=yui'), null);
+  assert.match(dk.conferirEnderecoDoNavegador('http://[::1]:8080/'), /IPv6 local/);
 });
 
 await test('navegador: cada ação (navigate/snapshot/screenshot/console = allow; click/fill = ask com aprovação; evaluate/cdp/desconhecida/ausente = deny)', async () => {

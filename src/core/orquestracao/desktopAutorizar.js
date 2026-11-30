@@ -289,7 +289,7 @@ function motivoDeIpv6(g) {
 
 /**
  * O endereço que o agente quer abrir no navegador do app. Devolve null (pode abrir) ou o MOTIVO da recusa, em português.
- * Só http/https; sem usuário/senha; até 2048 caracteres; sem localhost, redes internas (.local, .lan, .internal, .home.arpa, .ts.net), IPs privados/locais
+ * Só http/https; sem usuário/senha; até 2048 caracteres; sem localhost, nome de computador sem domínio, redes internas (.local, .lan, .internal, .home.arpa, .ts.net), IPs privados/locais
  * (IPv4 e IPv6, inclusive formas numéricas, que o new URL já converte) nem Gmail.
  */
 export function conferirEnderecoDoNavegador(url) {
@@ -302,6 +302,8 @@ export function conferirEnderecoDoNavegador(url) {
   const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!h) return 'endereço sem servidor';
   if (h === 'localhost' || h.endsWith('.localhost')) return 'localhost (este computador) não pode ser aberto pelo agente';
+  // Nome sem domínio (sem ponto), como MNBF-NEON ou notebook-yui: o Windows resolve na rede de casa. IPv6 cru (com ':') segue para a regra de IPv6.
+  if (!h.includes('.') && !h.includes(':')) return 'nome de computador da rede local (sem domínio) não pode ser aberto pelo agente';
   const sufixo = SUFIXOS_DE_REDE_INTERNA.find((s) => h.endsWith(s) || h === s.slice(1));
   if (sufixo) return `endereço de rede local ou interna (${sufixo}) não pode ser aberto pelo agente`;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
