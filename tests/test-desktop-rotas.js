@@ -104,7 +104,7 @@ await test('a fala pode vir em partes de texto (formato OpenAI); sem fala do usu
   assert.equal(ultimaFalaDoUsuario([{ role: 'assistant', content: 'x' }]), null);
   const ia = iaFalsa();
   usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {} });
-  for (const body of [{ messages: [{ role: 'system', content: 'só system' }] }, { messages: 'x' }, {}, { messages: [{ role: 'user', content: '   ' }] }, { messages: [{ role: 'user', content: 'a'.repeat(4001) }] }]) {
+  for (const body of [{ messages: [{ role: 'system', content: 'só system' }] }, { messages: 'x' }, {}, { messages: [{ role: 'user', content: '   ' }] }, { messages: [{ role: 'user', content: 'a'.repeat(16_001) }] }]) {
     const r = await chamar('POST', '/v1/desktop/chat/completions', { body });
     assert.equal(r.status, 400, JSON.stringify(body).slice(0, 60)); assert.equal(r.json.error.code, 'entrada-invalida'); assert.equal(typeof r.json.error.message, 'string');
   }

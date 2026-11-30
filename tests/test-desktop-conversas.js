@@ -162,8 +162,8 @@ await test('texto INTEIRO: fala de 3900 caracteres e resposta de 6000 voltam int
   assert.equal(r.json.titulo, 'Titulo com quebra xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'.slice(0, 60));
   assert.ok(r.json.titulo.length <= 60 && !r.json.titulo.includes('\n'));
   assert.deepEqual(Object.keys(r.json.mensagens[0]).sort(), ['em', 'origem', 'role', 'texto']);
-  // acima do limite da fala: 400 e nada guardado
-  assert.equal((await chat({ messages: [U('z'.repeat(4001))] }, { 'X-Yui-Conversa': ID_B })).status, 400);
+  // acima do limite da fala (16 mil no chat sem ferramentas): 400 e nada guardado
+  assert.equal((await chat({ messages: [U('z'.repeat(16_001))] }, { 'X-Yui-Conversa': ID_B })).status, 400);
   assert.ok(!fs.existsSync(path.join(pastaConv, `${ID_B}.json`)));
 });
 

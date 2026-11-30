@@ -165,6 +165,14 @@ await test('a cauda NÃO é validada contra as tools de agora (as ferramentas mu
   assert.equal(modelo.chamadas[0].messages.filter((m) => m.role === 'tool').length, 2);
 });
 
+await test('tamanho da fala (30/11): até 32 mil no modo agente (texto colado), 16 mil sem ferramentas; acima disso 400 entrada-invalida', async () => {
+  usar({ ai: iaFalsa(), fio: criarFioDoDesktop(), modeloAgente: modeloFalso({ role: 'assistant', content: 'ok' }) });
+  assert.equal((await chat({ model: 'yui', messages: [U('l'.repeat(20_000))], tools: FERR })).status, 200, 'letra longa colada no Desktop com ferramentas');
+  assert.equal((await chat({ model: 'yui', messages: [U('l'.repeat(32_001))], tools: FERR })).status, 400);
+  assert.equal((await chat({ model: 'yui', messages: [U('l'.repeat(10_000))] })).status, 200, 'sem ferramentas: 10 mil passa');
+  assert.equal((await chat({ model: 'yui', messages: [U('l'.repeat(16_001))] })).status, 400);
+});
+
 await test('validações (400 entrada-invalida): tools, cauda, tool_call_id sem par, mensagens estranhas depois da fala', async () => {
   usar({ fio: criarFioDoDesktop(), modeloAgente: modeloFalso({ role: 'assistant', content: 'ok' }) });
   const t = (f) => ({ type: 'function', function: f });

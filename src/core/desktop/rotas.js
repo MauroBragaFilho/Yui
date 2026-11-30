@@ -40,7 +40,10 @@ export const CANAL_DESKTOP = 'desktop:owner';
 export const MODELO_DESKTOP = 'yui';
 const MAX_CORPO = 2 * 1024 * 1024; // o cliente OpenAI manda o histórico inteiro (que o servidor ignora): cabe bem mais que os 64 KB do resto da API
 const MAX_CORPO_DO_CHAT = 8 * 1024 * 1024; // o modo agente manda também as ferramentas (até 400 KB) e a cauda do turno (até 1,5 MB), além do histórico do app
-const MAX_MENSAGEM = 4000;
+// A fala do DONO pelo app (30/11, pedido do Braga: letras e textos colados passavam de 4000): 16 mil no chat sem ferramentas, 32 mil no modo agente (Desktop com
+// ferramentas: código e textos longos colados). A conversa guarda a fala inteira (conversas.js MAX_FALA) e a compactação cuida do tamanho.
+const MAX_MENSAGEM = 16_000;
+const MAX_MENSAGEM_AGENTE = 32_000;
 // ORIGEM "programa" (outros programas do PC do dono usando a Yui como modelo, pelo endpoint local do app): a fala pode ser maior (código colado), o histórico é o do PROGRAMA
 const MAX_MENSAGEM_PROGRAMA = 16_000;
 export const PROGRAMA_MAX_MENSAGENS = 30;
@@ -471,7 +474,8 @@ async function conversar(ctx, req, res, d) {
   const fala = ultimaFalaDoUsuario(corpo.messages);
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
   if (!fala) throw entradaInvalida(soImagem(corpo.messages) ? TEXTO_SO_IMAGEM : 'A mensagem do usuário está vazia.');
-  const limiteDaFala = origem ? MAX_MENSAGEM_PROGRAMA : MAX_MENSAGEM;
+  const comFerramentas = !origem && Array.isArray(corpo.tools) && corpo.tools.length > 0;
+  const limiteDaFala = origem ? MAX_MENSAGEM_PROGRAMA : comFerramentas ? MAX_MENSAGEM_AGENTE : MAX_MENSAGEM;
   if (fala.length > limiteDaFala) throw entradaInvalida(`A mensagem passa de ${limiteDaFala} caracteres.`);
   const stream = corpo.stream === true;
   const sessao = hashDaSessao(corpo.prompt_cache_key);
