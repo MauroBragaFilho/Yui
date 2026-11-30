@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CABECALHO_CHAVE_APP, ITEM_DA_CHAVE_PUBLICA, ITEM_DA_CREDENCIAL, MSG_CHAVE_INVALIDA, MSG_PUBLICO_DESLIGADO,
+  CABECALHO_CHAVE_APP, ITEM_DA_CHAVE_PUBLICA, ITEM_DA_CREDENCIAL, MSG_CHAVE_INVALIDA, MSG_PUBLICO_DESLIGADO, MSG_PAREAMENTO_FECHADO, MSG_PUBLICO_OCUPADO,
   MSG_SEM_TAILSCALE_E_SEM_CHAVE, ROTULO_DO_CAMINHO, criarCofreDaChave, criarRoteador, limparChave, separarEnderecos,
 } from '../movel/caminhoLogic.ts';
 import { enderecosDoBuild } from '../movel/enderecoLogic.ts';
@@ -180,6 +180,16 @@ test('503 acesso-publico-sem-chave no público vira "ainda não foi ligado"', as
   const r = await criarClienteConversas({ base: TS, fetch: m.roteador.fetch }).listar('ydk_a_x');
   assert.equal(textoDoErro(r.erro), MSG_PUBLICO_DESLIGADO);
   assert.equal(MSG_PUBLICO_DESLIGADO, 'O acesso fora de casa ainda não foi ligado.');
+});
+
+test('condições da Liz: 403 pareamento-publico-fechado e 503 ocupado no público viram frases claras', async () => {
+  const fechado = montar({ destinos: { [TS]: 'rede', [PUB]: () => resp(403, erroCorpo('pareamento-publico-fechado')) } });
+  const r1 = await criarClienteConversas({ base: TS, fetch: fechado.roteador.fetch }).listar('ydk_a_x');
+  assert.equal(textoDoErro(r1.erro), MSG_PAREAMENTO_FECHADO);
+  assert.match(MSG_PAREAMENTO_FECHADO, /libera o pareamento público/);
+  const ocupado = montar({ destinos: { [TS]: 'rede', [PUB]: () => resp(503, erroCorpo('ocupado')) } });
+  const r2 = await criarClienteConversas({ base: TS, fetch: ocupado.roteador.fetch }).listar('ydk_a_x');
+  assert.equal(textoDoErro(r2.erro), MSG_PUBLICO_OCUPADO);
 });
 
 test('outros 401 do público seguem como vieram (o token do aparelho vale nos dois caminhos)', async () => {
