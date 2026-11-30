@@ -204,6 +204,7 @@ const EXATOS: Record<string, Vista> = {
   'desktop.painel': v('Tela do painel aberta pelo Yui Desktop', 'computer'),
   'desktop.ferramenta_servidor': v('Ferramenta da Yui usada pelo chat do Desktop', 'build'),
   'desktop.conversa': v('Conversa do Desktop ou do celular (listar, abrir, apagar ou compactar)', 'chat_bubble'),
+  'acesso.publico': v('Acesso pela internet (Funnel): pedido recusado ou freado', 'lock', 'bad'),
 };
 
 /** Grupos pelo prefixo, para eventos que não estão no dicionário (antigos ou novos): o mais específico primeiro. */
