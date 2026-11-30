@@ -16,7 +16,7 @@ import { criarResumoDaYui } from './resumoDaYui.js';
 import { confirmacoesDoPainel, marcarSessao, sessaoDe } from './confirmacao.js';
 import { guardRoute, actionForRoute } from '../security/routeGuard.js';
 import { startLocalApprovalChannel, isLocalRequest as isLocalRequestBruto } from '../security/localChannel.js';
-import { ehPedidoPublico, iniciarAcessoPublico } from './acessoPublico.js';
+import { ehPedidoPublico, ipDoPedido, iniciarAcessoPublico, metaDoPedidoPublico } from './acessoPublico.js';
 
 // Um pedido que veio pela porta pública (Funnel) NUNCA é local, mesmo sem X-Forwarded-For (a conexão vem do tailscaled, em 127.0.0.1).
 const isLocalRequest = (req) => !ehPedidoPublico(req) && isLocalRequestBruto(req);
@@ -537,7 +537,7 @@ export function createApiServer({
   const authFailKey = (req) => {
     const addr = String(req.socket?.remoteAddress ?? '?');
     const fwd = String(req.headers?.['x-forwarded-for'] ?? '').split(',').map((x) => x.trim()).filter(Boolean).pop() ?? ''; // o ÚLTIMO valor é o que o proxy confiável (tailscale serve) acrescentou; o primeiro o cliente forja
-    if (ehPedidoPublico(req)) return `pub:${(fwd || addr).replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || '?'}`; // porta pública: o último X-Forwarded-For (o do tailscaled); sem ele, a conexão. Nunca se mistura com a origem local
+    if (ehPedidoPublico(req)) return `pub:${metaDoPedidoPublico(req)?.ip ?? ipDoPedido(req)}`; // porta pública: o IP que o tailscaled pôs (ele SUBSTITUI o X-Forwarded-For); sem ele, o balde "sem-ip". Nunca se mistura com a origem local
     return (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') && fwd ? `fwd:${fwd}` : addr; // atrás do tailscale serve a origem real vem no cabeçalho
   };
   const recentFails = (key) => { const now = Date.now(); const l = (authFails.get(key) || []).filter((x) => now - x < AUTH_FAIL.windowMs); authFails.set(key, l); return l; };
@@ -589,7 +589,7 @@ export function createApiServer({
       if (barradaPelaPolitica(anonimo())) return;
       if (!/^application\/json\s*(?:;|$)/i.test(String(req.headers['content-type'] ?? ''))) return erroDoDesktop(res, 415, 'entrada-invalida'); // sem Content-Type JSON uma página web dispararia o pedido sem preflight
       const c = await corpo();
-      if (c.ok) responder(await apl().pedirPareamento({ corpo: c.valor, origem: chave, via: ehPedidoPublico(req) ? 'publico' : null }));
+      if (c.ok) responder(await apl().pedirPareamento({ corpo: c.valor, origem: chave, via: ehPedidoPublico(req) ? 'publico' : null, chaveImpressao: metaDoPedidoPublico(req)?.impressao ?? null }));
       return;
     }
     const idDoPedido = /^GET \/v1\/desktop\/parear\/([^/]{1,64})$/.exec(route)?.[1] ?? null;

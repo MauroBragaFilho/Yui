@@ -72,6 +72,8 @@ export const SUITES = [
   'test:desktopservidor',
   // Acesso fora do Tailscale pelo Funnel (porta pública, desligada por padrão): chave do app por hash, freio por IP, só /v1/desktop/, via publico, chave pela DM do dono.
   'test:acessopublico',
+  // Condições da Liz (30/11) para o acesso público: janela do pareamento, avisos ao dono, sobrecarga, IP sem falsificação, matriz de isolamento, chave que não reaparece e revogação dos aparelhos pareados pelo público.
+  'test:acessopublico-isolamento',
   // Yui Desktop: origem "programa" (outros programas usando a Yui como modelo, com persona, sem tocar o fio do app) e cumprimento só no começo da conversa.
   'test:desktopprograma',
   // Yui Desktop e app do celular (30/11): as conversas por conversa no servidor (X-Yui-Conversa, texto inteiro, trilha de ferramentas), a compactação automática a 80% e a manual, o corte de reserva, as rotas /v1/desktop/conversas, o pareamento do celular.

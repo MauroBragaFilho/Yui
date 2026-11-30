@@ -34,6 +34,7 @@ import { ORIGINS } from '../security/permissionMatrix.js';
 import { ROLES, POLICY_STATES } from '../permissions.js';
 import { aprovacoesDoDesktop, CANAL_DA_APROVACAO, RE_APROVA, RE_NEGA } from '../orquestracao/desktopAprovacao.js';
 import { respostaDoAcessoPublico } from '../api/acessoPublicoDm.js';
+import { chaveDoProcesso, janelaDoProcesso, redeMascarada } from '../api/acessoPublico.js';
 
 export const PREFIXO_ACESSO = 'ydk_a_';
 export const PREFIXO_RENOVACAO = 'ydk_r_';
@@ -94,10 +95,14 @@ const iso = (ms) => new Date(ms).toISOString();
  *   dono      () => userId do dono (padrão: YUI_OWNER_ID)
  *   audit     (evento, ctx, dados)
  *   motor     () => policyEngine
+ *   janela    a janela do pareamento público (padrão: a do processo)
+ *   impressaoAtual  () => impressão digital da chave do acesso público atual (padrão: a do processo)
  */
 export function criarAparelhos({
-  arquivo = null, env = process.env, agora = () => Date.now(), avisar = null, aprovacoes = null, dono = null, audit = auditoriaPadrao, motor = null,
+  arquivo = null, env = process.env, agora = () => Date.now(), avisar = null, aprovacoes = null, dono = null, audit = auditoriaPadrao, motor = null, janela = null, impressaoAtual = null,
 } = {}) {
+  const janelaPublica = () => janela ?? janelaDoProcesso(); // a janela do pareamento pela internet: fecha no primeiro pareamento concluído pelo público
+  const impressaoDaChave = () => (impressaoAtual ? impressaoAtual() : chaveDoProcesso().impressao());
   const caminho = () => arquivo ?? path.join(env.DATABASE_DIR || path.join(process.cwd(), 'database'), 'desktop-aparelhos.json');
   const am = () => aprovacoes?.() ?? getApprovalManager();
   const donoId = () => String((dono ? dono() : env.YUI_OWNER_ID) ?? '');
@@ -191,7 +196,7 @@ export function criarAparelhos({
   }
 
   /** POST /v1/desktop/parear. @returns {{ status, body, retryAfter? }} */
-  async function pedirPareamento({ corpo, origem = '?', via = null } = {}) {
+  async function pedirPareamento({ corpo, origem = '?', via = null, chaveImpressao = null } = {}) {
     limparPedidos();
     const c = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
     const nome = nomeDoAparelho(c.aparelho);
@@ -204,6 +209,7 @@ export function criarAparelhos({
     if (!codigo) return erroDesktop(503, 'muitas-requisicoes', MENSAGENS['muitas-requisicoes']);
     const id = crypto.randomUUID();
     const t = agora();
+    const ip0 = String(origem).replace(/^(?:fwd|pub):/, '').replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || 'desconhecida';
     let ticket;
     try {
       ticket = am().request({
@@ -211,10 +217,10 @@ export function criarAparelhos({
         origin: ORIGINS.REMOTE, sessionId: `desktop-pareamento:${id}`, canonicalTarget: id, summary: `Desktop: parear o aparelho ${nome}`,
       });
     } catch { return erroDesktop(503, 'muitas-requisicoes', MENSAGENS['muitas-requisicoes']); }
-    const pedido = { id, ticketId: ticket.id, codigo, nome, plataforma, segredoHash, criadoEm: t, expiraEm: t + PAREAMENTO_MS, entregue: false };
+    const pedido = { id, ticketId: ticket.id, codigo, nome, plataforma, segredoHash, criadoEm: t, expiraEm: t + PAREAMENTO_MS, entregue: false, ...(via === 'publico' ? { via, chaveImpressao: chaveImpressao ? String(chaveImpressao) : null, rede: redeMascarada(ip0) } : {}) };
     pedidos.set(id, pedido);
     porCodigo.set(codigo, id);
-    const ip = String(origem).replace(/^(?:fwd|pub):/, '').replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || 'desconhecida';
+    const ip = via === 'publico' ? redeMascarada(ip0) : ip0; // pela internet o aviso leva só a rede (189.40.x.x), nunca o IP inteiro
     const outros = pendentes() - 1;
     const texto = `O aparelho **${nome}** quer se conectar ao ${nomeDoApp(plataforma)}. Origem: ${ip}${via === 'publico' ? ' (pela internet, fora do Tailscale)' : ''} · plataforma: ${plataforma}. Código: ${codigoBonito(codigo)}. Se foi você, responda **sim ${codigo}** em até 5 minutos. Se não foi, ignore.${outros > 0 ? `
 ⚠️ Há ${outros + 1} pedidos de pareamento pendentes: confira o código no app antes de aprovar.` : ''}`;
@@ -252,6 +258,8 @@ export function criarAparelhos({
     if (status === STATUS.EXPIRED || (status === STATUS.PENDING && t >= p.expiraEm)) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
     if (status === STATUS.PENDING) return { status: 202, body: { estado: 'pendente', code: 'pareamento-pendente' } };
     if (status !== STATUS.APPROVED || t >= p.expiraEm + PAREAMENTO_MS) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
+    // Pedido feito pela internet: só vale com a MESMA chave do acesso público (se foi trocada ou revogada no meio, o pedido morre).
+    if (p.via === 'publico' && (!p.chaveImpressao || p.chaveImpressao !== impressaoDaChave())) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
     // Aprovado: cria o aparelho e entrega os tokens UMA vez (o pedido vira 410).
     const consumo = am().consume(p.ticketId, { action: ACAO_PAREAMENTO, params: { pedidoId: p.id } });
     if (!consumo.ok) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
@@ -260,11 +268,15 @@ export function criarAparelhos({
     limpar();
     let aparelhoId;
     do { aparelhoId = crypto.randomBytes(4).toString('hex'); } while (dados.aparelhos[aparelhoId]);
-    const aparelho = { id: aparelhoId, nome: p.nome, plataforma: p.plataforma, userId: donoId(), criadoEm: t, ultimoUsoEm: t, revogadoEm: null };
+    const aparelho = { id: aparelhoId, nome: p.nome, plataforma: p.plataforma, userId: donoId(), criadoEm: t, ultimoUsoEm: t, revogadoEm: null, ...(p.via === 'publico' ? { chavePublica: p.chaveImpressao } : {}) };
     dados.aparelhos[aparelhoId] = aparelho;
     const tokens = emitirTokens(aparelho);
     gravar();
-    auditar('desktop.parear.entregue', { aparelhoId, resultado: 'ok' });
+    auditar('desktop.parear.entregue', { aparelhoId, resultado: 'ok', ...(p.via === 'publico' ? { via: 'publico' } : {}) });
+    if (p.via === 'publico') {
+      janelaPublica().fechar(); // a janela vale para UM pareamento
+      Promise.resolve().then(() => avisarDono(`Acesso público: o aparelho **${aparelho.nome}** foi PAREADO pela internet (rede ${p.rede ?? 'sem-ip'}) às ${new Date(t).toISOString().slice(11, 16)} UTC. A janela do pareamento público foi fechada. Se não foi você: "revoga o aparelho ${aparelho.nome}".`)).catch(() => {});
+    }
     return { status: 200, body: { estado: 'aprovado', aparelhoId, ...tokens } };
   }
 
@@ -351,6 +363,19 @@ export function criarAparelhos({
     auditar('desktop.aparelho.revogado', { aparelhoId: a.id, resultado: motivo });
     return true;
   }
+  /** Revoga os aparelhos pareados PELO PÚBLICO com a chave de impressão `impressao` (troca ou revogação da chave). @returns {string[]} os nomes dos revogados */
+  function revogarPorChave(impressao, motivo = 'chave-do-acesso-publico') {
+    const alvo = String(impressao ?? '');
+    if (!alvo) return [];
+    const nomes = [];
+    for (const a of Object.values(dados.aparelhos)) {
+      if (a.revogadoEm || a.chavePublica !== alvo) continue;
+      revogarAparelho(a, motivo);
+      auditar('desktop.aparelho.revogado', { aparelhoId: a.id, resultado: motivo });
+      nomes.push(a.nome);
+    }
+    return nomes;
+  }
   /** O aparelho sai (POST /v1/desktop/sair). */
   function sair(aparelhoId) { return revogar(aparelhoId, 'sair'); }
 
@@ -406,14 +431,14 @@ export function criarAparelhos({
     return comando({ texto, origem: ORIGINS.DISCORD_DM });
   }
 
-  return { pedirPareamento, consultarPareamento, renovar, autenticarAparelho, sair, listar, revogar, comando, responder, decidirPareamento };
+  return { pedirPareamento, consultarPareamento, renovar, autenticarAparelho, sair, listar, revogar, revogarPorChave, comando, responder, decidirPareamento };
 }
 
 let compartilhado = null;
 /** O serviço único do processo que serve a Yui API; liga o gancho "sim 123456" / "meus aparelhos" ao responder da DM. */
 export function aparelhosDoDesktop() {
   compartilhado ??= criarAparelhos();
-  try { aprovacoesDoDesktop().registrarResposta(compartilhado.responder); aprovacoesDoDesktop().registrarResposta(respostaDoAcessoPublico().responder); } catch { /* sem aprovações: só a API funciona */ }
+  try { aprovacoesDoDesktop().registrarResposta(compartilhado.responder); aprovacoesDoDesktop().registrarResposta(respostaDoAcessoPublico().responder); respostaDoAcessoPublico().ligar({ revogarPorChave: (imp, motivo) => compartilhado.revogarPorChave(imp, motivo) }); } catch { /* sem aprovações: só a API funciona */ }
   return compartilhado;
 }
 export function resetAparelhosParaTestes() { compartilhado = null; }

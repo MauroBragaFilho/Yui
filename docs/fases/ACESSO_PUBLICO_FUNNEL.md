@@ -29,10 +29,10 @@ O Funnel é ligado no notebook com `tailscale funnel --bg --https=8443 http://12
 
 1. **Só caminhos que começam com `/v1/desktop/`.** O resto responde 404 `{error:{code:'rota-inexistente'}}`, sem outro detalhe.
 2. **A chave do app vem antes de tudo**, no cabeçalho `X-Yui-Chave-App`.
-   - A comparação é pelo SHA-256 da chave, com `crypto.timingSafeEqual`, contra o hash guardado em `<DATABASE_DIR>/acesso-publico.json`, no formato `{ "hash": "<hex>", "prefixo": "<4 primeiros caracteres>", "criadaEm": <ms> }`, gravado de forma atômica e com permissão restrita.
+   - A comparação é pelo SHA-256 da chave, com `crypto.timingSafeEqual`, contra o hash guardado em `<DATABASE_DIR>/acesso-publico.json`, no formato `{ "hash": "<hex>", "impressao": "<8 primeiros hex do hash>", "criadaEm": <ms>, "sal": "<hex>", "redes": ["<hash curto>", ...] }` (sem prefixo da chave: ver "Condições da Liz"), gravado de forma atômica e com permissão restrita.
    - Sem chave guardada: 503 `{error:{code:'acesso-publico-sem-chave'}}`.
    - Chave ausente ou errada: 401 `{error:{code:'chave-app-invalida'}}`.
-3. **Freio por IP real.** O IP real é o ÚLTIMO valor de `X-Forwarded-For`, como no `authFailKey` do `server.js`, porque quem conecta na 3945 é o próprio `tailscaled`.
+3. **Freio por IP real.** O IP real é o ÚNICO valor de `X-Forwarded-For` (o `tailscaled` SUBSTITUI o cabeçalho; ver "Condições da Liz", item 4), porque quem conecta na 3945 é o próprio `tailscaled`. Sem o cabeçalho, ou com valor inválido ou vários valores, o balde é `sem-ip`.
    - 10 chaves erradas em 15 min dão 429 a esse IP por 1 h, sem nem olhar a chave.
    - Há também um teto geral de 300 pedidos por minuto na porta pública: acima disso, 429.
 4. **Passou:** o pedido segue para o MESMO despacho que `/v1/desktop/*` já tem (pareamento, token de aparelho, chat, conversas, telas, autorizador), sem caminho novo de autenticação.
@@ -52,7 +52,7 @@ Só o dono, e só na DM:
   - junto vai o aviso "Digite esta chave no app do celular (Conta → Acesso fora de casa) e depois apague esta mensagem. Ela não aparece de novo.";
   - se já existe uma chave, pede confirmação ("sim, trocar"), e a nova invalida a antiga.
 - **"revoga a chave do acesso público"**: apaga o arquivo, e a porta passa a recusar tudo.
-- **"status do acesso público"**: diz se está ligado, o prefixo da chave, quando foi criada, a porta, e quantas recusas houve na última hora.
+- **"status do acesso público"**: diz se está ligado, a impressão digital da chave, quando foi criada, a porta, e quantas recusas houve na última hora.
 
 Siga o padrão das outras funções do dono pela DM (procure como "meus aparelhos do desktop" e "revoga o aparelho" são tratados em `src/core/desktop/aparelhos.js` e por onde eles entram no fluxo da DM). Pedido fora da DM ou de outra pessoa: a Yui não reconhece a frase, e ela segue o fluxo normal.
 
@@ -91,3 +91,47 @@ Funciona como hoje: o código chega na DM e o dono responde "sim CÓDIGO". O tex
 - **Criptografia:** o https termina no notebook. Nem o Tailscale nem a Cloudflare leem o tráfego.
 - **Fraqueza:** não há proteção contra enxurrada de acessos na frente (um notebook com 4 GB). O freio por IP e o teto geral ajudam; se acontecer, desligar o Funnel.
 - **Vazamento da chave:** revogar pela DM e gerar outra. Se vazar junto com o celular, revogar também o aparelho ("revoga o aparelho X").
+
+## 5. Condições da Liz (30/11)
+
+A Liz (revisora de segurança) só aceita o acesso público com as condições abaixo. Tudo continua **DESLIGADO** (`YUI_ACESSO_PUBLICO=off`). Testes: `npm run test:acessopublico` e `npm run test:acessopublico-isolamento`.
+
+### 5.1 Pareamento público só numa janela
+- Na DM, o dono manda "libera o pareamento público" (ou "abre o pareamento público", "abre a janela de pareamento"): abre uma janela de **10 minutos**. "fecha o pareamento público" fecha.
+- A janela fecha **sozinha no primeiro pareamento concluído pelo público** (quando os tokens do aparelho são entregues) e quando a chave é revogada. Ela vive só na memória: reiniciar o servidor também fecha.
+- "status do acesso público" mostra se a janela está aberta e até que horas (UTC).
+- Fora da janela, `POST /v1/desktop/parear` pela porta pública responde **403** `{"error":{"code":"pareamento-publico-fechado","message":"O pareamento pela internet está fechado. Na DM da Yui, mande: \"libera o pareamento público\"."}}`. A checagem vem depois da chave do app e antes de qualquer limite. O pareamento pelo Tailscale (porta 3939) não muda.
+
+### 5.2 Avisos ao dono pela DM (`avisarDono`)
+Cada aviso leva a hora (UTC) e o tipo do evento, nunca a chave nem o IP inteiro (só a rede mascarada, ex.: "189.40.x.x", ou o hash curto na auditoria).
+- **Aparelho pareado pelo público** (inclusive o texto do pedido de pareamento, que agora mostra só a rede).
+- **Rede nova com acesso bem-sucedido** (chave certa): o IP é agrupado em **/16 no IPv4** e **/32 no IPv6** (IPv4 dentro de IPv6 vale como IPv4). Só o hash (com sal) da rede fica em `acesso-publico.json`. No máximo **3 avisos por dia**; as redes novas além disso só contam no "status do acesso público" ("redes novas hoje").
+- **IP bloqueado por chaves erradas**: 1 aviso por hora no máximo.
+- **Chave gerada, trocada ou revogada** (com a impressão digital da chave e, na troca ou revogação, quantos aparelhos foram revogados).
+
+### 5.3 Proteção contra sobrecarga (só na porta pública)
+- No máximo **8 pedidos simultâneos**; o excedente leva **503** `{"error":{"code":"ocupado"}}`, sem fila.
+- Corpo de no máximo **2 MB**: **413** `corpo-grande` por `Content-Length` antes de ler e também durante a leitura (o pedido é cortado e a conexão cai). A API ainda tem o limite dela de 64 KB para JSON.
+- Prazos: `headersTimeout` 10 s, `requestTimeout` 125 s, `keepAliveTimeout` 5 s e `maxConnections` 64.
+- Limites por IP, só pela porta pública: pareamento **5 por hora**, renovação de token **30 por hora**, `chat/completions` **60 por 10 min** (429 com `Retry-After`).
+- A porta do Tailscale (3939) é outro servidor, com os contadores dela: encher a pública não a atrapalha (teste com as 8 vagas presas).
+
+### 5.4 IP de origem sem falsificação (o que o código do Tailscale mostra)
+Lido em [`ipn/ipnlocal/serve.go`](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go) (`addProxyForwardedHeaders` e `addTailscaleIdentityHeaders`):
+- O `tailscaled` faz `r.Out.Header.Set("X-Forwarded-For", <endereço de quem conectou>)`: **substitui** qualquer `X-Forwarded-For` que o cliente mande (não acrescenta). Para o tráfego do Funnel esse endereço é o do cliente da internet.
+- Para o Funnel ele também **apaga** os cabeçalhos `Tailscale-User-*`, `Tailscale-Funnel-Request` e `Tailscale-Headers-Info` que vierem do cliente e **põe `Tailscale-Funnel-Request: ?1`**. Esse cabeçalho só existe em pedidos do Funnel.
+- Ajuste feito: vale o **único** valor de `X-Forwarded-For` (e tem de ser um IP válido). Ausente, inválido ou com mais de um valor (algo que o `tailscaled` nunca manda; só um processo local faria) cai no balde **`sem-ip`**, com os mesmos freios, limites e avisos. Antes valia o último valor.
+- Decisão: não exigimos `Tailscale-Funnel-Request` (um processo local também poderia pôr o cabeçalho; quem protege é a porta escutar só em 127.0.0.1 e a chave do app).
+- Teste: um proxy de teste que imita esse comportamento (substitui o `X-Forwarded-For` e põe `Tailscale-Funnel-Request`); o cliente manda um `X-Forwarded-For` falso e o freio e os avisos usam o IP real.
+- O `authFailKey` da porta de sempre (`tailscale serve`, sem Funnel) não mudou.
+
+### 5.5 Isolamento da porta pública
+- O caminho cru só passa numa lista branca: `/v1/desktop/` + letras, números e `. _ ~ - /`; sem `//`, sem segmento `.` ou `..`, sem `%`, barra invertida, espaço ou `#`. `autorizar*`, `autorizacao*` e `aparelhos*` (qualquer sufixo, maiúsculas ou minúsculas) nunca passam. O resto é 404 `rota-inexistente`.
+- `tests/test-acesso-publico-isolamento.js` manda mais de 2000 pedidos crus por TCP (caminhos, escapes, unicode, formas absolutas, `?` e `#`, 8 métodos, mais CONNECT, cabeçalhos `Host`, `X-Original-URL`, `X-Rewrite-URL` e `Transfer-Encoding` com `Content-Length`) e prova, com um espião no despacho, que nenhum chega ao admin, ao guarda nem aos aparelhos.
+
+### 5.6 Princípios
+- **Revogar ou trocar a chave invalida na hora**, sem reiniciar (a chave é lida do arquivo a cada pedido), e **revoga os aparelhos pareados pelo público com ela**: o aparelho guarda a impressão digital da chave usada (`chavePublica`), a DM do dono recebe a lista dos revogados e um pedido de pareamento pendente da chave antiga deixa de valer (410). Aparelhos pareados pelo Tailscale ficam.
+- **A chave nunca reaparece**: o status mostra a **impressão digital** (8 primeiros hex do sha256 da chave), nunca o começo dela. O campo `prefixo` saiu do arquivo.
+- **Nenhum log, auditoria, métrica ou relatório recebe a chave** (teste varre terminal, auditoria, arquivos, logs e avisos depois do fluxo inteiro).
+- **Sem fallback**: chave ausente ou errada é 401 (503 sem chave guardada), mesmo com token de aparelho ou da API.
+- **A autonomia da Yui não muda**: o pedido público usa o mesmo despacho e o mesmo ctx do aparelho (só acrescenta `via: 'publico'`); não cria aprovações novas. A única novidade é a fronteira.

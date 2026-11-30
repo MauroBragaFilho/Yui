@@ -48,8 +48,11 @@ for (const canal of [process.stdout, process.stderr]) {
 async function abrir({ ligado = true, nome = crypto.randomBytes(3).toString('hex'), teto = undefined } = {}) {
   const dms = [];
   const vistos = []; // o que o despacho do desktop enxergou
+  const avisos = []; // os avisos da porta pública ao dono (rede nova, IP bloqueado)
   const aprov = createApprovalManager({ now: () => T, auditFn: () => {}, persistFile: null });
-  const apl = criarAparelhos({ arquivo: path.join(tmp, `ap-${nome}.json`), agora: () => T, avisar: async (t) => { dms.push(t); }, aprovacoes: () => aprov, dono: () => '111' });
+  const chave = AP.criarChaveDoAcessoPublico({ arquivo: path.join(tmp, `chave-${nome}.json`), agora: () => T });
+  const janela = AP.criarJanelaDePareamento({ agora: () => T });
+  const apl = criarAparelhos({ arquivo: path.join(tmp, `ap-${nome}.json`), agora: () => T, avisar: async (t) => { dms.push(t); }, aprovacoes: () => aprov, dono: () => '111', janela, impressaoAtual: () => chave.impressao() });
   const desktop = dk.criarAutorizadorDesktop({ env: ligado ? { YUI_DESKTOP: 'ativo' } : {}, raiz: 'D:/Projetos/Yui', gravar: () => {} });
   const hook = async ({ req, res, ctx, send, route }) => {
     if (route !== 'GET /v1/desktop/eco') return false;
@@ -59,17 +62,16 @@ async function abrir({ ligado = true, nome = crypto.randomBytes(3).toString('hex
   };
   const api = createApiServer({ tokens: parseTokens('token-do-dono-0123456789=111'), desktop, aparelhos: apl, rotasDoDesktop: hook, ownerId: '111' });
   await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const chave = AP.criarChaveDoAcessoPublico({ arquivo: path.join(tmp, `chave-${nome}.json`), agora: () => T });
   const freio = AP.criarFreioPublico({ agora: () => T, ...(teto ? { teto } : {}) });
   const env = { YUI_ACESSO_PUBLICO: ligado ? 'ativo' : 'off', YUI_ACESSO_PUBLICO_PORTA: '0' };
   const logs = [];
-  const pub = AP.iniciarAcessoPublico({ apiServer: api, env, chave, freio, agora: () => T, logger: { info: (m) => logs.push(m), error: (m) => logs.push(m), warn: (m) => logs.push(m) } });
+  const pub = AP.iniciarAcessoPublico({ apiServer: api, env, chave, freio, janela, avisar: async (t) => { avisos.push(t); }, agora: () => T, logger: { info: (m) => logs.push(m), error: (m) => logs.push(m), warn: (m) => logs.push(m) } });
   if (pub && !pub.listening) await new Promise((r) => pub.once('listening', r));
   const portaPub = pub ? pub.address().port : null;
   const baseApi = `http://127.0.0.1:${api.address().port}`;
   /** Pedido cru à porta pública (deixa mandar caminho sem normalização). */
   const bruto = (metodo, caminho, { chave: ch, ip = IP_A, corpo, cab = {} } = {}) => new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: portaPub, method: metodo, path: caminho, headers: { ...(ch !== undefined ? { 'X-Yui-Chave-App': ch } : {}), ...(ip ? { 'X-Forwarded-For': `9.9.9.9, ${ip}` } : {}), ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}), ...cab } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: portaPub, method: metodo, path: caminho, headers: { ...(ch !== undefined ? { 'X-Yui-Chave-App': ch } : {}), ...(ip ? { 'X-Forwarded-For': ip } : {}), ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}), ...cab } }, (res) => {
       let t = ''; res.on('data', (d) => { t += d; }); res.on('end', () => { let json = null; try { json = JSON.parse(t); } catch { /* */ } resolve({ status: res.statusCode, json, cab: res.headers }); });
     });
     req.on('error', reject);
@@ -77,6 +79,7 @@ async function abrir({ ligado = true, nome = crypto.randomBytes(3).toString('hex
     req.end();
   });
   const parear = async (caminhoDe, nomeDoAparelho = 'Celular do Braga') => {
+    janela.abrir(); // o pareamento pela internet só existe com a janela aberta (o dono abre pela DM)
     const segredo = crypto.randomBytes(32).toString('hex');
     const r = await caminhoDe('POST', '/v1/desktop/parear', { aparelho: nomeDoAparelho, plataforma: 'android', segredoHash: sha(Buffer.from(segredo, 'hex')) });
     assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -85,7 +88,7 @@ async function abrir({ ligado = true, nome = crypto.randomBytes(3).toString('hex
     return { segredo, pedidoId: r.json.pedidoId };
   };
   const fechar = async () => { api.closeAllConnections?.(); await new Promise((r) => api.close(r)); if (pub?.listening) await new Promise((r) => pub.close(r)); };
-  return { api, pub, portaPub, baseApi, chave, freio, bruto, parear, dms, vistos, apl, logs, fechar };
+  return { api, pub, portaPub, baseApi, chave, freio, janela, avisos, bruto, parear, dms, vistos, apl, logs, fechar };
 }
 /** Passou pela chave e pelo freio: quem respondeu foi o despacho da API (sem token de aparelho, 401 aparelho-nao-autorizado). */
 const passou = (r) => r.status === 401 && r.json?.error?.code === 'aparelho-nao-autorizado';
@@ -126,9 +129,11 @@ await test('a chave é guardada só como hash (arquivo restrito, formato do cont
   const arq = fs.readdirSync(tmp).find((f) => f.startsWith('chave-') && f.endsWith('.json'));
   const texto = fs.readFileSync(path.join(tmp, arq), 'utf8');
   const j = JSON.parse(texto);
-  assert.deepEqual(Object.keys(j).sort(), ['criadaEm', 'hash', 'prefixo']);
+  assert.deepEqual(Object.keys(j).sort(), ['criadaEm', 'hash', 'impressao', 'redes', 'sal']);
   assert.equal(j.hash, sha(CHAVE));
-  assert.equal(j.prefixo, CHAVE.slice(0, 4));
+  assert.equal(j.impressao, sha(CHAVE).slice(0, 8), 'a impressão digital (8 primeiros hex do sha256), nunca o começo da chave');
+  assert.ok(!('prefixo' in j));
+  assert.ok(!texto.includes(CHAVE.slice(0, 6)), 'nem o começo da chave');
   assert.ok(!texto.includes(CHAVE), 'a chave em texto nunca vai para o arquivo');
   assert.match(CHAVE, /^[A-Za-z0-9_-]{43}$/);
   if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(tmp, arq)).mode & 0o777, 0o600);
@@ -161,11 +166,20 @@ await test('10 erros dão 429 por 1 h ao IP (mesmo com a chave certa); outro IP 
   assert.ok(passou(await s.bruto('GET', '/v1/desktop/eco', { chave: CHAVE, ip: ruim })), 'passada 1 h, volta');
 });
 
-await test('o IP real é o ÚLTIMO valor de X-Forwarded-For (o primeiro o cliente forja)', async () => {
+await test('o IP é o ÚNICO valor de X-Forwarded-For (o tailscaled substitui); sem o cabeçalho, inválido ou com vários valores, o balde é "sem-ip"', async () => {
   const alvo = '192.0.2.88';
-  for (let i = 0; i < 10; i += 1) await s.bruto('GET', '/v1/desktop/eco', { chave: 'ruim', ip: alvo, cab: { 'X-Forwarded-For': `1.1.1.${i}, ${alvo}` } });
-  assert.equal((await s.bruto('GET', '/v1/desktop/eco', { chave: CHAVE, ip: alvo, cab: { 'X-Forwarded-For': `7.7.7.7, ${alvo}` } })).status, 429, 'forjar o primeiro valor não escapa do freio');
-  assert.ok(passou(await s.bruto('GET', '/v1/desktop/eco', { chave: CHAVE, ip: alvo, cab: { 'X-Forwarded-For': `${alvo}, 7.7.7.7` } })), 'o último é outro IP');
+  for (let i = 0; i < 10; i += 1) await s.bruto('GET', '/v1/desktop/eco', { chave: 'ruim', ip: alvo });
+  assert.equal((await s.bruto('GET', '/v1/desktop/eco', { chave: CHAVE, ip: alvo })).status, 429);
+  assert.ok(passou(await s.bruto('GET', '/v1/desktop/eco', { chave: CHAVE, ip: '192.0.2.89' })), 'outro IP');
+  assert.equal(AP.ipDoPedido({ headers: {} }), 'sem-ip');
+  assert.equal(AP.ipDoPedido({ headers: { 'x-forwarded-for': '1.1.1.1, 2.2.2.2' } }), 'sem-ip', 'vários valores nunca vêm do tailscaled');
+  assert.equal(AP.ipDoPedido({ headers: { 'x-forwarded-for': 'não é ip' } }), 'sem-ip');
+  assert.equal(AP.ipDoPedido({ headers: { 'x-forwarded-for': '2001:DB8::1' } }), '2001:db8::1');
+  assert.equal(AP.redeDoIp('189.40.12.9'), '189.40');
+  assert.equal(AP.redeDoIp('::ffff:189.40.12.9'), '189.40');
+  assert.equal(AP.redeDoIp('2001:db8:aaaa:1::7'), '2001:0db8');
+  assert.equal(AP.redeMascarada('189.40.12.9'), '189.40.x.x');
+  assert.equal(AP.redeMascarada('2001:db8:aaaa:1::7'), '2001:db8:x');
 });
 
 await test('teto geral: acima de 300 pedidos por minuto, 429 (e a janela passa)', async () => {
@@ -200,7 +214,8 @@ await test('com a chave certa: o pareamento passa, o texto da DM diz "(pela inte
   par = await s.parear(async (m, c, corpo) => pub(m, c, corpo));
   assert.equal(s.dms.length, 1);
   assert.ok(s.dms[0].includes('(pela internet, fora do Tailscale)'), s.dms[0]);
-  assert.ok(s.dms[0].includes(`Origem: ${IP_A}`), 'o IP real, sem prefixo');
+  assert.ok(s.dms[0].includes('Origem: 203.0.x.x'), 'pela internet a DM leva só a rede mascarada');
+  assert.ok(!s.dms[0].includes(IP_A), 'nunca o IP inteiro');
   const pedido = linhasDaAuditoria().filter((l) => l.event === 'desktop.parear.pedido' && l.resultado === 'ok');
   assert.equal(pedido.at(-1).via, 'publico');
 });
@@ -332,7 +347,8 @@ await test('DM do dono: gera (a chave aparece uma vez, com o aviso), com confirm
   // status (nunca mostra a chave)
   const st = dono('status do acesso público');
   assert.equal(st.handled, true);
-  assert.ok(st.text.includes(`começa com "${k2.slice(0, 4)}"`) && st.text.includes('Recusas na última hora:') && st.text.includes('Porta'), st.text);
+  assert.ok(st.text.includes(`impressão ${sha(k2).slice(0, 8)}`) && st.text.includes('Recusas na última hora:') && st.text.includes('Porta'), st.text);
+  assert.ok(!st.text.includes(k2.slice(0, 6)), 'o começo da chave nunca aparece');
   assert.ok(!st.text.includes(k2));
   // revoga
   const rv = dono('revoga a chave do acesso público');
