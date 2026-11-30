@@ -2,8 +2,16 @@
 // O token de acesso nunca vai para o disco. Nada disso passa por AsyncStorage nem por log.
 import * as SecureStore from 'expo-secure-store';
 import { lerCredencial, type CofreDeAparelho } from './conexaoLogic.ts';
+import { ITEM_DA_CREDENCIAL, type ItemSeguro } from './caminhoLogic.ts';
 
-export const CHAVE_DO_APARELHO = 'yui.aparelho.v1';
+export const CHAVE_DO_APARELHO = ITEM_DA_CREDENCIAL;
+
+/** O SecureStore como item seguro (usado pelo cofre da chave do acesso fora de casa, que é um item À PARTE da credencial). */
+export const itemSeguro: ItemSeguro = {
+  ler: (nome) => SecureStore.getItemAsync(nome),
+  gravar: (nome, valor) => SecureStore.setItemAsync(nome, valor),
+  apagar: (nome) => SecureStore.deleteItemAsync(nome),
+};
 
 export function criarCofreSeguro(): CofreDeAparelho {
   return {
