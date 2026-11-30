@@ -29,6 +29,9 @@ const { criarRespostaAcessoPublico } = await import('../src/core/api/acessoPubli
 const dk = await import('../src/core/orquestracao/desktopAutorizar.js');
 const { criarAparelhos } = await import('../src/core/desktop/aparelhos.js');
 const { createApprovalManager } = await import('../src/core/security/approvalManager.js');
+// Rota só dos testes (o hook rotasDoDesktop responde a ela): entra na tabela pública SÓ aqui; a tabela de produção (AP.ROTAS_PUBLICAS) não a tem.
+const ECO = AP.criarRotaPublica('GET', '/v1/desktop/eco');
+const ROTAS_DO_TESTE = [...AP.ROTAS_PUBLICAS, ECO];
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed += 1; console.log(`  ok   ${name}`); };
@@ -46,6 +49,7 @@ for (const canal of [process.stdout, process.stderr]) {
   const original = canal.write.bind(canal);
   canal.write = (chunk, ...resto) => { saida += String(chunk); return original(chunk, ...resto); };
 }
+let FALHAR_AVISO = false; // o teste liga para simular a DM fora do ar
 const logsDoServidor = [];
 const logger = { info: (m) => logsDoServidor.push(String(m)), error: (m) => logsDoServidor.push(String(m)), warn: (m) => logsDoServidor.push(String(m)) };
 const todasAsChaves = []; // toda chave gerada neste teste (nunca pode aparecer em lugar nenhum fora da resposta da DM)
@@ -90,7 +94,7 @@ const requisitar = (porta, { metodo = 'GET', caminho = '/v1/desktop/eco', cab = 
 });
 
 /** Servidor da porta pública com uma API de mentira (responde 200 {ok:true} a quem passa). `espiao` guarda o que chegou ao despacho. */
-async function abrirFalso({ teto, maxCorpo, apiHandler = null, maxSimultaneos } = {}) {
+async function abrirFalso({ teto, maxCorpo, apiHandler = null, maxSimultaneos, rotas = ROTAS_DO_TESTE } = {}) {
   const espiao = [];
   const api = new EventEmitter();
   api.on('request', (req, res) => {
@@ -105,7 +109,7 @@ async function abrirFalso({ teto, maxCorpo, apiHandler = null, maxSimultaneos } 
   const freio = AP.criarFreioPublico({ agora: () => T, ...(teto ? { teto } : {}) });
   const janela = AP.criarJanelaDePareamento({ agora: () => T });
   const avisos = [];
-  const pub = AP.criarServidorPublico({ apiServer: api, chave, freio, janela, agora: () => T, avisar: async (t) => { avisos.push(t); }, audit: () => {}, ...(maxCorpo ? { maxCorpo } : {}), ...(maxSimultaneos ? { maxSimultaneos } : {}) });
+  const pub = AP.criarServidorPublico({ apiServer: api, chave, freio, janela, rotas, agora: () => T, avisar: async (t) => { avisos.push(t); }, audit: () => {}, ...(maxCorpo ? { maxCorpo } : {}), ...(maxSimultaneos ? { maxSimultaneos } : {}) });
   await escutar(pub);
   const porta = pub.address().port;
   const ped = (metodo, caminho, { ip = '203.0.113.7', cab = {}, corpo, chv = CHAVE } = {}) => requisitar(porta, { metodo, caminho, corpo, cab: { ...(chv ? { 'X-Yui-Chave-App': chv } : {}), ...(ip ? { 'X-Forwarded-For': ip } : {}), ...cab } });
@@ -119,7 +123,7 @@ async function abrirReal({ ligar = true } = {}) {
   const aprov = createApprovalManager({ now: () => T, auditFn: () => {}, persistFile: null });
   const chave = AP.criarChaveDoAcessoPublico({ arquivo: path.join(tmp, `chave-${nome}.json`), agora: () => T });
   const janela = AP.criarJanelaDePareamento({ agora: () => T });
-  const apl = criarAparelhos({ arquivo: path.join(tmp, `ap-${nome}.json`), agora: () => T, avisar: async (t) => { dms.push(t); }, aprovacoes: () => aprov, dono: () => '111', janela, impressaoAtual: () => chave.impressao() });
+  const apl = criarAparelhos({ arquivo: path.join(tmp, `ap-${nome}.json`), agora: () => T, avisar: async (t) => { if (FALHAR_AVISO) return false; dms.push(t); }, aprovacoes: () => aprov, dono: () => '111', janela, impressaoAtual: () => chave.impressao() });
   const espiaoAparelhos = { listar: 0, revogar: 0, comando: 0 };
   for (const k of Object.keys(espiaoAparelhos)) { const o = apl[k]; apl[k] = (...a) => { espiaoAparelhos[k] += 1; return o(...a); }; }
   const desktop = dk.criarAutorizadorDesktop({ env: { YUI_DESKTOP: 'ativo' }, raiz: 'D:/Projetos/Yui', gravar: () => {} });
@@ -141,7 +145,7 @@ async function abrirReal({ ligar = true } = {}) {
   const dm = criarRespostaAcessoPublico({ chave, env: { YUI_ACESSO_PUBLICO: 'ativo' }, agora: () => T, janela, avisar: async (t) => { avisosPublico.push(t); }, revogarPorChave: (i, m) => apl.revogarPorChave(i, m) });
   const dono = (texto) => { const r = dm.responder({ texto, canal: 'discord_dm', ehDono: true }); respostasDM.push(r.text ?? ''); return r; };
   const freio = AP.criarFreioPublico({ agora: () => T, teto: 10_000_000 }); // o teto geral não pode mascarar o que a matriz quer provar (o 404 do caminho)
-  const pub = ligar ? AP.iniciarAcessoPublico({ apiServer: api, env: { YUI_ACESSO_PUBLICO: 'ativo', YUI_ACESSO_PUBLICO_PORTA: '0' }, chave, freio, janela, agora: () => T, avisar: async (t) => { avisosPublico.push(t); }, logger }) : null;
+  const pub = ligar ? AP.iniciarAcessoPublico({ apiServer: api, env: { YUI_ACESSO_PUBLICO: 'ativo', YUI_ACESSO_PUBLICO_PORTA: '0' }, chave, freio, janela, rotas: ROTAS_DO_TESTE, agora: () => T, avisar: async (t) => { avisosPublico.push(t); }, logger }) : null;
   if (pub && !pub.listening) await new Promise((r) => pub.once('listening', r));
   const portaPub = pub?.address().port;
   const baseApi = `http://127.0.0.1:${api.address().port}`;
@@ -441,7 +445,7 @@ await test('limites próprios por IP na porta pública: pareamento 5 por hora, r
   T += 51 * MIN;
   assert.equal((await s.ped('POST', '/v1/desktop/token', { ip: '203.0.113.12', corpo, cab })).status, 200);
   // GET não conta como pareamento nem como renovação
-  for (let i = 0; i < 8; i += 1) assert.equal((await s.ped('GET', '/v1/desktop/parear/abc', { ip: '203.0.113.14' })).status, 200);
+  for (let i = 0; i < 8; i += 1) assert.equal((await s.ped('GET', '/v1/desktop/parear/00000000-0000-4000-8000-000000000000', { ip: '203.0.113.14' })).status, 200);
   await s.fechar();
 });
 
@@ -570,7 +574,7 @@ await test('matriz de caminhos: nada de admin, guarda, aparelhos, health ou raiz
 await test('matriz de métodos nas rotas permitidas: chegam só ao despacho do aparelho (que exige o token do aparelho); nas proibidas, 404', async () => {
   real.despachados.length = 0;
   for (const metodo of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'TRACE', 'HEAD']) {
-    for (const alvo of ['/v1/desktop/eco', '/v1/desktop/conversas', '/v1/desktop/chat/completions', '/v1/desktop/parear/abc', '/v1/desktop/eco?/../admin', '/v1/desktop/eco?x=%2e%2e%2fadmin']) {
+    for (const alvo of ['/v1/desktop/eco', '/v1/desktop/conversas', '/v1/desktop/chat/completions', '/v1/desktop/parear/00000000-0000-4000-8000-000000000000', '/v1/desktop/eco?/../admin', '/v1/desktop/eco?x=%2e%2e%2fadmin']) {
       const antes = real.despachados.length;
       const r = await pedidoCru(metodo, alvo, ['Content-Type: application/json', 'Content-Length: 0']);
       if (r.status === 0) continue;
@@ -750,6 +754,269 @@ await test('a falha da autenticação pública não tem fallback: sem chave guar
   s.chave.revogar();
   for (const chv of [K, null]) assert.equal((await s.publico(chv)('GET', '/v1/desktop/eco', undefined, tok)).status, 503);
   assert.equal(s.vistos.length, 0);
+  await s.fechar();
+});
+
+// ═══ 8. Ajustes finais da Liz: lista POSITIVA de rotas públicas ═══
+// Toda rota que o despacho de /v1/desktop/ conhece (rotas.js, server.js e painelApi.js), com um caminho de exemplo no formato exato dos ids.
+// 'pub' = a tabela pública deve deixá-la passar (no método dado). O teste de sincronia lê o código e exige que cada "família" de rota esteja aqui.
+const UUID = '00000000-0000-4000-8000-000000000000';
+const CONVERSA = 'a1b2c3d4e5f6a7b8';
+const CONHECIDAS = [
+  { m: 'POST', c: '/v1/desktop/parear', pub: true },
+  { m: 'GET', c: '/v1/desktop/parear/' + UUID, pub: true },
+  { m: 'POST', c: '/v1/desktop/token', pub: true },
+  { m: 'POST', c: '/v1/desktop/sair', pub: true },
+  { m: 'GET', c: '/v1/desktop/models', pub: true },
+  { m: 'POST', c: '/v1/desktop/chat/completions', pub: true },
+  { m: 'GET', c: '/v1/desktop/resumo', pub: true },
+  { m: 'GET', c: '/v1/desktop/aprovacoes', pub: true },
+  { m: 'POST', c: '/v1/desktop/aprovacoes/abc123/recusar', pub: true },
+  { m: 'GET', c: '/v1/desktop/lembretes', pub: true },
+  { m: 'POST', c: '/v1/desktop/lembretes', pub: true },
+  { m: 'DELETE', c: '/v1/desktop/lembretes/12', pub: true },
+  { m: 'POST', c: '/v1/desktop/lembretes/12/adiar', pub: true },
+  { m: 'GET', c: '/v1/desktop/memoria', pub: true },
+  { m: 'DELETE', c: '/v1/desktop/memoria/5', pub: true },
+  { m: 'GET', c: '/v1/desktop/conversas', pub: true },
+  { m: 'GET', c: '/v1/desktop/conversas/' + CONVERSA, pub: true },
+  { m: 'DELETE', c: '/v1/desktop/conversas/' + CONVERSA, pub: true },
+  // fora de propósito: guarda, dono, painel, o que não existe e o que ainda vai existir
+  { m: 'POST', c: '/v1/desktop/autorizar', pub: false },
+  { m: 'GET', c: '/v1/desktop/autorizacao/' + UUID, pub: false },
+  { m: 'GET', c: '/v1/desktop/aparelhos', pub: false },
+  { m: 'DELETE', c: '/v1/desktop/aparelhos/abc123', pub: false },
+  { m: 'GET', c: '/v1/desktop/painel/health', pub: false },
+  { m: 'GET', c: '/v1/desktop/painel/admin/overview', pub: false },
+  { m: 'POST', c: '/v1/desktop/painel/admin/guilds/123/automod', pub: false },
+  { m: 'DELETE', c: '/v1/desktop/painel/memory', pub: false },
+  { m: 'POST', c: '/v1/desktop/aprovacoes/abc123/aprovar', pub: false },
+  { m: 'GET', c: '/v1/desktop/novidade-que-ainda-nao-esta-na-tabela', pub: false }, // rota nova: não fica pública sozinha
+  { m: 'POST', c: '/v1/desktop/lembretes/12/apagar-tudo', pub: false },
+];
+const METODOS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']; // HEAD vai por TCP cru (o cliente do Node reseta a conexão num HEAD com corpo de erro)
+
+await test('tabela pública: o conteúdo exato (método + padrão); fora do que os apps usam não entra', () => {
+  const lista = AP.ROTAS_PUBLICAS.map((r) => r.metodo + ' ' + r.padrao);
+  assert.deepEqual(lista, [
+    'POST /v1/desktop/parear', 'GET /v1/desktop/parear/:id', 'POST /v1/desktop/token', 'POST /v1/desktop/sair',
+    'GET /v1/desktop/models', 'POST /v1/desktop/chat/completions', 'GET /v1/desktop/resumo',
+    'GET /v1/desktop/aprovacoes', 'POST /v1/desktop/aprovacoes/:id/recusar',
+    'GET /v1/desktop/lembretes', 'POST /v1/desktop/lembretes', 'DELETE /v1/desktop/lembretes/:id', 'POST /v1/desktop/lembretes/:id/adiar',
+    'GET /v1/desktop/memoria', 'DELETE /v1/desktop/memoria/:id',
+    'GET /v1/desktop/conversas', 'GET /v1/desktop/conversas/:id', 'DELETE /v1/desktop/conversas/:id',
+  ]);
+  assert.ok(Object.isFrozen(AP.ROTAS_PUBLICAS));
+  assert.ok(!lista.some((l) => /painel|autoriza|aparelhos|eco/.test(l)));
+});
+
+await test('ids nos formatos exatos de cada rota: id fora do formato é 404 (conversa 12 a 32 hex minúsculos, lembrete e memória só dígitos, pedido uuid)', () => {
+  const ok = (m, c) => AP.rotaPublica(m, c);
+  assert.equal(ok('GET', '/v1/desktop/conversas/a1b2c3d4e5f6'), true);
+  assert.equal(ok('GET', '/v1/desktop/conversas/' + 'a'.repeat(32)), true);
+  for (const ruim of ['a1b2c3d4e5f', 'a'.repeat(33), 'A1B2C3D4E5F6A7B8', 'g1b2c3d4e5f6a7b8', 'a1b2c3d4e5f6/x', '..']) assert.equal(ok('GET', '/v1/desktop/conversas/' + ruim), false, ruim);
+  assert.equal(ok('DELETE', '/v1/desktop/lembretes/123456789'), true);
+  for (const ruim of ['1234567890', 'abc', '1a', '-1', '1.5']) { assert.equal(ok('DELETE', '/v1/desktop/lembretes/' + ruim), false, ruim); assert.equal(ok('DELETE', '/v1/desktop/memoria/' + ruim), false, ruim); }
+  assert.equal(ok('GET', '/v1/desktop/parear/abc'), false);
+  assert.equal(ok('GET', '/v1/desktop/parear/' + UUID), true);
+  assert.equal(ok('POST', '/v1/desktop/aprovacoes/abcde/recusar'), false, 'menos de 6');
+  assert.equal(ok('POST', '/v1/desktop/aprovacoes/abcdef/recusar'), true);
+  assert.equal(ok('POST', '/v1/desktop/aprovacoes/xyzxyz/recusar'), false);
+  assert.equal(ok('GET', '/v1/desktop/resumo/'), false, 'barra final não existe');
+  assert.equal(ok('GET', '/v1/desktop/memoria?busca=x'), true, 'a busca não conta');
+});
+
+await test('percorre TODAS as rotas conhecidas do despacho de /v1/desktop/ em todos os métodos pela porta pública: só as da tabela chegam ao despacho; o resto é 404 rota-inexistente', async () => {
+  const s = await abrirFalso({ teto: 10_000_000, rotas: AP.ROTAS_PUBLICAS });
+  s.janela.abrir(24 * 60 * MIN);
+  let i = 0;
+  const esperados = [];
+  for (const r of CONHECIDAS) {
+    for (const m of METODOS) {
+      i += 1;
+      const ip = '198.51.' + (i >> 8) + '.' + ((i & 255) || 1);
+      const deve = CONHECIDAS.some((x) => x.pub && x.c === r.c && x.m === m);
+      const antes = s.espiao.length;
+      let resp; try { resp = m === 'HEAD' ? await cru(s.porta, ['HEAD ' + r.c + ' HTTP/1.1', 'Host: x', 'X-Yui-Chave-App: ' + s.CHAVE, 'X-Forwarded-For: ' + ip, 'Connection: close']) : await s.ped(m, r.c + (m === 'GET' ? '?limite=3' : ''), { ip, cab: { Connection: 'close' }, ...(m === 'POST' || m === 'DELETE' || m === 'PUT' || m === 'PATCH' ? { corpo: '{}', cab: { 'Content-Type': 'application/json', Connection: 'close' } } : {}) }); } catch (e) { throw new Error(m + ' ' + r.c + ': ' + e.message); }
+      if (deve) {
+        if (!esperados.includes(m + ' ' + r.c)) esperados.push(m + ' ' + r.c);
+        assert.equal(resp.status, 200, m + ' ' + r.c);
+        assert.equal(s.espiao.length, antes + 1, m + ' ' + r.c + ' devia chegar ao despacho');
+      } else {
+        assert.equal(resp.status, 404, m + ' ' + r.c);
+        if (m !== 'HEAD') assert.deepEqual(resp.json, { error: { code: 'rota-inexistente' } }, m + ' ' + r.c);
+        assert.equal(s.espiao.length, antes, m + ' ' + r.c + ' NÃO podia chegar ao despacho');
+      }
+    }
+  }
+  assert.equal(esperados.length, AP.ROTAS_PUBLICAS.length, 'cada item da tabela foi exercitado uma vez, com o método certo');
+  // (cada rota pública foi chamada uma vez por entrada; GET e POST do mesmo caminho contam separado)
+  // a rota nova não vira pública sozinha, nem com um despacho que passe a conhecê-la: a tabela é quem decide
+  assert.equal(AP.rotaPublica('GET', '/v1/desktop/novidade-que-ainda-nao-esta-na-tabela'), false);
+  const comNova = AP.criarRotaPublica('GET', '/v1/desktop/novidade-que-ainda-nao-esta-na-tabela');
+  assert.equal(AP.rotaPublica('GET', '/v1/desktop/novidade-que-ainda-nao-esta-na-tabela', [...AP.ROTAS_PUBLICAS, comNova]), true, 'só entrando na tabela');
+  await s.fechar();
+});
+
+await test('sincronia: toda família de rota que o rotas.js, o server.js e o painelApi.js conhecem em /v1/desktop/ está na lista do teste (rota nova sem decisão quebra aqui)', () => {
+  const lerCodigo = (f) => fs.readFileSync(path.join(raiz, f), 'utf8').replace(/\r\n/g, '\n').replace(/^\s*\/\/.*$/gm, '').replace(/(\s)\/\/\s.*$/gm, '$1');
+  const achadas = new Set();
+  for (const f of ['src/core/desktop/rotas.js', 'src/core/api/server.js', 'src/core/desktop/painelApi.js']) {
+    const codigo = lerCodigo(f);
+    for (const m of codigo.matchAll(/\\?\/v1\\?\/desktop\\?\/([a-z]+(?:\\?\/completions)?)/g)) achadas.add(m[1].replace(/\\/g, ''));
+    for (const m of codigo.matchAll(/\/v1\/desktop\/\(([a-z|\\/]+)\)/g)) for (const x of m[1].split('|')) achadas.add(x.replace(/\\/g, ''));
+    for (const m of codigo.matchAll(/PREFIXO_PAINEL = '\/v1\/desktop\/([a-z]+)'/g)) achadas.add(m[1]);
+  }
+  const conhecidas = new Set(CONHECIDAS.map((r) => /^\/v1\/desktop\/([a-z]+(?:\/completions)?)/.exec(r.c)[1]));
+  conhecidas.delete('novidade'); // a rota que ainda não existe no código
+  const semDecisao = [...achadas].filter((x) => !conhecidas.has(x));
+  assert.deepEqual(semDecisao, [], 'rota nova no despacho sem entrada na lista do teste (decida: pública ou não): ' + semDecisao.join(', '));
+  const velhas = [...conhecidas].filter((x) => !achadas.has(x));
+  assert.deepEqual(velhas, [], 'a lista do teste tem rota que o código não conhece mais: ' + velhas.join(', '));
+  // e cada rota da tabela pública tem a família dentro das conhecidas (nada na tabela que o despacho desconheça)
+  for (const r of AP.ROTAS_PUBLICAS) assert.ok(conhecidas.has(/^\/v1\/desktop\/([a-z]+(?:\/completions)?)/.exec(r.padrao)[1]), r.padrao);
+});
+
+await test('a porta do painel (/v1/desktop/painel/*), o autorizador e os aparelhos do dono nunca passam pela porta pública, com a chave certa, em qualquer método e caixa', async () => {
+  const s = await abrirFalso({ teto: 10_000_000, rotas: AP.ROTAS_PUBLICAS });
+  let i = 0;
+  const antes = s.espiao.length;
+  for (const base of ['/v1/desktop/painel', '/v1/desktop/painel/', '/v1/desktop/painel/health', '/v1/desktop/painel/admin/overview', '/v1/desktop/PAINEL/health', '/v1/desktop/autorizar', '/v1/desktop/autorizacao/' + UUID, '/v1/desktop/aparelhos', '/v1/desktop/aparelhos/abc123', '/v1/desktop/Aparelhos']) {
+    for (const m of ['GET', 'POST', 'PUT', 'DELETE']) {
+      i += 1;
+      const r = await s.ped(m, base, { ip: '198.51.100.' + (i % 250 + 1) });
+      assert.equal(r.status, 404, m + ' ' + base);
+    }
+  }
+  assert.equal(s.espiao.length, antes);
+  await s.fechar();
+});
+
+// ═══ 9. Ajustes finais da Liz: a janela do pareamento é de USO ÚNICO e a reserva é atômica ═══
+const corpoDePareamento = (nome) => { const segredo = crypto.randomBytes(32).toString('hex'); return { segredo, corpo: { aparelho: nome, plataforma: 'android', segredoHash: sha(Buffer.from(segredo, 'hex')) } }; };
+const EM_USO = { error: { code: 'pareamento-publico-em-uso', message: 'Já existe um pareamento pela internet em andamento. Termine ou espere ele vencer.' } };
+
+await test('dois pedidos SIMULTÂNEOS (Promise.all) pela porta pública: só um é aceito, o outro leva 409; concluído, a janela fecha e um terceiro leva 403', async () => {
+  const s = await abrirReal();
+  const K = s.gerar();
+  s.dono('libera o pareamento público');
+  const a = corpoDePareamento('Celular A');
+  const b = corpoDePareamento('Celular B');
+  const [ra, rb] = await Promise.all([s.publico(K, '189.40.7.1')('POST', '/v1/desktop/parear', a.corpo), s.publico(K, '189.40.7.2')('POST', '/v1/desktop/parear', b.corpo)]);
+  const status = [ra.status, rb.status].sort();
+  assert.deepEqual(status, [200, 409], JSON.stringify([ra.json, rb.json]));
+  const [ganhou, perdeu, g] = ra.status === 200 ? [ra, rb, a] : [rb, ra, b];
+  assert.deepEqual(perdeu.json, EM_USO);
+  assert.equal(s.dms.filter((t) => t.includes('quer se conectar')).length, 1, 'só um aviso de pedido foi ao dono');
+  assert.equal(s.janela.aberta(), true, 'enquanto reservada a janela segue aberta');
+  // com a reserva em curso, mais um pedido também leva 409 (e 409 não é 403)
+  assert.deepEqual((await s.publico(K, '189.40.7.3')('POST', '/v1/desktop/parear', corpoDePareamento('Celular C').corpo)).json, EM_USO);
+  // o dono aprova e o aparelho recebe os tokens: a janela fecha
+  assert.equal(s.apl.responder({ texto: 'sim ' + ganhou.json.codigo.replace('-', ''), canal: 'discord_dm', ehDono: true }).handled, true);
+  const entrega = await s.publico(K, '189.40.7.1')('GET', '/v1/desktop/parear/' + ganhou.json.pedidoId, undefined, { 'X-Yui-Segredo': g.segredo });
+  assert.equal(entrega.status, 200);
+  assert.ok(entrega.json.acesso && entrega.json.renovacao);
+  assert.equal(s.janela.aberta(), false, 'o pareamento reservado concluído FECHA a janela');
+  const terceiro = await s.publico(K, '189.40.7.4')('POST', '/v1/desktop/parear', corpoDePareamento('Celular D').corpo);
+  assert.equal(terceiro.status, 403);
+  assert.equal(terceiro.json.error.code, 'pareamento-publico-fechado');
+  assert.equal(s.dms.filter((t) => t.includes('quer se conectar')).length, 1);
+  // o Tailscale não depende da janela nem da reserva
+  assert.equal((await s.privado('POST', '/v1/desktop/parear', corpoDePareamento('Notebook').corpo)).status, 200);
+  await s.fechar();
+});
+
+await test('rajada de pedidos simultâneos (Promise.all de 6): exatamente um aceito, os outros 409', async () => {
+  const s = await abrirReal();
+  const K = s.gerar();
+  s.dono('libera o pareamento público');
+  const rs = await Promise.all(Array.from({ length: 6 }, (_, n) => s.publico(K, '189.40.8.' + (n + 1))('POST', '/v1/desktop/parear', corpoDePareamento('Celular ' + n).corpo)));
+  assert.equal(rs.filter((r) => r.status === 200).length, 1);
+  assert.equal(rs.filter((r) => r.status === 409).length, 5);
+  assert.equal(s.dms.filter((t) => t.includes('quer se conectar')).length, 1);
+  await s.fechar();
+});
+
+await test('recusado na DM: a reserva é liberada e o próximo pedido é aceito dentro da mesma janela (que continua aberta)', async () => {
+  const s = await abrirReal();
+  const K = s.gerar();
+  s.dono('libera o pareamento público');
+  const ate = s.janela.ate();
+  const a = corpoDePareamento('Celular A');
+  const r1 = await s.publico(K, '189.40.9.1')('POST', '/v1/desktop/parear', a.corpo);
+  assert.equal(r1.status, 200);
+  assert.equal((await s.publico(K, '189.40.9.2')('POST', '/v1/desktop/parear', corpoDePareamento('Celular B').corpo)).status, 409);
+  assert.equal(s.apl.responder({ texto: 'nao ' + r1.json.codigo.replace('-', ''), canal: 'discord_dm', ehDono: true }).decisao, 'negada');
+  assert.equal(s.janela.aberta(), true);
+  assert.equal(s.janela.ate(), ate, 'a janela segue até o fim dos 10 minutos');
+  assert.equal((await s.publico(K, '189.40.9.1')('GET', '/v1/desktop/parear/' + r1.json.pedidoId, undefined, { 'X-Yui-Segredo': a.segredo })).status, 403);
+  const r2 = await s.publico(K, '189.40.9.2')('POST', '/v1/desktop/parear', corpoDePareamento('Celular B').corpo);
+  assert.equal(r2.status, 200, JSON.stringify(r2.json));
+  await s.fechar();
+});
+
+await test('vencido sem resposta: a reserva é liberada e a janela segue aberta até os 10 minutos; falha no aviso ao dono também libera', async () => {
+  const s = await abrirReal();
+  const K = s.gerar();
+  s.dono('libera o pareamento público');
+  const a = corpoDePareamento('Celular A');
+  const r1 = await s.publico(K, '189.40.10.1')('POST', '/v1/desktop/parear', a.corpo);
+  assert.equal(r1.status, 200);
+  T += 4 * MIN;
+  assert.equal((await s.publico(K, '189.40.10.2')('POST', '/v1/desktop/parear', corpoDePareamento('Celular B').corpo)).status, 409, 'ainda dentro dos 5 minutos do pedido');
+  T += 1.5 * MIN; // 5,5 min: o pedido venceu (5 min); a janela (10 min) ainda está aberta
+  assert.equal(s.janela.aberta(), true);
+  assert.equal((await s.publico(K, '189.40.10.1')('GET', '/v1/desktop/parear/' + r1.json.pedidoId, undefined, { 'X-Yui-Segredo': a.segredo })).status, 410);
+  const r2 = await s.publico(K, '189.40.10.2')('POST', '/v1/desktop/parear', corpoDePareamento('Celular B').corpo);
+  assert.equal(r2.status, 200, JSON.stringify(r2.json));
+  await s.fechar();
+  // falha ao avisar o dono: 503 e a reserva volta
+  const f = await abrirReal();
+  const K2 = f.gerar();
+  f.dono('libera o pareamento público');
+  FALHAR_AVISO = true;
+  const semAviso = await f.publico(K2, '189.40.10.3')('POST', '/v1/desktop/parear', corpoDePareamento('Celular C').corpo);
+  FALHAR_AVISO = false;
+  assert.equal(semAviso.status, 503);
+  assert.equal(f.janela.reservada(), false);
+  assert.equal(f.janela.aberta(), true);
+  assert.equal((await f.publico(K2, '189.40.10.3')('POST', '/v1/desktop/parear', corpoDePareamento('Celular C').corpo)).status, 200);
+  await f.fechar();
+});
+
+await test('fechar a janela pela DM ou revogar a chave CANCELA a reserva: o pedido em andamento morre (410, mesmo aprovado) e um novo pedido não leva 409', async () => {
+  const s = await abrirReal();
+  const K = s.gerar();
+  s.dono('libera o pareamento público');
+  const a = corpoDePareamento('Celular A');
+  const r1 = await s.publico(K, '189.40.11.1')('POST', '/v1/desktop/parear', a.corpo);
+  assert.equal(r1.status, 200);
+  assert.equal(s.dono('fecha o pareamento público').text, 'Pareamento pela internet FECHADO.');
+  assert.equal(s.janela.reservada(), false);
+  assert.equal(s.apl.responder({ texto: 'sim ' + r1.json.codigo.replace('-', ''), canal: 'discord_dm', ehDono: true }).handled, true);
+  assert.equal((await s.publico(K, '189.40.11.1')('GET', '/v1/desktop/parear/' + r1.json.pedidoId, undefined, { 'X-Yui-Segredo': a.segredo })).status, 410, 'aprovado depois de fechar a janela: não entrega');
+  assert.equal(s.apl.listar().filter((x) => !x.revogado).length, 0);
+  s.dono('libera o pareamento público');
+  const r2 = await s.publico(K, '189.40.11.2')('POST', '/v1/desktop/parear', corpoDePareamento('Celular B').corpo);
+  assert.equal(r2.status, 200, JSON.stringify(r2.json));
+  // revogar a chave cancela a reserva e a janela
+  s.dono('revoga a chave do acesso público');
+  assert.equal(s.janela.reservada(), false);
+  assert.equal(s.janela.aberta(), false);
+  const K2 = s.gerar();
+  s.dono('libera o pareamento público');
+  const r3 = await s.publico(K2, '189.40.11.3')('POST', '/v1/desktop/parear', corpoDePareamento('Celular C').corpo);
+  assert.equal(r3.status, 200, JSON.stringify(r3.json));
+  await s.fechar();
+});
+
+await test('a reserva só vale para o pareamento pela internet: o do Tailscale não reserva nem é barrado por ela', async () => {
+  const s = await abrirReal();
+  const K = s.gerar();
+  s.dono('libera o pareamento público');
+  const pub = await s.publico(K, '189.40.12.1')('POST', '/v1/desktop/parear', corpoDePareamento('Celular').corpo);
+  assert.equal(pub.status, 200);
+  for (let n = 0; n < 2; n += 1) assert.equal((await s.privado('POST', '/v1/desktop/parear', corpoDePareamento('Notebook ' + n).corpo)).status, 200);
   await s.fechar();
 });
 

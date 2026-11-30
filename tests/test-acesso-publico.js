@@ -26,6 +26,9 @@ const { criarRespostaAcessoPublico, AVISO_DA_CHAVE } = await import('../src/core
 const dk = await import('../src/core/orquestracao/desktopAutorizar.js');
 const { criarAparelhos } = await import('../src/core/desktop/aparelhos.js');
 const { createApprovalManager } = await import('../src/core/security/approvalManager.js');
+// Rota só dos testes (o hook rotasDoDesktop responde a ela): entra na tabela pública SÓ aqui; a tabela de produção (AP.ROTAS_PUBLICAS) não a tem.
+const ECO = AP.criarRotaPublica('GET', '/v1/desktop/eco');
+const ROTAS_DO_TESTE = [...AP.ROTAS_PUBLICAS, ECO];
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed += 1; console.log(`  ok   ${name}`); };
@@ -65,7 +68,7 @@ async function abrir({ ligado = true, nome = crypto.randomBytes(3).toString('hex
   const freio = AP.criarFreioPublico({ agora: () => T, ...(teto ? { teto } : {}) });
   const env = { YUI_ACESSO_PUBLICO: ligado ? 'ativo' : 'off', YUI_ACESSO_PUBLICO_PORTA: '0' };
   const logs = [];
-  const pub = AP.iniciarAcessoPublico({ apiServer: api, env, chave, freio, janela, avisar: async (t) => { avisos.push(t); }, agora: () => T, logger: { info: (m) => logs.push(m), error: (m) => logs.push(m), warn: (m) => logs.push(m) } });
+  const pub = AP.iniciarAcessoPublico({ apiServer: api, env, chave, freio, janela, rotas: ROTAS_DO_TESTE, avisar: async (t) => { avisos.push(t); }, agora: () => T, logger: { info: (m) => logs.push(m), error: (m) => logs.push(m), warn: (m) => logs.push(m) } });
   if (pub && !pub.listening) await new Promise((r) => pub.once('listening', r));
   const portaPub = pub ? pub.address().port : null;
   const baseApi = `http://127.0.0.1:${api.address().port}`;

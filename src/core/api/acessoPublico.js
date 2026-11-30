@@ -12,7 +12,8 @@
 //  - A chave em texto aparece UMA vez, na DM do dono, quando é gerada. Nunca vai para log, auditoria, métrica nem aviso.
 //  - IP de origem: o tailscaled SUBSTITUI o X-Forwarded-For pelo endereço de quem conectou (Header.Set em ipn/ipnlocal/serve.go), então vale o único valor.
 //    Cabeçalho ausente, inválido ou com mais de um valor (só um processo local faria isso) cai no balde "sem-ip", com os mesmos freios.
-//  - Autorizar, autorizacao e aparelhos (rotas do guarda e do dono, que usam o token da API) NÃO passam pela porta pública: 404.
+//  - LISTA POSITIVA: só as rotas da tabela ROTAS_PUBLICAS (método + caminho, com o formato exato dos ids) passam; todo o resto de /v1/desktop/* é 404, e uma rota
+//    nova do desktop NÃO fica pública sozinha (precisa entrar na tabela). Autorizar, autorizacao, aparelhos e a porta do painel (painel/*) ficam de fora: 404.
 //  - Sobrecarga: no máximo 8 pedidos ao mesmo tempo (o excedente leva 503, sem fila), corpo de até 2 MB, prazos curtos e limite de conexões. A porta
 //    do Tailscale (3939) é outro servidor e não depende destes limites.
 import crypto from 'node:crypto';
@@ -41,6 +42,7 @@ export const JANELA_PAREAMENTO_MS = 10 * 60_000;
 export const AVISOS = { redesNovasPorDia: 3, bloqueioPorHoraMs: 60 * 60_000 };
 export const SEM_IP = 'sem-ip';
 export const MENSAGEM_PAREAMENTO_FECHADO = 'O pareamento pela internet está fechado. Na DM da Yui, mande: "libera o pareamento público".';
+export const MENSAGEM_PAREAMENTO_EM_USO = 'Já existe um pareamento pela internet em andamento. Termine ou espere ele vencer.';
 const JANELA_DO_TETO_MS = 60_000;
 const AUDITORIA_RECUSA_A_CADA_MS = 60_000;
 const DIA_MS = 24 * 60 * 60_000;
@@ -86,16 +88,37 @@ export function redesNovasHoje(agora = () => Date.now()) {
 export function resetEstadoParaTestes() { estado.escutando = false; estado.porta = null; estado.recusas = []; estado.redesNovas = { dia: 0, total: 0, avisadas: 0 }; janelaCompartilhada = null; }
 
 // ── a janela do pareamento público (só em memória: reiniciar o servidor fecha) ──
+// A janela vale para UM pareamento: o primeiro pedido pelo público RESERVA a janela (conferir e marcar, síncrono, sem `await` no meio); enquanto a reserva
+// existe, outro pedido leva 409. Concluído (tokens entregues) = a janela fecha; recusado, vencido ou falho = a reserva é liberada e a janela segue aberta.
 export function criarJanelaDePareamento({ agora = () => Date.now() } = {}) {
   let ate = 0;
+  let reserva = null; // { id, ate }
   const aberta = () => agora() < ate;
+  const reservaViva = () => { if (reserva && agora() >= reserva.ate) reserva = null; return reserva; };
   return {
     aberta,
     ate: () => (aberta() ? ate : 0),
-    /** Abre por `ms` (padrão 10 min). @returns {number} o horário (ms) em que fecha */
+    /** Abre por `ms` (padrão 10 min). Não mexe numa reserva em andamento. @returns {number} o horário (ms) em que fecha */
     abrir(ms = JANELA_PAREAMENTO_MS) { ate = agora() + ms; return ate; },
-    /** @returns {boolean} true se estava aberta */
-    fechar() { const estava = aberta(); ate = 0; return estava; },
+    /** Fecha a janela e CANCELA a reserva. @returns {boolean} true se estava aberta */
+    fechar() { const estava = aberta(); ate = 0; reserva = null; return estava; },
+    /**
+     * Reserva a janela para o pedido `id` até `ateMs`. SÍNCRONO (nenhum await entre conferir e marcar).
+     * @returns {'ok'|'fechada'|'em-uso'}
+     */
+    reservar(id, ateMs) {
+      if (!aberta()) return 'fechada';
+      if (reservaViva()) return 'em-uso';
+      reserva = { id: String(id), ate: Number(ateMs) };
+      return 'ok';
+    },
+    /** Libera a reserva do pedido `id` (recusado, vencido ou falho). A janela continua como estava. */
+    liberar(id) { if (reserva && reserva.id === String(id)) reserva = null; },
+    /** Cancela a reserva (qualquer pedido). A janela continua como estava. */
+    cancelarReserva() { reserva = null; },
+    /** O pedido `id` ainda é o dono da reserva? */
+    reservadaPara: (id) => { const r = reservaViva(); return Boolean(r && r.id === String(id)); },
+    reservada: () => reservaViva() !== null,
   };
 }
 let janelaCompartilhada = null;
@@ -259,7 +282,7 @@ export function redeMascarada(ip) {
  * O caminho cru (antes de qualquer normalização) é de um aparelho do desktop? Lista BRANCA: só letras, números e . _ ~ - / no caminho, sem `//` nem
  * segmento "." ou "..", sem escapes (%), sem barra invertida, sem espaço, sem `#`; o que vier depois do `?` é só a busca. Fora disso, 404.
  */
-const ROTAS_DE_FORA = /^\/v1\/desktop\/(?:autorizar|autorizacao|aparelhos)/i; // do guarda e do dono (token da API): nunca pela porta pública
+const ROTAS_DE_FORA = /^\/v1\/desktop\/(?:autorizar|autorizacao|aparelhos|painel)/i; // do guarda e do dono (token da API) e a porta do painel (administrativa, só pelo Tailscale): nunca pela porta pública
 export function caminhoPermitido(rawUrl) {
   const bruto = String(rawUrl ?? '');
   if (!bruto.startsWith('/v1/desktop/')) return false;
@@ -269,6 +292,51 @@ export function caminhoPermitido(rawUrl) {
   let pathname;
   try { pathname = new URL(bruto, 'http://x').pathname; } catch { return false; }
   return pathname === semBusca && !ROTAS_DE_FORA.test(pathname);
+}
+
+/** Um item da tabela: método, regex do caminho (sem busca) e o padrão para a documentação. */
+export const criarRotaPublica = (metodo, re, padrao = String(re)) => Object.freeze({ metodo, re: re instanceof RegExp ? re : new RegExp(`^${re}$`), padrao });
+const RP = criarRotaPublica;
+const ID_PEDIDO = '[0-9a-fA-F-]{36}'; // GET /parear/<id>: uuid do pedido (aparelhos.js: crypto.randomUUID)
+const ID_APROVACAO = '[0-9a-fA-F-]{6,36}'; // rotas.js: /aprovacoes/<id>/recusar
+const ID_NUM = '[0-9]{1,9}'; // rotas.js: ID_NUMERICO (lembretes e memória)
+const ID_CONVERSA = '[0-9a-f]{12,32}'; // conversas.js: ID_CONVERSA_RE
+
+/**
+ * A LISTA POSITIVA da porta pública: só o que os apps (celular e Desktop) usam para conversar e para as telas leves. Método + caminho; fora da tabela
+ * (rota ou método) a resposta é 404 rota-inexistente, sem detalhe. Rota nova em /v1/desktop/ NÃO fica pública sozinha: tem de entrar aqui.
+ * Fora de propósito: painel/* (operações administrativas, só pelo Tailscale), autorizar, autorizacao e aparelhos*.
+ */
+export const ROTAS_PUBLICAS = Object.freeze([
+  // pareamento, renovação e sair
+  RP('POST', '/v1/desktop/parear', '/v1/desktop/parear'),
+  RP('GET', `/v1/desktop/parear/${ID_PEDIDO}`, '/v1/desktop/parear/:id'),
+  RP('POST', '/v1/desktop/token', '/v1/desktop/token'),
+  RP('POST', '/v1/desktop/sair', '/v1/desktop/sair'),
+  // conversar
+  RP('GET', '/v1/desktop/models', '/v1/desktop/models'),
+  RP('POST', '/v1/desktop/chat/completions', '/v1/desktop/chat/completions'),
+  // telas leves
+  RP('GET', '/v1/desktop/resumo', '/v1/desktop/resumo'),
+  RP('GET', '/v1/desktop/aprovacoes', '/v1/desktop/aprovacoes'),
+  RP('POST', `/v1/desktop/aprovacoes/${ID_APROVACAO}/recusar`, '/v1/desktop/aprovacoes/:id/recusar'),
+  RP('GET', '/v1/desktop/lembretes', '/v1/desktop/lembretes'),
+  RP('POST', '/v1/desktop/lembretes', '/v1/desktop/lembretes'),
+  RP('DELETE', `/v1/desktop/lembretes/${ID_NUM}`, '/v1/desktop/lembretes/:id'),
+  RP('POST', `/v1/desktop/lembretes/${ID_NUM}/adiar`, '/v1/desktop/lembretes/:id/adiar'),
+  RP('GET', '/v1/desktop/memoria', '/v1/desktop/memoria'),
+  RP('DELETE', `/v1/desktop/memoria/${ID_NUM}`, '/v1/desktop/memoria/:id'),
+  RP('GET', '/v1/desktop/conversas', '/v1/desktop/conversas'),
+  RP('GET', `/v1/desktop/conversas/${ID_CONVERSA}`, '/v1/desktop/conversas/:id'),
+  RP('DELETE', `/v1/desktop/conversas/${ID_CONVERSA}`, '/v1/desktop/conversas/:id'),
+]);
+/**
+ * O método e o caminho cru estão na tabela? (`rawUrl` já passou por caminhoPermitido; a busca depois do ? não conta.) Método ou caminho fora = false, e a porta
+ * responde 404 nos dois casos (escolha: 404 e não 405, para não dizer que o caminho existe).
+ */
+export function rotaPublica(metodo, rawUrl, tabela = ROTAS_PUBLICAS) {
+  const p = String(rawUrl ?? '').split('?')[0];
+  return tabela.some((r) => r.metodo === metodo && r.re.test(p));
 }
 
 /** A rota com limite próprio na porta pública (ou null). `rawUrl` já passou por caminhoPermitido. */
@@ -292,7 +360,7 @@ async function avisarPadrao(texto) {
  * (o MESMO despacho), marcado como público.
  */
 export function criarServidorPublico({
-  apiServer, chave = chaveDoProcesso(), freio = criarFreioPublico(), agora = () => Date.now(), audit = auditoriaPadrao, avisar = avisarPadrao, janela = janelaDoProcesso(),
+  apiServer, chave = chaveDoProcesso(), freio = criarFreioPublico(), agora = () => Date.now(), audit = auditoriaPadrao, avisar = avisarPadrao, janela = janelaDoProcesso(), rotas = ROTAS_PUBLICAS,
   maxSimultaneos = MAX_SIMULTANEOS, maxCorpo = MAX_CORPO, maxConexoes = MAX_CONEXOES,
 } = {}) {
   const sal = crypto.randomBytes(16);
@@ -368,7 +436,7 @@ export function criarServidorPublico({
       if (tamanho !== undefined && Number(tamanho) > maxCorpo) { auditarRecusa('corpo-grande', ip); return responder(res, 413, 'corpo-grande', { Connection: 'close' }); }
       if (freio.estourouTeto()) { auditarRecusa('limite', ip); return responder(res, 429, 'muitas-requisicoes', { 'Retry-After': '60' }); }
       if (freio.bloqueado(ip)) { auditarRecusa('bloqueado', ip); return responder(res, 429, 'muitas-requisicoes', { 'Retry-After': '3600' }); }
-      if (!caminhoPermitido(req.url)) { auditarRecusa('caminho-fora', ip); return responder(res, 404, 'rota-inexistente'); }
+      if (!caminhoPermitido(req.url) || !rotaPublica(req.method, req.url, rotas)) { auditarRecusa('caminho-fora', ip); return responder(res, 404, 'rota-inexistente'); }
       const candidata = req.headers[CABECALHO_DA_CHAVE];
       const r = chave.conferir(typeof candidata === 'string' ? candidata : undefined);
       if (r === 'sem-chave') { auditarRecusa('sem-chave', ip); return responder(res, 503, 'acesso-publico-sem-chave'); }

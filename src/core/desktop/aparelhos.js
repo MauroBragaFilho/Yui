@@ -34,7 +34,7 @@ import { ORIGINS } from '../security/permissionMatrix.js';
 import { ROLES, POLICY_STATES } from '../permissions.js';
 import { aprovacoesDoDesktop, CANAL_DA_APROVACAO, RE_APROVA, RE_NEGA } from '../orquestracao/desktopAprovacao.js';
 import { respostaDoAcessoPublico } from '../api/acessoPublicoDm.js';
-import { chaveDoProcesso, janelaDoProcesso, redeMascarada } from '../api/acessoPublico.js';
+import { chaveDoProcesso, janelaDoProcesso, MENSAGEM_PAREAMENTO_EM_USO, MENSAGEM_PAREAMENTO_FECHADO, redeMascarada } from '../api/acessoPublico.js';
 
 export const PREFIXO_ACESSO = 'ydk_a_';
 export const PREFIXO_RENOVACAO = 'ydk_r_';
@@ -210,13 +210,20 @@ export function criarAparelhos({
     const id = crypto.randomUUID();
     const t = agora();
     const ip0 = String(origem).replace(/^(?:fwd|pub):/, '').replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || 'desconhecida';
+    // Pela internet a janela vale para UM pareamento: conferir e reservar é SÍNCRONO (nenhum await entre os dois), então dois pedidos simultâneos nunca passam juntos.
+    if (via === 'publico') {
+      const r = janelaPublica().reservar(id, t + PAREAMENTO_MS);
+      if (r === 'fechada') { auditar('desktop.parear.pedido', { resultado: 'janela-fechada', via }); return erroDesktop(403, 'pareamento-publico-fechado', MENSAGEM_PAREAMENTO_FECHADO); }
+      if (r === 'em-uso') { auditar('desktop.parear.pedido', { resultado: 'janela-em-uso', via }); return erroDesktop(409, 'pareamento-publico-em-uso', MENSAGEM_PAREAMENTO_EM_USO); }
+    }
+    const liberarReserva = () => { if (via === 'publico') janelaPublica().liberar(id); };
     let ticket;
     try {
       ticket = am().request({
         action: ACAO_PAREAMENTO, params: { pedidoId: id }, level: LEVELS.ASK, maxUses: 1, ttlMs: PAREAMENTO_MS, requester: { userId: 'desktop-pareamento', role: ROLES.GUEST },
         origin: ORIGINS.REMOTE, sessionId: `desktop-pareamento:${id}`, canonicalTarget: id, summary: `Desktop: parear o aparelho ${nome}`,
       });
-    } catch { return erroDesktop(503, 'muitas-requisicoes', MENSAGENS['muitas-requisicoes']); }
+    } catch { liberarReserva(); return erroDesktop(503, 'muitas-requisicoes', MENSAGENS['muitas-requisicoes']); }
     const pedido = { id, ticketId: ticket.id, codigo, nome, plataforma, segredoHash, criadoEm: t, expiraEm: t + PAREAMENTO_MS, entregue: false, ...(via === 'publico' ? { via, chaveImpressao: chaveImpressao ? String(chaveImpressao) : null, rede: redeMascarada(ip0) } : {}) };
     pedidos.set(id, pedido);
     porCodigo.set(codigo, id);
@@ -227,6 +234,7 @@ export function criarAparelhos({
     let avisado = false;
     try { avisado = (await Promise.race([Promise.resolve(avisarDono(texto)), new Promise((r) => setTimeout(() => r(false), 8000).unref?.())])) !== false; } catch { avisado = false; }
     if (!avisado) {
+      liberarReserva();
       pedidos.delete(id); porCodigo.delete(codigo);
       try { am().decide(ticket.id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: ORIGINS.REMOTE }); } catch { /* */ }
       auditar('desktop.parear.pedido', { resultado: 'sem-aviso' });
@@ -259,7 +267,9 @@ export function criarAparelhos({
     if (status === STATUS.PENDING) return { status: 202, body: { estado: 'pendente', code: 'pareamento-pendente' } };
     if (status !== STATUS.APPROVED || t >= p.expiraEm + PAREAMENTO_MS) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
     // Pedido feito pela internet: só vale com a MESMA chave do acesso público (se foi trocada ou revogada no meio, o pedido morre).
-    if (p.via === 'publico' && (!p.chaveImpressao || p.chaveImpressao !== impressaoDaChave())) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
+    if (p.via === 'publico' && (!p.chaveImpressao || p.chaveImpressao !== impressaoDaChave())) { janelaPublica().liberar(p.id); return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']); }
+    // ...e só enquanto a reserva da janela for dele (fechar a janela pela DM ou revogar a chave cancela a reserva e, com ela, este pedido).
+    if (p.via === 'publico' && !janelaPublica().reservadaPara(p.id)) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
     // Aprovado: cria o aparelho e entrega os tokens UMA vez (o pedido vira 410).
     const consumo = am().consume(p.ticketId, { action: ACAO_PAREAMENTO, params: { pedidoId: p.id } });
     if (!consumo.ok) return erroDesktop(410, 'pareamento-expirado', MENSAGENS['pareamento-expirado']);
@@ -290,6 +300,7 @@ export function criarAparelhos({
       am().decide(p.ticketId, { approve: aprova, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: ORIGINS.DISCORD_DM });
     } catch { return { handled: true, decisao: 'negada', text: 'O pedido de conexão já não vale (expirou ou foi decidido). Nada foi aprovado.' }; }
     porCodigo.delete(codigo);
+    if (!aprova && p.via === 'publico') janelaPublica().liberar(p.id); // recusado na DM: a janela volta a aceitar um pedido (até o fim dos 10 minutos)
     auditar(aprova ? 'desktop.parear.aprovado' : 'desktop.parear.negado', { pedidoId: p.id });
     return aprova
       ? { handled: true, decisao: 'aprovada', text: `Conexão aprovada: o aparelho **${p.nome}** vai entrar no ${nomeDoApp(p.plataforma)}. Para desconectar depois: "revoga o aparelho ${p.nome}".` }

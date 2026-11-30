@@ -15,6 +15,7 @@ export const MSG_CHAVE_INVALIDA = "A chave do acesso fora de casa está errada. 
 export const MSG_PUBLICO_DESLIGADO = 'O acesso fora de casa ainda não foi ligado.';
 export const MSG_PAREAMENTO_FECHADO = 'O pareamento pela internet está fechado. Na DM da Yui, mande: "libera o pareamento público" e tente de novo em até 10 minutos.';
 export const MSG_PUBLICO_OCUPADO = 'A Yui está atendendo muitos pedidos pela internet agora. Tente de novo em instantes.';
+export const MSG_PAREAMENTO_EM_USO = 'Já existe um pareamento pela internet em andamento. Termine ou espere ele vencer.';
 export const MSG_SEM_TAILSCALE_E_SEM_CHAVE = 'Abra o Tailscale ou cadastre a chave do acesso fora de casa.';
 
 export const ROTULO_DO_CAMINHO: Readonly<Record<CaminhoDaYui, string>> = { tailscale: 'Tailscale', publico: 'Internet (Funnel)' };
@@ -227,7 +228,7 @@ export function criarRoteador(opcoes: OpcoesDoRoteador): Roteador {
       throw e;
     }
 
-    if (escolha.caminho === 'publico' && (resposta.status === 401 || resposta.status === 403 || resposta.status === 503)) {
+    if (escolha.caminho === 'publico' && (resposta.status === 401 || resposta.status === 403 || resposta.status === 409 || resposta.status === 503)) {
       const corpo = await resposta.text();
       const codigo = codigoDoCorpo(corpo);
       if (resposta.status === 401 && codigo === 'chave-app-invalida') return respostaDeAviso(MSG_CHAVE_INVALIDA);
@@ -235,6 +236,7 @@ export function criarRoteador(opcoes: OpcoesDoRoteador): Roteador {
       // condições da Liz (30/11): o pareamento pela internet só numa janela aberta pela DM; a porta pública tem vagas limitadas
       if (resposta.status === 403 && codigo === 'pareamento-publico-fechado') return respostaDeAviso(MSG_PAREAMENTO_FECHADO);
       if (resposta.status === 503 && codigo === 'ocupado') return respostaDeAviso(MSG_PUBLICO_OCUPADO);
+      if (resposta.status === 409 && codigo === 'pareamento-publico-em-uso') return respostaDeAviso(MSG_PAREAMENTO_EM_USO);
       return { status: resposta.status, ok: false, text: async () => corpo } as unknown as Response;
     }
     return resposta;

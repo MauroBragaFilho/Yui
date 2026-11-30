@@ -98,7 +98,7 @@ A Liz (revisora de segurança) só aceita o acesso público com as condições a
 
 ### 5.1 Pareamento público só numa janela
 - Na DM, o dono manda "libera o pareamento público" (ou "abre o pareamento público", "abre a janela de pareamento"): abre uma janela de **10 minutos**. "fecha o pareamento público" fecha.
-- A janela fecha **sozinha no primeiro pareamento concluído pelo público** (quando os tokens do aparelho são entregues) e quando a chave é revogada. Ela vive só na memória: reiniciar o servidor também fecha.
+- A janela é de **uso único** (seção 5.7) e fecha **sozinha no primeiro pareamento concluído pelo público** (quando os tokens do aparelho são entregues) e quando a chave é revogada. Ela vive só na memória: reiniciar o servidor também fecha.
 - "status do acesso público" mostra se a janela está aberta e até que horas (UTC).
 - Fora da janela, `POST /v1/desktop/parear` pela porta pública responde **403** `{"error":{"code":"pareamento-publico-fechado","message":"O pareamento pela internet está fechado. Na DM da Yui, mande: \"libera o pareamento público\"."}}`. A checagem vem depois da chave do app e antes de qualquer limite. O pareamento pelo Tailscale (porta 3939) não muda.
 
@@ -126,7 +126,7 @@ Lido em [`ipn/ipnlocal/serve.go`](https://github.com/tailscale/tailscale/blob/ma
 - O `authFailKey` da porta de sempre (`tailscale serve`, sem Funnel) não mudou.
 
 ### 5.5 Isolamento da porta pública
-- O caminho cru só passa numa lista branca: `/v1/desktop/` + letras, números e `. _ ~ - /`; sem `//`, sem segmento `.` ou `..`, sem `%`, barra invertida, espaço ou `#`. `autorizar*`, `autorizacao*` e `aparelhos*` (qualquer sufixo, maiúsculas ou minúsculas) nunca passam. O resto é 404 `rota-inexistente`.
+- (Ajuste final da Liz: depois desta lista de caracteres vale a TABELA positiva de rotas, seção 5.7.) O caminho cru só passa numa lista branca: `/v1/desktop/` + letras, números e `. _ ~ - /`; sem `//`, sem segmento `.` ou `..`, sem `%`, barra invertida, espaço ou `#`. `autorizar*`, `autorizacao*` e `aparelhos*` (qualquer sufixo, maiúsculas ou minúsculas) nunca passam. O resto é 404 `rota-inexistente`.
 - `tests/test-acesso-publico-isolamento.js` manda mais de 2000 pedidos crus por TCP (caminhos, escapes, unicode, formas absolutas, `?` e `#`, 8 métodos, mais CONNECT, cabeçalhos `Host`, `X-Original-URL`, `X-Rewrite-URL` e `Transfer-Encoding` com `Content-Length`) e prova, com um espião no despacho, que nenhum chega ao admin, ao guarda nem aos aparelhos.
 
 ### 5.6 Princípios
@@ -135,3 +135,37 @@ Lido em [`ipn/ipnlocal/serve.go`](https://github.com/tailscale/tailscale/blob/ma
 - **Nenhum log, auditoria, métrica ou relatório recebe a chave** (teste varre terminal, auditoria, arquivos, logs e avisos depois do fluxo inteiro).
 - **Sem fallback**: chave ausente ou errada é 401 (503 sem chave guardada), mesmo com token de aparelho ou da API.
 - **A autonomia da Yui não muda**: o pedido público usa o mesmo despacho e o mesmo ctx do aparelho (só acrescenta `via: 'publico'`); não cria aprovações novas. A única novidade é a fronteira.
+
+### 5.7 Ajustes finais da Liz
+
+**Ajuste 1: lista positiva de rotas públicas.** A regra "tudo em `/v1/desktop/` menos os bloqueados" saiu. Agora vale a tabela `ROTAS_PUBLICAS` (`src/core/api/acessoPublico.js`): método + caminho, com o formato exato de cada id. A checagem de caracteres da 5.5 continua valendo antes da tabela. Rota ou método fora da tabela = **404** `rota-inexistente`, sem detalhe (escolha: 404 e não 405, para não confirmar que o caminho existe), antes de contar no freio da chave. **Rota nova em `/v1/desktop/` não fica pública sozinha**: precisa entrar na tabela (e o teste de sincronia quebra até alguém decidir).
+
+| Método | Caminho | Id |
+|---|---|---|
+| POST | `/v1/desktop/parear` | |
+| GET | `/v1/desktop/parear/<id>` | uuid |
+| POST | `/v1/desktop/token` | |
+| POST | `/v1/desktop/sair` | |
+| GET | `/v1/desktop/models` | |
+| POST | `/v1/desktop/chat/completions` | |
+| GET | `/v1/desktop/resumo` | |
+| GET | `/v1/desktop/aprovacoes` | |
+| POST | `/v1/desktop/aprovacoes/<id>/recusar` | `[0-9a-fA-F-]{6,36}` |
+| GET, POST | `/v1/desktop/lembretes` | |
+| DELETE | `/v1/desktop/lembretes/<id>` | 1 a 9 dígitos |
+| POST | `/v1/desktop/lembretes/<id>/adiar` | 1 a 9 dígitos |
+| GET | `/v1/desktop/memoria` | |
+| DELETE | `/v1/desktop/memoria/<id>` | 1 a 9 dígitos |
+| GET | `/v1/desktop/conversas` | |
+| GET, DELETE | `/v1/desktop/conversas/<id>` | `[0-9a-f]{12,32}` |
+
+**Ficam de fora (404 mesmo com a chave certa):** a porta do painel do app (`/v1/desktop/painel/*`, operações administrativas, só pelo Tailscale), o autorizador (`autorizar`, `autorizacao/*`), os aparelhos do dono (`aparelhos*`) e qualquer outra rota. Teste: `tests/test-acesso-publico-isolamento.js` percorre todas as rotas conhecidas do despacho, em 7 métodos, e prova que só as da tabela chegam ao despacho; um teste de sincronia lê `rotas.js`, `server.js` e `painelApi.js` e exige que toda família de rota tenha decisão na lista do teste.
+
+**Ajuste 2: a janela do pareamento é de uso único e a reserva é atômica.**
+- O primeiro pedido de pareamento pelo público com a janela aberta **reserva** a janela. Conferir e marcar a reserva é síncrono (`janela.reservar`, chamado em `pedirPareamento` antes de qualquer `await`), então dois pedidos simultâneos nunca passam juntos.
+- Enquanto a reserva existe, outro pedido pelo público leva **409** `{"error":{"code":"pareamento-publico-em-uso","message":"Já existe um pareamento pela internet em andamento. Termine ou espere ele vencer."}}`.
+- Tokens entregues (pareamento concluído): a janela **fecha**; o pedido seguinte leva 403 `pareamento-publico-fechado`.
+- Recusado na DM, vencido (5 minutos do pedido) ou com falha (DM indisponível, 503): a reserva é **liberada** e a janela continua aberta até o fim dos 10 minutos.
+- Fechar a janela pela DM, revogar a chave ou trocar a chave **cancela a reserva**; o pedido em andamento morre (410), mesmo que o dono já tenha dito "sim".
+- Só vale para o pareamento pela internet: o do Tailscale (3939) não reserva nem é barrado.
+- Os apps não precisam de frase nova obrigatória: o 409 traz a mensagem pronta em português. Se quiserem uma frase própria, o código é `pareamento-publico-em-uso`.

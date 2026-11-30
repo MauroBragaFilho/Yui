@@ -79,6 +79,7 @@ export function criarRespostaAcessoPublico({ chave = chaveDoProcesso(), env = pr
   function gerar() {
     const antiga = chave.impressao();
     const { chave: texto, impressao } = chave.gerar();
+    if (antiga) janela.cancelarReserva(); // trocar a chave mata o pareamento em andamento (feito com a chave antiga): a reserva sai
     const lista = antiga ? revogados(antiga, 'chave-trocada') : [];
     aviso(`Acesso público: chave ${antiga ? 'TROCADA' : 'GERADA'} às ${horaUtc(agora())} UTC (impressão ${impressao}).${antiga ? ` Aparelhos revogados: ${lista.length}.` : ''}`);
     // a marca de segredo na 1ª linha: a mensagem nunca volta ao contexto mandado à IA (src/events/messageCreate.js)
