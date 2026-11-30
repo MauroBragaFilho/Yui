@@ -220,6 +220,32 @@ try {
     assert.equal(orcamento.retrato().avisador, 12);
   });
 
+  await test('43. (E3.2) as pontes da descoberta: o cérebro entrega os canais internos ao bot (só IDs, só em memória), o bot pede de novo ao reconectar, o evento da live vai ao cérebro e a conferência na hora só vale para canal da lista', async () => {
+    const { canaisInternos, definirCanaisInternos } = await import('../src/core/liveAmigos/canaisInternos.js');
+    // cérebro -> bot: a lista é validada no bot (ID malformado não entra)
+    const r = await server.request('bot', 'liveamigos.canais', { canais: [CANAL, 'UCcurto', '../x', 7] });
+    assert.deepEqual(r, { quantidade: 1 });
+    assert.deepEqual(canaisInternos(), [CANAL]);
+    // a conexão do bot cai e volta: ele pede a lista de novo e o cérebro (sem amigo consentido) manda a lista vazia
+    await bot.close();
+    bot = ligarBot();
+    await bot.ready(10_000);
+    for (let i = 0; i < 100 && canaisInternos().length; i += 1) await new Promise((x) => setTimeout(x, 50));
+    assert.deepEqual(canaisInternos(), [], 'o bot pediu a lista de novo e recebeu a do cérebro');
+    // bot -> cérebro: o evento da live (sem vínculo para este canal: ignorado em silêncio)
+    assert.deepEqual(await portaLiveAmigos().liveEvento({ tipo: 'live_started', canalId: 'UCzzzzzzzzzzzzzzzzzzzzzz', videoId: 'abcdefghijk', chatId: 'Cg0KC2FiY2RlZmdoaWpr', emMs: 1 }), { ok: false, motivo: 'sem-vinculo' });
+    assert.deepEqual(await portaLiveAmigos().liveEvento({ tipo: 'video', canalId: CANAL, videoId: 'abcdefghijk', chatId: null, emMs: 1 }), { ok: false, motivo: 'formato' });
+    // outro papel não chama nenhuma das pontes
+    const app = connectChannel({ role: 'app', secretFile, logger: quiet, minBackoffMs: 50, maxBackoffMs: 200 });
+    try {
+      await app.ready(10_000);
+      for (const metodo of ['liveamigos.liveEvento', 'liveamigos.canaisPedir']) await assert.rejects(app.request(metodo, { tipo: 'live_started' }), (e) => e.code === 'METHOD_NOT_ALLOWED', metodo);
+    } finally { await app.close(); }
+    // a conferência na hora no bot: canal fora da lista interna = nenhuma chamada ao YouTube
+    assert.deepEqual(await server.request('bot', 'liveamigos.verificarCanal', { canalId: CANAL }), { ok: false, motivo: 'nao-interno', unidades: 0 });
+    definirCanaisInternos([]);
+  });
+
   console.log(`\n${passed} testes OK`);
   finished = true;
 } finally {

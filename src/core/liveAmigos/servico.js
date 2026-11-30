@@ -17,6 +17,7 @@ import { ACOES, conferirLiveAmigos, consentimentoDetalhe, consentimentoVale } fr
 import { FRASES_DE_AMIGO, RE_CODIGO, reconhecerFrase } from './frases.js';
 import { aplicarMudancas, CONSENTIMENTO_VALIDADE_MS, partesDoConsentimento, PERFIL_PADRAO, perfilValido, politicaPublicada, previaDoPerfil, resumoDoPerfil } from './perfil.js';
 import { criarStoreLiveAmigos } from './store.js';
+import { RE_CANAL_ID } from './canaisInternos.js';
 
 export const liveAmigosLigado = (env = process.env) => String(env.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
 
@@ -112,12 +113,15 @@ export function correlacaoNaAuditoria(correlacao, file = auditFilePath()) {
  *   jaAuditado?: (correlacao: string) => boolean, agora?: () => number, logger?: object, falhar?: (passo: string) => void,
  *   verificarPolitica?: (url: string) => Promise<{ ok: boolean, motivo?: string|null }>,   (a política está no ar num destino seguro? sem ela, só a conferência do endereço)
  *   orcamento?: ReturnType<import('./orcamento.js').criarOrcamento> | null,   (E3.1: o orçamento de cota; a exclusão do vínculo apaga a linha do código dele)
+ *   publicarCanais?: ((canais: string[]) => Promise<boolean|void>) | null,   (E3.2: entrega ao avisador a lista dos canais internos; só IDs de canal. Sem ela, nada é entregue)
+ *   verificarCanal?: ((p: { canalId: string }) => Promise<{ ok: boolean, aoVivo?: boolean, videoId?: string, chatId?: string, unidades?: number }>) | null,   (E3.2: a conferência na hora de um canal só)
  * }} o
  */
 export function criarServicoLiveAmigos({
   env = process.env, store = null, auditFn = auditPadrao, engine = getPolicyEngine(), ehDono,
   avisar = async () => false, limparDm = async () => ({ feito: false, motivo: 'sem-bot' }),
   jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null, orcamento = null,
+  publicarCanais = null, verificarCanal = null,
 } = {}) {
   if (typeof ehDono !== 'function') throw new TypeError('criarServicoLiveAmigos: informe ehDono');
   const dados = store ?? criarStoreLiveAmigos({ env });
@@ -161,6 +165,7 @@ export function criarServicoLiveAmigos({
         case 'LIVE_DATA_DELETION_REQUESTED': audit('LIVE_DATA_DELETION_REQUESTED', ctxDe(dono), campos); break;
         case 'LIVE_DATA_DELETION_COMPLETED': audit('LIVE_DATA_DELETION_COMPLETED', ctxDe(dono), campos); break;
         case 'LIVE_PROCESSING_BLOCKED': audit('LIVE_PROCESSING_BLOCKED', ctxDe(dono), campos); break;
+        case 'LIVE_EVENT_DISCARDED': audit('LIVE_EVENT_DISCARDED', ctxDe(dono), campos); break;
         default: audit('live_amigos.negado', ctxDe(dono), campos);
       }
     } catch { /* a auditoria nunca derruba a operação */ }
@@ -884,6 +889,117 @@ export function criarServicoLiveAmigos({
     return { codigo, versao: Number(perfil.versao) || 0, puxarAssunto: perfil.puxarAssunto, soChamado: perfil.soChamado, evitar: [...perfil.evitar] };
   }
 
+  // ── DESCOBERTA DA LIVE DO AMIGO (E3.2; plano §2.1) ──
+  // O avisador de YouTube (no bot, ou no processo único) checa também os canais dos amigos, SÓ EM MEMÓRIA dele, e avisa por aqui quando uma live começa ou acaba. Entre bot e cérebro
+  // só circulam IDs de canal e de vídeo e o ID do chat: nunca o ID do Discord, o código do vínculo, o título ou o nome. Nenhuma chamada nova ao YouTube é feita por este código.
+  const LIVE_NO_AR_VALE_MS = 12 * 3_600_000; // uma live "no ar" que ninguém encerrou vale 12 horas
+  const CONFERENCIA_ESPERA_MS = 120_000; // a conferência na hora (D7): no máximo uma vez a cada 2 minutos por vínculo
+  const RE_VIDEO = /^[\w-]{11}$/;
+  const RE_CHAT = /^[\w=.-]{5,200}$/;
+  const livesNoAr = new Map(); // codigo -> { videoId, chatId, desdeMs }: SÓ em memória, nada em disco
+  const descartesRecentes = new Map(); // 'codigo:motivo' -> instante (no máximo uma linha de auditoria por minuto)
+  const conferencias = new Map(); // codigo -> instante da última conferência na hora
+  let ultimaListaDeCanais = null; // a lista (como texto) que o avisador recebeu pela última vez; null = nunca entregue ou a entrega falhou
+
+  /** Os canais que o avisador deve checar por conta da live dos amigos: vínculo ativo, aceite vigente, interruptor ligado. Qualquer dúvida de leitura = lista vazia (falha fechada). */
+  function canaisParaOAvisador() {
+    if (!liveAmigosLigado(env)) return [];
+    let vinculos;
+    try { vinculos = dados.lerVinculos(); } catch { return []; }
+    const politica = politicaPublicada(env);
+    const t = agora();
+    const lista = [];
+    for (const v of vinculos) {
+      if (v.estado !== 'ativo' || bloqueados.has(v.codigo) || retiradasPendentes.has(v.codigo) || !RE_CANAL_ID.test(String(v.canalId)) || !consentimentoVale(v, politica, t)) continue;
+      if (!lista.includes(v.canalId)) lista.push(v.canalId);
+    }
+    return lista;
+  }
+
+  /** Entrega a lista ao avisador (só se mudou, ou com `forcar`). Falhou: guarda para tentar de novo. Nunca lança. */
+  async function sincronizarCanais({ forcar = false } = {}) {
+    if (typeof publicarCanais !== 'function') return { ok: false, motivo: 'sem-ponte' };
+    const lista = canaisParaOAvisador();
+    const chave = lista.join(',');
+    if (!forcar && chave === ultimaListaDeCanais) return { ok: true, igual: true };
+    try {
+      if ((await publicarCanais(lista)) === false) { ultimaListaDeCanais = null; return { ok: false, motivo: 'sem-avisador' }; }
+      ultimaListaDeCanais = chave;
+      return { ok: true, quantidade: lista.length };
+    } catch { ultimaListaDeCanais = null; return { ok: false, motivo: 'falhou' }; }
+  }
+
+  function descartarEvento(codigo, motivo, detalhe) {
+    const k = `${codigo}:${motivo}:${detalhe ?? ''}`;
+    const t = agora();
+    if ((descartesRecentes.get(k) ?? -Infinity) + 60_000 > t) return;
+    if (descartesRecentes.size > 500) descartesRecentes.clear();
+    descartesRecentes.set(k, t);
+    registrar('LIVE_EVENT_DISCARDED', false, { vinculo: codigo, motivo, ...(detalhe ? { detalhe } : {}) });
+  }
+
+  /**
+   * Um evento do avisador (`live_started` ou `live_ended`) de um canal interno. Só números e IDs públicos: `{ tipo, canalId, videoId, chatId, emMs }`.
+   * Sem vínculo ativo para o canal: ignorado em silêncio (não há de quem falar). Com vínculo mas sem o portão aberto (aceite, política, provedor): descartado, com UMA linha de auditoria
+   * por minuto. Com tudo certo: guarda SÓ EM MEMÓRIA que a live está no ar. `live_ended` tira.
+   */
+  function liveEvento(p = {}) {
+    if (!liveAmigosLigado(env)) return { ok: false, motivo: 'desligado' };
+    const tipo = p?.tipo;
+    const canalId = String(p?.canalId ?? '');
+    const videoId = String(p?.videoId ?? '');
+    const chatId = p?.chatId == null ? null : String(p.chatId);
+    if (!['live_started', 'live_ended'].includes(tipo) || !RE_CANAL_ID.test(canalId) || !RE_VIDEO.test(videoId) || (tipo === 'live_started' && !RE_CHAT.test(chatId ?? ''))) return { ok: false, motivo: 'formato' };
+    let vinculos;
+    try { vinculos = dados.lerVinculos(); } catch { return { ok: false, motivo: 'indisponivel' }; }
+    const v = vinculos.find((x) => x.canalId === canalId && x.estado === 'ativo');
+    if (!v) return { ok: false, motivo: 'sem-vinculo' };
+    if (tipo === 'live_ended') {
+      if (livesNoAr.get(v.codigo)?.videoId === videoId) livesNoAr.delete(v.codigo);
+      return { ok: true };
+    }
+    const g = validarAgora(v.codigo, v.canalId);
+    if (!g.ok) { livesNoAr.delete(v.codigo); descartarEvento(v.codigo, g.motivo, g.detalhe); return { ok: false, motivo: g.motivo }; }
+    livesNoAr.set(v.codigo, { videoId, chatId, desdeMs: agora() });
+    return { ok: true };
+  }
+
+  /** A live que está no ar para este vínculo (só se o portão ainda estiver aberto e a marca for recente), ou null. Não chama o YouTube. */
+  function liveNoAr(codigo) {
+    const cod = String(codigo ?? '');
+    const l = livesNoAr.get(cod);
+    if (!l) return null;
+    if (agora() - l.desdeMs > LIVE_NO_AR_VALE_MS || !validarAgora(cod).ok) { livesNoAr.delete(cod); return null; }
+    return { ...l };
+  }
+
+  /**
+   * A CONFERÊNCIA NA HORA (D7): confere agora, só para esse canal (2 unidades), se a live já está no ar, sem esperar o próximo ciclo do avisador. No máximo uma vez a cada 2 minutos
+   * por vínculo; passa pelo portão e gasta do saldo do próprio amigo. Para quem pede (o amigo ou o dono) a partir do E3.5; aqui só o método.
+   * @returns {Promise<{ ok: boolean, aoVivo?: boolean, motivo?: string, esperarMs?: number }>}
+   */
+  async function conferirNaHora({ codigo } = {}) {
+    const cod = String(codigo ?? '');
+    if (typeof verificarCanal !== 'function') return { ok: false, motivo: 'indisponivel' };
+    const g = validarAgora(cod);
+    if (!g.ok) { bloquear(g, cod, 'conferencia'); return { ok: false, motivo: g.motivo }; }
+    const v = dados.lerVinculos().find((x) => x.codigo === cod);
+    if (!v) return { ok: false, motivo: 'sem-vinculo' };
+    const t = agora();
+    const ultima = conferencias.get(cod);
+    if (ultima !== undefined && t - ultima < CONFERENCIA_ESPERA_MS) return { ok: false, motivo: 'muito-cedo', esperarMs: CONFERENCIA_ESPERA_MS - (t - ultima) };
+    const reserva = orcamento ? orcamento.reservar(cod, 2) : null;
+    if (reserva && !reserva.ok) return { ok: false, motivo: 'orcamento' };
+    conferencias.set(cod, t); // conta mesmo se falhar: a regra é "no máximo uma vez a cada 2 minutos"
+    let r;
+    try { r = await verificarCanal({ canalId: v.canalId }); } catch { r = null; }
+    if (reserva) orcamento.confirmar(reserva.id, Number.isInteger(r?.unidades) ? Math.min(2, Math.max(0, r.unidades)) : 2);
+    if (!r || r.ok !== true) return { ok: false, motivo: 'falhou' };
+    if (r.aoVivo !== true) { livesNoAr.delete(cod); return { ok: true, aoVivo: false }; }
+    const ev = liveEvento({ tipo: 'live_started', canalId: v.canalId, videoId: r.videoId, chatId: r.chatId, emMs: agora() });
+    return ev.ok ? { ok: true, aoVivo: true } : { ok: false, motivo: ev.motivo };
+  }
+
   /**
    * O avisador de YouTube relata o gasto do ciclo (E3.1; só um número, vindo do bot pela ponte `liveamigos.gastoAvisador` ou direto no processo único).
    * @param {{ unidades: number }} p
@@ -893,8 +1009,17 @@ export function criarServicoLiveAmigos({
     return { ok: orcamento.gastarAvisador(Number(unidades)) === true };
   }
 
+  // Depois de qualquer mudança nos vínculos o avisador recebe a lista nova (só se ela mudou); a retomada de 10 em 10 minutos entrega de novo mesmo sem mudança (o bot pode ter reiniciado).
+  const sincronizando = (fn, { forcar = false } = {}) => async (...a) => {
+    try { return await fn(...a); } finally { void sincronizarCanais({ forcar }).catch(() => {}); }
+  };
+
   return {
-    comando, botao, mensagemEnviada, apagarVinculoDe, rodarLimpezas, retomar, perfilParaLive, autorizarProcessamento, processarMensagem, gastoAvisador,
+    comando: sincronizando(comando), botao: sincronizando(botao), mensagemEnviada, apagarVinculoDe: sincronizando(apagarVinculoDe), rodarLimpezas, retomar: sincronizando(retomar, { forcar: true }),
+    perfilParaLive, autorizarProcessamento, processarMensagem, gastoAvisador,
+    liveEvento, liveNoAr, conferirNaHora, sincronizarCanais, canaisParaOAvisador,
+    /** Quantas lives de amigos estão marcadas no ar e há quanto tempo (só números e códigos; nada de IDs do YouTube). */
+    livesNoAr: () => [...livesNoAr.entries()].filter(([c]) => liveNoAr(c)).map(([codigo, l]) => ({ codigo, desdeMs: l.desdeMs })),
     /** O orçamento de cota (E3.1): para a live dos amigos (E3.4 em diante) pedir a cota de cada amigo. Null sem orçamento. */
     orcamento,
     /** Para testes e diagnóstico: só números. */

@@ -113,7 +113,13 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
   // E3.1: o orçamento de cota do dia (só números); a live do dono e o avisador relatam o gasto, nada é anotado sem YUI_LIVE_AMIGOS ligado.
   const orcamento = criarOrcamento({ env, logger, ativo: () => liveAmigosLigado(env) });
   definirOrcamento(orcamento);
-  const servico = criarServicoLiveAmigos({ env, logger, ehDono, orcamento, avisar: acoes.avisar, limparDm: acoes.limparDm, verificarPolitica: verificarPoliticaDaYui });
+  // E3.2: no processo único o avisador mora aqui mesmo: a lista dos canais internos e a conferência na hora são chamadas diretas (sem ponte).
+  const { definirCanaisInternos } = await import('../core/liveAmigos/canaisInternos.js');
+  const servico = criarServicoLiveAmigos({
+    env, logger, ehDono, orcamento, avisar: acoes.avisar, limparDm: acoes.limparDm, verificarPolitica: verificarPoliticaDaYui,
+    publicarCanais: async (canais) => { definirCanaisInternos(canais); return true; },
+    verificarCanal: async ({ canalId }) => (await import('../engines/youtube/index.js')).youtubeEngine.verificarCanal(String(canalId ?? '')),
+  });
   definirPortaLiveAmigos(servico);
   definirServicoLiveAmigos(servico);
   const timers = [];
@@ -123,7 +129,8 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
     timers.push(setInterval(() => rodar(servico.retomar), 10 * 60_000), setInterval(() => rodar(servico.rodarLimpezas), 60_000));
     for (const t of timers) t.unref?.();
   }
-  return { servico, orcamento, parar: () => { for (const t of timers) clearInterval(t); try { orcamento.fechar(); } catch { /* */ } definirOrcamento(null); definirPortaLiveAmigos(null); definirServicoLiveAmigos(null); } };
+  void servico.sincronizarCanais({ forcar: true }).catch(() => {}); // a lista inicial (vazia sem amigos ou com o interruptor desligado)
+  return { servico, orcamento, parar: () => { for (const t of timers) clearInterval(t); try { orcamento.fechar(); } catch { /* */ } definirCanaisInternos([]); definirOrcamento(null); definirPortaLiveAmigos(null); definirServicoLiveAmigos(null); } };
 }
 
 /**

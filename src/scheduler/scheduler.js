@@ -3,7 +3,7 @@ import { alertOwner } from '../core/alerts.js';
 import { newswireEngine } from '../engines/newswire/index.js';
 import { gtaoEngine } from '../engines/gtao/index.js';
 import { youtubeEngine } from '../engines/youtube/index.js';
-import { relatarGastoDoAvisador } from '../core/liveAmigos/porta.js';
+import { relatarGastoDoAvisador, relatarLiveEvento } from '../core/liveAmigos/porta.js';
 import { twitchEngine } from '../engines/twitch/index.js';
 import { discordPublisher } from '../discord/publisher.js';
 import { config } from '../config/index.js';
@@ -196,6 +196,9 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
         if (events.length > 0) {
           logger.info(`[Scheduler] Publicando ${events.length} evento(s) do YouTube...`);
           for (const event of events) {
+            // E3.2: o canal de um amigo da live (só na memória do avisador) não tem aviso em servidor; a live dele vai para o cérebro só como evento mínimo (nada de título ou nome).
+            if (event.amigo === true) void relatarLiveEvento(event);
+            if (event.soInterno === true) continue;
             await discordPublisher.publishYoutubeEvent(client, event);
           }
         }

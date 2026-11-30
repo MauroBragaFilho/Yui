@@ -29,6 +29,22 @@ export async function relatarGastoDoAvisador(unidades, env = process.env) {
   } catch { return false; }
 }
 
+/**
+ * O AVISADOR relata uma live de um canal interno (`live_started` ou `live_ended`; E3.2). No processo único a porta é o serviço; no bot separado, o canal até o cérebro. Só o necessário:
+ * `{ tipo, canalId, videoId, chatId, emMs }` (nada de título, nome ou miniatura). Só com YUI_LIVE_AMIGOS=true e só para evento marcado como de amigo. Nunca lança.
+ * @returns {Promise<boolean>} true se o relato saiu
+ */
+export async function relatarLiveEvento(evento, env = process.env) {
+  try {
+    if (!liveAmigosGeralLigado(env) || evento?.amigo !== true || !['live_started', 'live_ended'].includes(evento?.type) || typeof porta?.liveEvento !== 'function') return false;
+    await porta.liveEvento({
+      tipo: evento.type, canalId: String(evento.channelId ?? ''), videoId: String(evento.videoId ?? ''),
+      chatId: typeof evento.activeLiveChatId === 'string' ? evento.activeLiveChatId : null, emMs: Date.now(),
+    });
+    return true;
+  } catch { return false; }
+}
+
 /** O serviço que mora NESTE processo (cérebro ou processo único), para os "esquecer". */
 export function definirServicoLiveAmigos(s) { servicoLocal = s ?? null; }
 

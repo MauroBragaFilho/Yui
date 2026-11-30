@@ -21,6 +21,16 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
   definirOrcamento(orcamento);
   const servico = criarServicoLiveAmigos({
     env, logger, ehDono, orcamento, verificarPolitica: (url) => verificarPoliticaNoAr(url),
+    // E3.2: a lista dos canais internos vai ao avisador (que roda no bot); a conferência na hora também. Sem o bot conectado, devolvem falso e a lista é entregue na próxima rodada.
+    publicarCanais: async (canais) => {
+      if (!channel.isConnected('bot')) return false;
+      await channel.request('bot', 'liveamigos.canais', { canais }, { timeoutMs: 15_000 });
+      return true;
+    },
+    verificarCanal: async ({ canalId }) => {
+      if (!channel.isConnected('bot')) return { ok: false, motivo: 'bot-desligado' };
+      return channel.request('bot', 'liveamigos.verificarCanal', { canalId }, { timeoutMs: 25_000 });
+    },
     avisar: async ({ userId, dono, texto, chave }) => {
       if (!channel.isConnected('bot')) return false;
       const r = await channel.request('bot', 'liveamigos.avisar', { userId, dono, texto, chave }, { idem: chave || undefined, timeoutMs: 30_000 });
@@ -39,6 +49,10 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
     limpeza: p?.limpeza && typeof p.limpeza === 'object' ? { acao: p.limpeza.acao, emMs: Number(p.limpeza.emMs), texto: typeof p.limpeza.texto === 'string' ? p.limpeza.texto.slice(0, 200) : null } : null,
   }), { roles: ['bot'] });
   channel.handle('liveamigos.gastoAvisador', async (p) => servico.gastoAvisador({ unidades: Number(p?.unidades) }), { roles: ['bot'] });
+  channel.handle('liveamigos.liveEvento', async (p) => servico.liveEvento({
+    tipo: String(p?.tipo ?? '').slice(0, 20), canalId: String(p?.canalId ?? '').slice(0, 40), videoId: String(p?.videoId ?? '').slice(0, 20), chatId: p?.chatId == null ? null : String(p.chatId).slice(0, 220), emMs: Number(p?.emMs) || 0,
+  }), { roles: ['bot'] });
+  channel.handle('liveamigos.canaisPedir', async () => servico.sincronizarCanais({ forcar: true }), { roles: ['bot'] });
   definirServicoLiveAmigos(servico);
   const timers = [];
   if (agendar) {
