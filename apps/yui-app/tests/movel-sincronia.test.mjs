@@ -21,7 +21,7 @@ test('converter: cabeçalho de "gerado", imports .ts e tipos locais, sem "@pi-de
 
 test('a cópia versionada tem o cabeçalho e nenhum import do Desktop', () => {
   for (const nome of ARQUIVOS) {
-    const texto = fs.readFileSync(path.join(DESTINO, nome), 'utf8');
+    const texto = fs.readFileSync(path.join(DESTINO, nome), 'utf8').replace(/\r\n/g, '\n'); // o checkout pode trazer CRLF (core.autocrlf)
     assert.ok(texto.startsWith(CABECALHO), `${nome} sem cabeçalho de gerado`);
     assert.equal(/from "@pi-desktop/.test(texto), false, `${nome} importa do Desktop`);
     assert.equal(/from "\.\.?\/[^"]+\.js"/.test(texto), false, `${nome} ainda importa .js`);

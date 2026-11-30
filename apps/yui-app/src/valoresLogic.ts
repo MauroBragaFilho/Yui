@@ -14,6 +14,8 @@ export const ROTULOS_DO_AUTOMOD: Readonly<Record<string, string>> = Object.freez
 /** Ajuste do cofre -> valor interno -> como aparece na tela. */
 export const ROTULOS_DE_VALORES: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
   YUI_AVISOS_FILTRO: { off: 'Desligado', observar: 'Só observar', ligar: 'Ligado' },
+  YUI_LIVE_AMIGOS_LIVE: { off: 'Desligado', observar: 'Só observar', ligado: 'Ligado' },
+  YUI_LIVE_ENTRADA_AUTO: { off: 'Desligado', observar: 'Só observar', ligado: 'Ligado' },
   YUI_YOUTUBE_LEITURA: { fluxo: 'Em fluxo (quase tempo real)', consulta: 'Consulta periódica' },
   YUI_INTERPRETADOR: { off: 'Desligado', observar: 'Só observar', ativo: 'Responder as leituras' },
   YUI_FASE_D: { off: 'Desligado', ativo: 'Ativo' },

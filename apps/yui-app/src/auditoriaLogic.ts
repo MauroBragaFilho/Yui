@@ -200,6 +200,9 @@ const EXATOS: Record<string, Vista> = {
   'desktop.lembretes.adiar': v('Lembrete adiado pelo Yui Desktop', 'alarm'),
   'desktop.memoria.listar': v('Memória vista no Yui Desktop', 'psychology'),
   'desktop.memoria.apagar': v('Lembrança apagada pelo Yui Desktop', 'delete'),
+  'desktop.painel': v('Tela do painel aberta pelo Yui Desktop', 'computer'),
+  'desktop.ferramenta_servidor': v('Ferramenta da Yui usada pelo chat do Desktop', 'build'),
+  'desktop.conversa': v('Conversa do Desktop ou do celular (listar, abrir, apagar ou compactar)', 'chat_bubble'),
 };
 
 /** Grupos pelo prefixo, para eventos que não estão no dicionário (antigos ou novos): o mais específico primeiro. */
