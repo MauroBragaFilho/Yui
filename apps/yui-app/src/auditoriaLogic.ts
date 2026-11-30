@@ -135,6 +135,16 @@ const EXATOS: Record<string, Vista> = {
   'live_amigos.ver_perfil': v('Amigo da live viu o próprio perfil', 'live_tv'),
   'live_amigos.mudar_perfil': v('Amigo da live mudou o próprio perfil', 'live_tv'),
   'live_amigos.negado': v('Pedido de amigo da live negado', 'lock', 'bad'),
+  // Entrada automática por moderação (plano §13): o registro de canais autorizados e a verificação de moderação; só o código do canal, nunca o ID.
+  'live_amigos.canal_registrar': v('Canal registrado na live', 'live_tv', 'good'),
+  'live_amigos.canal_listar': v('Canais da live listados', 'live_tv'),
+  'live_amigos.canal_mostrar': v('Canal da live consultado', 'live_tv'),
+  'live_amigos.canal_revogar': v('Canal da live revogado', 'live_tv'),
+  'live_amigos.canal_apagar': v('Canal da live apagado', 'delete'),
+  'live_amigos.canal_perfil': v('Perfil do canal da live mudado', 'live_tv'),
+  'live_amigos.canal_moderacao': v('Moderação do canal da live verificada', 'live_tv'),
+  'live_amigos.canal_negado': v('Pedido sobre canal da live negado', 'lock', 'bad'),
+  'live_amigos.moderacao_fim': v('Verificação de moderação numa live encerrada', 'live_tv'),
   'live_amigos.acessar_dados': v('Amigo da live viu os próprios dados guardados', 'live_tv'),
   // Revisão da Liz (28/11/2026): os oito eventos de consentimento e exclusão. Só códigos: nunca o texto dos termos, mensagens privadas ou preferências.
   // Os nomes live_amigos.consentir, .retirar_consentimento e .mudar_perfil seguem aqui para ler as linhas antigas da auditoria.

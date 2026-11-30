@@ -47,6 +47,8 @@ export async function relatarLiveEvento(evento, env = process.env) {
 
 /** O serviço que mora NESTE processo (cérebro ou processo único), para os "esquecer". */
 export function definirServicoLiveAmigos(s) { servicoLocal = s ?? null; }
+/** O serviço que mora neste processo (o app e o painel falam com ele; null onde ele não mora). */
+export const servicoDaLiveAmigos = () => servicoLocal;
 
 /** Chamado pelos "esquecer" da Yui: se a pessoa tem vínculo, ele é apagado pela mesma rotina do "apagar meus dados". Nunca lança. */
 export function apagarVinculoDe(userId) {

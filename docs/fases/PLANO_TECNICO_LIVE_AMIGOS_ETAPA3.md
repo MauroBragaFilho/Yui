@@ -588,3 +588,61 @@ Todas **respondidas em 29/11/2026** pelo Braga. As respostas valem por cima do t
 | Inscrições no `social-youtube.db`, que entra no backup | `src/database/schemas.js:73-86`; `src/core/memory/backup.js:134` |
 | Retenção da auditoria em 60 dias | `src/core/auditRetencao.js:19` |
 | Máquina de 4 GB, cerca de 1,45 GB livres | `docs/guias/CONTEXTO_YUI.md:52, 278` |
+
+## 13. Entrada automática por moderação (30/11/2026): a regra nova no lugar do vínculo e do aceite pelo Discord
+
+**Decisão do Braga (caminho "a") e parecer da Liz (aprovação conceitual com 4 condições), 30/11/2026.** Esta seção **substitui** o vínculo e o aceite pelo Discord (etapas 1 e 2) como porta de entrada da live de amigos. As seções 2.1 a 2.5 e 7 acima continuam valendo no que não for contrariado aqui. **Nada disto muda a live do dono nem o que roda hoje:** tudo fica atrás de uma chave nova, desligada por padrão.
+
+### 13.1 A regra, em sete linhas
+
+1. **Só o Braga adiciona canais.** Cada canal entra num **registro de canais autorizados** (sem Discord): ID do canal, responsável, versão da política aceita, data, confirmação da autorização, último status de moderação verificado e o perfil do canal.
+2. **O avisador de YouTube detecta a live** dos canais do registro (só os ativos e com a confirmação).
+3. **A Yui entra em modo de verificação:** lê o chat e confere a marca de moderadora na mensagem da **própria conta**. Nesse modo ela **não envia nada à Groq, não roda a IA, não escreve no chat e não guarda conteúdo**.
+4. **Moderação confirmada:** o processamento fica liberado (o passo seguinte, E3.5, responder, ainda **não existe**: por enquanto só registra). **Ausente, desconhecida ou inconclusiva até o prazo:** sai em silêncio.
+5. **A verificação se repete** a cada reconexão do leitor ou troca de sessão (outra live, outro chat).
+6. **Perdeu a marca** (mensagem própria sem a marca depois de confirmada, ou erro 403 de permissão): para na hora, cancela o que estiver pendente, descarta as mensagens, encerra a sessão, marca no registro e **não volta sozinha naquela live**.
+7. **Fim da live** (ou limite de 4 h): sai. "Sai da live" do dono continua valendo.
+
+**Chave nova: `YUI_LIVE_ENTRADA_AUTO`** = `off` (padrão) | `observar` | `ligado`. Valor desconhecido vale `off`; sem `YUI_LIVE_AMIGOS=true` vale `off`. `observar` verifica e só **registra** (status no registro e linha de auditoria). `ligado` faz o mesmo e marca a sessão como "liberada" para o E3.5, que ainda não existe: **nesta entrega os dois modos se comportam igual no que a Yui faz no chat (nada).** `YUI_LIVE_ENTRADA_AUTO_PRAZO_MS` (padrão 10 min) é o prazo da verificação.
+
+### 13.2 O que fica, o que sai e o que é novo
+
+| Peça | Situação |
+|---|---|
+| Groq exclusiva, com ZDR e sem fallback (`groq.js`, perfil `live_amigos`) | **Fica** |
+| Orçamento de cota com o dono em primeiro (`orcamento.js`; o código `amigo-...` do canal é a chave da linha) | **Fica** |
+| Avisos na entrada e a cada 60 min, filtros (`filtros.js`), limite de 4 h, falha fechada | **Ficam** |
+| Avisador com canais internos só em memória (`canaisInternos.js`) | **Fica**; a lista passa a vir do **registro** quando a chave está ligada |
+| Perfil por canal (lista fechada de `perfil.js`: puxar assunto, só chamada, assuntos a evitar) | **Fica**, agora por canal, administrado pelo Braga (o dono do canal opina). Nenhuma preferência desliga avisos, filtros, orçamento ou privacidade |
+| Vínculo pessoa-do-Discord com canal (`autoriza amigo da live`) e o aceite por botão | **Saem do caminho novo.** O código antigo **continua funcionando como está** até a chave nova ser ligada (e o "apagar meus dados da live" nunca para) |
+| Consentimento do espectador | **Não existe** (não há clique de espectador); a base é o **legítimo interesse** (LGPD, art. 7º, IX), com avaliação documentada, aviso ostensivo, política antes e durante a live e canal de oposição |
+| **Registro de canais autorizados** (`canaisAutorizados.js`, arquivo `canais-live-autorizados.json`, fora de todo backup) | **Novo** |
+| **Frases do dono** (registrar, listar, mostrar, revogar, apagar, mudar perfil, sair) e **rotas do painel** (`/v1/admin/live/canais`) | **Novos** |
+| **Verificador de moderação** (`verificacaoModeracao.js`) | **Novo** |
+| Medição da live do dono: "a marca de moderadora aparece antes de a Yui escrever?" | **Novo** (só números; E3.0 ampliada) |
+
+### 13.3 O registro (um arquivo, sem Discord)
+
+Por canal: `codigo` (`amigo-` + 16 letras, o mesmo formato do vínculo, para o orçamento e o filtro reaproveitarem a chave), `canalId` (UC...), `responsavel` (nome curto), `politicaVersao` (a versão que o responsável aceitou; precisa ser a vigente, hoje `1.1`), `registradoEm`, `autorizacaoConfirmada` (o Braga registra que o responsável autorizou: **sem "sim" não registra**), `moderacao` (`sim`, `nao` ou `desconhecido`, e quando), `perfil` e `estado` (`ativo` ou `revogado`). Nada de nome do canal, título, chat ou ID do Discord. A auditoria leva só o **código**, nunca o ID do canal.
+
+- **Troca de dono do canal:** o dono **revoga** e **registra de novo** (nova autorização, novo código). O registro antigo é tirado do arquivo e a linha dele sai do orçamento. Um canal revogado nunca volta sozinho.
+- **Apagar:** tira o registro, a linha do orçamento e o canal da lista interna do avisador, e confere que nada sobrou (a mesma varredura da exclusão do vínculo).
+- **Política nova:** se a versão vigente subir (1.2), os registros da 1.1 deixam de valer até serem refeitos.
+
+### 13.4 Ordem de ativação (nada liga antes da anterior)
+
+1. **Política v1.1 publicada** (rascunho em `docs/publico/privacidade-live/index.html`; o Braga publica) e `YUI_LIVE_AMIGOS_POLITICA_URL` e `YUI_LIVE_AMIGOS_PROVEDOR` preenchidos.
+2. **Condição 1 da Liz:** aceite inicial do dono do canal, **registrado pelo Braga** no registro (ID, responsável, versão, data, autorização, status de moderação).
+3. **Condição 2:** avaliação de legítimo interesse assinada (rascunho em `docs/inteligencia/rascunhos/AVALIACAO_LEGITIMO_INTERESSE_LIVE.md`), com aviso ostensivo, canal de oposição e **contato definido pelo Braga**.
+4. **Condição 3:** moderação conferida antes de qualquer processamento (o verificador; estado desconhecido = a Yui não funciona).
+5. **Condição 4:** política v1.1 no ar **antes** de ativar, incluindo a transferência internacional para os EUA pela Groq (LGPD art. 33 e Resolução CD/ANPD 19/2024): o Braga confere o contrato da conta Groq.
+6. **Medida da E3.0 aprovada** (inclui a resposta sobre a marca na live do dono).
+7. **Teste obrigatório com um amigo de confiança**, numa live **não listada**, cobrindo: autorização, revogação, falha fechada (tirar a moderação no meio) e orçamento.
+8. `YUI_LIVE_ENTRADA_AUTO=observar` primeiro (só registra); só depois `ligado`, e só quando o E3.5 existir.
+
+### 13.5 Perguntas que a implementação responde ou deixa registradas
+
+- **A marca aparece antes de a Yui escrever?** A medição da live do dono conta mensagens da própria conta vistas antes e depois da primeira fala dela e se a marca veio. **Risco aberto:** se a Yui nunca escreveu naquele chat, a verificação só tem o histórico para olhar; sem nenhuma mensagem dela ali, o resultado é "inconclusivo" e ela sai em silêncio no prazo.
+- **Atraso de entrada:** continua sendo o intervalo do avisador (5 min), mais a verificação (até 10 min).
+- **"Reconexão":** para a verificação, é uma reabertura do leitor depois de erro, troca de leitor ou troca de chat. A rotação normal da conexão do fluxo (a cada ~10 s, com o mesmo token) **não** conta.
+- **A regra na live do próprio Braga:** o verificador aceita `isChatOwner` como marca válida, mas **a live do dono não foi ligada a ele** nesta entrega (a regra pediria mudar o comportamento dela). A medição é só números.
