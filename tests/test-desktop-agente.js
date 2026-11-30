@@ -413,6 +413,12 @@ await test('formato puro: estimativa de usage, limitador e utilitários', async 
   assert.equal(A.cortarEmBytes('abc', 10), 'abc'); assert.ok(A.cortarEmBytes('é'.repeat(100), 50).endsWith('[cortado]'));
 });
 
+await test('regras do agente: nunca descrever o que não leu nesta conversa (memória é lembrança, não o código)', async () => {
+  const { REGRAS_DO_AGENTE } = await import('../src/core/desktop/agente.js');
+  assert.ok(REGRAS_DO_AGENTE.includes('Nunca descreva, resuma ou analise um arquivo, pasta ou projeto que você não leu NESTA conversa com as ferramentas.'));
+  assert.ok(REGRAS_DO_AGENTE.includes('O que você lembra de um projeto (memória) é lembrança, não o código: leia antes de afirmar. Se não conseguiu ler, diga isso em vez de supor.'));
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
 process.exit(0);

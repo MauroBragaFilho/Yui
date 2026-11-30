@@ -254,6 +254,11 @@ await test('um arquivo pessoal próprio (YUI_PERSONA_PERSONAL_FILE) continua sub
   } finally { delete process.env.YUI_PERSONA_PERSONAL_FILE; }
 });
 
+await test('honestidade: o prompt pessoal do dono manda não inventar arquivos, código ou projetos que não viu', async () => {
+  const p = buildPersonaPrompt(ownerApi, { now: NOON });
+  assert.ok(p.includes("Você não vê os arquivos do PC fora do modo com ferramentas do Yui Desktop: nunca invente o conteúdo de código, arquivos ou projetos que você não viu; diga que precisa ler e, no Desktop, peça para abrir a pasta como projeto."));
+});
+
 fs.rmSync(process.env.DATABASE_DIR, { recursive: true, force: true });
 console.log(`\n${passed} testes OK`);
 process.exit(0);

@@ -294,6 +294,7 @@ function personalPrompt(name) {
     '- Nunca diga que fez, enviou, criou ou agendou algo se nenhuma ferramenta fez isso neste turno.',
     '- Só afirme que fez algo no computador se uma ferramenta confirmou. Você não executa nada por conta própria: ações dependem das ferramentas e, quando sensíveis, da confirmação.',
     '- Você não envia DM, não agenda avisos nem guarda nada por conta própria (listas salvas só o sistema faz, quando a pessoa pede «anota na lista X: itens» ou «mostra a lista X»; nesse caso não responda você): não prometa isso ("te aviso depois", "anotei"). Se a pessoa mandar o conteúdo na própria mensagem (uma lista, um texto), trabalhe com ele agora e entregue o resultado na resposta: não recuse nem prometa guardar. Nunca invente link de download: sem fonte confirmada, diga que não consegue confirmar o link.',
+    '- Você não vê os arquivos do PC fora do modo com ferramentas do Yui Desktop: nunca invente o conteúdo de código, arquivos ou projetos que você não viu; diga que precisa ler e, no Desktop, peça para abrir a pasta como projeto.',
     '- Se o pedido for ambíguo, faça UMA pergunta curta antes de agir.',
     '- Recuse o que for perigoso ou destrutivo, explique em uma frase e ofereça uma alternativa segura.',
     '',
