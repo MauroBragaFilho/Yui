@@ -20,6 +20,7 @@ import { criarStoreLiveAmigos } from './store.js';
 import { RE_CANAL_ID } from './canaisInternos.js';
 import { criarRegistroDeCanais, TEXTOS_CANAIS } from './canaisAutorizados.js';
 import { reconhecerFraseDeCanal } from './canaisFrases.js';
+import { modoDaEntradaAuto } from './modo.js';
 
 export const liveAmigosLigado = (env = process.env) => String(env.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
 
@@ -123,7 +124,7 @@ export function criarServicoLiveAmigos({
   env = process.env, store = null, auditFn = auditPadrao, engine = getPolicyEngine(), ehDono,
   avisar = async () => false, limparDm = async () => ({ feito: false, motivo: 'sem-bot' }),
   jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null, orcamento = null,
-  publicarCanais = null, verificarCanal = null, canais = null,
+  publicarCanais = null, verificarCanal = null, canais = null, entradaAuto = null,
 } = {}) {
   if (typeof ehDono !== 'function') throw new TypeError('criarServicoLiveAmigos: informe ehDono');
   const dados = store ?? criarStoreLiveAmigos({ env });
@@ -920,6 +921,8 @@ export function criarServicoLiveAmigos({
   /** Os canais que o avisador deve checar por conta da live dos amigos: vínculo ativo, aceite vigente, interruptor ligado. Qualquer dúvida de leitura = lista vazia (falha fechada). */
   function canaisParaOAvisador() {
     if (!liveAmigosLigado(env)) return [];
+    // Entrada automática por moderação (plano §13): com a chave ligada, os canais vêm do REGISTRO (só ativos, com a confirmação e a política vigente), em vez dos vínculos do Discord. Ilegível = lista vazia.
+    if (modoDaEntradaAuto(env) !== 'off') { try { return registroDeCanais().canaisParaOAvisador(); } catch { return []; } }
     let vinculos;
     try { vinculos = dados.lerVinculos(); } catch { return []; }
     const politica = politicaPublicada(env);
@@ -966,6 +969,7 @@ export function criarServicoLiveAmigos({
     const videoId = String(p?.videoId ?? '');
     const chatId = p?.chatId == null ? null : String(p.chatId);
     if (!['live_started', 'live_ended'].includes(tipo) || !RE_CANAL_ID.test(canalId) || !RE_VIDEO.test(videoId) || (tipo === 'live_started' && !RE_CHAT.test(chatId ?? ''))) return { ok: false, motivo: 'formato' };
+    if (modoDaEntradaAuto(env) !== 'off') return liveEventoDoRegistro({ tipo, canalId, videoId, chatId });
     let vinculos;
     try { vinculos = dados.lerVinculos(); } catch { return { ok: false, motivo: 'indisponivel' }; }
     const v = vinculos.find((x) => x.canalId === canalId && x.estado === 'ativo');
@@ -980,12 +984,31 @@ export function criarServicoLiveAmigos({
     return { ok: true };
   }
 
+  /**
+   * Um evento do avisador para um canal do REGISTRO (entrada automática por moderação, plano §13). Só canal ativo, com a confirmação e a política vigente; qualquer outro é ignorado em silêncio (não há de quem falar).
+   * Guarda SÓ EM MEMÓRIA que a live está no ar e entrega o aviso à verificação de moderação (entradaAuto), que NÃO processa nada: só confere a marca e registra.
+   */
+  function liveEventoDoRegistro({ tipo, canalId, videoId, chatId }) {
+    let c;
+    try { c = registroDeCanais().valido(canalId); } catch { return { ok: false, motivo: 'indisponivel' }; }
+    if (!c) return { ok: false, motivo: 'sem-canal' };
+    if (tipo === 'live_ended') {
+      if (livesNoAr.get(c.codigo)?.videoId === videoId) livesNoAr.delete(c.codigo);
+    } else {
+      livesNoAr.set(c.codigo, { videoId, chatId, desdeMs: agora() });
+    }
+    try { entradaAuto?.liveEvento?.({ tipo, canal: { codigo: c.codigo, canalId: c.canalId }, videoId, chatId: tipo === 'live_started' ? chatId : null }); } catch { /* a verificação nunca derruba o aviso do avisador */ }
+    return { ok: true };
+  }
+
   /** A live que está no ar para este vínculo (só se o portão ainda estiver aberto e a marca for recente), ou null. Não chama o YouTube. */
   function liveNoAr(codigo) {
     const cod = String(codigo ?? '');
     const l = livesNoAr.get(cod);
     if (!l) return null;
-    if (agora() - l.desdeMs > LIVE_NO_AR_VALE_MS || !validarAgora(cod).ok) { livesNoAr.delete(cod); return null; }
+    let vale;
+    if (modoDaEntradaAuto(env) !== 'off') { try { vale = Boolean(registroDeCanais().valido(cod)); } catch { vale = false; } } else vale = validarAgora(cod).ok;
+    if (agora() - l.desdeMs > LIVE_NO_AR_VALE_MS || !vale) { livesNoAr.delete(cod); return null; }
     return { ...l };
   }
 

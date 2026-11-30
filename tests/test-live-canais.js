@@ -39,6 +39,7 @@ const { createAdmin, AdminError } = await import('../src/core/api/admin.js');
 const { preRotaDoApp } = await import('../src/core/api/preRotas.js');
 const { actionForRoute } = await import('../src/core/security/routeGuard.js');
 const { audit } = await import('../src/core/audit.js');
+const { modoDaEntradaAuto, modoPedidoDaEntradaAuto, prazoDaVerificacaoMs } = await import('../src/core/liveAmigos/modo.js');
 
 let passed = 0;
 let finished = false;
@@ -396,6 +397,113 @@ try {
     assert.equal(actionForRoute('DELETE', `/v1/admin/live/canais/${cod}`), 'admin.live_control');
     assert.equal(actionForRoute('GET', '/v1/admin/live/canais'), null, 'leitura como as outras leituras do painel');
     assert.equal(actionForRoute('DELETE', '/v1/admin/live/canais/qualquer'), null);
+  });
+
+  console.log('Descoberta: os canais do avisador vêm do registro (com a chave ligada) ou dos vínculos (desligada)');
+  const POLITICA_URL = 'https://exemplo.github.io/yui/privacidade';
+  const PROVEDOR = 'Provedor Teste';
+  const VIDEO = 'abcdefghijk';
+  const CHAT = 'Cg0KC2FiY2RlZmdoaWpr';
+  function montarComVinculo(entradaAuto) {
+    const m = montar({ entradaAuto });
+    m.env.YUI_LIVE_AMIGOS_POLITICA_URL = POLITICA_URL;
+    m.env.YUI_LIVE_AMIGOS_PROVEDOR = PROVEDOR;
+    const store = criarStoreLiveAmigos({ env: m.env });
+    store.gravarVinculos([{ codigo: 'amigo-vvvvvvvvvvvvvvvv', discordId: '222222222222222222', canalId: CANAL3, estado: 'ativo', criadoEm: new Date(relogio).toISOString(), consentimento: { versao: 1, aceitoEm: new Date(relogio - 60_000).toISOString(), provedor: PROVEDOR } }]);
+    const publicadas = [];
+    m.s = criarServicoLiveAmigos({ env: m.env, store, ehDono, agora, logger: quiet, orcamento: m.orcamento, publicarCanais: async (c) => { publicadas.push([...c]); return true; } });
+    m.publicadas = publicadas;
+    return m;
+  }
+  await test('chave desligada (padrão) ou valor desconhecido: os canais do avisador são os dos vínculos, como hoje; o registro NÃO entra', async () => {
+    for (const valor of [undefined, 'off', 'talvez', 'true', '']) {
+      const m = montarComVinculo(valor);
+      await registrar(m);
+      assert.deepEqual(m.s.canaisParaOAvisador(), [CANAL3], `YUI_LIVE_ENTRADA_AUTO=${String(valor)}`);
+      assert.equal(modoDaEntradaAuto(m.env), 'off');
+    }
+  });
+  await test('chave "observar" ou "ligado": os canais vêm SÓ do registro (ativos, com a confirmação e a política vigente); os vínculos do Discord saem', async () => {
+    for (const valor of ['observar', 'ligado', ' Ligado ']) {
+      const m = montarComVinculo(valor);
+      await registrar(m, CANAL);
+      const segundo = await registrar(m, CANAL2);
+      assert.deepEqual(m.s.canaisParaOAvisador().sort(), [CANAL, CANAL2].sort(), valor);
+      await dono(m, `revoga o canal da live ${segundo}`);
+      assert.deepEqual(m.s.canaisParaOAvisador(), [CANAL], 'revogado sai');
+      assert.ok(!m.s.canaisParaOAvisador().includes(CANAL3), 'o vínculo do Discord não entra');
+    }
+  });
+  await test('sem YUI_LIVE_AMIGOS=true a chave vale off mesmo "ligado" (e a lista fica vazia)', async () => {
+    const m = montar({ ligado: false, entradaAuto: 'ligado' });
+    assert.equal(modoDaEntradaAuto(m.env), 'off');
+    assert.equal(modoPedidoDaEntradaAuto(m.env), 'ligado');
+    assert.deepEqual(m.s.canaisParaOAvisador(), []);
+  });
+  await test('a lista chega ao avisador na hora: registrar, revogar e apagar mudam o que foi publicado', async () => {
+    const m = montar({ entradaAuto: 'observar' });
+    const codigo = await registrar(m);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(m.publicadas.at(-1), [CANAL]);
+    await dono(m, `revoga o canal da live ${codigo}`);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(m.publicadas.at(-1), []);
+    await registrar(m, CANAL2);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(m.publicadas.at(-1), [CANAL2]);
+    await dono(m, `apaga o canal da live ${CANAL2} confirmo`);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(m.publicadas.at(-1), [], 'apagar tira o canal da lista interna do avisador');
+  });
+  await test('registro ilegível: a lista do avisador fica vazia (falha fechada)', async () => {
+    const m = montar({ entradaAuto: 'ligado' });
+    await registrar(m);
+    fs.writeFileSync(m.arquivo, 'não é json');
+    assert.deepEqual(m.s.canaisParaOAvisador(), []);
+  });
+  await test('evento do avisador: live_started de canal do registro fica só em memória; live_ended tira; canal fora do registro ou revogado é ignorado; com a chave desligada o registro não conta', async () => {
+    const m = montar({ entradaAuto: 'observar' });
+    const codigo = await registrar(m);
+    const ev = (tipo, canalId = CANAL, videoId = VIDEO) => m.s.liveEvento({ tipo, canalId, videoId, chatId: tipo === 'live_started' ? CHAT : null, emMs: relogio });
+    assert.deepEqual(ev('live_started', CANAL2), { ok: false, motivo: 'sem-canal' });
+    assert.deepEqual(ev('live_started'), { ok: true });
+    assert.deepEqual(m.s.livesNoAr().map((l) => l.codigo), [codigo]);
+    assert.equal(m.s.liveNoAr(codigo).videoId, VIDEO);
+    assert.deepEqual(ev('live_ended'), { ok: true });
+    assert.deepEqual(m.s.livesNoAr(), []);
+    ev('live_started');
+    await dono(m, `revoga o canal da live ${codigo}`);
+    assert.equal(m.s.liveNoAr(codigo), null, 'revogou: a marca de "no ar" some na hora');
+    assert.deepEqual(ev('live_started'), { ok: false, motivo: 'sem-canal' });
+    assert.deepEqual(ev('live_started', CANAL, 'curto'), { ok: false, motivo: 'formato' });
+    const desligada = montar();
+    await registrar(desligada);
+    assert.deepEqual(desligada.s.liveEvento({ tipo: 'live_started', canalId: CANAL, videoId: VIDEO, chatId: CHAT, emMs: relogio }), { ok: false, motivo: 'sem-vinculo' }, 'sem a chave nova o registro é ignorado');
+  });
+  await test('o caminho do avisador até o serviço (porta): só evento marcado como de amigo, só com YUI_LIVE_AMIGOS=true; nada de título nem nome vai junto', async () => {
+    const m = montar({ entradaAuto: 'observar' });
+    const codigo = await registrar(m);
+    const { definirPortaLiveAmigos, relatarLiveEvento } = await import('../src/core/liveAmigos/porta.js');
+    const recebidos = [];
+    definirPortaLiveAmigos({ liveEvento: async (p) => { recebidos.push(p); return m.s.liveEvento(p); } });
+    try {
+      const evento = { type: 'live_started', amigo: true, channelId: CANAL, videoId: VIDEO, activeLiveChatId: CHAT, title: 'TÍTULO SECRETO', channelName: 'NOME DO CANAL' };
+      assert.equal(await relatarLiveEvento({ ...evento, amigo: false }, m.env), false);
+      assert.equal(await relatarLiveEvento(evento, { ...m.env, YUI_LIVE_AMIGOS: 'false' }), false);
+      assert.equal(await relatarLiveEvento(evento, m.env), true);
+      assert.deepEqual(Object.keys(recebidos[0]).sort(), ['canalId', 'chatId', 'emMs', 'tipo', 'videoId']);
+      assert.ok(!JSON.stringify(recebidos).includes('SECRETO'));
+      assert.deepEqual(m.s.livesNoAr().map((l) => l.codigo), [codigo]);
+    } finally { definirPortaLiveAmigos(null); }
+  });
+  await test('o painel conhece a chave e o prazo (padrão off e 10 min), e o prazo fora de 1 a 30 minutos volta ao padrão', async () => {
+    const cfg = await import('../src/core/painelConfig.js');
+    const a = cfg.CATALOGO.find((c) => c.chave === 'YUI_LIVE_ENTRADA_AUTO');
+    assert.deepEqual([a.padrao, a.reinicio, a.confirmar], ['off', false, ['observar', 'ligado']]);
+    assert.equal(cfg.CATALOGO.find((c) => c.chave === 'YUI_LIVE_ENTRADA_AUTO_PRAZO_MS').padrao, '600000');
+    assert.equal(prazoDaVerificacaoMs({}), 600_000);
+    assert.equal(prazoDaVerificacaoMs({ YUI_LIVE_ENTRADA_AUTO_PRAZO_MS: '120000' }), 120_000);
+    for (const ruim of ['1000', '99999999', 'abc', '1.5']) assert.equal(prazoDaVerificacaoMs({ YUI_LIVE_ENTRADA_AUTO_PRAZO_MS: ruim }), 600_000, ruim);
   });
 
   console.log('Nada muda sem a chave nova (estado atual de produção)');
