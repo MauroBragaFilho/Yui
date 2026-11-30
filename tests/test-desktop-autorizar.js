@@ -616,7 +616,7 @@ await test('MCP: o app manda mcp { servidor, confianca }; autonomo = allow sempr
   for (const [f, campo] of [
     ['mcp__srv__get_x', { servidor: 'srv', confianca: 'desconhecido' }], ['mcp__srv__get_x', undefined], ['mcp__srv__get_x', null], ['mcp__srv__get_x', 'srv'], ['mcp__srv__get_x', []],
     ['mcp__srv__get_x', { servidor: 'outro', confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 'srv', confianca: 'qualquer' }], ['mcp__srv__get_x', { servidor: 'srv' }],
-    ['mcp__srv__get_x', { servidor: '../srv', confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 's'.repeat(65), confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 'srv x', confianca: 'autonomo' }],
+    ['mcp__srv__get_x', { servidor: '../srv', confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 's'.repeat(129), confianca: 'autonomo' }], ['mcp__srv__get_x', { servidor: 'srv x', confianca: 'autonomo' }],
     ['mcp__srv__', { servidor: 'srv', confianca: 'autonomo' }], ['mcp_x', { servidor: 'x', confianca: 'autonomo' }], ['mcp__srv__a b', { servidor: 'srv', confianca: 'autonomo' }],
     ['plugin_x_y', { servidor: 'x', confianca: 'autonomo' }],
   ]) {
@@ -624,6 +624,13 @@ await test('MCP: o app manda mcp { servidor, confianca }; autonomo = allow sempr
     assert.equal(r.decisao, 'deny', `${f} ${JSON.stringify(campo)}`);
     assert.equal(r.aprovacaoId, undefined);
   }
+  // id com hífen ou ponto (o app troca por "_" no nome da ferramenta) e id longo (até 128): reconhecido
+  assert.equal(mcp('mcp_meu_servidor_create_issue', { servidor: 'meu-servidor', confianca: 'autonomo' }).decisao, 'allow');
+  assert.equal(mcp('mcp__meu-servidor__create_issue', { servidor: 'meu-servidor', confianca: 'autonomo' }).decisao, 'allow');
+  assert.equal(mcp('mcp__meu_servidor__get_x', { servidor: 'meu-servidor', confianca: 'perguntar' }).decisao, 'allow');
+  assert.equal(mcp('mcp__meu_servidor__post_x', { servidor: 'meu-servidor', confianca: 'perguntar' }).decisao, 'ask');
+  assert.equal(mcp(`mcp_${'s'.repeat(100)}_get_x`, { servidor: 's'.repeat(100), confianca: 'autonomo' }).decisao, 'allow');
+  assert.equal(mcp('mcp_outro_servidor_get_x', { servidor: 'meu-servidor', confianca: 'autonomo' }).decisao, 'deny');
   assert.match(mcp('mcp__srv__get_x', undefined).motivo, /servidor MCP não cadastrado no app/);
   assert.match(mcp('mcp__srv__get_x', { servidor: 'outro', confianca: 'autonomo' }).motivo, /não cadastrado no app/);
   // caminhos protegidos nos parâmetros: deny, mesmo autonomo
