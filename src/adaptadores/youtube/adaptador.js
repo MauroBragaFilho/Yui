@@ -40,12 +40,12 @@ export const CONFIG_PADRAO = Object.freeze({
  *   agora?: () => number,
  *   avisarDono?: (aviso: { evento: string, motivo: string }) => Promise<void>,
  *   log?: (codigo: string) => void,
- *   config?: { canalDaYui?: string } & Partial<typeof CONFIG_PADRAO> & { limitesDaFala?: object, cota?: object },
+ *   config?: { canalDaYui?: string } & Partial<typeof CONFIG_PADRAO> & { limitesDaFala?: object, cota?: object, cotaInjetada?: ReturnType<typeof criarCota> },
  * }} o
  */
 export function criarAdaptadorYoutube({ ligado = youtubeLigado(), cliente, cerebro, agora = Date.now, avisarDono = async () => {}, log = () => {}, proibido = () => false, config = {} } = {}) {
   const C = { ...CONFIG_PADRAO, ...config };
-  const cota = criarCota({ agora, ...(config.cota ?? {}) });
+  const cota = config.cotaInjetada ?? criarCota({ agora, ...(config.cota ?? {}) }); // `cotaInjetada` (E3.1): outra cota com a mesma interface (a do orçamento de um amigo, ou a do dono com relato)
   let estado = 'desligado';
   let live = null; // { videoId, liveChatId, titulo, conversa, guarda, vistas:Set, recentes:[], pagina, primeiraLeitura, falhas, ultimaTentativaDeAssuntoEm }
   let emPasso = false;

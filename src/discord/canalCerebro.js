@@ -352,10 +352,25 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
     comando: ({ userId, texto, idem }) => channel.request('liveamigos.comando', { userId, texto }, { idem: idem ? `liveamigos.comando:${idem}` : effect('liveamigos.comando'), timeoutMs: 30_000 }),
     botao: ({ userId, customId, idem }) => channel.request('liveamigos.botao', { userId, customId }, { idem: idem ? `liveamigos.botao:${idem}` : effect('liveamigos.botao'), timeoutMs: 30_000 }),
     mensagemEnviada: (p) => channel.request('liveamigos.mensagem', p, { idem: effect('liveamigos.mensagem'), timeoutMs: 15_000 }),
+    // E3.1: o avisador de YouTube (neste processo) relata ao cérebro só um número: as unidades de cota que o ciclo gastou.
+    gastoAvisador: ({ unidades }) => channel.request('liveamigos.gastoAvisador', { unidades: Number(unidades) }, { idem: effect('liveamigos.gastoAvisador'), timeoutMs: 10_000 }),
+    // E3.2: o avisador relata ao cérebro o início e o fim da live de um canal interno (só IDs públicos e a hora).
+    liveEvento: (p) => channel.request('liveamigos.liveEvento', { tipo: p.tipo, canalId: p.canalId, videoId: p.videoId, chatId: p.chatId ?? null, emMs: Number(p.emMs) || 0 }, { idem: effect('liveamigos.liveEvento'), timeoutMs: 10_000 }),
   });
+  // E3.2: os canais internos do avisador (só IDs de canal dos amigos, só na memória deste processo): o cérebro manda a lista quando muda; quando a conexão volta, o bot pede de novo.
+  channel.handle('liveamigos.canais', async (p) => {
+    const { definirCanaisInternos } = await import('../core/liveAmigos/canaisInternos.js');
+    return { quantidade: definirCanaisInternos(Array.isArray(p?.canais) ? p.canais.slice(0, 50) : []) };
+  });
+  // A conferência na hora (D7) de UM canal interno: o mesmo código do avisador, só para esse canal (2 unidades). O motor só confere canais que estão na lista interna.
+  channel.handle('liveamigos.verificarCanal', async (p) => {
+    const { youtubeEngine } = await import('../engines/youtube/index.js');
+    return youtubeEngine.verificarCanal(String(p?.canalId ?? ''));
+  }, { timeoutMs: 25_000 });
   channel.onState(({ state }) => {
     if (state !== 'open') return;
     logger.info('[Cérebro] Bot ligado ao cérebro: conversa, memória, lembretes e pesquisa pelo canal.');
+    channel.request('liveamigos.canaisPedir', {}, { timeoutMs: 10_000 }).catch(() => { /* o cérebro entrega a lista de novo na próxima rodada */ });
     applyPanelSettingsChange(logger); // o painel pode ter mudado um ajuste enquanto o bot estava fora
   });
   // O painel (no cérebro) mudou as chaves/provedores de IA ou zerou os descansos: a cadeia de IA do bot acompanha.

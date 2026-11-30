@@ -3,8 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { criarAdaptadorYoutube, youtubeLigado } from '../../adaptadores/youtube/adaptador.js';
+import { criarCota, cotaComRelato } from '../../adaptadores/youtube/cota.js';
+import { orcamentoDoProcesso } from '../liveAmigos/porta.js';
 import { criarClienteYoutube, BASE_PADRAO, ErroYoutube } from '../../adaptadores/youtube/api.js';
 import { criarLeitorEmFluxo } from './fluxo.js';
+import { criarMetricasDoFluxo, resumoDaLive, textoDoResumo } from './metricas.js';
 import { arquivoDaCredencial, lerCredencial, criarObterToken } from './credencial.js';
 import { criarPonteDoCerebro, temPalavraProibida } from './ponte.js';
 import { pedidoDeLive } from '../../adaptadores/youtube/pedido.js';
@@ -104,6 +107,8 @@ export function criarServicoDaLive({
   env = process.env, ai, avisarDono, ehDono, logger = console, agora = Date.now, baseUrl = BASE_PADRAO, tokenUrl = null, fetchImpl = globalThis.fetch, config = {}, fluxo: fluxoCfg = null,
   agendar = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelar = clearTimeout,
   prazoDaDespedidaMs = PRAZO_DA_DESPEDIDA_MS, agendarLimite = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelarLimite = clearTimeout,
+  memoria = () => process.memoryUsage().rss,
+  relatarGasto = (unidades) => { orcamentoDoProcesso()?.gastarDono(unidades); }, // E3.1: cada gasto do dono também é anotado no orçamento do dia (sem orçamento no processo, não faz nada)
 } = {}) {
   const marca = arquivoDaMarca(env);
   const arquivo = arquivoDaCredencial(env);
@@ -120,6 +125,9 @@ export function criarServicoDaLive({
   let desdeEm = null;
   let baseDosContadores = null;
   let ultimoErro = null;
+  // Medição (E3.0, só números, em memória): as métricas do fluxo desta live, o retrato de antes (memória e unidades) e o resumo da última live que acabou.
+  let medicao = null; // { metricas, desdeMs, usadoAntes, rssAntes }
+  let ultimaMedicao = null;
   const anotarErro = (codigo) => { ultimoErro = { codigo: codigoDeErro(codigo), em: agora() }; };
 
   const avisar = async (texto) => {
@@ -130,6 +138,28 @@ export function criarServicoDaLive({
     try { fs.mkdirSync(path.dirname(marca), { recursive: true }); fs.writeFileSync(marca, JSON.stringify({ em: new Date(agora()).toISOString(), ...(aviso ? { aviso } : {}) })); } catch { logger.warn?.('[Live] não consegui gravar a marca da live.'); }
   };
   let timerDoLimite = null; // o fim do tempo declarado em "por N horas" (relógio próprio, fora da fila do laço)
+  /** O retrato de agora da medição desta live (só números), ou null se não há live medida. */
+  function retratoDaMedicao() {
+    if (!medicao) return null;
+    let usadoAgora = null;
+    try { usadoAgora = adaptador?.retrato().cota.usado ?? null; } catch { /* sem cota */ }
+    let rssAgora = null;
+    try { rssAgora = memoria(); } catch { /* sem medida de memória */ }
+    return resumoDaLive({ desdeMs: medicao.desdeMs, agoraMs: agora(), usadoAntes: medicao.usadoAntes, usadoAgora, rssAntes: medicao.rssAntes, rssAgora, fluxo: medicao.metricas.resumo() });
+  }
+  /** A live acabou (por qualquer motivo): guarda o resumo (números), escreve uma linha no log e, só com YUI_LIVE_RESUMO_DM=true, manda ao dono. Nunca lança. */
+  function fecharMedicao() {
+    try {
+      if (medicao) composto?.fechar(); // a última conexão aberta entra na medição (código FECHADO)
+      const r = retratoDaMedicao();
+      medicao = null;
+      if (!r) return;
+      ultimaMedicao = r;
+      const texto = textoDoResumo(r);
+      logger.info?.(`[Live] resumo: ${r.duracaoS} s; ${texto}`);
+      if (String(env?.YUI_LIVE_RESUMO_DM ?? 'false').trim().toLowerCase() === 'true') void avisar(`Resumo da live (só números): ${Math.round(r.duracaoS / 60)} min; ${texto}.`);
+    } catch { medicao = null; }
+  }
   const pararLaco = () => { geracao += 1; if (timer) cancelar(timer); if (timerDoAviso) cancelar(timerDoAviso); if (timerDoLimite) cancelarLimite(timerDoLimite); timer = null; timerDoAviso = null; timerDoLimite = null; composto?.fechar(); };
 
   /**
@@ -200,7 +230,7 @@ export function criarServicoDaLive({
         return { ...p, ...(extra ? { conexaoExtra: true } : {}), mensagens: p.mensagens.filter((m) => (publicada(m) ?? Infinity) > corte) };
       },
       /** Nova live: fecha o leitor da anterior e prepara o desta. @param {{ fluxo: boolean, pausaMs?: number }} o */
-      iniciar({ fluxo: usarFluxo, pausaMs }) {
+      iniciar({ fluxo: usarFluxo, pausaMs, metricas = null }) {
         leitor?.fechar();
         leitor = null;
         trocou = false;
@@ -208,7 +238,7 @@ export function criarServicoDaLive({
         desde = agora();
         modo = usarFluxo ? 'fluxo' : 'consulta';
         if (usarFluxo) {
-          leitor = criarLeitorEmFluxo({ obterToken, pausaMs, log: (c) => logger.info?.(`[Live] ${c}`), ...(fluxoCfg ?? {}) });
+          leitor = criarLeitorEmFluxo({ obterToken, pausaMs, log: (c) => logger.info?.(`[Live] ${c}`), metricas, ...(fluxoCfg ?? {}) });
         }
       },
       fechar() { leitor?.fechar(); leitor = null; },
@@ -230,7 +260,7 @@ export function criarServicoDaLive({
       avisarDono: ({ evento }) => { anotarErro(evento); return notificar(`Saí da live: ${MOTIVO_DA_PARADA[evento] ?? 'algo deu errado'}.`); },
       proibido: temPalavraProibida,
       log: (codigo) => logger.info?.(`[Live] ${codigo}`),
-      config: { ...PADROES_DA_LIVE, ...config, canalDaYui: canalId },
+      config: { ...PADROES_DA_LIVE, ...config, canalDaYui: canalId, cotaInjetada: config.cotaInjetada ?? cotaComRelato(criarCota({ agora, ...(config.cota ?? {}) }), relatarGasto) },
     });
     return adaptador;
   }
@@ -247,6 +277,7 @@ export function criarServicoDaLive({
         if (quebras < 4) { laco(minha, 30_000, quebras + 1); return; }
         anotarErro('leituras-falharam');
         desdeEm = null;
+        fecharMedicao();
         composto?.fechar();
         adaptador.sair({ canal: 'app', papel: 'dono' });
         await notificar('Saí da live: as leituras do chat falharam várias vezes seguidas.');
@@ -254,6 +285,7 @@ export function criarServicoDaLive({
       }
       if (minha !== geracao) return;
       if (r.proximoEmMs !== null) { laco(minha, r.proximoEmMs); return; }
+      fecharMedicao();
       composto?.fechar(); // a live acabou ou o adaptador parou: nada de conexão aberta
       if (adaptador.estado === 'encerrada') await notificar('A live acabou e eu saí do chat.'); // as outras paradas o adaptador já avisou
     }, ms);
@@ -271,14 +303,17 @@ export function criarServicoDaLive({
       const r = await ad.entrar({ link, canal, papel: 'dono', intervaloLeituraMs: ritmo.segundos * 1000 });
       if (!r.ok) { anotarErro(r.codigo); return TEXTOS[r.codigo] ?? 'Não consegui entrar na live.'; }
       pararLaco();
-      composto.iniciar({ fluxo: usarFluxo, pausaMs: ritmo.fluxo.pausaMs });
+      fecharMedicao(); // uma live anterior que tenha ficado sem fechar a medição
+      const metricas = criarMetricasDoFluxo({ agora });
+      composto.iniciar({ fluxo: usarFluxo, pausaMs: ritmo.fluxo.pausaMs, metricas });
       titulo = r.titulo;
       desdeEm = agora();
+      medicao = { metricas, desdeMs: desdeEm, usadoAntes: ad.retrato().cota.usado, rssAntes: (() => { try { return memoria(); } catch { return null; } })() };
       const c = ad.retrato().contadores;
       baseDosContadores = { lidas: c.lidas, respondidas: c.respondidas, espontaneas: c.espontaneas };
       gravarMarca();
       await ad.saudar(SAUDACOES_DA_LIVE[Math.floor(Math.random() * SAUDACOES_DA_LIVE.length)]);
-      if (ad.estado !== 'ouvindo') { anotarErro('nao-escreve'); desdeEm = null; composto.fechar(); return 'Entrei no chat, mas o YouTube não me deixou escrever e eu saí. Confira se a conta pode falar nesse chat.'; }
+      if (ad.estado !== 'ouvindo') { anotarErro('nao-escreve'); desdeEm = null; fecharMedicao(); composto.fechar(); return 'Entrei no chat, mas o YouTube não me deixou escrever e eu saí. Confira se a conta pode falar nesse chat.'; }
       laco(geracao, 0);
       if (horas > 0) {
         const minha = geracao;
@@ -299,6 +334,7 @@ export function criarServicoDaLive({
     const enviada = await despedida();
     if (minha !== geracao) return;
     const r = adaptador?.sair({ canal: 'app', papel: 'dono' });
+    fecharMedicao();
     pararLaco();
     apagarMarca();
     desdeEm = null;
@@ -310,6 +346,7 @@ export function criarServicoDaLive({
     if (!adaptador || adaptador.estado !== 'ouvindo') {
       const r = adaptador?.sair({ canal, papel: 'dono' }); // interrompida/procurando também saem; sem tchau (não está falando no chat)
       if (!r?.ok) return 'Não estou em nenhuma live.';
+      fecharMedicao();
       pararLaco();
       apagarMarca();
       desdeEm = null;
@@ -318,6 +355,7 @@ export function criarServicoDaLive({
     const enviada = await despedida();
     const r = adaptador?.sair({ canal, papel: 'dono' });
     if (!r?.ok) return 'Não estou em nenhuma live.';
+    fecharMedicao();
     pararLaco();
     apagarMarca();
     desdeEm = null;
@@ -364,7 +402,8 @@ export function criarServicoDaLive({
       : r.estado === 'interrompida' ? 'Parei por um problema e não estou em live.'
         : r.estado === 'procurando' ? 'Estou procurando o chat.' : 'Não estou em nenhuma live.';
     const espera = r.guarda?.esperaDoTetoMs > 0 ? ` Atingi o teto de mensagens; volto a responder em cerca de ${Math.ceil(r.guarda.esperaDoTetoMs / 60_000)} min.` : '';
-    return `${onde}${espera} Mensagens lidas: ${r.contadores.lidas}; respostas: ${r.contadores.respondidas}; assuntos puxados: ${r.contadores.espontaneas}.${r.ativo && LEITURA_NO_STATUS[composto?.modo()] ? ` ${LEITURA_NO_STATUS[composto.modo()]}` : ''} Cota de hoje contada por mim: ${r.cota.usado} de ${r.cota.limiteDiario} unidades.`;
+    const med = r.ativo && medicao?.metricas.resumo().conexoes ? textoDoResumo(retratoDaMedicao()) : '';
+    return `${onde}${espera} Mensagens lidas: ${r.contadores.lidas}; respostas: ${r.contadores.respondidas}; assuntos puxados: ${r.contadores.espontaneas}.${r.ativo && LEITURA_NO_STATUS[composto?.modo()] ? ` ${LEITURA_NO_STATUS[composto.modo()]}` : ''} Cota de hoje contada por mim: ${r.cota.usado} de ${r.cota.limiteDiario} unidades.${med ? ` Medição (só números): ${med}.` : ''}`;
   }
 
   function avisarReinicio() {
@@ -389,7 +428,7 @@ export function criarServicoDaLive({
     avisarReinicio,
     /** Encerramento do processo: para o laço sem apagar a marca (a próxima subida avisa o dono). */
     parar() {
-      const desligar = () => { pararLaco(); adaptador?.desligar(); };
+      const desligar = () => { fecharMedicao(); pararLaco(); adaptador?.desligar(); };
       if (!adaptador || adaptador.estado !== 'ouvindo') { desligar(); return Promise.resolve(false); }
       // desligamento limpo com a live em andamento: tchau no chat (com prazo curto) e só então para; quem chama pode esperar a promessa
       return despedida().then((enviada) => { desligar(); return enviada; }, () => { desligar(); return false; });
@@ -397,5 +436,7 @@ export function criarServicoDaLive({
     estado: () => adaptador?.estado ?? null,
     /** Só leitura, para o painel do dono (veja `painel` acima). */
     painel,
+    /** A medição (só números): a da live em andamento e o resumo da última que acabou. */
+    medicao: () => ({ atual: retratoDaMedicao(), ultima: ultimaMedicao }),
   };
 }

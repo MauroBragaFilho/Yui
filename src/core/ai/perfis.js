@@ -26,7 +26,7 @@ import { tetoGlobal, CAPACIDADE_PADRAO } from './limitesTokens.js';
 import { validarFormatoEstrito, ID_DE_PROVEDOR_RE } from './decisaoOmniRoute.js';
 
 /** Os perfis que existem. `local` é RESERVADO: aceito na configuração, mas nunca ativo nesta fase (o ponto de ligação de uma IA local, no futuro). */
-export const NOMES_DE_PERFIL = Object.freeze(['conversa', 'rapido', 'pesquisa', 'raciocinio', 'privado', 'visao', 'interpretar', 'local']);
+export const NOMES_DE_PERFIL = Object.freeze(['conversa', 'rapido', 'pesquisa', 'raciocinio', 'privado', 'visao', 'interpretar', 'live_amigos', 'local']);
 /** O teto absoluto de saída de um perfil: nenhuma chamada por perfil pede mais que isto, qualquer que seja a configuração. */
 export const TETO_DO_PERFIL = 4096;
 export const MAX_TOKENS_MIN = 64;
@@ -82,6 +82,13 @@ export function validarPerfil(nome, bruto) {
   else if (!MODELO_RE.test(modelo)) erros.push(erro(nome, 'modelo', 'modelo-invalido', 'Nome de modelo inválido (letras, números, ponto, dois-pontos, arroba, barra, sublinhado e hífen; até 120 caracteres).'));
   else if (ehModeloChaos(modelo)) erros.push(erro(nome, 'modelo', 'modelo-chaos', 'O combo "auto/chaos" nunca pode ser usado: ele dispara um painel de modelos em paralelo e gasta a cota.'));
   else if (privado && ehComboVirtual(modelo)) erros.push(erro(nome, 'modelo', 'modelo-virtual-no-privado', 'O perfil privado exige um combo próprio (autenticado e exclusivo), nunca um combo virtual "auto" (ele mistura provedores anônimos).'));
+
+  // live_amigos (live dos amigos, etapa 3): SÓ a Groq, escrita por extenso (nunca o provedor padrão) e nunca um combo virtual ('auto...', que mistura provedores anônimos).
+  // Qualquer outra coisa deixa o perfil inválido (fora da lista de ativos): a live fica em silêncio, nunca troca de provedor.
+  if (nome === 'live_amigos') {
+    if (bruto.provedor !== 'groq') erros.push(erro(nome, 'provedor', 'live-amigos-so-groq', 'O perfil "live_amigos" só aceita "provedor": "groq" (escrito por extenso): o chat dos amigos nunca vai a outro provedor.'));
+    if (modelo && ehComboVirtual(modelo)) erros.push(erro(nome, 'modelo', 'modelo-virtual-na-live', 'O perfil "live_amigos" exige um modelo da Groq, nunca um combo virtual "auto" (ele mistura provedores anônimos).'));
+  }
 
   // maxTokens
   const maxTokens = bruto.maxTokens;

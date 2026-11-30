@@ -146,6 +146,8 @@ const EXATOS: Record<string, Vista> = {
   LIVE_DATA_DELETION_REQUESTED: v('Exclusão de dados de amigo da live pedida', 'delete'),
   LIVE_DATA_DELETION_COMPLETED: v('Exclusão de dados de amigo da live concluída e verificada', 'delete', 'good'),
   LIVE_PROCESSING_BLOCKED: v('Processamento de amigo da live barrado', 'lock', 'bad'),
+  // Etapa 3 (E3.2): o aviso do YouTube de que a live de um amigo começou foi descartado (sem aceite vigente, política ou provedor). Só o código do vínculo e o motivo.
+  LIVE_EVENT_DISCARDED: v('Aviso de live de amigo descartado', 'lock', 'bad'),
   'admin.radio': v('Comando do rádio pelo painel', 'radio'),
   'admin.monitor.remove': v('Monitor cancelado pelo painel', 'cancel'),
   'admin.reminder.add': v('Lembrete criado pelo painel', 'alarm'),

@@ -540,16 +540,28 @@ Quem pode reverter qualquer uma é o Braga.
 
 ### 11.2 Perguntas que dependem do Braga
 
+Todas **respondidas em 29/11/2026** pelo Braga. As respostas valem por cima do texto das seções anteriores (onde houver conflito, vale a resposta).
+
 1. **Latência de até 5 minutos** para a Yui "ver" a live do amigo, com a conferência na hora (2 unidades) como complemento (D7): está bom?
+   - **Respondida em 29/11:** sim, até 5 minutos está bom, com a conferência na hora (D7) como complemento.
 2. **Custo do avisador:** cada amigo soma 288 unidades por dia. Com 3 amigos, 864 (9,6% dos 9.000). Quer a alavanca de 10 minutos para os canais dos amigos?
+   - **Respondida em 29/11:** não. O avisador fica a cada 5 minutos também para os canais dos amigos (sem a alavanca de 10 minutos).
 3. **`N` hoje:** posso medir quantos canais o avisador já checa (só leitura)? Dele depende o saldo real dos amigos.
+   - **Respondida em 29/11:** pode medir o N de canais do avisador (só leitura). Feito no E3.0 (`medicao()` do motor e a linha "Medição" no log).
 4. **Painel do Google:** aceita ler o consumo por método antes e depois da live de teste (E3.0)?
+   - **Respondida em 29/11:** o painel do Google já foi feito; o roteiro de comparação com o painel é opcional (só documentado, no relatório da etapa 3).
 5. **Groq:** confirmar a retenção zero na conta e criar uma chave só para a live.
+   - **Respondida em 29/11:** usar a `GROQ_API_KEY` que já existe (sem chave nova); a retenção zero (ZDR) já está ligada. Vale a partir do E3.3.
 6. **Janela do amigo** ("só de 18h às 24h") como preferência nova do perfil? Reduz o custo do avisador e tira surpresa.
+   - **Respondida em 29/11:** sem janela de horário.
 7. **Limite de duração** de uma live de amigo (6 h?) e o que fazer quando o amigo faz maratona.
+   - **Respondida em 29/11:** o limite de duração de uma live de amigo é de **4 h** (no lugar das 6 h da seção 2.5). Vale a partir do E3.4/E3.5.
 8. **Título da live** pode ir à IA (cercado como dado) no puxar assunto, ou fica de fora?
+   - **Respondida em 29/11:** pode ir à IA, cercado como dado.
 9. **Quem testa:** uma segunda conta do seu Discord ou um amigo de confiança, numa live não listada?
+   - **Respondida em 29/11:** o teste real é com um amigo de confiança.
 10. **Moderador:** pedir aos amigos que adicionem a conta da Yui como moderadora ajuda contra modo lento, mas é decisão deles (a Yui não modera). Aviso a incluir nos termos?
+    - **Respondida em 29/11:** os termos sugerem pôr a Yui como moderadora (decisão do amigo; a Yui continua sem moderar).
 
 
 ## 12. Fatos do código que moldaram este plano

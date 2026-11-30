@@ -2,6 +2,7 @@ import { config } from '../../config/index.js';
 import { youtubeRepository } from '../../database/repositories/youtubeRepo.js';
 import { getLatestChannelItems, classifyYoutubeItem, resolveChannel } from '../../handlers/youtubeApiHandler.js';
 import { logger } from '../../utils/logger.js';
+import { canaisInternos as canaisInternosPadrao, RE_CANAL_ID, uploadsDoCanal } from '../../core/liveAmigos/canaisInternos.js';
 
 let isCheckingYoutube = false;
 
@@ -90,8 +91,35 @@ export function createYoutubeEngine({
   classify = classifyYoutubeItem,
   now = () => Date.now(),
   log = logger,
+  internos = canaisInternosPadrao,
 } = {}) {
   let quotaBlockedUntil = 0;
+  // CANAIS INTERNOS (E3.2, só em memória; docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA3.md §2.1 e D2): os canais dos amigos da live, checados junto com os dos servidores, sem aviso em servidor
+  // nenhum. O "visto" deles fica numa memória DESTE processo (nunca no banco, que vai para o backup) e o log diz só "canal interno".
+  const vistosInternos = new Map(); // videoId -> { last_known_state, first_seen_at }
+  const VISTOS_INTERNOS_MAX = 2000;
+  const repoInterno = {
+    getSeenItem: (videoId) => vistosInternos.get(videoId),
+    upsertSeenItem: (videoId, _canal, state) => {
+      const antigo = vistosInternos.get(videoId);
+      vistosInternos.set(videoId, { last_known_state: state, first_seen_at: antigo?.first_seen_at ?? new Date(now()).toISOString().slice(0, 19).replace('T', ' ') });
+      if (vistosInternos.size > VISTOS_INTERNOS_MAX) vistosInternos.delete(vistosInternos.keys().next().value);
+    },
+  };
+  const listaInterna = () => { try { return (internos() ?? []).filter((c) => RE_CANAL_ID.test(String(c))); } catch { return []; } };
+  // Medição (E3.0, só leitura e só números): quantos canais o ciclo checou (o N do plano da etapa 3 da live dos amigos) e quantas unidades de cota ele gastou.
+  let ultimaMedicao = null;
+  let seqMedicao = 0; // sobe a cada ciclo medido: quem relata o gasto (o agendador) sabe se o ciclo já foi relatado
+  const unidadesDoDia = { dia: null, total: 0, ciclos: 0 };
+  function registrarMedicao({ canais, internosChecados = 0, unidades }) {
+    const dia = new Date(now()).toISOString().slice(0, 10);
+    if (unidadesDoDia.dia !== dia) { unidadesDoDia.dia = dia; unidadesDoDia.total = 0; unidadesDoDia.ciclos = 0; }
+    unidadesDoDia.total += unidades;
+    unidadesDoDia.ciclos += 1;
+    seqMedicao += 1;
+    ultimaMedicao = { seq: seqMedicao, canais, internos: internosChecados, unidades, emMs: now(), diaTotal: unidadesDoDia.total, diaCiclos: unidadesDoDia.ciclos };
+    log.info(`[YoutubeEngine] Medição: ${canais} canal(is) checado(s)${internosChecados ? ` e ${internosChecados} interno(s)` : ''}, ${unidades} unidade(s) de cota neste ciclo (${unidadesDoDia.total} no dia UTC, ${unidadesDoDia.ciclos} ciclos).`);
+  }
 
   function blockForQuota(where) {
     quotaBlockedUntil = now() + QUOTA_BACKOFF_MS;
@@ -99,6 +127,39 @@ export function createYoutubeEngine({
   }
 
   return {
+    /**
+     * A CONFERÊNCIA NA HORA de um canal interno só (D7 do plano da etapa 3): a mesma consulta do ciclo (1 unidade de playlistItems, 1 de videos.list), sem gravar "visto" e sem
+     * gerar evento. Só vale para canais que estão na lista interna. Devolve só o necessário para a Yui achar o chat: `{ ok, aoVivo, videoId, chatId, unidades }`. Nunca lança.
+     * @param {string} canalId
+     */
+    async verificarCanal(canalId) {
+      let unidades = 0;
+      try {
+        if (typeof canalId !== 'string' || !listaInterna().includes(canalId)) return { ok: false, motivo: 'nao-interno', unidades };
+        if (now() < quotaBlockedUntil) return { ok: false, motivo: 'cota', unidades };
+        const playlist = uploadsDoCanal(canalId);
+        unidades += 1;
+        const itens = await api.getLatestChannelItems(playlist, 5);
+        if (!itens || itens.length === 0) return { ok: true, aoVivo: false, unidades };
+        unidades += 1;
+        const detalhes = await api.fetchVideoDetails(itens.map((i) => i.videoId));
+        for (const item of itens) {
+          const d = detalhes.get(item.videoId);
+          if (!d || classify(d) !== 'live') continue;
+          const chatId = d?.liveStreamingDetails?.activeLiveChatId;
+          if (typeof chatId === 'string' && chatId) return { ok: true, aoVivo: true, videoId: item.videoId, chatId, unidades };
+        }
+        return { ok: true, aoVivo: false, unidades };
+      } catch (err) {
+        if (isQuotaError(err)) blockForQuota('conferência de canal interno');
+        log.warn(`[YoutubeEngine] Conferência de canal interno falhou (${String(err?.status ?? 'erro').slice(0, 10)}).`);
+        return { ok: false, motivo: isQuotaError(err) ? 'cota' : 'falhou', unidades };
+      }
+    },
+
+    /** O retrato do último ciclo (só números): canais checados, unidades gastas e o acumulado do dia. Null antes do primeiro ciclo com canais. */
+    medicao: () => (ultimaMedicao ? { ...ultimaMedicao } : null),
+
     /**
      * Checa todos os canais cadastrados, detecta itens novos e transições de
      * estado de lives, e retorna uma lista de eventos a publicar.
@@ -126,22 +187,36 @@ export function createYoutubeEngine({
 
       isCheckingYoutube = true;
       const events = [];
+      let unidades = 0; // cota gasta neste ciclo (playlistItems e channels.list: 1 cada; videos.list: 1 por lote)
+      let canaisChecados = 0;
+      let internosChecados = 0;
 
       try {
         if (now() < quotaBlockedUntil) return [];
 
         const subscriptions = repo.getAllSubscriptions();
-        if (subscriptions.length === 0) {
+        const amigos = listaInterna();
+        if (subscriptions.length === 0 && amigos.length === 0) {
           return [];
         }
 
         // Canais únicos monitorados (com uploads_playlist_id resolvida no cadastro)
         const channelsById = new Map();
-        for (const tracked of repo.getAllTrackedChannels()) {
-          channelsById.set(tracked.youtube_channel_id, {
-            channelName: tracked.channel_name,
-            uploadsPlaylistId: tracked.uploads_playlist_id,
-          });
+        if (subscriptions.length > 0) {
+          for (const tracked of repo.getAllTrackedChannels()) {
+            channelsById.set(tracked.youtube_channel_id, {
+              channelName: tracked.channel_name,
+              uploadsPlaylistId: tracked.uploads_playlist_id,
+              amigo: amigos.includes(tracked.youtube_channel_id), // o canal de um servidor que também é de um amigo: segue como sempre e ainda gera o evento para a live
+            });
+          }
+        }
+        canaisChecados = channelsById.size;
+        // os canais só dos amigos: playlist de uploads montada direto (UC... vira UU...), sem gastar o channels.list, e "visto" em memória
+        for (const amigo of amigos) {
+          if (channelsById.has(amigo)) continue;
+          channelsById.set(amigo, { channelName: null, uploadsPlaylistId: uploadsDoCanal(amigo), amigo: true, soInterno: true });
+          internosChecados += 1;
         }
 
         const playlistCache = new Map(); // channelId -> uploadsPlaylistId (fallback dinâmico)
@@ -149,7 +224,7 @@ export function createYoutubeEngine({
         // Fase 1: itens recentes de cada canal. Falha em um canal não aborta os outros.
         const channels = [];
         for (const [channelId, meta] of channelsById) {
-          log.info(`[YoutubeEngine] Checando canal ${meta.channelName || channelId}...`);
+          log.info(`[YoutubeEngine] Checando canal ${meta.amigo ? 'interno' : (meta.channelName || channelId)}...`);
 
           try {
             let uploadsPlaylistId = meta.uploadsPlaylistId;
@@ -157,6 +232,7 @@ export function createYoutubeEngine({
               if (playlistCache.has(channelId)) {
                 uploadsPlaylistId = playlistCache.get(channelId);
               } else {
+                unidades += 1;
                 const resolved = await api.resolveChannel(channelId);
                 uploadsPlaylistId = resolved?.uploadsPlaylistId || null;
                 playlistCache.set(channelId, uploadsPlaylistId);
@@ -164,15 +240,17 @@ export function createYoutubeEngine({
             }
 
             if (!uploadsPlaylistId) {
-              log.warn(`[YoutubeEngine] Sem uploadsPlaylistId para o canal ${channelId}. Pulando.`);
+              log.warn(`[YoutubeEngine] Sem uploadsPlaylistId para o canal ${meta.amigo ? 'interno' : channelId}. Pulando.`);
               continue;
             }
 
+            unidades += 1;
             const items = await api.getLatestChannelItems(uploadsPlaylistId, 5);
             if (!items || items.length === 0) continue;
             channels.push({ channelId, meta, items });
           } catch (err) {
-            log.error(`[YoutubeEngine] Erro na API para canal ${channelId}: ${err.message}`);
+            if (meta.amigo) log.error(`[YoutubeEngine] Erro na API para um canal interno (${String(err?.status ?? 'erro').slice(0, 10)}).`);
+            else log.error(`[YoutubeEngine] Erro na API para canal ${channelId}: ${err.message}`);
             if (isQuotaError(err)) {
               // Sem cota nada mais vai funcionar neste ciclo: não insiste nos outros canais.
               blockForQuota('lista de uploads');
@@ -192,9 +270,9 @@ export function createYoutubeEngine({
           for (const item of entry.items) {
             let seen = null;
             try {
-              seen = repo.getSeenItem(item.videoId) || null;
+              seen = (entry.meta.soInterno ? repoInterno : repo).getSeenItem(item.videoId) || null;
             } catch (err) {
-              log.error(`[YoutubeEngine] Erro ao ler o estado do vídeo ${item.videoId}: ${err.message}`);
+              log.error(`[YoutubeEngine] Erro ao ler o estado do vídeo ${entry.meta.soInterno ? '(canal interno)' : item.videoId}: ${err.message}`);
               continue;
             }
             const needs = needsDetails(seen, nowMs);
@@ -209,6 +287,7 @@ export function createYoutubeEngine({
         let detailsFailed = false;
         if (wanted.size > 0) {
           try {
+            unidades += Math.ceil(wanted.size / VIDEOS_BATCH_SIZE);
             detailsById = await api.fetchVideoDetails([...wanted]);
           } catch (err) {
             detailsFailed = true;
@@ -227,25 +306,27 @@ export function createYoutubeEngine({
               const details = detailsById.get(item.videoId) ?? null;
               const newState = classify(details);
               const eventType = mapStateToEventType(newState);
+              const repoDoCanal = meta.soInterno ? repoInterno : repo;
 
               if (!seen) {
                 // Primeira vez vendo esse item. Anuncia vídeo/short sempre;
                 // live apenas se upcoming ou já ao vivo.
-                repo.upsertSeenItem(item.videoId, channelId, newState);
+                repoDoCanal.upsertSeenItem(item.videoId, channelId, newState);
                 if (eventType) {
-                  events.push(buildEvent(eventType, item, details, channelId, meta.channelName));
+                  events.push(buildEvent(eventType, item, details, channelId, meta.channelName, meta));
                 }
               } else if (seen.last_known_state !== newState) {
                 // Transição de estado — exemplo: upcoming -> live, live -> ended_vod
                 const transitionType = mapTransitionToEventType(seen.last_known_state, newState);
-                repo.upsertSeenItem(item.videoId, channelId, newState);
+                repoDoCanal.upsertSeenItem(item.videoId, channelId, newState);
                 if (transitionType) {
-                  events.push(buildEvent(transitionType, item, details, channelId, meta.channelName));
+                  events.push(buildEvent(transitionType, item, details, channelId, meta.channelName, meta));
                 }
               }
               // Estado igual -> nada muda
             } catch (err) {
-              log.error(`[YoutubeEngine] Erro ao processar o vídeo ${item.videoId} do canal ${channelId}: ${err.message}`);
+              if (meta.amigo) log.error('[YoutubeEngine] Erro ao processar um vídeo de canal interno.');
+              else log.error(`[YoutubeEngine] Erro ao processar o vídeo ${item.videoId} do canal ${channelId}: ${err.message}`);
             }
           }
         }
@@ -258,6 +339,7 @@ export function createYoutubeEngine({
         return events;
       } finally {
         isCheckingYoutube = false;
+        if (canaisChecados + internosChecados > 0) { try { registrarMedicao({ canais: canaisChecados, internosChecados, unidades }); } catch { /* a medição nunca derruba o ciclo */ } }
       }
     },
   };
@@ -298,7 +380,7 @@ function mapTransitionToEventType(prevState, newState) {
 /**
  * Monta o objeto de evento normalizado que o publisher entende.
  */
-function buildEvent(type, item, details, channelId, channelName) {
+function buildEvent(type, item, details, channelId, channelName, meta = {}) {
   const videoId = item.videoId;
   const title = details?.snippet?.title || item.title;
   const channelTitle = details?.snippet?.channelTitle || channelName || 'Canal desconhecido';
@@ -341,6 +423,10 @@ function buildEvent(type, item, details, channelId, channelName) {
     actualStart,
     actualEnd,
     durationMs,
+    // E3.2: o chat da live (só tem enquanto ela está no ar) e a marca dos canais dos amigos (`amigo`: a live também interessa à Yui; `soInterno`: nenhum servidor acompanha, não há aviso a publicar)
+    activeLiveChatId: typeof live.activeLiveChatId === 'string' && live.activeLiveChatId ? live.activeLiveChatId : null,
+    ...(meta.amigo ? { amigo: true } : {}),
+    ...(meta.soInterno ? { soInterno: true } : {}),
   };
 }
 

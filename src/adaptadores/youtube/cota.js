@@ -72,6 +72,23 @@ export function criarCota({ limiteDiario = COTA_DIARIA_PADRAO, reserva = RESERVA
 }
 
 /**
+ * A mesma cota, com um RELATO de cada gasto (E3.1 da etapa 3 da live dos amigos): o dono continua com a cota dele, que decide o ritmo dele, e cada gasto também é anotado no orçamento
+ * do dia (src/core/liveAmigos/orcamento.js). O relato nunca muda a cota nem lança.
+ * @param {ReturnType<typeof criarCota>} cota
+ * @param {(unidades: number) => void} relatar
+ */
+export function cotaComRelato(cota, relatar, custos = CUSTOS_PADRAO) {
+  return {
+    ...cota,
+    gastar(operacao) {
+      const total = cota.gastar(operacao);
+      try { relatar(Number.isInteger(custos[operacao]) ? custos[operacao] : 0); } catch { /* o relato nunca derruba a cota */ }
+      return total;
+    },
+  };
+}
+
+/**
  * Estimativa de gasto de uma live: quantas unidades ela gasta e quanto do dia isso é. Serve para escolher o ritmo ANTES de ligar.
  * @param {{ duracaoMin: number, intervaloLeituraMs: number, respostasPorHora?: number, espontaneasPorHora?: number, custos?: Record<string, number>, limiteDiario?: number }} p
  */

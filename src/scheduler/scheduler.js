@@ -3,6 +3,7 @@ import { alertOwner } from '../core/alerts.js';
 import { newswireEngine } from '../engines/newswire/index.js';
 import { gtaoEngine } from '../engines/gtao/index.js';
 import { youtubeEngine } from '../engines/youtube/index.js';
+import { relatarGastoDoAvisador, relatarLiveEvento } from '../core/liveAmigos/porta.js';
 import { twitchEngine } from '../engines/twitch/index.js';
 import { discordPublisher } from '../discord/publisher.js';
 import { config } from '../config/index.js';
@@ -181,14 +182,23 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
 
   // 5. Verificação periódica do YouTube (Default: a cada 5 minutos)
   if (config.youtube.intervalMinutes > 0) {
+    let ultimoCicloRelatado = 0;
     const youtubeCronExpr = `*/${config.youtube.intervalMinutes} * * * *`;
     schedule('scheduler.youtube', youtubeCronExpr, async () => {
       try {
         logger.info('[Scheduler] Disparando checagem agendada do YouTube...');
         const events = await youtubeEngine.checkYoutubeChannels();
+        // E3.1: o gasto de cota do ciclo vai para o orçamento da live dos amigos (só um número; só com YUI_LIVE_AMIGOS ligado). Nunca atrapalha os avisos.
+        try {
+          const med = youtubeEngine.medicao?.();
+          if (med && med.seq !== ultimoCicloRelatado) { ultimoCicloRelatado = med.seq; void relatarGastoDoAvisador(med.unidades); }
+        } catch { /* o relato nunca derruba o ciclo */ }
         if (events.length > 0) {
           logger.info(`[Scheduler] Publicando ${events.length} evento(s) do YouTube...`);
           for (const event of events) {
+            // E3.2: o canal de um amigo da live (só na memória do avisador) não tem aviso em servidor; a live dele vai para o cérebro só como evento mínimo (nada de título ou nome).
+            if (event.amigo === true) void relatarLiveEvento(event);
+            if (event.soInterno === true) continue;
             await discordPublisher.publishYoutubeEvent(client, event);
           }
         }
