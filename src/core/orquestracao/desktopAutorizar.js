@@ -231,6 +231,19 @@ export function protecaoDoAlvo({ caminhos = [], comando = null, cwd = null, ehLe
 }
 const FERRAMENTAS_DE_LEITURA = ['read', 'glob', 'grep', 'ls', 'list', 'notebookread'];
 
+// Colagem do chat: o app salva o texto grande colado em `<dados>/scratch/<sessão>/pasted/` e a mensagem cita o arquivo. SÓ a LEITURA disso
+// é permitida (o resto da pasta de dados continua como está, a escrita também). Sem '..' (nem cru nem depois de normalizar).
+const COLAGEM_DO_APP = /(?:^|\/)(?:\.pi-desktop|appdata\/roaming\/pi-desktop)\/scratch\/[^/]+\/pasted(?:\/(.+))?$/;
+/** O caminho é a pasta `pasted` de uma sessão (ou algo dentro dela)? Devolve { alvo, resto } ou null. */
+export function colagemDoApp(caminho, cwd = null) {
+  if (typeof caminho !== 'string') return null;
+  const t = textoParaProtecao(caminho);
+  if (t.includes('..')) return null; // nem segmento '..' nem '{a,..}' de glob
+  const alvo = normalizarCaminho(t, cwd ? textoParaProtecao(cwd) : null);
+  const m = alvo ? COLAGEM_DO_APP.exec(alvo) : null;
+  return m ? { alvo, resto: m[1] ?? '' } : null;
+}
+
 // ───────────────────────── comandos (Bash/PowerShell) ─────────────────────────
 
 const VAR_DE_AMBIENTE = /%[a-z_][a-z0-9_]*%|\$\{?env:|\$\{?(home|userprofile|appdata|localappdata|temp|tmp|tmpdir|programfiles|programdata|systemroot|systemdrive|windir|homedrive|homepath|oldpwd)\b/i;
@@ -477,6 +490,11 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
 
     // Caminhos: segredo, sistema e pasta da Yui = deny; fora do projeto = ask.
     for (const p of caminhosDaChamada(parametros)) {
+      const col = ehLeitura ? colagemDoApp(p, cwd) : null;
+      if (col) {
+        if (SEGREDO.test(col.resto)) return { decisao: 'deny', motivo: 'caminho de segredo ou credencial' };
+        continue; // leitura da colagem do chat: dentro, como o projeto
+      }
       const r = conferirCaminho(p, { cwd, env, raiz });
       if (!r.ok) return { decisao: 'deny', motivo: r.motivo };
       if (!projeto.emProjeto(r.alvo)) foraDe.push(`${r.alvo} está fora do projeto aberto`);
@@ -486,6 +504,8 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     for (const k of ['pattern', 'glob', 'include']) {
       if (typeof parametros[k] !== 'string') continue;
       const v = parametros[k].replace(/\\/g, '/');
+      const colV = ehLeitura && /^[a-z]:\//i.test(v) ? colagemDoApp(v) : null; // padrão absoluto dentro da colagem do chat: só o trecho abaixo de pasted conta para segredo
+      if (colV) { if (SEGREDO.test(colV.resto)) return { decisao: 'deny', motivo: 'busca por segredo ou credencial' }; continue; }
       if (SEGREDO.test(v)) return { decisao: 'deny', motivo: 'busca por segredo ou credencial' };
       if ((k !== 'pattern' || ehGlob) && (v.startsWith('/') || v.includes(':') || v.split('/').includes('..'))) {
         const alvo = normalizarCaminho(v, cwd);

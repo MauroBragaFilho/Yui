@@ -755,4 +755,39 @@ await test('30/11: ferramentas internas do app (perguntar na tela, planejar, ach
   assert.equal(a.autorizar(dono, chamada('Glob', { pattern: '**/*.js', path: 'D:\\Projetos\\Teste PoC' })).decisao, 'allow');
 });
 
+await test('30/11: colagem do chat (<dados>/scratch/<sessão>/pasted) é leitura permitida; o resto dos dados do app, a escrita e o ".." continuam como antes', async () => {
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: { abrir: () => ({ id: 'x', avisado: false }) } });
+  const dono = { userId: '111', role: 'OWNER', platform: 'api' };
+  const win = (t) => t.split('/').join(String.fromCharCode(92)); // caminho no estilo do Windows (barra invertida)
+  const A = 'C:/Users/mauri/.pi-desktop';
+  const B = 'C:/Users/mauri/AppData/Roaming/PI-Desktop';
+  for (const dados of [A, B]) {
+    const colada = `${dados}/scratch/abc-123/pasted/pasted-uuid-nota.txt`;
+    for (const f of ['Read', 'Grep', 'Glob']) {
+      for (const forma of [(t) => t, win]) {
+        const r = a.autorizar(dono, chamada(f, f === 'Read' ? { file_path: forma(colada) } : { pattern: '*.txt', path: forma(`${dados}/scratch/abc-123/pasted`) }));
+        assert.equal(r.decisao, 'allow', `${f} ${dados}: ${r.motivo}`);
+      }
+    }
+    assert.equal(a.autorizar(dono, chamada('Glob', { pattern: `${dados}/scratch/abc-123/pasted/*.txt` })).decisao, 'allow', 'padrão absoluto dentro da colagem');
+    // o resto dos dados do app não ganha nada novo: leitura fora do projeto segue a regra de antes
+    for (const f of [`${dados}/scratch/abc-123/outra/x.txt`, `${dados}/scratch/abc-123/pasted/../../config.json`, `${dados}/scratch/abc-123/pasted/../x.txt`, `${dados}/scratch/pasted/x.txt`, `${dados}/banco.sqlite`, `${dados}/scratch/abc-123`]) {
+      const r = a.autorizar(dono, chamada('Read', { file_path: win(f) }));
+      assert.notEqual(r.decisao, 'allow', `Read ${f} não pode virar allow`);
+    }
+    assert.notEqual(a.autorizar(dono, chamada('Glob', { pattern: '**/*', path: dados })).decisao, 'allow', 'listar a pasta de dados inteira');
+    assert.notEqual(a.autorizar(dono, chamada('Glob', { pattern: `${dados}/scratch/abc-123/pasted/../../*` })).decisao, 'allow', 'padrão com ".." não escapa');
+    assert.equal(a.autorizar(dono, chamada('Read', { file_path: `${dados}/scratch/abc-123/pasted/.env` })).decisao, 'deny', 'segredo dentro da colagem');
+    // escrita e comando na colagem: nunca allow
+    for (const [f, p] of [['Write', { file_path: colada, content: 'x' }], ['Edit', { file_path: colada, ops: '1' }], ['Bash', { command: `Get-Content "${win(colada)}"` }]]) {
+      const r = a.autorizar(dono, chamada(f, p));
+      assert.notEqual(r.decisao, 'allow', `${f} na colagem não pode ser allow sem aprovação`);
+    }
+  }
+  // a lista de segredos do app continua valendo
+  assert.equal(a.autorizar(dono, chamada('Read', { file_path: win('C:/Users/mauri/AppData/Roaming/YuiDesktop/config.json') })).decisao, 'deny');
+  assert.equal(a.autorizar(dono, chamada('Read', { file_path: `${A}/scratch/abc-123/pasted/yui-token.dpapi` })).decisao, 'deny');
+  assert.equal(dk.colagemDoApp('C:/Users/m/.pi-desktop/scratch/s/pasted/a/../../x'), null);
+});
+
 console.log(`\n${passed} testes passaram.`);
