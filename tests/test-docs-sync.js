@@ -83,6 +83,9 @@ const NEW_VARS = [
   // as conversas por conversa do Yui Desktop e do celular (30/11)
   ['YUI_DESKTOP_CONTEXTO_TOKENS', '128000'],
   ['YUI_DESKTOP_CONVERSAS_DIAS', '30'],
+  // o acesso ao app do celular fora do Tailscale, pelo Funnel (30/11; desligado por padrão)
+  ['YUI_ACESSO_PUBLICO', 'off'],
+  ['YUI_ACESSO_PUBLICO_PORTA', '3945'],
 ];
 
 // Scripts novos desta rodada e o arquivo de teste de cada um.

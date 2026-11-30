@@ -15,7 +15,12 @@ import { createAdmin, TEXTO_PEDIDO_REPETIDO } from './admin.js';
 import { criarResumoDaYui } from './resumoDaYui.js';
 import { confirmacoesDoPainel, marcarSessao, sessaoDe } from './confirmacao.js';
 import { guardRoute, actionForRoute } from '../security/routeGuard.js';
-import { startLocalApprovalChannel, isLocalRequest } from '../security/localChannel.js';
+import { startLocalApprovalChannel, isLocalRequest as isLocalRequestBruto } from '../security/localChannel.js';
+import { ehPedidoPublico, iniciarAcessoPublico } from './acessoPublico.js';
+
+// Um pedido que veio pela porta pública (Funnel) NUNCA é local, mesmo sem X-Forwarded-For (a conexão vem do tailscaled, em 127.0.0.1).
+const isLocalRequest = (req) => !ehPedidoPublico(req) && isLocalRequestBruto(req);
+export { isLocalRequest as pedidoEhLocal }; // para os testes
 import { getApprovalManager } from '../security/approvalManager.js';
 import { criarAutorizadorDesktop } from '../orquestracao/desktopAutorizar.js';
 import { aparelhosDoDesktop, erroDesktop, MENSAGENS as MENSAGENS_DESKTOP, PREFIXO_ACESSO } from '../desktop/aparelhos.js';
@@ -532,6 +537,7 @@ export function createApiServer({
   const authFailKey = (req) => {
     const addr = String(req.socket?.remoteAddress ?? '?');
     const fwd = String(req.headers?.['x-forwarded-for'] ?? '').split(',').map((x) => x.trim()).filter(Boolean).pop() ?? ''; // o ÚLTIMO valor é o que o proxy confiável (tailscale serve) acrescentou; o primeiro o cliente forja
+    if (ehPedidoPublico(req)) return `pub:${(fwd || addr).replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || '?'}`; // porta pública: o último X-Forwarded-For (o do tailscaled); sem ele, a conexão. Nunca se mistura com a origem local
     return (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') && fwd ? `fwd:${fwd}` : addr; // atrás do tailscale serve a origem real vem no cabeçalho
   };
   const recentFails = (key) => { const now = Date.now(); const l = (authFails.get(key) || []).filter((x) => now - x < AUTH_FAIL.windowMs); authFails.set(key, l); return l; };
@@ -583,7 +589,7 @@ export function createApiServer({
       if (barradaPelaPolitica(anonimo())) return;
       if (!/^application\/json\s*(?:;|$)/i.test(String(req.headers['content-type'] ?? ''))) return erroDoDesktop(res, 415, 'entrada-invalida'); // sem Content-Type JSON uma página web dispararia o pedido sem preflight
       const c = await corpo();
-      if (c.ok) responder(await apl().pedirPareamento({ corpo: c.valor, origem: chave }));
+      if (c.ok) responder(await apl().pedirPareamento({ corpo: c.valor, origem: chave, via: ehPedidoPublico(req) ? 'publico' : null }));
       return;
     }
     const idDoPedido = /^GET \/v1\/desktop\/parear\/([^/]{1,64})$/.exec(route)?.[1] ?? null;
@@ -609,7 +615,7 @@ export function createApiServer({
     if (dono.role !== 'OWNER') return erroDoDesktop(res, 401, 'aparelho-nao-autorizado');
     // O ctx do aparelho: o dono, com canal e principal definidos AQUI pelo servidor (nada do corpo decide quem é a pessoa nem o canal).
     // `plataformaDoAparelho` (android, ios, windows...): vem do cadastro do aparelho; só serve para marcar a origem das conversas (desktop ou celular)
-    const ctx = Object.freeze({ ...dono, principal: Object.freeze({ ...auth.principal }), canal: 'desktop:owner', plataformaDoAparelho: String(auth.aparelho?.plataforma ?? '').slice(0, 20) });
+    const ctx = Object.freeze({ ...dono, principal: Object.freeze({ ...auth.principal }), canal: 'desktop:owner', plataformaDoAparelho: String(auth.aparelho?.plataforma ?? '').slice(0, 20), ...(ehPedidoPublico(req) ? { via: 'publico' } : {}) });
     const doPainel = ehRotaDoPainel(p);
     if (doPainel ? rateLimited(`desktop-painel:${auth.principal.aparelhoId}`, 'painel') : rateLimited(`desktop:${auth.principal.aparelhoId}`, 'other')) return erroDoDesktop(res, 429, 'muitas-requisicoes');
     if (barradaPelaPolitica(ctx)) return;
@@ -618,7 +624,7 @@ export function createApiServer({
     if (doPainel) {
       const r = resolverRotaDoPainel(req.method, req.url);
       if (!r.ok) return erroDoDesktop(res, r.status, r.codigo);
-      res.on('finish', () => { try { audit('desktop.painel', ctx, { metodo: req.method, rota: r.padrao, status: res.statusCode }); } catch { /* a auditoria nunca muda a resposta */ } });
+      res.on('finish', () => { try { audit('desktop.painel', ctx, { metodo: req.method, rota: r.padrao, status: res.statusCode, ...(ctx.via ? { via: ctx.via } : {}) }); } catch { /* a auditoria nunca muda a resposta */ } });
       req.url = `${r.caminho}${r.busca}`; // o despacho abaixo lê o caminho de req.url (o original, /v1/<resto>)
       // A sessão da confirmação pela DM é o APARELHO (o token de acesso gira a cada 15 min; a chave pedida num token ainda vale no seguinte).
       marcarSessao(ctx, `desktop-aparelho:${auth.principal.aparelhoId}`);
@@ -789,6 +795,8 @@ export function createApiServer({
       let session; let ctx;
       if (reentrada) ({ ctx, session } = reentrada);
       else {
+        // Porta pública: o guarda (autorizar, autorizacao) e o dono (aparelhos) usam o token da API e NÃO existem por ela.
+        if (ehPedidoPublico(req) && (ehDoGuarda || ehDoDono || !ehDoDesktop)) return send(res, 404, { error: { code: 'rota-inexistente' } });
         if (ehDoDesktop && !desktop.ligado()) return ehDoGuarda ? send(res, 404, { error: 'rota não encontrada' }) : erroDoDesktop(res, 404, 'desktop-desligado');
         if (bearerBruto?.startsWith(PREFIXO_ACESSO) && (!ehDoDesktop || ehDoGuarda || ehDoDono)) {
           auditarNegadaComFreio({ userId: 'desktop-aparelho' }, 'desktop.escopo', 403);
@@ -1115,6 +1123,8 @@ export function startApi(client = null, overrides = {}) {
     aoApagarMemoria: overrides.aoApagarMemoria ?? null,
     identidade,
   });
+  // Acesso fora do Tailscale (Funnel): a porta pública só existe com YUI_ACESSO_PUBLICO=ativo; fecha junto com este servidor.
+  server.acessoPublico = iniciarAcessoPublico({ apiServer: server, ...(overrides.acessoPublico ?? {}) });
   server.listen(port, host, () =>
     logger.info(`[API] Yui API ouvindo em http://${host}:${port} (${tokens.length} token(s); login por senha ${panel.enabled ? 'ATIVO' : 'desativado'}; prova de identidade ${identidade.ativa ? 'ATIVA' : 'desligada'})`)
   );

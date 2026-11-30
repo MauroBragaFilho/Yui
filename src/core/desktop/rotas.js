@@ -107,7 +107,7 @@ function comPrazo(promessa, ms, valorSeEsgotar = null) {
 }
 
 function auditar(evento, ctx, dados = {}) {
-  try { audit(evento, ctx, { aparelho: ctx?.principal?.aparelhoId ? String(ctx.principal.aparelhoId).slice(0, 64) : null, ...dados }); } catch { /* a auditoria nunca muda a resposta */ }
+  try { audit(evento, ctx, { aparelho: ctx?.principal?.aparelhoId ? String(ctx.principal.aparelhoId).slice(0, 64) : null, ...(ctx?.via ? { via: String(ctx.via).slice(0, 20) } : {}), ...dados }); } catch { /* a auditoria nunca muda a resposta */ }
 }
 
 // ───────────────────────── fio do desktop (separado da DM) ─────────────────────────

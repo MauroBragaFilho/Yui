@@ -368,6 +368,8 @@ async function bootstrap() {
       const { aprovacoesDoDesktop } = await import('./core/orquestracao/desktopAprovacao.js');
       const ap = aprovacoesDoDesktop();
       ap.definirAviso(async (texto) => { await dmThroughBot(ownerId, texto, 'alerta'); });
+      // A chave do acesso público pela DM do dono (gera, revoga, status): mesmo gancho dos aparelhos do desktop.
+      try { const { respostaDoAcessoPublico } = await import('./core/api/acessoPublicoDm.js'); ap.registrarResposta(respostaDoAcessoPublico().responder); } catch { /* sem a chave pela DM: o resto segue */ }
       channel.handle('desktop.resposta', async (p) => ap.responder({ texto: String(p?.texto ?? '').slice(0, 200), canal: 'discord_dm', ehDono: isOwnerId(String(p?.userId ?? '')) || String(p?.userId ?? '') === String(ownerId) }), { roles: ['bot'], timeoutMs: 10_000 });
     }
   } catch (err) { logger.error(`[Cérebro] a aprovação do Desktop não subiu (${err?.code ?? err?.message ?? 'erro'}); o "ask" do Desktop só expira.`); }

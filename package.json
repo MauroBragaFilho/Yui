@@ -49,6 +49,7 @@
     "test:desktoprotas": "node tests/test-desktop-rotas.js",
     "test:desktopagente": "node tests/test-desktop-agente.js",
     "test:desktopservidor": "node tests/test-desktop-servidor.js",
+    "test:acessopublico": "node tests/test-acesso-publico.js",
     "test:desktopprograma": "node tests/test-desktop-programa.js",
     "test:desktopconversas": "node tests/test-desktop-conversas.js",
     "test:desktoppainel": "node tests/test-desktop-painel.js",

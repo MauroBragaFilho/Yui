@@ -33,6 +33,7 @@ import { getPolicyEngine } from '../security/policyEngine.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { ROLES, POLICY_STATES } from '../permissions.js';
 import { aprovacoesDoDesktop, CANAL_DA_APROVACAO, RE_APROVA, RE_NEGA } from '../orquestracao/desktopAprovacao.js';
+import { respostaDoAcessoPublico } from '../api/acessoPublicoDm.js';
 
 export const PREFIXO_ACESSO = 'ydk_a_';
 export const PREFIXO_RENOVACAO = 'ydk_r_';
@@ -190,7 +191,7 @@ export function criarAparelhos({
   }
 
   /** POST /v1/desktop/parear. @returns {{ status, body, retryAfter? }} */
-  async function pedirPareamento({ corpo, origem = '?' } = {}) {
+  async function pedirPareamento({ corpo, origem = '?', via = null } = {}) {
     limparPedidos();
     const c = corpo && typeof corpo === 'object' && !Array.isArray(corpo) ? corpo : {};
     const nome = nomeDoAparelho(c.aparelho);
@@ -213,9 +214,9 @@ export function criarAparelhos({
     const pedido = { id, ticketId: ticket.id, codigo, nome, plataforma, segredoHash, criadoEm: t, expiraEm: t + PAREAMENTO_MS, entregue: false };
     pedidos.set(id, pedido);
     porCodigo.set(codigo, id);
-    const ip = String(origem).replace(/^fwd:/, '').replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || 'desconhecida';
+    const ip = String(origem).replace(/^(?:fwd|pub):/, '').replace(/[^0-9a-zA-Z.:%-]/g, '').slice(0, 60) || 'desconhecida';
     const outros = pendentes() - 1;
-    const texto = `O aparelho **${nome}** quer se conectar ao ${nomeDoApp(plataforma)}. Origem: ${ip} · plataforma: ${plataforma}. Código: ${codigoBonito(codigo)}. Se foi você, responda **sim ${codigo}** em até 5 minutos. Se não foi, ignore.${outros > 0 ? `
+    const texto = `O aparelho **${nome}** quer se conectar ao ${nomeDoApp(plataforma)}. Origem: ${ip}${via === 'publico' ? ' (pela internet, fora do Tailscale)' : ''} · plataforma: ${plataforma}. Código: ${codigoBonito(codigo)}. Se foi você, responda **sim ${codigo}** em até 5 minutos. Se não foi, ignore.${outros > 0 ? `
 ⚠️ Há ${outros + 1} pedidos de pareamento pendentes: confira o código no app antes de aprovar.` : ''}`;
     let avisado = false;
     try { avisado = (await Promise.race([Promise.resolve(avisarDono(texto)), new Promise((r) => setTimeout(() => r(false), 8000).unref?.())])) !== false; } catch { avisado = false; }
@@ -225,7 +226,7 @@ export function criarAparelhos({
       auditar('desktop.parear.pedido', { resultado: 'sem-aviso' });
       return erroDesktop(503, 'aviso-indisponivel', 'Não consegui avisar o dono pela DM agora. Tente de novo daqui a pouco.');
     }
-    auditar('desktop.parear.pedido', { resultado: 'ok', pedidoId: id });
+    auditar('desktop.parear.pedido', { resultado: 'ok', pedidoId: id, ...(via ? { via } : {}) });
     return { status: 200, body: { pedidoId: id, codigo: codigoBonito(codigo), expiraEmSegundos: Math.round(PAREAMENTO_MS / 1000) } };
   }
 
@@ -412,7 +413,7 @@ let compartilhado = null;
 /** O serviço único do processo que serve a Yui API; liga o gancho "sim 123456" / "meus aparelhos" ao responder da DM. */
 export function aparelhosDoDesktop() {
   compartilhado ??= criarAparelhos();
-  try { aprovacoesDoDesktop().registrarResposta(compartilhado.responder); } catch { /* sem aprovações: só a API funciona */ }
+  try { aprovacoesDoDesktop().registrarResposta(compartilhado.responder); aprovacoesDoDesktop().registrarResposta(respostaDoAcessoPublico().responder); } catch { /* sem aprovações: só a API funciona */ }
   return compartilhado;
 }
 export function resetAparelhosParaTestes() { compartilhado = null; }
