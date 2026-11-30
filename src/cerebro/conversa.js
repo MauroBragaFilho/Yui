@@ -45,12 +45,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildPersonaPrompt } from '../core/persona.js';
 import { buildMemoryBlock } from '../core/discordAdapter.js';
+import { conversaNova, horasDoCumprimento, instrucaoDeCumprimento } from '../core/cumprimento.js';
 import * as defaultAi from '../core/ai/manager.js';
 import {
   buildConversationSystemPrompt, toolsDefinitionFromNames, loadMcpTools, searchOfferedFor, LIMITS_REACHED_TEXT,
 } from '../core/ai/promptConversa.js';
 import {
-  contextEnabled, resolveContextTarget, isDirectCall, initContextStore, readContextTurns, recordContextExchangeOnce, isUnsafeForContext,
+  contextEnabled, resolveContextTarget, isDirectCall, initContextStore, readContextTurns, readContextLastAt, recordContextExchangeOnce, isUnsafeForContext,
 } from '../core/context/contextStore.js';
 import { ChannelError } from '../core/channel/protocol.js';
 import { smartSearchDetailed, createWebContextMemo, fetchPageContent } from '../core/ai/searchManager.js';
@@ -280,6 +281,7 @@ export function createChatBrain(deps = {}) {
     enabled: deps.context?.enabled ?? (() => contextEnabled(env)),
     init: deps.context?.init ?? (() => initContextStore()),
     read: deps.context?.read ?? ((target, opts) => readContextTurns(target, opts)),
+    lastAt: deps.context?.lastAt ?? ((target, opts) => readContextLastAt(target, opts)),
     recordOnce: deps.context?.recordOnce ?? ((target, payload) => recordContextExchangeOnce(target, payload)),
   };
 
@@ -901,6 +903,15 @@ export function createChatBrain(deps = {}) {
     if (usedSearch) marcarPesquisado(f.turnId);
     let system = withMemory;
     if (skill?.bloco) system += skill.bloco;
+    // Cumprimento só no começo (pedido do dono, 30/11): só na DM do dono (persona dele). Abertura = fio vazio ou última troca há YUI_CUMPRIMENTO_HORAS (3) ou mais; senão a Yui continua direto.
+    // Sem o instante da última troca (histórico sem hora), não é abertura.
+    if (o.persona && !o.noHistory && target?.active && ctx.role === 'OWNER' && ctx.memoryScope === 'personal' && !ctx.guildId && !call.voice && !call.voiceItem && !call.voiceInteraction && !call.thirdParty && !call.chatter && !o.thirdParty && !o.chatter) {
+      let ultimaTroca = null;
+      try { ultimaTroca = context.lastAt(target, { sensitive }); } catch { ultimaTroca = null; }
+      system += `
+
+${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ultimaTrocaMs: ultimaTroca, agoraMs: now(), horas: horasDoCumprimento(env) }))}`;
+    }
     // Com a web ou o clima no prompt as ferramentas saem desta chamada: a resposta é o texto, nunca o JSON de uma ferramenta. Na pesquisa por intenção as
     // ferramentas saem também quando a busca NÃO deu certo: o modelo não pode chamar search_web depois (o bot recusaria na conversa privada).
     const ofereceFerramentas = !o.noTools && !usedSearch && !dadosDoClima && !porIntencao;

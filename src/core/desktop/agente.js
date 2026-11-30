@@ -6,7 +6,7 @@
 // chama o modelo e normaliza a resposta. Funções puras (e a chamada do modelo com dependências injetáveis); nada de rede além da IA, nada de Discord.
 import crypto from 'node:crypto';
 import { tentarPerfil as tentarPerfilPadrao } from '../ai/rotaPerfil.js';
-import { limitePorProvedor, tetoGlobal } from '../ai/limitesTokens.js';
+import { limiteDoProvedor } from '../ai/limitesTokens.js';
 import { buildPersonaPrompt } from '../persona.js';
 
 // ───────────────────────── limites do contrato ─────────────────────────
@@ -17,7 +17,8 @@ export const MAX_FERRAMENTAS_BYTES = 400 * 1024;
 export const MAX_CAUDA_MENSAGENS = 200;
 export const MAX_RESULTADO_BYTES = 64 * 1024;
 export const MAX_CAUDA_BYTES = 1.5 * 1024 * 1024;
-export const MAX_CONTEXTO_APP_CHARS = 40 * 1024;
+export const MAX_CONTEXTO_APP_CHARS = 120 * 1024; // padrão; YUI_DESKTOP_AGENTE_SYSTEM_KB (8 a 512) muda
+export const MARCADOR_MEIO_CORTADO = '\n[trecho do meio cortado]\n';
 export const MAX_CHAMADAS_POR_RESPOSTA = 32;
 export const CONTINUACOES_MAX = 240;
 export const CONTINUACOES_JANELA_MS = 10 * 60_000;
@@ -135,12 +136,23 @@ export function lerCauda(messages) {
   return cauda;
 }
 
-/** A primeira mensagem `system` do app (o contexto técnico), cortada em 40 KB; '' se não houver. */
-export function contextoTecnicoDoApp(messages) {
+/** O orçamento (caracteres) do `system` do app: YUI_DESKTOP_AGENTE_SYSTEM_KB (8 a 512 KB; padrão 120). */
+export function limiteDoContextoDoApp(env = process.env) {
+  const n = Number.parseInt(String(env?.YUI_DESKTOP_AGENTE_SYSTEM_KB ?? '').trim(), 10);
+  return Number.isInteger(n) && n >= 8 && n <= 512 ? n * 1024 : MAX_CONTEXTO_APP_CHARS;
+}
+
+/**
+ * A primeira mensagem `system` do app (o contexto técnico); '' se não houver. Acima do orçamento (padrão 120 KB) corta o MEIO da lista longa (as skills ficam no
+ * meio): fica o começo (60% do orçamento) e o fim (30%), com o marcador "[trecho do meio cortado]", para não perder as instruções do projeto que vêm depois.
+ */
+export function contextoTecnicoDoApp(messages, env = process.env) {
   const m = messages.find((x) => x && typeof x === 'object' && x.role === 'system');
   if (!m) return '';
   const t = textoDoConteudo(m.content).trim();
-  return t.length > MAX_CONTEXTO_APP_CHARS ? `${t.slice(0, MAX_CONTEXTO_APP_CHARS)}${MARCADOR_CORTADO}` : t;
+  const max = limiteDoContextoDoApp(env);
+  if (t.length <= max) return t;
+  return `${t.slice(0, Math.floor(max * 0.6))}${MARCADOR_MEIO_CORTADO}${t.slice(t.length - Math.floor(max * 0.3))}`;
 }
 
 // ───────────────────────── o prompt de sistema ─────────────────────────
@@ -166,9 +178,10 @@ export const REGRAS_DO_AGENTE = [
  * O prompt de sistema do modo agente: persona da Yui (a mesma de todos os chats) + regras do modo agente + memória autorizada + o contexto técnico do app,
  * por ÚLTIMO, cercado e rotulado como instruções técnicas (nunca substitui a persona).
  */
-export function montarSistemaDoAgente({ ctx, memoryBlock = '', contextoApp = '', persona = buildPersonaPrompt }) {
+export function montarSistemaDoAgente({ ctx, memoryBlock = '', contextoApp = '', persona = buildPersonaPrompt, cumprimento = '' }) {
   const partes = [typeof persona === 'function' ? persona(ctx) : String(persona ?? ''), REGRAS_DO_AGENTE];
   if (memoryBlock) partes.push(String(memoryBlock).trim());
+  if (cumprimento) partes.push(String(cumprimento).trim());
   if (contextoApp) {
     const limpo = String(contextoApp).split(INICIO_APP).join('').split(FIM_APP).join('');
     partes.push([
@@ -251,6 +264,13 @@ export function usageDe(u) {
 
 // ───────────────────────── a chamada do modelo ─────────────────────────
 
+/** A saída máxima (tokens) do modo agente: YUI_DESKTOP_AGENTE_MAX_TOKENS (padrão 8192, de 256 a 8192); ainda cortada pelo teto global e pelo limite de cada provedor. */
+export const SAIDA_AGENTE_PADRAO = 8192;
+export function saidaMaximaDoAgente(env = process.env) {
+  const n = Number.parseInt(String(env?.YUI_DESKTOP_AGENTE_MAX_TOKENS ?? '').trim(), 10);
+  return Number.isInteger(n) && n >= 256 && n <= 8192 ? n : SAIDA_AGENTE_PADRAO;
+}
+
 /** Não há rota de IA que possa atender (nenhum provedor, ou somente local com memória pessoal). */
 export class SemRotaDeIA extends Error { constructor() { super('sem rota de IA com ferramentas'); this.code = 'SEM_ROTA'; } }
 
@@ -266,18 +286,21 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
   const escolha = toolChoice === 'none' ? null : toolChoice;
   const ferramentas = toolChoice === 'none' ? null : tools;
   if (perfil) {
-    const r = await tentarPerfil({ perfil, privada, messages, deadlineAt, env, ...(ferramentas ? { tools: ferramentas, toolChoice: escolha } : {}) });
+    const saida = saidaMaximaDoAgente(env);
+    const r = await tentarPerfil({ perfil, privada, messages, deadlineAt, env, saida, ...(ferramentas ? { tools: ferramentas, toolChoice: escolha } : {}) });
     if (r?.via === 'perfil') return { message: r.mensagem ?? { role: 'assistant', content: r.texto }, usage: r.usage ?? null, via: `perfil:${r.nome}` };
   }
   const gw = gateway ?? (await import('../../gateway/index.js')).getGateway(env);
   if (typeof gw.hasTargets === 'function' && !gw.hasTargets()) throw new SemRotaDeIA();
-  const teto = tetoGlobal(env);
+  // a saída do agente (escrita de arquivo grande): o pedido (padrão 8192) vale no lugar do teto global de 4096 e dos limites de conversa; cada provedor corta só pela capacidade DELE
+  const saidaPedida = saidaMaximaDoAgente(env);
+  const envDaSaida = { ...env, YUI_MAX_TOKENS_TETO: String(saidaPedida), YUI_REPLY_MAX_TOKENS: String(saidaPedida), YUI_CEREBRO_MAX_TOKENS: '' };
   const resultado = await gw.chat({
     model: String(env.YUI_DESKTOP_AGENTE_MODELO || env.AI_MODEL || 'auto').trim() || 'auto',
     messages,
     ...(ferramentas ? { tools: ferramentas, tool_choice: escolha } : {}),
-    max_tokens: Math.min(4096, teto),
-  }, { sensitive: true, maxTokensFor: limitePorProvedor(env) });
+    max_tokens: saidaPedida,
+  }, { sensitive: true, maxTokensFor: (prov) => limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null }).limite });
   const message = resultado?.choices?.[0]?.message;
   if (!message) throw new Error('resposta vazia do gateway');
   return { message, usage: resultado?.usage ?? null, via: `gateway:${resultado?.x_gateway?.provider ?? '?'}` };
@@ -288,12 +311,12 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
 /** Um limitador simples em memória: `(chave, agoraMs) => true` quando a chave passou de `max` pedidos na janela. */
 export function criarLimitador({ max = CONTINUACOES_MAX, janelaMs = CONTINUACOES_JANELA_MS } = {}) {
   const hits = new Map();
-  return (chave, agoraMs = Date.now()) => {
+  return (chave, agoraMs = Date.now(), maxAgora = max) => {
     const lista = (hits.get(chave) ?? []).filter((t) => agoraMs - t < janelaMs);
     lista.push(agoraMs);
     hits.set(chave, lista);
     if (hits.size > 500) for (const [k, l] of hits) if (!l.length || agoraMs - l[l.length - 1] >= janelaMs) hits.delete(k);
-    return lista.length > max;
+    return lista.length > maxAgora;
   };
 }
 

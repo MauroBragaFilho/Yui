@@ -332,7 +332,7 @@ function fechar(motivo, { ponto = null, combo = null, avisarODono = true } = {})
   return new ErroDePerfil(motivo);
 }
 
-async function chamarPrivado({ messages, deadlineAt, ponto, env, tools = null, toolChoice = null }) {
+async function chamarPrivado({ messages, deadlineAt, ponto, env, tools = null, toolChoice = null, saida = null }) {
   const cfg = carregarPerfis(env);
   sincronizar(cfg);
   const c = estado.porPerfil.privado;
@@ -345,7 +345,7 @@ async function chamarPrivado({ messages, deadlineAt, ponto, env, tools = null, t
     disparaSondaEmSegundoPlano(env);
     throw fechar(`rota-${estado.privada.estado}`, { ponto, combo: perfil.modelo, avisarODono: estado.privada.estado !== 'bloqueada' });
   }
-  const limite = limiteDoPerfil(perfil, provedor, env);
+  const limite = limiteDoPerfil(perfil, provedor, env, { saida });
   let r;
   try {
     r = await postar({ provedor, modelo: perfil.modelo, messages, maxTokens: limite.efetivo, deadlineAt, cabecalho: perfil.decisao.cabecalho, env, tools, toolChoice });
@@ -397,7 +397,7 @@ function lerPedido(perfil) {
  *   `nenhum`: sem rota por perfil (nada configurado, perfil não ativo, ...): o fluxo de hoje. `fallback`: a rota do perfil geral falhou: o fluxo de hoje, já registrado.
  * @throws {ErroDePerfil} só o perfil privado: a falha fechada.
  */
-export async function tentarPerfil({ perfil, privada = false, messages, deadlineAt = null, somenteLocal = false, env = process.env, tools = null, toolChoice = null }) {
+export async function tentarPerfil({ perfil, privada = false, messages, deadlineAt = null, somenteLocal = false, env = process.env, tools = null, toolChoice = null, saida = null }) {
   const pedido = lerPedido(perfil);
   if (!pedido) return { via: 'nenhum' };
   const cfg = carregarPerfis(env);
@@ -408,7 +408,7 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
 
   if (nome === 'privado') {
     if (!privadoDeclarado(env)) return { via: 'nenhum' };
-    const r = await chamarPrivado({ messages, deadlineAt, ponto, env, tools, toolChoice });
+    const r = await chamarPrivado({ messages, deadlineAt, ponto, env, tools, toolChoice, saida });
     return { via: 'perfil', ...r };
   }
 
@@ -432,7 +432,7 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
   };
   const r = resolverProvedorDoPerfil(p, env);
   if (!r.ok) return falhou(r.codigo);
-  const limite = limiteDoPerfil(p, r.provedor, env);
+  const limite = limiteDoPerfil(p, r.provedor, env, { saida });
   let resposta;
   const t0 = deps.agora();
   try {

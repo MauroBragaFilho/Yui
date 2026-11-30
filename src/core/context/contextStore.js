@@ -659,6 +659,15 @@ export function createContextStore({ now = Date.now, env = process.env, logger =
       return turns.map(({ role, content }) => ({ role, content }));
     },
 
+    /** O instante (ms) da troca MAIS RECENTE deste escopo (só as falas que ainda valem), ou null. Só leitura: serve ao cumprimento só no começo da conversa. */
+    lastAt(key) {
+      const scope = scopes.get(key);
+      if (!scope) return null;
+      let m = null;
+      for (const t of prune(scope.turns, now())) if (Number.isFinite(t.at) && (m === null || t.at > m)) m = t.at;
+      return m;
+    },
+
     /**
      * Grava UMA troca (fala do usuário + resposta) de uma vez. `assistantText` pode ser ERROR_MARKER.
      * Devolve true se gravou.
@@ -832,6 +841,13 @@ export function readContextTurns(target, { sensitive = false } = {}) {
     defaultLogger.warn(`[Context] leitura falhou: ${String(err?.message ?? err).slice(0, 120)}`);
     return [];
   }
+}
+
+/** O instante (ms) da última troca do alvo (mesma regra de privacidade de readContextTurns), ou null. Nunca lança. */
+export function readContextLastAt(target, { sensitive = false } = {}) {
+  if (!target?.active || !defaultStore || typeof defaultStore.lastAt !== 'function') return null;
+  if (target.personal && sensitive !== true) return null;
+  try { return defaultStore.lastAt(target.key); } catch { return null; }
 }
 
 /** Grava uma troca. Nunca lança (o contexto jamais pode derrubar uma resposta). */

@@ -194,17 +194,33 @@ await test('validações (400 entrada-invalida): tools, cauda, tool_call_id sem 
   assert.equal(r.status, 400); assert.match(r.json.error.message, /1,5 MB/);
 });
 
-await test('resultado de ferramenta acima de 64 KB é cortado com o marcador "[cortado]"; o limite de 40 KB do system do app também (corta, nunca 400)', async () => {
+await test('resultado de ferramenta acima de 64 KB é cortado com o marcador "[cortado]"; o system do app acima de 120 KB corta o MEIO (começo e fim ficam, nunca 400)', async () => {
   const modelo = modeloFalso({ role: 'assistant', content: 'ok' });
   usar({ fio: criarFioDoDesktop(), modeloAgente: modelo });
   const cauda = [{ role: 'assistant', content: null, tool_calls: [chamada('Read')] }, { role: 'tool', tool_call_id: 'call_1', content: 'z'.repeat(100 * 1024) }];
-  const r = await chat({ model: 'yui', messages: [{ role: 'system', content: 'S'.repeat(60 * 1024) }, U('oi'), ...cauda], tools: FERR });
+  const r = await chat({ model: 'yui', messages: [{ role: 'system', content: `INICIO-${'S'.repeat(200 * 1024)}-FIM-DO-SYSTEM` }, U('oi'), ...cauda], tools: FERR });
   assert.equal(r.status, 200, r.texto);
   const msgs = modelo.chamadas[0].messages;
   const tool = msgs.find((m) => m.role === 'tool');
   assert.ok(tool.content.endsWith('[cortado]') && Buffer.byteLength(tool.content) <= 64 * 1024 + 20);
   const app = msgs[0].content;
-  assert.ok(app.includes('[cortado]') && !app.includes('S'.repeat(41 * 1024)));
+  assert.ok(app.includes('INICIO-') && app.includes('-FIM-DO-SYSTEM') && app.includes('[trecho do meio cortado]') && !app.includes('S'.repeat(121 * 1024)), 'começo e fim preservados, meio cortado');
+  // o orçamento é configurável (YUI_DESKTOP_AGENTE_SYSTEM_KB) e valor inválido volta ao padrão
+  assert.equal(A.limiteDoContextoDoApp({}), 120 * 1024); assert.equal(A.limiteDoContextoDoApp({ YUI_DESKTOP_AGENTE_SYSTEM_KB: '16' }), 16 * 1024);
+  for (const ruim of ['', 'x', '4', '9999']) assert.equal(A.limiteDoContextoDoApp({ YUI_DESKTOP_AGENTE_SYSTEM_KB: ruim }), 120 * 1024);
+  const curto = A.contextoTecnicoDoApp([{ role: 'system', content: `A${'m'.repeat(40000)}Z` }], { YUI_DESKTOP_AGENTE_SYSTEM_KB: '10' });
+  assert.ok(curto.startsWith('Am') && curto.endsWith('mZ') && curto.includes('[trecho do meio cortado]') && curto.length < 10 * 1024 * 0.9 + 40);
+  // o orçamento de contexto do modelo corta a CAUDA antes do system: o system (que vai inteiro) continua lá
+  process.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS = '150000';
+  try {
+    const m2 = modeloFalso({ role: 'assistant', content: 'ok' });
+    usar({ fio: criarFioDoDesktop(), modeloAgente: m2 });
+    const lote = (i) => [{ role: 'assistant', content: null, tool_calls: [chamada('Read', '{"path":"a.txt"}', `call_${i}`)] }, { role: 'tool', tool_call_id: `call_${i}`, content: 'r'.repeat(30 * 1024) }];
+    await chat({ model: 'yui', messages: [{ role: 'system', content: `INICIO-${'S'.repeat(100 * 1024)}-FIM-DO-SYSTEM` }, U('oi'), ...lote(1), ...lote(2), ...lote(3), ...lote(4), ...lote(5)], tools: FERR });
+    const mm = m2.chamadas[0].messages;
+    assert.ok(mm[0].content.includes('INICIO-') && mm[0].content.includes('-FIM-DO-SYSTEM'), 'o system fica inteiro');
+    assert.ok(mm.filter((x) => x.role === 'tool').length < 5, 'a cauda é que foi cortada');
+  } finally { delete process.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS; }
 });
 
 await test('system do app: persona e regras do modo agente PRIMEIRO, depois a memória, e por último o contexto técnico cercado e rotulado; nunca substitui a persona', async () => {
@@ -334,7 +350,13 @@ await test('chamarModeloComFerramentas: perfil geral vai pelo OmniRoute com tool
   const gateway = { hasTargets: () => true, chat: async (req, opts) => { pedidos.push({ req, opts }); return { choices: [{ message: { role: 'assistant', content: 'oi' } }], usage: { total_tokens: 3 }, x_gateway: { provider: 'omniroute' } }; } };
   const g = await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'x' }], tools: A.validarFerramentas(FERR).tools, toolChoice: 'auto', ctx: CTX, env: { YUI_DESKTOP_AGENTE_MODELO: 'combo-ferramentas' }, gateway });
   assert.equal(g.via, 'gateway:omniroute'); assert.equal(pedidos[0].req.model, 'combo-ferramentas'); assert.equal(pedidos[0].req.tools.length, 3); assert.equal(pedidos[0].req.tool_choice, 'auto'); assert.equal(pedidos[0].opts.sensitive, true);
-  assert.ok(pedidos[0].req.max_tokens <= 4096);
+  // a saída do agente: 8192 por padrão (escrita de arquivo grande), configurável; cada provedor corta só pela capacidade dele (o teto global de 4096 da conversa não vale aqui)
+  assert.equal(pedidos[0].req.max_tokens, 8192); assert.equal(chamadasPerfil[0].saida, 8192);
+  assert.equal(pedidos[0].opts.maxTokensFor({ id: 'groq' }), 8192); assert.equal(pedidos[0].opts.maxTokensFor({ id: 'cloudflare' }), 2048); assert.equal(pedidos[0].opts.maxTokensFor({ id: 'desconhecido' }), 4096);
+  await A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env: { YUI_DESKTOP_AGENTE_MAX_TOKENS: '2048' }, gateway });
+  assert.equal(pedidos.at(-1).req.max_tokens, 2048); assert.equal(pedidos.at(-1).opts.maxTokensFor({ id: 'groq' }), 2048);
+  for (const ruim of ['', 'abc', '100', '9000', '-1']) assert.equal(A.saidaMaximaDoAgente({ YUI_DESKTOP_AGENTE_MAX_TOKENS: ruim }), 8192, `valor inválido "${ruim}" volta ao padrão`);
+  pedidos.length = 1;
   // perfil que cai em fallback segue para o gateway; tool_choice "none" não manda ferramentas
   await A.chamarModeloComFerramentas({ messages: [], tools: [], toolChoice: 'none', ctx: CTX, perfil: { nome: 'conversa' }, env: {}, gateway, tentarPerfil: async () => ({ via: 'fallback', motivo: 'rede' }) });
   assert.ok(!('tools' in pedidos[1].req));

@@ -276,9 +276,15 @@ export function capacidadeConhecida(provedor) {
  * teto global (YUI_MAX_TOKENS_TETO, padrão 4096; os perfis nunca passam de 4096, qualquer que seja o teto).
  * @returns {{ efetivo: number, doPerfil: number, capacidade: number|null, teto: number }}
  */
-export function limiteDoPerfil(perfil, provedor, env = process.env) {
-  const teto = Math.min(tetoGlobal(env), TETO_DO_PERFIL);
+export function limiteDoPerfil(perfil, provedor, env = process.env, { saida = null } = {}) {
   const capacidade = capacidadeConhecida(provedor);
+  // `saida` (o modo agente do Desktop: arquivos grandes em arguments): o pedido de saída vale no lugar do maxTokens do perfil e dos 4096, cortado só pela capacidade
+  // conhecida do provedor e por 8192.
+  if (Number.isInteger(saida) && saida >= MAX_TOKENS_MIN) {
+    const tetoDaSaida = Math.min(saida, MAX_TOKENS_MAX);
+    return { efetivo: Math.max(MAX_TOKENS_MIN, Math.min(tetoDaSaida, ...(capacidade ? [capacidade] : []))), doPerfil: perfil.maxTokens, capacidade, teto: tetoDaSaida };
+  }
+  const teto = Math.min(tetoGlobal(env), TETO_DO_PERFIL);
   const candidatos = [perfil.maxTokens, teto, ...(capacidade ? [capacidade] : [])];
   return { efetivo: Math.max(MAX_TOKENS_MIN, Math.min(...candidatos)), doPerfil: perfil.maxTokens, capacidade, teto };
 }
