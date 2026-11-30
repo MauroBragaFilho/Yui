@@ -1,8 +1,10 @@
 // Entrada do app NO CELULAR (o Metro escolhe este arquivo no Android/iOS; o painel web continua com App.tsx, que não muda).
 // Todo o código do celular fica em movel/. Fluxo: abre -> restaura a credencial do SecureStore -> pareamento ou abas.
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+// O Android desenha o app de ponta a ponta (barra de status e botões de navegação por cima): as margens seguras vêm do sistema.
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, type } from './src/theme.ts';
 import type { YuiEstadoConexao } from './movel/api/tiposCompartilhados.ts';
 import { baseDoBuild } from './movel/config.ts';
@@ -17,6 +19,15 @@ import { PareamentoTela } from './movel/telas/PareamentoTela.tsx';
 import { Icone } from './movel/ui.tsx';
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Conteudo />
+    </SafeAreaProvider>
+  );
+}
+
+function Conteudo() {
+  const margens = useSafeAreaInsets();
   const [pronto, setPronto] = useState(false);
   const [estado, setEstado] = useState<YuiEstadoConexao>(conexao.estado());
 
@@ -27,36 +38,46 @@ export default function App() {
   }, []);
 
   return (
-    <SafeAreaView style={estilos.raiz}>
+    <View style={[estilos.raiz, { paddingTop: margens.top, paddingLeft: margens.left, paddingRight: margens.right }]}>
       <StatusBar style="light" />
       {!pronto ? (
         <View style={estilos.centro}><ActivityIndicator color={colors.accentText} /></View>
       ) : estado.estado === 'conectado' ? (
-        <Abas estado={estado} />
+        <Abas estado={estado} margemDeBaixo={margens.bottom} />
       ) : (
-        <PareamentoTela
-          estado={estado}
-          base={baseDoBuild()}
-          onConectar={async (nome) => { await conexao.conectar(nome); }}
-          onCancelar={() => conexao.cancelarPareamento()}
-        />
+        <View style={[estilos.raiz, { paddingBottom: margens.bottom }]}>
+          <PareamentoTela
+            estado={estado}
+            base={baseDoBuild()}
+            onConectar={async (nome) => { await conexao.conectar(nome); }}
+            onCancelar={() => conexao.cancelarPareamento()}
+          />
+        </View>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
-function Abas({ estado }: { estado: Extract<YuiEstadoConexao, { estado: 'conectado' }> }) {
+function Abas({ estado, margemDeBaixo }: { estado: Extract<YuiEstadoConexao, { estado: 'conectado' }>; margemDeBaixo: number }) {
   const [aba, setAba] = useState<AbaDoApp>('chat');
+  // O "voltar" do Android: numa aba que não é o Chat, volta para o Chat; no Chat, quem decide é a tela dele (conversa aberta volta para a lista; na lista, sai do app).
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (aba !== 'chat') { setAba('chat'); return true; }
+      return false;
+    });
+    return () => sub.remove();
+  }, [aba]);
   // Todas as abas ficam montadas (só a ativa aparece): trocar de aba não perde a conversa que a Yui está respondendo.
   const mostra = (a: AbaDoApp) => (a === aba ? estilos.ativa : estilos.escondida);
   return (
     <View style={estilos.raiz}>
-      <View style={mostra('chat')}><ChatTela /></View>
+      <View style={mostra('chat')}><ChatTela ativa={aba === 'chat'} /></View>
       <View style={mostra('central')}><CentralTela /></View>
       <View style={mostra('lembretes')}><LembretesTela /></View>
       <View style={mostra('memoria')}><MemoriaTela /></View>
       <View style={mostra('conta')}><ContaTela estado={estado} /></View>
-      <View style={estilos.barra} accessibilityRole="tablist">
+      <View style={[estilos.barra, { paddingBottom: Math.max(spacing.xs, margemDeBaixo) }]} accessibilityRole="tablist">
         {ABAS.map((a) => {
           const ativa = a.chave === aba;
           const cor = ativa ? colors.accentText : colors.muted;
@@ -84,6 +105,6 @@ const estilos = StyleSheet.create({
   centro: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   ativa: { flex: 1 },
   escondida: { display: 'none' },
-  barra: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface, paddingBottom: spacing.xs },
+  barra: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   aba: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 2 },
 });

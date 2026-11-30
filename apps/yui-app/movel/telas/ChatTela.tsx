@@ -1,7 +1,7 @@
 // Chat (aba principal): lista das conversas do servidor (as do Desktop também), abrir, continuar, nova conversa e apagar.
 // O servidor guarda o texto inteiro de cada conversa; o celular só manda a fala nova com X-Yui-Conversa (sem ferramentas do app).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BackHandler, FlatList, KeyboardAvoidingView, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
 import type { ConversaResumo } from '../api/conversasCliente.ts';
 import {
@@ -13,8 +13,14 @@ import { textoDoErro } from '../erroLogic.ts';
 import { conexao, conversasDe, aleatorioSeguro } from '../servicos.ts';
 import { Botao, BotaoIcone, Cabecalho, Carregando, confirmar, Falha, Pensando, TOQUE, Vazio } from '../ui.tsx';
 
-export function ChatTela() {
+export function ChatTela({ ativa = true }: { ativa?: boolean }) {
   const [aberta, setAberta] = useState<EstadoDoChat | null>(null);
+  // O "voltar" do Android com uma conversa aberta (e o Chat na tela) volta para a lista, em vez de fechar o app.
+  useEffect(() => {
+    if (!ativa || !aberta) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setAberta(null); return true; });
+    return () => sub.remove();
+  }, [ativa, aberta]);
   return aberta ? <Conversa inicial={aberta} onVoltar={() => setAberta(null)} /> : <Lista onAbrir={setAberta} />;
 }
 
