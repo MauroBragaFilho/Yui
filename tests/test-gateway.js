@@ -207,6 +207,13 @@ await test('timeout vira failover para o próximo provedor', async () => {
   const r = await router.chat(REQ);
   assert.equal(r.x_gateway.provider, 'beta');
 });
+await test('prazo por pedido: com attemptTimeoutMs/deadlineMs no pedido (modo agente), a tentativa espera mais que o padrão da criação; sem eles, vale o padrão', async () => {
+  const lento = () => new Promise((r) => { setTimeout(() => r(okJson('alfa')), 1500); }); // o piso de cada tentativa é 1 s
+  const { router: padrao } = newRouter({ alfa: lento, beta: () => okJson('beta') }, { attemptTimeoutMs: 40 });
+  assert.equal((await padrao.chat(REQ)).x_gateway.provider, 'beta', 'o padrão (40 ms, com o piso de 1 s) desiste do lento');
+  const { router: paciente } = newRouter({ alfa: lento, beta: () => okJson('beta') }, { attemptTimeoutMs: 40 });
+  assert.equal((await paciente.chat(REQ, { attemptTimeoutMs: 3000, deadlineMs: 5000 })).x_gateway.provider, 'alfa', 'o pedido com prazo maior espera o lento');
+});
 await test('resposta vazia, inválida ou sem choices também troca de provedor; só tool_calls é aceito', async () => {
   const handlers = {
     alfa: () => ({ status: 200, json: { choices: [{ message: { content: '   ' } }] } }),

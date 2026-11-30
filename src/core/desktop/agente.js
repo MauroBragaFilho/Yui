@@ -303,6 +303,13 @@ export function saidaMaximaDoAgente(env = process.env) {
   return Number.isInteger(n) && n >= 256 && n <= 8192 ? n : SAIDA_AGENTE_PADRAO;
 }
 
+/** Os prazos da chamada do agente ao gateway: a tentativa e o total vão até o prazo do chat (menos 2 s de folga), entre 25 s e 100 s; sem prazo, 100 s. */
+export function prazosDoAgente(deadlineAt, agora = Date.now()) {
+  const resta = Number.isFinite(deadlineAt) ? deadlineAt - agora - 2000 : 100_000;
+  const ms = Math.max(25_000, Math.min(100_000, Math.floor(resta)));
+  return { attemptTimeoutMs: ms, deadlineMs: ms };
+}
+
 /** Não há rota de IA que possa atender (nenhum provedor, ou somente local com memória pessoal). */
 export class SemRotaDeIA extends Error { constructor() { super('sem rota de IA com ferramentas'); this.code = 'SEM_ROTA'; } }
 
@@ -332,7 +339,12 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
     messages,
     ...(ferramentas ? { tools: ferramentas, tool_choice: escolha } : {}),
     max_tokens: saidaPedida,
-  }, { sensitive: true, maxTokensFor: (prov) => limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null }).limite });
+  }, {
+    sensitive: true, maxTokensFor: (prov) => limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null }).limite,
+    // o prompt do agente é grande (dezenas de ferramentas e o histórico da conversa): a tentativa espera até o prazo do chat (máx. 100 s), não os 25 s do chat comum,
+    // que derrubavam o pedido quando o OmniRoute escolhia um provedor lento para começar (30/11: GLM-5.2 do Cloudflare Playground, > 24 s)
+    ...prazosDoAgente(deadlineAt),
+  });
   const message = resultado?.choices?.[0]?.message;
   if (!message) throw new Error('resposta vazia do gateway');
   return { message, usage: resultado?.usage ?? null, via: `gateway:${resultado?.x_gateway?.provider ?? '?'}` };

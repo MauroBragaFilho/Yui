@@ -90,8 +90,8 @@ export function createRouter({
   combos = {},
   fetchImpl = (...args) => fetch(...args),
   now = () => Date.now(),
-  attemptTimeoutMs = 25_000,
-  deadlineMs = 60_000,
+  attemptTimeoutMs: attemptTimeoutPadrao = 25_000,
+  deadlineMs: deadlinePadrao = 60_000,
   maxAttempts = 4,
   maxTokensCap = 8192,
 } = {}) {
@@ -351,6 +351,11 @@ export function createRouter({
       throw new GatewayError(503, 'Nenhum provedor disponível no momento.', { retryAfter: secondsUntilAvailable(candidates), attempts: [] });
     }
 
+    // Prazos POR PEDIDO (opcionais): o modo agente do Desktop manda prompts grandes (dezenas de ferramentas e o histórico da conversa) e um provedor gratuito pode
+    // levar mais de 25 s só para começar; ele pede uma tentativa maior, até o prazo do chat dele. Sem eles, valem os da criação. Sempre entre 1 s e 5 min.
+    const entre = (v, padrao) => (Number.isFinite(v) ? Math.max(1000, Math.min(300_000, Math.floor(v))) : padrao);
+    const attemptTimeoutMs = entre(opts?.attemptTimeoutMs, attemptTimeoutPadrao);
+    const deadlineMs = entre(opts?.deadlineMs, deadlinePadrao);
     const log = [];
     const skipProviders = new Set(); // provedor que falhou como um todo: não tenta outros modelos dele nesta requisição
     let tried = 0;

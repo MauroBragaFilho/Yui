@@ -434,6 +434,15 @@ await test('regras do agente: nunca descrever o que não leu nesta conversa (mem
   assert.ok(REGRAS_DO_AGENTE.includes('O que você lembra de um projeto (memória) é lembrança, não o código: leia antes de afirmar. Se não conseguiu ler, diga isso em vez de supor.'));
 });
 
+await test('prazos do agente no gateway: até o prazo do chat (menos 2 s), entre 25 s e 100 s; sem prazo, 100 s (30/11: 25 s derrubava provedor lento)', async () => {
+  const { prazosDoAgente } = await import('../src/core/desktop/agente.js');
+  const t = 1_000_000;
+  assert.deepEqual(prazosDoAgente(null, t), { attemptTimeoutMs: 100_000, deadlineMs: 100_000 });
+  assert.deepEqual(prazosDoAgente(t + 110_000, t), { attemptTimeoutMs: 100_000, deadlineMs: 100_000 });
+  assert.deepEqual(prazosDoAgente(t + 50_000, t), { attemptTimeoutMs: 48_000, deadlineMs: 48_000 });
+  assert.deepEqual(prazosDoAgente(t + 10_000, t), { attemptTimeoutMs: 25_000, deadlineMs: 25_000 });
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
 process.exit(0);
