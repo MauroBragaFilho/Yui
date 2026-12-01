@@ -86,6 +86,8 @@ export const SUITES = [
   'test:desktopresumo',
   // Yui Desktop (30/11): ouvir e assistir junto (X-Yui-Ouvindo no contexto do chat, POST /v1/desktop/midia/comentario com limite no servidor e liga/desliga por conversa).
   'test:desktopmidia',
+  // Laboratório da Yui, L0 (30/11): a cópia filtrada dos projetos (exclusões por regra e por segredo, git novo sem o histórico, manifesto sem caminho do PC; o envio só tem os comandos montados, nunca executados).
+  'test:laboratoriocopia',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

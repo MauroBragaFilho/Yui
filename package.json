@@ -57,6 +57,7 @@
     "test:desktopsegredos": "node tests/test-desktop-segredos.js",
     "test:desktopresumo": "node tests/test-desktop-resumo.js",
     "test:desktopmidia": "node tests/test-desktop-midia.js",
+    "test:laboratoriocopia": "node tests/test-laboratorio-copia.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",
     "test:chatturn": "node tests/test-chat-turn.js",
     "test:chatturnunidade": "node tests/test-chat-turn-unidade.js",
