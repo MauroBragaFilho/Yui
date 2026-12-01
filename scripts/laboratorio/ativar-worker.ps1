@@ -34,7 +34,7 @@ param(
   [switch]$Simular,
   [string]$Raiz = 'C:\YuiLab',
   [string]$Yui = 'C:\Yui',
-  [string]$GitFonte = 'C:\Program Files\Git\mingw64\bin',
+  [string]$GitFonte = 'C:\YuiLab\ferramentas\git\mingw64\bin',
   [string]$NodeExe = '',
   [string]$Conta = 'YuiLab',
   [switch]$RenovarSegredo
@@ -48,6 +48,15 @@ $SID_ADMIN = 'S-1-5-32-544'
 $SID_USUARIOS = 'S-1-5-32-545'
 $SID_AUTENTICADOS = 'S-1-5-11'
 $ARQUIVOS_DO_GIT = @('git.exe', 'libiconv-2.dll', 'libintl-8.dll', 'libpcre2-8-0.dll', 'zlib1.dll')
+# o git mínimo conferido em 01/12/2026 (Git for Windows 2.55.0.windows.3 do PC do Braga; git.exe assinado por Johannes Schindelin; as DLLs não têm
+# assinatura, o normal nele, e são idênticas às instaladas). Já guardado em C:\YuiLab\ferramentas\git (o notebook não tem git instalado).
+$GIT_ESPERADO = @{
+  'git.exe'          = '1a0043555d254618f2d56c936c3d9a1fbfb878bc878416a133c346bc7835eda9'
+  'libiconv-2.dll'   = '7a282a854e01be726c6cccfe46f548c716aa45b3014818468253aaa4efbcd067'
+  'libintl-8.dll'    = '0537c3dd2378218508ebe3cc416d72a99ee2d24ae1c5525e23458f32544ef861'
+  'libpcre2-8-0.dll' = 'c135a87ed0f11eae8ffc4cb469671ff0b3f5d71fab5fb024e9b1e7241ca25b52'
+  'zlib1.dll'        = '93e9243a44c29200eeacaf9658efe2558581770e4b11ca4b500e18e424a6e3b5'
+}
 $ARQUIVOS_DO_WORKER = @(
   'src\laboratorio-worker.js',
   'src\core\laboratorio\acl.js', 'src\core\laboratorio\exclusoes.js', 'src\core\laboratorio\fila.js', 'src\core\laboratorio\gitTravado.js',
@@ -199,10 +208,16 @@ Passo 'Código do worker (8 arquivos) em worker\app e git portátil em ferrament
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
   foreach ($a in $ARQUIVOS_DO_GIT) {
     $origem = Join-Path $GitFonte $a
+    $destino = Join-Path $bin $a
     if (-not (Test-Path -LiteralPath $origem)) { throw ('Não achei ' + $origem) }
-    Copy-Item -LiteralPath $origem -Destination (Join-Path $bin $a) -Force
-    $manifesto['mingw64/bin/' + $a] = Get-Sha256 (Join-Path $bin $a)
+    # o git já guardado em C:\YuiLab (origem = destino) não é copiado sobre si mesmo; só conferido
+    if ([IO.Path]::GetFullPath($origem) -ne [IO.Path]::GetFullPath($destino)) { Copy-Item -LiteralPath $origem -Destination $destino -Force }
+    $hash = Get-Sha256 $destino
+    if ($hash -ne $GIT_ESPERADO[$a]) { throw ('Hash inesperado em {0}: {1} (esperado {2}). Nada do git foi aceito.' -f $a, $hash, $GIT_ESPERADO[$a]) }
+    $manifesto['mingw64/bin/' + $a] = $hash
   }
+  $assinatura = Get-AuthenticodeSignature -LiteralPath (Join-Path $bin 'git.exe')
+  if ($assinatura.Status -ne 'Valid' -or $assinatura.SignerCertificate.Subject -notmatch 'CN=Johannes Schindelin') { throw ('Assinatura do git.exe inválida: ' + $assinatura.Status) }
   # a pasta do git tem de ter EXATAMENTE os 5 arquivos
   $sobrando = Get-ChildItem -LiteralPath $bin -Force | Where-Object { $ARQUIVOS_DO_GIT -notcontains $_.Name }
   if ($sobrando) { throw ('Há arquivos a mais na pasta do git: ' + (($sobrando | ForEach-Object { $_.Name }) -join ', ')) }
@@ -215,7 +230,10 @@ if (-not $modoAplicar) {
   foreach ($rel in $ARQUIVOS_DO_WORKER) { Detalhe ('copiaria {0} -> {1}' -f (Join-Path $Yui $rel), (Join-Path $pastaApp $rel)) }
   foreach ($a in $ARQUIVOS_DO_GIT) {
     $origem = Join-Path $GitFonte $a
-    if (Test-Path -LiteralPath $origem) { Detalhe ('copiaria {0} (sha256 {1}) -> {2}' -f $origem, (Get-Sha256 $origem), (Join-Path $pastaGit ('mingw64\bin\' + $a))) } else { Detalhe ('NÃO ACHEI ' + $origem) }
+    if (Test-Path -LiteralPath $origem) {
+      $h = Get-Sha256 $origem
+      Detalhe ('usaria {0} (sha256 {1}: {2}) -> {3}' -f $origem, $h, $(if ($h -eq $GIT_ESPERADO[$a]) { 'confere com o fixado' } else { 'NÃO CONFERE com o fixado; o -Aplicar recusaria' }), (Join-Path $pastaGit ('mingw64\bin\' + $a)))
+    } else { Detalhe ('NÃO ACHEI ' + $origem) }
   }
 }
 
