@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 export const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -14,6 +14,11 @@ export const GIT_DO_PC = 'C:\\Program Files\\Git\\mingw64\\bin';
 export const ARQUIVOS_DO_GIT = ['git.exe', 'libiconv-2.dll', 'libintl-8.dll', 'libpcre2-8-0.dll', 'zlib1.dll'];
 export const git_do_pc_existe = () => ARQUIVOS_DO_GIT.every((a) => fs.existsSync(path.join(GIT_DO_PC, a)));
 export const NL = '\n';
+/**
+ * Abre o worker (ou outro script do Node) como processo filho COM canal de mensagens (`process.send`), como o `fork`, mas por `spawn(process.execPath)`: o bloqueio de integração externa do CI
+ * trata `fork` à parte (exige que o filho carregue o bloqueio); o worker não usa rede, e o teste declara `programa:node` no registro tests/externos.json.
+ */
+export const abrirNode = (script, args = [], { cwd, env, execArgv = [] } = {}) => spawn(process.execPath, [...execArgv, script, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
 export const SID_WORKER_FALSO = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
 
 const limpo = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));

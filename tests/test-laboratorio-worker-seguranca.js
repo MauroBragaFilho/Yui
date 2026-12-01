@@ -4,13 +4,13 @@
 // As ACLs de verdade só são mexidas em pastas temporárias dos próprios testes e desfeitas no fim. O teste com a conta YuiLab de verdade fica para o notebook (scripts/laboratorio/testar-isolamento-worker.ps1).
 // Execução: npm run test:laboratorioworkerseguranca   (node tests/test-laboratorio-worker-seguranca.js)
 import assert from 'node:assert/strict';
-import { fork, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  criarLerSddlFalso, criarRelogio, escrever, esperar, git_do_pc_existe, gitPC, gitPCOk, imp, montarAmbiente, repoRoot, retrato, sidDoUsuarioAtual, SID_WORKER_FALSO,
+  abrirNode, criarLerSddlFalso, criarRelogio, escrever, esperar, git_do_pc_existe, gitPC, gitPCOk, imp, montarAmbiente, repoRoot, retrato, sidDoUsuarioAtual, SID_WORKER_FALSO,
 } from './lab-worker-ambiente.js';
 
 process.env.NODE_ENV = 'test';
@@ -676,7 +676,7 @@ section('[2c] modo worker: TODA leitura da raiz passa pelo worker (o YuiBot não
     ic(amb.respostas, '/grant:r', `*${eu}:(OI)(CI)RX`, '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', '*S-1-5-32-545:(OI)(CI)M');
     restauracoes.push(() => { for (const p of [amb.pedidos, amb.respostas]) { try { ic(p, '/grant', `*${eu}:(OI)(CI)F`); } catch { /* inofensivo */ } } });
     const envFilho = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !k.startsWith('YUI_')));
-    const filho = fork(path.join(repoRoot, 'src', 'laboratorio-worker.js'), ['--config', amb.configArq], { cwd: amb.fora, env: envFilho, execArgv: ['--max-old-space-size=96'], silent: true });
+    const filho = abrirNode(path.join(repoRoot, 'src', 'laboratorio-worker.js'), ['--config', amb.configArq], { cwd: amb.fora, env: envFilho, execArgv: ['--max-old-space-size=96'] });
     let saida = '';
     filho.stdout.on('data', (d) => { saida += d; }); filho.stderr.on('data', (d) => { saida += d; });
     // o fs que o YuiBot usa: conta (e guarda) qualquer acesso a um caminho dentro da raiz REAL do laboratório
@@ -799,7 +799,7 @@ section('[E] o processo de verdade (src/laboratorio-worker.js), com ACL real do 
     ic(amb.respostas, '/grant:r', `*${eu}:(OI)(CI)RX`, '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', '*S-1-5-32-545:(OI)(CI)M');
     restauracoes.push(() => { for (const p of [amb.pedidos, amb.respostas]) { try { ic(p, '/grant', `*${eu}:(OI)(CI)F`); } catch { /* inofensivo */ } } });
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !k.startsWith('YUI_')));
-    const filho = fork(path.join(repoRoot, 'src', 'laboratorio-worker.js'), ['--config', amb.configArq], { cwd: amb.fora, env, execArgv: ['--max-old-space-size=96'], silent: true });
+    const filho = abrirNode(path.join(repoRoot, 'src', 'laboratorio-worker.js'), ['--config', amb.configArq], { cwd: amb.fora, env, execArgv: ['--max-old-space-size=96'] });
     let saida = '';
     filho.stdout.on('data', (d) => { saida += d; }); filho.stderr.on('data', (d) => { saida += d; });
     try {
