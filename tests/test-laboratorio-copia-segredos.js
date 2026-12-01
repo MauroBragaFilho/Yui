@@ -22,14 +22,14 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`  ok   
 // valores falsos de segredo, nunca escritos por inteiro no código-fonte
 const X = (n, c = 'A') => c.repeat(n);
 const FORMATOS = {
-  aws: 'AKIAIOSFODNN7EXAMPLE',
+  aws: `${'AKIA'}${X(12, 'Q')}${'TEST'}`, // montado: nunca um AKIA... inteiro no fonte (o GitHub alertava a chave de exemplo da AWS)
   github: `ghp_${X(36, 'a')}`,
   anthropic: `sk-ant-api03-${X(40, 'a')}`,
   openai: `sk-${X(48, 'a')}`,
   google: `AIza${X(35, 'B')}`,
   groq: `gsk_${X(40, 'c')}`,
   huggingface: `hf_${X(34, 'd')}`,
-  slack: 'xoxb-1234567890-abcdefghij',
+  slack: `${'xox'}b-${X(10, '1')}-${X(10, 'k')}`,
   stripe: `sk_live_${X(24, 'e')}`,
   yui: `ydk_a_${X(43, 'i')}`,
   jwt: `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${X(20, 'g')}`,
