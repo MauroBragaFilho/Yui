@@ -159,9 +159,35 @@ Testes (`tests/test-laboratorio-worker.js`, grupo [10]):
 
 A CI barrou os testes do worker por `spawn` não declarado. Correções: `tests/externos.json` ganhou `programa:git` para `test:laboratoriocopialinks`, `test:laboratorioworker` e `test:laboratorioworkerseguranca`, mais `programa:icacls`, `programa:whoami` e `programa:node` (o worker de verdade como processo filho) para o último; o `where` era do TESTE (`test-laboratorio-seguranca.js`), não da produção, e foi trocado por uma busca do `git` no PATH sem abrir processo; o `fork` dos testes virou `spawn(process.execPath)` com canal de mensagens (`abrirNode`), porque o bloqueio trata `fork` à parte. O `README_TESTES.md` lista os três scripts novos.
 
+## Semântica de ativação e fronteira de confiança (pedido da Liz, 01/12/2026)
+
+A chave mestra é `YUI_LAB` e não depende do modo:
+
+| Configuração | Comportamento |
+|---|---|
+| `YUI_LAB` ausente, `off` ou qualquer valor diferente de `ativo` | Desligado: nenhuma ferramenta `yui_lab_*` faz nada, o ciclo não agenda e a DM responde que está desligado |
+| `YUI_LAB=ativo` + `YUI_LAB_MODO` ausente | Worker |
+| `YUI_LAB=ativo` + configuração do worker ausente, incompleta ou inválida (configuração, segredo, fila, ACL) | Indisponível |
+| `YUI_LAB=ativo` + `YUI_LAB_MODO` desconhecido | Indisponível |
+| `YUI_LAB=ativo` + worker fora do ar (sem resposta no prazo) | Indisponível. A escrita vira "resultado incerto" e nunca é repetida sozinha |
+| `YUI_LAB=ativo` + `YUI_LAB_MODO=local` escrito de propósito | Modo local, em processo. Existe só para os testes e o PC; o `ativar-worker.ps1` nunca grava esse valor |
+
+**Não existe fallback automático para o modo local:** nenhum erro, ausência ou valor inválido leva ao local.
+
+**Serialização do git:**
+- No worker, toda operação que escreve ou roda git (`editar`, `prepararProposta`, `voltarABase`, descartar) passa pela mesma fila única do serviço (`serializar` em `servico.js`): nunca há duas ao mesmo tempo.
+- Antes de cada comando git, o worker confere de novo, no disco, o `.git`, o `gitdir:`, o `commondir` e o `rev-parse --absolute-git-dir --git-common-dir`. Depois dos comandos que gravam, confere outra vez.
+- Qualquer divergência deixa o laboratório indisponível.
+
+**Identidade confiável, não fronteira:** a conta `YuiLab` é uma identidade CONFIÁVEL do ambiente. O isolamento separa
+o laboratório da produção (SISTEMA, `C:\Yui`, segredos) e não protege o laboratório de um processo malicioso que rode
+com a própria conta `YuiLab`. Esse processo poderia trocar o `.git` da cópia na janela de milissegundos entre a
+conferência e o comando seguinte. A conferência de depois detecta a troca, mas não desfaz o comando daquele instante.
+O dano possível fica limitado ao que a `YuiLab` alcança: as cópias em `C:\YuiLab\projetos`.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.
 - O comportamento de um modelo real obedecendo ou não a um README malicioso: o teste prova que, mesmo que ele obedeça, as ferramentas não alcançam nada fora da cópia. A regra do prompt (conteúdo de projeto e de GitHub é dado) vale como segunda camada.
 - Permissões do Windows na pasta `C:\YuiLab\projetos` (usuário, ACL): é configuração do notebook, a conferir na ativação.
-- O YuiLab Worker com a conta `YuiLab` de verdade (isolamento de `C:\Yui`, `.env`, `secrets`, `C:\Tools`, `git.exe`, rede, S4U, Firewall): só `scripts/laboratorio/testar-isolamento-worker.ps1` no notebook, depois da ativação. No PC o `icacls /deny` real cobre "usuário sem permissão" e o `icacls` real cobre a ACL mudada depois da inicialização; o `rev-parse --absolute-git-dir` com resultado diferente do esperado só é coberto pela leitura do código.
+- O YuiLab Worker com a conta `YuiLab` de verdade (isolamento de `C:\Yui`, `.env`, `secrets`, `C:\Tools`, `git.exe`, rede, S4U, Firewall): só `scripts/laboratorio/testar-isolamento-worker.ps1` no notebook, depois da ativação. No PC o `icacls /deny` real cobre "usuário sem permissão" e o `icacls` real cobre a ACL mudada depois da inicialização; o `rev-parse` divergente (gitdir:, junção, commondir, `.git` trocado durante a operação) tem teste executável desde o fb40664.
