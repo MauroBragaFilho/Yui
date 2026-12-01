@@ -90,6 +90,8 @@ export const SUITES = [
   'test:laboratoriocopia',
   // Laboratório da Yui (parecer da Liz): a cópia não segue junção nem link para fora do projeto (raiz, subpasta, encadeada, link de arquivo, caminho com .. ou absoluto).
   'test:laboratoriocopialinks',
+  // Laboratório da Yui (parecer da Liz, 01/12): a decisão de excluir por segredo (formatos conhecidos em qualquer arquivo, `configuracao` só em configuração, `credencial-generica` em código e documentação) e a revarredura da cópia.
+  'test:laboratoriocopiasegredos',
   // Laboratório da Yui, L1 (30/11): as ferramentas yui_lab_* sobre a cópia dos projetos (caminho estrito com junção, nome sensível, segredo oculto, editar só na cópia, proposta com diff e volta à base), as rotas das propostas (aparelho, dono, fora do Funnel) e a pré-rota da DM.
   'test:laboratorio',
   // Laboratório da Yui, parecer da Liz (30/11): projetos fictícios maliciosos (segredos, junções, traversal, credenciais de ferramenta, backup, dump, README com instrução): nada sai, nada alcança a pasta da Yui viva, diffs só da cópia, proposta com hash e origem, sensível marcado.

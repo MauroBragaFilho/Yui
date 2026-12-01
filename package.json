@@ -59,6 +59,7 @@
     "test:desktopmidia": "node tests/test-desktop-midia.js",
     "test:laboratoriocopia": "node tests/test-laboratorio-copia.js",
     "test:laboratoriocopialinks": "node tests/test-laboratorio-copia-links.js",
+    "test:laboratoriocopiasegredos": "node tests/test-laboratorio-copia-segredos.js",
     "test:laboratorio": "node tests/test-laboratorio.js",
     "test:laboratorioseguranca": "node tests/test-laboratorio-seguranca.js",
     "test:laboratoriociclo": "node tests/test-laboratorio-ciclo.js",

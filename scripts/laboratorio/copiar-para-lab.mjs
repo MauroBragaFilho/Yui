@@ -5,8 +5,10 @@
 //  1. a lista de arquivos vem de `git ls-files -co --exclude-standard` (respeita o .gitignore);
 //  2. exclusões fixas por cima (src/core/laboratorio/exclusoes.js): .env*, *.pem, *.key, *.pfx, *.p12, credentials*, *token*, *secret*, *.dpapi, node_modules, dist, build, target,
 //     .gradle, vídeo e áudio, imagem acima de 2 MB, qualquer arquivo acima de 5 MB; na Yui também secrets/, database/, logs/, sources/ e .claude/ da raiz;
-//  3. a busca de segredos (os padrões de src/core/desktop/segredos.js) em cada arquivo de texto: com segredo, o arquivo FICA FORA e entra no relatório (nome e tipo, nunca o valor).
-//     Depois de montada, a cópia é VARRIDA DE NOVO (o que foi de fato exportado, parecer da Liz de 30/11/2026): o que ainda tiver segredo sai da cópia. Dúvida = fora;
+//  3. a busca de segredos (src/core/laboratorio/detectorCopia.js: formatos conhecidos em qualquer arquivo, a heurística `configuracao` só em arquivo de configuração e a
+//     `credencial-generica` em código e documentação) em cada arquivo de texto: com segredo, o arquivo FICA FORA e entra no relatório (nome e tipo, nunca o valor).
+//     Depois de montada, a cópia é VARRIDA DE NOVO com a mesma regra (o que foi de fato exportado, parecer da Liz de 30/11/2026): o que ainda tiver segredo sai da cópia, entra no
+//     relatório com `achadoNaRevarredura: true` e o script avisa em destaque. Dúvida = fora;
 //  4. o .git do projeto NÃO vai (o histórico pode ter segredo antigo e o remoto tem credencial): a cópia ganha um git NOVO com um commit "base do laboratório <data>",
 //     para as propostas da Yui serem o diff contra essa base;
 //  5. um lab-manifesto.json dentro da cópia (data, projeto, contagens, hash da lista, o commit HEAD do projeto ORIGINAL no momento da cópia; sem segredo e sem caminho do PC).
@@ -22,7 +24,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ocultarSegredos } from '../../src/core/desktop/segredos.js';
+import { decidirSegredoParaCopia } from '../../src/core/laboratorio/detectorCopia.js';
 import { gitDoLaboratorioSync } from '../../src/core/laboratorio/gitTravado.js';
 import { motivoPorCaminho, motivoDeMidiaOuTamanho, normalizar } from '../../src/core/laboratorio/exclusoes.js';
 
@@ -108,6 +110,12 @@ export function caminhoEscapaDoProjeto(rel) {
   if (t.split(/[\\/]+/).includes('..')) return true;
   return path.posix.isAbsolute(t) || path.win32.isAbsolute(t) || /^[a-zA-Z]:/.test(t) || t.startsWith('//');
 }
+/** A entrada do relatório: arquivo, tipos e (credencial genérica) o NOME da variável e o tamanho do valor; nunca o valor. */
+function entradaDeSegredo(arquivo, d) {
+  const e = { arquivo, tipos: d.tipos };
+  if (d.genericos.length) e.credenciaisGenericas = d.genericos.slice(0, 10).map((g) => ({ nome: g.nome, tamanho: g.tamanho, linha: g.linha }));
+  return e;
+}
 const somar = (obj, k) => { obj[k] = (obj[k] ?? 0) + 1; };
 
 /**
@@ -116,7 +124,7 @@ const somar = (obj, k) => { obj[k] = (obj[k] ?? 0) + 1; };
  * @param {string} destinoRaiz
  * @param {{ agora?: Date }} [o]
  */
-export function copiarProjeto(projeto, destinoRaiz, { agora = new Date(), listarArquivos = listarArquivosDoProjeto } = {}) {
+export function copiarProjeto(projeto, destinoRaiz, { agora = new Date(), listarArquivos = listarArquivosDoProjeto, aposMontarCopia = null } = {}) {
   const { nome, caminho: origem } = projeto;
   if (!NOME_VALIDO.test(nome)) throw new Error('nome de projeto inválido');
   if (!fs.existsSync(origem) || !fs.statSync(origem).isDirectory()) throw new Error(`pasta do projeto não existe: ${nome}`);
@@ -151,8 +159,8 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date(), listar
     if (motivoTam) { somar(porRegra, motivoTam); foraPorRegra.push({ arquivo: rel, motivo: motivoTam }); continue; }
     const buf = fs.readFileSync(completo);
     if (ehTexto(buf) && buf.length <= LER_PARA_BUSCAR_ATE) {
-      const { ocultos } = ocultarSegredos(buf.toString('utf8'));
-      if (ocultos.length) { foraPorSegredo.push({ arquivo: rel, tipos: ocultos.map((o) => o.tipo) }); continue; }
+      const d = decidirSegredoParaCopia(buf.toString('utf8'), rel);
+      if (d.excluir) { foraPorSegredo.push(entradaDeSegredo(rel, d)); continue; }
     }
     const saida = path.join(destino, ...rel.split('/'));
     fs.mkdirSync(path.dirname(saida), { recursive: true });
@@ -160,17 +168,19 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date(), listar
     copiados.push(rel);
   }
 
+  // `aposMontarCopia` é um ponto de injeção SÓ para teste (simula defeito entre a origem e a cópia); o script de linha de comando nunca o passa
+  if (typeof aposMontarCopia === 'function') aposMontarCopia(destino);
   // a varredura final, sobre o que FOI para a cópia: segredo que escapou da primeira passada (ou arquivo que mudou) sai da cópia
   for (const rel of arquivosDaCopia(destino)) {
     const completo = path.join(destino, ...rel.split('/'));
     const buf = fs.readFileSync(completo);
     if (!ehTexto(buf) || buf.length > LER_PARA_BUSCAR_ATE) continue;
-    const { ocultos } = ocultarSegredos(buf.toString('utf8'));
-    if (!ocultos.length) continue;
+    const d = decidirSegredoParaCopia(buf.toString('utf8'), rel);
+    if (!d.excluir) continue;
     fs.rmSync(completo, { force: true });
     const i = copiados.indexOf(rel);
     if (i >= 0) copiados.splice(i, 1);
-    foraPorSegredo.push({ arquivo: rel, tipos: ocultos.map((o) => o.tipo), etapa: 'varredura-final' });
+    foraPorSegredo.push({ ...entradaDeSegredo(rel, d), achadoNaRevarredura: true, etapa: 'varredura-final' });
   }
   copiados.sort();
   const manifesto = {
@@ -206,6 +216,16 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date(), listar
     if (!r.ok) throw new Error(`git ${p[0]} falhou na cópia de ${nome}: ${r.saida.slice(0, 200)}`);
   }
   return { nome, pasta: destino, manifesto, foraPorRegra, foraPorSegredo };
+}
+
+/** As linhas de aviso EM DESTAQUE dos arquivos que só a revarredura da cópia achou (vazio se nenhum). Nunca o valor de um segredo. */
+export function avisoDaRevarredura(foraPorSegredo) {
+  const lista = (foraPorSegredo ?? []).filter((s) => s.achadoNaRevarredura);
+  if (!lista.length) return [];
+  return [
+    `  !!! ATENÇÃO !!! ${lista.length} arquivo(s) tinham segredo só na REVARREDURA da cópia (defeito entre a origem e a cópia; saíram da cópia, confira):`,
+    ...lista.slice(0, 20).map((s) => `    !!! ${s.arquivo} [${[...new Set(s.tipos)].join(', ')}]`),
+  ];
 }
 
 /** Texto do resumo de um projeto (sem valor de segredo). */
@@ -331,6 +351,7 @@ export async function principal(argv, { escrever = (t) => console.log(t) } = {})
       const r = copiarProjeto(p, raiz);
       resultados.push(r);
       escrever(resumoDoProjeto(r));
+      for (const linha of avisoDaRevarredura(r.foraPorSegredo)) escrever(linha);
       if (r.foraPorSegredo.length) {
         escrever(`  ATENÇÃO: ${r.foraPorSegredo.length} arquivo(s) ficaram fora por segredo${o.enviar ? '' : ` (veja ${p.nome}.relatorio.json na pasta de destino)`}:`);
         for (const s of r.foraPorSegredo.slice(0, 20)) escrever(`    ${s.arquivo} [${[...new Set(s.tipos)].join(', ')}]`);

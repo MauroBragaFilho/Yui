@@ -209,6 +209,50 @@ O dano possível fica limitado ao que a `YuiLab` alcança: as cópias em `C:\Yui
 
    O que tinha de funcionar funcionou: escrever, ler e apagar em `projetos<descartável>`.
 
+## Detector de segredos da cópia (parecer da Liz, 01/12/2026)
+
+Por que mudou: a regra antiga excluía o arquivo inteiro com QUALQUER tipo do `ocultarSegredos`, inclusive `configuracao` (nome com `SECRET`, `TOKEN`, `PASSWORD`, `PWD`, `API_KEY`, `PRIVATE`, `SENHA`, `CHAVE`... seguido de `=` ou `:` e um valor). Em código em português isso dá falso positivo em massa (`chave = algo`, `private: ...`, `tokens: ...`): na cópia de 01/12, 210 arquivos da Yui (65 em `src/`), 3 dos 5 scripts de perfil do Braga Boost e 12 do Braga Link (inclusive C++) ficaram de fora só por essa regra.
+
+O que NÃO mudou: `ocultarSegredos` (`src/core/desktop/segredos.js`) e a redação para a IA no servidor e no Desktop (lá esconder demais não faz mal), e o `exclusoes.js`. A decisão de exclusão da cópia agora é uma função própria, pura e testável: `decidirSegredoParaCopia(texto, caminho)` em `src/core/laboratorio/detectorCopia.js`.
+
+### A regra
+
+1. **Formatos conhecidos excluem em QUALQUER arquivo:** chave privada, AWS, GitHub, Anthropic, OpenAI, Google, Groq, HuggingFace, Slack, Stripe, Yui (`ydk_`), JWT, Discord, Bearer e senha em URL (todos os tipos do `ocultarSegredos` menos `configuracao`).
+2. **A heurística genérica `configuracao` só exclui em arquivo de configuração:** `.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.conf`, `.cfg`, `.properties`, `.xml` (os `.env*` já saem pela regra de nome).
+3. **Detecção complementar `credencial-generica` em todo arquivo** (código e documentação, e também nos de configuração): atribuição (`=`, `:=` ou `:`, nome opcionalmente entre aspas) de um NOME de credencial a um LITERAL de string entre aspas.
+   - Nome estrito: `senha`, `password`, `passwd`, `pwd`, `secret`, `token` (singular, também como prefixo ou sufixo: `apiToken`, `access_token`, `TOKEN`, `authtoken`), `api_key`/`apikey`/`apiKey`, `access_key`, `client_secret`, `private_key`, `secret_key`, `credential`, `auth_token`, `bearer`. A comparação é por PALAVRA (camelCase, snake, kebab e ponto).
+   - Fora: `chave` sozinha, `private` sozinho, `tokens` (plural), `chaveXxx`, `maxTokens`, e nomes que falam SOBRE a credencial (com `env`, `var`, `name`, `header`, `note`, `mode`/`modo`, `type`, `path`, `file`, `url`, `label`, `re`, `regex`, `hint`, `message`, `status`... como `apiKeyEnv`, `TOKEN_RE`, `modoToken`, `tokenPath`).
+   - Valor: literal com 8 caracteres ou mais e sem espaço em branco. Não pode ser referência ou marcador (`process.env`, `${`, `{{`, `<...>`, `$VAR`, `your_`, `changeme`, `exemplo`, `example`, `placeholder`, `xxxx`, `***`, `...`, `null`, `true`), só número, caminho ou URL, nome de variável de ambiente em CAIXA_ALTA (`'GROQ_API_KEY'`) nem o próprio nome (`"password": "Password"`). Ternário (`ok ? 'token-recusado' : ...`) e comparação (`==`, `===`) não são atribuição.
+   - Entropia (Shannon, bits por caractere): nome estrito + literal válido conta com entropia alta OU baixa (`"valor-secreto-aqui"` é pego). Nome FRACO (`key`, `auth`, `authorization`, `pass`, `passphrase`, `cred`) só conta com entropia de 3,5 ou mais, 16 caracteres ou mais, no formato de chave (letras e dígitos, sem ponto nem símbolo).
+   - Falso positivo aceito: nome de cabeçalho com literal, como `'x-yui-token': 'nome-do-cabecalho'`, tira o arquivo da cópia e vai ao relatório. Em dúvida, fora; nunca copiado em silêncio. Os fixtures de teste com valor falso de credencial (`process.env.GROQ_API_KEY = 'falso-...'`, `token: 'token-falso...'`) também saem, pelo mesmo motivo: o detector não distingue valor falso de real.
+4. **Revarredura do conteúdo EXPORTADO:** depois de montar a pasta da cópia (e antes do `.tar`), cada arquivo da CÓPIA é varrido de novo com a MESMA regra. Se algo for achado, o arquivo sai da cópia, entra no relatório com `achadoNaRevarredura: true` e o script imprime um aviso em destaque (`!!! ATENÇÃO !!!`, `avisoDaRevarredura`). Cobre defeito entre a origem e a cópia. O ponto de injeção `aposMontarCopia` de `copiarProjeto` existe só para o teste.
+
+O relatório (`logs/lab-relatorios/<projeto>.relatorio.json`) ganhou, por arquivo com `credencial-generica`, `credenciaisGenericas: [{ nome, tamanho, linha }]`: o NOME da variável e o tamanho do valor, nunca o valor.
+
+### Testes
+
+`tests/test-laboratorio-copia-segredos.js` (`npm run test:laboratoriocopiasegredos`, na CI e sob o bloqueio de integração externa; só o `git` local): 7 testes.
+- Código legítimo SEM segredo é copiado: `const chave = item.id`, `chave: 'clientes'`, `private: true`, `tokens: 1500`, `maxTokens = 8192`, `CHAVE_RE`, `private readonly x`, `"private": true` no `package.json`, `.md` com "use o token do Discord no .env (DISCORD_TOKEN=...)", `'Digite sua senha'`, `token: process.env.X`, `senha: config.senha`, marcadores, nomes de variável de ambiente, números, valores curtos, comparações e ternários.
+- Credenciais genéricas simuladas saem: `.js` (`const senha = "minha-senha-real"`), `.py` (`token = "valor-secreto-aqui"`), `.cpp` (`std::string password = "..."`), `.md` (bloco com `API_KEY = "..."`), `.ps1` (`$senha = '...'`), `.ts`, `.java`; o relatório gravado não contém nenhum dos valores.
+- Formatos conhecidos (todos os 15 tipos) saem em `.txt`, `.cpp`, `.md`, `.json`, `.py`, `.ps1` e sem extensão; os valores são montados por concatenação ou escape Unicode, e o arquivo está em `.github/secret_scanning.yml`.
+- Arquivos de configuração (`config.json` com `"apiToken": "abc123def456"`, `app.yaml` com `password: segredo123`, `.yml`, `.toml`, `.ini`, `.conf`, `.cfg`, `.properties`, `.xml`) saem pela heurística `configuracao`; `.env*` pela regra de nome.
+- Revarredura: um segredo injetado na cópia depois da origem sai dela, com `achadoNaRevarredura: true` e o aviso em destaque sem o valor.
+- Funções de nome, valor e entropia, e o falso positivo documentado do cabeçalho `x-yui-token`.
+
+O `test:desktopsegredos` (que cobre o `ocultarSegredos`) segue idêntico.
+
+### Medição com os relatórios reais (`scripts/laboratorio/comparar-detector.mjs`)
+
+O script reaplica a regra NOVA aos arquivos listados em `excluidosPorSegredo` dos três relatórios e imprime quantos voltam e quantos continuam fora, com tipo, e a lista (nome da variável e tamanho, nunca o valor) dos que continuam fora por `credencial-generica`. Resultado em 01/12/2026:
+
+| Projeto | Antes (fora por segredo) | Depois | Voltam |
+|---|---|---|---|
+| Yui | 257 | 117 | 140 |
+| Braga Boost | 3 | 0 | 3 |
+| Braga Link | 12 | 6 | 6 |
+
+Na Yui continuam fora 28 arquivos só por formato conhecido (testes com chaves falsas, `segredos.js` e um documento histórico), 2 `package-lock.json` por `configuracao` e 87 por `credencial-generica`. Destes 87, 84 ficam em pastas de teste (valor falso de credencial; um é o fixture HTML `gtabase-weekly`, falso positivo com `csrf.token` e `key`), 2 são scripts com variáveis de ambiente falsas para subprocessos de teste (`scripts/atualizar-yui.ps1`, `scripts/soak-dois-processos.mjs`) e 1 é falso positivo (`apps/yui-app/src/offlineLogic.ts`, `KEY_CHAVE_SEGURA`, nome de chave de armazenamento). Nenhum arquivo de `src/` continua fora por `credencial-generica`. No Braga Link seguem fora 3 `.json` de captura, 2 testes (`.py` e `.cpp`) e `tools/run-bsp-e2e.sh`, todos com `TOKEN` literal de teste; no Braga Boost nenhum. Falsos negativos: nenhum conhecido, mas a regra não vê segredo sem aspas fora de arquivo de configuração (estilo `.env` dentro de código) nem literal montado por concatenação.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.
