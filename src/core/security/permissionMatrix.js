@@ -171,6 +171,8 @@ const ROWS = [
   // NÃO há linha para APROVAR: aprovar ação ou plano é só pela DM, de propósito (o agente com o controle do computador não aprova a si mesmo).
   ['desktop.chat', false, 'AADDD', true],
   ['desktop.resumo', false, 'AAADD', true],
+  // ouvir e assistir junto (30/11/2026): o comentário solto da Yui sobre a música ou o vídeo do momento; a mesma classe do chat (gasta IA, só o dono pelo aparelho)
+  ['desktop.midia.comentario', false, 'AADDD', true],
   ['desktop.aprovacoes.listar', false, 'AAADD', true],
   ['desktop.aprovacoes.recusar', false, 'AADDD', true],
   ['desktop.lembretes.listar', false, 'AAADD', true],

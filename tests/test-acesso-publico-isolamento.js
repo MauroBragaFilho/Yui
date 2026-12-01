@@ -770,6 +770,7 @@ const CONHECIDAS = [
   { m: 'GET', c: '/v1/desktop/models', pub: true },
   { m: 'POST', c: '/v1/desktop/chat/completions', pub: true },
   { m: 'GET', c: '/v1/desktop/resumo', pub: true },
+  { m: 'POST', c: '/v1/desktop/midia/comentario', pub: true },
   { m: 'GET', c: '/v1/desktop/aprovacoes', pub: true },
   { m: 'POST', c: '/v1/desktop/aprovacoes/abc123/recusar', pub: true },
   { m: 'GET', c: '/v1/desktop/lembretes', pub: true },
@@ -800,7 +801,7 @@ await test('tabela pública: o conteúdo exato (método + padrão); fora do que 
   const lista = AP.ROTAS_PUBLICAS.map((r) => r.metodo + ' ' + r.padrao);
   assert.deepEqual(lista, [
     'POST /v1/desktop/parear', 'GET /v1/desktop/parear/:id', 'POST /v1/desktop/token', 'POST /v1/desktop/sair',
-    'GET /v1/desktop/models', 'POST /v1/desktop/chat/completions', 'GET /v1/desktop/resumo',
+    'GET /v1/desktop/models', 'POST /v1/desktop/chat/completions', 'GET /v1/desktop/resumo', 'POST /v1/desktop/midia/comentario',
     'GET /v1/desktop/aprovacoes', 'POST /v1/desktop/aprovacoes/:id/recusar',
     'GET /v1/desktop/lembretes', 'POST /v1/desktop/lembretes', 'DELETE /v1/desktop/lembretes/:id', 'POST /v1/desktop/lembretes/:id/adiar',
     'GET /v1/desktop/memoria', 'DELETE /v1/desktop/memoria/:id',

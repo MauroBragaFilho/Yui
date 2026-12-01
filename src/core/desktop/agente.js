@@ -370,7 +370,7 @@ export class SemRotaDeIA extends Error { constructor() { super('sem rota de IA c
  * `evitar`: o `modelo` de uma resposta anterior que errou; a chamada começa pelo seguinte da lista (se só há esse, ou todos foram evitados, usa o mesmo).
  * @returns {Promise<{ message: object, usage: object|null, via: string, modelo: string }>}
  */
-export async function chamarModeloComFerramentas({ messages, tools, toolChoice = 'auto', ctx, perfil = null, deadlineAt = null, env = process.env, tentarPerfil = tentarPerfilPadrao, gateway = null, evitar = null }) {
+export async function chamarModeloComFerramentas({ messages, tools, toolChoice = 'auto', ctx, perfil = null, deadlineAt = null, env = process.env, tentarPerfil = tentarPerfilPadrao, gateway = null, evitar = null, saidaMax = null }) {
   const privada = ctx?.memoryScope === 'personal';
   if (privada && String(env.AI_PRIVATE_LOCAL_ONLY || 'false').toLowerCase() === 'true') throw new SemRotaDeIA(); // a rota por ferramentas é nuvem
   const escolha = toolChoice === 'none' ? null : toolChoice;
@@ -380,14 +380,14 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
   // o perfil já errou nesta conversa e o gateway tem como atender: a nova tentativa vai pelo gateway
   const pularPerfil = Boolean(evitado?.startsWith('perfil:') && gwPronto && !(typeof gwPronto.hasTargets === 'function' && !gwPronto.hasTargets()));
   if (perfil && !pularPerfil) {
-    const saida = saidaMaximaDoAgente(env);
+    const saida = saidaMax ?? saidaMaximaDoAgente(env);
     const r = await tentarPerfil({ perfil, privada, messages, deadlineAt, env, saida, ...(ferramentas ? { tools: ferramentas, toolChoice: escolha } : {}) });
     if (r?.via === 'perfil') return { message: r.mensagem ?? { role: 'assistant', content: r.texto }, usage: r.usage ?? null, via: `perfil:${r.nome}`, modelo: `perfil:${r.nome}` };
   }
   const gw = gwPronto ?? (await import('../../gateway/index.js')).getGateway(env);
   if (typeof gw.hasTargets === 'function' && !gw.hasTargets()) throw new SemRotaDeIA();
   // a saída do agente (escrita de arquivo grande): o pedido (padrão 8192) vale no lugar do teto global de 4096 e dos limites de conversa; cada provedor corta só pela capacidade DELE
-  const saidaPedida = saidaMaximaDoAgente(env);
+  const saidaPedida = saidaMax ?? saidaMaximaDoAgente(env);
   const envDaSaida = { ...env, YUI_MAX_TOKENS_TETO: String(saidaPedida), YUI_REPLY_MAX_TOKENS: String(saidaPedida), YUI_CEREBRO_MAX_TOKENS: '' };
   // A lista de modelos (YUI_DESKTOP_AGENTE_MODELO pode ter reserva): cada um tenta na ordem; falha, resposta vazia ou demora (30 s nos que não são o último) passa ao próximo.
   const modelos = modelosDoAgente(env);

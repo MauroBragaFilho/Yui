@@ -1,6 +1,7 @@
 // Yui Desktop, S2: as rotas de CHAT e de TELAS de /v1/desktop/* (contrato: Yui Desktop/yui-desktop/docs/DESKTOP_API_V1.md, seções "Regras gerais", 2 e 3).
 //   GET  /v1/desktop/models                       POST /v1/desktop/chat/completions (formato OpenAI; com ou sem stream)
 //   GET  /v1/desktop/resumo                       GET  /v1/desktop/aprovacoes        POST /v1/desktop/aprovacoes/<id>/recusar
+//   POST /v1/desktop/midia/comentario             (ouvir e assistir junto: uma fala solta sobre a música ou o vídeo do momento; 204 = nada a dizer; src/core/desktop/midia.js)
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
 //   GET  /v1/desktop/conversas?limite=            GET/DELETE /v1/desktop/conversas/<id>   (as conversas por conversa e a compactação: src/core/desktop/conversas.js)
@@ -36,6 +37,11 @@ import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento 
 import {
   criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa,
 } from './conversas.js';
+import {
+  lerOuvindoDoCabecalho, linhaDoOuvindo, limparOuvindo, midiaLigada, reservarVaga, devolverVaga, promptDoComentario, limparComentario, rotearComentariosDeMidia, SAIDA_DO_COMENTARIO_TOKENS,
+  MAX_TITULO, MAX_ARTISTA, MAX_APP, TIPOS_DE_MIDIA,
+} from './midia.js';
+import { buildPersonaPrompt } from '../persona.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
@@ -58,8 +64,9 @@ const MAX_TURNOS_NO_FIO = 10;
 const PRAZO_DO_CHAT_MS = 110_000; // abaixo do requestTimeout (120 s) do servidor
 const PRAZO_DA_LEITURA_MS = 220; // cada leitura do resumo; o resumo todo responde em < 300 ms
 const VALIDADE_DAS_LEITURAS_MS = 5_000;
+const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo: curto, ninguém espera por ele
 
-const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas)(\/|$)/;
+const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia)(\/|$)/;
 /** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
 export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
 
@@ -502,14 +509,20 @@ async function conversar(ctx, req, res, d) {
     auditar('desktop.chat', ctx, { chars: fala.length, stream, ...(agente ? { modo: 'agente' } : {}), ...(programa ? { origem: 'programa', programa: programa.nome } : {}), resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
   }
-  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId });
+  // ouvir e assistir junto: o que está tocando (cabeçalho X-Yui-Ouvindo, validado; sem ele ou inválido, nada muda) e o liga/desliga por conversa ("para de comentar o que eu ouço")
+  const ouvindo = programa ? null : lerOuvindoDoCabecalho(req.headers);
+  if (!programa && !continuacao) {
+    const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
+    if (pre.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente });
+  }
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId, ouvindo });
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   // Origem "programa": o histórico é o que o PROGRAMA mandou (sem ler nem gravar o fio do app) e o `system` dele entra cercado, depois da persona.
   const conversa = programa ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao: false });
   const historico = programa ? programa.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
   const cumprimento = programa ? instrucaoDeCumprimento(historico.length === 0) : cumprimentoDoDesktop(d, { historico, sessao, conversa });
   const memoriaBase = (await d.montarMemoria(ctx, fala)) ?? '';
-  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento].filter(Boolean).join('\n\n')}`;
+  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n')}`;
   const extraDeAuditoria = programa ? { origem: 'programa', programa: programa.nome } : {};
   let turno;
   let resposta;
@@ -575,13 +588,13 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
   } catch { /* a auditoria nunca muda a resposta */ }
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null }) {
+async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null, ouvindo = null }) {
   const { tools, nomes, cauda, contextoApp, escolha } = entrada;
   const continuacao = cauda.length > 0;
   const base = { chars: fala.length, stream, modo: 'agente', ferramentas: tools.length, continuacao };
   const conversa = await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
-  const memoryBlock = (await d.montarMemoria(ctx, fala)) ?? '';
+  const memoryBlock = [(await d.montarMemoria(ctx, fala)) ?? '', linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n');
   const cumprimento = cumprimentoDoDesktop(d, { historico, sessao, continuacao, conversa });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
   const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
@@ -676,6 +689,70 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length) });
   if (gravar) compactarDepois(ctx, d, conversaId);
   return enviada;
+}
+
+// ───────────────────────── ouvir e assistir junto (src/core/desktop/midia.js) ─────────────────────────
+
+/** A pré-rota "para de comentar o que eu ouço" / "pode comentar as músicas" no chat do app: responde pelo código, sem IA, e grava a troca como as outras. */
+function responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta, conversaId, sessao, agente }) {
+  if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta });
+  else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
+  auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...(agente ? { modo: 'agente' } : {}), resultado: 'ok', via: 'midia' });
+  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, fala.length, resposta.length) });
+}
+
+const semConteudo = (res) => { res.writeHead(204, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(); };
+
+/** O corpo da rota: { titulo (até 200), artista? (até 120), app? (até 60), tipo }. Fora disso, 400. */
+function lerCorpoDaMidia(corpo) {
+  const texto = (v, max, nome, obrigatorio) => {
+    if (v === undefined || v === null || v === '') { if (obrigatorio) throw entradaInvalida(`"${nome}" é obrigatório.`); return ''; }
+    if (typeof v !== 'string' || v.length > max) throw entradaInvalida(`"${nome}" precisa ser um texto de até ${max} caracteres.`);
+    return v;
+  };
+  const tipo = typeof corpo?.tipo === 'string' ? corpo.tipo.trim().toLowerCase() : '';
+  if (!TIPOS_DE_MIDIA.includes(tipo)) throw entradaInvalida('"tipo" precisa ser "musica", "video" ou "outro".');
+  const o = limparOuvindo({ tipo, titulo: texto(corpo.titulo, MAX_TITULO, 'titulo', true), artista: texto(corpo.artista, MAX_ARTISTA, 'artista', false), app: texto(corpo.app, MAX_APP, 'app', false) });
+  if (!o) throw entradaInvalida('"titulo" está vazio.');
+  return o;
+}
+
+/** UMA fala solta da Yui sobre o que o dono ouve ou assiste: persona, sem ferramentas, saída curta. Devolve o texto limpo ou null. Lança se a IA falhar. */
+async function gerarComentarioDeMidia(ctx, d, o) {
+  const { sistema, usuario } = promptDoComentario(o, { agora: d.agora(), env: d.env });
+  const persona = d.persona ? (typeof d.persona === 'function' ? d.persona(ctx) : String(d.persona)) : buildPersonaPrompt(ctx, { now: d.agora() });
+  const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: d.env }));
+  const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: 'comentar a música ou o vídeo do momento', history: [{ role: 'user', content: usuario }] });
+  const r = await comPrazoDoChat({ ...d, prazoDoChatMs: Math.min(d.prazoDoChatMs, PRAZO_DO_COMENTARIO_MS) }, (deadlineAt) => modelo({
+    messages: [{ role: 'system', content: `${persona}\n\n${sistema}` }, { role: 'user', content: usuario }], tools: [], toolChoice: 'none', ctx, deadlineAt, saidaMax: SAIDA_DO_COMENTARIO_TOKENS, ...perfil,
+  }));
+  return limparComentario(textoDoConteudo(r?.message?.content), { completionTokens: Number(r?.usage?.completion_tokens ?? r?.usage?.completionTokens), ehVazamento: isRawToolLeak });
+}
+
+async function comentarioDeMidia(ctx, req, res, d) {
+  const corpo = await lerCorpo(req, 16 * 1024);
+  const o = lerCorpoDaMidia(corpo);
+  // auditoria SEM o título (é conteúdo do dono): só o tipo, o app e um hash curto do título
+  const base = { tipo: o.tipo, ...(o.app ? { app: o.app } : {}), titulo: hashCurto(o.titulo) };
+  if (!midiaLigada(d.env)) { auditar('desktop.midia.comentario', ctx, { ...base, resultado: 'desligado' }); return semConteudo(res); }
+  const vaga = reservarVaga(d.env, d.agora().getTime());
+  if (!vaga.ok) { auditar('desktop.midia.comentario', ctx, { ...base, resultado: vaga.motivo === 'disco' ? 'sem-disco' : `limite-${vaga.motivo}` }); return semConteudo(res); }
+  let texto;
+  try {
+    texto = await gerarComentarioDeMidia(ctx, d, o);
+  } catch (err) {
+    devolverVaga(d.env, vaga.anterior); // a IA falhou: o limite do dono não se gasta à toa
+    if (err?.code === 'PERFIL_FECHADO') { auditar('desktop.midia.comentario', ctx, { ...base, resultado: 'perfil-fechado' }); return semConteudo(res); }
+    const esgotou = ehTempoEsgotado(err);
+    avisarFalhaDaIA('midia', esgotou, err);
+    auditar('desktop.midia.comentario', ctx, { ...base, resultado: esgotou ? 'tempo-esgotado' : 'inteligencia-indisponivel' });
+    return esgotou
+      ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')
+      : enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
+  }
+  if (!texto) { auditar('desktop.midia.comentario', ctx, { ...base, resultado: 'sem-texto' }); return semConteudo(res); }
+  auditar('desktop.midia.comentario', ctx, { ...base, respostaChars: texto.length, resultado: 'ok' });
+  return enviarJson(res, 200, { texto });
 }
 
 // ───────────────────────── resumo ─────────────────────────
@@ -964,6 +1041,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await conversar(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/resumo') {
       await resumo(ctx, res, d);
+    } else if (route === 'POST /v1/desktop/midia/comentario') {
+      await comentarioDeMidia(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/aprovacoes') {
       await aprovacoes(ctx, res, d);
     } else if (metodo === 'POST' && (m = /^\/v1\/desktop\/aprovacoes\/([0-9a-fA-F-]{6,36})\/recusar$/.exec(caminho))) {

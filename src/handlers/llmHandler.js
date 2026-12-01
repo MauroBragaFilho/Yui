@@ -2890,6 +2890,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 await unifiedReply(deskRouted.text);
                 return;
             }
+            // "para de comentar o que eu ouço/assisto", "pode comentar as músicas": liga e desliga os comentários da Yui sobre a música e o vídeo do momento (o app do Desktop)
+            const midiaRouted = await import('../core/desktop/midia.js').then((m) => m.rotearComentariosDeMidia({ text: ownQuestion, isOwner: true })).catch(() => ({ handled: false }));
+            if (midiaRouted.handled) {
+                await unifiedReply(midiaRouted.text);
+                return;
+            }
         }
         // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
         // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.

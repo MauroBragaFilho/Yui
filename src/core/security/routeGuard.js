@@ -85,6 +85,7 @@ const ROUTES = [
   ['GET', /^\/v1\/desktop\/models$/, 'desktop.chat'],
   ['POST', /^\/v1\/desktop\/chat\/completions$/, 'desktop.chat'],
   ['GET', /^\/v1\/desktop\/resumo$/, 'desktop.resumo'],
+  ['POST', /^\/v1\/desktop\/midia\/comentario$/, 'desktop.midia.comentario'],
   ['GET', /^\/v1\/desktop\/aprovacoes$/, 'desktop.aprovacoes.listar'],
   ['POST', /^\/v1\/desktop\/aprovacoes\/[0-9a-fA-F-]+\/recusar$/, 'desktop.aprovacoes.recusar'],
   ['GET', /^\/v1\/desktop\/lembretes$/, 'desktop.lembretes.listar'],

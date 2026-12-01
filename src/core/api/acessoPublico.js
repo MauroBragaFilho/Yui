@@ -318,6 +318,8 @@ export const ROTAS_PUBLICAS = Object.freeze([
   RP('POST', '/v1/desktop/chat/completions', '/v1/desktop/chat/completions'),
   // telas leves
   RP('GET', '/v1/desktop/resumo', '/v1/desktop/resumo'),
+  // ouvir e assistir junto: o comentário solto da Yui sobre a música ou o vídeo que o dono está curtindo (só o app usa)
+  RP('POST', '/v1/desktop/midia/comentario', '/v1/desktop/midia/comentario'),
   RP('GET', '/v1/desktop/aprovacoes', '/v1/desktop/aprovacoes'),
   RP('POST', `/v1/desktop/aprovacoes/${ID_APROVACAO}/recusar`, '/v1/desktop/aprovacoes/:id/recusar'),
   RP('GET', '/v1/desktop/lembretes', '/v1/desktop/lembretes'),
