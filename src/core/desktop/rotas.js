@@ -752,6 +752,7 @@ const FERRAMENTAS = {
   'desktop.fora_leitura': { nome: 'Ler fora do projeto aberto', consequencia: 'Lê arquivos fora da pasta do projeto aberto no app.' },
   'desktop.navegador_agir': { nome: 'Clicar ou preencher no navegador do app', consequencia: 'Clica ou preenche um campo na página aberta no navegador do app; isso pode enviar um formulário ou mudar algo no site.' },
   'desktop.navegador_ler': { nome: 'Abrir e ler página no navegador do app', consequencia: 'Abre e lê páginas públicas da web no navegador do app.' },
+  'desktop.envio_externo': { nome: 'Enviar dados para fora depois de ler a web', consequencia: 'A Yui leu uma página da web há pouco e agora quer enviar dados do computador para fora (ou abrir um endereço com muitos dados); uma página maliciosa pode ter induzido isso.' },
   'desktop.fora_escrita': { nome: 'Gravar ou apagar fora do projeto aberto', consequencia: 'Cria, altera ou apaga arquivos fora da pasta do projeto aberto no app.' },
   'desktop.fora_comando': { nome: 'Rodar comando fora do projeto aberto', consequencia: 'Executa um comando no seu computador que mexe fora da pasta do projeto aberto.' },
   'yui.google.agenda.criar': { nome: 'Criar evento na Agenda do Google', consequencia: 'A Yui cria um evento na Agenda do Google do dono (pedido pelo chat do Desktop).' },

@@ -147,6 +147,7 @@ const ROWS = [
   ['desktop.fora_leitura', false, 'SSDDD', true],
   ['desktop.navegador_ler', false, 'AADDD', true],          // navegador do app (30/11/2026): navegar e ler página pública = AUTO; endereço local/Gmail e evaluate/cdp = DENY no autorizador
   ['desktop.navegador_agir', false, 'SSDDD', true],         // clicar e preencher na página aberta = ASK ("sim CÓDIGO" do dono)
+  ['desktop.envio_externo', false, 'SSDDD', true],           // cautela depois de ler a web (30/11/2026): enviar dados para fora logo depois de conteúdo de página = ASK; sem a leitura da web a regra é a de antes
   ['desktop.fora_escrita', false, 'SSDDD', true],
   ['desktop.fora_comando', false, 'SSDDD', true],
   ['desktop.destrutivo', false, 'SSDDD', true],

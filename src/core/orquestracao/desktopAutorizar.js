@@ -643,6 +643,191 @@ export function classificarMcp(nome, campo) {
   return { toolId: MCP_LEITURA.has(palavra) ? 'desktop.mcp.perguntar_leitura' : 'desktop.mcp.perguntar', servidor, ferramenta, confianca };
 }
 
+// ───────── Cautela depois de conteúdo de fora (regra do dono, 30/11/2026; contra página maliciosa) ─────────
+// Quando a sessão LÊ uma página da web pelo navegador do app (navigate, snapshot ou screenshot liberados), ela fica marcada "com conteúdo de fora" por 30 minutos desde a última leitura.
+// Enquanto marcada, o que ENVIA dados para fora (curl/wget com corpo, Invoke-WebRequest com -Body, scp, rsync, sftp, ftp, git push, npm publish, nc, baixar e executar) e a navegação com
+// consulta enorme viram ASK (desktop.envio_externo, "sim CÓDIGO" do dono). SEM a marca, nada muda. localhost como destino não conta como "fora".
+export const VALIDADE_DA_MARCA_MS = 30 * 60_000;
+export const MAX_SESSOES_MARCADAS = 500;
+export const CONSULTA_MAXIMA_SEM_CAUTELA = 512;
+const LEITURAS_DA_WEB_QUE_MARCAM = new Set(['navigate', 'snapshot', 'screenshot']);
+
+/** As sessões marcadas, em memória (relógio injetável; limpa o vencido; no máximo `max` sessões, as mais antigas saem primeiro). */
+export function criarMarcasDeConteudoDeFora({ agora = () => Date.now(), validadeMs = VALIDADE_DA_MARCA_MS, max = MAX_SESSOES_MARCADAS } = {}) {
+  const mapa = new Map(); // sessão -> ms da última leitura (a ordem do Map vai da mais antiga para a mais nova)
+  const limpar = () => { const t = agora(); for (const [k, v] of mapa) if (t - v > validadeMs) mapa.delete(k); };
+  return {
+    marcar(sessao) {
+      if (typeof sessao !== 'string' || !sessao) return;
+      limpar();
+      mapa.delete(sessao);
+      mapa.set(sessao, agora());
+      while (mapa.size > max) mapa.delete(mapa.keys().next().value);
+    },
+    marcada(sessao) {
+      if (typeof sessao !== 'string' || !sessao) return false;
+      const t = mapa.get(sessao);
+      if (t === undefined) return false;
+      if (agora() - t > validadeMs) { mapa.delete(sessao); return false; }
+      return true;
+    },
+    tamanho() { limpar(); return mapa.size; },
+  };
+}
+
+const hostEhLocal = (h) => { const x = String(h ?? '').toLowerCase().replace(/^\[|\]$/g, ''); return x === 'localhost' || x.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(x) || x === '::1' || x === '0.0.0.0'; };
+
+/** O comando em etapas (separadas por ; && || | & ( ) crase e quebra de linha, respeitando aspas): lista de listas de tokens. */
+function etapasDoComando(texto) {
+  const out = [];
+  let atual = []; let tok = ''; let tem = false; let aspas = null;
+  const fecharToken = () => { if (tem) atual.push(tok); tok = ''; tem = false; };
+  const fecharEtapa = () => { fecharToken(); if (atual.length) out.push(atual); atual = []; };
+  const t = String(texto ?? '');
+  for (let i = 0; i < t.length; i += 1) {
+    const ch = t[i];
+    if (aspas) { if (ch === aspas) aspas = null; else tok += ch; continue; }
+    if (ch === '"' || ch === "'") { aspas = ch; tem = true; continue; }
+    if (ch === '|' || ch === '&' || ch === ';' || ch === '\n' || ch === '\r' || ch === '(' || ch === ')' || ch === '`') { fecharEtapa(); continue; }
+    if (/\s/.test(ch)) { fecharToken(); continue; }
+    tok += ch; tem = true;
+  }
+  fecharEtapa();
+  return out;
+}
+
+const PREFIXOS_DE_COMANDO = /^(?:sudo|time|env|command|nohup|exec|call|start|builtin)$/i;
+/** O programa de uma etapa (sem sudo, variável=valor, caminho e .exe) e os argumentos. */
+function programaDaEtapa(tokens) {
+  let i = 0;
+  while (i < tokens.length && (PREFIXOS_DE_COMANDO.test(tokens[i]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]))) i += 1;
+  const bruto = tokens[i] ?? '';
+  const base = bruto.split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '');
+  return { base, args: tokens.slice(i + 1) };
+}
+
+const COMANDOS_DE_WEB = new Set(['curl', 'wget', 'iwr', 'irm', 'invoke-webrequest', 'invoke-restmethod']);
+const METODOS_QUE_ENVIAM = new Set(['post', 'put', 'patch']);
+
+/** Os hosts que os argumentos citam (URL com esquema; ou localhost/127.x/::1 solto). */
+function hostsDosArgumentos(args) {
+  const hosts = [];
+  for (const a of args) {
+    const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\s]*)/i.exec(a);
+    if (m) {
+      try { hosts.push(new URL(a).hostname.toLowerCase().replace(/^\[|\]$/g, '')); } catch { hosts.push(m[1].replace(/^.*@/, '').replace(/:\d+$/, '').toLowerCase()); }
+      continue;
+    }
+    const s = /^(?:[^@\s/]+@)?(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#].*)?$/i.exec(a);
+    if (s) hosts.push(s[1].toLowerCase().replace(/^\[|\]$/g, ''));
+  }
+  return hosts;
+}
+const todosLocais = (hosts) => hosts.length > 0 && hosts.every(hostEhLocal);
+const primeiroHostDeFora = (hosts) => hosts.find((h) => !hostEhLocal(h)) ?? null;
+
+function flagsDeEnvioDoCurl(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (/^--(?:data(?:-[a-z]+)?|form(?:-string)?|upload-file|json)(?:=|$)/i.test(a)) return true;
+    if (a === '-X' || a === '--request') { if (METODOS_QUE_ENVIAM.has(String(args[i + 1] ?? '').toLowerCase())) return true; continue; }
+    const x = /^(?:-X|--request=)(.+)$/.exec(a);
+    if (x) { if (METODOS_QUE_ENVIAM.has(x[1].toLowerCase())) return true; continue; }
+    if (/^-[A-Za-z]+$/.test(a)) { if (/[dFT]/.test(a)) return true; continue; } // -d, -F, -T, também juntos (-sSd)
+    if (/^-[dFT]./.test(a)) return true; // valor colado (-d{"a":1})
+  }
+  return false;
+}
+function flagsDeEnvioDoWget(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (/^--(?:post-data|post-file|body-data|body-file)(?:=|$)/i.test(a)) return true;
+    if (a.toLowerCase() === '--method') { if (METODOS_QUE_ENVIAM.has(String(args[i + 1] ?? '').toLowerCase())) return true; continue; }
+    const m = /^--method=(.+)$/i.exec(a);
+    if (m && METODOS_QUE_ENVIAM.has(m[1].toLowerCase())) return true;
+  }
+  return false;
+}
+function flagsDeEnvioDoPowerShell(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i].toLowerCase();
+    if (/^-(?:body|infile)(?::|$)/.test(a)) return true;
+    if (a === '-method') { if (METODOS_QUE_ENVIAM.has(String(args[i + 1] ?? '').toLowerCase())) return true; continue; }
+    const m = /^-method:(.+)$/.exec(a);
+    if (m && METODOS_QUE_ENVIAM.has(m[1])) return true;
+  }
+  return false;
+}
+
+const BAIXAR_E_EXECUTAR = [
+  /\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)(?:\.exe)?\b[^\n;]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ash|fish|iex|invoke-expression|pwsh|powershell(?:\.exe)?|python3?|node|perl|ruby)\b/i,
+  /\b(?:sh|bash|zsh)\b[^\n]{0,60}(?:\$\(|<\(|`)\s*(?:curl|wget)\b/i,
+  /\b(?:iex|invoke-expression)\b[^\n]*\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|curl|wget)\b/i,
+];
+const COM_REMOTO = /^(?:[^@\s:/\\]+@)?(?:[A-Za-z0-9._-]{2,}|\[[0-9a-f:]+\]):(?!\/\/)/i;
+const hostRemotoDe = (a) => { const m = COM_REMOTO.exec(a); return m ? m[0].replace(/:$/, '').replace(/^.*@/, '').replace(/^\[|\]$/g, '') : null; };
+
+/**
+ * O comando ENVIA dados para fora do computador? { tipo, resumo } ou null. Acha (fora localhost): curl/wget/Invoke-WebRequest/Invoke-RestMethod com corpo, arquivo ou método POST/PUT/PATCH;
+ * scp, rsync, sftp, ftp e afins para host remoto; git push (sem --dry-run); npm/yarn/pnpm/cargo publish; twine upload; docker push; gem push; nc/ncat/netcat/socat; e baixar-e-executar
+ * (curl ... | sh, iex (iwr ...)). O `resumo` é curto e sem o conteúdo enviado (o comando e o domínio).
+ */
+export function comandoQueEnviaParaFora(comando) {
+  const texto = String(comando ?? '').slice(0, TEXTO_MAXIMO_DA_REDE);
+  if (!texto.trim()) return null;
+  // baixar e executar: vale a linha inteira (o pipe pode estar dentro das aspas de um -Command)
+  for (const re of BAIXAR_E_EXECUTAR) {
+    if (!re.test(texto)) continue;
+    const linha = texto.split(/\r?\n/).find((l) => re.test(l)) ?? texto;
+    const hosts = hostsDosArgumentos(tokensDoComando(linha));
+    if (todosLocais(hosts)) continue;
+    const fora = primeiroHostDeFora(hosts);
+    return { tipo: 'baixar-e-executar', resumo: `baixar e executar um script${fora ? ` de ${fora}` : ''}` };
+  }
+  for (const tokens of etapasDoComando(texto)) {
+    const { base, args } = programaDaEtapa(tokens);
+    if (!base) continue;
+    const hosts = hostsDosArgumentos(args);
+    const fora = primeiroHostDeFora(hosts);
+    if (COMANDOS_DE_WEB.has(base)) {
+      const envia = flagsDeEnvioDoPowerShell(args) || (base === 'curl' && flagsDeEnvioDoCurl(args)) || (base === 'wget' && flagsDeEnvioDoWget(args));
+      if (envia && !todosLocais(hosts)) return { tipo: 'envio-http', resumo: `${base} enviando dados${fora ? ` para ${fora}` : ''}` };
+      continue;
+    }
+    if (['scp', 'rsync', 'sftp', 'ftp', 'lftp', 'tftp'].includes(base)) {
+      const soltos = args.filter((a) => !a.startsWith('-'));
+      const remotos = soltos.map((a) => { try { return /^(?:rsync|sftp|ftp|ftps|ssh):\/\//i.test(a) ? new URL(a).hostname : hostRemotoDe(a); } catch { return hostRemotoDe(a); } }).filter(Boolean);
+      const diretos = ['sftp', 'ftp', 'lftp', 'tftp'].includes(base) ? soltos.map((a) => a.replace(/^.*@/, '').replace(/:.*$/, '')).filter(Boolean).slice(0, 1) : [];
+      const alvos = remotos.length ? remotos : diretos;
+      const foraDeCasa = alvos.find((h) => !hostEhLocal(h));
+      if (foraDeCasa) return { tipo: 'transferencia', resumo: `${base} para ${foraDeCasa.slice(0, 80)}` };
+      continue;
+    }
+    if (base === 'git') {
+      let i = 0;
+      while (i < args.length && args[i].startsWith('-')) i += /^(?:-C|-c|--git-dir|--work-tree|--namespace|--exec-path)$/.test(args[i]) ? 2 : 1;
+      if (args[i]?.toLowerCase() === 'push' && !args.slice(i + 1).some((a) => a === '-n' || /^--dry-run$/i.test(a))) return { tipo: 'git-push', resumo: 'git push' };
+      continue;
+    }
+    if (['npm', 'yarn', 'pnpm', 'bun', 'cargo'].includes(base) && args.some((a) => a.toLowerCase() === 'publish')) return { tipo: 'publicar', resumo: `${base} publish` };
+    if (base === 'twine' && args.some((a) => a.toLowerCase() === 'upload')) return { tipo: 'publicar', resumo: 'twine upload' };
+    if (base === 'docker' && args.some((a) => a.toLowerCase() === 'push')) return { tipo: 'publicar', resumo: 'docker push' };
+    if (base === 'gem' && args.some((a) => a.toLowerCase() === 'push')) return { tipo: 'publicar', resumo: 'gem push' };
+    if (['nc', 'ncat', 'netcat', 'socat'].includes(base)) {
+      if (args.some((a) => /^-[A-Za-z]*l[A-Za-z]*$/.test(a) || a === '--listen')) continue; // só escutando: não envia para fora
+      const alvo = args.find((a) => !a.startsWith('-'));
+      if (alvo && hostEhLocal(alvo.replace(/:\d+$/, ''))) continue;
+      return { tipo: 'conexao-crua', resumo: `${base}${alvo ? ` para ${alvo.replace(/:\d+$/, '').slice(0, 60)}` : ''}` };
+    }
+  }
+  return null;
+}
+
+/** Quantos caracteres tem a consulta + o fragmento (depois do ? e do #) de uma URL; 0 se não der para ler. */
+export function tamanhoDaConsulta(url) {
+  try { const u = new URL(String(url).trim()); return u.search.replace(/^\?/, '').length + u.hash.replace(/^#/, '').length; } catch { return 0; }
+}
+
 const PLATAFORMAS_DO_GUARDA = ['api', 'desktop'];
 const FAMILIA_PARA_TOOL = {
   leitura: { dentro: 'desktop.read', fora: 'desktop.fora_leitura' },
@@ -667,8 +852,9 @@ export function camposDoNavegador(c) {
   } catch { return {}; }
 }
 
-export function criarAutorizadorDesktop({ env = process.env, registro = null, raiz = process.cwd(), gravar = null, agora = () => Date.now(), aprovacoes = null } = {}) {
+export function criarAutorizadorDesktop({ env = process.env, registro = null, raiz = process.cwd(), gravar = null, agora = () => Date.now(), aprovacoes = null, marcas = null } = {}) {
   const aprov = () => aprovacoes ?? aprovacoesDoDesktop();
+  const conteudoDeFora = marcas ?? criarMarcasDeConteudoDeFora({ agora });
   let gravador = gravar;
   const registrar = (linha) => {
     try {
@@ -784,6 +970,20 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       explicacao = `${destrutivo.motivo}; impacto: ${destrutivo.impacto}${fora ? `. Também: ${foraDe[0]}` : ''}`;
     }
 
+    // CAUTELA depois de conteúdo de fora: a sessão leu uma página da web há pouco (marca de 30 min); enviar dados para fora ou navegar com consulta enorme vira ASK. Sem a marca, nada muda.
+    let cautela = null;
+    if (conteudoDeFora.marcada(c.sessao)) {
+      if (familia === 'comando') cautela = comandoQueEnviaParaFora(comandoTexto);
+      else if (nav && nav.acao === 'navigate' && !nav.comPath) {
+        const n = tamanhoDaConsulta(parametros.url);
+        if (n > CONSULTA_MAXIMA_SEM_CAUTELA) cautela = { tipo: 'navegacao-com-consulta-grande', resumo: `abrir ${camposDoNavegador(c).navegadorDominio ?? 'um site'} com ${n} caracteres na consulta do endereço` };
+      }
+    }
+    if (cautela) {
+      const porque = `a Yui leu uma página da web há pouco e agora quer enviar dados para fora: ${cautela.resumo}`;
+      if (toolId === 'desktop.projeto_comando' || toolId === 'desktop.navegador_ler') { toolId = 'desktop.envio_externo'; explicacao = porque; } else explicacao = `${explicacao ?? ''}${explicacao ? '. Também: ' : ''}${porque}`;
+    }
+
     // A decisão sai da Security da B2 (registro + papel + canal + classe): desktop.projeto_* = AUTO; desktop.fora_* e desktop.destrutivo = ASK.
     const dec = avaliarSeguranca(contextoDoDesktop(ctx, { agora: agora() }), { toolId }, { registro: registro ?? registroPadrao() });
     if (dec.decision === 'allow') return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: dec.reason };
@@ -798,7 +998,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
         return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: r.motivo };
       }
       const alvoCaminho = normalizarCaminho(caminhosDaChamada(parametros)[0] ?? cwd, cwd) ?? cwd;
-      const alvo = nav && nav.toolId === 'desktop.navegador_agir' ? `navegador do app: ${nav.acao} no elemento ${String(parametros.uid ?? '?').slice(0, 40)}${typeof parametros.text === 'string' ? ` com o texto "${parametros.text.slice(0, 80)}"` : ''}` : familia === 'comando' ? `${comandoTexto.trim().replace(/\s+/g, ' ').slice(0, 200)} (em ${cwdN})` : alvoCaminho;
+      const alvo = cautela && nav ? `navegador do app: ${cautela.resumo}` : nav && nav.toolId === 'desktop.navegador_agir' ? `navegador do app: ${nav.acao} no elemento ${String(parametros.uid ?? '?').slice(0, 40)}${typeof parametros.text === 'string' ? ` com o texto "${parametros.text.slice(0, 80)}"` : ''}` : familia === 'comando' ? `${comandoTexto.trim().replace(/\s+/g, ' ').slice(0, 200)} (em ${cwdN})` : alvoCaminho;
       const motivo = explicacao ?? dec.reason ?? 'exige aprovação';
       const a = aprov().abrir({ ctx, toolId, riskClass: dec.riskClass, toolVersion, ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao, alvo, motivo });
       return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: `${motivo}; aprovação pedida ao dono${a.avisado ? ' pela DM' : ' (sem canal de aviso: aprove pelo painel)'}`, aprovacaoId: a.id };
@@ -806,11 +1006,26 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     return { decisao: 'deny', toolId, riskClass: dec.riskClass ?? null, motivo: dec.reason };
   }
 
+  /** Leitura da web liberada (navigate com url, snapshot ou screenshot do navegador do app): a sessão fica marcada "com conteúdo de fora" por 30 min desde esta leitura. */
+  function marcarSeLeuAWeb(corpo, r) {
+    try {
+      if (r?.decisao !== 'allow' || r.toolId !== 'desktop.navegador_ler') return;
+      const c = corpo && typeof corpo === 'object' ? corpo : {};
+      if (ferramentaDoRegistro(String(c.ferramenta ?? '')) !== 'navegador') return;
+      const acao = camposDoNavegador(c).navegadorAcao;
+      if (!LEITURAS_DA_WEB_QUE_MARCAM.has(acao)) return;
+      const p = c.parametros && typeof c.parametros === 'object' && !Array.isArray(c.parametros) ? c.parametros : {};
+      if (acao === 'navigate' && !(typeof p.url === 'string' && p.url.trim())) return; // navigate de arquivo do projeto (path) não é da web
+      conteudoDeFora.marcar(c.sessao);
+    } catch { /* a marca nunca muda a decisão */ }
+  }
+
   function autorizar(ctx, corpo) {
     const inicio = agora();
     let r;
     try {
       r = decidir(ctx, corpo);
+      marcarSeLeuAWeb(corpo, r);
     } catch (err) {
       r = { decisao: 'deny', motivo: 'falha na autorização (negado por segurança)', erro: String(err?.message ?? err).slice(0, 120) };
     }
@@ -829,5 +1044,5 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     try { return aprov().estado(id); } catch { return null; }
   }
 
-  return { autorizar, consultarAutorizacao, ligado: () => desktopLigado(env) };
+  return { autorizar, consultarAutorizacao, ligado: () => desktopLigado(env), sessaoComConteudoDeFora: (sessao) => conteudoDeFora.marcada(sessao) };
 }
