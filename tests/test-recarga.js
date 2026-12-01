@@ -37,7 +37,9 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
   assert.deepEqual(vivas, [...['REDDIT_FETCH_MODE', 'YUI_ALERTS', 'YUI_AUTOMOD_AI_BAN', 'YUI_AVISOS_FILTRO', 'YUI_AVISOS_POR_DIA', 'YUI_CLIMA', 'YUI_CLIMA_CIDADE_PADRAO', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS',
     'YUI_CONTEXT_TTL_HOURS', 'YUI_CONTINUIDADE', 'YUI_DL_MAX_CONCURRENT', 'YUI_DL_MAX_FILESIZE_MB', 'YUI_DL_MAX_MINUTES', 'YUI_DL_TIMEOUT_SECONDS', 'YUI_FASE_D', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_APP_PUBLICADO', 'YUI_GOOGLE', 'YUI_HISTORICO_COMPARTILHADO', 'YUI_HISTORICO_DIAS',
     // live dos amigos, etapa 1 (28/11/2026): YUI_LIVE_AMIGOS é lida a cada pedido pelo serviço (no cérebro ou no processo único); conferida em tests/test-live-amigos.js
-    'YUI_IA_REFAZER_RECUSA', 'YUI_IMAGE_PER_HOUR', 'YUI_INTERPRETADOR', 'YUI_LISTS_ENABLED', 'YUI_LIVE_AMIGOS', 'YUI_LIVE_AMIGOS_LIVE', 'YUI_LIVE_ENTRADA_AUTO', 'YUI_LIVE_ENTRADA_AUTO_PRAZO_MS', 'YUI_MEMORY_ENABLED', 'YUI_LETRAS', 'YUI_MONITORES_RESERVA', 'YUI_PESQUISA_POR_INTENCAO', 'YUI_REMINDERS_ENABLED', 'YUI_RESEARCH_ENABLED',
+    'YUI_IA_REFAZER_RECUSA', 'YUI_IMAGE_PER_HOUR', 'YUI_INTERPRETADOR', 'YUI_LISTS_ENABLED', 'YUI_LIVE_AMIGOS', 'YUI_LIVE_AMIGOS_LIVE',
+    // entrada na live do dono (01/12/2026): YUI_LIVE_DONO_AUTO e YUI_LIVE_DONO_CANAL_ID são lidas a cada evento do avisador (process.env); conferidas em tests/test-live-dono-auto.js
+    'YUI_LIVE_DONO_AUTO', 'YUI_LIVE_DONO_CANAL_ID', 'YUI_LIVE_ENTRADA_AUTO', 'YUI_LIVE_ENTRADA_AUTO_PRAZO_MS', 'YUI_MEMORY_ENABLED', 'YUI_LETRAS', 'YUI_MONITORES_RESERVA', 'YUI_PESQUISA_POR_INTENCAO', 'YUI_REMINDERS_ENABLED', 'YUI_RESEARCH_ENABLED',
     // entrega E (27/11/2026, item 3 v2): YUI_PLANOS_PAINEL é lida a cada pedido só pela API do painel (o bot nunca a lê); conferida em tests/test-painel-acoes.js
     'YUI_PLANOS_PAINEL',
     // Fase E (28/11/2026): os limites das tarefas persistentes são lidos a cada tique pelo orquestrador (cérebro); conferidos em tests/test-tarefas.js
