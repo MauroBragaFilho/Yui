@@ -1,0 +1,99 @@
+// Laboratório da Yui: as ferramentas `yui_lab_*` do chat do Desktop (modo agente), SÓ DO DONO e só com YUI_LAB=ativo (e a pasta do laboratório presente).
+// Entram no catálogo de src/core/desktop/ferramentasServidor.js na MESMA forma das outras yui_*: { id, descricao, props, required, acao, legado, disponivel, executar }.
+// Política: leitura = lab.leitura; editar = lab.editar; proposta = lab.proposta (todas AUTO para o dono, porque só mexem na CÓPIA; as duas que gravam são `modifies`, então
+// o modo somente leitura as nega). Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
+import { audit } from '../audit.js';
+import { criarLaboratorio, labDisponivel, raizDoLab, pastaDasPropostas } from './servico.js';
+
+const DESC_LAB = 'Roda na Yui (no servidor), na CÓPIA dos projetos do dono (o laboratório): editar aqui NUNCA muda o projeto real. ';
+const falha = (m) => Object.assign(new Error(m), { expor: true });
+
+/** Um serviço por processo e por pasta (a fila que serializa editar e proposta precisa ser a mesma entre os pedidos). */
+const servicos = new Map();
+export function laboratorioDoProcesso(env = process.env) {
+  const chave = `${raizDoLab(env)}|${pastaDasPropostas(env)}`;
+  if (!servicos.has(chave)) servicos.set(chave, criarLaboratorio({ env }));
+  return servicos.get(chave);
+}
+/** Só para teste. */
+export const esquecerLaboratoriosDoProcesso = () => servicos.clear();
+
+const NOME = { type: 'string', maxLength: 41, description: 'nome do projeto no laboratório (a listagem sem argumentos mostra)' };
+
+/**
+ * @param {object} p
+ * @param {object} p.env
+ * @param {object} [p.deps]  (testes) laboratorio, auditar
+ * @param {(texto: string) => Promise<boolean|void>} p.avisarDono  a DM curta ao dono
+ */
+export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
+  const lab = () => deps.laboratorio ?? laboratorioDoProcesso(env);
+  const auditar = (evento, ctx, dados) => { try { (deps.auditar ?? audit)(evento, ctx, dados); } catch { /* a auditoria nunca muda a resposta */ } };
+  const disponivel = (ctx) => ctx?.role === 'OWNER' && labDisponivel(env);
+  const limpo = (v, n = 200) => String(v ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, n);
+  const base = { legado: 'allow', disponivel };
+  return [
+    {
+      ...base, id: 'lab_listar', acao: 'lab.leitura', required: [],
+      descricao: `${DESC_LAB}Lista os projetos do laboratório (sem argumentos) ou o conteúdo de uma pasta de um projeto ("projeto" e, se quiser, "caminho" relativo). Somente leitura.`,
+      props: { projeto: NOME, caminho: { type: 'string', maxLength: 300, description: 'pasta relativa dentro do projeto (vazio = a raiz)' } },
+      async executar({ projeto, caminho }, ctx) {
+        auditar('lab.listar', ctx, { projeto: projeto ? limpo(projeto, 41) : null });
+        return lab().listar(projeto, caminho ?? '');
+      },
+    },
+    {
+      ...base, id: 'lab_ler', acao: 'lab.leitura', required: ['projeto', 'caminho'],
+      descricao: `${DESC_LAB}Lê um arquivo de texto da cópia de um projeto, com número de linha (o número e o TAB não fazem parte do arquivo). "offset" = primeira linha (padrão 1) e "limite" = quantas linhas (padrão 400, máximo 2000). Segredos aparecem ocultos. Somente leitura. Nunca descreva um arquivo que você não leu aqui.`,
+      props: { projeto: NOME, caminho: { type: 'string', maxLength: 300, description: 'arquivo relativo dentro do projeto' }, offset: { type: 'integer', minimum: 1, maximum: 10_000_000 }, limite: { type: 'integer', minimum: 1, maximum: 2000 } },
+      async executar({ projeto, caminho, offset, limite }, ctx) {
+        auditar('lab.ler', ctx, { projeto: limpo(projeto, 41), caminho: limpo(caminho, 200) });
+        return lab().ler(projeto, caminho, { offset, limite });
+      },
+    },
+    {
+      ...base, id: 'lab_buscar', acao: 'lab.leitura', required: ['projeto', 'padrao'],
+      descricao: `${DESC_LAB}Procura um TEXTO (sem diferenciar maiúsculas; não é expressão regular) nos arquivos da cópia de um projeto. "incluir" é opcional: um curinga no nome do arquivo ("*.js") ou um pedaço do caminho ("src/core"). Devolve arquivo:linha: trecho. Somente leitura.`,
+      props: { projeto: NOME, padrao: { type: 'string', maxLength: 200, description: 'texto a procurar' }, incluir: { type: 'string', maxLength: 80, description: 'filtro de arquivos, ex.: "*.js"' } },
+      async executar({ projeto, padrao, incluir }, ctx) {
+        auditar('lab.buscar', ctx, { projeto: limpo(projeto, 41), tamanho: String(padrao).length });
+        return lab().buscar(projeto, padrao, { incluir });
+      },
+    },
+    {
+      ...base, id: 'lab_editar', acao: 'lab.editar', required: ['projeto', 'caminho'],
+      descricao: `${DESC_LAB}Altera um arquivo SÓ na cópia (nunca no projeto real; nunca apaga). Dois modos: (1) "old_string" (trecho EXATO, que apareça uma vez só) com "new_string" (o novo texto; pode ser vazio); (2) "conteudo" com o arquivo inteiro (também cria arquivo novo). Depois de editar, junte as mudanças numa proposta com a yui_lab_proposta: o dono decide se aplica.`,
+      props: {
+        projeto: NOME, caminho: { type: 'string', maxLength: 300, description: 'arquivo relativo dentro do projeto' },
+        old_string: { type: 'string', maxLength: 40_000, raw: true, description: 'trecho exato a trocar' }, new_string: { type: 'string', maxLength: 40_000, raw: true, permitirVazio: true, description: 'texto novo' },
+        conteudo: { type: 'string', maxLength: 120_000, raw: true, permitirVazio: true, description: 'arquivo inteiro (cria ou reescreve)' },
+      },
+      async executar({ projeto, caminho, old_string: velho, new_string: novo, conteudo }, ctx) {
+        let r;
+        try { r = await lab().editar(projeto, caminho, { old_string: velho, new_string: novo, conteudo }); } catch (err) {
+          auditar('lab.editar', ctx, { projeto: limpo(projeto, 41), caminho: limpo(caminho, 200), resultado: 'recusado' });
+          throw err;
+        }
+        auditar('lab.editar', ctx, { projeto: limpo(projeto, 41), caminho: limpo(r.rel, 200), resultado: r.criou ? 'criado' : 'editado' });
+        return r.texto;
+      },
+    },
+    {
+      ...base, id: 'lab_proposta', acao: 'lab.proposta', required: ['projeto', 'titulo', 'motivo'],
+      descricao: `${DESC_LAB}Junta TUDO o que você mudou na cópia do projeto numa PROPOSTA para o dono (o diff contra a base, com título, motivo, riscos e como testar). O dono lê no app e decide se aplica no projeto real (no PC, com os testes); na DM chega só um aviso curto. Depois de registrar, a cópia volta ao estado da base. Nunca tente aplicar a mudança no projeto real por conta própria.`,
+      props: {
+        projeto: NOME, titulo: { type: 'string', maxLength: 120, description: 'título curto da proposta' }, motivo: { type: 'string', maxLength: 2000, description: 'por que a mudança vale a pena' },
+        riscos: { type: 'string', maxLength: 2000, description: 'o que pode dar errado' }, comoTestar: { type: 'string', maxLength: 2000, description: 'como o dono confere que funciona' },
+      },
+      async executar({ projeto, titulo, motivo, riscos, comoTestar }, ctx) {
+        let r;
+        try { r = await lab().proposta(projeto, { titulo, motivo, riscos, comoTestar }, { avisar: avisarDono }); } catch (err) {
+          auditar('lab.proposta', ctx, { projeto: limpo(projeto, 41), resultado: 'recusada' });
+          throw err instanceof Error && err.expor ? err : falha('Não consegui registrar a proposta agora.');
+        }
+        auditar('lab.proposta', ctx, { projeto: limpo(projeto, 41), id: r.id, arquivos: r.arquivos.length, restaurada: r.restaurada, avisado: r.avisado, resultado: 'registrada' });
+        return r.texto;
+      },
+    },
+  ];
+}

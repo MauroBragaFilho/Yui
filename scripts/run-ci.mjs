@@ -88,6 +88,8 @@ export const SUITES = [
   'test:desktopmidia',
   // Laboratório da Yui, L0 (30/11): a cópia filtrada dos projetos (exclusões por regra e por segredo, git novo sem o histórico, manifesto sem caminho do PC; o envio só tem os comandos montados, nunca executados).
   'test:laboratoriocopia',
+  // Laboratório da Yui, L1 (30/11): as ferramentas yui_lab_* sobre a cópia dos projetos (caminho estrito com junção, nome sensível, segredo oculto, editar só na cópia, proposta com diff e volta à base), as rotas das propostas (aparelho, dono, fora do Funnel) e a pré-rota da DM.
+  'test:laboratorio',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

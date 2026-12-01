@@ -783,6 +783,7 @@ const CONHECIDAS = [
   { m: 'GET', c: '/v1/desktop/conversas/' + CONVERSA, pub: true },
   { m: 'DELETE', c: '/v1/desktop/conversas/' + CONVERSA, pub: true },
   // fora de propósito: guarda, dono, painel, o que não existe e o que ainda vai existir
+  { m: 'GET', c: '/v1/desktop/lab/propostas', pub: false }, // laboratório da Yui: só pelo app, fora da lista do Funnel nesta fase
   { m: 'POST', c: '/v1/desktop/autorizar', pub: false },
   { m: 'GET', c: '/v1/desktop/autorizacao/' + UUID, pub: false },
   { m: 'GET', c: '/v1/desktop/aparelhos', pub: false },

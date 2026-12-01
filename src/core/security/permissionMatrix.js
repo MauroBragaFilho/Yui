@@ -184,6 +184,14 @@ const ROWS = [
   // as conversas por conversa (listar e abrir = leituras do dono; apagar = o dono apagando o que é dele, como a memória)
   ['desktop.conversas.listar', false, 'AAADD', true],
   ['desktop.conversas.apagar', false, 'AADDD', true],
+  // Laboratório da Yui (30/11/2026; docs/fases/PLANO_LABORATORIO_YUI_2026-11-30.md): as yui_lab_* (ferramentas do servidor sobre a CÓPIA dos projetos, só o dono) e as rotas das propostas.
+  // Ler, listar e buscar só leem; editar e propor gravam, mas SÓ na cópia (AUTO para o dono, com auditoria) e por isso levam `modifies`: o modo somente leitura as nega. Nenhuma toca o projeto real.
+  ['lab.leitura', false, 'AAADD', true],
+  ['lab.editar', true, 'AAADD', true],
+  ['lab.proposta', true, 'AAADD', true],
+  ['desktop.lab.propostas.listar', false, 'AAADD', true], // GET /v1/desktop/lab/propostas e /<id> (com o diff): leituras do dono pelo aparelho
+  ['desktop.lab.propostas.aplicada', false, 'AAADD', true], // o dono avisando que aplicou a proposta (ramo e data); só marca o estado, não toca o projeto
+  ['desktop.lab.propostas.descartar', false, 'AAADD', true], // o dono descartando uma proposta (dado dele); sem `modifies`, como apagar uma conversa
 ];
 
 export const MATRIX = Object.freeze(new Map(ROWS.map(([action, modifies, codes, proposed = false]) => {

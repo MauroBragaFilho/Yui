@@ -4,6 +4,7 @@
 //   POST /v1/desktop/midia/comentario             (ouvir e assistir junto: uma fala solta sobre a música ou o vídeo do momento; 204 = nada a dizer; src/core/desktop/midia.js)
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
+//   GET  /v1/desktop/lab/propostas                GET /v1/desktop/lab/propostas/<id> (com o diff)   POST /v1/desktop/lab/propostas/<id>/descartar   (laboratório da Yui: src/core/laboratorio/)
 //   GET  /v1/desktop/conversas?limite=            GET/DELETE /v1/desktop/conversas/<id>   (as conversas por conversa e a compactação: src/core/desktop/conversas.js)
 //
 // Regras que valem para TODAS (e que os testes de tests/test-desktop-rotas.js seguram):
@@ -43,6 +44,7 @@ import {
 } from './midia.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
+import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
 export const CANAL_DESKTOP = 'desktop:owner';
@@ -66,7 +68,7 @@ const PRAZO_DA_LEITURA_MS = 220; // cada leitura do resumo; o resumo todo respon
 const VALIDADE_DAS_LEITURAS_MS = 5_000;
 const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo: curto, ninguém espera por ele
 
-const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia)(\/|$)/;
+const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|lab)(\/|$)/;
 /** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
 export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
 
@@ -192,6 +194,8 @@ function carregarDeps(deps = {}) {
     // as conversas por conversa: o armazenamento (a pasta é <DATABASE_DIR>/desktop-conversas) e o resumidor (sem ele, o padrão chama o modelo pela rota do chat do dono)
     conversas: deps.conversas ?? (deps.env || deps.agora ? criarConversas({ env, agora: () => (deps.agora ? deps.agora().getTime() : Date.now()) }) : conversasPadrao),
     resumir: deps.resumir ?? null,
+    // o laboratório da Yui: o armazenamento das propostas (<DATABASE_DIR>/lab-propostas)
+    propostasLab: deps.propostasLab ?? criarPropostas({ env }),
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -1010,6 +1014,40 @@ async function conversasRota(ctx, res, d, metodo, id, url) {
   return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
 }
 
+// ───────────────────────── laboratório (propostas da Yui sobre a cópia dos projetos) ─────────────────────────
+
+/** GET lista (sem o diff), GET <id> (com o diff) e POST <id>/descartar. Desligado (YUI_LAB != ativo) = 404. A auditoria leva só o id e o resultado, nunca o diff. */
+async function labRota(ctx, req, res, d, metodo, id, acao) {
+  if (!labLigado(d.env)) return enviarErro(res, 404, 'lab-desligado', 'O laboratório da Yui está desligado neste servidor.');
+  if (id !== null && !ID_DE_PROPOSTA.test(id)) throw entradaInvalida('Identificador de proposta inválido.');
+  if (!id && !acao && metodo === 'GET') {
+    const propostas = d.propostasLab.listar();
+    auditar('desktop.lab', ctx, { acao: 'listar', itens: propostas.length });
+    return enviarJson(res, 200, { propostas });
+  }
+  if (id && !acao && metodo === 'GET') {
+    const p = d.propostasLab.obter(id);
+    if (!p) throw new ErroDeRota(404, 'nao-encontrada', 'Proposta não encontrada.');
+    auditar('desktop.lab', ctx, { acao: 'abrir', id });
+    return enviarJson(res, 200, p);
+  }
+  if (id && acao === 'descartar' && metodo === 'POST') {
+    const r = d.propostasLab.descartar(id);
+    auditar('desktop.lab', ctx, { acao: 'descartar', id, resultado: r.ok ? 'descartada' : r.motivo });
+    if (!r.ok) return r.motivo === 'inexistente' ? enviarErro(res, 404, 'nao-encontrada', 'Proposta não encontrada.') : enviarErro(res, 409, 'ja-decidida', 'Essa proposta já foi decidida.');
+    return enviarJson(res, 200, { ok: true, estado: 'descartada' });
+  }
+  if (id && acao === 'aplicada' && metodo === 'POST') {
+    const b = await lerCorpo(req, 4 * 1024);
+    if (typeof b.ramo !== 'string' || !RAMO_VALIDO.test(b.ramo)) throw entradaInvalida('"ramo" precisa ser texto de até 120 caracteres, só com letras, números, ponto, hífen, sublinhado e barra.');
+    const r = d.propostasLab.aplicar(id, b.ramo);
+    auditar('desktop.lab', ctx, { acao: 'aplicada', id, resultado: r.ok ? 'aplicada' : r.motivo });
+    if (!r.ok) return r.motivo === 'inexistente' ? enviarErro(res, 404, 'nao-encontrada', 'Proposta não encontrada.') : enviarErro(res, 409, 'ja-decidida', 'Essa proposta já foi decidida.');
+    return enviarJson(res, 200, { ok: true, estado: 'aplicada', ramo: b.ramo, aplicadaEm: r.proposta.aplicadaEm });
+  }
+  return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
+}
+
 // ───────────────────────── o despachante ─────────────────────────
 
 /**
@@ -1055,6 +1093,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await memoria(ctx, res, d, metodo, m[1] ?? null, url);
     } else if ((m = /^\/v1\/desktop\/conversas(?:\/([^/]{1,64}))?$/.exec(caminho))) {
       await conversasRota(ctx, res, d, metodo, m[1] ?? null, url);
+    } else if ((m = /^\/v1\/desktop\/lab\/propostas(?:\/([^/]{1,64})(?:\/(descartar|aplicada))?)?$/.exec(caminho))) {
+      await labRota(ctx, req, res, d, metodo, m[1] ?? null, m[2] ?? null);
     } else {
       // inclusive POST /v1/desktop/aprovacoes/<id>/aprovar: NÃO existe (aprovar é só pela DM)
       enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');

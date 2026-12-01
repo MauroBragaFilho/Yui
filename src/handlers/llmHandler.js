@@ -2896,6 +2896,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 await unifiedReply(midiaRouted.text);
                 return;
             }
+            // "propostas do laboratório", "o que tem no laboratório" (YUI_LAB=ativo): o CÓDIGO lista as propostas abertas da cópia dos projetos (título, projeto, data). Só listar: o Discord nunca edita o laboratório.
+            const labRouted = await import('../core/laboratorio/discord.js').then((m) => m.rotearPropostasDoLab({ text: ownQuestion, isOwner: true })).catch(() => ({ handled: false }));
+            if (labRouted.handled) {
+                await unifiedReply(labRouted.text);
+                return;
+            }
         }
         // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
         // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.

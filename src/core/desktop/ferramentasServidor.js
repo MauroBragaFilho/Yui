@@ -28,6 +28,7 @@ import { clienteLrclibDoProcesso } from '../letras/lrclib.js';
 import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letras/servico.js';
 import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo } from './agente.js';
 import { ocultarSegredos, somarOcultos } from './segredos.js';
+import { definicoesDoLaboratorio } from '../laboratorio/ferramentas.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
 export const MAX_VOLTAS_DO_SERVIDOR = 6;
@@ -81,7 +82,7 @@ export function lerArgumentos(props, required, brutos) {
   const out = {};
   for (const [k, spec] of Object.entries(props)) {
     let v = src[k];
-    if (v === undefined || v === null || v === '') { if (required.includes(k)) throw falha(`Falta o argumento "${k}".`); continue; }
+    if (v === undefined || v === null || (v === '' && !spec.permitirVazio)) { if (required.includes(k)) throw falha(`Falta o argumento "${k}".`); continue; }
     if (spec.type === 'integer') {
       v = typeof v === 'string' && /^-?\d{1,9}$/.test(v.trim()) ? Number(v) : v;
       if (!Number.isInteger(v)) throw falha(`O argumento "${k}" precisa ser um número inteiro.`);
@@ -89,11 +90,11 @@ export function lerArgumentos(props, required, brutos) {
       if (spec.maximum !== undefined && v > spec.maximum) throw falha(`O argumento "${k}" é grande demais.`);
     } else {
       if (typeof v !== 'string') throw falha(`O argumento "${k}" precisa ser texto.`);
-      v = v.trim();
+      if (!spec.raw) v = v.trim(); // `raw`: texto de arquivo (laboratório), onde o espaço e a quebra de linha das pontas importam
       if (spec.enum && !spec.enum.includes(v) && spec.enum.includes(v.toLowerCase())) v = v.toLowerCase();
       if (spec.enum && !spec.enum.includes(v)) throw falha(`O argumento "${k}" precisa ser um de: ${spec.enum.join(', ')}.`);
       if (v.length > (spec.maxLength ?? 400)) throw falha(`O argumento "${k}" é longo demais.`);
-      if (required.includes(k) && !v) throw falha(`Falta o argumento "${k}".`);
+      if (required.includes(k) && !v && !spec.permitirVazio) throw falha(`Falta o argumento "${k}".`);
     }
     out[k] = v;
   }
@@ -312,6 +313,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     throw falha(MOTIVOS[r?.motivo] ?? 'Não consegui concluir no Google.');
   }
 
+  // o laboratório (cópias dos projetos do dono; só o dono, só com YUI_LAB=ativo): yui_lab_listar, yui_lab_ler, yui_lab_buscar, yui_lab_editar e yui_lab_proposta
+  defs.push(...definicoesDoLaboratorio({ env, deps: deps.laboratorioDeps ?? {}, avisarDono: deps.avisarDono ?? (async (texto) => (await aprovacoes()).avisarDono(texto)) }));
   const porNome = new Map(defs.map((d) => [`${PREFIXO_DO_SERVIDOR}${d.id}`, d]));
   const ctxDoMotor = (ctx) => ({ ...ctx, role: 'OWNER' });
 
@@ -336,7 +339,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         let ok = false;
         try { ok = d.disponivel(ctx) === true; } catch { ok = false; }
         if (!ok) continue;
-        out.push({ type: 'function', function: { name: nome, description: d.descricao, parameters: { type: 'object', properties: d.props, ...(d.required.length ? { required: d.required } : {}), additionalProperties: false } } });
+        // `raw` e `permitirVazio` são marcas internas da leitura dos argumentos: o esquema que vai ao modelo não as leva
+        const props = Object.fromEntries(Object.entries(d.props).map(([k, { raw, permitirVazio, ...resto }]) => [k, resto]));
+        out.push({ type: 'function', function: { name: nome, description: d.descricao, parameters: { type: 'object', properties: props,...(d.required.length ? { required: d.required } : {}), additionalProperties: false } } });
       }
       return out;
     },

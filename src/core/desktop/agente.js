@@ -205,6 +205,9 @@ export const REGRAS_DO_AGENTE = [
   LINHA_SEM_SERVIDOR,
 ].join('\n');
 
+/** A regra do laboratório (as yui_lab_*): uma cópia dos projetos do dono; a mudança vira proposta. */
+export const REGRA_DO_LABORATORIO = '- O laboratório (yui_lab_*) é uma CÓPIA dos projetos do dono, feita para você analisar e testar ideias: editar lá NÃO muda o projeto real. Leia antes de afirmar (yui_lab_ler, yui_lab_buscar), edite só a cópia (yui_lab_editar) e junte a mudança numa proposta (yui_lab_proposta), que o dono lê no app e decide se aplica. Nunca tente aplicar a mudança no projeto real por conta própria.';
+
 /**
  * As regras do modo agente QUANDO o servidor oferece ferramentas `yui_*` (as da própria Yui, no servidor): dois tipos de ferramenta, e usar as `yui_*` em vez de dizer que
  * não tem acesso. `nomes`: as `yui_*` oferecidas neste pedido; `agoraTexto`: data e hora de agora no fuso do dono.
@@ -217,6 +220,7 @@ export function regrasDoServidor({ nomes = [], agoraTexto = '' } = {}) {
     '- Para agenda, tarefas, lembretes, memória e biblioteca use as yui_*: nunca diga que não tem acesso a elas. Arquivo e comando do PC são SÓ as ferramentas do app; as yui_* não mexem no computador.',
     '- Só afirme o que a ferramenta devolveu neste turno (agenda, lembretes, memória, resultados de pesquisa); se ela falhou ou voltou vazia, diga isso em vez de supor. Pesquise na web só quando o dono pedir ou o assunto exigir, nunca com trechos de arquivos do projeto.',
     '- Uma yui_* que escreve (criar evento ou tarefa no Google) pode voltar "aguardando a aprovação do dono": ele aprova pela DM com "sim CÓDIGO". Avise-o e, depois que ele disser que aprovou, repita a MESMA chamada.',
+    ...(nomes.some((n) => String(n).startsWith('yui_lab_')) ? [REGRA_DO_LABORATORIO] : []),
     ...(nomes.length ? [`- yui_* disponíveis agora: ${nomes.join(', ')}.`] : []),
     ...(agoraTexto ? [`- Agora, no fuso do dono: ${agoraTexto}.`] : []),
   ].join('\n');
