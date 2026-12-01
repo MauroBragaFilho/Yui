@@ -20,6 +20,7 @@ const CANAL2 = 'UCbbbbbbbbbbbbbbbbbbbbbb';
 const CANAL3 = 'UCcccccccccccccccccccccc';
 process.env.YUI_OWNER_ID = OWNER;
 process.env.LOG_LEVEL = 'error';
+process.env.YUI_LIVE_AMIGOS_PROVEDOR = 'Provedor Teste'; // o registro de canais guarda o provedor aceito (Liz D7): sem ele nenhum canal registra nem vale
 process.env.YUI_AUDIT_FILE = path.join(work, 'logs', 'audit.jsonl');
 delete process.env.YUI_POLICY_MODE;
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,7 +65,7 @@ function montar({ ligado = true, entradaAuto = undefined, comOrcamento = true } 
 }
 // registrar vale com a entrada automática em observar/ligado (desde 01/12/2026 não depende mais de YUI_LIVE_AMIGOS); com a chave desligada ela vale só durante a frase de registro
 const dono = async (m, texto, canal = 'dm') => {
-  const abre = /^registra /.test(texto) && !m.env.YUI_LIVE_ENTRADA_AUTO && !m.fechado;
+  const abre = /^(registra|confirmo) /.test(texto) && !m.env.YUI_LIVE_ENTRADA_AUTO && !m.fechado;
   if (abre) m.env.YUI_LIVE_ENTRADA_AUTO = 'observar';
   try { return await m.s.comando({ userId: OWNER, texto, canal }); } finally { if (abre) delete m.env.YUI_LIVE_ENTRADA_AUTO; }
 };
@@ -123,7 +124,7 @@ try {
     assert.equal(d.versao, 1);
     assert.equal(d.canais.length, 1);
     const c = d.canais[0];
-    assert.deepEqual(Object.keys(c).sort(), ['autorizacaoConfirmada', 'canalId', 'codigo', 'estado', 'moderacao', 'perfil', 'politicaVersao', 'registradoEm', 'responsavel']);
+    assert.deepEqual(Object.keys(c).sort(), ['aceitoEm', 'autorizacaoConfirmada', 'canalId', 'codigo', 'estado', 'moderacao', 'perfil', 'politicaVersao', 'provedor', 'registradoEm', 'responsavel']);
     assert.deepEqual([c.codigo, c.canalId, c.responsavel, c.politicaVersao, c.autorizacaoConfirmada, c.estado], [codigo, CANAL, 'Ana Souza', '1.1', true, 'ativo']);
     assert.deepEqual(c.moderacao, { status: 'desconhecido', em: null });
     assert.deepEqual(c.perfil, { puxarAssunto: 'pouco', soChamado: false, evitar: [] });
@@ -539,6 +540,157 @@ try {
       assert.ok(!/search\.list/.test(t));
     }
     for (const f of ['src/core/live/servico.js', 'src/core/live/fluxo.js']) assert.ok(!/canaisAutorizados|canaisFrases|verificacaoModeracao/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')), `${f} (a live do dono) não usa o registro`);
+  });
+
+  console.log('Liz: validade de 365 dias, provedor gravado e confirmação do canal achado pelo nome');
+  const DIA = 86_400_000;
+  /** Registro com relógio próprio e provedor mutável no ambiente (o `env` é lido a cada chamada, como em produção). */
+  const montarLiz = (provedor = 'Groq') => {
+    const dir = fs.mkdtempSync(path.join(isolated.dir, `liz-${++contador}-`));
+    const env = { ...process.env, DATABASE_DIR: dir, YUI_LIVE_ENTRADA_AUTO: 'observar', YUI_LIVE_AMIGOS_PROVEDOR: provedor };
+    const rel = { t: Date.parse('2026-12-01T12:00:00Z') };
+    const abrir = () => criarRegistroDeCanais({ env, agora: () => rel.t, ehDono, logger: quiet });
+    return { dir, env, rel, abrir, arquivo: path.join(dir, NOME_CANAIS) };
+  };
+  const REG = { canalId: CANAL, responsavel: 'Ana Souza', politicaVersao: '1.1', autorizacao: true };
+  await test('Liz: 365 dias: vale no dia 364, não vale no 366, sai da lista do avisador e valido() devolve null; registrar de novo renova (mesmo código)', () => {
+    const m = montarLiz();
+    const reg = m.abrir();
+    const r = reg.registrar(REG);
+    assert.equal(r.ok, true);
+    const codigo = r.canal.codigo;
+    assert.equal(typeof JSON.parse(fs.readFileSync(m.arquivo, 'utf8')).canais[0].aceitoEm, 'number');
+    m.rel.t += 364 * DIA;
+    assert.deepEqual(reg.canaisParaOAvisador(), [CANAL]);
+    assert.ok(reg.valido(CANAL));
+    m.rel.t += 2 * DIA; // dia 366
+    assert.deepEqual(reg.canaisParaOAvisador(), []);
+    assert.equal(reg.valido(CANAL), null);
+    assert.equal(reg.valido(codigo), null);
+    const p = reg.listar({ auditar: false })[0];
+    assert.deepEqual([p.vale, p.vencido, p.provedorDiferente, p.motivoNaoVale, p.estado], [false, true, false, 'vencido', 'ativo']);
+    const nova = reg.registrar(REG); // renova o MESMO canal, sem revogar
+    assert.equal(nova.ok, true, nova.texto);
+    assert.match(nova.texto, /^Renovei o aceite/);
+    assert.equal(nova.canal.codigo, codigo);
+    assert.equal(reg.listar({ auditar: false }).length, 1);
+    assert.ok(reg.valido(CANAL), 'renovado, vale de novo');
+    m.rel.t += 364 * DIA;
+    assert.ok(reg.valido(CANAL));
+    assert.equal(reg.registrar({ ...REG, responsavel: 'Outra Pessoa' }).motivo, 'ja-registrado', 'outro responsável continua exigindo revogar e registrar');
+  });
+  await test('Liz: provedor: trocar YUI_LIVE_AMIGOS_PROVEDOR derruba o vale(); voltar ao mesmo (maiúsculas e espaços não contam) volta a valer; sem provedor nada registra nem vale', () => {
+    const m = montarLiz('Groq');
+    const reg = m.abrir();
+    assert.equal(reg.registrar(REG).ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(m.arquivo, 'utf8')).canais[0].provedor, 'groq', 'gravado normalizado');
+    assert.ok(reg.valido(CANAL));
+    m.env.YUI_LIVE_AMIGOS_PROVEDOR = 'OpenAI';
+    assert.equal(reg.valido(CANAL), null);
+    assert.deepEqual(reg.canaisParaOAvisador(), []);
+    const p = reg.listar({ auditar: false })[0];
+    assert.deepEqual([p.vale, p.provedorDiferente, p.vencido, p.motivoNaoVale], [false, true, false, 'provedor-diferente']);
+    assert.ok(!JSON.stringify(p).toLowerCase().includes('groq') && !JSON.stringify(p).includes('OpenAI'), 'o nome do provedor não sai na visão pública');
+    m.env.YUI_LIVE_AMIGOS_PROVEDOR = '  GROQ ';
+    assert.ok(reg.valido(CANAL), 'mesmo provedor, normalizado');
+    delete m.env.YUI_LIVE_AMIGOS_PROVEDOR;
+    assert.equal(reg.valido(CANAL), null, 'sem provedor configurado nada vale');
+    assert.equal(reg.registrar({ ...REG, canalId: CANAL2 }).motivo, 'sem-provedor');
+    m.env.YUI_LIVE_AMIGOS_PROVEDOR = 'OpenAI';
+    assert.equal(reg.registrar(REG).ok, true, 'registrar de novo com o provedor novo renova');
+    assert.ok(reg.valido(CANAL));
+  });
+  await test('Liz: registro antigo, sem aceitoEm ou sem provedor, continua legível (lista, mostra, revoga, apaga) mas NÃO vale até ser registrado de novo', () => {
+    const m = montarLiz();
+    const reg = m.abrir();
+    assert.equal(reg.registrar(REG).ok, true);
+    assert.equal(reg.registrar({ ...REG, canalId: CANAL2, responsavel: 'Beto Lima' }).ok, true);
+    const f = JSON.parse(fs.readFileSync(m.arquivo, 'utf8'));
+    delete f.canais[0].aceitoEm; delete f.canais[0].provedor; // como o arquivo de antes desta mudança
+    delete f.canais[1].provedor;
+    fs.writeFileSync(m.arquivo, JSON.stringify(f));
+    assert.deepEqual(reg.canaisParaOAvisador(), []);
+    assert.equal(reg.valido(CANAL), null);
+    assert.equal(reg.valido(CANAL2), null);
+    const lista = reg.listar({ auditar: false });
+    assert.equal(lista.length, 2, 'o arquivo antigo não quebra a leitura nem apaga nada');
+    assert.deepEqual(lista.map((c) => c.motivoNaoVale), ['sem-aceite', 'sem-aceite']);
+    assert.equal(JSON.parse(fs.readFileSync(m.arquivo, 'utf8')).canais.length, 2, 'ler não reescreve o arquivo');
+    assert.equal(reg.registrar(REG).ok, true);
+    assert.ok(reg.valido(CANAL), 'registrar de novo renova o antigo');
+    assert.equal(reg.valido(CANAL2), null);
+    assert.equal(reg.revogar({ canalId: CANAL2 }).ok, true);
+  });
+  await test('Liz: teste 10: revogado continua revogado depois do "reinício" (segunda instância no mesmo arquivo); vencido também; valido() devolve null', () => {
+    const m = montarLiz();
+    const a = m.abrir();
+    const r1 = a.registrar(REG);
+    const r2 = a.registrar({ ...REG, canalId: CANAL2, responsavel: 'Beto Lima' });
+    assert.equal(a.revogar({ codigo: r1.canal.codigo }).ok, true);
+    const b = m.abrir(); // "reinício": outra instância lê o mesmo arquivo
+    assert.equal(b.valido(CANAL), null);
+    assert.equal(b.valido(r1.canal.codigo), null);
+    assert.equal(b.listar({ auditar: false }).find((c) => c.codigo === r1.canal.codigo).estado, 'revogado');
+    assert.deepEqual(b.canaisParaOAvisador(), [CANAL2]);
+    assert.equal(b.registrar({ ...REG, responsavel: 'Ana Souza' }).ok, true, 'só um novo registro (novo código) volta a valer');
+    assert.notEqual(b.valido(CANAL).codigo, r1.canal.codigo);
+    m.rel.t += 400 * DIA;
+    const c = m.abrir();
+    assert.equal(c.valido(CANAL2), null, 'vencido continua vencido depois do reinício');
+    assert.deepEqual(c.canaisParaOAvisador(), []);
+    assert.ok(r2.ok);
+  });
+  // O serviço com monitor de YouTube de mentira: "autoriza o canal <nome> na live" só pede a confirmação.
+  const montarNome = () => {
+    const dir = fs.mkdtempSync(path.join(isolated.dir, `liz-nome-${++contador}-`));
+    const env = { ...process.env, DATABASE_DIR: dir, YUI_LIVE_ENTRADA_AUTO: 'observar', YUI_LIVE_AMIGOS_PROVEDOR: 'Groq' };
+    delete env.YUI_LIVE_AMIGOS;
+    const rel = { t: Date.parse('2026-12-01T12:00:00Z') };
+    const s = criarServicoLiveAmigos({ env, ehDono, logger: quiet, agora: () => rel.t, listarCanaisDoMonitor: async () => [{ canalId: CANAL, nome: 'Canal da Ana' }] });
+    return { s, rel, arquivo: path.join(dir, NOME_CANAIS) };
+  };
+  const PEDIDO = 'autoriza o canal Canal da Ana na live responsavel Ana Souza politica 1.1 autorizacao sim';
+  const codigoDe = (r) => /confirmo o canal (\S+)/.exec(r.texto)?.[1];
+  await test('Liz: nome do monitor: o pedido mostra o nome e o UC abreviado e NÃO grava; só a confirmação certa, do dono, dentro de 10 min, grava (uma vez)', async () => {
+    const m = montarNome();
+    const r = await m.s.comando({ userId: OWNER, texto: PEDIDO });
+    assert.match(r.texto, /Canal da Ana/);
+    assert.ok(r.texto.includes(canalAbreviado(CANAL)) && !r.texto.includes(CANAL), 'UC só abreviado');
+    assert.match(r.texto, /NÃO registrei ainda/);
+    assert.equal(fs.existsSync(m.arquivo), false, 'nada gravado sem a confirmação');
+    const cod = codigoDe(r);
+    assert.ok(cod);
+    const ok = await m.s.comando({ userId: OWNER, texto: `confirmo o canal ${cod}` });
+    assert.match(ok.texto, /^Registrei o canal /, ok.texto);
+    const d = JSON.parse(fs.readFileSync(m.arquivo, 'utf8'));
+    assert.deepEqual([d.canais.length, d.canais[0].canalId, d.canais[0].responsavel], [1, CANAL, 'Ana Souza']);
+    assert.ok(!JSON.stringify(d).includes('Canal da Ana') && !JSON.stringify(d).includes(cod), 'nome e código de confirmação não ficam no arquivo');
+    const de_novo = await m.s.comando({ userId: OWNER, texto: `confirmo o canal ${cod}` });
+    assert.match(de_novo.texto, /Não há nenhum canal esperando confirmação/, 'repetida: recusada');
+    assert.equal(JSON.parse(fs.readFileSync(m.arquivo, 'utf8')).canais.length, 1);
+  });
+  await test('Liz: nome do monitor: confirmação errada, vencida, repetida ou de quem não é o dono é recusada e nada é gravado', async () => {
+    const m = montarNome();
+    const cod = codigoDe(await m.s.comando({ userId: OWNER, texto: PEDIDO }));
+    const intruso = await m.s.comando({ userId: OUTRO, texto: `confirmo o canal ${cod}` });
+    assert.match(intruso.texto, /Só o dono/);
+    assert.equal(fs.existsSync(m.arquivo), false);
+    const errada = await m.s.comando({ userId: OWNER, texto: 'confirmo o canal zzzzz' });
+    assert.match(errada.texto, /não confere/);
+    assert.equal(fs.existsSync(m.arquivo), false);
+    assert.match((await m.s.comando({ userId: OWNER, texto: `confirmo o canal ${cod}` })).texto, /Não há nenhum canal esperando/, 'errar cancela o pedido: nem o código certo vale depois');
+    const cod2 = codigoDe(await m.s.comando({ userId: OWNER, texto: PEDIDO }));
+    m.rel.t += 10 * 60_000 + 1;
+    assert.match((await m.s.comando({ userId: OWNER, texto: `confirmo o canal ${cod2}` })).texto, /Não há nenhum canal esperando/, 'vencida (10 min)');
+    assert.equal(fs.existsSync(m.arquivo), false, 'nada gravado em nenhum dos casos');
+    const cod3 = codigoDe(await m.s.comando({ userId: OWNER, texto: PEDIDO }));
+    m.rel.t += 10 * 60_000; // exatamente 10 min ainda vale
+    assert.match((await m.s.comando({ userId: OWNER, texto: `confirmo o canal ${cod3}` })).texto, /^Registrei o canal /);
+  });
+  await test('Liz: o registro pelo UC digitado direto segue como antes (grava na hora, sem pedir confirmação do nome)', async () => {
+    const m = montarNome();
+    const r = await m.s.comando({ userId: OWNER, texto: REGISTRA(CANAL) });
+    assert.match(r.texto, /^Registrei o canal /, r.texto);
   });
 
   finished = true;

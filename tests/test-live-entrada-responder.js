@@ -23,6 +23,7 @@ const CHAT = 'Cg0KC2FiY2RlZmdoaWpr';
 const NOME_DE_QUEM_ESCREVEU = 'Nome Secreto Da Pessoa';
 process.env.YUI_OWNER_ID = OWNER;
 process.env.LOG_LEVEL = 'error';
+process.env.YUI_LIVE_AMIGOS_PROVEDOR = 'Groq'; // o registro de canais guarda o provedor aceito (Liz D7): sem ele nenhum canal registra nem vale
 process.env.YUI_AUDIT_FILE = path.join(work, 'logs', 'audit.jsonl');
 delete process.env.YUI_POLICY_MODE;
 
@@ -306,7 +307,9 @@ try {
   });
   await test('"autoriza o canal <nome> na live" com as confirmações: acha o canal no monitor e registra (responsável, política vigente e autorização)', async () => {
     const m = montarServico();
-    const r = await m.s.comando({ userId: OWNER, texto: 'autoriza o canal canal da ana na live responsavel Ana Souza politica 1.1 autorizacao sim' });
+    const pedido = await m.s.comando({ userId: OWNER, texto: 'autoriza o canal canal da ana na live responsavel Ana Souza politica 1.1 autorizacao sim' });
+    assert.equal(fs.existsSync(arquivoDosCanais(m)), false, 'pelo nome, nada é gravado antes da confirmação (Liz A2)');
+    const r = await m.s.comando({ userId: OWNER, texto: `confirmo o canal ${/confirmo o canal (\S+)/.exec(pedido.texto)[1]}` });
     assert.match(r.texto, /^Registrei o canal /, r.texto);
     const d = JSON.parse(fs.readFileSync(arquivoDosCanais(m), 'utf8'));
     assert.deepEqual([d.canais[0].canalId, d.canais[0].responsavel, d.canais[0].politicaVersao, d.canais[0].autorizacaoConfirmada], [CANAL, 'Ana Souza', '1.1', true]);

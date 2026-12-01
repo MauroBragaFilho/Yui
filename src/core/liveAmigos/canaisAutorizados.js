@@ -5,6 +5,9 @@
 // MINIMIZAÇÃO: nada de nome do canal, título, texto de chat nem ID do Discord. O `responsavel` é um nome curto que o dono digitou; o `canalId` é público no YouTube. A auditoria e o orçamento usam só o
 // `codigo` (amigo- + 16 letras, o mesmo formato do vínculo: o orçamento, os filtros e o perfil reaproveitam a chave).
 // DONO ÚNICO e FORA DE TODO BACKUP (como os vínculos): só o cérebro (ou o processo único) abre; YUI_DB_OWNER_ROLE=bot recusa; nenhum nome daqui está nas listas do backup (um teste confere).
+// VALIDADE (parecer da Liz, D6/D7): cada canal guarda `aceitoEm` (ms) e o `provedor` de IA aceito no registro. O canal só VALE com o aceite de menos de 365 dias (a mesma validade do consentimento do amigo)
+// e com o provedor igual (normalizado) ao configurado AGORA em YUI_LIVE_AMIGOS_PROVEDOR: trocar o provedor invalida todos até novo registro. Registro antigo, sem um dos dois campos, continua legível mas NÃO vale.
+// NOME DO MONITOR (A2): "autoriza o canal <nome>" não grava na hora: o registro devolve o nome achado e o UC abreviado e pede "confirmo o canal <código curto>" (10 min, só do dono, uma vez, só em memória).
 // Leitura: só ENOENT é "vazio"; JSON inválido, grande demais ou de formato errado é ILEGÍVEL (falha fechada: nenhum canal vale), sem guardar cópia ".corrompido" (ela teria IDs).
 // Troca de dono do canal = o dono REVOGA e REGISTRA DE NOVO (nova autorização, novo código): o registro antigo sai do arquivo e a linha dele sai do orçamento. Um canal revogado nunca volta sozinho.
 import crypto from 'node:crypto';
@@ -14,7 +17,7 @@ import { audit as auditPadrao } from '../audit.js';
 import { writeJsonAtomic } from '../channel/idemPersistente.js';
 import { ROLES } from '../permissions.js';
 import { RE_CODIGO } from './frases.js';
-import { aplicarMudancas, PERFIL_PADRAO, perfilValido, resumoDoPerfil } from './perfil.js';
+import { aplicarMudancas, CONSENTIMENTO_VALIDADE_MS, PERFIL_PADRAO, perfilValido, provedorConfigurado, resumoDoPerfil } from './perfil.js';
 import { RE_CANAL_ID } from './canaisInternos.js';
 import { alvoDoCanal, reconhecerFraseDeCanal } from './canaisFrases.js';
 import { modoDaEntradaAuto } from './modo.js';
@@ -23,6 +26,8 @@ export const NOME_CANAIS = 'canais-live-autorizados.json';
 /** A versão da política de privacidade da live que vale AGORA para o aceite do dono do canal (a v1.1 é a da entrada automática por moderação). Subiu: os registros antigos deixam de valer até serem refeitos. */
 export const POLITICA_CANAIS_VERSAO = '1.1';
 export const MAX_CANAIS_REGISTRADOS = 20;
+/** Quanto tempo vale a confirmação "confirmo o canal <código>" depois que o servidor mostra o canal achado pelo nome. */
+export const CONFIRMACAO_NOME_VALIDADE_MS = 10 * 60_000;
 const VERSAO = 1;
 const MAX_BYTES = 256 * 1024;
 const ALFABETO = 'abcdefghijkmnpqrstuvwxyz23456789'; // sem l, o, 0 e 1
@@ -43,6 +48,14 @@ export function novoCodigoDeCanal() {
 }
 
 /** O ID de canal mostrado em conversa: só começo e fim (o dono sabe qual é; a mensagem não vira lista de IDs). */
+/** O código curto da confirmação pelo nome (5 caracteres aleatórios do mesmo alfabeto sem ambíguos). */
+function novoCodigoCurto() {
+  const bytes = crypto.randomBytes(5);
+  let s = '';
+  for (let i = 0; i < 5; i++) s += ALFABETO[bytes[i] & 31];
+  return s;
+}
+
 export const canalAbreviado = (canalId) => (RE_CANAL_ID.test(String(canalId)) ? `${canalId.slice(0, 6)}…${canalId.slice(-4)}` : 'canal inválido');
 
 export const TEXTOS_CANAIS = Object.freeze({
@@ -54,6 +67,9 @@ export const TEXTOS_CANAIS = Object.freeze({
   'politica-desatualizada': `NÃO registrei: a política aceita precisa ser a versão ${POLITICA_CANAIS_VERSAO} (a vigente). Confira com o responsável e escreva "politica ${POLITICA_CANAIS_VERSAO}".`,
   'canal-invalido': 'Esse canal não é um ID de canal do YouTube (UC...) nem um link youtube.com/channel/...',
   'responsavel-invalido': 'O responsável precisa ser um nome curto (2 a 40 letras, números, espaço ou . _ \' -).',
+  'sem-provedor': 'NÃO registrei: o provedor de IA da live dos amigos não está configurado (YUI_LIVE_AMIGOS_PROVEDOR). O aceite precisa dizer para quem o chat vai.',
+  'sem-pendente': 'Não há nenhum canal esperando confirmação (ou o prazo de 10 minutos passou). Peça de novo o registro pelo nome do canal.',
+  'confirmacao-errada': 'O código não confere com o canal que mostrei. Cancelei esse pedido: peça de novo o registro pelo nome do canal e repita o código que eu mostrar.',
   'ja-registrado': 'Esse canal já está registrado e ativo. Para trocar o responsável (troca de dono do canal), revogue e registre de novo.',
   limite: `Já há ${MAX_CANAIS_REGISTRADOS} canais ativos: o limite. Revogue ou apague algum antes.`,
   'nao-encontrado': 'Não achei esse canal no registro.',
@@ -136,12 +152,38 @@ export function criarRegistroDeCanais({
   const notificar = () => { try { aoMudar(); } catch { /* quem escuta nunca derruba a operação */ } };
 
   /** O canal vale para o avisador e para a verificação AGORA? (ativo, com a confirmação e com a política vigente) */
-  const vale = (c) => c.estado === 'ativo' && c.autorizacaoConfirmada === true && c.politicaVersao === POLITICA_CANAIS_VERSAO;
+  const norm = (p) => String(p ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const provedorAgora = () => { try { const p = provedorConfigurado(env); return p ? norm(p) : null; } catch { return null; } };
+  const aceiteMs = (c) => (Number.isFinite(c.aceitoEm) ? c.aceitoEm : null);
+  /** Por que o canal NÃO vale agora (null = vale). Falha fechada: registro antigo (sem aceitoEm ou provedor), vencido, de outro provedor ou com data no futuro não valem. */
+  const motivoDeNaoValer = (c) => {
+    if (c.estado !== 'ativo') return 'revogado';
+    if (c.autorizacaoConfirmada !== true) return 'sem-confirmacao';
+    if (c.politicaVersao !== POLITICA_CANAIS_VERSAO) return 'politica-desatualizada';
+    const t = aceiteMs(c);
+    if (t === null || typeof c.provedor !== 'string' || !norm(c.provedor)) return 'sem-aceite';
+    if (agora() - t > CONSENTIMENTO_VALIDADE_MS) return 'vencido';
+    if (t - agora() > 60_000) return 'sem-aceite'; // aceite "do futuro": relógio estranho, não vale
+    const atual = provedorAgora();
+    if (!atual) return 'sem-provedor';
+    if (norm(c.provedor) !== atual) return 'provedor-diferente';
+    return null;
+  };
+  const vale = (c) => motivoDeNaoValer(c) === null;
   const acharPor = (lista, alvo) => lista.find((c) => (alvo?.codigo ? c.codigo === alvo.codigo : alvo?.canalId ? c.canalId === alvo.canalId : false)) ?? null;
   const publico = (c) => ({
     codigo: c.codigo, canal: canalAbreviado(c.canalId), responsavel: c.responsavel, politicaVersao: c.politicaVersao, registradoEm: c.registradoEm, autorizacaoConfirmada: c.autorizacaoConfirmada,
     moderacao: { ...c.moderacao }, perfil: { ...c.perfil, evitar: [...c.perfil.evitar] }, estado: c.estado, vale: vale(c), ...(c.revogadoEm ? { revogadoEm: c.revogadoEm } : {}),
+    // Por que não vale (sem dado pessoal; o nome do provedor não sai daqui): para o painel e a DM explicarem.
+    motivoNaoVale: motivoDeNaoValer(c), vencido: motivoDeNaoValer(c) === 'vencido', provedorDiferente: motivoDeNaoValer(c) === 'provedor-diferente',
+    ...(aceiteMs(c) !== null ? { aceitoEm: new Date(aceiteMs(c)).toISOString(), venceEm: new Date(aceiteMs(c) + CONSENTIMENTO_VALIDADE_MS).toISOString() } : {}),
   });
+  /** Frase curta que explica ao dono por que o canal ativo não vale. */
+  const explicacao = (m) => ({
+    'politica-desatualizada': 'política desatualizada', 'sem-aceite': 'aceite antigo, sem data ou provedor: registre de novo', vencido: 'aceite vencido (mais de 365 dias): registre de novo',
+    'provedor-diferente': 'o provedor de IA mudou: registre de novo', 'sem-provedor': 'provedor de IA não configurado', 'sem-confirmacao': 'sem confirmação',
+  })[m] ?? 'não vale';
+  const pendentes = new Map(); // userId -> { canalId, dados, codigo, expira }: a confirmação do registro pelo NOME do monitor (só em memória; reiniciar cancela)
 
   const api = {
     arquivo,
@@ -157,24 +199,29 @@ export function criarRegistroDeCanais({
       if (String(politicaVersao ?? '') !== POLITICA_CANAIS_VERSAO) return negar('registrar', origem, 'politica-desatualizada');
       let lista;
       try { lista = ler(); } catch { return negar('registrar', origem, 'indisponivel'); }
+      const provedor = provedorAgora();
+      if (!provedor) return negar('registrar', origem, 'sem-provedor');
       const existente = lista.find((c) => c.canalId === canalId);
-      if (existente?.estado === 'ativo') return negar('registrar', origem, 'ja-registrado');
-      if (lista.filter((c) => c.estado === 'ativo').length >= MAX_CANAIS_REGISTRADOS) return negar('registrar', origem, 'limite');
+      // Registrar de novo RENOVA o aceite de um canal ativo que deixou de valer (vencido, provedor trocado, registro antigo, política velha) do MESMO responsável; outro responsável = revogar e registrar.
+      const renovavel = existente?.estado === 'ativo' && !vale(existente) && norm(existente.responsavel) === norm(nome);
+      if (existente?.estado === 'ativo' && !renovavel) return negar('registrar', origem, 'ja-registrado');
+      if (!renovavel && lista.filter((c) => c.estado === 'ativo').length >= MAX_CANAIS_REGISTRADOS) return negar('registrar', origem, 'limite');
       const perfilFinal = perfil ? aplicar(PERFIL_PADRAO, perfil) : { ...PERFIL_PADRAO, evitar: [] };
       if (!perfilFinal) return negar('registrar', origem, 'perfil-invalido');
-      let codigo = novoCodigoDeCanal();
-      while (lista.some((c) => c.codigo === codigo)) codigo = novoCodigoDeCanal();
+      let codigo = renovavel ? existente.codigo : novoCodigoDeCanal();
+      while (!renovavel && lista.some((c) => c.codigo === codigo)) codigo = novoCodigoDeCanal();
       const novo = {
         codigo, canalId, responsavel: nome, politicaVersao: POLITICA_CANAIS_VERSAO, registradoEm: new Date(agora()).toISOString(), autorizacaoConfirmada: true,
-        moderacao: { status: 'desconhecido', em: null }, perfil: perfilFinal, estado: 'ativo',
+        aceitoEm: agora(), provedor,
+        moderacao: renovavel ? { ...existente.moderacao } : { status: 'desconhecido', em: null }, perfil: renovavel && !perfil ? existente.perfil : perfilFinal, estado: 'ativo',
       };
       // Troca de dono: o registro revogado do mesmo canal sai do arquivo e a linha dele sai do orçamento (nada do dono anterior fica).
       const resto = lista.filter((c) => c !== existente);
       try { salvar([...resto, novo]); } catch { return negar('registrar', origem, 'indisponivel'); }
-      if (existente) { try { orcamento?.apagarCodigo?.(existente.codigo); } catch { /* o orçamento tenta de novo na exclusão */ } }
-      registrar('live_amigos.canal_registrar', origem, { resultado: 'permitido', canal: codigo, politica: POLITICA_CANAIS_VERSAO, ...(existente ? { trocaDeDono: true } : {}) });
+      if (existente && !renovavel) { try { orcamento?.apagarCodigo?.(existente.codigo); } catch { /* o orçamento tenta de novo na exclusão */ } }
+      registrar('live_amigos.canal_registrar', origem, { resultado: 'permitido', canal: codigo, politica: POLITICA_CANAIS_VERSAO, ...(renovavel ? { renovado: true } : existente ? { trocaDeDono: true } : {}) });
       notificar();
-      return { ok: true, canal: publico(novo), texto: `Registrei o canal ${canalAbreviado(canalId)} (responsável: ${nome}) com o código ${codigo}. Política ${POLITICA_CANAIS_VERSAO} aceita e autorização confirmada. A moderação ainda não foi verificada: ela só é conferida quando uma live desse canal começar (YUI_LIVE_ENTRADA_AUTO).` };
+      return { ok: true, canal: publico(novo), texto: `${renovavel ? 'Renovei o aceite do canal' : 'Registrei o canal'} ${canalAbreviado(canalId)} (responsável: ${nome}) com o código ${codigo}. Política ${POLITICA_CANAIS_VERSAO} aceita e autorização confirmada, válida por 365 dias e enquanto o provedor de IA não mudar. A moderação ainda não foi verificada: ela só é conferida quando uma live desse canal começar (YUI_LIVE_ENTRADA_AUTO).` };
     },
 
     /** Os canais (visão pública: sem o ID inteiro). Ilegível lança. */
@@ -278,11 +325,20 @@ export function criarRegistroDeCanais({
      * As frases do dono (DM e app). Só o dono; registrar também pede YUI_LIVE_AMIGOS=true (as outras, que só tiram ou mostram, valem sempre, como o revogar da etapa 1).
      * Devolve { texto } ou null quando o texto não é uma frase deste registro. `sair`/`sairTodas` são entregues ao verificador por `aoSair`.
      */
-    comando({ userId, texto, origem = 'dm', aoSair = null, canalIdResolvido = null } = {}) {
+    comando({ userId, texto, origem = 'dm', aoSair = null, canalIdResolvido = null, nomeAchado = null } = {}) {
       const frase = reconhecerFraseDeCanal(texto);
       if (!frase) return null;
       const uid = String(userId ?? '');
       if (!ehDono(uid)) return negar(frase.acao, origem, 'nao-e-o-dono');
+      if (frase.acao === 'canal_confirmar') {
+        const p = pendentes.get(uid);
+        pendentes.delete(uid); // uma vez só: confirmou, errou ou venceu, o pedido some
+        if (!p || p.expira < agora()) return negar('registrar', origem, 'sem-pendente');
+        if (modoDaEntradaAuto(env) === 'off') return negar('registrar', origem, 'desligado');
+        if (frase.codigoCurto !== p.codigoCurto) return negar('registrar', origem, 'confirmacao-errada');
+        const r = api.registrar({ canalId: p.canalId, ...p.dados, origem });
+        return { texto: r.texto };
+      }
       if (frase.formatoInvalido) return { texto: frase.perfilInvalido ? TEXTOS_CANAIS['perfil-invalido'] : TEXTOS_CANAIS['formato-invalido'] };
       const alvo = frase.codigo ? { codigo: frase.codigo } : frase.canalId ? { canalId: frase.canalId } : null;
       if (frase.acao === 'canal_registrar' || frase.acao === 'canal_autorizar') {
@@ -290,6 +346,16 @@ export function criarRegistroDeCanais({
         if (modoDaEntradaAuto(env) === 'off') return negar('registrar', origem, 'desligado');
         const canalId = frase.canalId ?? (frase.nomeDoCanal ? canalIdResolvido : null);
         if (!canalId) return { texto: 'Não achei esse canal na lista do monitor de YouTube. Use o ID do canal (UC...).' };
+        if (!frase.semConfirmacoes && !frase.canalId && frase.nomeDoCanal) {
+          // Pelo NOME: nada é gravado agora. Antes de pedir a confirmação, a frase já precisa estar completa e válida (senão a recusa sai agora, como antes).
+          if (!provedorAgora()) return negar('registrar', origem, 'sem-provedor');
+          if (frase.autorizacao !== true) return negar('registrar', origem, 'sem-confirmacao');
+          if (String(frase.politicaVersao ?? '') !== POLITICA_CANAIS_VERSAO) return negar('registrar', origem, 'politica-desatualizada');
+          const codigoCurto = novoCodigoCurto();
+          pendentes.set(uid, { canalId, dados: { responsavel: frase.responsavel, politicaVersao: frase.politicaVersao, autorizacao: frase.autorizacao, perfil: frase.mudancas }, codigoCurto, expira: agora() + CONFIRMACAO_NOME_VALIDADE_MS });
+          registrar('live_amigos.canal_registrar', origem, { resultado: 'pendente', canal: canalAbreviado(canalId) });
+          return { texto: `Achei no monitor o canal "${nomeAchado ?? frase.nomeDoCanal}" (${canalAbreviado(canalId)}). NÃO registrei ainda. Se é esse mesmo, responda em até 10 minutos: confirmo o canal ${codigoCurto}` };
+        }
         if (frase.semConfirmacoes) {
           return { texto: `Achei o canal ${canalAbreviado(canalId)} no monitor. Para registrar, preciso das confirmações. Repita assim, só dizendo "sim" se o responsável autorizou: registra o canal da live ${frase.nomeDoCanal} responsavel <nome curto> politica ${POLITICA_CANAIS_VERSAO} autorizacao sim` };
         }
@@ -300,14 +366,14 @@ export function criarRegistroDeCanais({
         let lista;
         try { lista = api.listar({ origem }); } catch { return negar('listar', origem, 'indisponivel'); }
         if (!lista.length) return { texto: 'Nenhum canal registrado na live.' };
-        const linhas = lista.map((c) => `• ${c.codigo}: canal ${c.canal}, ${c.responsavel}, ${c.estado === 'revogado' ? 'REVOGADO' : c.vale ? 'ativo' : 'ativo, mas sem valer (política desatualizada)'}, moderação: ${c.moderacao.status}${c.moderacao.em ? ` (${c.moderacao.em.slice(0, 16).replace('T', ' ')} UTC)` : ''}`);
+        const linhas = lista.map((c) => `• ${c.codigo}: canal ${c.canal}, ${c.responsavel}, ${c.estado === 'revogado' ? 'REVOGADO' : c.vale ? 'ativo' : `ativo, mas sem valer (${explicacao(c.motivoNaoVale)})`}, moderação: ${c.moderacao.status}${c.moderacao.em ? ` (${c.moderacao.em.slice(0, 16).replace('T', ' ')} UTC)` : ''}`);
         return { texto: `Canais da live (${lista.length}):\n${linhas.join('\n')}` };
       }
       if (frase.acao === 'canal_mostrar') {
         const r = api.mostrar(alvo, { origem });
         if (!r.ok) return { texto: r.texto };
         const c = r.canal;
-        return { texto: `Canal ${c.codigo} (${c.canal})\n• Responsável: ${c.responsavel}\n• Política aceita: ${c.politicaVersao} em ${c.registradoEm.slice(0, 10)}; autorização confirmada: ${c.autorizacaoConfirmada ? 'sim' : 'não'}\n• Estado: ${c.estado}${c.vale ? '' : ' (não vale agora)'}\n• Moderação: ${c.moderacao.status}${c.moderacao.em ? ` (verificada em ${c.moderacao.em.slice(0, 16).replace('T', ' ')} UTC)` : ' (ainda não verificada)'}\n${resumoDoPerfil(c.perfil)}` };
+        return { texto: `Canal ${c.codigo} (${c.canal})\n• Responsável: ${c.responsavel}\n• Política aceita: ${c.politicaVersao} em ${c.registradoEm.slice(0, 10)}; autorização confirmada: ${c.autorizacaoConfirmada ? 'sim' : 'não'}\n• Estado: ${c.estado}${c.vale ? '' : c.estado === 'revogado' ? ' (não vale agora)' : ` (não vale agora: ${explicacao(c.motivoNaoVale)})`}${c.venceEm ? `; aceite vale até ${c.venceEm.slice(0, 10)}` : ''}\n• Moderação: ${c.moderacao.status}${c.moderacao.em ? ` (verificada em ${c.moderacao.em.slice(0, 16).replace('T', ' ')} UTC)` : ' (ainda não verificada)'}\n${resumoDoPerfil(c.perfil)}` };
       }
       if (frase.acao === 'canal_revogar') {
         const r = api.revogar(alvo, { origem });

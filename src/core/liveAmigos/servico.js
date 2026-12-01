@@ -410,14 +410,16 @@ export function criarServicoLiveAmigos({
   async function comandoDeCanais({ userId, texto, canal = 'dm' }) {
     try {
       let canalIdResolvido = null;
+      let nomeAchado = null;
       const frase = reconhecerFraseDeCanal(texto);
       // "autoriza o canal <nome do monitor> na live" / "registra o canal da live <nome>": o nome é procurado na lista do monitor de YouTube (só o dono chega até aqui; o registro confere de novo).
       if (frase?.nomeDoCanal && ehDono(String(userId ?? ''))) {
         const r = await acharCanalDoMonitor(frase.nomeDoCanal);
         if (!r.ok) return { texto: r.texto };
         canalIdResolvido = r.canalId;
+        nomeAchado = r.nome ?? null;
       }
-      return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm', canalIdResolvido, aoSair: (alvo) => entradaAutoAtual?.sair?.(alvo) ?? 0 });
+      return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm', canalIdResolvido, nomeAchado, aoSair: (alvo) => entradaAutoAtual?.sair?.(alvo) ?? 0 });
     } catch { return { texto: TEXTOS_CANAIS.indisponivel }; }
   }
 
@@ -432,7 +434,7 @@ export function criarServicoLiveAmigos({
     const unicos = new Map();
     for (const c of lista) if (c && RE_CANAL_ID.test(String(c.canalId)) && typeof c.nome === 'string' && c.nome.trim()) unicos.set(c.canalId, c.nome.trim());
     const iguais = [...unicos.entries()].filter(([, n]) => semAcentoNome(n) === alvo);
-    if (iguais.length === 1) return { ok: true, canalId: iguais[0][0] };
+    if (iguais.length === 1) return { ok: true, canalId: iguais[0][0], nome: iguais[0][1] };
     if (iguais.length > 1) return { ok: false, texto: `Mais de um canal do monitor tem esse nome (${iguais.length}). Não registrei nada; use o ID do canal (UC...).` };
     const parecidos = [...unicos.values()].filter((n) => alvo.length >= 3 && semAcentoNome(n).includes(alvo)).slice(0, 5);
     return { ok: false, texto: parecidos.length ? `Não achei um canal do monitor com exatamente esse nome. Parecidos: ${parecidos.join(', ')}. Repita com o nome completo.` : 'Não achei esse canal na lista do monitor de YouTube. Use o ID do canal (UC...).' };

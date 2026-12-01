@@ -26,6 +26,7 @@ const SEGREDO = 'SEGREDO-DO-CHAT-12345';
 const NOME_DE_QUEM_ESCREVEU = 'Nome Secreto Da Pessoa';
 process.env.YUI_OWNER_ID = OWNER;
 process.env.LOG_LEVEL = 'error';
+process.env.YUI_LIVE_AMIGOS_PROVEDOR = 'Provedor Teste'; // o registro de canais guarda o provedor aceito (Liz D7): sem ele nenhum canal registra nem vale
 process.env.YUI_AUDIT_FILE = path.join(work, 'logs', 'audit.jsonl');
 delete process.env.YUI_POLICY_MODE;
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
