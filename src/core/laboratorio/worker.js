@@ -263,7 +263,7 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
       interrompidas: lerInterrompidas().map((i) => Object.fromEntries(Object.entries(i).map(([k, v]) => [k, String(v).slice(0, 300)]))),
       git: motivoGit ? { ok: false, motivo: motivoGit.slice(0, 300) } : { ok: true },
       acl: { ok: acl.ok, motivos: acl.motivos.map((m) => String(m).slice(0, 300)).slice(0, 20) },
-      memoria: { rss: mem.rss, heapUsed: mem.heapUsed },
+      memoria: { rss: mem.rss, heapUsed: mem.heapUsed, rssPico: Math.round((process.resourceUsage().maxRSS || 0) * 1024) },
       iniciadoEm,
     };
   }

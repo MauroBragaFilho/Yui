@@ -409,6 +409,14 @@ await test('nenhum spawn de git no código do laboratório escapa da função: c
     assert.ok(!/\beval\s*\(|new Function\s*\(|\bvm\./.test(t), nome + ': eval');
     assert.ok(!/shell\s*:\s*true/.test(t), nome + ': shell');
     if (nome === 'gitTravado.js') continue;
+    if (nome === 'acl.js') {
+      // o ÚNICO outro programa executado no laboratório: o icacls.exe do Windows (YuiLab Worker: leitura das ACLs da fila), por caminho fixo em %SystemRoot%\System32, sem shell
+      assert.deepEqual([...t.matchAll(/execFile\(\s*([\w.()]+)/g)].map((m) => m[1]), ['caminhoDoIcacls()'], 'só o icacls');
+      assert.match(t, /System32', 'icacls\.exe'/);
+      assert.ok(!/(?<![.\w])(spawn|spawnSync|exec|execSync|execFileSync|fork)\s*\(/.test(t), 'acl.js: só execFile do icacls');
+      assert.ok(!/shell\s*:\s*true/.test(t));
+      continue;
+    }
     assert.ok(!/child_process/.test(t), nome + ': child_process');
     assert.ok(!/(?<![.\w])(spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\s*\(/.test(t), nome + ': spawn/exec');
   }

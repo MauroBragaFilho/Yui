@@ -98,6 +98,10 @@ export const SUITES = [
   'test:laboratoriociclo',
   // Laboratório da Yui, GitHub só de leitura (30/11): o cofre do token (permissão restrita, nunca volta), as rotas /v1/desktop/lab/github (auth, dono, 401 do GitHub recusado, limite de 10), as ferramentas yui_lab_github_* (só GET, só a lista, corte e segredo oculto) e o contexto do ciclo. Fetch dublê, nenhuma rede.
   'test:laboratoriogithub',
+  // Laboratório da Yui, YuiLab Worker (01/12): a fila de arquivos entre o YuiBot e o worker sem privilégio, ponta a ponta (cliente, HMAC e esquema por operação, arquivo parcial ou trocado, junção e link na fila, pedidos simultâneos ou repetidos, diário e recuperação, proposta só com resposta válida). Projetos fictícios em pastas temporárias; pula com aviso sem o git do PC.
+  'test:laboratorioworker',
+  // Laboratório da Yui, YuiLab Worker (01/12): ACL das pastas da fila (parse de SDDL real, política com SDDL falso, ACL mudada depois da inicialização e icacls /deny de verdade em pastas temporárias), git do worker (manifesto de hashes, arquivo extra, cwd vazio, .git gitdir, reset e clean só na cópia, hooks e diff externo) e o processo filho de verdade.
+  'test:laboratorioworkerseguranca',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

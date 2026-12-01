@@ -102,7 +102,7 @@ export function conferirResultado(op, r) {
       if (!Array.isArray(r.interrompidas) || r.interrompidas.length > 100 || !r.interrompidas.every((i) => ehObjetoSimples(i) && Object.values(i).every((v) => typeof v === 'string' && v.length <= 300))) return 'interrompidas inválidas';
       if (!ehObjetoSimples(r.git) || typeof r.git.ok !== 'boolean' || !ehTexto(r.git.motivo ?? '', 300)) return 'git inválido';
       if (!ehObjetoSimples(r.acl) || typeof r.acl.ok !== 'boolean' || !Array.isArray(r.acl.motivos) || r.acl.motivos.length > 20 || !r.acl.motivos.every((m) => ehTexto(m, 300))) return 'acl inválida';
-      if (!ehObjetoSimples(r.memoria) || !Number.isInteger(r.memoria.rss) || !Number.isInteger(r.memoria.heapUsed)) return 'memória inválida';
+      if (!ehObjetoSimples(r.memoria) || !Number.isInteger(r.memoria.rss) || !Number.isInteger(r.memoria.heapUsed) || !Number.isInteger(r.memoria.rssPico ?? 0)) return 'memória inválida';
       return null;
     }
     default: return 'operação desconhecida';
