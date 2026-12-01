@@ -11,7 +11,13 @@ export const PASTAS_FORA = Object.freeze(['node_modules', 'dist', 'build', 'targ
 /** Pastas da RAIZ que ficam fora só na cópia da própria Yui (o `projetos.json` diz quais projetos são "yui"). */
 export const PASTAS_DA_RAIZ_DA_YUI = Object.freeze(['secrets', 'database', 'logs', 'sources', '.claude']);
 
-const EXTENSOES_DE_SEGREDO = new Set(['.pem', '.key', '.pfx', '.p12', '.dpapi', '.keystore', '.jks']);
+const EXTENSOES_DE_SEGREDO = new Set(['.pem', '.key', '.pfx', '.p12', '.dpapi', '.keystore', '.jks', '.ovpn']);
+// parecer da Liz (30/11/2026): negação por padrão para o sensível. Backups, dumps e compactados (podem guardar banco, histórico ou segredo) e certificados.
+const EXTENSOES_DE_BACKUP = new Set(['.bak', '.backup', '.old', '.dump', '.sql', '.sqlite', '.db', '.zip', '.7z', '.rar', '.tar', '.gz', '.tgz']);
+const EXTENSOES_DE_CERTIFICADO = new Set(['.crt', '.cer', '.der', '.p7b']);
+/** Pastas de credencial de ferramenta: fora em QUALQUER nível (e o arquivo dentro delas nunca é lido nem editado). */
+export const PASTAS_SENSIVEIS = Object.freeze(['.aws', '.azure', '.kube', '.ssh']);
+const NOMES_SENSIVEIS_EXATOS = new Set(['.git-credentials', '.pypirc', '.dockercfg', 'google-services.json']);
 const VIDEO_E_AUDIO = new Set(['.mp4', '.mkv', '.avi', '.mov', '.webm', '.wmv', '.flv', '.m4v', '.mpg', '.mpeg', '.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac', '.opus', '.wma', '.aiff']);
 const IMAGENS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tif', '.tiff', '.webp', '.psd', '.tga', '.exr', '.hdr', '.ico', '.svgz']);
 
@@ -32,6 +38,15 @@ export function ehNomeSensivel(rel) {
   if (nome.startsWith('credentials')) return true;
   if (nome.includes('token') || nome.includes('secret')) return true;
   if (/^id_(rsa|dsa|ecdsa|ed25519)/.test(nome) || nome === '.npmrc' || nome === '.netrc') return true;
+  if (NOMES_SENSIVEIS_EXATOS.has(nome) || PASTAS_SENSIVEIS.includes(nome)) return true;
+  if (/.credentials.json$/.test(nome) || /^service-account.*.json$/.test(nome) || /^firebase-adminsdk.*.json$/.test(nome)) return true;
+  const ext = extensao(nome);
+  if (EXTENSOES_DE_BACKUP.has(ext) || EXTENSOES_DE_CERTIFICADO.has(ext)) return true;
+  // o CAMINHO também conta: qualquer arquivo dentro de .aws, .azure, .kube ou .ssh, e .docker/config.json
+  const partes = normalizar(rel).split('/');
+  const pastas = partes.slice(0, -1).map((p) => p.toLowerCase());
+  if (pastas.some((p) => PASTAS_SENSIVEIS.includes(p))) return true;
+  if (nome === 'config.json' && pastas[pastas.length - 1] === '.docker') return true;
   return false;
 }
 

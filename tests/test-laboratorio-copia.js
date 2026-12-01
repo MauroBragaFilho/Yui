@@ -184,7 +184,7 @@ await test('CRLF fica CRLF byte a byte (cópia e base do git)', () => {
 await test('o manifesto: contagens e hash da lista, sem segredo e sem caminho do PC', () => {
   const texto = fs.readFileSync(path.join(r.pasta, 'lab-manifesto.json'), 'utf8');
   const m = JSON.parse(texto);
-  assert.deepEqual(Object.keys(m).sort(), ['arquivosCopiados', 'data', 'excluidosPorRegra', 'excluidosPorSegredo', 'hashDaLista', 'projeto', 'titulo', 'versao']);
+  assert.deepEqual(Object.keys(m).sort(), ['arquivosCopiados', 'data', 'excluidosPorRegra', 'excluidosPorSegredo', 'foraTotal', 'hashDaLista', 'origemCommit', 'projeto', 'titulo', 'versao']);
   assert.equal(m.projeto, 'lab-a');
   assert.equal(m.data, '2026-11-30T15:00:00.000Z');
   const lista = lerArvore(r.pasta).filter((f) => f !== 'lab-manifesto.json');
@@ -289,6 +289,25 @@ await test('linha de comando (principal, --destino-local): resumo, manifesto, re
   assert.ok(!fs.existsSync(path.join(tmp, 'saida-so', 'cli-a')));
   await assert.rejects(C.principal(['--destino-local', path.join(tmp, 'x'), '--config', config, '--projeto', 'nao-existe'], { escrever: () => {} }), /desconhecido/);
   await assert.rejects(C.principal([], { escrever: () => {} }), /--destino-local/);
+});
+
+await test('parecer da Liz: credenciais de ferramenta, backups, dumps, compactados e certificados ficam de fora; o manifesto leva o commit da origem', () => {
+  const fora = ['.git-credentials', '.pypirc', '.dockercfg', '.docker/config.json', 'a/b.ovpn', 'x.credentials.json', 'service-account-prod.json', 'firebase-adminsdk-abc.json', 'google-services.json',
+    '.aws/config', 'x/.azure/a.txt', '.kube/config', '.ssh/known_hosts', 'a.bak', 'a.backup', 'a.old', 'a.dump', 'a.sql', 'a.sqlite', 'a.db', 'a.zip', 'a.7z', 'a.rar', 'a.tar', 'a.gz', 'a.tgz',
+    'a.crt', 'a.cer', 'a.der', 'a.p7b', 'A.SQL', 'docs/dump.Sql'];
+  for (const n of fora) assert.equal(E.ehNomeSensivel(n), true, n);
+  for (const n of ['docker/config.json', 'src/config.json', 'sqlite.md', 'old.js', 'backup.md', 'src/ssh.js', 'aws.md']) assert.equal(E.ehNomeSensivel(n), false, n);
+  const o = criarProjetoDeMentira('proj-liz');
+  for (const n of ['dump.sql', 'banco.sqlite', 'pacote.zip', '.aws/credentials-x', 'cert.crt', 'x.credentials.json']) { fs.mkdirSync(path.dirname(path.join(o, n)), { recursive: true }); fs.writeFileSync(path.join(o, n), 'dados\n'); }
+  gitOk(o, 'add', '-A', '-f'); gitOk(o, 'commit', '-q', '-m', 'extras', '--no-verify');
+  const head = gitOk(o, 'rev-parse', 'HEAD').trim();
+  const rr = C.copiarProjeto({ nome: 'lab-liz', caminho: o, tipo: 'padrao' }, path.join(tmp, 'destino-liz'), { agora });
+  const arv = lerArvore(rr.pasta);
+  for (const n of ['dump.sql', 'banco.sqlite', 'pacote.zip', 'cert.crt', 'x.credentials.json']) assert.ok(!arv.includes(n), n);
+  assert.ok(!arv.some((n) => n.startsWith('.aws/')));
+  assert.equal(rr.manifesto.origemCommit, head);
+  assert.equal(rr.manifesto.foraTotal, rr.foraPorRegra.length + rr.foraPorSegredo.length);
+  assert.match(C.textoDoResumoFinal(rr), /^Laboratório atualizado: \d+ arquivos de lab-liz; \d+ ficaram de fora por segurança \(veja o relatório\)\.$/);
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });

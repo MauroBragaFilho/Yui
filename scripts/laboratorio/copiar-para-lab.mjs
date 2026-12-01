@@ -5,10 +5,11 @@
 //  1. a lista de arquivos vem de `git ls-files -co --exclude-standard` (respeita o .gitignore);
 //  2. exclusões fixas por cima (src/core/laboratorio/exclusoes.js): .env*, *.pem, *.key, *.pfx, *.p12, credentials*, *token*, *secret*, *.dpapi, node_modules, dist, build, target,
 //     .gradle, vídeo e áudio, imagem acima de 2 MB, qualquer arquivo acima de 5 MB; na Yui também secrets/, database/, logs/, sources/ e .claude/ da raiz;
-//  3. a busca de segredos (os padrões de src/core/desktop/segredos.js) em cada arquivo de texto: com segredo, o arquivo FICA FORA e entra no relatório (nome e tipo, nunca o valor);
+//  3. a busca de segredos (os padrões de src/core/desktop/segredos.js) em cada arquivo de texto: com segredo, o arquivo FICA FORA e entra no relatório (nome e tipo, nunca o valor).
+//     Depois de montada, a cópia é VARRIDA DE NOVO (o que foi de fato exportado, parecer da Liz de 30/11/2026): o que ainda tiver segredo sai da cópia. Dúvida = fora;
 //  4. o .git do projeto NÃO vai (o histórico pode ter segredo antigo e o remoto tem credencial): a cópia ganha um git NOVO com um commit "base do laboratório <data>",
 //     para as propostas da Yui serem o diff contra essa base;
-//  5. um lab-manifesto.json dentro da cópia (data, projeto, contagens, hash da lista; sem segredo e sem caminho do PC).
+//  5. um lab-manifesto.json dentro da cópia (data, projeto, contagens, hash da lista, o commit HEAD do projeto ORIGINAL no momento da cópia; sem segredo e sem caminho do PC).
 //
 // Uso:
 //   node scripts/laboratorio/copiar-para-lab.mjs --destino-local <pasta> [--projeto <nome>]... [--tar] [--config <arquivo>]
@@ -64,6 +65,22 @@ export function listarArquivosDoProjeto(origem) {
 }
 
 const ehTexto = (buf) => !buf.subarray(0, 8000).includes(0);
+/** Todos os arquivos (caminho relativo com "/") de uma pasta, sem entrar no .git. */
+function arquivosDaCopia(pasta, rel = '') {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(pasta, ...rel.split('/').filter(Boolean)), { withFileTypes: true })) {
+    if (e.name === '.git' && !rel) continue;
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) out.push(...arquivosDaCopia(pasta, r));
+    else out.push(r);
+  }
+  return out;
+}
+/** O commit HEAD do projeto original (hash não é segredo); '' se não houver. */
+function commitDeOrigem(origem) {
+  const r = git(origem, 'rev-parse', 'HEAD');
+  return r.ok && /^[0-9a-f]{40}$/.test(r.saida.trim()) ? r.saida.trim() : '';
+}
 const dentro = (pai, filho) => { const r = path.relative(pai, filho); return r !== '' && !r.startsWith('..') && !path.isAbsolute(r); };
 const somar = (obj, k) => { obj[k] = (obj[k] ?? 0) + 1; };
 
@@ -112,6 +129,18 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date() } = {})
     copiados.push(rel);
   }
 
+  // a varredura final, sobre o que FOI para a cópia: segredo que escapou da primeira passada (ou arquivo que mudou) sai da cópia
+  for (const rel of arquivosDaCopia(destino)) {
+    const completo = path.join(destino, ...rel.split('/'));
+    const buf = fs.readFileSync(completo);
+    if (!ehTexto(buf) || buf.length > LER_PARA_BUSCAR_ATE) continue;
+    const { ocultos } = ocultarSegredos(buf.toString('utf8'));
+    if (!ocultos.length) continue;
+    fs.rmSync(completo, { force: true });
+    const i = copiados.indexOf(rel);
+    if (i >= 0) copiados.splice(i, 1);
+    foraPorSegredo.push({ arquivo: rel, tipos: ocultos.map((o) => o.tipo), etapa: 'varredura-final' });
+  }
   copiados.sort();
   const manifesto = {
     versao: 1,
@@ -121,6 +150,8 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date() } = {})
     arquivosCopiados: copiados.length,
     excluidosPorRegra: { total: foraPorRegra.length, porMotivo: porRegra },
     excluidosPorSegredo: foraPorSegredo.length,
+    foraTotal: foraPorRegra.length + foraPorSegredo.length,
+    origemCommit: commitDeOrigem(origem),
     hashDaLista: crypto.createHash('sha256').update(copiados.join('\n')).digest('hex'),
   };
   fs.writeFileSync(path.join(destino, MANIFESTO), `${JSON.stringify(manifesto, null, 2)}\n`);
@@ -151,6 +182,12 @@ export function resumoDoProjeto(r) {
   const m = r.manifesto;
   const motivos = Object.entries(m.excluidosPorRegra.porMotivo).map(([k, v]) => `${k}=${v}`).join(', ');
   return `${r.nome}: ${m.arquivosCopiados} copiados, ${m.excluidosPorRegra.total} excluídos por regra${motivos ? ` (${motivos})` : ''}, ${m.excluidosPorSegredo} excluídos por segredo`;
+}
+
+/** A frase do fim do envio (a mesma que o servidor manda na DM do dono quando vê a cópia nova). */
+export function textoDoResumoFinal(r) {
+  const m = r.manifesto;
+  return `Laboratório atualizado: ${m.arquivosCopiados} arquivos de ${r.nome}; ${m.foraTotal ?? (m.excluidosPorRegra.total + m.excluidosPorSegredo)} ficaram de fora por segurança (veja o relatório).`;
 }
 
 /** O relatório que fica NO PC, ao lado da cópia (nunca vai para o notebook): quais arquivos saíram e por quê. Nunca o valor de um segredo. */
@@ -267,7 +304,11 @@ export async function principal(argv, { escrever = (t) => console.log(t) } = {})
         escrever(`  ATENÇÃO: ${r.foraPorSegredo.length} arquivo(s) ficaram fora por segredo${o.enviar ? '' : ` (veja ${p.nome}.relatorio.json na pasta de destino)`}:`);
         for (const s of r.foraPorSegredo.slice(0, 20)) escrever(`    ${s.arquivo} [${[...new Set(s.tipos)].join(', ')}]`);
       }
-      if (!o.enviar) gravarRelatorio(r, raiz);
+      // o relatório fica NO PC (nunca vai ao notebook): ao lado da cópia (--destino-local) ou em logs/lab-relatorios (--enviar; a pasta logs/ não vai ao git)
+      const pastaDoRelatorio = o.enviar ? path.join(AQUI, '..', '..', 'logs', 'lab-relatorios') : raiz;
+      fs.mkdirSync(pastaDoRelatorio, { recursive: true });
+      const relatorio = gravarRelatorio(r, pastaDoRelatorio);
+      if (o.enviar) escrever(`  relatório das exclusões: ${relatorio}`);
       if (o.tar || o.enviar) {
         const tar = empacotar(raiz, p.nome);
         escrever(`  empacotado: ${path.basename(tar)} (${Math.round(fs.statSync(tar).size / 1024)} KB)`);
@@ -279,6 +320,8 @@ export async function principal(argv, { escrever = (t) => console.log(t) } = {})
           } else {
             enviarParaOLab(raiz, p.nome, { host: o.host, ...(o.chave ? { chave: o.chave } : {}) });
             escrever(`  enviado e desempacotado em ${RAIZ_REMOTA}\\${p.nome}`);
+            // o resumo das exclusões segue DENTRO do lab-manifesto.json da cópia: o servidor o lê e avisa o dono na DM (src/core/laboratorio/ciclo.js)
+            escrever(textoDoResumoFinal(r));
           }
         }
       }
