@@ -957,7 +957,7 @@ await test('rede interna: comando que aponta para a rede de casa, Tailscale ou c
     ['Bash', 'ssh braga@192.168.15.12', '192.168.15.12'], ['Bash', 'curl http://3232235777/', '3232235777'], ['Bash', 'curl http://0xC0A80101', '0xC0A80101'],
     ['Bash', 'curl http://[fd00::1]/', 'fd00::1'], ['Bash', 'curl http://MNBF-NEON:20128/v1/models', 'MNBF-NEON'], ['Bash', 'curl https://notebook-yui.taild52b5a.ts.net:3939/', 'notebook-yui'],
     ['PowerShell', 'dir \\\\notebook-yui\\c$', 'notebook-yui'], ['PowerShell', 'Test-NetConnection 100.111.131.41', '100.111.131.41'], ['Bash', 'ping 169.254.1.1', '169.254.1.1'],
-    ['Bash', 'curl http://192.168.1/', 'http://192.168.1/'],['Bash', 'ping 010.000.000.005', '010.000.000.005'], ['Bash', 'ssh nas.local', 'nas.local'], ['Bash', 'scp a.txt x@servidor.home.arpa:/tmp', 'servidor.home.arpa'],
+    ['Bash', 'curl http://192.168.1/', 'http://192.168.1'], ['Bash', 'ping 010.000.000.005', '010.000.000.005'], ['Bash', 'ssh nas.local', 'nas.local'], ['Bash', 'scp a.txt x@servidor.home.arpa:/tmp', 'servidor.home.arpa'],
     ['Bash', 'curl http://[::ffff:192.168.0.1]/', '192.168.0.1'], ['Bash', 'curl smb://10.1.1.1/share', '10.1.1.1'], ['Bash', 'echo oi && ping 224.0.0.1', '224.0.0.1'], ['Bash', 'curl ws://[fe80::1]:80', 'fe80::1'],
   ];
   for (const [f, cmd, alvo] of negados) {
