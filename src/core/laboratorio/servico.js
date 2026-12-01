@@ -105,7 +105,7 @@ function dentro(pai, filho, { igual = false } = {}) {
 const existe = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 
 /** A raiz real do laboratório e a pasta REAL do projeto (nunca um link para fora). */
-function baseDoProjeto(env, projeto) {
+export function baseDoProjeto(env, projeto) {
   if (typeof projeto !== 'string' || !NOME_DE_PROJETO.test(projeto)) throw falha('Projeto inválido. Chame a listagem sem argumentos para ver os projetos do laboratório.');
   let raizReal;
   try { raizReal = fs.realpathSync.native(raizDoLab(env)); } catch { throw falha('O laboratório não está disponível.'); }

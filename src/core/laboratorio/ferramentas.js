@@ -4,6 +4,7 @@
 // o modo somente leitura as nega). Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
 import { audit } from '../audit.js';
 import { criarLaboratorio, labDisponivel, raizDoLab, pastaDasPropostas } from './servico.js';
+import { criarClienteWorker, modoDoLab } from './clienteWorker.js';
 
 const DESC_LAB = 'Roda na Yui (no servidor), na CÓPIA dos projetos do dono (o laboratório): editar aqui NUNCA muda o projeto real. ';
 const falha = (m) => Object.assign(new Error(m), { expor: true });
@@ -11,8 +12,10 @@ const falha = (m) => Object.assign(new Error(m), { expor: true });
 /** Um serviço por processo e por pasta (a fila que serializa editar e proposta precisa ser a mesma entre os pedidos). */
 const servicos = new Map();
 export function laboratorioDoProcesso(env = process.env) {
-  const chave = `${raizDoLab(env)}|${pastaDasPropostas(env)}`;
-  if (!servicos.has(chave)) servicos.set(chave, criarLaboratorio({ env }));
+  // YUI_LAB_MODO=worker: tudo pela fila do worker (conta YuiLab); sem isso, ou com `local`, o serviço local de sempre
+  const modo = modoDoLab(env);
+  const chave = `${modo}|${raizDoLab(env)}|${pastaDasPropostas(env)}`;
+  if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env }) : criarLaboratorio({ env }));
   return servicos.get(chave);
 }
 /** Só para teste. */
@@ -102,7 +105,7 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
       props: { projeto: NOME, titulo: { type: 'string', maxLength: 120, description: 'título curto do achado' }, detalhe: { type: 'string', maxLength: 1000, description: 'onde está (arquivo e linha) e o que fazer' } },
       async executar({ projeto, titulo, detalhe }, ctx) {
         let r;
-        try { r = lab().anotar(projeto, { titulo, detalhe }); } catch (err) {
+        try { r = await lab().anotar(projeto, { titulo, detalhe }); } catch (err) {
           auditar('lab.anotar', ctx, { projeto: limpo(projeto, 41), resultado: 'recusada' });
           throw err instanceof Error && err.expor ? err : falha('Não consegui anotar a pendência agora.');
         }

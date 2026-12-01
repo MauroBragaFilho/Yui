@@ -1,0 +1,438 @@
+// Laboratório da Yui, YuiLab Worker: a lógica do processo que roda numa conta Windows SEM privilégio (YuiLab) e atende o YuiBot por uma fila de arquivos (fila.js).
+//
+// O worker NÃO lê o `.env` da Yui, a database nem os segredos: tudo vem de um arquivo de configuração (config.json) e do arquivo do segredo da fila.
+// Executa uma LISTA FECHADA de operações, com o mesmo núcleo do servico.js (caminho estrito, realpath, links nunca seguidos, exclusões):
+//   projetos, listar, ler, buscar, editar, prepararProposta (add -A, diff, base, reset -q), voltarABase (reset --hard + clean) e estado.
+// Nenhuma operação executa comando arbitrário; o único programa executado é o git portátil, pela função travada (gitTravado.js), com:
+//  - cwd = a pasta `vazio` (conferida VAZIA antes de cada operação) e ambiente montado do zero (SystemRoot, PATH só com System32, TEMP/TMP = tmp, HOME neutro, GIT_* travados);
+//  - --git-dir e --work-tree explícitos, da cópia validada (nunca um caminho que veio do pedido);
+//  - ANTES de cada operação: a pasta do git tem EXATAMENTE os arquivos do manifesto, cada um com o SHA-256 certo e nenhum link; o `.git` da cópia é PASTA (não "gitdir:", não link) e o realpath
+//    dele fica dentro da cópia; depois do primeiro comando, `rev-parse --absolute-git-dir` bate com o esperado. Qualquer falha = laboratório indisponível, sem rodar o git.
+// Falhas e recuperação: `editar` grava em <arquivo>.yui-tmp-<aleatório> e troca com rename (o original nunca fica pela metade); um diário em estado\diario\<projeto>.json marca editar,
+// prepararProposta e voltarABase em andamento: se sobrar, na inicialização vira "interrompida" e o estado anterior é recuperado (reset -q mantendo as edições; limpar temporários; refazer o voltarABase).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { criarVerificadorDeAcl } from './acl.js';
+import * as F from './fila.js';
+import { gitDoLaboratorio } from './gitTravado.js';
+import { baseDoProjeto, criarLaboratorio, NOME_DE_PROJETO, projetosDoLaboratorio, SUFIXO_TEMPORARIO } from './servico.js';
+
+export const MENSAGEM_INDISPONIVEL = 'O laboratório está indisponível no momento.';
+export const MENSAGEM_ERRO_GENERICO = 'Não consegui executar essa operação no laboratório agora.';
+const IDADE_DOS_REIVINDICADOS_MS = 60 * 60_000;
+const MAX_LOG_BYTES = 1024 * 1024;
+const falha = (m) => Object.assign(new Error(m), { expor: true });
+const minusculo = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+const mesmoCaminho = (a, b) => minusculo(path.resolve(a)) === minusculo(path.resolve(b));
+
+// ───────────────────────── configuração ─────────────────────────
+
+/**
+ * Lê e confere o config.json do worker (e do cliente). Campos: raiz, fila, segredo, estado, vazio, tmp, git { exe, manifesto, raiz? }, sids { sistema, administradores, worker }.
+ * `git.manifesto`: { "mingw64/bin/git.exe": sha256, ... } (caminhos relativos à raiz do git; padrão: duas pastas acima da pasta do git.exe).
+ */
+export function lerConfiguracao(caminho) {
+  const c = JSON.parse(fs.readFileSync(caminho, 'utf8'));
+  return normalizarConfiguracao(c);
+}
+export function normalizarConfiguracao(c) {
+  const erro = (m) => { throw new Error(`Configuração do worker inválida: ${m}`); };
+  if (!c || typeof c !== 'object') erro('não é um objeto');
+  const abs = (k, v) => { if (typeof v !== 'string' || !path.isAbsolute(v)) erro(`${k} precisa ser um caminho absoluto`); return path.resolve(v); };
+  const out = { raiz: abs('raiz', c.raiz), fila: abs('fila', c.fila), segredo: abs('segredo', c.segredo), estado: abs('estado', c.estado), vazio: abs('vazio', c.vazio), tmp: abs('tmp', c.tmp) };
+  if (!c.git || typeof c.git !== 'object') erro('falta git');
+  const exe = abs('git.exe', c.git.exe);
+  const raizGit = c.git.raiz ? abs('git.raiz', c.git.raiz) : path.resolve(path.dirname(exe), '..', '..');
+  const manifesto = {};
+  if (!c.git.manifesto || typeof c.git.manifesto !== 'object' || !Object.keys(c.git.manifesto).length) erro('falta git.manifesto');
+  for (const [rel, sha] of Object.entries(c.git.manifesto)) {
+    if (typeof rel !== 'string' || !rel || path.isAbsolute(rel) || rel.split(/[\\/]/).includes('..')) erro(`caminho do manifesto inválido: ${String(rel).slice(0, 60)}`);
+    if (typeof sha !== 'string' || !/^[0-9a-fA-F]{64}$/.test(sha)) erro(`sha256 inválido no manifesto: ${rel}`);
+    manifesto[rel.replace(/\\/g, '/')] = sha.toLowerCase();
+  }
+  out.git = { exe, raiz: raizGit, manifesto };
+  const s = c.sids ?? {};
+  for (const k of ['sistema', 'administradores', 'worker']) if (typeof s[k] !== 'string' || !s[k].trim()) erro(`falta sids.${k}`);
+  out.sids = { sistema: s.sistema.trim(), administradores: s.administradores.trim(), worker: s.worker.trim() };
+  out.intervaloMs = Number.isInteger(c.intervaloMs) && c.intervaloMs >= 20 && c.intervaloMs <= 10_000 ? c.intervaloMs : 250;
+  return out;
+}
+
+export const pastasDaFila = (config) => ({ fila: config.fila, pedidos: path.join(config.fila, 'pedidos'), respostas: path.join(config.fila, 'respostas') });
+
+// ───────────────────────── o git do worker (confere tudo antes de CADA operação) ─────────────────────────
+
+/** Confere a instalação do git: só os arquivos do manifesto, cada um com o hash certo, nenhum link. @returns {string|null} o motivo, ou null */
+export function conferirInstalacaoDoGit(git) {
+  const porPasta = new Map();
+  for (const [rel, sha] of Object.entries(git.manifesto)) {
+    const p = path.resolve(git.raiz, rel);
+    const dir = path.dirname(p);
+    if (!porPasta.has(dir)) porPasta.set(dir, new Map());
+    porPasta.get(dir).set(path.basename(p).toLowerCase(), { p, sha });
+  }
+  if (![...porPasta.values()].some((m) => [...m.values()].some((x) => mesmoCaminho(x.p, git.exe)))) return 'o git.exe da configuração não está no manifesto';
+  for (const [dir, arquivos] of porPasta) {
+    const relDir = path.relative(git.raiz, dir);
+    if (relDir.startsWith('..') || path.isAbsolute(relDir)) return 'pasta do manifesto fora da raiz do git';
+    let atual = git.raiz;
+    for (const parte of ['', ...relDir.split(path.sep).filter(Boolean)]) {
+      atual = parte ? path.join(atual, parte) : atual;
+      let st;
+      try { st = fs.lstatSync(atual); } catch { return `pasta do git ausente: ${atual}`; }
+      if (st.isSymbolicLink() || !st.isDirectory()) return `pasta do git é link ou não é pasta: ${atual}`;
+    }
+    let nomes;
+    try { nomes = fs.readdirSync(dir).map((n) => n.toLowerCase()).sort(); } catch { return `não consegui listar a pasta do git: ${dir}`; }
+    const esperados = [...arquivos.keys()].sort();
+    if (nomes.length !== esperados.length || nomes.some((n, i) => n !== esperados[i])) return `a pasta do git não tem exatamente os arquivos do manifesto (${dir})`;
+    for (const { p, sha } of arquivos.values()) {
+      try {
+        const st = fs.lstatSync(p);
+        if (st.isSymbolicLink() || !st.isFile()) return `arquivo do git é link ou não é arquivo: ${path.basename(p)}`;
+        if (crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex') !== sha) return `hash do ${path.basename(p)} não confere com o manifesto`;
+      } catch { return `não consegui conferir o ${path.basename(p)}`; }
+    }
+  }
+  return null;
+}
+
+/** A pasta `vazio` existe, não é link e está VAZIA. @returns {string|null} */
+export function conferirPastaVazia(vazio) {
+  let st;
+  try { st = fs.lstatSync(vazio); } catch { return 'a pasta vazio não existe'; }
+  if (st.isSymbolicLink() || !st.isDirectory()) return 'a pasta vazio é link ou não é pasta';
+  try { if (fs.readdirSync(vazio).length) return 'a pasta vazio não está vazia'; } catch { return 'não consegui ler a pasta vazio'; }
+  return null;
+}
+
+/** O `.git` da cópia: PASTA (nem arquivo "gitdir:", nem link) com o realpath dentro da cópia. @returns {string|null} */
+export function conferirGitDaCopia(base) {
+  const g = path.join(base, '.git');
+  let st;
+  try { st = fs.lstatSync(g); } catch { return 'a cópia não tem .git'; }
+  if (st.isSymbolicLink()) return 'o .git da cópia é um link';
+  if (!st.isDirectory()) return 'o .git da cópia não é uma pasta (arquivo "gitdir:"?)';
+  try {
+    const real = fs.realpathSync.native(g);
+    if (!F.dentroDe(fs.realpathSync.native(base), real) || minusculo(real) === minusculo(fs.realpathSync.native(base))) return 'o .git da cópia sai da cópia';
+  } catch { return 'não consegui resolver o .git da cópia'; }
+  return null;
+}
+
+// ───────────────────────── o worker ─────────────────────────
+
+/**
+ * @param {object} o
+ * @param {object} o.config  já normalizado (lerConfiguracao)
+ * @param {(pasta: string) => Promise<string>} [o.lerSddl]  (testes) a leitura da ACL
+ * @param {() => Date} [o.agora]
+ * @param {(nivel: string, evento: string, dados?: object) => void} [o.log]
+ */
+export function criarWorker({ config, lerSddl = null, agora = () => new Date(), log = null }) {
+  const { pedidos, respostas, fila } = pastasDaFila(config);
+  const reivindicados = path.join(config.estado, 'reivindicados');
+  const diarioDir = path.join(config.estado, 'diario');
+  const gitHome = path.join(config.estado, 'git-home');
+  const arquivoInterrompidas = path.join(config.estado, 'interrompidas.json');
+  const arquivoLog = path.join(config.estado, 'worker.log');
+  const iniciadoEm = agora().toISOString();
+  const segredo = F.lerSegredo(config.segredo);
+  const registro = F.criarRegistroDeIds(path.join(config.estado, 'ids-usados.json'), { agora: () => agora().getTime() });
+  const verificadorDeAcl = criarVerificadorDeAcl({ pastas: { pedidos, respostas }, sids: config.sids, lerSddl, agora: () => agora().getTime(), tmp: config.tmp });
+  const envDoLab = { YUI_LAB: 'ativo', YUI_LAB_RAIZ: config.raiz, DATABASE_DIR: config.estado };
+  let indisponivelAtual = null;
+  let parado = false;
+  let timer = null;
+  let emVarredura = false;
+  let vistos = new Set();
+  const nomesEstranhosLogados = new Set();
+  let ultimaLimpeza = 0;
+
+  // ── log (arquivo no estado; nunca o conteúdo dos pedidos) ──
+  function registrar(nivel, evento, dados = {}) {
+    try {
+      if (typeof log === 'function') { log(nivel, evento, dados); return; }
+      try { if (fs.statSync(arquivoLog).size > MAX_LOG_BYTES) fs.renameSync(arquivoLog, `${arquivoLog}.1`); } catch { /* ainda não existe */ }
+      fs.appendFileSync(arquivoLog, `${JSON.stringify({ ts: agora().toISOString(), nivel, evento, ...dados })}\n`);
+    } catch { /* o log nunca derruba o worker */ }
+  }
+
+  // ── o git ──
+  const primeiraDaOperacao = new Set();
+  function indisponivel(motivo) {
+    registrar('erro', 'indisponivel', { motivo });
+    return Object.assign(new Error(MENSAGEM_INDISPONIVEL), { expor: true, indisponivel: true });
+  }
+  async function git(base, args, o = {}) {
+    const m = conferirInstalacaoDoGit(config.git) ?? conferirPastaVazia(config.vazio);
+    if (m) throw indisponivel(m);
+    let raizReal;
+    try { raizReal = fs.realpathSync.native(config.raiz); } catch { throw indisponivel('a raiz do laboratório não existe'); }
+    if (!mesmoCaminho(path.dirname(base), raizReal)) throw indisponivel('a cópia não está diretamente na raiz do laboratório');
+    const g = conferirGitDaCopia(base);
+    if (g) throw indisponivel(g);
+    const gitDir = path.join(base, '.git');
+    const comum = { cwd: config.vazio, gitDir, workTree: base, programa: config.git.exe, isolado: { tmp: config.tmp, home: gitHome }, timeoutMs: o.timeoutMs ?? 60_000 };
+    const r = await gitDoLaboratorio(args, comum);
+    if (r.naoEncontrado) throw indisponivel('git não encontrado');
+    if (!primeiraDaOperacao.has(base)) {
+      primeiraDaOperacao.add(base);
+      const d = await gitDoLaboratorio(['rev-parse', '--absolute-git-dir'], comum);
+      if (!d.ok || !mesmoCaminho(d.saida.trim(), gitDir)) throw indisponivel('o git não está usando o .git esperado da cópia');
+    }
+    return r;
+  }
+  const lab = criarLaboratorio({
+    env: envDoLab, git,
+    propostas: { abertas: () => [], criar() { throw new Error('o worker não registra propostas'); } },
+  });
+
+  function verificarGit() { return conferirInstalacaoDoGit(config.git) ?? conferirPastaVazia(config.vazio); }
+
+  // ── interrompidas ──
+  function lerInterrompidas() { try { const l = JSON.parse(fs.readFileSync(arquivoInterrompidas, 'utf8')); return Array.isArray(l) ? l : []; } catch { return []; } }
+  function anotarInterrompida(item) {
+    const l = lerInterrompidas();
+    l.push(item);
+    while (l.length > 100) l.shift();
+    const tmp = `${arquivoInterrompidas}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(l));
+    fs.renameSync(tmp, arquivoInterrompidas);
+  }
+
+  // ── diário ──
+  const arquivoDoDiario = (projeto) => path.join(diarioDir, `${projeto}.json`);
+  function abrirDiario(projeto, op, id) {
+    if (typeof projeto !== 'string' || !NOME_DE_PROJETO.test(projeto)) throw falha('Projeto inválido. Chame a listagem sem argumentos para ver os projetos do laboratório.');
+    fs.writeFileSync(arquivoDoDiario(projeto), JSON.stringify({ op, id, inicio: agora().toISOString() }));
+  }
+  function fecharDiario(projeto) { try { fs.rmSync(arquivoDoDiario(projeto), { force: true }); } catch { /* inofensivo */ } }
+  async function comDiario(projeto, op, id, fn) {
+    abrirDiario(projeto, op, id);
+    primeiraDaOperacao.clear();
+    try { return await fn(); } finally { fecharDiario(projeto); }
+  }
+
+  // ── a política da fila (ACL e links), no começo e antes de cada pedido ──
+  async function ambienteDaFila({ forcar = false } = {}) {
+    for (const p of [fila, pedidos, respostas]) {
+      const m = F.conferirPastaDaFila(p);
+      if (m) return { ok: false, motivos: [m] };
+    }
+    return verificadorDeAcl.verificar({ forcar });
+  }
+  function marcarDisponibilidade(r) {
+    if (!r.ok) {
+      const chave = r.motivos.join('|');
+      if (indisponivelAtual !== chave) registrar('erro', 'laboratorio-indisponivel', { motivos: r.motivos });
+      indisponivelAtual = chave;
+    } else if (indisponivelAtual) { registrar('info', 'laboratorio-disponivel'); indisponivelAtual = null; }
+    return r.ok;
+  }
+
+  // ── as operações ──
+  async function executar(op, args, id) {
+    switch (op) {
+      case 'projetos': return { nomes: projetosDoLaboratorio(envDoLab) };
+      case 'listar': return { texto: await lab.listar(args.projeto, args.caminho ?? '') };
+      case 'ler': return { texto: await lab.ler(args.projeto, args.caminho, { offset: args.offset, limite: args.limite }) };
+      case 'buscar': return { texto: await lab.buscar(args.projeto, args.padrao, { incluir: args.incluir }) };
+      case 'editar': return comDiario(args.projeto, 'editar', id, async () => {
+        const r = await lab.editar(args.projeto, args.caminho, { old_string: args.old_string, new_string: args.new_string, conteudo: args.conteudo });
+        return { texto: r.texto, rel: r.rel, criou: r.criou };
+      });
+      case 'prepararProposta': return comDiario(args.projeto, 'prepararProposta', id, () => lab.prepararProposta(args.projeto, { maxDiffBytes: args.maxDiffBytes }));
+      case 'voltarABase': return comDiario(args.projeto, 'voltarABase', id, async () => {
+        const r = await lab.voltarABase(args.projeto, { sempre: true });
+        return { suja: r.suja, restaurada: r.restaurada };
+      });
+      case 'estado': return estado();
+      default: throw new Error('operação desconhecida');
+    }
+  }
+
+  /** O estado: operações interrompidas e a saúde do git e da ACL. */
+  async function estado() {
+    const acl = await ambienteDaFila();
+    const motivoGit = verificarGit();
+    const mem = process.memoryUsage();
+    return {
+      disponivel: acl.ok && !motivoGit,
+      interrompidas: lerInterrompidas().map((i) => Object.fromEntries(Object.entries(i).map(([k, v]) => [k, String(v).slice(0, 300)]))),
+      git: motivoGit ? { ok: false, motivo: motivoGit.slice(0, 300) } : { ok: true },
+      acl: { ok: acl.ok, motivos: acl.motivos.map((m) => String(m).slice(0, 300)).slice(0, 20) },
+      memoria: { rss: mem.rss, heapUsed: mem.heapUsed },
+      iniciadoEm,
+    };
+  }
+
+  function responder({ id, nonce, ok, resultado, erro }) {
+    let corpo = JSON.stringify(F.montarResposta({ id, nonce, ok, resultado, erro, segredo, agora }));
+    if (Buffer.byteLength(corpo) > F.MAX_RESPOSTA_BYTES) {
+      corpo = JSON.stringify(F.montarResposta({ id, nonce, ok: false, erro: { mensagem: 'A resposta ficou grande demais.', expor: true }, segredo, agora }));
+    }
+    try { F.publicarArquivo(respostas, `${id}.json`, corpo); } catch (err) {
+      registrar('erro', 'resposta-nao-gravada', { id, codigo: String(err?.code ?? '').slice(0, 20) });
+    }
+  }
+
+  /**
+   * Processa UM arquivo de `pedidos`. Devolve o que aconteceu: 'ok' | 'erro-da-operacao' | 'recusado' | 'repetido' | 'ignorado' | 'indisponivel'.
+   * Nunca lança.
+   */
+  async function processarArquivo(nome) {
+    try {
+      if (!F.RE_ID.test(nome.slice(0, -5)) || !nome.endsWith('.json')) return 'ignorado';
+      const id = nome.slice(0, -5);
+      const ambiente = await ambienteDaFila();
+      if (!marcarDisponibilidade(ambiente)) return 'indisponivel';
+      // 1) links: nunca lidos
+      let st;
+      try { st = fs.lstatSync(path.join(pedidos, nome)); } catch { return 'ignorado'; }
+      if (st.isSymbolicLink() || !st.isFile()) { registrar('aviso', 'pedido-recusado', { id, motivo: st.isSymbolicLink() ? 'link' : 'nao-arquivo' }); return 'recusado'; }
+      // 2) reivindicação atômica (cobre pedidos simultâneos e duplicados)
+      if (!F.reivindicar(reivindicados, id)) return 'repetido';
+      // 3) o conteúdo é lido UMA vez, para a memória; trocar o arquivo depois não muda nada
+      const lido = F.lerArquivoDaFila(pedidos, nome, F.MAX_PEDIDO_BYTES);
+      if (!lido.ok) { registrar('aviso', 'pedido-recusado', { id, motivo: lido.motivo }); return 'recusado'; }
+      // 4) validação estrita
+      const v = F.validarPedido(lido.buf, { segredo, agora });
+      if (!v.ok) {
+        registrar('aviso', 'pedido-recusado', { id, motivo: v.motivo });
+        if (v.macValido && v.id === id) responder({ id, nonce: nonceDe(lido.buf), ok: false, erro: { mensagem: `Pedido recusado (${v.motivo.split(' ')[0]}).`, expor: true } });
+        return 'recusado';
+      }
+      const p = v.pedido;
+      if (p.id !== id) { registrar('aviso', 'pedido-recusado', { id, motivo: 'id-diferente-do-nome' }); return 'recusado'; }
+      if (!registro.usar(id)) { registrar('aviso', 'pedido-recusado', { id, motivo: 'id-repetido' }); return 'recusado'; }
+      // 5) a operação
+      try {
+        const resultado = await executar(p.op, p.args, id);
+        responder({ id, nonce: p.nonce, ok: true, resultado });
+        return 'ok';
+      } catch (err) {
+        registrar('aviso', 'operacao-falhou', { id, op: p.op, erro: String(err?.message ?? err).slice(0, 200) });
+        responder({ id, nonce: p.nonce, ok: false, erro: { mensagem: err?.expor ? String(err.message).slice(0, 600) : MENSAGEM_ERRO_GENERICO, expor: err?.expor === true } });
+        return 'erro-da-operacao';
+      }
+    } catch (err) {
+      registrar('erro', 'falha-ao-processar', { nome: String(nome).slice(0, 60), erro: String(err?.message ?? err).slice(0, 200) });
+      return 'recusado';
+    }
+  }
+  const nonceDe = (buf) => { try { const n = JSON.parse(buf.toString('utf8')).nonce; return typeof n === 'string' && F.RE_NONCE.test(n) ? n : '0'.repeat(32); } catch { return '0'.repeat(32); } };
+
+  /** Uma varredura de `pedidos`: processa, em ordem, os que ainda não foram vistos. */
+  async function varrer() {
+    if (emVarredura) return [];
+    emVarredura = true;
+    const feitos = [];
+    try {
+      const nomes = F.nomesDeMensagens(pedidos);
+      const novosVistos = new Set();
+      for (const nome of nomes) {
+        novosVistos.add(nome);
+        if (vistos.has(nome)) continue;
+        vistos.add(nome);
+        const r = await processarArquivo(nome);
+        // indisponível (ACL, link ou git): o pedido NÃO conta como visto, para ser tentado de novo quando o ambiente voltar
+        if (r === 'indisponivel') { vistos.delete(nome); novosVistos.delete(nome); break; }
+        feitos.push({ nome, resultado: r });
+      }
+      vistos = novosVistos;
+      for (const n of F.outrosJson(pedidos)) {
+        if (nomesEstranhosLogados.has(n)) continue;
+        if (nomesEstranhosLogados.size > 1000) nomesEstranhosLogados.clear();
+        nomesEstranhosLogados.add(n);
+        registrar('aviso', 'pedido-recusado', { nome: n.slice(0, 60), motivo: 'nome-fora-do-padrao' });
+      }
+      if (agora().getTime() - ultimaLimpeza > 60_000) { ultimaLimpeza = agora().getTime(); limpezaPeriodica(); }
+    } finally { emVarredura = false; }
+    return feitos;
+  }
+
+  function limpezaPeriodica() {
+    F.apagarAntigos(respostas, { idadeMs: F.VALIDADE_DAS_RESPOSTAS_MS, casa: (n) => n.endsWith('.json') || n.endsWith('.tmp'), agora: () => agora().getTime() });
+    F.apagarAntigos(reivindicados, { idadeMs: IDADE_DOS_REIVINDICADOS_MS, agora: () => agora().getTime() });
+  }
+
+  /** Apaga os `.yui-tmp-*` que sobraram (uma edição interrompida), sem seguir link. Devolve quantos. */
+  function limparTemporarios() {
+    let n = 0;
+    let projetos = [];
+    try { projetos = fs.readdirSync(config.raiz, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.isSymbolicLink() && NOME_DE_PROJETO.test(e.name)).map((e) => path.join(config.raiz, e.name)); } catch { return 0; }
+    const pilha = [...projetos];
+    while (pilha.length) {
+      const dir = pilha.pop();
+      let entradas;
+      try { entradas = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+      for (const e of entradas) {
+        if (e.isSymbolicLink()) continue;
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) { if (e.name.toLowerCase() !== '.git' && e.name.toLowerCase() !== 'node_modules') pilha.push(p); continue; }
+        if (e.isFile() && e.name.includes(SUFIXO_TEMPORARIO)) { try { fs.unlinkSync(p); n += 1; } catch { /* inofensivo */ } }
+      }
+    }
+    return n;
+  }
+
+  /** A inicialização: pastas próprias, ACL, temporários, diários que sobraram (viram "interrompidas" e o estado anterior é recuperado) e limpeza. */
+  async function iniciar() {
+    for (const p of [config.estado, reivindicados, diarioDir, gitHome, config.tmp]) { try { fs.mkdirSync(p, { recursive: true }); } catch (err) { registrar('erro', 'pasta-propria', { pasta: p, codigo: String(err?.code ?? '') }); } }
+    try { fs.writeFileSync(path.join(gitHome, 'gitconfig-vazio'), ''); } catch { /* o git reclama sozinho */ }
+    const ambiente = await ambienteDaFila({ forcar: true });
+    marcarDisponibilidade(ambiente);
+    registrar('info', 'iniciado', { acl: ambiente.ok });
+    const temporarios = limparTemporarios();
+    if (temporarios) registrar('info', 'temporarios-apagados', { quantos: temporarios });
+    const recuperadas = await recuperarDiarios();
+    limpezaPeriodica();
+    return { ambiente, temporarios, recuperadas };
+  }
+
+  async function recuperarDiarios() {
+    const feitas = [];
+    let nomes = [];
+    try { nomes = fs.readdirSync(diarioDir).filter((n) => n.endsWith('.json')); } catch { return feitas; }
+    for (const arq of nomes) {
+      const projeto = arq.slice(0, -5);
+      if (!NOME_DE_PROJETO.test(projeto)) continue;
+      let d = null;
+      try { d = JSON.parse(fs.readFileSync(path.join(diarioDir, arq), 'utf8')); } catch { d = null; }
+      const item = { projeto, op: String(d?.op ?? '?').slice(0, 40), id: String(d?.id ?? '?').slice(0, 60), inicio: String(d?.inicio ?? '?').slice(0, 40), acao: '' };
+      primeiraDaOperacao.clear();
+      try {
+        const base = baseDoProjeto(envDoLab, projeto);
+        if (d?.op === 'prepararProposta') { const r = await git(base, ['reset', '-q']); item.acao = r.ok ? 'reset -q (as edições foram mantidas)' : 'reset -q falhou'; if (!r.ok) throw new Error('reset -q falhou'); } else if (d?.op === 'voltarABase') {
+          const r = await lab.voltarABase(projeto, { sempre: true });
+          item.acao = r.restaurada ? 'voltarABase refeito' : 'voltarABase falhou';
+          if (!r.restaurada) throw new Error('voltarABase falhou');
+        } else item.acao = 'temporários limpos';
+        fs.rmSync(path.join(diarioDir, arq), { force: true });
+      } catch (err) {
+        item.acao = `${item.acao || 'recuperação'} não concluída: ${String(err?.message ?? err).slice(0, 120)}`;
+      }
+      registrar('aviso', 'operacao-interrompida', item);
+      anotarInterrompida({ ...item, recuperadaEm: agora().toISOString() });
+      feitas.push(item);
+    }
+    return feitas;
+  }
+
+  /** Liga a varredura periódica. */
+  function comecar() {
+    parado = false;
+    const laco = async () => {
+      if (parado) return;
+      try { await varrer(); } catch (err) { registrar('erro', 'varredura', { erro: String(err?.message ?? err).slice(0, 200) }); }
+      if (!parado) { timer = setTimeout(laco, config.intervaloMs); timer.unref?.(); }
+    };
+    timer = setTimeout(laco, 0);
+    timer.unref?.();
+  }
+  function parar() { parado = true; if (timer) clearTimeout(timer); timer = null; }
+
+  return { iniciar, comecar, parar, varrer, processarArquivo, estado, limparTemporarios, lab, config, registrar, pastas: { pedidos, respostas, reivindicados, diario: diarioDir } };
+}
