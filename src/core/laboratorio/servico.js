@@ -39,6 +39,7 @@ export const MAX_TEXTO_DA_PROPOSTA = 2000;
 export const MANIFESTO = 'lab-manifesto.json';
 export const MAX_DIFF_DO_CICLO_BYTES = 100 * 1024; // padrão do ciclo (YUI_LAB_CICLO_MAX_DIFF_KB)
 const PASTAS_DA_BUSCA_FORA = new Set(['.git', 'node_modules', 'dist', 'build', 'target', '.gradle']);
+export const SUFIXO_TEMPORARIO = '.yui-tmp-';
 const NOME_RESERVADO = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 
 const falha = (m) => Object.assign(new Error(m), { expor: true });
@@ -376,6 +377,36 @@ export function criarPendencias({ env = process.env, agora = () => new Date() } 
   };
 }
 
+// ───────────────────────── registrar a proposta (o mesmo código no modo local e no modo worker) ─────────────────────────
+
+/** Confere e limpa os campos que o agente escreveu. Falta de título ou de motivo = erro. */
+export function validarCamposDaProposta({ titulo, problema = '', motivo, riscos = '', comoTestar = '' } = {}) {
+  const t = semControle(titulo, MAX_TITULO);
+  const m = textoLongo(motivo, MAX_TEXTO_DA_PROPOSTA);
+  if (!t) throw falha('Falta o título da proposta.');
+  if (!m) throw falha('Falta o motivo da proposta (por que essa mudança vale a pena).');
+  return { titulo: t, problema: textoLongo(problema, MAX_TEXTO_DA_PROPOSTA), motivo: m, riscos: textoLongo(riscos, MAX_TEXTO_DA_PROPOSTA), comoTestar: textoLongo(comoTestar, MAX_TEXTO_DA_PROPOSTA) };
+}
+/** O dono tem de decidir algumas propostas antes de entrarem outras. */
+export function conferirLimiteDePropostas(loja) {
+  if (loja.abertas().length >= MAX_PROPOSTAS_ABERTAS) throw falha(`Já existem ${MAX_PROPOSTAS_ABERTAS} propostas abertas: o dono precisa decidir algumas antes.`);
+}
+/**
+ * Guarda a proposta (com o que a PREPARAÇÃO do git devolveu), manda a cópia de volta à base e avisa o dono. A proposta só é guardada com o preparo completo e válido.
+ * @param {{ loja: object, projeto: string, campos: object, preparo: { diff: string, arquivos: string[], base: object, origem: string, sensivel: boolean }, voltarABase: () => Promise<{ restaurada: boolean }>, avisar?: Function }} o
+ */
+export async function registrarProposta({ loja, projeto, campos, preparo, voltarABase, avisar = null }) {
+  const c = validarCamposDaProposta(campos);
+  const { diff, arquivos, base, origem, sensivel } = preparo;
+  const p = loja.criar({ projeto, titulo: c.titulo, problema: c.problema, motivo: c.motivo, riscos: c.riscos, comoTestar: c.comoTestar, diff, arquivos, base, origem, sensivel });
+  let restaurada = false;
+  try { restaurada = (await voltarABase())?.restaurada === true; } catch { restaurada = false; }
+  let aviso = true;
+  if (typeof avisar === 'function') { try { aviso = (await avisar(`Nova proposta do laboratório: ${c.titulo} (${projeto}).${sensivel ? ` ${AVISO_DE_SEGURANCA[0].toUpperCase()}${AVISO_DE_SEGURANCA.slice(1)}.` : ''} Veja no app.`)) !== false; } catch { aviso = false; } }
+  const texto = `Proposta registrada (id ${p.id}): "${c.titulo}" em ${projeto}, ${arquivos.length} arquivo(s). ${restaurada ? 'A cópia voltou ao estado da base.' : 'ATENÇÃO: a proposta foi guardada, mas não consegui devolver a cópia à base; avise o dono.'} ${aviso ? 'O dono foi avisado na DM e vê o diff no app.' : 'Não consegui avisar o dono na DM; ele vê a proposta no app.'}`;
+  return { id: p.id, texto, restaurada, avisado: aviso, arquivos, sensivel, hash: p.hash };
+}
+
 // ───────────────────────── o serviço ─────────────────────────
 
 /**
@@ -384,8 +415,9 @@ export function criarPendencias({ env = process.env, agora = () => new Date() } 
  * @param {object} [o.propostas]  o armazenamento (padrão: criarPropostas)
  * @param {() => Date} [o.agora]
  */
-export function criarLaboratorio({ env = process.env, propostas = null, agora = () => new Date() } = {}) {
-  const rodarGit = (base, args, o) => rodarGitDe(env, base, args, o);
+export function criarLaboratorio({ env = process.env, propostas = null, agora = () => new Date(), git = null } = {}) {
+  // `git(base, args, o)`: o executor do git (padrão: a função travada; o worker injeta a dele, que confere o git e a cópia antes de CADA comando)
+  const rodarGit = (base, args, o) => (git ? git(base, args, o) : rodarGitDe(env, base, args, o));
   const lojaDePropostas = propostas ?? criarPropostas({ env, agora });
   const pendencias = criarPendencias({ env, agora });
   // as escritas e a proposta nunca andam juntas (a proposta lê a cópia inteira e depois a devolve à base)
@@ -555,7 +587,7 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
         if (!dentro(r.base, paiReal, { igual: true })) throw falha('O caminho sai da cópia do projeto: acesso negado.');
       }
       // escrita ATÔMICA: arquivo temporário na MESMA pasta e rename (o temporário nunca fica para trás, para não virar mudança na proposta)
-      const tmp = path.join(path.dirname(r.completo), `.${path.basename(r.completo)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.lab-tmp`);
+      const tmp = `${r.completo}${SUFIXO_TEMPORARIO}${crypto.randomBytes(6).toString('hex')}`; // <arquivo>.yui-tmp-<aleatório>, na mesma pasta (o worker apaga os que sobrarem)
       try {
         fs.writeFileSync(tmp, resultado);
         fs.renameSync(tmp, r.completo);
@@ -567,67 +599,77 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
   }
 
   /**
+   * A parte do GIT da proposta (a que o worker executa): prepara o diff da cópia SEM registrar nada. `add -A`, nomes e diff (sem executor), a base (`rev-parse HEAD`) e, por fim,
+   * `reset -q` (tira da preparação e MANTÉM as edições). Quem registra a proposta é outro passo (registrarProposta), no processo que guarda as propostas.
+   * @returns {Promise<{ diff: string, arquivos: string[], base: { commit: string, manifesto: string }, origem: string, sensivel: boolean }>}
+   */
+  async function prepararSemFila(projeto, { maxDiffBytes = MAX_DIFF_BYTES } = {}) {
+    const limiteDoDiff = Math.min(MAX_DIFF_BYTES, Number.isFinite(maxDiffBytes) && maxDiffBytes > 0 ? maxDiffBytes : MAX_DIFF_BYTES);
+    const base = baseDoProjeto(env, projeto);
+    conferirGitDaBase(base);
+    const add = await rodarGit(base, ['add', '-A']);
+    if (!add.ok) { await rodarGit(base, ['reset', '-q']); throw falha('Não consegui ler as mudanças da cópia.'); }
+    const nomes = await rodarGit(base, ['diff', '--cached', '--name-status', '--no-renames']);
+    const diff = await rodarGit(base, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames']);
+    if (!nomes.ok || !diff.ok) { await rodarGit(base, ['reset', '-q']); throw falha('Não consegui montar o diff da cópia.'); }
+    if (!diff.saida.trim()) { await rodarGit(base, ['reset', '-q']); throw falha('Nenhuma mudança na cópia: não há o que propor. Edite os arquivos antes.'); }
+    if (bytes(diff.saida) > limiteDoDiff) {
+      await rodarGit(base, ['reset', '-q']); // tira da área de preparação e mantém as edições na cópia
+      throw falha(`A mudança é grande demais para uma proposta (${Math.round(bytes(diff.saida) / 1024)} KB; o limite é ${Math.round(limiteDoDiff / 1024)} KB). A cópia ficou como está: reduza as mudanças e proponha de novo.`);
+    }
+    const arquivos = nomes.saida.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.replace(/^(\S+)\s+/, '$1 ')).slice(0, 200);
+    const sensivel = arquivos.some((a) => ehCaminhoSensivelDeProposta(caminhoDoArquivoDaProposta(a)));
+    // a integridade: o commit da base da cópia, o hash do manifesto e o commit do projeto ORIGINAL no PC (gravado no manifesto pelo script da cópia)
+    const head = await rodarGit(base, ['rev-parse', 'HEAD']);
+    let hashDoManifesto = '';
+    let origem = '';
+    try {
+      const bruto = fs.readFileSync(path.join(base, MANIFESTO));
+      hashDoManifesto = crypto.createHash('sha256').update(bruto).digest('hex');
+      const oc = String(JSON.parse(bruto.toString('utf8')).origemCommit ?? '');
+      origem = /^[0-9a-f]{40}$/.test(oc) ? oc : '';
+    } catch { /* sem manifesto legível: o hash fica vazio */ }
+    // o diff já está na memória: a preparação sai do índice (as edições ficam)
+    await rodarGit(base, ['reset', '-q']);
+    return { diff: diff.saida, arquivos, base: { commit: head.ok ? head.saida.trim() : '', manifesto: hashDoManifesto }, origem, sensivel };
+  }
+
+  /**
+   * Devolve a cópia à base: `reset --hard HEAD` + `clean -fdq`, só dentro da cópia (--git-dir e --work-tree explícitos). Sem `sempre`, só se houver mudança; com `sempre`, sempre (idempotente).
+   * @returns {Promise<{ suja: boolean, restaurada: boolean }>}
+   */
+  async function voltarSemFila(projeto, { sempre = false } = {}) {
+    const base = baseDoProjeto(env, projeto);
+    conferirGitDaBase(base);
+    const st = await rodarGit(base, ['status', '--porcelain']);
+    const suja = !(st.ok && !st.saida.trim());
+    if (!suja && !sempre) return { suja: false, restaurada: true };
+    const reset = await rodarGit(base, ['reset', '-q', '--hard', 'HEAD']);
+    const limpa = reset.ok ? await rodarGit(base, ['clean', '-fdq']) : { ok: false };
+    return { suja, restaurada: reset.ok && limpa.ok };
+  }
+
+  const prepararProposta = (projeto, opcoes) => serializar(() => prepararSemFila(projeto, opcoes));
+  const voltarABase = (projeto, opcoes) => serializar(() => voltarSemFila(projeto, opcoes));
+
+  /**
    * Junta o que mudou na cópia numa proposta: diff contra a base, guardada em <DATABASE_DIR>/lab-propostas/<id>.json; depois a cópia volta à base.
    * `avisar(texto)`: a DM curta ao dono (falha de aviso nunca derruba a proposta).
    */
-  function proposta(projeto, { titulo, problema = '', motivo, riscos = '', comoTestar = '' } = {}, { avisar = null, maxDiffBytes = MAX_DIFF_BYTES } = {}) {
+  function proposta(projeto, campos = {}, { avisar = null, maxDiffBytes = MAX_DIFF_BYTES } = {}) {
     return serializar(async () => {
-      const t = semControle(titulo, MAX_TITULO);
-      const m = textoLongo(motivo, MAX_TEXTO_DA_PROPOSTA);
-      const limiteDoDiff = Math.min(MAX_DIFF_BYTES, Number.isFinite(maxDiffBytes) && maxDiffBytes > 0 ? maxDiffBytes : MAX_DIFF_BYTES);
-      if (!t) throw falha('Falta o título da proposta.');
-      if (!m) throw falha('Falta o motivo da proposta (por que essa mudança vale a pena).');
-      const base = baseDoProjeto(env, projeto);
-      conferirGitDaBase(base);
-      if (lojaDePropostas.abertas().length >= MAX_PROPOSTAS_ABERTAS) throw falha(`Já existem ${MAX_PROPOSTAS_ABERTAS} propostas abertas: o dono precisa decidir algumas antes.`);
-      const add = await rodarGit(base, ['add', '-A']);
-      if (!add.ok) throw falha('Não consegui ler as mudanças da cópia.');
-      const nomes = await rodarGit(base, ['diff', '--cached', '--name-status', '--no-renames']);
-      const diff = await rodarGit(base, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames']);
-      if (!nomes.ok || !diff.ok) { await rodarGit(base, ['reset', '-q']); throw falha('Não consegui montar o diff da cópia.'); }
-      if (!diff.saida.trim()) { await rodarGit(base, ['reset', '-q']); throw falha('Nenhuma mudança na cópia: não há o que propor. Edite os arquivos antes.'); }
-      if (bytes(diff.saida) > limiteDoDiff) {
-        await rodarGit(base, ['reset', '-q']); // tira da área de preparação e mantém as edições na cópia
-        throw falha(`A mudança é grande demais para uma proposta (${Math.round(bytes(diff.saida) / 1024)} KB; o limite é ${Math.round(limiteDoDiff / 1024)} KB). A cópia ficou como está: reduza as mudanças e proponha de novo.`);
-      }
-      const arquivos = nomes.saida.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.replace(/^(\S+)\s+/, '$1 ')).slice(0, 200);
-      const sensivel = arquivos.some((a) => ehCaminhoSensivelDeProposta(caminhoDoArquivoDaProposta(a)));
-      // a integridade: o commit da base da cópia, o hash do manifesto e o commit do projeto ORIGINAL no PC (gravado no manifesto pelo script da cópia)
-      const head = await rodarGit(base, ['rev-parse', 'HEAD']);
-      let hashDoManifesto = '';
-      let origem = '';
-      try {
-        const bruto = fs.readFileSync(path.join(base, MANIFESTO));
-        hashDoManifesto = crypto.createHash('sha256').update(bruto).digest('hex');
-        const oc = String(JSON.parse(bruto.toString('utf8')).origemCommit ?? '');
-        origem = /^[0-9a-f]{40}$/.test(oc) ? oc : '';
-      } catch { /* sem manifesto legível: o hash fica vazio */ }
-      const baseDaProposta = { commit: head.ok ? head.saida.trim() : '', manifesto: hashDoManifesto };
-      const p = lojaDePropostas.criar({
-        projeto, titulo: t, problema: textoLongo(problema, MAX_TEXTO_DA_PROPOSTA), motivo: m, riscos: textoLongo(riscos, MAX_TEXTO_DA_PROPOSTA), comoTestar: textoLongo(comoTestar, MAX_TEXTO_DA_PROPOSTA),
-        diff: diff.saida, arquivos, base: baseDaProposta, origem, sensivel,
-      });
-      // a proposta está guardada: agora a cópia volta à base (reset --hard + clean só dentro da cópia, pelo --work-tree explícito)
-      const reset = await rodarGit(base, ['reset', '-q', '--hard', 'HEAD']);
-      const limpa = reset.ok ? await rodarGit(base, ['clean', '-fdq']) : { ok: false };
-      let aviso = true;
-      if (typeof avisar === 'function') { try { aviso = (await avisar(`Nova proposta do laboratório: ${t} (${projeto}).${sensivel ? ` ${AVISO_DE_SEGURANCA[0].toUpperCase()}${AVISO_DE_SEGURANCA.slice(1)}.` : ''} Veja no app.`)) !== false; } catch { aviso = false; } }
-      const texto = `Proposta registrada (id ${p.id}): "${t}" em ${projeto}, ${arquivos.length} arquivo(s). ${reset.ok && limpa.ok ? 'A cópia voltou ao estado da base.' : 'ATENÇÃO: a proposta foi guardada, mas não consegui devolver a cópia à base; avise o dono.'} ${aviso ? 'O dono foi avisado na DM e vê o diff no app.' : 'Não consegui avisar o dono na DM; ele vê a proposta no app.'}`;
-      return { id: p.id, texto, restaurada: reset.ok && limpa.ok, avisado: aviso, arquivos, sensivel, hash: p.hash };
+      validarCamposDaProposta(campos);
+      conferirGitDaBase(baseDoProjeto(env, projeto));
+      conferirLimiteDePropostas(lojaDePropostas);
+      const preparo = await prepararSemFila(projeto, { maxDiffBytes });
+      // a proposta é guardada e a cópia volta à base (reset --hard + clean só dentro da cópia, pelo --work-tree explícito)
+      return registrarProposta({ loja: lojaDePropostas, projeto, campos, preparo, voltarABase: () => voltarSemFila(projeto, { sempre: true }), avisar });
     });
   }
 
   /** Devolve a cópia à base (reset --hard + clean, só dentro da cópia) se houver mudança sem proposta. @returns {Promise<{ suja: boolean, restaurada: boolean }>} */
   function restaurarSeSuja(projeto) {
-    return serializar(async () => {
-      const base = baseDoProjeto(env, projeto);
-      conferirGitDaBase(base);
-      const st = await rodarGit(base, ['status', '--porcelain']);
-      if (st.ok && !st.saida.trim()) return { suja: false, restaurada: true };
-      const reset = await rodarGit(base, ['reset', '-q', '--hard', 'HEAD']);
-      const limpa = reset.ok ? await rodarGit(base, ['clean', '-fdq']) : { ok: false };
-      return { suja: true, restaurada: reset.ok && limpa.ok };
-    });
+    return serializar(() => voltarSemFila(projeto));
   }
 
   /** Guarda um achado que não coube na noite (<DATABASE_DIR>/lab-pendencias.json). O projeto tem de ser um cadastrado. */
@@ -636,5 +678,5 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
     return pendencias.anotar({ projeto, titulo, detalhe });
   }
 
-  return { listar, ler, buscar, editar, proposta, restaurarSeSuja, anotar, pendencias, propostas: lojaDePropostas };
+  return { listar, ler, buscar, editar, proposta, prepararProposta, voltarABase, restaurarSeSuja, anotar, pendencias, propostas: lojaDePropostas };
 }

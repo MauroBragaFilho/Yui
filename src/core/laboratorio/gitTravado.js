@@ -81,10 +81,23 @@ export function ambienteDoGit(base = process.env) {
   });
 }
 
+/**
+ * O ambiente do git do WORKER, montado do zero (nada herdado do processo): SystemRoot, PATH só com System32, TEMP/TMP na pasta própria, HOME neutro e os GIT_* travados.
+ * `isolado` = { tmp, home }; as duas pastas e o arquivo de configuração global VAZIO (`<home>/gitconfig-vazio`) são criados por quem chama (o worker), nunca aqui.
+ */
+export function ambienteIsolado({ tmp, home }) {
+  const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
+  return {
+    SystemRoot: systemRoot, PATH: path.join(systemRoot, 'System32'), TEMP: tmp, TMP: tmp,
+    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home,
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig-vazio'), GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', GIT_PAGER: 'cat',
+  };
+}
+
 const DIFFS = new Set(['diff', 'show', 'log', 'diff-tree', 'diff-index', 'diff-files']);
 
 /** Monta { args, env } de um comando: `[--git-dir, --work-tree], -c..., subcomando...`; diff leva `--no-ext-diff --no-textconv` (sem repetir). */
-export function montarComandoGit(args, { gitDir = null, workTree = null, env = process.env } = {}) {
+export function montarComandoGit(args, { gitDir = null, workTree = null, env = process.env, isolado = null } = {}) {
   const resto = [...args].map(String);
   if (DIFFS.has(resto[0])) {
     for (const f of ['--no-ext-diff', '--no-textconv']) if (!resto.includes(f)) resto.splice(1, 0, f);
@@ -92,18 +105,20 @@ export function montarComandoGit(args, { gitDir = null, workTree = null, env = p
   const alvo = [];
   if (gitDir) alvo.push('--git-dir', gitDir);
   if (workTree) alvo.push('--work-tree', workTree);
+  if (isolado) return { args: [...alvo, ...argumentosDeConfiguracao(path.join(isolado.home, 'sem-hooks')), ...resto], env: ambienteIsolado(isolado) };
   return { args: [...alvo, ...argumentosDeConfiguracao(), ...resto], env: ambienteDoGit(env) };
 }
 
 /**
  * Roda o git (assíncrono) com a configuração travada. Nunca lança: { ok, saida, erro }.
  * @param {string[]} args  subcomando e argumentos
- * @param {{ cwd?: string, gitDir?: string, workTree?: string, timeoutMs?: number, env?: object }} [o]
+ * @param {{ cwd?: string, gitDir?: string, workTree?: string, timeoutMs?: number, env?: object, programa?: string, isolado?: { tmp: string, home: string } }} [o]
+ *   `programa` (caminho ABSOLUTO do git.exe, do arquivo de configuração do worker) vale no lugar de YUI_LAB_GIT; `isolado` monta o ambiente do zero (worker).
  */
-export function gitDoLaboratorio(args, { cwd, gitDir = null, workTree = null, timeoutMs = 60_000, env = process.env } = {}) {
-  const prog = programaDoGit(env);
+export function gitDoLaboratorio(args, { cwd, gitDir = null, workTree = null, timeoutMs = 60_000, env = process.env, programa = null, isolado = null } = {}) {
+  const prog = programaDoGit(programa ? { YUI_LAB_GIT: programa } : env);
   if (prog.erro) return Promise.resolve({ ok: false, saida: '', erro: prog.erro, naoEncontrado: true });
-  const c = montarComandoGit(args, { gitDir, workTree, env });
+  const c = montarComandoGit(args, { gitDir, workTree, env, isolado });
   return new Promise((resolve) => {
     execFile(prog.programa, c.args, { cwd, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: c.env },
       (erro, stdout, stderr) => resolve(erro?.code === 'ENOENT'

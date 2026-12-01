@@ -344,7 +344,7 @@ await test('editar: nunca grava segredo, e não existe operação de apagar', as
   await rejeita(lab.editar('demo', 'src/app.js', { old_string: 'return a + b;', new_string: `return '${CHAVE_GOOGLE}';` }), /segredo/);
   assert.ok(!fs.existsSync(path.join(COP, 'src', 'novo-segredo.js')));
   assert.ok(estaLimpa());
-  assert.deepEqual(Object.keys(lab).sort(), ['anotar', 'buscar', 'editar', 'ler', 'listar', 'pendencias', 'proposta', 'propostas', 'restaurarSeSuja']);
+  assert.deepEqual(Object.keys(lab).sort(), ['anotar', 'buscar', 'editar', 'ler', 'listar', 'pendencias', 'prepararProposta', 'proposta', 'propostas', 'restaurarSeSuja', 'voltarABase']);
 });
 
 section('propostas');
