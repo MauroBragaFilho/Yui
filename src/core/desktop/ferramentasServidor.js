@@ -10,6 +10,7 @@
 //    e a chamada só roda quando o dono aprovou e a MESMA chamada é repetida; CRITICAL e DENY viram resultado de ferramenta explicando (nunca executam);
 //  - o resultado da ferramenta é DADO para o modelo (a persona diz isso); cada resultado é cortado em 64 KB; a auditoria só leva nomes e decisões (nunca argumentos).
 import crypto from 'node:crypto';
+import { logger } from '../../utils/logger.js';
 import { getPolicyEngine } from '../security/policyEngine.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { hashParams } from '../security/approvalManager.js';
@@ -26,7 +27,7 @@ import { vinculoDaChamada } from '../orquestracao/desktopAprovacao.js';
 import { imagensDoApp } from '../imagemDoApp.js';
 import { clienteLrclibDoProcesso } from '../letras/lrclib.js';
 import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letras/servico.js';
-import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo } from './agente.js';
+import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } from './agente.js';
 import { ocultarSegredos, somarOcultos } from './segredos.js';
 import { definicoesDoLaboratorio } from '../laboratorio/ferramentas.js';
 
@@ -36,6 +37,7 @@ export const MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA = 8;
 export const PRAZO_DA_FERRAMENTA_MS = 30_000;
 export const TTL_DO_CACHE_MS = 30 * 60_000;
 /** A 2ª tentativa depois de um pedido de ferramenta com JSON inválido leva este aviso (sem ele o modelo repetia o mesmo arquivo grande cortado). */
+export const AVISO_DE_ACAO_ANUNCIADA = '[Aviso do sistema da Yui] Você escreveu que vai fazer algo, mas não chamou nenhuma ferramenta, e no app uma resposta só com texto ENCERRA a sua vez. Faça agora o passo que você anunciou, chamando a ferramenta necessária. Só responda só com texto quando tiver terminado tudo o que o dono pediu (com o resumo) ou se precisar perguntar algo a ele.';
 export const AVISO_DE_FERRAMENTA_INVALIDA = '[Aviso do sistema da Yui] O seu último pedido de ferramenta veio com os argumentos cortados ou com JSON inválido (o mais comum: um arquivo grande demais para uma resposta só). Refaça em partes menores: crie o arquivo com o Write só com o começo e acrescente o resto com o Edit no modo simples, uma ferramenta por vez.';
 export const MAX_NOMES_NO_AVISO = 40;
 /**
@@ -443,7 +445,7 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {(ctx, nome, argumentos, oferecidas) => Promise<object>} p.executar
  * @param {(msgs: object[]) => object[]} [p.ajustar]
  * @param {number} [p.deadlineAt]
- * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null } }>}
+ * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null, cutucada?: boolean, cutucadaFuncionou?: boolean } }>}
  */
 export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR }) {
   const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
@@ -463,6 +465,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
   const todas = [...toolsApp, ...toolsServidor];
   const atuais = () => ajustar([...mensagens, ...novos]);
   let voltas = 0;
+  let cutucou = false; // UMA cutucada por pedido: resposta só com texto que anuncia uma ação sem fazê-la
   for (;;) {
     const ultima = voltas >= maxVoltas || !toolsServidor.length;
     const ferramentas = ultima ? toolsApp : todas;
@@ -484,6 +487,23 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       somar(r?.usage);
       n = normalizar(r?.message, aceitas);
       if (n.tipo !== 'invalido' && n.tipo !== 'nenhuma') diagnostico.recuperouCom = (typeof r?.modelo === 'string' && r.modelo) || 'desconhecido';
+    }
+    // Resposta só com texto que ANUNCIA o próximo passo ("agora vou atualizar X"): no app isso encerra a vez. UMA nova chamada, mesmo modelo, com o aviso; nunca em laço.
+    if (n.tipo === 'texto' && !cutucou && toolsApp.length && anunciaAcaoSemFazer(n.texto)) {
+      cutucou = true;
+      diagnostico.cutucada = true;
+      const anunciado = n.texto;
+      r = await chamar([...atuais(), { role: 'assistant', content: anunciado }, { role: 'user', content: AVISO_DE_ACAO_ANUNCIADA }], ferramentas);
+      somar(r?.usage);
+      const n2 = normalizar(r?.message, aceitas);
+      if (n2.tipo === 'tool_calls') {
+        diagnostico.cutucadaFuncionou = true;
+        n = { ...n2, texto: [anunciado, n2.texto].filter(Boolean).join('\n\n') };
+      } else {
+        diagnostico.cutucadaFuncionou = false;
+        if (n2.tipo === 'texto' && n2.texto) n = n2;
+      }
+      try { logger.info(`[Desktop] agente: cutucada por ação anunciada sem ferramenta (funcionou: ${diagnostico.cutucadaFuncionou})`); } catch { /* o log nunca muda o fluxo */ }
     }
     if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));

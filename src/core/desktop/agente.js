@@ -200,6 +200,7 @@ export const REGRAS_DO_AGENTE = [
   '- Para APAGAR um arquivo (única exceção ao modo simples): leia-o com o Read e chame o Edit com path, a tag de 4 letras que o Read devolveu e ops igual a REM. Assim ele vai para a Lixeira e pode ser desfeito. Não use rm, del nem Remove-Item para apagar arquivo: eles apagam de vez.',
   '- Se você estiver em modo planejamento (Plan mode do app) e o dono disser para implementar, fazer, executar, prosseguir ou continuar (por exemplo "pode implementar", "pode fazer", "pode fazer a Fase 1"), saia do planejamento: chame a ferramenta SubmitPlan com o plano (é ela que pede a aprovação e leva o app para a execução; não existe ExitPlanMode) e, assim que o app liberar a execução, comece a implementar com as ferramentas, em vez de só repetir o plano. Se a SubmitPlan não estiver na lista, ative-a com a ToolSearch. SubmitPlan, EnterPlanMode e as outras ferramentas de troca de modo precisam ser a ÚNICA chamada da resposta.',
   '- Arquivo grande (mais de umas 150 linhas): crie em partes, o Write com o começo e o Edit no modo simples para acrescentar o resto. Cada resposta sua tem limite de tamanho, e um pedido de ferramenta cortado falha.',
+  '- No app, uma resposta só com texto ENCERRA a sua vez. Por isso nunca termine anunciando o próximo passo ("vou fazer X", "agora vou atualizar Y"): faça o passo chamando a ferramenta na mesma resposta. Para tarefas longas, siga passo a passo com as ferramentas até o fim e só então mande o resumo. Responda só com texto quando terminar tudo o que o dono pediu ou quando precisar perguntar algo a ele.',
   '- Ao terminar, faça um resumo curto do que fez (o que mudou e onde), sem repetir o conteúdo dos arquivos.',
   '- Se o pedido precisa de arquivos e não há projeto aberto, peça em uma frase curta para abrir a pasta como projeto no app.',
   LINHA_SEM_SERVIDOR,
@@ -207,6 +208,33 @@ export const REGRAS_DO_AGENTE = [
 
 /** A regra do laboratório (as yui_lab_*): uma cópia dos projetos do dono; a mudança vira proposta. */
 export const REGRA_DO_LABORATORIO = '- O laboratório (yui_lab_*) é uma CÓPIA dos projetos do dono, feita para você analisar e testar ideias: editar lá NÃO muda o projeto real. Leia antes de afirmar (yui_lab_ler, yui_lab_buscar), edite só a cópia (yui_lab_editar) e junte a mudança numa proposta (yui_lab_proposta), que o dono lê no app e decide se aplica. Nunca tente aplicar a mudança no projeto real por conta própria.';
+
+const SEM_ACENTO = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const VERBOS_DE_ACAO = 'fazer|criar|editar|atualizar|corrigir|ajustar|remover|limpar|adicionar|implementar|escrever|reescrever|ler|verificar|conferir|rodar|executar|testar|aplicar|mover|renomear|substituir|trocar|refatorar|iniciar|comecar|continuar|terminar|analisar|buscar|procurar|instalar|configurar|abrir|apagar|deletar|excluir|gerar|montar|preparar|salvar|organizar|revisar|compilar|construir|incluir|colocar|separar|documentar|migrar|integrar|conectar|copiar|criar';
+const ANUNCIO_RE = new RegExp(`\\b(?:vou|irei|vamos|deixa eu|deixe-me|deixe me|em seguida|a seguir|proximo passo)\\b[^.!?\\n]{0,80}?\\b(?:${VERBOS_DE_ACAO})\\b|\\b(?:comecando|iniciando)\\b`);
+// "Concluí a etapa 1. Próximo passo: atualizar o HTML." também é anúncio: a última frase ainda aponta para uma ação a fazer.
+const PRIMEIRA_PESSOA_RE = /\b(?:vou|irei|vamos|deixa eu|deixe-me|deixe me|proximo passo|em seguida|a seguir)\b/;
+const CONCLUSAO_RE = /\b(?:pronto|conclui|concluido|concluida|terminei|finalizei|finalizado|feito|tudo certo|implementado|implementei)\b/;
+const BLOQUEIO_RE = /\b(?:nao consigo|nao posso|nao tenho acesso|nao foi possivel)\b/;
+const APROVACAO_RE = /aprova|autoriza|aguard|\besper(?:o|ando|ar)\b[^.!?\n]{0,20}\b(?:voce|sua|seu|resposta|confirmacao)|permissao/;
+export const MAX_ANUNCIO_CHARS = 700;
+
+/**
+ * true quando o texto (a resposta final, sem ferramenta) ANUNCIA uma ação futura do próprio agente ("agora vou atualizar o preload.js") e não é um fim legítimo.
+ * Olha só as duas últimas frases. Não é anúncio: texto vazio ou longo (> 700 caracteres, costuma ser resumo ou plano), qualquer "?", pedido de aprovação/autorização/espera,
+ * bloqueio ("não consigo") ou resumo de conclusão (a menos que a última frase ainda diga "vou/irei/vamos/deixa eu" fazer algo).
+ */
+export function anunciaAcaoSemFazer(texto) {
+  const t = String(texto ?? '').trim();
+  if (!t || t.length > MAX_ANUNCIO_CHARS || t.includes('?')) return false;
+  const n = SEM_ACENTO(t).replace(/[`*_]/g, '');
+  if (APROVACAO_RE.test(n) || BLOQUEIO_RE.test(n)) return false;
+  const frases = n.split(/(?<=[.!:;])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const finais = frases.slice(-2);
+  const juntas = finais.join(' '); // "Próximo passo: atualizar o HTML." vira duas frases no ":"; juntas, o anúncio e o verbo ficam na mesma janela
+  if (CONCLUSAO_RE.test(n) && !PRIMEIRA_PESSOA_RE.test(juntas)) return false;
+  return finais.some((x) => ANUNCIO_RE.test(x)) || ANUNCIO_RE.test(juntas);
+}
 
 /**
  * As regras do modo agente QUANDO o servidor oferece ferramentas `yui_*` (as da própria Yui, no servidor): dois tipos de ferramenta, e usar as `yui_*` em vez de dizer que
