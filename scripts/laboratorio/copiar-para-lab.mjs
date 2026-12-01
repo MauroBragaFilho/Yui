@@ -82,6 +82,25 @@ function commitDeOrigem(origem) {
   return r.ok && /^[0-9a-f]{40}$/.test(r.saida.trim()) ? r.saida.trim() : '';
 }
 const dentro = (pai, filho) => { const r = path.relative(pai, filho); return r !== '' && !r.startsWith('..') && !path.isAbsolute(r); };
+const igualNoSO = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+/** O caminho real do arquivo (sem links nem junções) fica dentro do real da origem? Compara com separador no fim e sem diferenciar maiúsculas no Windows. */
+function realDentroDaOrigem(realOrigem, completo) {
+  let real;
+  try { real = fs.realpathSync.native(completo); } catch { return false; }
+  const base = realOrigem.endsWith(path.sep) ? realOrigem : realOrigem + path.sep;
+  const alvo = process.platform === 'win32' ? real.toLowerCase() : real;
+  return alvo.startsWith(process.platform === 'win32' ? base.toLowerCase() : base) && !igualNoSO(real, realOrigem);
+}
+/** Algum segmento de pasta do caminho (dentro da origem) é link simbólico ou junção? */
+function pastaDoCaminhoELink(origem, rel) {
+  const partes = rel.split('/');
+  let atual = origem;
+  for (const p of partes.slice(0, -1)) {
+    atual = path.join(atual, p);
+    try { if (fs.lstatSync(atual).isSymbolicLink()) return true; } catch { return true; }
+  }
+  return false;
+}
 const somar = (obj, k) => { obj[k] = (obj[k] ?? 0) + 1; };
 
 /**
@@ -100,6 +119,7 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date() } = {})
   const daYui = projeto.tipo === 'yui';
 
   const arquivos = listarArquivosDoProjeto(origem);
+  const realOrigem = fs.realpathSync.native(origem); // uma vez só
   fs.rmSync(destino, { recursive: true, force: true });
   fs.mkdirSync(destino, { recursive: true });
 
@@ -115,6 +135,7 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date() } = {})
     const completo = path.join(origem, ...rel.split('/'));
     let st;
     try { st = fs.lstatSync(completo); } catch { continue; } // listado e apagado (git ls-files -c)
+    if (pastaDoCaminhoELink(origem, rel) || !realDentroDaOrigem(realOrigem, completo)) { somar(porRegra, 'fora-do-projeto'); foraPorRegra.push({ arquivo: rel, motivo: 'fora-do-projeto' }); continue; } // junção ou link no caminho levando para fora
     if (!st.isFile()) { somar(porRegra, 'nao-e-arquivo'); foraPorRegra.push({ arquivo: rel, motivo: 'nao-e-arquivo' }); continue; } // link, junção, submódulo
     const motivoTam = motivoDeMidiaOuTamanho(rel, st.size);
     if (motivoTam) { somar(porRegra, motivoTam); foraPorRegra.push({ arquivo: rel, motivo: motivoTam }); continue; }

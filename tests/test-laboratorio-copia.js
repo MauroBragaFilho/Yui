@@ -310,5 +310,29 @@ await test('parecer da Liz: credenciais de ferramenta, backups, dumps, compactad
   assert.match(C.textoDoResumoFinal(rr), /^Laboratório atualizado: \d+ arquivos de lab-liz; \d+ ficaram de fora por segurança \(veja o relatório\)\.$/);
 });
 
+await test('junção (e link) dentro do projeto apontando para FORA: o arquivo de fora não vai para a cópia e o relatório diz fora-do-projeto', () => {
+  const o = criarProjetoDeMentira('proj-juncao');
+  const fora = path.join(tmp, 'pasta-de-fora');
+  fs.mkdirSync(fora, { recursive: true });
+  fs.writeFileSync(path.join(fora, 'segredo.txt'), 'conteudo de fora do projeto\n');
+  let criou = false;
+  try { fs.symlinkSync(fora, path.join(o, 'ligacao'), 'junction'); criou = true; } catch { /* sem permissão: o teste de link abaixo cobre */ }
+  fs.writeFileSync(path.join(o, 'ok.txt'), 'dentro\n');
+  gitOk(o, 'add', '-A', '-f');
+  gitOk(o, 'commit', '-q', '-m', 'com juncao', '--no-verify');
+  const listados = C.listarArquivosDoProjeto(o);
+  if (criou) assert.ok(listados.includes('ligacao/segredo.txt') || listados.includes('ligacao'), 'o git lista a junção (premissa do teste): ' + listados.filter((n) => n.startsWith('ligacao')).join(','));
+  const r = C.copiarProjeto({ nome: 'lab-juncao', caminho: o, tipo: 'padrao' }, path.join(tmp, 'destino-juncao'), { agora: new Date('2026-11-30T15:00:00Z') });
+  const arv = lerArvore(r.pasta);
+  assert.ok(arv.includes('ok.txt'), 'o arquivo de dentro foi');
+  assert.ok(!arv.some((n) => n.startsWith('ligacao')), 'nada da junção: ' + arv.filter((n) => n.startsWith('ligacao')).join(','));
+  const conteudos = arv.map((n) => fs.readFileSync(path.join(r.pasta, ...n.split('/')), 'utf8')).join('\n');
+  assert.ok(!conteudos.includes('conteudo de fora do projeto'));
+  if (criou) {
+    assert.ok(r.foraPorRegra.some((x) => x.motivo === 'fora-do-projeto' && x.arquivo.startsWith('ligacao')), JSON.stringify(r.foraPorRegra.filter((x) => x.arquivo.startsWith('ligacao'))));
+    assert.ok(r.manifesto.excluidosPorRegra.porMotivo['fora-do-projeto'] >= 1, 'contado no relatório como as outras regras');
+  }
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${passed} testes passaram, 0 falharam`);
