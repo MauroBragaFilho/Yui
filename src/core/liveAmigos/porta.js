@@ -6,7 +6,8 @@
 let porta = null;
 let servicoLocal = null;
 
-import { liveAmigosGeralLigado } from './modo.js';
+import { liveAmigosAtiva } from './modo.js';
+import { canalDoDono, entradaDoDonoLigada } from '../live/entradaAutoDono.js';
 
 /** @param {{ comando: Function, botao: Function, mensagemEnviada: Function, gastoAvisador?: Function } | null} p */
 export function definirPortaLiveAmigos(p) { porta = p ?? null; }
@@ -23,7 +24,7 @@ export function orcamentoDoProcesso() { return orcamentoLocal; }
  */
 export async function relatarGastoDoAvisador(unidades, env = process.env) {
   try {
-    if (!liveAmigosGeralLigado(env) || !Number.isInteger(unidades) || unidades <= 0 || typeof porta?.gastoAvisador !== 'function') return false;
+    if (!liveAmigosAtiva(env) || !Number.isInteger(unidades) || unidades <= 0 || typeof porta?.gastoAvisador !== 'function') return false;
     await porta.gastoAvisador({ unidades });
     return true;
   } catch { return false; }
@@ -36,7 +37,10 @@ export async function relatarGastoDoAvisador(unidades, env = process.env) {
  */
 export async function relatarLiveEvento(evento, env = process.env) {
   try {
-    if (!liveAmigosGeralLigado(env) || evento?.amigo !== true || !['live_started', 'live_ended'].includes(evento?.type) || typeof porta?.liveEvento !== 'function') return false;
+    if (!['live_started', 'live_ended'].includes(evento?.type) || typeof porta?.liveEvento !== 'function') return false;
+    // Passa o evento de canal de amigo (com a máquina dos amigos viva: vínculo OU entrada automática) e o do canal do DONO (com YUI_LIVE_DONO_AUTO ligada). O serviço decide o que fazer.
+    const doDono = entradaDoDonoLigada(env) && evento?.channelId === canalDoDono(env);
+    if (!doDono && !(liveAmigosAtiva(env) && evento?.amigo === true)) return false;
     await porta.liveEvento({
       tipo: evento.type, canalId: String(evento.channelId ?? ''), videoId: String(evento.videoId ?? ''),
       chatId: typeof evento.activeLiveChatId === 'string' ? evento.activeLiveChatId : null, emMs: Date.now(),

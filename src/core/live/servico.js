@@ -45,6 +45,11 @@ const AVISO_TENTATIVAS = 720; // 12 horas, uma por minuto: a queda de internet q
 const AVISO_ESPERA_MS = 60_000;
 
 export const arquivoDaMarca = (env = process.env) => path.join(env.DATABASE_DIR || path.join(process.cwd(), 'database'), 'youtube-live.json');
+/** As lives das quais o DONO tirou a Yui ("sai da live"): só o videoId (público) e a hora, em disco, para valer também depois de um reinício (entrada automática do dono). */
+export const arquivoDasSaidas = (env = process.env) => path.join(env.DATABASE_DIR || path.join(process.cwd(), 'database'), 'youtube-live-saidas.json');
+const SAIDAS_VALEM_MS = 48 * 3_600_000;
+const SAIDAS_MAX = 20;
+const RE_VIDEO_ID = /^[\w-]{11}$/;
 
 const TEXTOS = Object.freeze({
   'link-invalido': 'Esse link não parece de uma live do YouTube.',
@@ -134,6 +139,26 @@ export function criarServicoDaLive({
     try { return (await avisarDono(texto)) !== false; } catch { logger.warn?.('[Live] não consegui avisar o dono.'); return false; }
   };
   const apagarMarca = () => { try { fs.rmSync(marca, { force: true }); } catch { /* */ } };
+  const arquivoSaidas = arquivoDasSaidas(env);
+  /** { ok, itens }: arquivo ausente = lista vazia; ilegível = ok:false (falha fechada: na dúvida a Yui não entra sozinha). */
+  function lerSaidas() {
+    let texto;
+    try { texto = fs.readFileSync(arquivoSaidas, 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { ok: true, itens: [] } : { ok: false, itens: [] }; }
+    try {
+      const d = JSON.parse(texto);
+      if (!Array.isArray(d?.itens)) return { ok: false, itens: [] };
+      return { ok: true, itens: d.itens.filter((x) => x && RE_VIDEO_ID.test(String(x.v)) && Number.isFinite(x.em) && agora() - x.em < SAIDAS_VALEM_MS) };
+    } catch { return { ok: false, itens: [] }; }
+  }
+  const foiTirado = (videoId) => { const l = lerSaidas(); return !l.ok || l.itens.some((x) => x.v === videoId); };
+  function marcarSaida(videoId) {
+    if (!RE_VIDEO_ID.test(String(videoId ?? ''))) return;
+    try {
+      const itens = [...lerSaidas().itens.filter((x) => x.v !== videoId), { v: videoId, em: agora() }].slice(-SAIDAS_MAX);
+      fs.mkdirSync(path.dirname(arquivoSaidas), { recursive: true });
+      fs.writeFileSync(arquivoSaidas, JSON.stringify({ itens }));
+    } catch { logger.warn?.('[Live] não consegui guardar a live da qual me tiraram.'); }
+  }
   const gravarMarca = (aviso) => {
     try { fs.mkdirSync(path.dirname(marca), { recursive: true }); fs.writeFileSync(marca, JSON.stringify({ em: new Date(agora()).toISOString(), ...(aviso ? { aviso } : {}) })); } catch { logger.warn?.('[Live] não consegui gravar a marca da live.'); }
   };
@@ -341,7 +366,9 @@ export function criarServicoDaLive({
     timerDoLimite = null;
     const enviada = await despedida();
     if (minha !== geracao) return;
+    const videoAtual = adaptador?.retrato().videoId ?? null;
     const r = adaptador?.sair({ canal: 'app', papel: 'dono' });
+    if (r?.ok) marcarSaida(videoAtual);
     fecharMedicao();
     pararLaco();
     apagarMarca();
@@ -351,9 +378,11 @@ export function criarServicoDaLive({
   }
 
   async function sair(canal) {
+    const videoAtual = adaptador?.retrato().videoId ?? null;
     if (!adaptador || adaptador.estado !== 'ouvindo') {
       const r = adaptador?.sair({ canal, papel: 'dono' }); // interrompida/procurando também saem; sem tchau (não está falando no chat)
       if (!r?.ok) return 'Não estou em nenhuma live.';
+      marcarSaida(videoAtual);
       fecharMedicao();
       pararLaco();
       apagarMarca();
@@ -363,6 +392,7 @@ export function criarServicoDaLive({
     const enviada = await despedida();
     const r = adaptador?.sair({ canal, papel: 'dono' });
     if (!r?.ok) return 'Não estou em nenhuma live.';
+    marcarSaida(videoAtual);
     fecharMedicao();
     pararLaco();
     apagarMarca();
@@ -431,6 +461,20 @@ export function criarServicoDaLive({
       if (p.tipo === 'entrar') return { handled: true, text: await entrar(p.link, canal, p.horas) };
       if (p.tipo === 'falar') return { handled: true, text: await falarNoChat(p.ideia, canal) };
       return { handled: true, text: p.tipo === 'sair' ? await sair(canal) : status() };
+    },
+    /**
+     * A ENTRADA AUTOMÁTICA do dono (YUI_LIVE_DONO_AUTO): a MESMA entrada de "entra na live <link>" (papel dono, pelo app), com o link da live do canal do dono.
+     * Não entra se já está numa live nem se o dono a tirou dessa live (vale após reinício). @returns {Promise<{ ok: boolean, motivo?: string, titulo?: string }>}
+     */
+    async entrarAuto({ videoId } = {}) {
+      if (!youtubeLigado(env)) return { ok: false, motivo: 'desligado' };
+      if (!RE_VIDEO_ID.test(String(videoId ?? ''))) return { ok: false, motivo: 'formato' };
+      if (entrando || (adaptador && ['ouvindo', 'procurando'].includes(adaptador.estado))) return { ok: false, motivo: 'ja-esta-numa-live' };
+      if (foiTirado(videoId)) return { ok: false, motivo: 'tirada' };
+      const inicio = agora();
+      await entrar(`https://www.youtube.com/watch?v=${videoId}`, 'app', 0);
+      if (adaptador?.estado === 'ouvindo' && adaptador.retrato().videoId === videoId) return { ok: true, titulo };
+      return { ok: false, motivo: ultimoErro && ultimoErro.em >= inicio ? ultimoErro.codigo : 'outro' };
     },
     /** Na subida: se havia uma live aberta quando o processo parou, avisa o dono (tentando de novo enquanto o Discord não volta). Nunca volta para ela. */
     avisarReinicio,

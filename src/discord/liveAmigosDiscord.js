@@ -108,11 +108,11 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
   const { criarServicoLiveAmigos } = await import('../core/liveAmigos/servico.js');
   const { definirPortaLiveAmigos, definirServicoLiveAmigos, definirOrcamento } = await import('../core/liveAmigos/porta.js');
   const { criarOrcamento } = await import('../core/liveAmigos/orcamento.js');
-  const { liveAmigosLigado } = await import('../core/liveAmigos/servico.js');
+  const { liveAmigosAtiva } = await import('../core/liveAmigos/modo.js');
   const acoes = acoesDoDiscord(getClient);
   const ehDono = (id) => isOwnerId(id) || (Boolean(ownerUserId(env)) && String(id) === String(ownerUserId(env)));
   // E3.1: o orçamento de cota do dia (só números); a live do dono e o avisador relatam o gasto, nada é anotado sem YUI_LIVE_AMIGOS ligado.
-  const orcamento = criarOrcamento({ env, logger, ativo: () => liveAmigosLigado(env) });
+  const orcamento = criarOrcamento({ env, logger, ativo: () => liveAmigosAtiva(env) });
   definirOrcamento(orcamento);
   // E3.2: no processo único o avisador mora aqui mesmo: a lista dos canais internos e a conferência na hora são chamadas diretas (sem ponte).
   const { definirCanaisInternos } = await import('../core/liveAmigos/canaisInternos.js');
@@ -120,6 +120,7 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
     env, logger, ehDono, orcamento, avisar: acoes.avisar, limparDm: acoes.limparDm, verificarPolitica: verificarPoliticaDaYui,
     publicarCanais: async (canais) => { definirCanaisInternos(canais); return true; },
     verificarCanal: async ({ canalId }) => (await import('../engines/youtube/index.js')).youtubeEngine.verificarCanal(String(canalId ?? '')),
+    listarCanaisDoMonitor: async () => (await import('../database/repositories/youtubeRepo.js')).youtubeRepository.getAllTrackedChannels().slice(0, 200).map((c) => ({ canalId: String(c.youtube_channel_id ?? ''), nome: String(c.channel_name ?? '').slice(0, 80) })),
   });
   definirPortaLiveAmigos(servico);
   definirServicoLiveAmigos(servico);

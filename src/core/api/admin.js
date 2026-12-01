@@ -1152,8 +1152,8 @@ export function createAdmin({
     /** Registra um canal: { canalId (UC... ou link), responsavel, politicaVersao, autorizacao: true, perfil? }. Sem a confirmação da autorização, não registra. */
     async registrarCanalDaLive(ctx, body = {}) {
       requireOwner(ctx);
-      const [{ liveAmigosGeralLigado }, { idDoCanal }] = await Promise.all([import('../liveAmigos/modo.js'), import('../liveAmigos/frases.js')]);
-      if (!liveAmigosGeralLigado(process.env)) throw new AdminError(409, 'A Yui na live dos amigos está desligada (YUI_LIVE_AMIGOS): não registro canais novos agora.');
+      const [{ modoDaEntradaAuto }, { idDoCanal }] = await Promise.all([import('../liveAmigos/modo.js'), import('../liveAmigos/frases.js')]);
+      if (modoDaEntradaAuto(process.env) === 'off') throw new AdminError(409, 'A entrada automática na live dos amigos está desligada (YUI_LIVE_ENTRADA_AUTO): não registro canais novos agora.');
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AdminError(400, 'Corpo inválido.');
       const canalId = typeof body.canalId === 'string' ? idDoCanal(body.canalId) : null;
       if (!canalId) throw new AdminError(400, 'Esse canal não é um ID de canal do YouTube (UC...) nem um link youtube.com/channel/...');

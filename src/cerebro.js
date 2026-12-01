@@ -357,6 +357,7 @@ async function bootstrap() {
     if (youtubeLigado(process.env)) {
       live = criarServicoDaLive({ logger, ehDono: (id) => isOwnerId(id) || id === String(ownerId), avisarDono: async (texto) => { const r = await dmThroughBot(ownerId, texto, 'alerta'); return r?.sent !== false && r?.incerto !== true; } });
       definirPortaDaLive(live);
+      (await import('./core/live/entradaAutoDono.js')).registrarLiveDoDono(live); // a entrada automática na live do dono (YUI_LIVE_DONO_AUTO) chama este serviço
       channel.handle('youtube.comando', async (p) => live.rotear({ userId: String(p?.userId ?? ''), texto: String(p?.texto ?? '').slice(0, 400), canal: 'discord_dm' }), { roles: ['bot'], timeoutMs: 60_000 });
       live.avisarReinicio();
     }

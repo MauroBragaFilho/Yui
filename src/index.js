@@ -335,6 +335,7 @@ async function bootstrap() {
           },
         });
         definirPortaDaLive(live);
+        (await import('./core/live/entradaAutoDono.js')).registrarLiveDoDono(live); // a entrada automática na live do dono (YUI_LIVE_DONO_AUTO) chama este serviço
         live.avisarReinicio();
       }
     } catch (err) {

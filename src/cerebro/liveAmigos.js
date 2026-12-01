@@ -1,7 +1,8 @@
 // A live dos amigos no cérebro (etapa 1): o serviço mora aqui; o bot encaminha a frase e o clique pelo canal e devolve só a saída.
 // Os métodos só atendem a conexão autenticada do papel bot (o canal confere o segredo e o papel no aperto de mão).
 // O serviço sobe SEMPRE (mesmo com YUI_LIVE_AMIGOS desligado): listar, revogar e "apagar meus dados" nunca param. Sem nenhum vínculo, não há arquivo.
-import { criarServicoLiveAmigos, liveAmigosLigado } from '../core/liveAmigos/servico.js';
+import { criarServicoLiveAmigos } from '../core/liveAmigos/servico.js';
+import { liveAmigosAtiva } from '../core/liveAmigos/modo.js';
 import { definirOrcamento, definirServicoLiveAmigos } from '../core/liveAmigos/porta.js';
 import { criarOrcamento } from '../core/liveAmigos/orcamento.js';
 import { verificarPoliticaNoAr } from '../core/liveAmigos/politicaUrl.js';
@@ -18,7 +19,7 @@ export const LIMPEZAS_MS = 60_000;
 export function registrarLiveAmigos({ channel, logger = console, env = process.env, opcoes = {}, agendar = true }) {
   const ehDono = (id) => isOwnerId(id) || (Boolean(ownerUserId(env)) && String(id) === String(ownerUserId(env)));
   // E3.1: o orçamento de cota do dia (só números; o dono e o avisador relatam o gasto). Sem YUI_LIVE_AMIGOS ligado, nada é anotado e o arquivo nem nasce.
-  const orcamento = criarOrcamento({ env, logger, ativo: () => liveAmigosLigado(env) });
+  const orcamento = criarOrcamento({ env, logger, ativo: () => liveAmigosAtiva(env) });
   definirOrcamento(orcamento);
   const servico = criarServicoLiveAmigos({
     env, logger, ehDono, orcamento, verificarPolitica: (url) => verificarPoliticaNoAr(url),
@@ -31,6 +32,12 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
     verificarCanal: async ({ canalId }) => {
       if (!channel.isConnected('bot')) return { ok: false, motivo: 'bot-desligado' };
       return channel.request('bot', 'liveamigos.verificarCanal', { canalId }, { timeoutMs: 25_000 });
+    },
+    // "autoriza o canal <nome> na live": a lista de canais do monitor de YouTube mora no bot (social-youtube.db); só nomes e IDs públicos de canal.
+    listarCanaisDoMonitor: async () => {
+      if (!channel.isConnected('bot')) return null;
+      const r = await channel.request('bot', 'liveamigos.canaisDoMonitor', {}, { timeoutMs: 15_000 });
+      return Array.isArray(r?.canais) ? r.canais : null;
     },
     avisar: async ({ userId, dono, texto, chave }) => {
       if (!channel.isConnected('bot')) return false;

@@ -197,7 +197,8 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
           logger.info(`[Scheduler] Publicando ${events.length} evento(s) do YouTube...`);
           for (const event of events) {
             // E3.2: o canal de um amigo da live (só na memória do avisador) não tem aviso em servidor; a live dele vai para o cérebro só como evento mínimo (nada de título ou nome).
-            if (event.amigo === true) void relatarLiveEvento(event);
+            // (também o do canal do dono, com YUI_LIVE_DONO_AUTO: quem filtra é o relato, que não faz nada para os outros)
+            if (event.amigo === true || event.type === 'live_started' || event.type === 'live_ended') void relatarLiveEvento(event);
             if (event.soInterno === true) continue;
             await discordPublisher.publishYoutubeEvent(client, event);
           }

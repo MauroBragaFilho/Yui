@@ -20,7 +20,8 @@ import { criarStoreLiveAmigos } from './store.js';
 import { RE_CANAL_ID } from './canaisInternos.js';
 import { criarRegistroDeCanais, TEXTOS_CANAIS } from './canaisAutorizados.js';
 import { reconhecerFraseDeCanal } from './canaisFrases.js';
-import { modoDaEntradaAuto } from './modo.js';
+import { liveAmigosAtiva, modoDaEntradaAuto } from './modo.js';
+import { canalDoDono, criarEntradaAutoDoDono, entradaDoDonoLigada, liveDoDono } from '../live/entradaAutoDono.js';
 
 export const liveAmigosLigado = (env = process.env) => String(env.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
 
@@ -124,7 +125,7 @@ export function criarServicoLiveAmigos({
   env = process.env, store = null, auditFn = auditPadrao, engine = getPolicyEngine(), ehDono,
   avisar = async () => false, limparDm = async () => ({ feito: false, motivo: 'sem-bot' }),
   jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null, orcamento = null,
-  publicarCanais = null, verificarCanal = null, canais = null, entradaAuto = null,
+  publicarCanais = null, verificarCanal = null, canais = null, entradaAuto = null, entradaDono = null, listarCanaisDoMonitor = null,
 } = {}) {
   if (typeof ehDono !== 'function') throw new TypeError('criarServicoLiveAmigos: informe ehDono');
   const dados = store ?? criarStoreLiveAmigos({ env });
@@ -405,9 +406,43 @@ export function criarServicoLiveAmigos({
     return registroDeCanaisAtual;
   };
   /** As frases do dono para o registro de canais (DM e app). Erro de arquivo ou de papel nunca cai na IA: devolve a frase fixa. */
-  function comandoDeCanais({ userId, texto, canal = 'dm' }) {
-    try { return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm', aoSair: (alvo) => entradaAutoAtual?.sair?.(alvo) ?? 0 }); } catch { return { texto: TEXTOS_CANAIS.indisponivel }; }
+  async function comandoDeCanais({ userId, texto, canal = 'dm' }) {
+    try {
+      let canalIdResolvido = null;
+      const frase = reconhecerFraseDeCanal(texto);
+      // "autoriza o canal <nome do monitor> na live" / "registra o canal da live <nome>": o nome é procurado na lista do monitor de YouTube (só o dono chega até aqui; o registro confere de novo).
+      if (frase?.nomeDoCanal && ehDono(String(userId ?? ''))) {
+        const r = await acharCanalDoMonitor(frase.nomeDoCanal);
+        if (!r.ok) return { texto: r.texto };
+        canalIdResolvido = r.canalId;
+      }
+      return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm', canalIdResolvido, aoSair: (alvo) => entradaAutoAtual?.sair?.(alvo) ?? 0 });
+    } catch { return { texto: TEXTOS_CANAIS.indisponivel }; }
   }
+
+  const semAcentoNome = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  /** Acha UM canal do monitor de YouTube pelo nome (igual, sem maiúsculas nem acentos). Nenhum ou mais de um: não registra, e a resposta diz o que fazer. */
+  async function acharCanalDoMonitor(nome) {
+    if (typeof listarCanaisDoMonitor !== 'function') return { ok: false, texto: 'Não consigo consultar a lista do monitor de YouTube agora. Use o ID do canal (UC...).' };
+    let lista;
+    try { lista = await listarCanaisDoMonitor(); } catch { lista = null; }
+    if (!Array.isArray(lista)) return { ok: false, texto: 'Não consegui ler a lista do monitor de YouTube agora. Tente de novo ou use o ID do canal (UC...).' };
+    const alvo = semAcentoNome(nome);
+    const unicos = new Map();
+    for (const c of lista) if (c && RE_CANAL_ID.test(String(c.canalId)) && typeof c.nome === 'string' && c.nome.trim()) unicos.set(c.canalId, c.nome.trim());
+    const iguais = [...unicos.entries()].filter(([, n]) => semAcentoNome(n) === alvo);
+    if (iguais.length === 1) return { ok: true, canalId: iguais[0][0] };
+    if (iguais.length > 1) return { ok: false, texto: `Mais de um canal do monitor tem esse nome (${iguais.length}). Não registrei nada; use o ID do canal (UC...).` };
+    const parecidos = [...unicos.values()].filter((n) => alvo.length >= 3 && semAcentoNome(n).includes(alvo)).slice(0, 5);
+    return { ok: false, texto: parecidos.length ? `Não achei um canal do monitor com exatamente esse nome. Parecidos: ${parecidos.join(', ')}. Repita com o nome completo.` : 'Não achei esse canal na lista do monitor de YouTube. Use o ID do canal (UC...).' };
+  }
+
+  // A entrada automática na live do PRÓPRIO dono (src/core/live/entradaAutoDono.js): usa a entrada da live do dono (a porta da live) e o mesmo aviso por DM.
+  const entradaDonoAtual = entradaDono ?? criarEntradaAutoDoDono({
+    env, logger, agora, auditFn, verificarCanal,
+    live: liveDoDono,
+    avisar: (texto, chave) => avisar({ userId: null, dono: true, texto, chave }),
+  });
 
   async function comando({ userId, texto, canal = 'dm' }) {
     if (reconhecerFraseDeCanal(texto)) return comandoDeCanais({ userId, texto, canal });
@@ -921,11 +956,17 @@ export function criarServicoLiveAmigos({
 
   /** Os canais que o avisador deve checar por conta da live dos amigos: vínculo ativo, aceite vigente, interruptor ligado. Qualquer dúvida de leitura = lista vazia (falha fechada). */
   function canaisParaOAvisador() {
-    if (!liveAmigosLigado(env)) return [];
-    // Entrada automática por moderação (plano §13): com a chave ligada, os canais vêm do REGISTRO (só ativos, com a confirmação e a política vigente), em vez dos vínculos do Discord. Ilegível = lista vazia.
-    if (modoDaEntradaAuto(env) !== 'off') { try { return registroDeCanais().canaisParaOAvisador(); } catch { return []; } }
+    // O canal do DONO entra na lista com YUI_LIVE_DONO_AUTO ligada (o avisador gera o evento da live dele; sem aviso em servidor, a menos que um servidor já o acompanhe).
+    const doDono = entradaDoDonoLigada(env) ? [canalDoDono(env)] : [];
+    if (modoDaEntradaAuto(env) !== 'off') {
+      // Entrada automática por moderação (plano §13): os canais vêm do REGISTRO (só ativos, com a confirmação e a política vigente), em vez dos vínculos do Discord. Ilegível = só o do dono.
+      let doRegistro = [];
+      try { doRegistro = registroDeCanais().canaisParaOAvisador(); } catch { doRegistro = []; }
+      return [...new Set([...doDono, ...doRegistro])];
+    }
+    if (!liveAmigosLigado(env)) return doDono;
     let vinculos;
-    try { vinculos = dados.lerVinculos(); } catch { return []; }
+    try { vinculos = dados.lerVinculos(); } catch { return doDono; }
     const politica = politicaPublicada(env);
     const t = agora();
     const lista = [];
@@ -933,7 +974,7 @@ export function criarServicoLiveAmigos({
       if (v.estado !== 'ativo' || bloqueados.has(v.codigo) || retiradasPendentes.has(v.codigo) || !RE_CANAL_ID.test(String(v.canalId)) || !consentimentoVale(v, politica, t)) continue;
       if (!lista.includes(v.canalId)) lista.push(v.canalId);
     }
-    return lista;
+    return [...new Set([...doDono, ...lista])];
   }
 
   /** Entrega a lista ao avisador (só se mudou, ou com `forcar`). Falhou: guarda para tentar de novo. Nunca lança. */
@@ -964,13 +1005,20 @@ export function criarServicoLiveAmigos({
    * por minuto. Com tudo certo: guarda SÓ EM MEMÓRIA que a live está no ar. `live_ended` tira.
    */
   function liveEvento(p = {}) {
-    if (!liveAmigosLigado(env)) return { ok: false, motivo: 'desligado' };
     const tipo = p?.tipo;
     const canalId = String(p?.canalId ?? '');
     const videoId = String(p?.videoId ?? '');
     const chatId = p?.chatId == null ? null : String(p.chatId);
+    // A live do canal do DONO (YUI_LIVE_DONO_AUTO): quem decide é a entrada automática do dono; nada disto toca no vínculo nem no registro dos amigos.
+    if (entradaDoDonoLigada(env) && canalId === canalDoDono(env)) {
+      if (!['live_started', 'live_ended'].includes(tipo) || !RE_VIDEO.test(videoId)) return { ok: false, motivo: 'formato' };
+      void entradaDonoAtual.liveEvento({ tipo, canalId, videoId }).catch(() => {});
+      return { ok: true };
+    }
+    if (!liveAmigosAtiva(env)) return { ok: false, motivo: 'desligado' };
     if (!['live_started', 'live_ended'].includes(tipo) || !RE_CANAL_ID.test(canalId) || !RE_VIDEO.test(videoId) || (tipo === 'live_started' && !RE_CHAT.test(chatId ?? ''))) return { ok: false, motivo: 'formato' };
     if (modoDaEntradaAuto(env) !== 'off') return liveEventoDoRegistro({ tipo, canalId, videoId, chatId });
+    if (!liveAmigosLigado(env)) return { ok: false, motivo: 'desligado' };
     let vinculos;
     try { vinculos = dados.lerVinculos(); } catch { return { ok: false, motivo: 'indisponivel' }; }
     const v = vinculos.find((x) => x.canalId === canalId && x.estado === 'ativo');
@@ -1045,7 +1093,7 @@ export function criarServicoLiveAmigos({
    * @param {{ unidades: number }} p
    */
   async function gastoAvisador({ unidades } = {}) {
-    if (!liveAmigosLigado(env) || !orcamento) return { ok: false };
+    if (!liveAmigosAtiva(env) || !orcamento) return { ok: false };
     return { ok: orcamento.gastarAvisador(Number(unidades)) === true };
   }
 
@@ -1055,11 +1103,18 @@ export function criarServicoLiveAmigos({
   };
 
   return {
-    comando: sincronizando(comando), botao: sincronizando(botao), mensagemEnviada, apagarVinculoDe: sincronizando(apagarVinculoDe), rodarLimpezas, retomar: sincronizando(retomar, { forcar: true }),
+    comando: sincronizando(comando), botao: sincronizando(botao), mensagemEnviada, apagarVinculoDe: sincronizando(apagarVinculoDe), rodarLimpezas, retomar: async () => {
+      const r = await sincronizando(retomar, { forcar: true })();
+      // a conferência da live do dono (uma por processo) precisa da lista já entregue ao avisador: entrega de novo e só então confere
+      if (entradaDoDonoLigada(env)) { await sincronizarCanais({ forcar: true }).catch(() => {}); await entradaDonoAtual.aoRetomar(); }
+      return r;
+    },
     perfilParaLive, autorizarProcessamento, processarMensagem, gastoAvisador,
     liveEvento, liveNoAr, conferirNaHora, sincronizarCanais, canaisParaOAvisador,
     /** O registro de canais autorizados (plano §13): criado na primeira vez que é usado. */
     registroDeCanais,
+    /** A entrada automática na live do dono (YUI_LIVE_DONO_AUTO). */
+    entradaDono: entradaDonoAtual,
     /** A verificação de moderação (plano §13, passo 4): quem monta o serviço a entrega aqui (a montagem de produção está em entradaAuto.js). */
     definirEntradaAuto: (v) => { entradaAutoAtual = v ?? null; },
     /** As verificações de moderação em andamento (só números e o código do canal). */
