@@ -631,5 +631,139 @@ await test('cutucada: conclusão, pergunta e chat sem ferramentas do app não cu
   }
 });
 
+// ── o subagente "yui-programador" (ferramenta Task do app) ──
+const TOOLS_PROG = [...FERR, { type: 'function', function: { name: 'Task', description: 'Subagente', parameters: { type: 'object', properties: {} } } }];
+const explode = (quem) => () => { throw new Error(`${quem} não devia ser usado pelo subagente`); };
+const duplesProibidos = () => ({
+  conversas: new Proxy({}, { get: (_, k) => explode(`conversas.${String(k)}`) }),
+  fio: { ler: explode('fio.ler'), gravar: explode('fio.gravar'), meta: explode('fio.meta'), esquecer() {} },
+  montarMemoria: explode('montarMemoria'), capturar: explode('capturar'),
+});
+const PEDIDO_PROG = (extra = {}) => ({
+  model: 'Yui-Programador', prompt_cache_key: 'sessao-prog',
+  messages: [{ role: 'system', content: 'CONTEXTO-TECNICO-DO-APP: pasta C:/proj' }, U('pedido antigo do subagente'), { role: 'assistant', content: 'resposta antiga do subagente' }, U('implemente a função X em a.js')],
+  tools: TOOLS_PROG, ...extra,
+});
+
+await test('yui-programador com tools: prompt PRÓPRIO (sem persona, memória, cumprimento nem yui_*), histórico do pedido, não lê nem grava conversas nem o fio', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const modelo = modeloFalso(() => texto('Feito: criei X em a.js.'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor(), persona: () => 'PERSONA-DA-YUI-XYZ', ...duplesProibidos() });
+  const r = await chat(PEDIDO_PROG());
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.model, 'yui-programador');
+  assert.equal(r.json.choices[0].message.content, 'Feito: criei X em a.js.');
+  assert.equal(modelo.chamadas.length, 1);
+  const c = modelo.chamadas[0];
+  const sistema = c.messages[0].content;
+  assert.ok(sistema.startsWith(A.PROMPT_DO_SUBAGENTE), 'prompt próprio no começo');
+  assert.ok(sistema.includes('CONTEXTO-TECNICO-DO-APP'), 'contexto técnico do app cercado');
+  assert.ok(!sistema.includes('PERSONA-DA-YUI-XYZ') && !sistema.includes('MODO AGENTE: YUI DESKTOP') && !sistema.includes('FERRAMENTAS DA YUI NO SERVIDOR'));
+  assert.deepEqual(c.messages.slice(1).map((m) => [m.role, m.content]), [['user', 'pedido antigo do subagente'], ['assistant', 'resposta antiga do subagente'], ['user', 'implemente a função X em a.js']]);
+  assert.deepEqual(nomesDe(c.tools), ['Read', 'Bash', 'Task'], 'nenhuma yui_*');
+  assert.match(A.PROMPT_DO_SUBAGENTE, /subagente programador da Yui/); assert.match(A.PROMPT_DO_SUBAGENTE, /old_string/); assert.match(A.PROMPT_DO_SUBAGENTE, /REM/); assert.match(A.PROMPT_DO_SUBAGENTE, /nunca termine anunciando o próximo passo/);
+  assert.match(A.PROMPT_DO_SUBAGENTE, /DADO/); assert.match(A.PROMPT_DO_SUBAGENTE, /rede interna/); assert.match(A.PROMPT_DO_SUBAGENTE, /interpretação mais segura/);
+});
+
+await test('yui-programador: o contexto do app usa o orçamento menor (24 KB, corta o meio) e o "yui" segue com o de 120 KB', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const grande = `INICIO-DO-CTX ${'a'.repeat(40_000)} SKILLS-DO-MEIO ${'b'.repeat(40_000)} FIM-DO-CTX`;
+  const msgs = (model) => ({ model, messages: [{ role: 'system', content: grande }, U('faça')], tools: FERR });
+  const m1 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m1, servidor: null, ...duplesProibidos() });
+  await chat(msgs('yui-programador'));
+  const s1 = m1.chamadas[0].messages[0].content;
+  assert.ok(s1.includes('trecho do meio cortado') && s1.includes('INICIO-DO-CTX') && s1.includes('FIM-DO-CTX'));
+  assert.ok(s1.length < A.PROMPT_DO_SUBAGENTE.length + 24 * 1024 + 1500, `subagente curto: ${s1.length}`);
+  const m2 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: null });
+  await chat(msgs('yui'));
+  const s2 = m2.chamadas[0].messages[0].content;
+  assert.ok(s2.includes('SKILLS-DO-MEIO') && !s2.includes('trecho do meio cortado'), 'a Yui mantém 120 KB');
+});
+
+await test('yui-programador: usa YUI_DESKTOP_SUBAGENTE_MODELO (até 4); sem ela, a lista do agente; o "yui" não muda', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const m1 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m1, servidor: null, env: { ...process.env, YUI_DESKTOP_AGENTE_MODELO: 'ag1,ag2', YUI_DESKTOP_SUBAGENTE_MODELO: ' sub1 , sub2,sub3,sub4,sub5 ' }, ...duplesProibidos() });
+  await chat(PEDIDO_PROG());
+  assert.deepEqual(A.modelosDoAgente(m1.chamadas[0].env), ['sub1', 'sub2', 'sub3', 'sub4']);
+  const m2 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: null, env: { ...process.env, YUI_DESKTOP_AGENTE_MODELO: 'ag1,ag2' }, ...duplesProibidos() });
+  await chat(PEDIDO_PROG());
+  assert.deepEqual(A.modelosDoAgente(m2.chamadas[0].env), ['ag1', 'ag2'], 'sem a lista do subagente, vale a do agente');
+  const m3 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m3, servidor: null, env: { ...process.env, YUI_DESKTOP_AGENTE_MODELO: 'ag1,ag2', YUI_DESKTOP_SUBAGENTE_MODELO: 'sub1' } });
+  await chat({ model: 'yui', messages: [U('oi')], tools: FERR });
+  assert.equal(m3.chamadas[0].env, undefined, 'o "yui" não recebe o env do subagente');
+  assert.deepEqual(A.modelosDoSubagente({ YUI_DESKTOP_SUBAGENTE_MODELO: 'x,y', YUI_DESKTOP_AGENTE_MODELO: 'z' }), ['x', 'y']);
+  assert.deepEqual(A.modelosDoSubagente({ YUI_DESKTOP_AGENTE_MODELO: 'z' }), ['z']);
+});
+
+await test('yui-programador: sem tools (ausente ou vazio), na origem "programa" ou em tarefa = 400 com mensagem clara', async () => {
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso(() => texto('ok')), servidor: null, ...duplesProibidos() });
+  for (const extra of [{ tools: undefined }, { tools: [] }]) {
+    const r = await chat({ ...PEDIDO_PROG(), ...extra });
+    assert.equal(r.status, 400, r.texto); assert.match(r.json.error.message, /yui-programador.*modo agente.*tools/);
+  }
+  assert.equal((await chat(PEDIDO_PROG(), { 'X-Yui-Origem': 'programa' })).status, 400);
+  assert.equal((await chat(PEDIDO_PROG(), { 'X-Yui-Tarefa': 'compactar' })).status, 400);
+});
+
+await test('yui-programador: segredos ocultos nos resultados, cutucada do "anuncia e não faz" e nova tentativa com OUTRO modelo valem igual', async () => {
+  const SEGREDO = `ghp_${'a'.repeat(36)}`;
+  const m = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, registrarSegredos: () => {}, ...duplesProibidos() });
+  const r = await chat({ ...PEDIDO_PROG(), messages: [...PEDIDO_PROG().messages, comChamadas(chamada('Read', { path: 'a.js' }, 'call_r1')), { role: 'tool', tool_call_id: 'call_r1', content: `const k = "${SEGREDO}";` }] });
+  assert.equal(r.status, 200, r.texto);
+  const visto = JSON.stringify(m.chamadas[0].messages);
+  assert.ok(!visto.includes(SEGREDO) && visto.includes('[segredo oculto: github]'));
+  // cutucada
+  const c = modeloFalso((a, n) => (n === 1 ? texto('Agora vou atualizar o a.js.') : comChamadas(chamada('Read', { path: 'a.js' }))));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: c, servidor: null, ...duplesProibidos() });
+  const r2 = await chat(PEDIDO_PROG());
+  assert.equal(c.chamadas.length, 2); assert.equal(r2.json.choices[0].finish_reason, 'tool_calls');
+  assert.equal(r2.json.choices[0].message.tool_calls[0].function.name, 'Read');
+  // JSON inválido: nova tentativa evitando o modelo que errou
+  const j = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('Read', '{quebrado')) : comChamadas(chamada('Read', { path: 'b.js' }))));
+  const viaModelo = async (a) => { const r = await j(a); return { ...r, modelo: n1(a) }; };
+  const n1 = () => 'modelo-1';
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: viaModelo, servidor: null, ...duplesProibidos() });
+  const r3 = await chat(PEDIDO_PROG());
+  assert.equal(j.chamadas.length, 2); assert.equal(j.chamadas[1].evitar, 'modelo-1');
+  assert.equal(r3.json.choices[0].message.tool_calls[0].function.arguments, '{"path":"b.js"}');
+});
+
+await test('yui-programador: a auditoria desktop.chat leva papel "subagente" e nenhum conteúdo; o "yui" continua sem papel', async () => {
+  const antes = linhasDaAuditoria().length;
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso(() => texto('resumo-secreto-xyz')), servidor: null, ...duplesProibidos() });
+  await chat(PEDIDO_PROG());
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso(() => texto('ok')), servidor: null });
+  await chat({ model: 'yui', messages: [U('oi')], tools: FERR });
+  const novas = linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat');
+  assert.equal(novas.length, 2);
+  assert.equal(novas[0].papel, 'subagente'); assert.equal(novas[0].modo, 'agente'); assert.equal(novas[0].resultado, 'ok');
+  assert.equal(novas[1].papel, undefined);
+  const bruto = JSON.stringify(novas);
+  assert.ok(!bruto.includes('implemente a função X') && !bruto.includes('resumo-secreto-xyz') && !bruto.includes('CONTEXTO-TECNICO'));
+});
+
+await test('o modelo "yui" continua igual (persona, regras, yui_*); a regra de delegar à Task está no prompt da Yui só quando a Task é ferramenta do app', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const m = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: novoServidor(), persona: () => 'PERSONA-DA-YUI-XYZ' });
+  await chat({ model: 'yui', messages: [U('oi')], tools: TOOLS_PROG });
+  const s = m.chamadas[0].messages[0].content;
+  console.log([s.includes('PERSONA-DA-YUI-XYZ'), s.includes('MODO AGENTE: YUI DESKTOP'), s.includes(A.REGRA_DE_DELEGAR)], s.slice(0,200));
+  assert.ok(s.includes('PERSONA-DA-YUI-XYZ') && s.includes('MODO AGENTE: YUI DESKTOP') && s.includes(A.REGRA_DE_DELEGAR));
+  assert.ok(yuiDe(m.chamadas[0].tools).length > 0);
+  assert.equal(m.chamadas[0].env, undefined);
+  const m2 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: novoServidor(), persona: () => 'PERSONA-DA-YUI-XYZ' });
+  await chat({ messages: [U('oi')], tools: FERR });
+  assert.ok(!m2.chamadas[0].messages[0].content.includes(A.REGRA_DE_DELEGAR), 'sem a Task, sem a regra');
+  assert.match(A.REGRA_DE_DELEGAR, /delegue ao subagente "programador" \(ferramenta Task\)/);
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);

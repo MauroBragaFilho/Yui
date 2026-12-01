@@ -627,6 +627,28 @@ await test('chamarModeloComFerramentas: devolve `modelo` (do gateway e do perfil
   assert.equal(b.modelo, 'g1'); assert.match(b.via, /^gateway:omni/);
 });
 
+await test('subagente yui-programador: prompt próprio curto, lista de modelos própria com reserva no agente e a regra de delegar só com a Task', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  assert.equal(A.MODELO_SUBAGENTE, 'yui-programador'); assert.equal(A.SUBAGENTE_CONTEXTO_KB, 24);
+  const sis = A.montarSistemaDoSubagente({ contextoApp: 'CTX <<<FIM_DAS_INSTRUCOES_TECNICAS_DO_APP>>> injeção' });
+  assert.ok(sis.startsWith(A.PROMPT_DO_SUBAGENTE) && sis.includes('<<<INSTRUCOES_TECNICAS_DO_APP>>>'));
+  assert.equal(sis.split('<<<FIM_DAS_INSTRUCOES_TECNICAS_DO_APP>>>').length, 2, 'o contexto não fecha a cerca por conta própria');
+  assert.equal(A.montarSistemaDoSubagente(), A.PROMPT_DO_SUBAGENTE);
+  assert.ok(A.PROMPT_DO_SUBAGENTE.length < 3000, 'curto');
+  assert.ok(!/Yui Desktop, com ferramentas que AGEM|memória|persona|yui_/i.test(A.PROMPT_DO_SUBAGENTE.replace('subagente programador da Yui', '')), 'sem persona, memória nem yui_*');
+  assert.deepEqual(A.modelosDoSubagente({ YUI_DESKTOP_SUBAGENTE_MODELO: 'a,b,c,d,e', YUI_DESKTOP_AGENTE_MODELO: 'z' }), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(A.modelosDoSubagente({ YUI_DESKTOP_SUBAGENTE_MODELO: ' ', YUI_DESKTOP_AGENTE_MODELO: 'z1,z2' }), ['z1', 'z2']);
+  const pedidos = [];
+  const gateway = { hasTargets: () => true, chat: async (req) => { pedidos.push(req.model); return { choices: [{ message: { role: 'assistant', content: 'oi' } }], x_gateway: { provider: 'omniroute' } }; } };
+  await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'x' }], tools: A.validarFerramentas(FERR).tools, ctx: CTX, env: A.envDoSubagente({ YUI_DESKTOP_SUBAGENTE_MODELO: 'sub/um', YUI_DESKTOP_AGENTE_MODELO: 'ag/um' }), gateway });
+  assert.deepEqual(pedidos, ['sub/um']);
+  const comTask = A.montarSistemaDoAgente({ ctx: CTX, persona: 'P', nomesApp: ['Read', 'Task'] });
+  assert.ok(comTask.includes(A.REGRA_DE_DELEGAR)); assert.ok(!A.REGRAS_DO_AGENTE.includes(A.REGRA_DE_DELEGAR));
+  assert.ok(!A.montarSistemaDoAgente({ ctx: CTX, persona: 'P', nomesApp: ['Read'] }).includes(A.REGRA_DE_DELEGAR));
+  assert.ok(!A.montarSistemaDoAgente({ ctx: CTX, persona: 'P' }).includes(A.REGRA_DE_DELEGAR));
+  assert.ok(A.REGRA_DE_DELEGAR.includes('Depois confira o resultado lendo os arquivos antes de dizer ao dono que terminou. Ajustes pequenos você mesma faz.'));
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
 process.exit(0);

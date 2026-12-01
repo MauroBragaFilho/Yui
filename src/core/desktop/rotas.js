@@ -32,7 +32,7 @@ import { somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
 import { gravadorEmArquivo, hashCurto } from '../orquestracao/fachada.js';
 import { aoEsquecerTudo } from './gancho.js';
 import {
-  ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
+  MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, montarSistemaDoSubagente, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
@@ -265,19 +265,19 @@ function usoDoTurno(real, charsDoPedido, charsDaResposta) {
 }
 
 /** O corpo da resposta de chat (texto) e a saída SSE, iguais nos dois modos. */
-function responderTexto(res, d, { resposta, stream, usage }) {
+function responderTexto(res, d, { resposta, stream, usage, modelo = MODELO_DESKTOP }) {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
   const criado = Math.floor(d.agora().getTime() / 1000);
   if (!stream) {
     return enviarJson(res, 200, {
-      id, object: 'chat.completion', created: criado, model: MODELO_DESKTOP,
+      id, object: 'chat.completion', created: criado, model: modelo,
       choices: [{ index: 0, message: { role: 'assistant', content: resposta }, finish_reason: 'stop' }],
       usage,
     });
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
   const pedacos = pedacosDoTexto(resposta);
-  const chunk = (delta, fim, extra = {}) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: MODELO_DESKTOP, choices: [{ index: 0, delta, finish_reason: fim }], ...extra })}\n\n`;
+  const chunk = (delta, fim, extra = {}) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: modelo, choices: [{ index: 0, delta, finish_reason: fim }], ...extra })}\n\n`;
   pedacos.forEach((p, i) => res.write(chunk(i === 0 ? { role: 'assistant', content: p } : { content: p }, null)));
   res.write(chunk({}, 'stop', { usage }));
   res.write('data: [DONE]\n\n');
@@ -285,18 +285,18 @@ function responderTexto(res, d, { resposta, stream, usage }) {
 }
 
 /** A resposta do modo agente com tool_calls: JSON (finish_reason "tool_calls") ou SSE no formato OpenAI. */
-function responderToolCalls(res, d, { texto, calls, stream, usage }) {
+function responderToolCalls(res, d, { texto, calls, stream, usage, modelo = MODELO_DESKTOP }) {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
   const criado = Math.floor(d.agora().getTime() / 1000);
   if (!stream) {
     return enviarJson(res, 200, {
-      id, object: 'chat.completion', created: criado, model: MODELO_DESKTOP,
+      id, object: 'chat.completion', created: criado, model: modelo,
       choices: [{ index: 0, message: { role: 'assistant', content: texto || null, tool_calls: calls }, finish_reason: 'tool_calls' }],
       usage,
     });
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
-  const chunk = (delta, fim, extra = {}) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: MODELO_DESKTOP, choices: [{ index: 0, delta, finish_reason: fim }], ...extra })}\n\n`;
+  const chunk = (delta, fim, extra = {}) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: modelo, choices: [{ index: 0, delta, finish_reason: fim }], ...extra })}\n\n`;
   for (const linha of sseDeToolCalls({ chunk, texto, calls, pedacos: pedacosDoTexto })) res.write(linha);
   res.write(chunk({}, 'tool_calls', { usage }));
   res.write('data: [DONE]\n\n');
@@ -492,8 +492,11 @@ async function conversar(ctx, req, res, d) {
   if (tarefa && origem) throw entradaInvalida('X-Yui-Tarefa não vale na origem "programa".');
   const idDoCabecalho = origem ? null : lerIdDoCabecalho(req.headers); // a origem "programa" nunca usa conversa (o cabeçalho é ignorado)
   const corpo = await lerCorpo(req, MAX_CORPO_DO_CHAT);
+  // o modelo "yui-programador" (subagente do app, sem diferenciar maiúsculas): só no modo agente, sem conversa, fio, memória nem persona
+  const ehSubagente = typeof corpo?.model === 'string' && corpo.model.trim().toLowerCase() === MODELO_SUBAGENTE;
+  if (ehSubagente && (tarefa || origem)) throw entradaInvalida(`O modelo "${MODELO_SUBAGENTE}" não vale em tarefa nem na origem "programa".`);
   // a conversa escolhida: cabeçalho > prompt_cache_key > nenhuma (o fio antigo desktop:owner); a origem "programa" nunca grava em conversa
-  const conversaId = origem ? null : idDaConversa(idDoCabecalho, corpo);
+  const conversaId = origem || ehSubagente ? null : idDaConversa(idDoCabecalho, corpo);
   // o botão "Compactar": o corpo traz o pedido de resumo do app (ignorado, e sem o limite de 4000 da fala): quem resume é o servidor, com a conversa DELE
   if (tarefa) return compactarManual(ctx, res, d, { id: conversaId, stream: corpo.stream === true });
   const fala = ultimaFalaDoUsuario(corpo.messages);
@@ -508,7 +511,10 @@ async function conversar(ctx, req, res, d) {
   // MODO AGENTE: só com `tools` não vazio. Sem elas (ou vazio) vale o chat de sempre, idêntico. Campos desconhecidos do corpo (store, stream_options, prompt_cache_key...) são ignorados.
   // Na origem "programa" o modo agente NUNCA vale (tools, tool_choice e functions são ignorados mesmo se vierem).
   const agente = !programa && corpo.tools !== undefined && corpo.tools !== null && !(Array.isArray(corpo.tools) && corpo.tools.length === 0);
+  if (ehSubagente && !agente) throw entradaInvalida(`O modelo "${MODELO_SUBAGENTE}" só funciona no modo agente: mande "tools" com as ferramentas do app.`);
   const entrada = agente ? lerEntradaDoAgente(corpo, d.env) : null;
+  // subagente: o histórico é o que o PEDIDO trouxe (o transcript dele); o contexto técnico do app vai cortado num orçamento menor (sem a lista de skills)
+  const subagente = ehSubagente ? { historico: historicoDoPrograma(corpo.messages), contextoApp: contextoTecnicoDoApp(corpo.messages, { ...d.env, YUI_DESKTOP_AGENTE_SYSTEM_KB: String(SUBAGENTE_CONTEXTO_KB) }) } : null;
   const continuacao = Boolean(entrada?.cauda.length);
   // Um turno de agente faz dezenas de requisições (continuações com a cauda de ferramentas): elas têm teto próprio (240 por 10 min); só a mensagem NOVA conta no limite de IA.
   const chaveDoAparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
@@ -523,11 +529,11 @@ async function conversar(ctx, req, res, d) {
   }
   // ouvir e assistir junto: o que está tocando (cabeçalho X-Yui-Ouvindo, validado; sem ele ou inválido, nada muda) e o liga/desliga por conversa ("para de comentar o que eu ouço")
   const ouvindo = programa ? null : lerOuvindoDoCabecalho(req.headers);
-  if (!programa && !continuacao) {
+  if (!programa && !continuacao && !subagente) {
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente });
   }
-  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId, ouvindo });
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId, ouvindo, subagente });
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   // Origem "programa": o histórico é o que o PROGRAMA mandou (sem ler nem gravar o fio do app) e o `system` dele entra cercado, depois da persona.
   const conversa = programa ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao: false });
@@ -600,27 +606,28 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
   } catch { /* a auditoria nunca muda a resposta */ }
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null, ouvindo = null }) {
+async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null }) {
   const { tools, nomes, cauda, contextoApp, escolha } = entrada;
   const continuacao = cauda.length > 0;
-  const base = { chars: fala.length, stream, modo: 'agente', ferramentas: tools.length, continuacao };
-  const conversa = await conversaDoTurno(ctx, d, conversaId, { continuacao });
-  const historico = conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
-  const memoryBlock = [(await d.montarMemoria(ctx, fala)) ?? '', linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n');
-  const cumprimento = cumprimentoDoDesktop(d, { historico, sessao, continuacao, conversa });
+  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ferramentas: tools.length, continuacao };
+  // subagente: nada da conversa do dono (nem o fio), memória, persona ou cumprimento; o histórico é o do próprio pedido
+  const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
+  const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
+  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, fala)) ?? '', linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n');
+  const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, conversa });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
   const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
   // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.
   let toolsServidor = [];
-  try { toolsServidor = d.servidor && escolha !== 'none' ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
+  try { toolsServidor = d.servidor && escolha !== 'none' && !subagente ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
   const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
   const chaveDoCache = chaveDoTurno({ aparelho, sessao: conversaId ?? sessao, fala });
   // os pares chamada/resultado das yui_* que o servidor já executou neste turno (o app só manda as chamadas DELE): voltam antes da cauda; turno novo zera
-  const guardados = continuacao ? d.memoriaDoTurno.ler(chaveDoCache) : [];
-  if (!continuacao) d.memoriaDoTurno.apagar(chaveDoCache);
+  const guardados = continuacao && !subagente ? d.memoriaDoTurno.ler(chaveDoCache) : [];
+  if (!continuacao && !subagente) d.memoriaDoTurno.apagar(chaveDoCache);
   const servidorNoPrompt = toolsServidor.length ? { nomes: toolsServidor.map((t) => t.function.name), agoraTexto: agoraNoFuso(d) } : null;
   const mensagens = [
-    { role: 'system', content: montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, ...(d.persona ? { persona: d.persona } : {}) }) },
+    { role: 'system', content: subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
     // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
     ...(conversaId ? d.conversas.mensagensParaOPrompt(conversa) : historico.map((m) => ({ role: m.role, content: m.content }))),
     { role: 'user', content: fala },
@@ -630,14 +637,15 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   const messages = ajustarJanela(mensagens, limiteDaJanela);
   const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify([...tools, ...toolsServidor]).length;
   const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico });
-  const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: d.env }));
+  const envDoModelo = subagente ? envDoSubagente(d.env) : d.env; // subagente: YUI_DESKTOP_SUBAGENTE_MODELO (ou a lista do agente)
+  const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
   let norm;
   let usageReal = null;
   let fechado = null;
   let laco = { execucoes: [], novos: [], voltas: 0, diagnostico: null };
   try {
     laco = await comPrazoDoChat(d, (deadlineAt) => executarLaco({
-      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
+      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
       executar: (nome, argumentos, oferecidas) => d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho }),
@@ -669,23 +677,23 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   for (const e of laco.execucoes) auditar('desktop.ferramenta_servidor', ctx, { ferramenta: e.nome, decisao: e.decisao, executou: e.executou, ms: e.ms });
   if (toolsServidor.length) Object.assign(base, { servidor: toolsServidor.length, yuiVoltas: laco.voltas, ...(laco.execucoes.length ? { yui: laco.execucoes.map((e) => e.nome).slice(0, 16), yuiDecisoes: laco.execucoes.map((e) => e.decisao).slice(0, 16) } : {}) });
   // o turno continua (a resposta ao app traz chamadas DO APP): guarda os pares das yui_* para a continuação; texto final ou erro fecha o turno
-  if (norm?.tipo === 'tool_calls' && (guardados.length || laco.novos.length)) d.memoriaDoTurno.gravar(chaveDoCache, [...guardados, ...laco.novos]);
+  if (subagente) { /* sem memória do turno: não há yui_* */ } else if (norm?.tipo === 'tool_calls' && (guardados.length || laco.novos.length)) d.memoriaDoTurno.gravar(chaveDoCache, [...guardados, ...laco.novos]);
   else d.memoriaDoTurno.apagar(chaveDoCache);
   if (fechado !== null) {
     if (!fechado.trim()) { auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' }); return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.'); }
     auditar('desktop.chat', ctx, { ...base, respostaChars: fechado.length, toolCalls: 0, resultado: 'ok' });
-    return responderTexto(res, d, { resposta: fechado.trim(), stream, usage: usoDoTurno(null, 0, fechado.length) });
+    return responderTexto(res, d, { resposta: fechado.trim(), stream, usage: usoDoTurno(null, 0, fechado.length), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
   }
   if (norm.tipo === 'tool_calls') {
     let texto = norm.texto;
     if (texto && isRawToolLeak(texto)) texto = '';
     auditar('desktop.chat', ctx, { ...base, toolCalls: norm.calls.length, nomes: norm.calls.map((c) => c.function.name).slice(0, 16), respostaChars: texto.length, resultado: 'ok' });
     const dosArgumentos = norm.calls.reduce((n, c) => n + c.function.arguments.length + c.function.name.length, 0);
-    return responderToolCalls(res, d, { texto, calls: norm.calls, stream, usage: usoDoTurno(usageReal, charsDoPedido, texto.length + dosArgumentos) });
+    return responderToolCalls(res, d, { texto, calls: norm.calls, stream, usage: usoDoTurno(usageReal, charsDoPedido, texto.length + dosArgumentos), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
   }
   // texto final (ou o erro amigável: nunca entra no fio nem na memória)
   let resposta = norm.tipo === 'texto' ? norm.texto : '';
-  let gravar = Boolean(resposta);
+  let gravar = Boolean(resposta) && !subagente; // o subagente nunca grava conversa, fio nem memória
   if (norm.tipo === 'invalido' || norm.tipo === 'nenhuma') { resposta = TEXTO_FERRAMENTA_INVALIDA; gravar = false; }
   if (!resposta) {
     auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' });
@@ -699,7 +707,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
     try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { ...base, toolCalls: 0, respostaChars: resposta.length, resultado: 'ok' });
-  const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length) });
+  const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
   if (gravar) compactarDepois(ctx, d, conversaId);
   return enviada;
 }
@@ -1133,7 +1141,7 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
     const metodo = String(req.method ?? '').toUpperCase();
     let m;
     if (route === 'GET /v1/desktop/models') {
-      enviarJson(res, 200, { object: 'list', data: [{ id: MODELO_DESKTOP, object: 'model', owned_by: 'yui' }] });
+      enviarJson(res, 200, { object: 'list', data: [{ id: MODELO_DESKTOP, object: 'model', owned_by: 'yui' }, { id: MODELO_SUBAGENTE, object: 'model', owned_by: 'yui' }] });
     } else if (route === 'POST /v1/desktop/chat/completions') {
       await conversar(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/resumo') {

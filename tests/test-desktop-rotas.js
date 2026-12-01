@@ -69,11 +69,11 @@ const linhasDaAuditoria = () => (fs.existsSync(process.env.YUI_AUDIT_FILE) ? fs.
 
 console.log('Chat pela Yui');
 
-await test('GET /models devolve o modelo "yui" no formato OpenAI', async () => {
+await test('GET /models devolve os modelos "yui" e "yui-programador" (o subagente do app) no formato OpenAI', async () => {
   usar({});
   const r = await chamar('GET', '/v1/desktop/models');
   assert.equal(r.status, 200);
-  assert.deepEqual(r.json, { object: 'list', data: [{ id: 'yui', object: 'model', owned_by: 'yui' }] });
+  assert.deepEqual(r.json, { object: 'list', data: [{ id: 'yui', object: 'model', owned_by: 'yui' }, { id: 'yui-programador', object: 'model', owned_by: 'yui' }] });
 });
 
 await test('chat sem stream: formato OpenAI, só a ÚLTIMA fala do usuário, sem tool_calls; system, histórico, e campos desconhecidos do cliente são ignorados (sem tools = chat de sempre; tools vazio também)', async () => {
@@ -725,6 +725,16 @@ await test('resumo: os alertas do Google do painel entram (a mesma leitura GET /
   // sem a leitura do Google (servidor sem a rota ou fora do prazo): nenhum alerta inventado
   usar({ admin: adminSaudavel({ google: async () => { throw new Error('x'); } }), lembretes: { store: createReminderStore({ file: path.join(tmp, 'vazio-g2.json') }) }, aprovacoes: { pendentes: () => [] }, registroDaGuarda: () => '' });
   assert.deepEqual((await chamar('GET', '/v1/desktop/resumo')).json.alertas, []);
+});
+
+await test('yui-programador (sem diferenciar maiúsculas) sem tools = 400 claro, sem tocar a IA, o fio nem as conversas', async () => {
+  const ia = iaFalsa();
+  usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {} });
+  for (const model of ['yui-programador', 'YUI-Programador']) {
+    const r = await chamar('POST', '/v1/desktop/chat/completions', { body: { model, messages: [{ role: 'user', content: 'programa isso' }] } });
+    assert.equal(r.status, 400, r.texto); assert.match(r.json.error.message, /yui-programador.*modo agente/);
+  }
+  assert.equal(ia.chamadas.length, 0);
 });
 
 srv.close(); apiSrv.close();
