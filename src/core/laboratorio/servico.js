@@ -36,6 +36,8 @@ export const MAX_DIFF_BYTES = 300 * 1024;
 export const MAX_PROPOSTAS_ABERTAS = 50;
 export const MAX_TITULO = 120;
 export const MAX_TEXTO_DA_PROPOSTA = 2000;
+export const MANIFESTO = 'lab-manifesto.json';
+export const MAX_DIFF_DO_CICLO_BYTES = 100 * 1024; // padrão do ciclo (YUI_LAB_CICLO_MAX_DIFF_KB)
 const PASTAS_DA_BUSCA_FORA = new Set(['.git', 'node_modules', 'dist', 'build', 'target', '.gradle']);
 const NOME_RESERVADO = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 
@@ -48,10 +50,47 @@ export const labLigado = (env = process.env) => String(env?.YUI_LAB ?? 'off').tr
 /** A raiz do laboratório: YUI_LAB_RAIZ ou C:\YuiLab\projetos. */
 export const raizDoLab = (env = process.env) => String(env?.YUI_LAB_RAIZ ?? '').trim() || RAIZ_PADRAO;
 const ehPasta = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-/** Ligado E com a pasta da raiz presente (senão as ferramentas nem aparecem). */
-export const labDisponivel = (env = process.env) => labLigado(env) && ehPasta(raizDoLab(env));
+/** Ligado, com a pasta da raiz presente E segura (fora da pasta da Yui viva); senão as ferramentas nem aparecem. */
+export const labDisponivel = (env = process.env) => labLigado(env) && ehPasta(raizDoLab(env)) && motivoDaRaizInsegura(env) === null;
 /** A pasta das propostas: <DATABASE_DIR>/lab-propostas. */
 export const pastaDasPropostas = (env = process.env) => path.join(env?.DATABASE_DIR || path.join(process.cwd(), 'database'), 'lab-propostas');
+
+/** A pasta das pendências (achados que não couberam na noite): <DATABASE_DIR>/lab-pendencias.json. */
+export const arquivoDasPendencias = (env = process.env) => path.join(env?.DATABASE_DIR || path.join(process.cwd(), 'database'), 'lab-pendencias.json');
+
+// ───────────────────────── projetos cadastrados e raiz segura (parecer da Liz, 30/11/2026) ─────────────────────────
+
+/** A pasta da Yui viva (o código que está rodando). */
+export const RAIZ_DA_YUI_VIVA = path.resolve(import.meta.dirname, '..', '..', '..');
+/** Padrão da lista de projetos cadastrados no env: nomes separados por vírgula. Sem a chave, vale o lab-manifesto.json de uma cópia válida (feita pelo script). */
+export function projetosDoEnv(env = process.env) {
+  const bruto = String(env?.YUI_LAB_PROJETOS ?? '').trim();
+  if (!bruto) return null;
+  return new Set(bruto.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter((s) => NOME_DE_PROJETO.test(s)));
+}
+/** O lab-manifesto.json da cópia, SÓ se for de uma cópia válida (versão 1, o nome do projeto é o da pasta, hash da lista de 64 hex). Senão null. */
+export function lerManifestoValido(pasta, nome) {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(pasta, MANIFESTO), 'utf8'));
+    if (m && typeof m === 'object' && m.versao === 1 && m.projeto === nome && /^[0-9a-f]{64}$/.test(String(m.hashDaLista ?? ''))) return m;
+  } catch { /* sem manifesto */ }
+  return null;
+}
+/** As pastas que o laboratório NUNCA pode conter nem ficar dentro: a da Yui viva (onde o código roda), o diretório de trabalho do processo, C:\Yui e as de YUI_LAB_PASTA_VIVA (vírgula). */
+export function pastasDaYuiViva(env = process.env) {
+  const extra = String(env?.YUI_LAB_PASTA_VIVA ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return [RAIZ_DA_YUI_VIVA, process.cwd(), 'C:\\Yui', ...extra];
+}
+const realOuResolvido = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+/** O motivo de a raiz do laboratório ser insegura (dentro da pasta da Yui viva, ou contendo-a; conferido com realpath), ou null. */
+export function motivoDaRaizInsegura(env = process.env) {
+  const raiz = realOuResolvido(raizDoLab(env));
+  for (const viva of pastasDaYuiViva(env)) {
+    const v = realOuResolvido(viva);
+    if (dentro(v, raiz, { igual: true }) || dentro(raiz, v, { igual: true })) return 'A raiz do laboratório não pode ficar dentro da pasta da Yui viva nem conter essa pasta.';
+  }
+  return null;
+}
 
 // ───────────────────────── caminho estrito ─────────────────────────
 
@@ -69,6 +108,7 @@ function baseDoProjeto(env, projeto) {
   if (typeof projeto !== 'string' || !NOME_DE_PROJETO.test(projeto)) throw falha('Projeto inválido. Chame a listagem sem argumentos para ver os projetos do laboratório.');
   let raizReal;
   try { raizReal = fs.realpathSync.native(raizDoLab(env)); } catch { throw falha('O laboratório não está disponível.'); }
+  if (motivoDaRaizInsegura(env)) throw falha('O laboratório não está disponível.');
   const candidato = path.join(raizReal, projeto);
   let st;
   try { st = fs.lstatSync(candidato); } catch { throw falha('Projeto não encontrado no laboratório.'); }
@@ -76,8 +116,33 @@ function baseDoProjeto(env, projeto) {
   let base;
   try { base = fs.realpathSync.native(candidato); } catch { throw falha('Projeto não encontrado no laboratório.'); }
   if (!dentro(raizReal, base)) throw falha('Projeto não encontrado no laboratório.');
+  if (!projetoCadastrado(env, projeto, base)) throw falha('Projeto não encontrado no laboratório.');
   return base;
 }
+
+/** Só os projetos CADASTRADOS entram (YUI_LAB_PROJETOS, ou o lab-manifesto.json de uma cópia válida feita pelo script): qualquer outra pasta na raiz é ignorada. */
+function projetoCadastrado(env, nome, pasta) {
+  const lista = projetosDoEnv(env);
+  if (lista) return lista.has(nome);
+  return lerManifestoValido(pasta, nome) !== null;
+}
+/** Os nomes dos projetos cadastrados que existem na raiz (pastas reais, sem link). */
+export function projetosDoLaboratorio(env = process.env) {
+  let raizReal;
+  try { raizReal = fs.realpathSync.native(raizDoLab(env)); } catch { return []; }
+  if (motivoDaRaizInsegura(env)) return [];
+  const out = [];
+  let nomes = [];
+  try { nomes = fs.readdirSync(raizReal, { withFileTypes: true }); } catch { return []; }
+  for (const e of nomes) {
+    if (!e.isDirectory() || e.isSymbolicLink() || !NOME_DE_PROJETO.test(e.name)) continue;
+    if (projetoCadastrado(env, e.name, path.join(raizReal, e.name))) out.push(e.name);
+  }
+  return out.sort();
+}
+
+/** lab-manifesto.json e qualquer lab-*.json (configuração do próprio laboratório): nunca escritos pelas ferramentas. */
+export const ehConfigDoLab = (nome) => /^lab-[\w.-]*\.json$/i.test(String(nome)) || String(nome).toLowerCase() === '.labignore';
 
 /** Os segmentos do caminho relativo, já conferidos. Qualquer coisa fora do estrito é erro (nunca "arrumada"). */
 export function segmentosDoCaminho(caminho) {
@@ -121,6 +186,7 @@ export function resolverCaminho(env, projeto, caminho, { criar = false } = {}) {
   if (doReal.some((s) => s.toLowerCase() === '.git')) throw falha('A pasta .git do laboratório é interna: acesso negado.');
   const relFinal = [...doReal, ...resto];
   if (relFinal.length && ehNomeSensivel(relFinal.join('/'))) throw falha('Arquivo com nome sensível: acesso negado.');
+  if (criar && relFinal.some((s) => ehConfigDoLab(s))) throw falha('Arquivo de configuração do próprio laboratório: a escrita é negada.');
   if (resto.length && !criar) throw falha('Não existe esse arquivo ou pasta no laboratório.');
   return { base, completo: path.join(real, ...resto), rel: relFinal.join('/'), existe: resto.length === 0 };
 }
@@ -165,6 +231,40 @@ function conferirGitDaBase(base) {
   if (st.isSymbolicLink() || !st.isDirectory()) throw falha('A cópia não tem o git da base (refaça a cópia no PC com o script do laboratório).');
 }
 
+// ───────────────────────── integridade e sensibilidade das propostas (parecer da Liz) ─────────────────────────
+
+/** Caminhos (relativos à raiz do projeto, em minúsculas, com "/") que mexem em autenticação, autorização, isolamento, segredos ou aprovações: a proposta leva `sensivel: true`. */
+export const CAMINHOS_SENSIVEIS = Object.freeze([
+  'src/core/security/',
+  'src/core/orquestracao/desktopautorizar.js',
+  'src/core/orquestracao/desktopaprovacao.js',
+  'src/core/desktop/aparelhos.js',
+  'src/core/desktop/segredos.js',
+  'src/core/api/acessopublico',
+  'src/core/laboratorio/',
+  'scripts/laboratorio/',
+]);
+/** Nomes de arquivo (em qualquer pasta) que também marcam a proposta como sensível. */
+export const NOMES_SENSIVEIS_DE_PROPOSTA = Object.freeze(['routeguard', 'permissionmatrix', 'policyengine']);
+export const AVISO_DE_SEGURANCA = 'mexe em segurança: precisa de revisão específica';
+/** O caminho do projeto é de segurança? */
+export function ehCaminhoSensivelDeProposta(rel) {
+  const c = String(rel ?? '').replace(/\\/g, '/').replace(/^\.?\/+/, '').toLowerCase();
+  if (CAMINHOS_SENSIVEIS.some((p) => c.startsWith(p) || c.includes(`/${p}`))) return true;
+  const nome = c.split('/').pop().replace(/\.[a-z0-9]+$/, '');
+  return NOMES_SENSIVEIS_DE_PROPOSTA.some((n) => nome === n || nome.startsWith(n));
+}
+/** `arquivos` guarda "M caminho": o caminho é o que vem depois do status. */
+export const caminhoDoArquivoDaProposta = (linha) => String(linha ?? '').replace(/^\S+\s+/, '');
+/** sha256 da proposta: o diff e todos os campos que o dono lê (a ordem é fixa). */
+export function hashDaProposta(p) {
+  const canon = JSON.stringify({
+    projeto: p.projeto, titulo: p.titulo, problema: p.problema ?? '', motivo: p.motivo, riscos: p.riscos ?? '', comoTestar: p.comoTestar ?? '', arquivos: p.arquivos ?? [],
+    base: p.base ?? null, origem: p.origem ?? '', sensivel: p.sensivel === true, diff: p.diff ?? '',
+  });
+  return crypto.createHash('sha256').update(canon).digest('hex');
+}
+
 // ───────────────────────── as propostas guardadas ─────────────────────────
 
 /** Guarda as propostas em <DATABASE_DIR>/lab-propostas/<id>.json (gravação atômica). */
@@ -176,7 +276,7 @@ export function criarPropostas({ env = process.env, agora = () => new Date() } =
     try { const p = JSON.parse(fs.readFileSync(arquivo(id), 'utf8')); return p && typeof p === 'object' && p.id === id ? p : null; } catch { return null; }
   }
   const resumo = (p) => ({
-    id: p.id, projeto: p.projeto, titulo: p.titulo, motivo: p.motivo, riscos: p.riscos, comoTestar: p.comoTestar, estado: p.estado, criadaEm: p.criadaEm,
+    id: p.id, projeto: p.projeto, titulo: p.titulo, problema: p.problema ?? '', motivo: p.motivo, riscos: p.riscos, comoTestar: p.comoTestar, estado: p.estado, criadaEm: p.criadaEm, sensivel: p.sensivel === true,
     ...(p.descartadaEm ? { descartadaEm: p.descartadaEm } : {}), ...(p.aplicadaEm ? { ramo: p.ramo, aplicadaEm: p.aplicadaEm } : {}), arquivos: p.arquivos ?? [], tamanhoDoDiff: bytes(p.diff ?? ''),
   });
   return {
@@ -192,22 +292,29 @@ export function criarPropostas({ env = process.env, agora = () => new Date() } =
     /** Uma proposta COM o diff, ou null. */
     obter: (id) => ler(id),
     /** Cria (id novo) e grava. */
-    criar({ projeto, titulo, motivo, riscos, comoTestar, diff, arquivos }) {
+    criar({ projeto, titulo, problema = '', motivo, riscos, comoTestar, diff, arquivos, base = null, origem = '', sensivel = false }) {
       fs.mkdirSync(pasta(), { recursive: true });
       let id;
       do { id = crypto.randomBytes(6).toString('hex'); } while (existe(arquivo(id)));
-      const p = { id, projeto, titulo, motivo, riscos, comoTestar, diff, arquivos, criadaEm: agora().toISOString(), estado: 'aberta' };
+      const p = { id, projeto, titulo, problema, motivo, riscos, comoTestar, arquivos, base, origem, sensivel: sensivel === true, diff, criadaEm: agora().toISOString(), estado: 'aberta' };
+      p.hash = hashDaProposta(p);
       const tmp = `${arquivo(id)}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(p, null, 2));
       fs.renameSync(tmp, arquivo(id));
       return p;
     },
-    /** O dono aplicou a proposta (no PC, num ramo): marca `aplicada` com o ramo e a data. Só uma proposta aberta. @returns {{ ok: boolean, motivo?: 'inexistente'|'ja-decidida'|'ramo-invalido', proposta?: object }} */
-    aplicar(id, ramo) {
+    /**
+     * O dono aplicou a proposta (no PC, num ramo): marca `aplicada` com o ramo e a data. Só uma proposta aberta, e só com o `hash` IGUAL ao guardado (e ao recalculado do que está no disco):
+     * se a proposta mudou desde que o dono a leu, não vale.
+     * @returns {{ ok: boolean, motivo?: 'inexistente'|'ja-decidida'|'ramo-invalido'|'hash-invalido'|'mudou', proposta?: object }}
+     */
+    aplicar(id, ramo, hash) {
       if (typeof ramo !== 'string' || !RAMO_VALIDO.test(ramo)) return { ok: false, motivo: 'ramo-invalido' };
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return { ok: false, motivo: 'hash-invalido' };
       const p = ler(id);
       if (!p) return { ok: false, motivo: 'inexistente' };
       if (p.estado !== 'aberta') return { ok: false, motivo: 'ja-decidida' };
+      if (typeof p.hash !== 'string' || p.hash !== hash || hashDaProposta(p) !== p.hash) return { ok: false, motivo: 'mudou' };
       const nova = { ...p, estado: 'aplicada', ramo, aplicadaEm: agora().toISOString() };
       const tmp = `${arquivo(id)}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(nova, null, 2));
@@ -228,6 +335,49 @@ export function criarPropostas({ env = process.env, agora = () => new Date() } =
   };
 }
 
+// ───────────────────────── as pendências (achados que não couberam no limite da noite) ─────────────────────────
+
+export const MAX_PENDENCIAS = 200;
+export const MAX_DETALHE_DA_PENDENCIA = 1000;
+/** Cada pendência aparece no prompt de até 3 noites; depois sai (para a lista não crescer sem fim). */
+export const VEZES_NO_PROMPT = 3;
+
+/** <DATABASE_DIR>/lab-pendencias.json: lista de { id, projeto, titulo, detalhe, criadaEm, vistas }. Gravação atômica; título repetido do mesmo projeto não duplica. */
+export function criarPendencias({ env = process.env, agora = () => new Date() } = {}) {
+  const arquivo = () => arquivoDasPendencias(env);
+  const ler = () => { try { const l = JSON.parse(fs.readFileSync(arquivo(), 'utf8')); return Array.isArray(l) ? l.filter((x) => x && typeof x === 'object') : []; } catch { return []; } };
+  const gravar = (lista) => {
+    fs.mkdirSync(path.dirname(arquivo()), { recursive: true });
+    const tmp = `${arquivo()}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(lista, null, 2));
+    fs.renameSync(tmp, arquivo());
+  };
+  return {
+    listar: (projeto = null) => ler().filter((p) => !projeto || p.projeto === projeto),
+    anotar({ projeto, titulo, detalhe = '' }) {
+      const t = semControle(titulo, MAX_TITULO);
+      const d = textoLongo(detalhe, MAX_DETALHE_DA_PENDENCIA);
+      if (!t) throw falha('Falta o título da pendência.');
+      const lista = ler();
+      const igual = lista.find((p) => p.projeto === projeto && p.titulo === t);
+      if (igual) { igual.detalhe = d || igual.detalhe; igual.vistas = 0; gravar(lista); return { id: igual.id, repetida: true }; }
+      const nova = { id: crypto.randomBytes(4).toString('hex'), projeto, titulo: t, detalhe: d, criadaEm: agora().toISOString(), vistas: 0 };
+      lista.push(nova);
+      while (lista.length > MAX_PENDENCIAS) lista.shift();
+      gravar(lista);
+      return { id: nova.id, repetida: false };
+    },
+    /** As pendências de um projeto para o prompt desta noite (até `max`); conta uma vista em cada e tira as que já passaram de VEZES_NO_PROMPT. */
+    paraOPrompt(projeto, max = 10) {
+      const lista = ler();
+      const doProjeto = lista.filter((p) => p.projeto === projeto).slice(0, max);
+      for (const p of doProjeto) p.vistas = (Number(p.vistas) || 0) + 1;
+      if (doProjeto.length) gravar(lista.filter((p) => !(p.projeto === projeto && p.vistas >= VEZES_NO_PROMPT)));
+      return doProjeto.map(({ titulo, detalhe }) => ({ titulo, detalhe }));
+    },
+  };
+}
+
 // ───────────────────────── o serviço ─────────────────────────
 
 /**
@@ -238,6 +388,7 @@ export function criarPropostas({ env = process.env, agora = () => new Date() } =
  */
 export function criarLaboratorio({ env = process.env, propostas = null, agora = () => new Date() } = {}) {
   const lojaDePropostas = propostas ?? criarPropostas({ env, agora });
+  const pendencias = criarPendencias({ env, agora });
   // as escritas e a proposta nunca andam juntas (a proposta lê a cópia inteira e depois a devolve à base)
   let fila = Promise.resolve();
   const serializar = (fn) => { const r = fila.then(fn, fn); fila = r.catch(() => {}); return r; };
@@ -245,14 +396,14 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
   /** Sem argumento: os projetos do laboratório. Com `projeto`: o conteúdo de uma pasta (`caminho`, padrão a raiz do projeto). */
   async function listar(projeto, caminho = '') {
     if (projeto === undefined || projeto === null || projeto === '') {
-      let nomes = [];
-      try { nomes = fs.readdirSync(fs.realpathSync.native(raizDoLab(env)), { withFileTypes: true }); } catch { throw falha('O laboratório não está disponível.'); }
+      try { fs.realpathSync.native(raizDoLab(env)); } catch { throw falha('O laboratório não está disponível.'); }
+      if (motivoDaRaizInsegura(env)) throw falha('O laboratório não está disponível.');
       const linhas = [];
-      for (const e of nomes) {
-        if (!e.isDirectory() || e.isSymbolicLink() || !NOME_DE_PROJETO.test(e.name)) continue;
+      for (const nome of projetosDoLaboratorio(env)) {
+        const e = { name: nome };
         let info = '';
         try {
-          const m = JSON.parse(fs.readFileSync(path.join(raizDoLab(env), e.name, 'lab-manifesto.json'), 'utf8'));
+          const m = JSON.parse(fs.readFileSync(path.join(raizDoLab(env), e.name, MANIFESTO), 'utf8'));
           info = ` (${Number(m.arquivosCopiados) || 0} arquivos, copiado em ${String(m.data ?? '').slice(0, 10)})`;
         } catch { info = ''; }
         linhas.push(`${e.name}${info}`);
@@ -404,7 +555,14 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
         const paiReal = fs.realpathSync.native(path.dirname(r.completo));
         if (!dentro(r.base, paiReal, { igual: true })) throw falha('O caminho sai da cópia do projeto: acesso negado.');
       }
-      fs.writeFileSync(r.completo, resultado);
+      // escrita ATÔMICA: arquivo temporário na MESMA pasta e rename (o temporário nunca fica para trás, para não virar mudança na proposta)
+      const tmp = path.join(path.dirname(r.completo), `.${path.basename(r.completo)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.lab-tmp`);
+      try {
+        fs.writeFileSync(tmp, resultado);
+        fs.renameSync(tmp, r.completo);
+      } finally {
+        try { fs.rmSync(tmp, { force: true }); } catch { /* inofensivo */ }
+      }
       return { texto: mensagem, rel: r.rel, criou: existente === null };
     });
   }
@@ -413,10 +571,11 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
    * Junta o que mudou na cópia numa proposta: diff contra a base, guardada em <DATABASE_DIR>/lab-propostas/<id>.json; depois a cópia volta à base.
    * `avisar(texto)`: a DM curta ao dono (falha de aviso nunca derruba a proposta).
    */
-  function proposta(projeto, { titulo, motivo, riscos = '', comoTestar = '' } = {}, { avisar = null } = {}) {
+  function proposta(projeto, { titulo, problema = '', motivo, riscos = '', comoTestar = '' } = {}, { avisar = null, maxDiffBytes = MAX_DIFF_BYTES } = {}) {
     return serializar(async () => {
       const t = semControle(titulo, MAX_TITULO);
       const m = textoLongo(motivo, MAX_TEXTO_DA_PROPOSTA);
+      const limiteDoDiff = Math.min(MAX_DIFF_BYTES, Number.isFinite(maxDiffBytes) && maxDiffBytes > 0 ? maxDiffBytes : MAX_DIFF_BYTES);
       if (!t) throw falha('Falta o título da proposta.');
       if (!m) throw falha('Falta o motivo da proposta (por que essa mudança vale a pena).');
       const base = baseDoProjeto(env, projeto);
@@ -428,21 +587,55 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
       const diff = await rodarGit(base, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames']);
       if (!nomes.ok || !diff.ok) { await rodarGit(base, ['reset', '-q']); throw falha('Não consegui montar o diff da cópia.'); }
       if (!diff.saida.trim()) { await rodarGit(base, ['reset', '-q']); throw falha('Nenhuma mudança na cópia: não há o que propor. Edite os arquivos antes.'); }
-      if (bytes(diff.saida) > MAX_DIFF_BYTES) {
+      if (bytes(diff.saida) > limiteDoDiff) {
         await rodarGit(base, ['reset', '-q']); // tira da área de preparação e mantém as edições na cópia
-        throw falha(`A mudança é grande demais para uma proposta (${Math.round(bytes(diff.saida) / 1024)} KB; o limite é ${MAX_DIFF_BYTES / 1024} KB). A cópia ficou como está: reduza as mudanças e proponha de novo.`);
+        throw falha(`A mudança é grande demais para uma proposta (${Math.round(bytes(diff.saida) / 1024)} KB; o limite é ${Math.round(limiteDoDiff / 1024)} KB). A cópia ficou como está: reduza as mudanças e proponha de novo.`);
       }
       const arquivos = nomes.saida.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.replace(/^(\S+)\s+/, '$1 ')).slice(0, 200);
-      const p = lojaDePropostas.criar({ projeto, titulo: t, motivo: m, riscos: textoLongo(riscos, MAX_TEXTO_DA_PROPOSTA), comoTestar: textoLongo(comoTestar, MAX_TEXTO_DA_PROPOSTA), diff: diff.saida, arquivos });
+      const sensivel = arquivos.some((a) => ehCaminhoSensivelDeProposta(caminhoDoArquivoDaProposta(a)));
+      // a integridade: o commit da base da cópia, o hash do manifesto e o commit do projeto ORIGINAL no PC (gravado no manifesto pelo script da cópia)
+      const head = await rodarGit(base, ['rev-parse', 'HEAD']);
+      let hashDoManifesto = '';
+      let origem = '';
+      try {
+        const bruto = fs.readFileSync(path.join(base, MANIFESTO));
+        hashDoManifesto = crypto.createHash('sha256').update(bruto).digest('hex');
+        const oc = String(JSON.parse(bruto.toString('utf8')).origemCommit ?? '');
+        origem = /^[0-9a-f]{40}$/.test(oc) ? oc : '';
+      } catch { /* sem manifesto legível: o hash fica vazio */ }
+      const baseDaProposta = { commit: head.ok ? head.saida.trim() : '', manifesto: hashDoManifesto };
+      const p = lojaDePropostas.criar({
+        projeto, titulo: t, problema: textoLongo(problema, MAX_TEXTO_DA_PROPOSTA), motivo: m, riscos: textoLongo(riscos, MAX_TEXTO_DA_PROPOSTA), comoTestar: textoLongo(comoTestar, MAX_TEXTO_DA_PROPOSTA),
+        diff: diff.saida, arquivos, base: baseDaProposta, origem, sensivel,
+      });
       // a proposta está guardada: agora a cópia volta à base (reset --hard + clean só dentro da cópia, pelo --work-tree explícito)
       const reset = await rodarGit(base, ['reset', '-q', '--hard', 'HEAD']);
       const limpa = reset.ok ? await rodarGit(base, ['clean', '-fdq']) : { ok: false };
       let aviso = true;
-      if (typeof avisar === 'function') { try { aviso = (await avisar(`Nova proposta do laboratório: ${t} (${projeto}). Veja no app.`)) !== false; } catch { aviso = false; } }
+      if (typeof avisar === 'function') { try { aviso = (await avisar(`Nova proposta do laboratório: ${t} (${projeto}).${sensivel ? ` ${AVISO_DE_SEGURANCA[0].toUpperCase()}${AVISO_DE_SEGURANCA.slice(1)}.` : ''} Veja no app.`)) !== false; } catch { aviso = false; } }
       const texto = `Proposta registrada (id ${p.id}): "${t}" em ${projeto}, ${arquivos.length} arquivo(s). ${reset.ok && limpa.ok ? 'A cópia voltou ao estado da base.' : 'ATENÇÃO: a proposta foi guardada, mas não consegui devolver a cópia à base; avise o dono.'} ${aviso ? 'O dono foi avisado na DM e vê o diff no app.' : 'Não consegui avisar o dono na DM; ele vê a proposta no app.'}`;
-      return { id: p.id, texto, restaurada: reset.ok && limpa.ok, avisado: aviso, arquivos };
+      return { id: p.id, texto, restaurada: reset.ok && limpa.ok, avisado: aviso, arquivos, sensivel, hash: p.hash };
     });
   }
 
-  return { listar, ler, buscar, editar, proposta, propostas: lojaDePropostas };
+  /** Devolve a cópia à base (reset --hard + clean, só dentro da cópia) se houver mudança sem proposta. @returns {Promise<{ suja: boolean, restaurada: boolean }>} */
+  function restaurarSeSuja(projeto) {
+    return serializar(async () => {
+      const base = baseDoProjeto(env, projeto);
+      conferirGitDaBase(base);
+      const st = await rodarGit(base, ['status', '--porcelain']);
+      if (st.ok && !st.saida.trim()) return { suja: false, restaurada: true };
+      const reset = await rodarGit(base, ['reset', '-q', '--hard', 'HEAD']);
+      const limpa = reset.ok ? await rodarGit(base, ['clean', '-fdq']) : { ok: false };
+      return { suja: true, restaurada: reset.ok && limpa.ok };
+    });
+  }
+
+  /** Guarda um achado que não coube na noite (<DATABASE_DIR>/lab-pendencias.json). O projeto tem de ser um cadastrado. */
+  function anotar(projeto, { titulo, detalhe = '' } = {}) {
+    baseDoProjeto(env, projeto);
+    return pendencias.anotar({ projeto, titulo, detalhe });
+  }
+
+  return { listar, ler, buscar, editar, proposta, restaurarSeSuja, anotar, pendencias, propostas: lojaDePropostas };
 }

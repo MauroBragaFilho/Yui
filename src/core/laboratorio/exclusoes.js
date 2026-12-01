@@ -39,7 +39,7 @@ export function ehNomeSensivel(rel) {
   if (nome.includes('token') || nome.includes('secret')) return true;
   if (/^id_(rsa|dsa|ecdsa|ed25519)/.test(nome) || nome === '.npmrc' || nome === '.netrc') return true;
   if (NOMES_SENSIVEIS_EXATOS.has(nome) || PASTAS_SENSIVEIS.includes(nome)) return true;
-  if (/.credentials.json$/.test(nome) || /^service-account.*.json$/.test(nome) || /^firebase-adminsdk.*.json$/.test(nome)) return true;
+  if (/\.credentials\.json$/.test(nome) || /^service-account.*\.json$/.test(nome) || /^firebase-adminsdk.*\.json$/.test(nome)) return true;
   const ext = extensao(nome);
   if (EXTENSOES_DE_BACKUP.has(ext) || EXTENSOES_DE_CERTIFICADO.has(ext)) return true;
   // o CAMINHO também conta: qualquer arquivo dentro de .aws, .azure, .kube ou .ssh, e .docker/config.json

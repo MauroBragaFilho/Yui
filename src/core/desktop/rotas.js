@@ -4,7 +4,7 @@
 //   POST /v1/desktop/midia/comentario             (ouvir e assistir junto: uma fala solta sobre a música ou o vídeo do momento; 204 = nada a dizer; src/core/desktop/midia.js)
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
-//   GET  /v1/desktop/lab/propostas                GET /v1/desktop/lab/propostas/<id> (com o diff)   POST /v1/desktop/lab/propostas/<id>/descartar   (laboratório da Yui: src/core/laboratorio/)
+//   GET  /v1/desktop/lab/propostas                GET /v1/desktop/lab/propostas/<id> (com o diff, a origem e o hash)   POST /v1/desktop/lab/propostas/<id>/descartar   POST .../<id>/aplicada { ramo, hash }   (laboratório da Yui: src/core/laboratorio/)
 //   GET  /v1/desktop/conversas?limite=            GET/DELETE /v1/desktop/conversas/<id>   (as conversas por conversa e a compactação: src/core/desktop/conversas.js)
 //
 // Regras que valem para TODAS (e que os testes de tests/test-desktop-rotas.js seguram):
@@ -1041,9 +1041,14 @@ async function labRota(ctx, req, res, d, metodo, id, acao) {
   if (id && acao === 'aplicada' && metodo === 'POST') {
     const b = await lerCorpo(req, 4 * 1024);
     if (typeof b.ramo !== 'string' || !RAMO_VALIDO.test(b.ramo)) throw entradaInvalida('"ramo" precisa ser texto de até 120 caracteres, só com letras, números, ponto, hífen, sublinhado e barra.');
-    const r = d.propostasLab.aplicar(id, b.ramo);
+    if (typeof b.hash !== 'string' || !/^[0-9a-f]{64}$/.test(b.hash)) throw entradaInvalida('"hash" precisa ser o hash da proposta (64 caracteres hexadecimais), como veio no detalhe.');
+    const r = d.propostasLab.aplicar(id, b.ramo, b.hash);
     auditar('desktop.lab', ctx, { acao: 'aplicada', id, resultado: r.ok ? 'aplicada' : r.motivo });
-    if (!r.ok) return r.motivo === 'inexistente' ? enviarErro(res, 404, 'nao-encontrada', 'Proposta não encontrada.') : enviarErro(res, 409, 'ja-decidida', 'Essa proposta já foi decidida.');
+    if (!r.ok) {
+      if (r.motivo === 'inexistente') return enviarErro(res, 404, 'nao-encontrada', 'Proposta não encontrada.');
+      if (r.motivo === 'mudou') return enviarErro(res, 409, 'proposta-mudou', 'A proposta mudou desde que você a leu: abra de novo e confira antes de aplicar.');
+      return enviarErro(res, 409, 'ja-decidida', 'Essa proposta já foi decidida.');
+    }
     return enviarJson(res, 200, { ok: true, estado: 'aplicada', ramo: b.ramo, aplicadaEm: r.proposta.aplicadaEm });
   }
   return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');

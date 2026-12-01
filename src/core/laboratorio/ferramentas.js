@@ -79,20 +79,35 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
       },
     },
     {
-      ...base, id: 'lab_proposta', acao: 'lab.proposta', required: ['projeto', 'titulo', 'motivo'],
+      ...base, id: 'lab_proposta', acao: 'lab.proposta', required: ['projeto', 'titulo', 'problema', 'motivo'],
       descricao: `${DESC_LAB}Junta TUDO o que você mudou na cópia do projeto numa PROPOSTA para o dono (o diff contra a base, com título, motivo, riscos e como testar). O dono lê no app e decide se aplica no projeto real (no PC, com os testes); na DM chega só um aviso curto. Depois de registrar, a cópia volta ao estado da base. Nunca tente aplicar a mudança no projeto real por conta própria.`,
       props: {
-        projeto: NOME, titulo: { type: 'string', maxLength: 120, description: 'título curto da proposta' }, motivo: { type: 'string', maxLength: 2000, description: 'por que a mudança vale a pena' },
+        projeto: NOME, titulo: { type: 'string', maxLength: 120, description: 'título curto da proposta' }, problema: { type: 'string', maxLength: 2000, description: 'o que a mudança resolve' },
+        motivo: { type: 'string', maxLength: 2000, description: 'justificativa técnica: por que esta mudança resolve o problema' },
         riscos: { type: 'string', maxLength: 2000, description: 'o que pode dar errado' }, comoTestar: { type: 'string', maxLength: 2000, description: 'como o dono confere que funciona' },
       },
-      async executar({ projeto, titulo, motivo, riscos, comoTestar }, ctx) {
+      async executar({ projeto, titulo, problema, motivo, riscos, comoTestar }, ctx) {
         let r;
-        try { r = await lab().proposta(projeto, { titulo, motivo, riscos, comoTestar }, { avisar: avisarDono }); } catch (err) {
+        try { r = await lab().proposta(projeto, { titulo, problema, motivo, riscos, comoTestar }, { avisar: avisarDono, ...(deps.opcoesDaProposta ?? {}) }); } catch (err) {
           auditar('lab.proposta', ctx, { projeto: limpo(projeto, 41), resultado: 'recusada' });
           throw err instanceof Error && err.expor ? err : falha('Não consegui registrar a proposta agora.');
         }
-        auditar('lab.proposta', ctx, { projeto: limpo(projeto, 41), id: r.id, arquivos: r.arquivos.length, restaurada: r.restaurada, avisado: r.avisado, resultado: 'registrada' });
-        return r.texto;
+        auditar('lab.proposta', ctx, { projeto: limpo(projeto, 41), id: r.id, arquivos: r.arquivos.length, restaurada: r.restaurada, avisado: r.avisado, sensivel: r.sensivel === true, resultado: 'registrada' });
+        return r.sensivel ? `${r.texto} Esta proposta mexe em segurança: precisa de revisão específica do dono.` : r.texto;
+      },
+    },
+    {
+      ...base, id: 'lab_anotar', acao: 'lab.proposta', required: ['projeto', 'titulo'],
+      descricao: `${DESC_LAB}Anota uma PENDÊNCIA: um achado que valeria uma proposta mas não coube agora (limite da noite, mudança grande demais, falta de certeza). Fica guardada e as próximas análises recebem a lista. Não muda nenhum arquivo.`,
+      props: { projeto: NOME, titulo: { type: 'string', maxLength: 120, description: 'título curto do achado' }, detalhe: { type: 'string', maxLength: 1000, description: 'onde está (arquivo e linha) e o que fazer' } },
+      async executar({ projeto, titulo, detalhe }, ctx) {
+        let r;
+        try { r = lab().anotar(projeto, { titulo, detalhe }); } catch (err) {
+          auditar('lab.anotar', ctx, { projeto: limpo(projeto, 41), resultado: 'recusada' });
+          throw err instanceof Error && err.expor ? err : falha('Não consegui anotar a pendência agora.');
+        }
+        auditar('lab.anotar', ctx, { projeto: limpo(projeto, 41), id: r.id, resultado: r.repetida ? 'repetida' : 'anotada' });
+        return r.repetida ? 'Essa pendência já estava anotada (atualizei o detalhe).' : `Pendência anotada (id ${r.id}); as próximas análises vão receber.`;
       },
     },
   ];

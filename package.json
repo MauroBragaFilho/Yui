@@ -59,6 +59,7 @@
     "test:desktopmidia": "node tests/test-desktop-midia.js",
     "test:laboratoriocopia": "node tests/test-laboratorio-copia.js",
     "test:laboratorio": "node tests/test-laboratorio.js",
+    "test:laboratorioseguranca": "node tests/test-laboratorio-seguranca.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",
     "test:chatturn": "node tests/test-chat-turn.js",
     "test:chatturnunidade": "node tests/test-chat-turn-unidade.js",

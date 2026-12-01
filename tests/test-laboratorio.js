@@ -138,11 +138,11 @@ await test('flag: YUI_LAB só vale com "ativo"; sem a pasta da raiz o laboratór
   assert.equal(L.pastaDasPropostas({ DATABASE_DIR: 'X' }), path.join('X', 'lab-propostas'));
 });
 
-const NOMES_LAB = ['yui_lab_buscar', 'yui_lab_editar', 'yui_lab_ler', 'yui_lab_listar', 'yui_lab_proposta'];
+const NOMES_LAB = ['yui_lab_anotar', 'yui_lab_buscar', 'yui_lab_editar', 'yui_lab_ler', 'yui_lab_listar', 'yui_lab_proposta'];
 const ferramentas = (env, deps = {}) => S.criarFerramentasDoServidor({ env, deps: { agora: () => AGORA, aprovacoes: () => ({ avisarDono: async () => true }), ...deps } });
 const nomesLab = (sv, ctx = CTX) => sv.listar(ctx).map((t) => t.function.name).filter((n) => n.startsWith('yui_lab_')).sort();
 
-await test('flag off, pasta ausente ou quem não é o dono = ferramentas ausentes; ligado e com a pasta = as cinco', () => {
+await test('flag off, pasta ausente ou quem não é o dono = ferramentas ausentes; ligado e com a pasta = as seis', () => {
   const base = { ...process.env };
   assert.deepEqual(nomesLab(ferramentas({ ...base, YUI_LAB: 'off' })), []);
   const semFlag = { ...base }; delete semFlag.YUI_LAB;
@@ -343,7 +343,7 @@ await test('editar: nunca grava segredo, e não existe operação de apagar', as
   await rejeita(lab.editar('demo', 'src/app.js', { old_string: 'return a + b;', new_string: `return '${CHAVE_GOOGLE}';` }), /segredo/);
   assert.ok(!fs.existsSync(path.join(COP, 'src', 'novo-segredo.js')));
   assert.ok(estaLimpa());
-  assert.deepEqual(Object.keys(lab).sort(), ['buscar', 'editar', 'ler', 'listar', 'proposta', 'propostas']);
+  assert.deepEqual(Object.keys(lab).sort(), ['anotar', 'buscar', 'editar', 'ler', 'listar', 'pendencias', 'proposta', 'propostas', 'restaurarSeSuja']);
 });
 
 section('propostas');
@@ -367,7 +367,7 @@ await test('proposta: gera o diff contra a base, guarda em <DATABASE_DIR>/lab-pr
   const arquivo = path.join(BANCO, 'lab-propostas', `${r.id}.json`);
   assert.ok(fs.existsSync(arquivo));
   const p = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
-  assert.deepEqual(Object.keys(p).sort(), ['arquivos', 'comoTestar', 'criadaEm', 'diff', 'estado', 'id', 'motivo', 'projeto', 'riscos', 'titulo']);
+  assert.deepEqual(Object.keys(p).sort(), ['arquivos', 'base', 'comoTestar', 'criadaEm', 'diff', 'estado', 'hash', 'id', 'motivo', 'origem', 'problema', 'projeto', 'riscos', 'sensivel', 'titulo']);
   assert.equal(p.id, r.id); assert.equal(p.projeto, 'demo'); assert.equal(p.titulo, 'Somar mais um'); assert.equal(p.estado, 'aberta');
   assert.equal(p.motivo, 'o contador começava errado'); assert.equal(p.riscos, 'muda o resultado de soma()'); assert.equal(p.comoTestar, 'rodar os testes da soma');
   assert.equal(p.criadaEm, '2026-11-30T16:00:00.000Z');
@@ -428,7 +428,7 @@ await test('proposta: o aviso da DM que falha não derruba o registro; o diff-li
 });
 
 await test('proposta: sem o git da base (cópia sem .git ou .git que é um link) é recusada; mais de 50 abertas é recusado', async () => {
-  const sem = path.join(RAIZ, 'sem-git'); fs.mkdirSync(sem); fs.writeFileSync(path.join(sem, 'a.txt'), 'a');
+  const sem = path.join(RAIZ, 'sem-git'); fs.mkdirSync(sem); fs.writeFileSync(path.join(sem, 'a.txt'), 'a'); fs.writeFileSync(path.join(sem, 'lab-manifesto.json'), JSON.stringify({ versao: 1, projeto: 'sem-git', hashDaLista: 'a'.repeat(64) }));
   await rejeita(lab.proposta('sem-git', { titulo: 'x', motivo: 'y' }, { avisar }), /git da base/);
   const outroBanco = path.join(tmp, 'db-cheio');
   const cheio = L.criarPropostas({ env: { DATABASE_DIR: outroBanco } });
@@ -504,7 +504,7 @@ await test('editar e proposta pelo chat: AUTO (é a cópia), argumentos crus (es
   const ruim = await rodar('yui_lab_editar', { projeto: 'demo', caminho: '.env', conteudo: 'x' }, s);
   assert.equal(ruim.decisao, 'erro'); assert.match(ruim.conteudo, /nome sensível/);
   const dmsAntes = dms.length;
-  const p = await rodar('yui_lab_proposta', { projeto: 'demo', titulo: 'Pelo chat', motivo: 'testando as ferramentas', riscos: 'nenhum', comoTestar: 'abrir no app' }, s);
+  const p = await rodar('yui_lab_proposta', { projeto: 'demo', titulo: 'Pelo chat', problema: 'o contador erra', motivo: 'testando as ferramentas', riscos: 'nenhum', comoTestar: 'abrir no app' }, s);
   assert.equal(p.decisao, 'allow'); assert.match(p.conteudo, /Proposta registrada \(id [0-9a-f]{12}\)/);
   assert.equal(dms.length, dmsAntes + 1);
   assert.equal(dms.at(-1), 'Nova proposta do laboratório: Pelo chat (demo). Veja no app.');
@@ -618,15 +618,25 @@ await test('POST .../aplicada: marca a proposta aberta como aplicada (ramo e dat
   const rota = (id) => `/v1/desktop/lab/propostas/${id}/aplicada`;
   const alvo = abertas()[0];
   assert.ok(alvo, 'há uma proposta aberta');
-  assert.equal((await chamar('POST', rota(alvo.id), { corpo: { ramo: 'lab/x' } })).status, 401);
-  assert.equal((await chamar('POST', rota(alvo.id), { token: `ydk_a_${'x'.repeat(40)}`, corpo: { ramo: 'lab/x' } })).status, 401);
+  const HASH = L.criarPropostas({ env: process.env }).obter(alvo.id).hash;
+  assert.match(HASH, /^[0-9a-f]{64}$/);
+  assert.equal((await chamar('POST', rota(alvo.id), { corpo: { ramo: 'lab/x', hash: HASH } })).status, 401);
+  assert.equal((await chamar('POST', rota(alvo.id), { token: `ydk_a_${'x'.repeat(40)}`, corpo: { ramo: 'lab/x', hash: HASH } })).status, 401);
   for (const ruim of [undefined, '', 'com espaço', 'ramo;rm -rf', 'acentuação-ç', 'a'.repeat(121), 5, null, ['a']]) {
-    const r = await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: ruim === undefined ? {} : { ramo: ruim } });
+    const r = await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: ruim === undefined ? { hash: HASH } : { ramo: ruim, hash: HASH } });
     assert.equal(r.status, 400, `${JSON.stringify(ruim)?.slice(0, 30)} -> ${r.texto}`);
   }
+  // o hash é obrigatório e tem formato; hash diferente = 409 "a proposta mudou" e nada muda
+  for (const semHash of [undefined, '', 'abc', 5, null, 'z'.repeat(64)]) {
+    const r = await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: semHash === undefined ? { ramo: 'lab/x' } : { ramo: 'lab/x', hash: semHash } });
+    assert.equal(r.status, 400, `hash ${JSON.stringify(semHash)?.slice(0, 20)} -> ${r.texto}`);
+  }
+  const mudou = await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: { ramo: 'lab/x', hash: 'a'.repeat(64) } });
+  assert.equal(mudou.status, 409); assert.equal(mudou.json.error.code, 'proposta-mudou'); assert.match(mudou.json.error.message, /proposta mudou/);
+  assert.equal(L.criarPropostas({ env: process.env }).obter(alvo.id).estado, 'aberta', 'hash diferente não muda nada');
   assert.equal(L.criarPropostas({ env: process.env }).obter(alvo.id).estado, 'aberta', 'ramo inválido não muda nada');
-  assert.equal((await chamar('POST', rota('ffffffffffff'), { token: ACESSO, corpo: { ramo: 'lab/x' } })).status, 404);
-  const ok = await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: { ramo: 'yui-lab/somar_mais-1.0' } });
+  assert.equal((await chamar('POST', rota('ffffffffffff'), { token: ACESSO, corpo: { ramo: 'lab/x', hash: HASH } })).status, 404);
+  const ok = await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: { ramo: 'yui-lab/somar_mais-1.0', hash: HASH } });
   assert.equal(ok.status, 200, ok.texto);
   assert.equal(ok.json.ok, true); assert.equal(ok.json.estado, 'aplicada'); assert.equal(ok.json.ramo, 'yui-lab/somar_mais-1.0');
   assert.ok(!Number.isNaN(Date.parse(ok.json.aplicadaEm)));
@@ -635,10 +645,10 @@ await test('POST .../aplicada: marca a proposta aberta como aplicada (ramo e dat
   assert.match(det.json.diff, /diff --git/);
   const na = (await chamar('GET', '/v1/desktop/lab/propostas', { token: ACESSO })).json.propostas.find((p) => p.id === alvo.id);
   assert.equal(na.estado, 'aplicada'); assert.equal(na.ramo, 'yui-lab/somar_mais-1.0'); assert.ok(!('diff' in na));
-  assert.equal((await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: { ramo: 'outro' } })).status, 409);
+  assert.equal((await chamar('POST', rota(alvo.id), { token: ACESSO, corpo: { ramo: 'outro', hash: HASH } })).status, 409);
   assert.equal((await chamar('POST', `/v1/desktop/lab/propostas/${alvo.id}/descartar`, { token: ACESSO })).status, 409, 'aplicada não se descarta');
   const descartada = L.criarPropostas({ env: process.env }).listar().find((p) => p.estado === 'descartada');
-  assert.equal((await chamar('POST', rota(descartada.id), { token: ACESSO, corpo: { ramo: 'lab/x' } })).status, 409);
+  assert.equal((await chamar('POST', rota(descartada.id), { token: ACESSO, corpo: { ramo: 'lab/x', hash: 'a'.repeat(64) } })).status, 409);
   assert.ok(abertas().every((p) => p.id !== alvo.id));
   const linhas = linhasDaAuditoria().filter((e) => e.event === 'desktop.lab' && e.acao === 'aplicada');
   assert.ok(linhas.some((e) => e.id === alvo.id && e.resultado === 'aplicada'));
@@ -748,8 +758,8 @@ await test('o handler da DM chama a pré-rota (e só para o dono, em DM)', () =>
 
 await test('o catálogo do laboratório é só do servidor: nada de ferramenta que rode comando, apague ou aplique no projeto real', () => {
   const defs = F.definicoesDoLaboratorio({ env: process.env, avisarDono: async () => true });
-  assert.deepEqual(defs.map((d) => d.id).sort(), ['lab_buscar', 'lab_editar', 'lab_ler', 'lab_listar', 'lab_proposta']);
-  assert.deepEqual(defs.map((d) => d.acao).sort(), ['lab.editar', 'lab.leitura', 'lab.leitura', 'lab.leitura', 'lab.proposta']);
+  assert.deepEqual(defs.map((d) => d.id).sort(), ['lab_anotar', 'lab_buscar', 'lab_editar', 'lab_ler', 'lab_listar', 'lab_proposta']);
+  assert.deepEqual(defs.map((d) => d.acao).sort(), ['lab.editar', 'lab.leitura', 'lab.leitura', 'lab.leitura', 'lab.proposta', 'lab.proposta']);
   for (const d of defs) assert.ok(!/apagar|remover|delete|aplicar|executar comando|npm|shell/i.test(Object.keys(d.props).join(' ')), d.id);
 });
 

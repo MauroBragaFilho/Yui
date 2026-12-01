@@ -3,7 +3,7 @@
 // Sem IA, sem ferramenta, sem arquivo: só a leitura da lista guardada. Só o dono, só com YUI_LAB=ativo; qualquer outra frase segue para o fluxo normal.
 // (Pedir uma ANÁLISE do código pelo Discord, com listar/ler/buscar, fica para depois: o caminho de ferramentas do Discord é outro e não é simples de limitar a essas três.)
 import { fusoDoDono } from '../fuso.js';
-import { labLigado, criarPropostas } from './servico.js';
+import { labLigado, criarPropostas, AVISO_DE_SEGURANCA } from './servico.js';
 
 const MAX_FRASE = 80;
 const LISTA_MAX = 15;
@@ -37,7 +37,7 @@ export function textoDasPropostasAbertas(propostas, { env = process.env } = {}) 
   let fmt;
   try { fmt = new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(env), day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { fmt = null; }
   const data = (iso) => { const d = new Date(iso); return fmt && !Number.isNaN(d.getTime()) ? fmt.format(d).replace(',', '') : String(iso ?? '').slice(0, 10); };
-  const linhas = abertas.slice(0, LISTA_MAX).map((p, i) => `${i + 1}. ${String(p.titulo).replace(/[\p{Cc}\p{Cf}`]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)} (${p.projeto}), ${data(p.criadaEm)}`);
+  const linhas = abertas.slice(0, LISTA_MAX).map((p, i) => `${i + 1}. ${String(p.titulo).replace(/[\p{Cc}\p{Cf}`]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)} (${p.projeto}), ${data(p.criadaEm)}${p.sensivel === true ? `, ${AVISO_DE_SEGURANCA}` : ''}`);
   const mais = abertas.length > LISTA_MAX ? `\n[mais ${abertas.length - LISTA_MAX} propostas no app]` : '';
   return `Propostas abertas no laboratório (${abertas.length}):\n${linhas.join('\n')}${mais}\nO diff e a decisão ficam no app.`;
 }
