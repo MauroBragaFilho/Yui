@@ -668,6 +668,68 @@ await test('limite de voltas pela rota: a auditoria do chat traz limiteDeVoltas 
   assert.ok(!JSON.stringify(linha).includes('ARG-SECRETO-2'));
 });
 
+// ── retomada depois de compactar (o resumo do app como última mensagem user) ──
+const CHECKPOINT = (resumo) => `This harness-generated checkpoint is newer than the original request above. Continue from the first unchecked step below; do not restart.\n\n<summary>\n${resumo}\n</summary>`;
+const COMPACTADA = (resumo) => `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${resumo}\n</summary>`;
+const PEDIDO_REAL = 'analisa o braga-boost no laboratório e propõe uma melhoria no main.js';
+const TEXTO_NADA = 'Nada para resumir ainda: o pedido original continua valendo; comece por ele.';
+
+await test('retomada: [pedido real, assistente, checkpoint "Nada para compactar"]: o modelo recebe o pedido real, sem a instrução de cumprimento de conversa nova', async () => {
+  // base: o mesmo pedido SEM checkpoint, numa conversa nova, cumprimenta
+  const m0 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m0, servidor: novoServidor() });
+  await chat({ messages: [U(PEDIDO_REAL)], tools: FERR });
+  assert.match(m0.chamadas[0].messages[0].content, /Esta é a abertura da conversa/);
+  const m = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: novoServidor() });
+  const r = await chat({ messages: [U(PEDIDO_REAL), texto('Vou olhar o laboratório.'), U(CHECKPOINT('Nada para compactar ainda.'))], tools: FERR });
+  assert.equal(r.status, 200);
+  const msgs = m.chamadas[0].messages;
+  assert.equal(msgs.filter((x) => x.role === 'user').at(-1).content, PEDIDO_REAL);
+  assert.ok(!JSON.stringify(msgs).includes('harness-generated checkpoint'));
+  assert.ok(!msgs[0].content.includes('Esta é a abertura da conversa'));
+  assert.match(msgs[0].content, /Continue a conversa direto, sem cumprimentar/);
+  // o texto novo de "nada para resumir" também não vai ao modelo
+  const m2 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: novoServidor() });
+  await chat({ messages: [U(PEDIDO_REAL), texto('x'), U(CHECKPOINT(TEXTO_NADA))], tools: FERR });
+  assert.equal(m2.chamadas[0].messages.filter((x) => x.role === 'user').at(-1).content, PEDIDO_REAL);
+});
+
+await test('retomada com o prefixo de compactação comum e um resumo de verdade: o pedido real + o resumo curto; nunca cumprimento', async () => {
+  const m = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: novoServidor() });
+  await chat({ messages: [U(PEDIDO_REAL), texto('Li o main.js.'), U(COMPACTADA('Li o main.js do braga-boost; falta propor a melhoria.'))], tools: FERR });
+  const msgs = m.chamadas[0].messages;
+  const ultima = msgs.filter((x) => x.role === 'user').at(-1).content;
+  assert.ok(ultima.startsWith(PEDIDO_REAL));
+  assert.match(ultima, /Retomada do pedido; resumo do que já foi feito: Li o main\.js do braga-boost; falta propor a melhoria\./);
+  assert.ok(!ultima.includes('conversation history before this point'));
+  assert.ok(!msgs[0].content.includes('Esta é a abertura da conversa'));
+  // sem pedido anterior: comportamento de hoje (a fala é o próprio resumo)
+  const m2 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: novoServidor() });
+  await chat({ messages: [U(COMPACTADA('só isto'))], tools: FERR });
+  assert.ok(m2.chamadas[0].messages.filter((x) => x.role === 'user').at(-1).content.startsWith('The conversation history before this point'));
+  // a retomada também respeita o limite da fala
+  const m3 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m3, servidor: novoServidor() });
+  const r3 = await chat({ messages: [U('a'.repeat(31_990)), texto('x'), U(COMPACTADA('r'.repeat(5000)))], tools: FERR });
+  assert.equal(r3.status, 200);
+  assert.ok(m3.chamadas[0].messages.filter((x) => x.role === 'user').at(-1).content.length <= 32_000);
+});
+
+await test('retomada no chat sem ferramentas: o pedido real vai à IA e o cumprimento é de continuação', async () => {
+  let visto = null;
+  const ia = { chatTurn: async (a) => { visto = a; return { text: 'ok' }; } };
+  usar({ ai: ia, modeloAgente: modeloFalso(() => texto('ok')), servidor: novoServidor() });
+  const r = await chat({ messages: [U(PEDIDO_REAL), texto('x'), U(CHECKPOINT('Nada para compactar ainda.'))] });
+  assert.equal(r.status, 200);
+  assert.equal(visto.prompt, PEDIDO_REAL);
+  assert.ok(!visto.memoryBlock.includes('Esta é a abertura da conversa'));
+  assert.match(visto.memoryBlock, /Continue a conversa direto/);
+});
+
 // ── o subagente "yui-programador" (ferramenta Task do app) ──
 const TOOLS_PROG = [...FERR, { type: 'function', function: { name: 'Task', description: 'Subagente', parameters: { type: 'object', properties: {} } } }];
 const explode = (quem) => () => { throw new Error(`${quem} não devia ser usado pelo subagente`); };

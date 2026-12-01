@@ -443,7 +443,7 @@ await test('manual: responde o resumo no formato OpenAI (sem e com stream), não
   r = await chat({ ...pedidoDoApp }, { 'X-Yui-Conversa': ID_B, 'X-Yui-Tarefa': 'compactar' });
   assert.equal(r.json.choices[0].message.content, K.TEXTO_NADA_PARA_COMPACTAR);
   r = await chat({ ...pedidoDoApp }, { 'X-Yui-Conversa': ID_C, 'X-Yui-Tarefa': 'compactar' });
-  assert.equal(r.json.choices[0].message.content, 'Nada para compactar ainda.');
+  assert.equal(r.json.choices[0].message.content, 'Nada para resumir ainda: o pedido original continua valendo; comece por ele.');
   assert.ok(!fs.existsSync(path.join(pastaConv, `${ID_C}.json`)), 'compactar não cria conversa');
   // por prompt_cache_key (o id da sessão do PI)
   limpar(); semear(hashDaSessao('sessao-do-pi'), 6);

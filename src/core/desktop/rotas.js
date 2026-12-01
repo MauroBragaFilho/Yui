@@ -232,11 +232,55 @@ export function ultimaFalaDoUsuario(messages) {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i];
     if (!m || typeof m !== 'object' || m.role !== 'user') continue;
-    const c = m.content;
-    const texto = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === 'object' && p.type === 'text' && typeof p.text === 'string' ? p.text : '')).filter(Boolean).join('\n') : '';
-    return texto.trim();
+    return textoDaMensagem(m);
   }
   return null;
+}
+
+const textoDaMensagem = (m) => {
+  const c = m?.content;
+  const texto = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === 'object' && p.type === 'text' && typeof p.text === 'string' ? p.text : '')).filter(Boolean).join('\n') : '';
+  return texto.trim();
+};
+
+/** Os dois começos de "mensagem de resumo" que o app (pi-runtime-messages.js) põe como última mensagem `user` ao retomar depois de compactar. */
+export const PREFIXOS_DE_RESUMO_DO_APP = ['This harness-generated checkpoint', 'The conversation history before this point was compacted'];
+const ehResumoDoApp = (texto) => PREFIXOS_DE_RESUMO_DO_APP.some((p) => String(texto).startsWith(p));
+/** Resumos sem informação (o texto de "nada para resumir" e vazios) não vão ao modelo. */
+const resumoVazio = (r) => !r || r === TEXTO_NADA_PARA_COMPACTAR || /^nada para (compactar|resumir)/i.test(r);
+export const MAX_RESUMO_DA_RETOMADA = 4000;
+
+/**
+ * RETOMADA depois de compactar: a última mensagem `user` é o resumo do app (checkpoint ou "compactada"), não um pedido. Devolve o pedido REAL anterior (a última `user` antes dela que
+ * também não seja um resumo) e o conteúdo de <summary> (sem o texto vazio); `null` se não é retomada ou se não há pedido anterior (aí vale o comportamento de sempre).
+ */
+export function retomadaDoApp(messages) {
+  if (!Array.isArray(messages)) return null;
+  let ultima = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) if (messages[i] && typeof messages[i] === 'object' && messages[i].role === 'user') { ultima = i; break; }
+  if (ultima < 0) return null;
+  const texto = textoDaMensagem(messages[ultima]);
+  if (!ehResumoDoApp(texto)) return null;
+  let pedido = null;
+  for (let i = ultima - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (!m || typeof m !== 'object' || m.role !== 'user') continue;
+    const t = textoDaMensagem(m);
+    if (t && !ehResumoDoApp(t)) { pedido = t; break; }
+  }
+  if (!pedido) return null;
+  const achou = /<summary>([\s\S]*?)<\/summary>/i.exec(texto);
+  const resumo = (achou ? achou[1] : '').trim();
+  return { pedido, resumo: resumoVazio(resumo) ? '' : resumo };
+}
+
+/** A fala efetiva de uma retomada: o pedido real mais o resumo curto (cortado para caber em `limite`). */
+function falaDaRetomada({ pedido, resumo }, limite) {
+  if (!resumo) return pedido;
+  const cab = '\n\nRetomada do pedido; resumo do que já foi feito: ';
+  const sobra = Math.min(MAX_RESUMO_DA_RETOMADA, limite - pedido.length - cab.length);
+  if (sobra <= 0) return pedido;
+  return `${pedido}${cab}${resumo.length > sobra ? `${resumo.slice(0, Math.max(0, sobra - 1))}…` : resumo}`;
 }
 
 /** Aviso curto no log quando a rota devolve 503/504 (só o modo e o código do erro; nunca conteúdo da conversa). */
@@ -382,8 +426,8 @@ export function contextoDoPrograma(messages, nomeDoPrograma) {
 }
 
 /** A instrução de cumprimento do turno do dono no desktop (ver src/core/cumprimento.js). `continuacao`: o modo agente depois de resultados de ferramenta nunca cumprimenta. */
-function cumprimentoDoDesktop(d, { historico, sessao, continuacao = false, conversa }) {
-  if (continuacao) return instrucaoDeCumprimento(false);
+function cumprimentoDoDesktop(d, { historico, sessao, continuacao = false, retomada = false, conversa }) {
+  if (continuacao || retomada) return instrucaoDeCumprimento(false); // retomada depois de compactar: nunca é conversa nova
   // com conversa escolhida (id): o cumprimento é POR CONVERSA (vazia ou última troca há YUI_CUMPRIMENTO_HORAS ou mais); `conversa` null = o id ainda não existe
   if (conversa !== undefined) {
     return instrucaoDeCumprimento(conversaNova({
@@ -499,11 +543,16 @@ async function conversar(ctx, req, res, d) {
   const conversaId = origem || ehSubagente ? null : idDaConversa(idDoCabecalho, corpo);
   // o botão "Compactar": o corpo traz o pedido de resumo do app (ignorado, e sem o limite de 4000 da fala): quem resume é o servidor, com a conversa DELE
   if (tarefa) return compactarManual(ctx, res, d, { id: conversaId, stream: corpo.stream === true });
-  const fala = ultimaFalaDoUsuario(corpo.messages);
+  let fala = ultimaFalaDoUsuario(corpo.messages);
+  const retomada = fala ? retomadaDoApp(corpo.messages) : null; // última `user` = resumo do app: o pedido real vem de antes, e nunca é conversa nova
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
   if (!fala) throw entradaInvalida(soImagem(corpo.messages) ? TEXTO_SO_IMAGEM : 'A mensagem do usuário está vazia.');
   const comFerramentas = !origem && Array.isArray(corpo.tools) && corpo.tools.length > 0;
   const limiteDaFala = origem ? MAX_MENSAGEM_PROGRAMA : comFerramentas ? MAX_MENSAGEM_AGENTE : MAX_MENSAGEM;
+  if (retomada) {
+    if (retomada.pedido.length > limiteDaFala) throw entradaInvalida(`A mensagem passa de ${limiteDaFala} caracteres.`);
+    fala = falaDaRetomada(retomada, limiteDaFala);
+  }
   if (fala.length > limiteDaFala) throw entradaInvalida(`A mensagem passa de ${limiteDaFala} caracteres.`);
   const stream = corpo.stream === true;
   const sessao = hashDaSessao(corpo.prompt_cache_key);
@@ -533,12 +582,12 @@ async function conversar(ctx, req, res, d) {
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente });
   }
-  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId, ouvindo, subagente });
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId, ouvindo, subagente, retomada: Boolean(retomada) });
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   // Origem "programa": o histórico é o que o PROGRAMA mandou (sem ler nem gravar o fio do app) e o `system` dele entra cercado, depois da persona.
   const conversa = programa ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao: false });
   const historico = programa ? programa.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
-  const cumprimento = programa ? instrucaoDeCumprimento(historico.length === 0) : cumprimentoDoDesktop(d, { historico, sessao, conversa });
+  const cumprimento = programa ? instrucaoDeCumprimento(historico.length === 0) : cumprimentoDoDesktop(d, { historico, sessao, conversa, retomada: Boolean(retomada) });
   const memoriaBase = (await d.montarMemoria(ctx, fala)) ?? '';
   const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n')}`;
   const extraDeAuditoria = programa ? { origem: 'programa', programa: programa.nome } : {};
@@ -606,7 +655,7 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
   } catch { /* a auditoria nunca muda a resposta */ }
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null }) {
+async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false }) {
   const { tools, nomes, cauda, contextoApp, escolha } = entrada;
   const continuacao = cauda.length > 0;
   const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ferramentas: tools.length, continuacao };
@@ -614,7 +663,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
   const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, fala)) ?? '', linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n');
-  const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, conversa });
+  const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, retomada, conversa });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
   const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
   // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.

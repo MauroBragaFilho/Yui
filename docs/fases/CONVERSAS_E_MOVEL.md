@@ -71,7 +71,7 @@ Limites e regras:
 - **Corte de reserva** (sem modelo ou se ele falhar): mantém o `resumo` anterior, acrescenta "[N mensagens antigas foram removidas sem resumo]" e descarta as mensagens antigas.
 - **No prompt:** o `resumo` entra como uma mensagem `system` curta logo depois do system principal: "Resumo do início desta conversa (compactado): …"; depois vêm as mensagens recentes.
 - **Manual (botão "Compactar" do Desktop):** é um pedido a `POST /v1/desktop/chat/completions` com o cabeçalho `X-Yui-Tarefa: compactar` (qualquer outro valor dá 400).
-  - O servidor compacta a conversa apontada AGORA (se houver pelo menos 2 turnos fora do trecho recente; senão responde o resumo atual ou "Nada para compactar ainda.").
+  - O servidor compacta a conversa apontada AGORA (se houver pelo menos 2 turnos fora do trecho recente; senão responde o resumo atual ou "Nada para resumir ainda: o pedido original continua valendo; comece por ele.").
   - Responde no formato OpenAI de sempre (stream ou não, como o pedido), com o texto do resumo como resposta do assistant e `usage` estimado.
   - Não passa pelo limite de 4000 caracteres da fala (o corpo traz o pedido de resumo do app, que é ignorado: quem resume é o servidor com a conversa DELE).
   - Conta no limite de continuação (o mesmo das continuações do agente).
