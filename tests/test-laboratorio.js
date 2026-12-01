@@ -162,6 +162,12 @@ await test('a regra do prompt do modo agente: uma linha sobre o laboratório, s�
   assert.match(A.REGRA_DO_LABORATORIO, /NÃO muda o projeto real/);
   assert.match(A.REGRA_DO_LABORATORIO, /proposta/);
   assert.match(A.REGRA_DO_LABORATORIO, /Nunca tente aplicar a mudança no projeto real por conta própria/);
+  // condição da Liz (01/12): falhou ou negou = NÃO recorrer às ferramentas do computador; editar e propor na cópia não pedem autorização do dono
+  assert.ok(A.REGRA_DO_LABORATORIO.includes(F.AVISO_LAB_SEM_FERRAMENTAS_DO_PC));
+  assert.match(A.REGRA_DO_LABORATORIO, /FALHAR, for negada ou o laboratório estiver indisponível/);
+  for (const n of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash']) assert.ok(F.AVISO_LAB_SEM_FERRAMENTAS_DO_PC.includes(n), n);
+  assert.match(F.AVISO_LAB_SEM_FERRAMENTAS_DO_PC, /diga ao dono o que falhou e pare/);
+  assert.match(F.AVISO_LAB_SEM_FERRAMENTAS_DO_PC, /não precisam de autorização do dono/);
   assert.ok(!A.regrasDoServidor({ nomes: ['yui_agenda_ler'] }).includes('laboratório'));
   assert.ok(!A.regrasDoServidor({}).includes(A.REGRA_DO_LABORATORIO));
 });
@@ -509,7 +515,8 @@ await test('ler, listar e buscar: AUTO para o dono (executou), pela mesma polít
   const b = await rodar('yui_lab_buscar', { projeto: 'demo', padrao: 'soma', incluir: '*.js' }, s);
   assert.match(b.conteudo, /src\/app\.js:1:/);
   const neg = await rodar('yui_lab_ler', { projeto: 'demo', caminho: '../README.md' }, s);
-  assert.equal(neg.decisao, 'erro'); assert.match(neg.conteudo, /Erro: Caminho com "\.\." não vale/); assert.equal(neg.executou, false);
+  assert.equal(neg.decisao, 'erro'); assert.match(neg.conteudo, /Erro: O caminho não pode ter "\.\."/); assert.equal(neg.executou, false);
+  assert.ok(neg.conteudo.includes(F.AVISO_LAB_SEM_FERRAMENTAS_DO_PC),'a recusa traz a instrução de não usar as ferramentas do computador');
   const sem = await rodar('yui_lab_ler', { projeto: 'demo' }, s);
   assert.equal(sem.decisao, 'argumentos'); assert.match(sem.conteudo, /Falta o argumento "caminho"/);
 });
@@ -574,9 +581,10 @@ await test('a matriz: as ações do laboratório existem, são AUTO para o dono 
     assert.equal(motor.evaluate({ action: acao, role: 'MEMBER', origin: ORIGINS.DISCORD_DM }).decision, 'DENY', acao);
     assert.equal(motor.evaluate({ action: acao, role: 'MEMBER', origin: ORIGINS.REMOTE }).decision, 'DENY', acao);
   }
-  assert.equal(MATRIX.get('lab.editar').modifies, false);
-  assert.equal(MATRIX.get('lab.proposta').modifies, false);
+  // escrita isolada: `modifies` com a marca (só as duas); a leitura não modifica
+  for (const a of ['lab.editar', 'lab.proposta']) { assert.equal(MATRIX.get(a).modifies, true, a); assert.equal(MATRIX.get(a).escritaIsolada, true, a); }
   assert.equal(MATRIX.get('lab.leitura').modifies, false);
+  assert.equal(MATRIX.get('lab.leitura').escritaIsolada, false);
 });
 
 section('rotas do app');

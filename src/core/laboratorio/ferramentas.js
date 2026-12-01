@@ -1,14 +1,19 @@
 // Laboratório da Yui: as ferramentas `yui_lab_*` do chat do Desktop (modo agente), SÓ DO DONO e só com YUI_LAB=ativo (e a pasta do laboratório presente).
 // Entram no catálogo de src/core/desktop/ferramentasServidor.js na MESMA forma das outras yui_*: { id, descricao, props, required, acao, legado, disponivel, executar }.
 // Política: leitura = lab.leitura; editar = lab.editar; proposta = lab.proposta (todas AUTO para o dono, porque só mexem na CÓPIA). Desde 01/12/2026 (decisão do Braga)
-// editar e propor NÃO são `modifies`: o modo somente leitura (YUI_READ_ONLY) não as nega, porque elas só tocam as cópias isoladas do laboratório, nunca o computador.
+// editar e propor são ESCRITA ISOLADA (permissionMatrix.js: `modifies` com a marca `escritaIsolada`, válida só para ações `lab.*`): o modo somente leitura (YUI_READ_ONLY) não as nega, porque elas só tocam as cópias isoladas do laboratório, nunca o computador.
+// Antes de qualquer pedido ao serviço ou à fila, o SERVIDOR confere projeto e caminho (caminhoSeguro.js, só sintaxe; o worker confere de novo, com realpath): a recusa volta ao modelo e NÃO cria pedido.
 // Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
 import { audit } from '../audit.js';
 import { criarLaboratorio, labDisponivel, chaveDoLab, pastaDasPropostas } from './servico.js';
 import { criarClienteWorker, MENSAGEM_INDISPONIVEL, modoDoLab } from './clienteWorker.js';
+import { conferirCaminho, conferirPadrao, conferirProjeto } from './caminhoSeguro.js';
 
 const DESC_LAB = 'Roda na Yui (no servidor), na CÓPIA dos projetos do dono (o laboratório): editar aqui NUNCA muda o projeto real. ';
 const falha = (m) => Object.assign(new Error(m), { expor: true });
+
+/** A instrução que acompanha toda falha, negação ou indisponibilidade de uma yui_lab_* (ferramentasServidor.js a junta à mensagem que volta ao modelo). */
+export const AVISO_LAB_SEM_FERRAMENTAS_DO_PC = 'Não use as ferramentas do computador (Read, Edit, Write, Glob, Grep, Bash e as outras do app) para chegar ao projeto: diga ao dono o que falhou e pare. Editar e propor nas cópias do laboratório não precisam de autorização do dono.';
 
 /** Um serviço por processo e por pasta (a fila que serializa editar e proposta precisa ser a mesma entre os pedidos). */
 const servicos = new Map();
@@ -54,10 +59,25 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
   const disponivel = (ctx) => ctx?.role === 'OWNER' && labDisponivel(env);
   const limpo = (v, n = 200) => String(v ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, n);
   const base = { legado: 'allow', disponivel };
-  const normalizando = (def) => ({ ...def, executar: (args, ctx, ...resto) => def.executar(args && typeof args === 'object' && 'projeto' in args ? { ...args, projeto: normalizarNomeDoProjeto(args.projeto) } : args, ctx, ...resto) });
+  // normaliza o nome do projeto e CONFERE projeto e caminho no servidor antes de chamar o serviço ou o cliente: recusado = erro claro ao modelo, nenhum pedido na fila
+  const normalizando = (def) => ({
+    ...def,
+    executar: async (args, ctx, ...resto) => {
+      const a = args && typeof args === 'object' && 'projeto' in args ? { ...args, projeto: normalizarNomeDoProjeto(args.projeto) } : args;
+      const erro = def.conferir ? def.conferir(a ?? {}) : null;
+      if (erro) {
+        auditar('lab.recusado', ctx, { ferramenta: def.id, projeto: limpo(a?.projeto, 41), motivo: limpo(erro, 100) });
+        throw falha(erro);
+      }
+      return def.executar(a, ctx, ...resto);
+    },
+  });
+  /** O primeiro erro de uma lista de conferências (ou null). */
+  const primeiroErro = (...rs) => rs.find((r) => r && r.ok === false)?.erro ?? null;
+  const projetoOpcional = (p) => (p === undefined || p === null || p === '' ? null : conferirProjeto(p));
   return [
     {
-      ...base, id: 'lab_listar', acao: 'lab.leitura', required: [],
+      ...base, id: 'lab_listar', acao: 'lab.leitura', required: [], conferir: (a) => primeiroErro(projetoOpcional(a.projeto), conferirCaminho(a.caminho, { obrigatorio: false })),
       descricao: `${DESC_LAB}Lista os projetos do laboratório (sem argumentos) ou o conteúdo de uma pasta de um projeto ("projeto" e, se quiser, "caminho" relativo). Somente leitura.`,
       props: { projeto: NOME, caminho: { type: 'string', maxLength: 300, description: 'pasta relativa dentro do projeto (vazio = a raiz)' } },
       async executar({ projeto, caminho }, ctx) {
@@ -66,7 +86,7 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
       },
     },
     {
-      ...base, id: 'lab_ler', acao: 'lab.leitura', required: ['projeto', 'caminho'],
+      ...base, id: 'lab_ler', acao: 'lab.leitura', required: ['projeto', 'caminho'], conferir: (a) => primeiroErro(conferirProjeto(a.projeto), conferirCaminho(a.caminho)),
       descricao: `${DESC_LAB}Lê um arquivo de texto da cópia de um projeto, com número de linha (o número e o TAB não fazem parte do arquivo). "offset" = primeira linha (padrão 1) e "limite" = quantas linhas (padrão 400, máximo 2000). Segredos aparecem ocultos. Somente leitura. Nunca descreva um arquivo que você não leu aqui.`,
       props: { projeto: NOME, caminho: { type: 'string', maxLength: 300, description: 'arquivo relativo dentro do projeto' }, offset: { type: 'integer', minimum: 1, maximum: 10_000_000 }, limite: { type: 'integer', minimum: 1, maximum: 2000 } },
       async executar({ projeto, caminho, offset, limite }, ctx) {
@@ -75,7 +95,7 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
       },
     },
     {
-      ...base, id: 'lab_buscar', acao: 'lab.leitura', required: ['projeto', 'padrao'],
+      ...base, id: 'lab_buscar', acao: 'lab.leitura', required: ['projeto', 'padrao'], conferir: (a) => primeiroErro(conferirProjeto(a.projeto), conferirPadrao(a.padrao), conferirCaminho(a.incluir, { obrigatorio: false, curingas: true, campo: 'filtro "incluir"' })),
       descricao: `${DESC_LAB}Procura um TEXTO (sem diferenciar maiúsculas; não é expressão regular) nos arquivos da cópia de um projeto. "incluir" é opcional: um curinga no nome do arquivo ("*.js") ou um pedaço do caminho ("src/core"). Devolve arquivo:linha: trecho. Somente leitura.`,
       props: { projeto: NOME, padrao: { type: 'string', maxLength: 200, description: 'texto a procurar' }, incluir: { type: 'string', maxLength: 80, description: 'filtro de arquivos, ex.: "*.js"' } },
       async executar({ projeto, padrao, incluir }, ctx) {
@@ -84,7 +104,7 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
       },
     },
     {
-      ...base, id: 'lab_editar', acao: 'lab.editar', required: ['projeto', 'caminho'],
+      ...base, id: 'lab_editar', acao: 'lab.editar', required: ['projeto', 'caminho'], conferir: (a) => primeiroErro(conferirProjeto(a.projeto), conferirCaminho(a.caminho)),
       descricao: `${DESC_LAB}Altera um arquivo SÓ na cópia (nunca no projeto real; nunca apaga). Dois modos: (1) "old_string" (trecho EXATO, que apareça uma vez só) com "new_string" (o novo texto; pode ser vazio); (2) "conteudo" com o arquivo inteiro (também cria arquivo novo). Depois de editar, junte as mudanças numa proposta com a yui_lab_proposta: o dono decide se aplica.`,
       props: {
         projeto: NOME, caminho: { type: 'string', maxLength: 300, description: 'arquivo relativo dentro do projeto' },
@@ -102,7 +122,7 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
       },
     },
     {
-      ...base, id: 'lab_proposta', acao: 'lab.proposta', required: ['projeto', 'titulo', 'problema', 'motivo'],
+      ...base, id: 'lab_proposta', acao: 'lab.proposta', required: ['projeto', 'titulo', 'problema', 'motivo'], conferir: (a) => primeiroErro(conferirProjeto(a.projeto)),
       descricao: `${DESC_LAB}Junta TUDO o que você mudou na cópia do projeto numa PROPOSTA para o dono (o diff contra a base, com título, motivo, riscos e como testar). O dono lê no app e decide se aplica no projeto real (no PC, com os testes); na DM chega só um aviso curto. Depois de registrar, a cópia volta ao estado da base. Nunca tente aplicar a mudança no projeto real por conta própria.`,
       props: {
         projeto: NOME, titulo: { type: 'string', maxLength: 120, description: 'título curto da proposta' }, problema: { type: 'string', maxLength: 2000, description: 'o que a mudança resolve' },
@@ -120,7 +140,7 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
       },
     },
     {
-      ...base, id: 'lab_anotar', acao: 'lab.proposta', required: ['projeto', 'titulo'],
+      ...base, id: 'lab_anotar', acao: 'lab.proposta', required: ['projeto', 'titulo'], conferir: (a) => primeiroErro(conferirProjeto(a.projeto)),
       descricao: `${DESC_LAB}Anota uma PENDÊNCIA: um achado que valeria uma proposta mas não coube agora (limite da noite, mudança grande demais, falta de certeza). Fica guardada e as próximas análises recebem a lista. Não muda nenhum arquivo.`,
       props: { projeto: NOME, titulo: { type: 'string', maxLength: 120, description: 'título curto do achado' }, detalhe: { type: 'string', maxLength: 1000, description: 'onde está (arquivo e linha) e o que fazer' } },
       async executar({ projeto, titulo, detalhe }, ctx) {

@@ -29,7 +29,7 @@ import { clienteLrclibDoProcesso } from '../letras/lrclib.js';
 import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letras/servico.js';
 import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } from './agente.js';
 import { ocultarSegredos, somarOcultos } from './segredos.js';
-import { definicoesDoLaboratorio } from '../laboratorio/ferramentas.js';
+import { definicoesDoLaboratorio, AVISO_LAB_SEM_FERRAMENTAS_DO_PC } from '../laboratorio/ferramentas.js';
 import { definicoesDoGithub } from '../laboratorio/github.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
@@ -365,7 +365,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
      * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean }>}
      */
     async executar({ ctx, nome, argumentos, oferecidas, sessao = 'desktop' }) {
-      const out = (conteudo, decisao, executou = false) => ({ conteudo: cortarEmBytes(conteudo, MAX_RESULTADO_BYTES), decisao, executou });
+      // toda yui_lab_* que NÃO deu certo (negada, erro, argumentos, indisponível, aguardando) leva a instrução: não procurar o projeto com as ferramentas do computador
+      const ehLab = String(nome ?? '').startsWith('yui_lab_');
+      const out = (conteudo, decisao, executou = false) => ({ conteudo: cortarEmBytes(ehLab && decisao !== 'allow' ? `${conteudo} ${AVISO_LAB_SEM_FERRAMENTAS_DO_PC}` : conteudo, MAX_RESULTADO_BYTES), decisao, executou });
       const def = porNome.get(nome);
       if (!def || !oferecidas?.has(nome)) return out(`Erro: a ferramenta "${String(nome).slice(0, 60)}" não está disponível nesta conversa. Nada foi executado.`, 'desconhecida');
       const d = decidir(def, ctx);
