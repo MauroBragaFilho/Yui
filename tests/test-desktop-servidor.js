@@ -491,7 +491,8 @@ await test('segurança: nenhum código das yui_* age sobre o computador, importa
   // o ciclo do laboratório (src/core/laboratorio/ciclo.js, L3) é o único outro: importa por import() dinâmico, oferece SÓ as yui_lab_* (filtradas por nome) e roda no servidor, nunca no chat do Discord
   assert.deepEqual(varrer(path.join(raiz, 'src')).sort(), ['src/core/desktop/rotas.js', 'src/core/laboratorio/ciclo.js']);
   const ciclo = fs.readFileSync(path.join(raiz, 'src/core/laboratorio/ciclo.js'), 'utf8');
-  assert.match(ciclo, /filter\(\(t\) => t\.function\.name\.startsWith\('yui_lab_'\)\)/);
+  assert.match(ciclo, /filter\(\(t\) => permitida\(t\.function\.name\)\)/);
+  assert.match(ciclo, /String\(nome\)\.startsWith\('yui_lab_'\)/, 'o ciclo normal só oferece yui_lab_*; o modo somenteAnalise restringe ainda mais');
 });
 
 await test('argumentos: tipos, enum, tamanho e extras (chaves a mais são ignoradas; tipo errado e obrigatório ausente viram erro curto para o modelo)', async () => {

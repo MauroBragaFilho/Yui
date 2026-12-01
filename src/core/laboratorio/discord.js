@@ -1,7 +1,7 @@
 // Laboratório da Yui, pelo Discord (regra do dono, 30/11/2026: "pelo Discord ela só pede análise e lê o resumo, nunca edita").
 // Esta fase: a PRÉ-ROTA por código da DM do dono. "propostas do laboratório" e "o que tem no laboratório" listam as propostas ABERTAS (título, projeto, data).
 // Sem IA, sem ferramenta, sem arquivo: só a leitura da lista guardada. Só o dono, só com YUI_LAB=ativo; qualquer outra frase segue para o fluxo normal.
-// (A ANÁLISE sob pedido, "analisa o laboratório", fica mais abaixo: dispara o ciclo em segundo plano; o Discord só pede e lê o resumo.)
+// (A ANÁLISE sob pedido, "analisa o laboratório", fica mais abaixo: dispara o ciclo em segundo plano, SEMPRE no modo `somenteAnalise`: o Discord só pede, consulta e lê o resumo.)
 import { fusoDoDono } from '../fuso.js';
 import { labLigado, criarPropostas, AVISO_DE_SEGURANCA } from './servico.js';
 import { cicloDoProcesso } from './ciclo.js';
@@ -63,7 +63,7 @@ export function rotearPropostasDoLab({ text, isOwner } = {}, { env = process.env
 
 // ───────────────────────── "analisa o laboratório" (L3, sob pedido) ─────────────────────────
 // O dono pede uma análise pela DM: o CÓDIGO dispara o ciclo AGORA, em segundo plano, e responde na hora; o resumo chega por DM quando acabar.
-// Pelo Discord ela só pede a análise e lê o resumo: o ciclo mexe só na CÓPIA do laboratório, nunca no PC. Só o dono, só com YUI_LAB=ativo; um ciclo por vez.
+// Pelo Discord ela só pede a análise e lê o resumo: nesse modo o ciclo SÓ LÊ (anota pendências), não edita nem a cópia; a edição fica no Yui Desktop. Só o dono, só com YUI_LAB=ativo; um ciclo por vez.
 
 const VERBOS_DA_ANALISE = '(?:analisa|analise|analisar|roda|rode|rodar|executa|execute|executar|inicia|inicie|iniciar|comeca|comece|comecar|faz|faca|fazer)';
 const PEDIDOS_DE_ANALISE = [
@@ -92,7 +92,7 @@ export function pedeAnaliseDoLab(texto) {
 
 /** O texto da resposta imediata de cada situação. */
 export function textoDaAnalise(r) {
-  if (r.ok) return `Comecei a análise de ${r.projeto} no laboratório. Te aviso quando terminar.`;
+  if (r.ok) return `Comecei a análise (só leitura) de ${r.projeto} no laboratório. Te aviso quando terminar.`;
   if (r.motivo === 'ocupado') return `Já tem uma análise do laboratório rodando${r.projeto ? ` (${r.projeto})` : ''}. Te aviso quando terminar.`;
   if (r.motivo === 'nada-novo') return 'Nenhum projeto do laboratório mudou desde a última análise. Diga qual projeto quer, por exemplo: "analisa o yui no laboratório".';
   if (r.motivo === 'sem-projeto') return 'O laboratório está vazio: nenhuma cópia de projeto foi enviada ainda.';
@@ -113,7 +113,7 @@ export function rotearAnaliseDoLab({ text, isOwner } = {}, { env = process.env, 
     const pedido = pedeAnaliseDoLab(text);
     if (!pedido) return { handled: false };
     casou = true;
-    const r = (ciclo ?? cicloDoProcesso(env)).iniciarSobPedido({ projeto: pedido.projeto });
+    const r = (ciclo ?? cicloDoProcesso(env)).iniciarSobPedido({ projeto: pedido.projeto, somenteAnalise: true });
     return { handled: true, text: textoDaAnalise(r), kind: 'lab.analise' };
   } catch {
     return casou ? { handled: true, text: 'Não consegui começar a análise do laboratório agora.', kind: 'lab.analise' } : { handled: false };

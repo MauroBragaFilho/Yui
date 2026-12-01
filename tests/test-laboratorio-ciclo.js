@@ -68,13 +68,14 @@ w(VIVA, '.env', 'DISCORD_TOKEN=SEGREDO_DA_YUI_VIVA_unico\n');
 const estaLimpa = (cop) => gitOk(cop, 'status', '--porcelain') === '';
 
 const ENV = { ...process.env };
+const NL_ = String.fromCharCode(10);
 const ctxDono = { role: 'OWNER', userId: '1' };
 const nomesLab = (tools) => tools.map((t) => t.function.name);
 const chamadaDe = (nome, args) => ({ role: 'assistant', content: null, tool_calls: [{ id: `c${Math.random().toString(36).slice(2, 8)}`, type: 'function', function: { name: nome, arguments: JSON.stringify(args) } }] });
 const textoDe = (t) => ({ role: 'assistant', content: t });
 
 /** Um ciclo com tudo dublê: estado e banco próprios, DM capturada, modelo roteirizado. */
-function montar({ env = {}, roteiro, relogio = null } = {}) {
+function montar({ env = {}, roteiro, relogio = null, extra = {} } = {}) {
   const banco = fs.mkdtempSync(path.join(tmp, 'banco-'));
   const e = { ...ENV, DATABASE_DIR: banco, ...env };
   const dms = [];
@@ -94,6 +95,7 @@ function montar({ env = {}, roteiro, relogio = null } = {}) {
       // o servidor é o de verdade, montado pelo ciclo; o aviso individual que ele suprime cairia aqui (e o teste confere que nunca cai)
       servidorDeps: { aprovacoes: () => ({ avisarDono: async (t) => { dms.push(`INDIVIDUAL:${t}`); return true; } }) },
       ...(relogio ? { agoraMs: relogio } : {}),
+      ...extra,
     },
   });
   return { ciclo, lab, dms, auditoria, chamadas, env: e, banco };
@@ -390,10 +392,11 @@ await test('rotearAnaliseDoLab: só o dono e só com YUI_LAB=ativo; responde na 
   const falso = (r) => ({ iniciarSobPedido: (p) => { chamadas.push(p); return r; } });
   const env = { YUI_LAB: 'ativo' };
   const ok = D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'yui' }) });
-  assert.equal(ok.handled, true); assert.equal(ok.kind, 'lab.analise'); assert.equal(ok.text, 'Comecei a análise de yui no laboratório. Te aviso quando terminar.');
-  assert.deepEqual(chamadas[0], { projeto: null });
+  assert.equal(chamadas[0].somenteAnalise, true, 'a DM SEMPRE dispara o modo somente análise');
+  assert.equal(ok.handled, true); assert.equal(ok.kind, 'lab.analise'); assert.equal(ok.text, 'Comecei a análise (só leitura) de yui no laboratório. Te aviso quando terminar.');
+  assert.deepEqual(chamadas[0], { projeto: null, somenteAnalise: true });
   D.rotearAnaliseDoLab({ text: 'analisa o beta no laboratório', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'beta' }) });
-  assert.deepEqual(chamadas[1], { projeto: 'beta' });
+  assert.deepEqual(chamadas[1], { projeto: 'beta', somenteAnalise: true });
   const ocupado = D.rotearAnaliseDoLab({ text: 'roda o laboratório agora', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'ocupado', projeto: 'yui' }) });
   assert.equal(ocupado.text, 'Já tem uma análise do laboratório rodando (yui). Te aviso quando terminar.');
   assert.match(D.rotearAnaliseDoLab({ text: 'roda o laboratório', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'nada-novo' }) }).text, /Nenhum projeto do laboratório mudou/);
@@ -421,11 +424,123 @@ await test('iniciarSobPedido de verdade: responde na hora, roda em segundo plano
   assert.deepEqual(m.dms, [], 'ainda rodando: sem resumo');
   liberar();
   for (let k = 0; k < 100 && !m.dms.length; k += 1) await new Promise((r) => setTimeout(r, 20));
-  assert.equal(m.dms.length, 1); assert.match(m.dms[0], /^Análise do laboratório: analisei gama, nada que valha propor\.$/);
+  assert.equal(m.dms.length, 1); assert.match(m.dms[0], /^Análise do laboratório \(só leitura\): gama: 0 achados anotados\. Relatório: analisei$/);
   for (let k = 0; k < 50 && m.ciclo.estaRodando(); k += 1) await new Promise((r) => setTimeout(r, 10));
   assert.equal(m.ciclo.estaRodando(), false);
   assert.equal(m.ciclo.iniciarSobPedido({ projeto: 'alfa' }).ok, true, 'liberou para o próximo');
   for (let k = 0; k < 100 && m.ciclo.estaRodando(); k += 1) await new Promise((r) => setTimeout(r, 20));
+});
+
+section('DM: só análise e consulta, nunca edita (condição final da Liz)');
+
+const FERR_PROIBIDAS = ['yui_lab_editar', 'yui_lab_proposta'];
+const lerA = () => fs.readFileSync(path.join(COP_A, 'src', 'a.js'), 'utf8');
+
+await test('a pré-rota da DM dispara SEMPRE somenteAnalise (também com projeto por nome), e o ciclo de verdade da DM só recebe o modo somente leitura', async () => {
+  const env = { YUI_LAB: 'ativo' };
+  for (const frase of ['analisa o laboratório', 'analisa o beta no laboratório', 'roda o laboratório agora', 'faz uma análise no lab']) {
+    const chamadas = [];
+    const r = D.rotearAnaliseDoLab({ text: frase, isOwner: true }, { env, ciclo: { iniciarSobPedido: (p) => { chamadas.push(p); return { ok: true, projeto: p.projeto ?? 'x' }; } } });
+    assert.equal(r.handled, true, frase); assert.equal(chamadas.length, 1); assert.equal(chamadas[0].somenteAnalise, true, frase);
+    assert.match(r.text, /só leitura/);
+  }
+  // o ciclo de verdade: mesmo SEM a opção, o pedido da DM é somenteAnalise (iniciarSobPedido não aceita desligar)
+  const m = montar({ roteiro: (i) => (i === 0 ? chamadaDe('yui_lab_editar', { projeto: 'alfa', caminho: 'src/a.js', old_string: 'v1 = 1;', new_string: 'v1 = 99;' }) : textoDe('relatório')) });
+  const antes = lerA();
+  const r = m.ciclo.iniciarSobPedido({ projeto: 'alfa', somenteAnalise: false });
+  assert.equal(r.ok, true);
+  for (let k = 0; k < 150 && !m.dms.length; k += 1) await new Promise((x) => setTimeout(x, 20));
+  assert.equal(m.dms.length, 1);
+  assert.equal(lerA(), antes, 'a cópia ficou idêntica'); assert.ok(estaLimpa(COP_A));
+  const ofertadas = m.chamadas[0].tools;
+  for (const n of FERR_PROIBIDAS) assert.ok(!ofertadas.includes(n), n + ' não é oferecida');
+  for (const n of ['yui_lab_listar', 'yui_lab_ler', 'yui_lab_buscar', 'yui_lab_anotar']) assert.ok(ofertadas.includes(n), n);
+  for (let k = 0; k < 100 && m.ciclo.estaRodando(); k += 1) await new Promise((x) => setTimeout(x, 10));
+});
+
+await test('somenteAnalise: editar e proposta NÃO são oferecidos; se o modelo falso tentar, são recusados; a cópia fica idêntica; as pendências são gravadas', async () => {
+  const roteiro = (i) => {
+    if (i === 0) return chamadaDe('yui_lab_editar', { projeto: 'alfa', caminho: 'src/a.js', old_string: 'v2 = 2;', new_string: 'v2 = 22;' });
+    if (i === 1) return chamadaDe('yui_lab_proposta', { projeto: 'alfa', titulo: 'Tentativa', problema: 'p', motivo: 'm' });
+    if (i === 2) return chamadaDe('yui_lab_anotar', { projeto: 'alfa', titulo: 'Achado A', detalhe: 'src/a.js linha 3: simplificar' });
+    if (i === 3) return chamadaDe('yui_lab_anotar', { projeto: 'alfa', titulo: 'Achado B', detalhe: 'faltam testes' });
+    return textoDe('Achei duas coisas: A e B.');
+  };
+  const m = montar({ roteiro });
+  const antes = lerA();
+  const propostasAntes = m.lab.propostas.abertas().length;
+  const r = await m.ciclo.rodar({ origem: 'pedido', pedido: 'alfa', somenteAnalise: true });
+  assert.equal(r.ok, true); assert.equal(r.somenteAnalise, true);
+  const ofertadas = m.chamadas[0].tools;
+  for (const n of FERR_PROIBIDAS) assert.ok(!ofertadas.includes(n), n + ' fora das ofertadas');
+  assert.deepEqual([...ofertadas].sort(), ['yui_lab_anotar', 'yui_lab_buscar', 'yui_lab_ler', 'yui_lab_listar']);
+  const volta = m.chamadas[2].msgs.filter((x) => x.role === 'tool').map((x) => x.content).join(NL_);
+  assert.equal((volta.match(/não está disponível/g) ?? []).length, 2, 'editar e proposta recusados');
+  assert.equal(lerA(), antes, 'a cópia ficou idêntica'); assert.ok(estaLimpa(COP_A));
+  assert.equal(m.lab.propostas.abertas().length, propostasAntes, 'nenhuma proposta nova'); assert.equal(r.propostas.length, 0);
+  assert.ok(!m.auditoria.some((a) => a.ev === 'lab.editar' || a.ev === 'lab.proposta'), 'nada de editar nem propor na auditoria');
+  const pend = m.lab.pendencias.paraOPrompt('alfa', 10).map((p) => p.titulo);
+  assert.deepEqual(pend.sort(), ['Achado A', 'Achado B'], 'as pendências foram gravadas');
+  assert.equal(r.anotados.length, 2);
+  assert.match(r.resumo, /^Análise do laboratório \(só leitura\): alfa: 2 achados anotados \(Achado A; Achado B\)\. Relatório: Achei duas coisas: A e B\. As propostas saem pelo Yui Desktop\.$/);
+  const fim = m.auditoria.find((a) => a.ev === 'lab.ciclo' && a.etapa === 'fim');
+  assert.equal(fim.somenteAnalise, true); assert.deepEqual(fim.editados, []);
+  assert.ok(m.chamadas[0].msgs.some((x) => x.role === 'system' && /SOMENTE LEITURA/.test(x.content) && /yui_lab_anotar/.test(x.content)), 'o prompt pede relatório com achados anotados');
+});
+
+await test('somenteAnalise: o EXECUTOR também recusa editar e proposta, mesmo que o laço as deixe passar (segunda trava)', async () => {
+  const resultados = [];
+  const m = montar({
+    extra: {
+      executarLaco: async ({ executar }) => {
+        const todas = new Set(['yui_lab_editar', 'yui_lab_proposta', 'yui_lab_anotar']);
+        resultados.push(await executar('yui_lab_editar', { projeto: 'alfa', caminho: 'src/a.js', old_string: 'v4 = 4;', new_string: 'v4 = 44;' }, todas));
+        resultados.push(await executar('yui_lab_proposta', { projeto: 'alfa', titulo: 'X', problema: 'p', motivo: 'm' }, todas));
+        resultados.push(await executar('yui_lab_anotar', { projeto: 'alfa', titulo: 'Achado do executor' }, todas));
+        return { norm: { tipo: 'texto', texto: 'feito' } };
+      },
+    },
+    roteiro: () => textoDe('não usado'),
+  });
+  const antes = lerA();
+  const r = await m.ciclo.rodar({ origem: 'pedido', pedido: 'alfa', somenteAnalise: true });
+  assert.equal(r.ok, true);
+  assert.equal(resultados[0].executou, false); assert.equal(resultados[0].decisao, 'deny'); assert.match(resultados[0].conteudo, /não está disponível/);
+  assert.equal(resultados[1].executou, false); assert.match(resultados[1].conteudo, /não está disponível/);
+  assert.equal(resultados[2].executou, true, 'anotar continua valendo');
+  assert.equal(lerA(), antes); assert.ok(estaLimpa(COP_A));
+  assert.ok(m.auditoria.some((a) => a.ev === 'lab.ciclo' && a.etapa === 'recusa' && a.ferramenta === 'yui_lab_editar'));
+  // as de leitura do GitHub continuam permitidas no modo, e qualquer outra não
+  assert.equal(C.ferramentaDaAnalise('yui_lab_github_issues'), true); assert.equal(C.ferramentaDaAnalise('yui_lab_github_pr'), true);
+  for (const n of ['yui_lab_editar', 'yui_lab_proposta', 'yui_pesquisar', 'yui_lab_github', 'yui_lab_github_']) assert.equal(C.ferramentaDaAnalise(n), false, n);
+});
+
+await test('o ciclo normal (madrugada e Desktop) continua igual: oferece editar e proposta, edita a cópia e propõe', async () => {
+  let n = 0;
+  const m = montar({
+    roteiro: (i) => {
+      if (i === 0) { n += 1; return chamadaDe('yui_lab_editar', { projeto: 'alfa', caminho: 'src/a.js', old_string: 'v5 = 5;', new_string: 'v5 = 55;' }); }
+      if (i === 1) return chamadaDe('yui_lab_proposta', { projeto: 'alfa', titulo: 'Normal', problema: 'p', motivo: 'm', riscos: 'r', comoTestar: 't' });
+      return textoDe('proposta feita');
+    },
+  });
+  const r = await m.ciclo.rodar({ origem: 'madrugada', pedido: 'alfa' });
+  assert.equal(r.ok, true); assert.ok(!r.somenteAnalise); assert.equal(r.propostas.length, 1);
+  for (const nome of [...FERR_PROIBIDAS, 'yui_lab_anotar']) assert.ok(m.chamadas[0].tools.includes(nome), nome);
+  assert.match(r.resumo, /^Laboratório de madrugada: analisei alfa, gerei 1 proposta/);
+  assert.equal(m.lab.propostas.abertas().filter((p) => p.titulo === 'Normal').length >= 1, true);
+  assert.ok(estaLimpa(COP_A));
+  assert.ok(n >= 1);
+});
+
+await test('textoDoResumo no modo somente leitura: sem achado, com achados, com limite e com erro', () => {
+  const base = { projeto: 'yui', origem: 'pedido', somenteAnalise: true, resultado: 'ok', propostas: [] };
+  assert.equal(C.textoDoResumo({ ...base, anotados: [] }), 'Análise do laboratório (só leitura): yui: 0 achados anotados.');
+  assert.equal(C.textoDoResumo({ ...base, anotados: [{ titulo: 'Um' }], nota: 'ok' }), 'Análise do laboratório (só leitura): yui: 1 achado anotado (Um). Relatório: ok As propostas saem pelo Yui Desktop.');
+  assert.match(C.textoDoResumo({ ...base, anotados: [1, 2, 3, 4, 5].map((k) => ({ titulo: 'T' + k })) }), /5 achados anotados \(T1; T2; T3 e mais 2\)/);
+  assert.match(C.textoDoResumo({ ...base, anotados: [], limite: 'tempo' }), /parei no limite de tempo/);
+  assert.match(C.textoDoResumo({ ...base, resultado: 'erro', erro: 'TEMPO' }), /^Análise do laboratório \(só leitura\): yui: parei por um erro \(TEMPO\)\. Nada foi alterado\.$/);
+  // o resumo da manhã nunca é o da DM: análise só leitura não vira "resumoPendente"
 });
 
 await test('a pré-rota está ligada no handler da DM (só o dono, em DM) e o ciclo não mexe fora da cópia (nenhum comando além do git)', () => {
