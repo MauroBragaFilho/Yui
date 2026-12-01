@@ -66,6 +66,7 @@
     "test:laboratoriogithub": "node tests/test-laboratorio-github.js",
     "test:laboratorioworker": "node tests/test-laboratorio-worker.js",
     "test:laboratorioworkerseguranca": "node tests/test-laboratorio-worker-seguranca.js",
+    "test:laboratorionegativos": "node tests/test-laboratorio-negativos.js",
     "medir:laboratorioworker": "node scripts/laboratorio/medir-worker.mjs",
     "laboratorio:worker": "node --max-old-space-size=96 src/laboratorio-worker.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",

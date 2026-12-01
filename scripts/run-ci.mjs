@@ -104,6 +104,8 @@ export const SUITES = [
   'test:laboratorioworker',
   // Laboratório da Yui, YuiLab Worker (01/12): ACL das pastas da fila (parse de SDDL real, política com SDDL falso, ACL mudada depois da inicialização e icacls /deny de verdade em pastas temporárias), git do worker (manifesto de hashes, arquivo extra, cwd vazio, .git gitdir, reset e clean só na cópia, hooks e diff externo) e o processo filho de verdade.
   'test:laboratorioworkerseguranca',
+  // Laboratório da Yui, testes NEGATIVOS permanentes (01/12, condição da Liz): o servidor recusa escape de caminho antes de enfileirar (nada em fila\pedidos), o worker não escreve fora da raiz, HMAC errado não executa, worker fora do ar não ativa caminho alternativo, somente leitura com classes 1-7 (commands.run e dev.write_apply_diff DENY, laboratório AUTO) e a instrução de não usar as ferramentas do computador. Pula com aviso sem o git do PC.
+  'test:laboratorionegativos',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

@@ -255,10 +255,39 @@ Na Yui continuam fora 28 arquivos só por formato conhecido (testes com chaves f
 
 **Somente leitura e o L1 (decisão do Braga, 01/12/2026).** O servidor roda com `YUI_READ_ONLY=true`, e o primeiro uso
 real mostrou que isso negava `yui_lab_editar` e `yui_lab_proposta`, porque eram `modifies` na matriz. Com isso a Yui só
-analisava. Agora `lab.editar` e `lab.proposta` não são mais `modifies`: elas só tocam as cópias isoladas em
+analisava. Primeiro `lab.editar` e `lab.proposta` deixaram de ser `modifies`; pela condição da Liz (abaixo) voltaram a ser `modifies`, com a marca `escritaIsolada` que o somente leitura reconhece. Elas só tocam as cópias isoladas em
 `C:\YuiLab\projetos`, pelo worker da conta `YuiLab`. O somente leitura continua negando o que mexe no computador. O
 teste está em `test-b2-security` e usa as classes impostas, como na produção (`YUI_POLICY_ENFORCE_CLASSES=1-7`):
 `commands.run` e `dev.write_apply_diff` seguem negados, e as três ações do laboratório ficam AUTO para o dono.
+
+## Condições da Liz para o laboratório com o servidor em somente leitura (01/12/2026)
+
+A Liz aprovou `lab.editar` e `lab.proposta` passarem pelo somente leitura, com quatro condições. Todas implementadas e testadas.
+
+### 1. "Escrita isolada" em vez de "não modifica"
+
+- `lab.editar` e `lab.proposta` voltam a ter `modifies: true` em `src/core/security/permissionMatrix.js`. A exceção é uma marca própria, `escritaIsolada`, montada a partir do conjunto `ESCRITA_ISOLADA` ao criar `MATRIX`. Assim, uma mudança futura na matriz não pode tratar a exceção como autorização geral de escrita.
+- A marca só vale para ações que começam com `lab.`: o módulo lança erro ao carregar se uma ação marcada não começar com `lab.` (ou não estiver na matriz, ou não for `modifies`). O motor (`policyEngine.evaluate`) confere o prefixo de novo na hora de decidir, então uma marca indevida injetada em outra ação não abre nada.
+- Os outros lugares que olham `modifies`: só `src/core/security/classes.js` (a classe de risco de uma ação sem ferramenta no registro: 3 para `modifies`, 1 para as demais; `lab.editar` e `lab.proposta` voltam à classe 3, o que é o correto para uma escrita, e com as classes 1-7 impostas a decisão vem da matriz: AUTO para o dono). `jobGuard`, `discordGuard` e `routeGuard` não leem `modifies`: chamam o motor (`gate`/`evaluate`), que é o único lugar com a regra do somente leitura. `permissions.js` tem o somente leitura das ferramentas do Agent (acesso WRITE/EXECUTE), que não inclui as `lab.*`. O painel e a API só expõem `readOnly` como informação.
+- Testes (`tests/test-b2-security.js`, `tests/test-laboratorio.js`): com somente leitura e classes `all` ou `1-7`, as três ações do laboratório são AUTO para o dono e `commands.run` e `dev.write_apply_diff` são DENY; a lista com `escritaIsolada` é exatamente `lab.editar` e `lab.proposta`; uma ação `lab.*` com `modifies` e sem a marca continua negada no somente leitura (matriz injetada no teste); a marca em ação de outro prefixo não abre nada.
+
+### 2. O servidor valida o caminho antes de mandar ao worker
+
+- `src/core/laboratorio/caminhoSeguro.js` (função pura, sintática; o YuiBot não lê a raiz, então não há realpath): recusa caminho vazio quando obrigatório, `..`, caminho absoluto (`C:\`, `\`, `/`), unidade (`X:`) e qualquer `:` (fluxos NTFS), UNC e os prefixos `\\?\` e `\\.\`, caractere de controle e nulo, nomes reservados do Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9, com ou sem extensão), segmento `.git`, nome terminado em ponto ou espaço, nome curto `~1`, curingas em caminho (no filtro `incluir` de buscar `*` e `?` valem) e mais de 300 caracteres. Também recusa projeto com nome inválido depois da normalização (`normalizarNomeDoProjeto`) e padrão de busca com controle ou nulo.
+- `src/core/laboratorio/ferramentas.js` chama a verificação ANTES do serviço ou do cliente, em listar, ler, buscar, editar, proposta e anotar. A recusa volta ao modelo como erro claro, fica na auditoria (`lab.recusado`, sem conteúdo) e não cria pedido na fila. O worker continua conferindo tudo de novo, com realpath (`servico.js`): são duas barreiras.
+- Testes: `tests/test-laboratorio-negativos.js` grupo [1]: cada caso é recusado, `fila\pedidos` fica vazia; `..\..\..\Yui\.env`, `C:\Yui\.env` e `\\localhost\c$\Yui\.env` são recusados; `src/app.js`, `main.js` e `backend/PerfilEdicao.ps1` passam (e, com o worker em processo, funcionam de ponta a ponta).
+
+### 3. Nada de recorrer às ferramentas do computador quando o laboratório falha
+
+- Caso real: `yui_lab_editar` foi negada e o modelo procurou o projeto no PC com Read, Glob e Bash do app.
+- (a) `REGRA_DO_LABORATORIO` (`src/core/desktop/agente.js`, no prompt sempre que as `yui_lab_*` são oferecidas) agora diz: se uma `yui_lab_*` falhar, for negada ou o laboratório estiver indisponível, não usar as ferramentas do computador (Read, Edit, Write, Glob, Grep, Bash e as outras do app) para chegar ao projeto; dizer ao dono o que falhou e parar. Editar e propor nas cópias do laboratório não precisam de autorização do dono.
+- (b) Toda resposta de uma `yui_lab_*` que não deu certo (negada pela política, erro, argumentos, indisponível, aguardando) leva a mesma instrução (`AVISO_LAB_SEM_FERRAMENTAS_DO_PC`, junto à mensagem, em `ferramentasServidor.js`).
+- Testes: `tests/test-laboratorio.js` (a regra está no prompt) e `tests/test-laboratorio-negativos.js` grupo [6].
+- **Limitação, documentada:** as ferramentas do app (Read, Edit, Bash...) rodam no PC do dono e passam pelo Yui Guard (que pede aprovação fora do projeto). O SERVIDOR não as bloqueia sozinho: a instrução no prompt e na mensagem de erro reduz o risco, mas quem barra é o Guard no PC e a aprovação do dono.
+
+### 4. Testes negativos permanentes
+
+`tests/test-laboratorio-negativos.js` (`npm run test:laboratorionegativos`, na CI e no `README_TESTES.md`; declara `programa:git` em `tests/externos.json`), com os ambientes de `tests/lab-worker-ambiente.js`: [1] escapes de caminho recusados no servidor, sem pedido na fila; [2] o worker não escreve fora da raiz (a pasta de fora, a cópia irmã e a raiz ficam idênticas); [3] pedido adulterado ou com HMAC errado não executa e não tem resposta; [4] worker fora do ar não ativa caminho alternativo (o cliente responde "indisponível"; o modo local só existe com `YUI_LAB_MODO=local` escrito); [5] com classes `1-7` e somente leitura, `commands.run` e `dev.write_apply_diff` DENY, laboratório AUTO; [6] a instrução da condição 3.
 
 ## O que ainda NÃO é coberto por teste automático
 
