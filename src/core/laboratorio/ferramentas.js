@@ -30,6 +30,15 @@ export function laboratorioIndisponivel() {
 /** Só para teste. */
 export const esquecerLaboratoriosDoProcesso = () => servicos.clear();
 
+/**
+ * O modelo costuma passar o TÍTULO do projeto ("Braga Boost"), não o nome da pasta ("braga-boost"): sem acentos, minúsculas, espaço e "_" viram "-". Só normaliza; quem valida o nome
+ * (servico.js / worker) continua o mesmo, depois disso.
+ */
+export function normalizarNomeDoProjeto(v) {
+  if (typeof v !== 'string') return v;
+  return v.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\s_]+/g, '-');
+}
+
 const NOME = { type: 'string', maxLength: 41, description: 'nome do projeto no laboratório (a listagem sem argumentos mostra)' };
 
 /**
@@ -44,6 +53,7 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
   const disponivel = (ctx) => ctx?.role === 'OWNER' && labDisponivel(env);
   const limpo = (v, n = 200) => String(v ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, n);
   const base = { legado: 'allow', disponivel };
+  const normalizando = (def) => ({ ...def, executar: (args, ctx, ...resto) => def.executar(args && typeof args === 'object' && 'projeto' in args ? { ...args, projeto: normalizarNomeDoProjeto(args.projeto) } : args, ctx, ...resto) });
   return [
     {
       ...base, id: 'lab_listar', acao: 'lab.leitura', required: [],
@@ -122,5 +132,5 @@ export function definicoesDoLaboratorio({ env, deps = {}, avisarDono }) {
         return r.repetida ? 'Essa pendência já estava anotada (atualizei o detalhe).' : `Pendência anotada (id ${r.id}); as próximas análises vão receber.`;
       },
     },
-  ];
+  ].map(normalizando);
 }

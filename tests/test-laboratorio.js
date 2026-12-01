@@ -472,6 +472,30 @@ const sv = () => ferramentas({ ...process.env }, { avisarDono: async (t) => { dm
 const auditoria = [];
 const rodar = (nome, argumentos, servidor = sv(), ctx = CTX) => servidor.executar({ ctx, nome, argumentos, oferecidas: new Set(servidor.nomes()) });
 
+await test('o título do projeto vale: "Braga Boost" vira braga-boost, "Demo" lista demo (acentos, maiúsculas, espaço e _ normalizados)', async () => {
+  assert.equal(F.normalizarNomeDoProjeto('Braga Boost'), 'braga-boost');
+  assert.equal(F.normalizarNomeDoProjeto('Yui'), 'yui');
+  assert.equal(F.normalizarNomeDoProjeto('  Meu_Projeto Ação '), 'meu-projeto-acao');
+  assert.equal(F.normalizarNomeDoProjeto(undefined), undefined);
+  const vistos = [];
+  const falso = { listar: async (p, c) => { vistos.push(['listar', p, c]); return 'ok'; }, ler: async (p) => { vistos.push(['ler', p]); return 'ok'; }, buscar: async (p) => { vistos.push(['buscar', p]); return 'ok'; }, editar: async (p) => { vistos.push(['editar', p]); return { rel: 'a', texto: 'ok' }; } };
+  const defs = F.definicoesDoLaboratorio({ env: process.env, deps: { laboratorio: falso, auditar: () => {} }, avisarDono: async () => true });
+  const por = (id) => defs.find((x) => x.id === id);
+  await por('lab_listar').executar({ projeto: 'Braga Boost' }, CTX);
+  await por('lab_listar').executar({}, CTX);
+  await por('lab_ler').executar({ projeto: 'Braga Boost', caminho: 'main.js' }, CTX);
+  await por('lab_buscar').executar({ projeto: 'BRAGA_BOOST', padrao: 'x' }, CTX);
+  await por('lab_editar').executar({ projeto: 'Braga Boost', caminho: 'a.js', conteudo: 'x' }, CTX);
+  assert.deepEqual(vistos.map((v) => v[1]), ['braga-boost', undefined, 'braga-boost', 'braga-boost', 'braga-boost']);
+  // pelo catálogo do servidor, de ponta a ponta, na cópia real: o título "Demo" lista a pasta demo
+  const s = sv();
+  const l = await rodar('yui_lab_listar', { projeto: 'Demo', caminho: 'src' }, s);
+  assert.equal(l.executou, true); assert.match(l.conteudo, /app\.js/);
+  // a validação do nome continua a mesma depois de normalizar
+  const ruim = await rodar('yui_lab_listar', { projeto: '../fora' }, s);
+  assert.doesNotMatch(ruim.conteudo, /app\.js/);
+});
+
 await test('ler, listar e buscar: AUTO para o dono (executou), pela mesma política da DM; resultado com segredo já oculto', async () => {
   const s = sv();
   const l = await rodar('yui_lab_listar', {}, s);
