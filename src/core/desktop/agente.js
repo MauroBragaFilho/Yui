@@ -198,6 +198,7 @@ export const REGRAS_DO_AGENTE = [
   '- Nunca coloque em endereço (URL), formulário ou pesquisa: token, senha, chave, credencial, conteúdo da memória privada ou dado pessoal.',
   '- Para editar um arquivo que já existe, use o Edit no modo simples: path, old_string (trecho EXATO copiado do Read, que apareça uma vez só no arquivo) e new_string, sem ops nem tag. Para criar um arquivo ou reescrevê-lo inteiro, use o Write. Se o Edit falhar, leia o arquivo de novo e repita com um old_string maior e exato, em vez de repetir a mesma chamada.',
   '- Para APAGAR um arquivo (única exceção ao modo simples): leia-o com o Read e chame o Edit com path, a tag de 4 letras que o Read devolveu e ops igual a REM. Assim ele vai para a Lixeira e pode ser desfeito. Não use rm, del nem Remove-Item para apagar arquivo: eles apagam de vez.',
+  '- Se você estiver em modo planejamento (Plan mode do app) e o dono disser para implementar, fazer, executar, prosseguir ou continuar (por exemplo "pode implementar", "pode fazer", "pode fazer a Fase 1"), saia do planejamento: chame a ferramenta SubmitPlan com o plano (é ela que pede a aprovação e leva o app para a execução; não existe ExitPlanMode) e, assim que o app liberar a execução, comece a implementar com as ferramentas, em vez de só repetir o plano. Se a SubmitPlan não estiver na lista, ative-a com a ToolSearch. SubmitPlan, EnterPlanMode e as outras ferramentas de troca de modo precisam ser a ÚNICA chamada da resposta.',
   '- Arquivo grande (mais de umas 150 linhas): crie em partes, o Write com o começo e o Edit no modo simples para acrescentar o resto. Cada resposta sua tem limite de tamanho, e um pedido de ferramenta cortado falha.',
   '- Ao terminar, faça um resumo curto do que fez (o que mudou e onde), sem repetir o conteúdo dos arquivos.',
   '- Se o pedido precisa de arquivos e não há projeto aberto, peça em uma frase curta para abrir a pasta como projeto no app.',
@@ -243,11 +244,16 @@ export function montarSistemaDoAgente({ ctx, memoryBlock = '', contextoApp = '',
 
 // ───────────────────────── a resposta do modelo ─────────────────────────
 
+/** Um nome de ferramenta para diagnóstico: só letras, números e _.- (até 60 caracteres). */
+export function nomeLimpo(nome) { return String(nome ?? '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60); }
+const MAX_NOMES_TENTADOS = 8;
+
 const unico = (usados) => { let id; do { id = `call_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`; } while (usados.has(id)); return id; };
 
 /**
  * Normaliza a mensagem do modelo. `ofertadas`: o conjunto dos nomes das ferramentas do app.
- * @returns {{ tipo: 'texto', texto: string } | { tipo: 'tool_calls', texto: string, calls: object[] } | { tipo: 'invalido' } | { tipo: 'nenhuma' }}
+ * @returns {{ tipo: 'texto', texto: string } | { tipo: 'tool_calls', texto: string, calls: object[] } | { tipo: 'invalido', nomes: string[] } | { tipo: 'nenhuma', nomes: string[] }}
+ *   `nomes` (só em invalido e nenhuma): os NOMES (limpos, até 8) das ferramentas tentadas que falharam; nunca os argumentos.
  *   `invalido`: algum tool_call de nome oferecido veio com `arguments` que não é JSON de objeto (vale uma nova tentativa); `nenhuma`: todos os nomes eram de ferramentas
  *   não oferecidas e não há texto.
  */
@@ -258,9 +264,12 @@ export function normalizarMensagemDoModelo(message, ofertadas) {
   const calls = [];
   const usados = new Set();
   let invalido = false;
+  const nomesInvalidos = [];
+  const nomesInexistentes = [];
+  const guardar = (lista, nome) => { const n = nomeLimpo(nome); if (n && !lista.includes(n) && lista.length < MAX_NOMES_TENTADOS) lista.push(n); };
   for (const tc of brutas.slice(0, MAX_CHAMADAS_POR_RESPOSTA)) {
     const nome = tc?.function?.name;
-    if (typeof nome !== 'string' || !ofertadas.has(nome)) continue; // ferramenta que o app não ofereceu: descartada
+    if (typeof nome !== 'string' || !ofertadas.has(nome)) { guardar(nomesInexistentes, nome); continue; } // ferramenta que o app não ofereceu: descartada
     let args = tc.function.arguments;
     let ok = true;
     if (args === undefined || args === null) args = '{}'; // ferramenta sem argumentos
@@ -270,13 +279,13 @@ export function normalizarMensagemDoModelo(message, ofertadas) {
     if (ok) {
       try { const v = JSON.parse(args); ok = Boolean(v) && typeof v === 'object' && !Array.isArray(v); } catch { ok = false; }
     }
-    if (!ok) { invalido = true; continue; }
+    if (!ok) { invalido = true; guardar(nomesInvalidos, nome); continue; }
     const id = typeof tc.id === 'string' && ID_RE.test(tc.id) && !usados.has(tc.id) ? tc.id : unico(usados);
     usados.add(id);
     calls.push({ id, type: 'function', function: { name: nome, arguments: args } });
   }
-  if (invalido) return { tipo: 'invalido' };
-  if (!calls.length) return texto ? { tipo: 'texto', texto } : { tipo: 'nenhuma' };
+  if (invalido) return { tipo: 'invalido', nomes: nomesInvalidos };
+  if (!calls.length) return texto ? { tipo: 'texto', texto } : { tipo: 'nenhuma', nomes: nomesInexistentes };
   return { tipo: 'tool_calls', texto, calls };
 }
 
@@ -358,29 +367,37 @@ export class SemRotaDeIA extends Error { constructor() { super('sem rota de IA c
  * UMA chamada ao modelo com as ferramentas do app, pela MESMA infraestrutura de IA do cérebro: o perfil escolhido (OmniRoute; o privado, quando declarado, é o
  * único caminho de uma conversa privada e falha FECHADO) e, sem perfil, o Gateway da Yui em processo. A conversa do Desktop é do dono com memória pessoal e leva
  * arquivos do projeto: SEMPRE `sensitive` (nunca provedor anônimo). A cadeia legada do bot não faz tool calling e não entra aqui.
- * @returns {Promise<{ message: object, usage: object|null, via: string }>}
+ * `evitar`: o `modelo` de uma resposta anterior que errou; a chamada começa pelo seguinte da lista (se só há esse, ou todos foram evitados, usa o mesmo).
+ * @returns {Promise<{ message: object, usage: object|null, via: string, modelo: string }>}
  */
-export async function chamarModeloComFerramentas({ messages, tools, toolChoice = 'auto', ctx, perfil = null, deadlineAt = null, env = process.env, tentarPerfil = tentarPerfilPadrao, gateway = null }) {
+export async function chamarModeloComFerramentas({ messages, tools, toolChoice = 'auto', ctx, perfil = null, deadlineAt = null, env = process.env, tentarPerfil = tentarPerfilPadrao, gateway = null, evitar = null }) {
   const privada = ctx?.memoryScope === 'personal';
   if (privada && String(env.AI_PRIVATE_LOCAL_ONLY || 'false').toLowerCase() === 'true') throw new SemRotaDeIA(); // a rota por ferramentas é nuvem
   const escolha = toolChoice === 'none' ? null : toolChoice;
   const ferramentas = toolChoice === 'none' ? null : tools;
-  if (perfil) {
+  const evitado = typeof evitar === 'string' && evitar ? evitar : null;
+  const gwPronto = gateway ?? (evitado?.startsWith('perfil:') ? (await import('../../gateway/index.js')).getGateway(env) : null);
+  // o perfil já errou nesta conversa e o gateway tem como atender: a nova tentativa vai pelo gateway
+  const pularPerfil = Boolean(evitado?.startsWith('perfil:') && gwPronto && !(typeof gwPronto.hasTargets === 'function' && !gwPronto.hasTargets()));
+  if (perfil && !pularPerfil) {
     const saida = saidaMaximaDoAgente(env);
     const r = await tentarPerfil({ perfil, privada, messages, deadlineAt, env, saida, ...(ferramentas ? { tools: ferramentas, toolChoice: escolha } : {}) });
-    if (r?.via === 'perfil') return { message: r.mensagem ?? { role: 'assistant', content: r.texto }, usage: r.usage ?? null, via: `perfil:${r.nome}` };
+    if (r?.via === 'perfil') return { message: r.mensagem ?? { role: 'assistant', content: r.texto }, usage: r.usage ?? null, via: `perfil:${r.nome}`, modelo: `perfil:${r.nome}` };
   }
-  const gw = gateway ?? (await import('../../gateway/index.js')).getGateway(env);
+  const gw = gwPronto ?? (await import('../../gateway/index.js')).getGateway(env);
   if (typeof gw.hasTargets === 'function' && !gw.hasTargets()) throw new SemRotaDeIA();
   // a saída do agente (escrita de arquivo grande): o pedido (padrão 8192) vale no lugar do teto global de 4096 e dos limites de conversa; cada provedor corta só pela capacidade DELE
   const saidaPedida = saidaMaximaDoAgente(env);
   const envDaSaida = { ...env, YUI_MAX_TOKENS_TETO: String(saidaPedida), YUI_REPLY_MAX_TOKENS: String(saidaPedida), YUI_CEREBRO_MAX_TOKENS: '' };
   // A lista de modelos (YUI_DESKTOP_AGENTE_MODELO pode ter reserva): cada um tenta na ordem; falha, resposta vazia ou demora (30 s nos que não são o último) passa ao próximo.
   const modelos = modelosDoAgente(env);
+  // os não evitados primeiro, os evitados depois (último recurso); só um modelo, ou todos evitados: a ordem não muda
+  const ordem = modelos.map((_, k) => k).sort((a, b) => Number(modelos[a] === evitado) - Number(modelos[b] === evitado) || a - b);
   let ultimoErro = null;
-  for (let i = 0; i < modelos.length; i += 1) {
-    const ultimo = i === modelos.length - 1;
-    if (i > 0 && Number.isFinite(deadlineAt) && deadlineAt - Date.now() < 5000) break; // sem tempo para a reserva: devolve o erro do anterior
+  for (let p = 0; p < ordem.length; p += 1) {
+    const i = ordem[p];
+    const ultimo = p === ordem.length - 1;
+    if (p > 0 && Number.isFinite(deadlineAt) && deadlineAt - Date.now() < 5000) break; // sem tempo para a reserva: devolve o erro do anterior
     const inicioDaTentativa = Date.now();
     try {
       const resultado = await gw.chat({
@@ -396,7 +413,7 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
       });
       const message = resultado?.choices?.[0]?.message;
       if (!message) throw new Error('resposta vazia do gateway');
-      return { message, usage: resultado?.usage ?? null, via: `gateway:${resultado?.x_gateway?.provider ?? '?'}${modelos.length > 1 ? `:${i + 1}` : ''}` };
+      return { message, usage: resultado?.usage ?? null, via: `gateway:${resultado?.x_gateway?.provider ?? '?'}${modelos.length > 1 ? `:${i + 1}` : ''}`, modelo: String(modelos[i]) };
     } catch (err) {
       ultimoErro = err;
       // diagnóstico SEM conteúdo: só o modelo, o tempo e o código/nome do erro (nunca prompt, mensagens, argumentos nem chave)

@@ -129,7 +129,7 @@ export function bashDeInspecao(comando) {
  * O nome da ferramenta do PI -> a FAMÍLIA da chamada: 'leitura' | 'escrita' | 'comando' | 'subagente' | 'mcp' | 'plugin' | 'navegador'. Desconhecida = null (deny).
  * (A ferramenta do registro sai depois: desktop.projeto_* dentro do projeto, desktop.fora_* fora, desktop.destrutivo na exceção.)
  */
-export const FERRAMENTAS_INTERNAS = Object.freeze(['asktool', 'askuserquestion', 'enterplanmode', 'exitplanmode', 'toolsearch', 'new_context', 'todowrite', 'todoread']);
+export const FERRAMENTAS_INTERNAS = Object.freeze(['asktool', 'askuserquestion', 'enterplanmode', 'exitplanmode', 'submitplan', 'entergoalmode', 'submitgoal', 'completestage', 'toolsearch', 'new_context', 'todowrite', 'todoread']);
 
 export function ferramentaDoRegistro(nome) {
   const l = String(nome ?? '').trim().toLowerCase();

@@ -736,7 +736,7 @@ await test('Discord: a pré-rota do app com "apaga o arquivo X do meu pc" não g
 await test('30/11: ferramentas internas do app (perguntar na tela, planejar, achar ferramentas, conversa nova, lista de tarefas) são allow; caminho com espaço SEM aspas que é o projeto não vira "fora"; a pasta acima continua pedindo', () => {
   const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: { abrir: () => ({ id: 'x', avisado: false }) } });
   const dono = { userId: '111', role: 'OWNER', platform: 'api' };
-  for (const f of ['asktool', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'ToolSearch', 'new_context', 'TodoWrite']) {
+  for (const f of ['asktool', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'SubmitPlan', 'EnterGoalMode', 'SubmitGoal', 'CompleteStage', 'ToolSearch', 'new_context', 'TodoWrite']) {
     const r = a.autorizar(dono, chamada(f, { question: 'qual pasta?' }));
     assert.equal(r.decisao, 'allow', `${f}: ${r.motivo}`);
   }

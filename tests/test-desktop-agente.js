@@ -518,6 +518,70 @@ await test('prazos do agente no gateway: até o prazo do chat (menos 2 s), entre
   assert.deepEqual(prazosDoAgente(t + 10_000, t), { attemptTimeoutMs: 25_000, deadlineMs: 25_000 });
 });
 
+await test('falha de ferramenta na rota: a nova tentativa evita o modelo que errou e a auditoria diz o tipo, os nomes e quem recuperou (sem argumentos); sem recuperação, o texto amigável e a falha também ficam na auditoria', async () => {
+  fs.rmSync(process.env.YUI_AUDIT_FILE, { force: true });
+  const pedidos = [];
+  const modelo = async (a) => {
+    pedidos.push(a);
+    if (pedidos.length === 1) return { message: { role: 'assistant', content: null, tool_calls: [chamada('Read', '{"path":"SEGREDO-ARGUMENTO-CORTADO')] }, usage: null, modelo: 'freellmapi/auto' };
+    return { message: { role: 'assistant', content: null, tool_calls: [chamada('Read', '{"path":"b.txt"}', 'call_2')] }, usage: null, modelo: 'groq/gpt-oss' };
+  };
+  usar({ fio: criarFioDoDesktop(), modeloAgente: modelo });
+  let r = await chat({ model: 'yui', messages: [U('pode fazer a Fase 1')], tools: FERR });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.choices[0].message.tool_calls.map((c) => c.function.name), ['Read']);
+  assert.equal(pedidos.length, 2);
+  assert.equal(pedidos[0].evitar, undefined);
+  assert.equal(pedidos[1].evitar, 'freellmapi/auto');
+  let linha = linhasDaAuditoria().filter((l) => l.event === 'desktop.chat').at(-1);
+  const meta = (l) => l;
+  assert.equal(meta(linha).falhaDeFerramenta, 'json-invalido');
+  assert.deepEqual(meta(linha).nomesTentados, ['Read']);
+  assert.equal(meta(linha).modelo, 'freellmapi/auto');
+  assert.equal(meta(linha).recuperouCom, 'groq/gpt-oss');
+  assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes('SEGREDO-ARGUMENTO-CORTADO'));
+  // ferramenta inexistente que não se recupera
+  fs.rmSync(process.env.YUI_AUDIT_FILE, { force: true });
+  const m2 = async () => ({ message: { role: 'assistant', content: null, tool_calls: [chamada('ExitPlanMode', '{"plan":"SEGREDO-PLANO"}')] }, usage: null, modelo: 'm1' });
+  usar({ fio: criarFioDoDesktop(), modeloAgente: m2 });
+  r = await chat({ model: 'yui', messages: [U('pode implementar')], tools: FERR });
+  assert.match(r.json.choices[0].message.content, /Não consegui montar/);
+  linha = linhasDaAuditoria().filter((l) => l.event === 'desktop.chat').at(-1);
+  assert.equal(meta(linha).falhaDeFerramenta, 'ferramenta-inexistente');
+  assert.deepEqual(meta(linha).nomesTentados, ['ExitPlanMode']);
+  assert.equal(meta(linha).recuperouCom, undefined);
+  assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes('SEGREDO-PLANO'));
+});
+
+await test('nomes tentados saem limpos e sem argumentos: normalizarMensagemDoModelo devolve `nomes` no invalido e no nenhuma', () => {
+  const of = new Set(['Write']);
+  const inv = A.normalizarMensagemDoModelo({ content: '', tool_calls: [chamada('Write', '{"c":"SEGREDO'), chamada('Write', '[1]', 'c2')] }, of);
+  assert.deepEqual(inv, { tipo: 'invalido', nomes: ['Write'] });
+  const nen = A.normalizarMensagemDoModelo({ content: '', tool_calls: [chamada('Foo bar<1>', '{"s":"SEGREDO"}'), chamada('Baz', '{}', 'c2')] }, of);
+  assert.deepEqual(nen, { tipo: 'nenhuma', nomes: ['Foobar1', 'Baz'] });
+  assert.ok(!JSON.stringify([inv, nen]).includes('SEGREDO'));
+});
+
+await test('regra do modo planejamento no prompt: sair com SubmitPlan (nome certo do app, não ExitPlanMode) e implementar em seguida; condicional ("se você estiver em modo planejamento")', () => {
+  assert.match(A.REGRAS_DO_AGENTE, /Se você estiver em modo planejamento/);
+  assert.match(A.REGRAS_DO_AGENTE, /SubmitPlan/);
+  assert.match(A.REGRAS_DO_AGENTE, /implementar, fazer, executar, prosseguir ou continuar/);
+  assert.match(A.REGRAS_DO_AGENTE, /comece a implementar/);
+  const sistema = A.montarSistemaDoAgente({ ctx: CTX, persona: 'P', servidor: { nomes: ['yui_x'], agoraTexto: 'agora' } });
+  assert.ok(sistema.includes('SubmitPlan'));
+});
+
+await test('chamarModeloComFerramentas: devolve `modelo` (do gateway e do perfil) e `evitar` pula o perfil que errou quando o gateway atende', async () => {
+  const gateway = { hasTargets: () => true, chat: async (req) => ({ choices: [{ message: { role: 'assistant', content: 'oi' } }], x_gateway: { provider: 'omni' } }) };
+  const tentarPerfil = async () => ({ via: 'perfil', nome: 'conversa', texto: 'do perfil', usage: null });
+  const publico = { memoryScope: 'public' };
+  const args = { messages: [{ role: 'user', content: 'x' }], tools: A.validarFerramentas(FERR).tools, ctx: publico, perfil: { nome: 'conversa' }, env: { YUI_DESKTOP_AGENTE_MODELO: 'g1' }, gateway, tentarPerfil };
+  const a = await A.chamarModeloComFerramentas(args);
+  assert.equal(a.modelo, 'perfil:conversa');
+  const b = await A.chamarModeloComFerramentas({ ...args, evitar: 'perfil:conversa' });
+  assert.equal(b.modelo, 'g1'); assert.match(b.via, /^gateway:omni/);
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
 process.exit(0);

@@ -26,7 +26,7 @@ import { vinculoDaChamada } from '../orquestracao/desktopAprovacao.js';
 import { imagensDoApp } from '../imagemDoApp.js';
 import { clienteLrclibDoProcesso } from '../letras/lrclib.js';
 import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letras/servico.js';
-import { cortarEmBytes, MAX_RESULTADO_BYTES } from './agente.js';
+import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo } from './agente.js';
 import { ocultarSegredos, somarOcultos } from './segredos.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
@@ -36,6 +36,18 @@ export const PRAZO_DA_FERRAMENTA_MS = 30_000;
 export const TTL_DO_CACHE_MS = 30 * 60_000;
 /** A 2ª tentativa depois de um pedido de ferramenta com JSON inválido leva este aviso (sem ele o modelo repetia o mesmo arquivo grande cortado). */
 export const AVISO_DE_FERRAMENTA_INVALIDA = '[Aviso do sistema da Yui] O seu último pedido de ferramenta veio com os argumentos cortados ou com JSON inválido (o mais comum: um arquivo grande demais para uma resposta só). Refaça em partes menores: crie o arquivo com o Write só com o começo e acrescente o resto com o Edit no modo simples, uma ferramenta por vez.';
+export const MAX_NOMES_NO_AVISO = 40;
+/**
+ * A nova tentativa depois de o modelo chamar ferramentas que NÃO foram oferecidas: o aviso lista os nomes que ele inventou (limpos, até 8) e os oferecidos (só os nomes, até 40)
+ * e lembra a ToolSearch para ferramenta sob demanda.
+ * @param {{ inventados?: string[], oferecidas?: string[] }} p
+ */
+export function AVISO_DE_FERRAMENTA_INEXISTENTE({ inventados = [], oferecidas = [] } = {}) {
+  const inv = [...new Set(inventados.map(nomeLimpo).filter(Boolean))].slice(0, 8);
+  const nomes = [...new Set(oferecidas.map(nomeLimpo).filter(Boolean))];
+  const lista = nomes.slice(0, MAX_NOMES_NO_AVISO).join(', ') + (nomes.length > MAX_NOMES_NO_AVISO ? ` e mais ${nomes.length - MAX_NOMES_NO_AVISO}` : '');
+  return `[Aviso do sistema da Yui] ${inv.length ? `As ferramentas que você chamou (${inv.join(', ')}) não existem nesta conversa.` : 'As ferramentas que você chamou não existem nesta conversa.'} As ferramentas oferecidas agora são: ${lista || '(nenhuma)'}. Ferramenta sob demanda, que não aparece nessa lista, se ativa antes com a ToolSearch. Use só esses nomes, exatamente como estão escritos, ou responda em texto.`;
+}
 export const CACHE_MAX_BYTES_POR_TURNO = 256 * 1024;
 export const CACHE_MAX_TURNOS = 100;
 const VERSAO_DA_FERRAMENTA = '1';
@@ -426,7 +438,7 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {(ctx, nome, argumentos, oferecidas) => Promise<object>} p.executar
  * @param {(msgs: object[]) => object[]} [p.ajustar]
  * @param {number} [p.deadlineAt]
- * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }> }>}
+ * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null } }>}
  */
 export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR }) {
   const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
@@ -442,6 +454,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     const n = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.round(Number(x)) : 0);
     soma.prompt_tokens += n(u.prompt_tokens); soma.completion_tokens += n(u.completion_tokens); soma.total_tokens += n(u.total_tokens) || n(u.prompt_tokens) + n(u.completion_tokens);
   };
+  const diagnostico = { falha: null, nomes: [], modelo: null, recuperouCom: null }; // SEM conteúdo: tipo da falha, nomes tentados e modelos
   const todas = [...toolsApp, ...toolsServidor];
   const atuais = () => ajustar([...mensagens, ...novos]);
   let voltas = 0;
@@ -452,11 +465,24 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     let r = await chamar(atuais(), ferramentas);
     somar(r?.usage);
     let n = normalizar(r?.message, aceitas);
-    // JSON de ferramenta inválido (quase sempre um arquivo grande cortado no limite de saída): a 2ª tentativa leva o MOTIVO, senão o modelo repete o mesmo corte
-    if (n.tipo === 'invalido') { r = await chamar([...atuais(), { role: 'user', content: AVISO_DE_FERRAMENTA_INVALIDA }], ferramentas); somar(r?.usage); n = normalizar(r?.message, aceitas); }
-    if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos) };
+    // Falha do pedido de ferramenta: UMA nova tentativa, com OUTRO modelo (evitar o que errou) e com o MOTIVO no aviso. Só os nomes entram no diagnóstico, nunca os argumentos.
+    // - JSON inválido (quase sempre um arquivo grande cortado no limite de saída): o aviso manda dividir em partes, senão o modelo repete o mesmo corte
+    // - ferramenta inexistente (nada do que ele chamou foi oferecido, e sem texto): o aviso lista as oferecidas e lembra a ToolSearch
+    if (n.tipo === 'invalido' || n.tipo === 'nenhuma') {
+      const falha = n.tipo === 'invalido' ? 'json-invalido' : 'ferramenta-inexistente';
+      const modeloQueErrou = typeof r?.modelo === 'string' && r.modelo ? r.modelo : null;
+      diagnostico.falha ??= falha;
+      for (const nome of n.nomes ?? []) if (!diagnostico.nomes.includes(nome) && diagnostico.nomes.length < 8) diagnostico.nomes.push(nome);
+      diagnostico.modelo ??= modeloQueErrou;
+      const aviso = n.tipo === 'invalido' ? AVISO_DE_FERRAMENTA_INVALIDA : AVISO_DE_FERRAMENTA_INEXISTENTE({ inventados: n.nomes, oferecidas: ferramentas.map((t) => t?.function?.name) });
+      r = await chamar([...atuais(), { role: 'user', content: aviso }], ferramentas, { evitar: modeloQueErrou });
+      somar(r?.usage);
+      n = normalizar(r?.message, aceitas);
+      if (n.tipo !== 'invalido' && n.tipo !== 'nenhuma') diagnostico.recuperouCom = (typeof r?.modelo === 'string' && r.modelo) || 'desconhecido';
+    }
+    if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));
-    if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos) };
+    if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     if (deadlineAt && Date.now() > deadlineAt - 3000) throw Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' });
     voltas += 1;
     const chamadas = doServidor.slice(0, MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));

@@ -609,10 +609,10 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   let norm;
   let usageReal = null;
   let fechado = null;
-  let laco = { execucoes: [], novos: [], voltas: 0 };
+  let laco = { execucoes: [], novos: [], voltas: 0, diagnostico: null };
   try {
     laco = await comPrazoDoChat(d, (deadlineAt) => executarLaco({
-      chamar: (msgs, ferramentas) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil }),
+      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
       executar: (nome, argumentos, oferecidas) => d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho }),
@@ -630,6 +630,13 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
         ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')
         : enviarErro(res, 503, 'inteligencia-indisponivel', err instanceof SemRotaDeIA ? 'A Yui não tem uma rota de IA com ferramentas liberada agora.' : 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
     }
+  }
+  // falha de pedido de ferramenta (JSON inválido ou ferramenta inexistente), com ou sem recuperação: SÓ o tipo, os nomes tentados e o modelo; nunca argumentos
+  const diag = laco.diagnostico;
+  if (diag?.falha) {
+    const nomesTentados = diag.nomes.slice(0, 8);
+    Object.assign(base, { falhaDeFerramenta: diag.falha, nomesTentados, ...(diag.modelo ? { modelo: String(diag.modelo).slice(0, 120) } : {}), ...(diag.recuperouCom ? { recuperouCom: String(diag.recuperouCom).slice(0, 120) } : {}) });
+    try { logger.warn(`[Desktop] agente: ${diag.falha} (ferramentas: ${nomesTentados.join(', ') || '-'}; modelo: ${diag.modelo || '?'}; ${diag.recuperouCom ? `recuperou com ${diag.recuperouCom}` : 'sem recuperação'})`); } catch { /* o log nunca muda o fluxo */ }
   }
   registrarSegredosOcultos(ctx, d, { ocultos: somarOcultos(cauda.ocultos, laco.ocultos), sessao: conversaId ?? sessao });
   // auditoria SEM conteúdo e sem argumentos: só o nome e a decisão de cada yui_* executada (ou recusada) neste pedido

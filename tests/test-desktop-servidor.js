@@ -523,5 +523,72 @@ await test('pedido de ferramenta com JSON inválido: a 2ª tentativa leva o MOTI
   assert.match(S.AVISO_DE_FERRAMENTA_INVALIDA, /partes menores/);
 });
 
+const toolsW = [{ type: 'function', function: { name: 'Write', parameters: { type: 'object' } } }, { type: 'function', function: { name: 'Read', parameters: { type: 'object' } } }];
+const msgsW = [{ role: 'system', content: 's' }, { role: 'user', content: 'pode fazer a Fase 1' }];
+const cortado = (modelo) => ({ message: { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Write', arguments: '{"path":"a.js","content":"SEGREDO-DO-ARQUIVO corta' } }] }, usage: null, modelo });
+const certo = (modelo) => ({ message: { content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'Write', arguments: '{"path":"a.js","content":"parte 1"}' } }] }, usage: null, modelo });
+
+await test('JSON inválido com dois modelos: a 2ª chamada evita o 1º (opcao.evitar), leva o aviso e recupera; o diagnóstico traz o nome e nunca os argumentos', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const chamadas = [];
+  const chamar = async (msgs, ferr, opcoes) => { chamadas.push({ msgs, opcoes }); return chamadas.length === 1 ? cortado('freellmapi/auto') : certo('groq/gpt-oss'); };
+  const r = await S.executarLaco({ chamar, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(r.norm.tipo, 'tool_calls');
+  assert.equal(chamadas[0].opcoes, undefined);
+  assert.deepEqual(chamadas[1].opcoes, { evitar: 'freellmapi/auto' });
+  assert.deepEqual(chamadas[1].msgs.at(-1), { role: 'user', content: S.AVISO_DE_FERRAMENTA_INVALIDA });
+  assert.deepEqual(r.diagnostico, { falha: 'json-invalido', nomes: ['Write'], modelo: 'freellmapi/auto', recuperouCom: 'groq/gpt-oss' });
+  assert.ok(!JSON.stringify(r.diagnostico).includes('SEGREDO-DO-ARQUIVO'));
+});
+
+await test('JSON inválido com um modelo só (ou todos evitados): repete no mesmo, sem erro', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const pedidos = [];
+  const gateway = { hasTargets: () => true, chat: async (req) => { pedidos.push(req.model); return { choices: [{ message: { content: 'ok' } }], x_gateway: { provider: 'p' } }; } };
+  const env = { YUI_DESKTOP_AGENTE_MODELO: 'freellmapi/auto' };
+  const args = { messages: msgsW, tools: toolsW, ctx: { memoryScope: 'personal' }, env, gateway };
+  const r1 = await A.chamarModeloComFerramentas({ ...args, evitar: 'freellmapi/auto' });
+  assert.equal(r1.modelo, 'freellmapi/auto');
+  const dois = { ...args, env: { YUI_DESKTOP_AGENTE_MODELO: 'm1,m2' } };
+  assert.equal((await A.chamarModeloComFerramentas(dois)).modelo, 'm1');
+  assert.equal((await A.chamarModeloComFerramentas({ ...dois, evitar: 'm1' })).modelo, 'm2');
+  assert.equal((await A.chamarModeloComFerramentas({ ...dois, evitar: 'm2' })).modelo, 'm1');
+  // o evitado fica como último recurso: se o outro falha, volta a ele
+  const gw2 = { hasTargets: () => true, chat: async (req) => { if (req.model === 'm2') throw new Error('caiu'); return { choices: [{ message: { content: 'ok' } }] }; } };
+  assert.equal((await A.chamarModeloComFerramentas({ ...dois, gateway: gw2, evitar: 'm1' })).modelo, 'm1');
+  assert.deepEqual(pedidos, ['freellmapi/auto', 'm1', 'm2', 'm1']);
+  // pelo laço: o mesmo modelo responde de novo sem erro
+  let n = 0;
+  const chamar = async () => { n += 1; return n === 1 ? cortado('so') : certo('so'); };
+  const r = await S.executarLaco({ chamar, normalizar: A.normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(r.norm.tipo, 'tool_calls'); assert.equal(r.diagnostico.recuperouCom, 'so');
+});
+
+await test('ferramenta inexistente (nenhuma): tenta de novo UMA vez, com outro modelo e o aviso que lista as ferramentas oferecidas e a ToolSearch; recupera', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const inventada = { message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Task<x>!', arguments: '{"prompt":"SEGREDO-DO-ARQUIVO"}' } }, { id: 'c2', type: 'function', function: { name: 'x'.repeat(100), arguments: '{}' } }] }, usage: null, modelo: 'freellmapi/auto' };
+  const chamadas = [];
+  const chamar = async (msgs, ferr, opcoes) => { chamadas.push({ msgs, opcoes }); return chamadas.length === 1 ? inventada : certo('groq/gpt-oss'); };
+  const r = await S.executarLaco({ chamar, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(r.norm.tipo, 'tool_calls');
+  assert.equal(chamadas.length, 2);
+  assert.deepEqual(chamadas[1].opcoes, { evitar: 'freellmapi/auto' });
+  const aviso = chamadas[1].msgs.at(-1).content;
+  assert.match(aviso, /não existem nesta conversa/); assert.match(aviso, /Write, Read/); assert.match(aviso, /ToolSearch/); assert.match(aviso, /Task/);
+  assert.ok(!aviso.includes('SEGREDO-DO-ARQUIVO') && !aviso.includes('<') && !aviso.includes('!'));
+  assert.ok(!aviso.includes('x'.repeat(61)), 'nome inventado cortado em 60');
+  assert.equal(r.diagnostico.falha, 'ferramenta-inexistente'); assert.equal(r.diagnostico.recuperouCom, 'groq/gpt-oss');
+  assert.deepEqual(r.diagnostico.nomes, ['Taskx', 'x'.repeat(60)]);
+  // a lista oferecida vai até 40 nomes
+  const muitas = Array.from({ length: 55 }, (_, i) => `f${i}`);
+  const txt = S.AVISO_DE_FERRAMENTA_INEXISTENTE({ inventados: ['zzz'], oferecidas: muitas });
+  assert.match(txt, /f39/); assert.ok(!txt.includes('f40,') && !/f40\b/.test(txt)); assert.match(txt, /e mais 15/);
+  // nenhuma de novo: devolve nenhuma (sem 3ª tentativa)
+  let k = 0;
+  const r2 = await S.executarLaco({ chamar: async () => { k += 1; return inventada; }, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(k, 2); assert.equal(r2.norm.tipo, 'nenhuma'); assert.equal(r2.diagnostico.recuperouCom, null);
+});
+
+
 srv.close();
 console.log(`\n${passed} testes OK`);
