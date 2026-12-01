@@ -38,7 +38,9 @@ const { criarStoreLiveAmigos } = await import('../src/core/liveAmigos/store.js')
 const { criarOrcamento } = await import('../src/core/liveAmigos/orcamento.js');
 const { criarRegistroDeCanais, NOME_CANAIS } = await import('../src/core/liveAmigos/canaisAutorizados.js');
 const { criarVerificadorDeModeracao, marcaDeModeradora, CUSTO_DA_LEITURA, LIMITE_DA_LIVE_MS, VALIDADE_DA_CONFIRMACAO_MS } = await import('../src/core/liveAmigos/verificacaoModeracao.js');
-const { criarEntradaAutoPadrao, criarConferenciaDaPolitica } = await import('../src/core/liveAmigos/entradaAuto.js');
+const { criarEntradaAutoPadrao, criarConferenciaDaPolitica, comAvisoDePrivacidade } = await import('../src/core/liveAmigos/entradaAuto.js');
+const { FRASE_DE_ENTRADA: FRASE_FIXA } = await import('../src/core/liveAmigos/fraseDeEntrada.js');
+const { LEMBRETE: LEMBRETE_FIXO } = await import('../src/core/liveAmigos/respondedorDeAmigo.js');
 const { ErroYoutube } = await import('../src/adaptadores/youtube/api.js');
 
 let passed = 0;
@@ -649,6 +651,23 @@ try {
   });
 
   console.log('Montagem de produção e a live do dono');
+  await test('política §2 e avaliação (salvaguarda 1): a frase de entrada e o lembrete levam o aviso da IA externa e o endereço da política, cabendo no chat (200); nenhuma outra mensagem muda', () => {
+    const env = { YUI_LIVE_AMIGOS_POLITICA_URL: 'https://maurobragafilho.github.io/yui-privacidade/', YUI_LIVE_AMIGOS_PROVEDOR: 'Groq' };
+    for (const base of [FRASE_FIXA, LEMBRETE_FIXO]) {
+      const t = comAvisoDePrivacidade(base, env);
+      assert.ok(t.startsWith(base), 'a frase fixa continua igual no começo');
+      assert.match(t, /IA externa/);
+      assert.match(t, /Privacidade: maurobragafilho\.github\.io\/yui-privacidade$/);
+      assert.ok(t.length <= 200, `cabe no chat (${t.length})`);
+    }
+    assert.equal(comAvisoDePrivacidade('Boa pergunta! Eu curto RPG.', env), 'Boa pergunta! Eu curto RPG.', 'resposta da IA não ganha nada');
+    assert.equal(comAvisoDePrivacidade(FRASE_FIXA, { YUI_LIVE_AMIGOS_PROVEDOR: 'Groq' }), FRASE_FIXA, 'sem política: a frase fica como está');
+    const longa = { ...env, YUI_LIVE_AMIGOS_POLITICA_URL: `https://exemplo.com.br/${'p'.repeat(70)}/` };
+    const curta = comAvisoDePrivacidade(LEMBRETE_FIXO, longa);
+    assert.ok(curta.length <= 200 && curta.includes('Privacidade: exemplo.com.br/') && !curta.includes('IA externa'), 'passou do limite: fica só o endereço');
+    const enorme = { ...env, YUI_LIVE_AMIGOS_POLITICA_URL: `https://exemplo.com.br/${'p'.repeat(200)}/` };
+    assert.equal(comAvisoDePrivacidade(LEMBRETE_FIXO, enorme), LEMBRETE_FIXO, 'nem o endereço cabe: a frase sai sozinha');
+  });
   await test('Liz (B2): a montagem só manda a frase e só responde com a política CONFERIDA no ar: sem resultado ainda = não; marcador de rascunho = não; página certa = sim; guardada 10 min', async () => {
     let t = 1_000_000;
     const chamadas = [];
