@@ -3,6 +3,8 @@
  *   - a cada minuto: avisa o dono (DM) dos lembretes que chegaram na hora;
  *   - todo dia (08:00 no fuso do dono, YUI_FUSO; padrão Brasília): relatório matinal, e se a Yui estava fora do ar nessa hora, assim que voltar (até 12h);
  *   - com YUI_MORNING_REPORT=false, só o relatório de saúde de antes (YUI_HEALTH_REPORT);
+ *   - com YUI_LAB=ativo (laboratório da Yui): o ciclo de análise de madrugada em YUI_LAB_CICLO_HORA (padrão "off", desligado até a Liz aprovar), o resumo da manhã em YUI_LAB_RESUMO_HORA (padrão 08:00)
+ *     e, a cada 10 minutos, o aviso de cópia nova no laboratório;
  *   - com YUI_DESKTOP=ativo: todo dia às 21:00 (YUI_DESKTOP_RESUMO_HORA; "off" desliga) o resumo do que o agente fez no Desktop, sem DM em dia sem atividade.
  */
 import { sendOwnerMessage, sendUserMessage } from '../core/alerts.js';
@@ -19,6 +21,8 @@ import { composeMorningReport, morningSchedule, sendMorningReport, shouldCatchUp
 import { googleLigado } from '../integrations/google/config.js';
 import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
 import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
+import { labLigado } from '../core/laboratorio/servico.js';
+import { cicloDoProcesso, horarioDoCiclo, horarioDoResumoDoCiclo } from '../core/laboratorio/ciclo.js';
 
 let lists = null;
 const listStore = () => (lists ??= createListStore());
@@ -89,5 +93,25 @@ export function startReminderService({ cron, client = null, logger, env = proces
       .then((r) => { if (r.motivo === 'dm-nao-saiu') logger.warn('[Desktop] A DM do resumo do dia não saiu (Discord fora?).'); })
       .catch((err) => logger.warn(`[Desktop] Resumo do dia falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)), { timezone: resumoDesktop.timezone });
     logger.info(`[Scheduler] Resumo do dia do Desktop às ${String(resumoDesktop.hour).padStart(2, '0')}:${String(resumoDesktop.minute).padStart(2, '0')} (${resumoDesktop.timezone}).`);
+  }
+  // 4) laboratório da Yui (YUI_LAB=ativo; src/core/laboratorio/ciclo.js): o MESMO agendador e a MESMA execução protegida (guardedJob). O ciclo de madrugada só existe com YUI_LAB_CICLO_HORA
+  // diferente de "off" (padrão off); o resumo da manhã só vai por DM se o ciclo rodou; o aviso de cópia nova confere o lab-manifesto.json a cada 10 minutos.
+  if (labLigado(env)) {
+    const cicloLab = horarioDoCiclo(env);
+    if (cicloLab) {
+      schedule('laboratorio.ciclo', cicloLab.cron, () => cicloDoProcesso(env).rodar({ origem: 'madrugada' })
+        .then((r) => { logger.info(`[Laboratório] ciclo de madrugada: ${r.ok ? `analisou ${r.projeto}, ${r.propostas.length} proposta(s)${r.limite ? `, parou no limite de ${r.limite}` : ''}` : `não rodou (${r.motivo ?? r.erro ?? 'erro'})`}.`); })
+        .catch((err) => logger.warn(`[Laboratório] Ciclo falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)), { timezone: cicloLab.timezone });
+      logger.info(`[Scheduler] Laboratório: ciclo de análise às ${String(cicloLab.hour).padStart(2, '0')}:${String(cicloLab.minute).padStart(2, '0')} (${cicloLab.timezone}).`);
+      const resumoLab = horarioDoResumoDoCiclo(env);
+      if (resumoLab) {
+        schedule('laboratorio.resumo', resumoLab.cron, () => cicloDoProcesso(env).enviarResumoDaManha()
+          .then((r) => { if (r.motivo === 'dm-nao-saiu') logger.warn('[Laboratório] A DM do resumo da manhã não saiu (Discord fora?).'); })
+          .catch((err) => logger.warn(`[Laboratório] Resumo da manhã falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)), { timezone: resumoLab.timezone });
+        logger.info(`[Scheduler] Laboratório: resumo da manhã às ${String(resumoLab.hour).padStart(2, '0')}:${String(resumoLab.minute).padStart(2, '0')} (${resumoLab.timezone}).`);
+      }
+    }
+    schedule('laboratorio.copias', '*/10 * * * *', () => cicloDoProcesso(env).avisarCopiasNovas()
+      .catch((err) => logger.warn(`[Laboratório] Aviso de cópia nova falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)));
   }
 }

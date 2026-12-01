@@ -92,6 +92,8 @@ export const SUITES = [
   'test:laboratorio',
   // Laboratório da Yui, parecer da Liz (30/11): projetos fictícios maliciosos (segredos, junções, traversal, credenciais de ferramenta, backup, dump, README com instrução): nada sai, nada alcança a pasta da Yui viva, diffs só da cópia, proposta com hash e origem, sensível marcado.
   'test:laboratorioseguranca',
+  // Laboratório da Yui, L3 (30/11): o ciclo de análise (agendamento por hora, "off" e flag; rodízio e pulo por hash; orçamento de propostas, passos, prazo e tamanho com modelo falso; pendências; resumo da manhã sem aviso individual; pré-rota "analisa o laboratório").
+  'test:laboratoriociclo',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

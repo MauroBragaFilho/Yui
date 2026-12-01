@@ -488,7 +488,10 @@ await test('segurança: nenhum código das yui_* age sobre o computador, importa
     const p = path.join(dir, e.name);
     if (e.isDirectory()) { if (e.name !== 'node_modules') varrer(p, achados); } else if (/\.(js|mjs|ts)$/.test(e.name) && /ferramentasServidor\.js'/.test(fs.readFileSync(p, 'utf8'))) achados.push(path.relative(raiz, p).replace(/\\/g, '/'));
   } return achados; };
-  assert.deepEqual(varrer(path.join(raiz, 'src')).sort(), ['src/core/desktop/rotas.js']);
+  // o ciclo do laboratório (src/core/laboratorio/ciclo.js, L3) é o único outro: importa por import() dinâmico, oferece SÓ as yui_lab_* (filtradas por nome) e roda no servidor, nunca no chat do Discord
+  assert.deepEqual(varrer(path.join(raiz, 'src')).sort(), ['src/core/desktop/rotas.js', 'src/core/laboratorio/ciclo.js']);
+  const ciclo = fs.readFileSync(path.join(raiz, 'src/core/laboratorio/ciclo.js'), 'utf8');
+  assert.match(ciclo, /filter\(\(t\) => t\.function\.name\.startsWith\('yui_lab_'\)\)/);
 });
 
 await test('argumentos: tipos, enum, tamanho e extras (chaves a mais são ignoradas; tipo errado e obrigatório ausente viram erro curto para o modelo)', async () => {

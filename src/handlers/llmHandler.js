@@ -2902,6 +2902,13 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 await unifiedReply(labRouted.text);
                 return;
             }
+            // "analisa o laboratório", "roda o laboratório agora", "analisa o <projeto> no laboratório" (YUI_LAB=ativo): o CÓDIGO dispara o ciclo de análise AGORA, em segundo plano (um por vez), e responde na hora; o resumo chega
+            // por DM quando acabar. Pelo Discord ela só pede a análise: o ciclo mexe só na CÓPIA do laboratório, nunca no PC.
+            const labAnalise = await import('../core/laboratorio/discord.js').then((m) => m.rotearAnaliseDoLab({ text: ownQuestion, isOwner: true })).catch(() => ({ handled: false }));
+            if (labAnalise.handled) {
+                await unifiedReply(labAnalise.text);
+                return;
+            }
         }
         // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
         // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.

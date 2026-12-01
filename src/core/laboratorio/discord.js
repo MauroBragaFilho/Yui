@@ -1,9 +1,10 @@
 // Laboratório da Yui, pelo Discord (regra do dono, 30/11/2026: "pelo Discord ela só pede análise e lê o resumo, nunca edita").
 // Esta fase: a PRÉ-ROTA por código da DM do dono. "propostas do laboratório" e "o que tem no laboratório" listam as propostas ABERTAS (título, projeto, data).
 // Sem IA, sem ferramenta, sem arquivo: só a leitura da lista guardada. Só o dono, só com YUI_LAB=ativo; qualquer outra frase segue para o fluxo normal.
-// (Pedir uma ANÁLISE do código pelo Discord, com listar/ler/buscar, fica para depois: o caminho de ferramentas do Discord é outro e não é simples de limitar a essas três.)
+// (A ANÁLISE sob pedido, "analisa o laboratório", fica mais abaixo: dispara o ciclo em segundo plano; o Discord só pede e lê o resumo.)
 import { fusoDoDono } from '../fuso.js';
 import { labLigado, criarPropostas, AVISO_DE_SEGURANCA } from './servico.js';
+import { cicloDoProcesso } from './ciclo.js';
 
 const MAX_FRASE = 80;
 const LISTA_MAX = 15;
@@ -57,5 +58,64 @@ export function rotearPropostasDoLab({ text, isOwner } = {}, { env = process.env
   } catch {
     // a frase era deste assunto: um erro de leitura não pode cair na IA (ela poderia inventar a lista)
     return casou ? { handled: true, text: 'Não consegui ler as propostas do laboratório agora.', kind: 'lab.propostas' } : { handled: false };
+  }
+}
+
+// ───────────────────────── "analisa o laboratório" (L3, sob pedido) ─────────────────────────
+// O dono pede uma análise pela DM: o CÓDIGO dispara o ciclo AGORA, em segundo plano, e responde na hora; o resumo chega por DM quando acabar.
+// Pelo Discord ela só pede a análise e lê o resumo: o ciclo mexe só na CÓPIA do laboratório, nunca no PC. Só o dono, só com YUI_LAB=ativo; um ciclo por vez.
+
+const VERBOS_DA_ANALISE = '(?:analisa|analise|analisar|roda|rode|rodar|executa|execute|executar|inicia|inicie|iniciar|comeca|comece|comecar|faz|faca|fazer)';
+const PEDIDOS_DE_ANALISE = [
+  // "analisa o laboratório", "roda o laboratório agora", "roda o ciclo do laboratório", "faz uma análise no laboratório"
+  new RegExp(`^${TRATAMENTO}${VERBOS_DA_ANALISE} (?:(?:o|a|uma|um) )?(?:(?:ciclo|analise|rodada) (?:do|de|no) )?(?:laboratorio|lab)(?: da yui)?(?: agora(?: mesmo)?)?$`),
+];
+// "analisa o yui no laboratório", "analisa o braga boost no lab agora"
+const PEDIDO_DE_PROJETO = new RegExp(`^${TRATAMENTO}(?:analisa|analise|analisar|roda|rode|rodar) (?:o |a )?([a-z0-9][a-z0-9 _-]{0,40}?) (?:no|do|pelo) (?:laboratorio|lab)(?: da yui)?(?: agora(?: mesmo)?)?$`);
+const NAO_E_PROJETO = new Set(['laboratorio', 'lab', 'ciclo', 'ciclo do', 'uma analise', 'analise', 'a analise', 'o ciclo']);
+
+/** A frase inteira pede uma análise? @returns {null | { projeto: string|null }} (o nome já no formato dos projetos: minúsculas, hífen) */
+export function pedeAnaliseDoLab(texto) {
+  const t = String(texto ?? '');
+  if (!t.trim() || t.length > MAX_FRASE * 2) return null;
+  const l = limpar(t).replace(/\bpor favor\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!l || l.length > MAX_FRASE) return null;
+  if (PEDIDOS_DE_ANALISE.some((re) => re.test(l))) return { projeto: null };
+  const m = PEDIDO_DE_PROJETO.exec(l);
+  if (m) {
+    const nome = m[1].trim().replace(/[ _]+/g, '-');
+    if (NAO_E_PROJETO.has(m[1].trim()) || /^(?:o|a|uma?|ciclo|analise)(?:-|$)/.test(nome)) return null;
+    return { projeto: nome };
+  }
+  return null;
+}
+
+/** O texto da resposta imediata de cada situação. */
+export function textoDaAnalise(r) {
+  if (r.ok) return `Comecei a análise de ${r.projeto} no laboratório. Te aviso quando terminar.`;
+  if (r.motivo === 'ocupado') return `Já tem uma análise do laboratório rodando${r.projeto ? ` (${r.projeto})` : ''}. Te aviso quando terminar.`;
+  if (r.motivo === 'nada-novo') return 'Nenhum projeto do laboratório mudou desde a última análise. Diga qual projeto quer, por exemplo: "analisa o yui no laboratório".';
+  if (r.motivo === 'sem-projeto') return 'O laboratório está vazio: nenhuma cópia de projeto foi enviada ainda.';
+  if (r.motivo === 'projeto-desconhecido') return `Não achei o projeto ${r.projeto} no laboratório.${r.projetos?.length ? ` Projetos: ${r.projetos.join(', ')}.` : ''}`;
+  return 'Não consegui começar a análise do laboratório agora.';
+}
+
+/**
+ * Pré-rota da DM do dono para o pedido de análise. `{ handled: false }` = não é com este assunto (ou o laboratório está desligado).
+ * @param {{ text?: string, isOwner?: boolean }} p
+ * @param {{ env?: object, ciclo?: { iniciarSobPedido: Function } }} [o]  (testes) ciclo
+ * @returns {{ handled: boolean, text?: string, kind?: string }}
+ */
+export function rotearAnaliseDoLab({ text, isOwner } = {}, { env = process.env, ciclo = null } = {}) {
+  let casou = false;
+  try {
+    if (isOwner !== true || !labLigado(env)) return { handled: false };
+    const pedido = pedeAnaliseDoLab(text);
+    if (!pedido) return { handled: false };
+    casou = true;
+    const r = (ciclo ?? cicloDoProcesso(env)).iniciarSobPedido({ projeto: pedido.projeto });
+    return { handled: true, text: textoDaAnalise(r), kind: 'lab.analise' };
+  } catch {
+    return casou ? { handled: true, text: 'Não consegui começar a análise do laboratório agora.', kind: 'lab.analise' } : { handled: false };
   }
 }
