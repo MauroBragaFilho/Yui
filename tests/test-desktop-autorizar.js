@@ -957,7 +957,7 @@ await test('rede interna: comando que aponta para a rede de casa, Tailscale ou c
     ['Bash', 'ssh braga@192.168.15.12', '192.168.15.12'], ['Bash', 'curl http://3232235777/', '3232235777'], ['Bash', 'curl http://0xC0A80101', '0xC0A80101'],
     ['Bash', 'curl http://[fd00::1]/', 'fd00::1'], ['Bash', 'curl http://MNBF-NEON:20128/v1/models', 'MNBF-NEON'], ['Bash', 'curl https://notebook-yui.taild52b5a.ts.net:3939/', 'notebook-yui'],
     ['PowerShell', 'dir \\\\notebook-yui\\c$', 'notebook-yui'], ['PowerShell', 'Test-NetConnection 100.111.131.41', '100.111.131.41'], ['Bash', 'ping 169.254.1.1', '169.254.1.1'],
-    ['Bash', 'ping 192.168.1', '192.168.1'], ['Bash', 'ping 010.000.000.005', '010.000.000.005'], ['Bash', 'ssh nas.local', 'nas.local'], ['Bash', 'scp a.txt x@servidor.home.arpa:/tmp', 'servidor.home.arpa'],
+    ['Bash', 'curl http://192.168.1/', 'http://192.168.1/'],['Bash', 'ping 010.000.000.005', '010.000.000.005'], ['Bash', 'ssh nas.local', 'nas.local'], ['Bash', 'scp a.txt x@servidor.home.arpa:/tmp', 'servidor.home.arpa'],
     ['Bash', 'curl http://[::ffff:192.168.0.1]/', '192.168.0.1'], ['Bash', 'curl smb://10.1.1.1/share', '10.1.1.1'], ['Bash', 'echo oi && ping 224.0.0.1', '224.0.0.1'], ['Bash', 'curl ws://[fe80::1]:80', 'fe80::1'],
   ];
   for (const [f, cmd, alvo] of negados) {
@@ -968,7 +968,7 @@ await test('rede interna: comando que aponta para a rede de casa, Tailscale ou c
     assert.match(r.motivo, /a rede de casa, o Tailscale e os computadores da casa ficam fora do alcance dele/);
   }
   const liberados = ['curl http://localhost:3000', 'curl http://127.0.0.1:5173', 'npm run dev', 'node --version  # v22.11.0', 'python3.11 script.py', 'curl https://api.github.com', 'git clone https://github.com/x/y',
-    'echo 1920.168.1.1', 'npm run dev -- --host 0.0.0.0', 'curl http://[::1]:8080/', 'curl http://127.1.2.3/', 'pip install numpy==1.26.4', 'git log v1.2.3..v1.2.4', 'npm i react@18.3.1', 'echo 3.11', 'node 22.11.0'];
+    'echo 1920.168.1.1', 'npm run dev -- --host 0.0.0.0', 'curl http://[::1]:8080/', 'curl http://127.1.2.3/', 'pip install numpy==1.26.4', 'git log v1.2.3..v1.2.4', 'npm i react@18.3.1', 'echo 3.11', 'node 22.11.0', 'npm i -g npm@10.9.0', 'npx npm@10.15.0 --version', 'echo npm 10.15.0', 'ping 192.168.1'];
   for (const cmd of liberados) assert.equal(a.autorizar(donoD0, chamada('Bash', { command: cmd })).decisao, 'allow', cmd);
 });
 

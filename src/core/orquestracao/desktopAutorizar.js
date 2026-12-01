@@ -353,7 +353,7 @@ const MENSAGEM_REDE_INTERNA = (alvo) => `o agente não acessa a rede interna (${
 
 /**
  * Procura alvos de rede interna num texto livre (comando, argumento de MCP). Devolve o MOTIVO em português ou null.
- * Acha: URL esquema://host (host normalizado pelo new URL: 3232235777 e 0xC0A80101 viram 192.168.1.1), IPv4 com pontos solto (4 partes; 3 partes só se a primeira for 10, 172, 192, 169 ou 100; zeros à esquerda valem decimal),
+ * Acha: URL esquema://host (host normalizado pelo new URL: 3232235777 e 0xC0A80101 viram 192.168.1.1), IPv4 com pontos solto (só 4 partes; a forma curta só dentro de URL; zeros à esquerda valem decimal),
  * IPv6 entre colchetes ou com '::', usuario@host, caminho UNC \\host, e os nomes da casa e sufixos internos. Inteiro solto fora de URL não conta (evita falso positivo em versões como 22.11.0).
  */
 export function motivoDeRedeInterna(texto) {
@@ -369,16 +369,13 @@ export function motivoDeRedeInterna(texto) {
     const h = a.startsWith('[') ? /^\[[^\]]*\]?/.exec(a)[0] : /^[A-Za-z0-9._%-]*/.exec(a)[0];
     if (motivoDeHostInterno(h.replace(/%.*$/, ''))) return MENSAGEM_REDE_INTERNA(m[0]);
   }
-  // 2) IPv4 com pontos solto (também 10.0.0.5:8080 e as formas curtas 192.168.1).
-  const reV4 = /(?<![\w.])(\d+(?:\.\d+){2,3})(?!\d|\.\d)/g;
+  // 2) IPv4 com pontos solto, SÓ com 4 partes (também 10.0.0.5:8080). A forma curta (192.168.1) só conta dentro de URL: solta, ela pegava
+  //    versões como npm@10.9.0 e npm 10.15.0 (o npm atual é a versão 10) e travava o trabalho do agente.
+  const reV4 = /(?<![\w.])(\d+(?:\.\d+){3})(?!\d|\.\d)/g;
   while ((m = reV4.exec(t))) {
     const p = m[1].split('.');
     if (p.some((x) => x.length > 3 || Number(x) > 255)) continue;
     const n = p.map(Number);
-    if (n.length === 3) {
-      if (![10, 172, 192, 169, 100].includes(n[0])) continue;
-      n.splice(2, 1, 0, n[2]); // a.b.c = a.b.0.c
-    }
     if (n.every((x) => x === 0)) continue;
     if (motivoDeIpv4(n, { permitirLoopback: true })) return MENSAGEM_REDE_INTERNA(m[1]);
   }
@@ -392,7 +389,8 @@ export function motivoDeRedeInterna(texto) {
   }
   // 4) usuario@host (ssh, scp, rsync).
   const reUser = /(?<![\w.%+-])[\w.+-]+@([A-Za-z0-9._-]+)/g;
-  while ((m = reUser.exec(t))) if (motivoDeHostInterno(m[1])) return MENSAGEM_REDE_INTERNA(m[0]);
+  // pacote@versão (npm@10.9.0) não é host: número com menos de 4 partes depois do @ fica de fora
+  while ((m = reUser.exec(t))) if (!/^\d+(?:\.\d+){0,2}$/.test(m[1]) && motivoDeHostInterno(m[1])) return MENSAGEM_REDE_INTERNA(m[0]);
   // 5) Caminho UNC \\host (\\localhost e \\127.0.0.1 passam).
   const reUnc = /(?<![\\\w:])\\\\([A-Za-z0-9._-]+)/g;
   while ((m = reUnc.exec(t))) if (motivoDeHostInterno(m[1])) return MENSAGEM_REDE_INTERNA(m[0]);
