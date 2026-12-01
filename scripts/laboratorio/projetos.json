@@ -1,7 +1,7 @@
 {
   "projetos": [
     { "nome": "braga-boost", "titulo": "Braga Boost", "caminho": "D:/Projetos/Braga Boost", "tipo": "padrao" },
-    { "nome": "braga-link", "titulo": "Braga Link", "caminho": "D:/Projetos/Braga Link", "tipo": "padrao" },
+    { "nome": "braga-link", "titulo": "Braga Link", "caminho": "D:/Projetos/Braga Link/Inicial", "tipo": "padrao" },
     { "nome": "yui", "titulo": "Yui", "caminho": "D:/Projetos/Yui", "tipo": "yui" }
   ]
 }
