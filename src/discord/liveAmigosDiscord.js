@@ -120,6 +120,7 @@ export async function iniciarLiveAmigosNoProcessoUnico({ getClient, logger = con
     env, logger, ehDono, orcamento, avisar: acoes.avisar, limparDm: acoes.limparDm, verificarPolitica: verificarPoliticaDaYui,
     publicarCanais: async (canais) => { definirCanaisInternos(canais); return true; },
     verificarCanal: async ({ canalId }) => (await import('../engines/youtube/index.js')).youtubeEngine.verificarCanal(String(canalId ?? '')),
+    conferirCanalDoDono: async ({ canalId }) => (await import('../handlers/youtubeApiHandler.js')).conferirCanalPorId(String(canalId ?? '')),
     listarCanaisDoMonitor: async () => (await import('../database/repositories/youtubeRepo.js')).youtubeRepository.getAllTrackedChannels().slice(0, 200).map((c) => ({ canalId: String(c.youtube_channel_id ?? ''), nome: String(c.channel_name ?? '').slice(0, 80) })),
   });
   definirPortaLiveAmigos(servico);

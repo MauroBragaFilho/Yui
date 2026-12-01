@@ -12,6 +12,7 @@ import { arquivoDaCredencial, lerCredencial, criarObterToken } from './credencia
 import { criarPonteDoCerebro, temPalavraProibida } from './ponte.js';
 import { pedidoDeLive } from '../../adaptadores/youtube/pedido.js';
 import { hostsDoGoogle } from '../../integrations/google/endpoints.js';
+import { entradaDoDonoLigada } from './entradaAutoDono.js';
 
 /** Os padrões que cabem numa live de 4 horas (docs/guias/GUIA_YOUTUBE_LIVE.md): leitura a cada 15 s = 4.800 unidades; até 5 mensagens a cada 15 min = 1.600 nas 4 horas. */
 export const PADROES_DA_LIVE = Object.freeze({ intervaloMinimoLeituraMs: 15_000 });
@@ -159,8 +160,14 @@ export function criarServicoDaLive({
       fs.writeFileSync(arquivoSaidas, JSON.stringify({ itens }));
     } catch { logger.warn?.('[Live] não consegui guardar a live da qual me tiraram.'); }
   }
+  // A live em que ela entrou SOZINHA (entrada automática do dono), com a geração do laço: qualquer entrar/sair/parar muda a geração e a marca deixa de valer.
+  let entradaAutomatica = null;
+  const ehEntradaAutomatica = () => entradaAutomatica !== null && entradaAutomatica.geracao === geracao;
   const gravarMarca = (aviso) => {
-    try { fs.mkdirSync(path.dirname(marca), { recursive: true }); fs.writeFileSync(marca, JSON.stringify({ em: new Date(agora()).toISOString(), ...(aviso ? { aviso } : {}) })); } catch { logger.warn?.('[Live] não consegui gravar a marca da live.'); }
+    try {
+      fs.mkdirSync(path.dirname(marca), { recursive: true });
+      fs.writeFileSync(marca, JSON.stringify({ em: new Date(agora()).toISOString(), ...(aviso ? { aviso } : {}), ...(ehEntradaAutomatica() ? { auto: true } : {}) }));
+    } catch { logger.warn?.('[Live] não consegui gravar a marca da live.'); }
   };
   let timerDoLimite = null; // o fim do tempo declarado em "por N horas" (relógio próprio, fora da fila do laço)
   /** O retrato de agora da medição desta live (só números), ou null se não há live medida. */
@@ -377,8 +384,20 @@ export function criarServicoDaLive({
     await avisar(`O tempo que você pediu (${horas} h) acabou: ${enviada ? 'mandei um tchau no chat e ' : 'não consegui mandar o tchau no chat, mas '}saí da live.`);
   }
 
+  /**
+   * A live em que ela entrou SOZINHA terminou por pedido do dono: a resposta já diz que ela não volta; pedido feito fora da DM (pelo app) também vai à DM, porque a entrada foi avisada lá
+   * (condição da Liz: entrada E saída avisadas por DM). As outras saídas (live acabou, YouTube recusou, cota, leituras falharam) já avisam o dono por DM. @returns {string} o complemento da resposta
+   */
+  function saidaDaEntradaAutomatica(eraAuto, canal, tituloDaLive) {
+    if (!eraAuto) return '';
+    if (canal !== 'discord_dm') void avisar(`Saí da sua live${tituloDaLive ? ` (${tituloDaLive})` : ''}, como você pediu pelo app. Não volto sozinha nessa live.`);
+    return ' Não volto sozinha nessa live.';
+  }
+
   async function sair(canal) {
     const videoAtual = adaptador?.retrato().videoId ?? null;
+    const eraAuto = ehEntradaAutomatica() && entradaAutomatica.videoId === videoAtual;
+    const tituloDaLive = titulo;
     if (!adaptador || adaptador.estado !== 'ouvindo') {
       const r = adaptador?.sair({ canal, papel: 'dono' }); // interrompida/procurando também saem; sem tchau (não está falando no chat)
       if (!r?.ok) return 'Não estou em nenhuma live.';
@@ -387,7 +406,7 @@ export function criarServicoDaLive({
       pararLaco();
       apagarMarca();
       desdeEm = null;
-      return 'Saí da live.';
+      return `Saí da live.${saidaDaEntradaAutomatica(eraAuto, canal, tituloDaLive)}`;
     }
     const enviada = await despedida();
     const r = adaptador?.sair({ canal, papel: 'dono' });
@@ -397,7 +416,7 @@ export function criarServicoDaLive({
     pararLaco();
     apagarMarca();
     desdeEm = null;
-    return enviada ? 'Saí da live. Mandei um tchau no chat.' : 'Saí da live. Não consegui mandar o tchau no chat.';
+    return `${enviada ? 'Saí da live. Mandei um tchau no chat.' : 'Saí da live. Não consegui mandar o tchau no chat.'}${saidaDaEntradaAutomatica(eraAuto, canal, tituloDaLive)}`;
   }
 
   /** O dono pediu para a Yui falar algo no chat da live: ela escreve com as palavras dela e a resposta diz só o que FOI enviado (ou que NÃO foi, e por quê). */
@@ -447,8 +466,13 @@ export function criarServicoDaLive({
   function avisarReinicio() {
     if (!youtubeLigado(env) || !fs.existsSync(marca)) return;
     let pendente = null;
-    try { pendente = JSON.parse(fs.readFileSync(marca, 'utf8')).aviso; } catch { /* marca sem texto */ }
-    const texto = typeof pendente === 'string' && pendente ? pendente : 'Reiniciei enquanto estava numa live e NÃO voltei para ela. Se ainda quiser, mande "entra na live <link>" de novo.';
+    let auto = false;
+    try { const m = JSON.parse(fs.readFileSync(marca, 'utf8')); pendente = m.aviso; auto = m.auto === true; } catch { /* marca sem texto */ }
+    // entrou sozinha e a entrada automática continua ligada: ela VOLTA sozinha se a live ainda estiver no ar (conferência na subida da entrada automática)
+    const padrao = auto && entradaDoDonoLigada(env)
+      ? 'Reiniciei enquanto estava na sua live (entrada automática). Se ela ainda estiver no ar, volto sozinha em alguns minutos.'
+      : 'Reiniciei enquanto estava numa live e NÃO voltei para ela. Se ainda quiser, mande "entra na live <link>" de novo.';
+    const texto = typeof pendente === 'string' && pendente ? pendente : padrao;
     const minha = geracao;
     timerDoAviso = agendar(() => entregarAviso(texto, minha), 15_000);
   }
@@ -469,11 +493,17 @@ export function criarServicoDaLive({
     async entrarAuto({ videoId } = {}) {
       if (!youtubeLigado(env)) return { ok: false, motivo: 'desligado' };
       if (!RE_VIDEO_ID.test(String(videoId ?? ''))) return { ok: false, motivo: 'formato' };
-      if (entrando || (adaptador && ['ouvindo', 'procurando'].includes(adaptador.estado))) return { ok: false, motivo: 'ja-esta-numa-live' };
+      if (entrando || (adaptador && ['ouvindo', 'procurando'].includes(adaptador.estado))) {
+        return { ok: false, motivo: !entrando && adaptador.retrato().videoId === videoId ? 'ja-esta-nesta-live' : 'ja-esta-numa-live' };
+      }
       if (foiTirado(videoId)) return { ok: false, motivo: 'tirada' };
       const inicio = agora();
       await entrar(`https://www.youtube.com/watch?v=${videoId}`, 'app', 0);
-      if (adaptador?.estado === 'ouvindo' && adaptador.retrato().videoId === videoId) return { ok: true, titulo };
+      if (adaptador?.estado === 'ouvindo' && adaptador.retrato().videoId === videoId) {
+        entradaAutomatica = { videoId, geracao };
+        gravarMarca(); // agora com a marca "entrou sozinha": depois de um reinício, o aviso diz que ela volta sozinha
+        return { ok: true, titulo };
+      }
       return { ok: false, motivo: ultimoErro && ultimoErro.em >= inicio ? ultimoErro.codigo : 'outro' };
     },
     /** Na subida: se havia uma live aberta quando o processo parou, avisa o dono (tentando de novo enquanto o Discord não volta). Nunca volta para ela. */

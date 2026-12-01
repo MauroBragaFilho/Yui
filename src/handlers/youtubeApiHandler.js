@@ -149,6 +149,22 @@ export async function resolveChannel(input) {
 /**
  * Busca um canal pelo ID direto.
  */
+/**
+ * Confere um ID de canal (UC...) no YouTube (channels.list, 1 unidade): `{ ok: true, existe, canalId?, titulo? }`, ou `{ ok: false, motivo }` quando não deu para saber (sem chave da API,
+ * cota, rede). `existe` só é true se o YouTube devolveu EXATAMENTE esse ID. Usado pela entrada automática na live do dono (src/core/live/entradaAutoDono.js). Nunca lança.
+ * @param {string} channelId
+ */
+export async function conferirCanalPorId(channelId, { apiKey = config.youtube.apiKey } = {}) {
+  const id = String(channelId ?? '').trim();
+  if (!/^UC[\w-]{22}$/.test(id)) return { ok: true, existe: false };
+  if (!apiKey) return { ok: false, motivo: 'sem-chave' };
+  try {
+    const c = await fetchChannelById(id, apiKey);
+    if (!c) return { ok: true, existe: false };
+    return { ok: true, existe: c.channelId === id, canalId: String(c.channelId ?? ''), titulo: String(c.title ?? '').slice(0, 100) };
+  } catch { return { ok: false, motivo: 'falhou' }; }
+}
+
 async function fetchChannelById(channelId, apiKey) {
   const params = new URLSearchParams({
     part: 'snippet,contentDetails',

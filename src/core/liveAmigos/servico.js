@@ -21,7 +21,7 @@ import { RE_CANAL_ID } from './canaisInternos.js';
 import { criarRegistroDeCanais, TEXTOS_CANAIS } from './canaisAutorizados.js';
 import { reconhecerFraseDeCanal } from './canaisFrases.js';
 import { liveAmigosAtiva, modoDaEntradaAuto } from './modo.js';
-import { canalDoDono, criarEntradaAutoDoDono, entradaDoDonoLigada, liveDoDono } from '../live/entradaAutoDono.js';
+import { canalDoDono, criarEntradaAutoDoDono, entradaDoDonoLigada, entradaDoDonoPronta, liveDoDono } from '../live/entradaAutoDono.js';
 
 export const liveAmigosLigado = (env = process.env) => String(env.YUI_LIVE_AMIGOS ?? 'false').trim().toLowerCase() === 'true';
 
@@ -119,13 +119,14 @@ export function correlacaoNaAuditoria(correlacao, file = auditFilePath()) {
  *   orcamento?: ReturnType<import('./orcamento.js').criarOrcamento> | null,   (E3.1: o orçamento de cota; a exclusão do vínculo apaga a linha do código dele)
  *   publicarCanais?: ((canais: string[]) => Promise<boolean|void>) | null,   (E3.2: entrega ao avisador a lista dos canais internos; só IDs de canal. Sem ela, nada é entregue)
  *   verificarCanal?: ((p: { canalId: string }) => Promise<{ ok: boolean, aoVivo?: boolean, videoId?: string, chatId?: string, unidades?: number }>) | null,   (E3.2: a conferência na hora de um canal só)
+ *   conferirCanalDoDono?: ((p: { canalId: string }) => Promise<{ ok: boolean, existe?: boolean, canalId?: string, titulo?: string }>) | null,   (o ID do canal do dono existe no YouTube? channels.list, 1 unidade)
  * }} o
  */
 export function criarServicoLiveAmigos({
   env = process.env, store = null, auditFn = auditPadrao, engine = getPolicyEngine(), ehDono,
   avisar = async () => false, limparDm = async () => ({ feito: false, motivo: 'sem-bot' }),
   jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null, orcamento = null,
-  publicarCanais = null, verificarCanal = null, canais = null, entradaAuto = null, entradaDono = null, listarCanaisDoMonitor = null,
+  publicarCanais = null, verificarCanal = null, conferirCanalDoDono = null, canais = null, entradaAuto = null, entradaDono = null, listarCanaisDoMonitor = null,
 } = {}) {
   if (typeof ehDono !== 'function') throw new TypeError('criarServicoLiveAmigos: informe ehDono');
   const dados = store ?? criarStoreLiveAmigos({ env });
@@ -440,6 +441,8 @@ export function criarServicoLiveAmigos({
   // A entrada automática na live do PRÓPRIO dono (src/core/live/entradaAutoDono.js): usa a entrada da live do dono (a porta da live) e o mesmo aviso por DM.
   const entradaDonoAtual = entradaDono ?? criarEntradaAutoDoDono({
     env, logger, agora, auditFn, verificarCanal,
+    conferirCanal: conferirCanalDoDono,
+    aoConferir: () => sincronizarCanais({ forcar: true }), // o canal acabou de ser conferido: o avisador recebe a lista com ele
     live: liveDoDono,
     avisar: (texto, chave) => avisar({ userId: null, dono: true, texto, chave }),
   });
@@ -957,7 +960,8 @@ export function criarServicoLiveAmigos({
   /** Os canais que o avisador deve checar por conta da live dos amigos: vínculo ativo, aceite vigente, interruptor ligado. Qualquer dúvida de leitura = lista vazia (falha fechada). */
   function canaisParaOAvisador() {
     // O canal do DONO entra na lista com YUI_LIVE_DONO_AUTO ligada (o avisador gera o evento da live dele; sem aviso em servidor, a menos que um servidor já o acompanhe).
-    const doDono = entradaDoDonoLigada(env) ? [canalDoDono(env)] : [];
+    // ...e só depois de CONFERIDO no YouTube (o ID existe e é exatamente esse; src/core/live/entradaAutoDono.js): ID errado não gasta cota do avisador nem gera evento.
+    const doDono = entradaDoDonoPronta(env) ? [canalDoDono(env)] : [];
     if (modoDaEntradaAuto(env) !== 'off') {
       // Entrada automática por moderação (plano §13): os canais vêm do REGISTRO (só ativos, com a confirmação e a política vigente), em vez dos vínculos do Discord. Ilegível = só o do dono.
       let doRegistro = [];

@@ -367,6 +367,11 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
     const { youtubeEngine } = await import('../engines/youtube/index.js');
     return youtubeEngine.verificarCanal(String(p?.canalId ?? ''));
   }, { timeoutMs: 25_000 });
+  // A conferência do ID do canal do DONO no YouTube (entrada automática na live dele): existe e é exatamente esse ID? 1 unidade; só o ID, o nome público do canal e o resultado.
+  channel.handle('liveamigos.conferirCanalDoDono', async (p) => {
+    const { conferirCanalPorId } = await import('../handlers/youtubeApiHandler.js');
+    return conferirCanalPorId(String(p?.canalId ?? ''));
+  }, { timeoutMs: 20_000 });
   // A lista dos canais que o monitor de YouTube acompanha (só nome e ID públicos), para o dono registrar um canal da live pelo NOME ("autoriza o canal <nome> na live").
   channel.handle('liveamigos.canaisDoMonitor', async () => {
     const { youtubeRepository } = await import('../database/repositories/youtubeRepo.js');

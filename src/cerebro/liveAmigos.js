@@ -33,6 +33,11 @@ export function registrarLiveAmigos({ channel, logger = console, env = process.e
       if (!channel.isConnected('bot')) return { ok: false, motivo: 'bot-desligado' };
       return channel.request('bot', 'liveamigos.verificarCanal', { canalId }, { timeoutMs: 25_000 });
     },
+    // a conferência do ID do canal do dono no YouTube (a chave da API mora no bot); sem o bot, "sem resposta" e a entrada tenta de novo depois
+    conferirCanalDoDono: async ({ canalId }) => {
+      if (!channel.isConnected('bot')) return { ok: false, motivo: 'bot-desligado' };
+      return channel.request('bot', 'liveamigos.conferirCanalDoDono', { canalId }, { timeoutMs: 20_000 });
+    },
     // "autoriza o canal <nome> na live": a lista de canais do monitor de YouTube mora no bot (social-youtube.db); só nomes e IDs públicos de canal.
     listarCanaisDoMonitor: async () => {
       if (!channel.isConnected('bot')) return null;
