@@ -3,7 +3,7 @@
 // Política: leitura = lab.leitura; editar = lab.editar; proposta = lab.proposta (todas AUTO para o dono, porque só mexem na CÓPIA; as duas que gravam são `modifies`, então
 // o modo somente leitura as nega). Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
 import { audit } from '../audit.js';
-import { criarLaboratorio, labDisponivel, raizDoLab, pastaDasPropostas } from './servico.js';
+import { criarLaboratorio, labDisponivel, chaveDoLab, pastaDasPropostas } from './servico.js';
 import { criarClienteWorker, modoDoLab } from './clienteWorker.js';
 
 const DESC_LAB = 'Roda na Yui (no servidor), na CÓPIA dos projetos do dono (o laboratório): editar aqui NUNCA muda o projeto real. ';
@@ -14,7 +14,7 @@ const servicos = new Map();
 export function laboratorioDoProcesso(env = process.env) {
   // YUI_LAB_MODO=worker: tudo pela fila do worker (conta YuiLab); sem isso, ou com `local`, o serviço local de sempre
   const modo = modoDoLab(env);
-  const chave = `${modo}|${raizDoLab(env)}|${pastaDasPropostas(env)}`;
+  const chave = `${chaveDoLab(env)}|${pastaDasPropostas(env)}`;
   if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env }) : criarLaboratorio({ env }));
   return servicos.get(chave);
 }

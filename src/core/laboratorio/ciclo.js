@@ -4,6 +4,9 @@
 // (chamarModeloComFerramentas e o laço executarLaco), oferece SÓ as ferramentas yui_lab_* (executadas no servidor, pela mesma política) e deixa as propostas na fila do app.
 // Nunca roda comando nem teste: edita só a CÓPIA, e a cópia volta à base ao fim (ou em qualquer erro ou limite, se sobrou mudança sem proposta).
 //
+// Raiz do laboratório: o ciclo NUNCA lê a pasta. A lista de projetos e o manifesto de cada cópia (hash da lista, data, arquivos) vêm do próprio serviço do laboratório (`lab.projetos()` e
+// `lab.copias()`): no modo worker, pela fila; no modo local, do serviço local. Não há segunda rota até a raiz.
+//
 // Parecer da Liz: o ciclo de madrugada fica DESLIGADO por padrão (YUI_LAB_CICLO_HORA=off) até ela aprovar os testes; o "sob pedido" pela DM vale com YUI_LAB=ativo.
 // Orçamento por noite (por projeto, que é um só): propostas, passos (chamadas ao modelo), prazo e tamanho do diff por proposta; estourou = para limpo.
 // Registro: a auditoria leva só CAMINHOS (lidos e editados), nunca conteúdo; o estado fica em <DATABASE_DIR>/lab-ciclo.json.
@@ -17,7 +20,7 @@ import path from 'node:path';
 import { audit } from '../audit.js';
 import { fusoDoDono } from '../fuso.js';
 import {
-  labLigado, labDisponivel, projetosDoLaboratorio, lerManifestoValido, raizDoLab, MAX_DIFF_DO_CICLO_BYTES, AVISO_DE_SEGURANCA, NOME_DE_PROJETO,
+  labLigado, labDisponivel, chaveDoLab, MAX_DIFF_DO_CICLO_BYTES, AVISO_DE_SEGURANCA, NOME_DE_PROJETO,
 } from './servico.js';
 
 export const CICLO_HORA_PADRAO = 'off'; // parecer da Liz: desligado até ela aprovar os testes
@@ -91,9 +94,9 @@ export function criarEstado({ env = process.env } = {}) {
 
 // ───────────────────────── a escolha do projeto ─────────────────────────
 
-/** O hash da lista da cópia (do lab-manifesto.json), ou 'sem-manifesto'. */
-export function hashDaCopia(env, nome) {
-  const m = lerManifestoValido(path.join(raizDoLab(env), nome), nome);
+/** O hash da lista da cópia (do lab-manifesto.json, entregue pelo serviço do laboratório em `lab.copias()`), ou 'sem-manifesto'. */
+export function hashDaCopia(copias, nome) {
+  const m = (Array.isArray(copias) ? copias : []).find((c) => c?.nome === nome);
   return m ? m.hashDaLista : 'sem-manifesto';
 }
 
@@ -192,21 +195,38 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
   const auditar = (evento, dados) => { try { (deps.auditar ?? audit)(evento, CTX_DO_CICLO, dados); } catch { /* a auditoria nunca muda o fluxo */ } };
   const enviar = deps.enviar ?? (async (texto) => (await import('../alerts.js')).sendOwnerMessage(texto));
   let rodando = null; // { projeto, origem, desde }
+  let planejando = false;
+  /** O serviço do laboratório (modo worker: o cliente da fila; modo local: o serviço local). É a ÚNICA porta do ciclo para a raiz. */
+  const labDoCiclo = async () => deps.laboratorio ?? (await import('./ferramentas.js')).laboratorioDoProcesso(env);
 
-  /** O que seria analisado agora (sem rodar). `pedido` = um projeto pedido por nome (vale mesmo sem mudança). */
-  function planejar({ pedido = null } = {}) {
+  /**
+   * O que seria analisado agora (sem rodar). `pedido` = um projeto pedido por nome (vale mesmo sem mudança). `reservar` = já marca o ciclo como rodando (sem brecha entre decidir e reservar).
+   * Assíncrona: a lista de projetos vem do serviço do laboratório (no modo worker, pela fila).
+   */
+  async function planejar({ pedido = null, reservar = false, origem = 'madrugada' } = {}) {
     if (!labDisponivel(env)) return { ok: false, motivo: 'desligado' };
-    const projetos = projetosDoLaboratorio(env);
-    if (!projetos.length) return { ok: false, motivo: 'sem-projeto' };
-    if (rodando) return { ok: false, motivo: 'ocupado', projeto: rodando.projeto };
-    if (pedido) {
-      const nome = String(pedido).trim().toLowerCase();
-      if (!NOME_DE_PROJETO.test(nome) || !projetos.includes(nome)) return { ok: false, motivo: 'projeto-desconhecido', projeto: nome.slice(0, 41), projetos };
-      return { ok: true, projeto: nome };
-    }
-    const hashes = Object.fromEntries(projetos.map((n) => [n, hashDaCopia(env, n)]));
-    const escolhido = escolherProjeto({ projetos, estado: estado.ler(), hashes });
-    return escolhido ? { ok: true, projeto: escolhido } : { ok: false, motivo: 'nada-novo' };
+    if (rodando || planejando) return { ok: false, motivo: 'ocupado', projeto: rodando?.projeto ?? null };
+    planejando = true;
+    try {
+      let projetos; let copias = [];
+      try {
+        const lab = await labDoCiclo();
+        projetos = await lab.projetos();
+        if (!pedido) copias = await lab.copias();
+      } catch { return { ok: false, motivo: 'indisponivel' }; }
+      if (!projetos.length) return { ok: false, motivo: 'sem-projeto' };
+      if (pedido) {
+        const nome = String(pedido).trim().toLowerCase();
+        if (!NOME_DE_PROJETO.test(nome) || !projetos.includes(nome)) return { ok: false, motivo: 'projeto-desconhecido', projeto: nome.slice(0, 41), projetos };
+        if (reservar) rodando = { projeto: nome, origem, desde: Date.now() };
+        return { ok: true, projeto: nome };
+      }
+      const hashes = Object.fromEntries(projetos.map((n) => [n, hashDaCopia(copias, n)]));
+      const escolhido = escolherProjeto({ projetos, estado: estado.ler(), hashes });
+      if (!escolhido) return { ok: false, motivo: 'nada-novo' };
+      if (reservar) rodando = { projeto: escolhido, origem, desde: Date.now() };
+      return { ok: true, projeto: escolhido };
+    } finally { planejando = false; }
   }
 
   /** Roda UM ciclo agora e devolve o resultado (nunca lança; a trava de "um por vez" sempre é solta). */
@@ -215,7 +235,7 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
   }
   async function rodarProtegido({ origem = 'madrugada', pedido = null, plano = null, somenteAnalise = false } = {}) {
     somenteAnalise = somenteAnalise === true;
-    const p = plano ?? planejar({ pedido });
+    const p = plano ?? await planejar({ pedido, reservar: true, origem });
     if (!p.ok) return { ok: false, motivo: p.motivo, projeto: p.projeto ?? null };
     const projeto = p.projeto;
     rodando = { projeto, origem, desde: Date.now() };
@@ -232,7 +252,7 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
     let erro = null;
     let nota = '';
     const permitida = (nome) => (somenteAnalise ? ferramentaDaAnalise(nome) : String(nome).startsWith('yui_lab_'));
-    const lab = deps.laboratorio ?? (await import('./ferramentas.js')).laboratorioDoProcesso(env);
+    const lab = await labDoCiclo();
     try {
       const { chamarModeloComFerramentas, normalizarMensagemDoModelo, REGRA_DO_LABORATORIO } = await import('../desktop/agente.js');
       const { criarFerramentasDoServidor, executarLaco } = await import('../desktop/ferramentasServidor.js');
@@ -301,11 +321,13 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
     try { const r = await lab.restaurarSeSuja(projeto); suja = r.suja; restaurada = r.restaurada; } catch { restaurada = false; }
     const resultado = erro ? 'erro' : 'ok';
     const resumo = { projeto, origem, somenteAnalise, em: agora().toISOString(), resultado, propostas, anotados, nota, limite, erro, passos, resumoPendente: origem === 'madrugada' && !somenteAnalise, copiaRestaurada: restaurada, copiaEstavaSuja: suja };
+    let copiasDoFim = [];
+    try { copiasDoFim = await lab.copias(); } catch { copiasDoFim = []; }
     try {
       estado.atualizar((e) => {
         e.ultimoProjeto = projeto;
         e.projetos = { ...(e.projetos ?? {}) };
-        if (!erro) e.projetos[projeto] = { hash: hashDaCopia(env, projeto), em: resumo.em, resultado: propostas.length ? `${propostas.length} proposta(s)` : 'nada a propor' };
+        if (!erro) e.projetos[projeto] = { hash: hashDaCopia(copiasDoFim, projeto), em: resumo.em, resultado: propostas.length ? `${propostas.length} proposta(s)` : 'nada a propor' };
         e.ultimo = resumo;
       });
     } catch { /* o estado é conveniência: o ciclo já acabou */ }
@@ -321,11 +343,10 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
    * Sob pedido (DM do dono): escolhe o projeto AGORA, devolve na hora e roda em segundo plano; quando termina, manda o resumo na DM.
    * @returns {{ ok: boolean, projeto?: string, motivo?: string, projetos?: string[] }}
    */
-  function iniciarSobPedido({ projeto = null } = {}) { // (sem opção de editar: o pedido da DM é sempre `somenteAnalise`)
-    const plano = planejar({ pedido: projeto });
+  async function iniciarSobPedido({ projeto = null } = {}) { // (sem opção de editar: o pedido da DM é sempre `somenteAnalise`)
+    // reserva já, dentro do planejamento: um segundo pedido logo em seguida vê "ocupado" (o `rodar` leva o plano pronto e solta a trava ao fim)
+    const plano = await planejar({ pedido: projeto, reservar: true, origem: 'pedido' });
     if (!plano.ok) return plano;
-    // reserva já: um segundo pedido logo em seguida vê "ocupado" (o `rodar` leva o plano pronto e solta a trava ao fim)
-    rodando = { projeto: plano.projeto, origem: 'pedido', desde: Date.now() };
     const aoTerminar = (r) => { const t = r?.resumo ?? null; if (t) Promise.resolve().then(() => enviar(t)).catch(() => {}); };
     void Promise.resolve().then(() => rodar({ origem: 'pedido', plano, somenteAnalise: true })) // pela DM: SEMPRE só leitura, nunca edita
       .then(aoTerminar).catch(() => {});
@@ -349,16 +370,17 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
   /** Cópia nova no laboratório (o script do PC manda o resumo das exclusões no lab-manifesto.json): avisa o dono uma vez por cópia. */
   async function avisarCopiasNovas() {
     if (!labDisponivel(env)) return { avisadas: 0 };
+    let copias;
+    try { copias = await (await labDoCiclo()).copias(); } catch { return { avisadas: 0 }; }
     const e = estado.ler();
     const avisadas = { ...(e.avisadas ?? {}) };
     let n = 0;
-    for (const nome of projetosDoLaboratorio(env)) {
-      const m = lerManifestoValido(path.join(raizDoLab(env), nome), nome);
-      if (!m || !m.data || avisadas[nome] === m.data) continue;
+    for (const m of copias) {
+      const nome = m.nome;
+      if (!m.data || avisadas[nome] === m.data) continue;
       if (n >= 5) break;
-      const fora = Number.isFinite(Number(m.foraTotal)) ? Number(m.foraTotal) : (Number(m.excluidosPorRegra?.total) || 0) + (Number(m.excluidosPorSegredo) || 0);
       let ok = false;
-      try { ok = (await enviar(`Laboratório atualizado: ${Number(m.arquivosCopiados) || 0} arquivos de ${nome}; ${fora} ficaram de fora por segurança (veja o relatório).`)) !== false; } catch { ok = false; }
+      try { ok = (await enviar(`Laboratório atualizado: ${Number(m.arquivosCopiados) || 0} arquivos de ${nome}; ${Number(m.foraTotal) || 0} ficaram de fora por segurança (veja o relatório).`)) !== false; } catch { ok = false; }
       if (!ok) break;
       avisadas[nome] = m.data;
       n += 1;
@@ -373,7 +395,7 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
 /** Um ciclo por processo (a trava de "um por vez" precisa ser a mesma entre os pedidos e o agendador). */
 const ciclos = new Map();
 export function cicloDoProcesso(env = process.env) {
-  const chave = `${raizDoLab(env)}|${arquivoDoEstado(env)}`;
+  const chave = `${chaveDoLab(env)}|${arquivoDoEstado(env)}`;
   if (!ciclos.has(chave)) {
     ciclos.set(chave, criarCiclo({
       env,

@@ -78,8 +78,15 @@ const MAX_TEXTO_DA_RESPOSTA = 200_000;
 export function conferirResultado(op, r) {
   const chaves = (esperadas) => (ehObjetoSimples(r) && Object.keys(r).length === esperadas.length && esperadas.every((k) => Object.hasOwn(r, k))) ? null : 'forma do resultado inesperada';
   switch (op) {
-    case 'projetos':
-      return chaves(['nomes']) ?? (Array.isArray(r.nomes) && r.nomes.length <= 500 && r.nomes.every((n) => typeof n === 'string' && RE_NOME_DE_PROJETO.test(n)) ? null : 'nomes inválidos');
+    case 'projetos': {
+      const c = chaves(['nomes', 'copias']);
+      if (c) return c;
+      if (!Array.isArray(r.nomes) || r.nomes.length > 500 || !r.nomes.every((n) => typeof n === 'string' && RE_NOME_DE_PROJETO.test(n))) return 'nomes inválidos';
+      const inteiro = (v) => Number.isInteger(v) && v >= 0 && v <= 1_000_000_000;
+      const copiaOk = (x) => ehObjetoSimples(x) && Object.keys(x).length === 5 && ['nome', 'hashDaLista', 'data', 'arquivosCopiados', 'foraTotal'].every((k) => Object.hasOwn(x, k))
+        && typeof x.nome === 'string' && RE_NOME_DE_PROJETO.test(x.nome) && r.nomes.includes(x.nome) && ehHash(x.hashDaLista) && x.hashDaLista !== '' && ehTexto(x.data, 40) && inteiro(x.arquivosCopiados) && inteiro(x.foraTotal);
+      return Array.isArray(r.copias) && r.copias.length <= 500 && r.copias.every(copiaOk) ? null : 'copias inválidas';
+    }
     case 'listar': case 'ler': case 'buscar':
       return chaves(['texto']) ?? (ehTexto(r.texto, MAX_TEXTO_DA_RESPOSTA) ? null : 'texto inválido');
     case 'editar':

@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { gitDoLaboratorio, configDaCopiaSegura } from './gitTravado.js';
 import { ocultarSegredos } from '../desktop/segredos.js';
 import { ehNomeSensivel } from './exclusoes.js';
+import { modoDoLab, motivoDoWorkerIndisponivel } from './modo.js';
 
 export const RAIZ_PADRAO = 'C:\\YuiLab\\projetos';
 export const NOME_DE_PROJETO = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -51,8 +52,19 @@ export const labLigado = (env = process.env) => String(env?.YUI_LAB ?? 'off').tr
 /** A raiz do laboratório: YUI_LAB_RAIZ ou C:\YuiLab\projetos. */
 export const raizDoLab = (env = process.env) => String(env?.YUI_LAB_RAIZ ?? '').trim() || RAIZ_PADRAO;
 const ehPasta = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-/** Ligado, com a pasta da raiz presente E segura (fora da pasta da Yui viva); senão as ferramentas nem aparecem. */
-export const labDisponivel = (env = process.env) => labLigado(env) && ehPasta(raizDoLab(env)) && motivoDaRaizInsegura(env) === null;
+/**
+ * Ligado E utilizável; senão as ferramentas nem aparecem. Modo `local`: com a pasta da raiz presente e segura (fora da pasta da Yui viva). Modo `worker`: SÓ a configuração, o segredo e a
+ * fila válidos (a raiz do laboratório NÃO é lida pelo YuiBot). Modo desconhecido = indisponível.
+ */
+export function labDisponivel(env = process.env) {
+  if (!labLigado(env)) return false;
+  const modo = modoDoLab(env);
+  if (modo === 'worker') return motivoDoWorkerIndisponivel(env) === null;
+  if (modo === 'local') return ehPasta(raizDoLab(env)) && motivoDaRaizInsegura(env) === null;
+  return false;
+}
+/** Uma identidade em TEXTO do laboratório do processo (a chave dos serviços e do ciclo). Nunca lê a raiz: no modo worker nem a menciona. */
+export const chaveDoLab = (env = process.env) => (modoDoLab(env) === 'worker' ? `worker|${String(env?.YUI_LAB_WORKER_CONFIG ?? '').trim()}` : `${modoDoLab(env)}|${raizDoLab(env)}`);
 /** A pasta das propostas: <DATABASE_DIR>/lab-propostas. */
 export const pastaDasPropostas = (env = process.env) => path.join(env?.DATABASE_DIR || path.join(process.cwd(), 'database'), 'lab-propostas');
 
@@ -140,6 +152,24 @@ export function projetosDoLaboratorio(env = process.env) {
     if (projetoCadastrado(env, e.name, path.join(raizReal, e.name))) out.push(e.name);
   }
   return out.sort();
+}
+
+/**
+ * As cópias cadastradas com o que o ciclo precisa do lab-manifesto.json: [{ nome, hashDaLista, data, arquivosCopiados, foraTotal }]. SÓ quem tem acesso à raiz chama
+ * (o serviço local e o worker); o YuiBot em modo worker recebe isto pela fila.
+ */
+export function copiasDoLaboratorio(env = process.env) {
+  const out = [];
+  for (const nome of projetosDoLaboratorio(env)) {
+    let base;
+    try { base = baseDoProjeto(env, nome); } catch { continue; }
+    const m = lerManifestoValido(base, nome);
+    if (!m) continue;
+    const inteiro = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), 1_000_000_000) : 0; };
+    const fora = Number.isFinite(Number(m.foraTotal)) ? inteiro(m.foraTotal) : inteiro((Number(m.excluidosPorRegra?.total) || 0) + (Number(m.excluidosPorSegredo) || 0));
+    out.push({ nome, hashDaLista: m.hashDaLista, data: typeof m.data === 'string' ? m.data.slice(0, 40) : '', arquivosCopiados: inteiro(m.arquivosCopiados), foraTotal: fora });
+  }
+  return out;
 }
 
 /** lab-manifesto.json e qualquer lab-*.json (configuração do próprio laboratório): nunca escritos pelas ferramentas. */
@@ -678,5 +708,9 @@ export function criarLaboratorio({ env = process.env, propostas = null, agora = 
     return pendencias.anotar({ projeto, titulo, detalhe });
   }
 
-  return { listar, ler, buscar, editar, proposta, prepararProposta, voltarABase, restaurarSeSuja, anotar, pendencias, propostas: lojaDePropostas };
+  /** Os nomes dos projetos cadastrados (o ciclo e a pré-rota da DM usam; no modo worker o mesmo vem pela fila). */
+  async function projetos() { return projetosDoLaboratorio(env); }
+  /** As cópias com hash da lista, data, arquivos copiados e o que ficou de fora. */
+  async function copias() { return copiasDoLaboratorio(env); }
+  return { listar, ler, buscar, editar, proposta, prepararProposta, voltarABase, restaurarSeSuja, anotar, pendencias, propostas: lojaDePropostas, projetos, copias };
 }

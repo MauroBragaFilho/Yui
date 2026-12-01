@@ -17,7 +17,8 @@ import * as F from './fila.js';
 import {
   conferirLimiteDePropostas, criarPendencias, criarPropostas, NOME_DE_PROJETO, registrarProposta, validarCamposDaProposta,
 } from './servico.js';
-import { lerConfiguracao, pastasDaFila } from './worker.js';
+import { modoDoLab } from './modo.js';
+import { lerConfiguracao, pastasDaFila } from './workerConfig.js';
 
 export const MENSAGEM_INDISPONIVEL = 'O laboratório está indisponível no momento.';
 export const MENSAGEM_INCERTA = 'Resultado incerto: a operação não foi repetida automaticamente. Consulte o estado do laboratório.';
@@ -25,8 +26,8 @@ export const PRAZO_PADRAO_MS = 60_000;
 const FOLGA_DE_LIMPEZA_MS = 30_000;
 const falha = (m) => Object.assign(new Error(m), { expor: true });
 
-/** YUI_LAB_MODO: `worker` liga o cliente; qualquer outro valor (ou nenhum) é o modo local. */
-export const modoDoLab = (env = process.env) => (String(env?.YUI_LAB_MODO ?? 'local').trim().toLowerCase() === 'worker' ? 'worker' : 'local');
+/** YUI_LAB_MODO (definido em modo.js e reexportado aqui): `worker` liga o cliente. */
+export { modoDoLab };
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -211,13 +212,17 @@ export function criarClienteWorker({ env = process.env, config = null, propostas
     if (!r.nomes.includes(projeto)) throw falha('Projeto não encontrado no laboratório.');
     return pendencias.anotar({ projeto, titulo, detalhe });
   }
+  /** Os nomes dos projetos do laboratório, lidos PELO WORKER (o YuiBot não lê a raiz). */
+  async function projetos() { return (await chamar('projetos', {})).nomes; }
+  /** As cópias (nome, hash da lista, data, arquivos copiados e o que ficou de fora), lidas pelo worker. */
+  async function copias() { return (await chamar('projetos', {})).copias; }
   /** O estado do worker (interrompidas, git e ACL) mais o que o YuiBot registrou como interrompido. */
   async function estado() {
     const r = await chamar('estado', {});
     return { ...r, interrompidasNoYuiBot: interrompidas() };
   }
 
-  return { listar, ler, buscar, editar, proposta, restaurarSeSuja, anotar, estado, interrompidas, pendencias, propostas: lojaDePropostas, modo: 'worker' };
+  return { listar, ler, buscar, editar, proposta, restaurarSeSuja, anotar, projetos, copias, estado, interrompidas, pendencias, propostas: lojaDePropostas, modo: 'worker' };
 }
 
 /** Só para o teste: um segredo de 32 bytes em hexadecimal. */

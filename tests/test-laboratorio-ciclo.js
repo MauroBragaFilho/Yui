@@ -187,10 +187,10 @@ await test('com projetos de verdade: o ciclo gira alfa, beta, gama, depois "nada
   assert.equal(de.projeto, 'beta');
   fs.writeFileSync(man, original);
   // sob pedido, por nome: vale mesmo sem mudança
-  const pedido = m.ciclo.planejar({ pedido: 'alfa' });
+  const pedido = await m.ciclo.planejar({ pedido: 'alfa' });
   assert.deepEqual(pedido, { ok: true, projeto: 'alfa' });
-  assert.equal(m.ciclo.planejar({ pedido: 'nao-existe' }).motivo, 'projeto-desconhecido');
-  assert.equal(m.ciclo.planejar({ pedido: '../etc' }).motivo, 'projeto-desconhecido');
+  assert.equal((await m.ciclo.planejar({ pedido: 'nao-existe' })).motivo, 'projeto-desconhecido');
+  assert.equal((await m.ciclo.planejar({ pedido: '../etc' })).motivo, 'projeto-desconhecido');
 });
 
 section('orçamento: propostas, passos, prazo e tamanho, com modelo falso que tenta passar dos limites');
@@ -387,28 +387,28 @@ await test('pedeAnaliseDoLab: reconhece os pedidos certos (com e sem projeto) e 
   assert.equal(D.pedeAnaliseDoLab(42), null);
 });
 
-await test('rotearAnaliseDoLab: só o dono e só com YUI_LAB=ativo; responde na hora; avisa quando já está rodando; erro não cai na IA', () => {
+await test('rotearAnaliseDoLab: só o dono e só com YUI_LAB=ativo; responde na hora; avisa quando já está rodando; erro não cai na IA', async () => {
   const chamadas = [];
   const falso = (r) => ({ iniciarSobPedido: (p) => { chamadas.push(p); return r; } });
   const env = { YUI_LAB: 'ativo' };
-  const ok = D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'yui' }) });
+  const ok = await D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'yui' }) });
   assert.equal(chamadas[0].somenteAnalise, true, 'a DM SEMPRE dispara o modo somente análise');
   assert.equal(ok.handled, true); assert.equal(ok.kind, 'lab.analise'); assert.equal(ok.text, 'Comecei a análise (só leitura) de yui no laboratório. Te aviso quando terminar.');
   assert.deepEqual(chamadas[0], { projeto: null, somenteAnalise: true });
-  D.rotearAnaliseDoLab({ text: 'analisa o beta no laboratório', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'beta' }) });
+  await D.rotearAnaliseDoLab({ text: 'analisa o beta no laboratório', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'beta' }) });
   assert.deepEqual(chamadas[1], { projeto: 'beta', somenteAnalise: true });
-  const ocupado = D.rotearAnaliseDoLab({ text: 'roda o laboratório agora', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'ocupado', projeto: 'yui' }) });
+  const ocupado = await D.rotearAnaliseDoLab({ text: 'roda o laboratório agora', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'ocupado', projeto: 'yui' }) });
   assert.equal(ocupado.text, 'Já tem uma análise do laboratório rodando (yui). Te aviso quando terminar.');
-  assert.match(D.rotearAnaliseDoLab({ text: 'roda o laboratório', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'nada-novo' }) }).text, /Nenhum projeto do laboratório mudou/);
-  assert.match(D.rotearAnaliseDoLab({ text: 'analisa o xis no laboratório', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'projeto-desconhecido', projeto: 'xis', projetos: ['a', 'b'] }) }).text, /Não achei o projeto xis no laboratório\. Projetos: a, b\./);
+  assert.match((await D.rotearAnaliseDoLab({ text: 'roda o laboratório', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'nada-novo' }) })).text, /Nenhum projeto do laboratório mudou/);
+  assert.match((await D.rotearAnaliseDoLab({ text: 'analisa o xis no laboratório', isOwner: true }, { env, ciclo: falso({ ok: false, motivo: 'projeto-desconhecido', projeto: 'xis', projetos: ['a', 'b'] }) })).text, /Não achei o projeto xis no laboratório\. Projetos: a, b\./);
   const n = chamadas.length;
-  assert.equal(D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: false }, { env, ciclo: falso({ ok: true, projeto: 'x' }) }).handled, false);
-  assert.equal(D.rotearAnaliseDoLab({ text: 'analisa o laboratório' }, { env, ciclo: falso({ ok: true, projeto: 'x' }) }).handled, false);
-  assert.equal(D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env: { YUI_LAB: 'off' }, ciclo: falso({ ok: true, projeto: 'x' }) }).handled, false);
-  assert.equal(D.rotearAnaliseDoLab({ text: 'bom dia', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'x' }) }).handled, false);
-  assert.equal(D.rotearAnaliseDoLab({ text: 'analisa o laboratório de química', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'x' }) }).handled, false);
+  assert.equal((await D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: false }, { env, ciclo: falso({ ok: true, projeto: 'x' }) })).handled, false);
+  assert.equal((await D.rotearAnaliseDoLab({ text: 'analisa o laboratório' }, { env, ciclo: falso({ ok: true, projeto: 'x' }) })).handled, false);
+  assert.equal((await D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env: { YUI_LAB: 'off' }, ciclo: falso({ ok: true, projeto: 'x' }) })).handled, false);
+  assert.equal((await D.rotearAnaliseDoLab({ text: 'bom dia', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'x' }) })).handled, false);
+  assert.equal((await D.rotearAnaliseDoLab({ text: 'analisa o laboratório de química', isOwner: true }, { env, ciclo: falso({ ok: true, projeto: 'x' }) })).handled, false);
   assert.equal(chamadas.length, n, 'nenhum dos casos ignorados chegou ao ciclo');
-  const quebrado = D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env, ciclo: { iniciarSobPedido: () => { throw new Error('disco'); } } });
+  const quebrado = await D.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env, ciclo: { iniciarSobPedido: () => { throw new Error('disco'); } } });
   assert.equal(quebrado.handled, true); assert.match(quebrado.text, /Não consegui começar/);
 });
 
@@ -416,10 +416,10 @@ await test('iniciarSobPedido de verdade: responde na hora, roda em segundo plano
   let liberar;
   const portao = new Promise((r) => { liberar = r; });
   const m = montar({ roteiro: async (i) => { if (i === 0) await portao; return textoDe('analisei'); } });
-  const r1 = m.ciclo.iniciarSobPedido({ projeto: 'gama' });
+  const r1 = await m.ciclo.iniciarSobPedido({ projeto: 'gama' });
   assert.deepEqual(r1, { ok: true, projeto: 'gama' });
   assert.equal(m.ciclo.estaRodando(), true);
-  const r2 = m.ciclo.iniciarSobPedido({ projeto: 'alfa' });
+  const r2 = await m.ciclo.iniciarSobPedido({ projeto: 'alfa' });
   assert.equal(r2.ok, false); assert.equal(r2.motivo, 'ocupado'); assert.equal(r2.projeto, 'gama');
   assert.deepEqual(m.dms, [], 'ainda rodando: sem resumo');
   liberar();
@@ -427,7 +427,7 @@ await test('iniciarSobPedido de verdade: responde na hora, roda em segundo plano
   assert.equal(m.dms.length, 1); assert.match(m.dms[0], /^Análise do laboratório \(só leitura\): gama: 0 achados anotados\. Relatório: analisei$/);
   for (let k = 0; k < 50 && m.ciclo.estaRodando(); k += 1) await new Promise((r) => setTimeout(r, 10));
   assert.equal(m.ciclo.estaRodando(), false);
-  assert.equal(m.ciclo.iniciarSobPedido({ projeto: 'alfa' }).ok, true, 'liberou para o próximo');
+  assert.equal((await m.ciclo.iniciarSobPedido({ projeto: 'alfa' })).ok, true, 'liberou para o próximo');
   for (let k = 0; k < 100 && m.ciclo.estaRodando(); k += 1) await new Promise((r) => setTimeout(r, 20));
 });
 
@@ -440,14 +440,14 @@ await test('a pré-rota da DM dispara SEMPRE somenteAnalise (também com projeto
   const env = { YUI_LAB: 'ativo' };
   for (const frase of ['analisa o laboratório', 'analisa o beta no laboratório', 'roda o laboratório agora', 'faz uma análise no lab']) {
     const chamadas = [];
-    const r = D.rotearAnaliseDoLab({ text: frase, isOwner: true }, { env, ciclo: { iniciarSobPedido: (p) => { chamadas.push(p); return { ok: true, projeto: p.projeto ?? 'x' }; } } });
+    const r = await D.rotearAnaliseDoLab({ text: frase, isOwner: true }, { env, ciclo: { iniciarSobPedido: (p) => { chamadas.push(p); return { ok: true, projeto: p.projeto ?? 'x' }; } } });
     assert.equal(r.handled, true, frase); assert.equal(chamadas.length, 1); assert.equal(chamadas[0].somenteAnalise, true, frase);
     assert.match(r.text, /só leitura/);
   }
   // o ciclo de verdade: mesmo SEM a opção, o pedido da DM é somenteAnalise (iniciarSobPedido não aceita desligar)
   const m = montar({ roteiro: (i) => (i === 0 ? chamadaDe('yui_lab_editar', { projeto: 'alfa', caminho: 'src/a.js', old_string: 'v1 = 1;', new_string: 'v1 = 99;' }) : textoDe('relatório')) });
   const antes = lerA();
-  const r = m.ciclo.iniciarSobPedido({ projeto: 'alfa', somenteAnalise: false });
+  const r = await m.ciclo.iniciarSobPedido({ projeto: 'alfa', somenteAnalise: false });
   assert.equal(r.ok, true);
   for (let k = 0; k < 150 && !m.dms.length; k += 1) await new Promise((x) => setTimeout(x, 20));
   assert.equal(m.dms.length, 1);

@@ -107,6 +107,34 @@ Limite que continua existindo (e é dito aqui de propósito): entre o `rev-parse
 Testes (`tests/test-laboratorio-worker-seguranca.js`, grupo [8b]; todos usam o git do PC copiado para uma pasta temporária e um repositório "de fora" cujo retrato SHA-256 é conferido antes e depois):
 - (a) `.git` normal funciona; (b) `.git` como arquivo `gitdir:` com caminho absoluto e relativo para fora: indisponível em `status`, `add`, `reset --hard` e `clean`; (c) `.git` como junção: indisponível, e o `rev-parse` do git sozinho também mostra que o diretório é outro (segunda camada); (d) `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` e `GIT_OBJECT_DIRECTORY` herdados no ambiente do processo não têm efeito, `core.worktree` para fora no config e `commondir` para fora são recusados; (e) comparação de caminhos (barras, maiúsculas, `..`, relativo, linha a mais ou a menos, pasta irmã) e raiz de configuração em formas absolutas equivalentes funciona, relativa é recusada; (f) `.git` trocado por junção entre a conferência e o git (antes do `rev-parse`): nenhum comando roda, o laboratório fica indisponível e o repositório de fora não muda nem um byte; troca depois do `rev-parse`: detectada pela conferência de depois.
 
+### Ajuste 2: o ciclo (L3) e o resto do YuiBot não têm segunda rota até a raiz
+
+No modo worker, TODA leitura da raiz do laboratório passa pelo worker. Os pontos do YuiBot que tocavam a raiz (`raizDoLab`, `YUI_LAB_RAIZ`, `projetosDoLaboratorio`, `lerManifestoValido`) e como ficaram:
+
+| Ponto | Antes | Agora |
+|---|---|---|
+| `ciclo.js` `planejar` (e a pré-rota da DM) | `projetosDoLaboratorio(env)` lia a pasta | `await lab.projetos()`: no modo worker é o cliente, pela fila; assíncrono (`iniciarSobPedido` e `rotearAnaliseDoLab` também; a reserva "rodando" acontece dentro do planejamento, sem brecha) |
+| `ciclo.js` `hashDaCopia` (escolha do projeto e estado) | `lerManifestoValido(raiz/nome)` | usa `lab.copias()` (hash da lista vindo do worker) |
+| `ciclo.js` `avisarCopiasNovas` | lia o `lab-manifesto.json` de cada cópia | usa `lab.copias()` (nome, hash, data, arquivos copiados, o que ficou de fora) |
+| `ciclo.js` `cicloDoProcesso` (chave do ciclo) | `raizDoLab(env)` | `chaveDoLab(env)`: só texto, no modo worker nem menciona a raiz |
+| `ferramentas.js` (chave do serviço) | `raizDoLab(env)` | `chaveDoLab(env)` |
+| `servico.js` `labDisponivel` | `statSync` da raiz e `realpath` | no modo worker só a configuração, o segredo e as 3 pastas da fila (`modo.js`); a raiz só é olhada no modo `local` |
+| `discord.js` | só `labLigado` e o ciclo | sem leitura própria; `rotearAnaliseDoLab` ficou `async` (`llmHandler` já usa `.then`) |
+| `src/core/desktop/rotas.js` (propostas) | só `labLigado` e o armazenamento das propostas (database) | sem mudança: nunca leu a raiz |
+| `aplicar` (`criarPropostas.aplicar`) | só o armazenamento (database): o dono aplica no PC | sem mudança: nunca leu a raiz |
+| `github.js` | `labDisponivel` | sem leitura própria; herda a nova `labDisponivel` |
+| `servico.js` serviço local (`criarLaboratorio`) | lê a raiz | continua assim, mas só é usado no modo `local`; ganhou `projetos()` e `copias()` (a mesma interface do cliente) |
+| `worker.js` | `projetos` devolvia só os nomes | a operação `projetos` devolve `{ nomes, copias }` (`copias` = hash da lista, data, arquivos copiados, fora por segurança, tudo conferido por esquema em `fila.js`) |
+
+Também: a configuração do worker saiu de `worker.js` para `workerConfig.js` (reexportada), para o YuiBot checar "o modo worker está inteiro?" sem importar o git nem o serviço de arquivos. Quem fala com um worker antigo (que só devolvia `{ nomes }`) recebe "resposta inválida" e fica indisponível: atualizar os dois lados juntos.
+
+Testes (`tests/test-laboratorio-worker-seguranca.js`, grupo [2c]):
+- varredura do fonte de `src/`: só `servico.js` e `worker.js` mencionam a raiz, os projetos cadastrados e o manifesto (padrão `raizDoLab|YUI_LAB_RAIZ|YUI_LAB_PROJETOS|projetosDoLaboratorio|lerManifestoValido|baseDoProjeto|copiasDoLaboratorio|RAIZ_PADRAO|motivoDaRaizInsegura|resolverCaminho`); o ciclo usa `lab.projetos()` e `lab.copias()`; o cliente não importa o worker;
+- o esquema do resultado `projetos` recusa cópia malformada;
+- worker em OUTRO processo com ACL real e `YUI_LAB_RAIZ` do YuiBot apontando para uma pasta que NÃO existe: `planejar`, `rodar` (o modelo lista e lê pelo cliente), `iniciarSobPedido`, `avisarCopiasNovas` ("Laboratório atualizado: 4 arquivos de ciclo2; 0 ficaram de fora") e as ferramentas `yui_lab_listar`/`yui_lab_ler` funcionam só pelo cliente. Um espião no `fs` do YuiBot registrou ZERO acessos a caminhos dentro da raiz real do laboratório (com um acesso de controle provando que o espião funciona);
+- worker parado e `YUI_LAB_RAIZ` apontando para a raiz de verdade: o ciclo fica indisponível (`motivo: indisponivel`), não lê a pasta por conta própria.
+Nos testes do ciclo (`tests/test-laboratorio-ciclo.js`), `planejar`, `iniciarSobPedido` e `rotearAnaliseDoLab` ganharam `await`.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.

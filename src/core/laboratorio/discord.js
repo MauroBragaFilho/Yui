@@ -97,6 +97,7 @@ export function textoDaAnalise(r) {
   if (r.motivo === 'nada-novo') return 'Nenhum projeto do laboratório mudou desde a última análise. Diga qual projeto quer, por exemplo: "analisa o yui no laboratório".';
   if (r.motivo === 'sem-projeto') return 'O laboratório está vazio: nenhuma cópia de projeto foi enviada ainda.';
   if (r.motivo === 'projeto-desconhecido') return `Não achei o projeto ${r.projeto} no laboratório.${r.projetos?.length ? ` Projetos: ${r.projetos.join(', ')}.` : ''}`;
+  if (r.motivo === 'indisponivel') return 'O laboratório está indisponível no momento.';
   return 'Não consegui começar a análise do laboratório agora.';
 }
 
@@ -106,14 +107,14 @@ export function textoDaAnalise(r) {
  * @param {{ env?: object, ciclo?: { iniciarSobPedido: Function } }} [o]  (testes) ciclo
  * @returns {{ handled: boolean, text?: string, kind?: string }}
  */
-export function rotearAnaliseDoLab({ text, isOwner } = {}, { env = process.env, ciclo = null } = {}) {
+export async function rotearAnaliseDoLab({ text, isOwner } = {}, { env = process.env, ciclo = null } = {}) {
   let casou = false;
   try {
     if (isOwner !== true || !labLigado(env)) return { handled: false };
     const pedido = pedeAnaliseDoLab(text);
     if (!pedido) return { handled: false };
     casou = true;
-    const r = (ciclo ?? cicloDoProcesso(env)).iniciarSobPedido({ projeto: pedido.projeto, somenteAnalise: true });
+    const r = await (ciclo ?? cicloDoProcesso(env)).iniciarSobPedido({ projeto: pedido.projeto, somenteAnalise: true });
     return { handled: true, text: textoDaAnalise(r), kind: 'lab.analise' };
   } catch {
     return casou ? { handled: true, text: 'Não consegui começar a análise do laboratório agora.', kind: 'lab.analise' } : { handled: false };

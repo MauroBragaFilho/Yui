@@ -38,6 +38,8 @@ const AC = await imp('src/core/laboratorio/acl.js');
 const W = await imp('src/core/laboratorio/worker.js');
 const C = await imp('src/core/laboratorio/clienteWorker.js');
 const GT = await imp('src/core/laboratorio/gitTravado.js');
+const FT = await imp('src/core/laboratorio/ferramentas.js');
+const L = await imp('src/core/laboratorio/servico.js');
 
 const ambientes = [];
 const novoAmbiente = (o) => { const a = montarAmbiente(o); ambientes.push(a); return a; };
@@ -627,6 +629,128 @@ section('[8b] o git NUNCA resolve o diretório administrativo para fora da cópi
   w.parar();
 }
 
+// ════════════════════════ [2c] o ciclo e as rotas, em modo worker, sem segunda rota até a raiz ═══════════════════
+section('[2c] modo worker: TODA leitura da raiz passa pelo worker (o YuiBot não lê a pasta do laboratório)');
+{
+  await test('[2c] varredura do fonte: só servico.js (serviço local) e worker.js tocam a raiz, os projetos cadastrados e o manifesto; ciclo, discord, ferramentas, github, cliente, rotas e o resto não', () => {
+    const PADRAO = /raizDoLab|YUI_LAB_RAIZ|YUI_LAB_PROJETOS|projetosDoLaboratorio|lerManifestoValido|baseDoProjeto|copiasDoLaboratorio|RAIZ_PADRAO|motivoDaRaizInsegura|resolverCaminho/;
+    const achados = [];
+    const andar = (dir) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) { andar(p); continue; }
+        if (!/\.(js|mjs)$/.test(e.name)) continue;
+        if (PADRAO.test(fs.readFileSync(p, 'utf8'))) achados.push(path.relative(repoRoot, p).split(path.sep).join('/'));
+      }
+    };
+    andar(path.join(repoRoot, 'src'));
+    assert.deepEqual(achados.sort(), ['src/core/laboratorio/servico.js', 'src/core/laboratorio/worker.js'], 'quem toca a raiz');
+    // o ciclo só fala com `lab.projetos()` e `lab.copias()`
+    const ciclo = fs.readFileSync(path.join(repoRoot, 'src', 'core', 'laboratorio', 'ciclo.js'), 'utf8');
+    assert.match(ciclo, /lab\.projetos\(\)/); assert.match(ciclo, /lab\.copias\(\)/);
+    // o YuiBot em modo worker também não importa o serviço local nem o worker: o cliente só usa o que NÃO toca a raiz
+    const cliente = fs.readFileSync(path.join(repoRoot, 'src', 'core', 'laboratorio', 'clienteWorker.js'), 'utf8');
+    assert.ok(!/from '\.\/worker\.js'/.test(cliente), 'o cliente não importa o worker');
+  });
+
+  await test('[2c] o resultado "projetos" da fila é conferido por inteiro: cópias fora do formato (hash curto, nome que não está em nomes, chave a mais, número negativo) = resposta inválida', () => {
+    const ok = { nomes: ['demo'], copias: [{ nome: 'demo', hashDaLista: 'a'.repeat(64), data: '2026-12-01T12:00:00Z', arquivosCopiados: 4, foraTotal: 0 }] };
+    assert.equal(F.conferirResultado('projetos', ok), null);
+    assert.equal(F.conferirResultado('projetos', { nomes: [], copias: [] }), null);
+    const ruim = (copia) => F.conferirResultado('projetos', { nomes: ['demo'], copias: [{ ...ok.copias[0], ...copia }] });
+    assert.match(ruim({ hashDaLista: 'abc' }), /copias inválidas/); assert.match(ruim({ nome: 'outro' }), /copias inválidas/);
+    assert.match(ruim({ arquivosCopiados: -1 }), /copias inválidas/); assert.match(ruim({ foraTotal: 1.5 }), /copias inválidas/); assert.match(ruim({ extra: 1 }), /copias inválidas/);
+    assert.match(ruim({ data: 'x'.repeat(41) }), /copias inválidas/); assert.match(ruim({ nome: '../x' }), /copias inválidas/);
+    assert.match(F.conferirResultado('projetos', { nomes: ['demo'] }), /forma do resultado/, 'sem "copias" não vale');
+    assert.match(F.conferirResultado('projetos', { nomes: ['demo'], copias: 'x' }), /copias inválidas/);
+    assert.match(F.conferirResultado('projetos', { nomes: ['demo'], copias: [], mais: 1 }), /forma do resultado/);
+  });
+
+  await test('[2c] o ciclo (planejar, rodar, sob pedido, aviso de cópia nova), as ferramentas yui_lab_* e a disponibilidade, com o worker em OUTRO processo e a raiz do YuiBot inexistente: só pelo cliente, e nenhum acesso do YuiBot à pasta do laboratório', async () => {
+    if (!temIcacls) { pular('[2c] ciclo em modo worker com ACL real', 'icacls.exe não existe nesta máquina'); return; }
+    const CIC = await imp('src/core/laboratorio/ciclo.js');
+    const eu = sidDoUsuarioAtual();
+    const amb = novoAmbiente({ projetos: ['ciclo2'], sids: { sistema: eu, administradores: 'S-1-5-32-544', worker: 'S-1-5-32-545' } });
+    ic(amb.pedidos, '/inheritance:r'); ic(amb.respostas, '/inheritance:r');
+    ic(amb.pedidos, '/grant:r', `*${eu}:(OI)(CI)F`, '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', '*S-1-5-32-545:(OI)(CI)RX');
+    ic(amb.respostas, '/grant:r', `*${eu}:(OI)(CI)RX`, '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', '*S-1-5-32-545:(OI)(CI)M');
+    restauracoes.push(() => { for (const p of [amb.pedidos, amb.respostas]) { try { ic(p, '/grant', `*${eu}:(OI)(CI)F`); } catch { /* inofensivo */ } } });
+    const envFilho = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !k.startsWith('YUI_')));
+    const filho = fork(path.join(repoRoot, 'src', 'laboratorio-worker.js'), ['--config', amb.configArq], { cwd: amb.fora, env: envFilho, execArgv: ['--max-old-space-size=96'], silent: true });
+    let saida = '';
+    filho.stdout.on('data', (d) => { saida += d; }); filho.stderr.on('data', (d) => { saida += d; });
+    // o fs que o YuiBot usa: conta (e guarda) qualquer acesso a um caminho dentro da raiz REAL do laboratório
+    const raizMin = amb.raiz.toLowerCase().replace(/\\/g, '/');
+    const acessos = [];
+    const originais = {};
+    const METODOS = ['readFileSync', 'readdirSync', 'statSync', 'lstatSync', 'existsSync', 'openSync', 'opendirSync', 'accessSync', 'readlinkSync', 'writeFileSync', 'appendFileSync', 'mkdirSync', 'renameSync', 'unlinkSync', 'rmSync', 'copyFileSync'];
+    const ligarEspiao = () => {
+      for (const m of METODOS) {
+        originais[m] = fs[m];
+        fs[m] = function espiao(...a) { const p = a[0]; if (typeof p === 'string' && p.toLowerCase().replace(/\\/g, '/').includes(raizMin)) acessos.push(`${m} ${p}`); return originais[m].apply(this, a); };
+      }
+      originais.realpathSync = fs.realpathSync; originais.native = fs.realpathSync.native;
+      fs.realpathSync = Object.assign(function espiaoReal(...a) { const p = a[0]; if (typeof p === 'string' && p.toLowerCase().replace(/\\/g, '/').includes(raizMin)) acessos.push(`realpathSync ${p}`); return originais.realpathSync.apply(this, a); }, { native: function espiaoNativo(...a) { const p = a[0]; if (typeof p === 'string' && p.toLowerCase().replace(/\\/g, '/').includes(raizMin)) acessos.push(`realpathSync.native ${p}`); return originais.native.apply(this, a); } });
+    };
+    const desligarEspiao = () => { for (const m of METODOS) if (originais[m]) fs[m] = originais[m]; if (originais.realpathSync) fs.realpathSync = originais.realpathSync; };
+    try {
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(`o worker não ficou pronto: ${saida}`)), 20_000);
+        filho.once('message', (m) => { clearTimeout(t); if (m?.pronto) resolve(); else reject(new Error('mensagem estranha')); });
+        filho.once('exit', (c) => { clearTimeout(t); reject(new Error(`o worker saiu com ${c}: ${saida}`)); });
+      });
+      // o ambiente do YuiBot: modo worker, a raiz do laboratório NÃO existe aqui (e nem poderia ser lida)
+      const raizInexistente = path.join(amb.fora, 'raiz-que-nao-existe');
+      const env = { YUI_LAB: 'ativo', YUI_LAB_MODO: 'worker', YUI_LAB_WORKER_CONFIG: amb.configArq, YUI_LAB_RAIZ: raizInexistente, DATABASE_DIR: amb.db, YUI_FUSO: 'America/Cuiaba' };
+      assert.equal(fs.existsSync(raizInexistente), false);
+      FT.esquecerLaboratoriosDoProcesso();
+      const dms = []; const auditoria = []; const chamadas = [];
+      const roteiro = (i) => (i === 0 ? { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'yui_lab_listar', arguments: '{}' } }] }
+        : i === 1 ? { role: 'assistant', content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'yui_lab_ler', arguments: JSON.stringify({ projeto: 'ciclo2', caminho: 'README.md' }) } }] }
+          : { role: 'assistant', content: 'li o README, nada a propor' });
+      const ciclo = CIC.criarCiclo({ env, deps: {
+        modelo: async ({ messages }) => { const i = chamadas.length; chamadas.push(messages.length); return { message: roteiro(i), usage: null, via: 'dubl', modelo: 'dubl' }; },
+        enviar: async (t) => { dms.push(t); return true; }, auditar: (ev, c, d) => auditoria.push({ ev, ...d }),
+        servidorDeps: { aprovacoes: () => ({ avisarDono: async () => true }) },
+      } });
+      assert.equal(L.labDisponivel(env), true, 'em modo worker a disponibilidade só olha a configuração, o segredo e a fila');
+      ligarEspiao();
+      let r; let plano; let desconhecido; let avisos; let ferramenta; let lerFerramenta; let sob;
+      try {
+        plano = await ciclo.planejar({});
+        desconhecido = await ciclo.planejar({ pedido: 'nao-existe' });
+        r = await ciclo.rodar({ origem: 'madrugada' });
+        avisos = await ciclo.avisarCopiasNovas();
+        const defs = FT.definicoesDoLaboratorio({ env, avisarDono: async () => true });
+        const listar = defs.find((d) => d.id === 'lab_listar'); const ler = defs.find((d) => d.id === 'lab_ler');
+        assert.equal(listar.disponivel({ role: 'OWNER' }), true); assert.equal(listar.disponivel({ role: 'GUEST' }), false);
+        ferramenta = await listar.executar({}, { role: 'OWNER' });
+        lerFerramenta = await ler.executar({ projeto: 'ciclo2', caminho: 'src/app.js' }, { role: 'OWNER' });
+        sob = await ciclo.iniciarSobPedido({ projeto: 'ciclo2' });
+        for (let k = 0; k < 400 && (ciclo.estaRodando() || dms.length < 2); k += 1) await new Promise((x) => setTimeout(x, 25));
+        fs.existsSync(path.join(amb.raiz, 'controle-do-espiao')); // CONTROLE: o espião enxerga um acesso à raiz
+      } finally { desligarEspiao(); }
+      assert.deepEqual(plano, { ok: true, projeto: 'ciclo2' });
+      assert.equal(desconhecido.ok, false); assert.equal(desconhecido.motivo, 'projeto-desconhecido'); assert.deepEqual(desconhecido.projetos, ['ciclo2']);
+      assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.projeto, 'ciclo2'); assert.equal(r.erro, null);
+      assert.deepEqual(auditoria.find((a) => a.etapa === 'fim').lidos.sort(), ['README.md']);
+      assert.deepEqual(avisos, { avisadas: 1 }); assert.match(dms[0], /^Laboratório atualizado: 4 arquivos de ciclo2; 0 ficaram de fora por segurança/);
+      assert.match(ferramenta, /ciclo2 \(4 arquivos, copiado em 2026-12-01\)/); assert.match(lerFerramenta, /export function soma/);
+      assert.deepEqual(sob, { ok: true, projeto: 'ciclo2' });
+      assert.ok(dms.some((d) => /^Análise do laboratório \(só leitura\): ciclo2/.test(d)), `resumo da análise: ${JSON.stringify(dms)}`);
+      assert.deepEqual(acessos.filter((a) => !/controle-do-espiao/.test(a)), [], 'o YuiBot não tocou a pasta do laboratório');
+      assert.ok(acessos.some((a) => /controle-do-espiao/.test(a)), 'o espião funciona (o controle foi visto)');
+      const estado = JSON.parse(fs.readFileSync(CIC.arquivoDoEstado(env), 'utf8'));
+      assert.match(estado.projetos.ciclo2.hash, /^[0-9a-f]{64}$/, 'o hash da cópia veio do worker');
+      // sem o worker (processo parado): o ciclo e as rotas ficam INDISPONÍVEIS, nunca caem para a leitura direta
+    } finally { desligarEspiao(); filho.kill(); }
+    const semWorker = CIC.criarCiclo({ env: { YUI_LAB: 'ativo', YUI_LAB_MODO: 'worker', YUI_LAB_WORKER_CONFIG: amb.configArq, YUI_LAB_RAIZ: amb.raiz, DATABASE_DIR: amb.db }, deps: { laboratorio: clienteDe(amb, { lerSddl: null, prazoMs: 600, intervaloMs: 20 }), enviar: async () => true } });
+    const p2 = await semWorker.planejar({});
+    assert.equal(p2.ok, false); assert.equal(p2.motivo, 'indisponivel', 'com o worker parado o ciclo não lê a raiz por conta própria, mesmo com YUI_LAB_RAIZ apontando para ela');
+    assert.deepEqual(await semWorker.avisarCopiasNovas(), { avisadas: 0 });
+  });
+}
+
 // ════════════════════════ [E] o worker como processo ════════════════════════
 section('[E] o processo de verdade (src/laboratorio-worker.js), com ACL real do Windows');
 {
@@ -647,7 +771,7 @@ section('[E] o processo de verdade (src/laboratorio-worker.js), com ACL real do 
     const arquivos = [...vistos].map((a) => path.relative(repoRoot, a).split(path.sep).join('/')).sort();
     assert.deepEqual(arquivos, [
       'src/core/desktop/segredos.js', 'src/core/laboratorio/acl.js', 'src/core/laboratorio/exclusoes.js', 'src/core/laboratorio/fila.js', 'src/core/laboratorio/gitTravado.js',
-      'src/core/laboratorio/servico.js', 'src/core/laboratorio/worker.js', 'src/laboratorio-worker.js',
+      'src/core/laboratorio/modo.js', 'src/core/laboratorio/servico.js', 'src/core/laboratorio/worker.js', 'src/core/laboratorio/workerConfig.js', 'src/laboratorio-worker.js',
     ], 'só o que o worker precisa');
     assert.ok(!importacoes.some((i) => /dotenv|config\.js|database|audit|logger|clienteWorker|ferramentas/.test(i)), importacoes.join('\n'));
     assert.ok(!arquivos.some((a) => /\.env/.test(a)));
