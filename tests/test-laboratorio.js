@@ -545,7 +545,7 @@ await test('editar e proposta pelo chat: AUTO (é a cópia), argumentos crus (es
   assert.ok(auditoria.some((a) => a.e === 'lab.proposta' && a.d.resultado === 'registrada' && /^[0-9a-f]{12}$/.test(a.d.id)));
 });
 
-await test('política: o dono é AUTO; não-dono, somente leitura e DENY do motor viram resultado de negação; o motor real nega editar em somente leitura e deixa ler', async () => {
+await test('política: o dono é AUTO; não-dono, somente leitura e DENY do motor viram resultado de negação; desde 01/12 (decisão do Braga) o somente leitura deixa ler, editar a cópia e propor', async () => {
   const sNegado = ferramentas({ ...process.env }, { engine: { gate: () => ({ decision: 'DENY', verdict: { reason: 'sem permissão' } }) } });
   const n = await rodar('yui_lab_ler', { projeto: 'demo', caminho: 'src/app.js' }, sNegado);
   assert.equal(n.decisao, 'deny'); assert.match(n.conteudo, /Negado pela política da Yui/);
@@ -554,9 +554,9 @@ await test('política: o dono é AUTO; não-dono, somente leitura e DENY do moto
   const somenteLeitura = createPolicyEngine({ env: { YUI_POLICY_MODE: 'enforce' }, auditFn: () => {}, readOnly: () => true });
   const sRo = ferramentas({ ...process.env }, { engine: somenteLeitura });
   assert.equal((await rodar('yui_lab_ler', { projeto: 'demo', caminho: 'src/app.js' }, sRo)).decisao, 'allow');
-  const ed = await rodar('yui_lab_editar', { projeto: 'demo', caminho: 'src/app.js', old_string: 'return a + b;', new_string: 'x' }, sRo);
-  assert.equal(ed.decisao, 'deny'); assert.equal(ed.executou, false);
-  assert.equal((await rodar('yui_lab_proposta', { projeto: 'demo', titulo: 'x', motivo: 'y' }, sRo)).decisao, 'deny');
+  // editar e propor só mexem na cópia isolada do laboratório: o somente leitura não os nega (permissionMatrix, 01/12/2026)
+  const ed = await rodar('yui_lab_editar', { projeto: 'demo', caminho: 'novo-ro.txt', conteudo: 'x' }, sRo);
+  assert.equal(ed.decisao, 'allow'); assert.equal(ed.executou, true);
   const enforce = createPolicyEngine({ env: { YUI_POLICY_MODE: 'enforce' }, auditFn: () => {}, readOnly: () => false });
   const sEnf = ferramentas({ ...process.env }, { engine: enforce });
   assert.equal((await rodar('yui_lab_buscar', { projeto: 'demo', padrao: 'soma' }, sEnf)).decisao, 'allow');
@@ -565,7 +565,7 @@ await test('política: o dono é AUTO; não-dono, somente leitura e DENY do moto
   assert.ok(estaLimpa());
 });
 
-await test('a matriz: as ações do laboratório existem, são AUTO para o dono (DM e aparelho) e negadas para quem não é o dono; editar e propor têm `modifies`', () => {
+await test('a matriz: as ações do laboratório existem, são AUTO para o dono (DM e aparelho) e negadas para quem não é o dono; editar e propor NÃO são `modifies` (só a cópia isolada; decisão do Braga, 01/12)', () => {
   const motor = createPolicyEngine({ env: { YUI_POLICY_MODE: 'enforce' }, auditFn: () => {}, readOnly: () => false });
   for (const acao of ['lab.leitura', 'lab.editar', 'lab.proposta', 'desktop.lab.propostas.listar', 'desktop.lab.propostas.descartar']) {
     assert.ok(MATRIX.get(acao), acao);
@@ -574,8 +574,8 @@ await test('a matriz: as ações do laboratório existem, são AUTO para o dono 
     assert.equal(motor.evaluate({ action: acao, role: 'MEMBER', origin: ORIGINS.DISCORD_DM }).decision, 'DENY', acao);
     assert.equal(motor.evaluate({ action: acao, role: 'MEMBER', origin: ORIGINS.REMOTE }).decision, 'DENY', acao);
   }
-  assert.equal(MATRIX.get('lab.editar').modifies, true);
-  assert.equal(MATRIX.get('lab.proposta').modifies, true);
+  assert.equal(MATRIX.get('lab.editar').modifies, false);
+  assert.equal(MATRIX.get('lab.proposta').modifies, false);
   assert.equal(MATRIX.get('lab.leitura').modifies, false);
 });
 

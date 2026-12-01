@@ -253,6 +253,13 @@ O script reaplica a regra NOVA aos arquivos listados em `excluidosPorSegredo` do
 
 Na Yui continuam fora 28 arquivos só por formato conhecido (testes com chaves falsas, `segredos.js` e um documento histórico), 2 `package-lock.json` por `configuracao` e 87 por `credencial-generica`. Destes 87, 84 ficam em pastas de teste (valor falso de credencial; um é o fixture HTML `gtabase-weekly`, falso positivo com `csrf.token` e `key`), 2 são scripts com variáveis de ambiente falsas para subprocessos de teste (`scripts/atualizar-yui.ps1`, `scripts/soak-dois-processos.mjs`) e 1 é falso positivo (`apps/yui-app/src/offlineLogic.ts`, `KEY_CHAVE_SEGURA`, nome de chave de armazenamento). Nenhum arquivo de `src/` continua fora por `credencial-generica`. No Braga Link seguem fora 3 `.json` de captura, 2 testes (`.py` e `.cpp`) e `tools/run-bsp-e2e.sh`, todos com `TOKEN` literal de teste; no Braga Boost nenhum. Falsos negativos: nenhum conhecido, mas a regra não vê segredo sem aspas fora de arquivo de configuração (estilo `.env` dentro de código) nem literal montado por concatenação.
 
+**Somente leitura e o L1 (decisão do Braga, 01/12/2026).** O servidor roda com `YUI_READ_ONLY=true`, e o primeiro uso
+real mostrou que isso negava `yui_lab_editar` e `yui_lab_proposta`, porque eram `modifies` na matriz. Com isso a Yui só
+analisava. Agora `lab.editar` e `lab.proposta` não são mais `modifies`: elas só tocam as cópias isoladas em
+`C:\YuiLab\projetos`, pelo worker da conta `YuiLab`. O somente leitura continua negando o que mexe no computador. O
+teste está em `test-b2-security` e usa as classes impostas, como na produção (`YUI_POLICY_ENFORCE_CLASSES=1-7`):
+`commands.run` e `dev.write_apply_diff` seguem negados, e as três ações do laboratório ficam AUTO para o dono.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.
