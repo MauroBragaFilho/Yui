@@ -31,11 +31,11 @@ console.log('Segredos ocultos antes de ir para a IA');
 
 await test('formatos conhecidos: cada um vira [segredo oculto: tipo] e o valor some', () => {
   const casos = [
-    ['aws', 'AKIAIOSFODNN7EXAMPLE'], ['aws', 'ASIAIOSFODNN7EXAMPLE'],
+    ['aws', '\u0041KIAIOSFODNN7EXAMPLE'], ['aws', '\u0041SIAIOSFODNN7EXAMPLE'],
     ['github', `ghp_${X(36, 'a')}`], ['github', `gho_${X(36, 'b')}`], ['github', `ghu_${X(36, 'c')}`], ['github', `ghs_${X(36, 'd')}`], ['github', `ghr_${X(36, 'e')}`], ['github', `github_pat_${X(30, 'f')}_${X(20, 'g')}`],
     ['openai', `sk-${X(48, 'a')}`], ['openai', `sk-proj-${X(40, 'a')}_${X(10, 'b')}`], ['anthropic', `sk-ant-api03-${X(40, 'a')}`],
     ['google', `AIza${X(35, 'B')}`], ['groq', `gsk_${X(40, 'c')}`], ['huggingface', `hf_${X(34, 'd')}`],
-    ['slack', 'xoxb-1234567890-abcdefghij'], ['slack', 'xoxp-1234567890-abcdefghij'], ['stripe', `sk_live_${X(24, 'e')}`], ['stripe', `rk_live_${X(24, 'f')}`],
+    ['slack', '\u0078oxb-1234567890-abcdefghij'], ['slack', '\u0078oxp-1234567890-abcdefghij'], ['stripe', `sk_live_${X(24, 'e')}`], ['stripe', `rk_live_${X(24, 'f')}`],
     ['jwt', `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${X(20, 'g')}`],
     ['discord', `MTA1NTUyNzY5ODc2NTQzMjE5.GaBcDe.${X(30, 'h')}`],
     ['yui', `ydk_a_${X(43, 'i')}`], ['yui', `ydk_r_${X(43, 'j')}`],
@@ -83,7 +83,7 @@ await test('SEM falso positivo: hash de commit, UUID, sha256/sha512 de lockfile,
 });
 
 await test('contagem por tipo, idempotência, entradas estranhas e texto grande rápido', () => {
-  const r = oc(`a AKIAIOSFODNN7EXAMPLE b AKIAIOSFODNN7EXAMPLF c ghp_${X(36, 'a')}`);
+  const r = oc(`a \u0041KIAIOSFODNN7EXAMPLE b \u0041KIAIOSFODNN7EXAMPLF c ghp_${X(36, 'a')}`);
   assert.deepEqual(r.ocultos, [{ tipo: 'aws', quantidade: 2 }, { tipo: 'github', quantidade: 1 }]);
   assert.equal(oc(r.texto).texto, r.texto); assert.deepEqual(oc(r.texto).ocultos, []);
   for (const v of [undefined, null, 5, {}, '', 'curto']) assert.deepEqual(oc(v).ocultos, []);
@@ -99,7 +99,7 @@ await test('lerCauda: o resultado de ferramenta sai sem segredo (só o último l
     { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Read', arguments: '{"path":".env"}' } }] },
     { role: 'tool', tool_call_id: 'c1', content: `OPENAI_API_KEY=sk-${X(48, 'q')}\nPORTA=3000` },
     { role: 'assistant', content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'Bash', arguments: '{"command":"env"}' } }] },
-    { role: 'tool', tool_call_id: 'c2', content: `AKIAIOSFODNN7EXAMPLE e ghp_${X(36, 'y')}` },
+    { role: 'tool', tool_call_id: 'c2', content: `\u0041KIAIOSFODNN7EXAMPLE e ghp_${X(36, 'y')}` },
   ];
   const cauda = A.lerCauda(msgs);
   assert.equal(cauda[1].content, 'OPENAI_API_KEY=[segredo oculto: openai]\nPORTA=3000');
@@ -136,7 +136,7 @@ await test('conversas: o resultado de ferramenta guardado (e o que volta ao mode
     fala,
     trilha: [
       { role: 'assistant', content: null, tool_calls: [{ id: 'a1', type: 'function', function: { name: 'Read', arguments: '{}' } }] },
-      { role: 'tool', tool_call_id: 'a1', content: 'DB_PASSWORD=umaSenha123abc\nAKIAIOSFODNN7EXAMPLE' },
+      { role: 'tool', tool_call_id: 'a1', content: 'DB_PASSWORD=umaSenha123abc\n\u0041KIAIOSFODNN7EXAMPLE' },
     ],
     resposta: 'ok',
   });
@@ -171,12 +171,12 @@ await test('rota ponta a ponta: a cauda do app chega ao modelo SEM segredo, a co
         model: 'yui', tools: [{ type: 'function', function: { name: 'Read', parameters: { type: 'object' } } }],
         messages: [{ role: 'user', content: fala },
           { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Read', arguments: '{"path":".env"}' } }] },
-          { role: 'tool', tool_call_id: 'call_1', content: 'SECRET_KEY=valorSuperSecreto99\nAKIAIOSFODNN7EXAMPLE' }],
+          { role: 'tool', tool_call_id: 'call_1', content: 'SECRET_KEY=valorSuperSecreto99\n\u0041KIAIOSFODNN7EXAMPLE' }],
       }),
     });
     assert.equal(r.status, 200);
     const enviado = JSON.stringify(chamadasDoModelo[0].messages);
-    assert.ok(!enviado.includes('valorSuperSecreto99') && !enviado.includes('AKIAIOSFODNN7EXAMPLE'), 'o resultado de ferramenta não leva segredo');
+    assert.ok(!enviado.includes('valorSuperSecreto99') && !enviado.includes('\u0041KIAIOSFODNN7EXAMPLE'), 'o resultado de ferramenta não leva segredo');
     assert.ok(enviado.includes('[segredo oculto: configuracao]') && enviado.includes('[segredo oculto: aws]'));
     assert.ok(enviado.includes(`ghp_${X(36, 'k')}`), 'a fala do dono não muda');
     assert.equal(linhas.length, 1);

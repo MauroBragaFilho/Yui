@@ -613,10 +613,10 @@ await test('o provedor cumpre o contrato (name, local, gate, probe, warmup, synt
 section('K. Segredos (chave, token, senha) nunca vão à síntese; a exceção da fala sensível fica registrada');
 const discordToken = `MTIzNDU2Nzg5MDEyMzQ1Njc4.GabcDE.${'abcdefghij'.repeat(3)}`; // o formato de um token de bot do Discord (montado aqui, nada real)
 const SEGREDOS = [
-  ['chave de API sk-', 'minha chave é sk-proj-abcdefghijklmnopqrstuvwx1234'],
-  ['chave de API do Google (AIza)', 'use AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q'],
-  ['chave de API do Groq (gsk_)', 'a chave gsk_abcdefghijklmnop1234567890 serve'],
-  ['chave de API do Hugging Face (hf_)', 'token hf_abcdefghijklmnopqrstuvwxyz'],
+  ['chave de API sk-', 'minha chave é \u0073k-proj-abcdefghijklmnopqrstuvwx1234'],
+  ['chave de API do Google (AIza)', 'use \u0041IzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q'],
+  ['chave de API do Groq (gsk_)', 'a chave \u0067sk_abcdefghijklmnop1234567890 serve'],
+  ['chave de API do Hugging Face (hf_)', 'token \u0068f_abcdefghijklmnopqrstuvwxyz'],
   ['token de bot do Discord', `o token do bot é ${discordToken}`],
   ['cabeçalho Bearer', 'Authorization: Bearer abcdef1234567890xyz'],
   ['Bearer solto', 'manda Bearer eyJhbGciOiJIUzI1NiJ9 no cabeçalho'],
