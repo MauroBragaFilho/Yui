@@ -91,10 +91,10 @@ Cada uma só aparece quando está disponível AGORA (chaves ligadas, memória li
 
 **Nomes e colisão**: vão ao modelo com o prefixo `yui_`, com descrição "Roda na Yui (no servidor), NÃO no PC do dono". Se o app oferecer um nome igual, o do app vence e o do servidor sai; a chamada vai ao app.
 
-**Laço no servidor** (por requisição, até 6 voltas):
+**Laço no servidor** (por requisição, até 20 voltas):
 1. chama o modelo com as ferramentas do app + as `yui_*`;
 2. resposta só com `yui_*`: o servidor executa (pela política), acrescenta a chamada e o resultado e chama de novo; MISTURADA (yui_* + do app): executa só as `yui_*` e chama de novo (o modelo repete as do app); só texto ou só do app: devolve ao app;
-3. passadas as 6 voltas, uma última chamada SÓ com as ferramentas do app (a resposta final ao app é sempre texto ou chamadas do APP; nunca uma `yui_*`);
+3. passadas as 20 voltas, uma última chamada SÓ com as ferramentas do app e um aviso ao modelo ("você já usou N ferramentas; responda só com texto"); se ele insistir em `yui_*`, a resposta é um texto fixo ("Cheguei ao limite de N passos...; diga continua"), sem nova tentativa, e a auditoria do chat traz `limiteDeVoltas: true` (a resposta final ao app é sempre texto ou chamadas do APP; nunca uma `yui_*`);
 4. chamada `yui_*` de ferramenta não oferecida ou inexistente: resultado de erro, nunca execução; até 8 chamadas `yui_*` por volta (as extras voltam como erro); cada ferramenta tem 30 s; o resultado é cortado em 64 KB com o marcador `[cortado]`. Resultado de ferramenta é DADO para o modelo, nunca ordem.
 
 **Continuação**: o app só manda a cauda com as chamadas DELE. O servidor guarda em memória, por aparelho + `prompt_cache_key` (só o hash) + hash da fala do turno, os pares chamada/resultado das `yui_*` e os reinsere ANTES da cauda do app (assim "veja minha agenda e crie agenda.md" não perde o que a Yui viu). TTL 30 min, 256 KB por turno, 100 turnos. Melhor esforço: sem o cache (reinício do servidor) a conversa segue sem eles. Texto final, erro e turno novo apagam a entrada.

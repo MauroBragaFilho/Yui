@@ -33,7 +33,16 @@ import { definicoesDoLaboratorio } from '../laboratorio/ferramentas.js';
 import { definicoesDoGithub } from '../laboratorio/github.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
-export const MAX_VOLTAS_DO_SERVIDOR = 6;
+export const MAX_VOLTAS_DO_SERVIDOR = 20;
+/** O aviso da rodada do limite: o modelo já usou N ferramentas da Yui e agora responde só com texto (as ferramentas do app continuam oferecidas). */
+export const AVISO_DE_LIMITE_DE_VOLTAS = (n) => `[Aviso do sistema da Yui] Você já usou ${n} ferramentas da Yui neste pedido; agora responda só com texto: o que encontrou até aqui e o próximo passo. O dono pode pedir "continua".`;
+/** O texto fixo quando, na rodada do limite, o modelo insiste em pedir só ferramentas da Yui (que nessa rodada não são oferecidas). */
+export function TEXTO_DO_LIMITE_DE_VOLTAS({ limite, execucoes = [] } = {}) {
+  const contagem = new Map();
+  for (const e of execucoes) contagem.set(e.nome, (contagem.get(e.nome) ?? 0) + 1);
+  const lista = [...contagem].slice(0, 12).map(([nome, q]) => (q > 1 ? `${nome} (${q}x)` : nome)).join(', ');
+  return `Cheguei ao limite de ${limite} passos de ferramentas neste pedido. Até aqui usei: ${lista || 'nenhuma'}. Diga “continua” que eu sigo de onde parei.`;
+}
 export const MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA = 8;
 export const PRAZO_DA_FERRAMENTA_MS = 30_000;
 export const TTL_DO_CACHE_MS = 30 * 60_000;
@@ -470,12 +479,19 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
   let voltas = 0;
   let cutucou = false; // UMA cutucada por pedido: resposta só com texto que anuncia uma ação sem fazê-la
   for (;;) {
-    const ultima = voltas >= maxVoltas || !toolsServidor.length;
+    const limite = Boolean(toolsServidor.length) && voltas >= maxVoltas; // a última rodada por ter ATINGIDO o limite (e não por falta de ferramentas do servidor)
+    const ultima = limite || !toolsServidor.length;
     const ferramentas = ultima ? toolsApp : todas;
     const aceitas = ultima ? soApp : ofertadas;
-    let r = await chamar(atuais(), ferramentas);
+    if (limite) diagnostico.limiteDeVoltas = true;
+    const atuaisDaRodada = () => (limite ? [...atuais(), { role: 'user', content: AVISO_DE_LIMITE_DE_VOLTAS(voltas) }] : atuais());
+    let r = await chamar(atuaisDaRodada(), ferramentas);
     somar(r?.usage);
     let n = normalizar(r?.message, aceitas);
+    // Na rodada do limite o modelo insistiu em ferramentas da Yui (não oferecidas): texto fixo e útil, sem "ferramenta inexistente" e sem nova tentativa com outro modelo.
+    if (limite && n.tipo === 'nenhuma' && (n.nomes ?? []).some((nome) => String(nome).startsWith(PREFIXO_DO_SERVIDOR))) {
+      return { norm: { tipo: 'texto', texto: TEXTO_DO_LIMITE_DE_VOLTAS({ limite: voltas, execucoes }) }, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
+    }
     // Falha do pedido de ferramenta: UMA nova tentativa, com OUTRO modelo (evitar o que errou) e com o MOTIVO no aviso. Só os nomes entram no diagnóstico, nunca os argumentos.
     // - JSON inválido (quase sempre um arquivo grande cortado no limite de saída): o aviso manda dividir em partes, senão o modelo repete o mesmo corte
     // - ferramenta inexistente (nada do que ele chamou foi oferecido, e sem texto): o aviso lista as oferecidas e lembra a ToolSearch
@@ -486,7 +502,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       for (const nome of n.nomes ?? []) if (!diagnostico.nomes.includes(nome) && diagnostico.nomes.length < 8) diagnostico.nomes.push(nome);
       diagnostico.modelo ??= modeloQueErrou;
       const aviso = n.tipo === 'invalido' ? AVISO_DE_FERRAMENTA_INVALIDA : AVISO_DE_FERRAMENTA_INEXISTENTE({ inventados: n.nomes, oferecidas: ferramentas.map((t) => t?.function?.name) });
-      r = await chamar([...atuais(), { role: 'user', content: aviso }], ferramentas, { evitar: modeloQueErrou });
+      r = await chamar([...atuaisDaRodada(), { role: 'user', content: aviso }], ferramentas, { evitar: modeloQueErrou });
       somar(r?.usage);
       n = normalizar(r?.message, aceitas);
       if (n.tipo !== 'invalido' && n.tipo !== 'nenhuma') diagnostico.recuperouCom = (typeof r?.modelo === 'string' && r.modelo) || 'desconhecido';
@@ -496,7 +512,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       cutucou = true;
       diagnostico.cutucada = true;
       const anunciado = n.texto;
-      r = await chamar([...atuais(), { role: 'assistant', content: anunciado }, { role: 'user', content: AVISO_DE_ACAO_ANUNCIADA }], ferramentas);
+      r = await chamar([...atuaisDaRodada(), { role: 'assistant', content: anunciado }, { role: 'user', content: AVISO_DE_ACAO_ANUNCIADA }], ferramentas);
       somar(r?.usage);
       const n2 = normalizar(r?.message, aceitas);
       if (n2.tipo === 'tool_calls') {

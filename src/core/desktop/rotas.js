@@ -672,6 +672,10 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
     try { logger.warn(`[Desktop] agente: ${diag.falha} (ferramentas: ${nomesTentados.join(', ') || '-'}; modelo: ${diag.modelo || '?'}; ${diag.recuperouCom ? `recuperou com ${diag.recuperouCom}` : 'sem recuperação'})`); } catch { /* o log nunca muda o fluxo */ }
   }
   if (diag?.cutucada) Object.assign(base, { cutucada: true, cutucadaFuncionou: diag.cutucadaFuncionou === true });
+  if (diag?.limiteDeVoltas) {
+    base.limiteDeVoltas = true; // só o fato e a contagem de voltas (já em yuiVoltas); nunca argumentos
+    try { logger.warn(`[Desktop] agente: limite de ${laco.voltas} voltas de ferramentas da Yui atingido (ferramentas: ${[...new Set(laco.execucoes.map((e) => e.nome))].slice(0, 16).join(', ') || '-'})`); } catch { /* o log nunca muda o fluxo */ }
+  }
   registrarSegredosOcultos(ctx, d, { ocultos: somarOcultos(cauda.ocultos, laco.ocultos), sessao: conversaId ?? sessao });
   // auditoria SEM conteúdo e sem argumentos: só o nome e a decisão de cada yui_* executada (ou recusada) neste pedido
   for (const e of laco.execucoes) auditar('desktop.ferramenta_servidor', ctx, { ferramenta: e.nome, decisao: e.decisao, executou: e.executou, ms: e.ms });

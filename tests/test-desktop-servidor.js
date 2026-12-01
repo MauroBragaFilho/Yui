@@ -405,14 +405,15 @@ await test('colisão de nomes: se o app oferece um nome yui_*, o do app vence (a
   assert.deepEqual(chamadasDoPlano, []);
 });
 
-await test('até 6 voltas por requisição: depois delas, uma última chamada SÓ com as ferramentas do app', async () => {
+await test('até 20 voltas por requisição: depois delas, uma última chamada SÓ com as ferramentas do app', async () => {
   const modelo = modeloFalso((a, n) => (yuiDe(a.tools).length ? comChamadas(chamada('yui_lembretes_listar', {})) : texto('Parei de consultar e respondo com o que tenho.')));
   usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
   const r = await chat({ messages: [U('lembretes?')], tools: FERR });
   assert.equal(r.json.choices[0].message.content, 'Parei de consultar e respondo com o que tenho.');
-  assert.equal(modelo.chamadas.length, 7);
-  assert.equal(yuiDe(modelo.chamadas[6].tools).length, 0);
-  assert.equal(S.MAX_VOLTAS_DO_SERVIDOR, 6);
+  assert.equal(modelo.chamadas.length, 21);
+  assert.equal(yuiDe(modelo.chamadas[20].tools).length, 0);
+  assert.equal(S.MAX_VOLTAS_DO_SERVIDOR, 20);
+  assert.match(modelo.chamadas[20].messages.at(-1).content, /Você já usou 20 ferramentas da Yui neste pedido/);
   // mais de 8 chamadas yui_* numa volta: as extras voltam como erro
   const muitas = modeloFalso((a, n) => (n === 1 ? comChamadas(...Array.from({ length: 10 }, (_, i) => chamada('yui_lembretes_listar', {}, `m${i}`))) : texto('ok')));
   usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: muitas, servidor: novoServidor() });
@@ -630,6 +631,41 @@ await test('cutucada: conclusão, pergunta e chat sem ferramentas do app não cu
     const r = await S.executarLaco({ chamar: async () => { k += 1; return respTexto(texto); }, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: tools, nomesApp: new Set(tools.map((t) => t.function.name)), toolsServidor: [], executar: async () => ({}) });
     assert.equal(k, 1, texto); assert.equal(r.norm.texto, texto); assert.equal(r.diagnostico.cutucada, undefined);
   }
+});
+
+await test('limite de voltas: na rodada do limite chega o aviso (ferramentas do app mantidas); se o modelo insiste em yui_*, sai o texto fixo, sem ferramenta-inexistente nem 2ª tentativa', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const toolsServ = [{ type: 'function', function: { name: 'yui_lab_ler', parameters: { type: 'object' } } }, { type: 'function', function: { name: 'yui_lab_listar', parameters: { type: 'object' } } }];
+  const pedeYui = (nome) => ({ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: nome, arguments: '{"projeto":"x","segredo":"ARG-SECRETO"}' } }] }, usage: null, modelo: 'm1' });
+  const chamadas = [];
+  let k = 0;
+  const nomes = ['yui_lab_listar', 'yui_lab_ler', 'yui_lab_ler'];
+  const chamar = async (msgs, ferr, opcoes) => { chamadas.push({ msgs, ferr, opcoes }); k += 1; return pedeYui(k <= 3 ? nomes[k - 1] : 'yui_lab_ler'); };
+  const r = await S.executarLaco({ chamar, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: toolsServ, executar: async () => ({ conteudo: 'ok', decisao: 'allow', executou: true }), maxVoltas: 3 });
+  assert.equal(chamadas.length, 4, 'sem segunda tentativa com outro modelo');
+  assert.equal(chamadas[3].opcoes, undefined);
+  assert.deepEqual(chamadas[3].ferr.map((t) => t.function.name), ['Write', 'Read']);
+  assert.equal(chamadas[3].msgs.at(-1).content, S.AVISO_DE_LIMITE_DE_VOLTAS(3));
+  assert.match(S.AVISO_DE_LIMITE_DE_VOLTAS(3), /Você já usou 3 ferramentas da Yui neste pedido/); assert.match(S.AVISO_DE_LIMITE_DE_VOLTAS(3), /continua/);
+  assert.equal(r.norm.tipo, 'texto');
+  assert.match(r.norm.texto, /Cheguei ao limite de 3 passos de ferramentas neste pedido/); assert.match(r.norm.texto, /yui_lab_ler \(2x\)/); assert.match(r.norm.texto, /yui_lab_listar/); assert.match(r.norm.texto, /continua/);
+  assert.ok(!r.norm.texto.includes('ARG-SECRETO'));
+  assert.equal(r.diagnostico.limiteDeVoltas, true); assert.equal(r.diagnostico.falha, null);
+  // sem ferramentas do servidor a última rodada NÃO é de limite
+  const r2 = await S.executarLaco({ chamar: async () => ({ message: { content: 'oi' }, usage: null }), normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(r2.diagnostico.limiteDeVoltas, undefined);
+});
+
+await test('limite de voltas pela rota: a auditoria do chat traz limiteDeVoltas (só nomes, nunca argumentos) e a resposta é o texto fixo', async () => {
+  const modelo = modeloFalso(() => comChamadas(chamada('yui_lembretes_listar', { segredo: 'ARG-SECRETO-2' })));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('lembretes sem fim?')], tools: FERR });
+  assert.equal(r.status, 200);
+  assert.match(r.json.choices[0].message.content, /Cheguei ao limite de 20 passos de ferramentas neste pedido/);
+  assert.equal(modelo.chamadas.length, 21);
+  const linha = linhasDaAuditoria().filter((l) => JSON.stringify(l).includes('desktop.chat') && JSON.stringify(l).includes('limiteDeVoltas')).at(-1);
+  assert.ok(linha, 'a auditoria do chat tem limiteDeVoltas');
+  assert.ok(!JSON.stringify(linha).includes('ARG-SECRETO-2'));
 });
 
 // ── o subagente "yui-programador" (ferramenta Task do app) ──
