@@ -36,11 +36,29 @@ function aceiteDeGroq(env) {
   return Boolean(nome) && /^groq(?![\p{L}\p{N}])/iu.test(nome);
 }
 
+/** Quanto vale o atestado da retenção zero: 365 dias (depois disso o Braga confere de novo a Groq e o contrato). */
+export const ZDR_VALIDADE_DIAS = 365;
+/**
+ * `YUI_LIVE_AMIGOS_GROQ_ZDR` = AAAA-MM-DD, o dia em que o Braga CONFERIU na Groq a retenção zero e o contrato. Vale se for uma data real, não for futura e tiver até 365 dias.
+ * Ausente, mal escrita, inexistente (2026-02-31), futura ou velha: falso. Nunca lança.
+ */
+export function atestadoZdrValido(env = process.env, agora = Date.now()) {
+  try {
+    const bruto = String(env?.YUI_LIVE_AMIGOS_GROQ_ZDR ?? '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(bruto);
+    if (!m) return false;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== bruto) return false;
+    const idadeDias = (Number(agora) - d.getTime()) / 86_400_000;
+    return idadeDias >= 0 && idadeDias <= ZDR_VALIDADE_DIAS;
+  } catch { return false; }
+}
+
 /**
  * A rota da live vale AGORA? Confere o perfil `live_amigos`, a Groq cadastrada com chave, o endereço e o provedor do aceite. Nunca lança; só palavras fixas e o perfil já validado.
  * @returns {{ ok: true, perfil: object, provedor: object } | { ok: false, motivo: string }}
  */
-export function avaliarRotaLiveAmigos(env = process.env) {
+export function avaliarRotaLiveAmigos(env = process.env, agora = Date.now()) {
   try {
     if (!aceiteDeGroq(env)) return { ok: false, motivo: 'provedor-do-aceite' };
     const cfg = carregarPerfis(env);
@@ -58,6 +76,8 @@ export function avaliarRotaLiveAmigos(env = process.env) {
     let url;
     try { url = new URL(r.provedor.endpoint); } catch { return { ok: false, motivo: 'endereco-invalido' }; }
     if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== HOST_DA_GROQ) return { ok: false, motivo: 'endereco-fora-da-groq' };
+    // por último: o Braga conferiu a retenção zero e o contrato na Groq? (atestado datado; sem ele a rota fica fechada)
+    if (!atestadoZdrValido(env, agora)) return { ok: false, motivo: 'zdr-nao-confirmada' };
     return { ok: true, perfil, provedor: r.provedor };
   } catch {
     return { ok: false, motivo: 'erro' };
@@ -179,7 +199,7 @@ export function criarGroqLiveAmigos(deps = {}) {
       return {
         /** Responde a UMA mensagem. `null` = silêncio. */
         async responder({ texto } = {}) {
-          const e = filtrarEntrada(texto, { evitar, segredos, jogosDaLive });
+          const e = filtrarEntrada(texto, { evitar, segredos, jogosDaLive, nomeDoDono: nomeDoDono ?? env.YUI_OWNER_NAME ?? '' });
           if (!e.ok) { contar(`entrada:${e.motivo}`); return null; }
           const sistema = montarSistema(perfil);
           const r = await rodar({ sistema, prompt: montarPedidoDeResposta(e.texto), entrada: e.texto, segredos, nomeDoDono, recentes: lerRecentes() });
@@ -189,8 +209,9 @@ export function criarGroqLiveAmigos(deps = {}) {
         async puxarAssunto({ titulo = '', recentes: falasCruas = [] } = {}) {
           if (perfil?.puxarAssunto === 'desligado') { contar('puxar:desligado'); return null; }
           const jogos = [...new Set([...jogosDaLive, ...jogosDoTitulo(titulo)])];
-          const falas = prepararFalas(falasCruas, { evitar, segredos, jogosDaLive: jogos });
-          const t = prepararTitulo(titulo, { evitar, segredos, jogosDaLive: jogos });
+          const dono = nomeDoDono ?? env.YUI_OWNER_NAME ?? '';
+          const falas = prepararFalas(falasCruas, { evitar, segredos, jogosDaLive: jogos, nomeDoDono: dono });
+          const t = prepararTitulo(titulo, { evitar, segredos, jogosDaLive: jogos, nomeDoDono: dono });
           if (!falas.length && !t) { contar('puxar:sem-material'); return null; }
           const sistema = montarSistema(perfil);
           const r = await rodar({ sistema, prompt: montarPedidoDePuxarAssunto({ titulo: t, falas }), entrada: '', segredos, nomeDoDono, recentes: lerRecentes() });
