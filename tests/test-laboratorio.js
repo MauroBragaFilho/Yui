@@ -25,7 +25,7 @@ const BANCO = path.join(tmp, 'db');
 Object.assign(process.env, {
   DATABASE_DIR: BANCO, YUI_AUDIT_FILE: AUDIT, YUI_OWNER_ID: OWNER, OWNER_ID: OWNER, OWNER_IDS: '', YUI_TRUSTED_IDS: '', YUI_MEMORY_ENABLED: 'false', YUI_ALERTS: 'false', LOG_LEVEL: 'error',
   YUI_POLICY_MODE: 'observe', YUI_DESKTOP: 'ativo', YUI_READ_ONLY: 'false', YUI_APPROVALS_FILE: '', YUI_FUSO: 'America/Cuiaba', YUI_DESKTOP_LOG: path.join(tmp, 'desktop.jsonl'),
-  YUI_LAB: 'ativo', YUI_LAB_RAIZ: RAIZ, YUI_REMINDERS_FILE: path.join(tmp, 'lembretes.json'), YUI_GOOGLE_TOKEN_ARQUIVO: path.join(tmp, 'sem-token.json'),
+  YUI_LAB: 'ativo', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: RAIZ, YUI_REMINDERS_FILE: path.join(tmp, 'lembretes.json'), YUI_GOOGLE_TOKEN_ARQUIVO: path.join(tmp, 'sem-token.json'),
 });
 for (const k of ['YUI_CEREBRO_EXTERNO', 'YUI_API_TOKENS', 'AI_BASE_URL', 'AI_BACKEND', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA']) delete process.env[k];
 fs.mkdirSync(BANCO, { recursive: true });
@@ -132,9 +132,9 @@ await test('flag: YUI_LAB só vale com "ativo"; sem a pasta da raiz o laboratór
   assert.equal(L.labLigado({ YUI_LAB: ' ATIVO ' }), true);
   assert.equal(L.raizDoLab({}), 'C:\\YuiLab\\projetos');
   assert.equal(L.raizDoLab({ YUI_LAB_RAIZ: 'X:\\lab' }), 'X:\\lab');
-  assert.equal(L.labDisponivel({ YUI_LAB: 'ativo', YUI_LAB_RAIZ: path.join(tmp, 'nao-existe') }), false);
-  assert.equal(L.labDisponivel({ YUI_LAB: 'off', YUI_LAB_RAIZ: RAIZ }), false);
-  assert.equal(L.labDisponivel({ YUI_LAB: 'ativo', YUI_LAB_RAIZ: RAIZ }), true);
+  assert.equal(L.labDisponivel({ YUI_LAB: 'ativo', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: path.join(tmp, 'nao-existe') }), false);
+  assert.equal(L.labDisponivel({ YUI_LAB: 'off', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: RAIZ }), false);
+  assert.equal(L.labDisponivel({ YUI_LAB: 'ativo', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: RAIZ }), true);
   assert.equal(L.pastaDasPropostas({ DATABASE_DIR: 'X' }), path.join('X', 'lab-propostas'));
 });
 

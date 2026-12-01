@@ -135,6 +135,30 @@ Testes (`tests/test-laboratorio-worker-seguranca.js`, grupo [2c]):
 - worker parado e `YUI_LAB_RAIZ` apontando para a raiz de verdade: o ciclo fica indisponível (`motivo: indisponivel`), não lê a pasta por conta própria.
 Nos testes do ciclo (`tests/test-laboratorio-ciclo.js`), `planejar`, `iniciarSobPedido` e `rotearAnaliseDoLab` ganharam `await`.
 
+### Ajuste 3: fail-closed ("configuração ausente, inválida ou inconsistente = laboratório indisponível")
+
+O que mudou:
+- `YUI_LAB_MODO` ausente (ou vazio) agora vale `worker` (antes era `local`, em que o próprio YuiBot, como SISTEMA, mexia nos arquivos). `local` só com `YUI_LAB_MODO=local` escrito de propósito (os testes e o PC). Valor desconhecido (`banana`, `locall`, `remoto`, `true`...) = `invalido` = indisponível. A regra mora em `src/core/laboratorio/modo.js` (`modoDoLab`).
+- `labDisponivel` (usada pelas ferramentas `yui_lab_*`, pelo GitHub, pelo ciclo e pela pré-rota): `YUI_LAB` diferente de `ativo` = não; modo `worker` = só com `YUI_LAB_WORKER_CONFIG` (caminho absoluto) lendo uma configuração válida, o segredo de 32 bytes e as 3 pastas da fila sem link nem junção (`motivoDoWorkerIndisponivel`); modo `local` = raiz presente e segura; modo inválido = não. A ACL das pastas da fila continua conferida pelo cliente antes de CADA pedido (se divergir, indisponível).
+- `laboratorioDoProcesso`: modo `worker` = cliente da fila (que, sem configuração, segredo ou fila válidos, responde "O laboratório está indisponível no momento." a tudo); `local` = serviço local; modo inválido = `laboratorioIndisponivel()`, que recusa toda operação. Nunca cai para o serviço local por esquecimento.
+- Os testes que dependem do modo local agora declaram `YUI_LAB_MODO=local` (`test-laboratorio`, `-ciclo`, `-github`, `-seguranca`).
+- Documentado em `docs/content_pt/ENVIRONMENT.md` e `.env_example` (`YUI_LAB_MODO`, padrão `worker`; `YUI_LAB_WORKER_CONFIG`).
+- Atenção ao implantar: um `.env` sem `YUI_LAB_MODO` e sem `YUI_LAB_WORKER_CONFIG` agora deixa o laboratório indisponível (é o desejado). O `ativar-worker.ps1` já grava as duas chaves.
+
+Testes (`tests/test-laboratorio-worker.js`, grupo [10]):
+- `modoDoLab`: ausente, vazio e espaços = worker; `local` em qualquer caixa = local; 11 valores desconhecidos = inválido.
+- Configuração do worker: sem `YUI_LAB_WORKER_CONFIG`, vazio, relativo, arquivo inexistente, JSON inválido, sem SIDs, fila relativa, segredo ausente, segredo curto, fila inexistente (e fila com junção): `labDisponivel` falso, o laboratório do processo continua sendo o cliente do worker e recusa listar, ler, editar e propor com "indisponível", nenhuma ferramenta `yui_lab_*` é oferecida, o ciclo não planeja, e a cópia fica intacta.
+- Modo inválido (`banana`, `locall`, `remoto`, `true`), mesmo com a raiz e a configuração do worker certas: tudo recusado (12 operações), ciclo, rodar e aviso de cópia nova parados.
+- Local só explícito; sem modo e sem configuração do worker a raiz certa não basta.
+- `YUI_LAB` ausente, `off`, vazio, `true` ou `sim`, em 3 modos: nenhuma ferramenta faz nada (nem as do catálogo do servidor), ciclo e resumo sem horário, aviso de cópia nova e pré-rota (análise e propostas) quietos.
+- Varredura de `src/`: nenhum arquivo cria conta ou tarefa (`schtasks`, `New-LocalUser`, `net user`, `Register-ScheduledTask`, `takeown`, `/setowner`...; a única citação é a lista de comandos BLOQUEADOS do terminal do Desktop); `icacls` de escrita só em `secret.js`, `localChannel.js` e `snapshot.js` (protegem os segredos e o banco da PRÓPRIA Yui, para o usuário atual, SISTEMA e Administradores; anteriores ao laboratório); nada do laboratório grava ACL; `acl.js` só usa `/save`; os únicos `child_process` do laboratório são `acl.js` e `gitTravado.js`.
+- Pré-rota da DM só analisando (fonte e comportamento: `somenteAnalise: true`, nenhuma chamada de escrita em `discord.js`; sem configuração nada roda e a cópia fica intacta).
+- GitHub desligado sem token (e também desligado se o laboratório estiver indisponível); L3 desligado sem `YUI_LAB_CICLO_HORA` (e com `off`, hora inválida), em qualquer modo.
+
+### Testes sob o bloqueio de integração externa (CI)
+
+A CI barrou os testes do worker por `spawn` não declarado. Correções: `tests/externos.json` ganhou `programa:git` para `test:laboratoriocopialinks`, `test:laboratorioworker` e `test:laboratorioworkerseguranca`, mais `programa:icacls`, `programa:whoami` e `programa:node` (o worker de verdade como processo filho) para o último; o `where` era do TESTE (`test-laboratorio-seguranca.js`), não da produção, e foi trocado por uma busca do `git` no PATH sem abrir processo; o `fork` dos testes virou `spawn(process.execPath)` com canal de mensagens (`abrirNode`), porque o bloqueio trata `fork` à parte. O `README_TESTES.md` lista os três scripts novos.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.

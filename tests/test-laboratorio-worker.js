@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  APP_ORIGINAL, criarLerSddlFalso, esperar, escrever, git_do_pc_existe, gitPC, gitPCOk, imp, montarAmbiente,
+  APP_ORIGINAL, criarLerSddlFalso, esperar, escrever, git_do_pc_existe, gitPC, gitPCOk, imp, montarAmbiente, repoRoot,
 } from './lab-worker-ambiente.js';
 
 process.env.NODE_ENV = 'test';
@@ -126,7 +126,7 @@ section('[1] a fila no lugar do pipe: cliente -> pedidos -> worker -> git -> res
     assert.equal(cli.pendencias.listar('naoexiste').length, 0);
   });
 
-  await test('[1] as ferramentas yui_lab_* funcionam com o cliente (inclusive o anotar assíncrono); com YUI_LAB_MODO=worker o processo usa o cliente, sem ele (ou "local") o serviço local de sempre', async () => {
+  await test('[1] as ferramentas yui_lab_* funcionam com o cliente (inclusive o anotar assíncrono); sem YUI_LAB_MODO o processo usa o cliente (fail-closed); o serviço local só com YUI_LAB_MODO=local explícito', async () => {
     const defs = FT.definicoesDoLaboratorio({ env: { YUI_LAB: 'ativo' }, deps: { laboratorio: cli, auditar: () => {} }, avisarDono: async () => true });
     const por = (id) => defs.find((d) => d.id === id);
     const ctx = { role: 'OWNER' };
@@ -138,11 +138,11 @@ section('[1] a fila no lugar do pipe: cliente -> pedidos -> worker -> git -> res
     // a escolha do modo
     FT.esquecerLaboratoriosDoProcesso();
     const base = { YUI_LAB: 'ativo', YUI_LAB_RAIZ: amb.raiz, DATABASE_DIR: amb.db, YUI_LAB_WORKER_CONFIG: amb.configArq };
-    assert.equal(C.modoDoLab({}), 'local'); assert.equal(C.modoDoLab({ YUI_LAB_MODO: 'local' }), 'local'); assert.equal(C.modoDoLab({ YUI_LAB_MODO: ' WORKER ' }), 'worker');
+    assert.equal(C.modoDoLab({}), 'worker'); assert.equal(C.modoDoLab({ YUI_LAB_MODO: 'local' }), 'local'); assert.equal(C.modoDoLab({ YUI_LAB_MODO: ' WORKER ' }), 'worker');
     assert.equal(FT.laboratorioDoProcesso({ ...base, YUI_LAB_MODO: 'worker' }).modo, 'worker');
     const local = FT.laboratorioDoProcesso({ ...base, YUI_LAB_MODO: 'local' });
     assert.equal(local.modo, undefined); assert.equal(typeof local.restaurarSeSuja, 'function');
-    assert.equal(FT.laboratorioDoProcesso({ ...base }).modo, undefined);
+    assert.equal(FT.laboratorioDoProcesso({ ...base }).modo, 'worker', 'sem YUI_LAB_MODO: worker, nunca o serviço local');
     FT.esquecerLaboratoriosDoProcesso();
   });
 
@@ -609,6 +609,204 @@ section('[9] falhas e recuperação');
       assert.deepEqual(vistos.slice(-2), ['prepararProposta', 'voltarABase'], 'registrou e SÓ ENTÃO pediu voltarABase');
     } finally { clearInterval(laco); }
   });
+}
+
+// ════════════════════════ [10] fail-closed ════════════════════════
+section('[10] fail-closed: configuração ausente, inválida ou inconsistente = laboratório indisponível (nunca o serviço local por esquecimento)');
+{
+  const GH = await imp('src/core/laboratorio/github.js');
+  const CIC = await imp('src/core/laboratorio/ciclo.js');
+  const DIS = await imp('src/core/laboratorio/discord.js');
+  const SRV = await imp('src/core/desktop/ferramentasServidor.js');
+  const MODO = await imp('src/core/laboratorio/modo.js');
+  const INDISP = 'O laboratório está indisponível no momento.';
+  const rejeitaIndisp = (p) => assert.rejects(p, (e) => { assert.equal(e.message, INDISP); assert.equal(e.expor, true); return true; });
+  const amb = novoAmbiente({ projetos: ['demo'] });
+  const demo = path.join(amb.raiz, 'demo');
+  const antesDemo = JSON.stringify(Object.keys(fs.readdirSync(demo)));
+  const lerApp = () => fs.readFileSync(path.join(demo, 'src', 'app.js'), 'utf8');
+  const OK = { YUI_LAB: 'ativo', YUI_LAB_MODO: 'worker', YUI_LAB_WORKER_CONFIG: amb.configArq, YUI_LAB_RAIZ: amb.raiz, DATABASE_DIR: amb.db };
+  const CTX_SISTEMA = { platform: 'system', userId: 'x', role: 'OWNER', channelKind: 'private', memoryScope: 'personal', guildId: null, channelId: null };
+  const nomesLab = (env) => SRV.criarFerramentasDoServidor({ env, deps: { aprovacoes: () => ({ avisarDono: async () => true }) } }).listar(CTX_SISTEMA, new Set()).map((t) => t.function.name).filter((n) => n.startsWith('yui_lab_'));
+
+  await test('[10] YUI_LAB_MODO: ausente (ou vazio) = worker; "local" só escrito; qualquer outro valor = inválido', () => {
+    for (const v of [undefined, null, '', '   ']) assert.equal(MODO.modoDoLab({ YUI_LAB_MODO: v }), 'worker', JSON.stringify(v));
+    assert.equal(MODO.modoDoLab({}), 'worker'); assert.equal(MODO.modoDoLab(undefined), 'worker'); assert.equal(C.modoDoLab({}), 'worker');
+    for (const v of ['local', 'LOCAL', ' Local ']) assert.equal(MODO.modoDoLab({ YUI_LAB_MODO: v }), 'local', v);
+    for (const v of ['worker', 'WORKER', ' worker ']) assert.equal(MODO.modoDoLab({ YUI_LAB_MODO: v }), 'worker', v);
+    for (const v of ['banana', 'locall', 'remoto', 'true', '1', 'off', 'sistema', 'worker;local', 'local worker', '0']) assert.equal(MODO.modoDoLab({ YUI_LAB_MODO: v }), 'invalido', v);
+  });
+
+  await test('[10] o worker inteiro (configuração, segredo e fila válidos) fica disponível; qualquer peça ausente, inválida ou inconsistente = indisponível, e nenhuma delas cai no modo local', async () => {
+    assert.equal(L.labDisponivel(OK), true, 'controle: tudo certo');
+    assert.equal(MODO.motivoDoWorkerIndisponivel(OK), null);
+    const raizAntes = lerApp();
+    const casos = {
+      'sem YUI_LAB_WORKER_CONFIG': { YUI_LAB_WORKER_CONFIG: undefined },
+      'YUI_LAB_WORKER_CONFIG vazio': { YUI_LAB_WORKER_CONFIG: '  ' },
+      'YUI_LAB_WORKER_CONFIG relativo': { YUI_LAB_WORKER_CONFIG: 'config.json' },
+      'configuração inexistente': { YUI_LAB_WORKER_CONFIG: path.join(amb.tmp, 'nao-existe.json') },
+    };
+    const lixo = path.join(amb.tmp, 'config-lixo.json'); fs.writeFileSync(lixo, '{ nao eh json');
+    casos['configuração que não é JSON'] = { YUI_LAB_WORKER_CONFIG: lixo };
+    const incompleta = path.join(amb.tmp, 'config-incompleta.json'); fs.writeFileSync(incompleta, JSON.stringify({ ...amb.configObj, sids: { sistema: 'S-1-5-18' } }));
+    casos['configuração sem SIDs'] = { YUI_LAB_WORKER_CONFIG: incompleta };
+    const relativa = path.join(amb.tmp, 'config-relativa.json'); fs.writeFileSync(relativa, JSON.stringify({ ...amb.configObj, fila: 'fila' }));
+    casos['configuração com fila relativa'] = { YUI_LAB_WORKER_CONFIG: relativa };
+    const semSegredo = path.join(amb.tmp, 'config-sem-segredo.json'); fs.writeFileSync(semSegredo, JSON.stringify({ ...amb.configObj, segredo: path.join(amb.tmp, 'sem-segredo') }));
+    casos['segredo ausente'] = { YUI_LAB_WORKER_CONFIG: semSegredo };
+    const segCurto = path.join(amb.tmp, 'segredo-curto'); fs.writeFileSync(segCurto, 'abc123');
+    const cfgSegCurto = path.join(amb.tmp, 'config-segredo-curto.json'); fs.writeFileSync(cfgSegCurto, JSON.stringify({ ...amb.configObj, segredo: segCurto }));
+    casos['segredo inválido (curto)'] = { YUI_LAB_WORKER_CONFIG: cfgSegCurto };
+    const cfgFila = path.join(amb.tmp, 'config-fila-ausente.json'); fs.writeFileSync(cfgFila, JSON.stringify({ ...amb.configObj, fila: path.join(amb.tmp, 'fila-que-nao-existe') }));
+    casos['fila ausente'] = { YUI_LAB_WORKER_CONFIG: cfgFila };
+    for (const [nome, troca] of Object.entries(casos)) {
+      const env = { ...OK, ...troca };
+      for (const k of Object.keys(troca)) if (troca[k] === undefined) delete env[k];
+      assert.equal(L.labDisponivel(env), false, `${nome}: labDisponivel`);
+      assert.ok(MODO.motivoDoWorkerIndisponivel(env), `${nome}: tem motivo`);
+      FT.esquecerLaboratoriosDoProcesso();
+      const lab = FT.laboratorioDoProcesso(env);
+      assert.equal(lab.modo, 'worker', `${nome}: continua sendo o cliente do worker, nunca o local`);
+      await rejeitaIndisp(lab.listar()); await rejeitaIndisp(lab.ler('demo', 'src/app.js'));
+      await rejeitaIndisp(lab.editar('demo', 'src/app.js', { old_string: 'a + b', new_string: 'b + a' }));
+      await rejeitaIndisp(lab.proposta('demo', { titulo: 'T', problema: 'p', motivo: 'm' }, {}));
+      assert.deepEqual(lab === undefined, false);
+      assert.deepEqual(nomesLab(env), [], `${nome}: nenhuma ferramenta yui_lab_* é oferecida`);
+      const ciclo = CIC.criarCiclo({ env: { ...env, DATABASE_DIR: path.join(amb.tmp, `db-${Object.keys(casos).indexOf(nome)}`) }, deps: { enviar: async () => true } });
+      assert.equal((await ciclo.planejar({})).ok, false, `${nome}: o ciclo não planeja`);
+    }
+    assert.equal(lerApp(), raizAntes, 'nenhuma dessas tentativas mexeu na cópia'); assert.equal(JSON.stringify(Object.keys(fs.readdirSync(demo))), antesDemo);
+    // a fila inconsistente: junção no lugar da pasta de pedidos
+    const copiaFila = path.join(amb.tmp, 'fila-a');
+    fs.mkdirSync(path.join(copiaFila, 'respostas'), { recursive: true });
+    fs.symlinkSync(amb.pedidos, path.join(copiaFila, 'pedidos'), 'junction');
+    const cfgJ = path.join(amb.tmp, 'config-fila-juncao.json'); fs.writeFileSync(cfgJ, JSON.stringify({ ...amb.configObj, fila: copiaFila }));
+    assert.equal(L.labDisponivel({ ...OK, YUI_LAB_WORKER_CONFIG: cfgJ }), false, 'a fila com junção é inconsistente');
+    // o worker inteiro volta a funcionar quando tudo está certo
+    assert.equal(L.labDisponivel(OK), true);
+  });
+
+  await test('[10] modo inválido ("banana", "locall", ...) = indisponível; o laboratório do processo recusa TUDO e nunca vira o serviço local, mesmo com a raiz certa e a configuração do worker certa', async () => {
+    for (const v of ['banana', 'locall', 'remoto', 'true']) {
+      const env = { ...OK, YUI_LAB_MODO: v };
+      assert.equal(L.labDisponivel(env), false, v);
+      FT.esquecerLaboratoriosDoProcesso();
+      const lab = FT.laboratorioDoProcesso(env);
+      assert.equal(lab.modo, 'indisponivel', v);
+      for (const f of ['listar', 'ler', 'buscar', 'editar', 'proposta', 'prepararProposta', 'voltarABase', 'restaurarSeSuja', 'anotar', 'projetos', 'copias', 'estado']) await rejeitaIndisp(lab[f]('demo', 'src/app.js', {}));
+      assert.deepEqual(nomesLab(env), [], v);
+      const ciclo = CIC.criarCiclo({ env: { ...env, DATABASE_DIR: path.join(amb.tmp, `db-modo-${v}`) }, deps: { enviar: async () => true } });
+      assert.deepEqual(await ciclo.planejar({}), { ok: false, motivo: 'desligado' }, v);
+      assert.equal((await ciclo.rodar({ origem: 'madrugada' })).ok, false);
+      assert.equal(await ciclo.avisarCopiasNovas().then((r) => r.avisadas), 0);
+    }
+    assert.equal(lerApp(), APP_ORIGINAL, 'a cópia ficou como estava');
+    FT.esquecerLaboratoriosDoProcesso();
+  });
+
+  await test('[10] o modo local só existe com YUI_LAB_MODO=local escrito de propósito (e mesmo assim exige a raiz presente e segura); sem a variável, a raiz certa e a pasta existente NÃO bastam', async () => {
+    const semModo = { YUI_LAB: 'ativo', YUI_LAB_RAIZ: amb.raiz, DATABASE_DIR: amb.db, YUI_LAB_PASTA_VIVA: path.join(amb.tmp, 'yui-viva') };
+    assert.equal(L.labDisponivel(semModo), false, 'sem YUI_LAB_MODO e sem configuração do worker: indisponível (nada de local)');
+    assert.equal(L.labDisponivel({ ...semModo, YUI_LAB_MODO: 'local' }), true, 'local explícito, raiz presente');
+    assert.equal(L.labDisponivel({ ...semModo, YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: path.join(amb.tmp, 'nao-existe') }), false, 'local com raiz ausente');
+    FT.esquecerLaboratoriosDoProcesso();
+    assert.equal(FT.laboratorioDoProcesso(semModo).modo, 'worker');
+    assert.equal(FT.laboratorioDoProcesso({ ...semModo, YUI_LAB_MODO: 'local' }).modo, undefined, 'o serviço local (sem a marca de worker)');
+    FT.esquecerLaboratoriosDoProcesso();
+    await rejeitaIndisp(FT.laboratorioDoProcesso(semModo).ler('demo', 'src/app.js'));
+    assert.deepEqual(nomesLab(semModo), [], 'sem modo e sem configuração: nenhuma ferramenta');
+    assert.equal(nomesLab({ ...semModo, YUI_LAB_MODO: 'local' }).length > 0, true, 'controle: com local explícito elas aparecem');
+    assert.equal(nomesLab({ ...OK }).length > 0, true, 'controle: com o worker inteiro elas aparecem');
+    FT.esquecerLaboratoriosDoProcesso();
+  });
+
+  await test('[10] YUI_LAB ausente (ou diferente de "ativo"): nenhuma ferramenta yui_lab_* faz nada, em qualquer modo, e o ciclo, o resumo, o aviso de cópia nova e a pré-rota da DM ficam quietos', async () => {
+    const dms = [];
+    for (const base of [OK, { ...OK, YUI_LAB_MODO: 'local' }, { ...OK, YUI_LAB_MODO: undefined }]) {
+      for (const valor of [undefined, 'off', '', 'true', 'sim']) {
+        const env = { ...base }; if (valor === undefined) delete env.YUI_LAB; else env.YUI_LAB = valor;
+        assert.equal(L.labLigado(env), false); assert.equal(L.labDisponivel(env), false);
+        assert.deepEqual(nomesLab(env), []);
+        const defs = FT.definicoesDoLaboratorio({ env, avisarDono: async () => true });
+        assert.ok(defs.every((d) => d.disponivel({ role: 'OWNER' }) === false), 'nenhuma disponível');
+        assert.equal(CIC.horarioDoCiclo({ ...env, YUI_LAB_CICLO_HORA: '03:00' }), null); assert.equal(CIC.horarioDoResumoDoCiclo(env), null);
+        const ciclo = CIC.criarCiclo({ env: { ...env, DATABASE_DIR: path.join(amb.tmp, 'db-off') }, deps: { enviar: async (t) => { dms.push(t); return true; } } });
+        assert.deepEqual(await ciclo.planejar({}), { ok: false, motivo: 'desligado' });
+        assert.deepEqual(await ciclo.avisarCopiasNovas(), { avisadas: 0 });
+        assert.deepEqual(await DIS.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env }), { handled: false });
+        assert.deepEqual(DIS.rotearPropostasDoLab({ text: 'propostas do laboratório', isOwner: true }, { env }), { handled: false });
+      }
+    }
+    assert.deepEqual(dms, []); assert.equal(lerApp(), APP_ORIGINAL);
+  });
+
+  await test('[10] o servidor nunca cria tarefa nem conta: varredura de src/ (schtasks, net user, New-LocalUser... em nenhum lugar; icacls de ESCRITA só nos 3 arquivos que protegem os segredos da própria Yui; nada disso no laboratório)', () => {
+    const arquivos = [];
+    const andar = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) andar(p); else if (/\.(js|mjs)$/.test(e.name)) arquivos.push(p); } };
+    andar(path.join(repoRoot, 'src'));
+    const rel = (p) => path.relative(repoRoot, p).split(path.sep).join('/');
+    const CONTA_E_TAREFA = /schtasks|New-LocalUser|Remove-LocalUser|Add-LocalGroupMember|net\s+user\b|net\s+localgroup\b|net1\s+user|Register-ScheduledTask|New-ScheduledTask|\bat\.exe\b|takeown|\/setowner|Win32_UserAccount|NetUserAdd|LogonUser|CreateProcessWithLogon|PsExec/i;
+    // a única citação permitida é a LISTA DE COMANDOS BLOQUEADOS do terminal do Desktop (nega, não executa)
+    const PERMITIDOS = new Set(['src/core/dev/terminalSanitizer.js']);
+    const achados = arquivos.filter((a) => CONTA_E_TAREFA.test(fs.readFileSync(a, 'utf8')) && !PERMITIDOS.has(rel(a))).map(rel);
+    assert.deepEqual(achados, [], 'nada que crie conta, tarefa ou assuma outra identidade');
+    const sanitizador = fs.readFileSync(path.join(repoRoot, 'src/core/dev/terminalSanitizer.js'), 'utf8');
+    assert.match(sanitizador, /'schtasks'/, 'controle: o arquivo permitido só cita');
+    // icacls de escrita
+    const ESCRITA = /\/grant|\/deny|\/inheritance|\/reset|\/restore|\/remove|\/setintegritylevel|\/save[^\n]*\/restore/i;
+    const comIcacls = arquivos.filter((a) => /icacls/i.test(fs.readFileSync(a, 'utf8')));
+    const escrevem = comIcacls.filter((a) => ESCRITA.test(fs.readFileSync(a, 'utf8'))).map(rel).sort();
+    assert.deepEqual(escrevem, ['src/core/channel/secret.js', 'src/core/security/localChannel.js', 'src/database/snapshot.js'], 'os únicos que gravam ACL: protegem os arquivos de segredo e a pasta do banco da PRÓPRIA Yui, só para o usuário atual, SISTEMA e Administradores');
+    assert.ok(escrevem.every((a) => !a.startsWith('src/core/laboratorio/')), 'nada do laboratório grava ACL');
+    // no laboratório: o único `child_process` é o do acl.js (icacls /save) e o do gitTravado.js (git); o icacls só lê
+    const lab = arquivos.filter((a) => rel(a).startsWith('src/core/laboratorio/'));
+    assert.deepEqual(lab.filter((a) => /child_process/.test(fs.readFileSync(a, 'utf8'))).map(rel).sort(), ['src/core/laboratorio/acl.js', 'src/core/laboratorio/gitTravado.js']);
+    const acl = fs.readFileSync(path.join(repoRoot, 'src/core/laboratorio/acl.js'), 'utf8');
+    assert.match(acl, /'\/save'/); assert.ok(!ESCRITA.test(acl.replace(/\/\/[^\n]*/g, '')), 'acl.js só usa /save (leitura)');
+    for (const a of lab) assert.ok(!CONTA_E_TAREFA.test(fs.readFileSync(a, 'utf8')), rel(a));
+  });
+
+  await test('[10] a pré-rota da DM continua SÓ analisando: chama iniciarSobPedido com somenteAnalise, nunca editar, propor nem voltar à base; sem configuração do worker, nada roda e a cópia fica intacta', async () => {
+    const fonte = fs.readFileSync(path.join(repoRoot, 'src', 'core', 'laboratorio', 'discord.js'), 'utf8');
+    assert.match(fonte, /iniciarSobPedido\(\{ projeto: pedido\.projeto, somenteAnalise: true \}\)/);
+    assert.ok(!/\.(editar|proposta|prepararProposta|voltarABase|restaurarSeSuja)\(/.test(fonte), 'o arquivo da pré-rota nunca chama escrita');
+    const ciclo = fs.readFileSync(path.join(repoRoot, 'src', 'core', 'laboratorio', 'ciclo.js'), 'utf8');
+    assert.match(ciclo, /rodar\(\{ origem: 'pedido', plano, somenteAnalise: true \}\)/, 'o pedido da DM roda sempre em somenteAnalise');
+    const chamadas = [];
+    const r = await DIS.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env: OK, ciclo: { iniciarSobPedido: async (p) => { chamadas.push(p); return { ok: true, projeto: 'demo' }; } } });
+    assert.equal(r.handled, true); assert.deepEqual(chamadas, [{ projeto: null, somenteAnalise: true }]);
+    // sem nada configurado (fail-closed): a pré-rota responde sem iniciar nada e sem tocar a cópia
+    FT.esquecerLaboratoriosDoProcesso();
+    const env = { YUI_LAB: 'ativo', DATABASE_DIR: path.join(amb.tmp, 'db-pre-rota') };
+    const r2 = await DIS.rotearAnaliseDoLab({ text: 'analisa o laboratório', isOwner: true }, { env, ciclo: CIC.criarCiclo({ env, deps: { enviar: async () => true } }) });
+    assert.equal(r2.handled, true); assert.match(r2.text, /Não consegui começar a análise/);
+    assert.equal(lerApp(), APP_ORIGINAL);
+  });
+
+  await test('[10] o GitHub continua desligado sem token: as ferramentas yui_lab_github_* não aparecem, nem com o laboratório inteiro e o dono, e nada sai para a rede', async () => {
+    const semArquivo = { ...OK, YUI_LAB_GITHUB_ARQUIVO: path.join(amb.tmp, 'sem-lab-github.json') };
+    let rede = 0;
+    const defs = GH.definicoesDoGithub({ env: semArquivo, deps: { fetchImpl: async () => { rede += 1; return { ok: true, status: 200, json: async () => ({}) }; } } });
+    assert.ok(defs.length >= 1);
+    assert.ok(defs.every((d) => d.disponivel({ role: 'OWNER' }) === false), 'sem token: nenhuma disponível (com laboratório disponível e dono)');
+    assert.equal(L.labDisponivel(semArquivo), true, 'controle: o laboratório está disponível; só falta o token');
+    const comConfig = GH.definicoesDoGithub({ env: semArquivo, deps: { configuracao: () => ({ token: 't'.repeat(40), repositorios: ['o/r'], mapa: {} }) } });
+    assert.ok(comConfig.every((d) => d.disponivel({ role: 'OWNER' }) === true), 'controle: com token e laboratório inteiro elas existem');
+    assert.ok(comConfig.every((d) => d.disponivel({ role: 'GUEST' }) === false), 'só o dono');
+    assert.ok(GH.definicoesDoGithub({ env: { ...semArquivo, YUI_LAB_MODO: 'banana' }, deps: { configuracao: () => ({ token: 't'.repeat(40), repositorios: ['o/r'], mapa: {} }) } }).every((d) => d.disponivel({ role: 'OWNER' }) === false), 'laboratório indisponível: o GitHub também');
+    assert.equal(rede, 0);
+  });
+
+  await test('[10] o L3 continua desligado sem YUI_LAB_CICLO_HORA (e com "off", e com hora inválida), em qualquer modo; o resumo e o aviso de cópia nova dependem só de YUI_LAB=ativo', () => {
+    for (const base of [OK, { ...OK, YUI_LAB_MODO: undefined }, { ...OK, YUI_LAB_MODO: 'local' }, { ...OK, YUI_LAB_MODO: 'banana' }]) {
+      assert.equal(CIC.horarioDoCiclo({ ...base }), null, 'sem YUI_LAB_CICLO_HORA');
+      for (const v of ['off', 'desligado', '', '25:00', 'banana']) assert.equal(CIC.horarioDoCiclo({ ...base, YUI_LAB_CICLO_HORA: v }), null, v);
+    }
+    assert.equal(CIC.CICLO_HORA_PADRAO, 'off');
+    assert.ok(CIC.horarioDoCiclo({ ...OK, YUI_LAB_CICLO_HORA: '03:00' }), 'controle: com a hora, liga');
+  });
+  FT.esquecerLaboratoriosDoProcesso();
 }
 
 console.log(`\n${passed} passaram, ${failures.length} falharam, ${pulados} pulados`);

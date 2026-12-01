@@ -17,7 +17,7 @@ const BANCO = path.join(tmp, 'db');
 for (const d of [RAIZ, VIVA, BANCO]) fs.mkdirSync(d, { recursive: true });
 Object.assign(process.env, {
   DATABASE_DIR: BANCO, YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'), YUI_OWNER_ID: '111111111111111111', OWNER_ID: '111111111111111111', OWNER_IDS: '', YUI_TRUSTED_IDS: '', YUI_MEMORY_ENABLED: 'false',
-  YUI_ALERTS: 'false', LOG_LEVEL: 'error', YUI_POLICY_MODE: 'observe', YUI_READ_ONLY: 'false', YUI_FUSO: 'America/Cuiaba', YUI_LAB: 'ativo', YUI_LAB_RAIZ: RAIZ, YUI_LAB_PASTA_VIVA: VIVA,
+  YUI_ALERTS: 'false', LOG_LEVEL: 'error', YUI_POLICY_MODE: 'observe', YUI_READ_ONLY: 'false', YUI_FUSO: 'America/Cuiaba', YUI_LAB: 'ativo', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: RAIZ, YUI_LAB_PASTA_VIVA: VIVA,
   YUI_REMINDERS_FILE: path.join(tmp, 'lembretes.json'), YUI_GOOGLE_TOKEN_ARQUIVO: path.join(tmp, 'sem-token.json'), YUI_DESKTOP_LOG: path.join(tmp, 'desktop.jsonl'),
 });
 for (const k of ['YUI_CEREBRO_EXTERNO', 'YUI_API_TOKENS', 'AI_BASE_URL', 'AI_BACKEND', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_LAB_PROJETOS', 'YUI_LAB_CICLO_HORA',

@@ -23,7 +23,7 @@ for (const d of [RAIZ, BANCO]) fs.mkdirSync(d, { recursive: true });
 Object.assign(process.env, {
   DATABASE_DIR: BANCO, YUI_AUDIT_FILE: AUDIT, YUI_OWNER_ID: OWNER, OWNER_ID: OWNER, OWNER_IDS: '', YUI_TRUSTED_IDS: '', YUI_MEMORY_ENABLED: 'false', YUI_ALERTS: 'false', LOG_LEVEL: 'error',
   YUI_POLICY_MODE: 'observe', YUI_DESKTOP: 'ativo', YUI_READ_ONLY: 'false', YUI_APPROVALS_FILE: '', YUI_FUSO: 'America/Cuiaba', YUI_DESKTOP_LOG: path.join(tmp, 'desktop.jsonl'),
-  YUI_LAB: 'ativo', YUI_LAB_RAIZ: RAIZ, YUI_LAB_GITHUB_ARQUIVO: ARQ_GH, YUI_REMINDERS_FILE: path.join(tmp, 'lembretes.json'), YUI_GOOGLE_TOKEN_ARQUIVO: path.join(tmp, 'sem-token.json'),
+  YUI_LAB: 'ativo', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: RAIZ, YUI_LAB_GITHUB_ARQUIVO: ARQ_GH, YUI_REMINDERS_FILE: path.join(tmp, 'lembretes.json'), YUI_GOOGLE_TOKEN_ARQUIVO: path.join(tmp, 'sem-token.json'),
 });
 for (const k of ['YUI_CEREBRO_EXTERNO', 'YUI_API_TOKENS', 'AI_BASE_URL', 'AI_BACKEND', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_LAB_PROJETOS']) delete process.env[k];
 process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch { /* inofensivo */ } });

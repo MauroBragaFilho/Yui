@@ -4,7 +4,7 @@
 // o modo somente leitura as nega). Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
 import { audit } from '../audit.js';
 import { criarLaboratorio, labDisponivel, chaveDoLab, pastaDasPropostas } from './servico.js';
-import { criarClienteWorker, modoDoLab } from './clienteWorker.js';
+import { criarClienteWorker, MENSAGEM_INDISPONIVEL, modoDoLab } from './clienteWorker.js';
 
 const DESC_LAB = 'Roda na Yui (no servidor), na CÓPIA dos projetos do dono (o laboratório): editar aqui NUNCA muda o projeto real. ';
 const falha = (m) => Object.assign(new Error(m), { expor: true });
@@ -12,11 +12,20 @@ const falha = (m) => Object.assign(new Error(m), { expor: true });
 /** Um serviço por processo e por pasta (a fila que serializa editar e proposta precisa ser a mesma entre os pedidos). */
 const servicos = new Map();
 export function laboratorioDoProcesso(env = process.env) {
-  // YUI_LAB_MODO=worker: tudo pela fila do worker (conta YuiLab); sem isso, ou com `local`, o serviço local de sempre
+  // fail-closed: `worker` (o padrão, sem YUI_LAB_MODO) = tudo pela fila do worker (conta YuiLab); `local` SÓ com YUI_LAB_MODO=local explícito (testes e PC); valor desconhecido = indisponível
   const modo = modoDoLab(env);
   const chave = `${chaveDoLab(env)}|${pastaDasPropostas(env)}`;
-  if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env }) : criarLaboratorio({ env }));
+  if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env }) : modo === 'local' ? criarLaboratorio({ env }) : laboratorioIndisponivel());
   return servicos.get(chave);
+}
+
+/** O "laboratório" de uma configuração inválida: toda operação recusa com a mensagem de indisponível (nunca cai para o modo local). */
+export function laboratorioIndisponivel() {
+  const recusa = async () => { throw Object.assign(new Error(MENSAGEM_INDISPONIVEL), { expor: true, indisponivel: true }); };
+  return {
+    listar: recusa, ler: recusa, buscar: recusa, editar: recusa, proposta: recusa, prepararProposta: recusa, voltarABase: recusa, restaurarSeSuja: recusa, anotar: recusa,
+    projetos: recusa, copias: recusa, estado: recusa, pendencias: { paraOPrompt: () => [], anotar: recusa }, propostas: { abertas: () => [], listar: () => [], obter: () => null }, modo: 'indisponivel',
+  };
 }
 /** Só para teste. */
 export const esquecerLaboratoriosDoProcesso = () => servicos.clear();

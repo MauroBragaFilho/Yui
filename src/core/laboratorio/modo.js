@@ -1,14 +1,16 @@
 // Laboratório da Yui: o MODO do laboratório (YUI_LAB_MODO) e a checagem de disponibilidade do modo worker. Sem importar o serviço nem o git: só env, a configuração, o segredo e a fila.
 //
-// `worker`: o YuiBot não toca a raiz do laboratório; tudo passa pela fila (clienteWorker.js). `local`: o próprio YuiBot mexe nos arquivos (serviço local; só para testes e para o PC).
+// `worker`: o YuiBot não toca a raiz do laboratório; tudo passa pela fila (clienteWorker.js). `local`: o próprio YuiBot mexe nos arquivos (serviço local; só para testes e para o PC, e SÓ com
+// YUI_LAB_MODO=local escrito de propósito).
+// Fail-closed: configuração ausente, inválida ou inconsistente = laboratório INDISPONÍVEL. Sem YUI_LAB_MODO vale `worker` (e, sem configuração do worker, indisponível); valor desconhecido = indisponível.
 import path from 'node:path';
 import * as F from './fila.js';
 import { lerConfiguracao, pastasDaFila } from './workerConfig.js';
 
-/** O modo sem a variável. */
-export const MODO_PADRAO = 'local';
+/** O modo sem a variável (fail-closed: o YuiBot nunca mexe nos arquivos sozinho por esquecimento). */
+export const MODO_PADRAO = 'worker';
 
-/** YUI_LAB_MODO: `worker` ou `local`; qualquer outro valor = `invalido` (laboratório indisponível). */
+/** YUI_LAB_MODO: ausente ou vazio = `worker`; `worker` ou `local` (explícito); qualquer outro valor = `invalido` (laboratório indisponível). */
 export function modoDoLab(env = process.env) {
   const bruto = env?.YUI_LAB_MODO;
   if (bruto === undefined || bruto === null || String(bruto).trim() === '') return MODO_PADRAO;

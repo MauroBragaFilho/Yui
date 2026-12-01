@@ -106,7 +106,7 @@ w(RAIZ, 'intruso/dados.txt', `${TEXTO_DE_FORA}\n`);
 w(RAIZ, 'impostor/lab-manifesto.json', JSON.stringify({ versao: 1, projeto: 'outro-nome', hashDaLista: 'a'.repeat(64) }));
 w(RAIZ, 'impostor/a.txt', 'a\n');
 
-const ENV = { ...process.env, YUI_LAB: 'ativo', YUI_LAB_RAIZ: RAIZ, DATABASE_DIR: BANCO, YUI_LAB_PASTA_VIVA: VIVA };
+const ENV = { ...process.env, YUI_LAB: 'ativo', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: RAIZ, DATABASE_DIR: BANCO, YUI_LAB_PASTA_VIVA: VIVA };
 delete ENV.YUI_LAB_PROJETOS;
 const lab = L.criarLaboratorio({ env: ENV, agora: () => new Date('2026-11-30T16:00:00Z') });
 const ctx = { role: 'OWNER', userId: '1' };
@@ -345,7 +345,9 @@ await test('YUI_LAB_GIT: caminho absoluto do git.exe vale; sem a chave é "git";
   assert.equal(G.MENSAGEM_GIT_NAO_ENCONTRADO, MSG);
   assert.deepEqual(G.programaDoGit({}), { programa: 'git' });
   assert.deepEqual(G.programaDoGit({ YUI_LAB_GIT: '  ' }), { programa: 'git' });
-  const real = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8', windowsHide: true }).stdout.split(/\r?\n/)[0].trim();
+  // o git do PATH, achado SEM abrir processo (nada de `where`: o bloqueio de integração externa do CI só libera o `git`)
+  const extensoes = process.platform === 'win32' ? ['.exe'] : [''];
+  const real = String(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).flatMap((d) => extensoes.map((e) => path.join(d, `git${e}`))).find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? '';
   assert.ok(real && path.isAbsolute(real), 'git do PATH achado para o teste');
   assert.deepEqual(G.programaDoGit({ YUI_LAB_GIT: real }), { programa: real });
   const dentro = await G.gitDoLaboratorio(['--version'], { env: { ...process.env, YUI_LAB_GIT: real } });
@@ -366,7 +368,7 @@ await test('sem git (YUI_LAB_GIT inexistente): proposta e descarte falham com a 
   gitOk(o, 'init', '-q'); gitOk(o, 'config', 'user.name', 'O'); gitOk(o, 'config', 'user.email', 'o@exemplo.invalid');
   w(o, 'src/a.js', 'export const a = 1;' + NL); gitOk(o, 'add', '-A'); gitOk(o, 'commit', '-q', '-m', 'o', '--no-verify');
   COPIA.copiarProjeto({ nome: 'semgit', caminho: o, tipo: 'padrao' }, raiz, { agora: new Date('2026-11-30T15:00:00Z') });
-  const env = { ...process.env, YUI_LAB: 'ativo', YUI_LAB_RAIZ: raiz, YUI_LAB_PASTA_VIVA: VIVA, DATABASE_DIR: path.join(tmp, 'db-sem-git'), YUI_LAB_GIT: path.join(tmp, 'nao-existe', 'git.exe') };
+  const env = { ...process.env, YUI_LAB: 'ativo', YUI_LAB_MODO: 'local', YUI_LAB_RAIZ: raiz, YUI_LAB_PASTA_VIVA: VIVA, DATABASE_DIR: path.join(tmp, 'db-sem-git'), YUI_LAB_GIT: path.join(tmp, 'nao-existe', 'git.exe') };
   const lab = L.criarLaboratorio({ env });
   assert.match(String(await lab.listar('semgit', '')), /src/);
   assert.match(String((await lab.ler('semgit', 'src/a.js', {})).texto ?? (await lab.ler('semgit', 'src/a.js', {}))), /export const a/);
