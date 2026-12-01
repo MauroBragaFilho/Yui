@@ -82,6 +82,8 @@ export const SUITES = [
   'test:desktoppainel',
   // Yui Desktop (30/11): segredos ocultos antes de ir para a IA (resultados de ferramenta do app e das yui_*, conversa guardada), sem falso positivo em hash, UUID e lockfile.
   'test:desktopsegredos',
+  // Yui Desktop (30/11): o resumo do dia do que o agente fez no computador (DM às 21:00, YUI_DESKTOP_RESUMO_HORA; dia vazio não manda; "o que você fez hoje no Desktop" por conversa).
+  'test:desktopresumo',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

@@ -2,7 +2,8 @@
  * Liga os lembretes e o relatório matinal ao agendador da Yui:
  *   - a cada minuto: avisa o dono (DM) dos lembretes que chegaram na hora;
  *   - todo dia (08:00 no fuso do dono, YUI_FUSO; padrão Brasília): relatório matinal, e se a Yui estava fora do ar nessa hora, assim que voltar (até 12h);
- *   - com YUI_MORNING_REPORT=false, só o relatório de saúde de antes (YUI_HEALTH_REPORT).
+ *   - com YUI_MORNING_REPORT=false, só o relatório de saúde de antes (YUI_HEALTH_REPORT);
+ *   - com YUI_DESKTOP=ativo: todo dia às 21:00 (YUI_DESKTOP_RESUMO_HORA; "off" desliga) o resumo do que o agente fez no Desktop, sem DM em dia sem atividade.
  */
 import { sendOwnerMessage, sendUserMessage } from '../core/alerts.js';
 import { audit } from '../core/audit.js';
@@ -16,6 +17,8 @@ import { getReminderStore } from './assistant.js';
 import { runDueReminders } from './runner.js';
 import { composeMorningReport, morningSchedule, sendMorningReport, shouldCatchUp } from './morning.js';
 import { googleLigado } from '../integrations/google/config.js';
+import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
+import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
 
 let lists = null;
 const listStore = () => (lists ??= createListStore());
@@ -77,5 +80,14 @@ export function startReminderService({ cron, client = null, logger, env = proces
       }, { timezone: health.timezone });
       logger.info(`[Scheduler] Relatório diário de saúde às ${String(health.hour).padStart(2, '0')}:00 (${health.timezone}).`);
     }
+  }
+
+  // 3) resumo do dia do Desktop (o que o agente fez no computador do dono; só com YUI_DESKTOP=ativo). O mesmo caminho da DM ao dono; dia sem atividade não manda nada.
+  const resumoDesktop = desktopLigado(env) ? horarioDoResumoDoDesktop(env) : null;
+  if (resumoDesktop) {
+    schedule('desktop.resumo', resumoDesktop.cron, () => enviarResumoDoDia({ env, enviar: sendOwnerMessage })
+      .then((r) => { if (r.motivo === 'dm-nao-saiu') logger.warn('[Desktop] A DM do resumo do dia não saiu (Discord fora?).'); })
+      .catch((err) => logger.warn(`[Desktop] Resumo do dia falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)), { timezone: resumoDesktop.timezone });
+    logger.info(`[Scheduler] Resumo do dia do Desktop às ${String(resumoDesktop.hour).padStart(2, '0')}:${String(resumoDesktop.minute).padStart(2, '0')} (${resumoDesktop.timezone}).`);
   }
 }

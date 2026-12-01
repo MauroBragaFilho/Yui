@@ -2882,6 +2882,15 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return;
             }
         }
+        // Porta do resumo do Desktop (YUI_DESKTOP=ativo): "o que você fez hoje no Desktop", "resumo do Desktop", "resumo do app" => o CÓDIGO monta o resumo das últimas 24 h do registro
+        // do autorizador (a mesma função da DM diária das 21:00). Só o dono, só em DM/canal privado, só frase inteira; sem conteúdo, caminho nem parâmetro. Erro ou outra frase: segue para o modelo.
+        if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion && isOwnerId(userId) && privateChat === true) {
+            const deskRouted = await import('../core/desktop/resumoDoDia.js').then((m) => m.rotearResumoDoDesktop({ text: ownQuestion, isOwner: true })).catch(() => ({ handled: false }));
+            if (deskRouted.handled) {
+                await unifiedReply(deskRouted.text);
+                return;
+            }
+        }
         // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
         // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.
         // Servidor: a letra nunca vai para o canal (vai na DM de quem pediu e o canal só avisa). "Toca a música X" e o rádio não passam por aqui (não têm a palavra "letra").

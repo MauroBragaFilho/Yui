@@ -27,6 +27,7 @@ import { POLICY_STATES } from '../permissions.js';
 import { logger as defaultLogger } from '../../utils/logger.js';
 import { modoFaseD } from '../orquestracao/modoFaseD.js';
 import { aparelhosDoDesktop } from '../desktop/aparelhos.js';
+import { rotearResumoDoDesktop } from '../desktop/resumoDoDia.js';
 import { resolverPedidoDeLetra, auditarPedidoDeLetra } from '../letras/servico.js';
 
 export const FALHA_LEMBRETES = 'Não consegui mexer nos lembretes agora. Confira com "meus lembretes" e tente de novo daqui a pouco.';
@@ -63,6 +64,9 @@ export async function preRotaDoApp({ ctx, message, histories }, {
     } catch (err) {
       return falha('desktop.aparelhos', err, 'Não consegui mexer nos aparelhos do desktop agora. Tente de novo daqui a pouco.');
     }
+    // "o que você fez hoje no Desktop", "resumo do Desktop", "resumo do app": o resumo das últimas 24 h do registro do autorizador (a mesma função da DM das 21:00).
+    const resumoDesk = rotearResumoDoDesktop({ text: message, isOwner: true }, { env });
+    if (resumoDesk.handled) return { kind: 'desktop.resumo', reply: resumoDesk.text };
   }
   const cont = await rotearContinuidade({ text: message, ctx, interfaceId: 'app', memory, enabled: isMemoryEnabled(), env });
   if (cont.handled) {
