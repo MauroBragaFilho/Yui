@@ -524,7 +524,7 @@ try {
   });
   await test('a live do dono NÃO usa a verificação nem o registro: nenhum arquivo dela os cita, e o fluxo e o serviço dela ficam como estavam', () => {
     for (const f of ['src/core/live/servico.js', 'src/core/live/fluxo.js', 'src/core/live/ponte.js', 'src/core/live/credencial.js', 'src/adaptadores/youtube/adaptador.js']) {
-      assert.ok(!/verificacaoModeracao|entradaAuto.js|canaisAutorizados|marcaDeModeradora/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')), `${f} não conhece a verificação`);
+      assert.ok(!/verificacaoModeracao|entradaAuto\.js|canaisAutorizados|marcaDeModeradora/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')), `${f} não conhece a verificação`);
     }
   });
 
