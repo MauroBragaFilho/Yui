@@ -33,6 +33,8 @@ export const MAX_VOLTAS_DO_SERVIDOR = 6;
 export const MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA = 8;
 export const PRAZO_DA_FERRAMENTA_MS = 30_000;
 export const TTL_DO_CACHE_MS = 30 * 60_000;
+/** A 2ª tentativa depois de um pedido de ferramenta com JSON inválido leva este aviso (sem ele o modelo repetia o mesmo arquivo grande cortado). */
+export const AVISO_DE_FERRAMENTA_INVALIDA = '[Aviso do sistema da Yui] O seu último pedido de ferramenta veio com os argumentos cortados ou com JSON inválido (o mais comum: um arquivo grande demais para uma resposta só). Refaça em partes menores: crie o arquivo com o Write só com o começo e acrescente o resto com o Edit no modo simples, uma ferramenta por vez.';
 export const CACHE_MAX_BYTES_POR_TURNO = 256 * 1024;
 export const CACHE_MAX_TURNOS = 100;
 const VERSAO_DA_FERRAMENTA = '1';
@@ -448,7 +450,8 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     let r = await chamar(atuais(), ferramentas);
     somar(r?.usage);
     let n = normalizar(r?.message, aceitas);
-    if (n.tipo === 'invalido') { r = await chamar(atuais(), ferramentas); somar(r?.usage); n = normalizar(r?.message, aceitas); }
+    // JSON de ferramenta inválido (quase sempre um arquivo grande cortado no limite de saída): a 2ª tentativa leva o MOTIVO, senão o modelo repete o mesmo corte
+    if (n.tipo === 'invalido') { r = await chamar([...atuais(), { role: 'user', content: AVISO_DE_FERRAMENTA_INVALIDA }], ferramentas); somar(r?.usage); n = normalizar(r?.message, aceitas); }
     if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas };
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));
     if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas };

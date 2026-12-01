@@ -504,5 +504,24 @@ await test('argumentos: tipos, enum, tamanho e extras (chaves a mais são ignora
   assert.deepEqual(S.lerArgumentos({}, [], undefined), {});
 });
 
+await test('pedido de ferramenta com JSON inválido: a 2ª tentativa leva o MOTIVO (dividir o arquivo grande), e não o mesmo pedido de novo', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const recebidas = [];
+  let n = 0;
+  const chamar = async (msgs) => {
+    recebidas.push(msgs);
+    n += 1;
+    if (n === 1) return { message: { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Write', arguments: '{"path":"a.js","content":"corta' } }] }, usage: null };
+    return { message: { content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'Write', arguments: '{"path":"a.js","content":"parte 1"}' } }] }, usage: null };
+  };
+  const toolsApp = [{ type: 'function', function: { name: 'Write', parameters: { type: 'object' } } }];
+  const r = await S.executarLaco({ chamar, normalizar: normalizarMensagemDoModelo, mensagens: [{ role: 'system', content: 's' }, { role: 'user', content: 'cria o arquivo' }], toolsApp, nomesApp: new Set(['Write']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(r.norm.tipo, 'tool_calls');
+  assert.equal(recebidas.length, 2);
+  assert.equal(recebidas[0].length, 2, 'a 1ª chamada não leva aviso');
+  assert.deepEqual(recebidas[1].at(-1), { role: 'user', content: S.AVISO_DE_FERRAMENTA_INVALIDA });
+  assert.match(S.AVISO_DE_FERRAMENTA_INVALIDA, /partes menores/);
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
