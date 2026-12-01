@@ -240,11 +240,11 @@ const TAMANHO_MAXIMO_DA_URL = 2048;
 const SUFIXOS_DE_REDE_INTERNA = ['.local', '.lan', '.internal', '.home.arpa', '.ts.net'];
 
 /** IPv4 em 4 números -> motivo se for faixa local/interna/reservada, senão null. */
-function motivoDeIpv4(o) {
+function motivoDeIpv4(o, { permitirLoopback = false } = {}) {
   const [a, b] = o;
   if (a === 0) return 'endereço 0.0.0.0/8';
   if (a === 10) return 'rede privada (10.0.0.0/8)';
-  if (a === 127) return 'endereço local (127.0.0.0/8)';
+  if (a === 127) return permitirLoopback ? null : 'endereço local (127.0.0.0/8)';
   if (a === 169 && b === 254) return 'endereço de link local (169.254.0.0/16)';
   if (a === 172 && b >= 16 && b <= 31) return 'rede privada (172.16.0.0/12)';
   if (a === 192 && b === 168) return 'rede privada (192.168.0.0/16)';
@@ -275,11 +275,13 @@ function gruposDoIpv6(h) {
   return todos.map((g) => parseInt(g, 16));
 }
 
-function motivoDeIpv6(g) {
+function motivoDeIpv6(g, { permitirLoopback = false } = {}) {
   const v4de = (i) => [g[i] >> 8, g[i] & 255, g[i + 1] >> 8, g[i + 1] & 255];
-  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return motivoDeIpv4(v4de(6)) ? `IPv4 mapeado em IPv6 para ${motivoDeIpv4(v4de(6))}` : null;
-  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return motivoDeIpv4(v4de(6)) ? 'IPv6 NAT64 para endereço interno' : null;
-  if (g[0] === 0x2002) return motivoDeIpv4(v4de(1)) ? 'IPv6 6to4 para endereço interno' : null;
+  const ip4 = (i) => motivoDeIpv4(v4de(i), { permitirLoopback });
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return ip4(6) ? `IPv4 mapeado em IPv6 para ${ip4(6)}` : null;
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return ip4(6) ? 'IPv6 NAT64 para endereço interno' : null;
+  if (g[0] === 0x2002) return ip4(1) ? 'IPv6 6to4 para endereço interno' : null;
+  if (permitirLoopback && g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return null; // ::1 = o próprio computador
   if (g.slice(0, 6).every((x) => x === 0)) return 'endereço IPv6 local (:: ou ::1)';
   if ((g[0] & 0xfe00) === 0xfc00) return 'rede privada IPv6 (fc00::/7)';
   if ((g[0] & 0xffc0) === 0xfe80) return 'endereço IPv6 de link local (fe80::/10)';
@@ -317,6 +319,109 @@ export function conferirEnderecoDoNavegador(url) {
     if (motivo) return `${motivo} não pode ser aberto pelo agente`;
   }
   if (h === 'mail.google.com' || h === 'inbox.google.com' || h === 'gmail.com' || h.endsWith('.gmail.com')) return 'o Gmail não pode ser aberto pelo agente (e-mail é do dono)';
+  return null;
+}
+
+// ───────── Rede interna fora do alcance do agente (regra do dono, 30/11/2026) ─────────
+// Comandos (Bash/PowerShell), argumentos de MCP e caminhos UNC não podem apontar para a rede de casa, o Tailscale ou os computadores da casa.
+// Mesmas faixas e nomes do navegador, MENOS o próprio computador: localhost, 127.0.0.0/8, ::1 e 0.0.0.0 (endereço de escuta) continuam liberados para o agente testar os projetos do dono.
+/** Nomes de computador da casa (sem domínio, minúsculos) que o Windows resolve na rede local. Acrescente aqui os novos. */
+export const NOMES_DE_COMPUTADOR_DA_CASA = Object.freeze(['mnbf-neon', 'notebook-yui']);
+const TEXTO_MAXIMO_DA_REDE = 20000;
+const ALVO_MAXIMO = 80;
+
+/** Um host (já separado de porta/usuário; aceita formas numéricas, que o new URL converte) -> motivo se for rede interna, senão null. O próprio computador passa. */
+function motivoDeHostInterno(bruto) {
+  let h = String(bruto ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!h) return null;
+  try { h = new URL(`http://${h.includes(':') ? `[${h}]` : h}/`).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, ''); } catch { /* segue com o texto cru */ }
+  if (h === 'localhost' || h.endsWith('.localhost')) return null;
+  if (NOMES_DE_COMPUTADOR_DA_CASA.includes(h)) return 'computador da casa';
+  const sufixo = SUFIXOS_DE_REDE_INTERNA.find((s) => h.endsWith(s) || h === s.slice(1));
+  if (sufixo) return `nome de rede interna (${sufixo})`;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const o = v4.slice(1).map(Number);
+    if (o.every((x) => x === 0)) return null; // 0.0.0.0: endereço de escuta (--host 0.0.0.0), é o próprio computador
+    return motivoDeIpv4(o, { permitirLoopback: true });
+  }
+  const g6 = gruposDoIpv6(h);
+  return g6 ? motivoDeIpv6(g6, { permitirLoopback: true }) : null;
+}
+
+const MENSAGEM_REDE_INTERNA = (alvo) => `o agente não acessa a rede interna (${String(alvo).slice(0, ALVO_MAXIMO)}): a rede de casa, o Tailscale e os computadores da casa ficam fora do alcance dele`;
+
+/**
+ * Procura alvos de rede interna num texto livre (comando, argumento de MCP). Devolve o MOTIVO em português ou null.
+ * Acha: URL esquema://host (host normalizado pelo new URL: 3232235777 e 0xC0A80101 viram 192.168.1.1), IPv4 com pontos solto (4 partes; 3 partes só se a primeira for 10, 172, 192, 169 ou 100; zeros à esquerda valem decimal),
+ * IPv6 entre colchetes ou com '::', usuario@host, caminho UNC \\host, e os nomes da casa e sufixos internos. Inteiro solto fora de URL não conta (evita falso positivo em versões como 22.11.0).
+ */
+export function motivoDeRedeInterna(texto) {
+  if (typeof texto !== 'string' || !texto) return null;
+  const t = texto.slice(0, TEXTO_MAXIMO_DA_REDE);
+  let m;
+  // 1) URL com esquema: o host vai até a primeira barra, ?, #, espaço ou aspas; usuario@ e :porta saem.
+  const reUrl = /[a-z][a-z0-9+.-]*:\/\/([^/?#\s"'<>`\\]*)/gi;
+  while ((m = reUrl.exec(t))) {
+    let a = m[1];
+    const arroba = a.lastIndexOf('@');
+    if (arroba >= 0) a = a.slice(arroba + 1);
+    const h = a.startsWith('[') ? /^\[[^\]]*\]?/.exec(a)[0] : /^[A-Za-z0-9._%-]*/.exec(a)[0];
+    if (motivoDeHostInterno(h.replace(/%.*$/, ''))) return MENSAGEM_REDE_INTERNA(m[0]);
+  }
+  // 2) IPv4 com pontos solto (também 10.0.0.5:8080 e as formas curtas 192.168.1).
+  const reV4 = /(?<![\w.])(\d+(?:\.\d+){2,3})(?!\d|\.\d)/g;
+  while ((m = reV4.exec(t))) {
+    const p = m[1].split('.');
+    if (p.some((x) => x.length > 3 || Number(x) > 255)) continue;
+    const n = p.map(Number);
+    if (n.length === 3) {
+      if (![10, 172, 192, 169, 100].includes(n[0])) continue;
+      n.splice(2, 1, 0, n[2]); // a.b.c = a.b.0.c
+    }
+    if (n.every((x) => x === 0)) continue;
+    if (motivoDeIpv4(n, { permitirLoopback: true })) return MENSAGEM_REDE_INTERNA(m[1]);
+  }
+  // 3) IPv6 entre colchetes e IPv6 cru com '::'.
+  const reV6 = /\[([0-9a-f:.]+)\]|(?<![\w:.])((?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?:\.\d+\.\d+\.\d+)?)(?![\w:.])/gi;
+  while ((m = reV6.exec(t))) {
+    const g = (m[1] ?? m[2]).toLowerCase();
+    if (!g.includes('::') && g.split(':').length < 8) continue;
+    const g6 = gruposDoIpv6(g);
+    if (g6 && motivoDeIpv6(g6, { permitirLoopback: true })) return MENSAGEM_REDE_INTERNA(`[${g}]`);
+  }
+  // 4) usuario@host (ssh, scp, rsync).
+  const reUser = /(?<![\w.%+-])[\w.+-]+@([A-Za-z0-9._-]+)/g;
+  while ((m = reUser.exec(t))) if (motivoDeHostInterno(m[1])) return MENSAGEM_REDE_INTERNA(m[0]);
+  // 5) Caminho UNC \\host (\\localhost e \\127.0.0.1 passam).
+  const reUnc = /(?<![\\\w:])\\\\([A-Za-z0-9._-]+)/g;
+  while ((m = reUnc.exec(t))) if (motivoDeHostInterno(m[1])) return MENSAGEM_REDE_INTERNA(m[0]);
+  // 6) Nomes da casa e sufixos internos soltos (MNBF-NEON:20128, nas.local, notebook-yui.taild52b5a.ts.net).
+  const reNomes = new RegExp(`(?<![\\w./\\\\-])(?:${NOMES_DE_COMPUTADOR_DA_CASA.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'gi');
+  if ((m = reNomes.exec(t))) return MENSAGEM_REDE_INTERNA(m[0]);
+  const reSufixo = new RegExp(`(?<![\\w./\\\\-])[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?:${SUFIXOS_DE_REDE_INTERNA.map((s) => s.replace(/\./g, '\\.')).join('|')})(?![\\w-]|\\.\\w)`, 'gi');
+  if ((m = reSufixo.exec(t))) return MENSAGEM_REDE_INTERNA(m[0]);
+  return null;
+}
+
+/** Campo de caminho (Read, Write, Glob, Grep...): só o UNC (\\host\x ou //host/x) para computador ou rede interna vira motivo; o resto segue as regras de caminho. */
+export function motivoDeUncInterno(caminho) {
+  if (typeof caminho !== 'string') return null;
+  const m = /^\s*[\\/]{2}([^\\/\s]+)/.exec(caminho);
+  return m && motivoDeHostInterno(m[1]) ? MENSAGEM_REDE_INTERNA(`\\\\${m[1]}`) : null;
+}
+
+/** Todos os textos de um valor (argumentos de MCP), recursivo e limitado (profundidade 6, 500 textos). */
+function textosDoValor(v, saida = [], prof = 0) {
+  if (saida.length >= 500 || prof > 6) return saida;
+  if (typeof v === 'string') saida.push(v);
+  else if (Array.isArray(v)) for (const x of v) textosDoValor(x, saida, prof + 1);
+  else if (v && typeof v === 'object') for (const x of Object.values(v)) textosDoValor(x, saida, prof + 1);
+  return saida;
+}
+/** Argumentos de MCP: o primeiro texto que aponta para a rede interna vira motivo. */
+export function motivoDeRedeInternaNosArgumentos(parametros) {
+  for (const s of textosDoValor(parametros)) { const r = motivoDeRedeInterna(s); if (r) return r; }
   return null;
 }
 
@@ -603,6 +708,16 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     if (familia === 'mcp') {
       mcp = classificarMcp(c.ferramenta, c.mcp);
       if (mcp.motivo) return { decisao: 'deny', toolId: 'desktop.mcp.desconhecido', motivo: mcp.motivo };
+      const redeMcp = motivoDeRedeInternaNosArgumentos(parametros);
+      if (redeMcp) return { decisao: 'deny', toolId: mcp.toolId, motivo: redeMcp };
+    }
+    // Rede interna: o agente não acessa a rede de casa, o Tailscale nem os computadores da casa (localhost passa). Vale antes de destrutivo e de fora do projeto.
+    if (familia === 'comando' && comandoTexto) {
+      const redeCmd = motivoDeRedeInterna(comandoTexto);
+      if (redeCmd) return { decisao: 'deny', motivo: redeCmd };
+    }
+    if (familia !== 'navegador' && familia !== 'mcp') {
+      for (const p of caminhosDaChamada(parametros)) { const r = motivoDeUncInterno(p); if (r) return { decisao: 'deny', motivo: r }; }
     }
 
     // O PROJETO é o cwd da sessão (o guarda manda em todo pedido). cwd inválido, segredo, sistema ou DENTRO da pasta da Yui = deny. Amplo/sensível = sem autonomia (ask).

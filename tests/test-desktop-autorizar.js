@@ -950,6 +950,61 @@ await test('navegador: click/fill pedem a aprovação do dono na DM ("CLICAR/PRE
 });
 
 
+await test('rede interna: comando que aponta para a rede de casa, Tailscale ou computador da casa é deny (com o alvo no motivo); localhost e versões passam', () => {
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {} });
+  const negados = [
+    ['Bash', 'curl http://192.168.15.1/', '192.168.15.1'], ['PowerShell', 'Invoke-WebRequest 10.0.0.5:8080', '10.0.0.5'], ['Bash', 'ping 172.20.1.1', '172.20.1.1'],
+    ['Bash', 'ssh braga@192.168.15.12', '192.168.15.12'], ['Bash', 'curl http://3232235777/', '3232235777'], ['Bash', 'curl http://0xC0A80101', '0xC0A80101'],
+    ['Bash', 'curl http://[fd00::1]/', 'fd00::1'], ['Bash', 'curl http://MNBF-NEON:20128/v1/models', 'MNBF-NEON'], ['Bash', 'curl https://notebook-yui.taild52b5a.ts.net:3939/', 'notebook-yui'],
+    ['PowerShell', 'dir \\\\notebook-yui\\c$', 'notebook-yui'], ['PowerShell', 'Test-NetConnection 100.111.131.41', '100.111.131.41'], ['Bash', 'ping 169.254.1.1', '169.254.1.1'],
+    ['Bash', 'ping 192.168.1', '192.168.1'], ['Bash', 'ping 010.000.000.005', '010.000.000.005'], ['Bash', 'ssh nas.local', 'nas.local'], ['Bash', 'scp a.txt x@servidor.home.arpa:/tmp', 'servidor.home.arpa'],
+    ['Bash', 'curl http://[::ffff:192.168.0.1]/', '192.168.0.1'], ['Bash', 'curl smb://10.1.1.1/share', '10.1.1.1'], ['Bash', 'echo oi && ping 224.0.0.1', '224.0.0.1'], ['Bash', 'curl ws://[fe80::1]:80', 'fe80::1'],
+  ];
+  for (const [f, cmd, alvo] of negados) {
+    const r = a.autorizar(donoD0, chamada(f, { command: cmd }));
+    assert.equal(r.decisao, 'deny', cmd);
+    assert.match(r.motivo, /^o agente não acessa a rede interna \(/, cmd);
+    assert.ok(r.motivo.includes(alvo), `${cmd} -> ${r.motivo}`);
+    assert.match(r.motivo, /a rede de casa, o Tailscale e os computadores da casa ficam fora do alcance dele/);
+  }
+  const liberados = ['curl http://localhost:3000', 'curl http://127.0.0.1:5173', 'npm run dev', 'node --version  # v22.11.0', 'python3.11 script.py', 'curl https://api.github.com', 'git clone https://github.com/x/y',
+    'echo 1920.168.1.1', 'npm run dev -- --host 0.0.0.0', 'curl http://[::1]:8080/', 'curl http://127.1.2.3/', 'pip install numpy==1.26.4', 'git log v1.2.3..v1.2.4', 'npm i react@18.3.1', 'echo 3.11', 'node 22.11.0'];
+  for (const cmd of liberados) assert.equal(a.autorizar(donoD0, chamada('Bash', { command: cmd })).decisao, 'allow', cmd);
+});
+
+await test('rede interna: a função pura motivoDeRedeInterna (acha o alvo; null sem alvo; sem falso positivo em versão)', () => {
+  const f = dk.motivoDeRedeInterna;
+  for (const t of ['http://192.168.15.1/', 'x 10.0.0.5:8080', 'ping 172.31.255.254', 'ssh a@b.local', '\\\\mnbf-neon\\share', 'http://[fc00::1]', 'http://[64:ff9b::c0a8:1]/', 'http://[2002:c0a8:101::]/', 'curl 100.64.0.1', 'nc 0.1.2.3 80', 'ftp://u:p@10.9.9.9:21/x', 'echo "http://192.168.0.1"', 'fd00::1', 'MNBF-neon', 'host.ts.net']) assert.match(f(t) ?? '', /^o agente não acessa a rede interna/, t);
+  for (const t of ['', 'localhost', 'http://localhost:3000', 'http://127.0.0.1', '8.8.8.8', 'https://example.com/a?b=192', 'v1.2.3', 'node 22.11.0', '3.11', '172.15.0.1', '172.32.0.1', '100.63.0.1', '100.128.0.1', '1920.168.1.1', 'a@gmail.com', '\\\\localhost\\c$', 'http://[::1]/', '10', '.env.local', 'settings.local.json', 'a::b', 'std::string x']) assert.equal(f(t), null, t);
+  assert.equal(f(undefined), null);
+  assert.equal(f(42), null);
+  assert.ok(Object.isFrozen(dk.NOMES_DE_COMPUTADOR_DA_CASA) && dk.NOMES_DE_COMPUTADOR_DA_CASA.includes('mnbf-neon') && dk.NOMES_DE_COMPUTADOR_DA_CASA.includes('notebook-yui'));
+  assert.notEqual(dk.motivoDeUncInterno('\\\\notebook-yui\\c$\\x'), null);
+  assert.notEqual(dk.motivoDeUncInterno('//192.168.0.2/x'), null);
+  assert.equal(dk.motivoDeUncInterno('\\\\localhost\\c$'), null);
+  assert.equal(dk.motivoDeUncInterno('D:/Projetos/x'), null);
+});
+
+await test('rede interna: MCP (qualquer texto dos argumentos, aninhado) e caminhos UNC de Read/Write/Glob/Grep; navegador e Discord seguem como antes', () => {
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {} });
+  const mcp = (parametros) => a.autorizar(donoD0, chamada('mcp__srv__get_x', parametros, { mcp: { servidor: 'srv', confianca: 'autonomo' } }));
+  assert.equal(mcp({ url: 'http://192.168.0.1' }).decisao, 'deny');
+  assert.match(mcp({ url: 'http://192.168.0.1' }).motivo, /192\.168\.0\.1/);
+  assert.equal(mcp({ a: { b: [{ c: 'abrir http://MNBF-NEON:20128/' }] } }).decisao, 'deny');
+  assert.equal(mcp({ host: '100.111.131.41' }).decisao, 'deny');
+  assert.equal(mcp({ url: 'http://localhost:3000', versao: 'v22.11.0' }).decisao, 'allow');
+  assert.equal(mcp({ repo: 'x' }).decisao, 'allow');
+  for (const [f, p] of [['Read', { path: '\\\\notebook-yui\\c$\\a.txt' }], ['Write', { path: '//10.0.0.5/x/a.txt', content: 'x' }], ['Glob', { pattern: '*.js', path: '\\\\mnbf-neon\\d$' }], ['Grep', { pattern: 'x', path: '\\\\192.168.0.9\\s' }]]) {
+    const r = a.autorizar(donoD0, chamada(f, p));
+    assert.equal(r.decisao, 'deny', f);
+    assert.match(r.motivo, /rede interna/, f);
+  }
+  assert.equal(a.autorizar(donoD0, chamada('Read', { path: 'src/a.js' })).decisao, 'allow');
+  assert.equal(a.autorizar({ ...donoD0, platform: 'discord' }, chamada('Bash', { command: 'npm test' })).decisao, 'deny', 'Discord segue sem acesso');
+  assert.equal(a.autorizar(donoD0, chamada(NAV, { action: 'navigate', url: 'http://localhost:3000' })).decisao, 'deny', 'navegador segue bloqueando localhost');
+  assert.equal(a.autorizar(donoD0, chamada(NAV, { action: 'navigate', url: 'https://example.com/' })).decisao, 'allow');
+});
+
 await sn.fechar();
 
 console.log(`\n${passed} testes passaram.`);
