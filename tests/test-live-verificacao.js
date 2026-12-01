@@ -37,7 +37,7 @@ const { criarStoreLiveAmigos } = await import('../src/core/liveAmigos/store.js')
 const { criarOrcamento } = await import('../src/core/liveAmigos/orcamento.js');
 const { criarRegistroDeCanais, NOME_CANAIS } = await import('../src/core/liveAmigos/canaisAutorizados.js');
 const { criarVerificadorDeModeracao, marcaDeModeradora, CUSTO_DA_LEITURA, LIMITE_DA_LIVE_MS, VALIDADE_DA_CONFIRMACAO_MS } = await import('../src/core/liveAmigos/verificacaoModeracao.js');
-const { criarEntradaAutoPadrao } = await import('../src/core/liveAmigos/entradaAuto.js');
+const { criarEntradaAutoPadrao, criarConferenciaDaPolitica } = await import('../src/core/liveAmigos/entradaAuto.js');
 const { ErroYoutube } = await import('../src/adaptadores/youtube/api.js');
 
 let passed = 0;
@@ -642,6 +642,37 @@ try {
   });
 
   console.log('Montagem de produção e a live do dono');
+  await test('Liz (B2): a montagem só manda a frase e só responde com a política CONFERIDA no ar: sem resultado ainda = não; marcador de rascunho = não; página certa = sim; guardada 10 min', async () => {
+    let t = 1_000_000;
+    const chamadas = [];
+    let resposta = { ok: false, motivo: 'marcador-pendente' };
+    const avisos = [];
+    const env = { YUI_LIVE_AMIGOS_POLITICA_URL: 'https://exemplo.com.br/privacidade-live/', YUI_LIVE_AMIGOS_PROVEDOR: 'Groq' };
+    const conferida = criarConferenciaDaPolitica({ env, agora: () => t, logger: { warn: (m) => avisos.push(m) }, verificarPolitica: async (url) => { chamadas.push(url); return resposta; } });
+    assert.equal(conferida(), false, 'ainda sem resultado: falha fechada');
+    await conferida.aguardar();
+    assert.equal(conferida(), false, 'página com marcador de rascunho');
+    assert.equal(chamadas.length, 1);
+    assert.match(avisos.join(' '), /marcador-pendente/);
+    t += 30_000;
+    assert.equal(conferida(), false);
+    assert.equal(chamadas.length, 1, 'a recusa fica guardada por 1 min');
+    resposta = { ok: true, motivo: null };
+    t += 31_000;
+    conferida();
+    await conferida.aguardar();
+    assert.equal(conferida(), true);
+    assert.equal(chamadas.length, 2);
+    t += 9 * 60_000;
+    assert.equal(conferida(), true);
+    assert.equal(chamadas.length, 2, 'a aprovação fica guardada por 10 min');
+    const semEndereco = criarConferenciaDaPolitica({ env: { YUI_LIVE_AMIGOS_PROVEDOR: 'Groq' }, verificarPolitica: async () => ({ ok: true }) });
+    assert.equal(semEndereco(), false);
+    const verificarFalha = criarConferenciaDaPolitica({ env, logger: { warn() {} }, verificarPolitica: async () => { throw new Error('rede'); } });
+    verificarFalha();
+    await verificarFalha.aguardar();
+    assert.equal(verificarFalha(), false, 'erro na conferência = não');
+  });
   await test('a montagem de produção só lê a credencial da Yui com a live do YouTube ligada: sem ela, sai em silêncio sem carregar o gRPC', async () => {
     const dir = fs.mkdtempSync(path.join(isolated.dir, `caso-${++contador}-`));
     const env = { ...process.env, DATABASE_DIR: dir, YUI_LIVE_AMIGOS: 'true', YUI_LIVE_ENTRADA_AUTO: 'observar', YUI_YOUTUBE_LIVE: 'false', YUI_YOUTUBE_TOKEN_ARQUIVO: path.join(dir, 'nao-existe.json') };
