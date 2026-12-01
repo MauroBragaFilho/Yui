@@ -379,12 +379,12 @@ try {
     const ALVO = '999888777666555444';
     await chamar('GET', `${P}/admin/guilds/${GUILD}?token=segredo-na-query&busca=conteudo-privado`, { token: ap1.acesso });
     await chamar('POST', `${P}/admin/bans`, { token: ap1.acesso, corpo: { type: 'user', id: ALVO, reason: 'corpo-secreto-do-pedido' } });
-    await chamar('DELETE', `${P}/admin/reminders/4242`, { token: ap1.acesso });
+    await chamar('DELETE', `${P}/admin/reminders/424242427`, { token: ap1.acesso });
     await sleep(120);
     const linhas = linhasDaAuditoria().filter((e) => e.event === 'desktop.painel');
     assert.ok(linhas.length >= 3);
     const bruto = JSON.stringify(linhas);
-    for (const proibido of [GUILD, ALVO, 'segredo-na-query', 'conteudo-privado', 'corpo-secreto-do-pedido', '4242', 'ydk_a_', A1]) assert.ok(!bruto.includes(proibido), `a auditoria vazou: ${proibido}`);
+    for (const proibido of [GUILD, ALVO, 'segredo-na-query', 'conteudo-privado', 'corpo-secreto-do-pedido', '424242427', 'ydk_a_', A1]) assert.ok(!bruto.includes(proibido), `a auditoria vazou: ${proibido}`);
     const guild = linhas.find((e) => e.rota === '/admin/guilds/:guildId');
     assert.ok(guild && guild.metodo === 'GET' && Number.isInteger(guild.status), JSON.stringify(guild));
     assert.ok(linhas.some((e) => e.metodo === 'POST' && e.rota === '/admin/bans'));
