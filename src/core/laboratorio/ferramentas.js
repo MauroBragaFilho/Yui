@@ -1,7 +1,8 @@
 // Laboratório da Yui: as ferramentas `yui_lab_*` do chat do Desktop (modo agente), SÓ DO DONO e só com YUI_LAB=ativo (e a pasta do laboratório presente).
 // Entram no catálogo de src/core/desktop/ferramentasServidor.js na MESMA forma das outras yui_*: { id, descricao, props, required, acao, legado, disponivel, executar }.
-// Política: leitura = lab.leitura; editar = lab.editar; proposta = lab.proposta (todas AUTO para o dono, porque só mexem na CÓPIA; as duas que gravam são `modifies`, então
-// o modo somente leitura as nega). Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
+// Política: leitura = lab.leitura; editar = lab.editar; proposta = lab.proposta (todas AUTO para o dono, porque só mexem na CÓPIA). Desde 01/12/2026 (decisão do Braga)
+// editar e propor NÃO são `modifies`: o modo somente leitura (YUI_READ_ONLY) não as nega, porque elas só tocam as cópias isoladas do laboratório, nunca o computador.
+// Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
 import { audit } from '../audit.js';
 import { criarLaboratorio, labDisponivel, chaveDoLab, pastaDasPropostas } from './servico.js';
 import { criarClienteWorker, MENSAGEM_INDISPONIVEL, modoDoLab } from './clienteWorker.js';

@@ -158,7 +158,7 @@ await test('auditoria: HMAC desligado por padrão; ligado assina e a verificaç�
   assert.equal(v.ok, false);
   assert.match(v.errors[0].reason, /HMAC inválido/);
 });
-
+
 await test('autorização persistida: editar status/usos no arquivo ou trocar a versão da política invalida o ticket', () => {
   const arq = path.join(tmp, 'aut-estado.json');
   const m = createApprovalManager({ auditFn: () => {}, persistFile: arq });
@@ -194,6 +194,26 @@ await test('guardToolCall usa o env do motor (não o process.env) para saber se 
   const e = engine({ YUI_POLICY_ENFORCE_CLASSES: '4' });
   assert.equal(e.env.YUI_POLICY_ENFORCE_CLASSES, '4');
   assert.equal(guardToolCall({ tool: 'ferramenta_inventada', userId: '222', engine: e, auditFn: () => {} }), null, 'observe: segue como antes');
+});
+
+await test('somente leitura (YUI_READ_ONLY): editar e propor no laboratório passam (só a cópia isolada); o que mexe no computador continua negado (01/12/2026)', () => {
+  const dono = { role: ROLES.OWNER, platform: 'desktop' };
+  for (const classes of ['', 'all']) {
+    const ro = createPolicyEngine({ env: { YUI_POLICY_ENFORCE_CLASSES: classes }, readOnly: () => true, auditFn: () => {} });
+    for (const acao of ['lab.leitura', 'lab.editar', 'lab.proposta']) {
+      const r = ro.gate({ action: acao, ctx: dono, origin: ORIGINS.DISCORD_DM, legacy: 'allow', target: 'teste' });
+      assert.equal(r.decision, POLICY_STATES.AUTO, `${acao} com classes "${classes}": ${r.verdict?.reason ?? r.reason ?? ''}`);
+    }
+    // com as classes impostas (a produção roda em enforce_class), o que mexe no computador segue negado pelo somente leitura; sem classes impostas (observar) vale o legado
+    if (classes) {
+      for (const acao of ['commands.run', 'dev.write_apply_diff']) {
+        const r = ro.gate({ action: acao, ctx: dono, origin: ORIGINS.DISCORD_DM, legacy: 'allow', target: 'teste' });
+        assert.equal(r.decision, POLICY_STATES.DENY, `${acao} tem de continuar negado no somente leitura (classes "${classes}")`);
+      }
+    }
+  }
+  assert.equal(MATRIX.get('lab.editar').modifies, false);
+  assert.equal(MATRIX.get('lab.proposta').modifies, false);
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });

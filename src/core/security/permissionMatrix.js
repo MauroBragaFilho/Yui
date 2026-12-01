@@ -187,8 +187,11 @@ const ROWS = [
   // Laboratório da Yui (30/11/2026; docs/fases/PLANO_LABORATORIO_YUI_2026-11-30.md): as yui_lab_* (ferramentas do servidor sobre a CÓPIA dos projetos, só o dono) e as rotas das propostas.
   // Ler, listar e buscar só leem; editar e propor gravam, mas SÓ na cópia (AUTO para o dono, com auditoria) e por isso levam `modifies`: o modo somente leitura as nega. Nenhuma toca o projeto real.
   ['lab.leitura', false, 'AAADD', true],
-  ['lab.editar', true, 'AAADD', true],
-  ['lab.proposta', true, 'AAADD', true],
+  // Decisão do Braga (01/12/2026, "Liberar só o laboratório"): o servidor roda com YUI_READ_ONLY=true, e isso bloqueava o L1 inteiro (a Yui só analisava). Editar
+  // e propor mexem SÓ nas cópias em C:\YuiLab\projetos, pelo YuiLab Worker (conta sem privilégio, sem rede, isolamento testado 16/16); nunca no PC do dono nem na
+  // produção. Por isso deixam de ser `modifies`, como o ajuste de 29/11: o somente leitura continua fechando tudo que mexe no computador, e o laboratório funciona.
+  ['lab.editar', false, 'AAADD', true],
+  ['lab.proposta', false, 'AAADD', true],
   ['desktop.lab.propostas.listar', false, 'AAADD', true], // GET /v1/desktop/lab/propostas e /<id> (com o diff): leituras do dono pelo aparelho
   ['desktop.lab.propostas.aplicada', false, 'AAADD', true], // o dono avisando que aplicou a proposta (ramo e data); só marca o estado, não toca o projeto
   ['desktop.lab.github.ler', false, 'AAADD', true], // GET /v1/desktop/lab/github: só { configurado, repositorios, mapa }; o token nunca volta
