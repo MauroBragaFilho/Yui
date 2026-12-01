@@ -90,7 +90,8 @@ await test('ação desconhecida, papel desconhecido, bloqueado e origem inventad
 await test('somente leitura vence sempre: toda ação que modifica vira DENY, as demais não mudam', () => {
   let readOnly = true;
   const e = createPolicyEngine({ readOnly: () => readOnly, auditFn: () => {}, env: {} });
-  for (const row of MATRIX.values().filter((r) => r.modifies)) {
+  // a única exceção é a escrita isolada (lab.editar e lab.proposta: só as cópias do laboratório; permissionMatrix.js)
+  for (const row of MATRIX.values().filter((r) => r.modifies && !r.escritaIsolada)) {
     for (const origin of Object.values(ORIGINS)) {
       assert.equal(e.evaluate({ action: row.action, role: ROLES.OWNER, origin, guildAdmin: true }).decision, DENY, `${row.action} em ${origin}`);
     }

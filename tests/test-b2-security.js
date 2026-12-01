@@ -21,7 +21,7 @@ delete process.env.YUI_APPROVALS_FILE;
 
 const { createPolicyEngine } = await import('../src/core/security/policyEngine.js');
 const { classeDaAcao, classesImpostas } = await import('../src/core/security/classes.js');
-const { canonicalAction, MATRIX, ORIGINS } = await import('../src/core/security/permissionMatrix.js');
+const { canonicalAction, MATRIX, ORIGINS, ESCRITA_ISOLADA } = await import('../src/core/security/permissionMatrix.js');
 const { guardToolCall } = await import('../src/core/security/discordGuard.js');
 const { createApprovalManager, TTL_MS } = await import('../src/core/security/approvalManager.js');
 const { audit, verifyAudit } = await import('../src/core/audit.js');
@@ -198,7 +198,7 @@ await test('guardToolCall usa o env do motor (não o process.env) para saber se 
 
 await test('somente leitura (YUI_READ_ONLY): editar e propor no laboratório passam (só a cópia isolada); o que mexe no computador continua negado (01/12/2026)', () => {
   const dono = { role: ROLES.OWNER, platform: 'desktop' };
-  for (const classes of ['', 'all']) {
+  for (const classes of ['', 'all', '1-7']) {
     const ro = createPolicyEngine({ env: { YUI_POLICY_ENFORCE_CLASSES: classes }, readOnly: () => true, auditFn: () => {} });
     for (const acao of ['lab.leitura', 'lab.editar', 'lab.proposta']) {
       const r = ro.gate({ action: acao, ctx: dono, origin: ORIGINS.DISCORD_DM, legacy: 'allow', target: 'teste' });
@@ -212,8 +212,56 @@ await test('somente leitura (YUI_READ_ONLY): editar e propor no laboratório pas
       }
     }
   }
-  assert.equal(MATRIX.get('lab.editar').modifies, false);
-  assert.equal(MATRIX.get('lab.proposta').modifies, false);
+  // escrita isolada: continua `modifies` (é escrita), com a marca que o somente leitura reconhece
+  for (const a of ['lab.editar', 'lab.proposta']) { assert.equal(MATRIX.get(a).modifies, true, a); assert.equal(MATRIX.get(a).escritaIsolada, true, a); }
+});
+
+await test('escritaIsolada: a lista é EXATAMENTE lab.editar e lab.proposta, todas `lab.*`, e nenhuma outra linha da matriz leva a marca', () => {
+  const marcadas = [...MATRIX.values()].filter((r) => r.escritaIsolada === true).map((r) => r.action).sort();
+  assert.deepEqual(marcadas, ['lab.editar', 'lab.proposta']);
+  assert.deepEqual([...ESCRITA_ISOLADA].sort(), ['lab.editar', 'lab.proposta']);
+  for (const a of marcadas) assert.ok(a.startsWith('lab.'), a);
+  for (const r of MATRIX.values()) assert.equal(typeof r.escritaIsolada, 'boolean', r.action);
+  for (const a of ['commands.run', 'dev.write_apply_diff', 'lab.leitura']) assert.equal(MATRIX.get(a).escritaIsolada, false, a);
+});
+
+await test('escritaIsolada só vale para lab.*: a marca em ação de outro prefixo derruba o módulo; lab.* com modifies e SEM a marca continua negada no somente leitura; a marca fora de lab.* não abre nada', async () => {
+  // (1) o módulo não carrega com marca fora de lab.* (leitura do código-fonte: a verificação roda ao carregar)
+  const fonte = fs.readFileSync(new URL('../src/core/security/permissionMatrix.js', import.meta.url), 'utf8');
+  assert.match(fonte, /startsWith\('lab\.'\)\) throw new Error\(`escritaIsolada só vale para ações lab/);
+  // (2) injeção na matriz (Map congelado ainda aceita set): lab.* modifies sem marca = DENY no somente leitura; com a marca = AUTO
+  const molde = MATRIX.get('lab.editar');
+  const novas = {
+    'lab.teste_sem_marca': { ...molde, action: 'lab.teste_sem_marca', modifies: true, escritaIsolada: false },
+    'lab.teste_com_marca': { ...molde, action: 'lab.teste_com_marca', modifies: true, escritaIsolada: true },
+    // marca indevida em ação de outro prefixo (corrupção da matriz): o motor ainda nega
+    'commands.teste_marca_indevida': { ...MATRIX.get('commands.run'), action: 'commands.teste_marca_indevida', modifies: true, escritaIsolada: true },
+  };
+  for (const [k, v] of Object.entries(novas)) MATRIX.set(k, Object.freeze(v));
+  try {
+    const ro = createPolicyEngine({ env: {}, readOnly: () => true, auditFn: () => {} });
+    const dono = { action: null, role: ROLES.OWNER, origin: ORIGINS.DISCORD_DM };
+    assert.equal(ro.evaluate({ ...dono, action: 'lab.teste_sem_marca' }).decision, POLICY_STATES.DENY);
+    assert.equal(ro.evaluate({ ...dono, action: 'lab.teste_sem_marca' }).reason, 'modo somente leitura');
+    assert.equal(ro.evaluate({ ...dono, action: 'lab.teste_com_marca' }).decision, POLICY_STATES.AUTO);
+    assert.equal(ro.evaluate({ ...dono, action: 'commands.teste_marca_indevida' }).decision, POLICY_STATES.DENY, 'marca fora de lab.* não vale');
+    const livre = createPolicyEngine({ env: {}, readOnly: () => false, auditFn: () => {} });
+    assert.equal(livre.evaluate({ ...dono, action: 'lab.teste_sem_marca' }).decision, POLICY_STATES.AUTO, 'sem somente leitura a decisão é a da matriz');
+  } finally { for (const k of Object.keys(novas)) MATRIX.delete(k); }
+});
+
+await test('somente leitura com classes "all" e "1-7": as três ações do laboratório ficam AUTO para o dono e commands.run e dev.write_apply_diff ficam DENY (dono no Desktop e na DM)', () => {
+  for (const classes of ['all', '1-7']) {
+    const ro = createPolicyEngine({ env: { YUI_POLICY_ENFORCE_CLASSES: classes }, readOnly: () => true, auditFn: () => {} });
+    for (const origin of [ORIGINS.DISCORD_DM, ORIGINS.REMOTE]) {
+      for (const acao of ['lab.leitura', 'lab.editar', 'lab.proposta']) {
+        assert.equal(ro.gate({ action: acao, ctx: { role: ROLES.OWNER, platform: 'desktop' }, origin, legacy: 'allow', target: 't' }).decision, POLICY_STATES.AUTO, `${acao} ${classes} ${origin}`);
+      }
+    }
+    for (const acao of ['commands.run', 'dev.write_apply_diff']) {
+      assert.equal(ro.gate({ action: acao, ctx: { role: ROLES.OWNER, platform: 'desktop' }, origin: ORIGINS.DISCORD_DM, legacy: 'allow', target: 't' }).decision, POLICY_STATES.DENY, `${acao} ${classes}`);
+    }
+  }
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });

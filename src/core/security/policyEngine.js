@@ -54,7 +54,8 @@ export function createPolicyEngine({ env = process.env, auditFn = audit, readOnl
     const column = columnFor({ role, origin, guildAdmin });
     if (!column || !COLUMNS.includes(column)) return { decision: POLICY_STATES.DENY, reason: 'papel ou origem não reconhecidos', action: name, column, known: true };
 
-    if (row.modifies && readOnly()) return { decision: POLICY_STATES.DENY, reason: 'modo somente leitura', action: name, column, known: true, modifies: true };
+    // escrita isolada (só `lab.*`, nas cópias do laboratório; permissionMatrix.js) não é negada pelo somente leitura; toda outra ação que modifica é, sempre
+    if (row.modifies && !(row.escritaIsolada === true && row.action.startsWith('lab.')) && readOnly()) return { decision: POLICY_STATES.DENY, reason: 'modo somente leitura', action: name, column, known: true, modifies: true };
 
     let decision = row.decisions[column];
     let reason = decision === POLICY_STATES.DENY ? 'a matriz nega esta ação para este papel/origem' : null;
