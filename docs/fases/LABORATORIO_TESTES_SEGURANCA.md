@@ -93,6 +93,20 @@ Mais: o fechamento dos `import` da entrada do worker não inclui `.env`, `config
 - `scripts/laboratorio/testar-isolamento-worker.ps1 -Executar`: roda, COMO `YuiLab` (tarefa S4U temporária), tentativas que TÊM que falhar (escrever e ler em `C:\Yui`, `C:\Yui\.env` e `C:\Yui\secrets`; escrever em `C:\Tools`; trocar o `git.exe`; escrever em `pedidos\`; abrir conexão de rede) e uma que tem que funcionar (escrever em `C:\YuiLab\projetos\<descartável>`), e imprime um relatório. Nunca imprime conteúdo de arquivo.
 - Os dois passaram só pelo analisador de sintaxe do PowerShell (sem executar). O teste com a conta `YuiLab` de verdade fica para o notebook.
 
+## Ajustes da revisão de segurança da Liz (01/12/2026)
+
+### Ajuste 1: o git nunca resolve o diretório administrativo para fora da cópia (`rev-parse --absolute-git-dir`)
+
+O que mudou em `src/core/laboratorio/worker.js`:
+- Antes de CADA comando do git (não só do primeiro de uma operação), e de novo DEPOIS dos que gravam (`add`, `reset`, `clean`, `checkout`, `restore`, `rm`, `commit`, `update-index`, `apply`, `stash`), o worker repete a conferência do `.git` no sistema de arquivos (pasta, nem arquivo `gitdir:` nem link, realpath dentro da cópia) e roda `rev-parse --path-format=absolute --absolute-git-dir --git-common-dir`. Os DOIS caminhos têm de ser absolutos e iguais ao `.git` da cópia (`diretorioDoGitConfere`); relativo nunca vale. O `--git-common-dir` entrou porque um arquivo `.git/commondir` levaria objetos e refs para outro repositório sem mudar o `--absolute-git-dir`.
+- `reset --hard` e `clean` ficam cobertos pela conferência imediatamente anterior (todo comando a tem). Qualquer divergência = "O laboratório está indisponível no momento." (`indisponivel: true`), o motivo vai para o log do worker e o comando não roda (a de "depois" avisa que algo mudou durante a gravação).
+- Ganchos de teste: `criarWorker({ ganchos: { aposConferencia, aposVerificacao } })`. Só por opção (nenhuma variável de ambiente liga; a entrada `src/laboratorio-worker.js` não passa nada, e há teste que varre os dois fontes). O primeiro roda entre a conferência do `.git` e a do git (a troca por junção acontece aqui); o segundo, entre o `rev-parse` e o comando.
+
+Limite que continua existindo (e é dito aqui de propósito): entre o `rev-parse` e o `exec` do comando seguinte há uma janela de milissegundos. A conferência de DEPOIS detecta uma troca nessa janela e deixa o laboratório indisponível, mas o comando de gravação desse instante já teria rodado. Quem pode trocar o `.git` é só quem escreve na pasta da cópia (a conta YuiLab; o modelo não alcança `.git`, que as ferramentas negam).
+
+Testes (`tests/test-laboratorio-worker-seguranca.js`, grupo [8b]; todos usam o git do PC copiado para uma pasta temporária e um repositório "de fora" cujo retrato SHA-256 é conferido antes e depois):
+- (a) `.git` normal funciona; (b) `.git` como arquivo `gitdir:` com caminho absoluto e relativo para fora: indisponível em `status`, `add`, `reset --hard` e `clean`; (c) `.git` como junção: indisponível, e o `rev-parse` do git sozinho também mostra que o diretório é outro (segunda camada); (d) `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` e `GIT_OBJECT_DIRECTORY` herdados no ambiente do processo não têm efeito, `core.worktree` para fora no config e `commondir` para fora são recusados; (e) comparação de caminhos (barras, maiúsculas, `..`, relativo, linha a mais ou a menos, pasta irmã) e raiz de configuração em formas absolutas equivalentes funciona, relativa é recusada; (f) `.git` trocado por junção entre a conferência e o git (antes do `rev-parse`): nenhum comando roda, o laboratório fica indisponível e o repositório de fora não muda nem um byte; troca depois do `rev-parse`: detectada pela conferência de depois.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.

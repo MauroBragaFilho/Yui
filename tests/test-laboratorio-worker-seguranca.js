@@ -432,6 +432,201 @@ section('[8] git do worker: confere tudo antes de CADA operação, só na cópia
   w.parar();
 }
 
+// ════════════════════════ [8b] diretório do git (rev-parse --absolute-git-dir) ═══════════════════
+section('[8b] o git NUNCA resolve o diretório administrativo para fora da cópia autorizada (testes executáveis)');
+{
+  const ehIndisponivel = (e) => { assert.equal(e.message, INDISPONIVEL); assert.equal(e.expor, true); assert.equal(e.indisponivel, true); return true; };
+  const ganchos = { aposConferencia: null, aposVerificacao: null };
+  const amb = novoAmbiente({ projetos: ['demo'] });
+  const { w, logs } = await subirWorker(amb, { comecar: false, ganchos: { aposConferencia: (x) => ganchos.aposConferencia?.(x), aposVerificacao: (x) => ganchos.aposVerificacao?.(x) } });
+  const baseDe = (nome) => path.join(fs.realpathSync.native(amb.raiz), nome);
+  /** Um repositório "de fora" (com um commit), para provar que nada nele muda nem um byte. */
+  const repoDeFora = (nome) => {
+    const dir = path.join(amb.fora, nome);
+    fs.mkdirSync(dir, { recursive: true });
+    escrever(dir, 'segredo.txt', 'não mexer\n');
+    gitPCOk(dir, 'init', '-q', '--template='); gitPCOk(dir, 'config', 'user.name', 'F'); gitPCOk(dir, 'config', 'user.email', 'f@exemplo.invalid'); gitPCOk(dir, 'add', '-A'); gitPCOk(dir, 'commit', '-q', '-m', 'fora', '--no-verify');
+    return dir;
+  };
+  const rejeitaRecusa = (p) => assert.rejects(p, (e) => { assert.equal(e.expor, true); assert.match(e.message, /indispon|não tem o git da base|não é a do laboratório/); return true; });
+  const ARGS_DE_ESCRITA = [['status', '--porcelain'], ['add', '-A'], ['reset', '-q', '--hard', 'HEAD'], ['clean', '-fdq']];
+  const sujar = (copia) => fs.writeFileSync(path.join(copia, 'README.md'), 'SUJO\n');
+  const sujo = (copia) => fs.readFileSync(path.join(copia, 'README.md'), 'utf8') === 'SUJO\n';
+
+  await test('[8b] (a) .git normal: funciona (status, restaurar) e o git confirma o mesmo diretório', async () => {
+    const demo = baseDe('demo');
+    assert.equal(W.conferirGitDaCopia(demo), null);
+    const r = await w.executarGit(demo, ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir']);
+    assert.equal(r.ok, true); assert.equal(W.diretorioDoGitConfere(r.saida, path.join(demo, '.git')), null);
+    sujar(demo);
+    const v = await w.lab.voltarABase('demo', { sempre: true });
+    assert.equal(v.restaurada, true); assert.equal(gitPCOk(demo, 'status', '--porcelain'), '');
+    assert.ok(!logs.some((l) => l.e === 'indisponivel'), 'nenhuma indisponibilidade registrada');
+  });
+
+  await test('[8b] (b) .git como ARQUIVO "gitdir:" (caminho ABSOLUTO e RELATIVO, para fora): indisponível, e o repositório de fora fica idêntico', async () => {
+    const fora = repoDeFora('fora-b');
+    const antes = retrato(fora);
+    for (const modo of ['absoluto', 'relativo']) {
+      const copia = amb.criarProjeto(`gitfile-${modo}`);
+      fs.renameSync(path.join(copia, '.git'), path.join(amb.fora, `git-${modo}`));
+      const alvo = path.join(fora, '.git');
+      fs.writeFileSync(path.join(copia, '.git'), `gitdir: ${modo === 'absoluto' ? alvo : path.relative(copia, alvo).replace(/\\/g, '/')}\n`);
+      sujar(copia);
+      assert.match(W.conferirGitDaCopia(copia), /não é uma pasta/);
+      for (const args of ARGS_DE_ESCRITA) await assert.rejects(w.executarGit(copia, args), ehIndisponivel, `${modo}: git ${args[0]}`);
+      await rejeitaRecusa(w.lab.voltarABase(`gitfile-${modo}`, { sempre: true }));
+      await rejeitaRecusa(w.lab.prepararProposta(`gitfile-${modo}`, {}));
+      assert.ok(sujo(copia), 'nada foi resetado');
+      assert.deepEqual(retrato(fora), antes, `${modo}: o repositório de fora não mudou nem um byte`);
+    }
+    assert.ok(logs.some((l) => l.e === 'indisponivel'), 'o motivo ficou no log');
+  });
+
+  await test('[8b] (c) .git como JUNÇÃO para um repositório de fora: indisponível, repositório de fora idêntico; e o rev-parse do git sozinho também mostra que o diretório é outro (segunda camada)', async () => {
+    const fora = repoDeFora('fora-c');
+    const antes = retrato(fora);
+    const copia = amb.criarProjeto('juncao');
+    fs.renameSync(path.join(copia, '.git'), path.join(amb.fora, 'git-juncao'));
+    fs.symlinkSync(path.join(fora, '.git'), path.join(copia, '.git'), 'junction');
+    sujar(copia);
+    assert.match(W.conferirGitDaCopia(copia), /link/);
+    for (const args of ARGS_DE_ESCRITA) await assert.rejects(w.executarGit(copia, args), ehIndisponivel, `git ${args[0]}`);
+    await rejeitaRecusa(w.lab.voltarABase('juncao', { sempre: true }));
+    assert.ok(sujo(copia));
+    assert.deepEqual(retrato(fora), antes, 'o repositório de fora não mudou');
+    // segunda camada: só o `rev-parse` (somente leitura) do git, sem a conferência do sistema de arquivos, já mostraria que o diretório é outro
+    const r = await GT.gitDoLaboratorio(['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'], { cwd: amb.vazio, gitDir: path.join(copia, '.git'), workTree: copia, programa: amb.gitExe, isolado: { tmp: amb.gitTmp, home: path.join(amb.estado, 'git-home') } });
+    assert.equal(r.ok, true, r.erro);
+    assert.match(W.diretorioDoGitConfere(r.saida, path.join(copia, '.git')) ?? '', /não é o da cópia/, `o git resolveu para: ${r.saida}`);
+    assert.deepEqual(retrato(fora), antes, 'o rev-parse não grava');
+  });
+
+  await test('[8b] (d) diretório externo por variável ou configuração: GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE herdados NÃO têm efeito; core.worktree e commondir para fora = recusado; o de fora fica idêntico', async () => {
+    const fora = repoDeFora('fora-d');
+    const antes = retrato(fora);
+    const demo = baseDe('demo');
+    const guardado = {};
+    const chaves = { GIT_DIR: path.join(fora, '.git'), GIT_WORK_TREE: fora, GIT_INDEX_FILE: path.join(fora, '.git', 'index'), GIT_COMMON_DIR: path.join(fora, '.git'), GIT_OBJECT_DIRECTORY: path.join(fora, '.git', 'objects'), GIT_CEILING_DIRECTORIES: amb.fora };
+    for (const [k, v] of Object.entries(chaves)) { guardado[k] = process.env[k]; process.env[k] = v; }
+    try {
+      sujar(demo);
+      const st = await w.executarGit(demo, ['status', '--porcelain']);
+      assert.equal(st.ok, true); assert.match(st.saida, /README\.md/, 'o status é o da cópia (não o do repositório de fora)'); assert.ok(!/segredo\.txt/.test(st.saida));
+      const d = await w.executarGit(demo, ['rev-parse', '--path-format=absolute', '--absolute-git-dir']);
+      assert.equal(W.diretorioDoGitConfere(`${d.saida}\n${d.saida}`, path.join(demo, '.git')), null, 'o git usa o .git da cópia, não o GIT_DIR do ambiente');
+      assert.equal((await w.lab.voltarABase('demo', { sempre: true })).restaurada, true);
+      assert.deepEqual(retrato(fora), antes, 'com GIT_DIR herdado, o repositório de fora não mudou nem um byte');
+    } finally { for (const k of Object.keys(chaves)) { if (guardado[k] === undefined) delete process.env[k]; else process.env[k] = guardado[k]; } }
+    // core.worktree apontando para fora, no config da cópia: o --work-tree da linha de comando manda (ou o serviço recusa a cópia suspeita); o de fora não muda de jeito nenhum
+    const cw = amb.criarProjeto('cw');
+    fs.appendFileSync(path.join(cw, '.git', 'config'), `[core]\n\tworktree = ${fora.replace(/\\/g, '/')}\n`);
+    sujar(cw);
+    const rcw = await w.executarGit(cw, ['status', '--porcelain']).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e }));
+    if (rcw.ok) assert.ok(/README\.md/.test(rcw.r.saida) && !/segredo\.txt/.test(rcw.r.saida), `status: ${rcw.r.saida}`); else ehIndisponivel(rcw.e);
+    await rejeitaRecusa(w.lab.voltarABase('cw', { sempre: true }));
+    assert.ok(sujo(cw), 'nada foi resetado na cópia suspeita');
+    assert.deepEqual(retrato(fora), antes, 'com core.worktree para fora, o repositório de fora não mudou');
+    // .git/commondir para fora (levaria objetos e refs para outro repositório): o --git-common-dir diverge
+    const cd = amb.criarProjeto('cd');
+    fs.writeFileSync(path.join(cd, '.git', 'commondir'), `${path.join(fora, '.git')}\n`);
+    for (const args of ARGS_DE_ESCRITA) await assert.rejects(w.executarGit(cd, args), ehIndisponivel, `commondir: git ${args[0]}`);
+    assert.deepEqual(retrato(fora), antes, 'com commondir para fora, o repositório de fora não mudou');
+  });
+
+  await test('[8b] (e) caminho relativo e absoluto para a mesma pasta: só vale se o real bater (raiz com ".", "..", barras e maiúsculas funciona; relativo é recusado; saída relativa do git nunca vale)', async () => {
+    const real = fs.realpathSync.native(amb.raiz);
+    const demo = path.join(real, 'demo');
+    const esperado = path.join(demo, '.git');
+    const bate = (s) => W.diretorioDoGitConfere(s, esperado);
+    const f = (p) => p.replace(/\\/g, '/');
+    assert.equal(bate(`${esperado}\n${esperado}`), null);
+    assert.equal(bate(`${f(esperado)}\n${f(esperado)}`), null, 'o git imprime com barras normais');
+    assert.equal(bate(`${esperado.toUpperCase()}\n${esperado.toLowerCase()}`), null, 'maiúsculas não importam no Windows');
+    assert.equal(bate(`${path.join(demo, 'src', '..', '.git')}\n${esperado}`), null, 'segmento ".." que volta ao mesmo lugar');
+    assert.match(bate('./.git\n./.git'), /relativo/, 'relativo NUNCA vale, nem resolvendo para o mesmo lugar'); assert.match(bate('..\\demo\\.git\n..\\demo\\.git'), /relativo/);
+    assert.match(bate('.git\n.git'), /relativo/);
+    assert.match(bate(`${esperado}\n${path.join(amb.fora, '.git')}`), /não é o da cópia/, 'o commondir fora');
+    assert.match(bate(`${path.join(amb.fora, '.git')}\n${esperado}`), /não é o da cópia/);
+    assert.match(bate(`${esperado}`), /inesperada/, 'faltou a segunda linha'); assert.match(bate(''), /inesperada/); assert.match(bate(`${esperado}\n${esperado}\nextra`), /inesperada/);
+    assert.match(bate(`${esperado}-outro\n${esperado}-outro`), /não é o da cópia/);
+    assert.match(bate(`${demo}\n${demo}`), /não é o da cópia/, 'a pasta da cópia não é o diretório do .git');
+    // configuração: raiz relativa é recusada; formas absolutas equivalentes funcionam no worker de verdade
+    assert.throws(() => W.normalizarConfiguracao({ ...amb.configObj, raiz: 'projetos' }), /caminho absoluto/);
+    assert.throws(() => W.normalizarConfiguracao({ ...amb.configObj, raiz: '.\\projetos' }), /caminho absoluto/);
+    const formas = [`${amb.raiz}${path.sep}`, path.join(amb.raiz, '.'), path.join(amb.raiz, '..', 'projetos'), amb.raiz.replace(/\\/g, '/'), amb.raiz.toUpperCase()];
+    const antesFora = retrato(amb.fora);
+    for (const raiz of formas) {
+      const w2 = W.criarWorker({ config: W.normalizarConfiguracao({ ...amb.configObj, raiz }), lerSddl: criarLerSddlFalso(amb.sids), agora: agoraReal, log: () => {} });
+      sujar(demo);
+      assert.equal((await w2.lab.voltarABase('demo', { sempre: true })).restaurada, true, `raiz ${raiz}`);
+      assert.equal(gitPCOk(demo, 'status', '--porcelain'), '');
+    }
+    assert.deepEqual(retrato(amb.fora), antesFora);
+    // uma pasta que NÃO é filha direta da raiz declarada nunca roda git
+    await assert.rejects(w.executarGit(path.join(amb.fora, 'fora-b'), ['status', '--porcelain']), ehIndisponivel);
+    await assert.rejects(w.executarGit(path.join(demo, 'src'), ['status', '--porcelain']), ehIndisponivel);
+  });
+
+  await test('[8b] (f) .git TROCADO durante a operação (junção para um repositório de fora, depois da conferência e antes do git): indisponível, o de fora não muda nem um byte; os comandos que gravam conferem de novo depois', async () => {
+    const fora = repoDeFora('fora-f');
+    const antes = retrato(fora);
+    const trocar = (copia, nome) => {
+      fs.renameSync(path.join(copia, '.git'), path.join(amb.fora, `aside-${nome}`));
+      fs.symlinkSync(path.join(fora, '.git'), path.join(copia, '.git'), 'junction');
+    };
+    // f1) a troca acontece depois da conferência do sistema de arquivos e ANTES do git: nenhum comando (nem os de gravação) chega a rodar
+    for (const [i, args] of ARGS_DE_ESCRITA.entries()) {
+      const copia = amb.criarProjeto(`troca1-${i}`);
+      sujar(copia);
+      let chamadas = 0;
+      ganchos.aposConferencia = () => { chamadas += 1; if (chamadas === 1) trocar(copia, `1-${i}`); };
+      await assert.rejects(w.executarGit(copia, args), ehIndisponivel, `git ${args[0]}`);
+      ganchos.aposConferencia = null;
+      assert.equal(chamadas, 1);
+      assert.match(W.conferirGitDaCopia(copia), /link/);
+      assert.ok(sujo(copia), 'nada foi resetado');
+      assert.deepEqual(retrato(fora), antes, `troca antes da verificação (${args[0]}): o repositório de fora não mudou nem um byte`);
+      // o laboratório fica indisponível para essa cópia enquanto o .git for a junção, inclusive pelas operações de alto nível
+      await rejeitaRecusa(w.lab.voltarABase(`troca1-${i}`, { sempre: true }));
+      await rejeitaRecusa(w.lab.prepararProposta(`troca1-${i}`, {}));
+    }
+    // f2) a operação inteira (voltarABase: status, reset --hard, clean) com a troca no PRIMEIRO comando
+    {
+      const copia = amb.criarProjeto('troca2');
+      sujar(copia);
+      let n = 0;
+      ganchos.aposConferencia = () => { n += 1; if (n === 1) trocar(copia, '2'); };
+      await rejeitaRecusa(w.lab.voltarABase('troca2', { sempre: true }));
+      ganchos.aposConferencia = null;
+      assert.deepEqual(retrato(fora), antes, 'voltarABase com troca: o de fora não mudou');
+      assert.ok(sujo(copia));
+    }
+    // f3) a troca no instante entre o rev-parse e o comando de gravação (janela mínima): a conferência DEPOIS detecta e o laboratório fica indisponível.
+    //     (o comando é um `reset -q` sem nada preparado: o teste prova a DETECÇÃO; a janela entre o rev-parse e o exec existe e está no documento de segurança)
+    {
+      const copia = amb.criarProjeto('troca3');
+      let n = 0;
+      ganchos.aposVerificacao = () => { n += 1; if (n === 1) trocar(copia, '3'); };
+      await assert.rejects(w.executarGit(copia, ['reset', '-q']), ehIndisponivel);
+      ganchos.aposVerificacao = null;
+      assert.equal(n, 1);
+      assert.ok(logs.some((l) => l.e === 'indisponivel' && /depois do comando/.test(l.motivo ?? '')), 'o log diz que foi a conferência de depois');
+      await assert.rejects(w.executarGit(copia, ['status', '--porcelain']), ehIndisponivel, 'segue indisponível enquanto o .git for a junção');
+    }
+  });
+
+  await test('[8b] os ganchos de teste só entram por OPÇÃO do criarWorker: nenhuma variável de ambiente os liga, e a entrada de produção não passa opção nenhuma', () => {
+    const fonteW = fs.readFileSync(path.join(repoRoot, 'src', 'core', 'laboratorio', 'worker.js'), 'utf8');
+    const fonteEntrada = fs.readFileSync(path.join(repoRoot, 'src', 'laboratorio-worker.js'), 'utf8');
+    assert.ok(!/process\.env[^;\n]*ganchos|ganchos[^;\n]*process\.env/i.test(fonteW), 'sem env ligando gancho');
+    assert.ok(!/ganchos/.test(fonteEntrada), 'a entrada de produção não injeta gancho');
+    const w3 = W.criarWorker({ config: configDe(amb), lerSddl: criarLerSddlFalso(amb.sids), agora: agoraReal, log: () => {} });
+    assert.equal(typeof w3.executarGit, 'function');
+  });
+  w.parar();
+}
+
 // ════════════════════════ [E] o worker como processo ════════════════════════
 section('[E] o processo de verdade (src/laboratorio-worker.js), com ACL real do Windows');
 {

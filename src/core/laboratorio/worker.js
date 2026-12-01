@@ -7,7 +7,7 @@
 //  - cwd = a pasta `vazio` (conferida VAZIA antes de cada operação) e ambiente montado do zero (SystemRoot, PATH só com System32, TEMP/TMP = tmp, HOME neutro, GIT_* travados);
 //  - --git-dir e --work-tree explícitos, da cópia validada (nunca um caminho que veio do pedido);
 //  - ANTES de cada operação: a pasta do git tem EXATAMENTE os arquivos do manifesto, cada um com o SHA-256 certo e nenhum link; o `.git` da cópia é PASTA (não "gitdir:", não link) e o realpath
-//    dele fica dentro da cópia; depois do primeiro comando, `rev-parse --absolute-git-dir` bate com o esperado. Qualquer falha = laboratório indisponível, sem rodar o git.
+//    dele fica dentro da cópia; `rev-parse --absolute-git-dir` e `--git-common-dir` do PRÓPRIO git batem com o esperado imediatamente antes de CADA comando e, nos que gravam (add, reset, clean...), também depois. Qualquer falha = laboratório indisponível, sem rodar o git.
 // Falhas e recuperação: `editar` grava em <arquivo>.yui-tmp-<aleatório> e troca com rename (o original nunca fica pela metade); um diário em estado\diario\<projeto>.json marca editar,
 // prepararProposta e voltarABase em andamento: se sobrar, na inicialização vira "interrompida" e o estado anterior é recuperado (reset -q mantendo as edições; limpar temporários; refazer o voltarABase).
 import crypto from 'node:crypto';
@@ -25,6 +25,22 @@ const MAX_LOG_BYTES = 1024 * 1024;
 const falha = (m) => Object.assign(new Error(m), { expor: true });
 const minusculo = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const mesmoCaminho = (a, b) => minusculo(path.resolve(a)) === minusculo(path.resolve(b));
+/** Comandos do git que gravam na cópia: conferidos ANTES e DEPOIS (o diretório do git não pode ter mudado no meio). */
+export const COMANDOS_DE_ESCRITA = Object.freeze(['add', 'reset', 'clean', 'checkout', 'restore', 'rm', 'commit', 'update-index', 'apply', 'stash']);
+
+/**
+ * A saída de `rev-parse --path-format=absolute --absolute-git-dir --git-common-dir` bate com o `.git` esperado da cópia? Os DOIS caminhos têm de ser ABSOLUTOS e iguais ao esperado
+ * (um relativo nunca vale: seria resolvido contra a pasta de quem chama). @returns {string|null} o motivo da divergência, ou null
+ */
+export function diretorioDoGitConfere(saida, esperado) {
+  const linhas = String(saida ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (linhas.length !== 2) return 'o git devolveu uma resposta inesperada sobre o diretório do .git';
+  for (const l of linhas) {
+    if (!path.isAbsolute(l)) return 'o git devolveu um caminho relativo para o diretório do .git';
+    if (!mesmoCaminho(l, esperado)) return 'o git está usando um diretório do .git que não é o da cópia';
+  }
+  return null;
+}
 
 // ───────────────────────── configuração ─────────────────────────
 
@@ -129,8 +145,9 @@ export function conferirGitDaCopia(base) {
  * @param {(pasta: string) => Promise<string>} [o.lerSddl]  (testes) a leitura da ACL
  * @param {() => Date} [o.agora]
  * @param {(nivel: string, evento: string, dados?: object) => void} [o.log]
+ * @param {{ aposConferencia?: Function, aposVerificacao?: Function }} [o.ganchos]  SÓ PARA TESTE (injetado por opção, nunca por variável de ambiente): rodam entre a conferência do .git e o comando
  */
-export function criarWorker({ config, lerSddl = null, agora = () => new Date(), log = null }) {
+export function criarWorker({ config, lerSddl = null, agora = () => new Date(), log = null, ganchos = null }) {
   const { pedidos, respostas, fila } = pastasDaFila(config);
   const reivindicados = path.join(config.estado, 'reivindicados');
   const diarioDir = path.join(config.estado, 'diario');
@@ -160,7 +177,6 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
   }
 
   // ── o git ──
-  const primeiraDaOperacao = new Set();
   function indisponivel(motivo) {
     registrar('erro', 'indisponivel', { motivo });
     return Object.assign(new Error(MENSAGEM_INDISPONIVEL), { expor: true, indisponivel: true });
@@ -174,15 +190,26 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
     const g = conferirGitDaCopia(base);
     if (g) throw indisponivel(g);
     const gitDir = path.join(base, '.git');
+    // (só testes) o gancho roda ENTRE a conferência do .git e a do git: é onde um teste troca o .git por uma junção
+    if (ganchos?.aposConferencia) await ganchos.aposConferencia({ base, args: [...args] });
     const comum = { cwd: config.vazio, gitDir, workTree: base, programa: config.git.exe, isolado: { tmp: config.tmp, home: gitHome }, timeoutMs: o.timeoutMs ?? 60_000 };
+    // o diretório do .git que o PRÓPRIO git vai usar é conferido imediatamente antes de CADA comando (inclui reset --hard e clean) e, nos que gravam, também DEPOIS
+    await conferirDiretorioDoGit(base, comum, 'antes');
+    if (ganchos?.aposVerificacao) await ganchos.aposVerificacao({ base, args: [...args] });
     const r = await gitDoLaboratorio(args, comum);
     if (r.naoEncontrado) throw indisponivel('git não encontrado');
-    if (!primeiraDaOperacao.has(base)) {
-      primeiraDaOperacao.add(base);
-      const d = await gitDoLaboratorio(['rev-parse', '--absolute-git-dir'], comum);
-      if (!d.ok || !mesmoCaminho(d.saida.trim(), gitDir)) throw indisponivel('o git não está usando o .git esperado da cópia');
-    }
+    if (COMANDOS_DE_ESCRITA.includes(String(args[0]))) await conferirDiretorioDoGit(base, comum, 'depois');
     return r;
+  }
+  /** `rev-parse --absolute-git-dir` e `--git-common-dir` (o commondir também poderia levar para fora) têm de bater com o .git da cópia; qualquer divergência = indisponível. */
+  async function conferirDiretorioDoGit(base, comum, quando) {
+    const gitDir = path.join(base, '.git');
+    const g = conferirGitDaCopia(base);
+    if (g) throw indisponivel(`${g} (${quando} do comando)`);
+    const d = await gitDoLaboratorio(['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'], comum);
+    if (d.naoEncontrado) throw indisponivel('git não encontrado');
+    const m = d.ok ? diretorioDoGitConfere(d.saida, gitDir) : 'o git não conseguiu resolver o diretório do .git';
+    if (m) throw indisponivel(`${m} (${quando} do comando)`);
   }
   const lab = criarLaboratorio({
     env: envDoLab, git,
@@ -211,7 +238,6 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
   function fecharDiario(projeto) { try { fs.rmSync(arquivoDoDiario(projeto), { force: true }); } catch { /* inofensivo */ } }
   async function comDiario(projeto, op, id, fn) {
     abrirDiario(projeto, op, id);
-    primeiraDaOperacao.clear();
     try { return await fn(); } finally { fecharDiario(projeto); }
   }
 
@@ -402,7 +428,6 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
       let d = null;
       try { d = JSON.parse(fs.readFileSync(path.join(diarioDir, arq), 'utf8')); } catch { d = null; }
       const item = { projeto, op: String(d?.op ?? '?').slice(0, 40), id: String(d?.id ?? '?').slice(0, 60), inicio: String(d?.inicio ?? '?').slice(0, 40), acao: '' };
-      primeiraDaOperacao.clear();
       try {
         const base = baseDoProjeto(envDoLab, projeto);
         if (d?.op === 'prepararProposta') { const r = await git(base, ['reset', '-q']); item.acao = r.ok ? 'reset -q (as edições foram mantidas)' : 'reset -q falhou'; if (!r.ok) throw new Error('reset -q falhou'); } else if (d?.op === 'voltarABase') {
@@ -434,5 +459,5 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
   }
   function parar() { parado = true; if (timer) clearTimeout(timer); timer = null; }
 
-  return { iniciar, comecar, parar, varrer, processarArquivo, estado, limparTemporarios, lab, config, registrar, pastas: { pedidos, respostas, reivindicados, diario: diarioDir } };
+  return { iniciar, comecar, parar, varrer, processarArquivo, estado, limparTemporarios, lab, executarGit: git, config, registrar, pastas: { pedidos, respostas, reivindicados, diario: diarioDir } };
 }
