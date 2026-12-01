@@ -29,8 +29,10 @@ YuiBot (SISTEMA, como hoje)            YuiLab Worker (conta YuiLab, usuário pad
 ## 2. A conta e a tarefa
 
 - Conta local `YuiLab`: só no grupo Usuários, fora de Administradores, com senha aleatória descartada.
-- Tarefa agendada `YuiLabWorker`: na inicialização do Windows, logon **S4U** (roda sem a pessoa logada e sem
-  credencial de rede), nível "Limitado", reinício automático se cair, executando
+- Tarefa agendada `YuiLabWorker`: na inicialização do Windows. O plano era logon **S4U**, mas o Windows 10 Home do
+  notebook o recusa para conta comum. Na ativação (01/12/2026), por decisão do Braga, ela passou a usar **senha
+  aleatória guardada pelo Agendador**: a senha nunca é impressa, e a conta só tem "logon como lote", com interativo,
+  rede e Remote Desktop negados. Nível "Limitado", reinício automático se cair, executando
   `node --max-old-space-size=96 C:\YuiLab\worker\app\src\laboratorio-worker.js --config C:\YuiLab\worker\config.json`.
   O código do worker (os 10 arquivos do fechamento dos imports, conferidos por teste) é **copiado** pelo script de ativação para `C:\YuiLab\worker\app`, somente leitura
   para a YuiLab: ela não precisa ler `C:\Yui` e não consegue trocar o próprio código.

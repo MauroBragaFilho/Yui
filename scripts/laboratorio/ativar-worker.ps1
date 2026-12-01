@@ -14,13 +14,13 @@
   "Usuários autenticados" (S-1-5-11) ou "Usuários" (S-1-5-32-545): essa correção vem antes, com o Braga (a conta YuiLab é do grupo Usuários).
 
   O que o -Aplicar faz, em ordem:
-    1. conta local YuiLab (usuário padrão, fora de Administradores, senha aleatória descartada: a tarefa usa S4U e não precisa dela);
+    1. conta local YuiLab (usuário padrão, fora de Administradores, senha aleatória descartada; o passo 6 põe outra, guardada só pelo Agendador);
     2. pastas em C:\YuiLab com as ACLs da tabela (DACL protegida em todas);
     3. o código do worker (os 10 arquivos do fechamento dos imports) copiado para C:\YuiLab\worker\app (somente leitura para a YuiLab: ela não consegue trocá-lo) e o git portátil
        (git.exe + 4 DLLs) copiado para C:\YuiLab\ferramentas\git\mingw64\bin, com o manifesto de SHA-256;
     4. o segredo da fila (32 bytes aleatórios em C:\YuiLab\worker\canal) e o config.json;
     5. regras do Firewall do Windows que bloqueiam a conta YuiLab (entrada e saída): o worker não precisa de rede;
-    6. a tarefa YuiLabWorker (S4U, nível Limitado, reinício automático, começa com o Windows);
+    6. a tarefa YuiLabWorker (senha aleatória guardada pelo Agendador, porque o Windows 10 Home recusa S4U; só "logon como lote"; nível Limitado, reinício automático, começa com o Windows);
     7. as chaves YUI_LAB=ativo, YUI_LAB_MODO=worker, YUI_LAB_RAIZ e YUI_LAB_WORKER_CONFIG no .env da Yui (com cópia de segurança do .env).
   Depois: reiniciar a Yui para ler o .env e rodar scripts\laboratorio\testar-isolamento-worker.ps1 -Executar.
   Para atualizar o código do worker depois de um deploy (os arquivos copiados), rode de novo com -Aplicar (idempotente: não recria a conta nem troca o segredo).
@@ -149,9 +149,9 @@ Passo ('Conta local {0}: usuário padrão (grupo Usuários), fora de Administrad
     $bytes = New-Object byte[] 48
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $senha = ConvertTo-SecureString -String ([Convert]::ToBase64String($bytes)) -AsPlainText -Force
-    New-LocalUser -Name $Conta -Password $senha -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires -Description 'Conta sem privilégio do YuiLab Worker (laboratório da Yui)' | Out-Null
+    New-LocalUser -Name $Conta -Password $senha -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires -Description 'Worker sem privilégio do laboratório da Yui' | Out-Null  # o Windows aceita no máximo 48 caracteres
     Remove-Variable senha, bytes
-    Detalhe 'conta criada; a senha foi descartada (a tarefa usa S4U e não precisa dela)'
+    Detalhe 'conta criada; a senha foi descartada (o passo 6 põe outra, guardada só pelo Agendador)'
   } else { Detalhe 'a conta já existe' }
   $noGrupoUsuarios = Get-LocalGroupMember -SID $SID_USUARIOS -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ('*\' + $Conta) }
   if (-not $noGrupoUsuarios) { Add-LocalGroupMember -SID $SID_USUARIOS -Member $Conta }
@@ -272,18 +272,53 @@ Passo 'Firewall: bloqueia a conta YuiLab (saída e entrada); o worker não preci
 if (-not $modoAplicar) { Detalhe 'faria: New-NetFirewallRule (Block, Outbound e Inbound, Profile Any, -LocalUser com o SID da conta)' }
 
 # ───────── 6. a tarefa ─────────
-Passo ('Tarefa agendada {0}: S4U, nível Limitado, reinício automático, começa com o Windows' -f $nomeDaTarefa) {
+function Nova-SenhaAleatoria {
+  $b = New-Object byte[] 48
+  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  return ([Convert]::ToBase64String($b) + 'aA1-')   # 68 caracteres; o sufixo garante a regra de complexidade do Windows
+}
+# Direitos de usuário da conta: "logon como lote" (a tarefa precisa) e NEGA o logon interativo, pela rede e pelo Remote Desktop.
+# Só essas quatro linhas são aplicadas pelo secedit; os outros direitos não mudam. Um retrato dos direitos de antes fica em worker\.
+function Set-DireitosDaConta([string]$sid) {
+  $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
+  $antes = Join-Path $pastaWorker ('direitos-antes-' + $ts + '.inf')
+  secedit /export /cfg $antes /areas USER_RIGHTS | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'secedit /export falhou' }
+  $linhas = Get-Content -LiteralPath $antes
+  # UM direito por chamada do secedit: com os quatro juntos ele devolveu código 1 no notebook (01/12/2026); um a um, todos aplicaram
+  foreach ($direito in 'SeBatchLogonRight', 'SeDenyInteractiveLogonRight', 'SeDenyNetworkLogonRight', 'SeDenyRemoteInteractiveLogonRight') {
+    $atual = $linhas | Where-Object { $_ -like ($direito + ' *') -or $_ -like ($direito + '=*') } | Select-Object -First 1
+    $valores = if ($atual) { @((($atual -split '=', 2)[1]).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } else { @() }
+    if ($valores | Where-Object { $_ -eq ('*' + $sid) -or $_ -eq $Conta -or $_ -like ('*\' + $Conta) }) { continue }   # já tem
+    $valores += ('*' + $sid)
+    $inf = Join-Path $env:TEMP ('yuilab-direito-' + $ts + '-' + $direito + '.inf'); $db = Join-Path $env:TEMP ('yuilab-direito-' + $ts + '-' + $direito + '.sdb')
+    @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]', ($direito + ' = ' + ($valores -join ','))) | Set-Content -LiteralPath $inf -Encoding Unicode
+    secedit /configure /db $db /cfg $inf /areas USER_RIGHTS /quiet | Out-Null
+    $codigo = $LASTEXITCODE
+    Remove-Item -LiteralPath $inf, $db -Force -ErrorAction SilentlyContinue
+    if ($codigo -ne 0) { throw ('secedit /configure falhou em {0} (código {1})' -f $direito, $codigo) }
+  }
+  Detalhe ('direitos da conta: logon como lote; interativo, rede e Remote Desktop negados (retrato de antes: ' + $antes + ')')
+}
+Passo ('Tarefa agendada {0}: senha guardada pelo Agendador, nível Limitado, reinício automático, começa com o Windows' -f $nomeDaTarefa) {
   $entrada = Join-Path $pastaApp 'src\laboratorio-worker.js'
   $argumentos = '--max-old-space-size=96 "{0}" --config "{1}"' -f $entrada, $arquivoConfig
   $acao = New-ScheduledTaskAction -Execute $NodeExe -Argument $argumentos -WorkingDirectory $pastaWorker
   $gatilho = New-ScheduledTaskTrigger -AtStartup
-  $principal = New-ScheduledTaskPrincipal -UserId ($env:COMPUTERNAME + '\' + $Conta) -LogonType S4U -RunLevel Limited
   $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-  Register-ScheduledTask -TaskName $nomeDaTarefa -Action $acao -Trigger $gatilho -Principal $principal -Settings $ajustes -Description 'YuiLab Worker (laboratório da Yui), conta sem privilégio' -Force | Out-Null
+  # O Windows 10 Home recusa tarefa S4U para conta comum (0x80070005 até rodando como SISTEMA; testado em 01/12/2026). Decisão do Braga: a tarefa
+  # roda com SENHA GUARDADA. A senha é aleatória, gerada aqui, posta na conta e entregue direto ao Agendador (que a guarda no cofre do Windows);
+  # nunca é impressa nem gravada em arquivo. A conta só pode fazer "logon como lote" (interativo, rede e Remote Desktop negados).
+  Set-DireitosDaConta $sidWorker
+  $senha = Nova-SenhaAleatoria
+  try {
+    Set-LocalUser -Name $Conta -Password (ConvertTo-SecureString -String $senha -AsPlainText -Force)
+    Register-ScheduledTask -TaskName $nomeDaTarefa -Action $acao -Trigger $gatilho -Settings $ajustes -User ($env:COMPUTERNAME + '\' + $Conta) -Password $senha -RunLevel Limited -Description 'YuiLab Worker (laboratório da Yui), conta sem privilégio' -Force | Out-Null
+  } finally { $senha = $null; Remove-Variable senha -ErrorAction SilentlyContinue }
   Start-ScheduledTask -TaskName $nomeDaTarefa
   Detalhe ('tarefa criada e iniciada: {0} {1}' -f $NodeExe, $argumentos)
 }
-if (-not $modoAplicar) { Detalhe ('faria: Register-ScheduledTask {0} (S4U, Limited, AtStartup, reinício a cada 1 min) executando {1} --max-old-space-size=96 worker\app\src\laboratorio-worker.js --config config.json' -f $nomeDaTarefa, $NodeExe) }
+if (-not $modoAplicar) { Detalhe ('faria: direitos da conta (logon como lote; nega interativo, rede e Remote Desktop), senha aleatória nunca impressa e Register-ScheduledTask {0} (senha guardada pelo Agendador, Limited, AtStartup, reinício a cada 1 min) executando {1} --max-old-space-size=96 worker\app\src\laboratorio-worker.js --config config.json' -f $nomeDaTarefa, $NodeExe) }
 
 # ───────── 7. o .env da Yui ─────────
 function Set-LinhaDoEnv([string]$arquivo, [string]$chave, [string]$valor) {

@@ -785,6 +785,13 @@ section('[E] o processo de verdade (src/laboratorio-worker.js), com ACL real do 
     assert.ok(!/process\.env\.(DISCORD|AI_|YUI_(?!LAB_WORKER_CONFIG))/.test(entrada) && !/\.env['"]/.test(entrada));
   });
 
+  await test('[E] o ativar-worker.ps1 respeita os limites do Windows (descrição da conta local com no máximo 48 caracteres)', () => {
+    const ativar = fs.readFileSync(path.join(repoRoot, 'scripts', 'laboratorio', 'ativar-worker.ps1'), 'utf8');
+    const descricoes = [...ativar.matchAll(/New-LocalUser\b[^\n]*?-Description\s+'([^']*)'/g)].map((m) => m[1]);
+    assert.ok(descricoes.length >= 1, 'achei o New-LocalUser com -Description');
+    for (const d of descricoes) assert.ok(d.length <= 48, `descrição com ${d.length} caracteres (o New-LocalUser recusa acima de 48): ${d}`);
+  });
+
   await test('[E] a cópia que o ativar-worker.ps1 monta em worker\\app sobe sozinha (todos os imports resolvem fora do repositório)', () => {
     const ativar = fs.readFileSync(path.join(repoRoot, 'scripts', 'laboratorio', 'ativar-worker.ps1'), 'utf8');
     const bloco = ativar.match(/\$ARQUIVOS_DO_WORKER\s*=\s*@\(([\s\S]*?)\)/);

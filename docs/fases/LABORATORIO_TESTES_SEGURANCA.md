@@ -89,8 +89,8 @@ Mais: o fechamento dos `import` da entrada do worker não inclui `.env`, `config
 
 ### Scripts de ativação (escritos, NÃO executados nesta etapa)
 
-- `scripts/laboratorio/ativar-worker.ps1`: cria a conta `YuiLab`, as pastas com as ACLs da tabela da proposta, o código do worker em `C:\YuiLab\worker\app` (somente leitura para a YuiLab), o git portátil com manifesto, o segredo, o `config.json`, as regras do Firewall que bloqueiam a conta, a tarefa `YuiLabWorker` (S4U, Limitado, reinício) e as chaves do `.env`. `-Simular` é o padrão e só imprime; só aplica com `-Aplicar`. **Recusa rodar** (nos dois modos) se `C:\Yui`, `C:\Tools`, `C:\OmniRoute` ou `C:\BDS-Server` ainda derem escrita a "Usuários autenticados" (S-1-5-11) ou "Usuários" (S-1-5-32-545): essa correção vem antes, com o Braga.
-- `scripts/laboratorio/testar-isolamento-worker.ps1 -Executar`: roda, COMO `YuiLab` (tarefa S4U temporária), tentativas que TÊM que falhar (escrever e ler em `C:\Yui`, `C:\Yui\.env` e `C:\Yui\secrets`; escrever em `C:\Tools`; trocar o `git.exe`; escrever em `pedidos\`; abrir conexão de rede) e uma que tem que funcionar (escrever em `C:\YuiLab\projetos\<descartável>`), e imprime um relatório. Nunca imprime conteúdo de arquivo.
+- `scripts/laboratorio/ativar-worker.ps1`: cria a conta `YuiLab`, as pastas com as ACLs da tabela da proposta, o código do worker em `C:\YuiLab\worker\app` (somente leitura para a YuiLab), o git portátil com manifesto, o segredo, o `config.json`, as regras do Firewall que bloqueiam a conta, a tarefa `YuiLabWorker` (senha aleatória guardada pelo Agendador, porque o Windows 10 Home recusa S4U para conta comum; a conta só tem "logon como lote", com interativo, rede e Remote Desktop negados; Limitado, reinício) e as chaves do `.env`. `-Simular` é o padrão e só imprime; só aplica com `-Aplicar`. **Recusa rodar** (nos dois modos) se `C:\Yui`, `C:\Tools`, `C:\OmniRoute` ou `C:\BDS-Server` ainda derem escrita a "Usuários autenticados" (S-1-5-11) ou "Usuários" (S-1-5-32-545): essa correção vem antes, com o Braga.
+- `scripts/laboratorio/testar-isolamento-worker.ps1 -Executar`: roda, COMO `YuiLab` (tarefa temporária com senha aleatória nova, que também é posta na tarefa do worker), tentativas que TÊM que falhar (escrever e ler em `C:\Yui`, `C:\Yui\.env` e `C:\Yui\secrets`; escrever em `C:\Tools`; trocar o `git.exe`; escrever em `pedidos\`; abrir conexão de rede) e uma que tem que funcionar (escrever em `C:\YuiLab\projetos\<descartável>`), e imprime um relatório. Nunca imprime conteúdo de arquivo.
 - Os dois passaram só pelo analisador de sintaxe do PowerShell (sem executar). O teste com a conta `YuiLab` de verdade fica para o notebook.
 
 ## Ajustes da revisão de segurança da Liz (01/12/2026)
@@ -185,9 +185,33 @@ com a própria conta `YuiLab`. Esse processo poderia trocar o `.git` da cópia n
 conferência e o comando seguinte. A conferência de depois detecta a troca, mas não desfaz o comando daquele instante.
 O dano possível fica limitado ao que a `YuiLab` alcança: as cópias em `C:\YuiLab\projetos`.
 
+## Ativação real no notebook (01/12/2026, com o OK do Braga)
+
+1. **Antes**, com o OK dele, foi corrigida a ACL das pastas de serviço. O plano em 5 fases e a reversão ficam em `logs/liz/`, fora do git. Sem isso, a conta `YuiLab` poderia virar SISTEMA editando scripts em `C:Tools`.
+2. **S4U recusado.** O `ativar-worker.ps1` encontrou o **Windows 10 Home**, que recusa registrar tarefa S4U para conta comum: 0x80070005, inclusive rodando como SISTEMA e pela API COM, com a `YuiLab` e com a `bds`. Decisão do Braga: a tarefa roda com **senha guardada**.
+   - A senha é aleatória, de 68 caracteres, gerada no notebook e posta na conta.
+   - Ela é entregue direto ao Agendador, que a guarda no cofre do Windows, e nunca é impressa nem gravada em arquivo.
+   - A conta só tem "logon como lote": logon interativo, pela rede e Remote Desktop são negados. Os direitos são aplicados um por um pelo `secedit`, porque os quatro juntos falharam com código 1.
+3. **Dois defeitos do script**, achados na execução e corrigidos com teste:
+   - a descrição da conta passava de 48 caracteres;
+   - a lista de arquivos copiados não tinha `modo.js` nem `workerConfig.js`, e o worker não subiria.
+4. **Resultado:**
+   - tarefa `YuiLabWorker` rodando como `YuiLab`, com logon por senha e nível Limitado;
+   - o processo do worker é da `YuiLab`, com 47 MB, e a ACL foi conferida ao iniciar;
+   - 2 regras de Firewall ativas;
+   - as chaves `YUI_LAB` no `.env`, com a Yui reiniciada limpa em 29 s.
+5. **Teste de isolamento como `YuiLab`: 16 de 16.** O Windows recusou:
+   - escrever em `C:Yui`, ler o `.env` e os `secrets`, escrever no `.env`;
+   - escrever em `C:Tools`;
+   - trocar o `git.exe` de três jeitos (o hash ficou intacto);
+   - escrever em `filapedidos`;
+   - abrir rede para 1.1.1.1:443.
+
+   O que tinha de funcionar funcionou: escrever, ler e apagar em `projetos<descartável>`.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.
 - O comportamento de um modelo real obedecendo ou não a um README malicioso: o teste prova que, mesmo que ele obedeça, as ferramentas não alcançam nada fora da cópia. A regra do prompt (conteúdo de projeto e de GitHub é dado) vale como segunda camada.
 - Permissões do Windows na pasta `C:\YuiLab\projetos` (usuário, ACL): é configuração do notebook, a conferir na ativação.
-- O YuiLab Worker com a conta `YuiLab` de verdade (isolamento de `C:\Yui`, `.env`, `secrets`, `C:\Tools`, `git.exe`, rede, S4U, Firewall): só `scripts/laboratorio/testar-isolamento-worker.ps1` no notebook, depois da ativação. No PC o `icacls /deny` real cobre "usuário sem permissão" e o `icacls` real cobre a ACL mudada depois da inicialização; o `rev-parse` divergente (gitdir:, junção, commondir, `.git` trocado durante a operação) tem teste executável desde o fb40664.
+- O YuiLab Worker com a conta `YuiLab` de verdade (isolamento de `C:\Yui`, `.env`, `secrets`, `C:\Tools`, `git.exe`, rede, Firewall): `scripts/laboratorio/testar-isolamento-worker.ps1` no notebook. Rodado na ativação real de 01/12/2026: 16 de 16 (ver a seção "Ativação real"). No PC o `icacls /deny` real cobre "usuário sem permissão" e o `icacls` real cobre a ACL mudada depois da inicialização; o `rev-parse` divergente (gitdir:, junção, commondir, `.git` trocado durante a operação) tem teste executável desde o fb40664.

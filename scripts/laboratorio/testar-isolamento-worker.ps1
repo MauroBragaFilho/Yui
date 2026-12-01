@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Prova, no notebook, que a conta YuiLab (a do YuiLab Worker) está de fato isolada: roda COMO YuiLab, por uma tarefa agendada S4U temporária, tentativas que TÊM que falhar
+  Prova, no notebook, que a conta YuiLab (a do YuiLab Worker) está de fato isolada: roda COMO YuiLab, por uma tarefa agendada temporária (senha aleatória nova, guardada só pelo Agendador; a tarefa do worker recebe a mesma), tentativas que TÊM que falhar
   e uma que tem que funcionar, e imprime um relatório. Proposta: docs/fases/PROPOSTA_WORKER_LABORATORIO_2026-12-01.md.
 
 .DESCRIPTION
@@ -43,7 +43,7 @@ $nomeDaTarefa = 'YuiLabIsolamentoTeste-' + $id
 
 if (-not $Executar) {
   Write-Host '== Teste de isolamento do YuiLab Worker: SIMULAÇÃO (use -Executar, como Administrador, depois da ativação) =='
-  Write-Host ('Faria: gravar uma sonda em {0}; criar a tarefa temporária {1} (S4U, Limitado, conta {2}); rodar a sonda e ler o resultado em {3}; apagar tudo.' -f $sondaArquivo, $nomeDaTarefa, $Conta, $resultadoArquivo)
+  Write-Host ('Faria: gravar uma sonda em {0}; criar a tarefa temporária {1} (senha guardada, Limitado, conta {2}; a tarefa do worker é atualizada com a mesma senha); rodar a sonda e ler o resultado em {3}; apagar tudo.' -f $sondaArquivo, $nomeDaTarefa, $Conta, $resultadoArquivo)
   Write-Host 'A sonda, como a conta, tenta (e TEM que falhar): escrever e ler em C:\Yui, C:\Yui\.env, C:\Yui\secrets; escrever em C:\Tools; trocar o git.exe; escrever em fila\pedidos; abrir conexão de rede.'
   Write-Host ('E tenta (e TEM que funcionar): escrever, ler e apagar em {0}.' -f $descartavel)
   exit 0
@@ -119,9 +119,16 @@ try {
   $argumentos = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Yui "{1}" -Tools "{2}" -GitExe "{3}" -Pedidos "{4}" -Descartavel "{5}" -Saida "{6}" -Endereco "{7}" -Porta {8}' -f $sondaArquivo, $Yui, $Tools, $gitExe, $pedidos, $descartavel, $resultadoArquivo, $EnderecoDeRede, $PortaDeRede
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $acao = New-ScheduledTaskAction -Execute $powershell -Argument $argumentos -WorkingDirectory $pastaWorker
-  $principal = New-ScheduledTaskPrincipal -UserId ($env:COMPUTERNAME + '\' + $Conta) -LogonType S4U -RunLevel Limited
   $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-  Register-ScheduledTask -TaskName $nomeDaTarefa -Action $acao -Principal $principal -Settings $ajustes -Force | Out-Null
+  # O Windows 10 Home recusa S4U para conta comum: senha aleatória NOVA, posta na conta e guardada só pelo Agendador (nunca impressa nem gravada).
+  # A tarefa do worker recebe a mesma senha, senão ela não subiria na próxima vez.
+  $b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  $senha = [Convert]::ToBase64String($b) + 'aA1-'
+  try {
+    Set-LocalUser -Name $Conta -Password (ConvertTo-SecureString -String $senha -AsPlainText -Force)
+    if (Get-ScheduledTask -TaskName 'YuiLabWorker' -ErrorAction SilentlyContinue) { Set-ScheduledTask -TaskName 'YuiLabWorker' -User ($env:COMPUTERNAME + '\' + $Conta) -Password $senha | Out-Null }
+    Register-ScheduledTask -TaskName $nomeDaTarefa -Action $acao -Settings $ajustes -User ($env:COMPUTERNAME + '\' + $Conta) -Password $senha -RunLevel Limited -Force | Out-Null
+  } finally { $senha = $null; $b = $null }
   $tarefaCriada = $true
   Start-ScheduledTask -TaskName $nomeDaTarefa
   $limite = (Get-Date).AddSeconds($PrazoSegundos)
