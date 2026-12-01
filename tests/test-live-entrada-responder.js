@@ -82,6 +82,9 @@ function leitorFalso(roteiro, estado) {
 }
 
 /** Monta uma "Yui" com o verificador, o respondedor de verdade e dublês da Groq e do envio. `YUI_LIVE_AMIGOS` NÃO é definido. */
+/** O canal registrado nasce PENDENTE (prova de propriedade, Liz): estes testes não tratam da prova, então ela é dada direto no arquivo (a prova de verdade é testada em test-live-canais.js). */
+const provarNoArquivo = (arquivo) => { const f = JSON.parse(fs.readFileSync(arquivo, 'utf8')); for (const c of f.canais) c.prova = { estado: 'verificada', verificadaEm: new Date(0).toISOString() }; fs.writeFileSync(arquivo, JSON.stringify(f)); };
+
 function montar({ modo = 'ligado', roteiro = [], gastoInicial = 0, respostaDaIa = 'Tudo ótimo por aqui, valeu por perguntar!', falhaDoEnvio = null, prazoMs = 600_000 } = {}) {
   const dir = fs.mkdtempSync(path.join(isolated.dir, `caso-${++contador}-`));
   const env = { ...process.env, ...envGroq, DATABASE_DIR: dir, YUI_LIVE_ENTRADA_AUTO: modo };
@@ -89,6 +92,7 @@ function montar({ modo = 'ligado', roteiro = [], gastoInicial = 0, respostaDaIa 
   const orcamento = criarOrcamento({ env, agora, logger: quiet });
   const registro = criarRegistroDeCanais({ env, agora, ehDono, orcamento });
   const reg = registro.registrar({ canalId: CANAL, responsavel: 'Ana Souza', politicaVersao: '1.1', autorizacao: true });
+  provarNoArquivo(registro.arquivo);
   const codigo = reg.canal.codigo;
   if (gastoInicial) orcamento.gastarAmigo(codigo, gastoInicial);
   const chamadasDaIa = [];
@@ -314,7 +318,8 @@ try {
     const d = JSON.parse(fs.readFileSync(arquivoDosCanais(m), 'utf8'));
     assert.deepEqual([d.canais[0].canalId, d.canais[0].responsavel, d.canais[0].politicaVersao, d.canais[0].autorizacaoConfirmada], [CANAL, 'Ana Souza', '1.1', true]);
     assert.ok(!JSON.stringify(d).includes('Canal da Ana'), 'o nome do canal não é guardado');
-    assert.deepEqual(m.s.canaisParaOAvisador(), [CANAL]);
+    assert.deepEqual(m.s.canaisParaOAvisador(), [], 'recém-registrado fica PENDENTE: sem a prova do dono do canal não vai ao avisador');
+    assert.equal(d.canais[0].prova.estado, 'pendente');
   });
   await test('sem as confirmações NADA é registrado: ela mostra a frase completa para repetir; "autorização não" também não registra', async () => {
     const m = montarServico();

@@ -165,6 +165,25 @@ export async function conferirCanalPorId(channelId, { apiKey = config.youtube.ap
   } catch { return { ok: false, motivo: 'falhou' }; }
 }
 
+/**
+ * A descrição pública de UM canal, para a prova de propriedade do canal de um amigo (código na descrição). channels.list part=snippet por ID: 1 unidade.
+ * Devolve só o ID que o YouTube respondeu e a descrição (no máximo 5000 caracteres). Nunca lança; sem chave, { ok: false }.
+ * @returns {Promise<{ ok: true, existe: boolean, canalId?: string, descricao?: string } | { ok: false, motivo: string }>}
+ */
+export async function lerDescricaoDoCanal(channelId, { apiKey = config.youtube.apiKey } = {}) {
+  const id = String(channelId ?? '').trim();
+  if (!/^UC[\w-]{22}$/.test(id)) return { ok: true, existe: false };
+  if (!apiKey) return { ok: false, motivo: 'sem-chave' };
+  try {
+    const params = new URLSearchParams({ part: 'snippet', id, key: apiKey });
+    const response = await fetch(`${YOUTUBE_API_BASE}/channels?${params}`);
+    if (!response.ok) return { ok: false, motivo: 'falhou' };
+    const item = (await response.json())?.items?.[0];
+    if (!item) return { ok: true, existe: false };
+    return { ok: true, existe: true, canalId: String(item.id ?? ''), descricao: String(item.snippet?.description ?? '').slice(0, 5000) };
+  } catch { return { ok: false, motivo: 'falhou' }; }
+}
+
 async function fetchChannelById(channelId, apiKey) {
   const params = new URLSearchParams({
     part: 'snippet,contentDetails',

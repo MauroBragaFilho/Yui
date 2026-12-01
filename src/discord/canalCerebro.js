@@ -372,6 +372,11 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
     const { conferirCanalPorId } = await import('../handlers/youtubeApiHandler.js');
     return conferirCanalPorId(String(p?.canalId ?? ''));
   }, { timeoutMs: 20_000 });
+  // A descrição pública de UM canal (prova de propriedade do canal de um amigo: o código fica na descrição). 1 unidade; só o ID respondido e a descrição.
+  channel.handle('liveamigos.lerDescricaoDoCanal', async (p) => {
+    const { lerDescricaoDoCanal } = await import('../handlers/youtubeApiHandler.js');
+    return lerDescricaoDoCanal(String(p?.canalId ?? ''));
+  }, { timeoutMs: 20_000 });
   // A lista dos canais que o monitor de YouTube acompanha (só nome e ID públicos), para o dono registrar um canal da live pelo NOME ("autoriza o canal <nome> na live").
   channel.handle('liveamigos.canaisDoMonitor', async () => {
     const { youtubeRepository } = await import('../database/repositories/youtubeRepo.js');

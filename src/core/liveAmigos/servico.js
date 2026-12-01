@@ -126,7 +126,7 @@ export function criarServicoLiveAmigos({
   env = process.env, store = null, auditFn = auditPadrao, engine = getPolicyEngine(), ehDono,
   avisar = async () => false, limparDm = async () => ({ feito: false, motivo: 'sem-bot' }),
   jaAuditado = (c) => correlacaoNaAuditoria(c), agora = Date.now, logger = console, falhar = () => {}, verificarPolitica = null, orcamento = null,
-  publicarCanais = null, verificarCanal = null, conferirCanalDoDono = null, canais = null, entradaAuto = null, entradaDono = null, listarCanaisDoMonitor = null,
+  publicarCanais = null, verificarCanal = null, conferirCanalDoDono = null, canais = null, entradaAuto = null, entradaDono = null, listarCanaisDoMonitor = null, lerDescricaoDoCanal = null,
 } = {}) {
   if (typeof ehDono !== 'function') throw new TypeError('criarServicoLiveAmigos: informe ehDono');
   const dados = store ?? criarStoreLiveAmigos({ env });
@@ -402,7 +402,7 @@ export function criarServicoLiveAmigos({
   let entradaAutoAtual = entradaAuto; // a verificação de moderação (verificacaoModeracao.js); quem monta o serviço a entrega com definirEntradaAuto
   const registroDeCanais = () => {
     if (!registroDeCanaisAtual) {
-      registroDeCanaisAtual = criarRegistroDeCanais({ env, ehDono, orcamento, auditFn, agora, logger, aoMudar: () => { try { entradaAutoAtual?.revalidar?.(); } catch { /* */ } void sincronizarCanais({ forcar: true }).catch(() => {}); } });
+      registroDeCanaisAtual = criarRegistroDeCanais({ env, ehDono, orcamento, auditFn, agora, logger, lerDescricaoDoCanal, avisarDono: (texto, chave) => avisar({ userId: null, dono: true, texto, chave }), aoMudar: () => { try { entradaAutoAtual?.revalidar?.(); } catch { /* */ } void sincronizarCanais({ forcar: true }).catch(() => {}); } });
     }
     return registroDeCanaisAtual;
   };
@@ -419,7 +419,7 @@ export function criarServicoLiveAmigos({
         canalIdResolvido = r.canalId;
         nomeAchado = r.nome ?? null;
       }
-      return registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm', canalIdResolvido, nomeAchado, aoSair: (alvo) => entradaAutoAtual?.sair?.(alvo) ?? 0 });
+      return await registroDeCanais().comando({ userId: String(userId ?? ''), texto, origem: canal === 'app' ? 'app' : 'dm', canalIdResolvido, nomeAchado, aoSair: (alvo) => entradaAutoAtual?.sair?.(alvo) ?? 0 });
     } catch { return { texto: TEXTOS_CANAIS.indisponivel }; }
   }
 
@@ -1111,6 +1111,8 @@ export function criarServicoLiveAmigos({
   return {
     comando: sincronizando(comando), botao: sincronizando(botao), mensagemEnviada, apagarVinculoDe: sincronizando(apagarVinculoDe), rodarLimpezas, retomar: async () => {
       const r = await sincronizando(retomar, { forcar: true })();
+      // a prova de propriedade dos canais pendentes: tenta sozinha (no máximo 1 vez a cada 30 min por canal); nunca lança
+      try { if (registroDeCanaisAtual || modoDaEntradaAuto(env) !== 'off') await registroDeCanais().conferirPendentes?.(); } catch { /* */ }
       // a conferência da live do dono (uma por processo) precisa da lista já entregue ao avisador: entrega de novo e só então confere
       if (entradaDoDonoLigada(env)) { await sincronizarCanais({ forcar: true }).catch(() => {}); await entradaDonoAtual.aoRetomar(); }
       return r;

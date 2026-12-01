@@ -8,6 +8,8 @@
 //   muda o perfil do canal da live <código ou UC...>: puxar assunto pouco; evitar spoilers
 //   sai da live do canal <código ou UC...>        (a Yui sai da verificação daquele canal e não volta naquela live)
 //   confirmo o canal <código curto>               (confirma o registro pedido pelo NOME do canal no monitor; o servidor mostra o código, vale 10 min, uma vez)
+//   confere o canal <código do registro>          (a PROVA: lê a descrição do canal no YouTube e confere o código de propriedade)
+//   gera novo código para o canal <código>        (novo código de prova de um canal pendente)
 //   sai das lives dos canais                       (todas as verificações em andamento)
 // O ID do canal só é aceito no formato imutável (UC + 22, ou o link /channel/UC...). @handle e link de vídeo são recusados (resolvê-los exigiria chamar o YouTube).
 import { lerMudancasDePerfil, idDoCanal, RE_CODIGO } from './frases.js';
@@ -26,6 +28,8 @@ const PADROES = [
   ['canal_perfil', /^(?:muda|mudar|mude|ajusta|ajustar|ajuste|altera|alterar|altere)\s+(?:o\s+)?perfil\s+do\s+canal\s+da\s+live\b\s*(.*)$/],
   ['canal_sair', /^(?:sai|sair|saia|tira|tirar|tire)\s+(?:a\s+yui\s+)?d[ao]s?\s+live\s+do\s+canal\b\s*(.*)$/],
   ['canal_confirmar', /^confirmo\s+(?:o\s+)?canal\s+([a-z2-9]{4,8})$/],
+  ['canal_conferir', /^(?:confere|conferir|confira)\s+(?:o\s+)?canal\s+(?:da\s+live\s+)?((?:amigo-|uc)\S+)$/],
+  ['canal_prova_nova', /^(?:gera|gerar|gere)\s+(?:um\s+)?novo\s+codigo\s+(?:de\s+prova\s+)?(?:do|para\s+o)\s+canal\s+(?:da\s+live\s+)?((?:amigo-|uc)\S+)$/],
   ['canal_sair_todas', /^(?:sai|sair|saia)\s+das\s+lives\s+dos\s+canais$/],
 ];
 
