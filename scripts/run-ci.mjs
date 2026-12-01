@@ -61,6 +61,10 @@ export const SUITES = [
   'test:livecanais',
   // Entrada automática por moderação (30/11), passo 4: a verificação de moderação (marca da própria conta, prazo, reconexão, perda, 403, 4 h, cota; nada à Groq nem ao chat, nada do chat guardado).
   'test:liveverificacao',
+  // Entrada automática na live do PRÓPRIO dono (01/12): YUI_LIVE_DONO_AUTO (desligada, ligada, já numa live, tirada por "sai da live" e depois de reiniciar, aviso por DM, cota, auditoria) e o encaminhamento do avisador
+  'test:livedonoauto',
+  // Entrada automática por moderação SEM o vínculo (YUI_LIVE_AMIGOS ausente) e o passo de responder (E3.5): apresentação, Groq, filtros, orçamento, perda da marca, 403, reconexão, observar/off e registrar pelo nome do monitor
+  'test:liveentradaresponder',
   // Yui Desktop (prova de conceito): POST /v1/desktop/autorizar (o PI propõe, a Yui decide): projetos permitidos, segredos, pasta da Yui, bash de inspeção, só o dono, off = 404, falha = deny.
   'test:desktopautorizar',
   // Yui Desktop v1 (S1): aparelho e token (pareamento por DM com código, token de dispositivo de 15 min, renovação que gira e reuso que revoga, escopo só em /v1/desktop/*, aparelhos pela API e pela DM).

@@ -646,3 +646,30 @@ Por canal: `codigo` (`amigo-` + 16 letras, o mesmo formato do vínculo, para o o
 - **Atraso de entrada:** continua sendo o intervalo do avisador (5 min), mais a verificação (até 10 min).
 - **"Reconexão":** para a verificação, é uma reabertura do leitor depois de erro, troca de leitor ou troca de chat. A rotação normal da conexão do fluxo (a cada ~10 s, com o mesmo token) **não** conta.
 - **A regra na live do próprio Braga:** o verificador aceita `isChatOwner` como marca válida, mas **a live do dono não foi ligada a ele** nesta entrega (a regra pediria mudar o comportamento dela). A medição é só números.
+
+## 14. E3.5 e entrada do dono (01/12/2026): o que foi feito (tudo DESLIGADO por padrão)
+
+O Braga segurou o "sistema de live dos amigos" (vínculo pessoa do Discord ↔ canal e aceite por botão) e pediu a entrada automática nas lives em que a Yui é moderadora. Esta seção registra o que foi implementado. **A ordem de ativação da seção 13.4 continua valendo e não faz parte deste trabalho** (política publicada, avaliação de legítimo interesse, contrato da Groq, teste com amigo de confiança, `observar` antes de `ligado`). Nenhum padrão mudou: tudo continua `off`.
+
+### 14.1 Parte A: entrar sozinha na live do próprio dono (`YUI_LIVE_DONO_AUTO`)
+
+- **Chaves:** `YUI_LIVE_DONO_AUTO` (`off` padrão | `ligado`; outro valor vale `off`) e `YUI_LIVE_DONO_CANAL_ID` (`UC...` do canal do dono). Não há jeito confiável de descobrir o canal do dono pelo código (a credencial da Yui é a do canal **dela**), por isso o ID é uma chave. Só vale com `YUI_YOUTUBE_LIVE=true`.
+- **Caminho:** o avisador de YouTube (bot) já vê o canal do dono (como canal de servidor ou, com a chave ligada, como canal interno que o cérebro põe na lista dele). O relato do agendador (`relatarLiveEvento`) agora passa também o evento do canal do dono; o serviço dos amigos (`liveEvento`) o entrega a `src/core/live/entradaAutoDono.js`, que chama `entrarAuto({ videoId })` do serviço da live do dono, a MESMA entrada de "entra na live <link>" (papel dono, pelo app).
+- **Regras:** não entra se já está numa live; não entra de novo numa live da qual o dono a tirou (`sai da live` guarda o videoId em `youtube-live-saidas.json`, 48 h, até 20; arquivo ilegível = não entra); respeita a cota da live do dono (a entrada confere); avisa o dono por DM em uma linha ("Entrei sozinha na sua live (<título>). Para me tirar: sai da live."), com nova tentativa se a DM não saiu.
+- **Reinício:** uma conferência na subida (`verificarCanal`, 2 unidades, uma vez por processo, feita na primeira retomada depois de a lista ser entregue ao avisador) entra na live que ainda está no ar e não foi tirada. Falhas que podem passar (chat ainda inexistente) têm até 3 tentativas nas retomadas seguintes.
+- **Auditoria:** `live_amigos.dono_entrada_auto` com o hash curto (8 hex) do vídeo, a origem (evento, conferência, nova tentativa) e o resultado; nunca título, chat nem ID inteiro.
+
+### 14.2 Parte B: canais dos amigos em que ela é moderadora, sem o vínculo
+
+- **`YUI_LIVE_ENTRADA_AUTO` não depende mais de `YUI_LIVE_AMIGOS`** (`modo.js`: `modoDaEntradaAuto` vale o pedido; `liveAmigosAtiva` = vínculo OU entrada automática). O que passou a seguir qualquer das duas chaves: orçamento de cota (gasto do dono e do avisador), relato do avisador e dos eventos de live, lista de canais do avisador (registro), registrar canal (frase do dono e rota do painel). **Continuam atrás de `YUI_LIVE_AMIGOS`** todos os comandos de vínculo e o aceite pelo Discord (`camada.js` não mudou).
+- **Responder (E3.5)**, só com `ligado` e só depois de o verificador confirmar a marca: o verificador ganhou um gancho (`criarResponder`) e, na primeira confirmação, cria um respondedor (`respondedorDeAmigo.js`) para a sessão. Ele reaproveita `groq.js` (perfil `live_amigos`, trava de vazamento, filtros de entrada e saída), `fala.js` (classificação e guarda de fala, com limites de amigo: 2 por minuto, 3 por 15 min, 6 pedidos à IA, 2 por pessoa), o perfil do canal no registro e `orcamento.cotaDoAmigo(codigo)` (a chave de tudo é o `codigo` do canal; não há vínculo). Apresentação fixa ao entrar (sem ela a sessão sai), lembrete de IA a cada 60 min, limite de 4 h do verificador, falha fechada.
+- **Reconexão e perda:** a verificação se repete a cada reconexão (o respondedor pausa até confirmar de novo e a apresentação não se repete); perder a marca, 403 ao ler ou 403 ao enviar para na hora e a live fica bloqueada. O lote em que a confirmação apareceu (e o histórico) nunca é respondido. Mudar a chave de `ligado` para `observar` pausa na hora.
+- **Montagem de produção** (`entradaAuto.js`): sem orçamento, sem política publicada, sem a rota da Groq valendo ou sem `YUI_YOUTUBE_LIVE` não há respondedor (nem apresentação): ela só verifica.
+- **Registrar pelo nome do monitor:** `registra o canal da live <UC..., link ou nome>` e `autoriza o canal <nome> na live` (sem as confirmações ela só mostra a frase completa a repetir). O nome é comparado, sem maiúsculas nem acentos, com a lista do monitor (`liveamigos.canaisDoMonitor` no bot; só nome e ID públicos). Inexistente: sugere parecidos; ambíguo: recusa; o nome do canal nunca é guardado.
+
+### 14.3 O que ficou de fora
+
+- Puxar assunto nas lives de canais autorizados (o respondedor só responde a quem chama pelo nome; o perfil `puxarAssunto` ainda não é usado).
+- O título da live como contexto da IA (o evento do avisador não o traz; evitaria uma consulta a mais).
+- Medição do atraso de resposta: a leitura do respondedor segue o intervalo do leitor em fluxo (cerca de 1 s com dado na fila), mas a pausa entre conexões continua a de 20 s da verificação.
+- Teste com a Groq e o YouTube de verdade: só com a ordem de ativação da seção 13.4.
