@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { ocultarSegredos } from './segredos.js';
 
 // ───────────────────────── limites do contrato ─────────────────────────
 export const ID_CONVERSA_RE = /^[0-9a-f]{12,32}$/;
@@ -123,7 +124,7 @@ const rotulo = { user: 'Braga', assistant: 'Yui', tool: 'Resultado' };
 
 /** Uma mensagem em texto para o modelo do resumo (resultado de ferramenta mais curto). */
 function linhaParaOResumo(m) {
-  if (m.role === 'tool') return `[Resultado de ferramenta] ${cortarTexto(String(m.content ?? ''), RESULTADO_PARA_O_RESUMIDOR_BYTES)}`;
+  if (m.role === 'tool') return `[Resultado de ferramenta] ${cortarTexto(ocultarSegredos(String(m.content ?? '')).texto, RESULTADO_PARA_O_RESUMIDOR_BYTES)}`;
   const partes = [];
   const texto = typeof m.content === 'string' ? m.content.trim() : '';
   if (texto) partes.push(`${rotulo[m.role] ?? m.role}: ${texto}`);
@@ -229,7 +230,8 @@ export function criarConversas({ pasta = null, env = process.env, agora = () => 
 
   /** Uma mensagem da trilha de ferramentas, com o resultado (e os argumentos longos) cortados em 8 KB. */
   function limparDaTrilha(m, em, origem) {
-    if (m.role === 'tool') return { role: 'tool', tool_call_id: String(m.tool_call_id ?? ''), content: cortarTexto(typeof m.content === 'string' ? m.content : '', MAX_RESULTADO_BYTES), em, origem };
+    // o resultado de ferramenta guardado também sai sem segredo (a conversa fica no disco e volta ao modelo nos turnos seguintes)
+    if (m.role === 'tool') return { role: 'tool', tool_call_id: String(m.tool_call_id ?? ''), content: cortarTexto(ocultarSegredos(typeof m.content === 'string' ? m.content : '').texto, MAX_RESULTADO_BYTES), em, origem };
     const chamadas = (m.tool_calls ?? []).map((c) => {
       const args = typeof c?.function?.arguments === 'string' ? c.function.arguments : '{}';
       const seguro = bytes(args) > MAX_RESULTADO_BYTES ? JSON.stringify({ cortado: cortarTexto(args, 2 * 1024) }) : args; // continua JSON válido para o provedor
@@ -357,7 +359,8 @@ export function criarConversas({ pasta = null, env = process.env, agora = () => 
     const out = [];
     if (c.resumo) out.push({ role: 'system', content: `Resumo do início desta conversa (compactado): ${c.resumo}` });
     for (const m of c.mensagens) {
-      if (m.role === 'tool') out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: m.content });
+      // também na leitura: conversa gravada antes dos segredos ocultos pode ter resultado com segredo
+      if (m.role === 'tool') out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: ocultarSegredos(m.content).texto });
       else if (m.role === 'assistant' && m.tool_calls?.length) out.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls });
       else out.push({ role: m.role, content: m.content });
     }

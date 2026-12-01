@@ -25,6 +25,8 @@ import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
+import { somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
+import { gravadorEmArquivo, hashCurto } from '../orquestracao/fachada.js';
 import { aoEsquecerTudo } from './gancho.js';
 import {
   ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
@@ -179,6 +181,7 @@ function carregarDeps(deps = {}) {
       },
     }) : null,
     memoriaDoTurno: deps.memoriaDoTurno ?? memoriaDoTurnoPadrao,
+    registrarSegredos: deps.registrarSegredos ?? null, // (linha) => void: onde vai a contagem de segredos ocultados (sem ele, logs/desktop.jsonl)
     // as conversas por conversa: o armazenamento (a pasta é <DATABASE_DIR>/desktop-conversas) e o resumidor (sem ele, o padrão chama o modelo pela rota do chat do dono)
     conversas: deps.conversas ?? (deps.env || deps.agora ? criarConversas({ env, agora: () => (deps.agora ? deps.agora().getTime() : Date.now()) }) : conversasPadrao),
     resumir: deps.resumir ?? null,
@@ -556,6 +559,22 @@ function agoraNoFuso(d) {
   try { return new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(d.env), dateStyle: 'full', timeStyle: 'short' }).format(d.agora()); } catch { return ''; }
 }
 
+/**
+ * Segredos escondidos neste pedido (resultados de ferramenta do app e das yui_*): só o TIPO e a CONTAGEM, nunca o valor. Vai ao log (logger.info) e ao desktop.jsonl
+ * (evento `segredos_ocultos`, que o resumo do dia do Desktop lê). Nunca lança.
+ */
+function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
+  const total = totalDeOcultos(ocultos);
+  if (!total) return;
+  try { logger.info(`[Desktop] segredos ocultados antes da IA: ${total} (${resumoDeOcultos(ocultos)})`); } catch { /* o log nunca muda a resposta */ }
+  try {
+    const linha = { ts: d.agora().toISOString(), evento: 'segredos_ocultos', sessaoHash: hashCurto(sessao), total, tipos: Object.fromEntries(ocultos.map((o) => [o.tipo, o.quantidade])) };
+    if (d.registrarSegredos) { d.registrarSegredos(linha); return; }
+    d.gravadorDoDesktop ??= gravadorEmArquivo({ env: { YUI_FACHADA_LOG: d.env.YUI_DESKTOP_LOG || path.join(process.cwd(), 'logs', 'desktop.jsonl') } });
+    Promise.resolve(d.gravadorDoDesktop(linha)).catch(() => {});
+  } catch { /* a auditoria nunca muda a resposta */ }
+}
+
 async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null }) {
   const { tools, nomes, cauda, contextoApp, escolha } = entrada;
   const continuacao = cauda.length > 0;
@@ -612,6 +631,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
         : enviarErro(res, 503, 'inteligencia-indisponivel', err instanceof SemRotaDeIA ? 'A Yui não tem uma rota de IA com ferramentas liberada agora.' : 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
     }
   }
+  registrarSegredosOcultos(ctx, d, { ocultos: somarOcultos(cauda.ocultos, laco.ocultos), sessao: conversaId ?? sessao });
   // auditoria SEM conteúdo e sem argumentos: só o nome e a decisão de cada yui_* executada (ou recusada) neste pedido
   for (const e of laco.execucoes) auditar('desktop.ferramenta_servidor', ctx, { ferramenta: e.nome, decisao: e.decisao, executou: e.executou, ms: e.ms });
   if (toolsServidor.length) Object.assign(base, { servidor: toolsServidor.length, yuiVoltas: laco.voltas, ...(laco.execucoes.length ? { yui: laco.execucoes.map((e) => e.nome).slice(0, 16), yuiDecisoes: laco.execucoes.map((e) => e.decisao).slice(0, 16) } : {}) });

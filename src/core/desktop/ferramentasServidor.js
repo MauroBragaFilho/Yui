@@ -27,6 +27,7 @@ import { imagensDoApp } from '../imagemDoApp.js';
 import { clienteLrclibDoProcesso } from '../letras/lrclib.js';
 import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letras/servico.js';
 import { cortarEmBytes, MAX_RESULTADO_BYTES } from './agente.js';
+import { ocultarSegredos, somarOcultos } from './segredos.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
 export const MAX_VOLTAS_DO_SERVIDOR = 6;
@@ -425,7 +426,7 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {(ctx, nome, argumentos, oferecidas) => Promise<object>} p.executar
  * @param {(msgs: object[]) => object[]} [p.ajustar]
  * @param {number} [p.deadlineAt]
- * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number }>}
+ * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }> }>}
  */
 export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR }) {
   const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
@@ -433,6 +434,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
   const soApp = { has: (n) => nomesApp.has(n) };
   const execucoes = [];
   const novos = [];
+  const ocultos = []; // segredos escondidos dos resultados das yui_* (tipo e contagem; nunca o valor)
   let soma = null;
   const somar = (u) => {
     if (!u) return;
@@ -452,9 +454,9 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     let n = normalizar(r?.message, aceitas);
     // JSON de ferramenta inválido (quase sempre um arquivo grande cortado no limite de saída): a 2ª tentativa leva o MOTIVO, senão o modelo repete o mesmo corte
     if (n.tipo === 'invalido') { r = await chamar([...atuais(), { role: 'user', content: AVISO_DE_FERRAMENTA_INVALIDA }], ferramentas); somar(r?.usage); n = normalizar(r?.message, aceitas); }
-    if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas };
+    if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos) };
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));
-    if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas };
+    if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos) };
     if (deadlineAt && Date.now() > deadlineAt - 3000) throw Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' });
     voltas += 1;
     const chamadas = doServidor.slice(0, MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));
@@ -464,7 +466,10 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       const inicio = Date.now();
       const res = await executar(c.function.name, c.function.arguments, nomesServidor);
       execucoes.push({ nome: c.function.name, decisao: res.decisao, executou: res.executou, ms: Date.now() - inicio });
-      novos.push({ role: 'tool', tool_call_id: c.id, content: res.conteudo });
+      // o resultado de uma yui_* (pesquisa, memória, agenda) também é dado de fora: segredos ocultos antes de ir ao modelo e à memória do turno
+      const oculto = ocultarSegredos(String(res.conteudo ?? ''));
+      if (oculto.ocultos.length) ocultos.push(...oculto.ocultos);
+      novos.push({ role: 'tool', tool_call_id: c.id, content: oculto.texto });
     }
     for (const c of extras) {
       execucoes.push({ nome: c.function.name, decisao: 'erro', executou: false, ms: 0 });

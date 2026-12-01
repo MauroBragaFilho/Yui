@@ -54,6 +54,7 @@
     "test:desktopprograma": "node tests/test-desktop-programa.js",
     "test:desktopconversas": "node tests/test-desktop-conversas.js",
     "test:desktoppainel": "node tests/test-desktop-painel.js",
+    "test:desktopsegredos": "node tests/test-desktop-segredos.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",
     "test:chatturn": "node tests/test-chat-turn.js",
     "test:chatturnunidade": "node tests/test-chat-turn-unidade.js",

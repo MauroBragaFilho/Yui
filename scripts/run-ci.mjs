@@ -80,6 +80,8 @@ export const SUITES = [
   'test:desktopconversas',
   // Yui Desktop, fase D0 (30/11): a porta do app para o painel (/v1/desktop/painel/*): lista fechada, mesmo despacho e política da rota original, confirmação pela DM, BDS em fluxo, limite de taxa próprio e auditoria sem ids.
   'test:desktoppainel',
+  // Yui Desktop (30/11): segredos ocultos antes de ir para a IA (resultados de ferramenta do app e das yui_*, conversa guardada), sem falso positivo em hash, UUID e lockfile.
+  'test:desktopsegredos',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo
