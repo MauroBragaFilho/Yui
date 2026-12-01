@@ -6,7 +6,7 @@
 //  - Tokens de DISPOSITIVO (nunca o token do guarda): acesso `ydk_a_...` (15 min) e renovação `ydk_r_...` (30 dias, GIRA a cada uso).
 //    Renovação já usada de novo = a família (o aparelho) é revogada, auditoria e DM ao dono. Só o sha256 vai para o disco.
 //    EXCEÇÃO (resposta perdida, ex.: o cérebro reiniciou no meio da renovação): a renovação ANTIGA, imediatamente anterior, reapresentada dentro de
-//    YUI_DESKTOP_RENOVACAO_TOLERANCIA_S (padrão 120 s; 0 desliga) e com o par sucessor NUNCA usado, não revoga: o par sucessor deixa de valer e sai um par
+//    YUI_DESKTOP_RENOVACAO_TOLERANCIA_S (padrão 900 s; 0 desliga) e com o par sucessor NUNCA usado, não revoga: o par sucessor deixa de valer e sai um par
 //    novo (auditoria desktop.token.renovacao_repetida). Fora da janela, com o par novo já usado, ou com renovação mais velha = reuso de verdade.
 //  - Aparelhos: listar e revogar (API do dono, e pela DM: "meus aparelhos do desktop" / "revoga o aparelho <nome ou id>"), sair (o próprio aparelho).
 //
@@ -48,7 +48,8 @@ const HORA_MS = 60 * 60 * 1000;
 const REVOGADO_GUARDADO_MS = 30 * 24 * 60 * 60 * 1000; // o aparelho revogado continua na lista por 30 dias
 const USO_GRAVA_A_CADA_MS = 60 * 1000; // "último uso" só vai ao disco a cada minuto
 const ACAO_PAREAMENTO = 'desktop-pareamento';
-export const RENOVACAO_TOLERANCIA_S_PADRAO = 120; // resposta perdida na renovação: a antiga reapresentada nesse prazo não é roubo
+export const RENOVACAO_TOLERANCIA_S_PADRAO = 900; // resposta perdida na renovação: a antiga reapresentada nesse prazo (com o par novo NUNCA usado) não é roubo. Era 120 s:
+// em 01/12 uma renovação levou 13 s durante uma publicação, o app desistiu (prazo de 15 s), tentou de novo 4 min depois e o aparelho foi revogado à toa.
 
 const RE_ACESSO = /^ydk_a_[A-Za-z0-9_-]{43}$/;
 const RE_RENOVACAO = /^ydk_r_[A-Za-z0-9_-]{43}$/;
@@ -138,7 +139,7 @@ export function criarAparelhos({
     return aprovacoesDoDesktop().avisarDono(texto);
   };
 
-  /** Janela (ms) em que a renovação antiga reapresentada vale como "resposta perdida". YUI_DESKTOP_RENOVACAO_TOLERANCIA_S: padrão 120; 0 desliga. */
+  /** Janela (ms) em que a renovação antiga reapresentada vale como "resposta perdida". YUI_DESKTOP_RENOVACAO_TOLERANCIA_S: padrão 900; 0 desliga. */
   const toleranciaMs = () => {
     const bruto = env.YUI_DESKTOP_RENOVACAO_TOLERANCIA_S;
     if (bruto === undefined || String(bruto).trim() === '') return RENOVACAO_TOLERANCIA_S_PADRAO * 1000;

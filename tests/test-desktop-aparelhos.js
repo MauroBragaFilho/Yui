@@ -600,12 +600,24 @@ await test('resposta perdida: o par sucessor nunca usado deixa de valer', async 
   await x.fechar();
 });
 
+await test('caso real de 01/12: a antiga reapresentada 263 s depois, com o par novo NUNCA usado, é resposta perdida (não revoga)', async () => {
+  const x = await abrir();
+  const p = await pareado(x);
+  T += MIN;
+  assert.equal((await renovarCom(x, p.renovacao)).status, 200); // a resposta "se perdeu": o app nunca usou o par novo
+  T += 263_000;
+  const r = await renovarCom(x, p.renovacao);
+  assert.equal(r.status, 200, 'dentro da janela padrão de 900 s e sem uso do par novo: sai um par novo');
+  assert.equal(x.apl.listar().find((a) => a.id === p.aparelhoId).revogado, false);
+  await x.fechar();
+});
+
 await test('antiga reapresentada FORA da janela revoga (reuso de verdade)', async () => {
   const x = await abrir();
   const p = await pareado(x);
   T += MIN;
   assert.equal((await renovarCom(x, p.renovacao)).status, 200);
-  T += 121_000;
+  T += 901_000; // 1 s depois da janela padrão (RENOVACAO_TOLERANCIA_S_PADRAO = 900)
   const r = await renovarCom(x, p.renovacao);
   assert.equal(r.status, 401);
   assert.equal(r.json.error.code, 'renovacao-reutilizada');
