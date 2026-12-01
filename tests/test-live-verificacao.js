@@ -26,6 +26,7 @@ const SEGREDO = 'SEGREDO-DO-CHAT-12345';
 const NOME_DE_QUEM_ESCREVEU = 'Nome Secreto Da Pessoa';
 process.env.YUI_OWNER_ID = OWNER;
 process.env.LOG_LEVEL = 'error';
+process.env.YUI_LIVE_AMIGOS_PROVEDOR = 'Provedor Teste'; // o registro de canais guarda o provedor aceito (Liz D7): sem ele nenhum canal registra nem vale
 process.env.YUI_AUDIT_FILE = path.join(work, 'logs', 'audit.jsonl');
 delete process.env.YUI_POLICY_MODE;
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,12 +82,16 @@ function leitorFalso(roteiro, estado) {
 }
 const erro = (code, extra = {}) => Object.assign(new ErroYoutube(code), extra);
 
+/** O canal registrado nasce PENDENTE (prova de propriedade, Liz): estes testes não tratam da prova, então ela é dada direto no arquivo (a prova de verdade é testada em test-live-canais.js). */
+const provarNoArquivo = (arquivo) => { const f = JSON.parse(fs.readFileSync(arquivo, 'utf8')); for (const c of f.canais) c.prova = { estado: 'verificada', verificadaEm: new Date(0).toISOString() }; fs.writeFileSync(arquivo, JSON.stringify(f)); };
+
 function montar({ modo = 'observar', roteiro = [], minha = MINHA, comOrcamento = true, prazoMs = 600_000, limiteMs = undefined, registrarCanal = true } = {}) {
   const dir = fs.mkdtempSync(path.join(isolated.dir, `caso-${++contador}-`));
   const env = { ...process.env, DATABASE_DIR: dir, YUI_LIVE_AMIGOS: 'true', YUI_LIVE_ENTRADA_AUTO: modo };
   const orcamento = comOrcamento ? criarOrcamento({ env, agora, logger: quiet }) : null;
   const registro = criarRegistroDeCanais({ env, agora, ehDono, orcamento });
   const reg = registrarCanal ? registro.registrar({ canalId: CANAL, responsavel: 'Ana Souza', politicaVersao: '1.1', autorizacao: true }) : null;
+  if (reg) provarNoArquivo(registro.arquivo);
   const estado = { leitores: 0, chamadas: [], criados: [], roteiros: [roteiro] };
   const fila = [];
   let modoAtual = modo;
@@ -392,6 +397,7 @@ try {
     const codigo = /amigo-[a-z2-9]{16}/.exec(r.texto)[0];
     const r2 = await s.comando({ userId: OWNER, texto: `registra o canal da live ${CANAL2} responsável Bia política 1.1 autorização sim` });
     const codigo2 = /amigo-[a-z2-9]{16}/.exec(r2.texto)[0];
+    provarNoArquivo(s.registroDeCanais().arquivo); // a prova de propriedade tem teste próprio (test-live-canais.js)
     // o avisador avisa as duas lives pelo caminho de verdade (serviço -> verificação)
     assert.equal(s.liveEvento({ tipo: 'live_started', canalId: CANAL, videoId: VIDEO, chatId: CHAT, emMs: relogio }).ok, true);
     assert.equal(s.liveEvento({ tipo: 'live_started', canalId: CANAL2, videoId: VIDEO2, chatId: CHAT2, emMs: relogio }).ok, true);
@@ -418,6 +424,7 @@ try {
     });
     s.definirEntradaAuto(v);
     const codigo = /amigo-[a-z2-9]{16}/.exec((await s.comando({ userId: OWNER, texto: `registra o canal da live ${CANAL} responsável Ana política 1.1 autorização sim` })).texto)[0];
+    provarNoArquivo(s.registroDeCanais().arquivo);
     s.liveEvento({ tipo: 'live_started', canalId: CANAL, videoId: VIDEO, chatId: CHAT, emMs: relogio });
     assert.equal(s.verificacoes().length, 1);
     await s.comando({ userId: OWNER, texto: `revoga o canal da live ${codigo}` });
@@ -681,6 +688,7 @@ try {
     const v = criarEntradaAutoPadrao({ env, logger: quiet, registro: () => s.registroDeCanais(), agora, agendar: (fn, ms) => { const t = { fn, ms }; fila.push(t); return t; }, cancelar: () => {} });
     s.definirEntradaAuto(v);
     await s.comando({ userId: OWNER, texto: `registra o canal da live ${CANAL} responsável Ana política 1.1 autorização sim` });
+    provarNoArquivo(s.registroDeCanais().arquivo);
     s.liveEvento({ tipo: 'live_started', canalId: CANAL, videoId: VIDEO, chatId: CHAT, emMs: relogio });
     assert.equal(v.sessoes().length, 1);
     await fila.shift().fn();
