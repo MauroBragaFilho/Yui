@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ocultarSegredos } from '../../src/core/desktop/segredos.js';
+import { gitDoLaboratorioSync } from '../../src/core/laboratorio/gitTravado.js';
 import { motivoPorCaminho, motivoDeMidiaOuTamanho, normalizar } from '../../src/core/laboratorio/exclusoes.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
@@ -33,14 +34,13 @@ export const RAIZ_REMOTA = 'C:\\YuiLab\\projetos';
 export const MANIFESTO = 'lab-manifesto.json';
 const LER_PARA_BUSCAR_ATE = 5 * 1024 * 1024;
 
-const semGit = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('GIT_')));
-
 /** Roda um programa sem shell; devolve { ok, saida }. */
 function rodar(programa, args, { cwd, timeoutMs = 10 * 60_000 } = {}) {
-  const r = spawnSync(programa, args, { cwd, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: semGit(process.env) });
+  const r = spawnSync(programa, args, { cwd, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: process.env });
   return { ok: r.status === 0 && !r.error, saida: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), codigo: r.status, erro: r.error };
 }
-const git = (cwd, ...args) => rodar('git', args, { cwd });
+// todo git passa por gitDoLaboratorioSync (configuração travada: sem hooks, filtros, diff externo, pager nem credenciais); `rodar` fica só para tar, scp e ssh
+const git = (cwd, ...args) => gitDoLaboratorioSync(args, { cwd });
 
 /** Lê e confere o projetos.json: lista de { nome, titulo, caminho, tipo }. */
 export function lerProjetos(arquivo = CONFIG_PADRAO) {
@@ -59,7 +59,7 @@ export function lerProjetos(arquivo = CONFIG_PADRAO) {
 
 /** A lista de arquivos do projeto: `git ls-files -co --exclude-standard` (rastreados e novos não ignorados), sem repetição. */
 export function listarArquivosDoProjeto(origem) {
-  const r = rodar('git', ['-c', 'core.quotepath=off', 'ls-files', '-co', '--exclude-standard', '-z'], { cwd: origem });
+  const r = git(origem, 'ls-files', '-co', '--exclude-standard', '-z');
   if (!r.ok) throw new Error(`git ls-files falhou em ${path.basename(origem)} (não é um repositório git?)`);
   return [...new Set(r.saida.split('\0').map((s) => s.trim()).filter(Boolean))];
 }

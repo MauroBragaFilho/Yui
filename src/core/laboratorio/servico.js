@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { gitDoLaboratorio, configDaCopiaSegura } from './gitTravado.js';
 import { ocultarSegredos } from '../desktop/segredos.js';
 import { ehNomeSensivel } from './exclusoes.js';
 
@@ -214,21 +214,19 @@ function juntarAteOTeto(linhas, max) {
 
 // ───────────────────────── git da cópia ─────────────────────────
 
-const semGit = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('GIT_')));
-
-/** Roda o git SÓ na cópia: --git-dir e --work-tree explícitos (nunca sobe a procurar um repositório de cima). */
-function rodarGit(base, args, { timeoutMs = 60_000 } = {}) {
-  const gitDir = path.join(base, '.git');
-  return new Promise((resolve) => {
-    execFile('git', ['--git-dir', gitDir, '--work-tree', base, '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'core.quotepath=off', '-c', 'core.hooksPath=NUL', ...args],
-      { cwd: base, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: semGit(process.env) },
-      (erro, stdout, stderr) => resolve({ ok: !erro, saida: String(stdout ?? ''), erro: String(stderr ?? '').trim() || (erro ? String(erro.message ?? erro) : '') }));
-  });
+/** Roda o git SÓ na cópia: --git-dir e --work-tree explícitos (nunca sobe a procurar um repositório de cima), pela função travada (gitTravado.js: sem hooks, filtros nem executores). */
+// O programa vem de YUI_LAB_GIT (caminho absoluto; o notebook não tem git no PATH). Git ausente: erro claro (nunca o erro cru), para a proposta e o descarte.
+async function rodarGitDe(env, base, args, { timeoutMs = 60_000 } = {}) {
+  const r = await gitDoLaboratorio(args, { cwd: base, gitDir: path.join(base, '.git'), workTree: base, timeoutMs, env });
+  if (r.naoEncontrado) throw falha(r.erro);
+  return r;
 }
 function conferirGitDaBase(base) {
   let st;
   try { st = fs.lstatSync(path.join(base, '.git')); } catch { throw falha('A cópia não tem o git da base (refaça a cópia no PC com o script do laboratório).'); }
   if (st.isSymbolicLink() || !st.isDirectory()) throw falha('A cópia não tem o git da base (refaça a cópia no PC com o script do laboratório).');
+  // a configuração do git da cópia é só a do script (sem filtro, driver, remoto, hooksPath...): outra coisa = cópia suspeita, nada de git nela
+  if (!configDaCopiaSegura(base)) throw falha('A configuração git da cópia não é a do laboratório (refaça a cópia no PC com o script do laboratório).');
 }
 
 // ───────────────────────── integridade e sensibilidade das propostas (parecer da Liz) ─────────────────────────
@@ -387,6 +385,7 @@ export function criarPendencias({ env = process.env, agora = () => new Date() } 
  * @param {() => Date} [o.agora]
  */
 export function criarLaboratorio({ env = process.env, propostas = null, agora = () => new Date() } = {}) {
+  const rodarGit = (base, args, o) => rodarGitDe(env, base, args, o);
   const lojaDePropostas = propostas ?? criarPropostas({ env, agora });
   const pendencias = criarPendencias({ env, agora });
   // as escritas e a proposta nunca andam juntas (a proposta lê a cópia inteira e depois a devolve à base)

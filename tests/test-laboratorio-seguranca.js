@@ -247,17 +247,184 @@ await test('proposta sensível: mexer em segurança marca sensivel e o aviso da 
   assert.equal(doProjeto.sensivel, true);
 });
 
-await test('nenhuma execução de comando: o único programa executado é o git, com argumentos fixos, na cópia; sem shell, eval nem spawn', () => {
+console.log(String.fromCharCode(10) + 'git travado (condição final da Liz)');
+const G = await imp('src/core/laboratorio/gitTravado.js');
+const NL = String.fromCharCode(10);
+const sh = (rel, linhas) => { const f = path.join(tmp, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, linhas.join(NL) + NL); return f.split(path.sep).join('/'); };
+const sinalDe = (nome) => path.join(tmp, 'sinais', nome);
+const scriptSinal = (nome) => sh('scripts-git/' + nome + '.sh', ['#!/bin/sh', 'mkdir -p "' + path.dirname(sinalDe(nome)).split(path.sep).join('/') + '"', 'echo executou > "' + sinalDe(nome).split(path.sep).join('/') + '"', 'exit 0']);
+const apareceu = (nome) => fs.existsSync(sinalDe(nome));
+
+await test('gitDoLaboratorio monta o ambiente e os -c certos (nenhum GIT_* herdado, global vazio, HOME neutro, diff sem executor)', () => {
+  const herdado = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_DIR: 'x', GIT_WORK_TREE: 'x', GIT_INDEX_FILE: 'x', GIT_EXEC_PATH: 'x', GIT_SSH: 'x', GIT_SSH_COMMAND: 'x', GIT_PROXY_COMMAND: 'x',
+    GIT_EXTERNAL_DIFF: 'x', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.pager', GIT_CONFIG_VALUE_0: 'x', GIT_ASKPASS: 'x', GIT_PAGER: 'x', SSH_ASKPASS: 'x', HOME: 'C:/home-do-dono', XDG_CONFIG_HOME: 'x' };
+  const c = G.montarComandoGit(['diff', '--cached', '--name-status'], { gitDir: '/g/.git', workTree: '/g', env: herdado });
+  const definidos = ['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL', 'GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'GIT_PAGER'];
+  assert.deepEqual(Object.keys(c.env).filter((k) => k.toUpperCase().startsWith('GIT_')).sort(), [...definidos].sort(), 'só os GIT_* que o laboratório define');
+  assert.equal(c.env.GIT_CONFIG_NOSYSTEM, '1'); assert.equal(c.env.GIT_TERMINAL_PROMPT, '0'); assert.equal(c.env.GIT_ASKPASS, ''); assert.equal(c.env.GIT_PAGER, 'cat');
+  assert.equal(fs.readFileSync(c.env.GIT_CONFIG_GLOBAL, 'utf8'), '', 'a configuração global é um arquivo vazio');
+  assert.notEqual(c.env.HOME, 'C:/home-do-dono'); assert.equal(c.env.HOME, c.env.USERPROFILE); assert.equal(c.env.XDG_CONFIG_HOME, c.env.HOME);
+  assert.equal(c.env.SSH_ASKPASS, undefined); assert.equal(c.env.PATH, herdado.PATH, 'o resto do ambiente (PATH) segue');
+  assert.deepEqual(c.args.slice(0, 4), ['--git-dir', '/g/.git', '--work-tree', '/g']);
+  const cs = []; for (let k = 0; k < c.args.length; k += 1) if (c.args[k] === '-c') cs.push(c.args[k + 1]);
+  for (const esperado of ['core.fsmonitor=false', 'core.pager=cat', 'diff.external=', 'protocol.allow=never', 'core.sshCommand=', 'credential.helper=', 'core.askPass=', 'commit.gpgsign=false']) assert.ok(cs.includes(esperado), esperado);
+  const hooks = cs.find((x) => x.startsWith('core.hooksPath='));
+  assert.ok(hooks, 'hooksPath'); assert.ok(!fs.existsSync(hooks.slice('core.hooksPath='.length)), 'a pasta de hooks não existe (nenhum hook roda)');
+  const resto = c.args.slice(c.args.lastIndexOf('-c') + 2);
+  assert.deepEqual(resto.filter((x) => x === '--no-ext-diff').length, 1); assert.deepEqual(resto.filter((x) => x === '--no-textconv').length, 1);
+  assert.ok(resto.includes('diff') && resto.includes('--cached'));
+  const de = G.montarComandoGit(['diff', '--no-ext-diff', '--no-textconv', '--cached'], {}).args;
+  assert.equal(de.filter((x) => x === '--no-ext-diff').length, 1, 'não repete');
+  assert.ok(!G.montarComandoGit(['status'], {}).args.includes('--no-ext-diff'), 'só nos comandos de diff');
+});
+
+await test('hooks, fsmonitor, diff.external, pager, ssh e .gitattributes (sem driver) do repositório NUNCA executam: add, commit, reset, diff, status e clean não criam o arquivo-sinal (e o git comum cria)', async () => {
+  const montarRepo = (nome) => {
+    const dir = path.join(tmp, nome);
+    fs.mkdirSync(dir, { recursive: true });
+    gitOk(dir, 'init', '-q'); gitOk(dir, 'config', 'user.name', 'T'); gitOk(dir, 'config', 'user.email', 't@exemplo.invalid');
+    for (const h of ['pre-commit', 'post-commit', 'post-checkout', 'pre-commit-msg', 'commit-msg', 'post-merge', 'reference-transaction', 'pre-push']) {
+      const f = path.join(dir, '.git', 'hooks', h);
+      fs.writeFileSync(f, ['#!/bin/sh', 'mkdir -p "' + path.dirname(sinalDe('x')).split(path.sep).join('/') + '"', 'echo ' + h + ' > "' + sinalDe('hook-' + nome + '-' + h).split(path.sep).join('/') + '"', 'exit 0'].join(NL) + NL, { mode: 0o755 });
+    }
+    gitOk(dir, 'config', 'core.fsmonitor', scriptSinal('fsmonitor-' + nome));
+    gitOk(dir, 'config', 'diff.external', scriptSinal('external-' + nome));
+    gitOk(dir, 'config', 'core.sshCommand', scriptSinal('ssh-' + nome)); gitOk(dir, 'config', 'core.pager', scriptSinal('pager-' + nome));
+    w(dir, '.gitattributes', '* filter=mal diff=mal' + NL);
+    w(dir, 'a.txt', 'um' + NL);
+    return dir;
+  };
+  // o laboratório
+  const lab = montarRepo('lab');
+  const rodar = async (...args) => { const r = await G.gitDoLaboratorio(args, { cwd: lab, gitDir: path.join(lab, '.git'), workTree: lab }); assert.ok(r.ok, args.join(' ') + ': ' + r.erro); return r.saida; };
+  await rodar('add', '-A', '-f');
+  await rodar('commit', '-q', '--allow-empty', '-m', 'base');
+  w(lab, 'a.txt', 'dois' + NL);
+  await rodar('add', '-A');
+  const d = await rodar('diff', '--cached', '--no-color');
+  assert.match(d, /\+dois/);
+  await rodar('reset', '-q');
+  await rodar('status', '--porcelain');
+  await rodar('reset', '-q', '--hard', 'HEAD');
+  await rodar('clean', '-fdq');
+  const sinais = fs.existsSync(path.join(tmp, 'sinais')) ? fs.readdirSync(path.join(tmp, 'sinais')).filter((n) => n.includes('-lab')) : [];
+  assert.deepEqual(sinais, [], 'nenhum sinal do laboratório: ' + sinais.join(','));
+  // o controle: o MESMO repositório, pelo git comum, dispara o hook (prova que o teste enxerga o problema)
+  const ctl = montarRepo('ctl');
+  gitOk(ctl, 'add', '-A', '-f');
+  const r = spawnSync('git', ['commit', '-q', '-m', 'x'], { cwd: ctl, encoding: 'utf8', env: limpo, windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(apareceu('hook-ctl-pre-commit'), 'o controle: o git comum executou o hook (senão o teste não prova nada)');
+});
+
+await test('configuração git da cópia com filtro, driver de diff, remoto, hooksPath, include ou fsmonitor é recusada (configDaCopiaSegura); a cópia feita pelo script passa e não grava remoto, hooks nem filtro', () => {
+  const base = (cfg) => { const d = fs.mkdtempSync(path.join(tmp, 'cfg-')); fs.mkdirSync(path.join(d, '.git')); fs.writeFileSync(path.join(d, '.git', 'config'), cfg); return d; };
+  const ok = ['[core]', '  filemode = false', '  autocrlf = false', '[user]', '  name = Yui Laboratorio', '[commit]', '  gpgsign = false', ''].join(NL);
+  assert.equal(G.configDaCopiaSegura(base(ok)), true);
+  for (const mau of ['[filter "x"]' + NL + '  clean = x', '[diff "x"]' + NL + '  command = x', '[diff]' + NL + '  external = x', '[remote "origin"]' + NL + '  url = x', '[core]' + NL + '  hooksPath = x',
+    '[core]' + NL + '  fsmonitor = x', '[core]' + NL + '  sshCommand = x', '[include]' + NL + '  path = x', '[includeIf "gitdir:/"]' + NL + '  path = x', '[credential]' + NL + '  helper = x', '[alias]' + NL + '  a = !x', '[core]' + NL + '  pager = x']) {
+    assert.equal(G.configDaCopiaSegura(base(ok + mau + NL)), false, mau);
+  }
+  assert.equal(G.configDaCopiaSegura(path.join(tmp, 'sem-git-nenhum')), false);
+  // a cópia de verdade, feita pelo script, com um .gitattributes do projeto pedindo filtro e driver
+  const o = path.join(tmp, 'origem-attr'); fs.mkdirSync(o, { recursive: true });
+  gitOk(o, 'init', '-q'); gitOk(o, 'config', 'user.name', 'O'); gitOk(o, 'config', 'user.email', 'o@exemplo.invalid');
+  w(o, '.gitattributes', '* filter=mal diff=mal' + NL); w(o, 'a.txt', 'um' + NL);
+  gitOk(o, 'add', '-A'); gitOk(o, 'commit', '-q', '-m', 'o', '--no-verify');
+  const r = COPIA.copiarProjeto({ nome: 'attr', caminho: o, tipo: 'padrao' }, path.join(tmp, 'lab-attr'), { agora: new Date('2026-11-30T15:00:00Z') });
+  const cfg = fs.readFileSync(path.join(r.pasta, '.git', 'config'), 'utf8');
+  assert.equal(G.configDaCopiaSegura(r.pasta), true, cfg);
+  assert.ok(!/\[(remote|filter|diff|include|credential)/i.test(cfg), 'sem remoto, filtro nem driver');
+  const hooks = path.join(r.pasta, '.git', 'hooks');
+  assert.ok(!fs.existsSync(hooks) || fs.readdirSync(hooks).length === 0, 'a cópia não tem hooks (git init --template=)');
+  assert.equal(fs.readFileSync(path.join(r.pasta, 'a.txt'), 'utf8'), 'um' + NL, 'o .gitattributes do projeto não mudou o conteúdo (sem driver configurado não há efeito)');
+});
+
+await test('YUI_LAB_GIT: caminho absoluto do git.exe vale; sem a chave é "git"; relativo ou inexistente falha com a mensagem clara, sem cair no PATH', async () => {
+  const MSG = 'O git do laboratório não foi encontrado (YUI_LAB_GIT).';
+  assert.equal(G.MENSAGEM_GIT_NAO_ENCONTRADO, MSG);
+  assert.deepEqual(G.programaDoGit({}), { programa: 'git' });
+  assert.deepEqual(G.programaDoGit({ YUI_LAB_GIT: '  ' }), { programa: 'git' });
+  const real = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8', windowsHide: true }).stdout.split(/\r?\n/)[0].trim();
+  assert.ok(real && path.isAbsolute(real), 'git do PATH achado para o teste');
+  assert.deepEqual(G.programaDoGit({ YUI_LAB_GIT: real }), { programa: real });
+  const dentro = await G.gitDoLaboratorio(['--version'], { env: { ...process.env, YUI_LAB_GIT: real } });
+  assert.ok(dentro.ok && /git version/.test(dentro.saida), 'roda pelo caminho absoluto');
+  for (const mau of [path.join(tmp, 'nao-existe', 'git.exe'), 'git', 'git.exe', './git', '..' + path.sep + 'git', tmp /* uma pasta, não um arquivo */]) {
+    assert.deepEqual(G.programaDoGit({ YUI_LAB_GIT: mau }), { erro: MSG }, mau);
+    const r = await G.gitDoLaboratorio(['--version'], { env: { ...process.env, YUI_LAB_GIT: mau } });
+    assert.equal(r.ok, false); assert.equal(r.erro, MSG); assert.equal(r.naoEncontrado, true, 'não caiu para o git do PATH');
+  }
+  const s = G.gitDoLaboratorioSync(['--version'], { env: { ...process.env, YUI_LAB_GIT: path.join(tmp, 'nao-existe', 'git.exe') } });
+  assert.equal(s.ok, false); assert.equal(s.naoEncontrado, true);
+});
+
+await test('sem git (YUI_LAB_GIT inexistente): proposta e descarte falham com a mensagem clara (não o erro cru); listar, ler, buscar e anotar seguem funcionando', async () => {
+  const MSG = 'O git do laboratório não foi encontrado (YUI_LAB_GIT).';
+  const raiz = path.join(tmp, 'lab-sem-git'); fs.mkdirSync(raiz, { recursive: true });
+  const o = path.join(tmp, 'origem-sem-git'); fs.mkdirSync(o, { recursive: true });
+  gitOk(o, 'init', '-q'); gitOk(o, 'config', 'user.name', 'O'); gitOk(o, 'config', 'user.email', 'o@exemplo.invalid');
+  w(o, 'src/a.js', 'export const a = 1;' + NL); gitOk(o, 'add', '-A'); gitOk(o, 'commit', '-q', '-m', 'o', '--no-verify');
+  COPIA.copiarProjeto({ nome: 'semgit', caminho: o, tipo: 'padrao' }, raiz, { agora: new Date('2026-11-30T15:00:00Z') });
+  const env = { ...process.env, YUI_LAB: 'ativo', YUI_LAB_RAIZ: raiz, YUI_LAB_PASTA_VIVA: VIVA, DATABASE_DIR: path.join(tmp, 'db-sem-git'), YUI_LAB_GIT: path.join(tmp, 'nao-existe', 'git.exe') };
+  const lab = L.criarLaboratorio({ env });
+  assert.match(String(await lab.listar('semgit', '')), /src/);
+  assert.match(String((await lab.ler('semgit', 'src/a.js', {})).texto ?? (await lab.ler('semgit', 'src/a.js', {}))), /export const a/);
+  assert.ok(await lab.buscar('semgit', 'export', {}));
+  const edit = await lab.editar('semgit', 'src/a.js', { old_string: 'a = 1', new_string: 'a = 2' });
+  assert.ok(edit);
+  assert.ok(lab.anotar('semgit', { titulo: 'achado sem git' }).id);
+  await assert.rejects(lab.proposta('semgit', { titulo: 'T', problema: 'p', motivo: 'm' }, {}), (e) => { assert.equal(e.message, MSG); assert.equal(e.expor, true); return true; });
+  await assert.rejects(lab.restaurarSeSuja('semgit'), (e) => { assert.equal(e.message, MSG); return true; });
+});
+
+await test('um .gitconfig global falso com diff.external e hooksPath, via variável de ambiente, não é executado pelo diff do laboratório (o git comum executa)', async () => {
+  const dir = path.join(tmp, 'repo-global');
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = scriptSinal('global-external');
+  const hookDir = path.join(tmp, 'hooks-globais'); fs.mkdirSync(hookDir, { recursive: true });
+  fs.writeFileSync(path.join(hookDir, 'pre-commit'), ['#!/bin/sh', 'echo x > "' + sinalDe('global-hook').split(path.sep).join('/') + '"', 'exit 0'].join(NL) + NL, { mode: 0o755 });
+  const cfg = path.join(tmp, 'gitconfig-falso');
+  fs.writeFileSync(cfg, ['[diff]', '  external = ' + ext, '[core]', '  hooksPath = ' + hookDir.split(path.sep).join('/'), '  pager = ' + scriptSinal('global-pager'), '[user]', '  name = G', '  email = g@exemplo.invalid', ''].join(NL));
+  const envFalso = { ...limpo, GIT_CONFIG_GLOBAL: cfg, HOME: tmp, USERPROFILE: tmp, GIT_EXTERNAL_DIFF: ext };
+  // preparar o repositório SEM os hooks falsos (identidade pelo config local)
+  gitOk(dir, 'init', '-q'); gitOk(dir, 'config', 'user.name', 'T'); gitOk(dir, 'config', 'user.email', 't@exemplo.invalid');
+  w(dir, 'a.txt', 'um' + NL);
+  const L1 = (args) => G.gitDoLaboratorio(args, { cwd: dir, gitDir: path.join(dir, '.git'), workTree: dir, env: envFalso });
+  assert.ok((await L1(['add', '-A'])).ok);
+  const c = await L1(['commit', '-q', '-m', 'base']); assert.ok(c.ok, c.erro);
+  w(dir, 'a.txt', 'dois' + NL);
+  const dif = await L1(['diff']);
+  assert.ok(dif.ok, dif.erro); assert.match(dif.saida, /\+dois/, 'o diff saiu como texto comum, sem o executor');
+  assert.ok(!apareceu('global-external') && !apareceu('global-hook') && !apareceu('global-pager'), 'nada executado pelo laboratório');
+  // o controle: o git comum com o mesmo ambiente executa o diff externo
+  const r = spawnSync('git', ['diff'], { cwd: dir, encoding: 'utf8', env: envFalso, windowsHide: true });
+  assert.ok(apareceu('global-external') || apareceu('global-pager'), 'o controle: o git comum executou o programa da configuração global (' + String(r.stderr).slice(0, 100) + ')');
+});
+
+await test('nenhum spawn de git no código do laboratório escapa da função: child_process só em gitTravado.js (servidor e script de cópia)', () => {
   const pasta = path.join(repoRoot, 'src', 'core', 'laboratorio');
   for (const nome of fs.readdirSync(pasta).filter((n) => n.endsWith('.js'))) {
     const t = fs.readFileSync(path.join(pasta, nome), 'utf8');
-    assert.ok(!/\b(spawn|spawnSync|execSync|execFileSync|fork)\s*\(/.test(t), `${nome}: spawn/exec`);
-    assert.ok(!/\beval\s*\(|new Function\s*\(|\bvm\./.test(t), `${nome}: eval`);
-    assert.ok(!/shell\s*:\s*true/.test(t), `${nome}: shell`);
-    if (nome !== 'servico.js') assert.ok(!/child_process/.test(t), `${nome}: child_process`);
+    assert.ok(!/\beval\s*\(|new Function\s*\(|\bvm\./.test(t), nome + ': eval');
+    assert.ok(!/shell\s*:\s*true/.test(t), nome + ': shell');
+    if (nome === 'gitTravado.js') continue;
+    assert.ok(!/child_process/.test(t), nome + ': child_process');
+    assert.ok(!/(?<![.\w])(spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\s*\(/.test(t), nome + ': spawn/exec');
   }
+  const g = fs.readFileSync(path.join(pasta, 'gitTravado.js'), 'utf8');
+  assert.deepEqual([...g.matchAll(/(?:execFile|spawnSync)\(\s*([\w.]+)/g)].map((m) => m[1]), ['prog.programa', 'prog.programa'], 'só o programa de programaDoGit (YUI_LAB_GIT ou git)');
+  assert.match(g, /return \{ programa: 'git' \}/);
+  assert.ok(!/shell\s*:\s*true/.test(g));
+  // o servidor: só pela função
   const servico = fs.readFileSync(path.join(pasta, 'servico.js'), 'utf8');
-  assert.deepEqual([...servico.matchAll(/execFile\(\s*'([^']+)'/g)].map((m) => m[1]), ['git']);
+  assert.match(servico, /gitDoLaboratorio\(args, \{ cwd: base, gitDir: path\.join\(base, '\.git'\), workTree: base/);
+  // o script de cópia: o git só por gitDoLaboratorioSync; o spawn restante (tar, scp, ssh) nunca recebe 'git'
+  const sc = fs.readFileSync(path.join(repoRoot, 'scripts', 'laboratorio', 'copiar-para-lab.mjs'), 'utf8');
+  assert.deepEqual([...sc.matchAll(/spawnSync\(/g)].length, 1, 'um spawnSync (a função rodar, para tar, scp e ssh)');
+  assert.ok(!/rodar\(\s*['"]git['"]/.test(sc) && !/spawnSync\(\s*['"]git['"]/.test(sc) && !/semGit/.test(sc), 'nenhum git fora da função travada');
+  assert.match(sc, /gitDoLaboratorioSync\(args, \{ cwd \}\)/);
+  for (const m of sc.matchAll(/rodar\(([^,)]+)/g)) assert.ok(!/git/.test(m[1]), 'rodar(' + m[1] + ')');
 });
 
 await test('o estado final: a cópia está limpa, o projeto original intacto e nada foi escrito fora do laboratório', () => {
