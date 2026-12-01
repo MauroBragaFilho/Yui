@@ -207,9 +207,10 @@ export const REGRAS_DO_AGENTE = [
 ].join('\n');
 
 const SEM_ACENTO = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const VERBOS_DE_ACAO = 'fazer|criar|editar|atualizar|corrigir|ajustar|remover|limpar|adicionar|implementar|escrever|ler|verificar|conferir|rodar|executar|testar|aplicar|mover|renomear|substituir|refatorar|iniciar|comecar|continuar|terminar|analisar|buscar|procurar|instalar|configurar';
+const VERBOS_DE_ACAO = 'fazer|criar|editar|atualizar|corrigir|ajustar|remover|limpar|adicionar|implementar|escrever|reescrever|ler|verificar|conferir|rodar|executar|testar|aplicar|mover|renomear|substituir|trocar|refatorar|iniciar|comecar|continuar|terminar|analisar|buscar|procurar|instalar|configurar|abrir|apagar|deletar|excluir|gerar|montar|preparar|salvar|organizar|revisar|compilar|construir|incluir|colocar|separar|documentar|migrar|integrar|conectar|copiar|criar';
 const ANUNCIO_RE = new RegExp(`\\b(?:vou|irei|vamos|deixa eu|deixe-me|deixe me|em seguida|a seguir|proximo passo)\\b[^.!?\\n]{0,80}?\\b(?:${VERBOS_DE_ACAO})\\b|\\b(?:comecando|iniciando)\\b`);
-const PRIMEIRA_PESSOA_RE = /\b(?:vou|irei|vamos|deixa eu|deixe-me|deixe me)\b/;
+// "Concluí a etapa 1. Próximo passo: atualizar o HTML." também é anúncio: a última frase ainda aponta para uma ação a fazer.
+const PRIMEIRA_PESSOA_RE = /\b(?:vou|irei|vamos|deixa eu|deixe-me|deixe me|proximo passo|em seguida|a seguir)\b/;
 const CONCLUSAO_RE = /\b(?:pronto|conclui|concluido|concluida|terminei|finalizei|finalizado|feito|tudo certo|implementado|implementei)\b/;
 const BLOQUEIO_RE = /\b(?:nao consigo|nao posso|nao tenho acesso|nao foi possivel)\b/;
 const APROVACAO_RE = /aprova|autoriza|aguard|\besper(?:o|ando|ar)\b[^.!?\n]{0,20}\b(?:voce|sua|seu|resposta|confirmacao)|permissao/;
@@ -227,9 +228,9 @@ export function anunciaAcaoSemFazer(texto) {
   if (APROVACAO_RE.test(n) || BLOQUEIO_RE.test(n)) return false;
   const frases = n.split(/(?<=[.!:;])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
   const finais = frases.slice(-2);
-  const ultima = finais.at(-1) ?? '';
-  if (CONCLUSAO_RE.test(n) && !PRIMEIRA_PESSOA_RE.test(ultima)) return false;
-  return finais.some((x) => ANUNCIO_RE.test(x));
+  const juntas = finais.join(' '); // "Próximo passo: atualizar o HTML." vira duas frases no ":"; juntas, o anúncio e o verbo ficam na mesma janela
+  if (CONCLUSAO_RE.test(n) && !PRIMEIRA_PESSOA_RE.test(juntas)) return false;
+  return finais.some((x) => ANUNCIO_RE.test(x)) || ANUNCIO_RE.test(juntas);
 }
 
 /**

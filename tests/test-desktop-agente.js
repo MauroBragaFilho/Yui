@@ -492,6 +492,7 @@ await test('anunciaAcaoSemFazer: anúncio do próprio passo é true; fim legíti
     'O HTML já tem os placeholders dinâmicos e o card do Live. Vou limpar a duplicata da nota e atualizar o rodapé.',
     'Vou começar a implementação agora. Vou criar uma lista de tarefas e iniciar pela **Fase 1** (detecção de hardware dinâmica) e **Fase 2** (perfil Live/Streaming).',
     'Deixa eu verificar o arquivo de configuração.', 'Em seguida, vamos rodar os testes.', 'Começando a edição do arquivo.',
+    'Concluí a etapa 1. Próximo passo: atualizar o HTML.', 'Vou abrir o arquivo main.js para conferir.',
   ]) assert.equal(anunciaAcaoSemFazer(t), true, t);
   for (const t of [
     'Pronto! Terminei a fase 1: o hardware agora é detectado dinamicamente e o rodapé foi atualizado.',
