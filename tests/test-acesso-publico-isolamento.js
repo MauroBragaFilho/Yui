@@ -663,7 +663,8 @@ await test('trocar a chave invalida o acesso público NA HORA (sem reiniciar) e 
   const troca = s.dono('sim, trocar');
   const K2 = /`([A-Za-z0-9_-]{43})`/.exec(troca.text)[1];
   todasAsChaves.push(K2);
-  assert.ok(troca.text.includes('REVOGADOS: Celular da Internet, Tablet da Internet'), troca.text);
+  // os dois aparelhos são pareados no mesmo instante: a ordem da lista não é garantida (falhava às vezes na CI)
+  assert.match(troca.text, /REVOGADOS: (Celular da Internet, Tablet da Internet|Tablet da Internet, Celular da Internet)\./, troca.text);
   assert.ok(!troca.text.includes('Notebook de Casa'));
   assert.ok(troca.text.includes(`Impressão digital: ${sha(K2).slice(0, 8)}`));
   assert.ok(!troca.text.includes('Impressão digital: ' + sha(K1).slice(0, 8)));
