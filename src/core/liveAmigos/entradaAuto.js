@@ -33,6 +33,19 @@ export function criarEntradaAutoPadrao({ env = process.env, logger = console, or
     obterTokenCache ??= c.criarObterToken({ arquivo: c.arquivoDaCredencial(env), tokenUrl: c.hostsDoGoogle().token, fetchImpl });
     return criarLeitorEmFluxo({ obterToken: obterTokenCache, pausaMs, log: () => {}, ...(fluxo ?? {}) });
   };
+  /** Escreve no chat da live (só com a live do YouTube ligada e a credencial da Yui). Devolve { id }. */
+  const enviarNoChat = async ({ chatId, texto }) => {
+    const { youtubeLigado } = await import('../../adaptadores/youtube/adaptador.js');
+    const { arquivoDaCredencial, criarObterToken } = await import('../live/credencial.js');
+    const { hostsDoGoogle } = await import('../../integrations/google/endpoints.js');
+    const { criarClienteYoutube } = await import('../../adaptadores/youtube/api.js');
+    obterTokenCache ??= criarObterToken({ arquivo: arquivoDaCredencial(env), tokenUrl: hostsDoGoogle().token, fetchImpl });
+    return criarClienteYoutube({ ligado: youtubeLigado(env), obterToken: obterTokenCache, baseUrl: baseUrlDoYoutube, fetchImpl }).enviarMensagem({ liveChatId: chatId, texto });
+  };
+  // A FRASE FIXA DE ENTRADA (decisão da Liz, 01/12/2026): nos modos `observar` e `ligado` a Yui escreve UMA vez a frase fixa (sem IA) e a confirmação de moderadora vem dela voltando COM a marca.
+  // Como a Yui passa a escrever, exige o mesmo que o respondedor: política publicada e orçamento. Sem isso NÃO há frase e a verificação segue só passiva (como antes).
+  const enviarFrase = ({ chatId, texto }) => enviarNoChat({ chatId, texto });
+  const podeMandarAFrase = () => Boolean(orcamento) && Boolean(politicaPublicada(env));
   // E3.5 (só com `ligado`, e só depois de o verificador confirmar a marca): o respondedor. Sem a rota da Groq valendo, sem a política publicada ou sem orçamento, NÃO há respondedor
   // (nem apresentação): a Yui só verifica. Os módulos pesados só carregam quando uma sessão é confirmada.
   let groqCache = null;
@@ -40,20 +53,14 @@ export function criarEntradaAutoPadrao({ env = process.env, logger = console, or
     if (!orcamento || modoDaEntradaAuto(env) !== 'ligado' || !politicaPublicada(env)) return null;
     groqCache ??= criarGroqLiveAmigos({ env });
     if (!avaliarRotaLiveAmigos(env).ok) return null;
-    const enviar = async ({ texto }) => {
-      const { youtubeLigado } = await import('../../adaptadores/youtube/adaptador.js');
-      const { arquivoDaCredencial, criarObterToken } = await import('../live/credencial.js');
-      const { hostsDoGoogle } = await import('../../integrations/google/endpoints.js');
-      const { criarClienteYoutube } = await import('../../adaptadores/youtube/api.js');
-      obterTokenCache ??= criarObterToken({ arquivo: arquivoDaCredencial(env), tokenUrl: hostsDoGoogle().token, fetchImpl });
-      return criarClienteYoutube({ ligado: youtubeLigado(env), obterToken: obterTokenCache, baseUrl: baseUrlDoYoutube, fetchImpl }).enviarMensagem({ liveChatId: info.chatId, texto });
-    };
     return criarRespondedorDeAmigo({
       canal: { codigo: info.codigo, canalId: info.canalId, responsavel: info.responsavel }, perfil: info.perfil, minhaConta: info.minhaConta,
-      groq: groqCache, cota: orcamento.cotaDoAmigo(info.codigo), enviar, portao: () => info.portao() && Boolean(politicaPublicada(env)), perder: info.perder, sair: info.sair,
+      groq: groqCache, cota: orcamento.cotaDoAmigo(info.codigo), enviar: ({ texto }) => enviarNoChat({ chatId: info.chatId, texto }),
+      portao: () => info.portao() && Boolean(politicaPublicada(env)), portaoDeBatida: () => info.portaoDeBatida() && Boolean(politicaPublicada(env)),
+      vigente: info.vigente, validadeMs: info.validadeMs, aoBater: info.aoBater, jaApresentada: info.apresentada === true, perder: info.perder, sair: info.sair,
     });
   };
   return criarVerificadorDeModeracao({
-    registro, criarLeitor, minhaConta, orcamento, criarResponder, logger, modo: () => modoDaEntradaAuto(env), prazoMs: () => prazoDaVerificacaoMs(env), ...resto,
+    env, registro, criarLeitor, minhaConta, orcamento, criarResponder, logger, enviarFrase, fraseDisponivel: podeMandarAFrase, modo: () => modoDaEntradaAuto(env), prazoMs: () => prazoDaVerificacaoMs(env), ...resto,
   });
 }

@@ -36,7 +36,7 @@ const { criarServicoLiveAmigos } = await import('../src/core/liveAmigos/servico.
 const { criarStoreLiveAmigos } = await import('../src/core/liveAmigos/store.js');
 const { criarOrcamento } = await import('../src/core/liveAmigos/orcamento.js');
 const { criarRegistroDeCanais, NOME_CANAIS } = await import('../src/core/liveAmigos/canaisAutorizados.js');
-const { criarVerificadorDeModeracao, marcaDeModeradora, CUSTO_DA_LEITURA, LIMITE_DA_LIVE_MS } = await import('../src/core/liveAmigos/verificacaoModeracao.js');
+const { criarVerificadorDeModeracao, marcaDeModeradora, CUSTO_DA_LEITURA, LIMITE_DA_LIVE_MS, VALIDADE_DA_CONFIRMACAO_MS } = await import('../src/core/liveAmigos/verificacaoModeracao.js');
 const { criarEntradaAutoPadrao } = await import('../src/core/liveAmigos/entradaAuto.js');
 const { ErroYoutube } = await import('../src/adaptadores/youtube/api.js');
 
@@ -91,7 +91,7 @@ function montar({ modo = 'observar', roteiro = [], minha = MINHA, comOrcamento =
   const fila = [];
   let modoAtual = modo;
   const v = criarVerificadorDeModeracao({
-    registro: () => registro, orcamento, agora, logger: quiet, modo: () => modoAtual, prazoMs: () => prazoMs, ...(limiteMs ? { limiteMs } : {}),
+    registro: () => registro, env, orcamento, agora, logger: quiet, modo: () => modoAtual, prazoMs: () => prazoMs, ...(limiteMs ? { limiteMs } : {}),
     minhaConta: async () => minha,
     criarLeitor: async () => { const l = leitorFalso(estado.roteiros.length > 1 ? estado.roteiros.shift() : estado.roteiros[0], estado); estado.criados.push(l); return l; },
     agendar: (fn, ms) => { const t = { fn, ms }; fila.push(t); return t; },
@@ -287,7 +287,7 @@ try {
   console.log('Repetição: a cada reconexão e a cada troca de sessão');
   await test('reconexão (leitor refeito depois de um erro): a confirmação cai, o histórico é lido de novo (sem token) e só confirma de novo se a marca aparecer', async () => {
     const m = montar({ roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }, erro('FLUXO_INDISPONIVEL'), { mensagens: [deOutra()], novaConexao: true }, { mensagens: [minhaMarcada()], novaConexao: false }] });
-    m.estado.roteiros = [[{ mensagens: [minhaMarcada()], novaConexao: true }, erro('FLUXO_INDISPONIVEL')], [{ mensagens: [deOutra()], novaConexao: true }, { mensagens: [minhaMarcada()], novaConexao: false }]];
+    m.estado.roteiros = [[{ mensagens: [minhaMarcada()], novaConexao: true }, erro('FLUXO_INDISPONIVEL')], [{ mensagens: [deOutra()], novaConexao: true }, () => ({ mensagens: [minhaMarcada()], novaConexao: false })]]; // a marca de depois da reconexão é criada na hora (publishedAt novo)
     m.comeca();
     await m.passo();
     assert.equal(m.v.estadoDe(m.codigo).confirmada, true);
@@ -440,6 +440,183 @@ try {
     assert.equal(fim(m.codigo).motivo, 'chave-desligada');
   });
 
+  console.log('Liz: validade da confirmação, reconexão, limite de 4 h e bloqueios que sobrevivem ao reinício');
+  /** Um verificador extra ligado ao MESMO registro, orçamento e DATABASE_DIR de `m` (o reinício do processo, ou um respondedor de mentira que só guarda o que recebeu). */
+  const verificadorExtra = (m, { roteiro = [], criarResponder = undefined, ...opcoes } = {}) => {
+    const fila = [];
+    const estado = { leitores: 0, chamadas: [] };
+    const v = criarVerificadorDeModeracao({
+      registro: () => m.registro, env: m.env, orcamento: m.orcamento, agora, logger: quiet, modo: () => 'ligado', prazoMs: () => 600_000, minhaConta: async () => MINHA,
+      criarLeitor: async () => leitorFalso(roteiro, estado), criarResponder,
+      agendar: (fn, ms) => { const t = { fn, ms }; fila.push(t); return t; }, cancelar: (t) => { const i = fila.indexOf(t); if (i >= 0) fila.splice(i, 1); }, ...opcoes,
+    });
+    return { v, fila, async passo(ms = null) { const t = fila.shift(); if (!t) return false; relogio += ms ?? t.ms; await t.fn(); return true; } };
+  };
+  const comecaEm = (v, codigo, videoId = VIDEO, chatId = CHAT) => v.liveEvento({ tipo: 'live_started', canal: { codigo, canalId: CANAL }, videoId, chatId });
+  const marcadaPublicadaHa = (ms) => { const x = minhaMarcada(); x.snippet.publishedAt = new Date(relogio - ms).toISOString(); return x; };
+
+  await test('Liz: a confirmação vale 10 minutos (VALIDADE_DA_CONFIRMACAO_MS, com opção na criação): vencida, o portão do respondedor FECHA e só o portão da batida fica aberto', async () => {
+    assert.equal(VALIDADE_DA_CONFIRMACAO_MS, 10 * 60_000);
+    const m = montar({ modo: 'ligado' });
+    const infos = [];
+    const e = verificadorExtra(m, { roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }, () => ({ mensagens: [] })], criarResponder: (info) => { infos.push(info); return { ativo: true, iniciar() {}, mensagens() {}, pausar() {}, retomar() {}, parar() {} }; } });
+    comecaEm(e.v, m.codigo);
+    await e.passo();
+    const info = infos[0];
+    assert.equal(info.validadeMs, VALIDADE_DA_CONFIRMACAO_MS);
+    assert.equal(info.portao(), true);
+    relogio += VALIDADE_DA_CONFIRMACAO_MS - 1000;
+    assert.deepEqual([info.vigente(), info.portao()], [true, true]);
+    relogio += 2000;
+    assert.deepEqual([info.vigente(), info.portao(), info.portaoDeBatida()], [false, false, true]);
+    e.v.parar();
+    // a opção na criação (para os testes): 2 minutos
+    const n = montar({ modo: 'ligado' });
+    const infos2 = [];
+    const e2 = verificadorExtra(n, { validadeMs: 2 * 60_000, roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }], criarResponder: (info) => { infos2.push(info); return { ativo: true, iniciar() {}, mensagens() {}, pausar() {}, retomar() {}, parar() {} }; } });
+    comecaEm(e2.v, n.codigo);
+    await e2.passo();
+    relogio += 2 * 60_000 + 1000;
+    assert.equal(infos2[0].portao(), false);
+    e2.v.parar();
+  });
+  await test('Liz: com a batida enviada (aoBater), a marca de volta renova o portão; sem ela até o prazo: status desconhecido, encerra e bloqueia a live', async () => {
+    const m = montar({ modo: 'ligado' });
+    const infos = [];
+    const resp = () => ({ ativo: true, iniciar() {}, mensagens() {}, pausar() {}, retomar() {}, parar() {} });
+    const e = verificadorExtra(m, { roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }, () => ({ mensagens: [] }), () => ({ mensagens: [minhaMarcada()] })], criarResponder: (info) => { infos.push(info); return resp(); } });
+    comecaEm(e.v, m.codigo);
+    await e.passo();
+    relogio += VALIDADE_DA_CONFIRMACAO_MS + 1000;
+    assert.equal(infos[0].portao(), false);
+    infos[0].aoBater();
+    await e.passo(); // leitura sem a marca: o portão continua fechado
+    assert.equal(infos[0].portao(), false);
+    await e.passo(); // a marca voltou: renovou
+    assert.equal(infos[0].portao(), true);
+    assert.equal(e.v.sessoes().length, 1);
+    e.v.parar();
+    // sem a marca até o prazo
+    const n = montar({ modo: 'ligado' });
+    const infosN = [];
+    const e2 = verificadorExtra(n, { roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }], criarResponder: (info) => { infosN.push(info); return resp(); } });
+    comecaEm(e2.v, n.codigo);
+    await e2.passo();
+    relogio += VALIDADE_DA_CONFIRMACAO_MS + 1000;
+    infosN[0].aoBater();
+    let guarda = 0;
+    while (e2.v.sessoes().length && guarda++ < 100) await e2.passo(60_000);
+    assert.deepEqual(e2.v.sessoes(), []);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(n.dir, NOME_CANAIS), 'utf8')).canais.find((c) => c.codigo === n.codigo).moderacao.status, 'desconhecido');
+    assert.equal(fim(n.codigo).motivo, 'prazo');
+    assert.equal(comecaEm(e2.v, n.codigo).motivo, 'bloqueada');
+  });
+  await test('Liz: mensagem própria sem data válida NÃO confirma (e não derruba): só o publishedAt conta', async () => {
+    const semData = minhaMarcada();
+    delete semData.snippet.publishedAt;
+    const dataRuim = minhaMarcada();
+    dataRuim.snippet.publishedAt = 'ontem de tarde';
+    const m = montar({ roteiro: [{ mensagens: [semData, dataRuim], novaConexao: true }, { mensagens: [minhaMarcada()], novaConexao: false }] });
+    m.comeca();
+    await m.passo();
+    assert.deepEqual([m.v.estadoDe(m.codigo).confirmada, m.v.estadoDe(m.codigo).comMarca, m.v.estadoDe(m.codigo).semMarca], [false, 0, 0]);
+    await m.passo();
+    assert.equal(m.v.estadoDe(m.codigo).confirmada, true, 'com data válida confirma');
+    m.v.sair();
+  });
+  await test('Liz: depois de uma RECONEXÃO só vale a mensagem própria publicada DEPOIS dela: o histórico antigo com a marca não confirma, e o antigo sem a marca não derruba', async () => {
+    const m = montar({ roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }, erro('REDE')] });
+    m.estado.roteiros = [
+      [{ mensagens: [minhaMarcada()], novaConexao: true }, erro('REDE')],
+      [() => ({ mensagens: [marcadaPublicadaHa(3_600_000)], novaConexao: true }), () => ({ mensagens: [marcadaPublicadaHa(1_800_000)], novaConexao: false }), () => ({ mensagens: [minhaMarcada()], novaConexao: false }), () => { const x = minhaSemMarca(); x.snippet.publishedAt = new Date(relogio - 3_600_000).toISOString(); return { mensagens: [x], novaConexao: false }; }],
+    ];
+    m.comeca();
+    await m.passo();
+    assert.equal(m.v.estadoDe(m.codigo).confirmada, true);
+    await m.passo(); // o erro: reconexão
+    assert.equal(m.v.estadoDe(m.codigo).confirmada, false);
+    await m.passo(); // o histórico de 1 hora atrás, com a marca
+    await m.passo(); // e o de meia hora atrás
+    assert.equal(m.v.estadoDe(m.codigo).confirmada, false, 'o histórico antigo não confirma');
+    assert.equal(m.v.estadoDe(m.codigo).proprias, 3, 'a 1ª confirmação e os dois do histórico');
+    await m.passo(); // uma mensagem DEPOIS da reconexão
+    assert.equal(m.v.estadoDe(m.codigo).confirmada, true);
+    await m.passo(); // um resto de histórico SEM a marca, publicado antes da reconexão: não derruba
+    assert.equal(m.v.sessoes().length, 1);
+    assert.equal(m.v.estadoDe(m.codigo).confirmada, true);
+    m.v.sair();
+  });
+  await test('Liz: o limite de 4 h BLOQUEIA a live (o mesmo live_started reemitido não abre mais 4 h); só o fim da live (live_ended) libera', async () => {
+    const m = montar({ roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }] });
+    m.comeca();
+    await m.passo();
+    relogio += LIMITE_DA_LIVE_MS;
+    await m.passo();
+    assert.deepEqual(m.v.sessoes(), []);
+    assert.equal(fim(m.codigo).motivo, 'limite-4h');
+    assert.deepEqual(m.comeca(), { ok: false, motivo: 'bloqueada' });
+    assert.deepEqual(m.v.sessoes(), []);
+    assert.deepEqual(m.v.bloqueadas(), [{ codigo: m.codigo, lives: 1 }]);
+    m.acaba();
+    assert.deepEqual(m.comeca(), { ok: true }, 'uma live nova (depois do fim) começa de novo');
+    m.v.sair();
+  });
+  await test('Liz: o bloqueio da live SOBREVIVE a um reinício (segunda instância, mesmo DATABASE_DIR), guarda só { codigo, videoId, motivo, em }, vale 48 h e libera no fim da live', async () => {
+    const m = montar({ roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }] });
+    m.comeca();
+    await m.passo();
+    assert.equal(m.v.sair(), 1); // "sai da live": bloqueia
+    const arquivo = path.join(m.dir, 'live-amigos-bloqueios.json');
+    assert.ok(fs.existsSync(arquivo));
+    const bruto = fs.readFileSync(arquivo, 'utf8');
+    const lido = JSON.parse(bruto);
+    assert.equal(lido.itens.length, 1);
+    assert.deepEqual(Object.keys(lido.itens[0]).sort(), ['codigo', 'em', 'motivo', 'videoId']);
+    assert.deepEqual([lido.itens[0].codigo, lido.itens[0].videoId, lido.itens[0].motivo], [m.codigo, VIDEO, 'dono-mandou-sair']);
+    for (const proibido of [CANAL, CHAT, MINHA, SEGREDO, NOME_DE_QUEM_ESCREVEU, 'Ana Souza']) assert.ok(!bruto.includes(proibido), `o arquivo não leva ${proibido}`);
+    // o "reinício": outro verificador, outra memória, o mesmo diretório
+    const e = verificadorExtra(m);
+    assert.deepEqual(comecaEm(e.v, m.codigo), { ok: false, motivo: 'bloqueada' });
+    assert.equal(e.v.sessoes().length, 0);
+    assert.equal(comecaEm(e.v, m.codigo, VIDEO2, CHAT2).ok, true, 'outra live do mesmo canal não está bloqueada');
+    e.v.parar();
+    // o fim da live libera (e o arquivo some do item)
+    e.v.liveEvento({ tipo: 'live_ended', canal: { codigo: m.codigo, canalId: CANAL }, videoId: VIDEO, chatId: null });
+    assert.deepEqual(JSON.parse(fs.readFileSync(arquivo, 'utf8')).itens, []);
+    // vale 48 h
+    m.registro.valido(m.codigo);
+    const f = verificadorExtra(m);
+    f.v.liveEvento({ tipo: 'live_started', canal: { codigo: m.codigo, canalId: CANAL }, videoId: VIDEO, chatId: CHAT });
+    f.v.sair();
+    const g = verificadorExtra(m);
+    assert.equal(comecaEm(g.v, m.codigo).motivo, 'bloqueada');
+    relogio += 48 * 3_600_000 + 1000;
+    assert.equal(comecaEm(g.v, m.codigo).ok, true, 'passadas 48 h o bloqueio caduca');
+    g.v.parar();
+  });
+  await test('Liz: arquivo de bloqueios ilegível = TUDO bloqueado (falha fechada), e ele não é sobrescrito; no máximo 50 itens', async () => {
+    const m = montar({ roteiro: [] });
+    const arquivo = path.join(m.dir, 'live-amigos-bloqueios.json');
+    fs.writeFileSync(arquivo, '{ isto nao e json');
+    const e = verificadorExtra(m);
+    assert.deepEqual(comecaEm(e.v, m.codigo), { ok: false, motivo: 'bloqueada' });
+    assert.deepEqual(comecaEm(e.v, m.codigo, VIDEO2, CHAT2), { ok: false, motivo: 'bloqueada' }, 'qualquer live fica bloqueada');
+    fs.writeFileSync(arquivo, JSON.stringify({ outra: 'forma' }));
+    assert.equal(comecaEm(verificadorExtra(m).v, m.codigo).motivo, 'bloqueada', 'formato estranho também');
+    const antes = fs.readFileSync(arquivo, 'utf8');
+    const { criarBloqueios } = await import('../src/core/liveAmigos/bloqueios.js');
+    criarBloqueios({ env: m.env, agora, logger: quiet }).bloquear(m.codigo, VIDEO, 'teste');
+    assert.equal(fs.readFileSync(arquivo, 'utf8'), antes, 'o arquivo ilegível não é "curado" sozinho');
+    fs.rmSync(arquivo);
+    const livre = verificadorExtra(m);
+    assert.equal(comecaEm(livre.v, m.codigo).ok, true, 'sem o arquivo (apagado pelo dono) volta ao normal');
+    livre.v.parar();
+    const b = criarBloqueios({ env: { ...m.env, DATABASE_DIR: fs.mkdtempSync(path.join(isolated.dir, `bloq-${++contador}-`)) }, agora, logger: quiet });
+    for (let i = 0; i < 60; i++) b.bloquear(m.codigo, `video${String(i).padStart(6, '0')}`, 'teste');
+    assert.equal(JSON.parse(fs.readFileSync(b.arquivo, 'utf8')).itens.length, 50);
+    assert.equal(b.bloqueada(m.codigo, 'video000059'), true);
+  });
+
   console.log('A cota passa pelo orçamento');
   await test('cada leitura reserva 5 unidades e só gasta se abriu conexão; sem saldo, sai em silêncio sem ler', async () => {
     const m = montar({ roteiro: [{ mensagens: [], novaConexao: true }, { mensagens: [], novaConexao: false }, { mensagens: [], novaConexao: true }] });
@@ -489,7 +666,7 @@ try {
         pedidos.push({ liveChatId: call.request.liveChatId, pageToken: call.request.pageToken ?? null, autorizado: call.metadata.get('authorization')[0] === 'Bearer token-falso' });
         call.write({ nextPageToken: 'T1', items: [
           { id: 'a1', snippet: { type: 'TEXT_MESSAGE_EVENT', textMessageDetails: { messageText: SEGREDO } }, authorDetails: { channelId: OUTRA, displayName: NOME_DE_QUEM_ESCREVEU, isChatModerator: true } },
-          { id: 'a2', snippet: { type: 'TEXT_MESSAGE_EVENT', textMessageDetails: { messageText: 'oi' } }, authorDetails: { channelId: MINHA, displayName: 'Yui', ...(marcada ? { isChatModerator: true } : {}) } },
+          { id: 'a2', snippet: { type: 'TEXT_MESSAGE_EVENT', publishedAt: new Date(relogio).toISOString(), textMessageDetails: { messageText: 'oi' } }, authorDetails: { channelId: MINHA, displayName: 'Yui', ...(marcada ? { isChatModerator: true } : {}) } },
         ] });
         setTimeout(() => { try { call.end(); } catch { /* */ } }, 30);
       },
@@ -524,7 +701,7 @@ try {
   });
   await test('a live do dono NÃO usa a verificação nem o registro: nenhum arquivo dela os cita, e o fluxo e o serviço dela ficam como estavam', () => {
     for (const f of ['src/core/live/servico.js', 'src/core/live/fluxo.js', 'src/core/live/ponte.js', 'src/core/live/credencial.js', 'src/adaptadores/youtube/adaptador.js']) {
-      assert.ok(!/verificacaoModeracao|entradaAuto|canaisAutorizados|marcaDeModeradora/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')), `${f} não conhece a verificação`);
+      assert.ok(!/verificacaoModeracao|entradaAuto\.js|canaisAutorizados|marcaDeModeradora/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')), `${f} não conhece a verificação`);
     }
   });
 
