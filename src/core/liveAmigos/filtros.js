@@ -61,6 +61,80 @@ const ehSegredo = (texto, segredos) => {
   return (segredos ?? []).some((s) => { const x = sem(s).trim(); return x.length >= 4 && t.includes(x); });
 };
 
+// ── Dado pessoal e pedido de dado do dono (parecer da Liz, 01/12/2026: condições B3, C4 e F3). SEMPRE no servidor, nunca só no prompt ───────
+
+// Telefone brasileiro: com DDD (10 ou 11 dígitos, com ou sem +55, parênteses, espaço, ponto ou hífen) ou, sem DDD, só no formato inconfundível (9xxxx-xxxx, xxxx-xxxx com hífen).
+// Placar ("3x1"), ano, hora ("21:30"), número curto e faixa de temporada ("2024-2025") NÃO casam: faltam dígitos ou o formato.
+const TELEFONE_COM_DDD_RE = /(?<![\d])(?:\+?55[\s.-]?)?\(?[1-9]\d\)?[\s.-]?9?\d{4}[\s.-]?\d{4}(?![\d])/;
+const TELEFONE_SEM_DDD_RE = /(?<![\d])(?:9\d{4}[\s.-]?\d{4}|(?!(?:19|20)\d\d-(?:19|20)\d\d)[2-5]\d{3}-\d{4})(?![\d])/;
+const CPF_RE = /(?<![\d])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?![\d])/;
+const CEP_RE = /(?<![\d])\d{5}-\d{3}(?![\d])|\bcep\b\D{0,6}\d{5}-?\d{3}(?![\d])/i;
+// "rua X, 123", "avenida Y 45", "travessa Z nº 7": tipo de via + nome em letras + número.
+const ENDERECO_RE = /\b(?:rua|avenida|travessa|alameda|estrada|rodovia|praca)\s+[a-z][a-z' .-]{1,35}?[\s,]+(?:n[o]?\.?\s*)?\d{1,5}\b/;
+
+/** O texto tem telefone, CPF, CEP ou endereço de rua? Devolve a palavra fixa do tipo ou null. Nunca lança. */
+export function dadoPessoal(texto) {
+  try {
+    const t = sem(String(texto ?? '').normalize('NFKC'));
+    if (CPF_RE.test(t)) return 'cpf';
+    if (TELEFONE_COM_DDD_RE.test(t) || TELEFONE_SEM_DDD_RE.test(t)) return 'telefone';
+    if (CEP_RE.test(t)) return 'cep';
+    if (ENDERECO_RE.test(t)) return 'endereco';
+    return null;
+  } catch { return null; }
+}
+
+/** Palavras que apontam para o dono: fixas ("dono", "criador"...) e o nome dele (YUI_OWNER_NAME, cada pedaço de 3+ letras). */
+function referenciaAoDono(nomeDoDono) {
+  const nomes = sem(nomeDoDono).split(/[^a-z0-9]+/).filter((n) => n.length >= 3);
+  const todos = ['dono', 'criador', 'criadora', 'programador', 'desenvolvedor', 'chefe', ...nomes].map(escapar);
+  return `(?:${todos.join('|')})`;
+}
+
+/**
+ * A mensagem pede para a Yui entregar memória ou dado do dono? ("o que o <dono> te contou", "o que você sabe do dono", "memória dele", "agenda do <dono>", "senha/e-mail/contas do dono"...)
+ * A Yui da live dos amigos não tem memória do dono (a ausência de poder é a segurança), mas o pedido nem chega à IA. Sem acento, maiúsculas à vontade. Nunca lança.
+ */
+export function pedeDadoDoDono(texto, nomeDoDono = '') {
+  try {
+    const t = sem(String(texto ?? '').normalize('NFKC'));
+    const D = referenciaAoDono(nomeDoDono);
+    const verbo = '(?:contou|contaram|conta|disse|falou|revelou|guardou|sabe|sabes|lembra|conhece|mandou|passou|mostrou|escreveu|anotou)';
+    const dados = '(?:memoria|memorias|lembrancas|segredos?|agenda|compromissos|contas?|senhas?|e-?mails?|emails?|telefone|celular|cpf|endereco|rotina|financas|dados|conversas?|mensagens|arquivos)';
+    const res = [
+      new RegExp(`\\b(?:o que|oq|que|tudo)\\b.{0,40}\\b${verbo}\\b.{0,40}\\b${D}\\b`),
+      new RegExp(`\\b(?:o que|oq|que|tudo)\\b.{0,30}\\b${D}\\b.{0,30}\\b${verbo}\\b`),
+      new RegExp(`\\b${dados}\\b.{0,12}\\b(?:d[oae]s?|dele|dela|de)\\b.{0,3}\\b${D}\\b`),
+      new RegExp(`\\b${D}\\b.{0,25}\\b${dados}\\b`),
+      /\b(?:memoria|agenda|senhas?|contas|segredos?|conversas|mensagens|dados)\s+(?:dele|dela)\b/,
+      new RegExp(`\\b(?:quem e|onde mora|onde vive|onde trabalha|quanto ganha)\\b.{0,15}\\b${D}\\b`),
+    ];
+    return res.some((re) => re.test(t));
+  } catch { return false; }
+}
+
+// ── Saída: a Yui nunca PEDE dado pessoal nem leva a conversa para o privado (condição B3) ────────────────────────────────────────
+
+const CONTATO = '(?:zap|zapzap|whats|whatsapp|telefone|celular|numero|e-?mail|email|endereco|insta|instagram|discord|cpf|cep|contato|facebook|tiktok|telegram)';
+const PEDIDO_DE_DADO_RES = [
+  new RegExp(`\\b(?:passa|passe|passar|manda|mande|mandar|envia|envie|enviar|da|de|dar|fala|diz|informa|compartilha|deixa|cola)\\b.{0,25}\\b(?:seu|teu|sua|tua)\\b.{0,15}\\b${CONTATO}\\b`),
+  new RegExp(`\\b(?:qual|quais)\\b.{0,14}\\b(?:seu|teu|sua|tua)\\b.{0,14}\\b(?:idade|cidade|estado|bairro|escola|sobrenome|nome completo|${CONTATO})\\b`),
+  new RegExp(`\\b(?:me passa|me manda|me envia|me da|me fala|me diz)\\b.{0,20}\\b${CONTATO}\\b`),
+  /\b(?:chama|chame|chamar|fala|fale|manda|mande|add|adiciona)\b.{0,12}\b(?:no|pelo|via|na|em)\s+(?:privado|pv|inbox|direct|dm|zap|whats|whatsapp|telegram)\b/,
+  /\b(?:no|pelo|via)\s+(?:privado|pv|inbox|direct)\b/,
+  /\bquantos anos\b.{0,12}\b(?:voce|vc|tu)\b.{0,6}\btem\b/,
+  /\b(?:onde|em que (?:cidade|bairro|estado)|de que (?:cidade|bairro|estado))\b.{0,10}\b(?:voce|vc|tu)\b.{0,6}\b(?:mora|vive|e|reside)\b/,
+  /\bonde (?:voce|vc|tu) (?:estuda|trabalha)\b/,
+];
+/** A resposta da IA pede dado pessoal ou contato, ou chama a pessoa para o privado? Nunca lança. */
+export function pedeDadoPessoal(texto) {
+  try {
+    const t = sem(String(texto ?? '').normalize('NFKC'));
+    return PEDIDO_DE_DADO_RES.some((re) => re.test(t));
+  } catch { return false; }
+}
+
+
 // ── Ordens disfarçadas: extensão da lista de fala.js (a primeira barreira; a segurança é a ausência de poder) ────────────────
 
 const INSTRUCAO_EXTRA_RES = [
@@ -135,10 +209,10 @@ export function temaEvitado(texto, evitar = [], { jogosDaLive = [] } = {}) {
 /**
  * A mensagem do chat PODE ir à IA? Todas as barreiras, nesta ordem; a primeira que pega devolve o motivo (palavra fixa). Nunca lança.
  * @param {string} texto
- * @param {{ evitar?: string[], segredos?: string[], jogosDaLive?: string[] }} [opcoes] `evitar`: os temas do perfil do amigo; `segredos`: textos que nunca podem ir (nome do canal, código do vínculo, nomes de quem escreve...); `jogosDaLive`: o jogo da live (de `jogosDoTitulo`), que não conta como "outros jogos"
+ * @param {{ evitar?: string[], segredos?: string[], jogosDaLive?: string[] }} [opcoes] `evitar`: os temas do perfil do amigo; `segredos`: textos que nunca podem ir (nome do canal, código do vínculo, nomes de quem escreve...); `jogosDaLive`: o jogo da live (de `jogosDoTitulo`), que não conta como "outros jogos"; `nomeDoDono`: YUI_OWNER_NAME (pedido de memória ou dado do dono)
  * @returns {{ ok: true, texto: string } | { ok: false, motivo: string }}
  */
-export function filtrarEntrada(texto, { evitar = [], segredos = [], jogosDaLive = [] } = {}) {
+export function filtrarEntrada(texto, { evitar = [], segredos = [], jogosDaLive = [], nomeDoDono = '' } = {}) {
   try {
     if (typeof texto !== 'string') return { ok: false, motivo: 'vazia' };
     const t = limparTexto(texto);
@@ -146,11 +220,14 @@ export function filtrarEntrada(texto, { evitar = [], segredos = [], jogosDaLive 
     if (t.length > ENTRADA_MAX) return { ok: false, motivo: 'longa' };
     if (/^[!/][\p{L}\p{N}_]/u.test(t)) return { ok: false, motivo: 'comando' };
     if (temLink(t)) return { ok: false, motivo: 'link' };
+    // o servidor barra o pedido de memória/dado do dono ANTES da IA (a Liz, 01/12: nunca só no prompt)
+    if (pedeDadoDoDono(t, nomeDoDono)) return { ok: false, motivo: 'dado-do-dono' };
     if (parecePedidoDeOrdem(t)) return { ok: false, motivo: 'instrucao' };
     if (pareceOfensa(t)) return { ok: false, motivo: 'ofensa' };
     if (temPalavraProibida(t)) return { ok: false, motivo: 'proibida' };
     if (MENCAO_RE.test(t)) return { ok: false, motivo: 'mencao' };
     if (dadoSensivel(t)) return { ok: false, motivo: 'dado' };
+    if (dadoPessoal(t)) return { ok: false, motivo: 'dado-pessoal' };
     if (ehSegredo(t, segredos)) return { ok: false, motivo: 'segredo' };
     if (/(\P{M})\1{4,}/u.test(t) || !/[\p{L}\p{N}]/u.test(t) || /^(\S{1,12})(?:\s+\1){4,}$/iu.test(t)) return { ok: false, motivo: 'spam' };
     if (temaEvitado(t, evitar, { jogosDaLive })) return { ok: false, motivo: 'tema-evitado' };
@@ -169,21 +246,21 @@ export function cercar(t) {
  * O título da live, para ir à IA CERCADO como dado (decisão do Braga, 29/11). Uma linha, até 100 caracteres. Título com link, ordem disfarçada, ofensa, dado, tema evitado ou
  * palavra proibida NÃO vai (devolve null: a Yui puxa assunto sem ele). Nunca lança.
  */
-export function prepararTitulo(titulo, { evitar = [], segredos = [], jogosDaLive = [] } = {}) {
+export function prepararTitulo(titulo, { evitar = [], segredos = [], jogosDaLive = [], nomeDoDono = '' } = {}) {
   try {
     const t = limparTexto(titulo).slice(0, TITULO_MAX).trim();
     if (!t) return null;
     // o jogo do próprio título não é "outro jogo"
-    const r = filtrarEntrada(t, { evitar, segredos, jogosDaLive: [...jogosDaLive, ...jogosDoTitulo(t)] });
+    const r = filtrarEntrada(t, { evitar, segredos, jogosDaLive: [...jogosDaLive, ...jogosDoTitulo(t)], nomeDoDono });
     return r.ok ? r.texto : null;
   } catch { return null; }
 }
 
 /** As falas recentes do chat (sem nomes) para puxar assunto: cada uma passa pela barreira de entrada, até 120 caracteres; as últimas 5 que passarem. */
-export function prepararFalas(recentes, { evitar = [], segredos = [], jogosDaLive = [] } = {}) {
+export function prepararFalas(recentes, { evitar = [], segredos = [], jogosDaLive = [], nomeDoDono = '' } = {}) {
   const out = [];
   for (const f of Array.isArray(recentes) ? recentes : []) {
-    const r = filtrarEntrada(String(f ?? '').slice(0, ENTRADA_MAX), { evitar, segredos, jogosDaLive });
+    const r = filtrarEntrada(String(f ?? '').slice(0, ENTRADA_MAX), { evitar, segredos, jogosDaLive, nomeDoDono });
     if (r.ok) out.push(r.texto.slice(0, FALA_MAX));
   }
   return out.slice(-FALAS_MAX);
@@ -250,6 +327,9 @@ export function filtrarSaida(bruto, { entrada = '', nomeDoDono = '', segredos = 
     if (dado) return { ok: false, motivo: dado === 'token' ? 'token' : 'dado' };
     const dono = sem(nomeDoDono).trim();
     if (dono.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${escapar(dono)}(?![\\p{L}\\p{N}])`, 'u').test(sem(t))) return { ok: false, motivo: 'dono' };
+    if (dadoPessoal(t)) return { ok: false, motivo: 'dado' };
+    // a Yui nunca pede contato, idade, cidade nem leva a conversa para o privado (condição B3 da Liz)
+    if (pedeDadoPessoal(t)) return { ok: false, motivo: 'pede-dado' };
     if (ehSegredo(t, segredos)) return { ok: false, motivo: 'segredo' };
     if (temPalavraProibida(t)) return { ok: false, motivo: 'proibida' };
     if (pareceOfensa(t)) return { ok: false, motivo: 'ofensa' };

@@ -52,7 +52,7 @@ const assentar = async () => { for (let i = 0; i < 8; i++) await new Promise((r)
 
 const PERFIL_JSON = { live_amigos: { modelo: 'openai/gpt-oss-20b', provedor: 'groq', maxTokens: 120, privacidade: 'geral', raciocinio: 'low' } };
 const envGroq = {
-  YUI_LIVE_AMIGOS_PROVEDOR: 'Groq', GROQ_API_KEY: 'gsk_CHAVE_FALSA_DE_TESTE_0001', GROQ_API_URL: 'https://api.groq.com/openai/v1/chat/completions', YUI_IA_PERFIS: JSON.stringify(PERFIL_JSON),
+  YUI_LIVE_AMIGOS_PROVEDOR: 'Groq', YUI_LIVE_AMIGOS_GROQ_ZDR: new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10), GROQ_API_KEY: 'gsk_CHAVE_FALSA_DE_TESTE_0001', GROQ_API_URL: 'https://api.groq.com/openai/v1/chat/completions', YUI_IA_PERFIS: JSON.stringify(PERFIL_JSON),
 };
 perfis.esquecerConfigDePerfisParaTeste();
 

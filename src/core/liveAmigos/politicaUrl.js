@@ -10,6 +10,21 @@ const MAX_SALTOS = 3;
 const TIMEOUT_MS = 5000;
 const SUFIXOS_LOCAIS = ['.localhost', '.local', '.internal', '.lan', '.home.arpa', '.intranet', '.corp', '.private'];
 
+// Marcadores de rascunho: a página no ar não pode ter pendência esquecida (parecer da Liz, 01/12/2026, condição B2). Maiúsculas de propósito (texto normal não casa).
+const TEXTO_MAX = 500_000;
+const MARCADORES_DE_RASCUNHO_RES = [
+  /\[\s*(?:CONTATO|CONFERIR|DEFINIR|A DEFINIR|PREENCHER|PREENCHA|INSERIR|COMPLETAR|PENDENTE|TODO|TBD|RASCUNHO|EDITAR|NOME|E-?MAIL|DATA)\b/, // "[CONTATO A DEFINIR", mesmo sem fechar
+  /\[[A-ZÀ-Ý][A-ZÀ-Ý0-9 _:./-]{4,80}\]/, // qualquer "[TEXTO EM MAIÚSCULAS]" de pendência
+  /CONFERIR CONTRATO/i,
+  /\bA DEFINIR\b/,
+  /\b(?:TODO|TBD|FIXME|LOREM IPSUM)\b/,
+  /\{\{[^}]{1,80}\}\}|<<[A-Z ]{3,40}>>/, // sobra de modelo
+];
+/** O texto da página ainda tem marcador de rascunho? Na dúvida (erro), diz que tem. Nunca lança. */
+export function temMarcadorDeRascunho(texto) {
+  try { const t = String(texto ?? ''); return MARCADORES_DE_RASCUNHO_RES.some((re) => re.test(t)); } catch { return true; }
+}
+
 /** O IP (v4 ou v6, em texto) é local, privado, reservado ou de loopback? Texto que não é IP também vale como "bloqueado" (falha fechada). */
 export function ipBloqueado(ip) {
   const s = String(ip ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -49,7 +64,7 @@ export function urlSegura(bruto) {
  * A política responde (2xx) num destino seguro? Nunca segue redirecionamento para destino inseguro.
  * @param {string} url
  * @param {{ fetchFn?: Function, resolver?: (host: string) => Promise<string[]>, timeoutMs?: number }} [o]
- * @returns {Promise<{ ok: boolean, motivo: string|null }>}  motivo (código curto): url-insegura, dns-local, redirecionamento-inseguro, muitos-saltos, indisponivel, status
+ * @returns {Promise<{ ok: boolean, motivo: string|null }>}  motivo (código curto): marcador-pendente (a página ainda tem texto de rascunho), url-insegura, dns-local, redirecionamento-inseguro, muitos-saltos, indisponivel, status
  */
 export async function verificarPoliticaNoAr(url, { fetchFn = globalThis.fetch, resolver = null, timeoutMs = TIMEOUT_MS } = {}) {
   const resolverPadrao = async (host) => (await dns.promises.lookup(host, { all: true })).map((r) => r.address);
@@ -65,8 +80,16 @@ export async function verificarPoliticaNoAr(url, { fetchFn = globalThis.fetch, r
       r = await fetchFn(atual.href, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'yui-politica-check' } });
     } catch { return { ok: false, motivo: 'indisponivel' }; }
     const status = Number(r?.status);
+    if (status >= 200 && status < 300) {
+      // a página ainda pode ter marcador de rascunho ("[CONTATO A DEFINIR]"): lê o texto (limitado) e recusa. Resposta sem `text()` (dublê de teste) não traz conteúdo para conferir.
+      if (typeof r?.text === 'function') {
+        let texto;
+        try { texto = String(await r.text()).slice(0, TEXTO_MAX); } catch { return { ok: false, motivo: 'indisponivel' }; }
+        if (temMarcadorDeRascunho(texto)) return { ok: false, motivo: 'marcador-pendente' };
+      } else { try { await r?.body?.cancel?.(); } catch { /* só o status importa */ } }
+      return { ok: true, motivo: null };
+    }
     try { await r?.body?.cancel?.(); } catch { /* só o status importa */ }
-    if (status >= 200 && status < 300) return { ok: true, motivo: null };
     if (status >= 300 && status < 400) {
       const destino = (() => { try { return urlSegura(new URL(String(r.headers?.get?.('location') ?? ''), atual).href); } catch { return null; } })();
       if (!destino) return { ok: false, motivo: 'redirecionamento-inseguro' };
