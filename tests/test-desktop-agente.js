@@ -483,6 +483,50 @@ await test('formato puro: estimativa de usage, limitador e utilitários', async 
   assert.equal(A.cortarEmBytes('abc', 10), 'abc'); assert.ok(A.cortarEmBytes('é'.repeat(100), 50).endsWith('[cortado]'));
 });
 
+await test('anunciaAcaoSemFazer: anúncio do próprio passo é true; fim legítimo (pergunta, aprovação, conclusão, bloqueio, texto longo, conversa) é false; e a regra está no prompt', async () => {
+  const { anunciaAcaoSemFazer, REGRAS_DO_AGENTE } = await import('../src/core/desktop/agente.js');
+  for (const t of [
+    'Agora vou atualizar o `preload.js` para expor o novo endpoint `hardware`.',
+    'O `preload.js` ficou duplicado. Vou corrigir.',
+    'Agora vou atualizar o `renderer/index.html` para remover os textos hardcoded.',
+    'O HTML já tem os placeholders dinâmicos e o card do Live. Vou limpar a duplicata da nota e atualizar o rodapé.',
+    'Vou começar a implementação agora. Vou criar uma lista de tarefas e iniciar pela **Fase 1** (detecção de hardware dinâmica) e **Fase 2** (perfil Live/Streaming).',
+    'Deixa eu verificar o arquivo de configuração.', 'Em seguida, vamos rodar os testes.', 'Começando a edição do arquivo.',
+  ]) assert.equal(anunciaAcaoSemFazer(t), true, t);
+  for (const t of [
+    'Pronto! Terminei a fase 1: o hardware agora é detectado dinamicamente e o rodapé foi atualizado.',
+    'Qual música? Me diz o nome para eu buscar.',
+    'Ainda estou em modo planejamento — nada foi implementado ainda. Quer que eu comece?',
+    'Preciso da sua aprovação na DM para continuar.', 'Estou aguardando a autorização para rodar o comando.',
+    'Não consigo acessar essa pasta.', 'Não tenho acesso a esse arquivo, então vou ficar por aqui.',
+    'Concluí tudo. Implementado e testado.', 'Oi! Tudo bem por aqui, e com você?', '', null, undefined,
+    `Vou resumir: ${'texto longo de plano. '.repeat(40)}Vou criar o arquivo.`,
+  ]) assert.equal(anunciaAcaoSemFazer(t), false, String(t).slice(0, 60));
+  assert.ok(REGRAS_DO_AGENTE.includes('No app, uma resposta só com texto ENCERRA a sua vez.'));
+  assert.ok(REGRAS_DO_AGENTE.includes('nunca termine anunciando o próximo passo ("vou fazer X", "agora vou atualizar Y")'));
+});
+
+await test('cutucada na rota: texto anunciado vira ferramenta na 2ª chamada e a auditoria traz cutucada e cutucadaFuncionou (sem o texto)', async () => {
+  fs.rmSync(process.env.YUI_AUDIT_FILE, { force: true });
+  let k = 0;
+  const modelo = async () => { k += 1; return k === 1 ? { message: { role: 'assistant', content: 'Agora vou atualizar o SEGREDO-TEXTO.js.' }, usage: null, modelo: 'm1' } : { message: { role: 'assistant', content: null, tool_calls: [chamada('Read', '{"path":"b.txt"}', 'call_9')] }, usage: null, modelo: 'm1' }; };
+  usar({ fio: criarFioDoDesktop(), modeloAgente: modelo });
+  let r = await chat({ model: 'yui', messages: [U('pode fazer a Fase 1')], tools: FERR });
+  assert.equal(r.status, 200); assert.equal(k, 2);
+  assert.deepEqual(r.json.choices[0].message.tool_calls.map((c) => c.function.name), ['Read']);
+  assert.match(r.json.choices[0].message.content, /Agora vou atualizar/);
+  let linha = linhasDaAuditoria().filter((l) => l.event === 'desktop.chat').at(-1);
+  assert.equal(linha.cutucada, true); assert.equal(linha.cutucadaFuncionou, true);
+  // texto de novo: devolve, cutucada sem sucesso
+  k = 0; fs.rmSync(process.env.YUI_AUDIT_FILE, { force: true });
+  usar({ fio: criarFioDoDesktop(), modeloAgente: async () => { k += 1; return { message: { role: 'assistant', content: 'Vou criar o arquivo.' }, usage: null, modelo: 'm1' }; } });
+  r = await chat({ model: 'yui', messages: [U('pode fazer a Fase 1')], tools: FERR });
+  assert.equal(k, 2);
+  linha = linhasDaAuditoria().filter((l) => l.event === 'desktop.chat').at(-1);
+  assert.equal(linha.cutucada, true); assert.equal(linha.cutucadaFuncionou, false);
+  assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes('SEGREDO-TEXTO'));
+});
+
 await test('regras do agente: nunca descrever o que não leu nesta conversa (memória é lembrança, não o código)', async () => {
   const { REGRAS_DO_AGENTE } = await import('../src/core/desktop/agente.js');
   assert.ok(REGRAS_DO_AGENTE.includes('Nunca descreva, resuma ou analise um arquivo, pasta ou projeto que você não leu NESTA conversa com as ferramentas.'));

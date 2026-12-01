@@ -590,5 +590,43 @@ await test('ferramenta inexistente (nenhuma): tenta de novo UMA vez, com outro m
 });
 
 
+const respTexto = (c, usage = null) => ({ message: { role: 'assistant', content: c }, usage, modelo: 'm1' });
+const respCall = (texto, usage = null) => ({ message: { role: 'assistant', content: texto, tool_calls: [{ id: 'c7', type: 'function', function: { name: 'Write', arguments: '{"path":"a.js","content":"x"}' } }] }, usage, modelo: 'm1' });
+
+await test('cutucada: texto anunciado, 2ª chamada com aviso e ferramenta; vai ao app com o texto juntado, mesmo modelo (sem evitar) e tokens somados', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const chamadas = [];
+  const chamar = async (msgs, ferr, opcoes) => { chamadas.push({ msgs, opcoes }); return chamadas.length === 1 ? respTexto('Agora vou atualizar o preload.js.', { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }) : respCall('', { prompt_tokens: 20, completion_tokens: 3, total_tokens: 23 }); };
+  const r = await S.executarLaco({ chamar, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(chamadas.length, 2);
+  assert.equal(chamadas[1].opcoes, undefined, 'sem evitar');
+  assert.deepEqual(chamadas[1].msgs.slice(-2), [{ role: 'assistant', content: 'Agora vou atualizar o preload.js.' }, { role: 'user', content: S.AVISO_DE_ACAO_ANUNCIADA }]);
+  assert.match(S.AVISO_DE_ACAO_ANUNCIADA, /ENCERRA a sua vez/);
+  assert.equal(r.norm.tipo, 'tool_calls'); assert.equal(r.norm.texto, 'Agora vou atualizar o preload.js.');
+  assert.equal(r.norm.calls[0].function.name, 'Write');
+  assert.deepEqual(r.usageReal, { prompt_tokens: 30, completion_tokens: 5, total_tokens: 35 });
+  assert.equal(r.diagnostico.cutucada, true); assert.equal(r.diagnostico.cutucadaFuncionou, true);
+});
+
+await test('cutucada: texto de novo devolve sem laço (uma cutucada só), preferindo o novo texto', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  let k = 0;
+  const r = await S.executarLaco({ chamar: async () => { k += 1; return respTexto(k === 1 ? 'Vou criar o arquivo.' : 'Vou editar o arquivo agora.'); }, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(k, 2); assert.equal(r.norm.tipo, 'texto'); assert.equal(r.norm.texto, 'Vou editar o arquivo agora.');
+  assert.equal(r.diagnostico.cutucada, true); assert.equal(r.diagnostico.cutucadaFuncionou, false);
+  k = 0;
+  const r2 = await S.executarLaco({ chamar: async () => { k += 1; return respTexto(k === 1 ? 'Vou criar o arquivo.' : ''); }, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
+  assert.equal(k, 2); assert.equal(r2.norm.texto, 'Vou criar o arquivo.');
+});
+
+await test('cutucada: conclusão, pergunta e chat sem ferramentas do app não cutucam', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  for (const [texto, tools] of [['Pronto! Terminei a fase 1 e testei tudo.', toolsW], ['Qual arquivo? Vou criar assim que você disser.', toolsW], ['Vou criar o arquivo agora.', []]]) {
+    let k = 0;
+    const r = await S.executarLaco({ chamar: async () => { k += 1; return respTexto(texto); }, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: tools, nomesApp: new Set(tools.map((t) => t.function.name)), toolsServidor: [], executar: async () => ({}) });
+    assert.equal(k, 1, texto); assert.equal(r.norm.texto, texto); assert.equal(r.diagnostico.cutucada, undefined);
+  }
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
