@@ -775,8 +775,32 @@ section('[E] o processo de verdade (src/laboratorio-worker.js), com ACL real do 
     ], 'só o que o worker precisa');
     assert.ok(!importacoes.some((i) => /dotenv|config\.js|database|audit|logger|clienteWorker|ferramentas/.test(i)), importacoes.join('\n'));
     assert.ok(!arquivos.some((a) => /\.env/.test(a)));
+    // o script de ativação copia EXATAMENTE esse fechamento para C:\YuiLab\worker\app: faltar um módulo = worker que não sobe
+    const ativar = fs.readFileSync(path.join(repoRoot, 'scripts', 'laboratorio', 'ativar-worker.ps1'), 'utf8');
+    const bloco = ativar.match(/\$ARQUIVOS_DO_WORKER\s*=\s*@\(([\s\S]*?)\)/);
+    assert.ok(bloco, 'achei a lista $ARQUIVOS_DO_WORKER no ativar-worker.ps1');
+    const copiados = [...bloco[1].matchAll(/'([^']+)'/g)].map((m) => m[1].split('\\').join('/')).sort();
+    assert.deepEqual(copiados, arquivos, 'o ativar-worker.ps1 copia o fechamento inteiro dos imports do worker, nem mais nem menos');
     const entrada = fs.readFileSync(path.join(repoRoot, 'src', 'laboratorio-worker.js'), 'utf8');
     assert.ok(!/process\.env\.(DISCORD|AI_|YUI_(?!LAB_WORKER_CONFIG))/.test(entrada) && !/\.env['"]/.test(entrada));
+  });
+
+  await test('[E] a cópia que o ativar-worker.ps1 monta em worker\\app sobe sozinha (todos os imports resolvem fora do repositório)', () => {
+    const ativar = fs.readFileSync(path.join(repoRoot, 'scripts', 'laboratorio', 'ativar-worker.ps1'), 'utf8');
+    const bloco = ativar.match(/\$ARQUIVOS_DO_WORKER\s*=\s*@\(([\s\S]*?)\)/);
+    const lista = [...bloco[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    const app = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-worker-app-'));
+    try {
+      for (const rel of lista) {
+        const destino = path.join(app, ...rel.split('\\'));
+        fs.mkdirSync(path.dirname(destino), { recursive: true });
+        fs.copyFileSync(path.join(repoRoot, ...rel.split('\\')), destino);
+      }
+      fs.writeFileSync(path.join(app, 'package.json'), '{ "type": "module" }'); // o mesmo que o script grava
+      const r = spawnSync(process.execPath, [path.join(app, 'src', 'laboratorio-worker.js')], { cwd: app, encoding: 'utf8', windowsHide: true, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } });
+      assert.doesNotMatch(r.stderr, /ERR_MODULE_NOT_FOUND|Cannot find module/, r.stderr);
+      assert.equal(r.status, 1); assert.match(r.stderr, /Diga o arquivo de configuração/, 'chegou até a leitura da configuração: os módulos todos carregaram');
+    } finally { fs.rmSync(app, { recursive: true, force: true }); }
   });
 
   await test('[E] sem arquivo de configuração o processo não sobe (código 1, mensagem clara); com configuração inválida também', () => {

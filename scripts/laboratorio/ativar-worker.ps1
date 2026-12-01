@@ -16,14 +16,14 @@
   O que o -Aplicar faz, em ordem:
     1. conta local YuiLab (usuário padrão, fora de Administradores, senha aleatória descartada: a tarefa usa S4U e não precisa dela);
     2. pastas em C:\YuiLab com as ACLs da tabela (DACL protegida em todas);
-    3. o código do worker (8 arquivos) copiado para C:\YuiLab\worker\app (somente leitura para a YuiLab: ela não consegue trocá-lo) e o git portátil
+    3. o código do worker (os 10 arquivos do fechamento dos imports) copiado para C:\YuiLab\worker\app (somente leitura para a YuiLab: ela não consegue trocá-lo) e o git portátil
        (git.exe + 4 DLLs) copiado para C:\YuiLab\ferramentas\git\mingw64\bin, com o manifesto de SHA-256;
     4. o segredo da fila (32 bytes aleatórios em C:\YuiLab\worker\canal) e o config.json;
     5. regras do Firewall do Windows que bloqueiam a conta YuiLab (entrada e saída): o worker não precisa de rede;
     6. a tarefa YuiLabWorker (S4U, nível Limitado, reinício automático, começa com o Windows);
     7. as chaves YUI_LAB=ativo, YUI_LAB_MODO=worker, YUI_LAB_RAIZ e YUI_LAB_WORKER_CONFIG no .env da Yui (com cópia de segurança do .env).
   Depois: reiniciar a Yui para ler o .env e rodar scripts\laboratorio\testar-isolamento-worker.ps1 -Executar.
-  Para atualizar o código do worker depois de um deploy (os 8 arquivos copiados), rode de novo com -Aplicar (idempotente: não recria a conta nem troca o segredo).
+  Para atualizar o código do worker depois de um deploy (os arquivos copiados), rode de novo com -Aplicar (idempotente: não recria a conta nem troca o segredo).
 
 .PARAMETER RenovarSegredo
   Gera um segredo novo para a fila (o padrão é manter o que já existe).
@@ -60,9 +60,10 @@ $GIT_ESPERADO = @{
 $ARQUIVOS_DO_WORKER = @(
   'src\laboratorio-worker.js',
   'src\core\laboratorio\acl.js', 'src\core\laboratorio\exclusoes.js', 'src\core\laboratorio\fila.js', 'src\core\laboratorio\gitTravado.js',
-  'src\core\laboratorio\servico.js', 'src\core\laboratorio\worker.js',
+  'src\core\laboratorio\modo.js', 'src\core\laboratorio\servico.js', 'src\core\laboratorio\worker.js', 'src\core\laboratorio\workerConfig.js',
   'src\core\desktop\segredos.js'
 )
+# (é o fechamento EXATO dos imports de src\laboratorio-worker.js: tests\test-laboratorio-worker-seguranca.js confere a lista contra o código)
 $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
 $pastaProjetos = Join-Path $Raiz 'projetos'
 $pastaFerramentas = Join-Path $Raiz 'ferramentas'
@@ -195,7 +196,7 @@ if (-not $modoAplicar) {
 
 # ───────── 3. o código do worker e o git portátil ─────────
 $manifesto = [ordered]@{}
-Passo 'Código do worker (8 arquivos) em worker\app e git portátil em ferramentas\git, com o manifesto de SHA-256' {
+Passo 'Código do worker (10 arquivos) em worker\app e git portátil em ferramentas\git, com o manifesto de SHA-256' {
   foreach ($rel in $ARQUIVOS_DO_WORKER) {
     $origem = Join-Path $Yui $rel
     if (-not (Test-Path -LiteralPath $origem)) { throw ('Não achei ' + $origem) }

@@ -32,7 +32,7 @@ YuiBot (SISTEMA, como hoje)            YuiLab Worker (conta YuiLab, usuário pad
 - Tarefa agendada `YuiLabWorker`: na inicialização do Windows, logon **S4U** (roda sem a pessoa logada e sem
   credencial de rede), nível "Limitado", reinício automático se cair, executando
   `node --max-old-space-size=96 C:\YuiLab\worker\app\src\laboratorio-worker.js --config C:\YuiLab\worker\config.json`.
-  O código do worker (8 arquivos) é **copiado** pelo script de ativação para `C:\YuiLab\worker\app`, somente leitura
+  O código do worker (os 10 arquivos do fechamento dos imports, conferidos por teste) é **copiado** pelo script de ativação para `C:\YuiLab\worker\app`, somente leitura
   para a YuiLab: ela não precisa ler `C:\Yui` e não consegue trocar o próprio código.
 - Regras do Firewall do Windows (entrada e saída) bloqueiam a conta YuiLab: o worker não precisa de rede. Sem isso o S4U
   sozinho **não** impediria uma conexão TCP.
