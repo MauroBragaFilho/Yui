@@ -552,6 +552,18 @@ const FAMILIA_PARA_TOOL = {
 /**
  * Cria o autorizador. Tudo injetável (os testes usam dublês). `autorizar(ctx, corpo)` nunca lança: erro vira deny.
  */
+/** Para a família 'navegador': a ação e SÓ o hostname (minúsculo) do navigate; nunca caminho, query nem fragmento. Outras famílias: nada. */
+export function camposDoNavegador(c) {
+  try {
+    if (ferramentaDoRegistro(String(c?.ferramenta ?? '')) !== 'navegador') return {};
+    const p = c.parametros && typeof c.parametros === 'object' && !Array.isArray(c.parametros) ? c.parametros : {};
+    const acao = typeof p.action === 'string' ? p.action.trim().toLowerCase().slice(0, 40) : null;
+    let dominio = null;
+    if (acao === 'navigate' && typeof p.url === 'string' && p.url.trim()) { try { dominio = new URL(p.url.trim()).hostname.toLowerCase().slice(0, 253) || null; } catch { dominio = null; } }
+    return { navegadorAcao: acao || null, navegadorDominio: dominio };
+  } catch { return {}; }
+}
+
 export function criarAutorizadorDesktop({ env = process.env, registro = null, raiz = process.cwd(), gravar = null, agora = () => Date.now(), aprovacoes = null } = {}) {
   const aprov = () => aprovacoes ?? aprovacoesDoDesktop();
   let gravador = gravar;
@@ -694,7 +706,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       ts: new Date(inicio).toISOString(), politica: POLITICA_DO_DESKTOP, principalHash: hashCurto(ctx?.userId), papel: ctx?.role ?? null,
       sessaoHash: hashCurto(c.sessao), ferramenta: String(c.ferramenta ?? '').slice(0, 80), toolId: r.toolId ?? null, riskClass: r.riskClass ?? null,
       mcpServidor: servidorMcpDoCorpo(c), paramsHash: c.parametros ? hashDosParametros(c.parametros) : null, cwdHash: hashCurto(c.cwd), decisao: r.decisao, motivo: r.motivo,
-      aprovacaoId: r.aprovacaoId ?? null, ...(r.erro ? { erro: r.erro } : {}), ms: agora() - inicio,
+      aprovacaoId: r.aprovacaoId ?? null, ...(r.erro ? { erro: r.erro } : {}), ...camposDoNavegador(c), ms: agora() - inicio,
     });
     return { decisao: r.decisao, motivo: r.motivo, ...(r.aprovacaoId ? { aprovacaoId: r.aprovacaoId } : {}), politica: POLITICA_DO_DESKTOP };
   }

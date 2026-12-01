@@ -19,6 +19,7 @@ import * as memoriaPadrao from '../memory/store.js';
 import { buildMemoryBlock, captureFromUserText, isMemoryEnabled } from '../discordAdapter.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
 import { audit } from '../audit.js';
+import { logger } from '../../utils/logger.js';
 import { isRawToolLeak } from '../ai/searchIntent.js';
 import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
@@ -216,6 +217,8 @@ export function ultimaFalaDoUsuario(messages) {
   return null;
 }
 
+/** Aviso curto no log quando a rota devolve 503/504 (só o modo e o código do erro; nunca conteúdo da conversa). */
+const avisarFalhaDaIA = (modo, esgotou, err) => { try { logger.warn(`[Desktop] ${modo}: respondeu ${esgotou ? 504 : 503} (${String(err?.code || err?.name || 'erro').slice(0, 120)})`); } catch { /* o log nunca muda a resposta */ } };
 const ehTempoEsgotado = (err) => err?.code === 'TEMPO_ESGOTADO' || ['ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT', 'ABORT_ERR'].includes(String(err?.code ?? '').toUpperCase()) || ['TimeoutError', 'AbortError'].includes(err?.name);
 
 function pedacosDoTexto(texto, tamanho = 600) {
@@ -517,6 +520,7 @@ async function conversar(ctx, req, res, d) {
       resposta = String(turno.text).trim();
     } else {
       const esgotou = ehTempoEsgotado(err);
+      avisarFalhaDaIA('chat', esgotou, err);
       auditar('desktop.chat', ctx, { chars: fala.length, stream, ...extraDeAuditoria, resultado: esgotou ? 'tempo-esgotado' : 'inteligencia-indisponivel' });
       return esgotou
         ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')
@@ -601,6 +605,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
       fechado = String(err.mensagemCurta ?? '');
     } else {
       const esgotou = ehTempoEsgotado(err);
+      avisarFalhaDaIA('agente', esgotou, err);
       auditar('desktop.chat', ctx, { ...base, resultado: esgotou ? 'tempo-esgotado' : 'inteligencia-indisponivel' });
       return esgotou
         ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')

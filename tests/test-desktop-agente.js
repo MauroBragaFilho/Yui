@@ -387,13 +387,29 @@ await test('chamarModeloComFerramentas: perfil geral vai pelo OmniRoute com tool
   await assert.rejects(A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env: {}, gateway: { hasTargets: () => false } }), (e) => e instanceof A.SemRotaDeIA);
 });
 
-await test('lista de modelos com reserva (YUI_DESKTOP_AGENTE_MODELO separado por vírgula): o primeiro tenta até 45 s; erro ou resposta vazia passa ao próximo com o resto do prazo', async () => {
+await test('cada modelo da lista que falha deixa um aviso no log (modelo, ms, código), SEM prompt, mensagens, argumentos nem chave', async () => {
+  const { logger } = await import('../src/utils/logger.js');
+  const avisos = []; const original = logger.warn;
+  logger.warn = (m) => { avisos.push(String(m)); };
+  try {
+    const env = { YUI_DESKTOP_AGENTE_MODELO: 'omniroute/a/um,omniroute/b/dois' };
+    const erro = (code) => Object.assign(new Error('SEGREDO-NA-MENSAGEM-DO-ERRO'), { code });
+    const gw = { hasTargets: () => true, chat: async (req) => { throw erro(req.model.endsWith('um') ? 'TEMPO_ESGOTADO' : 'HTTP_502'); } };
+    await assert.rejects(A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'CONTEUDO-SECRETO-DA-CONVERSA sk-CHAVE123' }], tools: A.validarFerramentas(FERR).tools, ctx: CTX, env: { ...env, OMNIROUTE_API_KEY: 'sk-CHAVE123' }, gateway: gw }));
+    assert.equal(avisos.length, 2);
+    assert.match(avisos[0], /^\[Desktop\] agente: modelo omniroute\/a\/um falhou em \d+ ms \(TEMPO_ESGOTADO\)$/);
+    assert.match(avisos[1], /^\[Desktop\] agente: modelo omniroute\/b\/dois falhou em \d+ ms \(HTTP_502\)$/);
+    for (const a of avisos) assert.ok(!/SECRETO|CHAVE|SEGREDO|tools|messages/.test(a), 'sem conteúdo: ' + a);
+  } finally { logger.warn = original; }
+});
+
+await test('lista de modelos com reserva (YUI_DESKTOP_AGENTE_MODELO separado por vírgula): o primeiro tenta até 30 s; erro ou resposta vazia passa ao próximo com o resto do prazo', async () => {
   assert.deepEqual(A.modelosDoAgente({ YUI_DESKTOP_AGENTE_MODELO: ' omniroute/agnes/agnes-2.5-flash , omniroute/auto/best-chat ,, ' }), ['omniroute/agnes/agnes-2.5-flash', 'omniroute/auto/best-chat']);
   assert.deepEqual(A.modelosDoAgente({}), ['auto']);
   assert.deepEqual(A.modelosDoAgente({ AI_MODEL: 'smart' }), ['smart']);
   assert.equal(A.modelosDoAgente({ YUI_DESKTOP_AGENTE_MODELO: 'a,b,c,d,e,f' }).length, 4, 'no máximo 4');
   const t = 1_000_000;
-  assert.deepEqual(A.prazosDaTentativa(t + 110_000, { ultimo: false, agora: t }), { attemptTimeoutMs: 45_000, deadlineMs: 45_000 });
+  assert.deepEqual(A.prazosDaTentativa(t + 110_000, { ultimo: false, agora: t }), { attemptTimeoutMs: 30_000, deadlineMs: 30_000 });
   assert.deepEqual(A.prazosDaTentativa(t + 50_000, { ultimo: false, agora: t }), { attemptTimeoutMs: 23_000, deadlineMs: 23_000 }, 'deixa ao menos 25 s para a reserva');
   assert.deepEqual(A.prazosDaTentativa(t + 110_000, { ultimo: true, agora: t }), { attemptTimeoutMs: 100_000, deadlineMs: 100_000 });
   const env = { YUI_DESKTOP_AGENTE_MODELO: 'omniroute/agnes/agnes-2.5-flash,omniroute/auto/best-chat' };
@@ -403,8 +419,8 @@ await test('lista de modelos com reserva (YUI_DESKTOP_AGENTE_MODELO separado por
   const r = await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'x' }], tools: A.validarFerramentas(FERR).tools, ctx: CTX, env, gateway: falhaNoPrimeiro, deadlineAt: Date.now() + 108_000 });
   assert.equal(r.message.content, 'ok'); assert.equal(r.via, 'gateway:omniroute:2');
   assert.deepEqual(pedidos.map((p) => p.req.model), ['omniroute/agnes/agnes-2.5-flash', 'omniroute/auto/best-chat']);
-  assert.ok(pedidos[0].opts.attemptTimeoutMs <= 45_000, 'o primeiro espera no máximo 45 s');
-  assert.ok(pedidos[1].opts.attemptTimeoutMs > 45_000, 'a reserva usa o resto do prazo');
+  assert.ok(pedidos[0].opts.attemptTimeoutMs <= 30_000, 'o primeiro espera no máximo 30 s');
+  assert.ok(pedidos[1].opts.attemptTimeoutMs > 30_000, 'a reserva usa o resto do prazo');
   // resposta vazia também passa ao próximo; o primeiro que responde encerra
   pedidos.length = 0;
   const vazioNoPrimeiro = { hasTargets: () => true, chat: async (req) => { pedidos.push({ req }); return req.model.includes('agnes') ? { choices: [{}] } : { choices: [{ message: { role: 'assistant', content: 'reserva' } }] }; } };

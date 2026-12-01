@@ -878,6 +878,25 @@ await test('navegador: cada ação (navigate/snapshot/screenshot/console = allow
   assert.match((await sn.pedir(chamada(NAV, { action: 'evaluate', expression: '1' }))).json.motivo, /JavaScript/);
 });
 
+await test('navegador: o registro (desktop.jsonl) leva navegadorAcao e só o hostname em minúsculas (nunca caminho, query nem fragmento), também nas negadas', async () => {
+  const antes = linhas.length;
+  await sn.pedir(chamada(NAV, { action: 'navigate', url: 'https://WWW.Example.COM/privado/caminho?token=SEGREDO123&q=x#frag' }));
+  await sn.pedir(chamada(NAV, { action: 'snapshot' }));
+  await sn.pedir(chamada(NAV, { action: 'navigate', url: 'http://localhost:3000/admin?senha=SEGREDO123' }));
+  await sn.pedir(chamada(NAV, { action: 'navigate', url: 'não é url' }));
+  await sn.pedir(chamada('Read', { file_path: PROJETO + '\a.txt' }));
+  const novas = linhas.slice(antes);
+  assert.equal(novas.length, 5);
+  assert.deepEqual([novas[0].navegadorAcao, novas[0].navegadorDominio], ['navigate', 'www.example.com']);
+  assert.equal(novas[0].decisao, 'allow');
+  assert.deepEqual([novas[1].navegadorAcao, novas[1].navegadorDominio], ['snapshot', null]);
+  assert.deepEqual([novas[2].navegadorAcao, novas[2].navegadorDominio, novas[2].decisao], ['navigate', 'localhost', 'deny']);
+  assert.deepEqual([novas[3].navegadorAcao, novas[3].navegadorDominio, novas[3].decisao], ['navigate', null, 'deny']);
+  assert.ok(!('navegadorAcao' in novas[4]) && !('navegadorDominio' in novas[4]), 'outras famílias não ganham os campos');
+  const bruto = JSON.stringify(novas);
+  for (const proibido of ['SEGREDO123', 'privado', 'caminho', 'token=', 'frag', 'admin', 'q=x']) assert.ok(!bruto.includes(proibido), 'o registro não pode ter: ' + proibido);
+});
+
 await test('navegador: navigate com endereço ruim = deny (local, rede interna, Gmail, esquema, credencial); url+path e nenhum dos dois = deny', async () => {
   for (const url of ['http://localhost:3939/', 'http://127.0.0.1:8090/', 'http://2130706433/', 'http://[::1]/', 'http://192.168.15.12/', 'https://notebook-yui.tail1.ts.net/', 'https://mail.google.com/', 'file:///C:/x.txt', 'javascript:alert(1)', 'https://a:b@example.com/']) {
     const r = await sn.pedir(chamada(NAV, { action: 'navigate', url }));
