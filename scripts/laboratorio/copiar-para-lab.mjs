@@ -101,6 +101,13 @@ function pastaDoCaminhoELink(origem, rel) {
   }
   return false;
 }
+/** O caminho da listagem tenta sair da raiz do projeto? ("..", absoluto, unidade "C:", UNC; com "/" ou "\\"). */
+export function caminhoEscapaDoProjeto(rel) {
+  const t = String(rel ?? '');
+  if (!t || t.includes('\0')) return true;
+  if (t.split(/[\\/]+/).includes('..')) return true;
+  return path.posix.isAbsolute(t) || path.win32.isAbsolute(t) || /^[a-zA-Z]:/.test(t) || t.startsWith('//');
+}
 const somar = (obj, k) => { obj[k] = (obj[k] ?? 0) + 1; };
 
 /**
@@ -109,7 +116,7 @@ const somar = (obj, k) => { obj[k] = (obj[k] ?? 0) + 1; };
  * @param {string} destinoRaiz
  * @param {{ agora?: Date }} [o]
  */
-export function copiarProjeto(projeto, destinoRaiz, { agora = new Date() } = {}) {
+export function copiarProjeto(projeto, destinoRaiz, { agora = new Date(), listarArquivos = listarArquivosDoProjeto } = {}) {
   const { nome, caminho: origem } = projeto;
   if (!NOME_VALIDO.test(nome)) throw new Error('nome de projeto inválido');
   if (!fs.existsSync(origem) || !fs.statSync(origem).isDirectory()) throw new Error(`pasta do projeto não existe: ${nome}`);
@@ -118,7 +125,7 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date() } = {})
   if (dentro(origem, destino) || origem === destino) throw new Error('o destino não pode ficar dentro do projeto de origem');
   const daYui = projeto.tipo === 'yui';
 
-  const arquivos = listarArquivosDoProjeto(origem);
+  const arquivos = listarArquivos(origem);
   const realOrigem = fs.realpathSync.native(origem); // uma vez só
   fs.rmSync(destino, { recursive: true, force: true });
   fs.mkdirSync(destino, { recursive: true });
@@ -129,7 +136,10 @@ export function copiarProjeto(projeto, destinoRaiz, { agora = new Date() } = {})
   const copiados = [];
   for (const bruto of arquivos) {
     const rel = normalizar(bruto);
-    if (!rel || rel.split('/').includes('..') || path.isAbsolute(rel)) continue; // nunca escapa da raiz do projeto
+    if (!rel) continue;
+    if (caminhoEscapaDoProjeto(String(bruto)) || caminhoEscapaDoProjeto(rel)) { // nunca escapa da raiz do projeto: "..", absoluto ou unidade
+      somar(porRegra, 'fora-do-projeto'); foraPorRegra.push({ arquivo: String(bruto).slice(0, 200), motivo: 'fora-do-projeto' }); continue;
+    }
     const motivoNome = motivoPorCaminho(rel, { daYui });
     if (motivoNome) { somar(porRegra, motivoNome); foraPorRegra.push({ arquivo: rel, motivo: motivoNome }); continue; }
     const completo = path.join(origem, ...rel.split('/'));
