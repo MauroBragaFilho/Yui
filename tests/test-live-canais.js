@@ -62,7 +62,12 @@ function montar({ ligado = true, entradaAuto = undefined, comOrcamento = true } 
   const s = criarServicoLiveAmigos({ env, store, ehDono, agora, logger: quiet, orcamento, publicarCanais: async (c) => { publicadas.push([...c]); return true; } });
   return { s, dir, env, orcamento, publicadas, arquivo: path.join(dir, NOME_CANAIS) };
 }
-const dono = (m, texto, canal = 'dm') => m.s.comando({ userId: OWNER, texto, canal });
+// registrar vale com a entrada automática em observar/ligado (desde 01/12/2026 não depende mais de YUI_LIVE_AMIGOS); com a chave desligada ela vale só durante a frase de registro
+const dono = async (m, texto, canal = 'dm') => {
+  const abre = /^registra /.test(texto) && !m.env.YUI_LIVE_ENTRADA_AUTO && !m.fechado;
+  if (abre) m.env.YUI_LIVE_ENTRADA_AUTO = 'observar';
+  try { return await m.s.comando({ userId: OWNER, texto, canal }); } finally { if (abre) delete m.env.YUI_LIVE_ENTRADA_AUTO; }
+};
 const lerArquivo = (m) => (fs.existsSync(m.arquivo) ? JSON.parse(fs.readFileSync(m.arquivo, 'utf8')) : null);
 async function registrar(m, canal = CANAL) {
   const r = await dono(m, REGISTRA(canal));
@@ -157,13 +162,15 @@ try {
     }
     assert.equal(fs.existsSync(m.arquivo), false);
   });
-  await test('com YUI_LIVE_AMIGOS desligado não registra canal novo; listar, mostrar, revogar e apagar continuam valendo', async () => {
+  await test('com YUI_LIVE_ENTRADA_AUTO desligada não registra canal novo; listar, mostrar, revogar e apagar continuam valendo; sem YUI_LIVE_AMIGOS mas com a entrada automática, REGISTRA', async () => {
     const aberto = montar();
     const codigo = await registrar(aberto);
-    const m = { ...montar({ ligado: false }) };
+    const m = { ...montar({ ligado: false }), fechado: true };
     const r = await dono(m, REGISTRA());
-    assert.match(r.texto, /desligada \(YUI_LIVE_AMIGOS\)/);
+    assert.match(r.texto, /desligada \(YUI_LIVE_ENTRADA_AUTO\)/);
     assert.equal(fs.existsSync(m.arquivo), false);
+    const solto = montar({ ligado: false, entradaAuto: 'observar' });
+    assert.match((await dono(solto, REGISTRA())).texto, /^Registrei o canal /, 'o vínculo (YUI_LIVE_AMIGOS) não é mais exigido');
     // um arquivo que já existia (de quando estava ligado) ainda pode ser listado e revogado com a chave desligada
     fs.copyFileSync(aberto.arquivo, m.arquivo);
     assert.match((await dono(m, 'lista os canais da live')).texto, new RegExp(codigo));
@@ -323,7 +330,7 @@ try {
 
   console.log('Pela conversa (DM e app) e pela API do painel: as mesmas operações');
   await test('Porta A (DM): o dono tem a resposta do registro; outra pessoa NÃO é tratada (a mensagem segue o fluxo normal)', async () => {
-    const m = montar();
+    const m = montar({ entradaAuto: 'observar' });
     const enviadas = [];
     const msg = (autor, content) => ({ guildId: null, author: { id: autor, bot: false }, content, attachments: { size: 0 }, reference: null, id: '1', channelId: '2', channel: { send: async (x) => { enviadas.push(x.content); return { id: '9', channelId: '2' }; } } });
     assert.equal(await portaA(msg(OWNER, REGISTRA()), null, { porta: m.s, ehDono }), true);
@@ -333,7 +340,7 @@ try {
     assert.equal(lerArquivo(m).canais.length, 1);
   });
   await test('app: a pré-rota entrega a frase ao serviço (mesma resposta) e NUNCA cai na IA; sem o serviço, frase fixa', async () => {
-    const m = montar();
+    const m = montar({ entradaAuto: 'observar' });
     definirServicoLiveAmigos(m.s);
     const ctx = { userId: OWNER, role: 'OWNER', memoryScope: 'personal', platform: 'api' };
     const r = await preRotaDoApp({ ctx, message: REGISTRA(CANAL2), histories: new Map() }, { env: { ...process.env }, logger: quiet });
@@ -355,7 +362,9 @@ try {
     const ctx = { role: 'OWNER', userId: OWNER, platform: 'api' };
     const membro = { role: 'MEMBER', userId: OUTRO, platform: 'api' };
     const antes = process.env.YUI_LIVE_AMIGOS;
+    const antesAuto = process.env.YUI_LIVE_ENTRADA_AUTO;
     process.env.YUI_LIVE_AMIGOS = 'true';
+    process.env.YUI_LIVE_ENTRADA_AUTO = 'observar';
     try {
       assert.deepEqual(await admin.canaisDaLive(ctx), { politicaVigente: '1.1', canais: [] });
       await assert.rejects(admin.canaisDaLive(membro), (e) => e instanceof AdminError && [401, 403].includes(e.status));
@@ -383,9 +392,12 @@ try {
       // o bot separado não serve esta rota
       await assert.rejects(createAdmin({ processo: 'bot', deps: { integrationData: async () => ({}) } }).canaisDaLive(ctx), (e) => e.status === 503);
       process.env.YUI_LIVE_AMIGOS = 'false';
-      await assert.rejects(admin.registrarCanalDaLive(ctx, { canalId: CANAL2, responsavel: 'Ana', politicaVersao: '1.1', autorizacao: true }), (e) => e.status === 409);
+      assert.equal((await admin.registrarCanalDaLive(ctx, { canalId: CANAL2, responsavel: 'Ana', politicaVersao: '1.1', autorizacao: true })).ok, true, 'sem o vínculo, com a entrada automática, registra');
+      process.env.YUI_LIVE_ENTRADA_AUTO = 'off';
+      await assert.rejects(admin.registrarCanalDaLive(ctx, { canalId: CANAL, responsavel: 'Ana', politicaVersao: '1.1', autorizacao: true }), (e) => e.status === 409);
     } finally {
       if (antes === undefined) delete process.env.YUI_LIVE_AMIGOS; else process.env.YUI_LIVE_AMIGOS = antes;
+      if (antesAuto === undefined) delete process.env.YUI_LIVE_ENTRADA_AUTO; else process.env.YUI_LIVE_ENTRADA_AUTO = antesAuto;
       definirServicoLiveAmigos(null);
     }
   });
@@ -418,7 +430,7 @@ try {
   await test('chave desligada (padrão) ou valor desconhecido: os canais do avisador são os dos vínculos, como hoje; o registro NÃO entra', async () => {
     for (const valor of [undefined, 'off', 'talvez', 'true', '']) {
       const m = montarComVinculo(valor);
-      await registrar(m);
+      assert.equal(m.s.registroDeCanais().registrar({ canalId: CANAL, responsavel: 'Ana Souza', politicaVersao: '1.1', autorizacao: true }).ok, true); // direto no registro (a frase do dono exige a chave)
       assert.deepEqual(m.s.canaisParaOAvisador(), [CANAL3], `YUI_LIVE_ENTRADA_AUTO=${String(valor)}`);
       assert.equal(modoDaEntradaAuto(m.env), 'off');
     }
@@ -434,11 +446,15 @@ try {
       assert.ok(!m.s.canaisParaOAvisador().includes(CANAL3), 'o vínculo do Discord não entra');
     }
   });
-  await test('sem YUI_LIVE_AMIGOS=true a chave vale off mesmo "ligado" (e a lista fica vazia)', async () => {
+  await test('sem YUI_LIVE_AMIGOS=true a chave vale mesmo assim (desde 01/12/2026): a lista do avisador é a do registro', async () => {
     const m = montar({ ligado: false, entradaAuto: 'ligado' });
-    assert.equal(modoDaEntradaAuto(m.env), 'off');
+    assert.equal(modoDaEntradaAuto(m.env), 'ligado');
     assert.equal(modoPedidoDaEntradaAuto(m.env), 'ligado');
     assert.deepEqual(m.s.canaisParaOAvisador(), []);
+    await registrar(m);
+    assert.deepEqual(m.s.canaisParaOAvisador(), [CANAL]);
+    const fora = montar({ ligado: false });
+    assert.deepEqual(fora.s.canaisParaOAvisador(), [], 'sem nenhuma das duas chaves, nada');
   });
   await test('a lista chega ao avisador na hora: registrar, revogar e apagar mudam o que foi publicado', async () => {
     const m = montar({ entradaAuto: 'observar' });
@@ -489,7 +505,8 @@ try {
     try {
       const evento = { type: 'live_started', amigo: true, channelId: CANAL, videoId: VIDEO, activeLiveChatId: CHAT, title: 'TÍTULO SECRETO', channelName: 'NOME DO CANAL' };
       assert.equal(await relatarLiveEvento({ ...evento, amigo: false }, m.env), false);
-      assert.equal(await relatarLiveEvento(evento, { ...m.env, YUI_LIVE_AMIGOS: 'false' }), false);
+      assert.equal(await relatarLiveEvento(evento, { ...m.env, YUI_LIVE_AMIGOS: 'false', YUI_LIVE_ENTRADA_AUTO: 'off' }), false);
+      assert.equal(await relatarLiveEvento(evento, { ...m.env, YUI_LIVE_AMIGOS: 'false' }), true, 'só com a entrada automática (sem o vínculo) o evento segue');
       assert.equal(await relatarLiveEvento(evento, m.env), true);
       assert.deepEqual(Object.keys(recebidos[0]).sort(), ['canalId', 'chatId', 'emMs', 'tipo', 'videoId']);
       assert.ok(!JSON.stringify(recebidos).includes('SECRETO'));

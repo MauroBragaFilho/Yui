@@ -17,7 +17,7 @@ import { RE_CODIGO } from './frases.js';
 import { aplicarMudancas, PERFIL_PADRAO, perfilValido, resumoDoPerfil } from './perfil.js';
 import { RE_CANAL_ID } from './canaisInternos.js';
 import { alvoDoCanal, reconhecerFraseDeCanal } from './canaisFrases.js';
-import { liveAmigosGeralLigado } from './modo.js';
+import { modoDaEntradaAuto } from './modo.js';
 
 export const NOME_CANAIS = 'canais-live-autorizados.json';
 /** A versão da política de privacidade da live que vale AGORA para o aceite do dono do canal (a v1.1 é a da entrada automática por moderação). Subiu: os registros antigos deixam de valer até serem refeitos. */
@@ -47,7 +47,7 @@ export const canalAbreviado = (canalId) => (RE_CANAL_ID.test(String(canalId)) ? 
 
 export const TEXTOS_CANAIS = Object.freeze({
   'nao-e-o-dono': 'Só o dono da Yui pode fazer isso.',
-  desligado: 'A Yui na live dos amigos está desligada (YUI_LIVE_AMIGOS): não registro canais novos agora. Listar, mostrar, revogar e apagar continuam valendo.',
+  desligado: 'A entrada automática na live dos amigos está desligada (YUI_LIVE_ENTRADA_AUTO): não registro canais novos agora. Listar, mostrar, revogar e apagar continuam valendo.',
   'formato-invalido': 'Não entendi. Use: "registra o canal da live <ID do canal (UC...) ou link youtube.com/channel/...> responsavel <nome curto> politica 1.1 autorizacao sim", "lista os canais da live", "mostra o canal da live <código>", "revoga o canal da live <código>" ou "apaga o canal da live <código> confirmo".',
   'perfil-invalido': 'Não entendi o perfil. Só vale a lista: "puxar assunto (desligado, pouco ou padrao); so responder quando me chamam (sim ou nao); evitar (politica, religiao, spoilers, outros jogos ou nada)". Separe os itens com ponto e vírgula.',
   'sem-confirmacao': 'NÃO registrei: falta a confirmação de que o responsável pelo canal autorizou ("autorizacao sim"). Sem ela eu não registro.',
@@ -278,16 +278,22 @@ export function criarRegistroDeCanais({
      * As frases do dono (DM e app). Só o dono; registrar também pede YUI_LIVE_AMIGOS=true (as outras, que só tiram ou mostram, valem sempre, como o revogar da etapa 1).
      * Devolve { texto } ou null quando o texto não é uma frase deste registro. `sair`/`sairTodas` são entregues ao verificador por `aoSair`.
      */
-    comando({ userId, texto, origem = 'dm', aoSair = null } = {}) {
+    comando({ userId, texto, origem = 'dm', aoSair = null, canalIdResolvido = null } = {}) {
       const frase = reconhecerFraseDeCanal(texto);
       if (!frase) return null;
       const uid = String(userId ?? '');
       if (!ehDono(uid)) return negar(frase.acao, origem, 'nao-e-o-dono');
       if (frase.formatoInvalido) return { texto: frase.perfilInvalido ? TEXTOS_CANAIS['perfil-invalido'] : TEXTOS_CANAIS['formato-invalido'] };
       const alvo = frase.codigo ? { codigo: frase.codigo } : frase.canalId ? { canalId: frase.canalId } : null;
-      if (frase.acao === 'canal_registrar') {
-        if (!liveAmigosGeralLigado(env)) return negar('registrar', origem, 'desligado');
-        const r = api.registrar({ canalId: frase.canalId, responsavel: frase.responsavel, politicaVersao: frase.politicaVersao, autorizacao: frase.autorizacao, perfil: frase.mudancas, origem });
+      if (frase.acao === 'canal_registrar' || frase.acao === 'canal_autorizar') {
+        // Registrar vale com YUI_LIVE_ENTRADA_AUTO em observar/ligado (não depende mais de YUI_LIVE_AMIGOS, que é o vínculo pelo Discord). Nada liga sozinho: o registro só vale com a chave.
+        if (modoDaEntradaAuto(env) === 'off') return negar('registrar', origem, 'desligado');
+        const canalId = frase.canalId ?? (frase.nomeDoCanal ? canalIdResolvido : null);
+        if (!canalId) return { texto: 'Não achei esse canal na lista do monitor de YouTube. Use o ID do canal (UC...).' };
+        if (frase.semConfirmacoes) {
+          return { texto: `Achei o canal ${canalAbreviado(canalId)} no monitor. Para registrar, preciso das confirmações. Repita assim, só dizendo "sim" se o responsável autorizou: registra o canal da live ${frase.nomeDoCanal} responsavel <nome curto> politica ${POLITICA_CANAIS_VERSAO} autorizacao sim` };
+        }
+        const r = api.registrar({ canalId,responsavel: frase.responsavel, politicaVersao: frase.politicaVersao, autorizacao: frase.autorizacao, perfil: frase.mudancas, origem });
         return { texto: r.texto };
       }
       if (frase.acao === 'canal_listar') {

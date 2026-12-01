@@ -40,7 +40,7 @@ export const marcaDeModeradora = (autor, { aceitaDono = false } = {}) => autor?.
  * }} o
  */
 export function criarVerificadorDeModeracao({
-  registro, criarLeitor, minhaConta, orcamento = null, modo = () => modoDaEntradaAuto(process.env), prazoMs = () => prazoDaVerificacaoMs(process.env), agora = Date.now,
+  registro, criarLeitor, minhaConta, orcamento = null, criarResponder = null, modo =() => modoDaEntradaAuto(process.env), prazoMs = () => prazoDaVerificacaoMs(process.env), agora = Date.now,
   agendar = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelar = clearTimeout,
   auditFn = auditPadrao, logger = console, limiteMs = LIMITE_DA_LIVE_MS, pausaVerificandoMs = PAUSA_VERIFICANDO_MS, pausaConfirmadaMs = PAUSA_CONFIRMADA_MS,
 } = {}) {
@@ -69,6 +69,8 @@ export function criarVerificadorDeModeracao({
     s.geracao = -1; // uma leitura em andamento que voltar depois disto é DESCARTADA sem olhar
     if (s.timer !== null) { try { cancelar(s.timer); } catch { /* */ } s.timer = null; }
     fecharLeitor(s);
+    try { s.resp?.parar?.(motivo); } catch { /* */ }
+    s.resp = null;
     try { orcamento?.liberarDoCodigo?.(s.codigo); } catch { /* */ }
     if (sessoes.get(s.codigo) === s) sessoes.delete(s.codigo);
     if (bloqueia) bloquear(s.codigo, s.videoId);
@@ -113,6 +115,7 @@ export function criarVerificadorDeModeracao({
   /** O leitor foi refeito (ou a sessão trocou): a confirmação cai e vale de novo o prazo; o histórico do chat é lido outra vez. */
   function reverificar(s) {
     fecharLeitor(s);
+    try { s.resp?.pausar?.(); } catch { /* */ } // nada novo sai até a marca ser confirmada de novo
     s.pageToken = null;
     s.reconexoes += 1;
     s.confirmada = false;
@@ -187,7 +190,24 @@ export function criarVerificadorDeModeracao({
       olhar(s, m, minha);
       if (s.encerrada) return; // perdeu a marca: o resto do lote é descartado sem olhar
     }
-    const espera = s.confirmada ? pausaConfirmadaMs : pausaVerificandoMs;
+    // E3.5 (só com `ligado`): confirmada a marca, a sessão ganha um respondedor. O lote em que a confirmação apareceu (e o histórico) NUNCA é respondido; só os lotes seguintes.
+    if (typeof criarResponder === 'function') {
+      try {
+        if (s.confirmada && modo() === 'ligado') {
+          if (!s.resp) {
+            s.resp = criarResponder({
+              codigo: s.codigo, canalId: s.canalId, videoId: s.videoId, chatId: s.chatId, minhaConta: minha,
+              perfil: valido.perfil ?? null, responsavel: valido.responsavel ?? '',
+              portao: () => !s.encerrada && s.confirmada === true && modo() === 'ligado' && Boolean(registro().valido(s.codigo)),
+              perder: (motivo) => perder(s, motivo), sair: (motivo) => encerrar(s, motivo, { bloqueia: true }),
+            }) ?? null;
+            void s.resp?.iniciar?.();
+          } else if (!s.resp.ativo) s.resp.retomar();
+          else s.resp.mensagens(Array.isArray(r?.mensagens) ? r.mensagens : []);
+        } else if (s.resp?.ativo) s.resp.pausar();
+      } catch { try { s.resp?.pausar?.(); } catch { /* */ } }
+    }
+    const espera = s.resp?.ativo ? 1000 : s.confirmada ? pausaConfirmadaMs : pausaVerificandoMs;
     return agendarTick(s, Math.max(Number.isFinite(r?.intervaloMs) ? r.intervaloMs : 0, espera));
   }
 

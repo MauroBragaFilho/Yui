@@ -367,6 +367,11 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
     const { youtubeEngine } = await import('../engines/youtube/index.js');
     return youtubeEngine.verificarCanal(String(p?.canalId ?? ''));
   }, { timeoutMs: 25_000 });
+  // A lista dos canais que o monitor de YouTube acompanha (só nome e ID públicos), para o dono registrar um canal da live pelo NOME ("autoriza o canal <nome> na live").
+  channel.handle('liveamigos.canaisDoMonitor', async () => {
+    const { youtubeRepository } = await import('../database/repositories/youtubeRepo.js');
+    return { canais: youtubeRepository.getAllTrackedChannels().slice(0, 200).map((c) => ({ canalId: String(c.youtube_channel_id ?? ''), nome: String(c.channel_name ?? '').slice(0, 80) })) };
+  }, { timeoutMs: 15_000 });
   channel.onState(({ state }) => {
     if (state !== 'open') return;
     logger.info('[Cérebro] Bot ligado ao cérebro: conversa, memória, lembretes e pesquisa pelo canal.');
