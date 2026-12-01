@@ -30,6 +30,7 @@ import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letr
 import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } from './agente.js';
 import { ocultarSegredos, somarOcultos } from './segredos.js';
 import { definicoesDoLaboratorio } from '../laboratorio/ferramentas.js';
+import { definicoesDoGithub } from '../laboratorio/github.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
 export const MAX_VOLTAS_DO_SERVIDOR = 6;
@@ -317,6 +318,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
 
   // o laboratório (cópias dos projetos do dono; só o dono, só com YUI_LAB=ativo): yui_lab_listar, yui_lab_ler, yui_lab_buscar, yui_lab_editar e yui_lab_proposta
   defs.push(...definicoesDoLaboratorio({ env, deps: deps.laboratorioDeps ?? {}, avisarDono: deps.avisarDono ?? (async (texto) => (await aprovacoes()).avisarDono(texto)) }));
+  // o GitHub só de leitura do laboratório (yui_lab_github_issues, _prs e _pr): só o dono, só com YUI_LAB=ativo e o token configurado no app
+  defs.push(...definicoesDoGithub({ env, deps: deps.githubDeps ?? {} }));
   const porNome = new Map(defs.map((d) => [`${PREFIXO_DO_SERVIDOR}${d.id}`, d]));
   const ctxDoMotor = (ctx) => ({ ...ctx, role: 'OWNER' });
 

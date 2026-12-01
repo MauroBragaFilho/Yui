@@ -4,6 +4,7 @@
 //   POST /v1/desktop/midia/comentario             (ouvir e assistir junto: uma fala solta sobre a música ou o vídeo do momento; 204 = nada a dizer; src/core/desktop/midia.js)
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
+//   GET/PUT/DELETE /v1/desktop/lab/github        (o GitHub só de leitura do laboratório: GET { configurado, repositorios, mapa }, PUT { token?, repositorios, mapa? }; o token nunca volta)
 //   GET  /v1/desktop/lab/propostas                GET /v1/desktop/lab/propostas/<id> (com o diff, a origem e o hash)   POST /v1/desktop/lab/propostas/<id>/descartar   POST .../<id>/aplicada { ramo, hash }   (laboratório da Yui: src/core/laboratorio/)
 //   GET  /v1/desktop/conversas?limite=            GET/DELETE /v1/desktop/conversas/<id>   (as conversas por conversa e a compactação: src/core/desktop/conversas.js)
 //
@@ -45,6 +46,10 @@ import {
 import { buildPersonaPrompt } from '../persona.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
+import {
+  visaoDaConfiguracao as visaoDoGithub, lerConfiguracao as lerGithub, gravarConfiguracao as gravarGithub, apagarConfiguracao as apagarGithub, conferirRepositorios, conferirMapa,
+  validarToken as validarTokenDoGithub, TOKEN_VALIDO as TOKEN_GITHUB_VALIDO,
+} from '../laboratorio/github.js';
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
 export const CANAL_DESKTOP = 'desktop:owner';
@@ -196,6 +201,9 @@ function carregarDeps(deps = {}) {
     resumir: deps.resumir ?? null,
     // o laboratório da Yui: o armazenamento das propostas (<DATABASE_DIR>/lab-propostas)
     propostasLab: deps.propostasLab ?? criarPropostas({ env }),
+    // o GitHub só de leitura do laboratório: o fetch (conferir o token com GET /user) e a restrição de permissão do arquivo do token (testes trocam)
+    githubFetch: deps.githubFetch ?? globalThis.fetch,
+    githubRestringir: deps.githubRestringir ?? null,
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -1054,6 +1062,51 @@ async function labRota(ctx, req, res, d, metodo, id, acao) {
   return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
 }
 
+// ───────────────────────── laboratório: GitHub só de leitura (o token é do dono e nunca volta) ─────────────────────────
+
+/**
+ * GET /v1/desktop/lab/github -> { configurado, repositorios, mapa } (NUNCA o token); PUT { token?, repositorios, mapa? } guarda (sem token mantém o atual; o token novo é conferido
+ * com GET /user no GitHub e um 401 é recusado); DELETE apaga tudo. Só o dono pelo aparelho (o despachante já confere). A auditoria leva só a ação e a contagem.
+ */
+async function labGithubRota(ctx, req, res, d, metodo) {
+  if (!labLigado(d.env)) return enviarErro(res, 404, 'lab-desligado', 'O laboratório da Yui está desligado neste servidor.');
+  if (metodo === 'GET') {
+    const v = visaoDoGithub(d.env);
+    auditar('desktop.lab.github', ctx, { acao: 'ler', configurado: v.configurado, repositorios: v.repositorios.length });
+    return enviarJson(res, 200, v);
+  }
+  if (metodo === 'DELETE') {
+    const existia = apagarGithub(d.env);
+    auditar('desktop.lab.github', ctx, { acao: 'apagar', existia });
+    return enviarJson(res, 200, { ok: true, configurado: false, repositorios: [], mapa: {} });
+  }
+  if (metodo !== 'PUT') return enviarErro(res, 405, 'metodo-nao-permitido', 'Use GET, PUT ou DELETE.');
+  const b = await lerCorpo(req, 16 * 1024);
+  let repositorios;
+  let mapa;
+  try {
+    repositorios = conferirRepositorios(b.repositorios);
+    mapa = conferirMapa(b.mapa, repositorios);
+  } catch (err) { throw entradaInvalida(err?.expor ? err.message : 'Lista de repositórios inválida.'); }
+  const atual = lerGithub(d.env);
+  let token = atual?.token ?? null;
+  if (b.token !== undefined && b.token !== null && b.token !== '') {
+    if (typeof b.token !== 'string' || !TOKEN_GITHUB_VALIDO.test(b.token.trim())) throw entradaInvalida('O token tem um formato inválido.');
+    const novo = b.token.trim();
+    const conferido = await validarTokenDoGithub(novo, { fetchImpl: d.githubFetch });
+    if (!conferido.ok) {
+      auditar('desktop.lab.github', ctx, { acao: 'gravar', resultado: conferido.motivo === 'recusado' ? 'token-recusado' : 'github-indisponivel' });
+      if (conferido.motivo === 'recusado') return enviarErro(res, 422, 'token-recusado', 'O GitHub recusou esse token (401). Confira se ele está certo, não expirou e tem permissão de leitura.');
+      return enviarErro(res, 502, 'github-indisponivel', 'Não consegui conferir o token no GitHub agora. Tente de novo em instantes.');
+    }
+    token = novo;
+  }
+  if (!token) throw entradaInvalida('Falta o token (nenhum está guardado ainda).');
+  try { gravarGithub(d.env, { token, repositorios, mapa }, d.githubRestringir ? { restringir: d.githubRestringir } : {}); } catch { return enviarErro(res, 500, 'erro-interno', 'Não consegui guardar a configuração.'); }
+  auditar('desktop.lab.github', ctx, { acao: 'gravar', resultado: 'ok', repositorios: repositorios.length, tokenNovo: token !== atual?.token });
+  return enviarJson(res, 200, { ok: true, configurado: true, repositorios, mapa });
+}
+
 // ───────────────────────── o despachante ─────────────────────────
 
 /**
@@ -1099,6 +1152,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await memoria(ctx, res, d, metodo, m[1] ?? null, url);
     } else if ((m = /^\/v1\/desktop\/conversas(?:\/([^/]{1,64}))?$/.exec(caminho))) {
       await conversasRota(ctx, res, d, metodo, m[1] ?? null, url);
+    } else if (caminho === '/v1/desktop/lab/github') {
+      await labGithubRota(ctx, req, res, d, metodo);
     } else if ((m = /^\/v1\/desktop\/lab\/propostas(?:\/([^/]{1,64})(?:\/(descartar|aplicada))?)?$/.exec(caminho))) {
       await labRota(ctx, req, res, d, metodo, m[1] ?? null, m[2] ?? null);
     } else {

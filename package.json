@@ -61,6 +61,7 @@
     "test:laboratorio": "node tests/test-laboratorio.js",
     "test:laboratorioseguranca": "node tests/test-laboratorio-seguranca.js",
     "test:laboratoriociclo": "node tests/test-laboratorio-ciclo.js",
+    "test:laboratoriogithub": "node tests/test-laboratorio-github.js",
     "test:entregalembretes": "node tests/test-entrega-lembretes.js",
     "test:chatturn": "node tests/test-chat-turn.js",
     "test:chatturnunidade": "node tests/test-chat-turn-unidade.js",

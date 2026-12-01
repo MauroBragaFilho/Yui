@@ -191,6 +191,8 @@ const ROWS = [
   ['lab.proposta', true, 'AAADD', true],
   ['desktop.lab.propostas.listar', false, 'AAADD', true], // GET /v1/desktop/lab/propostas e /<id> (com o diff): leituras do dono pelo aparelho
   ['desktop.lab.propostas.aplicada', false, 'AAADD', true], // o dono avisando que aplicou a proposta (ramo e data); só marca o estado, não toca o projeto
+  ['desktop.lab.github.ler', false, 'AAADD', true], // GET /v1/desktop/lab/github: só { configurado, repositorios, mapa }; o token nunca volta
+  ['desktop.lab.github.alterar', false, 'AADDD', true], // PUT e DELETE: o dono guardando ou apagando o token de leitura e a lista de repositórios; só pelo aparelho (nunca pela DM)
   ['desktop.lab.propostas.descartar', false, 'AAADD', true], // o dono descartando uma proposta (dado dele); sem `modifies`, como apagar uma conversa
 ];
 

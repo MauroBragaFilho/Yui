@@ -101,6 +101,10 @@ const ROUTES = [
   ['GET', /^\/v1\/desktop\/lab\/propostas(\/[0-9a-f]{12})?$/, 'desktop.lab.propostas.listar'],
   ['POST', /^\/v1\/desktop\/lab\/propostas\/[0-9a-f]{12}\/descartar$/, 'desktop.lab.propostas.descartar'],
   ['POST', /^\/v1\/desktop\/lab\/propostas\/[0-9a-f]{12}\/aplicada$/, 'desktop.lab.propostas.aplicada'],
+  // GitHub só de leitura do laboratório (o token é digitado pelo dono no app e nunca volta): ler a configuração; gravar e apagar são o dono mexendo no próprio segredo (nunca pela DM)
+  ['GET', /^\/v1\/desktop\/lab\/github$/, 'desktop.lab.github.ler'],
+  ['PUT', /^\/v1\/desktop\/lab\/github$/, 'desktop.lab.github.alterar'],
+  ['DELETE', /^\/v1\/desktop\/lab\/github$/, 'desktop.lab.github.alterar'],
   // painel v2, etapa 4: o resumo leve da Central (só leitura, só o dono)
   ['GET', /^\/v1\/painel\/resumo$/, 'painel.resumo'],
   // arquivos do BDS

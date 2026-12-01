@@ -151,7 +151,8 @@ await test('flag off, pasta ausente ou quem não é o dono = ferramentas ausente
   assert.deepEqual(nomesLab(ferramentas(base)), NOMES_LAB);
   assert.deepEqual(nomesLab(ferramentas(base), CTX_MEMBRO), [], 'só o dono');
   assert.ok(!/"raw"|permitirVazio/.test(JSON.stringify(ferramentas(base).listar(CTX))), 'as marcas internas dos argumentos não vão no esquema do modelo');
-  assert.deepEqual(ferramentas(base).nomes().filter((n) => n.startsWith('yui_lab_')).sort(), NOMES_LAB);
+  // o catálogo também tem as três do GitHub só de leitura (src/core/laboratorio/github.js), que só APARECEM com o token configurado (tests/test-laboratorio-github.js)
+  assert.deepEqual(ferramentas(base).nomes().filter((n) => n.startsWith('yui_lab_')).sort(), [...NOMES_LAB, 'yui_lab_github_issues', 'yui_lab_github_pr', 'yui_lab_github_prs'].sort());
 });
 
 await test('a regra do prompt do modo agente: uma linha sobre o laboratório, só quando as yui_lab_* são oferecidas', () => {

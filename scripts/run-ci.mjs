@@ -94,6 +94,8 @@ export const SUITES = [
   'test:laboratorioseguranca',
   // Laboratório da Yui, L3 (30/11): o ciclo de análise (agendamento por hora, "off" e flag; rodízio e pulo por hash; orçamento de propostas, passos, prazo e tamanho com modelo falso; pendências; resumo da manhã sem aviso individual; pré-rota "analisa o laboratório").
   'test:laboratoriociclo',
+  // Laboratório da Yui, GitHub só de leitura (30/11): o cofre do token (permissão restrita, nunca volta), as rotas /v1/desktop/lab/github (auth, dono, 401 do GitHub recusado, limite de 10), as ferramentas yui_lab_github_* (só GET, só a lista, corte e segredo oculto) e o contexto do ciclo. Fetch dublê, nenhuma rede.
+  'test:laboratoriogithub',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo
