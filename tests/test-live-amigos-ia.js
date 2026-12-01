@@ -217,8 +217,8 @@ try {
     assert.ok(t.length > 500);
     assert.ok(!/NUNCA diga[^\n]*\b(IA|rob[oô]|bot)\b/i.test(t), 'sem a ordem de negar');
     assert.ok(!/nunca (?:diga|escreva|sugira)[^\n]*(?:intelig[eê]ncia artificial|assistente virtual)/i.test(t));
-    assert.match(t, /você é uma IA e avisou isso ao entrar/);
-    assert.match(t, /Se perguntarem se você é uma IA, um robô ou um bot, diga que sim/);
+    assert.match(t, /não diga por conta própria que é uma IA/, 'decisão do Braga (01/12): ela não se anuncia como IA');
+    assert.match(t, /Só se alguém perguntar de forma explícita se você é uma IA, um robô ou um bot, diga que sim/);
     assert.match(t, /Nunca afirme ser humana/);
     assert.match(t, /JEITO DE FALAR/, 'o mesmo jeito de falar de sempre');
     assert.match(t, /PERSONALIDADE DA YUI/, 'a mesma personalidade');

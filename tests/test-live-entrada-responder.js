@@ -258,13 +258,13 @@ try {
     assert.equal(n.comeca().motivo, 'bloqueada');
     assert.equal(n.chamadasDaIa.length, 0);
   });
-  await test('lembrete de IA a cada 60 minutos (frase fixa), e o limite de 4 horas encerra a sessão e as respostas', async () => {
+  await test('decisão do Braga (01/12): SEM lembrete periódico (ela não se anuncia como IA), e o limite de 4 horas encerra a sessão e as respostas', async () => {
     const m = montar({ roteiro: [{ mensagens: [minhaMarcada()], novaConexao: true }] });
     m.comeca();
     await m.passo();
-    relogio += 61 * 60_000; await m.passo(); // uma leitura qualquer depois de uma hora
-    assert.ok(m.enviadas.includes(LEMBRETE), 'lembrete enviado');
-    assert.equal(m.enviadas.filter((t) => t === LEMBRETE).length, 1);
+    relogio += 61 * 60_000; await m.passo(); // uma leitura qualquer depois de uma hora, sem ninguém chamando
+    assert.ok(!m.enviadas.includes(LEMBRETE), 'nenhuma mensagem sozinha depois de uma hora');
+    assert.ok(!m.enviadas.some((t) => /IA/.test(t)), 'nada no chat diz que ela é IA por conta própria');
     relogio += 4 * 3_600_000; await m.passo();
     assert.deepEqual(m.v.sessoes(), []);
     assert.equal(fimDasRespostas(m.codigo).motivo, 'limite-4h');
@@ -532,7 +532,8 @@ try {
     m.comeca();
     await m.passo();
     assert.deepEqual(m.enviadas, [FRASE_DE_ENTRADA], 'a frase fixa, sem IA e sem nada dinâmico');
-    assert.equal(FRASE_DE_ENTRADA, 'Oi! Sou a Yui, uma IA. Só respondo quando me chamam pelo nome.');
+    assert.equal(FRASE_DE_ENTRADA, 'Oláa, cheguei na live! Bora, galera!', 'decisão do Braga (01/12): uma saudação, sem se anunciar como IA');
+    assert.ok(!/IA/.test(FRASE_DE_ENTRADA));
     assert.equal(APRESENTACAO, FRASE_DE_ENTRADA, 'é também a apresentação do modo ligado');
     assert.equal(m.v.sessoes()[0].confirmada, false);
     relogio += 6000; await m.passo();

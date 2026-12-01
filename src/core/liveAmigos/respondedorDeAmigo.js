@@ -22,8 +22,9 @@ import { minimizarParaProvedor } from './servico.js';
 import { FRASE_DE_ENTRADA } from './fraseDeEntrada.js';
 
 export const APRESENTACAO = FRASE_DE_ENTRADA; // a mesma frase fixa que o verificador manda ao entrar: uma só apresentação por live
-export const LEMBRETE = 'Lembrete: sou a Yui, uma IA, e estou lendo e respondendo o chat desta live.';
-export const LEMBRETE_A_CADA_MS = 3_600_000;
+// A BATIDA DE CORAÇÃO (frase fixa, sem IA): com a confirmação de moderadora vencida e alguém chamando a Yui, ela manda isto ANTES de chamar a Groq e só segue se a mensagem
+// voltar com a marca. Decisão do Braga (01/12/2026): não há mais lembrete periódico dizendo que ela é IA; ela só diz se alguém perguntar de forma explícita.
+export const LEMBRETE = 'Opa, tô aqui! Já respondo.';
 export const LIMITES_DA_FALA_DE_AMIGO = Object.freeze({ maxPorMinuto: 2, intervaloMinimoMs: 5000, maxPorJanela: 3, maxPedidosPorJanela: 6, maxPedidosPorAutor: 2 });
 const FILA_MAX = 2;
 export const PEDIDO_VALE_MS = 2 * 60_000; // um pedido que esperou mais que isto (a batida de coração) já perdeu o sentido: fica sem resposta
@@ -118,18 +119,17 @@ export function criarRespondedorDeAmigo({ canal, perfil = null, minhaConta, groq
     async iniciar() {
       const g = geracao;
       if (apresentouEm !== null) return true;
-      if (jaApresentada === true) { apresentouEm = agora(); lembreteEm = apresentouEm + LEMBRETE_A_CADA_MS; return true; } // o verificador já mandou a frase de entrada (ela É a apresentação): não se repete
+      if (jaApresentada === true) { apresentouEm = agora(); return true; } // o verificador já mandou a frase de entrada (ela É a apresentação): não se repete
       const ok = await falar(APRESENTACAO, 'aviso', g);
       if (!ok) { if (pode(g, { fixa: true })) sair('sem-apresentacao'); return false; }
       apresentouEm = agora();
-      lembreteEm = apresentouEm + LEMBRETE_A_CADA_MS;
       return true;
     },
     /** Um lote lido DEPOIS da confirmação (o histórico do chat nunca chega aqui). Chamado a cada rodada, mesmo vazio (é o relógio do lembrete). */
     mensagens(lote) {
       if (!ativo || encerrado) return;
       const g = geracao;
-      if (lembreteEm !== null && agora() >= lembreteEm) { lembreteEm = agora() + LEMBRETE_A_CADA_MS; void falar(LEMBRETE, 'aviso', g).catch(() => {}); } // vencida, o lembrete também serve de batida
+      // (sem lembrete periódico: decisão do Braga, 01/12/2026; a batida de coração sob demanda continua, quando alguém chama com a confirmação vencida) // vencida, o lembrete também serve de batida
       for (const item of Array.isArray(lote) ? lote : []) {
         const msg = normalizarMensagem(item);
         const cls = classificarMensagem(msg, { idDaYui: minhaConta });

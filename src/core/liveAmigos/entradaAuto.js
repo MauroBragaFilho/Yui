@@ -4,31 +4,10 @@
 // O token e o refresh token nunca saem da credencial; nada disto escreve no chat.
 import { criarVerificadorDeModeracao } from './verificacaoModeracao.js';
 import { modoDaEntradaAuto, prazoDaVerificacaoMs } from './modo.js';
-import { criarRespondedorDeAmigo, LEMBRETE } from './respondedorDeAmigo.js';
-import { FRASE_DE_ENTRADA } from './fraseDeEntrada.js';
+import { criarRespondedorDeAmigo } from './respondedorDeAmigo.js';
 import { avaliarRotaLiveAmigos, criarGroqLiveAmigos } from './groq.js';
 import { politicaPublicada } from './perfil.js';
 import { verificarPoliticaNoAr } from './politicaUrl.js';
-
-/** O limite de uma mensagem no chat do YouTube. */
-const LIMITE_DO_CHAT = 200;
-const AVISO_DA_IA_EXTERNA = 'Mensagens que me chamam são processadas por uma IA externa.';
-/**
- * O AVISO NO CHAT que a política (seção 2) e a avaliação de legítimo interesse (salvaguarda 1) prometem: na entrada e a cada 60 min a Yui diz que é IA, que as mensagens
- * podem ser processadas por uma IA externa e onde está a política. As duas frases fixas (a de entrada e o lembrete) ganham, no envio, esse aviso e o endereço da política
- * configurada (sem "https://"); nada mais muda nelas e nenhuma outra mensagem é tocada. Passou do limite do chat: fica só o endereço; sem política: a frase fica como está
- * (sem política conferida nem há frase). @param {string} texto @param {object} env @returns {string}
- */
-export function comAvisoDePrivacidade(texto, env = process.env) {
-  if (texto !== FRASE_DE_ENTRADA && texto !== LEMBRETE) return texto;
-  const p = politicaPublicada(env);
-  if (!p) return texto;
-  const endereco = `Privacidade: ${String(p.url).replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
-  const completo = `${texto} ${AVISO_DA_IA_EXTERNA} ${endereco}`;
-  if (completo.length <= LIMITE_DO_CHAT) return completo;
-  const curto = `${texto} ${endereco}`;
-  return curto.length <= LIMITE_DO_CHAT ? curto : texto;
-}
 
 /**
  * A POLÍTICA NO AR, CONFERIDA (condição B2 da Liz, 01/12/2026): não basta o endereço configurado; a página tem de responder num destino seguro e SEM marcador de rascunho
@@ -96,7 +75,7 @@ export function criarEntradaAutoPadrao({
   };
   // A FRASE FIXA DE ENTRADA (decisão da Liz, 01/12/2026): nos modos `observar` e `ligado` a Yui escreve UMA vez a frase fixa (sem IA) e a confirmação de moderadora vem dela voltando COM a marca.
   // Como a Yui passa a escrever, exige o mesmo que o respondedor: política publicada e orçamento. Sem isso NÃO há frase e a verificação segue só passiva (como antes).
-  const enviarFrase = ({ chatId, texto }) => enviarNoChat({ chatId, texto: comAvisoDePrivacidade(texto, env) });
+  const enviarFrase = ({ chatId, texto }) => enviarNoChat({ chatId, texto });
   const podeMandarAFrase = () => Boolean(orcamento) && politicaConferida();
   // E3.5 (só com `ligado`, e só depois de o verificador confirmar a marca): o respondedor. Sem a rota da Groq valendo, sem a política publicada ou sem orçamento, NÃO há respondedor
   // (nem apresentação): a Yui só verifica. Os módulos pesados só carregam quando uma sessão é confirmada.
@@ -109,7 +88,7 @@ export function criarEntradaAutoPadrao({
     if (!rota.ok) { logger.warn?.(`[LiveAmigos] sem resposta nesta live: rota da Groq fechada (${String(rota.motivo ?? 'outro').replace(/[^a-z0-9-]/gi, '').slice(0, 40)}).`); return null; }
     return criarRespondedorDeAmigo({
       canal: { codigo: info.codigo, canalId: info.canalId, responsavel: info.responsavel }, perfil: info.perfil, minhaConta: info.minhaConta,
-      groq: groqCache, cota: orcamento.cotaDoAmigo(info.codigo), enviar: ({ texto }) => enviarNoChat({ chatId: info.chatId, texto: comAvisoDePrivacidade(texto, env) }),
+      groq: groqCache, cota: orcamento.cotaDoAmigo(info.codigo), enviar: ({ texto }) => enviarNoChat({ chatId: info.chatId, texto }),
       portao: () => info.portao() && politicaConferida(), portaoDeBatida: () => info.portaoDeBatida() && politicaConferida(),
       vigente: info.vigente, validadeMs: info.validadeMs, aoBater: info.aoBater, jaApresentada: info.apresentada === true, perder: info.perder, sair: info.sair,
     });
