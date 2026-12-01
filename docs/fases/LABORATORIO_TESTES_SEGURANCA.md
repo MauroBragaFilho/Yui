@@ -62,8 +62,40 @@ Testes (`tests/test-laboratorio-seguranca.js`, seis novos): a função monta o a
 
 `copiar-para-lab.mjs`: cada arquivo listado tem o `realpath` conferido contra o da origem (calculado uma vez; sem diferenciar maiúsculas no Windows, com separador no fim), e uma pasta do caminho que seja link ou junção também tira o arquivo da cópia, com o motivo `fora-do-projeto` (contado no manifesto como as outras regras). Caminho com `..`, absoluto ou unidade vindo da listagem tem o mesmo destino. `tests/test-laboratorio-copia-links.js` (6 cenários): junção na raiz, em subpasta, encadeada (para fora e para dentro do projeto), link simbólico de arquivo (pulado com mensagem se o Windows negar o privilégio) e caminhos com `..`, absolutos e com unidade.
 
+## YuiLab Worker (01/12/2026): o laboratório numa conta sem privilégio, por uma fila de arquivos
+
+Proposta e desenho: `docs/fases/PROPOSTA_WORKER_LABORATORIO_2026-12-01.md`. O código do laboratório que mexe em arquivos e roda `git` passa a poder rodar num processo à parte (`src/laboratorio-worker.js`), na conta Windows `YuiLab` (usuário padrão), e o YuiBot (SISTEMA) fala com ele pela **fila de arquivos** `C:\YuiLab\fila` (`src/core/laboratorio/fila.js`). Ligado por `YUI_LAB_MODO=worker`; sem a variável, ou com `local`, nada muda. Esta etapa é só código e testes no PC com projetos fictícios: **nada foi ativado no notebook**.
+
+### Fronteira de confiança
+
+A fila separa IDENTIDADES Windows (SISTEMA ⇄ YuiLab), não processos individuais; qualquer processo rodando como SISTEMA consegue escrever pedidos. A confiança vale enquanto nenhum componente não confiável rodar como YuiLab, e fica registrado que hoje vários serviços rodam como SISTEMA (OmniRoute, BDS Server).
+
+### O que a fila garante (cada item tem teste)
+
+| Grupo | O que | Como é provado |
+|---|---|---|
+| 1 | O cliente (as mesmas funções do serviço local) lista, lê, busca, edita, propõe (a proposta é registrada pelo YuiBot) e volta à base, pela fila | `tests/test-laboratorio-worker.js`, mesmo texto que o serviço local devolve; o worker nunca toca a database |
+| 2 | HMAC-SHA256 sobre o JSON canônico (timingSafeEqual) e validação estrita: tamanho, JSON, esquema por operação, `v`, `ts` a até 2 min (nos dois lados), `nonce`, `id` nunca usado (registro de 10 min) | mac certo, errado e ausente, `id` repetido, `nonce` inválido, mensagem de 3 min atrás, `ts` no futuro, JSON quebrado, chave a mais, tipo errado, valor fora do limite, pedido de mais de 6 MB, resposta de mais de 2 MB: nada é executado |
+| 3 | Arquivo parcial: só `.json` é lido; a publicação é `.tmp` + hard link (nunca sobrescreve) | só o `.tmp`, `.json` truncado, `EEXIST` ao publicar de novo |
+| 4 | O pedido é lido UMA vez, para a memória | o arquivo é trocado por outro pedido válido depois da leitura: a resposta é a do original e o novo nunca roda |
+| 5 | Link e junção na fila são recusados (entrada e as próprias pastas) | `fs.symlinkSync(..., 'junction')` com nome de pedido, link de arquivo (pulado com aviso se o Windows negar o privilégio), a pasta `pedidos` trocada por junção: indisponível |
+| 6 | Reivindicação atômica (`open` com `wx`) | o mesmo pedido lido por dois workers: um processa; o mesmo pedido de novo: "repetido" |
+| 7 | ACL das pastas conferida pelos dois lados (`icacls /save`, SDDL): DACL protegida, escrita só dos SIDs permitidos; indisponível se divergir | parse de SDDL real, política com SDDL falso (SID estranho, herança, worker com escrita, atalhos FA/FW/GA/GW e máscaras hexadecimais, negação ignorada, o que não se entende conta como escrita), ACL mudada DEPOIS da inicialização com `icacls` de verdade (escrita para "Todos"), `icacls /deny` de verdade (o Windows recusa com EPERM) |
+| 8 | Git do worker: manifesto de hashes, cwd vazio, `.git` pasta, reset e clean só na cópia | arquivo extra, hash errado (no `git.exe` e numa DLL), pasta do git atrás de junção, `vazio` não vazia, `.git` "gitdir:" para fora e `.git` junção, reset e clean com arquivos não rastreados, modificados, apagados e preparados (a cópia volta exatamente à base; a pasta irmã "isca" e um arquivo de fora não mudam um byte), hooks e diff externo (com `GIT_EXTERNAL_DIFF` e `GIT_PAGER` no processo, o git comum do controle executa; o worker não) |
+| 9 | Recuperação: diário em `estado\diario`, `.yui-tmp-*`, sem resposta, resposta inválida | diário de `prepararProposta` vira "interrompida" e o índice fica limpo com as edições mantidas; `voltarABase` refeito; temporários apagados sem seguir link; "Resultado incerto" sem repetir nada; resposta fora do esquema ou com mac errado: proposta NÃO registrada e `voltarABase` nunca pedido |
+| 10 | Memória | `scripts/laboratorio/medir-worker.mjs`: 300 pedidos variados num processo filho com `--max-old-space-size=96` |
+
+Mais: o fechamento dos `import` da entrada do worker não inclui `.env`, `config.js`, database, auditoria nem logger (`tests/test-laboratorio-worker-seguranca.js`); `acl.js` é o único arquivo, fora de `gitTravado.js`, que executa um programa (o `icacls.exe` do Windows, caminho fixo, sem shell) e `tests/test-laboratorio-seguranca.js` confere isso.
+
+### Scripts de ativação (escritos, NÃO executados nesta etapa)
+
+- `scripts/laboratorio/ativar-worker.ps1`: cria a conta `YuiLab`, as pastas com as ACLs da tabela da proposta, o código do worker em `C:\YuiLab\worker\app` (somente leitura para a YuiLab), o git portátil com manifesto, o segredo, o `config.json`, as regras do Firewall que bloqueiam a conta, a tarefa `YuiLabWorker` (S4U, Limitado, reinício) e as chaves do `.env`. `-Simular` é o padrão e só imprime; só aplica com `-Aplicar`. **Recusa rodar** (nos dois modos) se `C:\Yui`, `C:\Tools`, `C:\OmniRoute` ou `C:\BDS-Server` ainda derem escrita a "Usuários autenticados" (S-1-5-11) ou "Usuários" (S-1-5-32-545): essa correção vem antes, com o Braga.
+- `scripts/laboratorio/testar-isolamento-worker.ps1 -Executar`: roda, COMO `YuiLab` (tarefa S4U temporária), tentativas que TÊM que falhar (escrever e ler em `C:\Yui`, `C:\Yui\.env` e `C:\Yui\secrets`; escrever em `C:\Tools`; trocar o `git.exe`; escrever em `pedidos\`; abrir conexão de rede) e uma que tem que funcionar (escrever em `C:\YuiLab\projetos\<descartável>`), e imprime um relatório. Nunca imprime conteúdo de arquivo.
+- Os dois passaram só pelo analisador de sintaxe do PowerShell (sem executar). O teste com a conta `YuiLab` de verdade fica para o notebook.
+
 ## O que ainda NÃO é coberto por teste automático
 
 - O envio de verdade (scp e ssh) para o notebook: só os comandos montados são testados, nunca executados.
 - O comportamento de um modelo real obedecendo ou não a um README malicioso: o teste prova que, mesmo que ele obedeça, as ferramentas não alcançam nada fora da cópia. A regra do prompt (conteúdo de projeto e de GitHub é dado) vale como segunda camada.
 - Permissões do Windows na pasta `C:\YuiLab\projetos` (usuário, ACL): é configuração do notebook, a conferir na ativação.
+- O YuiLab Worker com a conta `YuiLab` de verdade (isolamento de `C:\Yui`, `.env`, `secrets`, `C:\Tools`, `git.exe`, rede, S4U, Firewall): só `scripts/laboratorio/testar-isolamento-worker.ps1` no notebook, depois da ativação. No PC o `icacls /deny` real cobre "usuário sem permissão" e o `icacls` real cobre a ACL mudada depois da inicialização; o `rev-parse --absolute-git-dir` com resultado diferente do esperado só é coberto pela leitura do código.
