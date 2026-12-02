@@ -182,6 +182,7 @@ npm run test:backupoffsite   # backup cifrado para um repositório git (aqui um 
 npm run test:weekly-gtaforums # fonte alternativa do evento semanal
 npm run test:gtacars      # base de veículos GTACars
 npm run test:ask-gtacars  # contexto técnico de veículos no /yui
+npm run test:conhecimento # conhecimento de jogos: pasta por jogo, busca nos guias, trechos em todos os chats, linha de fonte, guias de GTA (sem rede)
 npm run test:social       # avisos de YouTube/Twitch
 npm run test:media        # downloads: validação de links, playlist, argumentos do yt-dlp, limites, pasta por pedido [EXTERNO, opt-in: só com YUI_TESTES_EXTERNOS=true; fora da CI]
 npm run test:deezer       # Deezer/deemix: ARL fora da linha de comando, erros, plano B pelo YouTube, rádio [EXTERNO, opt-in: só com YUI_TESTES_EXTERNOS=true; fora da CI]

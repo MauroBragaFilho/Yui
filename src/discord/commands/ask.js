@@ -5,7 +5,7 @@ import { config } from '../../config/index.js';
 import { recordInteraction } from '../../core/interactionStats.js';
 import { gtaoRepository } from '../../database/repositories/gtaoRepo.js';
 import { getCurrentWeekKey } from '../../utils/weekKey.js';
-import { getKnowledgeContext } from '../../utils/knowledgeBase.js';
+import { buscarConhecimento, tirarCodigos } from '../../utils/knowledgeBase.js';
 import { generateResponse, runResearchFor, isToolDisabled, stripThinking, isSystemReply, createAskTurnForCerebro, withCerebroModelFooter } from '../../handlers/llmHandler.js';
 import { isRemoteTurn, isCerebroUnavailable, CEREBRO_UNAVAILABLE_TEXT } from '../turnoCerebro.js';
 import { contextFromDiscord } from '../../core/discordAdapter.js';
@@ -257,7 +257,15 @@ export { isGtaTopic };
  * (persona/yui-publica.md); repeti-la aqui duplicaria os tokens. AI_SYSTEM_PROMPT, se
  * definido no .env, entra como texto extra no início.
  */
-export function buildSystemPrompt(pergunta) {
+export function buildSystemPrompt(pergunta, opcoes = {}) {
+  return montarContextoDaPergunta(pergunta, opcoes).texto;
+}
+
+/**
+ * O contexto extra da pergunta ({ texto }) e os trechos dos guias que foram nele ({ trechos }): códigos [K1] que o modelo escreva saem da resposta
+ * (tirarCodigos). `chave`: a conversa, para "e no solo?" continuar no jogo da pergunta anterior.
+ */
+export function montarContextoDaPergunta(pergunta, { chave = null } = {}) {
   const sections = [];
   if (config.ai.systemPrompt) sections.push(config.ai.systemPrompt);
 
@@ -282,14 +290,12 @@ export function buildSystemPrompt(pergunta) {
     );
   }
 
-  const knowledge = getKnowledgeContext(config.ai.knowledgeDir, { gta });
-  if (knowledge.content) {
-    sections.push(
-      `Base de conhecimento do administrador (priorize quando for relevante):\n${knowledge.content}`
-    );
-  }
+  // Conhecimento de jogos (utils/knowledgeBase.js): só os trechos dos guias que respondem, do jogo da pergunta. Quando o /yui já decidiu que o assunto é GTA
+  // (palavra de GTA ou veículo citado pelo nome inteiro), o "gta" ajuda a reconhecer o jogo; veículo de uma palavra só não basta.
+  const conhecimento = buscarConhecimento(pergunta, { pastas: null, contextoJogo: gta ? 'gta' : '', chave });
+  if (conhecimento.bloco) sections.push(conhecimento.bloco);
 
-  return sections.join('\n\n');
+  return { texto: sections.join('\n\n'), trechos: conhecimento.trechos };
 }
 
 /**
@@ -513,7 +519,7 @@ export const askCommand = {
     try {
       const startedAt = Date.now();
       let meta = {};
-      const ctx = buildSystemPrompt(pergunta);
+      const { texto: ctx, trechos: trechosDoGuia } = montarContextoDaPergunta(pergunta, { chave: `discord:${interaction.channelId ?? 'dm'}:${interaction.user?.id ?? ''}` });
       // Contexto por horas (desligado por padrão; ver src/core/context/contextStore.js): o /yui lê o fio de QUEM pergunta e,
       // numa resposta pública entregue e sem busca na web, grava a troca. A resposta privada (efêmera) só lê.
       let contextTarget = null;
@@ -567,7 +573,8 @@ export const askCommand = {
       // Porta A (só com YUI_RESEARCH_PRE_ROUTE=true): pedido explícito e estrito pesquisa por código, sem consultar o modelo.
       const routed = modRouted.handled || remoteYui ? modRouted : await routeExplicitResearch(entry, deps);
       if (remoteYui) {
-        resposta = remoteYui.researched ? remoteYui.text : withCerebroModelFooter(remoteYui.text, interaction.channelId, remoteYui.failed ? null : remoteYui.model);
+        // códigos [K1] que o modelo escreva saem da resposta (antes do rodapé do modelo)
+        resposta = remoteYui.researched ? remoteYui.text : withCerebroModelFooter(tirarCodigos(remoteYui.text, trechosDoGuia), interaction.channelId, remoteYui.failed ? null : remoteYui.model);
         researchHandled = remoteYui.researched === true;
         meta = { provider: 'cerebro', model: remoteYui.model, finishReason: 'n/d', continuations: 0, usedSearch: remoteYui.usedSearch === true };
         recordInteraction();
@@ -624,6 +631,8 @@ export const askCommand = {
         }, deps);
         resposta = reviewed.text;
         researchHandled = reviewed.researched === true;
+        // códigos [K1] que o modelo escreva saem da resposta (a resposta da pesquisa na web não usa os guias)
+        if (!researchHandled) resposta = tirarCodigos(resposta, trechosDoGuia);
         // A busca automática NÃO saiu (pesquisa indisponível): a resposta segue com o que a Yui sabe e leva o aviso único, uma vez só.
         if (meta.searchFailure === 'unavailable') resposta = comAvisoDeIndisponivel(resposta);
       }

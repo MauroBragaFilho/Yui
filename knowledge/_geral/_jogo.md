@@ -1,3 +1,8 @@
+---
+jogo: Jogos em geral
+apelidos: jogo, jogos, game, games, meu pc roda, requisitos, steam, zerar, gameplay
+atualizado: 2026-12-02
+---
 # Jogos em geral (qualquer título)
 
 Vale para jogos que NÃO são GTA Online. Ignore as regras e valores específicos de GTA (GTA$, golpes, negócios, eventos).

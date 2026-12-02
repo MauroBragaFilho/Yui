@@ -90,13 +90,14 @@ export function agendaGoogleRule(env = process.env) {
 /**
  * O prompt de sistema da conversa, SEM a definição de ferramentas (que depende do provedor: ver toolsDefinitionText).
  * A ordem é a de sempre: base (prompt do servidor ou o padrão) + identidade pública + imagem + anti-repetição; a persona do contexto (troca só o
- * bloco de identidade); o ambiente; o rádio; as regras; o override do canal; a memória (só no prompt "com memória": provedor anônimo nunca a
- * recebe); por último o bloco de voz (a memória é texto de terceiros e não pode diluir as regras de fala).
+ * bloco de identidade); o ambiente; o rádio; as regras; o override do canal; o conhecimento de jogos (utils/knowledgeBase.js: público, vai nos dois
+ * prompts); a memória (só no prompt "com memória": provedor anônimo nunca a recebe); por último o bloco de voz (a memória é texto de terceiros e não
+ * pode diluir as regras de fala).
  * @returns {{ withMemory: string, withoutMemory: string }}
  */
 export function buildConversationSystemPrompt({
     serverPrompt = null, persona = undefined, guildName = null, channelName = null, radioBlock = '', noToolRule = false,
-    channelSettings = null, memoryBlock = '', voice = false, config = legacyConfig,
+    channelSettings = null, memoryBlock = '', voice = false, config = legacyConfig, conhecimento = '',
 } = {}) {
     let baseSystemPrompt = (serverPrompt || config.systemPrompt || config.ai?.systemPrompt || "") + "\n[IDENTIDADE — REGRA DE PRIORIDADE MÁXIMA]: " + publicPersonaText() + "\n[IMAGEM/VISÃO]: Você cria imagens novas com generate_image (pedido vago: invente um prompt criativo). Não enxerga nem edita imagens enviadas.\n[ANTI-REPETIÇÃO]: Não repita frases entre mensagens seguidas.";
     // Personalidade por contexto (Yui Core): só há override para o dono em DM/canal
@@ -108,6 +109,7 @@ export function buildConversationSystemPrompt({
     if (radioBlock) baseSystemPrompt += radioBlock;
     baseSystemPrompt += "\n[REGRAS]: Você não tem acesso a cargos, membros, logs nem regras do servidor (diga que não sabe). Pelo Discord você NÃO mexe em arquivos, pastas nem programas do computador do dono (criar, editar, apagar, mover, rodar comandos): se pedirem, diga que isso só pelo app Yui Desktop (ou pelo app do celular) e oriente a abrir o app, sem prometer nem fingir que fez. Código aberto: https://github.com/MauroBragaFilho/Yui (cite se pedirem). Se o histórico tiver 'erro da ia', a resposta anterior falhou: peça desculpas rápido e pergunte de novo. " + (noToolRule ? NEVER_PROMISE_RULE_NO_TOOLS : NEVER_PROMISE_RULE) + "\n[RESPOSTAS LONGAS E LIMITES]: Se pedirem uma lista ou um texto longo, escreva COMPLETO, sem se limitar ao \"curto\": o sistema divide em várias mensagens sozinho. NUNCA escreva \"Parte N de M\" nem peça para o usuário mandar um ponto ou um \"continua\" para você seguir. Você não envia DM, não agenda avisos nem guarda nada por conta própria (listas salvas só o sistema faz, quando a pessoa pede «anota na lista X: itens»); não prometa isso (nada de \"te aviso depois\", \"anotei\", \"te mando mais tarde\"). Se a pessoa mandar o conteúdo na própria mensagem (lista, texto), trabalhe com ele agora e entregue o resultado na resposta: não recuse nem prometa guardar. Nunca invente link de download: sem fonte confirmada, diga que não consegue confirmar o link." + agendaGoogleRule();
     baseSystemPrompt += channelPersonaBlock(channelSettings);
+    if (conhecimento) baseSystemPrompt += `\n${conhecimento}`;
     // A memória (pessoal ou não) só vai para provedores identificados, nunca para os anônimos.
     let withoutMemory = baseSystemPrompt;
     if (memoryBlock) {

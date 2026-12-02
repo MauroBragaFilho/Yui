@@ -78,6 +78,7 @@ import { comAvisoDeIndisponivel } from '../search/indisponivel.js';
 import { skillDoPasso } from '../core/skills/integracao.js';
 import { pareceRecusaGenerica, pedidoReforcado } from '../core/ai/recusa.js';
 import { isGtaTopic } from '../core/ai/temaGta.js';
+import { buscarConhecimento, tirarCodigos } from '../utils/knowledgeBase.js';
 // Voz unificada (Fase 1, docs/fases/DESENHO_FASE1_YUI_PERSONAL_AI.md): a política de audiência é do CÓDIGO e vem antes da IA. Tudo atrás de YUI_VOZ_UNIFICADA (padrão desligado).
 import { decidirAudiencia, revalidar, fatosDaVoz, lerChavesVoz, NIVEL, MEDICAO_MAX_IDADE_MS } from '../core/politicaAudiencia.js';
 import { registrarAudiencia } from '../core/auditoriaAudiencia.js';
@@ -275,6 +276,8 @@ export function createChatBrain(deps = {}) {
   });
   const memoryBlockFor = deps.memoryBlock ?? ((ctx, query) => buildMemoryBlock(ctx, query));
   const personaFor = deps.persona ?? ((ctx) => buildPersonaPrompt(ctx));
+  // O conhecimento de jogos (utils/knowledgeBase.js): os trechos dos guias que respondem à fala do autor. Injetável para teste.
+  const conhecimentoPara = deps.conhecimento ?? ((texto, opcoes) => buscarConhecimento(texto, opcoes));
   let toolsCache = null;
   const allTools = deps.tools ?? (() => { if (!toolsCache) toolsCache = loadMcpTools(); return toolsCache; });
   const context = {
@@ -852,13 +855,21 @@ export function createChatBrain(deps = {}) {
     }
     portao('memoria');
     const persona = o.persona ? personaFor(ctx) : undefined;
+    // Conhecimento de jogos: só na chamada principal da conversa (o /yui já traz o dele no contexto), nunca na conversa espontânea nem no registro de
+    // terceiros, e sem clima, Google ou skill no passo (eles assumem).
+    // É público: vai nos dois prompts e não muda o provedor nem a privacidade. A voz leva menos trechos.
+    const voz = Boolean(call.voice || call.voiceItem || call.voiceInteraction || o.voicePersona);
+    const conhecimento = o.main && call.entry !== 'yui' && !call.thirdParty && !o.thirdParty && !call.chatter && !o.chatter && !dadosDoClima && !google?.prompt && !skill?.bloco && f.ownText
+      ? conhecimentoPara(f.ownText, { chave: `discord:${f.realChannelId ?? 'dm'}:${ctx.userId ?? ''}`, voz })
+      : null;
+    const blocoDoConhecimento = conhecimento?.bloco ?? '';
     // A oferta da pesquisa é decisão do cérebro: conversa privada (a sensível e a DM de qualquer pessoa) só com o YUI_PRIVATE_SEARCH; espontânea nunca.
     const privateChat = sensitive || (!ctx.guildId && !call.voiceItem);
     const offerSearch = searchOfferedFor({ sensitive: sensitive || privateChat, userId: ctx.userId, chatter: call.chatter || o.chatter });
     const searchHidden = channel.toolsDisabled.includes('search_web') || !offerSearch;
     const { withMemory, withoutMemory } = buildConversationSystemPrompt({
       serverPrompt: channel.serverPrompt, persona, guildName: o.guildName, channelName: o.channelName, radioBlock: channel.radioBlock,
-      noToolRule: o.noTools || searchHidden, channelSettings: channel.channelSettings, memoryBlock, voice: o.voicePersona,
+      noToolRule: o.noTools || searchHidden, channelSettings: channel.channelSettings, memoryBlock, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
     });
     // Busca automática (etapa 6) ou a web já achada neste turno: o texto da web vai CERCADO como dado não confiável e, com ele no
     // prompt, as ferramentas saem desta chamada (como no generateResponse do bot).
@@ -969,7 +980,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         portao('ia');
         try {
           const again = buildConversationSystemPrompt({
-            serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona,
+            serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
           });
           const retry = String(await callAi({ prompt: `(responda de forma diferente, com outras palavras): ${f.ownText || prompt}`, system: again.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null }) ?? '');
           if (retry.trim()) text = retry;
@@ -985,7 +996,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       portao('ia');
       try {
         const reforco = buildConversationSystemPrompt({
-          serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona,
+          serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
         });
         const outra = String(await callAi({ prompt: pedidoReforcado(f.ownText || prompt), system: reforco.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null }) ?? '');
         if (outra.trim() && !pareceRecusaGenerica(outra)) text = outra;
@@ -997,6 +1008,8 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     // A pesquisa por intenção NÃO saiu porque a pesquisa está temporariamente indisponível (sem o dono da cota ou sem o registro em disco): o texto ÚNICO de sempre,
     // uma vez só, sem detalhe interno (a mesma regra do /yui).
     if (porIntencao && searchFailure === 'unavailable') text = comAvisoDeIndisponivel(text);
+    // Códigos [K1] que o modelo escreva saem da resposta (a fonte não aparece: se perguntarem, a Yui diz que é do guia dela).
+    if (conhecimento?.trechos?.length) text = tirarCodigos(text, conhecimento.trechos);
     portao('entrega'); // por último: nada gerado com contexto privado sai se a audiência mudou
     return { text, model: `cérebro (${backend})`, failed: false, usedSearch, searchFailure, searchRetryAfterMs, ...(dadosDoClima ? { usedClima: true } : {}) };
   }

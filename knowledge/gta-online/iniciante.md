@@ -1,3 +1,7 @@
+---
+titulo: Guia para iniciantes
+atualizado: 2026-08-27
+---
 # GTA Online — Guia para Iniciantes
 
 ## Objetivo
@@ -251,10 +255,6 @@ Entretanto, cada golpe possui:
 - payout;
 - cooldown;
 - estratégias específicas.
-
-Ao recomendar um golpe, consultar o arquivo específico em:
-
-`knowledge/GTA_Online/02_golpes/`
 
 Nunca recomendar um golpe apenas pelo maior payout bruto.
 

@@ -1,5 +1,7 @@
 # Yui — Regras de Utilização da Knowledge Base
 
+> Versão longa, só de referência (fora do prompt desde 02/12/2026). O que vai ao prompt é o resumo em `knowledge/gta-online/_jogo.md`; os guias ficam em `knowledge/gta-online/`. O guia de golpes (`02_golpes`) citado abaixo nunca foi escrito.
+
 ## 1. Objetivo
 
 Este arquivo define como a IA da Yui deve utilizar a Knowledge Base de GTA Online.

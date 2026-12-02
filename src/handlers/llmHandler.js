@@ -7,6 +7,7 @@ import { registrarNoHistorico, neutralizarParaHistorico, apagarDoHistorico } fro
 import { continuidadeLigada, rotearContinuidade, descartarContinuidade } from '../core/continuidade.js';
 import { detectMemoryIntent, runMemoryIntent, hasForgetAllPending, clearForgetAllPending, detectSummaryRequest, takeSummaryQuota, pickMessagesToSummarize, detectGtaIntent, detectRadioIntent } from './chatIntents.js';
 import { runGtaIntent, buildGtaModelPrompt } from './gtaChat.js';
+import { buscarConhecimento, tirarCodigos } from '../utils/knowledgeBase.js';
 import { buildThirdPartyLogPrompt, fenceUntrustedWeb } from './llmSafety.js';
 import { resolveMentions, neutralizeMassMentions } from '../discord/mentions.js';
 import { restoreMentionIds } from '../utils/mentions.js';
@@ -151,17 +152,20 @@ const geminiCooldowns = {};
 /**
  * Resposta de GTA Online montada pela IA com os dados de TODAS as páginas (o código busca; a IA só escreve). Compartilhada entre a
  * Porta G (regra por código) e a ferramenta gta_online (o modelo escolheu). Se a IA falhar, devolve o texto cru das páginas. Nunca lança.
+ * Semanal e diário levam também os trechos dos guias da Yui que respondem à pergunta, DEPOIS do dado ao vivo (o dado desta semana vence o guia);
+ * códigos [K1] que o modelo escreva saem da resposta.
  */
-async function composeGtaAnswer({ kind, question, channelId, guildId, userId, sensitive, coreCtx }) {
+async function composeGtaAnswer({ kind, question, channelId, guildId, userId, sensitive, coreCtx, voz = false }) {
     const gtaRun = await runGtaIntent(kind, { logger });
     if (gtaRun.ok && gtaRun.data) {
         try {
-            const gtaPrompt = buildGtaModelPrompt({ data: gtaRun.data, question, kind }, fenceUntrustedWeb);
+            const guia = kind === 'news' ? null : buscarConhecimento(question, { contextoJogo: 'gta', voz });
+            const gtaPrompt = buildGtaModelPrompt({ data: gtaRun.data, question, kind, guia: guia?.trechos?.length ? guia.bloco : '' }, fenceUntrustedWeb);
             const composed = stripThinking(String(await generateResponse(
                 gtaPrompt, channelId,
                 { allowSearch: false, disableTools: true, thirdPartyPrompt: true, noHistory: true, guildId, userId, sensitive, persona: buildPersonaPrompt(coreCtx) }
             ) ?? '')).trim();
-            if (composed && !isSystemReply(composed) && !looksLikeToolJson(composed)) return composed;
+            if (composed && !isSystemReply(composed) && !looksLikeToolJson(composed)) return tirarCodigos(composed, guia?.trechos);
         } catch (err) {
             logger.warn(`[GTA-Chat] A IA não montou a resposta, mando o texto direto: ${scrubLogText(err?.message, 100)}`);
         }
@@ -2025,6 +2029,8 @@ async function generateResponse(prompt, channelId = null, options = {}) {
         channelSettings: channelId ? channelSettings[channelId] : null,
         memoryBlock: options.memoryBlock,
         voice: options.voice === true && options.voiceSpeak !== false,
+        // conhecimento de jogos (só a chamada principal da conversa o calcula: ver processQueueItem); vai antes da memória e da voz
+        conhecimento: typeof options.conhecimento === 'string' ? options.conhecimento : '',
     });
     let lastError = null;
     let webContextCache = null; // contexto da web já obtido nesta chamada (vale para os provedores seguintes)
@@ -2962,7 +2968,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     await unifiedReply(gtaOff);
                     return;
                 }
-                const gtaAnswer = await composeGtaAnswer({ kind: gtaIntent.kind, question: ownQuestion, channelId, guildId, userId, sensitive: sensitiveChat, coreCtx });
+                const gtaAnswer = await composeGtaAnswer({ kind: gtaIntent.kind, question: ownQuestion, channelId, guildId, userId, sensitive: sensitiveChat, coreCtx, voz: isVoice });
                 if (gtaAnswer) {
                     await unifiedReply(gtaAnswer);
                     return;
@@ -3017,6 +3023,11 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const imageReq = (imagePreRouteEnabled() && !isToolDisabled(options.guildId || guildId, 'generate_image') && !preResearch.explicit)
             ? detectImageRequest(ownQuestion, { voice: isVoice, direct: directToYui, radioMode: options.radioMode === true, disableTools: options.disableTools === true, thirdPartyPrompt: options.thirdPartyPrompt === true, hasAttachment: typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0 })
             : { explicit: false, reason: 'desligada' };
+        // Conhecimento de jogos (utils/knowledgeBase.js), só no processo único: com o cérebro separado quem monta o prompt (e busca) é ele. Só a fala do
+        // próprio autor, nunca a conversa espontânea nem o registro de terceiros. Códigos [K1] que o modelo escreva saem logo depois da resposta.
+        const conhecimentoLocal = !isRemoteTurn(currentContext()) && options.radioMode !== true && options.thirdPartyPrompt !== true && options.chatter !== true && ownQuestion
+            ? buscarConhecimento(ownQuestion, { chave: `discord:${channelId ?? 'dm'}:${userId ?? ''}`, voz: isVoice })
+            : null;
         if (preResearch.explicit) {
             // Porta A: o código decide pesquisar, sem a primeira chamada ao modelo. O JSON passa pelo despachante normal (voz, ferramenta desligada e privado valem).
             rawResponse = JSON.stringify({ thought: 'pesquisa explícita', tool: 'search_web', args: { query: preResearch.query } });
@@ -3052,6 +3063,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 sensitive: coreCtx.memoryScope === 'personal',
                 privateChat, // só a OFERTA de search_web olha isto (DM de qualquer pessoa: o YUI_PRIVATE_SEARCH decide); o resto segue o `sensitive`
                 turnoPrincipal: true, // cérebro separado: a chamada principal do turno (ele confere a repetição com o histórico dele)
+                conhecimento: conhecimentoLocal?.bloco ?? '',
                 guildName,
                 channelName,
                 onProviderAttempt: async (providerKey) => {
@@ -3067,6 +3079,10 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             });
             audCtl?.marcarFim('prov');
             isBlocked = false;
+            // resposta em texto com trechos dos guias no prompt: códigos [K1] que o modelo escreva saem (JSON de ferramenta fica como está)
+            if (rawResponse && conhecimentoLocal?.trechos?.length && !String(rawResponse).trimStart().startsWith('{')) {
+                rawResponse = tirarCodigos(rawResponse, conhecimentoLocal.trechos);
+            }
             if (rawResponse) {
                 // Chamada de ferramenta escrita como texto (print(default_api.x(...)), default_api.x(...), generate_reply "..."): vira o JSON da ferramenta.
                 // writtenToolCallToJson limita a entrada (resíduo F1) e é a mesma conversão que o generateResponse já fez antes do stripThinking (F4).
@@ -3711,7 +3727,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 if (toolData.tool === 'gta_online') {
                     const kindMap = { semanal: 'weekly', diario: 'daily', noticias: 'news' };
                     const gtaKind = kindMap[String(toolData.args?.tipo ?? '').toLowerCase()] || 'weekly';
-                    const gtaToolAnswer = await composeGtaAnswer({ kind: gtaKind, question: ownText || prompt, channelId, guildId, userId, sensitive: sensitiveChat, coreCtx });
+                    const gtaToolAnswer = await composeGtaAnswer({ kind: gtaKind, question: ownText || prompt, channelId, guildId, userId, sensitive: sensitiveChat, coreCtx, voz: isVoice });
                     await unifiedReply(gtaToolAnswer || 'Não consegui buscar isso do GTA Online agora. Tenta de novo daqui a pouco.');
                     recordContextTurn('Consultei o GTA Online e mostrei o resultado.');
                     savePromptToHistory(prompt, userTag, userId, `[TOOL: GTA_ONLINE - "${gtaKind}"]`, interaction);

@@ -112,20 +112,25 @@ console.log('6. Pergunta que NÃO é de GTA não leva dados do jogo (caso real d
   assert(banshee && banshee.includes('Banshee'), 'veículo de uma palavra inteira continua achado');
   // ...mas, sozinho, não liga os dados do dia e do semanal (o banco do GTA nem é tocado)
   assert(!/Dados REAIS e atuais do GTA Online|DADOS DA SEMANA|DADOS DO SEMANAL/.test(buildSystemPrompt('qual a velocidade do banshee?')), 'veículo sozinho não traz o semanal');
-  // a base de conhecimento de GTA só entra com palavra de GTA ou com um veículo citado por 2+ palavras inteiras ("obey 10f"); veículo de uma palavra só não basta
+  // a base de conhecimento de GTA (a pasta do jogo, utils/knowledgeBase.js) só entra com palavra de GTA ou com um veículo citado por 2+ palavras inteiras
+  // ("obey 10f"); veículo de uma palavra só não basta. As regras gerais de jogo só entram quando a pergunta fala de jogo.
   {
     const kb = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-conhecimento-'));
-    fs.writeFileSync(path.join(kb, 'regras-do-jogo-gta.md'), 'MARCADOR-CONHECIMENTO-GTA');
-    fs.writeFileSync(path.join(kb, 'geral.md'), 'MARCADOR-CONHECIMENTO-GERAL');
+    fs.mkdirSync(path.join(kb, 'gta-online'));
+    fs.mkdirSync(path.join(kb, '_geral'));
+    fs.writeFileSync(path.join(kb, 'gta-online', '_jogo.md'), '---\njogo: GTA Online\napelidos: gta, gta online\n---\nMARCADOR-CONHECIMENTO-GTA');
+    fs.writeFileSync(path.join(kb, '_geral', '_jogo.md'), '---\njogo: Jogos em geral\napelidos: jogo, jogos\n---\nMARCADOR-CONHECIMENTO-GERAL');
     const antes = config.ai.knowledgeDir;
     config.ai.knowledgeDir = kb;
     try {
       const um = buildSystemPrompt('qual a velocidade do banshee?');
-      assert(um.includes('MARCADOR-CONHECIMENTO-GERAL') && !um.includes('MARCADOR-CONHECIMENTO-GTA'), 'veículo de uma palavra só não liga o conhecimento de GTA');
+      assert(!um.includes('MARCADOR-CONHECIMENTO-GTA'), 'veículo de uma palavra só não liga o conhecimento de GTA');
       const dois = buildSystemPrompt('o obey 10f vale a pena?');
       assert(dois.includes('MARCADOR-CONHECIMENTO-GTA'), 'veículo citado por 2+ palavras inteiras liga o conhecimento de GTA');
       const nenhum = buildSystemPrompt('qual um bom baixo para tocar?');
-      assert(!nenhum.includes('MARCADOR-CONHECIMENTO-GTA'), 'pergunta comum nunca leva o conhecimento de GTA');
+      assert(!nenhum.includes('MARCADOR-CONHECIMENTO-GTA') && !nenhum.includes('MARCADOR-CONHECIMENTO-GERAL'), 'pergunta comum nunca leva o conhecimento de jogo');
+      const geral = buildSystemPrompt('esse jogo roda no meu pc?');
+      assert(geral.includes('MARCADOR-CONHECIMENTO-GERAL') && !geral.includes('MARCADOR-CONHECIMENTO-GTA'), 'pergunta de jogo sem jogo com pasta leva só as regras gerais');
     } finally {
       config.ai.knowledgeDir = antes;
       try { fs.rmSync(kb, { recursive: true, force: true }); } catch { /* o Windows pode segurar o arquivo */ }

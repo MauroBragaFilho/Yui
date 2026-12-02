@@ -14,6 +14,7 @@ import {
 } from './limitesTokens.js';
 // Perfis de IA (etapa 9): a rota por perfil (UMA chamada ao OmniRoute com o modelo do perfil). Só entra em ação quando quem chama passa `perfil`.
 import { tentarPerfil } from './rotaPerfil.js';
+import { buscarConhecimento, tirarCodigos } from '../../utils/knowledgeBase.js';
 import { localPrivadaLigada, chamarLocalPrivada, ErroRotaLocalFechada } from './localPrivada.js';
 export { verificarRotaPrivada, estadoDosPerfis, estadoDaRotaPrivada, ErroDePerfil } from './rotaPerfil.js';
 
@@ -590,9 +591,16 @@ export function appReviewReply({ ctx, text, reply, history = [], memoryBlock = '
 export async function chatTurn({ prompt, history = [], ctx, memoryBlock = '', text = prompt, perfil = null } = {}, deps = {}) {
   const routed = await appResearchRoute({ ctx, text }, deps);
   if (routed.handled) return routed;
+  // Conhecimento de jogos (utils/knowledgeBase.js): os trechos dos guias que respondem à fala do autor vão junto da mensagem (o mesmo jeito em qualquer
+  // backend, sem mexer na persona). Público: não muda o provedor. Códigos [K1] que o modelo escreva saem da resposta.
+  const conhecimento = (deps.conhecimento ?? buscarConhecimento)(text, { chave: `app:${ctx?.userId ?? ''}` });
+  const pedido = conhecimento?.bloco ? `${conhecimento.bloco}\n\n[MENSAGEM DO USUÁRIO]:\n${prompt}` : prompt;
   // `perfil` (etapa 10): o perfil de IA que o cérebro escolheu para esta conversa do app (api/perfilDoApp.js). Sem perfil, nenhum campo novo na chamada.
-  const reply = await chat({ prompt, history, ctx, memoryBlock, ...(perfil ? { perfil } : {}) });
-  return appReviewReply({ ctx, text, reply, history, memoryBlock, perfil }, deps);
+  const reply = await chat({ prompt: pedido, history, ctx, memoryBlock, ...(perfil ? { perfil } : {}) });
+  const out = await appReviewReply({ ctx, text, reply, history, memoryBlock, perfil }, deps);
+  return conhecimento?.trechos?.length && !out?.researched && typeof out?.text === 'string'
+    ? { ...out, text: tirarCodigos(out.text, conhecimento.trechos) }
+    : out;
 }
 
 // ───────────────────────── Backends embutidos ─────────────────────────
