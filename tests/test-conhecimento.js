@@ -398,7 +398,7 @@ await test('a Porta G: o dado ao vivo vem ANTES do guia, com o aviso de que o da
 });
 await test('o processo único e a Porta G usam a mesma busca (ligação conferida no código)', () => {
   const llm = fs.readFileSync(path.join(repoRoot, 'src/handlers/llmHandler.js'), 'utf8');
-  assert.match(llm, /conhecimento: typeof options\.conhecimento === 'string' \? options\.conhecimento : ''/, 'o generateResponse passa o bloco ao prompt da conversa');
+  assert.match(llm, /conhecimento: \[options\.conhecimento, options\.contextoDoTurno\]\.filter/, 'o generateResponse passa o bloco ao prompt da conversa (junto da letra do turno)');
   assert.match(llm, /turnoPrincipal: true,[^\n]*\r?\n\s*conhecimento: conhecimentoLocal\?\.bloco \?\? ''/, 'a chamada principal da fila leva o bloco');
   assert.match(llm, /const conhecimentoLocal = !isRemoteTurn\(currentContext\(\)\)/, 'só no processo único (com o cérebro separado, quem busca é ele)');
   assert.match(llm, /tirarCodigos\(rawResponse, conhecimentoLocal\.trechos\)/);

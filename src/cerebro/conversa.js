@@ -223,6 +223,8 @@ function stepOptionsFromWire(o) {
     image: bool(x.image),
     deadlineAt: Number.isFinite(deadlineAt) && deadlineAt > 0 ? deadlineAt : null,
     guildName: optStr(x.guildName, 200), channelName: optStr(x.channelName, 200),
+    // a letra da música do turno, montada pelo bot (o status do Spotify só existe lá): dado cercado pelo código, entra no prompt da chamada principal
+    contextoDoBot: optStr(x.contextoDoBot, 8000),
   };
 }
 
@@ -866,7 +868,7 @@ export function createChatBrain(deps = {}) {
       : null;
     // Passo sem conhecimento (a Porta G montando a resposta do dado do dia, o /yui...): só anota o assunto da fala, para o seguimento da conversa continuar nele.
     if (!conhecimento && f.ownText && !call.chatter && !o.chatter) notarAssuntoPara(f.ownText, { chave: chaveDoAssunto });
-    const blocoDoConhecimento = conhecimento?.bloco ?? '';
+    const blocoDoConhecimento = [conhecimento?.bloco, o.main ? o.contextoDoBot : null].filter(Boolean).join('\n\n');
     // A oferta da pesquisa é decisão do cérebro: conversa privada (a sensível e a DM de qualquer pessoa) só com o YUI_PRIVATE_SEARCH; espontânea nunca.
     const privateChat = sensitive || (!ctx.guildId && !call.voiceItem);
     const offerSearch = searchOfferedFor({ sensitive: sensitive || privateChat, userId: ctx.userId, chatter: call.chatter || o.chatter });

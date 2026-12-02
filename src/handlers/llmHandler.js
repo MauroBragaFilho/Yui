@@ -128,7 +128,8 @@ dotenv.config();
 import config from '../config/index.js';
 import { getSession } from '../music/radioDatabase.js';
 import { handleRadioMCPCall } from '../music/radioMCPHandler.js';
-import { getCurrentMusicFromUser } from '../services/activityMusicService.js';
+import { getCurrentMusicFromUser, musicaDoStatusEmCache } from '../services/activityMusicService.js';
+import { letraParaAConversa, falaSobreAMusica, pareceCantado, promptDeExtracao, lerExtracao } from '../core/letras/contexto.js';
 import { buildHelpHomePayload, buildHelpCreatorPayload, buildHelpRulesPayload, buildHelpCommandListPayload } from './helpPanelHandler.js';
 import { joinVoiceCall, leaveVoiceCall } from './voiceHandler.js';
 import {
@@ -172,6 +173,15 @@ async function composeGtaAnswer({ kind, question, channelId, guildId, userId, se
         }
     }
     return gtaRun.text || '';
+}
+
+/**
+ * A extração do nome da música citada na conversa (core/letras/contexto.js): uma chamada curta à IA, sem ferramentas, sem histórico e sem busca; a resposta é só
+ * JSON com artista e título. Devolve "Artista - Título" (ou só o título) ou null. Quem chama limita o tempo.
+ */
+async function extrairMusicaPelaIA(texto, { channelId, guildId, sensitive }) {
+    const bruta = await generateResponse(promptDeExtracao(texto), channelId, { allowSearch: false, disableTools: true, noHistory: true, guildId, sensitive, isInternalComment: true });
+    return lerExtracao(stripThinking(String(bruta ?? '')));
 }
 
 const mcpToolsPath = path.join(__dirname, '../data/mcp_tools.json');
@@ -1884,6 +1894,8 @@ async function generateThroughCerebro(turn, prompt, channelId, options = {}) {
         // próprio autor vai para a porta da busca. Conversa sensível e search_web desligada no servidor: o cérebro não pesquisa.
         allowSearch: options.allowSearch === true,
         searchPrompt: typeof options.searchPrompt === 'string' ? options.searchPrompt.slice(0, 2000) : null,
+        // a letra da música do turno (core/letras/contexto.js), montada aqui no bot (o status do Spotify só existe neste processo): o cérebro põe no prompt como dado
+        contextoDoBot: typeof options.contextoDoTurno === 'string' && options.contextoDoTurno ? options.contextoDoTurno.slice(0, 8000) : null,
     });
     // Voz unificada (contrato B): o nível que o CÉREBRO decidiu para este passo. Invalidado = o texto devolvido não vale e nada sai.
     if (out.audiencia !== undefined && turn.audienciaCtl) {
@@ -2031,7 +2043,7 @@ async function generateResponse(prompt, channelId = null, options = {}) {
         memoryBlock: options.memoryBlock,
         voice: options.voice === true && options.voiceSpeak !== false,
         // conhecimento de jogos (só a chamada principal da conversa o calcula: ver processQueueItem); vai antes da memória e da voz
-        conhecimento: typeof options.conhecimento === 'string' ? options.conhecimento : '',
+        conhecimento: [options.conhecimento, options.contextoDoTurno].filter((s) => typeof s === 'string' && s).join('\n\n'),
     });
     let lastError = null;
     let webContextCache = null; // contexto da web já obtido nesta chamada (vale para os provedores seguintes)
@@ -3029,6 +3041,21 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const conhecimentoLocal = !isRemoteTurn(currentContext()) && options.radioMode !== true && options.thirdPartyPrompt !== true && options.chatter !== true && ownQuestion
             ? buscarConhecimento(ownQuestion, { chave: `discord:${channelId ?? 'dm'}:${userId ?? ''}`, voz: isVoice })
             : null;
+        // A letra da música (core/letras/contexto.js, 02/12): a que está tocando no status de QUEM ESCREVEU (só a presença em cache, nunca a de outra pessoa) ou a
+        // citada na fala ("Artista - Música", "a música X do Y"; sem o nome pronto, uma chamada curta à IA só extrai artista e título). Vai ao prompt como DADO nos
+        // dois modos (no cérebro separado, pela opção contextoDoBot do passo principal). Nunca na conversa espontânea, no rádio nem no registro de terceiros.
+        let letraDoTurno = { bloco: '' };
+        if (options.radioMode !== true && options.thirdPartyPrompt !== true && options.chatter !== true && ownQuestion) {
+            try {
+                const musicaTocando = (falaSobreAMusica(ownQuestion) || pareceCantado(ownQuestion))
+                    ? musicaDoStatusEmCache({ userId, client: getDiscordClient(), guildId: options.guildId || guildId, member: interaction?.member ?? null })
+                    : null;
+                letraDoTurno = await letraParaAConversa({ fala: ownQuestion, musicaTocando }, {
+                    extrair: (texto) => extrairMusicaPelaIA(texto, { channelId, guildId: options.guildId || guildId, sensitive: sensitiveChat }),
+                });
+                if (letraDoTurno.bloco) logger.info(`[Letra] contexto da conversa: ${letraDoTurno.resultado}${musicaTocando ? ' (status de quem escreveu)' : ''}`);
+            } catch (_) { letraDoTurno = { bloco: '' }; }
+        }
         if (preResearch.explicit) {
             // Porta A: o código decide pesquisar, sem a primeira chamada ao modelo. O JSON passa pelo despachante normal (voz, ferramenta desligada e privado valem).
             rawResponse = JSON.stringify({ thought: 'pesquisa explícita', tool: 'search_web', args: { query: preResearch.query } });
@@ -3065,6 +3092,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 privateChat, // só a OFERTA de search_web olha isto (DM de qualquer pessoa: o YUI_PRIVATE_SEARCH decide); o resto segue o `sensitive`
                 turnoPrincipal: true, // cérebro separado: a chamada principal do turno (ele confere a repetição com o histórico dele)
                 conhecimento: conhecimentoLocal?.bloco ?? '',
+                contextoDoTurno: letraDoTurno.bloco,
                 guildName,
                 channelName,
                 onProviderAttempt: async (providerKey) => {

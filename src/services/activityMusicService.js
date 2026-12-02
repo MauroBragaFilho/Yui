@@ -139,5 +139,43 @@ async function getCurrentMusicFromUser(userId, client, preferGuildId = null) {
     };
 }
 
-export { getCurrentMusicFromUser, resolveMember, PLATFORM_PRIORITY };
+/**
+ * A música no status de UMA pessoa (a que escreveu), só pela presença que o bot já tem em cache: sem ir à API do Discord (o getCurrentMusicFromUser faz
+ * fetch forçado em todos os servidores, caro demais para cada mensagem). Para a letra no contexto da conversa (core/letras/contexto.js). Nunca lança.
+ * @param {{ userId: string, client?: object, guildId?: string|null, member?: object|null }} p  `member`: o membro da própria mensagem, se houver
+ * @returns {{ titulo: string, artista: string, descricao: string, plataforma: string } | null}
+ */
+function musicaDoStatusEmCache({ userId, client = null, guildId = null, member = null } = {}) {
+    try {
+        const id = String(userId ?? '').replace(/[<@!>]/g, '').trim();
+        if (!id) return null;
+        const presencas = [];
+        if (member?.presence && String(member.id ?? member.user?.id ?? id) === id) presencas.push(member.presence);
+        const guilds = client?.guilds?.cache;
+        if (guilds && typeof guilds.values === 'function') {
+            const preferida = guildId ? guilds.get(guildId) : null;
+            for (const g of [preferida, ...guilds.values()]) {
+                if (!g) continue;
+                const p = g.presences?.cache?.get(id) ?? g.members?.cache?.get(id)?.presence;
+                if (p) presencas.push(p);
+            }
+        }
+        for (const presenca of presencas) {
+            const atividades = presenca?.activities || [];
+            for (const platform of PLATFORM_PRIORITY) {
+                const a = atividades.find((x) => platform.match(x));
+                if (!a) continue;
+                const d = platform.extract(a);
+                if (!d.title) continue;
+                const artista = d.artist || '';
+                return { titulo: String(d.title), artista: String(artista), descricao: `${d.title}${artista ? ` – ${artista}` : ''} (${platform.label})`, plataforma: platform.id };
+            }
+        }
+        return null;
+    } catch (_) {
+        return null;
+    }
+}
+
+export { getCurrentMusicFromUser, resolveMember, musicaDoStatusEmCache, PLATFORM_PRIORITY };
 export default { getCurrentMusicFromUser };

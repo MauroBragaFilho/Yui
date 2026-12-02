@@ -43,6 +43,7 @@ import {
   lerOuvindoDoCabecalho, linhaDoOuvindo, limparOuvindo, midiaLigada, reservarVaga, devolverVaga, promptDoComentario, limparComentario, rotearComentariosDeMidia, SAIDA_DO_COMENTARIO_TOKENS,
   MAX_TITULO, MAX_ARTISTA, MAX_APP, TIPOS_DE_MIDIA,
 } from './midia.js';
+import { letraParaOChat, letraParaOComentario } from './letraDoOuvindo.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
@@ -204,6 +205,8 @@ function carregarDeps(deps = {}) {
     // o GitHub só de leitura do laboratório: o fetch (conferir o token com GET /user) e a restrição de permissão do arquivo do token (testes trocam)
     githubFetch: deps.githubFetch ?? globalThis.fetch,
     githubRestringir: deps.githubRestringir ?? null,
+    // a letra da música que está tocando (desktop/letraDoOuvindo.js): o cliente do LRCLIB (null = o do processo, com o cache compartilhado); os testes passam um falso
+    letras: deps.letras ?? null,
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -589,7 +592,9 @@ async function conversar(ctx, req, res, d) {
   const historico = programa ? programa.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
   const cumprimento = programa ? instrucaoDeCumprimento(historico.length === 0) : cumprimentoDoDesktop(d, { historico, sessao, conversa, retomada: Boolean(retomada) });
   const memoriaBase = (await d.montarMemoria(ctx, fala)) ?? '';
-  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n')}`;
+  // a letra da música que está tocando, quando a fala é sobre ela ou canta um verso (no máximo ~2 s de espera; sem ela, a regra é dizer que não sabe)
+  const letraDoMomento = await letraParaOChat({ ouvindo, fala, env: d.env }, { cliente: d.letras });
+  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco].filter(Boolean).join('\n\n')}`;
   const extraDeAuditoria = programa ? { origem: 'programa', programa: programa.nome } : {};
   let turno;
   let resposta;
@@ -662,7 +667,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   // subagente: nada da conversa do dono (nem o fio), memória, persona ou cumprimento; o histórico é o do próprio pedido
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
-  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, fala)) ?? '', linhaDoOuvindo(ouvindo)].filter(Boolean).join('\n\n');
+  const letraDoMomento = subagente ? { bloco: '' } : await letraParaOChat({ ouvindo, fala, env: d.env }, { cliente: d.letras });
+  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, fala)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco].filter(Boolean).join('\n\n');
   const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, retomada, conversa });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
   const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
@@ -793,7 +799,9 @@ function lerCorpoDaMidia(corpo) {
 
 /** UMA fala solta da Yui sobre o que o dono ouve ou assiste: persona, sem ferramentas, saída curta. Devolve o texto limpo ou null. Lança se a IA falhar. */
 async function gerarComentarioDeMidia(ctx, d, o) {
-  const { sistema, usuario } = promptDoComentario(o, { agora: d.agora(), env: d.env });
+  // a letra (do cache ou em no máximo ~2 s): ela comenta o tema da letra; sem letra, o momento. Nunca o som, que ela não ouve.
+  const letra = o.tipo === 'musica' ? await letraParaOComentario(o, { cliente: d.letras, env: d.env }) : null;
+  const { sistema, usuario } = promptDoComentario(o, { agora: d.agora(), env: d.env, letra });
   const persona = d.persona ? (typeof d.persona === 'function' ? d.persona(ctx) : String(d.persona)) : buildPersonaPrompt(ctx, { now: d.agora() });
   const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: d.env }));
   const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: 'comentar a música ou o vídeo do momento', history: [{ role: 'user', content: usuario }] });

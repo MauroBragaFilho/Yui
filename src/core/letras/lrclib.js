@@ -7,7 +7,9 @@
 //  - prazo de 8 s por busca; erro de rede, prazo, resposta que não é JSON e status 5xx/429 = "indisponivel" (nunca vai para o cache);
 //  - cache em memória (só neste processo): até 100 músicas por 24 h e os "não achei" por 1 h;
 //  - `fetch` injetável (os testes nunca chamam o LRCLIB de verdade).
-// A letra é conteúdo de terceiros mostrado como DADO: nada daqui vira ordem para a Yui nem vai a um modelo de IA.
+// A letra é conteúdo de terceiros mostrado como DADO: nada daqui vira ordem para a Yui. Desde 02/12/2026 (pedido do Braga) ela também vai ao modelo de IA, mas só
+// como dado cercado e com tamanho cortado: no chat do Yui Desktop, quando o dono fala da música que está tocando ou canta um verso dela, e no comentário solto
+// sobre a música (src/core/desktop/letraDoOuvindo.js). O pedido de letra continua mostrando a letra pelo código, sem passar pela IA.
 
 export const LRCLIB_BASE = 'https://lrclib.net';
 export const USER_AGENT = 'Yui/1.0 (assistente pessoal; +https://github.com/MauroBragaFilho)';
@@ -169,6 +171,12 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
       if (!valor.instrumental && !valor.letra) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
       guardar(achadas, chave, { em: agora(), valor }, cacheMax);
       return { ...valor };
+    },
+    /** A letra que já está no cache (ou null), SEM ir à rede: para quem só quer usar a letra se ela já foi buscada. */
+    doCache(texto) {
+      const chave = chaveDe(String(texto ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, BUSCA_MAX_CHARS));
+      const a = chave ? achadas.get(chave) : null;
+      return a && agora() - a.em <= ttlMs ? { ...a.valor } : null;
     },
     /** Só para teste e diagnóstico: quantas músicas e quantos "não achei" estão guardados. */
     tamanhoDoCache: () => ({ achadas: achadas.size, naoAchadas: naoAchadas.size }),

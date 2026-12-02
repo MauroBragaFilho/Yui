@@ -205,6 +205,7 @@
     "test:gtacars": "node tests/test-gtacars.js",
     "test:ask-gtacars": "node tests/test-ask-gtacars.js",
     "test:conhecimento": "node tests/test-conhecimento.js",
+    "test:letraconversa": "node tests/test-letra-conversa.js",
     "test:media": "node scripts/run-externos.mjs test:media",
     "test:deezer": "node scripts/run-externos.mjs test:deezer",
     "test:safefetch": "node tests/test-safefetch.js",
