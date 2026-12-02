@@ -1,0 +1,12 @@
+[Unit]
+Description=Yui: backup diario as 05:30 (fuso do sistema, America/Cuiaba)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00
+# Se o servidor estava desligado as 05:30, roda assim que ligar.
+Persistent=true
+RandomizedDelaySec=0
+Unit=yui-backup.service
+
+[Install]
+WantedBy=timers.target

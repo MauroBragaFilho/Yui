@@ -1,0 +1,12 @@
+[Unit]
+Description=Yui: watchdog a cada 2 minutos
+
+[Timer]
+# Primeira conferencia 5 min depois do boot (a Yui tem a carencia de 5 min depois de subir).
+OnBootSec=5min
+OnUnitActiveSec=2min
+AccuracySec=10s
+Unit=yui-watchdog.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Yui: watchdog (religa a Yui travada; nunca por PID)
+Documentation=file:///opt/yui/docs/fases/LINUX_YUI_SERVER_LAYOUT.md
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/yui-tools/watchdog-yui.sh
+# Um pedido limpo de parada pode esperar ate 60 s e o restart ate 90 s.
+TimeoutStartSec=300
+Nice=5
+UMask=0022

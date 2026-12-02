@@ -1,0 +1,21 @@
+[Unit]
+Description=Yui: amostrador de recursos (1 linha por minuto em /opt/yui-tools/recursos)
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/opt/yui-tools/amostra-recursos.sh
+Restart=always
+RestartSec=30
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=-/opt/yui-tools/recursos
+
+[Install]
+WantedBy=multi-user.target

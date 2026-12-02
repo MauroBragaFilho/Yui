@@ -1,0 +1,44 @@
+[Unit]
+Description=Yui (supervisor: cerebro + bot, dois processos)
+Documentation=file:///opt/yui/docs/fases/LINUX_YUI_SERVER_LAYOUT.md
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=yui
+Group=yui
+SupplementaryGroups=yui-dados
+WorkingDirectory=/opt/yui
+Environment=NODE_ENV=production
+# O puppeteer (Chromium) guarda cache e perfil no HOME; /var/lib/yui e criado pelo StateDirectory.
+Environment=HOME=/var/lib/yui
+ExecStart=/usr/local/bin/node src/supervisor.js
+Restart=always
+RestartSec=15
+# O supervisor para o bot e depois o cerebro (SIGTERM) e pode levar tempo: 90 s antes do SIGKILL.
+TimeoutStopSec=90
+# SIGTERM so no supervisor (ele encerra os filhos na ordem certa); o que sobrar leva SIGKILL depois do prazo.
+KillMode=mixed
+KillSignal=SIGTERM
+LimitNOFILE=65535
+UMask=0027
+
+StateDirectory=yui
+StateDirectoryMode=0750
+
+# Protecao moderada: nao usar ProtectSystem=strict nem MemoryDenyWriteExecute (V8/Chromium), nem
+# PrivateDevices/ProtectKernel* que o Chromium e o ffmpeg podem pedir.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/yui -/opt/yui-tools/backup -/opt/yui-backup-offsite
+
+[Install]
+WantedBy=multi-user.target

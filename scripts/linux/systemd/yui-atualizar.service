@@ -1,0 +1,14 @@
+[Unit]
+Description=Yui: atualiza a Yui a partir do GitHub (main)
+Documentation=file:///opt/yui/docs/fases/LINUX_YUI_SERVER_LAYOUT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/yui-tools/atualizar-yui.sh
+# Teste de subida (ate ~5 min), npm install e espera da saude (ate 4 min), mais a reversao se falhar.
+TimeoutStartSec=3000
+Nice=10
+UMask=0022

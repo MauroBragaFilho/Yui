@@ -1,0 +1,27 @@
+[Unit]
+Description=Yui: backup cifrado para o repositorio privado Yui-backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=yui
+Group=yui
+WorkingDirectory=/opt/yui
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/yui
+Environment=YUI_BACKUP_SSH_KEY=/opt/yui-tools/backup/yui_backup_deploy
+Environment=YUI_BACKUP_KEY_FILE=/opt/yui-tools/backup/backup.key
+Environment=YUI_BACKUP_WORKDIR=/opt/yui-backup-offsite
+Environment=YUI_BACKUP_LOG=/opt/yui-tools/backup/backup.log
+ExecStart=/usr/local/bin/node /opt/yui/scripts/backup-offsite.mjs
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/yui -/opt/yui-tools/backup -/opt/yui-backup-offsite

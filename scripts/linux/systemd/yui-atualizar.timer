@@ -1,0 +1,12 @@
+[Unit]
+Description=Yui: atualizacao diaria as 04:00 (fuso do sistema, America/Cuiaba)
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+# Se o servidor estava desligado as 04:00, roda assim que ligar.
+Persistent=true
+RandomizedDelaySec=0
+Unit=yui-atualizar.service
+
+[Install]
+WantedBy=timers.target

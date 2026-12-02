@@ -326,7 +326,8 @@ export function conferirEnderecoDoNavegador(url) {
 // Comandos (Bash/PowerShell), argumentos de MCP e caminhos UNC não podem apontar para a rede de casa, o Tailscale ou os computadores da casa.
 // Mesmas faixas e nomes do navegador, MENOS o próprio computador: localhost, 127.0.0.0/8, ::1 e 0.0.0.0 (endereço de escuta) continuam liberados para o agente testar os projetos do dono.
 /** Nomes de computador da casa (sem domínio, minúsculos) que o Windows resolve na rede local. Acrescente aqui os novos. */
-export const NOMES_DE_COMPUTADOR_DA_CASA = Object.freeze(['mnbf-neon', 'notebook-yui']);
+// 'yui-server': o notebook com Ubuntu (migração de 12/2026); 'notebook-yui' fica enquanto o HD antigo puder voltar.
+export const NOMES_DE_COMPUTADOR_DA_CASA = Object.freeze(['mnbf-neon', 'notebook-yui', 'yui-server']);
 const TEXTO_MAXIMO_DA_REDE = 20000;
 const ALVO_MAXIMO = 80;
 
