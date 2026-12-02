@@ -45,8 +45,8 @@ Regras curtas para responder sobre este assunto (no máximo uns 1.500 caracteres
 |---|---|
 | `assunto` (ou `jogo`) | O nome do assunto. |
 | `apelidos` | Um só na pergunta basta para reconhecer o assunto. |
-| `termos` | Palavras do assunto; precisam aparecer duas diferentes na mesma pergunta, porque palavras como "golpe" ou "motor" também aparecem fora do assunto. |
-| `sinonimos` | Palavras iguais para a busca, em grupos separados por `;`. |
+| `termos` | Palavras do assunto. Para reconhecer o assunto, precisam aparecer duas diferentes na mesma pergunta, porque palavras como "golpe" ou "motor" também aparecem fora do assunto. Na escolha dos trechos, os termos e os apelidos pesam 2,5 vezes mais que as outras palavras. |
+| `sinonimos` | Palavras iguais para a busca, em grupos separados por `;`. Uma palavra comum que a busca ignora, como "mais", volta a contar quando está num grupo (`maior = maiores = mais`). |
 | `atualizado` | A data das regras. |
 
 ## Os guias

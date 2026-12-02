@@ -38,10 +38,11 @@ const ARQUIVOS_DO_ASSUNTO = new Set(['_jogo.md', '_assunto.md']);
 const PASTA_GERAL = '_geral';
 const BM25_K1 = 1.6; // 1.6 (e não 1.2): o pedaço que fala muito do assunto ("Veículo inicial") sobe acima dos que só o citam
 const BM25_B = 0.75;
-const FRACAO_COMUM = 0.5; // palavra em mais da metade dos pedaços do jogo não ajuda a escolher (ex.: "gta")...
-const MINIMO_PARA_COMUM = 6; // ...mas só vale com 6 pedaços ou mais (num jogo com um guia só, toda palavra está em "todos")
 const NOTA_RELATIVA = 0.4; // pedaço com menos de 40% da nota do melhor fica de fora
-const IDF_RARA = 2.0; // uma palavra rara sozinha basta para escolher um pedaço
+// Palavra que o _jogo.md declara como do assunto (termos e apelidos: golpe, heist, cassino, cayo...) pesa mais na escolha do trecho. Ela aparece em
+// muitos pedaços ("golpe" em 22 de 36 do GTA) e, sem o peso, perdia para palavras soltas da pergunta ("temos", "disponíveis"): 02/12, perguntas de golpes.
+const PESO_TERMO_DO_ASSUNTO = 2.5;
+const COBERTURA_MINIMA = 0.34; // o pedaço precisa ter pelo menos um terço do peso das palavras da pergunta que existem nos guias
 const SECAO_DE_FONTES = /^(?:fontes?|referencias?|fontes? de referencia)$/;
 const FIM_DOS_TRECHOS = '<<<FIM DOS TRECHOS DOS GUIAS>>>';
 const INICIO_DOS_TRECHOS = '<<<TRECHOS DOS GUIAS DA YUI>>>';
@@ -50,6 +51,7 @@ const INICIO_DOS_TRECHOS = '<<<TRECHOS DOS GUIAS DA YUI>>>';
 const VAZIAS = new Set(`a o as os um uma uns umas de do da dos das no na nos nas num numa em por pelo pela pelos pelas para pra pro pras pros com sem e ou
 que qual quais quem como onde quando porque pq se ao aos e eh sao ser foi era esta estao estou tem tenho ter tera ha eu voce vc voces ele ela eles elas me
 mim te ti lhe nos meu minha meus minhas seu sua seus suas teu tua isso isto esse essa esses essas este estes aquele aquela aquilo la aqui ai ja mais menos
+temos tinha tinham tenha disponivel disponiveis atualmente conhecimento conhecimentos sabe mas porem pois
 muito muita muitos muitas pouco bem bom boa so tambem tb entao ne ate apos sobre entre cada todo toda todos todas outro outra outros outras mesmo
 vale pena fazer faz faco fiz consigo consegue posso pode podem quero queria preciso deve devo devia sei saber acha acho seria tipo coisa coisas
 hoje agora ainda sempre nunca nao sim oi ola yui alguma algum alguns algumas qualquer dizer diz fala me falar fica ficam ficar existe existem
@@ -81,7 +83,8 @@ function palavras(texto) {
 function termos(texto, sinonimos = null) {
   const out = [];
   for (const p of palavras(texto)) {
-    if (p.length < 2 || VAZIAS.has(p)) continue;
+    // palavra vazia que o assunto pôs num grupo de sinônimos ("maior = mais") conta: o dono disse que ela importa naquele assunto
+    if (p.length < 2 || (VAZIAS.has(p) && !sinonimos?.has(radical(p)))) continue;
     const r = radical(p);
     out.push(sinonimos?.get(r) ?? r);
   }
@@ -251,7 +254,8 @@ export function pedacosDoGuia(texto, { titulo = '', atualizado = null, arquivo =
   tituloGuia = tituloGuia || titulo;
   const out = [];
   const empurrar = (partes, texto) => {
-    for (const parte of dividir(texto, LIMITES.pedaco)) out.push({ partes: [tituloGuia, ...partes].filter(Boolean), texto: parte, atualizado: quando, arquivo });
+    const secoes = partes.filter(Boolean);
+    for (const parte of dividir(texto, LIMITES.pedaco)) out.push({ partes: [tituloGuia, ...secoes].filter(Boolean), guia: tituloGuia, secoes, texto: parte, atualizado: quando, arquivo });
   };
   for (const s of secoes) {
     if (s.nome && SECAO_DE_FONTES.test(normalizar(s.nome))) continue; // a lista de fontes do guia não responde pergunta
@@ -316,9 +320,12 @@ function indexar(jogo) {
   jogo.sinonimosMapa = mapaDeSinonimos(jogo.sinonimos);
   const df = new Map();
   let soma = 0;
+  // palavras que o assunto declara (termos e apelidos, menos as do nome): pesam mais na escolha do trecho
+  jogo.termosChave = new Set([...jogo.termos, ...jogo.apelidos].flatMap((t) => termos(t, jogo.sinonimosMapa)).filter((t) => !jogo.palavrasDoNome?.has(t)));
   jogo.docs = jogo.pedacos.map((p) => {
-    const titulo = termos(p.caminho, jogo.sinonimosMapa);
-    const toks = [...titulo, ...titulo, ...termos(p.texto, jogo.sinonimosMapa)]; // palavra do título vale o dobro
+    // a palavra do título da SEÇÃO vale o dobro; a do título do guia conta uma vez ("Dinheiro (pagamentos dos golpes)" está em todos os pedaços do guia)
+    const secao = termos((p.secoes ?? []).join(' '), jogo.sinonimosMapa);
+    const toks = [...secao, ...secao, ...termos(p.guia ?? '', jogo.sinonimosMapa), ...termos(p.texto, jogo.sinonimosMapa)];
     const tf = new Map();
     for (const t of toks) tf.set(t, (tf.get(t) ?? 0) + 1);
     for (const t of tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
@@ -421,26 +428,26 @@ export function detectarJogos(texto, base) {
 function escolherPedacos(jogo, texto, { maxTrechos, maxCaracteres }) {
   const n = jogo.docs.length;
   if (!n) return [];
-  const consulta = [...new Set(termos(texto, jogo.sinonimosMapa))].filter((t) => {
-    const d = jogo.df.get(t) ?? 0;
-    return d > 0 && !jogo.palavrasDoNome.has(t) && (n < MINIMO_PARA_COMUM || d / n <= FRACAO_COMUM);
-  });
+  // as palavras da pergunta que existem nos guias (as do nome do assunto, como "gta" e "online", não escolhem nada)
+  const consulta = [...new Set(termos(texto, jogo.sinonimosMapa))].filter((t) => (jogo.df.get(t) ?? 0) > 0 && !jogo.palavrasDoNome.has(t));
   if (!consulta.length) return [];
-  const idf = new Map(consulta.map((t) => { const d = jogo.df.get(t); return [t, Math.log(1 + (n - d + 0.5) / (d + 0.5))]; }));
-  const minimo = consulta.length >= 3 ? 2 : 1;
+  // peso = raridade (idf do BM25) x 2,5 se a palavra é do assunto
+  const peso = new Map(consulta.map((t) => {
+    const d = jogo.df.get(t);
+    return [t, Math.log(1 + (n - d + 0.5) / (d + 0.5)) * (jogo.termosChave.has(t) ? PESO_TERMO_DO_ASSUNTO : 1)];
+  }));
+  const pesoTotal = [...peso.values()].reduce((a, b) => a + b, 0);
   const notas = [];
   jogo.docs.forEach((doc, i) => {
     let nota = 0;
-    let casados = 0;
-    let maiorIdf = 0;
+    let coberto = 0;
     for (const t of consulta) {
       const tf = doc.tf.get(t);
       if (!tf) continue;
-      casados += 1;
-      maiorIdf = Math.max(maiorIdf, idf.get(t));
-      nota += idf.get(t) * ((tf * (BM25_K1 + 1)) / (tf + BM25_K1 * (1 - BM25_B + (BM25_B * doc.len) / jogo.media)));
+      coberto += peso.get(t);
+      nota += peso.get(t) * ((tf * (BM25_K1 + 1)) / (tf + BM25_K1 * (1 - BM25_B + (BM25_B * doc.len) / jogo.media)));
     }
-    if (casados >= minimo || maiorIdf >= IDF_RARA) notas.push({ i, nota });
+    if (coberto >= pesoTotal * COBERTURA_MINIMA) notas.push({ i, nota });
   });
   if (!notas.length) return [];
   notas.sort((a, b) => b.nota - a.nota);
@@ -477,6 +484,23 @@ function lembrar(chave, id, agora) {
   ultimos.delete(chave);
   ultimos.set(chave, { id, em: agora });
   while (ultimos.size > 1000) ultimos.delete(ultimos.keys().next().value);
+}
+
+/**
+ * Só anota o assunto da fala para a conversa (sem montar nada para o prompt): para o passo que não leva conhecimento, como a resposta da Porta G
+ * ("quais golpes temos no GTA hoje?" vai pelo dado do dia), o seguimento ("mas e de seu conhecimento, quais golpes temos?") continuar no assunto.
+ * Nunca lança.
+ */
+export function notarAssunto(texto, { pastas = null, chave = null, agora = Date.now() } = {}) {
+  try {
+    if (!chave || !String(texto ?? '').trim()) return null;
+    const base = carregarConhecimento(pastas ?? pastasDoConhecimento(), { agora });
+    const jogo = detectarJogos(String(texto).slice(0, 2000), base).find((a) => !a.jogo.geral)?.jogo ?? null;
+    if (jogo) lembrar(chave, jogo.id, agora);
+    return jogo?.nome ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Texto de um trecho para o prompt: sem marcas que imitariam o prompt nem as pontas da cerca. */

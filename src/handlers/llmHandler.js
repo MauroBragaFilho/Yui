@@ -159,7 +159,8 @@ async function composeGtaAnswer({ kind, question, channelId, guildId, userId, se
     const gtaRun = await runGtaIntent(kind, { logger });
     if (gtaRun.ok && gtaRun.data) {
         try {
-            const guia = kind === 'news' ? null : buscarConhecimento(question, { contextoJogo: 'gta', voz });
+            // a chave da conversa: o seguimento ("e quais golpes pagam mais?") continua no GTA no processo único
+            const guia = kind === 'news' ? null : buscarConhecimento(question, { contextoJogo: 'gta', voz, chave: `discord:${channelId ?? 'dm'}:${userId ?? ''}` });
             const gtaPrompt = buildGtaModelPrompt({ data: gtaRun.data, question, kind, guia: guia?.trechos?.length ? guia.bloco : '' }, fenceUntrustedWeb);
             const composed = stripThinking(String(await generateResponse(
                 gtaPrompt, channelId,

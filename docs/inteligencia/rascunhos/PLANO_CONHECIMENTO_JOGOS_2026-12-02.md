@@ -36,6 +36,32 @@ A etapa 1 está implementada e testada, sem commit e sem publicação.
 - **CI completa:** 237/237 suítes. Na primeira rodada, 14 suítes falharam porque o worktree não tinha `node_modules`. Depois de instalar as dependências com `npm ci` neste worktree, sem o Chromium do Puppeteer, as 14 passaram.
 - **Peso medido:** 2 MB de guias montam o índice em cerca de 270 ms e ocupam cerca de 10 MB a mais. A busca leva menos de 1 ms.
 
+## Correção depois da publicação (02/12, perguntas de golpes)
+
+Na produção (a283e76), "quais golpes temos no GTA Online hoje?" trouxe só trechos do guia de iniciante, e "quais golpes pagam mais?" não trouxe nenhum. O diagnóstico da sessão do Neon está em `conhecimento-golpes-diagnostico.md`, na pasta de notas compartilhada.
+
+**Causas:**
+
+- A busca descartava a palavra que aparece em mais da metade dos pedaços: "golpe" está em 22 de 36.
+- Palavras soltas da pergunta ("temos", "disponíveis", "pagam") pesavam mais que "golpe".
+- O título do guia ("Dinheiro (pagamentos dos golpes)") contava em dobro em todos os pedaços.
+- Com o cérebro separado, a pergunta respondida pela Porta G não deixava o assunto anotado para a pergunta seguinte da conversa.
+
+**Correção:**
+
+- Nenhuma palavra é descartada.
+- As palavras que o `_jogo.md` declara como do assunto (termos e apelidos) pesam 2,5 vezes mais.
+- O pedaço precisa cobrir um terço do peso da pergunta.
+- Só o título da seção conta em dobro.
+- "temos", "disponíveis" e "mas" entram na lista de palavras ignoradas.
+- Uma palavra ignorada volta a contar quando está num grupo de sinônimos do assunto (`maior = maiores = mais`).
+- O passo do cérebro que não leva conhecimento só anota o assunto (`notarAssunto`).
+- O `_jogo.md` do GTA ganhou:
+  - pagamento e payout nos termos;
+  - `pagam`, `pagar` e `maior = mais` nos sinônimos;
+  - na regra 1: "se os dados do dia não falam do assunto, responda pelos guias; golpe é a missão do jogo, nunca golpe da internet".
+- As frases do Braga viraram a seção H do `test:conhecimento`, que agora tem 39 testes.
+
 ## Em uma frase
 
 Cada jogo ganha uma pasta própria. A Yui reconhece o jogo da pergunta, busca nos guias só os trechos que respondem e diz de onde tirou. Isso vale em todas as conversas, não só no `/yui`.

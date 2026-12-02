@@ -6,7 +6,8 @@
 //  E. a fonte não aparece (decisão do Braga, 02/12): código [K1] que o modelo escreva sai da resposta; sem trechos no prompt, nada muda;
 //  E2. outros assuntos (carros...): _assunto.md, o campo assunto:, e dois assuntos na mesma pergunta ("melhor carro no GTA");
 //  F. nos lugares que montam o prompt: o cérebro (passo principal, IA falsa), o chat do app (backend falso), o prompt da conversa (ordem), a Porta G e o processo único;
-//  G. o peso: 2 MB de guias.
+//  G. o peso: 2 MB de guias;
+//  H. as perguntas de golpes do Braga (produção, 02/12 16:36 e 16:43): os trechos vêm das seções de golpes do guia de dinheiro, e o seguimento continua no GTA.
 // SEM rede, SEM Discord, SEM bancos reais (pasta temporária). Execução: npm run test:conhecimento   (node tests/test-conhecimento.js)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -31,7 +32,7 @@ process.chdir(tmp); // logs/ e secrets/ no temporário; a pasta ./knowledge daqu
 
 const imp = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
 const kb = await imp('src/utils/knowledgeBase.js');
-const { buscarConhecimento, tirarCodigos, carregarConhecimento, pastasDoConhecimento, lerCabecalho, pedacosDoGuia, LIMITES, _esquecerTudo } = kb;
+const { buscarConhecimento, tirarCodigos, notarAssunto, carregarConhecimento, pastasDoConhecimento, lerCabecalho, pedacosDoGuia, LIMITES, _esquecerTudo } = kb;
 
 let passed = 0;
 const failures = [];
@@ -330,6 +331,7 @@ function cerebro(resposta) {
   const brain = conversa.createChatBrain({
     ai, logger, env: {}, persona: () => 'PERSONA-DE-TESTE', memoryBlock: () => '', tools: () => [], context: { enabled: () => false },
     conhecimento: (t, o) => buscarConhecimento(t, { ...o, pastas: [KB] }),
+    notarAssunto: (t, o) => notarAssunto(t, { ...o, pastas: [KB] }),
   });
   return { calls, brain };
 }
@@ -400,11 +402,71 @@ await test('o processo único e a Porta G usam a mesma busca (ligação conferid
   assert.match(llm, /turnoPrincipal: true,[^\n]*\r?\n\s*conhecimento: conhecimentoLocal\?\.bloco \?\? ''/, 'a chamada principal da fila leva o bloco');
   assert.match(llm, /const conhecimentoLocal = !isRemoteTurn\(currentContext\(\)\)/, 'só no processo único (com o cérebro separado, quem busca é ele)');
   assert.match(llm, /tirarCodigos\(rawResponse, conhecimentoLocal\.trechos\)/);
-  assert.match(llm, /buscarConhecimento\(question, \{ contextoJogo: 'gta', voz \}\)/, 'a Porta G busca o guia');
+  assert.match(llm, /buscarConhecimento\(question, \{ contextoJogo: 'gta', voz, chave: `discord:\$\{channelId \?\? 'dm'\}:\$\{userId \?\? ''\}` \}\)/, 'a Porta G busca o guia e anota o assunto da conversa');
   const ask = fs.readFileSync(path.join(repoRoot, 'src/discord/commands/ask.js'), 'utf8');
   assert.match(ask, /tirarCodigos\(remoteYui\.text, trechosDoGuia\)/);
   assert.match(ask, /resposta = tirarCodigos\(resposta, trechosDoGuia\)/);
   assert.ok(!/Fonte: guia da Yui/.test(llm + ask), 'nenhuma linha de fonte montada nos chamadores');
+});
+
+section('H. Perguntas de golpes do GTA (produção, 02/12)');
+const DINHEIRO = 'GTA Online › Dinheiro (pagamentos dos golpes) › ';
+const doDinheiro = (r) => r.trechos.filter((t) => t.caminho.startsWith(DINHEIRO));
+await test('"Yui, quais golpes temos disponíveis no GTA Online hoje?": os trechos vêm das seções de golpes do guia de dinheiro (antes: só do iniciante)', () => {
+  _esquecerTudo();
+  const r = real('Yui, quais golpes temos disponíveis no GTA Online hoje?');
+  assert.equal(r.jogo, 'GTA Online');
+  assert.ok(doDinheiro(r).length >= 2, caminhos(r).join(' | '));
+  assert.ok(caminhos(r).includes(`${DINHEIRO}Golpes originais`), caminhos(r).join(' | '));
+  assert.ok(!caminhos(r).some((c) => /Regra de personalização|O que comprar primeiro/.test(c)), 'os trechos de antes (fora do assunto) não voltam');
+});
+await test('"quais golpes do GTA Online pagam mais?" e "qual heist paga mais no gta?" trazem os maiores pagamentos (antes: 0 trechos)', () => {
+  for (const q of ['quais golpes do GTA Online pagam mais?', 'qual heist paga mais no gta?']) {
+    const r = real(q);
+    assert.ok(caminhos(r).includes(`${DINHEIRO}Maiores pagamentos na primeira conclusão`), `${q}: ${caminhos(r).join(' | ')}`);
+    assert.ok(doDinheiro(r).length >= 2, q);
+  }
+});
+await test('o seguimento da conversa continua no GTA e nos golpes: "mas e de seu conhecimentos, quais golpes temos?" e "e quais golpes pagam mais?"', () => {
+  _esquecerTudo();
+  const chave = 'discord:dm:teste-golpes';
+  real('Yui, quais golpes temos disponíveis no GTA Online hoje?', { chave });
+  const seg = real('mas e de seu conhecimentos, quais golpes temos?', { chave });
+  assert.equal(seg.jogo, 'GTA Online');
+  assert.ok(caminhos(seg).includes(`${DINHEIRO}Golpes originais`), caminhos(seg).join(' | '));
+  const seg2 = real('e quais golpes pagam mais?', { chave });
+  assert.equal(seg2.jogo, 'GTA Online', 'antes: 0 trechos e sem assunto');
+  assert.ok(caminhos(seg2).includes(`${DINHEIRO}Maiores pagamentos na primeira conclusão`), caminhos(seg2).join(' | '));
+  assert.equal(real('mas e de seu conhecimentos, quais golpes temos?').jogo, null, 'sem conversa antes, "golpes" sozinho não vira GTA');
+  assert.equal(real('golpe do pix, como evitar?').jogo, null);
+});
+await test('a pergunta respondida pela Porta G (sem conhecimento no prompt) só anota o assunto, e o seguimento continua no GTA', () => {
+  _esquecerTudo();
+  assert.equal(notarAssunto('Yui, quais golpes temos disponíveis no GTA Online hoje?', { pastas: [KB], chave: 'n1' }), 'GTA Online');
+  assert.equal(notarAssunto('qual a capital da França?', { pastas: [KB], chave: 'n2' }), null);
+  assert.equal(notarAssunto('gta', { pastas: [KB] }), null, 'sem chave, não anota nada');
+  assert.equal(real('mas e de seu conhecimentos, quais golpes temos?', { chave: 'n1' }).jogo, 'GTA Online');
+  assert.equal(real('mas e de seu conhecimentos, quais golpes temos?', { chave: 'n2' }).jogo, null);
+});
+await test('cérebro: o passo da Porta G (não principal, sem conhecimento) anota o GTA; a pergunta seguinte na mesma conversa leva os trechos de golpes', async () => {
+  _esquecerTudo();
+  const portaG = cerebro('Nos dados de hoje não há golpes com bônus.');
+  await portaG.brain.turn(turnParams({ text: 'Yui, quais golpes temos disponíveis no GTA Online hoje?', options: { main: false, noHistory: true }, call: { thirdParty: true } }), META);
+  assert.ok(!/\[CONHECIMENTO:/.test(portaG.calls[0].system), 'o passo da Porta G não leva o bloco (o guia vai pelo prompt dela)');
+  const seg = cerebro('Os golpes são Fleeca, Prison Break, Humane Labs, Series A e Pacific Standard [K1].');
+  const r = await seg.brain.turn(turnParams({ text: 'mas e de seu conhecimentos, quais golpes temos?' }), META);
+  assert.match(seg.calls[0].system, /\[CONHECIMENTO: GTA Online\]/);
+  assert.match(seg.calls[0].system, /Dinheiro \(pagamentos dos golpes\) › Golpes originais/);
+  assert.match(seg.calls[0].system, /"golpe" aqui é a missão do jogo \(heist\), nunca golpe da internet/);
+  assert.equal(r.text, 'Os golpes são Fleeca, Prison Break, Humane Labs, Series A e Pacific Standard.');
+});
+await test('palavra vazia num grupo de sinônimos do assunto conta na busca ("maior = mais"); sem o grupo, ela é ignorada', () => {
+  const com = pasta({
+    'jogo-w/_assunto.md': '---\nassunto: Jogo W\napelidos: jogo w\nsinonimos: maior = maiores = mais\n---\n',
+    'jogo-w/castelos.md': '## Castelo pequeno\n\nO castelo do sul fica perto do rio e tem uma torre.\n\n## Maiores castelos\n\nO castelo do norte tem três torres e muralha dupla.',
+  });
+  const r = buscarConhecimento('qual castelo é mais forte no jogo w?', { pastas: [com] });
+  assert.match(r.trechos[0].caminho, /Maiores castelos$/, r.trechos.map((t) => t.caminho).join(' | '));
 });
 
 section('G. O peso');
