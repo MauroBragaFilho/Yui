@@ -369,6 +369,35 @@ try {
     assert.equal(chamadasReais, 0);
     assert.equal(c.lido.length, 0);
   });
+  await test('mensagem genérica, Gemini falha e Groq falha (interpretador REAL com a cadeia): a conversa segue pelo fluxo antigo, igual ao interpretador desligado, com o texto ORIGINAL, sem saudação nem interpretação inventada', async () => {
+    const { criarDisjuntor } = await imp('src/core/ai/disjuntor.js');
+    const TEXTO = 'o que tenho na agenda hoje?';
+    const chamadas = [];
+    const chamar = async (pedido) => { chamadas.push(pedido.indice ?? 0); return { ok: false, motivo: pedido.indice === 1 ? 'http-5xx' : 'cota' }; };
+    const cadeia = () => [
+      { indice: 0, provedor: 'gemini', modelo: 'g', retencaoZero: false, recebePessoal: false, anonimo: false, cadastrado: true },
+      { indice: 1, provedor: 'groq', modelo: 'q', retencaoZero: true, recebePessoal: false, anonimo: false, cadastrado: true },
+    ];
+    const desligado = novo({ modo: 'off' });
+    const rOff = await dizer(desligado, TEXTO);
+    const ativo = novo({ interpretar: (e) => interp.interpretarComMeta(e, { cadeia, chamar, disjuntor: criarDisjuntor() }) });
+    const rOn = await dizer(ativo, TEXTO);
+    assert.deepEqual(chamadas, [0, 1], 'as duas tentativas foram feitas (Gemini, depois Groq) e as duas falharam');
+    assert.deepEqual(rOn, rOff, 'a MESMA resposta e o MESMO resultado do fluxo com o interpretador desligado');
+    assert.equal(rOn.text, 'RESPOSTA-IA');
+    assert.ok(!rOn.failed);
+    assert.equal(ativo.lido.length, 0, 'nenhuma leitura executada');
+    assert.equal(ativo.chamadasIa.length, 1);
+    assert.equal(desligado.chamadasIa.length, 1);
+    assert.deepEqual(ativo.chamadasIa[0], desligado.chamadasIa[0], 'a IA recebeu exatamente o que receberia sem o interpretador (texto original, sem dados lidos)');
+    assert.ok(ativo.chamadasIa[0].prompt.includes(TEXTO), 'o texto original do dono');
+    assert.doesNotMatch(ativo.chamadasIa[0].prompt, /DADOS-FALSOS|intencao|interpreta/i, 'nada inventado entra no pedido');
+    assert.doesNotMatch(rOn.text, /^\s*(oi|olá|bom dia|boa tarde|boa noite)\b/i, 'sem saudação');
+    assert.ok(await ate(() => ativo.gravadas.length === 1, 3000));
+    assert.equal(ativo.gravadas[0].acao, 'fluxo-atual');
+    assert.equal(ativo.gravadas[0].categoria, 'generica');
+    assert.deepEqual(ativo.gravadas[0].tentativas.map((t) => t.provedor), ['gemini', 'groq']);
+  });
   await test('Google desligado ou sem dado (a leitura devolve null): o fluxo atual segue e o registro diz fluxo-atual', async () => {
     const c = novo({ google: async () => null, mapa: { 'agenda hoje': veredito('agenda.consultar', { data: 'hoje' }) } });
     assert.equal((await dizer(c, 'agenda hoje')).text, 'RESPOSTA-IA');

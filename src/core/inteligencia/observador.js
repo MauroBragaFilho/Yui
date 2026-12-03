@@ -177,6 +177,12 @@ export function criarObservador(deps = {}) {
                   provedor: m.provedor ?? null,
                   combo: m.combo ?? null,
                   tokensEst: Number.isFinite(m.tokensEst) ? m.tokensEst : null,
+                  // triagem e reserva (plano de 01/12/2026): só a categoria, os provedores tentados com o motivo (palavras fixas) e se a reserva respondeu; nunca o texto nem os motivos da triagem
+                  categoria: ['generica', 'pessoal', 'incerta'].includes(m.categoria) ? m.categoria : null,
+                  tentativas: Array.isArray(m.tentativas)
+                    ? m.tentativas.slice(0, 4).map((t) => ({ provedor: typeof t?.provedor === 'string' ? t.provedor.slice(0, 31) : null, motivo: typeof t?.motivo === 'string' ? t.motivo.slice(0, 40) : null, latenciaMs: Number.isFinite(t?.latenciaMs) ? t.latenciaMs : null }))
+                    : [],
+                  reserva: m.reserva === true,
                 };
                 await escrever(linha);
                 contadores.gravadas += 1;

@@ -249,12 +249,12 @@ export async function isolatedChat({ prompt, system = '', ctx = null, sensitive 
  * Fase B do interpretador (docs/inteligencia): UMA chamada SÓ pelo perfil pedido, SEM cair na cadeia nem no gateway quando a rota do perfil falha
  * (o texto do dono nunca vai a um provedor que o perfil não nomeia). Devolve { ok: true, texto, nome, combo, provedor, latenciaMs } ou
  * { ok: false, motivo } (palavra fixa). Chamada geral (nunca privada) e sem histórico, sem memória e sem persona: só o `system` e o `prompt` dados.
- * Nunca lança.
+ * `indice` (padrão 0): 0 é o próprio perfil; 1..n, o item da `reserva` do perfil (só o `interpretar` tem). Nunca lança.
  */
-export async function chamarSoPeloPerfil({ perfil, system = '', prompt, deadlineAt = null, env = process.env } = {}) {
+export async function chamarSoPeloPerfil({ perfil, system = '', prompt, deadlineAt = null, env = process.env, indice = 0 } = {}) {
   try {
     const messages = [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: String(prompt ?? '') }];
-    const r = await tentarPerfil({ perfil, privada: false, messages, deadlineAt, env });
+    const r = await tentarPerfil({ perfil, privada: false, messages, deadlineAt, env, indice });
     if (r.via === 'perfil') return { ok: true, texto: r.texto, nome: r.nome, combo: r.combo, provedor: r.provedor ?? null, latenciaMs: r.latenciaMs ?? null };
     return { ok: false, motivo: r.via === 'fallback' ? String(r.motivo ?? 'falhou') : 'perfil-nao-ativo' };
   } catch (err) {

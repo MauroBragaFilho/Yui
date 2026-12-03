@@ -7,7 +7,17 @@
 // o motor de políticas e o guardToolCall continuam valendo, iguais, para qualquer perfil.
 //
 // Quem escolhe o quê: o CÉREBRO escolhe o perfil (src/cerebro/seletorPerfil.js, por regras simples, sem chamar IA) e o OMNIROUTE escolhe o
-// provedor dentro do combo. A Yui NÃO tem um segundo roteador de modelos: um perfil dá UMA chamada ao OmniRoute (nada de revezar provedores aqui).
+// provedor dentro do combo. A Yui NÃO tem um segundo roteador de modelos: um perfil dá UMA chamada por perfil (nada de revezar provedores aqui),
+// com UMA exceção, escrita e testada: o perfil `interpretar` pode ter uma `reserva` (1 a 2 itens, cadeia FECHADA de provedores explícitos, por exemplo
+// Gemini e depois Groq). Quem decide por qual item uma mensagem pode passar é a triagem local do interpretador (src/core/inteligencia/triagem.js):
+// mensagem pessoal ou incerta só vai a item com `retencaoZero: true`. Sem `reserva`, todo perfil se comporta exatamente como sempre.
+// `retencaoZero` (opcional, booleano, no perfil e em cada item da reserva): a declaração do dono de que o provedor NÃO retém nem treina com o conteúdo
+// (Groq com retenção zero). `true` é recusado para os provedores que a Yui não consegue confirmar ('gemini' e 'omniroute').
+// `recebePessoal` (opcional, booleano, SÓ no perfil `interpretar` e em cada item da sua `reserva`; padrão false): DECISÃO EXPLÍCITA DO DONO (Braga, 02/12/2026):
+// o item pode receber também mensagens `pessoal` e `incerta` da triagem, mesmo sem retenção zero (o caso do Gemini grátis). A Liz (revisão de privacidade) tinha
+// recusado texto pessoal cru no Gemini grátis; por isso fica DESLIGADO por padrão e SÓ deve ser ligado depois que o modelo passar nos critérios da bateria de
+// avaliação. NÃO muda `retencaoZero` (que continua proibido para o Gemini): é outro campo, outra declaração. É recusado para o 'omniroute' (mistura provedores
+// anônimos) e, na hora do uso, nunca vale para um provedor que resolve como anônimo (o interpretador ignora o campo nesse caso).
 //
 // Configuração (nada liga por padrão; sem configuração, o fluxo de hoje continua EXATAMENTE igual):
 //   YUI_IA_PERFIS          JSON { "conversa": { "modelo": "auto", "maxTokens": 1024, "privacidade": "geral" }, ... }
@@ -34,7 +44,7 @@ export const MAX_TOKENS_MAX = 8192;
 /** O provedor padrão de um perfil: o OmniRoute cadastrado como provedor próprio (aiSettings TEMPLATES, id "omniroute"). */
 export const PROVEDOR_PADRAO = 'omniroute';
 
-const CHAVES_DO_PERFIL = new Set(['modelo', 'maxTokens', 'privacidade', 'provedor', 'habilitado', 'chaveVinculada', 'provedoresPermitidos', 'decisao', 'temperatura', 'raciocinio']);
+const CHAVES_DO_PERFIL = new Set(['modelo', 'maxTokens', 'privacidade', 'provedor', 'habilitado', 'chaveVinculada', 'provedoresPermitidos', 'decisao', 'temperatura', 'raciocinio', 'reserva', 'retencaoZero', 'recebePessoal']);
 /** Campos que fariam do perfil um "agente" (persona, memória, ferramentas, permissão...): recusados com um aviso próprio. */
 const CAMPO_DE_AGENTE_RE = /persona|memori|memory|permiss|ferrament|tool|system|prompt|agente|agent|papel|role|identidade|skill/i;
 const MODELO_RE = /^[A-Za-z0-9][\w.:@/-]{0,119}$/;
@@ -42,6 +52,11 @@ const ID_DE_PROVEDOR_DO_PERFIL_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 
 /** Os esforços de raciocínio aceitos no campo opcional `raciocinio` (vai como `reasoning_effort` na Groq). */
 export const ESFORCOS_DE_RACIOCINIO = Object.freeze(['low', 'medium', 'high']);
+/** Provedores para os quais `retencaoZero: true` nunca é aceito (a Yui não consegue confirmar a retenção zero deles). */
+export const PROVEDORES_SEM_RETENCAO_ZERO = Object.freeze(['gemini', 'omniroute']);
+/** O máximo de itens na `reserva` do perfil `interpretar`. */
+export const RESERVA_MAX = 2;
+const CHAVES_DO_ITEM_DA_RESERVA = new Set(['provedor', 'modelo', 'maxTokens', 'temperatura', 'raciocinio', 'retencaoZero', 'recebePessoal']);
 
 const erro = (perfil, campo, codigo, texto) => ({ perfil, campo, codigo, texto });
 
@@ -52,6 +67,69 @@ export function ehModeloChaos(modelo) {
 /** O modelo é um combo VIRTUAL do OmniRoute ("auto", "auto/fast"...)? Esses misturam provedores anônimos: nunca valem para o perfil privado. */
 export function ehComboVirtual(modelo) {
   return /^auto(?:\/|$)/i.test(String(modelo ?? '').trim());
+}
+
+/**
+ * Valida a `reserva` do perfil `interpretar` (lista de 1 a 2 itens). Cada campo segue as MESMAS regras do perfil. Acrescenta os erros em `erros` e devolve
+ * a lista normalizada (ou null se algo está errado). `base` leva o modelo, o provedor e o maxTokens já lidos do perfil.
+ */
+function validarReserva(nome, bruto, base, erros) {
+  const antes = erros.length;
+  const lista = bruto.reserva;
+  if (!Array.isArray(lista) || lista.length < 1 || lista.length > RESERVA_MAX) {
+    erros.push(erro(nome, 'reserva', 'reserva-invalida', `A "reserva" precisa ser uma lista de 1 a ${RESERVA_MAX} itens.`));
+    return null;
+  }
+  // com reserva, a cadeia é FECHADA: o provedor do perfil é explícito (nunca o padrão), nunca o OmniRoute, e o modelo não é combo virtual
+  if (bruto.provedor === undefined) erros.push(erro(nome, 'provedor', 'reserva-exige-provedor-explicito', 'Com "reserva", o "provedor" do perfil precisa ser escrito por extenso (nunca o padrão).'));
+  else if (base.provedor === PROVEDOR_PADRAO) erros.push(erro(nome, 'provedor', 'reserva-sem-omniroute', 'Com "reserva", o provedor do perfil nunca é "omniroute" (ele mistura provedores anônimos).'));
+  if (base.modelo && ehComboVirtual(base.modelo)) erros.push(erro(nome, 'modelo', 'reserva-sem-combo-virtual', 'Com "reserva", o modelo do perfil nunca é um combo virtual "auto".'));
+  const vistos = new Set([base.provedor]);
+  const itens = [];
+  for (const [i, item] of lista.entries()) {
+    const campo = `reserva[${i}]`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { erros.push(erro(nome, campo, 'reserva-item-invalido', 'Cada item da "reserva" precisa ser um objeto.')); continue; }
+    for (const c of Object.keys(item)) {
+      if (CHAVES_DO_ITEM_DA_RESERVA.has(c)) continue;
+      if (CAMPO_DE_AGENTE_RE.test(c)) erros.push(erro(nome, `${campo}.${c}`, 'campo-de-agente', `Item da reserva: "${c.slice(0, 30)}" (persona, memória, ferramentas ou permissão) não existe aqui.`));
+      else erros.push(erro(nome, `${campo}.${c}`, 'campo-desconhecido', `Item da reserva: campo desconhecido "${c.slice(0, 30)}".`));
+    }
+    // provedor
+    const p = item.provedor;
+    if (typeof p !== 'string' || !ID_DE_PROVEDOR_DO_PERFIL_RE.test(p)) erros.push(erro(nome, `${campo}.provedor`, 'provedor-invalido', 'Item da reserva: "provedor" é obrigatório e precisa ser o id de um provedor cadastrado na Yui.'));
+    else if (p === PROVEDOR_PADRAO) erros.push(erro(nome, `${campo}.provedor`, 'reserva-sem-omniroute', 'A reserva nunca usa o "omniroute".'));
+    else if (vistos.has(p)) erros.push(erro(nome, `${campo}.provedor`, 'reserva-provedor-repetido', 'Os provedores da cadeia precisam ser distintos entre si e do provedor do perfil.'));
+    else vistos.add(p);
+    // modelo
+    const m = typeof item.modelo === 'string' ? item.modelo.trim() : '';
+    if (!m) erros.push(erro(nome, `${campo}.modelo`, 'modelo-ausente', 'Item da reserva: informe o "modelo".'));
+    else if (!MODELO_RE.test(m)) erros.push(erro(nome, `${campo}.modelo`, 'modelo-invalido', 'Item da reserva: nome de modelo inválido.'));
+    else if (ehModeloChaos(m)) erros.push(erro(nome, `${campo}.modelo`, 'modelo-chaos', 'O combo "auto/chaos" nunca pode ser usado.'));
+    else if (ehComboVirtual(m)) erros.push(erro(nome, `${campo}.modelo`, 'reserva-sem-combo-virtual', 'Item da reserva: nunca um combo virtual "auto".'));
+    // maxTokens (ausente herda o do perfil)
+    if (item.maxTokens !== undefined && (!Number.isInteger(item.maxTokens) || item.maxTokens < MAX_TOKENS_MIN || item.maxTokens > MAX_TOKENS_MAX)) erros.push(erro(nome, `${campo}.maxTokens`, 'max-tokens-invalido', `Item da reserva: "maxTokens" precisa ser um inteiro de ${MAX_TOKENS_MIN} a ${MAX_TOKENS_MAX}.`));
+    // temperatura
+    if (item.temperatura !== undefined && !(typeof item.temperatura === 'number' && Number.isFinite(item.temperatura) && item.temperatura >= 0 && item.temperatura <= 2)) erros.push(erro(nome, `${campo}.temperatura`, 'temperatura-invalida', 'Item da reserva: "temperatura" precisa ser um número de 0 a 2.'));
+    // raciocinio
+    if (item.raciocinio !== undefined) {
+      if (!ESFORCOS_DE_RACIOCINIO.includes(item.raciocinio)) erros.push(erro(nome, `${campo}.raciocinio`, 'raciocinio-invalido', 'Item da reserva: "raciocinio" precisa ser "low", "medium" ou "high".'));
+      else if (p !== 'groq' || !/^openai\/gpt-oss/i.test(m)) erros.push(erro(nome, `${campo}.raciocinio`, 'raciocinio-nao-suportado', 'Item da reserva: "raciocinio" só vale para a "groq" com um modelo "openai/gpt-oss...".'));
+    }
+    // retencaoZero
+    if (item.retencaoZero !== undefined && typeof item.retencaoZero !== 'boolean') erros.push(erro(nome, `${campo}.retencaoZero`, 'retencao-zero-invalida', 'Item da reserva: "retencaoZero" precisa ser true ou false.'));
+    else if (item.retencaoZero === true && PROVEDORES_SEM_RETENCAO_ZERO.includes(p)) erros.push(erro(nome, `${campo}.retencaoZero`, 'retencao-zero-nao-confirmavel', `A retenção zero não é confirmável para o provedor "${String(p).slice(0, 30)}".`));
+    // recebePessoal (decisão do dono, 02/12/2026): booleano; nunca para o omniroute
+    if (item.recebePessoal !== undefined && typeof item.recebePessoal !== 'boolean') erros.push(erro(nome, `${campo}.recebePessoal`, 'recebe-pessoal-invalido', 'Item da reserva: "recebePessoal" precisa ser true ou false.'));
+    else if (item.recebePessoal === true && p === PROVEDOR_PADRAO) erros.push(erro(nome, `${campo}.recebePessoal`, 'recebe-pessoal-sem-omniroute', 'O "omniroute" mistura provedores anônimos: "recebePessoal": true é recusado.'));
+    itens.push({
+      provedor: p, modelo: m, maxTokens: item.maxTokens ?? base.maxTokens,
+      ...(item.temperatura !== undefined ? { temperatura: item.temperatura } : {}),
+      ...(item.raciocinio !== undefined ? { raciocinio: item.raciocinio } : {}),
+      retencaoZero: item.retencaoZero === true,
+      ...(item.recebePessoal === true ? { recebePessoal: true } : {}),
+    });
+  }
+  return erros.length > antes ? null : itens;
 }
 
 /**
@@ -136,6 +214,24 @@ export function validarPerfil(nome, bruto) {
     }
   }
 
+  // retencaoZero (opcional, booleano): `true` nunca vale para os provedores sem retenção zero confirmável
+  if (bruto.retencaoZero !== undefined && typeof bruto.retencaoZero !== 'boolean') erros.push(erro(nome, 'retencaoZero', 'retencao-zero-invalida', '"retencaoZero" precisa ser true ou false.'));
+  else if (bruto.retencaoZero === true && PROVEDORES_SEM_RETENCAO_ZERO.includes(provedor)) erros.push(erro(nome, 'retencaoZero', 'retencao-zero-nao-confirmavel', `A retenção zero não é confirmável para o provedor "${String(provedor).slice(0, 30)}": "retencaoZero": true é recusado.`));
+
+  // recebePessoal (opcional, booleano, só o `interpretar`; decisão do dono, 02/12/2026): nunca para o omniroute
+  if (bruto.recebePessoal !== undefined) {
+    if (nome !== 'interpretar') erros.push(erro(nome, 'recebePessoal', 'recebe-pessoal-so-no-interpretar', '"recebePessoal" só existe no perfil "interpretar".'));
+    else if (typeof bruto.recebePessoal !== 'boolean') erros.push(erro(nome, 'recebePessoal', 'recebe-pessoal-invalido', '"recebePessoal" precisa ser true ou false.'));
+    else if (bruto.recebePessoal === true && provedor === PROVEDOR_PADRAO) erros.push(erro(nome, 'recebePessoal', 'recebe-pessoal-sem-omniroute', 'O "omniroute" mistura provedores anônimos: "recebePessoal": true é recusado.'));
+  }
+
+  // reserva (só o `interpretar`): a única exceção da regra "uma chamada por perfil"
+  let reserva = null;
+  if (bruto.reserva !== undefined) {
+    if (nome !== 'interpretar') erros.push(erro(nome, 'reserva', 'reserva-so-no-interpretar', 'A "reserva" só existe no perfil "interpretar" (os outros perfis dão uma chamada só).'));
+    else reserva = validarReserva(nome, bruto, { modelo, provedor, maxTokens }, erros);
+  }
+
   if (erros.length) return nada();
   return {
     ok: true,
@@ -143,6 +239,9 @@ export function validarPerfil(nome, bruto) {
       nome, modelo, maxTokens, privacidade: bruto.privacidade, provedor, habilitado: habilitado && !reservado,
       ...(bruto.temperatura !== undefined ? { temperatura: bruto.temperatura } : {}),
       ...(bruto.raciocinio !== undefined ? { raciocinio: bruto.raciocinio } : {}),
+      retencaoZero: bruto.retencaoZero === true,
+      ...(bruto.recebePessoal === true ? { recebePessoal: true } : {}),
+      ...(reserva ? { reserva } : {}),
       ...(privado ? { chaveVinculada: true, provedoresPermitidos, decisao } : {}),
     },
   };

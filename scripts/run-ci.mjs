@@ -208,6 +208,8 @@ export const SUITES = [
   'test:interpretador',
   // Fase C do interpretador (YUI_INTERPRETADOR=ativo, pronta e DESLIGADA por padrão, IA falsa e Google falso): as leituras (agenda, horários livres, tarefas, lembretes, listas, memória, clima) pelos mesmos caminhos das pré-rotas, o assunto em curso, a pergunta de confiança média, a escrita que nunca executa, terceiros/voz nunca, timeout e `observar`/`off` inalterados.
   'test:interpretadorativo',
+  // Triagem local e reserva Gemini -> Groq do interpretador (IA falsa, fetch falso, sem rede): a triagem generica/pessoal/incerta por código, os campos `reserva` e `retencaoZero` do perfil, a cadeia e o índice da chamada, falha de operação que passa à reserva (confiança baixa nunca), pessoal e incerta nunca ao Gemini, disjuntores independentes, prazos e o registro sem o texto.
+  'test:interpretadortriagem',
   'test:devtarefas',
   'test:sondahardware',
   'test:ialocal',

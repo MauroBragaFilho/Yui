@@ -397,7 +397,7 @@ function lerPedido(perfil) {
  *   `nenhum`: sem rota por perfil (nada configurado, perfil não ativo, ...): o fluxo de hoje. `fallback`: a rota do perfil geral falhou: o fluxo de hoje, já registrado.
  * @throws {ErroDePerfil} só o perfil privado: a falha fechada.
  */
-export async function tentarPerfil({ perfil, privada = false, messages, deadlineAt = null, somenteLocal = false, env = process.env, tools = null, toolChoice = null, saida = null }) {
+export async function tentarPerfil({ perfil, privada = false, messages, deadlineAt = null, somenteLocal = false, env = process.env, tools = null, toolChoice = null, saida = null, indice = 0 }) {
   const pedido = lerPedido(perfil);
   if (!pedido) return { via: 'nenhum' };
   const cfg = carregarPerfis(env);
@@ -414,8 +414,20 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
 
   // Perfil geral: nunca atende uma chamada privada (um fallback nunca muda o nível de privacidade da tarefa).
   const ativos = perfisAtivos(env);
-  const p = ativos[nome];
-  if (!p) return { via: 'nenhum' };
+  const base = ativos[nome];
+  if (!base) return { via: 'nenhum' };
+  // `indice > 0`: o item da `reserva` do perfil JÁ VALIDADO (quem chama nunca passa provedor nem modelo, só o índice). Fora da faixa ou sem reserva = nenhum.
+  let p = base;
+  if (indice !== 0) {
+    const item = Number.isInteger(indice) && indice > 0 && Array.isArray(base.reserva) ? base.reserva[indice - 1] : null;
+    if (!item) return { via: 'nenhum' };
+    p = { ...base, provedor: item.provedor, modelo: item.modelo, maxTokens: item.maxTokens, retencaoZero: item.retencaoZero === true };
+    delete p.temperatura;
+    delete p.raciocinio;
+    if (item.temperatura !== undefined) p.temperatura = item.temperatura;
+    if (item.raciocinio !== undefined) p.raciocinio = item.raciocinio;
+    delete p.reserva;
+  }
   const c = estado.porPerfil[nome];
   if (privada) {
     c.recusadasPorPrivacidade += 1;
@@ -446,6 +458,28 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
   c.ok += 1;
   registrar({ ponto, perfil: nome, combo: p.modelo, provedor: d.provedor, estrategia: d.estrategia, fallback: false, limiteTokens: limite.efetivo, latenciaMs: d.latenciaMs ?? resposta.latenciaMs, resultado: 'ok', motivo: null, decisao: d.confirmada ? 'confirmada' : 'nao-confirmada' });
   return { via: 'perfil', texto: resposta.texto, nome, combo: p.modelo, provedor: d.provedor, latenciaMs: resposta.latenciaMs, ...(resposta.mensagem !== undefined ? { mensagem: resposta.mensagem, usage: resposta.usage } : {}) };
+}
+
+/**
+ * A cadeia fechada de provedores do perfil ATIVO `nome` (o item 0 é o próprio perfil; 1..n são os itens da `reserva`), para quem escolhe por quais itens
+ * uma mensagem pode passar (o interpretador, pela triagem). Cada item: `{ indice, provedor, modelo, retencaoZero, recebePessoal, anonimo, cadastrado }`.
+ * `recebePessoal` é a decisão do dono (02/12/2026, veja perfis.js): o item pode receber também mensagens pessoais/incertas; quem usa nunca o aplica a item anônimo.
+ * Perfil inativo ou sem configuração: `[]`. Erro interno: `null`. Nunca lança. Só palavras fixas e ids: nada de chave nem endpoint.
+ */
+export function cadeiaDoPerfil(nome, env = process.env) {
+  try {
+    const cfg = carregarPerfis(env);
+    if (!cfg.temConfig) return [];
+    const p = perfisAtivos(env)[nome];
+    if (!p) return [];
+    const itens = [{ provedor: p.provedor, modelo: p.modelo, retencaoZero: p.retencaoZero === true, recebePessoal: p.recebePessoal === true }, ...(Array.isArray(p.reserva) ? p.reserva : [])];
+    return itens.map((it, indice) => {
+      const r = resolverProvedorDoPerfil({ provedor: it.provedor }, env);
+      return { indice, provedor: it.provedor, modelo: it.modelo, retencaoZero: it.retencaoZero === true, recebePessoal: it.recebePessoal === true, anonimo: r.ok ? r.provedor.anonimo === true : false, cadastrado: r.ok };
+    });
+  } catch {
+    return null;
+  }
 }
 
 // ── O diagnóstico (só palavras fixas, nomes já filtrados e números) ─────────────────────────────────────────────────────────────

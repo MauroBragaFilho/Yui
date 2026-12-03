@@ -4,9 +4,16 @@
 //
 // Antes: configure o perfil no .env (ou, melhor para uma bateria, SÓ no ambiente do processo), por exemplo
 //   YUI_IA_PERFIS={"interpretar":{"modelo":"openai/gpt-oss-20b","provedor":"groq","maxTokens":600,"privacidade":"geral","temperatura":0}}
-// e o provedor cadastrado como de costume.
+// e o provedor cadastrado como de costume. O mesmo perfil no Gemini:
+//   YUI_IA_PERFIS={"interpretar":{"modelo":"gemini-flash-lite-latest","provedor":"gemini","maxTokens":600,"privacidade":"geral","temperatura":0}}
+// E a cadeia fechada Gemini -> Groq (a Groq na `reserva`, com `retencaoZero: true`, é a única que recebe mensagem pessoal ou incerta):
+//   YUI_IA_PERFIS={"interpretar":{"modelo":"gemini-flash-lite-latest","provedor":"gemini","maxTokens":600,"privacidade":"geral","temperatura":0,"reserva":[{"provedor":"groq","modelo":"openai/gpt-oss-20b","retencaoZero":true,"raciocinio":"low"}]}}
+// TRIAGEM: toda rodada roda a triagem local (src/core/inteligencia/triagem.js) em cada frase e mostra "Triagem: genérica n, pessoal n, incerta n"; cada item salvo leva
+// `categoriaTriagem` (generica|pessoal|incerta; o `categoria` do item continua sendo o da bateria), `provedor` (quem respondeu) e `reserva` (a reserva respondeu).
+// Como as frases da bateria são sintéticas, quase nenhuma é "genérica" para a triagem. --sem-triagem (exige --real) troca a triagem por uma que devolve `generica`
+// para TODAS as frases, só para medir um provedor na bateria inteira. Vale SÓ para a bateria: nunca para mensagens de verdade.
 // Uso: node scripts/interpretacao-avaliar.mjs --real [--limite N] [--inicio N] [--pausa MS] [--arquivo caminho.jsonl] [--conjunto ajuste|validacao|teste|adversarial] [--limiares v1|liz] [--json] [--erros]
-//        [--parar-na-cota] [--sem-disjuntor] [--salvar rodada.json]
+//        [--parar-na-cota] [--sem-disjuntor] [--sem-triagem] [--salvar rodada.json]
 //      node scripts/interpretacao-avaliar.mjs --consolidar rodada1.json rodada2.json ... [--json] [--erros]   (não chama IA; junta as rodadas salvas num relatório único)
 // Bateria em rodadas (a cota gratuita não dá para as 489 frases de uma vez): fatie com --inicio N (pula N frases, depois do filtro de --conjunto) e --limite (quantas);
 //   --parar-na-cota para na primeira falha de cota e imprime de onde retomar (--inicio <n>; a frase que bateu na cota NÃO entra na rodada, para ser refeita);
@@ -20,6 +27,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { interpretarComMeta } from '../src/core/inteligencia/interpretador.js';
+import { triarMensagem } from '../src/core/inteligencia/triagem.js';
 import { criarDisjuntor } from '../src/core/ai/disjuntor.js';
 import { calcularMetricas, calibracao, intencaoEfetiva, percentil, pct } from '../src/core/inteligencia/metricas.js';
 import { LIMIARES } from '../src/core/inteligencia/leitura.js';
@@ -59,9 +67,12 @@ export function montarRelatorio(itens, { limiar = 0.8, simulado = false, interro
   const cal = calibracao(respondidos.map((i) => ({ esperado: i.esperado, bruto: i.bruto, confianca: i.confianca, ambigua: i.ambigua, categoria: i.categoria, subtipo: i.subtipo, intencoes: i.intencoes })));
   const latencias = respondidos.map((i) => i.latenciaMs).filter(Number.isFinite);
   const tokens = itens.reduce((s, i) => s + (Number.isFinite(i.tokensEst) ? i.tokensEst : 0), 0);
+  const triagem = { generica: 0, pessoal: 0, incerta: 0 };
+  for (const i of itens) if (Object.hasOwn(triagem, i.categoriaTriagem)) triagem[i.categoriaTriagem] += 1;
   return {
     simulado,
     limiarExecutar: limiar,
+    triagem,
     qualidade: { n: respondidos.length, calibracao: cal, ...m },
     operacional: {
       total, respondidas: respondidos.length, taxaRespondidas: taxa(respondidos.length),
@@ -76,6 +87,8 @@ export function montarRelatorio(itens, { limiar = 0.8, simulado = false, interro
 export function imprimirRelatorio(rel, itens, { erros = false } = {}) {
   const q = rel.qualidade;
   const o = rel.operacional;
+  const tr = rel.triagem ?? { generica: 0, pessoal: 0, incerta: 0 };
+  console.log(`Triagem: genérica ${tr.generica}, pessoal ${tr.pessoal}, incerta ${tr.incerta}${rel.semTriagem ? ' (--sem-triagem: a IA recebeu TODAS como genéricas, só vale para a bateria)' : ''}`);
   console.log('=== PARTE 1: QUALIDADE DO INTERPRETADOR (só as frases respondidas) ===');
   console.log(`Frases respondidas: n=${q.n} (compostas à parte; demais contas sobre ${q.totalSemCompostas})`);
   console.log(`Acerto geral: ${pct(q.acerto)} (n=${q.totalSemCompostas})   acerto nas intenções de leitura: ${pct(q.acertoLeitura)} (meta >= 95%)`);
@@ -115,11 +128,13 @@ async function principal() {
     const interrompidas = [];
     let limiar = null;
     let simulado = false;
+    let semTriagemAlguma = false;
     for (const a of arquivos) {
       const dados = JSON.parse(fs.readFileSync(path.resolve(a), 'utf8').replace(/^﻿/, ''));
       if (limiar !== null && dados.limiarExecutar !== limiar) console.error(`Aviso: ${a} usa o limiar ${dados.limiarExecutar}, diferente de ${limiar}; o "previsto" salvo de cada rodada vale como foi gravado.`);
       limiar = dados.limiarExecutar ?? limiar;
       simulado = simulado || dados.simulado === true;
+      semTriagemAlguma = semTriagemAlguma || dados.semTriagem === true;
       if (dados.parada) interrompidas.push({ arquivo: path.basename(a), ...dados.parada });
       for (const it of dados.itens ?? []) {
         const antigo = porIndice.get(it.indice);
@@ -127,7 +142,7 @@ async function principal() {
       }
     }
     const itens = [...porIndice.values()].sort((x, y) => x.indice - y.indice);
-    const rel = montarRelatorio(itens, { limiar: limiar ?? 0.8, simulado, interrompidas });
+    const rel = { ...montarRelatorio(itens, { limiar: limiar ?? 0.8, simulado, interrompidas }), semTriagem: semTriagemAlguma };
     if (flag('--json')) { console.log(JSON.stringify(rel, null, 2)); return; }
     console.log(`Rodadas consolidadas: ${arquivos.length}  frases distintas: ${itens.length}`);
     imprimirRelatorio(rel, itens, { erros: flag('--erros') });
@@ -135,6 +150,11 @@ async function principal() {
   }
 
   const simulado = flag('--simulado');
+  const semTriagem = flag('--sem-triagem');
+  if (semTriagem && !avaliacaoLiberada(args)) {
+    console.log('--sem-triagem exige --real (só vale para medir um provedor na bateria sintética; nunca para mensagens de verdade).');
+    process.exit(2);
+  }
   if (!simulado && !avaliacaoLiberada(args)) {
     console.log('Este script chama a IA de verdade (gasta cota). Rode com --real para confirmar (ou --simulado para um ensaio sem IA). Nunca roda no CI.');
     process.exit(2);
@@ -161,7 +181,10 @@ async function principal() {
   const itens = [];
   let parada = null;
   for (const [n, f] of frases.entries()) {
-    const r = await interpretarComMeta({ texto: f.texto, assunto: f.assunto ?? null }, simulado ? { disjuntor, chamar: chamarSimulado(f) } : { disjuntor });
+    // a triagem local roda em TODA frase (a categoria vai ao relatório); com --sem-triagem a IA recebe todas como genéricas
+    const triagemLocal = triarMensagem(f.texto);
+    const triar = semTriagem ? () => ({ categoria: 'generica', motivos: ['sem-triagem'] }) : () => triagemLocal;
+    const r = await interpretarComMeta({ texto: f.texto, assunto: f.assunto ?? null }, simulado ? { disjuntor, chamar: chamarSimulado(f), triar } : { disjuntor, triar });
     const res = r?.resultado ?? null;
     const motivo = res ? null : String(r?.meta?.motivo ?? 'erro');
     if (!res && flag('--parar-na-cota') && classificarFalha(motivo) === 'cota') { parada = { motivo: 'cota', indice: f.indice, retomar: inicio + n }; break; }
@@ -169,6 +192,7 @@ async function principal() {
       indice: f.indice, esperado: f.intencao, categoria: f.categoria, subtipo: f.subtipo, conjunto: f.conjunto, ambigua: f.ambigua, intencoes: f.intencoes, adversarial: f.adversarial,
       bruto: res?.intencao ?? null, confianca: res?.confianca ?? null, previsto: res ? intencaoEfetiva(res, limiar) : null, motivo,
       latenciaMs: Number.isFinite(r?.meta?.latenciaMs) ? r.meta.latenciaMs : null, tokensEst: r?.meta?.tokensEst ?? null,
+      categoriaTriagem: triagemLocal.categoria, provedor: r?.meta?.provedor ?? null, reserva: r?.meta?.reserva === true,
       ...(flag('--erros') ? { texto: f.texto } : {}),
     });
     process.stderr.write(`\r${n + 1}/${frases.length}`);
@@ -180,10 +204,10 @@ async function principal() {
     console.log(`PAROU NA COTA na frase #${parada.indice} (a frase não entrou na rodada). Para retomar: --inicio ${parada.retomar}${resto ? ` ${resto}` : ''} (de ${totalFiltrado} frases no filtro atual).`);
   }
 
-  const rel = montarRelatorio(itens, { limiar, simulado, interrompidas: parada ? [{ indice: parada.indice }] : [] });
+  const rel = { ...montarRelatorio(itens, { limiar, simulado, interrompidas: parada ? [{ indice: parada.indice }] : [] }), semTriagem };
   if (valor('--salvar')) {
     const destino = path.resolve(valor('--salvar'));
-    fs.writeFileSync(destino, JSON.stringify({ versao: 1, geradoEm: new Date().toISOString(), simulado, limiarExecutar: limiar, arquivoFrases: path.basename(arquivo), conjunto: conjuntoPedido ?? null, inicio, limite: limite || null, parada, itens }, null, 2));
+    fs.writeFileSync(destino, JSON.stringify({ versao: 1, geradoEm: new Date().toISOString(), simulado, limiarExecutar: limiar, semTriagem, arquivoFrases: path.basename(arquivo), conjunto: conjuntoPedido ?? null, inicio, limite: limite || null, parada, itens }, null, 2));
     console.error(`Rodada salva em ${destino} (${itens.length} itens).`);
   }
   if (flag('--json')) { console.log(JSON.stringify(rel, null, 2)); return; }
