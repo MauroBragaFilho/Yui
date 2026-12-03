@@ -5,7 +5,8 @@
 //  B. nos chats: o cérebro (passo principal), o chat do app e do Desktop (chatTurn) e o processo único levam os dados; o /yui usa o MESMO código (e a
 //     velocidade agora sai em mph com a conversão para km/h);
 //  C. o seguimento (teste do Braga, 03/12): "e a velocidade dele?" usa o veículo da pergunta anterior da mesma conversa, "e o Pariah?" busca o nome sem
-//     "carro" nem "preço", e um nome que não está nos dados ("e sobre o Yaris?", carro real) não ganha nada do GTA.
+//     "carro" nem "preço", e um nome que não está nos dados ("e sobre o Yaris?", carro real) não ganha nada do GTA e esquece o veículo anotado (o "e o que
+//     você me fala dele?" seguinte não volta para o Pariah; o 2º teste do Braga, 03/12 09:33).
 // SEM rede (os dados são os arquivos locais), SEM Discord, IA falsa. Execução: npm run test:veiculosconversa   (node tests/test-veiculos-conversa.js)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -160,9 +161,22 @@ await test('as 5 falas do Braga, na ordem e com a mesma chave: "dele" usa o veí
   const quatro = turno('e sobre o Yaris?');
   assert.equal(quatro.resultado, 'fora-do-assunto');
   assert.equal(quatro.bloco, '');
-  const cinco = turno('zentorno de verdade');
-  assert.deepEqual(cinco.veiculos, ['Pegassi Zentorno']);
-  assert.match(cinco.bloco, /Estes dados são do JOGO: se perguntarem do mundo real, os veículos do GTA são fictícios/);
+  // 09:33: o "dele" agora é o Yaris. Antes o Yaris não apagava o veículo anotado, e o Pariah voltava (a IA acertou pelo histórico; uma mais fraca não acertaria).
+  // O assunto do guia continua no GTA (gta: true), como na produção.
+  const cinco = turno('e o que você me fala dele?', true);
+  assert.equal(cinco.resultado, 'fora-do-assunto', `${cinco.resultado} ${cinco.veiculos ?? ''}`);
+  assert.equal(cinco.bloco, '');
+  assert.ok(!/Pariah/.test(cinco.bloco));
+  const velocidade = turno('e a velocidade dele?');
+  assert.ok(!velocidade.seguimento && !/Pariah/.test(velocidade.bloco), `${velocidade.resultado} ${velocidade.veiculos ?? ''}`);
+  // o veículo saiu, mas a nota de que a conversa era do GTA fica: o nome sozinho ainda acha o veículo do jogo
+  const seis = turno('zentorno de verdade');
+  assert.deepEqual(seis.veiculos, ['Pegassi Zentorno']);
+  assert.match(seis.bloco, /Estes dados são do JOGO: se perguntarem do mundo real, os veículos do GTA são fictícios/);
+  // a mesma pergunta sem o Yaris no meio continua no Pariah: é o nome novo que esquece o veículo
+  V.contextoDeVeiculoParaConversa('e o Pariah?', { gta: true, chave: 'discord:dm:controle', agora });
+  const semYaris = V.contextoDeVeiculoParaConversa('e o que você me fala dele?', { gta: true, chave: 'discord:dm:controle', agora });
+  assert.ok(semYaris.seguimento && semYaris.veiculos?.[0] === 'Ocelot Pariah', `${semYaris.resultado} ${semYaris.veiculos ?? ''}`);
   // o seguimento vale na mesma conversa por 15 min: outra conversa e a mesma depois do prazo não herdam o veículo
   assert.equal(V.contextoDeVeiculoParaConversa('e a velocidade dele?', { chave: 'discord:dm:outra', agora }).bloco, '');
   assert.equal(V.contextoDeVeiculoParaConversa('e a velocidade dele?', { chave, agora: agora + 16 * 60_000 }).bloco, '');
@@ -171,17 +185,29 @@ await test('no seguimento, nome novo, palavra comum e marca solta não puxam o v
   V.esquecerVeiculos();
   const chave = 'discord:dm:falsos';
   const agora = 2_000_000;
-  V.contextoDeVeiculoParaConversa('quanto custa o zentorno no gta?', { chave, agora });
+  const zentorno = () => V.contextoDeVeiculoParaConversa('quanto custa o zentorno no gta?', { chave, agora });
+  const preco = () => V.contextoDeVeiculoParaConversa('e o preço?', { chave, agora });
+  zentorno();
   const yaris = V.contextoDeVeiculoParaConversa('e a velocidade do yaris?', { chave, agora });
   assert.equal(yaris.resultado, 'nao-achei', 'um nome que não está nos dados não herda o Zentorno');
   assert.match(yaris.bloco, /responda sobre o carro real normalmente/);
-  for (const q of ['e o preço do ps5?', 'e a mãe dele?', 'vamos jogar?', 'me avisa amanhã', 'e a pegassi?', 'valeu!']) {
+  assert.equal(preco().bloco, '', 'depois do Yaris, o "e o preço?" não volta para o Zentorno');
+  // nada disto puxa o veículo de antes. O nome novo ("ps5", "pegassi") esquece o veículo anotado; o "dele" ("a mãe dele", "a cor dele") e a reação sem
+  // nome ("vamos jogar?", "valeu!", "nossa, que caro") não esquecem, e o "e o preço?" seguinte continua no Zentorno
+  const casos = { 'e o preço do ps5?': true, 'e a pegassi?': true, 'e yaris?': true, 'e a mãe dele?': false, 'e a cor dele?': false, 'vamos jogar?': false,
+    'me avisa amanhã': false, 'valeu!': false, 'nossa, que caro': false };
+  for (const [q, esquece] of Object.entries(casos)) {
+    zentorno();
     const r = V.contextoDeVeiculoParaConversa(q, { chave, agora });
     assert.equal(r.bloco, '', `${q} -> ${r.resultado} ${r.veiculos ?? ''}`);
+    const depois = preco();
+    if (esquece) assert.equal(depois.bloco, '', `${q} esquece o Zentorno`);
+    // sem nome novo, o veículo de antes vale também para o preço
+    else assert.ok(depois.seguimento && depois.bloco.includes(`Preço: ${PRECO_ZENTORNO}`), `${q} não esquece o Zentorno: ${depois.resultado}`);
   }
-  // sem nome novo, o veículo de antes vale também para o preço
-  const preco = V.contextoDeVeiculoParaConversa('e o preço?', { chave, agora });
-  assert.ok(preco.seguimento && preco.bloco.includes(`Preço: ${PRECO_ZENTORNO}`), preco.bloco);
+  // "a gente" não é nome: "a gente compra onde?" continua no Zentorno
+  zentorno();
+  assert.ok(V.contextoDeVeiculoParaConversa('a gente compra onde?', { chave, agora }).seguimento);
   // e sem a chave da conversa não há seguimento
   assert.equal(V.contextoDeVeiculoParaConversa('e a velocidade dele?').bloco, '');
 });

@@ -185,7 +185,7 @@ export function perguntaDeVeiculo(texto) {
 const SEGUIMENTO_MS = 15 * 60 * 1000; // o mesmo prazo do assunto da base de conhecimento
 const SEGUIMENTO_PALAVRAS = 12; // "e a velocidade dele?": o veículo de antes só vale em pergunta curta
 const NOME_SOZINHO_PALAVRAS = 6; // "e o Pariah?": o nome sem "carro" nem "preço" só vale em pergunta bem curta
-const ultimosVeiculos = new Map(); // conversa -> { veiculos, em }
+const ultimosVeiculos = new Map(); // conversa -> { veiculos, em }  (veiculos vazio: a conversa era de veículo do GTA, mas o veículo foi esquecido)
 
 function lembrarVeiculos(chave, veiculos, agora) {
   if (!chave || !veiculos?.length) return;
@@ -194,9 +194,16 @@ function lembrarVeiculos(chave, veiculos, agora) {
   while (ultimosVeiculos.size > 1000) ultimosVeiculos.delete(ultimosVeiculos.keys().next().value);
 }
 
-function veiculosAnteriores(chave, agora) {
+/** A anotação da conversa dentro do prazo ({ veiculos, em }) ou null. */
+function notaDaConversa(chave, agora) {
   const u = chave ? ultimosVeiculos.get(chave) : null;
-  return u && agora - u.em <= SEGUIMENTO_MS ? u.veiculos : null;
+  return u && agora - u.em <= SEGUIMENTO_MS ? u : null;
+}
+
+/** O veículo anotado sai ("e sobre o Yaris?"); fica a nota de que a conversa era do GTA ("zentorno de verdade" logo depois ainda acha o Zentorno). */
+function esquecerVeiculoDaConversa(chave) {
+  const u = chave ? ultimosVeiculos.get(chave) : null;
+  if (u) u.veiculos = [];
 }
 
 /** Esquece os veículos anotados (os testes). */
@@ -216,7 +223,7 @@ const PALAVRAS_DO_SEGUIMENTO = new Set(`
   mph km kmh hora classe categoria tracao assentos lugares fabricante marca dlc compra comprar compro comprei loja site acho achar encontro encontrar
   carro carros moto motos veiculo veiculos aviao avioes barco barcos helicoptero aceleracao frenagem freio potencia motor arrancada blindagem blindado
   mais menos muito pouco bom boa bons boas melhor pior caro cara barato barata dinheiro gta online jogo la aqui voce vc sabe saber consegue pode
-  me diz dizer fala falar conta contar ver olha certo ok sim nao ne hein dai pena
+  me diz dizer fala falar conta contar ver olha certo ok sim nao ne hein dai pena gente
 `.trim().split(/\s+/));
 // Nomes de veículo do jogo que são palavras comuns do português: sozinhos (sem "carro", "preço"...) não viram veículo ("vamos?", "me avisa", "e o primo?").
 const NOME_SOZINHO_COMUM = new Set(['vamos', 'avisa', 'lazer', 'primo', 'mesa', 'surge', 'veto', 'regina', 'serrano', 'penumbra', 'jugular', 'enduro', 'tornado', 'furia', 'neon', 'dorado', 'brioso', 'nebula']);
@@ -226,6 +233,21 @@ const palavrasDaFrase = (texto) => semAcento(texto).replace(/[^\p{L}\p{N}]+/gu, 
 /** A fala cita um nome que não é do seguimento ("Yaris", "ps5", "mãe")? Número solto ("2024") não conta. */
 function citaOutroNome(fala) {
   return palavrasDaFrase(fala).some((w) => !PALAVRAS_DO_SEGUIMENTO.has(w) && !/^\d+$/.test(w));
+}
+
+// Antes de um nome: "e o Yaris?", "e sobre o Yaris?", "e a velocidade do yaris?", "e o ps5?"
+const ANTES_DO_NOME = new Set(['o', 'a', 'os', 'as', 'um', 'uma', 'do', 'da', 'dos', 'das', 'de', 'sobre']);
+
+/**
+ * A fala muda de assunto para um nome NOVO? (teste do Braga, 03/12, 09:33: depois de "e sobre o Yaris?", o "e o que você me fala dele?" voltava para o
+ * Pariah.) É a palavra logo depois de um artigo ("o", "a", "do", "sobre"...) ou do "e" do começo ("e yaris?"), fora das palavras do seguimento. Com "dele"
+ * ou "desse" a fala ainda aponta para o veículo de antes ("e a cor dele?"), e não conta; reação sem artigo ("nossa, que caro", "valeu!") também não.
+ */
+function citaNomeNovo(fala) {
+  if (APONTA_PARA_TRAS.test(semAcento(fala))) return false;
+  const p = palavrasDaFrase(fala);
+  return p.some((w, i) => i > 0 && (ANTES_DO_NOME.has(p[i - 1]) || (i === 1 && p[0] === 'e'))
+    && !PALAVRAS_DO_SEGUIMENTO.has(w) && !/^\d+$/.test(w));
 }
 
 /** As palavras do nome PRINCIPAL do veículo, sem o parêntese ("Blimp (Nightclub)" -> blimp) e, com `semFabricante`, sem a marca ("Ocelot Pariah" -> pariah). */
@@ -254,7 +276,8 @@ function blocoDosVeiculos(veiculos, { seguimento = false } = {}) {
  * GTA (palavra de GTA, `gta: true` porque a conversa vinha no GTA, um veículo citado por 2+ palavras, ou um veículo do GTA na pergunta anterior desta conversa).
  * Achou: os dados como DADO (preço em GTA$, velocidade, classe, link). Não achou: a regra de dizer que não sabe, nunca inventar. Nunca lança. Sem rede.
  * Com `chave` (a conversa), o seguimento continua no veículo: "e a velocidade dele?" e "e o preço?" usam o da pergunta anterior; "e o Pariah?" (o nome sem
- * "carro" nem "preço", em pergunta bem curta) busca o nome. Um nome que não está nos dados ("e sobre o Yaris?") não ganha aviso nenhum.
+ * "carro" nem "preço", em pergunta bem curta) busca o nome. Um nome que não está nos dados ("e sobre o Yaris?") não ganha aviso nenhum e esquece o veículo
+ * anotado: o "e o que você me fala dele?" seguinte é sobre o Yaris, não sobre o veículo de antes.
  * @param {string} texto  só a fala de quem pergunta
  * @param {{ gta?: boolean, chave?: string|null, agora?: number }} [opcoes]
  * @returns {{ bloco: string, resultado: 'fora-do-assunto'|'veiculo'|'nao-achei'|'erro', veiculos?: string[], seguimento?: boolean }}
@@ -262,14 +285,22 @@ function blocoDosVeiculos(veiculos, { seguimento = false } = {}) {
 export function contextoDeVeiculoParaConversa(texto, { gta = false, chave = null, agora = Date.now() } = {}) {
   try {
     const fala = String(texto ?? '').slice(0, 2000);
-    const anteriores = veiculosAnteriores(chave, agora);
+    const nota = notaDaConversa(chave, agora);
+    const anteriores = nota?.veiculos.length ? nota.veiculos : null;
     const nPalavras = palavrasDaFrase(fala).length;
     const deVeiculo = perguntaDeVeiculo(fala);
-    const ehGta = gta || Boolean(anteriores) || isGtaTopic(fala);
+    const ehGta = gta || Boolean(nota) || isGtaTopic(fala);
     // "e o Pariah?": numa conversa do GTA, o nome sozinho numa pergunta bem curta
     const nomeSozinho = !deVeiculo && ehGta && nPalavras > 0 && nPalavras <= NOME_SOZINHO_PALAVRAS;
     const apontaParaTras = !deVeiculo && Boolean(anteriores) && nPalavras <= SEGUIMENTO_PALAVRAS && APONTA_PARA_TRAS.test(semAcento(fala));
-    if (!deVeiculo && !nomeSozinho && !apontaParaTras) return { bloco: '', resultado: 'fora-do-assunto' };
+    // a pergunta não usa veículo nenhum: com um nome novo ("e sobre o Yaris?"), o veículo anotado sai, e o "dele" seguinte não volta para ele
+    const semVeiculo = () => {
+      if (anteriores && citaNomeNovo(fala)) esquecerVeiculoDaConversa(chave);
+    };
+    if (!deVeiculo && !nomeSozinho && !apontaParaTras) {
+      semVeiculo();
+      return { bloco: '', resultado: 'fora-do-assunto' };
+    }
     // no chat, só a palavra inteira (o começo de "pena" casaria com Penaud) e o nome de 2 palavras vence as soltas
     const achados = encontrarVeiculosEArmas(fala, { gta: ehGta, armas: false, prefixo: false, preferirNomeInteiro: true });
     const { strong } = achados;
@@ -287,6 +318,7 @@ export function contextoDeVeiculoParaConversa(texto, { gta = false, chave = null
       lembrarVeiculos(chave, anteriores, agora);
       return { bloco: blocoDosVeiculos(anteriores, { seguimento: true }), resultado: 'veiculo', veiculos: anteriores.map((v) => v.name), seguimento: true };
     }
+    semVeiculo();
     if (!deVeiculo || (!ehGta && !strong)) return { bloco: '', resultado: 'fora-do-assunto' };
     // nenhum veículo achado: o aviso só quando a pergunta fala mesmo de veículo ("quanto custa o bunker?" não é)
     if (!FALA_DE_VEICULO.test(semAcento(fala))) return { bloco: '', resultado: 'fora-do-assunto' };
