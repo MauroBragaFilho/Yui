@@ -638,7 +638,7 @@ await test('no código-fonte: a nota do anexo nunca entra em searchPrompt; a cha
   assert.ok(src.includes('buildAttachmentPrompt(attachments, { hasText })'));
   assert.equal(src.split('searchPrompt: hasText ? currentUserPrompt : ATTACH_ONLY_SEARCH_PROMPT').length - 1, 1);
   assert.ok(!/searchPrompt:[^,}]*attachment/i.test(src.replace('ATTACH_ONLY_SEARCH_PROMPT', 'x')));
-  assert.ok(src.includes('(attachments.readCount > 0 || vision.ok) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {}'));
+  assert.ok(src.includes('(attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.voz)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {}'));
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════

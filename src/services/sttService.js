@@ -18,9 +18,21 @@ function isPlaceholderKey(key) {
     return k.includes('sua_chave') || k.includes('suas_chave') || k.includes('seu_token') || k.includes('your_key') || k.includes('placeholder') || k.length < 10;
 }
 
-async function transcribeWithGroq(audioBuffer, apiKey, filename) {
+// Formatos que o Wit.ai aceita (os outros pulam o Wit): wav, mp3 e ogg.
+const WIT_CONTENT_TYPES = { 'audio/wav': 'audio/wav', 'audio/wave': 'audio/wav', 'audio/x-wav': 'audio/wav', 'audio/mpeg': 'audio/mpeg3', 'audio/mp3': 'audio/mpeg3', 'audio/ogg': 'audio/ogg' };
+
+// Formatos de cada provedor (só valem quando quem chama diz o mimeType; sem ele tudo segue como WAV, como sempre). Provedor que não aceita o formato é pulado.
+const MIMES_WHISPER = new Set(['audio/wav', 'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/webm', 'audio/flac']); // Groq, OpenAI e HuggingFace: sem AAC puro
+const MIMES_GEMINI = new Set(['audio/wav', 'audio/mpeg', 'audio/ogg', 'audio/flac', 'audio/aac']);
+
+// Prazo da Groq proporcional ao tamanho: mínimo 10 s, máximo 60 s (sem mimeType, ficam os 10 s de sempre).
+function groqTimeoutMs(bytes) {
+    return Math.min(60000, Math.max(10000, 10000 + Math.floor((Number(bytes) || 0) / (1024 * 1024)) * 5000));
+}
+
+async function transcribeWithGroq(audioBuffer, apiKey, filename, mimeType = 'audio/wav', timeoutMs = 10000) {
     const formData = new FormData();
-    formData.append('file', audioBuffer, { filename, contentType: 'audio/wav' });
+    formData.append('file', audioBuffer, { filename, contentType: mimeType });
     formData.append('model', 'whisper-large-v3-turbo');
     formData.append('language', 'pt');
     formData.append('response_format', 'json');
@@ -31,7 +43,7 @@ async function transcribeWithGroq(audioBuffer, apiKey, filename) {
             ...formData.getHeaders(),
             'Authorization': `Bearer ${apiKey}`
         },
-        timeout: 10000
+        timeout: timeoutMs
     });
 
     if (response.data && response.data.text) {
@@ -40,7 +52,7 @@ async function transcribeWithGroq(audioBuffer, apiKey, filename) {
     return null;
 }
 
-async function transcribeWithGemini(audioBuffer, apiKey) {
+async function transcribeWithGemini(audioBuffer, apiKey, mimeType = 'audio/wav') {
     const base64Audio = audioBuffer.toString('base64');
     const model = process.env.GEMINI_MODEL_FALLBACK && !process.env.GEMINI_MODEL_FALLBACK.includes('2.5')
         ? process.env.GEMINI_MODEL_FALLBACK
@@ -55,7 +67,7 @@ async function transcribeWithGemini(audioBuffer, apiKey) {
                     { text: 'Transcreva exatamente o áudio em português fornecido. Retorne APENAS o texto falado, sem saudações ou comentários.' },
                     {
                         inlineData: {
-                            mimeType: 'audio/wav',
+                            mimeType,
                             data: base64Audio
                         }
                     }
@@ -76,11 +88,11 @@ async function transcribeWithGemini(audioBuffer, apiKey) {
     return null;
 }
 
-async function transcribeWithWitAi(audioBuffer, token) {
+async function transcribeWithWitAi(audioBuffer, token, contentType = 'audio/wav') {
     const response = await axios.post('https://api.wit.ai/speech?v=20230215', audioBuffer, {
         headers: {
             'Authorization': `Bearer ${token}`,
-            'Content-Type': 'audio/wav'
+            'Content-Type': contentType
         },
         timeout: 10000
     });
@@ -100,13 +112,13 @@ async function transcribeWithWitAi(audioBuffer, token) {
     return null;
 }
 
-async function transcribeWithHuggingFace(audioBuffer, token) {
+async function transcribeWithHuggingFace(audioBuffer, token, contentType = 'audio/wav') {
     const endpoint = process.env.HF_STT_URL || 'https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3-turbo';
 
     const response = await axios.post(endpoint, audioBuffer, {
         headers: {
             'Authorization': `Bearer ${token}`,
-            'Content-Type': 'audio/wav'
+            'Content-Type': contentType
         },
         timeout: 12000
     });
@@ -117,9 +129,9 @@ async function transcribeWithHuggingFace(audioBuffer, token) {
     return null;
 }
 
-async function transcribeWithOpenAI(audioBuffer, apiKey, filename) {
+async function transcribeWithOpenAI(audioBuffer, apiKey, filename, mimeType = 'audio/wav') {
     const formData = new FormData();
-    formData.append('file', audioBuffer, { filename, contentType: 'audio/wav' });
+    formData.append('file', audioBuffer, { filename, contentType: mimeType });
     formData.append('model', 'whisper-1');
     formData.append('language', 'pt');
     formData.append('response_format', 'json');
@@ -141,9 +153,9 @@ async function transcribeWithOpenAI(audioBuffer, apiKey, filename) {
     return null;
 }
 
-async function transcribeWithLocal(audioBuffer, localUrl, filename) {
+async function transcribeWithLocal(audioBuffer, localUrl, filename, mimeType = 'audio/wav') {
     const formData = new FormData();
-    formData.append('file', audioBuffer, { filename, contentType: 'audio/wav' });
+    formData.append('file', audioBuffer, { filename, contentType: mimeType });
     formData.append('language', 'pt');
 
     const headers = { ...formData.getHeaders() };
@@ -162,49 +174,57 @@ async function transcribeWithLocal(audioBuffer, localUrl, filename) {
     return null;
 }
 
-async function transcribeAudio(audioBuffer, filename = 'speech.wav') {
+/**
+ * Núcleo da transcrição: devolve { text, provider } (text = string, null ou { isRateLimit }).
+ * `mimeType` ausente = WAV, como sempre (call de voz e rádio).
+ */
+async function transcribeCore(audioBuffer, filename, mimeType) {
     const providers = [];
+    const mime = String(mimeType || 'audio/wav').split(';')[0].trim().toLowerCase() || 'audio/wav';
+    const witType = WIT_CONTENT_TYPES[mime] || null;
+    const explicito = Boolean(mimeType);
+    const aceita = (conjunto) => !explicito || conjunto.has(mime);
 
     const groqKeysRaw = process.env.GROQ_API_KEY || '';
-    if (STT_PROVIDERS_CONFIG.GROQ && groqKeysRaw) {
+    if (STT_PROVIDERS_CONFIG.GROQ && groqKeysRaw && aceita(MIMES_WHISPER)) {
         const keys = groqKeysRaw.split(',').map(k => k.trim()).filter(k => !isPlaceholderKey(k));
         keys.forEach((k, idx) => {
             providers.push({
                 name: `Groq (Chave ${idx + 1})`,
-                fn: () => transcribeWithGroq(audioBuffer, k, filename)
+                fn: () => transcribeWithGroq(audioBuffer, k, filename, mime, mimeType ? groqTimeoutMs(audioBuffer.length) : 10000)
             });
         });
     }
 
     const witToken = process.env.WITAI_TOKEN || process.env.WIT_AI_KEY;
-    if (STT_PROVIDERS_CONFIG.WITAI && !isPlaceholderKey(witToken)) {
+    if (STT_PROVIDERS_CONFIG.WITAI && !isPlaceholderKey(witToken) && witType) {
         providers.push({
             name: 'Discord Speech / Wit.ai',
-            fn: () => transcribeWithWitAi(audioBuffer, witToken)
+            fn: () => transcribeWithWitAi(audioBuffer, witToken, witType)
         });
     }
 
     const geminiKey = process.env.GEMINI_API_KEY;
-    if (STT_PROVIDERS_CONFIG.GEMINI && !isPlaceholderKey(geminiKey)) {
+    if (STT_PROVIDERS_CONFIG.GEMINI && !isPlaceholderKey(geminiKey) && aceita(MIMES_GEMINI)) {
         providers.push({
             name: 'Gemini Flash Audio (Google API)',
-            fn: () => transcribeWithGemini(audioBuffer, geminiKey)
+            fn: () => transcribeWithGemini(audioBuffer, geminiKey, mime)
         });
     }
 
     const hfToken = process.env.HF_TOKEN;
-    if (STT_PROVIDERS_CONFIG.HUGGINGFACE && !isPlaceholderKey(hfToken)) {
+    if (STT_PROVIDERS_CONFIG.HUGGINGFACE && !isPlaceholderKey(hfToken) && aceita(MIMES_WHISPER)) {
         providers.push({
             name: 'HuggingFace STT',
-            fn: () => transcribeWithHuggingFace(audioBuffer, hfToken)
+            fn: () => transcribeWithHuggingFace(audioBuffer, hfToken, mime)
         });
     }
 
     const openAiKey = process.env.OPENAI_API_KEY || process.env.OPENAI_STT_KEY;
-    if (STT_PROVIDERS_CONFIG.OPENAI && !isPlaceholderKey(openAiKey)) {
+    if (STT_PROVIDERS_CONFIG.OPENAI && !isPlaceholderKey(openAiKey) && aceita(MIMES_WHISPER)) {
         providers.push({
             name: 'OpenAI Whisper',
-            fn: () => transcribeWithOpenAI(audioBuffer, openAiKey, filename)
+            fn: () => transcribeWithOpenAI(audioBuffer, openAiKey, filename, mime)
         });
     }
 
@@ -212,16 +232,17 @@ async function transcribeAudio(audioBuffer, filename = 'speech.wav') {
     if (STT_PROVIDERS_CONFIG.LOCAL && localSttUrl) {
         providers.push({
             name: 'Local Whisper STT',
-            fn: () => transcribeWithLocal(audioBuffer, localSttUrl, filename)
+            fn: () => transcribeWithLocal(audioBuffer, localSttUrl, filename, mime)
         });
     }
 
     if (providers.length === 0) {
         console.error('[STT] ❌ Nenhuma chave/provedor de STT válido configurado no .env');
-        return null;
+        return { text: null, provider: null };
     }
 
     let lastRateLimit = null;
+    let respondeuVazio = false; // algum provedor respondeu sem erro, mas sem texto (áudio sem fala)
 
     for (let i = 0; i < providers.length; i++) {
         const provider = providers[i];
@@ -231,8 +252,9 @@ async function transcribeAudio(audioBuffer, filename = 'speech.wav') {
                 if (i > 0) {
                     console.log(`[STT] ✅ Transcrito com sucesso via Fallback: ${provider.name}`);
                 }
-                return text;
+                return { text, provider: provider.name };
             }
+            respondeuVazio = true;
         } catch (error) {
             const status = error.response?.status;
             const isRate = status === 429 || status === 492 || error.response?.data?.error?.code === 'rate_limit_exceeded';
@@ -247,15 +269,25 @@ async function transcribeAudio(audioBuffer, filename = 'speech.wav') {
 
     if (lastRateLimit) {
         console.error('[STT] ❌ Todos os provedores de STT ativos atingiram limite de requisições.');
-        return lastRateLimit;
+        return { text: lastRateLimit, provider: null };
     }
 
-    return null;
+    return { text: null, provider: null, vazio: respondeuVazio };
 }
 
-export { transcribeAudio, STT_PROVIDERS_CONFIG };
+async function transcribeAudio(audioBuffer, filename = 'speech.wav', { mimeType } = {}) {
+    return (await transcribeCore(audioBuffer, filename, mimeType)).text;
+}
+
+/** Igual a transcribeAudio, mas devolve { text, provider, vazio }: o provedor que respondeu e se algum respondeu sem texto (áudio sem fala). */
+async function transcribeAudioDetalhado(audioBuffer, filename = 'speech.wav', { mimeType } = {}) {
+    return transcribeCore(audioBuffer, filename, mimeType);
+}
+
+export { transcribeAudio, transcribeAudioDetalhado, STT_PROVIDERS_CONFIG };
 
 export default {
     transcribeAudio,
+    transcribeAudioDetalhado,
     STT_PROVIDERS_CONFIG
 };

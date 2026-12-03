@@ -86,12 +86,15 @@ await test('sem tools (ausente, vazio ou null) = o chat de sempre: nunca chama o
 });
 
 await test('user.content em ARRAY de partes (formato do app) funciona nos dois modos; só imagem = 400 com frase amigável; campos desconhecidos são ignorados', async () => {
+  // com a visão desligada (YUI_VISION=false) a imagem segue descartada como sempre (a visão no chat tem o teste próprio: test-desktop-visao-audio.js)
+  process.env.YUI_VISION = 'false';
   const ia = iaFalsa();
   usar({ ai: ia, fio: criarFioDoDesktop() });
   let r = await chat({ model: 'yui', stream: false, store: false, prompt_cache_key: 's1', stream_options: { include_usage: true }, max_completion_tokens: 8192, messages: [{ role: 'user', content: [{ type: 'text', text: 'olá' }, { type: 'text', text: 'mundo' }, { type: 'image_url', image_url: { url: 'data:x' } }] }] });
   assert.equal(r.status, 200, r.texto); assert.equal(ia.chamadas[0].prompt, 'olá\nmundo');
   r = await chat({ model: 'yui', messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:x' } }] }] });
   assert.equal(r.status, 400); assert.equal(r.json.error.code, 'entrada-invalida'); assert.match(r.json.error.message, /imagens/i);
+  delete process.env.YUI_VISION;
   const modelo = modeloFalso({ role: 'assistant', content: 'feito' });
   usar({ fio: criarFioDoDesktop(), modeloAgente: modelo });
   r = await chat({ model: 'yui', store: false, stream_options: { include_usage: true }, max_completion_tokens: 8192, messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: [{ type: 'text', text: 'leia' }] }], tools: FERR });

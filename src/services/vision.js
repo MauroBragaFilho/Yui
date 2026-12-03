@@ -41,7 +41,7 @@ export function visionSettings(env = process.env) {
   };
 }
 
-function isDiscordCdn(url) {
+export function isDiscordCdn(url) {
   try {
     const u = new URL(String(url ?? ''));
     return u.protocol === 'https:' && !u.username && !u.password && (u.port === '' || u.port === '443') && CDN_HOSTS.has(u.hostname.toLowerCase());
@@ -122,6 +122,26 @@ async function callOpenAiStyle({ endpoint, key, model, question, dataUrls, timeo
   return text;
 }
 
+/** Laço de provedores comum: Gemini e Groq (ordem de YUI_VISION_FIRST), cada um com todas as chaves. */
+async function runProviders(dataUrls, question, s, env) {
+  const attempts = [];
+  const groq = config.groqApiKeys.map((key) => ({ provider: 'groq', endpoint: config.groqApiUrl, key, model: s.groqModel }));
+  const gemini = config.geminiApiKeys.map((key) => ({ provider: 'gemini', endpoint: config.geminiUrl, key, model: s.geminiModel }));
+  attempts.push(...(String(env?.YUI_VISION_FIRST ?? '').trim().toLowerCase() === 'groq' ? [...groq, ...gemini] : [...gemini, ...groq]));
+  if (attempts.length === 0) return { ok: false, reason: 'no-provider' };
+
+  for (const a of attempts) {
+    try {
+      const text = await callOpenAiStyle({ ...a, question, dataUrls });
+      logger.info(`[Visão] ${dataUrls.length} imagem(ns) analisada(s) via ${a.provider} (${a.model}).`);
+      return { ok: true, text, provider: a.provider, model: a.model, count: dataUrls.length };
+    } catch (err) {
+      logger.warn(`[Visão] ${a.provider} falhou (${String(err?.status ?? err?.message ?? err).slice(0, 60)}).`);
+    }
+  }
+  return { ok: false, reason: 'failed' };
+}
+
 /**
  * Descreve as imagens. `question`: a fala do usuário (pode ser vazia).
  * @returns {Promise<{ ok: boolean, text?: string, provider?: string, model?: string, count?: number, reason?: string }>}
@@ -140,20 +160,52 @@ export async function describeImages(attachments, question = '', { env = process
     return { ok: false, reason: 'fetch' };
   }
 
-  const attempts = [];
-  const groq = config.groqApiKeys.map((key) => ({ provider: 'groq', endpoint: config.groqApiUrl, key, model: s.groqModel }));
-  const gemini = config.geminiApiKeys.map((key) => ({ provider: 'gemini', endpoint: config.geminiUrl, key, model: s.geminiModel }));
-  attempts.push(...(String(env?.YUI_VISION_FIRST ?? '').trim().toLowerCase() === 'groq' ? [...groq, ...gemini] : [...gemini, ...groq]));
-  if (attempts.length === 0) return { ok: false, reason: 'no-provider' };
+  return runProviders(dataUrls, question, s, env);
+}
 
-  for (const a of attempts) {
-    try {
-      const text = await callOpenAiStyle({ ...a, question, dataUrls });
-      logger.info(`[Visão] ${images.length} imagem(ns) analisada(s) via ${a.provider} (${a.model}).`);
-      return { ok: true, text, provider: a.provider, model: a.model, count: images.length };
-    } catch (err) {
-      logger.warn(`[Visão] ${a.provider} falhou (${String(err?.status ?? err?.message ?? err).slice(0, 60)}).`);
-    }
+const DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+
+/**
+ * Valida data URLs de imagem vindas do app (tipo, base64 e tamanho decodificado) e devolve só as aceitas.
+ * Não baixa nada: o servidor nunca busca link mandado pelo app. Função pura.
+ * reason: 'none' (nenhuma), 'too-many', 'invalid' (tipo/base64) ou 'size' (grande demais).
+ */
+export function validateImageDataUrls(imagens, { maxImages = 3, maxBytes = 4 * 1024 * 1024 } = {}) {
+  const list = Array.isArray(imagens) ? imagens : [];
+  if (list.length === 0) return { urls: [], reason: 'none' };
+  if (list.length > maxImages) return { urls: [], reason: 'too-many' };
+  const urls = [];
+  for (const raw of list) {
+    const url = typeof raw === 'string' ? raw.trim() : '';
+    // Confere o tamanho pelo texto antes da regex (texto enorme nem entra nela).
+    if (url.length > Math.ceil((maxBytes * 4) / 3) + 64) return { urls: [], reason: 'size' };
+    const m = DATA_URL_RE.exec(url);
+    if (!m) return { urls: [], reason: 'invalid' };
+    const b64 = m[2];
+    if (b64.length % 4 !== 0) return { urls: [], reason: 'invalid' };
+    const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+    const bytes = (b64.length / 4) * 3 - pad;
+    if (bytes <= 0) return { urls: [], reason: 'invalid' };
+    if (bytes > maxBytes) return { urls: [], reason: 'size' };
+    urls.push(url);
   }
-  return { ok: false, reason: 'failed' };
+  return { urls };
+}
+
+/**
+ * Descreve imagens já em data URL (`data:image/(png|jpeg|webp|gif);base64,...`), como as do app Desktop.
+ * Mesmo laço de provedores de describeImages; nunca lança.
+ * @returns {Promise<{ ok: boolean, text?: string, provider?: string, model?: string, count?: number, reason?: string }>}
+ */
+export async function describeImageDataUrls(imagens, question = '', { env = process.env } = {}) {
+  try {
+    const s = visionSettings(env);
+    if (!s.enabled) return { ok: false, reason: 'disabled' };
+    const { urls, reason } = validateImageDataUrls(imagens, s);
+    if (urls.length === 0) return { ok: false, reason: reason || 'none' };
+    return await runProviders(urls, question, s, env);
+  } catch (err) {
+    logger.warn(`[Visão] Falha inesperada: ${String(err?.message ?? err).slice(0, 80)}`);
+    return { ok: false, reason: 'failed' };
+  }
 }

@@ -90,6 +90,10 @@ export const SUITES = [
   'test:desktopresumo',
   // Yui Desktop (30/11): ouvir e assistir junto (X-Yui-Ouvindo no contexto do chat, POST /v1/desktop/midia/comentario com limite no servidor e liga/desliga por conversa).
   'test:desktopmidia',
+  // Visão e áudio (03/12): imagem no chat do app (data URL, cache na continuação do agente, origem programa e subagente ignoram), POST /v1/desktop/audio/transcricao (limites, 422, 429, 503, auditoria sem texto, fora do Funnel), o módulo de áudio recebido e o sttService com o formato real, e o áudio na DM do Discord (mensagem de voz, arquivo de áudio, falha). Tudo com dublês, nenhum provedor real.
+  'test:desktopvisaoaudio',
+  'test:audiorecebido',
+  'test:discordaudio',
   // Laboratório da Yui, L0 (30/11): a cópia filtrada dos projetos (exclusões por regra e por segredo, git novo sem o histórico, manifesto sem caminho do PC; o envio só tem os comandos montados, nunca executados).
   'test:laboratoriocopia',
   // Laboratório da Yui (parecer da Liz): a cópia não segue junção nem link para fora do projeto (raiz, subpasta, encadeada, link de arquivo, caminho com .. ou absoluto).

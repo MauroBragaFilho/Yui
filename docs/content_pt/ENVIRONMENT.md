@@ -441,6 +441,8 @@ A voz precisa de um codificador **Opus**. O `package.json` traz o `opusscript` (
 | `YUI_VISION_FIRST` | Qual provedor de visão tenta primeiro: `gemini` (padrão) ou `groq` | `gemini` |
 | `YUI_VISION_MAX_MB` | Tamanho máximo de cada imagem, em MB (1 a 15) | `4` |
 | `YUI_VISION_MAX_IMAGES` | Imagens analisadas por mensagem (1 a 5) | `3` |
+| `YUI_AUDIO` | `false` desliga o áudio recebido (mensagem de voz e arquivo de áudio na DM do Discord, e a rota `POST /v1/desktop/audio/transcricao` do app) | ligado |
+| `YUI_AUDIO_MAX_MB` | Tamanho máximo de cada áudio recebido, em MB (1 a 24) | `10` |
 | `GROQ_VISION_MODEL` | Modelo do Groq para visão (o Llama 4 Scout saiu do Groq; o Qwen aceita imagem, mas errou contagem em teste) | `qwen/qwen3.8-27b` |
 | `GEMINI_VISION_MODEL` | Modelo do Gemini para visão | `gemini-flash-lite-latest` |
 | `YUI_MORNING_REPORT` / `YUI_MORNING_REPORT_HOUR` | Relatório matinal por DM ao dono (lembretes de hoje, pendências das listas e a saúde da Yui). `false` volta ao relatório só de saúde; hora no fuso do dono, `YUI_FUSO` (0 a 23; se faltar, usa `YUI_HEALTH_REPORT_HOUR`) | `true` / `8` |

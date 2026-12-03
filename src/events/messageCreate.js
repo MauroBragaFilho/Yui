@@ -18,6 +18,10 @@ import { describeImages } from '../services/vision.js';
 import { ehResultadoDePlano } from '../core/planos/pedido.js';
 import { ehMensagemSecreta } from '../core/marcasDoHistorico.js';
 import { portaA } from '../discord/liveAmigosDiscord.js';
+import {
+    transcreverAudioDaMensagem, estadoDoAudio, listaDeAnexos, audiosDaMensagem, textoComVoz, blocoDoArquivoDeAudio,
+    lembrarTextoDoAudio, textoLembradoDoAudio, RESPOSTA_FIXA_FALHA, NOTA_AUDIO_NAO_TRANSCRITO,
+} from '../discord/audioDaMensagem.js';
 
 // ---------------------------------------------------------------------------------------------
 // Bloco CONTEXTO: teto de caracteres
@@ -292,6 +296,7 @@ function reasonLabel(reason, maxKb) {
         case 'host': return 'link do anexo não aceito';
         case 'binary': return 'não parece texto';
         case 'limit': return 'limite de leitura por mensagem';
+        case 'audio-limit': return 'só ouço um áudio por mensagem';
         default: return 'falha ao baixar';
     }
 }
@@ -340,6 +345,80 @@ export function applyVisionToAttachments(attachments, vision) {
     return `Descrição da(s) ${vision.count} imagem(ns) anexada(s), feita por um modelo de visão (você não vê a imagem, só esta descrição):\n${fenced}`;
 }
 
+/**
+ * Áudio da mensagem (audioDaMensagem.js) nos anexos: o áudio transcrito conta como LIDO (a Yui não avisa "não li o áudio"), os áudios além do primeiro entram
+ * na nota como não lidos. Devolve o trecho do prompt do ARQUIVO de áudio transcrito (bloco cercado, conteúdo e não instrução), a nota de falha (o áudio não foi
+ * transcrito e a mensagem tinha outro conteúdo) ou ''. A mensagem de voz transcrita já virou o texto da mensagem e não gera trecho.
+ * `items` é a lista de anexos que o prompt descreveu (`list`: os mesmos anexos, na mesma ordem). Função pura além de mexer em `attachments.items`.
+ */
+export function applyAudioToAttachments(attachments, audio, list = []) {
+    if (!audio) return { prompt: '', lido: false };
+    const items = attachments?.items ?? [];
+    const marca = (att, fn) => { const i = list.indexOf(att); if (i >= 0 && i < items.length) fn(items[i]); };
+    for (const extra of audio.extras ?? []) marca(extra, (it) => { it.status = 'skipped'; it.reason = 'audio-limit'; it.textLike = true; });
+    if (audio.ok) {
+        marca(audio.att, (it) => { it.status = 'read'; });
+        if (audio.voz) return { prompt: '', lido: true };
+        const bloco = blocoDoArquivoDeAudio(safeAttachmentName(audio.att?.name), audio.texto);
+        return { prompt: bloco, lido: Boolean(bloco) };
+    }
+    marca(audio.att, (it) => { it.status = 'failed'; it.reason = 'audio'; it.textLike = false; });
+    return { prompt: NOTA_AUDIO_NAO_TRANSCRITO, lido: false };
+}
+
+/**
+ * Esta mensagem é uma das que a Yui responderia se tivesse texto? (a mesma conta do fluxo abaixo: DM de quem pode, sem comando por prefixo, sem banimento,
+ * servidor com os termos aceitos, menção ou nome ou DM, fila sem recusa). Só então o áudio é baixado e transcrito. Nunca lança.
+ */
+async function yuiResponderiaEstaMensagem(message, client) {
+    try {
+        if (isForeignDirectMessage(message)) return false;
+        const ehComando = startsWithCommandPrefix(message.content, config.discord?.prefix ?? config.prefix);
+        if (ehComando) return false; // comando por prefixo: quem trata é o prefixRouter
+        if (checkBan(message?.author?.id, message.guildId, message.channelId)) return false;
+        if (message.guildId) {
+            const { isServerAccepted } = await import('../handlers/tosHandler.js');
+            if (!isServerAccepted(message.guildId)) return false;
+        }
+        const respondToEveryone = getServerSettings(message.guildId).respondToEveryone || false;
+        const isMention = message.mentions?.has?.(client.user, { ignoreEveryone: true }) || (respondToEveryone && message.mentions?.everyone);
+        const hasYuiName = new RegExp(`\\b${config.botName || 'Yui'}\\b`, 'i').test(message.content ?? '');
+        if (!(isMention || hasYuiName || !message.guildId)) return false;
+        return !queueRefusalFor(message.author.id, {});
+    } catch { return false; }
+}
+
+/**
+ * ÁUDIO da mensagem, o mais cedo possível (antes da Porta A, das pré-rotas e do resto, que leem `message.content`): se a Yui responderia a esta mensagem,
+ * baixa e transcreve o áudio. Mensagem de voz transcrita: `message.content` passa a ter a fala (com o texto digitado antes, se houver), e tudo o que vem depois
+ * a trata como texto digitado. Devolve true quando a mensagem era SÓ o áudio e a transcrição falhou: a resposta fixa já foi dada e o fluxo para aqui.
+ */
+async function prepararAudioDaMensagem(message, client) {
+    if (audiosDaMensagem(message).length === 0) return false; // o caso comum: nenhuma conta a mais
+    if (!(await yuiResponderiaEstaMensagem(message, client))) return false;
+    const audio = await transcreverAudioDaMensagem(message);
+    if (!audio) return false;
+    const textoDigitado = String(message.content ?? '').replace(new RegExp(`<@!?${client.user?.id}>`, 'g'), '').trim();
+    if (audio.ok && audio.voz) {
+        const novo = textoComVoz(message.content, audio.texto);
+        try { message.content = novo; } catch { Object.defineProperty(message, 'content', { value: novo, writable: true, configurable: true }); }
+        lembrarTextoDoAudio(message.id, novo);
+        return false;
+    }
+    if (audio.ok) {
+        // ARQUIVO de áudio é dado de terceiros, como o anexo de texto (M1/M2/B3): o conteúdo vale só nesta mensagem (sem ferramentas); no histórico das próximas fica só uma nota neutra
+        lembrarTextoDoAudio(message.id, [String(message.content ?? '').trim(), `[enviou o arquivo de áudio "${safeAttachmentName(audio.att?.name)}"]`].filter(Boolean).join('\n'));
+        return false;
+    }
+    // falhou: só o áudio na mensagem (nada de texto nem de outro anexo) = resposta fixa, sem IA, respeitando o limitador de respostas fixas
+    const soAudio = !textoDigitado && listaDeAnexos(message.attachments).length === audiosDaMensagem(message).length;
+    if (soAudio) {
+        if (allowFixedReply(message.author.id)) replyQuietly(message, RESPOSTA_FIXA_FALHA);
+        return true;
+    }
+    return false;
+}
+
 /** Resposta fixa (sem IA, sem nome de arquivo) quando a mensagem só tem anexo e nada pôde ser lido. */
 export function attachmentOnlyReply(result) {
     const reasons = new Set((result?.items ?? []).map((i) => i.reason));
@@ -367,6 +446,8 @@ export default {
     once: false,
     async execute(message, client) {
         if (message.author.bot) return;
+        // Áudio (mensagem de voz ou arquivo de áudio): antes de tudo que lê `message.content` (a Porta A, as pré-rotas, o resto), para a fala valer como texto digitado.
+        if (await prepararAudioDaMensagem(message, client)) return;
         // Live dos amigos (Porta A): antes do descarte de DM de terceiros e da checagem de banimento, para o "apagar meus dados da live" funcionar
         // sempre. Só as frases reconhecidas param aqui (nunca chegam à IA, ao histórico nem ao webhook); o resto segue como sempre.
         if (!message.guildId && await portaA(message, client, { logger })) return;
@@ -461,7 +542,10 @@ export default {
                 }
                 currentUserPrompt = resolveMentions(currentUserPrompt, client);
                 // Anexos .txt/.md/.log: a leitura (rede, com prazo) corre junto com a busca do histórico; nunca lança.
-                const attachmentsPromise = readTextAttachments(message.attachments);
+                // (a mensagem de voz transcrita já virou o texto da mensagem: o anexo dela não vai de novo para a nota do prompt)
+                const audioDaMensagem = estadoDoAudio(message);
+                const anexosDoPrompt = audioDaMensagem?.ok && audioDaMensagem.voz ? listaDeAnexos(message.attachments).filter((a) => a !== audioDaMensagem.att) : listaDeAnexos(message.attachments);
+                const attachmentsPromise = readTextAttachments(anexosDoPrompt);
                 // Imagens: um modelo com visão (Groq/Gemini) descreve; a descrição entra no prompt como dado não confiável. Nunca lança.
                 const visionPromise = describeImages(message.attachments, currentUserPrompt).catch(() => ({ ok: false, reason: 'failed' }));
                 const history = [];
@@ -487,7 +571,7 @@ export default {
                     const isBot = msg.author.id === client.user.id;
                     if (isBot && (ehResultadoDePlano(msg.content) || ehMensagemSecreta(msg.content))) continue; // dados lidos por um plano e segredos (chave do acesso público) não vão à IA
                     const authorName = isBot ? 'Yui' : msg.author.username;
-                    let content = resolveMentions(msg.content, client);
+                    let content = resolveMentions((!isBot && textoLembradoDoAudio(msg.id)) || msg.content, client);
                     if (isBot && (content.includes('erro ao processar seu pedido') || content.includes('Limites de Processamento Atingidos') || content.includes('Desculpe, tive um erro'))) {
                         content = 'erro da ia';
                     }
@@ -503,7 +587,8 @@ export default {
                 const vision = await visionPromise;
                 const hasText = currentUserPrompt.trim().length > 0;
                 const visionBlock = applyVisionToAttachments(attachments, vision);
-                const attachmentPrompt = [buildAttachmentPrompt(attachments, { hasText }), visionBlock].filter(Boolean).join('\n');
+                const audio = applyAudioToAttachments(attachments, audioDaMensagem, anexosDoPrompt);
+                const attachmentPrompt = [buildAttachmentPrompt(attachments, { hasText }), visionBlock, audio.prompt].filter(Boolean).join('\n');
                 const currentDate = new Date().toLocaleString('pt-BR', { timeZone: fusoDoDono(), weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
                 let envInfo = '';
                 if (config.sendEnvironmentInfo) {
@@ -512,7 +597,7 @@ export default {
                 const finalPrompt = `--- CONTEXTO ---\nData: ${currentDate}\n${envInfo}${contextLines.join('\n')}\n--- MENSAGEM ATUAL ---\n${message.author.username}: "${hasText ? currentUserPrompt : NO_TEXT_LINE}"\n${attachmentPrompt ? `${attachmentPrompt}\n` : ''}INSTRUÇÃO: Responda diretamente à mensagem atual. Não repita o que o usuário disse nem o que você disse antes.`;
                 if (!hasText && attachments.total === 0) {
                     if (allowFixedReply(message.author.id)) replyQuietly(message, 'Oi! Vi que me marcou, mas não entendi o que você precisa.');
-                } else if (!hasText && attachments.readCount === 0 && !vision.ok) {
+                } else if (!hasText && attachments.readCount === 0 && !vision.ok && !audio.lido) {
                     // Só anexo e nada pôde ser lido: resposta fixa, sem gastar a IA (e sem repetir o nome do arquivo na resposta).
                     if (allowFixedReply(message.author.id)) replyQuietly(message, attachmentOnlyReply(attachments));
                 } else {
@@ -520,7 +605,7 @@ export default {
                     // Com texto de anexo LIDO o arquivo é dado de terceiros (M1/M2/B3): sem ferramentas (um .log não pode acionar ban, download,
                     // entrada em call...), fora do historico.txt e do alerta de conteúdo suspeito, e sem provedor anônimo. `attachmentBlock` é o
                     // trecho exato do prompt que carrega o arquivo.
-                    const attachmentOptions = (attachments.readCount > 0 || vision.ok) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {};
+                    const attachmentOptions = (attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.voz)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {};
                     addToQueue(finalPrompt, message, 'mention', { allowSearch: true, searchPrompt: hasText ? currentUserPrompt : ATTACH_ONLY_SEARCH_PROMPT, guildId: message.guildId, ...attachmentOptions });
                 }
             } catch (error) {

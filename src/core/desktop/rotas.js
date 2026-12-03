@@ -2,6 +2,7 @@
 //   GET  /v1/desktop/models                       POST /v1/desktop/chat/completions (formato OpenAI; com ou sem stream)
 //   GET  /v1/desktop/resumo                       GET  /v1/desktop/aprovacoes        POST /v1/desktop/aprovacoes/<id>/recusar
 //   POST /v1/desktop/midia/comentario             (ouvir e assistir junto: uma fala solta sobre a música ou o vídeo do momento; 204 = nada a dizer; src/core/desktop/midia.js)
+//   POST /v1/desktop/audio/transcricao            (transcreve uma gravação ou um arquivo de áudio do app; só pelo Tailscale, fora da lista do Funnel)
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
 //   GET/PUT/DELETE /v1/desktop/lab/github        (o GitHub só de leitura do laboratório: GET { configurado, repositorios, mapa }, PUT { token?, repositorios, mapa? }; o token nunca volta)
@@ -27,6 +28,9 @@ import { isRawToolLeak } from '../ai/searchIntent.js';
 import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
+import { describeImageDataUrls, visionSettings } from '../../services/vision.js';
+import { transcreverAudioRecebido, audioSettings, FORMATOS_DE_AUDIO } from '../../services/audioRecebido.js';
+import { imagensDaUltimaFala, temParteDeImagem, criarCacheDaVisao, resolverVisao, SEM_TEXTO } from './imagensDoChat.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
 import { somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
 import { gravadorEmArquivo, hashCurto } from '../orquestracao/fachada.js';
@@ -72,9 +76,13 @@ const MAX_TURNOS_NO_FIO = 10;
 const PRAZO_DO_CHAT_MS = 110_000; // abaixo do requestTimeout (120 s) do servidor
 const PRAZO_DA_LEITURA_MS = 220; // cada leitura do resumo; o resumo todo responde em < 300 ms
 const VALIDADE_DAS_LEITURAS_MS = 5_000;
+const MAX_CORPO_DO_AUDIO = 14 * 1024 * 1024; // o áudio vai em base64 dentro do JSON (até 24 MB decodificados caberiam em ~32 MB; o corpo é cortado antes)
+const AUDIO_LIMITE_MAX = 30; // transcrições por janela, por aparelho
+const AUDIO_JANELA_MS = 10 * 60_000;
+const ORIGENS_DO_AUDIO = ['gravacao', 'arquivo'];
 const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo: curto, ninguém espera por ele
 
-const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|lab)(\/|$)/;
+const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab)(\/|$)/;
 /** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
 export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
 
@@ -183,6 +191,12 @@ function carregarDeps(deps = {}) {
     // modo agente (ferramentas do app): a chamada do modelo, o limite próprio das continuações (240 por 10 min) e a persona
     modeloAgente: deps.modeloAgente ?? null,
     limiteDeContinuacao: deps.limiteDeContinuacao ?? limiteDeContinuacaoPadrao,
+    // visão de imagem do chat: a função (data URLs, pergunta) => { ok, text, count } e o cache (30 min, ~50 entradas); os testes trocam as duas
+    visao: deps.visao ?? ((urls, pergunta) => describeImageDataUrls(urls, pergunta, { env })),
+    visaoCache: deps.visaoCache ?? cacheDaVisaoPadrao,
+    // transcrição de áudio do app: (buffer, { formato }) => { ok, texto, provedor, reason }; limite próprio (30 por 10 min por aparelho)
+    transcrever: deps.transcrever ?? ((buffer, o) => transcreverAudioRecebido(buffer, { ...o, env })),
+    limiteDeAudio: deps.limiteDeAudio ?? limiteDeAudioPadrao,
     limiteDePrograma: deps.limiteDePrograma ?? limiteDeProgramaPadrao, // (chave, agoraMs, max) => true quando passou (origem programa: 30 por 10 min por aparelho)
     persona: deps.persona ?? undefined,
     cache: deps.cache ?? cacheDasLeituras,
@@ -215,6 +229,8 @@ const memoriaDoTurnoPadrao = criarMemoriaDoTurno();
 const cacheDasLeituras = { em: 0, valor: null };
 const limiteDeContinuacaoPadrao = criarLimitador();
 const limiteDeProgramaPadrao = criarLimitador({ max: PROGRAMA_LIMITE_PADRAO, janelaMs: PROGRAMA_JANELA_MS });
+const limiteDeAudioPadrao = criarLimitador({ max: AUDIO_LIMITE_MAX, janelaMs: AUDIO_JANELA_MS });
+const cacheDaVisaoPadrao = criarCacheDaVisao();
 
 async function lembretesDoDono(d) {
   const store = d.lembretes?.store ?? (await import('../../reminders/assistant.js')).getReminderStore();
@@ -374,10 +390,7 @@ function lerEntradaDoAgente(corpo, env = process.env) {
 }
 
 /** A última mensagem `user` só tem imagem (sem texto)? */
-function soImagem(messages) {
-  const m = [...messages].reverse().find((x) => x && typeof x === 'object' && x.role === 'user');
-  return Array.isArray(m?.content) && m.content.some((p) => p && typeof p === 'object' && p.type === 'image_url');
-}
+const soImagem = temParteDeImagem;
 
 /**
  * A ORIGEM do pedido (cabeçalho X-Yui-Origem): ausente = o chat do app (null); "programa" = outro programa do PC do dono usando a Yui como modelo (X-Yui-Programa: nome
@@ -549,7 +562,10 @@ async function conversar(ctx, req, res, d) {
   let fala = ultimaFalaDoUsuario(corpo.messages);
   const retomada = fala ? retomadaDoApp(corpo.messages) : null; // última `user` = resumo do app: o pedido real vem de antes, e nunca é conversa nova
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
-  if (!fala) throw entradaInvalida(soImagem(corpo.messages) ? TEXTO_SO_IMAGEM : 'A mensagem do usuário está vazia.');
+  // VISÃO: só as data URLs da última mensagem `user` do chat do app (nunca link, origem "programa", subagente nem retomada). Visão desligada: o comportamento de sempre.
+  const visaoCfg = visionSettings(d.env);
+  const urlsDeImagem = !origem && !ehSubagente && !retomada && visaoCfg.enabled ? imagensDaUltimaFala(corpo.messages) : [];
+  if (!fala && !urlsDeImagem.length) throw entradaInvalida(soImagem(corpo.messages) ? TEXTO_SO_IMAGEM : 'A mensagem do usuário está vazia.');
   const comFerramentas = !origem && Array.isArray(corpo.tools) && corpo.tools.length > 0;
   const limiteDaFala = origem ? MAX_MENSAGEM_PROGRAMA : comFerramentas ? MAX_MENSAGEM_AGENTE : MAX_MENSAGEM;
   if (retomada) {
@@ -585,21 +601,29 @@ async function conversar(ctx, req, res, d) {
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente });
   }
-  if (agente) return conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao, conversaId, ouvindo, subagente, retomada: Boolean(retomada) });
+  // A fala efetiva (texto + descrição das imagens) vai ao modelo e ao histórico; `falaDoUsuario` é só o que a pessoa escreveu (memória, letra, perfil e pré-rotas olham esta).
+  const falaDoUsuario = fala || SEM_TEXTO;
+  let extraDaVisao = {};
+  if (urlsDeImagem.length) {
+    const v = await resolverVisao({ texto: fala, urls: urlsDeImagem, visao: d.visao, cache: d.visaoCache, continuacao, prazoMs: Math.floor(d.prazoDoChatMs / 2), maxImagens: visaoCfg.maxImages });
+    fala = v.fala;
+    extraDaVisao = { imagens: v.imagens, visao: v.estado };
+  }
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, extraDaVisao, stream, entrada, sessao, conversaId, ouvindo, subagente, retomada: Boolean(retomada) });
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   // Origem "programa": o histórico é o que o PROGRAMA mandou (sem ler nem gravar o fio do app) e o `system` dele entra cercado, depois da persona.
   const conversa = programa ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao: false });
   const historico = programa ? programa.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
   const cumprimento = programa ? instrucaoDeCumprimento(historico.length === 0) : cumprimentoDoDesktop(d, { historico, sessao, conversa, retomada: Boolean(retomada) });
-  const memoriaBase = (await d.montarMemoria(ctx, fala)) ?? '';
+  const memoriaBase = (await d.montarMemoria(ctx, falaDoUsuario)) ?? '';
   // a letra da música que está tocando, quando a fala é sobre ela ou canta um verso (no máximo ~2 s de espera; sem ela, a regra é dizer que não sabe)
-  const letraDoMomento = await letraParaOChat({ ouvindo, fala, env: d.env }, { cliente: d.letras });
+  const letraDoMomento = await letraParaOChat({ ouvindo, fala: falaDoUsuario, env: d.env }, { cliente: d.letras });
   const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco].filter(Boolean).join('\n\n')}`;
-  const extraDeAuditoria = programa ? { origem: 'programa', programa: programa.nome } : {};
+  const extraDeAuditoria = { ...(programa ? { origem: 'programa', programa: programa.nome } : {}), ...extraDaVisao };
   let turno;
   let resposta;
   try {
-    turno = await comPrazoDoChat(d, () => d.ai.chatTurn({ prompt: fala, history: [...historico], ctx, memoryBlock, text: fala, ...perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico }) }));
+    turno = await comPrazoDoChat(d, () => d.ai.chatTurn({ prompt: fala, history: [...historico], ctx, memoryBlock, text: falaDoUsuario, ...perfilDoApp(d.selecionarPerfil, { ctx, texto: falaDoUsuario, history: historico }) }));
     resposta = String(turno?.text ?? '').trim();
   } catch (err) {
     if (err?.code === 'PERFIL_FECHADO') {
@@ -626,7 +650,7 @@ async function conversar(ctx, req, res, d) {
     // (origem "programa": nada vai ao fio do app e nenhuma memória é capturada)
     if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta: turno?.historyLine ?? resposta });
     else d.fio.gravar(CANAL_DESKTOP, fala, turno?.historyLine ?? resposta, { sessao, em: d.agora().getTime() });
-    try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
+    try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...extraDeAuditoria, resultado: 'ok' });
   const charsDoPedido = fala.length + memoryBlock.length + historico.reduce((n, h) => n + String(h.content).length, 0);
@@ -660,15 +684,15 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
   } catch { /* a auditoria nunca muda a resposta */ }
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false }) {
+async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false }) {
   const { tools, nomes, cauda, contextoApp, escolha } = entrada;
   const continuacao = cauda.length > 0;
-  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ferramentas: tools.length, continuacao };
+  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
   // subagente: nada da conversa do dono (nem o fio), memória, persona ou cumprimento; o histórico é o do próprio pedido
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
-  const letraDoMomento = subagente ? { bloco: '' } : await letraParaOChat({ ouvindo, fala, env: d.env }, { cliente: d.letras });
-  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, fala)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco].filter(Boolean).join('\n\n');
+  const letraDoMomento = subagente ? { bloco: '' } : await letraParaOChat({ ouvindo, fala: falaDoUsuario, env: d.env }, { cliente: d.letras });
+  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco].filter(Boolean).join('\n\n');
   const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, retomada, conversa });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
   const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
@@ -691,7 +715,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
   ];
   const messages = ajustarJanela(mensagens, limiteDaJanela);
   const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify([...tools, ...toolsServidor]).length;
-  const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: fala, history: historico });
+  const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: falaDoUsuario, history: historico });
   const envDoModelo = subagente ? envDoSubagente(d.env) : d.env; // subagente: YUI_DESKTOP_SUBAGENTE_MODELO (ou a lista do agente)
   const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
   let norm;
@@ -763,7 +787,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, stream, entrada, ses
     // a trilha do turno (as yui_* guardadas, a cauda do app e as yui_* novas) vai junto, cada resultado cortado em 8 KB
     if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, trilha: [...guardados, ...cauda, ...laco.novos], resposta });
     else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
-    try { await d.capturar(ctx, fala); } catch { /* guardar memória nunca derruba a conversa */ }
+    try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { ...base, toolCalls: 0, respostaChars: resposta.length, resultado: 'ok' });
   const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
@@ -851,6 +875,62 @@ async function comentarioDeMidia(ctx, req, res, d) {
   if (!texto) { auditar('desktop.midia.comentario', ctx, { ...base, ...quem, resultado: 'sem-texto' }); return semConteudo(res); }
   auditar('desktop.midia.comentario', ctx, { ...base, ...quem, respostaChars: texto.length, resultado: 'ok' });
   return enviarJson(res, 200, { texto });
+}
+
+// ───────────────────────── transcrição de áudio (gravação ou arquivo do app) ─────────────────────────
+
+const BASE64_PURO = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * POST /v1/desktop/audio/transcricao { audio: <base64 puro>, formato, origem?: "gravacao"|"arquivo" } -> { texto, provedor }.
+ * 400 entrada-invalida (formato, base64, vazio), 413 grande demais, 422 sem-fala, 429 muitas-requisicoes (30 por 10 min por aparelho), 503 transcricao-indisponivel.
+ * A auditoria (desktop.audio) leva só bytes, formato, origem, chars, provedor e resultado: NUNCA o texto transcrito.
+ */
+async function transcricaoDeAudio(ctx, req, res, d) {
+  const chave = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
+  if (d.limiteDeAudio(chave, d.agora().getTime())) {
+    req.resume?.();
+    auditar('desktop.audio', ctx, { resultado: 'muitas-requisicoes' });
+    return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas transcrições seguidas. Espere um instante e tente de novo.');
+  }
+  const cfg = audioSettings(d.env);
+  let corpo;
+  try { corpo = await lerCorpo(req, MAX_CORPO_DO_AUDIO); } catch (err) {
+    auditar('desktop.audio', ctx, { resultado: err?.status === 413 ? 'grande-demais' : 'entrada-invalida' });
+    throw err;
+  }
+  const formato = typeof corpo.formato === 'string' ? corpo.formato.trim().toLowerCase() : '';
+  const origem = corpo.origem === undefined || corpo.origem === null ? 'arquivo' : corpo.origem;
+  const invalida = (msg, extra = {}) => { auditar('desktop.audio', ctx, { formato: Object.hasOwn(FORMATOS_DE_AUDIO, formato) ? formato : null, resultado: 'entrada-invalida', ...extra }); return entradaInvalida(msg); };
+  if (!Object.hasOwn(FORMATOS_DE_AUDIO, formato)) throw invalida(`"formato" precisa ser um destes: ${Object.keys(FORMATOS_DE_AUDIO).join(', ')}.`);
+  if (!ORIGENS_DO_AUDIO.includes(origem)) throw invalida('"origem" precisa ser "gravacao" ou "arquivo".');
+  const b64 = typeof corpo.audio === 'string' ? corpo.audio : '';
+  if (!b64 || b64.length % 4 !== 0 || !BASE64_PURO.test(b64)) throw invalida('"audio" precisa ser base64 puro (sem o prefixo data:), não vazio.');
+  const estimado = (b64.length / 4) * 3 - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
+  const base = { formato, origem, bytes: estimado };
+  if (estimado > cfg.maxBytes) {
+    auditar('desktop.audio', ctx, { ...base, resultado: 'grande-demais' });
+    return enviarErro(res, 413, 'entrada-invalida', `O áudio passa de ${cfg.maxMb} MB.`);
+  }
+  const buffer = Buffer.from(b64, 'base64');
+  if (!buffer.length) throw invalida('"audio" está vazio.');
+  const r = await comPrazo(Promise.resolve().then(() => d.transcrever(buffer, { formato })), d.prazoDoChatMs, { ok: false, reason: 'falhou' });
+  if (r?.ok && typeof r.texto === 'string' && r.texto.trim()) {
+    const texto = r.texto.trim();
+    auditar('desktop.audio', ctx, { ...base, bytes: buffer.length, chars: texto.length, provedor: String(r.provedor ?? 'desconhecido').slice(0, 60), resultado: 'ok' });
+    return enviarJson(res, 200, { texto, provedor: String(r.provedor ?? 'desconhecido') });
+  }
+  const motivo = r?.reason;
+  if (motivo === 'sem-fala') {
+    auditar('desktop.audio', ctx, { ...base, bytes: buffer.length, chars: 0, resultado: 'sem-fala' });
+    return enviarErro(res, 422, 'sem-fala', 'Não ouvi fala nesse áudio.');
+  }
+  if (motivo === 'grande') {
+    auditar('desktop.audio', ctx, { ...base, bytes: buffer.length, resultado: 'grande-demais' });
+    return enviarErro(res, 413, 'entrada-invalida', `O áudio passa de ${cfg.maxMb} MB.`);
+  }
+  auditar('desktop.audio', ctx, { ...base, bytes: buffer.length, resultado: 'indisponivel', motivo: String(motivo ?? 'falhou').slice(0, 20) });
+  return enviarErro(res, 503, 'transcricao-indisponivel', 'Não consegui transcrever o áudio agora.');
 }
 
 // ───────────────────────── resumo ─────────────────────────
@@ -1225,6 +1305,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await resumo(ctx, res, d);
     } else if (route === 'POST /v1/desktop/midia/comentario') {
       await comentarioDeMidia(ctx, req, res, d);
+    } else if (route === 'POST /v1/desktop/audio/transcricao') {
+      await transcricaoDeAudio(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/aprovacoes') {
       await aprovacoes(ctx, res, d);
     } else if (metodo === 'POST' && (m = /^\/v1\/desktop\/aprovacoes\/([0-9a-fA-F-]{6,36})\/recusar$/.exec(caminho))) {
