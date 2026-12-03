@@ -1111,7 +1111,9 @@ await test('messageCreate.js: sem console.*, com o corte de contexto novo nos DO
 await test('ask.js e prefixRouter.js: o limite e o texto livre estão ligados ao fluxo', () => {
   const ask = read('src/discord/commands/ask.js');
   assert.ok(ask.indexOf('checkAskText(pergunta') > 0 && ask.indexOf('checkAskText(pergunta') < ask.indexOf('await interaction.deferReply'), 'a checagem vem ANTES do deferReply');
-  assert.ok(ask.includes('.slice(0, MAX_QUESTION_WORDS)'));
+  // o limite de 40 palavras da busca de veículos mora no módulo comum desde 02/12 (o /yui e os chats usam o mesmo código): o /yui tem de usá-lo, e ele tem o limite
+  assert.ok(ask.includes("import { analisarContextoGta } from '../../services/gta/vehicles/contextoDeVeiculos.js';"), 'o /yui usa a busca comum de veículos');
+  assert.ok(read('src/services/gta/vehicles/contextoDeVeiculos.js').includes('.slice(0, MAX_QUESTION_WORDS)'), 'a busca comum corta a pergunta em 40 palavras');
   assert.ok(read('src/discord/prefixRouter.js').includes("value: freeTextAfterSubcommand(rest)"));
   assert.ok(read('src/discord/prefixRouter.js').includes('adapter.authorId'));
 });
