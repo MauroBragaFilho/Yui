@@ -719,7 +719,8 @@ try {
         const fila = [];
         const v = criarVerificadorDeModeracao({
           registro: () => m.registro, orcamento: m.orcamento, agora, logger: quiet, modo: () => 'observar', minhaConta: async () => MINHA,
-          criarLeitor: async ({ pausaMs }) => { const l = criarLeitorEmFluxo({ obterToken: async () => 'token-falso', carregarGrpc: carregarGrpcPadrao, endereco: `127.0.0.1:${porta}`, credenciais: (g) => g.credentials.createInsecure(), pausaMs }); leitores.push(l); return l; },
+          // a 1ª conexão gRPC fria passou de 1,5 s no runner do GitHub (02/12): a espera pela 1ª resposta vai a 15 s (acaba antes, assim que o dado chega)
+          criarLeitor: async ({ pausaMs }) => { const l = criarLeitorEmFluxo({ obterToken: async () => 'token-falso', carregarGrpc: carregarGrpcPadrao, endereco: `127.0.0.1:${porta}`, credenciais: (g) => g.credentials.createInsecure(), pausaMs, esperaAberturaMs: 15_000 }); leitores.push(l); return l; },
           agendar: (fn, ms) => { const t = { fn, ms }; fila.push(t); return t; }, cancelar: () => {},
         });
         v.liveEvento({ tipo: 'live_started', canal: { codigo: m.codigo, canalId: CANAL }, videoId: VIDEO, chatId: CHAT });

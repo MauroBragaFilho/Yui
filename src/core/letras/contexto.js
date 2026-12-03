@@ -213,15 +213,16 @@ const NOME_DEPOIS = /^\s*(?:,\s*)?(?:do|da|dos|das|by)\s+((?:[\p{Lu}\p{N}][\p{L}
 // "a música Numb do Linkin Park", "a canção Garota de Ipanema da Elis", "o som Creep do Radiohead"
 // o título começa com maiúscula e pode ter conectivos minúsculos no meio ("Garota de Ipanema", "Stairway to Heaven")
 const MUSICA_DO_ARTISTA = /\b(?:m[uú]sica|can[cç][aã]o|som|faixa)\s+(?:chamada\s+)?([\p{Lu}\p{N}][\p{L}\p{N}'!?]*(?:\s+(?:de|e|o|a|os|as|of|the|to|in|on|and|[\p{Lu}\p{N}][\p{L}\p{N}'!?]*)){0,6}?)\s+(?:do|da|dos|das|by)\s+((?:[\p{Lu}\p{N}][\p{L}\p{N}&'.!]*\s?){1,5})/u;
-// ordem de tocar ou baixar ("toca a música X", "coloca X no rádio", "baixa a música"): segue o caminho de sempre, sem buscar letra
-const ORDEM_DE_TOCAR = /\b(?:toca|toque|tocar|coloca|coloque|colocar|bota|bote|botar|poe|ponha|play|baixa|baixe|baixar|download|pula|pular|pausa|pausar)\b/;
+// ordem para outra ferramenta ("toca a música X", "coloca X no rádio", "baixa a música", "pesquise aí a música X"): segue o caminho de sempre, sem buscar letra
+// nem chamar a IA para extrair o nome (o pedido explícito de letra é a porta de letras, que vem antes)
+const ORDEM_DE_TOCAR = /\b(?:toca|toque|tocar|coloca|coloque|colocar|bota|bote|botar|poe|ponha|play|baixa|baixe|baixar|download|pula|pular|pausa|pausar|pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|busque|buscar)\b/;
 
 /** A fala fala de música (palavra de música, "aquela do/da")? */
 export function falaDeMusica(fala) {
   return FALA_DE_MUSICA.test(semAcento(fala));
 }
 
-/** É uma ordem de tocar ou baixar música (o rádio, o download e o "toca X" cuidam; a letra não entra)? */
+/** É uma ordem para outra ferramenta (tocar, baixar ou pesquisar a música: o rádio, o download e a pesquisa cuidam; a letra não entra)? */
 export function ordemDeTocar(fala) {
   return ORDEM_DE_TOCAR.test(semAcento(fala));
 }

@@ -169,7 +169,7 @@ await test('não achou a letra: com fala de música, a regra é dizer que não s
   assert.equal(solto.bloco, '');
 });
 await test('ordem de tocar ou baixar ("toca a música X", "baixa a música do Y") segue o caminho de sempre, sem letra; "por favor" não é ordem; título com "de" não é cortado', async () => {
-  for (const fala of ['yui toca a música Numb do Linkin Park', 'coloca "Numb" do Linkin Park no rádio', 'baixa a música Numb do Linkin Park']) {
+  for (const fala of ['yui toca a música Numb do Linkin Park', 'coloca "Numb" do Linkin Park no rádio', 'baixa a música Numb do Linkin Park', 'pesquise aí a música Welcome to the Jungle', 'procura a música Numb do Linkin Park']) {
     const cliente = lrclibFalso();
     const extrair = extratorFalso('Linkin Park - Numb');
     assert.equal((await C.letraParaAConversa({ fala, env: {} }, { cliente, extrair })).bloco, '', fala);

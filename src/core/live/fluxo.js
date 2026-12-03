@@ -59,12 +59,16 @@ function converterItem(item) {
  *   pausaMs?: number | (() => number),
  *   log?: (codigo: string) => void,
  *   metricas?: ReturnType<import('./metricas.js').criarMetricasDoFluxo> | null,
+ *   esperaAberturaMs?: number,
  * }} o
+ * `esperaAberturaMs`: quanto esperar pela primeira resposta depois de abrir uma conexão (padrão ESPERA_ABERTURA_MS; a espera acaba antes, assim que o dado
+ * chega). Só os testes com o servidor gRPC de verdade aumentam, para a máquina lenta da CI (a 1ª conexão fria passou de 1,5 s no GitHub, 02/12).
  * `metricas` (E3.0): medição só de números (duração de cada conexão, código de fim, mensagens, atraso). Sem ela, o leitor funciona igual.
  */
 export function criarLeitorEmFluxo({
   obterToken, carregarGrpc = carregarGrpcPadrao, endereco = ENDERECO_PADRAO, credenciais = null, agora = Date.now,
   agendar = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, cancelar = clearTimeout, pausaMs = 0, log = () => {}, metricas = null,
+  esperaAberturaMs = ESPERA_ABERTURA_MS,
 } = {}) {
   let modulo = null; // { grpc, Servico }
   let cliente = null;
@@ -248,7 +252,7 @@ export function criarLeitorEmFluxo({
       const abriu = await abrir(chat, buffer.token ?? pageToken);
       if (!abriu || fechado) return vazio(INTERVALO_SEM_COTA_MS);
       try {
-        if (!buffer.itens.length && aberta && !erroPendente) await esperar(ESPERA_ABERTURA_MS);
+        if (!buffer.itens.length && aberta && !erroPendente) await esperar(esperaAberturaMs);
       } finally {
         primeiraFeita = true; // a partir daqui, a 1ª resposta de uma conexão sem token (histórico) nunca vira mensagem nova
       }
