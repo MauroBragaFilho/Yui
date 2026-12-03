@@ -631,6 +631,89 @@ await test('o cabeçalho do lrclib.js descreve o uso novo da letra (só como dad
   assert.equal(/nem vai a um modelo de IA/.test(cab), false);
 });
 
+console.log('O modelo narrou em vez de falar (02/12, o balão mostrou o raciocínio em inglês)');
+
+// o texto EXATO que apareceu no balão para o Braga (22:51 de Cuiabá)
+const VAZOU = 'The user is watching a video titled "Meu primeiro dia na SWAT – Player 94 (Chrome)". This appears to be a gaming video, likely GTA Online or similar, about someone\'s first day in SWAT. Player 94 is a known Brazilian gaming YouTuber.';
+const CORPO_SWAT = { titulo: 'Meu primeiro dia na SWAT', artista: 'Player 94', app: 'Chrome', tipo: 'video' };
+
+await test('o texto exato do balão dá null; narrar ("The user", "O usuário", "O dono está", "Let me", "Thinking"), <think> sem fechar e texto fora do português também; a fala boa em pt-BR passa', () => {
+  assert.equal(M.limparComentario(VAZOU), null);
+  assert.equal(M.limparComentario(VAZOU, { ignorar: [CORPO_SWAT.titulo, CORPO_SWAT.artista] }), null);
+  for (const t of ['O usuário está assistindo um vídeo de GTA.', 'O dono está ouvindo Finch e parece animado.', 'Let me comment on this video.', 'I should say something fun.', 'Thinking: ele gosta de rock', 'Raciocínio: vou comentar o vídeo', '<think>vou comentar o vídeo', 'This seems to be a music video about love and loss in the city.', 'What a great video, the player is really good at this game!']) {
+    assert.equal(M.limparComentario(t), null, t);
+  }
+  for (const t of ['Que vídeo massa, hein! Primeiro dia na SWAT e já nessa correria?', 'O dono do canal manda bem demais!', 'Ele está mandando muito bem nesse vídeo!', 'Boa! 🎸']) {
+    assert.equal(M.limparComentario(t), t, t);
+  }
+  // título e artista em inglês não fazem a fala virar "inglês"
+  assert.equal(M.limparComentario('What It Is To Burn é das boas da Finch, você curte essa fase?', { ignorar: ['What It Is To Burn', 'Finch'] }), 'What It Is To Burn é das boas da Finch, você curte essa fase?');
+  // pensamento entre <think> e </think> sai; o que vem depois é a fala
+  assert.equal(M.limparComentario('<think>o dono gosta de GTA</think>Primeiro dia na SWAT já assim? Que coragem!'), 'Primeiro dia na SWAT já assim? Que coragem!');
+  assert.equal(M.pareceNarracao('O dono está ouvindo'), true);
+  assert.equal(M.naoEPortugues('The user is watching a video'), true);
+  assert.equal(M.naoEPortugues('Que vídeo massa, hein'), false);
+});
+
+/** O modelo falso que devolve uma resposta por chamada (com o id do modelo, como o chamarModeloComFerramentas). */
+function modeloEmSequencia(respostas) {
+  const chamadas = [];
+  const f = async (a) => {
+    chamadas.push(a);
+    const r = respostas[Math.min(chamadas.length - 1, respostas.length - 1)];
+    if (r instanceof Error) throw r;
+    return { message: { role: 'assistant', content: r.texto }, usage: { completion_tokens: 30 }, modelo: r.modelo, via: r.via };
+  };
+  f.chamadas = chamadas;
+  return f;
+}
+
+await test('rota: a saída que narrou é descartada e a nova tentativa começa pelo PRÓXIMO modelo (evitar = o que narrou); a fala boa sai; a auditoria leva o id do modelo, nunca o texto', async () => {
+  limparEstado();
+  const modelo = modeloEmSequencia([
+    { texto: VAZOU, modelo: 'omniroute/auto/best-chat', via: 'gateway:omniroute:1' },
+    { texto: 'Primeiro dia na SWAT e já nessa correria? O Player 94 não brinca!', modelo: 'omniroute/agnes/agnes-2.5-flash', via: 'gateway:omniroute:2' },
+  ]);
+  usar({ modeloAgente: modelo });
+  const antes = linhasDaAuditoria().length;
+  const r = await chamar('POST', COMENTARIO, { body: CORPO_SWAT });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.texto, 'Primeiro dia na SWAT e já nessa correria? O Player 94 não brinca!');
+  assert.equal(modelo.chamadas.length, 2);
+  assert.equal(modelo.chamadas[0].evitar, undefined);
+  assert.equal(modelo.chamadas[1].evitar, 'omniroute/auto/best-chat');
+  const aud = linhasDaAuditoria().slice(antes).filter((l) => String(l.evento ?? l.event ?? l.action ?? '').includes('midia'));
+  assert.equal(aud.length, 1);
+  assert.equal(aud[0].resultado, 'ok');
+  assert.equal(aud[0].modelo, 'omniroute/agnes/agnes-2.5-flash');
+  assert.equal(aud[0].via, 'gateway:omniroute:2');
+  assert.equal(aud[0].tentativas, 2);
+  const bruto = JSON.stringify(aud);
+  for (const proibido of ['The user', 'SWAT', 'Player 94', 'correria']) assert.equal(bruto.includes(proibido), false, proibido);
+});
+
+await test('rota: narrou de novo na segunda tentativa (ou ela falhou) = 204 sem balão, como o "sem-texto"; a fala boa de primeira não gasta nova tentativa', async () => {
+  limparEstado();
+  const duas = modeloEmSequencia([{ texto: VAZOU, modelo: 'm1', via: 'gateway:a' }, { texto: 'The user seems to be watching GTA content.', modelo: 'm2', via: 'gateway:b' }]);
+  usar({ modeloAgente: duas });
+  const antes = linhasDaAuditoria().length;
+  const r = await chamar('POST', COMENTARIO, { body: CORPO_SWAT });
+  assert.equal(r.status, 204); assert.equal(r.texto, '');
+  assert.equal(duas.chamadas.length, 2, 'só UMA nova tentativa');
+  const aud = linhasDaAuditoria().slice(antes).filter((l) => String(l.evento ?? l.event ?? l.action ?? '').includes('midia'));
+  assert.equal(aud[0].resultado, 'sem-texto'); assert.equal(aud[0].modelo, 'm2'); assert.equal(aud[0].tentativas, 2);
+  limparEstado();
+  const caiu = modeloEmSequencia([{ texto: VAZOU, modelo: 'm1', via: 'gateway:a' }, new Error('rede caiu')]);
+  usar({ modeloAgente: caiu });
+  assert.equal((await chamar('POST', COMENTARIO, { body: CORPO_SWAT })).status, 204, 'a segunda falhou: 204, não 503');
+  limparEstado();
+  const boa = modeloEmSequencia([{ texto: 'Que vídeo massa, hein!', modelo: 'm1', via: 'gateway:a' }]);
+  usar({ modeloAgente: boa });
+  assert.equal((await chamar('POST', COMENTARIO, { body: CORPO_SWAT })).status, 200);
+  assert.equal(boa.chamadas.length, 1);
+  limparEstado();
+});
+
 srv.close();
 console.log(`\n${passed} testes passaram`);
 process.exit(0);

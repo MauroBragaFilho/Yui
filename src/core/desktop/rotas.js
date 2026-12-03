@@ -805,10 +805,22 @@ async function gerarComentarioDeMidia(ctx, d, o) {
   const persona = d.persona ? (typeof d.persona === 'function' ? d.persona(ctx) : String(d.persona)) : buildPersonaPrompt(ctx, { now: d.agora() });
   const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: d.env }));
   const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: 'comentar a música ou o vídeo do momento', history: [{ role: 'user', content: usuario }] });
-  const r = await comPrazoDoChat({ ...d, prazoDoChatMs: Math.min(d.prazoDoChatMs, PRAZO_DO_COMENTARIO_MS) }, (deadlineAt) => modelo({
+  const chamar = (evitar) => comPrazoDoChat({ ...d, prazoDoChatMs: Math.min(d.prazoDoChatMs, PRAZO_DO_COMENTARIO_MS) }, (deadlineAt) => modelo({
     messages: [{ role: 'system', content: `${persona}\n\n${sistema}` }, { role: 'user', content: usuario }], tools: [], toolChoice: 'none', ctx, deadlineAt, saidaMax: SAIDA_DO_COMENTARIO_TOKENS, ...perfil,
+    ...(evitar ? { evitar } : {}),
   }));
-  return limparComentario(textoDoConteudo(r?.message?.content), { completionTokens: Number(r?.usage?.completion_tokens ?? r?.usage?.completionTokens), ehVazamento: isRawToolLeak });
+  // SÓ o `content` da resposta (textoDoConteudo nunca lê o raciocínio); o título e o artista não contam na conferência do idioma
+  const limpar = (r) => limparComentario(textoDoConteudo(r?.message?.content), {
+    completionTokens: Number(r?.usage?.completion_tokens ?? r?.usage?.completionTokens), ehVazamento: isRawToolLeak, ignorar: [o.titulo, o.artista],
+  });
+  const idDe = (r) => ({ modelo: typeof r?.modelo === 'string' ? r.modelo.slice(0, 120) : null, via: typeof r?.via === 'string' ? r.via.slice(0, 120) : null });
+  const r = await chamar(null);
+  const texto = limpar(r);
+  if (texto) return { texto, ...idDe(r), tentativas: 1 };
+  // saída descartada (narrou em vez de falar, fora do português, cortada, vazia...): UMA nova tentativa, começando pelo próximo modelo da lista. Falhou de novo = 204.
+  let r2 = null;
+  try { r2 = await chamar(typeof r?.modelo === 'string' ? r.modelo : null); } catch { r2 = null; }
+  return { texto: r2 ? limpar(r2) : null, ...idDe(r2 ?? r), tentativas: 2 };
 }
 
 async function comentarioDeMidia(ctx, req, res, d) {
@@ -820,8 +832,10 @@ async function comentarioDeMidia(ctx, req, res, d) {
   const vaga = reservarVaga(d.env, d.agora().getTime());
   if (!vaga.ok) { auditar('desktop.midia.comentario', ctx, { ...base, resultado: vaga.motivo === 'disco' ? 'sem-disco' : `limite-${vaga.motivo}` }); return semConteudo(res); }
   let texto;
+  let gerado = null;
   try {
-    texto = await gerarComentarioDeMidia(ctx, d, o);
+    gerado = await gerarComentarioDeMidia(ctx, d, o);
+    texto = gerado.texto;
   } catch (err) {
     devolverVaga(d.env, vaga.anterior); // a IA falhou: o limite do dono não se gasta à toa
     if (err?.code === 'PERFIL_FECHADO') { auditar('desktop.midia.comentario', ctx, { ...base, resultado: 'perfil-fechado' }); return semConteudo(res); }
@@ -832,8 +846,10 @@ async function comentarioDeMidia(ctx, req, res, d) {
       ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')
       : enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
   }
-  if (!texto) { auditar('desktop.midia.comentario', ctx, { ...base, resultado: 'sem-texto' }); return semConteudo(res); }
-  auditar('desktop.midia.comentario', ctx, { ...base, respostaChars: texto.length, resultado: 'ok' });
+  // o id do modelo que respondeu (nunca o texto) e quantas tentativas: para saber quem narrou em vez de falar
+  const quem = { ...(gerado?.modelo ? { modelo: gerado.modelo } : {}), ...(gerado?.via ? { via: gerado.via } : {}), tentativas: gerado?.tentativas ?? 1 };
+  if (!texto) { auditar('desktop.midia.comentario', ctx, { ...base, ...quem, resultado: 'sem-texto' }); return semConteudo(res); }
+  auditar('desktop.midia.comentario', ctx, { ...base, ...quem, respostaChars: texto.length, resultado: 'ok' });
   return enviarJson(res, 200, { texto });
 }
 

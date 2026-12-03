@@ -156,13 +156,53 @@ function ateOFimDeFrase(t, max) {
   return i >= 20 ? dentro.slice(0, i + 1).trim() : null;
 }
 
+// ───────────────────────── o modelo narrou em vez de falar (02/12) ─────────────────────────
+// No balão saiu o raciocínio do modelo, em inglês: "The user is watching a video titled ... This appears to be a gaming video...". O comentário é sempre uma
+// fala da Yui para o dono, em português: a saída que NARRA a situação ("The user", "O usuário", "O dono está", "This appears", "Let me", "I should"),
+// pensa alto ("Thinking:", <think> sem fechar) ou não está em português é descartada (null = 204, ou a nova tentativa com o próximo modelo).
+const NARRACAO = [
+  /\b(?:the user|the owner|the assistant|as an ai)\b/i,
+  /\b(?:this (?:appears|seems|looks|is likely|is probably)|let me|i should|i need to|i will|i'll|i think|we need to|okay,? so)\b/i,
+  /\bo usuario\b|\ba usuaria\b/i,
+  /^(?:o dono|a dona) (?:esta|quer|pediu|assiste|ouve|parece)\b/i,
+  /^(?:thinking|reasoning|thought|raciocinio|pensando)\b/i,
+];
+
+/** A saída narra a situação ou pensa alto, em vez de falar com o dono? (comparada sem acento: o \b do JavaScript não vê o "á" como letra) */
+export function pareceNarracao(texto) {
+  const t = semAcento(String(texto ?? '')).trim();
+  return NARRACAO.some((re) => re.test(t));
+}
+
+// palavras que só aparecem em português ou só em inglês (sem acento; "a" e "to" ficam de fora, são das duas línguas)
+const MARCAS_PT = new Set('de da do das dos que nao voce vc e um uma pra para com isso essa esse esta ta muito mais na no nas nos ao aos mas se me te seu sua tem ser foi vai bem bom boa ja hein ne ai quem qual como quando onde por sem tudo agora aqui olha cara demais sei acho curte gosta tambem ainda so'.split(' '));
+const MARCAS_EN = new Set('the is are an of and this that it its in on for with your user watching listening video song appears seems likely known about someone which be was titled probably similar'.split(' '));
+
+/** A saída não está em português (mais marcas de inglês que de português, pelo menos 3)? O título, o artista e o que está entre aspas não contam. */
+export function naoEPortugues(texto, ignorar = []) {
+  let t = ` ${semAcento(texto)} `;
+  for (const i of ignorar) { const n = semAcento(i).trim(); if (n) t = t.split(n).join(' '); }
+  t = t.replace(/["“«][^"”»]*["”»]/g, ' ');
+  let pt = 0;
+  let en = 0;
+  for (const p of t.replace(/[^a-z0-9]+/g, ' ').split(' ')) {
+    if (MARCAS_PT.has(p)) pt += 1;
+    if (MARCAS_EN.has(p)) en += 1;
+  }
+  return en >= 3 && en > pt;
+}
+
 /**
- * A saída do modelo -> o texto do comentário ou null (204). Vazia, com cara de JSON de ferramenta ou cortada no meio da frase = null.
- * `completionTokens`: os tokens da resposta (se vieram perto do teto, a resposta foi cortada).
+ * A saída do modelo -> o texto do comentário ou null (204). Vazia, com cara de JSON de ferramenta, cortada no meio da frase, narrando em vez de falar
+ * ("The user is watching...") ou fora do português = null. `completionTokens`: os tokens da resposta (se vieram perto do teto, a resposta foi cortada).
+ * `ignorar`: o título e o artista (podem estar em inglês sem que a fala esteja).
  */
-export function limparComentario(texto, { completionTokens = null, ehVazamento = () => false } = {}) {
-  let t = String(texto ?? '').replace(CONTROLES, ' ').replace(/\s+/g, ' ').trim();
+export function limparComentario(texto, { completionTokens = null, ehVazamento = () => false, ignorar = [] } = {}) {
+  // o pensamento entre <think> e </think> sai; o que sobra é avaliado (um <think> sem fechar = só pensamento: descarta)
+  let t = String(texto ?? '').replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, ' ').replace(CONTROLES, ' ').replace(/\s+/g, ' ').trim();
+  if (/<\/?(?:think|thinking|reasoning)>/i.test(t)) return null;
   if (!t || ehVazamento(t) || /^[{[]/.test(t) || /^`{3}/.test(t) || /^tool_code/i.test(t) || /"(?:name|tool_calls?|function|arguments)"\s*:/.test(t)) return null;
+  if (pareceNarracao(t) || naoEPortugues(t, ignorar)) return null;
   t = t.replace(/^(["“«'])(.*)(["”»'])$/, '$2').trim();
   const cortada = (Number.isFinite(completionTokens) && completionTokens >= SAIDA_DO_COMENTARIO_TOKENS - 2) || /[,:;(\-–—]$/.test(t);
   if (cortada || t.length > MAX_COMENTARIO) {
