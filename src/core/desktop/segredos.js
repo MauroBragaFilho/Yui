@@ -42,9 +42,13 @@ const JA_OCULTO = /^\[segredo oculto/i;
 // valores que são referência, não segredo: variável, expressão de código, marcador de exemplo, booleano/número
 const SO_REFERENCIA = /^(?:\$|%|\{\{|<|\*{3,}|x{4,}$|\.{3}|process\.|env\.|os\.environ|import\.meta|your[-_ ]|change[-_ ]?me|exemplo|example|placeholder|todo|null$|none$|undefined$|true$|false$|string$|number$)/i;
 
+// caminho, não segredo: chave do registro do Windows, disco, rede (UNC), relativo ou pasta pessoal. "CHAVE" na lista de nomes pegava `$ChaveGpu = 'HKCU:\...'`
+// e a Yui copiou o marcador para dentro de um script (03/12/2026, Braga Boost).
+const CAMINHO = /^(?:HK(?:CU|LM|CR|U|CC)(?::|\\)|HKEY_[A-Z_]+(?:\\|$)|Registry::|[A-Za-z]:[\\/]|\\\\[\w.$-]+\\|\.{1,2}[\\/]|~[\\/])/i;
+
 function valorDeConfigEhSegredo(valor, entreAspas) {
   const v = valor.trim();
-  if (!v || JA_OCULTO.test(v) || SO_REFERENCIA.test(v)) return false;
+  if (!v || JA_OCULTO.test(v) || SO_REFERENCIA.test(v) || CAMINHO.test(v)) return false;
   if (/^[\d.,:-]+$/.test(v)) return false; // número (max_tokens: 8192, versão)
   if (!entreAspas) {
     if (/^[A-Za-z_$][\w$.]*(?:\(|\[)/.test(v)) return false; // chamada ou índice de código: getToken(), cfg["x"]
@@ -99,4 +103,4 @@ export const totalDeOcultos = (ocultos) => (ocultos ?? []).reduce((n, o) => n + 
 export const resumoDeOcultos = (ocultos) => (ocultos ?? []).map((o) => `${o.tipo}=${o.quantidade}`).join(', ');
 
 /** A regra do prompt do agente sobre o marcador. */
-export const REGRA_DO_SEGREDO_OCULTO = '- "[segredo oculto: tipo]" num resultado de ferramenta significa que o valor EXISTE no arquivo, no comando ou na página e foi escondido de você de propósito. Use a variável de ambiente ou o arquivo pelo nome (process.env.X, --env-file, ler a chave no próprio programa), e nunca tente adivinhar nem peça o valor ao dono.';
+export const REGRA_DO_SEGREDO_OCULTO = '- "[segredo oculto: tipo]" num resultado de ferramenta significa que o valor EXISTE no arquivo, no comando ou na página e foi escondido de você de propósito. Use a variável de ambiente ou o arquivo pelo nome (process.env.X, --env-file, ler a chave no próprio programa), e nunca tente adivinhar nem peça o valor ao dono. Nunca escreva o marcador num arquivo, comando ou parâmetro: se precisar do valor num arquivo novo, faça o programa ler de onde ele já está (a mesma variável, a mesma configuração) ou deixe o trecho como está no original.';

@@ -82,6 +82,22 @@ await test('SEM falso positivo: hash de commit, UUID, sha256/sha512 de lockfile,
   assert.deepEqual(oc(`${X(500, 'Q')}AIza${X(35, 'Z')}${X(500, 'Q')}`).ocultos, []);
 });
 
+await test('SEM falso positivo de CAMINHO (03/12, Braga Boost): chave do registro, disco, rede, relativo e pasta pessoal não são segredo; o segredo de verdade continua oculto', () => {
+  const caminhos = [
+    "$ChaveGpu = 'HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences'", // o caso real: "Chave" no nome, caminho do registro no valor
+    '$ChaveJogo = "HKLM:\\SOFTWARE\\Microsoft\\GameBar"', 'CHAVE_REG=HKEY_CURRENT_USER\\Software\\X', 'chave: HKCU\\Software\\Y',
+    "$chave = 'Registry::HKEY_LOCAL_MACHINE\\SOFTWARE\\Z'", 'chave_cert = "C:\\Users\\x\\certificado.txt"', 'TOKEN_PATH=D:/dados/arquivo.json',
+    'SENHA_ARQ=\\\\servidor\\compartilhado\\senha.txt', 'TOKEN_FILE=./config/arquivo.json', 'SECRET_DIR=../segredos-de-teste', 'PRIVATE_KEY_PATH=~/.config/x',
+  ];
+  for (const t of caminhos) { const r = oc(t); assert.equal(r.texto, t, t); assert.deepEqual(r.ocultos, []); }
+  // o mesmo nome com valor que NÃO é caminho continua oculto
+  assert.equal(oc("$ChaveApi = 'abc123def456ghi'").texto, "$ChaveApi = '[segredo oculto: configuracao]'");
+  assert.equal(oc('CHAVE_X=hunter2valor99').texto, 'CHAVE_X=[segredo oculto: configuracao]');
+  assert.equal(oc('PASSWORD=C:senha99').texto, 'PASSWORD=[segredo oculto: configuracao]'); // "C:" sem barra não é caminho
+  // a regra do agente proíbe copiar o marcador para um arquivo
+  assert.match(REGRA_DO_SEGREDO_OCULTO, /Nunca escreva o marcador num arquivo, comando ou parâmetro/);
+});
+
 await test('contagem por tipo, idempotência, entradas estranhas e texto grande rápido', () => {
   const r = oc(`a \u0041KIAIOSFODNN7EXAMPLE b \u0041KIAIOSFODNN7EXAMPLF c ghp_${X(36, 'a')}`);
   assert.deepEqual(r.ocultos, [{ tipo: 'aws', quantidade: 2 }, { tipo: 'github', quantidade: 1 }]);
