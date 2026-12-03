@@ -8,6 +8,7 @@ import { continuidadeLigada, rotearContinuidade, descartarContinuidade } from '.
 import { detectMemoryIntent, runMemoryIntent, hasForgetAllPending, clearForgetAllPending, detectSummaryRequest, takeSummaryQuota, pickMessagesToSummarize, detectGtaIntent, detectRadioIntent } from './chatIntents.js';
 import { runGtaIntent, buildGtaModelPrompt } from './gtaChat.js';
 import { buscarConhecimento, tirarCodigos } from '../utils/knowledgeBase.js';
+import { contextoDeVeiculoParaConversa } from '../services/gta/vehicles/contextoDeVeiculos.js';
 import { buildThirdPartyLogPrompt, fenceUntrustedWeb } from './llmSafety.js';
 import { resolveMentions, neutralizeMassMentions } from '../discord/mentions.js';
 import { restoreMentionIds } from '../utils/mentions.js';
@@ -3041,6 +3042,8 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const conhecimentoLocal = !isRemoteTurn(currentContext()) && options.radioMode !== true && options.thirdPartyPrompt !== true && options.chatter !== true && ownQuestion
             ? buscarConhecimento(ownQuestion, { chave: `discord:${channelId ?? 'dm'}:${userId ?? ''}`, voz: isVoice })
             : null;
+        // os dados do veículo do GTA citado (o mesmo código do /yui): preço e velocidade saem dos dados, nunca inventados
+        const veiculoLocal = conhecimentoLocal ? contextoDeVeiculoParaConversa(ownQuestion, { gta: /GTA Online/.test(conhecimentoLocal.jogo ?? '') }) : null;
         // A letra da música (core/letras/contexto.js, 02/12): a que está tocando no status de QUEM ESCREVEU (só a presença em cache, nunca a de outra pessoa) ou a
         // citada na fala ("Artista - Música", "a música X do Y"; sem o nome pronto, uma chamada curta à IA só extrai artista e título). Vai ao prompt como DADO nos
         // dois modos (no cérebro separado, pela opção contextoDoBot do passo principal). Nunca na conversa espontânea, no rádio nem no registro de terceiros.
@@ -3091,7 +3094,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 sensitive: coreCtx.memoryScope === 'personal',
                 privateChat, // só a OFERTA de search_web olha isto (DM de qualquer pessoa: o YUI_PRIVATE_SEARCH decide); o resto segue o `sensitive`
                 turnoPrincipal: true, // cérebro separado: a chamada principal do turno (ele confere a repetição com o histórico dele)
-                conhecimento: conhecimentoLocal?.bloco ?? '',
+                conhecimento: [conhecimentoLocal?.bloco, veiculoLocal?.bloco].filter(Boolean).join('\n\n'),
                 contextoDoTurno: letraDoTurno.bloco,
                 guildName,
                 channelName,

@@ -399,7 +399,7 @@ await test('a Porta G: o dado ao vivo vem ANTES do guia, com o aviso de que o da
 await test('o processo único e a Porta G usam a mesma busca (ligação conferida no código)', () => {
   const llm = fs.readFileSync(path.join(repoRoot, 'src/handlers/llmHandler.js'), 'utf8');
   assert.match(llm, /conhecimento: \[options\.conhecimento, options\.contextoDoTurno\]\.filter/, 'o generateResponse passa o bloco ao prompt da conversa (junto da letra do turno)');
-  assert.match(llm, /turnoPrincipal: true,[^\n]*\r?\n\s*conhecimento: conhecimentoLocal\?\.bloco \?\? ''/, 'a chamada principal da fila leva o bloco');
+  assert.match(llm, /turnoPrincipal: true,[^\n]*\r?\n\s*conhecimento: \[conhecimentoLocal\?\.bloco, veiculoLocal\?\.bloco\]/, 'a chamada principal da fila leva o bloco (com os dados do veículo do GTA)');
   assert.match(llm, /const conhecimentoLocal = !isRemoteTurn\(currentContext\(\)\)/, 'só no processo único (com o cérebro separado, quem busca é ele)');
   assert.match(llm, /tirarCodigos\(rawResponse, conhecimentoLocal\.trechos\)/);
   assert.match(llm, /buscarConhecimento\(question, \{ contextoJogo: 'gta', voz, chave: `discord:\$\{channelId \?\? 'dm'\}:\$\{userId \?\? ''\}` \}\)/, 'a Porta G busca o guia e anota o assunto da conversa');

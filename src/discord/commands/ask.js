@@ -34,62 +34,9 @@ import {
 import { logger } from '../../utils/logger.js';
 import { isExpiredInteractionError } from '../../core/alerts.js';
 import { contarInteracaoVencida } from '../interacaoVencida.js';
-import { searchVehicles } from '../../utils/vehicleData.js';
-import { searchWeapons } from '../../utils/weaponData.js';
-import {
-  searchVehicles as searchGtaCarsVehicles,
-  updateVehicles as updateGtaCarsVehicles,
-} from '../../services/gta/vehicles/gtacars/service.js';
-import { normalizeName } from '../../services/gta/vehicles/gtacars/parser.js';
-
-/**
- * Filtra candidatos do GTACars exigindo correspondência REAL com o termo.
- *
- * O searchVehicles do GTACars ordena por score e aceita score mínimo de 0.25 —
- * o que deixa passar falsos positivos por prefixo curto (ex.: "velocidade"
- * casa por prefixo com "v" de "V-65 Molotok", e "qual" está DENTRO de
- * "Shitzu Squalo"). Aqui exigimos cobertura por TOKENS do nome oficial:
- * cada token do termo precisa casar com o COMEÇO de um token do nome
- * (ou ser igual a ele). Isso mantém "10F" → Obey 10F e "sultan rs" →
- * Karin Sultan RS, mas descarta ruído lexical.
- */
-// Palavras comuns do português que também são nomes de veículos do jogo: sem um sinal de GTA na pergunta elas não valem como veículo.
-const VEICULO_PALAVRA_COMUM = new Set(['taxi', 'turismo', 'oracle', 'club']);
-
-function isRelevantMatch(vehicle, term, { allowPrefix = false } = {}) {
-  const normTerm = normalizeName(term);
-  if (!normTerm) return false;
-
-  // Sem sinal de GTA na pergunta (allowPrefix = false) o casamento é pelo nome INTEIRO de cada palavra: o começo de uma palavra comum ("bom", "para",
-  // "moto") casaria com Bombushka, Paragon etc. e puxaria o tema do jogo para uma conversa que não é sobre ele. Palavra solta curta ou que é palavra do
-  // português ("taxi", "turismo") também não vale (nem pelo id ou apelido do veículo); com 2+ palavras ("obey 10f", "banshee 900r") o nome já é inequívoco.
-  if (!allowPrefix) {
-    const soltas = normTerm.split(' ').filter((tk) => tk.length >= 2);
-    if (soltas.length === 1 && ((soltas[0].length < 4 && !/\d/.test(soltas[0])) || VEICULO_PALAVRA_COMUM.has(soltas[0]))) return false;
-  }
-
-  // Campos do GTACars (normalizedName) ou do dump DurtyFree (name bruto).
-  const rawName = vehicle.normalizedName || vehicle.name || '';
-  const name = normalizeName(rawName);
-  if (!name) return false;
-
-  // Casamento por identificador (id/slug) ou nome curto exato (GTACars).
-  if (vehicle.id === normTerm || vehicle.slug === normTerm) return true;
-  const short = normalizeName(vehicle.shortName);
-  if (short === normTerm) return true;
-
-  // Cobertura total: cada token do termo (2+ letras) tem que casar com o
-  // começo de um token do nome oficial (ou ser idêntico a ele).
-  const termTokens = normTerm.split(' ').filter((t) => t.length >= 2);
-  if (termTokens.length === 0) return false;
-
-  const nameTokens = name.split(' ');
-  return termTokens.every((tk) =>
-    nameTokens.some((tok) => tok === tk || (allowPrefix && tok.startsWith(tk)))
-  );
-}
-
-const MAX_QUESTION_WORDS = 40;
+// A busca dos veículos e armas citados (GTACars + dump DurtyFree) mora em src/services/gta/vehicles/contextoDeVeiculos.js desde 02/12/2026: o MESMO código
+// do /yui serve todos os chats (o chat comum inventava o preço de um carro).
+import { analisarContextoGta } from '../../services/gta/vehicles/contextoDeVeiculos.js';
 
 function buildGtaDataContext() {
   const parts = [];
@@ -141,111 +88,8 @@ export function buildVehicleWeaponContext(pergunta) {
   return analisarContextoGta(pergunta).data;
 }
 
-/**
- * { data, strong }: o texto dos veículos/armas citados (ou null) e se a pergunta tem um veículo citado por 2+ palavras inteiras ("obey 10f", "banshee 900r"),
- * o que basta como sinal de GTA. Veículo de uma palavra só ("banshee") traz os dados dele, mas não liga o contexto de GTA (os dados do dia e do semanal,
- * a base de conhecimento do jogo): "qual um bom baixo para tocar?" nunca pode virar o semanal do GTA.
- * Arma só entra quando a pergunta já fala de GTA (o nome PT-BR das armas é palavra comum: "faca", "pistola", "martelo").
- */
-export function analisarContextoGta(pergunta) {
-  const parts = [];
-  const gtaTopic = isGtaTopic(pergunta);
-  const opts = { allowPrefix: gtaTopic };
-  let strong = false;
-
-  // Só as primeiras 40 palavras entram na busca: cada termo custa uma varredura nos dumps de veículos e armas
-  // (cerca de 0,17 ms) e uma pergunta de 6000 caracteres travava o laço de eventos por mais de 1 s.
-  const words = String(pergunta ?? '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 3)
-    .slice(0, MAX_QUESTION_WORDS);
-
-  const bigrams = [];
-  for (let i = 0; i < words.length - 1; i++) {
-    bigrams.push(`${words[i]} ${words[i + 1]}`);
-  }
-
-  // Bigramas primeiro: nomes de veículos/armas costumam ter mais de uma
-  // palavra (ex: "banshee 900r", "carbine rifle"), então tentamos casar
-  // frases de 2 palavras antes de cair para termos isolados.
-  // Termo repetido não acrescenta nada (os resultados já são deduplicados por nome): só custaria outra varredura.
-  const candidates = [...new Set([...bigrams, ...words])];
-  const seenVehicles = new Set();
-  const seenWeapons = new Set();
-  const vehicleResults = [];
-  const weaponResults = [];
-
-  for (const term of candidates) {
-    if (vehicleResults.length < 3) {
-      // Fonte primária: GTACars (busca fuzzy por nome/id/fabricante).
-      // Fonte secundária: dump DurtyFree (fallback para itens ausentes no
-      // GTACars, ex.: alguns veículos especiais).
-      const primary = searchGtaCarsVehicles(term, 5)
-        .filter((v) => isRelevantMatch(v, term, opts))
-        .slice(0, 3);
-      const used =
-        primary.length > 0
-          ? primary
-          : searchVehicles(term, 5).filter((v) => isRelevantMatch(v, term, opts)).slice(0, 3);
-      for (const v of used) {
-        if (!seenVehicles.has(v.name)) {
-          seenVehicles.add(v.name);
-          vehicleResults.push(v);
-          if (term.includes(' ')) strong = true;
-        }
-      }
-    }
-    if (gtaTopic && weaponResults.length < 2) {
-      for (const w of searchWeapons(term, 2)) {
-        if (!seenWeapons.has(w.name)) {
-          seenWeapons.add(w.name);
-          weaponResults.push(w);
-        }
-      }
-    }
-    if (vehicleResults.length >= 3 && weaponResults.length >= 2) break;
-  }
-
-  if (vehicleResults.length > 0) {
-    const txt = vehicleResults
-      .map((v) => {
-        if (v.source === 'gtacars') {
-          // Fonte GTACars: já traz topSpeed em km/h, preço, tração, DLC e link.
-          const preco = v.price ? `R$${v.price.toLocaleString('pt-BR')} (GTA$)` : 'N/A';
-          return (
-            `- ${v.name} (classe: ${v.class || 'N/A'}, fabricante: ${v.manufacturer || 'Desconhecido'}, tipo: ${v.type || 'N/A'})` +
-            ` | Vel. máx: ${v.topSpeed ?? 'N/A'} km/h | Assentos: ${v.seats ?? 'N/A'} | Tração: ${v.drivetrain || 'N/A'}` +
-            ` | Preço: ${preco} | DLC: ${v.dlc || 'N/A'} | Link: ${v.url}`
-          );
-        }
-        // Fonte DurtyFree (fallback): topSpeed bruto do handling × 1.32.
-        // Fórmula oficial confirmada na GTAMods Wiki (handling.meta).
-        const kmh = v.maxSpeed ? (v.maxSpeed * 1.32).toFixed(0) : 'N/A';
-        return (
-          `- ${v.displayNamePT} (classe: ${v.class || 'N/A'}, fabricante: ${v.manufacturer || 'Desconhecido'}, tipo: ${v.type || 'N/A'})` +
-          ` | Vel. máx: ${kmh} km/h | Aceleração: ${v.acceleration ?? 'N/A'} | Tração: ${v.maxTraction ?? 'N/A'} | Frenagem: ${v.maxBraking ?? 'N/A'} | Assentos: ${v.seats ?? 'N/A'}`
-        );
-      })
-      .join('\n');
-    parts.push(
-      `DADOS TÉCNICOS DE VEÍCULOS ENCONTRADOS (fonte: GTACars, com fallback para dump oficial do jogo — valores brutos do handling onde aplicável):\n${txt}\n` +
-        `(Nota: a velocidade em km/h vem do próprio GTACars quando disponível; itens vindos do dump são calculados a partir do valor bruto de handling do jogo (MaxSpeed × 1.32, fórmula documentada pela comunidade de modding), é o valor teórico máximo em pista plana e pode divergir levemente do que aparece no HUD do jogo em condições reais de estrada/tração.)`
-    );
-  }
-
-  if (weaponResults.length > 0) {
-    const txt = weaponResults
-      .map((w) => `- ${w.labelPT} (categoria: ${w.categoryLabelPT}, tipo de dano: ${w.damageType || 'N/A'})`)
-      .join('\n');
-    parts.push(
-      `ARMAS ENCONTRADAS (fonte: dump oficial do jogo — este dump não inclui dano numérico, alcance ou precisão, apenas categoria e tipo de dano):\n${txt}`
-    );
-  }
-
-  return { data: parts.length > 0 ? parts.join('\n\n') : null, strong };
-}
+/** { data, strong }: os veículos/armas citados (o formato do /yui). @see src/services/gta/vehicles/contextoDeVeiculos.js */
+export { analisarContextoGta };
 
 // Assuntos de GTA Online: só nesses casos injetamos os dados do jogo e o conhecimento
 // de GTA no prompt (em conversa sobre outros jogos eles só gastariam tokens e puxariam o tema).

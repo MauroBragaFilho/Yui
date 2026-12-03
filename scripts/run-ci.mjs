@@ -282,7 +282,7 @@ export const SUITES = [
   // TTS: motor, saída, provedores (Azure e Edge com dublês) e o lado da IA (test:tts-ia). Os que abrem a voz do Windows, o ffprobe ou processos filhos de TTS ficam nos externos.
   'test:tts-engine', 'test:tts-output', 'test:tts-azure', 'test:tts-edge', 'test:tts-ia',
   // GTA Online, rádio, vídeo e mídia: leitores, notícias, tradução e o semanal do Reddit com a resposta gravada (RSS e navegador falsos). Sem rede.
-  'test:vision', 'test:gtachat', 'test:gtabase', 'test:gtacars', 'test:ask-gtacars', 'test:conhecimento', 'test:letraconversa', 'test:radiochat', 'test:translate', 'test:newswirepick', 'test:social',
+  'test:vision', 'test:gtachat', 'test:gtabase', 'test:gtacars', 'test:ask-gtacars', 'test:conhecimento', 'test:letraconversa', 'test:veiculosconversa', 'test:radiochat', 'test:translate', 'test:newswirepick', 'test:social',
   'test:weekly-reddit', 'test:voicerobust', 'test:youtubeengine', 'test:youtubelive', 'test:binaries-spotdl',
   // Operação: ponte do BDS (BDS de mentira), backup para fora do PC, importação de memória, pendências da integração, reconexão do Discord e bootstrap limpo.
   'test:bdsproxy', 'test:backupoffsite', 'test:importarmemoria', 'test:pendencias', 'test:discordreconnect', 'test:cleanbootstrap',

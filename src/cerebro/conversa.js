@@ -79,6 +79,7 @@ import { skillDoPasso } from '../core/skills/integracao.js';
 import { pareceRecusaGenerica, pedidoReforcado } from '../core/ai/recusa.js';
 import { isGtaTopic } from '../core/ai/temaGta.js';
 import { buscarConhecimento, tirarCodigos, notarAssunto } from '../utils/knowledgeBase.js';
+import { contextoDeVeiculoParaConversa } from '../services/gta/vehicles/contextoDeVeiculos.js';
 // Voz unificada (Fase 1, docs/fases/DESENHO_FASE1_YUI_PERSONAL_AI.md): a política de audiência é do CÓDIGO e vem antes da IA. Tudo atrás de YUI_VOZ_UNIFICADA (padrão desligado).
 import { decidirAudiencia, revalidar, fatosDaVoz, lerChavesVoz, NIVEL, MEDICAO_MAX_IDADE_MS } from '../core/politicaAudiencia.js';
 import { registrarAudiencia } from '../core/auditoriaAudiencia.js';
@@ -281,6 +282,8 @@ export function createChatBrain(deps = {}) {
   // O conhecimento de jogos (utils/knowledgeBase.js): os trechos dos guias que respondem à fala do autor. Injetável para teste.
   const conhecimentoPara = deps.conhecimento ?? ((texto, opcoes) => buscarConhecimento(texto, opcoes));
   const notarAssuntoPara = deps.notarAssunto ?? ((texto, opcoes) => notarAssunto(texto, opcoes));
+  // Os dados do veículo do GTA citado (services/gta/vehicles/contextoDeVeiculos.js, o mesmo código do /yui). Injetável para teste.
+  const veiculoPara = deps.veiculo ?? ((texto, opcoes) => contextoDeVeiculoParaConversa(texto, opcoes));
   let toolsCache = null;
   const allTools = deps.tools ?? (() => { if (!toolsCache) toolsCache = loadMcpTools(); return toolsCache; });
   const context = {
@@ -863,12 +866,13 @@ export function createChatBrain(deps = {}) {
     // É público: vai nos dois prompts e não muda o provedor nem a privacidade. A voz leva menos trechos.
     const voz = Boolean(call.voice || call.voiceItem || call.voiceInteraction || o.voicePersona);
     const chaveDoAssunto = `discord:${f.realChannelId ?? 'dm'}:${ctx.userId ?? ''}`;
-    const conhecimento = o.main && call.entry !== 'yui' && !call.thirdParty && !o.thirdParty && !call.chatter && !o.chatter && !dadosDoClima && !google?.prompt && !skill?.bloco && f.ownText
-      ? conhecimentoPara(f.ownText, { chave: chaveDoAssunto, voz })
-      : null;
+    const podeContexto = Boolean(o.main && call.entry !== 'yui' && !call.thirdParty && !o.thirdParty && !call.chatter && !o.chatter && !dadosDoClima && !google?.prompt && !skill?.bloco && f.ownText);
+    const conhecimento = podeContexto ? conhecimentoPara(f.ownText, { chave: chaveDoAssunto, voz }) : null;
+    // os dados do veículo do GTA citado (preço, velocidade): saem dos dados, nunca inventados; o GTA vale também quando a conversa já vinha nele
+    const veiculo = podeContexto ? veiculoPara(f.ownText, { gta: /GTA Online/.test(conhecimento?.jogo ?? '') }) : null;
     // Passo sem conhecimento (a Porta G montando a resposta do dado do dia, o /yui...): só anota o assunto da fala, para o seguimento da conversa continuar nele.
     if (!conhecimento && f.ownText && !call.chatter && !o.chatter) notarAssuntoPara(f.ownText, { chave: chaveDoAssunto });
-    const blocoDoConhecimento = [conhecimento?.bloco, o.main ? o.contextoDoBot : null].filter(Boolean).join('\n\n');
+    const blocoDoConhecimento = [conhecimento?.bloco, veiculo?.bloco, o.main ? o.contextoDoBot : null].filter(Boolean).join('\n\n');
     // A oferta da pesquisa é decisão do cérebro: conversa privada (a sensível e a DM de qualquer pessoa) só com o YUI_PRIVATE_SEARCH; espontânea nunca.
     const privateChat = sensitive || (!ctx.guildId && !call.voiceItem);
     const offerSearch = searchOfferedFor({ sensitive: sensitive || privateChat, userId: ctx.userId, chatter: call.chatter || o.chatter });
