@@ -173,6 +173,66 @@ await test('YUI_DESKTOP_PROJETOS vazio NÃO bloqueia: o projeto é o cwd da sess
   assert.equal(b.autorizar(donoD0, chamada('Write', { file_path: 'C:/Users/x/a.txt' })).decisao, 'ask'); // pasta pessoal amplo demais para a lista também
 });
 
+await test('YUI_DESKTOP_AREAS_LIVRES (D:\\Projetos, 03/12): tudo dentro conta como projeto aberto, menos a pasta da Yui e o fork; apagar a área, um projeto inteiro ou a .git = ask', () => {
+  const aprovacoes = { abrir: () => ({ id: 'x', avisado: false }) };
+  const livre = dk.criarAutorizadorDesktop({ env: { ...envAtivo, YUI_DESKTOP_AREAS_LIVRES: 'D:/Projetos' }, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes });
+  const sem = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes });
+  const boost = (ferramenta, parametros) => chamada(ferramenta, parametros, { cwd: 'D:\\Projetos\\Braga Boost' });
+  const d = (a, c) => a.autorizar(donoD0, c).decisao;
+
+  // o caso do Braga: ls da pasta de cima, ler e mexer no projeto vizinho, entrar nele por cd (com e sem aspas), buscar em todos
+  for (const c of [
+    boost('Bash', { command: 'ls -la D:\\Projetos' }),
+    boost('Read', { file_path: 'D:\\Projetos\\Braga Link\\README.md' }),
+    boost('Write', { file_path: 'D:/Projetos/Braga Link/src/a.js' }),
+    boost('Edit', { file_path: 'D:/Projetos/Braga Link/src/a.js', old_string: 'a', new_string: 'b' }),
+    boost('Bash', { command: 'cd "D:\\Projetos\\Braga Link" && npm test' }),
+    boost('Bash', { command: 'cd D:\\Projetos\\Braga Link && git status' }),
+    boost('Bash', { command: 'rm -rf "D:/Projetos/Braga Link/node_modules"' }),
+    boost('Glob', { pattern: 'D:/Projetos/*/package.json' }),
+  ]) {
+    const r = livre.autorizar(donoD0, c);
+    assert.equal(r.decisao, 'allow', `${JSON.stringify(c.parametros)}: ${r.motivo}`);
+  }
+  // sem a área livre, a pasta de cima e o projeto vizinho continuam fora (ask): a mudança só vale com a chave
+  assert.equal(d(sem, boost('Bash', { command: 'ls -la D:\\Projetos' })), 'ask');
+  assert.equal(d(sem, boost('Write', { file_path: 'D:/Projetos/Braga Link/src/a.js' })), 'ask');
+
+  // a sessão aberta na própria área (cwd D:\Projetos) também é autônoma
+  const raizDaArea = (ferramenta, parametros) => chamada(ferramenta, parametros, { cwd: 'D:\\Projetos' });
+  assert.equal(d(livre, raizDaArea('Write', { file_path: 'Braga Link/a.txt' })), 'allow');
+  assert.equal(d(livre, raizDaArea('Bash', { command: 'git status' })), 'allow');
+
+  // protegidos seguem: a pasta da Yui (deny), o fork (escrever = deny, ler = ask), segredo (deny)
+  assert.equal(d(livre, boost('Read', { file_path: 'D:/Projetos/Yui/src/index.js' })), 'deny');
+  assert.equal(d(livre, boost('Bash', { command: 'rm -rf "D:/Projetos/Yui"' })), 'deny');
+  assert.equal(d(livre, boost('Write', { file_path: 'D:/Projetos/Yui Desktop/yui-desktop/x.ts' })), 'deny');
+  assert.equal(d(livre, boost('Read', { file_path: 'D:/Projetos/Yui Desktop/yui-desktop/README.md' })), 'ask');
+  assert.equal(d(livre, boost('Write', { file_path: 'D:/Projetos/Braga Link/.env' })), 'deny');
+  assert.equal(d(livre, raizDaArea('Write', { file_path: 'Yui Desktop/yui-desktop/x.ts' })), 'deny');
+
+  // destrutivo: apagar um projeto inteiro, tudo da área ou a .git de outro projeto = ask com motivo
+  for (const [c, trecho] of [
+    [boost('Bash', { command: 'rm -rf "D:/Projetos/Braga Link"' }), 'um projeto inteiro'],
+    [boost('Bash', { command: 'rm -rf D:/Projetos/*' }), 'tudo da área de projetos'],
+    [boost('Bash', { command: 'rm -rf ../*' }), 'tudo da área de projetos'],
+    [boost('Bash', { command: 'rm -rf "D:/Projetos/Braga Link/.git"' }), 'a pasta .git'],
+    [raizDaArea('Bash', { command: 'rm -rf *' }), 'tudo da área de projetos'],
+    [raizDaArea('Bash', { command: 'rm -rf "Braga Link"' }), 'um projeto inteiro'],
+    [boost('Bash', { command: 'rm -rf .' }), 'a raiz do projeto'],
+  ]) {
+    const r = livre.autorizar(donoD0, c);
+    assert.equal(r.decisao, 'ask', c.parametros.command);
+    assert.ok(r.motivo.includes(trecho) && r.motivo.includes('impacto:'), `${c.parametros.command}: ${r.motivo}`);
+  }
+
+  // fora da área continua fora (ask); área ampla demais ou dentro da Yui é ignorada
+  assert.equal(d(livre, boost('Write', { file_path: `${FORA}/x.txt` })), 'ask');
+  assert.deepEqual(dk.areasLivres({ YUI_DESKTOP_AREAS_LIVRES: 'D:/;C:/Users;C:/Users/x;C:/Windows;C:/Yui/docs;D:/Projetos/Yui/docs;D:/Projetos/Yui Desktop;; D:/Projetos ', USERPROFILE: 'C:/Users/x', YUI_DESKTOP_BLOQUEADOS: 'C:/Yui' }, 'D:/Projetos/Yui'), ['d:/projetos']);
+  const ampla = dk.criarAutorizadorDesktop({ env: { ...envAtivo, YUI_DESKTOP_AREAS_LIVRES: 'D:/' }, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes });
+  assert.equal(d(ampla, boost('Write', { file_path: 'D:/Outra/x.txt' })), 'ask');
+});
+
 await test('modo somente leitura da Yui (YUI_READ_ONLY): protege o servidor dela, não o computador do dono; a classificação do Desktop segue igual', () => {
   process.env.YUI_READ_ONLY = 'true';
   try {

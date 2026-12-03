@@ -4,6 +4,8 @@
 //   O "projeto" é o `cwd` que o guarda (yui-guard) manda em cada pedido, a pasta aberta na sessão do app. Se o cwd for amplo ou sensível (raiz de unidade,
 //   pasta pessoal ou acima, AppData, Windows/Program Files, pasta da Yui, C:\Yui, o fork Yui Desktop, dados do app) NÃO há autonomia: escrita e comando = ask.
 //   YUI_DESKTOP_PROJETOS (opcional) é uma lista ADICIONAL de pastas sempre autônomas; vazio não bloqueia nada.
+//   YUI_DESKTOP_AREAS_LIVRES (opcional, 03/12/2026, decisão do Braga: "D:\Projetos ser área livre") são pastas onde TUDO conta como projeto aberto, qualquer que seja
+//     a sessão (ler a pasta acima, mexer num projeto vizinho), menos a pasta da Yui e o fork, que seguem protegidos. Apagar a área, um projeto inteiro dela ou a .git = ask.
 //   DENTRO do projeto = allow (sem perguntar): Read, Glob, Grep, Write, Edit, MultiEdit, NotebookEdit, subagente (Task; cada ferramenta dele passa de novo pelo guarda) e
 //     Bash/PowerShell (TODOS os comandos, inclusive rede, instalar dependência, git commit e push) -- exceto: caminho absoluto, '..' ou variável de ambiente que
 //     resolva FORA do projeto (ask), caminho protegido (deny) e operação DESTRUTIVA RELEVANTE (ask com motivo e impacto: apagar a raiz do projeto ou a .git, git push
@@ -52,6 +54,12 @@ export function projetosPermitidos(env = process.env) {
   return String(env.YUI_DESKTOP_PROJETOS ?? '').split(';').map((p) => normalizarCaminho(p)).filter(Boolean);
 }
 
+/** Áreas livres (YUI_DESKTOP_AREAS_LIVRES, separadas por ';'): tudo dentro delas conta como projeto aberto, menos a pasta da Yui e o fork. Área ampla demais (raiz, pasta pessoal, sistema) é ignorada. */
+export function areasLivres(env = process.env, raiz = process.cwd()) {
+  return String(env.YUI_DESKTOP_AREAS_LIVRES ?? '').split(';').map((p) => normalizarCaminho(p)).filter(Boolean)
+    .filter((p) => !motivoDeCwdAmplo(p, { env, raiz, area: true }));
+}
+
 const dentro = (alvo, pasta) => alvo === pasta || alvo.startsWith(`${pasta}/`);
 
 const PASTAS_DO_SISTEMA = ['c:/windows', 'c:/program files', 'c:/program files (x86)', 'c:/programdata', 'c:/$recycle.bin', 'c:/system volume information', '/etc', '/usr', '/bin', '/sbin', '/var', '/root'];
@@ -75,8 +83,9 @@ export function conferirCaminho(caminho, { cwd, env = process.env, raiz = proces
   return { ok: true, motivo: null, alvo };
 }
 
-/** Por que este cwd NÃO pode ser um projeto autônomo (amplo ou sensível demais)? Devolve o motivo ou null. `n` já normalizado. */
-export function motivoDeCwdAmplo(n, { env = process.env, raiz = process.cwd() } = {}) {
+/** Por que este cwd NÃO pode ser um projeto autônomo (amplo ou sensível demais)? Devolve o motivo ou null. `n` já normalizado.
+ * `area`: conferindo uma ÁREA LIVRE, que pode CONTER a pasta da Yui e o fork (eles ficam de fora dela), mas não ficar dentro deles. */
+export function motivoDeCwdAmplo(n, { env = process.env, raiz = process.cwd(), area = false } = {}) {
   if (!n) return 'cwd ausente ou inválido';
   if (/^[a-z]:$/.test(n) || n === '/') return 'raiz de unidade';
   if (/^[a-z]:\/users(\/[^/]+)?$/.test(n)) return 'pasta pessoal ou acima';
@@ -84,20 +93,32 @@ export function motivoDeCwdAmplo(n, { env = process.env, raiz = process.cwd() } 
   if (home && (n === home || dentro(home, n))) return 'pasta pessoal ou acima';
   if (/(^|\/)appdata(\/|$)/.test(n)) return 'AppData';
   if (PASTAS_DO_SISTEMA.some((p) => dentro(n, p) || dentro(p, n))) return 'pasta do sistema';
-  if ([...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS].some((p) => dentro(n, p) || dentro(p, n))) return 'a pasta da Yui, de produção ou do app Yui Desktop (ou uma pasta acima delas)';
+  if ([...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS].some((p) => dentro(n, p) || (!area && dentro(p, n)))) return 'a pasta da Yui, de produção ou do app Yui Desktop (ou uma pasta acima delas)';
   if (SEGREDO.test(n)) return 'pasta de segredos ou credenciais';
   const t = textoParaProtecao(n);
   if (PROTEGIDOS.some(([re]) => re.test(t)) || LEITURA_PROIBIDA.test(t)) return 'dados ou instalação do Yui Desktop';
   return null;
 }
 
-/** O projeto da sessão: o cwd que o guarda manda, validado. { cwd, amplo: motivo|null, autonomos: [pastas sempre autônomas] }. */
+/** O projeto da sessão: o cwd que o guarda manda, validado. { cwd, amplo: motivo|null, autonomos: [pastas sempre autônomas], livres: [áreas livres] }. */
 export function projetoDaSessao(cwd, { env = process.env, raiz = process.cwd() } = {}) {
   const n = normalizarCaminho(cwd);
   const amplo = motivoDeCwdAmplo(n, { env, raiz });
   const extras = projetosPermitidos(env).filter((p) => !motivoDeCwdAmplo(p, { env, raiz }));
   const autonomos = [...(amplo ? [] : [n]), ...extras];
-  return { cwd: n, amplo, autonomos, emProjeto: (alvo) => autonomos.some((p) => dentro(alvo, p)), raizDe: (alvo) => autonomos.find((p) => dentro(alvo, p)) ?? null };
+  const livres = areasLivres(env, raiz);
+  const deFora = [...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS]; // nunca entram numa área livre
+  const areaDe = (alvo) => (alvo && !deFora.some((p) => dentro(alvo, p)) ? livres.find((a) => dentro(alvo, a)) ?? null : null);
+  // Numa área livre, cada pasta logo abaixo dela é a raiz de um projeto (D:/Projetos/Braga Boost).
+  const raizNaArea = (alvo) => { const a = areaDe(alvo); return !a || alvo === a ? a : `${a}/${alvo.slice(a.length + 1).split('/')[0]}`; };
+  return {
+    cwd: n, amplo, autonomos, livres,
+    emProjeto: (alvo) => autonomos.some((p) => dentro(alvo, p)) || Boolean(areaDe(alvo)),
+    raizDe: (alvo) => autonomos.find((p) => dentro(alvo, p)) ?? raizNaArea(alvo),
+    // Apagar a área inteira (ou acima dela) ou um projeto inteiro dela continua destrutivo, com ou sem curinga.
+    ehRaizNaArea: (alvo) => livres.some((a) => dentro(a, alvo)) || (Boolean(alvo) && raizNaArea(alvo) === alvo),
+    raizesParaGit: (alvo) => [...autonomos, ...livres, raizNaArea(alvo)].filter(Boolean),
+  };
 }
 
 // Bash: lista curta de inspeção. Nada de encadear, redirecionar, substituir ou rodar outro programa.
@@ -587,9 +608,10 @@ export function comandoDestrutivo(cmd, { cwd, projeto } = {}) {
       const alvo = normalizarCaminho(limpo, cwd);
       if (!alvo) continue;
       const ehRaiz = projeto.autonomos.some((p) => alvo === p || dentro(p, alvo));
-      const ehGit = projeto.autonomos.some((p) => alvo === `${p}/.git` || (dentro(alvo, `${p}/.git`) && !/\.lock$/.test(alvo)));
+      const ehGit = (projeto.raizesParaGit?.(alvo) ?? projeto.autonomos).some((p) => alvo === `${p}/.git` || (dentro(alvo, `${p}/.git`) && !/\.lock$/.test(alvo)));
       if (ehGit) return { tipo: 'apagar-git', motivo: `apaga ${a.slice(0, 80)} (a pasta .git)`, impacto: 'perde todo o histórico local do repositório, inclusive commits ainda não enviados; não vai para a lixeira' };
       if (ehRaiz && (!curinga || alvo === raizDoCwd)) return { tipo: 'apagar-raiz', motivo: `apaga ${curinga ? 'tudo da raiz do projeto' : 'a raiz do projeto'} (${a.slice(0, 80)})`, impacto: 'apaga o projeto inteiro, inclusive o que não está no git (arquivos novos, .env local); não vai para a lixeira' };
+      if (projeto.ehRaizNaArea?.(alvo)) return { tipo: 'apagar-raiz', motivo: `apaga ${projeto.livres.some((l) => dentro(l, alvo)) ? (curinga ? 'tudo da área de projetos' : 'a área de projetos inteira') : (curinga ? 'tudo de um projeto inteiro' : 'um projeto inteiro')} (${a.slice(0, 80)})`, impacto: 'apaga projetos inteiros, inclusive o que não está no git (arquivos novos, .env local); não vai para a lixeira' };
     }
   }
   return null;
