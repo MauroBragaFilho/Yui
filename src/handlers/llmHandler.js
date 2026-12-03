@@ -3039,11 +3039,13 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             : { explicit: false, reason: 'desligada' };
         // Conhecimento de jogos (utils/knowledgeBase.js), só no processo único: com o cérebro separado quem monta o prompt (e busca) é ele. Só a fala do
         // próprio autor, nunca a conversa espontânea nem o registro de terceiros. Códigos [K1] que o modelo escreva saem logo depois da resposta.
+        const chaveDoAssunto = `discord:${channelId ?? 'dm'}:${userId ?? ''}`;
         const conhecimentoLocal = !isRemoteTurn(currentContext()) && options.radioMode !== true && options.thirdPartyPrompt !== true && options.chatter !== true && ownQuestion
-            ? buscarConhecimento(ownQuestion, { chave: `discord:${channelId ?? 'dm'}:${userId ?? ''}`, voz: isVoice })
+            ? buscarConhecimento(ownQuestion, { chave: chaveDoAssunto, voz: isVoice })
             : null;
-        // os dados do veículo do GTA citado (o mesmo código do /yui): preço e velocidade saem dos dados, nunca inventados
-        const veiculoLocal = conhecimentoLocal ? contextoDeVeiculoParaConversa(ownQuestion, { gta: /GTA Online/.test(conhecimentoLocal.jogo ?? '') }) : null;
+        // os dados do veículo do GTA citado (o mesmo código do /yui): preço e velocidade saem dos dados, nunca inventados; o seguimento ("e a velocidade
+        // dele?", "e o Pariah?") continua no veículo da pergunta anterior desta conversa
+        const veiculoLocal = conhecimentoLocal ? contextoDeVeiculoParaConversa(ownQuestion, { gta: /GTA Online/.test(conhecimentoLocal.jogo ?? ''), chave: chaveDoAssunto }) : null;
         // A letra da música (core/letras/contexto.js, 02/12): a que está tocando no status de QUEM ESCREVEU (só a presença em cache, nunca a de outra pessoa) ou a
         // citada na fala ("Artista - Música", "a música X do Y"; sem o nome pronto, uma chamada curta à IA só extrai artista e título). Vai ao prompt como DADO nos
         // dois modos (no cérebro separado, pela opção contextoDoBot do passo principal). Nunca na conversa espontânea, no rádio nem no registro de terceiros.
@@ -3844,9 +3846,20 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                         : null;
                     const searchGate = webSearchGate({ sensitive: privateChat, privateMode: researchCfg.privateSearch, isOwner: isOwnerId(userId), explicit: explicitReq.explicit || directAsk?.direct === true });
                     const wantedQuery = typeof toolData.args?.query === 'string' ? toolData.args.query.trim() : '';
-                    if (!searchGate.allowed) {
-                        // pesquisa direta ligada e a mensagem sem assunto próprio ("e o João?"): pede o assunto, em vez de ensinar a pedir com "pesquise"
-                        processedResponse = directAsk?.reason === 'no_subject' && searchGate.reason === 'private-needs-explicit' ? researchFailureMessage('no_query') : (searchGate.message || SENSITIVE_SEARCH_REFUSAL);
+                    if (!searchGate.allowed && directAsk?.reason === 'no_subject' && searchGate.reason === 'private-needs-explicit') {
+                        // Pesquisa direta ligada e a mensagem sem assunto próprio ("e o João?", "e sobre o Yaris?"): quem quis pesquisar foi o MODELO, não a pessoa.
+                        // Responde sem pesquisar (a conversa já diz do que se fala); o texto que pede o assunto só se essa resposta falhar (03/12, teste do Braga:
+                        // "e sobre o Yaris?" recebeu "Não entendi o que pesquisar"). A guarda final ainda confere o texto (searchSkipped).
+                        logger.info('[Pesquisa] search_web na conversa privada sem assunto na fala: sem pesquisa; pedindo a resposta final');
+                        const semPesquisa = await askFinalAnswer();
+                        if (semPesquisa) {
+                            searchSkipped = true;
+                            processedResponse = semPesquisa;
+                        } else {
+                            processedResponse = researchFailureMessage('no_query');
+                        }
+                    } else if (!searchGate.allowed) {
+                        processedResponse = searchGate.message || SENSITIVE_SEARCH_REFUSAL;
                     } else if (!searchGate.private && !wantedQuery) {
                         processedResponse = NEED_TOPIC_REPLY; // sem assunto nem no pedido: pergunta, em vez de pesquisar "undefined"
                     } else {

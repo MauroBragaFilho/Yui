@@ -868,8 +868,9 @@ export function createChatBrain(deps = {}) {
     const chaveDoAssunto = `discord:${f.realChannelId ?? 'dm'}:${ctx.userId ?? ''}`;
     const podeContexto = Boolean(o.main && call.entry !== 'yui' && !call.thirdParty && !o.thirdParty && !call.chatter && !o.chatter && !dadosDoClima && !google?.prompt && !skill?.bloco && f.ownText);
     const conhecimento = podeContexto ? conhecimentoPara(f.ownText, { chave: chaveDoAssunto, voz }) : null;
-    // os dados do veículo do GTA citado (preço, velocidade): saem dos dados, nunca inventados; o GTA vale também quando a conversa já vinha nele
-    const veiculo = podeContexto ? veiculoPara(f.ownText, { gta: /GTA Online/.test(conhecimento?.jogo ?? '') }) : null;
+    // os dados do veículo do GTA citado (preço, velocidade): saem dos dados, nunca inventados; o GTA vale também quando a conversa já vinha nele, e o
+    // seguimento ("e a velocidade dele?", "e o Pariah?") continua no veículo da pergunta anterior desta conversa (a chave)
+    const veiculo = podeContexto ? veiculoPara(f.ownText, { gta: /GTA Online/.test(conhecimento?.jogo ?? ''), chave: chaveDoAssunto }) : null;
     // Passo sem conhecimento (a Porta G montando a resposta do dado do dia, o /yui...): só anota o assunto da fala, para o seguimento da conversa continuar nele.
     if (!conhecimento && f.ownText && !call.chatter && !o.chatter) notarAssuntoPara(f.ownText, { chave: chaveDoAssunto });
     const blocoDoConhecimento = [conhecimento?.bloco, veiculo?.bloco, o.main ? o.contextoDoBot : null].filter(Boolean).join('\n\n');

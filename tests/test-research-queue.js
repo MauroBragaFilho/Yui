@@ -691,9 +691,16 @@ await test('pesquisa DIRETA (YUI_PRIVATE_SEARCH_DIRETA): o modelo chama search_w
     assert.ok(!/zeferino|niter|placar/i.test(queryOf(0)));
   });
 });
-await test('pesquisa DIRETA: sem assunto próprio ("e o João?"), em primeira pessoa ou com negação não pesquisa; a mensagem sem assunto pede o assunto', () => withEnv({ YUI_PRIVATE_SEARCH: 'all', YUI_PRIVATE_SEARCH_DIRETA: 'owner' }, async () => {
+await test('pesquisa DIRETA: sem assunto próprio ("e o João?"), em primeira pessoa ou com negação não pesquisa; a mensagem sem assunto responde sem pesquisar (o texto que pede o assunto só se a resposta falhar)', () => withEnv({ YUI_PRIVATE_SEARCH: 'all', YUI_PRIVATE_SEARCH_DIRETA: 'owner' }, async () => {
   resetCooldowns();
   fetchLog.length = 0;
+  // 03/12 (teste do Braga): "e sobre o Yaris?" recebeu "Não entendi o que pesquisar". Quem quis pesquisar foi o modelo: a Yui responde sem pesquisar.
+  const y = await askPrivate({ text: 'e sobre o Yaris?', script: (n) => (n === 1 ? SEARCH_JSON('yaris') : 'O Yaris é um carro compacto da Toyota.') });
+  assert.match(finalText(y.it), /Yaris é um carro compacto/);
+  assert.ok(!/Não entendi o que pesquisar/.test(finalText(y.it)));
+  assert.equal(searches(), 0);
+  assert.equal(progressLines(y.it).length, 0);
+  // a resposta sem pesquisa também falhou (o modelo insistiu na ferramenta): fica o texto que pede o assunto
   const a = await askPrivate({ text: 'e o João?', script: () => SEARCH_JSON('joao') });
   assert.match(finalText(a.it), /Não entendi o que pesquisar/);
   const b = await askPrivate({ text: 'tenho um ps5 e quero saber quanto vale hoje', script: () => SEARCH_JSON('ps5') });

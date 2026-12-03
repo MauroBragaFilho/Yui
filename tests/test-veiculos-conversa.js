@@ -3,7 +3,9 @@
 //  A. a busca: um carro conhecido traz o preço e a velocidade DOS DADOS; um nome que não existe não ganha preço (a regra é dizer que não sabe); pergunta que
 //     não é sobre veículo não busca nada; sem sinal de GTA, uma palavra solta não vira veículo;
 //  B. nos chats: o cérebro (passo principal), o chat do app e do Desktop (chatTurn) e o processo único levam os dados; o /yui usa o MESMO código (e a
-//     velocidade agora sai em mph com a conversão para km/h).
+//     velocidade agora sai em mph com a conversão para km/h);
+//  C. o seguimento (teste do Braga, 03/12): "e a velocidade dele?" usa o veículo da pergunta anterior da mesma conversa, "e o Pariah?" busca o nome sem
+//     "carro" nem "preço", e um nome que não está nos dados ("e sobre o Yaris?", carro real) não ganha nada do GTA.
 // SEM rede (os dados são os arquivos locais), SEM Discord, IA falsa. Execução: npm run test:veiculosconversa   (node tests/test-veiculos-conversa.js)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -61,7 +63,8 @@ await test('a velocidade do GTACars é em mph e sai com a conversão ("136 mph (
 await test('um nome que não existe ("o carro Xablau Zyx"): nenhum preço inventado; a regra é dizer que não achou', () => {
   const r = V.contextoDeVeiculoParaConversa('quanto custa o carro Xablau Zyx no gta?');
   assert.equal(r.resultado, 'nao-achei');
-  assert.match(r.bloco, /nenhum veículo com o nome citado na pergunta foi achado[\s\S]*Não invente preço, velocidade nem onde comprar/);
+  assert.match(r.bloco, /nenhum veículo do jogo com o nome citado na pergunta foi achado[\s\S]*não invente preço, velocidade nem onde comprar/);
+  assert.match(r.bloco, /Se o nome é de um carro do mundo real \(não do jogo\), responda sobre o carro real normalmente/);
   assert.equal(/GTA\$ \d/.test(r.bloco), false, 'nenhum preço no bloco');
 });
 await test('pergunta que não é sobre veículo não busca nada; preço de algo que não é veículo ("o bunker") sem veículo achado também não', () => {
@@ -121,7 +124,8 @@ await test('chat do app e do Desktop (chatTurn): os dados do veículo vão junto
 });
 await test('o processo único e o /yui usam o MESMO código (ligação conferida); o /yui mostra a velocidade em mph', async () => {
   const llm = fs.readFileSync(path.join(repoRoot, 'src/handlers/llmHandler.js'), 'utf8');
-  assert.match(llm, /const veiculoLocal = conhecimentoLocal \? contextoDeVeiculoParaConversa\(ownQuestion, \{ gta: \/GTA Online\/\.test\(conhecimentoLocal\.jogo \?\? ''\) \}\) : null;/);
+  assert.match(llm, /const veiculoLocal = conhecimentoLocal \? contextoDeVeiculoParaConversa\(ownQuestion, \{ gta: \/GTA Online\/\.test\(conhecimentoLocal\.jogo \?\? ''\), chave: chaveDoAssunto \}\) : null;/);
+  assert.match(llm, /const chaveDoAssunto = `discord:\$\{channelId \?\? 'dm'\}:\$\{userId \?\? ''\}`;/, 'o processo único anota o veículo pela conversa');
   assert.match(llm, /conhecimento: \[conhecimentoLocal\?\.bloco, veiculoLocal\?\.bloco\]/);
   const ask = fs.readFileSync(path.join(repoRoot, 'src/discord/commands/ask.js'), 'utf8');
   assert.match(ask, /import \{ analisarContextoGta \} from '\.\.\/\.\.\/services\/gta\/vehicles\/contextoDeVeiculos\.js';/);
@@ -130,6 +134,93 @@ await test('o processo único e o /yui usam o MESMO código (ligação conferida
   const t = buildVehicleWeaponContext('qual a velocidade do pariah no gta?');
   assert.match(t, /Ocelot Pariah[^\n]*Vel\. máx: [\d,.]+ mph \(~\d+ km\/h\)/);
   assert.match(t, /Preço: GTA\$ \d/);
+});
+
+section('C. O seguimento da conversa (03/12, o teste do Braga na DM)');
+const kmhDe = (v) => `${v.topSpeed.toLocaleString('pt-BR')} mph (~${Math.round(v.topSpeed * 1.609344)} km/h)`;
+await test('as 5 falas do Braga, na ordem e com a mesma chave: "dele" usa o veículo de antes, "e o Pariah?" busca o nome, o Yaris (carro real) não ganha nada do GTA', () => {
+  V.esquecerVeiculos();
+  const chave = 'discord:dm:braga';
+  let agora = 1_000_000;
+  const turno = (t, gta = false) => V.contextoDeVeiculoParaConversa(t, { gta, chave, agora: (agora += 10_000) });
+  const um = turno('quanto custa o zentorno no gta');
+  assert.deepEqual(um.veiculos, ['Pegassi Zentorno']);
+  // a fala não tem o nome: antes ia o aviso de "não achei" e a IA respondeu "213 km/h (132.5 mph)"
+  const dois = turno('e a velocidade dele?', true);
+  assert.equal(dois.resultado, 'veiculo');
+  assert.equal(dois.seguimento, true);
+  assert.deepEqual(dois.veiculos, ['Pegassi Zentorno']);
+  assert.ok(dois.bloco.includes(`Vel. máx: ${kmhDe(ZENTORNO)}`), dois.bloco);
+  assert.match(dois.bloco, /é o veículo da pergunta anterior/);
+  // sem "carro" nem "preço" e com o assunto do guia perdido: antes não ia nada, e a IA disse "Pegassi Pariah, 147 mph"
+  const tres = turno('e o Pariah?');
+  assert.deepEqual(tres.veiculos, ['Ocelot Pariah']);
+  assert.ok(tres.bloco.includes(`Vel. máx: ${kmhDe(PARIAH)}`) && tres.bloco.includes(`GTA$ ${PARIAH.price.toLocaleString('pt-BR')}`), tres.bloco);
+  // "Yaris é um carro real, não do GTA" (o Braga): nenhum aviso do GTA
+  const quatro = turno('e sobre o Yaris?');
+  assert.equal(quatro.resultado, 'fora-do-assunto');
+  assert.equal(quatro.bloco, '');
+  const cinco = turno('zentorno de verdade');
+  assert.deepEqual(cinco.veiculos, ['Pegassi Zentorno']);
+  assert.match(cinco.bloco, /Estes dados são do JOGO: se perguntarem do mundo real, os veículos do GTA são fictícios/);
+  // o seguimento vale na mesma conversa por 15 min: outra conversa e a mesma depois do prazo não herdam o veículo
+  assert.equal(V.contextoDeVeiculoParaConversa('e a velocidade dele?', { chave: 'discord:dm:outra', agora }).bloco, '');
+  assert.equal(V.contextoDeVeiculoParaConversa('e a velocidade dele?', { chave, agora: agora + 16 * 60_000 }).bloco, '');
+});
+await test('no seguimento, nome novo, palavra comum e marca solta não puxam o veículo de antes', () => {
+  V.esquecerVeiculos();
+  const chave = 'discord:dm:falsos';
+  const agora = 2_000_000;
+  V.contextoDeVeiculoParaConversa('quanto custa o zentorno no gta?', { chave, agora });
+  const yaris = V.contextoDeVeiculoParaConversa('e a velocidade do yaris?', { chave, agora });
+  assert.equal(yaris.resultado, 'nao-achei', 'um nome que não está nos dados não herda o Zentorno');
+  assert.match(yaris.bloco, /responda sobre o carro real normalmente/);
+  for (const q of ['e o preço do ps5?', 'e a mãe dele?', 'vamos jogar?', 'me avisa amanhã', 'e a pegassi?', 'valeu!']) {
+    const r = V.contextoDeVeiculoParaConversa(q, { chave, agora });
+    assert.equal(r.bloco, '', `${q} -> ${r.resultado} ${r.veiculos ?? ''}`);
+  }
+  // sem nome novo, o veículo de antes vale também para o preço
+  const preco = V.contextoDeVeiculoParaConversa('e o preço?', { chave, agora });
+  assert.ok(preco.seguimento && preco.bloco.includes(`Preço: ${PRECO_ZENTORNO}`), preco.bloco);
+  // e sem a chave da conversa não há seguimento
+  assert.equal(V.contextoDeVeiculoParaConversa('e a velocidade dele?').bloco, '');
+});
+await test('cérebro e chat do app: a pergunta seguinte ("e a velocidade dele?", "e o Pariah?") leva os dados do veículo pela chave da conversa', async () => {
+  V.esquecerVeiculos();
+  const conversa = await imp('src/cerebro/conversa.js');
+  const calls = [];
+  const ai = { listBackends: () => [{ name: 'falsa', active: true }], async chat(a) { calls.push(a); return 'ok'; } };
+  const brain = conversa.createChatBrain({
+    ai, logger: { debug() {}, info() {}, warn() {}, error() {} }, env: {}, persona: () => 'PERSONA', memoryBlock: () => '', tools: () => [], context: { enabled: () => false },
+    conhecimento: () => ({ jogo: null, bloco: '', trechos: [] }), notarAssunto: () => null,
+  });
+  let id = 990000000000000000n;
+  const params = (text) => ({
+    turn: { id: String(++id), at: Date.now() - 1000 }, ctx: { platform: 'discord', userId: OWNER, guildId: null, channelId: '888888888888888888', isDM: true, isBlocked: false },
+    call: { entry: 'fila', type: 'mention', mentionsBot: true, thirdParty: false, voice: false, voiceInteraction: false, voiceItem: false, chatter: false },
+    ownText: text, memoryQuery: text, channel: { toolsActive: [], toolsDisabled: [] }, step: 1, prompt: `user: "${text}"`, options: { main: true, persona: true, memory: true },
+  });
+  await brain.turn(params('quanto custa o zentorno no gta?'), { role: 'bot' });
+  await brain.turn(params('e a velocidade dele?'), { role: 'bot' });
+  assert.ok(calls[1].system.includes(`Pegassi Zentorno`) && calls[1].system.includes(kmhDe(ZENTORNO)), 'o seguimento levou o Zentorno');
+  await brain.turn(params('e o Pariah?'), { role: 'bot' });
+  assert.ok(calls[2].system.includes('Ocelot Pariah') && calls[2].system.includes(kmhDe(PARIAH)), 'o nome sozinho levou o Pariah');
+  await brain.turn(params('e sobre o Yaris?'), { role: 'bot' });
+  assert.equal(/Dados de(?: veículos| do veículo) do GTA/.test(calls[3].system), false, 'o Yaris não leva nada do GTA');
+
+  const manager = await imp('src/core/ai/manager.js');
+  const { createUserGuard } = await imp('src/core/ai/researchAgent.js');
+  const vistos = [];
+  manager.registerBackend({ name: 'falso-seguimento', local: false, async chat(a) { vistos.push(a); return 'Certo.'; } }, { activate: true });
+  const deps = {
+    config: () => ({ enabled: true, guard: 'on', preRoute: false, privateSearch: 'off', totalDeadlineMs: 60_000 }),
+    research: { search: async () => ({ provider: 'dublê', results: [], errors: ['dublê'] }), readPage: async () => '', userGuard: createUserGuard() },
+    conhecimento: () => ({ jogo: null, bloco: '', trechos: [] }),
+  };
+  const ctx = { userId: 'app-seguimento', role: 'OWNER', memoryScope: 'personal', platform: 'api' };
+  await manager.chatTurn({ prompt: 'quanto custa o pariah no gta?', ctx }, deps);
+  await manager.chatTurn({ prompt: 'e a velocidade dele?', ctx }, deps);
+  assert.ok(vistos[1].prompt.includes(kmhDe(PARIAH)), vistos[1].prompt.slice(0, 300));
 });
 
 console.log(`\n${passed} testes OK${failures.length ? `; ${failures.length} FALHARAM: ${failures.join(' | ')}` : ''}`);

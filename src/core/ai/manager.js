@@ -594,9 +594,11 @@ export async function chatTurn({ prompt, history = [], ctx, memoryBlock = '', te
   if (routed.handled) return routed;
   // Conhecimento de jogos (utils/knowledgeBase.js): os trechos dos guias que respondem à fala do autor vão junto da mensagem (o mesmo jeito em qualquer
   // backend, sem mexer na persona). Público: não muda o provedor. Códigos [K1] que o modelo escreva saem da resposta.
-  const conhecimento = (deps.conhecimento ?? buscarConhecimento)(text, { chave: `app:${ctx?.userId ?? ''}` });
-  // os dados do veículo do GTA citado (o mesmo código do /yui): preço e velocidade saem dos dados, nunca inventados
-  const veiculo = (deps.veiculo ?? contextoDeVeiculoParaConversa)(text, { gta: /GTA Online/.test(conhecimento?.jogo ?? '') });
+  const chave = `app:${ctx?.userId ?? ''}`;
+  const conhecimento = (deps.conhecimento ?? buscarConhecimento)(text, { chave });
+  // os dados do veículo do GTA citado (o mesmo código do /yui): preço e velocidade saem dos dados, nunca inventados; o seguimento ("e a velocidade dele?")
+  // continua no veículo da pergunta anterior desta conversa
+  const veiculo = (deps.veiculo ?? contextoDeVeiculoParaConversa)(text, { gta: /GTA Online/.test(conhecimento?.jogo ?? ''), chave });
   const blocos = [conhecimento?.bloco, veiculo?.bloco].filter(Boolean).join('\n\n');
   const pedido = blocos ? `${blocos}\n\n[MENSAGEM DO USUÁRIO]:\n${prompt}` : prompt;
   // `perfil` (etapa 10): o perfil de IA que o cérebro escolheu para esta conversa do app (api/perfilDoApp.js). Sem perfil, nenhum campo novo na chamada.
