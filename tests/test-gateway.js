@@ -214,6 +214,32 @@ await test('prazo por pedido: com attemptTimeoutMs/deadlineMs no pedido (modo ag
   const { router: paciente } = newRouter({ alfa: lento, beta: () => okJson('beta') }, { attemptTimeoutMs: 40 });
   assert.equal((await paciente.chat(REQ, { attemptTimeoutMs: 3000, deadlineMs: 5000 })).x_gateway.provider, 'alfa', 'o pedido com prazo maior espera o lento');
 });
+await test('prazo curto do pedido (opts.prazoCurto): estourar o prazo NÃO põe o provedor em descanso; o pedido segue para o próximo e o seguinte ainda tenta o lento', async () => {
+  // 02/12, 22:33: o comentário do vídeo (10 s para o primeiro modelo) deixava o FreeLLMAPI 30 s em descanso, e a conversa seguinte nem tentava ele
+  let alfaLento = true;
+  const { router, calls } = newRouter({ alfa: () => (alfaLento ? new Promise(() => {}) : okJson('alfa')), beta: () => okJson('beta') });
+  const cd = () => router.status().providers.find((p) => p.id === 'alfa').cooldownSeconds;
+  const r = await router.chat(REQ, { attemptTimeoutMs: 1000, deadlineMs: 5000, prazoCurto: true });
+  assert.equal(r.x_gateway.provider, 'beta', 'no mesmo pedido, segue para o próximo provedor');
+  assert.deepEqual(hostsOf(calls), ['alfa', 'beta'], 'o lento sai do pedido (não tenta a outra chave nem o outro modelo dele)');
+  assert.equal(cd(), 0, 'o provedor não descansa');
+  await rejects(router.chat({ model: 'alfa/a-big', messages: REQ.messages }, { attemptTimeoutMs: 1000, deadlineMs: 1000, prazoCurto: true }), (e) => {
+    assert.deepEqual(e.attempts.map((a) => a.kind), ['lento']);
+    assert.equal(e.attempts[0].message, 'tempo esgotado');
+  });
+  alfaLento = false;
+  assert.equal((await router.chat(REQ)).x_gateway.provider, 'alfa', 'o pedido seguinte, com prazo normal, ainda usa o provedor');
+});
+await test('sem opts.prazoCurto, o tempo esgotado continua pondo o provedor em descanso (rede ou servidor parado)', async () => {
+  const { router } = newRouter({ alfa: () => new Promise(() => {}), beta: () => okJson('beta') });
+  await rejects(router.chat({ model: 'alfa/a-big', messages: REQ.messages }, { attemptTimeoutMs: 1000, deadlineMs: 1000 }), (e) => {
+    assert.deepEqual(e.attempts.map((a) => a.kind), ['transient']);
+  });
+  assert.equal(router.status().providers.find((p) => p.id === 'alfa').cooldownSeconds, 30);
+  const { router: r2 } = newRouter({ alfa: () => err(503), beta: () => okJson('beta') });
+  await r2.chat(REQ, { prazoCurto: true });
+  assert.equal(r2.status().providers.find((p) => p.id === 'alfa').cooldownSeconds, 30, 'erro do servidor (503) descansa mesmo com prazo curto: só o NOSSO relógio é perdoado');
+});
 await test('resposta vazia, inválida ou sem choices também troca de provedor; só tool_calls é aceito', async () => {
   const handlers = {
     alfa: () => ({ status: 200, json: { choices: [{ message: { content: '   ' } }] } }),

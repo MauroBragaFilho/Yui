@@ -27,12 +27,13 @@ export class GatewayError extends Error {
 }
 
 class UpstreamError extends Error {
-  constructor(status, message, { retryAfter = null, kind = null } = {}) {
+  constructor(status, message, { retryAfter = null, kind = null, prazoEsgotado = false } = {}) {
     super(message);
     this.name = 'UpstreamError';
     this.status = status; // undefined = erro de rede/timeout
     this.retryAfter = retryAfter;
     this.kind = kind;     // força a classificação (ex.: 'empty')
+    this.prazoEsgotado = prazoEsgotado; // foi o NOSSO relógio que cortou a tentativa (o provedor não respondeu de erro)
   }
 }
 
@@ -230,7 +231,7 @@ export function createRouter({
       providerFailures.set(t.provider.id, n);
       providerCooldown.set(t.provider.id, until(Math.min(COOLDOWN.transientMax, COOLDOWN.transientBase * 2 ** (n - 1))));
     }
-    // 'client': sem penalidade
+    // 'client' e 'lento' (prazo curto de quem pediu): sem descanso
   }
 
   // ── checagem rápida de vida ──
@@ -296,7 +297,7 @@ export function createRouter({
       try {
         res = await fetchImpl(t.provider.endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal });
       } catch (e) {
-        throw new UpstreamError(undefined, controller.signal.aborted ? 'tempo esgotado' : `falha de rede: ${e.message}`);
+        throw new UpstreamError(undefined, controller.signal.aborted ? 'tempo esgotado' : `falha de rede: ${e.message}`, { prazoEsgotado: controller.signal.aborted });
       }
       if (!res.ok) {
         let detail = '';
@@ -314,7 +315,7 @@ export function createRouter({
         try {
           first = await reader.read();
         } catch (e) {
-          throw new UpstreamError(undefined, controller.signal.aborted ? 'tempo esgotado' : `falha no stream: ${e.message}`);
+          throw new UpstreamError(undefined, controller.signal.aborted ? 'tempo esgotado' : `falha no stream: ${e.message}`, { prazoEsgotado: controller.signal.aborted });
         }
         if (first.done || !first.value?.length) throw new UpstreamError(502, 'stream vazio');
         return { stream: { reader, first: first.value } };
@@ -324,6 +325,8 @@ export function createRouter({
       try {
         json = JSON.parse(await res.text());
       } catch {
+        // o corpo que ainda chegava foi cortado pelo nosso relógio: é prazo esgotado, não resposta inválida
+        if (controller.signal.aborted) throw new UpstreamError(undefined, 'tempo esgotado', { prazoEsgotado: true });
         throw new UpstreamError(502, 'resposta inválida (não é JSON)');
       }
       const msg = json?.choices?.[0]?.message;
@@ -392,11 +395,14 @@ export function createRouter({
           totals.ok += 1;
           return { ...out, target, attempts: tried, latencyMs: now() - t0, log, maxTokens: payload.max_tokens };
         } catch (err) {
-          const kind = classify(err);
+          let kind = classify(err);
+          // `opts.prazoCurto`: quem pediu cortou a tentativa abaixo do normal (o comentário solto do Desktop dá 10 s ao primeiro modelo). Estourar ESSE prazo
+          // não prova que o provedor caiu: ele não descansa (o próximo pedido, com prazo normal, ainda o tenta) e só sai deste pedido.
+          if (kind === 'transient' && err.prazoEsgotado && opts?.prazoCurto) kind = 'lento';
           penalize(target, keyIdx, err, kind);
           log.push({ provider: target.provider.id, model: target.model.id, status: err.status ?? null, kind, message: scrub(err.message) });
           lastKind = kind;
-          if (kind === 'transient' || kind === 'credit') skipProviders.add(target.provider.id);
+          if (kind === 'transient' || kind === 'credit' || kind === 'lento') skipProviders.add(target.provider.id);
           // o "vivo" guardado já não vale: vence o cache (sem apagar a contagem de falhas nem uma checagem em voo)
           if (kind === 'transient') { const c = checagens.get(target.provider.id); if (c && !c.emVoo) c.ate = 0; }
           if (kind === 'rate' || kind === 'auth') continue; // tenta outra chave do mesmo provedor

@@ -434,6 +434,29 @@ await test('lista de modelos com reserva (YUI_DESKTOP_AGENTE_MODELO separado por
   await assert.rejects(A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env, gateway: todosFalham }), /falhou omniroute\/auto\/best-chat/);
 });
 
+await test('prazo curto (o comentário solto: 30 s no total): a tentativa com reserva cortada abaixo de 30 s vai com prazoCurto; se só estourou esse prazo, os outros modelos do MESMO provedor ficam de fora desta chamada', async () => {
+  // 02/12, 22:33: o comentário do vídeo deu 10 s ao nemotron do FreeLLMAPI, o provedor entrou em descanso e a conversa seguinte caiu no OmniRoute
+  const env = { YUI_DESKTOP_AGENTE_MODELO: 'freellmapi/nemotron,freellmapi/auto,omniroute/agnes,omniroute/auto/best-chat' };
+  const pedidos = [];
+  const gateway = { hasTargets: () => true, chat: async (req, opts) => {
+    pedidos.push({ model: req.model, opts });
+    if (req.model === 'freellmapi/nemotron') throw Object.assign(new Error('Todos os provedores falharam.'), { name: 'GatewayError', attempts: [{ provider: 'freellmapi', kind: 'lento' }] });
+    return { choices: [{ message: { role: 'assistant', content: 'comentario' } }], x_gateway: { provider: 'omniroute' } };
+  } };
+  const r = await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'x' }], tools: [], toolChoice: 'none', ctx: CTX, env, gateway, deadlineAt: Date.now() + 30_000 });
+  assert.equal(r.message.content, 'comentario');
+  assert.deepEqual(pedidos.map((p) => p.model), ['freellmapi/nemotron', 'omniroute/agnes'], 'o freellmapi/auto fica de fora só desta chamada');
+  assert.equal(pedidos[0].opts.attemptTimeoutMs, 10_000);
+  assert.equal(pedidos[0].opts.prazoCurto, true, 'o gateway não põe o provedor em descanso por esse prazo');
+  // a conversa normal (prazo longo): o primeiro tem os 30 s inteiros e vai SEM prazoCurto (estourar 30 s ainda põe o provedor em descanso); a reserva também
+  pedidos.length = 0;
+  const lento30 = { hasTargets: () => true, chat: async (req, opts) => { pedidos.push({ model: req.model, opts }); if (req.model === 'freellmapi/nemotron') throw new Error('Todos os provedores falharam.'); return { choices: [{ message: { role: 'assistant', content: 'ok' } }] }; } };
+  await A.chamarModeloComFerramentas({ messages: [], tools: [], ctx: CTX, env, gateway: lento30, deadlineAt: Date.now() + 108_000 });
+  assert.equal(pedidos[0].opts.attemptTimeoutMs, 30_000);
+  assert.equal(pedidos[0].opts.prazoCurto, undefined);
+  assert.deepEqual(pedidos.map((p) => p.model), ['freellmapi/nemotron', 'freellmapi/auto'], 'falha que não é de prazo curto: o próximo modelo do mesmo provedor ainda é tentado (o gateway decide o descanso)');
+});
+
 await test('rotaPerfil real com tools: o corpo leva tools/tool_choice, a mensagem só com tool_calls é aceita e volta com usage; sem tools nada muda (resposta vazia continua erro)', async () => {
   const { tentarPerfil, configurarRotaPerfilParaTeste, restaurarRotaPerfilParaTeste, corpoDoPedido } = await import('../src/core/ai/rotaPerfil.js');
   const { esquecerConfigDePerfisParaTeste } = await import('../src/core/ai/perfis.js');

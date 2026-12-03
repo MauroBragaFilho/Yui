@@ -439,6 +439,13 @@ export function prazosDaTentativa(deadlineAt, { ultimo = true, agora = Date.now(
   return { attemptTimeoutMs: ms, deadlineMs: ms };
 }
 
+/** O provedor de um modelo da lista ("freellmapi/auto" → "freellmapi"); um modelo sem provedor ("auto") é ele mesmo. */
+function provedorDoModelo(modelo) {
+  const s = String(modelo ?? '');
+  const k = s.indexOf('/');
+  return k > 0 ? s.slice(0, k) : s;
+}
+
 /** Não há rota de IA que possa atender (nenhum provedor, ou somente local com memória pessoal). */
 export class SemRotaDeIA extends Error { constructor() { super('sem rota de IA com ferramentas'); this.code = 'SEM_ROTA'; } }
 
@@ -473,11 +480,20 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
   // os não evitados primeiro, os evitados depois (último recurso); só um modelo, ou todos evitados: a ordem não muda
   const ordem = modelos.map((_, k) => k).sort((a, b) => Number(modelos[a] === evitado) - Number(modelos[b] === evitado) || a - b);
   let ultimoErro = null;
+  // provedor que só estourou um prazo CURTO nesta chamada: os outros modelos dele na lista ficam de fora só desta chamada (ele não entra em descanso no gateway)
+  const lentosNestaChamada = new Set();
   for (let p = 0; p < ordem.length; p += 1) {
     const i = ordem[p];
     const ultimo = p === ordem.length - 1;
     if (p > 0 && Number.isFinite(deadlineAt) && deadlineAt - Date.now() < 5000) break; // sem tempo para a reserva: devolve o erro do anterior
+    if (lentosNestaChamada.has(provedorDoModelo(modelos[i]))) continue;
     const inicioDaTentativa = Date.now();
+    // o prompt do agente é grande (dezenas de ferramentas e o histórico da conversa): a tentativa espera até o prazo do chat (máx. 100 s), não os 25 s do chat comum,
+    // que derrubavam o pedido quando o OmniRoute escolhia um provedor lento para começar (30/11: GLM-5.2 do Cloudflare Playground, > 24 s); com reserva, o primeiro só 30 s
+    const prazos = prazosDaTentativa(deadlineAt, { ultimo });
+    // Tentativa com reserva cortada abaixo dos 30 s normais pelo prazo de quem pediu (o comentário solto tem 30 s no total, e o primeiro modelo fica com 10 s):
+    // estourar esse prazo não põe o provedor em descanso. Antes (02/12, 22:33), o comentário do vídeo deixava o FreeLLMAPI 30 s fora e a conversa seguinte caía no OmniRoute.
+    const prazoCurto = !ultimo && prazos.attemptTimeoutMs < TENTATIVA_DA_LISTA_MS;
     try {
       const resultado = await gw.chat({
         model: modelos[i],
@@ -486,17 +502,18 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
         max_tokens: saidaPedida,
       }, {
         sensitive: true, maxTokensFor: (prov) => limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null }).limite,
-        // o prompt do agente é grande (dezenas de ferramentas e o histórico da conversa): a tentativa espera até o prazo do chat (máx. 100 s), não os 25 s do chat comum,
-        // que derrubavam o pedido quando o OmniRoute escolhia um provedor lento para começar (30/11: GLM-5.2 do Cloudflare Playground, > 24 s); com reserva, o primeiro só 30 s
-        ...prazosDaTentativa(deadlineAt, { ultimo }),
+        ...prazos,
+        ...(prazoCurto ? { prazoCurto: true } : {}),
       });
       const message = resultado?.choices?.[0]?.message;
       if (!message) throw new Error('resposta vazia do gateway');
       return { message, usage: resultado?.usage ?? null, via: `gateway:${resultado?.x_gateway?.provider ?? '?'}${modelos.length > 1 ? `:${i + 1}` : ''}`, modelo: String(modelos[i]) };
     } catch (err) {
       ultimoErro = err;
+      const soPrazoCurto = Array.isArray(err?.attempts) && err.attempts.length > 0 && err.attempts.every((a) => a?.kind === 'lento');
+      if (soPrazoCurto) lentosNestaChamada.add(provedorDoModelo(modelos[i]));
       // diagnóstico SEM conteúdo: só o modelo, o tempo e o código/nome do erro (nunca prompt, mensagens, argumentos nem chave)
-      try { logger.warn(`[Desktop] agente: modelo ${String(modelos[i]).slice(0, 120)} falhou em ${Date.now() - inicioDaTentativa} ms (${String(err?.code || err?.name || 'erro').slice(0, 120)})`); } catch { /* o log nunca muda o fluxo */ }
+      try { logger.warn(`[Desktop] agente: modelo ${String(modelos[i]).slice(0, 120)} falhou em ${Date.now() - inicioDaTentativa} ms (${String(err?.code || err?.name || 'erro').slice(0, 120)}${soPrazoCurto ? ', prazo curto: sem descanso' : ''})`); } catch { /* o log nunca muda o fluxo */ }
     }
   }
   throw ultimoErro ?? new Error('nenhum modelo do agente respondeu');
