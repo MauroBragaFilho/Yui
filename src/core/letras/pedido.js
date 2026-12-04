@@ -9,7 +9,12 @@
 //    ("essa letra", "mudaram a letra", "não quero a letra") não é pedido;
 //  - o que vem DEPOIS da música ("e me envia aqui no discord", "por favor", "pra mim") sai da busca; aspas valem como o título exato;
 //  - "toca a música X", "coloca X no rádio" e "qual música está tocando" NÃO têm a palavra "letra": nunca chegam aqui (continuam indo para onde iam);
-//  - "o que significa a letra de X", "explica", "traduz", "resume": a pessoa quer análise, não o texto da letra: segue para a IA.
+//  - "o que significa a letra de X", "explica", "traduz", "resume": a pessoa quer análise, não o texto da letra: segue para a IA;
+//  - cumprimento esticado ("oii", "olaaa", "opaa") vale como o normal (04/12/2026: "oii, pode me passar a letra de X" caía na IA, que recusava).
+//
+// SEGUIMENTO (04/12/2026): logo depois de um pedido de letra, "e a True Faith?", "e da Banda - Música?" e o "Artista - Música" sozinho (o formato que a
+// própria Yui sugere no "não achei") também são pedido de letra. Quem decide se a conversa está em seguimento é o servico.js (o último pedido foi de letra,
+// há pouco); aqui só se reconhece a FORMA da fala (`detectarSeguimentoDeLetra`). "e aí?", "e você?", "e a tradução?" e "e o clipe?" não são música.
 
 export const PEDIDO_MAX_CHARS = 300;
 export const BUSCA_MAX = 120;
@@ -17,7 +22,7 @@ export const BUSCA_MAX = 120;
 const fold = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 const PALAVRAS_DO_PREFIXO = new Set(`
-  oi ola opa ei hey fala salve eai e ai bom boa dia tarde noite yui por favor pf pfv pls please obrigado obrigada vlw valeu
+  oi oie ola opa ei hey fala salve eai eae e ai bom boa dia tarde noite yui por favor pf pfv pls please obrigado obrigada vlw valeu
   pode poderia podia poderiam consegue conseguiria sabe saberia voce vc tu da dava dar pra para pro mim me eu nos quero queria preciso precisava gostaria quer vai vamos
   qual quais seria tem tenho teria existe
   manda mande mandar envia envie enviar passa passe passar mostra mostre mostrar acha ache achar procura procure procurar busca busque buscar
@@ -42,6 +47,10 @@ const SUJEITO_VAGO = /^(?:dessa|desse|disso|desta|deste|dela|dele|daquela|daquel
 
 const ASPAS = /["“”«»„]([^"“”«»„]{2,120})["“”«»„]/;
 
+// "oii" -> "oi", "olaaa" -> "ola", "opaa" -> "opa": a palavra esticada vale como a normal (a original é conferida antes)
+const encurtar = (p) => p.replace(/(.)\1+/g, '$1');
+const palavraDoPrefixo = (p) => PALAVRAS_DO_PREFIXO.has(p) || PALAVRAS_DO_PREFIXO.has(encurtar(p));
+
 /**
  * O pedido de letra desta fala?
  * @param {string} text  SÓ a fala do próprio autor
@@ -62,7 +71,7 @@ export function detectarPedidoDeLetra(text, ctx = {}) {
   if (!m || !m.indices?.[1]) return { letra: false, motivo: 'sem-letra' };
   // o que vem antes de "letra": só cumprimento, educação e verbo de pedir
   const antes = folded.slice(0, m.index).split(/[^a-z0-9]+/).filter(Boolean);
-  if (!antes.every((p) => PALAVRAS_DO_PREFIXO.has(p))) return { letra: false, motivo: 'nao-e-pedido' };
+  if (!antes.every(palavraDoPrefixo)) return { letra: false, motivo: 'nao-e-pedido' };
   const [ini, fim] = m.indices[1];
   const fonte = mesmoTamanho ? clean : folded;
   let sujeito = fonte.slice(ini, fim);
@@ -91,4 +100,100 @@ export function detectarPedidoDeLetra(text, ctx = {}) {
   if (busca.length < 2 || busca.length > BUSCA_MAX || (buscaFold.match(/[a-z0-9]/g) ?? []).length < 2) return { letra: false, motivo: 'sem-assunto' };
   if (SUJEITO_VAGO.test(buscaFold)) return { letra: false, motivo: 'vago' };
   return { letra: true, busca, motivo: 'ok' };
+}
+
+export const SEGUIMENTO_MAX_CHARS = 140;
+export const SEGUIMENTO_MAX_PALAVRAS = 12;
+// "e a X", "e o X", "e da X", "e X": o X é a próxima música
+const SEGUIMENTO_E = /^e\s+(?:(?:a|o|as|os|da|do|das|dos|de)\s+)?(.+)$/d;
+// "Artista - Música" (hífen ou travessão com espaço dos dois lados)
+const SEPARADOR = /\s[-–—]\s/;
+// primeira palavra que diz que o X não é uma música ("e aí?", "e você?", "e a outra?", "e a tradução?", "e o clipe?")
+const COMECO_VAGO = new Set(`
+  que qual quais como quando onde quem porque por pq cade voce vc tu eu ele ela eles elas isso isto aquilo
+  essa esse esta este essas esses estas estes aquela aquele aquelas aqueles outra outro outras outros mesma mesmo
+  mais dai ai agora tambem entao sim nao ok beleza obrigado obrigada valeu vlw depois antes hoje amanha ontem
+  a o as os um uma uns umas de do da dos das dele dela deles delas desse dessa disso deste desta nele nela
+  meu minha meus minhas seu sua seus suas teu tua tudo nada algo alguma algum vamos bora pode resto
+  proxima proximo seguinte anterior primeira primeiro ultima ultimo segunda segundo inteira completa toda
+  letra letras musica musicas cancao traducao significado sentido sobre clipe video cifra cifras acorde acordes
+  album banda cantor cantora artista autor nome ano historia link
+`.split(/\s+/).filter(Boolean));
+const ANALISE_NO_SEGUIMENTO = /\b(?:explic|traduz|traduc|interpret|analis|resum|signific)\w*/;
+const RISADA = /^(?:k{2,}|(?:ha)+h?|(?:he)+h?|(?:hu)+e?|rs+|ks(?:ks)+k?)$/;
+
+/**
+ * A FORMA de um seguimento de pedido de letra ("e a True Faith?", "e da Banda - Música?", "Artista - Música" sozinho). Só vale quando o servico.js
+ * sabe que o pedido anterior da mesma conversa foi de letra; sozinha, esta função não decide nada.
+ * @param {string} text  SÓ a fala do próprio autor
+ * @param {object} [ctx]  os mesmos sinais de `detectarPedidoDeLetra`
+ * @returns {{ letra: boolean, busca?: string, motivo: string }}
+ */
+export function detectarSeguimentoDeLetra(text, ctx = {}) {
+  const { voice = false, direct = false, radioMode = false, disableTools = false, thirdPartyPrompt = false, hasAttachment = false } = ctx;
+  if (typeof text !== 'string' || !text.trim()) return { letra: false, motivo: 'vazio' };
+  if (voice || radioMode || disableTools || thirdPartyPrompt || hasAttachment || !direct) return { letra: false, motivo: 'contexto' };
+  if (/\n/.test(text.trim())) return { letra: false, motivo: 'tamanho' };
+  const clean = text.replace(/<@[!&]?\d+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length > SEGUIMENTO_MAX_CHARS) return { letra: false, motivo: 'tamanho' };
+  if (/https?:\/\//i.test(clean)) return { letra: false, motivo: 'link' };
+  const folded = fold(clean);
+  const mesmoTamanho = folded.length === clean.length;
+  const fonte = mesmoTamanho ? clean : folded;
+  const e = SEGUIMENTO_E.exec(folded);
+  let ini;
+  if (e?.indices?.[1]) ini = e.indices[1][0];
+  else if (SEPARADOR.test(folded)) ini = 0;
+  else return { letra: false, motivo: 'sem-seguimento' };
+
+  let sujeito = fonte.slice(ini);
+  let sujeitoFold = folded.slice(ini);
+  const aspas = ASPAS.exec(sujeito);
+  if (aspas) {
+    sujeito = aspas[1];
+    sujeitoFold = fold(sujeito);
+  } else {
+    if (ANALISE_NO_SEGUIMENTO.test(sujeitoFold)) return { letra: false, motivo: 'analise' };
+    // "?" no fim é só a pergunta; "?" no meio é outra frase ("e a X? gostei dela")
+    const q = sujeitoFold.indexOf('?');
+    if (q >= 0) {
+      if (sujeitoFold.slice(q).replace(/[\s?!.…]+/g, '')) return { letra: false, motivo: 'outra-frase' };
+      sujeito = sujeito.slice(0, q);
+      sujeitoFold = sujeitoFold.slice(0, q);
+    }
+    for (let i = 0; i < 4; i += 1) {
+      let cortou = false;
+      for (const re of [...TAILS, /\s+tambem\s*$/]) {
+        const t = re.exec(sujeitoFold);
+        if (t && sujeitoFold.length === sujeito.length) { sujeito = sujeito.slice(0, t.index); sujeitoFold = sujeitoFold.slice(0, t.index); cortou = true; }
+      }
+      if (!cortou) break;
+    }
+  }
+  const busca = sujeito.replace(/^[\s"'“”‘’«»,;:.!?-]+|[\s"'“”‘’«»,;:.!?…-]+$/g, '').replace(/\s+/g, ' ').trim();
+  const buscaFold = fold(busca);
+  const palavras = buscaFold.split(/[^a-z0-9]+/).filter(Boolean);
+  if (busca.length < 2 || busca.length > BUSCA_MAX || (buscaFold.match(/[a-z0-9]/g) ?? []).length < 2 || palavras.length > SEGUIMENTO_MAX_PALAVRAS) return { letra: false, motivo: 'sem-assunto' };
+  if (RISADA.test(palavras.join(''))) return { letra: false, motivo: 'vago' };
+  // com "Artista - Música" a primeira palavra pode ser artigo do nome ("O Rappa - Anjos"); sem o separador, ela diz se é música
+  if (!SEPARADOR.test(buscaFold) && COMECO_VAGO.has(palavras[0])) return { letra: false, motivo: 'vago' };
+  if (SUJEITO_VAGO.test(buscaFold)) return { letra: false, motivo: 'vago' };
+  return { letra: true, busca, motivo: 'seguimento' };
+}
+
+/**
+ * "Música do Artista" que o LRCLIB não achou ("letter to you do finch"): a mesma busca com o artista na frente ("finch - letter to you"). O LRCLIB
+ * não sabe que o "do" é ligação e o trata como parte do artista. Vira no ÚLTIMO "do/da/de" ("Garota de Ipanema do Tom Jobim"). null quando não há o que virar.
+ * @param {string} busca
+ * @returns {string|null}
+ */
+export function buscaAlternativa(busca) {
+  const b = String(busca ?? '').replace(/\s+/g, ' ').trim();
+  if (!b || SEPARADOR.test(b)) return null;
+  const m = /^(.+)\s+(?:do|da|de|dos|das|by)\s+(.+)$/i.exec(b);
+  if (!m) return null;
+  const titulo = m[1].trim();
+  const artista = m[2].trim();
+  if (titulo.length < 2 || artista.length < 2) return null;
+  return `${artista} - ${titulo}`;
 }

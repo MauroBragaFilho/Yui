@@ -579,4 +579,182 @@ await test('YUI_LETRAS=off: a frase não vai ao LRCLIB e a Porta não responde',
   } finally { delete process.env.YUI_LETRAS; }
 });
 
+say('8. Seguimento, cumprimento esticado e o artista na frente (04/12/2026)');
+
+const { detectarSeguimentoDeLetra, buscaAlternativa } = await import('../src/core/letras/pedido.js');
+
+await test('cumprimento esticado ("oii", "olaaa", "oiee", "opaa") vale como o normal; palavra que não é pedido continua barrando', () => {
+  const d = (t) => detectarPedidoDeLetra(t, { direct: true });
+  for (const [frase, busca] of [
+    ['oii, pode me passar a letra de Banda Teste - Faixa de Teste', 'Banda Teste - Faixa de Teste'],
+    ['olaaa yui, letra de Faixa de Teste', 'Faixa de Teste'],
+    ['oiee me manda a letra da música Faixa de Teste', 'Faixa de Teste'],
+    ['opaa, qual a letra de Faixa de Teste?', 'Faixa de Teste'],
+    ['eaee yui, traz a letra de Faixa de Teste', 'Faixa de Teste'],
+  ]) {
+    const r = d(frase);
+    assert.equal(r.letra, true, frase);
+    assert.equal(r.busca, busca, frase);
+  }
+  for (const frase of ['oii essa letra é muito boa', 'oiii mudaram a letra de Faixa de Teste', 'nãooo quero a letra de Faixa de Teste']) assert.equal(d(frase).letra, false, frase);
+});
+
+await test('a FORMA do seguimento: "e a X?", "e da X?", "Artista - Música" sozinho, com aspas e com "também"', () => {
+  const s = (t) => detectarSeguimentoDeLetra(t, { direct: true });
+  for (const [frase, busca] of [
+    ['E a Faixa de Teste?', 'Faixa de Teste'],
+    ['e a Banda Teste - Faixa de Teste ?', 'Banda Teste - Faixa de Teste'],
+    ['Banda Teste - Faixa de Teste', 'Banda Teste - Faixa de Teste'],
+    ['e da Banda Teste - Faixa de Teste?', 'Banda Teste - Faixa de Teste'],
+    ['e "Faixa de Teste"?', 'Faixa de Teste'],
+    ['e a Faixa de Teste também?', 'Faixa de Teste'],
+    ['e Faixa de Teste por favor', 'Faixa de Teste'],
+    ['O Grupo - Faixa de Teste', 'O Grupo - Faixa de Teste'],
+    ['<@999> e a Faixa de Teste?', 'Faixa de Teste'],
+  ]) {
+    const r = s(frase);
+    assert.equal(r.letra, true, frase);
+    assert.equal(r.busca, busca, frase);
+  }
+});
+
+await test('o que NÃO é seguimento: "e aí?", "e você?", "e a outra?", "e a tradução?", "e o clipe?", risada, outra frase, link e contexto errado', () => {
+  const s = (t, ctx = { direct: true }) => detectarSeguimentoDeLetra(t, ctx).letra;
+  for (const frase of [
+    'e aí?', 'e ai, tudo bem?', 'e você?', 'e a outra?', 'e a tradução?', 'e o clipe?', 'e agora?', 'e o que significa?', 'e essa?', 'e a próxima?',
+    'e a Faixa de Teste? gostei muito dela', 'kkkk', 'e kkkk', 'obrigado', 'valeu!', 'beleza', 'toca a música Faixa de Teste', 'qual música está tocando',
+    `e a ${'palavra '.repeat(30)}`, 'e a https://exemplo.invalid/musica', 'e a letra traduzida?', 'e me explica a Faixa de Teste', '', 'e',
+    'e a Faixa\nde Teste',
+  ]) assert.equal(s(frase), false, frase);
+  for (const ctx of [{}, { direct: false }, { direct: true, voice: true }, { direct: true, radioMode: true }, { direct: true, disableTools: true }, { direct: true, thirdPartyPrompt: true }, { direct: true, hasAttachment: true }]) {
+    assert.equal(s('e a Faixa de Teste?', ctx), false, JSON.stringify(ctx));
+  }
+});
+
+await test('buscaAlternativa: "Música do Artista" vira "Artista - Música" no ÚLTIMO do/da/de; com separador ou sem ligação, null', () => {
+  assert.equal(buscaAlternativa('letter to you do finch'), 'finch - letter to you');
+  assert.equal(buscaAlternativa('Faixa de Teste do Banda Teste'), 'Banda Teste - Faixa de Teste');
+  assert.equal(buscaAlternativa('Validation de Yun Li'), 'Yun Li - Validation');
+  assert.equal(buscaAlternativa('Banda Teste - Faixa de Teste'), null);
+  assert.equal(buscaAlternativa('Faixa'), null);
+  assert.equal(buscaAlternativa(''), null);
+  assert.equal(buscaAlternativa('x do y'), null);
+});
+
+/** LRCLIB falso que responde pelo texto da busca: `achaSe(q)` decide se devolve o item. */
+function lrclibPorBusca(achaSe, resultado = ITEM_TESTE) {
+  const buscas = [];
+  const fetchImpl = async (url) => {
+    const q = new URL(String(url)).searchParams.get('q');
+    buscas.push(q);
+    return new Response(JSON.stringify(achaSe(q) ? [resultado] : []), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  return { fetchImpl, buscas };
+}
+
+await test('seguimento no serviço: só depois de um pedido de letra da MESMA conversa, até 10 min, e outra fala direta encerra', async () => {
+  SV.esquecerSeguimentos();
+  let agora = 1_000_000;
+  const relogio = () => agora;
+  const f = lrclibPorBusca(() => true);
+  const pedir = (texto, conversa = 'discord:777:dm') => SV.resolverPedidoDeLetra({ texto, env: {}, conversa }, { fetchImpl: f.fetchImpl, agora: relogio });
+  // sem conversa, ou sem pedido antes: "e a X?" não é nada
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'e a Faixa de Teste?', env: {} }, { fetchImpl: f.fetchImpl, agora: relogio })).handled, false);
+  assert.equal((await pedir('e a Faixa de Teste?')).handled, false);
+  assert.equal(f.buscas.length, 0);
+  // pedido -> seguimento -> seguimento (a corrente continua)
+  const p1 = await pedir('me manda a letra de Banda Teste - Faixa de Teste');
+  assert.deepEqual([p1.handled, p1.tipo, p1.via], [true, 'letra', 'pedido']);
+  agora += 60_000;
+  const p2 = await pedir('E a Faixa de Teste?');
+  assert.deepEqual([p2.handled, p2.tipo, p2.via], [true, 'letra', 'seguimento']);
+  assert.equal(f.buscas.at(-1), 'Faixa de Teste');
+  agora += 9 * 60_000;
+  const p3 = await pedir('Banda Teste - Faixa de Teste');
+  assert.deepEqual([p3.handled, p3.via], [true, 'seguimento']);
+  // outra conversa (outra pessoa, ou a mesma pessoa num servidor) não herda
+  assert.equal((await pedir('e a Faixa de Teste?', 'discord:888:dm')).handled, false);
+  assert.equal((await pedir('e a Faixa de Teste?', 'discord:777:555')).handled, false);
+  // passou de 10 min: acabou
+  agora += 10 * 60_000 + 1;
+  assert.equal((await pedir('e a Faixa de Teste?')).handled, false);
+  // outra fala direta no meio encerra
+  await pedir('me manda a letra de Banda Teste - Faixa de Teste');
+  assert.equal((await pedir('e aí, tudo bem?')).handled, false);
+  assert.equal((await pedir('e a Faixa de Teste?')).handled, false);
+  // o "não achei" também abre o seguimento ("Tenta escrever Artista - Música" -> a pessoa escreve "Artista - Música")
+  const nada = lrclibPorBusca(() => false);
+  const n1 = await SV.resolverPedidoDeLetra({ texto: 'pode me passar a letra da Faixa Inexistente?', env: {}, conversa: 'discord:999:dm' }, { fetchImpl: nada.fetchImpl, agora: relogio });
+  assert.equal(n1.tipo, 'nao-achei');
+  const n2 = await SV.resolverPedidoDeLetra({ texto: 'Banda Teste - Faixa de Teste', env: {}, conversa: 'discord:999:dm' }, { fetchImpl: f.fetchImpl, agora: relogio });
+  assert.deepEqual([n2.handled, n2.tipo, n2.via], [true, 'letra', 'seguimento']);
+  // YUI_LETRAS=off desliga o seguimento junto
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'e a Faixa de Teste?', env: { YUI_LETRAS: 'off' }, conversa: 'discord:999:dm' }, { fetchImpl: f.fetchImpl, agora: relogio })).handled, false);
+});
+
+await test('"não achei" de "Música do Artista": 2ª busca com o artista na frente; com o separador ou achando de primeira, uma busca só', async () => {
+  SV.esquecerSeguimentos();
+  const f = lrclibPorBusca((q) => q.includes(' - '));
+  const r = await SV.resolverPedidoDeLetra({ texto: 'traz a letra de Faixa de Teste do Banda Teste', env: {} }, { fetchImpl: f.fetchImpl });
+  assert.equal(r.tipo, 'letra');
+  assert.deepEqual(f.buscas, ['Faixa de Teste do Banda Teste', 'Banda Teste - Faixa de Teste']);
+  const g = lrclibPorBusca(() => false);
+  const nao = await SV.resolverPedidoDeLetra({ texto: 'letra de Banda Teste - Faixa de Teste', env: {} }, { fetchImpl: g.fetchImpl });
+  assert.equal(nao.tipo, 'nao-achei');
+  assert.equal(g.buscas.length, 1);
+  const h = lrclibPorBusca(() => true);
+  await SV.resolverPedidoDeLetra({ texto: 'traz a letra de Faixa de Teste do Banda Teste', env: {} }, { fetchImpl: h.fetchImpl });
+  assert.equal(h.buscas.length, 1);
+  const fora = await SV.resolverPedidoDeLetra({ texto: 'traz a letra de Faixa de Teste do Banda Teste', env: {} }, { fetchImpl: lrclibFalso({ status: 503 }).fetchImpl });
+  assert.equal(fora.tipo, 'indisponivel', 'fora do ar não tenta a 2ª busca');
+});
+
+await test('Discord: o seguimento entra na auditoria só como via "seguimento", sem o nome da música; o pedido comum não muda o registro', async () => {
+  SV.esquecerSeguimentos();
+  const regs = [];
+  const aud = (evento, ctx, dados) => regs.push({ evento, dados });
+  const f = lrclibPorBusca(() => true);
+  const base = { direct: true, guildId: null, author: null, ctx: { userId: '555555555555555555', role: 'MEMBER', platform: 'discord' } };
+  const r1 = await rotearLetraDoDiscord({ ...base, text: 'me manda a letra de Banda Teste - Faixa de Teste' }, { fetchImpl: f.fetchImpl, audit: aud });
+  const r2 = await rotearLetraDoDiscord({ ...base, text: 'e a Faixa de Teste?' }, { fetchImpl: f.fetchImpl, audit: aud });
+  assert.deepEqual([r1.handled, r1.via, r2.handled, r2.via], [true, 'pedido', true, 'seguimento']);
+  assert.ok(r2.text.includes('linha um da letra de teste'));
+  assert.deepEqual(Object.keys(regs[0].dados).sort(), ['canal', 'chars', 'entrega', 'resultado']);
+  assert.deepEqual(Object.keys(regs[1].dados).sort(), ['canal', 'chars', 'entrega', 'resultado', 'via']);
+  assert.equal(regs[1].dados.via, 'seguimento');
+  assert.ok(!JSON.stringify(regs).includes('Faixa de Teste'));
+  // sem pessoa no contexto não há conversa: nada de seguimento
+  const semPessoa = await rotearLetraDoDiscord({ ...base, ctx: null, text: 'e a Faixa de Teste?' }, { fetchImpl: f.fetchImpl, audit: aud });
+  assert.equal(semPessoa.handled, false);
+});
+
+await test('app: "e a X?" logo depois de um pedido de letra também devolve a letra', async () => {
+  SV.esquecerSeguimentos();
+  const f = lrclibPorBusca(() => true);
+  const ctx = { userId: DONO, role: 'OWNER', memoryScope: 'personal', platform: 'api' };
+  assert.equal(await preRotaDeLetra({ ctx, message: 'e a Faixa de Teste?' }, { fetchImpl: f.fetchImpl, audit: auditar }), null);
+  assert.equal((await preRotaDeLetra({ ctx, message: 'qual a letra de Banda Teste - Faixa de Teste?' }, { fetchImpl: f.fetchImpl, audit: auditar })).kind, 'letra.letra');
+  const r = await preRotaDeLetra({ ctx, message: 'e a Faixa de Teste?' }, { fetchImpl: f.fetchImpl, audit: auditar });
+  assert.equal(r.kind, 'letra.letra');
+  assert.equal(auditorias.at(-1).dados.via, 'seguimento');
+});
+
+await test('o caso do dono de 04/12 pela fila do Discord: pedido, "e a X?" com a letra inteira, "e aí, tudo bem?" encerra e o "e a X?" seguinte volta para a conversa', async () => {
+  SV.esquecerSeguimentos();
+  const U = '444444444444444444';
+  lrclibDaFila.estado.resultados = [ITEM_TESTE];
+  const m1 = await falar('me manda a letra de Banda Teste - Faixa de Teste', { userId: U });
+  assert.ok(finais(m1).join('\n').includes('linha um da letra de teste'));
+  const m2 = await falar('e a Faixa de Teste?', { userId: U });
+  const t2 = finais(m2).join('\n');
+  assert.ok(t2.includes('**Banda Teste — Faixa de Teste**') && t2.includes('linha um da letra de teste') && t2.includes('Letra: LRCLIB'), t2.slice(0, 200));
+  assert.equal(new URL(lrclibDaFila.chamadas[0].url).searchParams.get('q'), 'Faixa de Teste');
+  const m3 = await falar('e aí, tudo bem?', { userId: U });
+  assert.equal(lrclibDaFila.chamadas.length, 0);
+  assert.ok(!finais(m3).join('\n').includes('Letra: LRCLIB'));
+  const m4 = await falar('e a Faixa de Teste?', { userId: U });
+  assert.equal(lrclibDaFila.chamadas.length, 0, 'o seguimento acabou: a fala volta para a conversa');
+  assert.ok(!finais(m4).join('\n').includes('Letra: LRCLIB'));
+});
+
 say(`\n${passed} testes OK`);

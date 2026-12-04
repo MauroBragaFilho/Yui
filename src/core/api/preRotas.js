@@ -29,7 +29,7 @@ import { modoFaseD } from '../orquestracao/modoFaseD.js';
 import { aparelhosDoDesktop } from '../desktop/aparelhos.js';
 import { rotearResumoDoDesktop } from '../desktop/resumoDoDia.js';
 import { rotearComentariosDeMidia } from '../desktop/midia.js';
-import { resolverPedidoDeLetra, auditarPedidoDeLetra } from '../letras/servico.js';
+import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa } from '../letras/servico.js';
 
 export const FALHA_LEMBRETES = 'Não consegui mexer nos lembretes agora. Confira com "meus lembretes" e tente de novo daqui a pouco.';
 export const FALHA_LISTAS = 'Não consegui mexer nas listas agora. Confira a lista e tente de novo daqui a pouco.';
@@ -177,9 +177,10 @@ export async function preRotaDeImagem({ ctx, message, origin }, { env = process.
 export async function preRotaDeLetra({ ctx, message }, { env = process.env, cliente = null, fetchImpl = null, audit = undefined } = {}) {
   try {
     if (!ctx?.userId) return null;
-    const r = await resolverPedidoDeLetra({ texto: message, env, markdown: false, contexto: { direct: true } }, { cliente, fetchImpl });
+    // seguimento ("e a X?" logo depois de um pedido de letra): a conversa do app é a pessoa
+    const r = await resolverPedidoDeLetra({ texto: message, env, markdown: false, contexto: { direct: true }, conversa: chaveDaConversa('app', ctx.userId) }, { cliente, fetchImpl });
     if (!r.handled) return null;
-    auditarPedidoDeLetra(ctx, { resultado: r.tipo, canal: 'app', chars: r.chars }, audit);
+    auditarPedidoDeLetra(ctx, { resultado: r.tipo, canal: 'app', chars: r.chars, via: r.via }, audit);
     return { kind: `letra.${r.tipo}`, reply: r.texto };
   } catch {
     return null;

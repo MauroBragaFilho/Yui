@@ -6,7 +6,8 @@
 //  - canal de SERVIDOR: a letra NUNCA vai para o canal. Vai na DM de quem pediu e o canal só lê "Te mandei a letra na DM."; DM fechada = o canal diz que não
 //    conseguiu mandar, sem publicar a letra. Instrumental, "não achei" e "fora do ar" não têm letra: respondem no próprio canal.
 // Só pedido DIRETO à Yui, em texto (nada de voz, rádio, anexo, log de terceiros nem ferramentas desligadas). YUI_LETRAS=off desliga.
-import { letrasLigado, resolverPedidoDeLetra, auditarPedidoDeLetra, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
+// Seguimento: logo depois de um pedido de letra, "e a X?" e "Artista - Música" também valem (a conversa é a pessoa + o servidor, ou a DM).
+import { letrasLigado, resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
 import { splitForDiscord, DEFAULT_PART_BUDGET } from '../discord/longReply.js';
 
 export const MAX_PARTES_NA_DM = 8;
@@ -38,7 +39,8 @@ export async function rotearLetraDoDiscord(entrada = {}, deps = {}) {
     const r = await resolverPedidoDeLetra({
       texto: entrada.text, env, markdown: true,
       contexto: { direct: entrada.direct === true, voice: entrada.voice === true, radioMode: entrada.radioMode === true, disableTools: entrada.disableTools === true, thirdPartyPrompt: entrada.thirdPartyPrompt === true, hasAttachment: entrada.hasAttachment === true },
-    }, { cliente: deps.cliente, fetchImpl: deps.fetchImpl });
+      conversa: chaveDaConversa('discord', entrada.ctx?.userId, entrada.guildId || 'dm'),
+    }, { cliente: deps.cliente, fetchImpl: deps.fetchImpl, agora: deps.agora });
     if (!r.handled) return { handled: false };
     const canal = emServidor ? 'servidor' : 'dm';
     let text = r.texto;
@@ -50,8 +52,8 @@ export async function rotearLetraDoDiscord(entrada = {}, deps = {}) {
       text = ok ? TEXTO_DM_ENVIADA : TEXTO_DM_FECHADA;
       entrega = ok ? 'dm' : 'dm-falhou';
     }
-    auditarPedidoDeLetra(entrada.ctx ?? null, { resultado: r.tipo, canal, entrega, chars: r.chars }, deps.audit);
-    return { handled: true, text, tipo: r.tipo, canal, entrega };
+    auditarPedidoDeLetra(entrada.ctx ?? null, { resultado: r.tipo, canal, entrega, chars: r.chars, via: r.via }, deps.audit);
+    return { handled: true, text, tipo: r.tipo, canal, entrega, via: r.via };
   } catch {
     return { handled: false };
   }
