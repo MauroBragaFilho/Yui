@@ -25,8 +25,7 @@ import { executorDoGoogle, procurarTarefa, TEXTO_SEM_ESCOPO } from '../../integr
 import { googleDoProcesso } from '../../integrations/google/index.js';
 import { vinculoDaChamada } from '../orquestracao/desktopAprovacao.js';
 import { imagensDoApp } from '../imagemDoApp.js';
-import { clienteLrclibDoProcesso } from '../letras/lrclib.js';
-import { letrasLigado, respostaDoResultado, auditarPedidoDeLetra } from '../letras/servico.js';
+import { letrasLigado, buscarLetraParaFerramenta, auditarPedidoDeLetra } from '../letras/servico.js';
 import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } from './agente.js';
 import { ocultarSegredos, somarOcultos } from './segredos.js';
 import { definicoesDoLaboratorio, AVISO_LAB_SEM_FERRAMENTAS_DO_PC } from '../laboratorio/ferramentas.js';
@@ -231,14 +230,15 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'letra_buscar', descricao: `${DESC}Busca a LETRA de uma música no LRCLIB (artista, música, álbum e a letra em texto). Somente leitura, sem aprovação. USE ESTA FERRAMENTA para pedidos de letra em vez de abrir sites de letras (Genius, Letras.mus.br e parecidos): a leitura dessas páginas não funciona. "busca" é o que o dono escreveu (ex.: "Artista - Música"); "artista" e "musica" são opcionais e deixam a busca mais exata. Mostre a letra inteira ao dono, com a fonte (LRCLIB). Se a música for instrumental ou não for achada, a própria ferramenta diz.`,
-      props: { busca: { type: 'string', maxLength: 120, description: 'artista e música como o dono escreveu, ex.: "Artista - Música"' }, artista: { type: 'string', maxLength: 80, description: 'nome do artista (opcional)' }, musica: { type: 'string', maxLength: 80, description: 'nome da música (opcional)' } }, required: ['busca'],
+      id: 'letra_buscar', descricao: `${DESC}Busca a LETRA de uma música (o texto vem do LRCLIB; com a chave do Genius, ele ajuda a achar o artista certo). Somente leitura, sem aprovação. USE ESTA FERRAMENTA para pedidos de letra em vez de abrir sites de letras (Genius, Letras.mus.br e parecidos): a leitura dessas páginas não funciona. "busca" é o que o dono escreveu (ex.: "Artista - Música" ou só o título). Se o dono não disse o artista, NÃO invente em "artista": mande só o título em "busca" e, se souber, o artista mais provável em "palpite" (ele só vale se a ferramenta não decidir sozinha). Quando o título for de mais de um artista, a ferramenta devolve a lista para você perguntar ao dono qual ele quer; depois chame de novo com "artista" e "musica". Mostre a letra inteira ao dono, com a fonte (LRCLIB). Se a ferramenta devolver um link do Genius, mostre o link (a letra não vem de lá). Se a música for instrumental ou não for achada, a própria ferramenta diz.`,
+      props: { busca: { type: 'string', maxLength: 120, description: 'artista e música como o dono escreveu, ex.: "Artista - Música", ou só o título' }, artista: { type: 'string', maxLength: 80, description: 'nome do artista (opcional: só o que o dono disse ou escolheu)' }, musica: { type: 'string', maxLength: 80, description: 'nome da música (opcional)' }, palpite: { type: 'string', maxLength: 80, description: 'o artista que você acha mais provável quando o dono NÃO disse (opcional)' } }, required: ['busca'],
       acao: 'chat.read', legado: 'allow', disponivel: () => letrasLigado(env),
-      async executar({ busca, artista, musica }, ctx) {
-        const q = artista && musica ? `${semControle(artista, 80)} - ${semControle(musica, 80)}` : semControle(busca, 120);
+      async executar({ busca, artista, musica, palpite }, ctx) {
+        const exata = Boolean(artista && musica);
+        const q = exata ? `${semControle(artista, 80)} - ${semControle(musica, 80)}` : semControle(busca, 120);
         if (!q) throw falha('Diga a música em "busca".');
-        const r = await clienteLrclibDoProcesso(deps.letras ?? null).buscar(q);
-        const out = respostaDoResultado(r, { markdown: false });
+        // o mesmo caminho do Discord e do app (Genius, opções do LRCLIB, busca de sempre); a pergunta "qual artista?" volta para a IA fazer ao dono
+        const out = await buscarLetraParaFerramenta(q, { env, deps: deps.letras ?? {}, palpite: exata || !palpite ? '' : semControle(palpite, 80) });
         auditarPedidoDeLetra(ctx, { resultado: out.tipo, canal: 'desktop', chars: out.chars }, deps.auditoriaDaLetra);
         return out.texto;
       },

@@ -403,7 +403,9 @@ await test('a ferramenta aparece com a descrição que manda usar ela em vez de 
   assert.match(t.function.description, /^Roda na Yui \(no servidor\), NÃO no PC do dono\./);
   assert.match(t.function.description, /em vez de abrir sites de letras/);
   assert.match(t.function.description, /Genius/);
-  assert.deepEqual(Object.keys(t.function.parameters.properties).sort(), ['artista', 'busca', 'musica']);
+  assert.match(t.function.description, /Se o dono não disse o artista, NÃO invente/);
+  assert.match(t.function.description, /perguntar ao dono qual ele quer/);
+  assert.deepEqual(Object.keys(t.function.parameters.properties).sort(), ['artista', 'busca', 'musica', 'palpite']);
   assert.deepEqual(t.function.parameters.required, ['busca']);
   const off = servidorComLetras(lrclibFalso().fetchImpl, { YUI_LETRAS: 'off' });
   assert.ok(!off.listar(CTX).some((x) => x.function.name === 'yui_letra_buscar'));
@@ -1103,6 +1105,101 @@ await test('pela fila do Discord: no servidor, a pergunta aparece no canal e o "
   const d2 = await falar('a segunda', { userId: DONO });
   const td2 = finais(d2).join('\n');
   assert.ok(td2.includes('**Outra Banda — Faixa de Teste**') && td2.includes('verso um da outra letra inventada'), td2.slice(0, 200));
+});
+
+/** A ferramenta do Desktop com o LRCLIB e o Genius falsos (sem `geniusFetch`, o Genius nem é montado). */
+function servidorComGenius(lrFetch, geniusFetch, env = {}) {
+  return S.criarFerramentasDoServidor({
+    env: { ...process.env, ...env },
+    deps: {
+      letras: { fetchImpl: lrFetch, ...(geniusFetch ? { geniusFetch } : {}) }, memoriaLigada: () => false, auditoriaDaLetra: auditar,
+      imagens: { disponivel: () => false, gerar: async () => ({ texto: 'x' }) }, aprovacoes: () => { throw new Error('leitura nunca pede aprovação'); },
+    },
+  });
+}
+const naFerramenta = (sv, argumentos) => sv.executar({ ctx: CTX, nome: 'yui_letra_buscar', argumentos, oferecidas: new Set(sv.nomes()) });
+
+await test('Desktop (yui_letra_buscar) com o Genius: o título de mais de um artista volta como a pergunta para a IA do chat, sem letra; a nova chamada com artista e música traz a letra', async () => {
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  const lr = lrclibPor(DUAS_BANDAS);
+  const gen = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 200), hit('Faixa de Teste', 'Outra Banda', 300)] });
+  const sv = servidorComGenius(lr.fetchImpl, gen.fetchImpl, env);
+  const antes = auditorias.length;
+  const p = await naFerramenta(sv, { busca: 'Faixa de Teste' });
+  assert.deepEqual([p.decisao, p.executou], ['allow', true]);
+  assert.ok(p.conteudo.startsWith('Achei "Faixa de Teste" de mais de um artista:\n1. Outra Banda\n2. Banda Teste\nPergunte ao dono qual ele quer'), p.conteudo.slice(0, 200));
+  assert.match(p.conteudo, /chame esta ferramenta de novo com "artista" e "musica" preenchidos\.$/);
+  assert.ok(!p.conteudo.includes(LETRA_A) && !p.conteudo.includes('verso um'), 'nada de letra na pergunta');
+  assert.deepEqual(lr.buscas, [], 'a pergunta pelo Genius nem vai ao LRCLIB');
+  const r = await naFerramenta(sv, { busca: 'Faixa de Teste', artista: 'Banda Teste', musica: 'Faixa de Teste' });
+  assert.ok(r.conteudo.startsWith('Banda Teste — Faixa de Teste (Disco A)') && r.conteudo.includes(LETRA_A), r.conteudo.slice(0, 200));
+  assert.ok(r.conteudo.trimEnd().endsWith('Letra: LRCLIB'));
+  assert.deepEqual(lr.buscas, ['Banda Teste - Faixa de Teste']);
+  const regs = auditorias.slice(antes).filter((a) => a.evento === 'letra.pedido');
+  assert.deepEqual(regs.map((a) => [a.dados.resultado, a.dados.canal]), [['pergunta', 'desktop'], ['letra', 'desktop']]);
+  assert.ok(!JSON.stringify(regs).includes('Banda') && !JSON.stringify(regs).includes('Faixa'), 'nem artista nem música na auditoria');
+  assert.ok(![p, r].some((x) => JSON.stringify(x).includes(TOKEN_TESTE)));
+});
+
+await test('Desktop com o Genius: um bem mais visto decide sozinho; a frase inteira "letra de X" vira só o título; o LRCLIB sem a letra vira o link do Genius (sem < >)', async () => {
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  const claro = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 100), hit('Faixa de Teste', 'Outra Banda', 500)] });
+  const lr = lrclibPor(DUAS_BANDAS);
+  const d = await naFerramenta(servidorComGenius(lr.fetchImpl, claro.fetchImpl, env), { busca: 'letra de Faixa de Teste' });
+  assert.ok(d.conteudo.startsWith('Outra Banda — Faixa de Teste'), d.conteudo.slice(0, 120));
+  assert.equal(new URL(claro.chamadas[0].url).searchParams.get('q'), 'Faixa de Teste', '"letra de" fica de fora da busca');
+  assert.deepEqual(lr.buscas, ['Outra Banda - Faixa de Teste'], '5x as visitas: sem pergunta');
+  const nada = lrclibPor(() => []);
+  const um = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 100)] });
+  const antes = auditorias.length;
+  const l = await naFerramenta(servidorComGenius(nada.fetchImpl, um.fetchImpl, env), { busca: 'Faixa de Teste' });
+  assert.ok(l.conteudo.includes('Não achei a letra no LRCLIB, mas ela está no Genius: https://genius.com/Banda-Teste-Faixa-de-Teste-lyrics'), l.conteudo);
+  assert.ok(!l.conteudo.includes('<https://'));
+  assert.equal(auditorias.slice(antes).find((a) => a.evento === 'letra.pedido')?.dados.resultado, 'link');
+  const semCerteza = geniusFalso({ porBusca: () => [hit('Outra Faixa Qualquer', 'Banda Teste', 100)] });
+  assert.match((await naFerramenta(servidorComGenius(nada.fetchImpl, semCerteza.fetchImpl, env), { busca: 'Faixa de Teste' })).conteudo, /Não achei essa letra no LRCLIB/, 'sem certeza, sem link');
+});
+
+await test('Desktop sem o Genius: a dúvida clara do LRCLIB também vira a pergunta para a IA; o Genius fora do ar (401, 500, rede) não atrapalha a busca', async () => {
+  const lr = lrclibPor(DUAS_BANDAS);
+  const p = await naFerramenta(servidorComGenius(lr.fetchImpl, null), { busca: 'Faixa de Teste' });
+  assert.ok(p.conteudo.startsWith('Achei "Faixa de Teste" de mais de um artista:\n1. Banda Teste\n2. Outra Banda\n'), p.conteudo.slice(0, 200));
+  assert.deepEqual(lr.buscas, ['Faixa de Teste']);
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  for (const g of [geniusFalso({ status: 401 }), geniusFalso({ status: 500 }), geniusFalso({ falha: 'rede' })]) {
+    const y = await naFerramenta(servidorComGenius(lrclibPor(() => [FAIXA_A]).fetchImpl, g.fetchImpl, env), { busca: 'Banda Teste - Faixa de Teste' });
+    assert.ok(y.conteudo.startsWith('Banda Teste — Faixa de Teste'), y.conteudo.slice(0, 120));
+  }
+});
+
+await test('Desktop: o palpite de artista da IA só vale quando o Genius não decide, e só se o LRCLIB tiver a música DESSE artista; "artista" + "musica" ignoram o palpite', async () => {
+  // sem o Genius: o palpite certo vence a lista ruidosa do LRCLIB (sem pergunta)
+  const lr = lrclibPor(DUAS_BANDAS);
+  const a = await naFerramenta(servidorComGenius(lr.fetchImpl, null), { busca: 'Faixa de Teste', palpite: 'Outra Banda' });
+  assert.ok(a.conteudo.startsWith('Outra Banda — Faixa de Teste'), a.conteudo.slice(0, 120));
+  assert.deepEqual(lr.buscas, ['Outra Banda - Faixa de Teste']);
+  // palpite que o LRCLIB não confirma: segue o caminho de sempre (aqui, a pergunta)
+  const lr2 = lrclibPor(DUAS_BANDAS);
+  const b = await naFerramenta(servidorComGenius(lr2.fetchImpl, null), { busca: 'Faixa de Teste', palpite: 'Banda Inexistente' });
+  assert.ok(b.conteudo.startsWith('Achei "Faixa de Teste" de mais de um artista:'), b.conteudo.slice(0, 120));
+  assert.deepEqual(lr2.buscas, ['Banda Inexistente - Faixa de Teste', 'Faixa de Teste']);
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  // com o Genius em dúvida: a pergunta, mesmo com palpite (a dúvida é do dono decidir)
+  const lr3 = lrclibPor(DUAS_BANDAS);
+  const duvida = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 200), hit('Faixa de Teste', 'Outra Banda', 300)] });
+  const c = await naFerramenta(servidorComGenius(lr3.fetchImpl, duvida.fetchImpl, env), { busca: 'Faixa de Teste', palpite: 'Banda Teste' });
+  assert.ok(c.conteudo.startsWith('Achei "Faixa de Teste" de mais de um artista:\n1. Outra Banda'), c.conteudo.slice(0, 120));
+  assert.deepEqual(lr3.buscas, []);
+  // com o Genius decidindo: vale o do Genius, não o palpite
+  const lr4 = lrclibPor(DUAS_BANDAS);
+  const claro = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 100), hit('Faixa de Teste', 'Outra Banda', 500)] });
+  const d = await naFerramenta(servidorComGenius(lr4.fetchImpl, claro.fetchImpl, env), { busca: 'Faixa de Teste', palpite: 'Banda Teste' });
+  assert.ok(d.conteudo.startsWith('Outra Banda — Faixa de Teste'), d.conteudo.slice(0, 120));
+  assert.deepEqual(lr4.buscas, ['Outra Banda - Faixa de Teste']);
+  // artista e música do dono: busca exata, sem palpite
+  const lr5 = lrclibPor(DUAS_BANDAS);
+  await naFerramenta(servidorComGenius(lr5.fetchImpl, null), { busca: 'x', artista: 'Banda Teste', musica: 'Faixa de Teste', palpite: 'Outra Banda' });
+  assert.deepEqual(lr5.buscas, ['Banda Teste - Faixa de Teste']);
 });
 
 say(`\n${passed} testes OK`);

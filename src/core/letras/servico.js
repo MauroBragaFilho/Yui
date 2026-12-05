@@ -17,6 +17,9 @@
 //    A conversa guarda só a lista de artistas e o título da pergunta, em memória;
 //  - a letra é SEMPRE do LRCLIB. Quando ele não tem e o Genius identificou a música com certeza, a resposta leva o link da página do Genius (nunca o
 //    texto dela). Sem certeza, nada de link de palpite.
+//  - no Yui Desktop (ferramenta yui_letra_buscar, 04/12/2026): o mesmo caminho, mas quem pergunta é a IA do chat. A ferramenta devolve as opções e
+//    o que fazer com a resposta; a IA chama de novo com o artista escolhido. Aqui não fica nada guardado (o chat do Desktop já guarda a conversa).
+//    O palpite de artista da IA (quando o dono não disse) só vale se o Genius não decidiu: sem ele, só o título no LRCLIB traz covers.
 import { clienteLrclibDoProcesso } from './lrclib.js';
 import { clienteGeniusDoProcesso, geniusLigado, lerPedidoNoGenius, linkDoGenius, mesmoArtista, OPCOES_MAX } from './genius.js';
 import { detectarPedidoDeLetra, detectarSeguimentoDeLetra, buscaAlternativa, escolherOpcao, respostaComoArtista, temArtistaNaBusca } from './pedido.js';
@@ -93,9 +96,11 @@ const achou = (r) => r?.ok === true || r?.motivo !== 'nao-achei'; // achou, ou o
 
 /**
  * A busca da letra com a ajuda do Genius (se houver token) e do próprio LRCLIB. `podePerguntar`: a conversa tem chave (a resposta tem para onde voltar).
+ * `palpite` (só a ferramenta do Desktop): o artista que a IA do chat acha mais provável quando o dono não disse; vale só se o Genius não decidiu nem
+ * identificou a música, e só se o LRCLIB tiver a música DESSE artista.
  * @returns {Promise<{ r: object, link?: string } | { pergunta: Array<{ artista: string, titulo: string, url: string }>, titulo: string }>}
  */
-async function buscarComAjuda(busca, { env, deps, podePerguntar }) {
+async function buscarComAjuda(busca, { env, deps, podePerguntar, palpite = '' }) {
   const cliente = clienteLrclibDoProcesso(deps);
   let link = '';
   let identificada = false;
@@ -120,6 +125,11 @@ async function buscarComAjuda(busca, { env, deps, podePerguntar }) {
       link = alvo.url;
       identificada = true;
     }
+  }
+  // 1b. o palpite da IA do Desktop, quando o Genius não decidiu: sem o artista certo, a lista do LRCLIB traz covers ("Numb" sozinho vinha de outra banda)
+  if (palpite && !identificada && !temArtistaNaBusca(busca)) {
+    const r = await cliente.buscar(`${palpite} - ${busca}`);
+    if (r?.ok === true && mesmoArtista(r.artista, palpite)) return { r };
   }
   // 2. sem o Genius (ou ele não reconheceu): o próprio LRCLIB diz se o título é de mais de um artista
   if (podePerguntar && !identificada && !temArtistaNaBusca(busca) && typeof cliente.opcoes === 'function') {
@@ -206,6 +216,33 @@ export async function resolverPedidoDeLetra({ texto, contexto = { direct: true }
       return { handled: true, tipo: 'pergunta', texto: textoDaPergunta(achado.titulo, achado.pergunta), chars: 0, via };
     }
     return { ...respostaFinal(achado, { markdown }), via };
+  } catch {
+    return { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
+  }
+}
+
+/** A pergunta "qual artista?" para a IA do chat do Desktop: as opções numeradas e o que fazer com a resposta do dono. */
+export function textoDaPerguntaParaFerramenta(titulo, opcoes) {
+  const linhas = opcoes.map((o, i) => `${i + 1}. ${o.artista}`);
+  return `Achei "${titulo}" de mais de um artista:\n${linhas.join('\n')}\nPergunte ao dono qual ele quer, mostrando essa lista numerada, e não mostre letra nenhuma agora. Quando ele responder (o número, o nome ou outro artista), chame esta ferramenta de novo com "artista" e "musica" preenchidos.`;
+}
+
+/**
+ * A busca da ferramenta yui_letra_buscar do Yui Desktop: o mesmo caminho do Discord e do app (o Genius, as opções do LRCLIB e a busca de sempre), sem
+ * guardar nada. Na dúvida de artista, o resultado é a pergunta para a IA do chat fazer ao dono.
+ * @param {string} busca  o que a IA mandou ("Artista - Música", só o título ou a frase inteira "letra de X")
+ * @param {{ env?: object, deps?: { cliente?: object, fetchImpl?: Function, genius?: object, geniusFetch?: Function, agora?: () => number }, palpite?: string }} [o]
+ *   `palpite`: o artista que a IA acha mais provável quando o dono não disse (só vale se o Genius não decidir)
+ * @returns {Promise<{ handled: true, tipo: 'letra'|'instrumental'|'nao-achei'|'link'|'pergunta'|'indisponivel', texto: string, chars: number }>}  nunca lança
+ */
+export async function buscarLetraParaFerramenta(busca, { env = process.env, deps = {}, palpite = '' } = {}) {
+  try {
+    // a IA às vezes manda a frase inteira ("letra de X"): fica só a música, como no pedido por conversa
+    const pedido = detectarPedidoDeLetra(String(busca ?? ''), { direct: true });
+    const q = pedido.letra && pedido.busca ? pedido.busca : String(busca ?? '').trim();
+    const achado = await buscarComAjuda(q, { env, deps: deps ?? {}, podePerguntar: true, palpite: String(palpite ?? '').trim() });
+    if (achado.pergunta) return { handled: true, tipo: 'pergunta', texto: textoDaPerguntaParaFerramenta(achado.titulo, achado.pergunta), chars: 0 };
+    return respostaFinal(achado, { markdown: false });
   } catch {
     return { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
   }
