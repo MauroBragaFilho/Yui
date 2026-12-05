@@ -48,6 +48,7 @@ import {
   MAX_TITULO, MAX_ARTISTA, MAX_APP, TIPOS_DE_MIDIA,
 } from './midia.js';
 import { letraParaOChat, letraParaOComentario } from './letraDoOuvindo.js';
+import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDoMarkdown } from '../letras/servico.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
@@ -81,6 +82,8 @@ const AUDIO_LIMITE_MAX = 30; // transcrições por janela, por aparelho
 const AUDIO_JANELA_MS = 10 * 60_000;
 const ORIGENS_DO_AUDIO = ['gravacao', 'arquivo'];
 const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo: curto, ninguém espera por ele
+// "escreve a letra de X num arquivo / na área de trabalho": tarefa das ferramentas do modo agente, não a letra no chat (a fala já sem acento e minúscula)
+const LETRA_COM_ARQUIVO = /\b(?:arquivos?|pastas?|documentos?|planilhas?|txt|docx?|pdf|bloco de notas|area de trabalho)\b/;
 
 const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab)(\/|$)/;
 /** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
@@ -221,6 +224,8 @@ function carregarDeps(deps = {}) {
     githubRestringir: deps.githubRestringir ?? null,
     // a letra da música que está tocando (desktop/letraDoOuvindo.js): o cliente do LRCLIB (null = o do processo, com o cache compartilhado); os testes passam um falso
     letras: deps.letras ?? null,
+    // o pedido de letra por código ("letra de X", letras/servico.js): o cliente do Genius (null = o do processo; só age com o GENIUS_ACCESS_TOKEN); os testes passam um falso
+    genius: deps.genius ?? null,
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -600,6 +605,20 @@ async function conversar(ctx, req, res, d) {
   if (!programa && !continuacao && !subagente) {
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente });
+    // letra de música por CÓDIGO, como no Discord e no app (04/12/2026): "letra de X" passa pelo Genius e pela pergunta "qual artista?", e "2" escolhe.
+    // No teste do Braga, a IA do chat mandava a busca já com o artista que ELA escolhia e a pergunta nunca aparecia. Fala vaga ("a letra dessa música")
+    // não é pedido e segue para a IA (com a letra do que está tocando); com imagem, na retomada ou com arquivo no meio ("escreve a letra de X num
+    // arquivo", tarefa das ferramentas do modo agente), também.
+    if (!retomada && !urlsDeImagem.length && !LETRA_COM_ARQUIVO.test(semAcento(fala))) {
+      const letra = await resolverPedidoDeLetra(
+        { texto: fala, contexto: { direct: true }, env: d.env, markdown: true, conversa: chaveDaConversa('desktop', ctx?.userId, conversaId ?? 'fio') },
+        { ...(d.letras ? { cliente: d.letras } : {}), ...(d.genius ? { genius: d.genius } : {}), agora: () => d.agora().getTime() },
+      );
+      if (letra.handled) {
+        auditarPedidoDeLetra(ctx, { resultado: letra.tipo, canal: 'desktop', chars: letra.chars, via: letra.via });
+        return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasDoMarkdown(letra.texto), conversaId, sessao, agente, via: 'letra' });
+      }
+    }
   }
   // A fala efetiva (texto + descrição das imagens) vai ao modelo e ao histórico; `falaDoUsuario` é só o que a pessoa escreveu (memória, letra, perfil e pré-rotas olham esta).
   const falaDoUsuario = fala || SEM_TEXTO;
@@ -797,11 +816,14 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
 
 // ───────────────────────── ouvir e assistir junto (src/core/desktop/midia.js) ─────────────────────────
 
-/** A pré-rota "para de comentar o que eu ouço" / "pode comentar as músicas" no chat do app: responde pelo código, sem IA, e grava a troca como as outras. */
-function responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta, conversaId, sessao, agente }) {
+/**
+ * As pré-rotas do chat do app ("para de comentar o que eu ouço" / "pode comentar as músicas" e o pedido de letra): respondem pelo código, sem IA, e gravam
+ * a troca como as outras. `via`: 'midia' ou 'letra' (só na auditoria).
+ */
+function responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta, conversaId, sessao, agente, via = 'midia' }) {
   if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta });
   else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
-  auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...(agente ? { modo: 'agente' } : {}), resultado: 'ok', via: 'midia' });
+  auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...(agente ? { modo: 'agente' } : {}), resultado: 'ok', via });
   return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, fala.length, resposta.length) });
 }
 

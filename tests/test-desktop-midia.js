@@ -714,6 +714,60 @@ await test('rota: narrou de novo na segunda tentativa (ou ela falhou) = 204 sem 
   limparEstado();
 });
 
+console.log('O pedido de letra por código no chat (04/12/2026: a IA mandava a busca com o artista que ELA escolhia e a pergunta nunca aparecia)');
+
+await test('chat do Desktop: "letra de X" responde pelo código, sem a IA: a pergunta "qual artista?" pelo Genius, o "2" traz a letra com as quebras do markdown; fala vaga e outro assunto seguem para a IA', async () => {
+  const SV = await import('../src/core/letras/servico.js');
+  SV.esquecerSeguimentos();
+  const buscas = [];
+  // letra INVENTADA para o teste; a 2ª e a 4ª linhas começam como lista no markdown
+  const LETRA = 'verso inventado um\n- verso inventado dois\n\n1. verso inventado três';
+  const letras = criarClienteLrclib({ fetchImpl: async (url) => {
+    const q = new URL(String(url)).searchParams.get('q');
+    buscas.push(q);
+    const lista = q === 'Banda Dois - Faixa Comum' ? [{ trackName: 'Faixa Comum', artistName: 'Banda Dois', albumName: 'Disco Dois', plainLyrics: LETRA, instrumental: false }] : [];
+    return { status: 200, ok: true, json: async () => lista };
+  } });
+  const genius = { buscar: async () => ({ ok: true, musicas: [
+    { titulo: 'Faixa Comum', artista: 'Banda Um', url: 'https://genius.com/Banda-um-faixa-comum-lyrics', views: 300 },
+    { titulo: 'Faixa Comum', artista: 'Banda Dois', url: 'https://genius.com/Banda-dois-faixa-comum-lyrics', views: 200 },
+  ] }) };
+  const ia = iaFalsa(); const modelo = modeloFalso({ message: { role: 'assistant', content: 'Certo.' }, usage: null });
+  const fio = criarFioDoDesktop();
+  usar({ ai: ia, fio, modeloAgente: modelo, letras, genius, env: { ...process.env, GENIUS_ACCESS_TOKEN: 'tokenDeTesteDoGenius_0123456789abcdef' } });
+  const ferr = [{ type: 'function', function: { name: 'Read', parameters: { type: 'object', properties: {} } } }];
+  const antes = linhasDaAuditoria().length;
+  let r = await chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: 'letra de Faixa Comum' }], tools: ferr } });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.choices[0].message.content, 'Achei "Faixa Comum" de mais de um artista. Qual você quer?  \n1\\. Banda Um  \n2\\. Banda Dois  \nMe responde com o número ou o nome do artista. Se não for nenhum desses, manda "Artista - Música".');
+  assert.equal(modelo.chamadas.length, 0, 'o modo agente nem chama a IA');
+  assert.deepEqual(buscas, [], 'a pergunta pelo Genius nem vai ao LRCLIB');
+  r = await chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: '2' }] } });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.choices[0].message.content, '**Banda Dois — Faixa Comum** (Disco Dois)\n\nverso inventado um  \n\\- verso inventado dois\n\n1\\. verso inventado três\n\nLetra: LRCLIB');
+  assert.deepEqual(buscas, ['Banda Dois - Faixa Comum']);
+  assert.equal(ia.chamadas.length, 0);
+  assert.equal(fio.ler().length, 4, 'as duas trocas ficam no fio (a IA vê a letra depois, para "traduz" e afins)');
+  const aud = linhasDaAuditoria().slice(antes);
+  assert.deepEqual(aud.filter((l) => (l.event ?? l.evento) === 'letra.pedido').map((l) => [l.resultado, l.canal, l.via ?? null]), [['pergunta', 'desktop', null], ['letra', 'desktop', 'escolha']]);
+  assert.deepEqual(aud.filter((l) => (l.event ?? l.evento) === 'desktop.chat').map((l) => l.via), ['letra', 'letra']);
+  assert.ok(!JSON.stringify(aud).includes('Faixa Comum') && !JSON.stringify(aud).includes('verso inventado'), 'nem a música nem a letra na auditoria');
+  // fala vaga (a letra do que está tocando é da IA, com letraDoOuvindo), outro assunto e a letra para um arquivo (tarefa das ferramentas do modo
+  // agente): a IA responde, nada de LRCLIB pelo código
+  for (const fala of ['qual a letra dessa música?', 'me lembra de pagar a conta amanhã', 'escreve a letra de Faixa Comum num arquivo txt', 'escreve a letra de Faixa Comum na Área de Trabalho']) {
+    r = await chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: fala }] } });
+    assert.equal(r.status, 200, r.texto);
+  }
+  assert.equal(ia.chamadas.length, 4);
+  assert.deepEqual(buscas, ['Banda Dois - Faixa Comum']);
+  // YUI_LETRAS=off: o pedido vai para a IA, como antes
+  usar({ ai: ia, fio, modeloAgente: modelo, letras, genius, env: { ...process.env, YUI_LETRAS: 'off' } });
+  r = await chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: 'letra de Faixa Comum' }] } });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(ia.chamadas.length, 5);
+  SV.esquecerSeguimentos();
+});
+
 srv.close();
 console.log(`\n${passed} testes passaram`);
 process.exit(0);

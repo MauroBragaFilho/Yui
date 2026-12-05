@@ -1107,6 +1107,18 @@ await test('pela fila do Discord: no servidor, a pergunta aparece no canal e o "
   assert.ok(td2.includes('**Outra Banda — Faixa de Teste**') && td2.includes('verso um da outra letra inventada'), td2.slice(0, 200));
 });
 
+await test('quebrasDoMarkdown (chat do Desktop): cada linha continua uma linha; começo de linha nunca vira lista, título, citação ou código; o negrito e o link < > ficam', () => {
+  assert.equal(SV.quebrasDoMarkdown('**Banda — Faixa** (Disco)\n\nlinha um\nlinha dois\n\nLetra: LRCLIB'), '**Banda — Faixa** (Disco)\n\nlinha um  \nlinha dois\n\nLetra: LRCLIB');
+  assert.equal(SV.quebrasDoMarkdown('Qual você quer?\n1. Banda Um\n2) Banda Dois\nMe responde'), 'Qual você quer?  \n1\\. Banda Um  \n2\\) Banda Dois  \nMe responde');
+  for (const [de, para] of [['- verso', '\\- verso'], ['* verso', '\\* verso'], ['+ verso', '\\+ verso'], ['# verso', '\\# verso'], ['> verso', '\\> verso'], ['```', '\\```'],
+    ['---', '\\---'], ['===', '\\==='], ['    recuado', 'recuado'], ['**negrito**', '**negrito**'], ['-sem espaço', '-sem espaço'], ['#tag', '#tag'], ['10 anos', '10 anos']]) {
+    assert.equal(SV.quebrasDoMarkdown(de), para, de);
+  }
+  assert.equal(SV.quebrasDoMarkdown('a\r\nb'), 'a  \nb');
+  const link = 'Não achei a letra no LRCLIB, mas ela está no Genius: <https://genius.com/Banda-Teste-Faixa-de-Teste-lyrics>';
+  assert.equal(SV.quebrasDoMarkdown(link), link);
+});
+
 /** A ferramenta do Desktop com o LRCLIB e o Genius falsos (sem `geniusFetch`, o Genius nem é montado). */
 function servidorComGenius(lrFetch, geniusFetch, env = {}) {
   return S.criarFerramentasDoServidor({

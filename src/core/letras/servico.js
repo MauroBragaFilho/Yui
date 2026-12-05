@@ -1,5 +1,6 @@
 // O pedido de letra de ponta a ponta, sem Discord: reconhece a frase (pedido.js), busca no LRCLIB (lrclib.js) e monta o texto da resposta.
-// Quem entrega é cada porta (o Discord em src/handlers/letrasHandler.js, o app em src/core/api/preRotas.js, o Desktop em core/desktop/ferramentasServidor.js).
+// Quem entrega é cada porta (o Discord em src/handlers/letrasHandler.js, o app em src/core/api/preRotas.js, o Desktop em core/desktop/rotas.js, pelo código,
+// e em core/desktop/ferramentasServidor.js, a ferramenta que a IA do chat usa quando a frase não é reconhecida).
 //
 // YUI_LETRAS: `ativo` (padrão) liga; `off` desliga TUDO (a frase volta a seguir o caminho de antes e a ferramenta do Desktop some). Lida a cada pedido.
 // A auditoria leva só o resultado, o canal e o tamanho: NUNCA a letra, e o nome da música não entra.
@@ -17,7 +18,9 @@
 //    A conversa guarda só a lista de artistas e o título da pergunta, em memória;
 //  - a letra é SEMPRE do LRCLIB. Quando ele não tem e o Genius identificou a música com certeza, a resposta leva o link da página do Genius (nunca o
 //    texto dela). Sem certeza, nada de link de palpite.
-//  - no Yui Desktop (ferramenta yui_letra_buscar, 04/12/2026): o mesmo caminho, mas quem pergunta é a IA do chat. A ferramenta devolve as opções e
+//  - no Yui Desktop o chat reconhece o pedido PELO CÓDIGO antes da IA (rotas.js, 04/12/2026), igual ao Discord: pergunta, escolha e seguimento, com o
+//    texto em quebrasDoMarkdown. Frase que o código não reconhece vai para a IA, que tem a ferramenta yui_letra_buscar:
+//  - na ferramenta (04/12/2026): o mesmo caminho, mas quem pergunta é a IA do chat. A ferramenta devolve as opções e
 //    o que fazer com a resposta; a IA chama de novo com o artista escolhido. Aqui não fica nada guardado (o chat do Desktop já guarda a conversa).
 //    O palpite de artista da IA (quando o dono não disse) só vale se o Genius não decidiu: sem ele, só o título no LRCLIB traz covers.
 import { clienteLrclibDoProcesso } from './lrclib.js';
@@ -219,6 +222,23 @@ export async function resolverPedidoDeLetra({ texto, contexto = { direct: true }
   } catch {
     return { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
   }
+}
+
+// um começo de linha que o markdown transformaria em lista, título, citação, código ou linha horizontal
+const VIRA_LISTA_NUMERADA = /^(\d{1,9})([.)])(?=\s|$)/;
+const VIRA_BLOCO = /^(?:[-+*](?=\s|$)|#{1,6}(?=\s|$)|>|`{3}|~{3}|([-*_=])(?:\s*\1){2,}\s*$)/;
+/**
+ * O texto pronto para o chat do Yui Desktop (o markdown de lá não quebra linha sozinho): cada linha continua uma linha (dois espaços no fim, como a IA
+ * fazia com a letra) e nenhum começo de linha vira lista, título, citação ou código ("1. Banda" fica "1\. Banda"; "- verso" fica "\- verso").
+ * O negrito do cabeçalho ("**Artista — Música**") e o link entre < > continuam valendo.
+ */
+export function quebrasDoMarkdown(texto) {
+  const linhas = String(texto ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => {
+    const s = l.replace(/^\s+/, '');
+    if (VIRA_LISTA_NUMERADA.test(s)) return s.replace(VIRA_LISTA_NUMERADA, '$1\\$2');
+    return VIRA_BLOCO.test(s) ? `\\${s}` : s;
+  });
+  return linhas.map((s, i) => (s.trim() && linhas[i + 1]?.trim() ? `${s}  ` : s)).join('\n');
 }
 
 /** A pergunta "qual artista?" para a IA do chat do Desktop: as opções numeradas e o que fazer com a resposta do dono. */
