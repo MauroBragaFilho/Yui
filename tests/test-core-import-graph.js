@@ -26,6 +26,17 @@ const PURE_EXCEPTIONS = {
   'src/handlers/listAssistant.js': 'listas por conversa (só o listStore), usado pelo cérebro e pelo chat do app',
   'src/handlers/chatIntents.js': 'memória por conversa, sem imports, usada pelo chat do app',
   'src/handlers/imageIntent.js': 'pedido de imagem por conversa, filtro de conteúdo e limite por hora, sem imports, usado pela imagem do chat do app (core/imagemDoApp.js)',
+  'src/services/tts/providers/omniroute.js': 'a voz Leda pelo OmniRoute (só crypto, child_process do ffmpeg e os puros abaixo), usada pela fala do app (core/audio/falarTexto.js)',
+  'src/services/tts/audio.js': 'leitor e escritor de WAV com o corte do C2PA (só node:stream), usado pela fala do app',
+  'src/services/tts/secretGuard.js': 'filtro de segredos da voz (só o policy.js e o mascarador do painel), usado pela fala do app',
+  'src/services/tts/policy.js': 'política da voz (só fs e o config.js), puxada pelo secretGuard',
+  'src/services/tts/config.js': 'configuração da voz lida do ambiente, sem imports, usada pela fala do app',
+};
+
+// Imports dinâmicos de uma exceção pura que NUNCA rodam no cérebro porque quem a usa injeta a dependência (conferido abaixo).
+// O percurso não segue estas arestas. Só pode diminuir.
+const INJECTED_DYNAMIC_EDGES = {
+  'src/services/tts/providers/omniroute.js -> src/utils/binaries.js': 'o ffmpeg do MP3; a fala do app (core/audio/falarTexto.js) injeta o getFfmpeg e só aceita WAV',
 };
 
 // Dívidas conhecidas da API: rotas do painel que ainda carregam código do bot NA HORA DO USO (a aresta pode estar no
@@ -198,6 +209,7 @@ function walk(entries, { followDynamic = true, stopAt = () => false } = {}) {
     for (const o of op) opaque.push(`${rel(f)}: ${o}`);
     for (const e of edges) {
       if (e.dynamic && !followDynamic) continue;
+      if (e.dynamic && Object.hasOwn(INJECTED_DYNAMIC_EDGES, `${rel(f)} -> ${e.to}`)) continue;
       const why = forbiddenReason(e);
       if (why) { violations.push({ from: rel(f), to: e.to, dynamic: e.dynamic, why }); continue; }
       if (e.file && !stopAt(e.to)) queue.push(e.file);
@@ -305,6 +317,19 @@ await test('as exceções "puras" não importam nada do bot', () => {
     assert.deepEqual(r.violations, [], `${f}:\n    ${show(r.violations)}`);
   }
   assert.deepEqual(edgesOf(path.join(root, 'src/services/tts/reasons.js')).edges, [], 'reasons.js não pode ter imports');
+});
+await test('as arestas dinâmicas puladas existem e a dependência é injetada por quem usa (a fala do app não carrega o ffmpeg do bot)', () => {
+  for (const aresta of Object.keys(INJECTED_DYNAMIC_EDGES)) {
+    const [de, para] = aresta.split(' -> ');
+    assert.ok(Object.hasOwn(PURE_EXCEPTIONS, de), `${de} não é exceção pura`);
+    assert.ok(edgesOf(path.join(root, de)).edges.some((e) => e.dynamic && e.to === para), `a aresta ${aresta} não existe mais (tire de INJECTED_DYNAMIC_EDGES)`);
+  }
+  // Quem usa o provedor da voz no núcleo: só a fala do app, e ela injeta o getFfmpeg.
+  const usam = CORE_ENTRIES.filter((f) => edgesOf(path.join(root, f)).edges.some((e) => e.to === 'src/services/tts/providers/omniroute.js'));
+  assert.deepEqual(usam, ['src/core/audio/falarTexto.js']);
+  const fala = stripComments(fs.readFileSync(path.join(root, 'src/core/audio/falarTexto.js'), 'utf8'));
+  assert.match(fala, /createOmnirouteProvider\(\{[^}]*getFfmpeg: semFfmpeg[^}]*\}\)/);
+  assert.match(fala, /const semFfmpeg = \(\) => \{ throw /);
 });
 await test('o leitor de imports enxerga estático, dinâmico literal e não literal (autoteste)', () => {
   const tmp = path.join(root, 'tests', '.tmp-import-graph.js');

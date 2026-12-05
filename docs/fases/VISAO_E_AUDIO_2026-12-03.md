@@ -10,6 +10,7 @@ Contrato curto do que mudou no servidor. Plano fechado pelo dono; nada aqui cham
 2. **Áudio recebido na DM do Discord.** Mensagem de voz vira a fala da pessoa; arquivo de áudio vira bloco cercado.
 3. **Rota de transcrição para o app:** `POST /v1/desktop/audio/transcricao`.
 4. **`sttService`** aceita o formato real do áudio (a call de voz e o rádio não mudam).
+5. **Voz da Yui no app (05/12):** `POST /v1/desktop/audio/fala`, a resposta em texto vira WAV pela mesma voz da call.
 
 ## Visão no chat do app
 
@@ -73,6 +74,31 @@ Corpo JSON (até 14 MB): `{ "audio": "<base64 puro, sem prefixo data:>", "format
 
 Auditoria `desktop.audio`: `bytes`, `formato`, `origem`, `chars`, `provedor`, `resultado` (`ok`, `sem-fala`, `indisponivel`, `grande-demais`, `entrada-invalida`, `muitas-requisicoes`). Nunca o texto nem o áudio.
 
+## Rota `POST /v1/desktop/audio/fala` (05/12): a voz da Yui no app
+
+Pedido do dono (Fase 3 do áudio): a resposta da Yui no Yui Desktop pode ser falada, com a **mesma voz da call do Discord** e sem o estalo de "walkie-talkie" no fim. Sem streaming: o áudio da resposta vai pronto, em JSON com base64, como a transcrição.
+
+Mesma autenticação (token de aparelho; só o dono). Fora da lista positiva do acesso público (Funnel): pela porta pública é 404; só pelo Tailscale, igual à transcrição.
+
+Corpo JSON (até 256 KB): `{ "texto": "<a resposta da Yui como apareceu no chat>" }`, de 1 a 40000 caracteres. O texto pode vir com Markdown: quem limpa e corta é o provedor da voz.
+
+| Status | Quando |
+| --- | --- |
+| 200 | `{ "audio": "<base64 do WAV>", "formato": "wav", "segundos": 4.2, "provedor": "OmniRoute (Leda)" }` |
+| 400 `entrada-invalida` | sem `texto`, `texto` que não é string, vazio, acima de 40000 caracteres ou JSON inválido |
+| 413 | corpo acima de 256 KB (código `entrada-invalida`, como o 413 das outras rotas) |
+| 422 `nada-a-falar` | `Não há o que falar nessa resposta.` (só Markdown, emoji ou código; primeira frase sozinha acima de 500 caracteres; texto com cara de chave, token ou senha) |
+| 429 `muitas-requisicoes` | 60 por 10 minutos por aparelho (conta antes de ler o corpo) |
+| 503 `fala-indisponivel` | `A voz não está disponível agora.` (`YUI_TTS_OMNIROUTE` desligada, sem o provedor `omniroute`, cota do Google ou teto diário, falha ou prazo) |
+
+Auditoria `desktop.fala`: `chars`, `bytes`, `segundos`, `provedor`, `resultado` (`ok`, `nada-a-falar`, `indisponivel`, `grande-demais`, `entrada-invalida`, `muitas-requisicoes`) e `motivo`. Nunca o texto nem o áudio.
+
+- **Serviço do núcleo:** `falarTexto(texto, { env, logger })` em `src/core/audio/falarTexto.js`. Reaproveita o provedor da call (`src/services/tts/providers/omniroute.js`) sem passar pelo motor da call: a limpeza do texto (Markdown, emoji, links, blocos de código), o corte em fim de frase até 500 caracteres, o estilo, o modelo e a voz (`YUI_TTS_OMNIROUTE_MODELO`, `_VOZ`, `_ESTILO`), o filtro de segredos, o teto diário e a leitura do WAV com o **corte do manifesto C2PA** que o Gemini cola no fim do áudio. Nada copiado.
+- **Carregado na hora do uso:** o provedor, o leitor de WAV e a configuração da voz entram por `import()` dinâmico; a subida da API continua sem nenhum arquivo da voz. Esses módulos são puros (sem Discord nem pacote do bot) e estão nas exceções de `tests/test-core-import-graph.js`.
+- **Só WAV:** o pedido sai com `response_format: "wav"`. O caminho do MP3 do provedor (ffmpeg) fica fechado no núcleo: o `getFfmpeg` injetado recusa, e uma resposta que não seja WAV vira 503.
+- **Privacidade:** a fala de uma conversa privada pode ir ao TTS em nuvem (decisão do dono de 25/11, a mesma da call). Vai marcada como sensível: nunca entra no cache. O texto e o áudio ficam só na memória; o log leva só números.
+- **Interruptor:** o mesmo da voz pelo OmniRoute (`YUI_TTS_OMNIROUTE`). O interruptor "Resposta por Voz (TTS)" do `/yui-ferramentas` é das calls do Discord e não vale para o app.
+
 ## Serviço de transcrição do núcleo (05/12)
 
 Pedido do dono: entrada de áudio, Fase 1 (núcleo + Discord), sem WebSocket, streaming, fila ou Whisper local, e sem guardar o áudio.
@@ -93,4 +119,4 @@ Pedido do dono: entrada de áudio, Fase 1 (núcleo + Discord), sem WebSocket, st
 
 ## Testes
 
-`npm run test:desktopvisaoaudio` (chat com imagem e rota de áudio, inclusive pelo serviço do núcleo com a Groq falsa), `npm run test:audiorecebido` (`sttService`), `npm run test:transcreveraudio` (o serviço do núcleo, 05/12), `npm run test:discordaudio` (DM do Discord), `npm run test:vision` (inclui `describeImageDataUrls`). A lista de rotas conhecidas de `tests/test-acesso-publico-isolamento.js` marca a rota de áudio como não pública.
+`npm run test:desktopfala` (a voz da Yui no app: serviço do núcleo com o OmniRoute falso, WAV sem o C2PA e a rota), `npm run test:desktopvisaoaudio` (chat com imagem e rota de áudio, inclusive pelo serviço do núcleo com a Groq falsa), `npm run test:audiorecebido` (`sttService`), `npm run test:transcreveraudio` (o serviço do núcleo, 05/12), `npm run test:discordaudio` (DM do Discord), `npm run test:vision` (inclui `describeImageDataUrls`). A lista de rotas conhecidas de `tests/test-acesso-publico-isolamento.js` marca a rota de áudio como não pública.

@@ -60,6 +60,7 @@
     "test:desktopresumo": "node tests/test-desktop-resumo.js",
     "test:desktopmidia": "node tests/test-desktop-midia.js",
     "test:desktopvisaoaudio": "node tests/test-desktop-visao-audio.js",
+    "test:desktopfala": "node tests/test-desktop-fala.js",
     "test:audiorecebido": "node tests/test-audio-recebido.js",
     "test:transcreveraudio": "node tests/test-transcrever-audio.js",
     "test:discordaudio": "node tests/test-discord-audio.js",

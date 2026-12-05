@@ -3,6 +3,7 @@
 //   GET  /v1/desktop/resumo                       GET  /v1/desktop/aprovacoes        POST /v1/desktop/aprovacoes/<id>/recusar
 //   POST /v1/desktop/midia/comentario             (ouvir e assistir junto: uma fala solta sobre a música ou o vídeo do momento; 204 = nada a dizer; src/core/desktop/midia.js)
 //   POST /v1/desktop/audio/transcricao            (transcreve uma gravação ou um arquivo de áudio do app; só pelo Tailscale, fora da lista do Funnel)
+//   POST /v1/desktop/audio/fala                   (a voz da Yui no app: o texto de uma resposta vira WAV pela Leda, o mesmo provedor da call; só pelo Tailscale)
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
 //   GET/PUT/DELETE /v1/desktop/lab/github        (o GitHub só de leitura do laboratório: GET { configurado, repositorios, mapa }, PUT { token?, repositorios, mapa? }; o token nunca volta)
@@ -30,6 +31,7 @@ import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
 import { describeImageDataUrls, visionSettings } from '../../services/vision.js';
 import { transcreverAudio, audioSettings, FORMATOS_DE_AUDIO } from '../audio/transcreverAudio.js';
+import { falarTexto } from '../audio/falarTexto.js';
 import { imagensDaUltimaFala, temParteDeImagem, criarCacheDaVisao, resolverVisao, SEM_TEXTO } from './imagensDoChat.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
 import { somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
@@ -81,6 +83,10 @@ const MAX_CORPO_DO_AUDIO = 14 * 1024 * 1024; // o áudio vai em base64 dentro do
 const AUDIO_LIMITE_MAX = 30; // transcrições por janela, por aparelho
 const AUDIO_JANELA_MS = 10 * 60_000;
 const ORIGENS_DO_AUDIO = ['gravacao', 'arquivo'];
+const MAX_TEXTO_DA_FALA = 40_000; // a resposta inteira pode vir; quem corta (em fim de frase, até 500 caracteres) é o provedor da voz
+const MAX_CORPO_DA_FALA = 256 * 1024;
+const FALA_LIMITE_MAX = 60; // falas por janela, por aparelho (cada uma é uma chamada ao Gemini TTS)
+const FALA_JANELA_MS = 10 * 60_000;
 const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo: curto, ninguém espera por ele
 // "escreve a letra de X num arquivo / na área de trabalho": tarefa das ferramentas do modo agente, não a letra no chat (a fala já sem acento e minúscula)
 const LETRA_COM_ARQUIVO = /\b(?:arquivos?|pastas?|documentos?|planilhas?|txt|docx?|pdf|bloco de notas|area de trabalho)\b/;
@@ -200,6 +206,9 @@ function carregarDeps(deps = {}) {
     // transcrição de áudio do app: (buffer, { formato }) => { ok, texto, provedor, reason }; limite próprio (30 por 10 min por aparelho)
     transcrever: deps.transcrever ?? ((buffer, o) => transcreverAudio(buffer, `audio.${o.formato}`, { env })),
     limiteDeAudio: deps.limiteDeAudio ?? limiteDeAudioPadrao,
+    // fala do app (TTS): (texto) => { ok, wav, segundos, provedor, reason }; limite próprio (60 por 10 min por aparelho)
+    falar: deps.falar ?? ((texto) => falarTexto(texto, { env, logger })),
+    limiteDeFala: deps.limiteDeFala ?? limiteDeFalaPadrao,
     limiteDePrograma: deps.limiteDePrograma ?? limiteDeProgramaPadrao, // (chave, agoraMs, max) => true quando passou (origem programa: 30 por 10 min por aparelho)
     persona: deps.persona ?? undefined,
     cache: deps.cache ?? cacheDasLeituras,
@@ -235,6 +244,7 @@ const cacheDasLeituras = { em: 0, valor: null };
 const limiteDeContinuacaoPadrao = criarLimitador();
 const limiteDeProgramaPadrao = criarLimitador({ max: PROGRAMA_LIMITE_PADRAO, janelaMs: PROGRAMA_JANELA_MS });
 const limiteDeAudioPadrao = criarLimitador({ max: AUDIO_LIMITE_MAX, janelaMs: AUDIO_JANELA_MS });
+const limiteDeFalaPadrao = criarLimitador({ max: FALA_LIMITE_MAX, janelaMs: FALA_JANELA_MS });
 const cacheDaVisaoPadrao = criarCacheDaVisao();
 
 async function lembretesDoDono(d) {
@@ -955,6 +965,44 @@ async function transcricaoDeAudio(ctx, req, res, d) {
   return enviarErro(res, 503, 'transcricao-indisponivel', 'Não consegui transcrever o áudio agora.');
 }
 
+/**
+ * POST /v1/desktop/audio/fala { texto } -> { audio: <base64 do WAV>, formato: "wav", segundos, provedor }.
+ * O texto é a resposta da Yui como apareceu no chat; o provedor da voz limpa o Markdown e corta em fim de frase até 500 caracteres.
+ * 400 entrada-invalida, 422 nada-a-falar (texto sem fala, 1ª frase longa demais ou com cara de segredo), 429 muitas-requisicoes (60 por 10 min por aparelho),
+ * 503 fala-indisponivel (voz do OmniRoute desligada, sem provedor, cota do Google ou falha).
+ * A auditoria (desktop.fala) leva só caracteres, bytes, segundos, provedor e resultado: NUNCA o texto. O áudio não é gravado em lugar nenhum.
+ */
+async function falaDoApp(ctx, req, res, d) {
+  const chave = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
+  if (d.limiteDeFala(chave, d.agora().getTime())) {
+    req.resume?.();
+    auditar('desktop.fala', ctx, { resultado: 'muitas-requisicoes' });
+    return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas falas seguidas. Espere um instante.');
+  }
+  let corpo;
+  try { corpo = await lerCorpo(req, MAX_CORPO_DA_FALA); } catch (err) {
+    auditar('desktop.fala', ctx, { resultado: err?.status === 413 ? 'grande-demais' : 'entrada-invalida' });
+    throw err;
+  }
+  const texto = typeof corpo.texto === 'string' ? corpo.texto : '';
+  if (!texto.trim() || texto.length > MAX_TEXTO_DA_FALA) {
+    auditar('desktop.fala', ctx, { chars: texto.length, resultado: 'entrada-invalida' });
+    throw entradaInvalida(`"texto" precisa ter de 1 a ${MAX_TEXTO_DA_FALA} caracteres.`);
+  }
+  const r = await comPrazo(Promise.resolve().then(() => d.falar(texto)), d.prazoDoChatMs, { ok: false, reason: 'falhou' });
+  if (r?.ok && Buffer.isBuffer(r.wav) && r.wav.length) {
+    auditar('desktop.fala', ctx, { chars: texto.length, bytes: r.wav.length, segundos: r.segundos ?? null, provedor: String(r.provedor ?? 'desconhecido').slice(0, 60), resultado: 'ok' });
+    return enviarJson(res, 200, { audio: r.wav.toString('base64'), formato: 'wav', segundos: r.segundos ?? null, provedor: String(r.provedor ?? 'desconhecido') });
+  }
+  const motivo = String(r?.reason ?? 'falhou').slice(0, 20);
+  if (['vazio', 'longo', 'segredo'].includes(motivo)) {
+    auditar('desktop.fala', ctx, { chars: texto.length, resultado: 'nada-a-falar', motivo });
+    return enviarErro(res, 422, 'nada-a-falar', 'Não há o que falar nessa resposta.');
+  }
+  auditar('desktop.fala', ctx, { chars: texto.length, resultado: 'indisponivel', motivo });
+  return enviarErro(res, 503, 'fala-indisponivel', 'A voz não está disponível agora.');
+}
+
 // ───────────────────────── resumo ─────────────────────────
 
 function versaoCurta(d) {
@@ -1329,6 +1377,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await comentarioDeMidia(ctx, req, res, d);
     } else if (route === 'POST /v1/desktop/audio/transcricao') {
       await transcricaoDeAudio(ctx, req, res, d);
+    } else if (route === 'POST /v1/desktop/audio/fala') {
+      await falaDoApp(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/aprovacoes') {
       await aprovacoes(ctx, res, d);
     } else if (metodo === 'POST' && (m = /^\/v1\/desktop\/aprovacoes\/([0-9a-fA-F-]{6,36})\/recusar$/.exec(caminho))) {

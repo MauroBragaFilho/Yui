@@ -1,0 +1,88 @@
+// Fala do app (TTS do Yui Desktop): o MESMO provedor da voz da call do Discord (a Leda do Gemini TTS pelo OmniRoute,
+// src/services/tts/providers/omniroute.js), sem passar pelo motor da call (fila, sessão de voz, prazos de conversa ao vivo).
+//
+// O que vem do provedor, sem cópia: a limpeza do texto (Markdown, emoji, links, blocos de código), o corte em fim de frase até 500 caracteres,
+// a instrução de estilo e o modelo e a voz de YUI_TTS_OMNIROUTE_MODELO / _VOZ / _ESTILO, o filtro de segredos (texto com cara de chave, token ou
+// senha nunca vai à nuvem), o teto diário e a leitura do WAV com o corte do manifesto C2PA que o Gemini cola no fim (o "walkie-talkie").
+// O provedor, o leitor de WAV e a configuração são módulos PUROS da pasta da voz (sem Discord, sem pacote do bot: ver PURE_EXCEPTIONS em
+// tests/test-core-import-graph.js) e são carregados só na hora do uso: a subida da API continua sem nenhum arquivo da voz.
+//
+// Privacidade: a fala de uma conversa privada pode ir ao TTS em nuvem (decisão do Braga, 25/11/2026: "Aceito nuvem", a mesma da call). A fala vai
+// marcada como sensível: nunca entra no cache e conta na linha "fala sensível enviada ao OmniRoute". O texto e o áudio ficam só na memória; o log e a
+// auditoria levam só números e códigos.
+//
+// Só WAV: o pedido sai com response_format wav e o Gemini responde WAV. O caminho do MP3 do provedor (ffmpeg, que carregaria
+// src/utils/binaries.js e, com ele, pacotes do bot) fica fechado aqui: o getFfmpeg injetado recusa e a fala vira "falhou".
+//
+// Devolve { ok: true, wav, segundos, provedor } ou { ok: false, reason }. Nunca lança.
+// Motivos: desligada (YUI_TTS_OMNIROUTE desligada), vazio (nada a falar), longo (a 1ª frase sozinha passa do limite), segredo, sem-config,
+// limite (cota do Google ou teto diário), falhou.
+
+/** O limite do provedor por fala (a mesma constante do providers/omniroute.js, conferida no teste). */
+export const FALA_MAX_CHARS = 500;
+/** Prazo de uma fala do app: 500 caracteres do Gemini levam bem mais que uma frase da call (o provedor usa 10 s quente e 14 s frio). */
+export const PRAZO_DA_FALA_MS = 40_000;
+
+/** Pontos de troca para os testes: o carregamento dos módulos da voz e o fetch do provedor. */
+export const falaDeps = {
+  carregar: async () => {
+    const [provedor, audio, config] = await Promise.all([
+      import('../../services/tts/providers/omniroute.js'),
+      import('../../services/tts/audio.js'),
+      import('../../services/tts/config.js'),
+    ]);
+    return { createOmnirouteProvider: provedor.createOmnirouteProvider, encodeWav: audio.encodeWav, getTtsConfig: config.getTtsConfig };
+  },
+  fetch: null,
+};
+
+const MOTIVO_POR_CODIGO = {
+  OMNIROUTE_EMPTY: 'vazio',
+  OMNIROUTE_TOO_LONG: 'longo',
+  OMNIROUTE_SECRET: 'segredo',
+  OMNIROUTE_CONFIG: 'sem-config',
+  OMNIROUTE_NOT_CONFIGURED: 'sem-config',
+  OMNIROUTE_ENDPOINT: 'sem-config',
+  OMNIROUTE_RATE: 'limite',
+  OMNIROUTE_TETO: 'limite',
+};
+
+/** O núcleo não roda ffmpeg: resposta que não seja WAV vira OMNIROUTE_FFMPEG ("falhou"), sem carregar src/utils/binaries.js. */
+const semFfmpeg = () => { throw new Error('a fala do app só aceita WAV'); };
+
+let instancia = null; // { env, provedor, encodeWav, ligada }
+
+async function provedorDaFala(env, logger) {
+  if (instancia && instancia.env === env) return instancia;
+  const { createOmnirouteProvider, encodeWav, getTtsConfig } = await falaDeps.carregar();
+  const config = getTtsConfig(env);
+  instancia = {
+    env,
+    encodeWav,
+    ligada: config.omniroute === true,
+    provedor: createOmnirouteProvider({ config, env, logger, fetchImpl: falaDeps.fetch, getFfmpeg: semFfmpeg }),
+  };
+  return instancia;
+}
+
+/** Só para os testes: esquece o provedor criado (o teto diário e o estado "quente" recomeçam). */
+export function esquecerProvedorDaFala() { instancia = null; }
+
+/**
+ * @param {string} texto  a resposta da Yui como apareceu no chat (Markdown incluído: o provedor limpa)
+ * @param {{ env?: object, logger?: object|null }} [opcoes]
+ */
+export async function falarTexto(texto, { env = process.env, logger = null } = {}) {
+  try {
+    if (typeof texto !== 'string' || !texto.trim()) return { ok: false, reason: 'vazio' };
+    const f = await provedorDaFala(env, logger);
+    if (!f.ligada) return { ok: false, reason: 'desligada' };
+    const audio = await f.provedor.synth(texto, { sensitive: true, timeoutMs: PRAZO_DA_FALA_MS });
+    const wav = f.encodeWav(audio);
+    const segundos = audio.pcm.length / (audio.sampleRate * audio.channels * 2);
+    return { ok: true, wav, segundos: Math.round(segundos * 10) / 10, provedor: 'OmniRoute (Leda)' };
+  } catch (err) {
+    const codigo = typeof err?.code === 'string' ? err.code : '';
+    return { ok: false, reason: MOTIVO_POR_CODIGO[codigo] ?? 'falhou' };
+  }
+}

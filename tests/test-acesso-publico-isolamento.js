@@ -786,6 +786,7 @@ const CONHECIDAS = [
   // fora de propósito: guarda, dono, painel, o que não existe e o que ainda vai existir
   { m: 'GET', c: '/v1/desktop/lab/propostas', pub: false }, // laboratório da Yui: só pelo app, fora da lista do Funnel nesta fase
   { m: 'POST', c: '/v1/desktop/audio/transcricao', pub: false }, // transcrição de áudio do app (03/12): só pelo Tailscale por enquanto
+  { m: 'POST', c: '/v1/desktop/audio/fala', pub: false }, // a voz da Yui no app (05/12): só pelo Tailscale, igual à transcrição
   { m: 'POST', c: '/v1/desktop/autorizar', pub: false },
   { m: 'GET', c: '/v1/desktop/autorizacao/' + UUID, pub: false },
   { m: 'GET', c: '/v1/desktop/aparelhos', pub: false },
