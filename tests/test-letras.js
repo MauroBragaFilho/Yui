@@ -18,7 +18,7 @@ Object.assign(process.env, {
   YUI_SEARCH_BUDGET_FILE: path.join(tmp, 'search-budget.json'), YUI_SEARCH_PROVIDERS: 'searxng', SEARXNG_URL: 'http://searx.invalid/', YUI_QUEUE_MAX_PER_USER: '20',
 });
 for (const k of ['GEMINI_API_KEY', 'GEMINI_API_KEYS', 'GROQ_API_KEY', 'GROQ_API_KEYS', 'HF_TOKEN', 'AI_API_KEY', 'AI_BASE_URL', 'LOCAL_LLM_URL', 'YUI_CEREBRO_EXTERNO', 'YUI_PRIVATE_CHANNEL_IDS', 'YUI_IMAGE_PRE_ROUTE', 'YUI_BDS_URL',
-  'YUI_LETRAS', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA']) delete process.env[k];
+  'YUI_LETRAS', 'GENIUS_ACCESS_TOKEN', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA']) delete process.env[k];
 
 const L = await import('../src/core/letras/lrclib.js');
 const { detectarPedidoDeLetra } = await import('../src/core/letras/pedido.js');
@@ -755,6 +755,354 @@ await test('o caso do dono de 04/12 pela fila do Discord: pedido, "e a X?" com a
   const m4 = await falar('e a Faixa de Teste?', { userId: U });
   assert.equal(lrclibDaFila.chamadas.length, 0, 'o seguimento acabou: a fala volta para a conversa');
   assert.ok(!finais(m4).join('\n').includes('Letra: LRCLIB'));
+});
+
+say('9. Genius, a pergunta "qual artista?" e a chave no Desktop (04/12/2026)');
+
+const G = await import('../src/core/letras/genius.js');
+const { escolherOpcao, respostaComoArtista, temArtistaNaBusca } = await import('../src/core/letras/pedido.js');
+const TOKEN_TESTE = 'tokenDeTesteDoGenius_0123456789abcdef';
+const hit = (titulo, artista, views, slug = `${artista} ${titulo}`) => ({
+  type: 'song', result: { title: titulo, primary_artist: { name: artista }, url: `https://genius.com/${slug.replace(/[^A-Za-z0-9]+/g, '-')}-lyrics`, stats: { pageviews: views } },
+});
+/** O Genius falso: guarda as chamadas e responde os hits do cenário (`porBusca(q)` decide pela busca). */
+function geniusFalso({ hits = [], status = 200, falha = null, porBusca = null } = {}) {
+  const chamadas = [];
+  const fetchImpl = async (url, init = {}) => {
+    chamadas.push({ url: String(url), method: init.method, headers: init.headers ?? {} });
+    if (falha === 'rede') throw new TypeError('fetch failed');
+    const lista = porBusca ? porBusca(new URL(String(url)).searchParams.get('q')) : hits;
+    return new Response(JSON.stringify({ meta: { status }, response: { hits: lista } }), { status, headers: { 'content-type': 'application/json' } });
+  };
+  return { fetchImpl, chamadas };
+}
+/** LRCLIB falso que responde uma LISTA pelo texto da busca. */
+function lrclibPor(fn) {
+  const buscas = [];
+  const fetchImpl = async (url) => {
+    const q = new URL(String(url)).searchParams.get('q');
+    buscas.push(q);
+    return new Response(JSON.stringify(fn(q) ?? []), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  return { fetchImpl, buscas };
+}
+const FAIXA_A = item({ id: 11, trackName: 'Faixa de Teste', artistName: 'Banda Teste', albumName: 'Disco A' });
+const FAIXA_B = item({ id: 12, trackName: 'Faixa de Teste', artistName: 'Outra Banda', albumName: 'Disco B', plainLyrics: LETRA_B });
+const FAIXA_C = item({ id: 13, trackName: 'Faixa de Teste (Ao Vivo)', artistName: 'Terceira Banda', albumName: 'Disco C', plainLyrics: LETRA_B });
+const DUAS_BANDAS = (q) => (q === 'Faixa de Teste' ? [FAIXA_A, FAIXA_B, FAIXA_A, FAIXA_B, FAIXA_A, FAIXA_B] : q.startsWith('Outra Banda') ? [FAIXA_A, FAIXA_B] : q.startsWith('Banda Teste') ? [FAIXA_B, FAIXA_A] : []);
+
+await test('cliente do Genius: GET /search?q= com o token SÓ no cabeçalho Authorization; sem token (ou inválido) nem vai à rede; 401, 500, rede e prazo viram motivo, nunca erro', async () => {
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  const f = geniusFalso({ hits: [hit('Faixa de Teste', 'Banda Teste', 900)] });
+  const c = G.criarClienteGenius({ fetchImpl: f.fetchImpl });
+  const r = await c.buscar('Faixa de Teste', { env });
+  assert.deepEqual(r, { ok: true, musicas: [{ titulo: 'Faixa de Teste', artista: 'Banda Teste', url: 'https://genius.com/Banda-Teste-Faixa-de-Teste-lyrics', views: 900 }] });
+  const u = new URL(f.chamadas[0].url);
+  assert.equal(`${u.origin}${u.pathname}`, 'https://api.genius.com/search');
+  assert.equal([...u.searchParams.keys()].join(','), 'q');
+  assert.equal(u.searchParams.get('q'), 'Faixa de Teste');
+  assert.equal(f.chamadas[0].method, 'GET');
+  assert.equal(f.chamadas[0].headers.Authorization, `Bearer ${TOKEN_TESTE}`);
+  assert.ok(!f.chamadas[0].url.includes(TOKEN_TESTE), 'o token nunca vai na URL');
+  assert.ok(!JSON.stringify(r).includes(TOKEN_TESTE));
+  for (const semToken of [{}, { GENIUS_ACCESS_TOKEN: '' }, { GENIUS_ACCESS_TOKEN: 'curto' }, { GENIUS_ACCESS_TOKEN: 'tem espaço no meio do token 123456' }]) {
+    assert.deepEqual(await c.buscar('Outra Faixa', { env: semToken }), { ok: false, motivo: 'sem-chave' });
+    assert.equal(G.geniusLigado(semToken), false);
+  }
+  assert.equal(f.chamadas.length, 1, 'sem token, nada sai da máquina');
+  assert.equal(G.geniusLigado(env), true);
+  const motivo = async (falso) => (await G.criarClienteGenius({ fetchImpl: falso.fetchImpl }).buscar('Faixa Qualquer', { env })).motivo;
+  assert.equal(await motivo(geniusFalso({ status: 401 })), 'chave-recusada');
+  assert.equal(await motivo(geniusFalso({ status: 403 })), 'chave-recusada');
+  assert.equal(await motivo(geniusFalso({ status: 500 })), 'indisponivel');
+  assert.equal(await motivo(geniusFalso({ falha: 'rede' })), 'indisponivel');
+  assert.equal(await motivo(geniusFalso({ hits: [] })), 'nao-achei');
+  const pendurado = G.criarClienteGenius({ fetchImpl: (url, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('abortado')))), prazoMs: 30 });
+  assert.deepEqual(await pendurado.buscar('Faixa Qualquer', { env }), { ok: false, motivo: 'indisponivel' });
+  assert.equal(G.PRAZO_MS, 6000);
+});
+
+await test('cliente do Genius: cache de 24 h só das listas achadas (o "não achei" não fica guardado)', async () => {
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  let agora = 0;
+  const f = geniusFalso({ hits: [hit('Faixa de Teste', 'Banda Teste', 10)] });
+  const c = G.criarClienteGenius({ fetchImpl: f.fetchImpl, agora: () => agora });
+  await c.buscar('Faixa de Teste', { env });
+  await c.buscar('faixa  de   TESTE', { env });
+  assert.equal(f.chamadas.length, 1);
+  agora += G.CACHE_TTL_MS + 1;
+  await c.buscar('Faixa de Teste', { env });
+  assert.equal(f.chamadas.length, 2);
+  const vazio = geniusFalso({ hits: [] });
+  const c2 = G.criarClienteGenius({ fetchImpl: vazio.fetchImpl });
+  await c2.buscar('Nada Aqui', { env });
+  await c2.buscar('Nada Aqui', { env });
+  assert.equal(vazio.chamadas.length, 2);
+});
+
+await test('as músicas do Genius: só "song" com título e artista; as páginas de tradução do próprio Genius ficam de fora; só link https://genius.com', () => {
+  const m = G.musicasDoGenius({ response: { hits: [
+    hit('Faixa de Teste', 'Banda Teste', 50),
+    { type: 'artist', result: { name: 'Banda Teste' } },
+    hit('Faixa de Teste (Tradução em Português)', 'Genius Brasil Traduções', 999),
+    hit('Faixa de Teste (English Translation)', 'Genius English Translations', 999),
+    { type: 'song', result: { title: 'Faixa de Teste', primary_artist: { name: 'Banda Falsa' }, url: 'https://genius.com.golpe.example/x', stats: {} } },
+    { type: 'song', result: { title: '', primary_artist: { name: 'Sem Título' } } },
+  ] } });
+  assert.deepEqual(m.map((x) => x.artista), ['Banda Teste', 'Banda Falsa']);
+  assert.deepEqual([m[1].url, m[1].views], ['', 0], 'link de outro site vira vazio');
+  assert.deepEqual(G.musicasDoGenius(null), []);
+  for (const u of ['http://genius.com/x', 'https://user:senha@genius.com/x', 'https://genius.com:8443/x', 'https://api.genius.com/x', 'javascript:alert(1)', '']) assert.equal(G.linkDoGenius(u), '', u);
+  assert.equal(G.linkDoGenius('https://genius.com/Banda-teste-faixa-lyrics'), 'https://genius.com/Banda-teste-faixa-lyrics');
+});
+
+await test('o que o Genius diz do pedido: um artista ou um bem mais visto (5x) decide; sem vencedor, dúvida com até 5 opções da mais vista para a menos; título e artista em qualquer ordem', () => {
+  const lista = (...hits) => G.musicasDoGenius({ response: { hits } });
+  let l = G.lerPedidoNoGenius(lista(hit('Faixa de Teste', 'Banda Teste', 10), hit('Outra Faixa', 'Outra Banda', 999)), 'Faixa de Teste');
+  assert.deepEqual([l.tipo, l.duvida, l.escolhida.artista], ['titulo', false, 'Banda Teste']);
+  const claro = lista(hit('Faixa de Teste', 'Outra Banda', 100), hit('Faixa de Teste', 'Banda Teste', 500));
+  l = G.lerPedidoNoGenius(claro, 'faixa de teste');
+  assert.deepEqual([l.duvida, l.escolhida.artista], [false, 'Banda Teste']);
+  l = G.lerPedidoNoGenius(lista(hit('Faixa de Teste', 'Outra Banda', 101), hit('Faixa de Teste', 'Banda Teste', 500)), 'Faixa de Teste');
+  assert.deepEqual([l.duvida, l.escolhida, l.opcoes.map((o) => o.artista)], [true, null, ['Banda Teste', 'Outra Banda']], 'menos de 5x: dúvida');
+  const seis = ['Alfa', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot'].map((x, i) => hit('Faixa de Teste', `Banda ${x}`, 100 + i * 10));
+  l = G.lerPedidoNoGenius(lista(...seis, hit('Faixa de Teste', 'BANDA ALFA', 1)), 'Faixa de Teste');
+  assert.equal(l.duvida, true);
+  assert.deepEqual(l.opcoes.map((o) => o.artista), ['Banda Foxtrot', 'Banda Echo', 'Banda Delta', 'Banda Charlie', 'Banda Bravo']);
+  for (const p of ['Faixa de Teste Banda Teste', 'Banda Teste Faixa de Teste', 'Faixa de Teste do Banda Teste', 'Banda Teste - Faixa de Teste']) {
+    l = G.lerPedidoNoGenius(claro, p);
+    assert.deepEqual([l.tipo, l.escolhida?.artista], ['musica', 'Banda Teste'], p);
+  }
+  assert.deepEqual([G.lerPedidoNoGenius(claro, 'faixa de teste outra banda').escolhida?.artista], ['Outra Banda']);
+  assert.deepEqual(G.lerPedidoNoGenius(claro, 'Faixa Desconhecida'), { tipo: 'nenhum' }, 'sem link de palpite');
+  assert.deepEqual(G.lerPedidoNoGenius([], 'Faixa de Teste'), { tipo: 'nenhum' });
+  assert.ok(G.mesmoArtista('BANDA TESTE', 'Banda Teste') && G.mesmoArtista('The Banda Teste', 'Banda Teste') && !G.mesmoArtista('Outra Banda', 'Banda Teste') && !G.mesmoArtista('', ''));
+});
+
+await test('a resposta à pergunta: número, ordinal, nome (inteiro ou parte única) e "a do X"; nada de escolha ambígua, fora da lista ou fora de contexto; artista fora da lista só com cara de nome', () => {
+  const o = [{ artista: 'Banda Teste' }, { artista: 'Outra Banda' }, { artista: 'Grupo Alfa' }];
+  for (const [t, a] of [['2', 'Outra Banda'], ['o 3', 'Grupo Alfa'], ['3º', 'Grupo Alfa'], ['opção 1', 'Banda Teste'], ['a primeira', 'Banda Teste'], ['última', 'Grupo Alfa'],
+    ['a do grupo alfa', 'Grupo Alfa'], ['alfa', 'Grupo Alfa'], ['Outra Banda', 'Outra Banda'], ['pode ser a do Banda Teste', 'Banda Teste'], ['<@999> 2', 'Outra Banda']]) {
+    assert.equal(escolherOpcao(t, o)?.artista, a, t);
+  }
+  for (const t of ['banda', '4', '0', 'nenhuma', 'quinta', '', 'https://genius.com/x', 'a do Grupo Beta', 'linha um\nlinha dois']) assert.equal(escolherOpcao(t, o), null, t);
+  assert.equal(escolherOpcao('2', o, { direct: false }), null);
+  assert.equal(escolherOpcao('2', o, { direct: true, voice: true }), null);
+  assert.equal(escolherOpcao('2', []), null);
+  for (const [t, a] of [['a do Grupo Beta', 'Grupo Beta'], ['O Grupo', 'O Grupo'], ['do Coletivo Teste', 'Coletivo Teste'], ['é a do Banda Nova', 'Banda Nova']]) assert.equal(respostaComoArtista(t), a, t);
+  for (const t of ['nenhum', 'deixa pra lá', 'obrigado!', 'a original', 'kkkkk', 'qual a diferença?', 'uma frase longa demais que não é nome de artista nenhum aqui', 'x']) assert.equal(respostaComoArtista(t), null, t);
+  assert.equal(respostaComoArtista('Grupo Beta', { direct: false }), null);
+  assert.deepEqual(['Faixa de Teste', 'Faixa de Teste do Banda Teste', 'Banda Teste - Faixa de Teste'].map(temArtistaNaBusca), [false, false, true], 'só o separador é certeza ("Garota de Ipanema" tem "de")');
+});
+
+await test('opcoesDeArtista: um por artista, só o título exato e com letra, sem "Various Artists" nem " - Topic", do que mais aparece para o que menos; o cliente vai à rede uma vez e o buscar seguinte usa a mesma lista', async () => {
+  const lista = [
+    FAIXA_B, FAIXA_A, FAIXA_A,
+    item({ trackName: 'Faixa de Teste', artistName: 'Banda Teste - Topic' }),
+    item({ trackName: 'Faixa de Teste', artistName: 'Various Artists' }),
+    item({ trackName: 'Faixa de Teste Remix Estendido', artistName: 'Grupo Alfa' }),
+    item({ trackName: 'Faixa de Teste', artistName: 'Grupo Sem Letra', plainLyrics: '', syncedLyrics: '' }),
+    item({ trackName: 'Faixa de Teste', artistName: 'Grupo Instrumental', instrumental: true, plainLyrics: '', syncedLyrics: '' }),
+    FAIXA_C,
+  ];
+  assert.deepEqual(L.opcoesDeArtista(lista, 'Faixa de Teste').map((x) => [x.artista, x.n]), [['Banda Teste', 3], ['Outra Banda', 1], ['Terceira Banda', 1]]);
+  assert.deepEqual(L.opcoesDeArtista(lista, 'Banda Teste - Faixa de Teste'), [], 'com o artista no pedido não há o que perguntar');
+  const f = lrclibPor(() => lista);
+  const c = L.criarClienteLrclib({ fetchImpl: f.fetchImpl });
+  assert.equal((await c.opcoes('Faixa de Teste')).ok, true);
+  assert.equal((await c.buscar('Faixa de Teste')).ok, true);
+  assert.equal(f.buscas.length, 1);
+  assert.deepEqual(await L.criarClienteLrclib({ fetchImpl: lrclibFalso({ status: 500 }).fetchImpl }).opcoes('Faixa de Teste'), { ok: false, motivo: 'indisponivel' });
+});
+
+await test('sem o Genius: o título de mais de um artista (2 ou mais versões cada, nenhum dominante) vira a pergunta; "2", "a segunda" e o nome escolhem; a letra vem do LRCLIB', async () => {
+  SV.esquecerSeguimentos();
+  const f = lrclibPor(DUAS_BANDAS);
+  const pedir = (texto) => SV.resolverPedidoDeLetra({ texto, env: {}, conversa: 'discord:321:dm' }, { fetchImpl: f.fetchImpl, agora: () => 5_000_000 });
+  const p = await pedir('me manda a letra de Faixa de Teste');
+  assert.deepEqual([p.handled, p.tipo, p.via, p.chars], [true, 'pergunta', 'pedido', 0]);
+  assert.equal(p.texto, 'Achei "Faixa de Teste" de mais de um artista. Qual você quer?\n1. Banda Teste\n2. Outra Banda\nMe responde com o número ou o nome do artista. Se não for nenhum desses, manda "Artista - Música".');
+  assert.deepEqual(f.buscas, ['Faixa de Teste'], 'uma ida ao LRCLIB para a pergunta');
+  const r = await pedir('2');
+  assert.deepEqual([r.tipo, r.via], ['letra', 'escolha']);
+  assert.ok(r.texto.startsWith('**Outra Banda — Faixa de Teste**') && r.texto.includes('verso um da outra letra inventada'));
+  assert.equal(f.buscas.at(-1), 'Outra Banda - Faixa de Teste');
+  assert.equal((await pedir('2')).handled, false, 'a pergunta vale uma vez');
+  for (const [resposta, artista] of [['a segunda', 'Outra Banda'], ['o 1', 'Banda Teste'], ['a do Outra Banda', 'Outra Banda'], ['banda teste', 'Banda Teste'], ['última', 'Outra Banda']]) {
+    assert.equal((await pedir('letra de Faixa de Teste')).tipo, 'pergunta');
+    const e = await pedir(resposta);
+    assert.deepEqual([e.tipo, e.via], ['letra', 'escolha'], resposta);
+    assert.ok(e.texto.startsWith(`**${artista} — Faixa de Teste**`), resposta);
+  }
+});
+
+await test('sem o Genius e sem dúvida clara não há pergunta (um domina com 3+ versões e 3x o segundo; ou menos de 2 artistas com 3+ versões); sem conversa ou com o artista no pedido, a Yui nunca pergunta', async () => {
+  SV.esquecerSeguimentos();
+  const caso = async (lista, conversa = 'app:77') => {
+    const f = lrclibPor((q) => (q === 'Faixa de Teste' ? lista : q === 'Banda Teste - Faixa de Teste' ? [FAIXA_A] : []));
+    const r = await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env: {}, conversa }, { fetchImpl: f.fetchImpl });
+    return [r.tipo, f.buscas];
+  };
+  const vezes = (x, n) => Array.from({ length: n }, () => x);
+  assert.deepEqual(await caso([...vezes(FAIXA_A, 6), ...vezes(FAIXA_B, 2)]), ['letra', ['Faixa de Teste', 'Banda Teste - Faixa de Teste']], '6 contra 2: domina');
+  assert.deepEqual(await caso([FAIXA_B, ...vezes(FAIXA_A, 3)]), ['letra', ['Faixa de Teste', 'Banda Teste - Faixa de Teste']], '3 contra 1: domina');
+  assert.deepEqual(await caso([...vezes(FAIXA_A, 3), ...vezes(FAIXA_B, 2)]), ['letra', ['Faixa de Teste']], '3 contra 2: nem domina nem há 2 com 3+ versões: a busca de sempre, com a mesma lista (sem 2ª ida)');
+  assert.deepEqual(await caso([FAIXA_A, FAIXA_B, FAIXA_A, FAIXA_B]), ['letra', ['Faixa de Teste']], '2 versões cada (covers): a busca de sempre');
+  assert.deepEqual(await caso([FAIXA_A, FAIXA_B]), ['letra', ['Faixa de Teste']], 'uma versão cada: a busca de sempre');
+  assert.deepEqual(await caso([...vezes(FAIXA_A, 3), ...vezes(FAIXA_B, 3)], null), ['letra', ['Faixa de Teste']], 'sem conversa não há para onde a resposta voltar');
+  const f = lrclibPor(DUAS_BANDAS);
+  const r = await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste do Banda Teste', env: {}, conversa: 'app:78' }, { fetchImpl: f.fetchImpl });
+  assert.ok(r.texto.startsWith('**Banda Teste — Faixa de Teste**'), 'com o artista no pedido: nada de pergunta');
+  assert.deepEqual(f.buscas, ['Faixa de Teste do Banda Teste', 'Banda Teste - Faixa de Teste'], 'a lista das opções serve de 1ª busca; a 2ª é a com o artista na frente');
+  const g = lrclibPor(DUAS_BANDAS);
+  await SV.resolverPedidoDeLetra({ texto: 'letra de Banda Teste - Faixa de Teste', env: {}, conversa: 'app:79' }, { fetchImpl: g.fetchImpl });
+  assert.deepEqual(g.buscas, ['Banda Teste - Faixa de Teste'], 'com o separador: uma busca só');
+});
+
+await test('a resposta fora da lista ("a do Terceira Banda") busca "Artista - Música"; outra fala, um pedido novo, 10 min ou contexto errado encerram a pergunta', async () => {
+  SV.esquecerSeguimentos();
+  let agora = 9_000_000;
+  const f = lrclibPor((q) => (q === 'Faixa de Teste' ? [FAIXA_A, FAIXA_B, FAIXA_A, FAIXA_B, FAIXA_A, FAIXA_B] : [FAIXA_C, FAIXA_A]));
+  const pedir = (texto, contexto = { direct: true }) => SV.resolverPedidoDeLetra({ texto, env: {}, conversa: 'app:42', contexto }, { fetchImpl: f.fetchImpl, agora: () => agora });
+  assert.equal((await pedir('letra de Faixa de Teste')).tipo, 'pergunta');
+  const fora = await pedir('a do Terceira Banda');
+  assert.deepEqual([fora.tipo, fora.via], ['letra', 'escolha']);
+  assert.equal(f.buscas.at(-1), 'Terceira Banda - Faixa de Teste');
+  await pedir('letra de Faixa de Teste');
+  assert.equal((await pedir('obrigado!')).handled, false);
+  assert.equal((await pedir('2')).handled, false, 'a conversa no meio encerrou a pergunta');
+  await pedir('letra de Faixa de Teste');
+  const novo = await pedir('letra de Terceira Banda - Faixa de Teste');
+  assert.deepEqual([novo.tipo, novo.via], ['letra', 'pedido'], 'um pedido novo com "letra" vence a pergunta');
+  await pedir('letra de Faixa de Teste');
+  agora += SV.PERGUNTA_MS + 1;
+  assert.equal((await pedir('1')).handled, false, 'passou de 10 min');
+  await pedir('letra de Faixa de Teste');
+  assert.equal((await pedir('1', { direct: false })).handled, false, 'fala que não é com a Yui não responde');
+  assert.equal((await pedir('1')).handled, false, '...e encerra a pergunta');
+});
+
+await test('com o Genius: o título de mais de um artista vira a pergunta na ordem do Genius (mais visto primeiro); um bem mais visto decide sozinho; título e artista corrigem a busca', async () => {
+  SV.esquecerSeguimentos();
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  const lr = lrclibPor(DUAS_BANDAS);
+  const gen = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 200), hit('Faixa de Teste', 'Outra Banda', 300)] });
+  const pedir = (texto) => SV.resolverPedidoDeLetra({ texto, env, conversa: 'discord:654:dm' }, { fetchImpl: lr.fetchImpl, geniusFetch: gen.fetchImpl });
+  const p = await pedir('qual a letra de Faixa de Teste?');
+  assert.equal(p.tipo, 'pergunta');
+  assert.match(p.texto, /\n1\. Outra Banda\n2\. Banda Teste\n/);
+  assert.deepEqual(lr.buscas, [], 'a pergunta pelo Genius nem vai ao LRCLIB');
+  assert.equal(new URL(gen.chamadas[0].url).searchParams.get('q'), 'Faixa de Teste');
+  const r = await pedir('Banda Teste');
+  assert.deepEqual([r.tipo, r.via], ['letra', 'escolha']);
+  assert.ok(r.texto.startsWith('**Banda Teste — Faixa de Teste**'));
+  assert.deepEqual(lr.buscas, ['Banda Teste - Faixa de Teste']);
+  const claro = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 100), hit('Faixa de Teste', 'Outra Banda', 500)] });
+  const lr2 = lrclibPor(DUAS_BANDAS);
+  const d = await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env, conversa: 'discord:655:dm' }, { fetchImpl: lr2.fetchImpl, geniusFetch: claro.fetchImpl });
+  assert.ok(d.texto.startsWith('**Outra Banda — Faixa de Teste**'));
+  assert.deepEqual(lr2.buscas, ['Outra Banda - Faixa de Teste'], '5x as visitas: sem pergunta');
+  const lr3 = lrclibPor((q) => (q === 'Outra Banda - Faixa de Teste' ? [FAIXA_B] : []));
+  const m = await SV.resolverPedidoDeLetra({ texto: 'letra de faixa de teste outra banda', env }, { fetchImpl: lr3.fetchImpl, geniusFetch: claro.fetchImpl });
+  assert.equal(m.tipo, 'letra');
+  assert.deepEqual(lr3.buscas, ['Outra Banda - Faixa de Teste'], 'os nomes do Genius vão para o LRCLIB');
+  const semConversa = await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env }, { fetchImpl: lrclibPor(DUAS_BANDAS).fetchImpl, geniusFetch: gen.fetchImpl });
+  assert.ok(semConversa.texto.startsWith('**Outra Banda — Faixa de Teste**'), 'sem conversa: o mais visto, sem pergunta');
+  assert.ok(![p, r, d, m, semConversa].some((x) => JSON.stringify(x).includes(TOKEN_TESTE)));
+});
+
+await test('com o Genius: o LRCLIB sem a letra vira o link da página do Genius (só com a música identificada); sem certeza, o "não achei" de sempre; Genius fora do ar não atrapalha', async () => {
+  SV.esquecerSeguimentos();
+  const env = { GENIUS_ACCESS_TOKEN: TOKEN_TESTE };
+  const nada = lrclibPor(() => []);
+  const gen = geniusFalso({ porBusca: () => [hit('Faixa de Teste', 'Banda Teste', 100)] });
+  const r = await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env, conversa: 'discord:700:dm' }, { fetchImpl: nada.fetchImpl, geniusFetch: gen.fetchImpl });
+  assert.deepEqual([r.handled, r.tipo, r.chars], [true, 'link', 0]);
+  assert.equal(r.texto, 'Não achei a letra no LRCLIB, mas ela está no Genius: <https://genius.com/Banda-Teste-Faixa-de-Teste-lyrics>');
+  const app = await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env, markdown: false }, { fetchImpl: nada.fetchImpl, geniusFetch: gen.fetchImpl });
+  assert.equal(app.texto, 'Não achei a letra no LRCLIB, mas ela está no Genius: https://genius.com/Banda-Teste-Faixa-de-Teste-lyrics');
+  const outro = geniusFalso({ porBusca: () => [hit('Outra Faixa Qualquer', 'Banda Teste', 100)] });
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env }, { fetchImpl: nada.fetchImpl, geniusFetch: outro.fetchImpl })).tipo, 'nao-achei', 'sem certeza, sem link');
+  const soOutro = lrclibPor((q) => (q === 'Faixa de Teste' ? [FAIXA_B] : []));
+  const x = await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env }, { fetchImpl: soOutro.fetchImpl, geniusFetch: gen.fetchImpl });
+  assert.equal(x.tipo, 'link', 'o LRCLIB só tem a de OUTRO artista: o link, nunca a letra do outro');
+  assert.ok(!x.texto.includes('verso um'));
+  const mesmo = lrclibPor((q) => (q === 'Faixa de Teste' ? [item({ trackName: 'Faixa de Teste', artistName: 'BANDA TESTE', albumName: 'Disco A' })] : []));
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'letra de Faixa de Teste', env }, { fetchImpl: mesmo.fetchImpl, geniusFetch: gen.fetchImpl })).tipo, 'letra', 'o mesmo artista escrito de outro jeito vale');
+  for (const g of [geniusFalso({ status: 401 }), geniusFalso({ status: 500 }), geniusFalso({ falha: 'rede' })]) {
+    const y = await SV.resolverPedidoDeLetra({ texto: 'letra de Banda Teste - Faixa de Teste', env }, { fetchImpl: lrclibPor(() => [FAIXA_A]).fetchImpl, geniusFetch: g.fetchImpl });
+    assert.equal(y.tipo, 'letra');
+  }
+});
+
+await test('Discord: a pergunta e o link ficam no canal do servidor (não são a letra); a resposta traz a letra pela DM; a auditoria leva "pergunta" e a via "escolha", sem nomes', async () => {
+  SV.esquecerSeguimentos();
+  const regs = [];
+  const dms = [];
+  const f = lrclibPor(DUAS_BANDAS);
+  const base = { direct: true, guildId: '808080808080808080', author: null, ctx: { userId: '565656565656565656', role: 'MEMBER', platform: 'discord' } };
+  const deps = { fetchImpl: f.fetchImpl, audit: (evento, ctx, dados) => regs.push({ evento, dados }), dm: async (t) => { dms.push(t); return true; } };
+  const q = await rotearLetraDoDiscord({ ...base, text: 'letra de Faixa de Teste' }, deps);
+  assert.deepEqual([q.handled, q.tipo, q.entrega], [true, 'pergunta', 'canal']);
+  assert.ok(q.text.includes('1. Banda Teste') && q.text.includes('2. Outra Banda'));
+  assert.equal(dms.length, 0);
+  const e = await rotearLetraDoDiscord({ ...base, text: '2' }, deps);
+  assert.deepEqual([e.tipo, e.entrega, e.via, e.text], ['letra', 'dm', 'escolha', SV.TEXTO_DM_ENVIADA]);
+  assert.ok(dms[0].includes('verso um da outra letra inventada'));
+  assert.deepEqual(regs.map((x) => [x.evento, x.dados.resultado, x.dados.via ?? null]), [['letra.pedido', 'pergunta', null], ['letra.pedido', 'letra', 'escolha']]);
+  assert.ok(!JSON.stringify(regs).includes('Banda') && !JSON.stringify(regs).includes('Faixa'), 'nem artista nem música na auditoria');
+  const l = await rotearLetraDoDiscord({ ...base, text: 'letra de Faixa Sem Letra' },
+    { ...deps, fetchImpl: lrclibPor(() => []).fetchImpl, env: { GENIUS_ACCESS_TOKEN: TOKEN_TESTE }, geniusFetch: geniusFalso({ hits: [hit('Faixa Sem Letra', 'Banda Teste', 10)] }).fetchImpl });
+  assert.deepEqual([l.tipo, l.entrega], ['link', 'canal']);
+  assert.ok(l.text.includes('<https://genius.com/'));
+  assert.equal(dms.length, 1);
+});
+
+await test('app: a pergunta e a escolha funcionam do mesmo jeito (texto simples)', async () => {
+  SV.esquecerSeguimentos();
+  const f = lrclibPor(DUAS_BANDAS);
+  const ctx = { userId: DONO, role: 'OWNER', memoryScope: 'personal', platform: 'api' };
+  const p = await preRotaDeLetra({ ctx, message: 'qual a letra de Faixa de Teste?' }, { fetchImpl: f.fetchImpl, audit: auditar });
+  assert.equal(p.kind, 'letra.pergunta');
+  assert.ok(p.reply.includes('\n2. Outra Banda\n'));
+  const r = await preRotaDeLetra({ ctx, message: 'a segunda' }, { fetchImpl: f.fetchImpl, audit: auditar });
+  assert.equal(r.kind, 'letra.letra');
+  assert.ok(r.reply.startsWith('Outra Banda — Faixa de Teste'));
+  assert.equal(auditorias.at(-1).dados.via, 'escolha');
+});
+
+await test('a chave do Genius no catálogo do painel (Desktop > Administração > Configuração > Chaves): segredo, sem reiniciar; o token só no cabeçalho e nunca em log', async () => {
+  const { CATALOGO, validarValor } = await import('../src/core/painelConfig.js');
+  const c = CATALOGO.find((i) => i.chave === 'GENIUS_ACCESS_TOKEN');
+  assert.ok(c);
+  assert.deepEqual([c.tipo, c.secreto, c.grupo, c.reinicio], ['segredo', true, 'Chaves', false]);
+  assert.match(c.descricao, /genius\.com\/api-clients/);
+  assert.equal(validarValor(c, TOKEN_TESTE), TOKEN_TESTE);
+  const fonte = (f) => fs.readFileSync(path.resolve(import.meta.dirname, '..', f), 'utf8');
+  const genius = fonte('src/core/letras/genius.js');
+  assert.ok(!/logger\.|console\./.test(genius), 'nada de log no cliente do Genius');
+  assert.equal((genius.match(/Bearer \$\{token\}/g) ?? []).length, 1, 'o token só no cabeçalho Authorization');
+  assert.ok(!/GENIUS_ACCESS_TOKEN/.test(fonte('src/core/letras/servico.js').replace(/^\s*\/\/.*$/gm, '')), 'só o genius.js lê o token');
+});
+
+await test('pela fila do Discord: no servidor, a pergunta aparece no canal e o "2" manda a letra na DM', async () => {
+  SV.esquecerSeguimentos();
+  const U = '434343434343434343';
+  const GUILD = '909090909090909090';
+  lrclibDaFila.estado.resultados = [FAIXA_A, FAIXA_B, FAIXA_A, FAIXA_B, FAIXA_A, FAIXA_B];
+  const m1 = await falar('me manda a letra de Faixa de Teste', { userId: U, guildId: GUILD });
+  const t1 = finais(m1).join('\n');
+  assert.ok(t1.includes('Qual você quer?') && t1.includes('2. Outra Banda'), t1.slice(0, 200));
+  assert.equal(m1.dms.length, 0);
+  const m2 = await falar('2', { userId: U, guildId: GUILD });
+  assert.ok(finais(m2).join('\n').includes(SV.TEXTO_DM_ENVIADA), finais(m2).join('\n').slice(0, 200));
+  assert.ok(m2.dms.map(textoDe).join('\n').includes('verso um da outra letra inventada'));
+  // o dono na DM (o caminho com mais portas antes da de letras: listas, lembretes, Desktop): a pergunta e a escolha chegam do mesmo jeito
+  const d1 = await falar('me manda a letra de Faixa de Teste', { userId: DONO });
+  assert.ok(finais(d1).join('\n').includes('2. Outra Banda'), finais(d1).join('\n').slice(0, 200));
+  const d2 = await falar('a segunda', { userId: DONO });
+  const td2 = finais(d2).join('\n');
+  assert.ok(td2.includes('**Outra Banda — Faixa de Teste**') && td2.includes('verso um da outra letra inventada'), td2.slice(0, 200));
 });
 
 say(`\n${passed} testes OK`);

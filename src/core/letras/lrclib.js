@@ -90,6 +90,35 @@ export function escolherMelhor(resultados, pedido) {
   return melhor.r;
 }
 
+// "Various Artists" e afins não são um artista para oferecer na pergunta
+const SEM_ARTISTA = new Set(['various artists', 'various', 'varios artistas', 'unknown artist', 'unknown', 'desconhecido']);
+const semTopic = (s) => String(s ?? '').replace(/\s+-\s+topic\s*$/i, '');
+const chaveDoArtista = (s) => uteis(tokens(semTopic(s))).join(' ');
+
+/**
+ * Os ARTISTAS que têm uma música com EXATAMENTE este título (e com letra), para quando o pedido é só o título ("True Faith"): a base da pergunta "qual artista?".
+ * Um por artista (sem acento, "&" e "e", e o " - Topic" do YouTube contam como o mesmo nome), do que mais aparece no LRCLIB para o que menos aparece (empate: a
+ * ordem do LRCLIB). Lista vazia quando o pedido traz mais que o título (o artista, por exemplo) ou nada bate.
+ * @returns {Array<{ artista: string, titulo: string, n: number, i: number }>}
+ */
+export function opcoesDeArtista(resultados, pedido) {
+  const q = uteis(tokens(pedido));
+  if (!q.length) return [];
+  const lista = (Array.isArray(resultados) ? resultados : []).filter((r) => r && typeof r === 'object').slice(0, MAX_RESULTADOS);
+  const grupos = new Map();
+  lista.forEach((r, i) => {
+    if (!temLetra(r) || r.instrumental === true) return;
+    const t = uteis(tokensDoTitulo(r.trackName ?? r.name));
+    if (t.length !== q.length || !q.every((x) => t.includes(x))) return; // o mesmo título, nem mais nem menos
+    const k = chaveDoArtista(r.artistName);
+    if (!k || SEM_ARTISTA.has(k)) return;
+    const g = grupos.get(k) ?? { artista: umaLinha(semTopic(r.artistName), 120), titulo: umaLinha(r.trackName ?? r.name, 160), n: 0, i };
+    g.n += 1;
+    grupos.set(k, g);
+  });
+  return [...grupos.values()].sort((a, b) => b.n - a.n || a.i - b.i);
+}
+
 const limpar = (s, max) => String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === '\n' ? '\n' : ' ')).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 const umaLinha = (s, max) => String(s ?? '').replace(/[\p{Cc}\p{Cf}`*_~|<>@]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -138,6 +167,24 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
     }
   }
 
+  /** A melhor música da lista do LRCLIB como resposta de `buscar`, guardada no cache (a letra, ou o "não achei"). */
+  function concluir(chave, q, dados) {
+    const melhor = escolherMelhor(dados, q);
+    if (!melhor) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
+    const instrumental = melhor.instrumental === true;
+    const valor = {
+      ok: true,
+      artista: umaLinha(melhor.artistName, 120),
+      musica: umaLinha(melhor.trackName ?? melhor.name, 160),
+      album: umaLinha(melhor.albumName, 160),
+      letra: instrumental ? '' : letraEmTexto(melhor),
+      instrumental,
+    };
+    if (!valor.instrumental && !valor.letra) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
+    guardar(achadas, chave, { em: agora(), valor }, cacheMax);
+    return { ...valor };
+  }
+
   return {
     /**
      * Busca a letra de UMA música pelo texto livre do pedido ("Finch - Letter's to You", "Letters to You").
@@ -157,20 +204,23 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
 
       const r = await pedir(q);
       if (r.estado !== 'ok') return { ok: false, motivo: 'indisponivel' };
-      const melhor = escolherMelhor(r.dados, q);
-      if (!melhor) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
-      const instrumental = melhor.instrumental === true;
-      const valor = {
-        ok: true,
-        artista: umaLinha(melhor.artistName, 120),
-        musica: umaLinha(melhor.trackName ?? melhor.name, 160),
-        album: umaLinha(melhor.albumName, 160),
-        letra: instrumental ? '' : letraEmTexto(melhor),
-        instrumental,
-      };
-      if (!valor.instrumental && !valor.letra) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
-      guardar(achadas, chave, { em: agora(), valor }, cacheMax);
-      return { ...valor };
+      return concluir(chave, q, r.dados);
+    },
+    /**
+     * Os artistas que têm este título (`opcoesDeArtista`), para decidir se a Yui pergunta "qual artista?". Sempre vai à rede, uma vez: a mesma lista já
+     * fica no cache como a resposta de `buscar(texto)` (o "sem dúvida, busca normal" seguinte não pede de novo).
+     * @returns {Promise<{ ok: true, opcoes: Array<{ artista: string, titulo: string, n: number, i: number }> } | { ok: false, motivo: 'nao-achei'|'indisponivel' }>}
+     */
+    async opcoes(texto) {
+      const q = String(texto ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, BUSCA_MAX_CHARS);
+      const chave = chaveDe(q);
+      if (!chave) return { ok: false, motivo: 'nao-achei' };
+      const r = await pedir(q);
+      if (r.estado !== 'ok') return { ok: false, motivo: 'indisponivel' };
+      achadas.delete(chave);
+      naoAchadas.delete(chave);
+      concluir(chave, q, r.dados);
+      return { ok: true, opcoes: opcoesDeArtista(r.dados, q) };
     },
     /** A letra que já está no cache (ou null), SEM ir à rede: para quem só quer usar a letra se ela já foi buscada. */
     doCache(texto) {

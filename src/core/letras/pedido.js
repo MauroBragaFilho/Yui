@@ -181,6 +181,86 @@ export function detectarSeguimentoDeLetra(text, ctx = {}) {
   return { letra: true, busca, motivo: 'seguimento' };
 }
 
+export const RESPOSTA_MAX_CHARS = 80;
+const ORDINAIS = Object.freeze({ primeira: 1, primeiro: 1, segunda: 2, segundo: 2, terceira: 3, terceiro: 3, quarta: 4, quarto: 4, quinta: 5, quinto: 5, ultima: -1, ultimo: -1 });
+// palavras que não escolhem nada na resposta ("a do New Order", "o 2", "pode ser a segunda", "opção 3")
+const ENCHIMENTO = new Set(`
+  a o as os e da do de das dos no na num numa numero n opcao essa esse pode ser quero queria prefiro manda me mostra
+  letra musica cancao versao por favor pf pfv yui ok entao isso eh vai dele dela
+`.split(/\s+/).filter(Boolean));
+const palavrasDe = (t) => fold(t).split(/[^a-z0-9]+/).filter(Boolean);
+
+// os mesmos sinais de `detectarPedidoDeLetra`: só fala DIRETA à Yui, em texto
+const contextoValido = ({ voice = false, direct = false, radioMode = false, disableTools = false, thirdPartyPrompt = false, hasAttachment = false } = {}) =>
+  direct && !voice && !radioMode && !disableTools && !thirdPartyPrompt && !hasAttachment;
+const limparResposta = (texto) => {
+  if (typeof texto !== 'string' || /\n/.test(texto.trim())) return '';
+  const clean = texto.replace(/<@[!&]?\d+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return !clean || clean.length > RESPOSTA_MAX_CHARS || /https?:\/\//i.test(clean) ? '' : clean;
+};
+
+/**
+ * A resposta à pergunta "qual artista?" ("2", "o 2", "a segunda", "New Order", "a do New Order"). Devolve a opção escolhida ou null (a resposta não escolhe
+ * nenhuma, ou cabe em mais de uma). Um pedido de letra novo ("letra de Blue Monday do New Order") NUNCA é resposta: quem chama confere antes.
+ * @param {string} texto  SÓ a fala do próprio autor
+ * @param {Array<{ artista: string }>} opcoes
+ * @param {object} [ctx]  os mesmos sinais de `detectarPedidoDeLetra`
+ */
+export function escolherOpcao(texto, opcoes, ctx = { direct: true }) {
+  if (!Array.isArray(opcoes) || !opcoes.length || !contextoValido(ctx)) return null;
+  const clean = limparResposta(texto);
+  if (!clean) return null;
+  const uteisDaResposta = palavrasDe(clean).filter((p) => !ENCHIMENTO.has(p));
+  if (!uteisDaResposta.length) return null;
+  if (uteisDaResposta.length === 1) {
+    const p = uteisDaResposta[0];
+    const num = /^(\d{1,2})(?:o|a)?$/.exec(p);
+    if (num) { const n = Number(num[1]); return n >= 1 && n <= opcoes.length ? opcoes[n - 1] : null; }
+    if (Object.hasOwn(ORDINAIS, p)) { const n = ORDINAIS[p]; return n === -1 ? opcoes.at(-1) : (n <= opcoes.length ? opcoes[n - 1] : null); }
+  }
+  // o nome do artista: as palavras da resposta estão no nome de UMA opção, ou o nome inteiro está na resposta (que não pode ser muito maior que ele)
+  const achadas = opcoes.filter((o) => {
+    const a = palavrasDe(o?.artista).filter((p) => !ENCHIMENTO.has(p));
+    if (!a.length) return false;
+    return uteisDaResposta.every((p) => a.includes(p)) || (a.every((p) => uteisDaResposta.includes(p)) && uteisDaResposta.length <= a.length + 2);
+  });
+  return achadas.length === 1 ? achadas[0] : null;
+}
+
+// a resposta que é conversa, não um artista ("nenhum", "deixa pra lá", "obrigado", "a original")
+const NAO_E_ARTISTA = new Set(`
+  nenhum nenhuma nada deixa esquece esquecer cancela cancelar para pare nao sim obrigado obrigada valeu vlw ok okay beleza blz tanto faz qualquer
+  sei original originais outra outro outras outros todas todos ambas ambos tudo isso essa esse aquela aquele qual quais que quem como onde quando porque
+  oi ola opa eai eae yui hmm hum ah ahn uai nossa pera espera
+`.split(/\s+/).filter(Boolean));
+
+/**
+ * A resposta à pergunta "qual artista?" que traz um artista FORA da lista ("Chitãozinho e Xororó", "a do Johnny Cash"): o nome, para buscar
+ * "Artista - Música" com o título da pergunta. null para conversa ("nenhum", "deixa pra lá", "obrigado"), pergunta, risada, frase longa ou link.
+ * @param {string} texto  SÓ a fala do próprio autor
+ * @param {object} [ctx]  os mesmos sinais de `detectarPedidoDeLetra`
+ * @returns {string|null}
+ */
+export function respostaComoArtista(texto, ctx = { direct: true }) {
+  if (!contextoValido(ctx)) return null;
+  const clean = limparResposta(texto);
+  if (!clean || /[?]/.test(clean)) return null;
+  // "a do", "o do", "é a do", "da", "do": a ligação antes do nome sai ("O Rappa" fica como está)
+  const nome = clean.replace(/^(?:(?:e|é|eh)\s+)?(?:(?:(?:a|o)\s+)?(?:da|do|de|dos|das)\s+)?/i, '').replace(/[\s"'“”‘’«»,;:.!…-]+$/g, '').replace(/^["'“”‘’«»]+/, '').trim();
+  const palavras = palavrasDe(nome);
+  if (nome.length < 2 || nome.length > 60 || palavras.length > 6 || (fold(nome).match(/[a-z0-9]/g) ?? []).length < 2) return null;
+  if (palavras.some((p) => NAO_E_ARTISTA.has(p)) || RISADA.test(palavras.join(''))) return null;
+  return nome;
+}
+
+/**
+ * A busca já traz o artista com certeza ("Artista - Música")? Então não há "qual artista?" a perguntar. "Música do Artista" NÃO conta: "Garota de Ipanema"
+ * também tem o "de"; nesse caso quem decide é a lista do LRCLIB (só o título exato vira opção).
+ */
+export function temArtistaNaBusca(busca) {
+  return SEPARADOR.test(String(busca ?? '').replace(/\s+/g, ' ').trim());
+}
+
 /**
  * "Música do Artista" que o LRCLIB não achou ("letter to you do finch"): a mesma busca com o artista na frente ("finch - letter to you"). O LRCLIB
  * não sabe que o "do" é ligação e o trata como parte do artista. Vira no ÚLTIMO "do/da/de" ("Garota de Ipanema do Tom Jobim"). null quando não há o que virar.

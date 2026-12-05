@@ -7,25 +7,52 @@
 // Seguimento (04/12/2026): cada conversa (a chave que a porta passa em `conversa`) guarda SÓ a hora do último pedido de letra, em memória. Até
 // SEGUIMENTO_MS depois dele, "e a X?" e "Artista - Música" também são pedido de letra; qualquer outra fala direta encerra o seguimento.
 // "Não achei" de "Música do Artista": uma 2ª busca com o artista na frente (pedido.js, `buscaAlternativa`).
+//
+// Genius e a pergunta "qual artista?" (04/12/2026, pedido do Braga):
+//  - com o token do Genius (GENIUS_ACCESS_TOKEN, genius.js), o pedido vai antes ao Genius. Só o título ("True Faith"): um artista, ou um bem mais visto
+//    que os outros, decide; sem vencedor, a Yui PERGUNTA qual artista (até 5 opções). Título e artista: o Genius corrige os nomes antes do LRCLIB;
+//  - sem o token, a pergunta sai do próprio LRCLIB, mais contida (a lista dele é ruidosa): só artistas com OPCAO_MIN_VERSOES versões do título ou mais,
+//    e só quando nenhum domina (DOMINIO_VEZES). Sem certeza nem dúvida clara, a busca é a de sempre;
+//  - a resposta ("2", "a segunda", "New Order", ou um artista fora da lista, "a do Johnny Cash") vale por PERGUNTA_MS; outra fala direta encerra a pergunta.
+//    A conversa guarda só a lista de artistas e o título da pergunta, em memória;
+//  - a letra é SEMPRE do LRCLIB. Quando ele não tem e o Genius identificou a música com certeza, a resposta leva o link da página do Genius (nunca o
+//    texto dela). Sem certeza, nada de link de palpite.
 import { clienteLrclibDoProcesso } from './lrclib.js';
-import { detectarPedidoDeLetra, detectarSeguimentoDeLetra, buscaAlternativa } from './pedido.js';
+import { clienteGeniusDoProcesso, geniusLigado, lerPedidoNoGenius, linkDoGenius, mesmoArtista, OPCOES_MAX } from './genius.js';
+import { detectarPedidoDeLetra, detectarSeguimentoDeLetra, buscaAlternativa, escolherOpcao, respostaComoArtista, temArtistaNaBusca } from './pedido.js';
 import { audit as auditoriaDoCore } from '../audit.js';
 
 export const SEGUIMENTO_MS = 10 * 60 * 1000;
 export const SEGUIMENTO_MAX_CONVERSAS = 500;
-const ultimoPedido = new Map(); // conversa -> hora (ms) do último pedido de letra
+export const PERGUNTA_MS = 10 * 60 * 1000;
+/**
+ * Sem o Genius, a lista do LRCLIB é ruidosa (covers e o mesmo artista com nomes diferentes), então a regra é contida (medido em 04/12/2026):
+ *  - o primeiro com OPCAO_MIN_VERSOES versões ou mais e DOMINIO_VEZES vezes as do segundo decide sozinho ("True Faith": New Order 9, George Michael 3);
+ *  - a pergunta só sai com 2 ou mais artistas de OPCAO_MIN_VERSOES versões ou mais ("Tempo Perdido": Legião Urbana 4, Tiago Iorc 4, MC Hariel 3);
+ *  - fora isso, a busca de sempre ("Bring Me to Life" tinha 3 covers com 2 versões cada, empatados com a Evanescence).
+ */
+export const OPCAO_MIN_VERSOES = 3;
+export const DOMINIO_VEZES = 3;
 
-function notarPedido(conversa, agora) {
-  ultimoPedido.delete(conversa);
-  ultimoPedido.set(conversa, agora);
-  while (ultimoPedido.size > SEGUIMENTO_MAX_CONVERSAS) ultimoPedido.delete(ultimoPedido.keys().next().value);
+const ultimoPedido = new Map(); // conversa -> hora (ms) do último pedido de letra
+const perguntas = new Map(); // conversa -> { em, titulo, opcoes: [{ artista, titulo, url }] }
+
+function guardar(mapa, chave, valor) {
+  mapa.delete(chave);
+  mapa.set(chave, valor);
+  while (mapa.size > SEGUIMENTO_MAX_CONVERSAS) mapa.delete(mapa.keys().next().value);
 }
+const notarPedido = (conversa, agora) => guardar(ultimoPedido, conversa, agora);
 function emSeguimento(conversa, agora) {
   const em = ultimoPedido.get(conversa);
   return typeof em === 'number' && agora - em >= 0 && agora - em <= SEGUIMENTO_MS;
 }
-/** Só para teste: esquece todos os seguimentos. */
-export const esquecerSeguimentos = () => ultimoPedido.clear();
+function perguntaPendente(conversa, agora) {
+  const p = perguntas.get(conversa);
+  return p && agora - p.em >= 0 && agora - p.em <= PERGUNTA_MS ? p : null;
+}
+/** Só para teste: esquece todos os seguimentos e as perguntas abertas. */
+export const esquecerSeguimentos = () => { ultimoPedido.clear(); perguntas.clear(); };
 
 export const TEXTO_NAO_ACHEI = 'Não achei essa letra no LRCLIB. Tenta escrever "Artista - Música".';
 export const TEXTO_INDISPONIVEL = 'O LRCLIB não respondeu agora. Tenta de novo daqui a pouco.';
@@ -48,36 +75,137 @@ export function montarMensagemDaLetra(r, { markdown = true } = {}) {
   return `${cab}\n\n${r.letra}\n\n${FONTE}`;
 }
 
+/** A pergunta "qual artista?" com as opções numeradas. */
+export function textoDaPergunta(titulo, opcoes) {
+  const linhas = opcoes.map((o, i) => `${i + 1}. ${o.artista}`);
+  return `Achei "${titulo}" de mais de um artista. Qual você quer?\n${linhas.join('\n')}\nMe responde com o número ou o nome do artista. Se não for nenhum desses, manda "Artista - Música".`;
+}
+
+/** O LRCLIB não tem a letra, mas o Genius sabe a música: o link da página (no Discord, entre < > para não abrir a prévia). */
+export function textoDoLink(url, { markdown = true } = {}) {
+  return `Não achei a letra no LRCLIB, mas ela está no Genius: ${markdown ? `<${url}>` : url}`;
+}
+
+// "True Faith (2011 Total Version)" -> "True Faith": a pergunta e a busca usam o título limpo
+const semParenteses = (t) => String(t ?? '').replace(/\s*(?:\([^)]*\)|\[[^\]]*\])/g, ' ').replace(/\s+/g, ' ').trim() || String(t ?? '').trim();
+const paraOpcao = (o) => ({ artista: o.artista, titulo: semParenteses(o.titulo), url: linkDoGenius(o.url) });
+const achou = (r) => r?.ok === true || r?.motivo !== 'nao-achei'; // achou, ou o LRCLIB caiu: em nenhum dos dois casos há outra busca a fazer
+
+/**
+ * A busca da letra com a ajuda do Genius (se houver token) e do próprio LRCLIB. `podePerguntar`: a conversa tem chave (a resposta tem para onde voltar).
+ * @returns {Promise<{ r: object, link?: string } | { pergunta: Array<{ artista: string, titulo: string, url: string }>, titulo: string }>}
+ */
+async function buscarComAjuda(busca, { env, deps, podePerguntar }) {
+  const cliente = clienteLrclibDoProcesso(deps);
+  let link = '';
+  let identificada = false;
+  // 1. o Genius
+  if (geniusLigado(env)) {
+    const g = await clienteGeniusDoProcesso(deps).buscar(busca, { env });
+    const leitura = g?.ok === true ? lerPedidoNoGenius(g.musicas, busca) : { tipo: 'nenhum' };
+    if (leitura.tipo === 'titulo') {
+      if (leitura.duvida && podePerguntar) return { pergunta: leitura.opcoes.map(paraOpcao), titulo: semParenteses(leitura.opcoes[0].titulo) };
+      const alvo = paraOpcao(leitura.escolhida ?? leitura.opcoes[0]);
+      const r = await cliente.buscar(`${alvo.artista} - ${alvo.titulo}`);
+      if (achou(r)) return { r };
+      // o LRCLIB não tem nesse nome: a busca com as palavras da pessoa só vale se for do MESMO artista (senão seria a letra de outra versão)
+      const r2 = await cliente.buscar(busca);
+      if (r2?.ok === true && mesmoArtista(r2.artista, alvo.artista)) return { r: r2 };
+      return { r: { ok: false, motivo: 'nao-achei' }, link: alvo.url };
+    }
+    if (leitura.tipo === 'musica') {
+      const alvo = paraOpcao(leitura.escolhida);
+      const r = await cliente.buscar(`${alvo.artista} - ${alvo.titulo}`);
+      if (achou(r)) return { r };
+      link = alvo.url;
+      identificada = true;
+    }
+  }
+  // 2. sem o Genius (ou ele não reconheceu): o próprio LRCLIB diz se o título é de mais de um artista
+  if (podePerguntar && !identificada && !temArtistaNaBusca(busca) && typeof cliente.opcoes === 'function') {
+    const o = await cliente.opcoes(busca);
+    const todas = o?.ok === true && Array.isArray(o.opcoes) ? o.opcoes : [];
+    const [primeira, segunda] = todas;
+    if (primeira && primeira.n >= OPCAO_MIN_VERSOES && (!segunda || primeira.n >= DOMINIO_VEZES * segunda.n)) {
+      const alvo = paraOpcao(primeira);
+      const r = await cliente.buscar(`${alvo.artista} - ${alvo.titulo}`);
+      if (achou(r)) return { r };
+    } else {
+      const fortes = todas.filter((x) => x.n >= OPCAO_MIN_VERSOES);
+      if (fortes.length >= 2) return { pergunta: fortes.slice(0, OPCOES_MAX).map(paraOpcao), titulo: semParenteses(fortes[0].titulo) };
+    }
+  }
+  // 3. a busca de sempre, e a 2ª com o artista na frente
+  let r = await cliente.buscar(busca);
+  if (!achou(r)) {
+    const outra = buscaAlternativa(busca);
+    if (outra) r = await cliente.buscar(outra);
+  }
+  return { r, link: achou(r) ? '' : link };
+}
+
+/** A opção escolhida na resposta à pergunta (ou o artista que a pessoa disse): "Artista - Música" no LRCLIB; sem a letra, o link do Genius se houver. */
+async function buscarEscolhida(o, deps) {
+  const r = await clienteLrclibDoProcesso(deps).buscar(`${o.artista} - ${o.titulo}`);
+  return achou(r) ? { r } : { r, link: o.url };
+}
+
+/** O resultado da busca como resposta pronta: a letra, ou o link do Genius quando o LRCLIB não tem, ou o "não achei" de sempre. */
+function respostaFinal({ r, link = '' }, { markdown }) {
+  const url = !achou(r) ? linkDoGenius(link) : '';
+  if (url) return { handled: true, tipo: 'link', texto: textoDoLink(url, { markdown }), chars: 0 };
+  return respostaDoResultado(r, { markdown });
+}
+
 /**
  * Responde (ou não) a um pedido de letra.
  * @param {{ texto: string, contexto?: object, env?: object, markdown?: boolean, conversa?: string|null }} p  `texto`: SÓ a fala do próprio autor;
- *   `conversa`: a chave da conversa (porta + pessoa + lugar) para o seguimento; sem ela, só o pedido com a palavra "letra" vale
- * @param {{ cliente?: object, fetchImpl?: Function, agora?: () => number }} [deps]
- * @returns {Promise<{ handled: false, motivo: string } | { handled: true, tipo: 'letra'|'instrumental'|'nao-achei'|'indisponivel', texto: string, chars: number, via: 'pedido'|'seguimento' }>}
+ *   `conversa`: a chave da conversa (porta + pessoa + lugar) para o seguimento e a pergunta; sem ela, só o pedido com a palavra "letra" vale e a Yui
+ *   nunca pergunta (decide pelo mais visto)
+ * @param {{ cliente?: object, fetchImpl?: Function, genius?: object, geniusFetch?: Function, agora?: () => number }} [deps]
+ * @returns {Promise<{ handled: false, motivo: string } | { handled: true, tipo: 'letra'|'instrumental'|'nao-achei'|'link'|'pergunta'|'indisponivel', texto: string,
+ *   chars: number, via: 'pedido'|'seguimento'|'escolha' }>}
  */
 export async function resolverPedidoDeLetra({ texto, contexto = { direct: true }, env = process.env, markdown = true, conversa = null } = {}, deps = {}) {
   try {
     if (!letrasLigado(env)) return { handled: false, motivo: 'desligado' };
     const agora = typeof deps.agora === 'function' ? deps.agora() : Date.now();
     const chave = typeof conversa === 'string' && conversa ? conversa : null;
+    // a pergunta aberta vale para ESTA fala e acaba aqui, respondida ou não
+    const pendente = chave ? perguntaPendente(chave, agora) : null;
+    if (chave) perguntas.delete(chave);
     let pedido = detectarPedidoDeLetra(texto, contexto);
     let via = 'pedido';
+    if (pendente && !pedido.letra) {
+      const escolha = escolherOpcao(texto, pendente.opcoes, contexto);
+      if (escolha) {
+        notarPedido(chave, agora);
+        return { ...respostaFinal(await buscarEscolhida(escolha, deps), { markdown }), via: 'escolha' };
+      }
+    }
     if (!pedido.letra && chave && emSeguimento(chave, agora)) {
       const seguimento = detectarSeguimentoDeLetra(texto, contexto);
       if (seguimento.letra) { pedido = seguimento; via = 'seguimento'; }
+    }
+    if (pendente && !pedido.letra) {
+      // um artista fora da lista ("a do Johnny Cash"): "Artista - Música" com o título da pergunta
+      const artista = respostaComoArtista(texto, contexto);
+      if (artista) {
+        notarPedido(chave, agora);
+        return { ...respostaFinal(await buscarEscolhida({ artista, titulo: pendente.titulo, url: '' }, deps), { markdown }), via: 'escolha' };
+      }
     }
     if (!pedido.letra) {
       if (chave) ultimoPedido.delete(chave);
       return { handled: false, motivo: pedido.motivo };
     }
     if (chave) notarPedido(chave, agora);
-    const cliente = clienteLrclibDoProcesso(deps);
-    let r = await cliente.buscar(pedido.busca);
-    if (r?.ok !== true && r?.motivo === 'nao-achei') {
-      const outra = buscaAlternativa(pedido.busca);
-      if (outra) r = await cliente.buscar(outra);
+    const achado = await buscarComAjuda(pedido.busca, { env, deps, podePerguntar: Boolean(chave) });
+    if (achado.pergunta) {
+      guardar(perguntas, chave, { em: agora, titulo: achado.titulo, opcoes: achado.pergunta });
+      return { handled: true, tipo: 'pergunta', texto: textoDaPergunta(achado.titulo, achado.pergunta), chars: 0, via };
     }
-    return { ...respostaDoResultado(r, { markdown }), via };
+    return { ...respostaFinal(achado, { markdown }), via };
   } catch {
     return { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
   }
@@ -93,12 +221,16 @@ export function respostaDoResultado(r, { markdown = true } = {}) {
 }
 
 /**
- * Registra o pedido na auditoria: só o resultado, o canal ('dm' | 'servidor' | 'app' | 'desktop'), a entrega e o tamanho. Nunca a letra nem o nome da música. Nunca lança.
+ * Registra o pedido na auditoria: só o resultado, o canal ('dm' | 'servidor' | 'app' | 'desktop'), a entrega e o tamanho. Nunca a letra nem o nome da música
+ * (nem os artistas da pergunta). Nunca lança.
  * @param {object} ctx  o contexto da pessoa (userId, role, platform...)
- * @param {{ resultado: string, canal: string, entrega?: string, chars?: number, via?: string }} dados  `via`: só o "seguimento" entra (o pedido comum não muda o registro)
+ * @param {{ resultado: string, canal: string, entrega?: string, chars?: number, via?: string }} dados  `via`: só "seguimento" e "escolha" entram (o pedido
+ *   comum não muda o registro)
  */
 export function auditarPedidoDeLetra(ctx, { resultado, canal, entrega = null, chars = 0, via = null }, auditar = auditoriaDoCore) {
-  try { auditar('letra.pedido', ctx, { resultado, canal, ...(entrega ? { entrega } : {}), ...(via === 'seguimento' ? { via } : {}), chars: Number(chars) || 0 }); } catch { /* a auditoria nunca derruba a resposta */ }
+  try {
+    auditar('letra.pedido', ctx, { resultado, canal, ...(entrega ? { entrega } : {}), ...(via === 'seguimento' || via === 'escolha' ? { via } : {}), chars: Number(chars) || 0 });
+  } catch { /* a auditoria nunca derruba a resposta */ }
 }
 
 /** A chave da conversa para o seguimento: porta, pessoa e lugar (o servidor, ou "dm"). null sem pessoa. */

@@ -7,6 +7,8 @@
 //    conseguiu mandar, sem publicar a letra. Instrumental, "não achei" e "fora do ar" não têm letra: respondem no próprio canal.
 // Só pedido DIRETO à Yui, em texto (nada de voz, rádio, anexo, log de terceiros nem ferramentas desligadas). YUI_LETRAS=off desliga.
 // Seguimento: logo depois de um pedido de letra, "e a X?" e "Artista - Música" também valem (a conversa é a pessoa + o servidor, ou a DM).
+// A pergunta "qual artista?" e o link do Genius (quando o LRCLIB não tem a letra) também não são a letra: ficam no próprio canal; a resposta à pergunta
+// ("2", "New Order") traz a letra, que no servidor vai para a DM como qualquer outra.
 import { letrasLigado, resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
 import { splitForDiscord, DEFAULT_PART_BUDGET } from '../discord/longReply.js';
 
@@ -28,7 +30,7 @@ export async function enviarNaDm(alvo, texto, { dividir = splitForDiscord } = {}
 /**
  * @param {{ text: string, guildId?: string|null, author?: object|null, ctx?: object, direct?: boolean, voice?: boolean, radioMode?: boolean, disableTools?: boolean,
  *           thirdPartyPrompt?: boolean, hasAttachment?: boolean }} entrada  `text`: SÓ a fala do próprio autor
- * @param {{ env?: object, cliente?: object, fetchImpl?: Function, dm?: Function, audit?: Function }} [deps]
+ * @param {{ env?: object, cliente?: object, fetchImpl?: Function, genius?: object, geniusFetch?: Function, agora?: Function, dm?: Function, audit?: Function }} [deps]
  * @returns {Promise<{ handled: false } | { handled: true, text: string, tipo: string, canal: string, entrega?: string }>}
  */
 export async function rotearLetraDoDiscord(entrada = {}, deps = {}) {
@@ -40,7 +42,7 @@ export async function rotearLetraDoDiscord(entrada = {}, deps = {}) {
       texto: entrada.text, env, markdown: true,
       contexto: { direct: entrada.direct === true, voice: entrada.voice === true, radioMode: entrada.radioMode === true, disableTools: entrada.disableTools === true, thirdPartyPrompt: entrada.thirdPartyPrompt === true, hasAttachment: entrada.hasAttachment === true },
       conversa: chaveDaConversa('discord', entrada.ctx?.userId, entrada.guildId || 'dm'),
-    }, { cliente: deps.cliente, fetchImpl: deps.fetchImpl, agora: deps.agora });
+    }, { cliente: deps.cliente, fetchImpl: deps.fetchImpl, genius: deps.genius, geniusFetch: deps.geniusFetch, agora: deps.agora });
     if (!r.handled) return { handled: false };
     const canal = emServidor ? 'servidor' : 'dm';
     let text = r.texto;

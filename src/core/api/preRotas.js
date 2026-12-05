@@ -174,11 +174,11 @@ export async function preRotaDeImagem({ ctx, message, origin }, { env = process.
  * Nunca lança: qualquer falha segue o fluxo normal. A auditoria leva só o resultado e o tamanho, nunca a letra nem o nome da música.
  * @returns {Promise<null | { kind: string, reply: string }>}
  */
-export async function preRotaDeLetra({ ctx, message }, { env = process.env, cliente = null, fetchImpl = null, audit = undefined } = {}) {
+export async function preRotaDeLetra({ ctx, message }, { env = process.env, cliente = null, fetchImpl = null, genius = null, geniusFetch = null, agora = undefined, audit = undefined } = {}) {
   try {
     if (!ctx?.userId) return null;
     // seguimento ("e a X?" logo depois de um pedido de letra): a conversa do app é a pessoa
-    const r = await resolverPedidoDeLetra({ texto: message, env, markdown: false, contexto: { direct: true }, conversa: chaveDaConversa('app', ctx.userId) }, { cliente, fetchImpl });
+    const r = await resolverPedidoDeLetra({ texto: message, env, markdown: false, contexto: { direct: true }, conversa: chaveDaConversa('app', ctx.userId) }, { cliente, fetchImpl, genius, geniusFetch, agora });
     if (!r.handled) return null;
     auditarPedidoDeLetra(ctx, { resultado: r.tipo, canal: 'app', chars: r.chars, via: r.via }, audit);
     return { kind: `letra.${r.tipo}`, reply: r.texto };
