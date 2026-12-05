@@ -50,7 +50,95 @@ const DYN_ANY_RE = /\bimport\(/g;
 const REQUIRE_RE = /\brequire\(\s*['"`]|\bcreateRequire\(/g;
 const BUILTINS = new Set(['fs', 'path', 'url', 'crypto', 'http', 'https', 'os', 'child_process', 'events', 'stream', 'util', 'zlib', 'net', 'tls', 'dns', 'readline', 'worker_threads', 'buffer', 'timers', 'assert', 'querystring', 'process', 'module', 'v8', 'perf_hooks', 'string_decoder', 'dgram', 'cluster', 'async_hooks', 'timers/promises', 'fs/promises', 'stream/promises', 'dns/promises']);
 
-const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+/**
+ * Tira os comentários de um código JS sem confundir `/*` e `//` que estão DENTRO de comentário de linha, string, template literal ou
+ * expressão regular. (O corte antigo, por regex, tomava o "/*" de um comentário como "// rota /v1/desktop/painel/*" pelo começo de um
+ * bloco e apagava código de verdade até o próximo fecho de bloco: os imports apagados sumiam do grafo, 05/12.)
+ * Lê caractere a caractere. Um "/" abre expressão regular quando vem no começo, depois de pontuação de operador ou de palavra como
+ * return/typeof; depois de nome, número, ")" ou "]" é divisão. Cada comentário vira um espaço (o de bloco guarda as quebras de linha),
+ * para os imports continuarem no começo da linha.
+ */
+const PALAVRAS_ANTES_DE_REGEX = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'instanceof', 'yield', 'await']);
+function stripComments(src) {
+  const n = src.length;
+  const partes = [];
+  let ultimo = ''; // último caractere significativo (fora de espaço e de comentário)
+  let palavra = ''; // o nome logo antes, se o último pedaço foi um nome (para return /re/ e afins)
+  let anterior = ''; // o último caractere escrito, espaço inclusive (um nome só continua se estiver grudado)
+  let chaves = 0;
+  const templates = []; // um item por ${ } aberto dentro de template literal: a profundidade de chaves quando ele abriu
+  const escrever = (texto, { nome = false } = {}) => {
+    partes.push(texto);
+    const fim = texto.trimEnd();
+    if (fim) ultimo = fim.at(-1);
+    if (!nome) palavra = fim ? '' : palavra;
+    anterior = texto.at(-1);
+  };
+  // texto de template literal a partir de j (logo depois da crase ou do "}" que fecha um ${ }): até a crase de fechar ou o próximo ${
+  const textoDoTemplate = (j) => {
+    while (j < n) {
+      if (src[j] === '\\') { j += 2; continue; }
+      if (src[j] === '`') return { fim: j + 1, abriu: false };
+      if (src[j] === '$' && src[j + 1] === '{') return { fim: j + 2, abriu: true };
+      j++;
+    }
+    return { fim: n, abriu: false };
+  };
+  const regexPodeComecar = () => ultimo === '' || '(,=:[!&|?{};+-*%<>~^'.includes(ultimo) || (palavra !== '' && PALAVRAS_ANTES_DE_REGEX.has(palavra));
+  let i = 0;
+  if (src.startsWith('#!')) { const j = src.indexOf('\n'); i = j < 0 ? n : j; partes.push(src.slice(0, i)); }
+  while (i < n) {
+    const c = src[i];
+    const d = src[i + 1];
+    if (c === '/' && d === '/') { // comentário de linha: até a quebra de linha (que fica)
+      let j = i + 2;
+      while (j < n && src[j] !== '\n' && src[j] !== '\r') j++;
+      escrever(' '); i = j; continue;
+    }
+    if (c === '/' && d === '*') { // comentário de bloco: só as quebras de linha ficam
+      const fecho = src.indexOf('*/', i + 2);
+      const j = fecho < 0 ? n : fecho + 2;
+      escrever((src.slice(i, j).match(/\r?\n/g) ?? []).join('') || ' '); i = j; continue;
+    }
+    if (c === '\'' || c === '"') { // string: até a mesma aspa sem barra antes (nunca passa da linha)
+      let j = i + 1;
+      while (j < n && src[j] !== c && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
+      escrever(src.slice(i, j + 1)); i = j + 1; continue;
+    }
+    if (c === '`') {
+      const t = textoDoTemplate(i + 1);
+      if (t.abriu) templates.push(chaves);
+      escrever(src.slice(i, t.fim)); i = t.fim; continue;
+    }
+    if (c === '}' && templates.length && templates.at(-1) === chaves) { // fecha o ${ } e volta ao texto do template
+      templates.pop();
+      const t = textoDoTemplate(i + 1);
+      if (t.abriu) templates.push(chaves);
+      escrever(src.slice(i, t.fim)); i = t.fim; continue;
+    }
+    if (c === '/' && regexPodeComecar()) { // expressão regular: até a "/" de fechar fora de [ ], mais as flags
+      let j = i + 1;
+      let classe = false;
+      while (j < n && src[j] !== '\n') {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (src[j] === '[') classe = true;
+        else if (src[j] === ']') classe = false;
+        else if (src[j] === '/' && !classe) break;
+        j++;
+      }
+      j++;
+      while (j < n && /[a-z]/i.test(src[j])) j++;
+      escrever(src.slice(i, j)); i = j; continue;
+    }
+    if (c === '{') chaves++;
+    else if (c === '}') chaves--;
+    const ehNome = /[\w$]/.test(c);
+    if (ehNome) palavra = /[\w$]/.test(anterior) ? palavra + c : c;
+    escrever(c, { nome: ehNome });
+    i++;
+  }
+  return partes.join('');
+}
 const pkgOf = (spec) => {
   if (spec.startsWith('node:') || BUILTINS.has(spec)) return null;
   const parts = spec.split('/');
@@ -229,6 +317,34 @@ await test('o leitor de imports enxerga estático, dinâmico literal e não lite
     assert.ok(!edges.some((e) => e.pkg === 'puppeteer'), 'comentário não conta');
     assert.equal(opaque.length, 1, 'import() não literal');
   } finally { fs.rmSync(tmp, { force: true }); cache.delete(tmp); }
+});
+await test('"/*" e "//" dentro de comentário de linha, string, template ou regex não escondem imports; os comentados de verdade não contam (05/12)', () => {
+  const tmp = path.join(root, 'tests', '.tmp-import-graph-comentarios.js');
+  fs.writeFileSync(tmp, [
+    '// rota /v1/desktop/painel/* (o comentário que escondia os imports do rotas.js)',
+    "import a from 'discord.js';",
+    "const s = '/* não é comentário';",
+    "import b from '../src/discord/client.js';",
+    "const u = 'https://exemplo.test/caminho';",
+    'const t = `texto /* ${ \'*/\' } ${ `${\'/*\'}` } // nada`;',
+    "import c from '../src/handlers/llmHandler.js';",
+    'const r = /\\/*["\'`]/g;',
+    "import d from '../src/music/radioManager.js';",
+    'const q = total / 2 /* divisão seguida de comentário */;',
+    '/* bloco de verdade',
+    "import e from 'puppeteer';",
+    '*/',
+    "const ok = 1; // import f from 'msedge-tts';",
+  ].join('\n'));
+  try {
+    cache.delete(tmp);
+    const vistos = edgesOf(tmp).edges.map((e) => e.pkg ?? e.to);
+    for (const esperado of ['discord.js', 'src/discord/client.js', 'src/handlers/llmHandler.js', 'src/music/radioManager.js']) assert.ok(vistos.includes(esperado), `${esperado} sumiu (vistos: ${vistos.join(', ')})`);
+    assert.ok(!vistos.includes('puppeteer') && !vistos.includes('msedge-tts'), `import comentado contou: ${vistos.join(', ')}`);
+  } finally { fs.rmSync(tmp, { force: true }); cache.delete(tmp); }
+  // o leitor não come código: sem os comentários as linhas continuam as mesmas e strings, template e regex ficam intactos
+  const amostra = "const a = '//x'; /* um\ndois */ const b = `/*${1}*/`; // fim\nconst c = /[/*]/.test(a) ? 1 : total / 2;";
+  assert.equal(stripComments(amostra), "const a = '//x'; \n const b = `/*${1}*/`;  \nconst c = /[/*]/.test(a) ? 1 : total / 2;");
 });
 
 console.log('Cérebro sem o bot (Core pronto para o Gateway) e com a ponte (como o bot roda hoje)');
