@@ -61,6 +61,7 @@
     "test:desktopmidia": "node tests/test-desktop-midia.js",
     "test:desktopvisaoaudio": "node tests/test-desktop-visao-audio.js",
     "test:audiorecebido": "node tests/test-audio-recebido.js",
+    "test:transcreveraudio": "node tests/test-transcrever-audio.js",
     "test:discordaudio": "node tests/test-discord-audio.js",
     "test:laboratoriocopia": "node tests/test-laboratorio-copia.js",
     "test:laboratoriocopialinks": "node tests/test-laboratorio-copia-links.js",

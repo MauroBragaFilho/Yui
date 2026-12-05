@@ -1,5 +1,6 @@
 // Áudio recebido (03/12): o sttService com o formato real (nome, contentType e mimeType certos; Wit.ai e Gemini só nos formatos que aceitam; prazo da Groq
-// proporcional ao tamanho; sem mimeType tudo igual a antes, que é o caso da call de voz e do rádio) e o módulo src/services/audioRecebido.js.
+// proporcional ao tamanho; sem mimeType tudo igual a antes, que é o caso da call de voz e do rádio). Desde 05/12 o áudio RECEBIDO (Discord e app) não passa
+// mais por aqui: é o serviço do núcleo src/core/audio/transcreverAudio.js, só a Groq (npm run test:transcreveraudio).
 // Só dublês: o axios é trocado por um falso (nenhum provedor real, nenhuma rede) e as chaves são de mentira.
 // Execução: npm run test:audiorecebido   (node tests/test-audio-recebido.js)
 import assert from 'node:assert/strict';
@@ -17,8 +18,6 @@ delete process.env.WIT_AI_KEY; delete process.env.OPENAI_STT_KEY; delete process
 
 const { default: axios } = await import('axios');
 const stt = await import('../src/services/sttService.js');
-const A = await import('../src/services/audioRecebido.js');
-const { logger } = await import('../src/utils/logger.js');
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed += 1; console.log(`  ok   ${name}`); };
@@ -109,72 +108,6 @@ await test('transcribeAudioDetalhado: devolve o provedor, e "vazio" quando um pr
   axiosFalso(() => { throw erroHttp(429); });
   const limite = await stt.transcribeAudio(BUF);
   assert.equal(limite.isRateLimit, true);
-});
-
-console.log('audioRecebido');
-
-await test('os formatos aceitos e o mime de cada um; formato fora da lista é recusado', async () => {
-  assert.deepEqual(Object.keys(A.FORMATOS_DE_AUDIO).sort(), ['aac', 'flac', 'm4a', 'mp3', 'mp4', 'ogg', 'opus', 'wav', 'webm']);
-  assert.equal(A.FORMATOS_DE_AUDIO.mp3, 'audio/mpeg'); assert.equal(A.FORMATOS_DE_AUDIO.webm, 'audio/webm'); assert.equal(A.FORMATOS_DE_AUDIO.wav, 'audio/wav');
-  assert.equal(A.formatoDeAudio('OGG'), 'ogg'); assert.equal(A.formatoDeAudio('.mp3'), 'mp3'); assert.equal(A.formatoDeAudio('audio/mpeg'), 'mp3');
-  assert.equal(A.formatoDeAudio('exe'), ''); assert.equal(A.formatoDeAudio(''), ''); assert.equal(A.formatoDeAudio(null), '');
-  assert.equal(A.formatoDeAudio('toString'), '', 'nada herdado do Object');
-  assert.equal(A.formatoDoAnexo({ name: 'x.ogg', contentType: 'audio/ogg' }), 'ogg');
-  assert.equal(A.formatoDoAnexo({ name: 'voice-message.ogg', contentType: '' }), 'ogg');
-  assert.equal(A.formatoDoAnexo({ name: 'musica.mp3', contentType: 'application/octet-stream' }), 'mp3');
-  assert.equal(A.formatoDoAnexo({ name: 'foto.png', contentType: 'image/png' }), '');
-  assert.equal(A.formatoDoAnexo({ name: 'x.ogg', contentType: 'image/png' }), '');
-});
-
-await test('limites do .env: YUI_AUDIO_MAX_MB (padrão 10, de 1 a 24) e YUI_AUDIO=false', async () => {
-  assert.equal(A.audioSettings({}).maxMb, 10);
-  assert.equal(A.audioSettings({ YUI_AUDIO_MAX_MB: '99' }).maxMb, 24); assert.equal(A.audioSettings({ YUI_AUDIO_MAX_MB: '0' }).maxMb, 10);
-  assert.equal(A.audioSettings({ YUI_AUDIO_MAX_MB: '3' }).maxBytes, 3 * 1024 * 1024);
-  assert.equal(A.audioSettings({ YUI_AUDIO: 'false' }).enabled, false); assert.equal(A.audioSettings({}).enabled, true);
-});
-
-await test('transcreverAudioRecebido: valida, chama o transcritor com nome e mime certos e devolve { ok, texto, provedor } sem lançar', async () => {
-  const anotadas = [];
-  A.audioDeps.transcrever = async (buf, nome, op) => { anotadas.push({ n: buf.length, nome, op }); return { text: '  olá, Yui  ', provider: 'Groq (Chave 1)' }; };
-  const r = await A.transcreverAudioRecebido(BUF, { formato: 'mp3' });
-  assert.deepEqual(r, { ok: true, texto: 'olá, Yui', provedor: 'Groq (Chave 1)' });
-  assert.deepEqual(anotadas[0], { n: BUF.length, nome: 'audio.mp3', op: { mimeType: 'audio/mpeg' } });
-  await A.transcreverAudioRecebido(BUF, { formato: 'opus' });
-  assert.deepEqual(anotadas[1].op, { mimeType: 'audio/ogg' }); assert.equal(anotadas[1].nome, 'audio.opus');
-  assert.equal((await A.transcreverAudioRecebido(BUF, { formato: 'exe' })).reason, 'formato');
-  assert.equal((await A.transcreverAudioRecebido(Buffer.alloc(0), { formato: 'ogg' })).reason, 'vazio');
-  assert.equal((await A.transcreverAudioRecebido('não é buffer', { formato: 'ogg' })).reason, 'vazio');
-  assert.equal((await A.transcreverAudioRecebido(Buffer.alloc(2 * 1024 * 1024), { formato: 'ogg', env: { YUI_AUDIO_MAX_MB: '1' } })).reason, 'grande');
-  assert.equal((await A.transcreverAudioRecebido(BUF, { formato: 'ogg', env: { YUI_AUDIO: 'false' } })).reason, 'disabled');
-  assert.equal(anotadas.length, 2, 'nada disso chegou ao transcritor');
-});
-
-await test('falhas: sem texto (com provedor que respondeu vazio) = sem-fala; limite dos provedores = limite; queda ou exceção = falhou; nunca lança', async () => {
-  A.audioDeps.transcrever = async () => ({ text: null, provider: null, vazio: true });
-  assert.equal((await A.transcreverAudioRecebido(BUF, { formato: 'ogg' })).reason, 'sem-fala');
-  A.audioDeps.transcrever = async () => ({ text: null, provider: null, vazio: false });
-  assert.equal((await A.transcreverAudioRecebido(BUF, { formato: 'ogg' })).reason, 'falhou');
-  A.audioDeps.transcrever = async () => ({ text: { isRateLimit: true, status: 429 }, provider: null });
-  assert.equal((await A.transcreverAudioRecebido(BUF, { formato: 'ogg' })).reason, 'limite');
-  A.audioDeps.transcrever = async () => ({ text: '   ', provider: 'x' });
-  assert.equal((await A.transcreverAudioRecebido(BUF, { formato: 'ogg' })).ok, false);
-  A.audioDeps.transcrever = async () => { throw new Error('boom'); };
-  assert.deepEqual(await A.transcreverAudioRecebido(BUF, { formato: 'ogg' }), { ok: false, reason: 'falhou' });
-});
-
-await test('o log leva só provedor, bytes e contagem de caracteres: NUNCA o texto transcrito', async () => {
-  const linhas = [];
-  const velhos = { info: logger.info, warn: logger.warn };
-  logger.info = (m) => linhas.push(String(m)); logger.warn = (m) => linhas.push(String(m));
-  try {
-    A.audioDeps.transcrever = async () => ({ text: 'SEGREDO-FALADO-NO-AUDIO', provider: 'Groq (Chave 1)' });
-    await A.transcreverAudioRecebido(BUF, { formato: 'ogg' });
-    A.audioDeps.transcrever = async () => ({ text: null, provider: null, vazio: true });
-    await A.transcreverAudioRecebido(BUF, { formato: 'ogg' });
-  } finally { Object.assign(logger, velhos); }
-  assert.ok(linhas.length >= 2);
-  assert.ok(linhas.every((l) => !l.includes('SEGREDO')), linhas.join('\n'));
-  assert.ok(linhas.some((l) => /Groq/.test(l) && /bytes=\d+/.test(l) && /chars=23/.test(l)), linhas.join('\n'));
 });
 
 console.log(`\ntest-audio-recebido OK (${passed} testes)`);

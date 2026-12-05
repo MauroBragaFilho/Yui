@@ -1015,7 +1015,7 @@ await test('M1/M2/B3 o messageCreate marca o pedido com o trecho EXATO do anexo 
   const prompt = `--- MENSAGEM ATUAL ---\nalice: "oi"\n${block}\nINSTRUÇÃO: x`;
   assert.ok(prompt.includes(block), 'o bloco é um trecho exato do prompt (é por ele que o llmHandler o encontra)');
   const src = read('src/events/messageCreate.js');
-  assert.ok(src.includes("(attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.voz)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {}"));
+  assert.ok(src.includes("(attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.comoFala)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {}"));
   assert.ok(src.includes('...attachmentOptions'));
 });
 await test('B4 fila cheia: a menção com anexo é recusada ANTES de baixar o arquivo e de buscar o histórico do canal', async () => {

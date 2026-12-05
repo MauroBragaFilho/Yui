@@ -29,7 +29,7 @@ import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
 import { describeImageDataUrls, visionSettings } from '../../services/vision.js';
-import { transcreverAudioRecebido, audioSettings, FORMATOS_DE_AUDIO } from '../../services/audioRecebido.js';
+import { transcreverAudio, audioSettings, FORMATOS_DE_AUDIO } from '../audio/transcreverAudio.js';
 import { imagensDaUltimaFala, temParteDeImagem, criarCacheDaVisao, resolverVisao, SEM_TEXTO } from './imagensDoChat.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
 import { somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
@@ -198,7 +198,7 @@ function carregarDeps(deps = {}) {
     visao: deps.visao ?? ((urls, pergunta) => describeImageDataUrls(urls, pergunta, { env })),
     visaoCache: deps.visaoCache ?? cacheDaVisaoPadrao,
     // transcrição de áudio do app: (buffer, { formato }) => { ok, texto, provedor, reason }; limite próprio (30 por 10 min por aparelho)
-    transcrever: deps.transcrever ?? ((buffer, o) => transcreverAudioRecebido(buffer, { ...o, env })),
+    transcrever: deps.transcrever ?? ((buffer, o) => transcreverAudio(buffer, `audio.${o.formato}`, { env })),
     limiteDeAudio: deps.limiteDeAudio ?? limiteDeAudioPadrao,
     limiteDePrograma: deps.limiteDePrograma ?? limiteDeProgramaPadrao, // (chave, agoraMs, max) => true quando passou (origem programa: 30 por 10 min por aparelho)
     persona: deps.persona ?? undefined,

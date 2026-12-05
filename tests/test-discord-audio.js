@@ -1,8 +1,9 @@
 // Áudio na DM do Discord (03/12): mensagem de voz (vira a fala da pessoa, passa pelo mesmo caminho do texto digitado, inclusive a Porta A e as pré-rotas) e arquivo
-// de áudio (bloco cercado, conteúdo e não instrução, não alimenta pré-rotas). Só do CDN do Discord, 1 áudio por mensagem, limites, falha com resposta fixa e a
-// garantia de que mensagem que a Yui ignoraria nunca é baixada nem transcrita.
-// Roda o messageCreate de VERDADE (execute) com o llmHandler, o banimento e a Porta A trocados por dublês (module.registerHooks), o download e o transcritor falsos
-// (nenhum provedor real, nenhuma rede) e tudo em pasta temporária.
+// de áudio: SEM texto junto também vira a fala (05/12); COM texto junto, o texto é o pedido e o áudio é bloco cercado (conteúdo e não instrução, não alimenta
+// pré-rotas). Só do CDN do Discord, 1 áudio por mensagem, limites, falha com resposta fixa e a garantia de que mensagem que a Yui ignoraria nunca é baixada
+// nem transcrita.
+// Roda o messageCreate de VERDADE (execute) com o llmHandler, o banimento e a Porta A trocados por dublês (module.registerHooks), o download e a Groq falsos
+// (o serviço do núcleo src/core/audio/transcreverAudio.js roda de verdade; nenhum provedor real, nenhuma rede) e tudo em pasta temporária.
 // Execução: npm run test:discordaudio   (node tests/test-discord-audio.js)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-discord-audio-'));
-Object.assign(process.env, { DATABASE_DIR: tmp, YUI_OWNER_ID: '111', YUI_ALERTS: 'false', YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'), LOG_LEVEL: 'error', YUI_VISION: 'off' });
+Object.assign(process.env, { DATABASE_DIR: tmp, YUI_OWNER_ID: '111', YUI_ALERTS: 'false', YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'), LOG_LEVEL: 'error', YUI_VISION: 'off', GROQ_API_KEY: 'gsk_teste_discord_123456' });
 for (const k of ['YUI_AUDIO', 'YUI_AUDIO_MAX_MB', 'YUI_DM_EVERYONE', 'YUI_READ_TEXT_ATTACHMENTS']) delete process.env[k];
 process.chdir(tmp);
 
@@ -46,7 +47,7 @@ registerHooks({
 });
 
 const mc = await import('../src/events/messageCreate.js');
-const AR = await import('../src/services/audioRecebido.js');
+const TA = await import('../src/core/audio/transcreverAudio.js');
 const DA = await import('../src/discord/audioDaMensagem.js');
 const { UNTRUSTED_OPEN, UNTRUSTED_CLOSE } = await import('../src/handlers/llmSafety.js');
 const messageCreate = mc.default;
@@ -73,13 +74,19 @@ function makeMsg({ content = '', authorId = `U${++seq}`, attachments = [], guild
     reply: async (p) => { replies.push(typeof p === 'string' ? p : p?.content); return {}; },
   };
 }
-// o download e o transcritor falsos
+// o download e a Groq falsos (respostaDoTranscritor: { text } = a Groq transcreveu; { text: null, vazio: true } = respondeu sem fala; { text: null } = caiu)
 const baixados = [];
 let respostaDoDownload = () => ({ ok: true, headers: { get: () => null }, arrayBuffer: async () => Buffer.alloc(2000, 5).buffer.slice(0, 2000) });
 DA.audioDiscordDeps.fetch = async (url, opts) => { baixados.push({ url, opts }); return respostaDoDownload(url, opts); };
 const transcritas = [];
 let respostaDoTranscritor = () => ({ text: 'bom dia Yui, que horas são?', provider: 'Groq (Chave 1)' });
-AR.audioDeps.transcrever = async (buffer, nome, op) => { transcritas.push({ n: buffer.length, nome, op }); return respostaDoTranscritor(buffer, nome, op); };
+TA.transcricaoDeps.fetch = async (url, init) => {
+  const arquivo = init.body.get('file');
+  transcritas.push({ n: arquivo.size, nome: arquivo.name, op: { mimeType: arquivo.type }, url, modelo: init.body.get('model') });
+  const r = respostaDoTranscritor();
+  if (typeof r?.text === 'string' && r.text) return new Response(JSON.stringify({ text: r.text }), { status: 200 });
+  return r?.vazio ? new Response(JSON.stringify({ text: '' }), { status: 200 }) : new Response('{}', { status: 500 });
+};
 function limpar() { state.queue.length = 0; state.portaA.length = 0; state.ban = null; state.refusal = null; state.prefix = false; baixados.length = 0; transcritas.length = 0; delete process.env.YUI_AUDIO; delete process.env.YUI_AUDIO_MAX_MB; delete process.env.YUI_DM_EVERYONE; }
 async function receber(msg) { limpar0(); await messageCreate.execute(msg, client); return state.queue[0] ?? null; }
 function limpar0() { state.queue.length = 0; state.portaA.length = 0; baixados.length = 0; transcritas.length = 0; }
@@ -149,12 +156,32 @@ await test('arquivo de áudio: entra como bloco CERCADO ("conteúdo, não são o
   } finally { respostaDoTranscritor = () => ({ text: 'bom dia Yui, que horas são?', provider: 'Groq (Chave 1)' }); }
 });
 
-await test('arquivo de áudio SEM texto: vai à IA (não é resposta fixa), com a fala neutra e o bloco; o nome do arquivo no bloco é o nome seguro', async () => {
-  const q = await receber(makeMsg({ attachments: [att('a"b]\nc.mp3', 'audio/mpeg')] }));
-  assert.ok(q, 'foi para a fila');
+await test('arquivo de áudio SEM texto (05/12): é a fala da pessoa, como a mensagem de voz (.m4a, .mp3, .wav, .ogg): vira o texto da mensagem, passa pela Porta A, ferramentas como no texto digitado', async () => {
+  for (const [nome, tipo, fmt] of [['Gravação 05-12.m4a', 'audio/mp4', 'm4a'], ['nota.mp3', 'audio/mpeg', 'mp3'], ['memo.wav', 'audio/wav', 'wav'], ['audio.ogg', 'audio/ogg', 'ogg'], ['celular.m4a', 'audio/x-m4a', 'm4a']]) {
+    const msg = makeMsg({ attachments: [att(nome, tipo)] });
+    const q = await receber(msg);
+    assert.deepEqual(transcritas.map((t) => [t.nome, t.op.mimeType, t.modelo, t.url]), [[`audio.${fmt}`, TA.FORMATOS_DE_AUDIO[fmt], 'whisper-large-v3-turbo', 'https://api.groq.com/openai/v1/audio/transcriptions']], nome);
+    assert.equal(msg.content, 'bom dia Yui, que horas são?', nome);
+    assert.deepEqual(state.portaA, ['bom dia Yui, que horas são?'], 'a Porta A (pré-rota) vê a fala');
+    const [prompt, , , options] = q;
+    assert.ok(prompt.includes('alice: "bom dia Yui, que horas são?"\nINSTRUÇÃO: Responda diretamente'), prompt.slice(-300));
+    assert.ok(!prompt.includes('Transcrição do arquivo de áudio') && !NAO_LEU.test(prompt) && !prompt.includes('[o usuário anexou'), 'nem bloco nem nota de anexo');
+    assert.equal(options.disableTools, undefined); assert.equal(options.searchPrompt, 'bom dia Yui, que horas são?');
+    assert.deepEqual(msg.replies, []);
+  }
+  // a frase da live dita num arquivo mandado sozinho também é tratada pela Porta A e não vai à IA
+  respostaDoTranscritor = () => ({ text: 'apagar meus dados da live', provider: 'Groq (Chave 1)' });
+  try {
+    assert.equal(await receber(makeMsg({ attachments: [att('pedido.mp3', 'audio/mpeg')] })), null);
+    assert.deepEqual(state.portaA, ['apagar meus dados da live']);
+  } finally { respostaDoTranscritor = () => ({ text: 'bom dia Yui, que horas são?', provider: 'Groq (Chave 1)' }); }
+});
+
+await test('arquivo de áudio COM texto e nome estranho: o bloco leva o nome seguro (sem aspas, colchetes nem quebra de linha)', async () => {
+  const q = await receber(makeMsg({ content: 'o que diz?', attachments: [att('a"b]\nc.mp3', 'audio/mpeg')] }));
   const [prompt, , , options] = q;
-  assert.ok(prompt.includes('alice: "(mensagem sem texto, só com o anexo abaixo)"'));
-  assert.match(prompt, /Transcrição do arquivo de áudio "a_b_ c\.mp3"|Transcrição do arquivo de áudio "a_b_c\.mp3"|Transcrição do arquivo de áudio "[^"\n\]]+\.mp3"/);
+  const nomeNoBloco = /Transcrição do arquivo de áudio "([^"]*)"/.exec(prompt)?.[1];
+  assert.ok(nomeNoBloco && nomeNoBloco.endsWith('.mp3') && !/["\]\n]/.test(nomeNoBloco), String(nomeNoBloco));
   assert.equal(options.disableTools, true);
 });
 
@@ -163,6 +190,16 @@ await test('só 1 áudio por mensagem: os outros entram na nota como NÃO lidos 
   assert.equal(baixados.length, 1); assert.equal(transcritas.length, 1);
   assert.match(q[0], /Transcrição do arquivo de áudio "um\.mp3"/);
   assert.match(q[0], /\[Você NÃO leu: dois\.mp3 \(só ouço um áudio por mensagem\)\./);
+});
+
+await test('formatoDoAnexo: pelo contentType e, na falta, pela extensão; AAC puro (a Groq não aceita) e o que não é áudio ficam de fora', async () => {
+  assert.equal(DA.formatoDoAnexo({ name: 'x.ogg', contentType: 'audio/ogg' }), 'ogg');
+  assert.equal(DA.formatoDoAnexo({ name: 'voice-message.ogg', contentType: '' }), 'ogg');
+  assert.equal(DA.formatoDoAnexo({ name: 'musica.mp3', contentType: 'application/octet-stream' }), 'mp3');
+  assert.equal(DA.formatoDoAnexo({ name: 'gravacao.m4a', contentType: 'audio/x-m4a' }), 'm4a');
+  assert.equal(DA.formatoDoAnexo({ name: 'foto.png', contentType: 'image/png' }), '');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.ogg', contentType: 'image/png' }), '');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.aac', contentType: 'audio/aac' }), '');
 });
 
 console.log('Limites e segurança');
@@ -268,6 +305,14 @@ await test('servidor com menção: a mensagem de voz é transcrita (a menção s
   assert.equal(baixados.length, 1);
   assert.ok(q[0].includes('alice: "bom dia Yui, que horas são?"'), q[0].slice(-300));
   assert.equal(q[3].searchPrompt, 'bom dia Yui, que horas são?');
+  // arquivo de áudio sozinho com a menção: a menção não conta como texto, então o arquivo vale como fala
+  const m1 = makeMsg({ guild: true, mention: true, content: `<@${BOT}>`, attachments: [att('memo.wav', 'audio/wav')] });
+  const q1 = await receber(m1);
+  assert.ok(q1[0].includes('alice: "bom dia Yui, que horas são?"') && !q1[0].includes('Transcrição do arquivo de áudio'), q1[0].slice(-300));
+  assert.equal(q1[3].disableTools, undefined);
+  // com texto além da menção: o texto é o pedido e o arquivo é bloco
+  const q2b = await receber(makeMsg({ guild: true, mention: true, content: `<@${BOT}> resume`, attachments: [att('memo.wav', 'audio/wav')] }));
+  assert.match(q2b[0], /Transcrição do arquivo de áudio "memo\.wav"/); assert.equal(q2b[3].disableTools, true);
   // servidor com menção e falha, só o áudio: resposta fixa (a menção não conta como texto)
   respostaDoTranscritor = () => ({ text: null, provider: null });
   try {
@@ -293,6 +338,10 @@ await test('o contexto das mensagens seguintes guarda a transcrição como a fal
   assert.ok(!q[0].includes('conteúdo do arquivo falado'), 'o conteúdo do arquivo não volta no histórico');
   assert.ok(q[0].includes('guarda\n[enviou o arquivo de áudio "nota.mp3"]') || q[0].includes('[enviou o arquivo de áudio "nota.mp3"]'), q[0]);
   assert.equal(DA.textoLembradoDoAudio('id-que-nao-existe'), '');
+  // arquivo mandado sozinho: lembrado como a fala da pessoa (igual à voz)
+  const sozinho = makeMsg({ attachments: [att('memo.m4a', 'audio/mp4')] });
+  await receber(sozinho);
+  assert.equal(DA.textoLembradoDoAudio(sozinho.id), 'bom dia Yui, que horas são?');
   const sem = await receber(makeMsg({ content: 'oi', historico: [{ id: 'sem-audio', author: { id: 'UX', username: 'bob', bot: false }, content: 'texto comum', createdTimestamp: 1 }] }));
   assert.ok(sem[0].includes('bob: texto comum'));
 });

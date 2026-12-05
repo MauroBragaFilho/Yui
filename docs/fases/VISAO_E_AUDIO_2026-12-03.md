@@ -2,6 +2,8 @@
 
 Contrato curto do que mudou no servidor. Plano fechado pelo dono; nada aqui chama provedor de verdade nos testes.
 
+> **Atualização de 05/12 (Fase 1 da entrada de áudio: núcleo + Discord).** A transcrição do áudio recebido saiu de `src/services/audioRecebido.js` (apagado) e virou um serviço do núcleo, `src/core/audio/transcreverAudio.js`, **só pela Groq**. O arquivo de áudio mandado **sem texto** passou a valer como a fala da pessoa. Veja a seção [Serviço de transcrição do núcleo (05/12)](#serviço-de-transcrição-do-núcleo-0512); as seções abaixo que falam do módulo antigo e da cadeia de provedores valem só como histórico.
+
 ## O que mudou
 
 1. **Visão no chat do app Desktop.** O app manda imagens como partes `image_url` com data URL na última mensagem `user` de `POST /v1/desktop/chat/completions`. O servidor descreve com o mesmo laço de provedores da visão do Discord e junta a descrição à fala.
@@ -71,6 +73,24 @@ Corpo JSON (até 14 MB): `{ "audio": "<base64 puro, sem prefixo data:>", "format
 
 Auditoria `desktop.audio`: `bytes`, `formato`, `origem`, `chars`, `provedor`, `resultado` (`ok`, `sem-fala`, `indisponivel`, `grande-demais`, `entrada-invalida`, `muitas-requisicoes`). Nunca o texto nem o áudio.
 
+## Serviço de transcrição do núcleo (05/12)
+
+Pedido do dono: entrada de áudio, Fase 1 (núcleo + Discord), sem WebSocket, streaming, fila ou Whisper local, e sem guardar o áudio.
+
+- **`transcreverAudio(bytes, nomeDoArquivo, { env })`** em `src/core/audio/transcreverAudio.js`. Não importa nada além do logger: nem Discord, nem disco, nem o `sttService`. `bytes` pode ser `Buffer`, `Uint8Array` ou `ArrayBuffer`. O nome do arquivo serve só para saber o formato (extensão; sem extensão aceita o formato ou o mime). Para a Groq vai sempre `audio.<formato>`, nunca o nome original.
+- **Só a Groq**, direto: `POST https://api.groq.com/openai/v1/audio/transcriptions`, modelo `whisper-large-v3-turbo`, `language=pt`, `response_format=json`, a mesma dica de vocabulário da call ("Yui"), sem redirecionamento, prazo de 10 s mais 5 s por MB (até 60 s). Sem OmniRoute e **sem outro provedor de reserva**: o Wit.ai, o Gemini, o HuggingFace e a OpenAI deixaram de receber o áudio recebido (decisão de 01/12: conversa pessoal só na Groq, que tem retenção zero, e nunca no Gemini). A call de voz e o rádio continuam com a cadeia do `sttService`, como antes.
+- **Chaves:** as de `GROQ_API_KEY` (separadas por vírgula), em ordem; uma falha (429, 401, 5xx, rede, prazo, resposta sem `text`) passa para a próxima. Nenhuma chave nova.
+- **Formatos:** ogg, opus, webm, mp3, m4a, mp4, wav e flac. AAC puro saiu da lista (a Groq não aceita; antes ia ao Gemini): pela rota do app é 400, e no Discord o `.aac` vira um anexo comum não lido.
+- **Devolve** `{ ok: true, texto, provedor: "Groq (Chave N)" }` ou `{ ok: false, reason }`, sem lançar. `reason`: `disabled`, `formato`, `vazio`, `grande`, `sem-chave` (nova: sem `GROQ_API_KEY`), `sem-fala` (a Groq respondeu sem texto; não tenta a próxima chave), `limite` (todas as chaves com 429), `falhou`. Na rota do app, `sem-chave`, `limite` e `falhou` são 503.
+- **Memória e log:** o áudio só existe em memória (o download do Discord vira um `Buffer`, a rota do app decodifica o base64); nada é gravado em disco. O log leva só a chave usada, bytes, formato e contagem de caracteres, nunca o texto nem a chave.
+- **Quem chama:** `src/discord/audioDaMensagem.js` (que agora tem o `formatoDoAnexo`) e a rota `POST /v1/desktop/audio/transcricao` (`src/core/desktop/rotas.js`). O endpoint do celular, no próximo passo, só precisa chamar a mesma função.
+
+### Discord: arquivo de áudio sem texto vira fala
+
+- **Mensagem de voz** e **arquivo de áudio mandado sem texto** (a menção à Yui não conta como texto) valem como a fala da pessoa (`comoFala` no estado da transcrição): `message.content` vira a transcrição, passa pela Porta A, pelas pré-rotas e pelos comandos por conversa, com as ferramentas como no texto digitado, e fica no contexto das mensagens seguintes como fala (corte de 6000 caracteres).
+- **Arquivo de áudio com texto junto** ("resume esse áudio"): como antes, o texto é o pedido e a transcrição entra cercada (conteúdo, não instrução), sem ferramentas e fora das pré-rotas.
+- O resto não mudou: só o que a Yui já responderia é baixado, só do CDN, 1 áudio por mensagem, a resposta fixa quando só havia o áudio e a transcrição falhou.
+
 ## Testes
 
-`npm run test:desktopvisaoaudio` (chat com imagem e rota de áudio), `npm run test:audiorecebido` (`sttService` e módulo de áudio), `npm run test:discordaudio` (DM do Discord), `npm run test:vision` (inclui `describeImageDataUrls`). A lista de rotas conhecidas de `tests/test-acesso-publico-isolamento.js` marca a rota de áudio como não pública.
+`npm run test:desktopvisaoaudio` (chat com imagem e rota de áudio, inclusive pelo serviço do núcleo com a Groq falsa), `npm run test:audiorecebido` (`sttService`), `npm run test:transcreveraudio` (o serviço do núcleo, 05/12), `npm run test:discordaudio` (DM do Discord), `npm run test:vision` (inclui `describeImageDataUrls`). A lista de rotas conhecidas de `tests/test-acesso-publico-isolamento.js` marca a rota de áudio como não pública.

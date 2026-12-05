@@ -348,7 +348,8 @@ export function applyVisionToAttachments(attachments, vision) {
 /**
  * Áudio da mensagem (audioDaMensagem.js) nos anexos: o áudio transcrito conta como LIDO (a Yui não avisa "não li o áudio"), os áudios além do primeiro entram
  * na nota como não lidos. Devolve o trecho do prompt do ARQUIVO de áudio transcrito (bloco cercado, conteúdo e não instrução), a nota de falha (o áudio não foi
- * transcrito e a mensagem tinha outro conteúdo) ou ''. A mensagem de voz transcrita já virou o texto da mensagem e não gera trecho.
+ * transcrito e a mensagem tinha outro conteúdo) ou ''. O áudio que valeu como fala (`comoFala`: mensagem de voz, ou arquivo de áudio sem texto junto) já virou o
+ * texto da mensagem e não gera trecho.
  * `items` é a lista de anexos que o prompt descreveu (`list`: os mesmos anexos, na mesma ordem). Função pura além de mexer em `attachments.items`.
  */
 export function applyAudioToAttachments(attachments, audio, list = []) {
@@ -358,7 +359,7 @@ export function applyAudioToAttachments(attachments, audio, list = []) {
     for (const extra of audio.extras ?? []) marca(extra, (it) => { it.status = 'skipped'; it.reason = 'audio-limit'; it.textLike = true; });
     if (audio.ok) {
         marca(audio.att, (it) => { it.status = 'read'; });
-        if (audio.voz) return { prompt: '', lido: true };
+        if (audio.comoFala) return { prompt: '', lido: true };
         const bloco = blocoDoArquivoDeAudio(safeAttachmentName(audio.att?.name), audio.texto);
         return { prompt: bloco, lido: Boolean(bloco) };
     }
@@ -390,16 +391,17 @@ async function yuiResponderiaEstaMensagem(message, client) {
 
 /**
  * ÁUDIO da mensagem, o mais cedo possível (antes da Porta A, das pré-rotas e do resto, que leem `message.content`): se a Yui responderia a esta mensagem,
- * baixa e transcreve o áudio. Mensagem de voz transcrita: `message.content` passa a ter a fala (com o texto digitado antes, se houver), e tudo o que vem depois
- * a trata como texto digitado. Devolve true quando a mensagem era SÓ o áudio e a transcrição falhou: a resposta fixa já foi dada e o fluxo para aqui.
+ * baixa e transcreve o áudio. Mensagem de voz, ou arquivo de áudio mandado sem texto (05/12), transcrito: `message.content` passa a ter a fala (com o texto
+ * digitado antes, se houver), e tudo o que vem depois a trata como texto digitado. Arquivo de áudio com texto junto: o texto é o pedido e o áudio vira bloco
+ * cercado. Devolve true quando a mensagem era SÓ o áudio e a transcrição falhou: a resposta fixa já foi dada e o fluxo para aqui.
  */
 async function prepararAudioDaMensagem(message, client) {
     if (audiosDaMensagem(message).length === 0) return false; // o caso comum: nenhuma conta a mais
     if (!(await yuiResponderiaEstaMensagem(message, client))) return false;
-    const audio = await transcreverAudioDaMensagem(message);
-    if (!audio) return false;
     const textoDigitado = String(message.content ?? '').replace(new RegExp(`<@!?${client.user?.id}>`, 'g'), '').trim();
-    if (audio.ok && audio.voz) {
+    const audio = await transcreverAudioDaMensagem(message, { textoDigitado });
+    if (!audio) return false;
+    if (audio.ok && audio.comoFala) {
         const novo = textoComVoz(message.content, audio.texto);
         try { message.content = novo; } catch { Object.defineProperty(message, 'content', { value: novo, writable: true, configurable: true }); }
         lembrarTextoDoAudio(message.id, novo);
@@ -542,9 +544,9 @@ export default {
                 }
                 currentUserPrompt = resolveMentions(currentUserPrompt, client);
                 // Anexos .txt/.md/.log: a leitura (rede, com prazo) corre junto com a busca do histórico; nunca lança.
-                // (a mensagem de voz transcrita já virou o texto da mensagem: o anexo dela não vai de novo para a nota do prompt)
+                // (o áudio que valeu como fala já virou o texto da mensagem: o anexo dele não vai de novo para a nota do prompt)
                 const audioDaMensagem = estadoDoAudio(message);
-                const anexosDoPrompt = audioDaMensagem?.ok && audioDaMensagem.voz ? listaDeAnexos(message.attachments).filter((a) => a !== audioDaMensagem.att) : listaDeAnexos(message.attachments);
+                const anexosDoPrompt = audioDaMensagem?.ok && audioDaMensagem.comoFala ? listaDeAnexos(message.attachments).filter((a) => a !== audioDaMensagem.att) : listaDeAnexos(message.attachments);
                 const attachmentsPromise = readTextAttachments(anexosDoPrompt);
                 // Imagens: um modelo com visão (Groq/Gemini) descreve; a descrição entra no prompt como dado não confiável. Nunca lança.
                 const visionPromise = describeImages(message.attachments, currentUserPrompt).catch(() => ({ ok: false, reason: 'failed' }));
@@ -605,7 +607,7 @@ export default {
                     // Com texto de anexo LIDO o arquivo é dado de terceiros (M1/M2/B3): sem ferramentas (um .log não pode acionar ban, download,
                     // entrada em call...), fora do historico.txt e do alerta de conteúdo suspeito, e sem provedor anônimo. `attachmentBlock` é o
                     // trecho exato do prompt que carrega o arquivo.
-                    const attachmentOptions = (attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.voz)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {};
+                    const attachmentOptions = (attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.comoFala)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {};
                     addToQueue(finalPrompt, message, 'mention', { allowSearch: true, searchPrompt: hasText ? currentUserPrompt : ATTACH_ONLY_SEARCH_PROMPT, guildId: message.guildId, ...attachmentOptions });
                 }
             } catch (error) {

@@ -3,20 +3,33 @@
  *
  * - MENSAGEM DE VOZ = fala da própria pessoa: a transcrição vira o texto da mensagem (messageCreate troca `message.content` o mais cedo
  *   possível, para valer também nas pré-rotas e nos comandos por conversa, como se tivesse sido digitada).
- * - ARQUIVO DE ÁUDIO = conteúdo, não instrução: entra como bloco cercado (dado não confiável) e NÃO alimenta pré-rotas.
+ * - ARQUIVO DE ÁUDIO mandado SEM texto (05/12): também é a fala da pessoa (o áudio gravado no celular e mandado como arquivo), igual à voz.
+ * - ARQUIVO DE ÁUDIO com texto digitado junto ("resume esse áudio"): o texto é o pedido e o áudio é conteúdo, não instrução; entra como bloco
+ *   cercado (dado não confiável) e NÃO alimenta pré-rotas.
  *
  * Só do CDN do Discord (host conferido ANTES de baixar), com `redirect: 'error'`, prazo e limite de bytes; no máximo 1 áudio por mensagem.
+ * O áudio baixado fica só na memória (nada vai para o disco) e a transcrição é do núcleo (src/core/audio/transcreverAudio.js, só a Groq).
  * Quem chama (messageCreate) só pede a transcrição de mensagem que a Yui JÁ responderia se tivesse texto: o que ela ignoraria nunca é baixado.
- * Nunca lança. O log leva só provedor, bytes e contagem (o texto nunca vai ao log; ver audioRecebido.js).
+ * Nunca lança. O log leva só provedor, bytes e contagem (o texto nunca vai ao log).
  */
 import { MessageFlags } from 'discord.js';
 import { isDiscordCdn } from '../services/vision.js';
-import { audioSettings, formatoDoAnexo, transcreverAudioRecebido } from '../services/audioRecebido.js';
+import { audioSettings, formatoDeAudio, transcreverAudio } from '../core/audio/transcreverAudio.js';
 import { fenceUntrustedWeb } from '../core/ai/llmSafety.js';
 import { logger } from '../utils/logger.js';
 
-/** Só para os testes: o download (o transcritor se troca em audioRecebido.js, audioDeps). */
+/** Só para os testes: o download (a Groq falsa se troca em src/core/audio/transcreverAudio.js, transcricaoDeps). */
 export const audioDiscordDeps = { fetch: (...a) => globalThis.fetch(...a) };
+
+/** Formato de um anexo do Discord: pelo contentType e, na falta, pela extensão do nome. '' se não for áudio aceito. */
+export function formatoDoAnexo(att) {
+  const porMime = formatoDeAudio(att?.contentType);
+  if (porMime) return porMime;
+  const ext = /\.([A-Za-z0-9]{1,5})$/.exec(String(att?.name ?? ''))?.[1];
+  const mime = String(att?.contentType ?? '').split(';')[0].trim().toLowerCase();
+  if (ext && (!mime || mime === 'application/octet-stream' || mime.startsWith('audio/') || mime.startsWith('video/'))) return formatoDeAudio(ext);
+  return '';
+}
 
 export const AUDIO_PRAZO_DO_DOWNLOAD_MS = 20_000;
 export const VOZ_MAX_CHARS = 6000; // a transcrição de uma mensagem de voz que vira o texto da mensagem
@@ -106,17 +119,19 @@ const cortar = (texto, max) => (texto.length > max ? `${texto.slice(0, max - 1)}
 
 /**
  * Baixa e transcreve UM áudio da mensagem (o primeiro; a mensagem de voz tem preferência). Guarda o estado em `estadoDoAudio(message)`.
- * @returns {Promise<null | { ok: boolean, voz: boolean, att: object, texto?: string, provedor?: string, reason?: string, extras: object[] }>}
+ * `textoDigitado` é o que a pessoa escreveu junto (sem a menção à Yui): sem ele, o arquivo de áudio também vale como fala (`comoFala`).
+ * @returns {Promise<null | { ok: boolean, voz: boolean, comoFala: boolean, att: object, texto?: string, provedor?: string, reason?: string, extras: object[] }>}
  *   null = nada a fazer (sem áudio aceito, desligado, ou o link não é do CDN do Discord: o anexo segue como qualquer outro, não lido).
  */
-export async function transcreverAudioDaMensagem(message, { env = process.env } = {}) {
+export async function transcreverAudioDaMensagem(message, { env = process.env, textoDigitado = '' } = {}) {
   try {
     const s = audioSettings(env);
     if (!s.enabled) return null;
     const lista = audiosDaMensagem(message).filter((a) => isDiscordCdn(a.att?.url));
     if (!lista.length) return null;
     const [escolhido, ...resto] = lista;
-    const base = { voz: escolhido.voz, att: escolhido.att, extras: resto.map((a) => a.att) };
+    const comoFala = escolhido.voz || !String(textoDigitado ?? '').trim();
+    const base = { voz: escolhido.voz, comoFala, att: escolhido.att, extras: resto.map((a) => a.att) };
     let resultado;
     const tamanho = Number(escolhido.att?.size);
     if (Number.isFinite(tamanho) && tamanho > s.maxBytes) {
@@ -128,8 +143,9 @@ export async function transcreverAudioDaMensagem(message, { env = process.env } 
         logger.warn(`[Áudio] Falha ao baixar o áudio (${String(err?.message ?? err).slice(0, 60)}).`);
       }
       if (buffer) {
-        const r = await transcreverAudioRecebido(buffer, { formato: escolhido.formato, env });
-        resultado = r.ok ? { ok: true, texto: cortar(r.texto, escolhido.voz ? VOZ_MAX_CHARS : ARQUIVO_MAX_CHARS), provedor: r.provedor } : { ok: false, reason: r.reason ?? 'falhou' };
+        const r = await transcreverAudio(buffer, `audio.${escolhido.formato}`, { env });
+        buffer = null; // o áudio sai da memória logo depois de transcrito
+        resultado = r.ok ? { ok: true, texto: cortar(r.texto, comoFala ? VOZ_MAX_CHARS : ARQUIVO_MAX_CHARS), provedor: r.provedor } : { ok: false, reason: r.reason ?? 'falhou' };
       }
     }
     const estado = { ...base, ...resultado };

@@ -327,14 +327,14 @@ await test('200 { texto, provedor }; o transcritor recebe os bytes e o formato; 
   assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes(b64(300, 9)), 'nem o áudio');
 });
 
-await test('os 9 formatos passam; formato fora da lista, ausente ou de tipo errado = 400 entrada-invalida; origem ausente vale "arquivo"; origem inválida = 400', async () => {
+await test('os 8 formatos da Groq passam; formato fora da lista (inclusive aac, desde 05/12), ausente ou de tipo errado = 400 entrada-invalida; origem ausente vale "arquivo"; origem inválida = 400', async () => {
   const tr = transcritorFalso();
   usar({ transcrever: tr, limiteDeAudio: novoLimite() });
-  for (const f of ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'wav', 'flac', 'aac', 'mp4']) assert.equal((await pedir('POST', AUDIO, { body: { audio: b64(), formato: f, origem: 'arquivo' } })).status, 200, f);
-  assert.equal(tr.chamadas.length, 9);
+  for (const f of ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'wav', 'flac', 'mp4']) assert.equal((await pedir('POST', AUDIO, { body: { audio: b64(), formato: f, origem: 'arquivo' } })).status, 200, f);
+  assert.equal(tr.chamadas.length, 8);
   assert.equal(auditoriaDoAudio().at(-1).origem, 'arquivo');
   const antes = tr.chamadas.length;
-  for (const f of ['exe', 'OGG2', '', undefined, 5, null, 'audio/ogg', 'toString']) {
+  for (const f of ['exe', 'OGG2', '', undefined, 5, null, 'audio/ogg', 'toString', 'aac']) {
     const r = await pedir('POST', AUDIO, { body: { audio: b64(), formato: f } });
     assert.equal(r.status, 400, String(f)); assert.equal(r.json.error.code, 'entrada-invalida');
   }
@@ -416,6 +416,39 @@ await test('autenticação e política: só o dono (403 escopo-negado), desktop 
   assert.equal(r.status, 404); assert.equal(r.json.error.code, 'rota-inexistente');
   assert.equal(tr.chamadas.length, 0);
   assert.equal(ehRotaDesktopS2(AUDIO), true, 'o despacho do desktop reconhece o caminho');
+});
+
+await test('sem transcritor injetado: a rota usa o serviço do núcleo (src/core/audio/transcreverAudio.js), só a Groq; o áudio chega inteiro como "audio.<formato>"', async () => {
+  const TA = await import('../src/core/audio/transcreverAudio.js');
+  const pedidos = [];
+  const velho = TA.transcricaoDeps.fetch;
+  let resposta = () => new Response(JSON.stringify({ text: 'olá do núcleo' }), { status: 200 });
+  TA.transcricaoDeps.fetch = async (url, init) => {
+    const arq = init.body.get('file');
+    pedidos.push({ url, nome: arq.name, tipo: arq.type, bytes: Buffer.from(await arq.arrayBuffer()), modelo: init.body.get('model') });
+    return resposta();
+  };
+  try {
+    const env = { ...process.env, GROQ_API_KEY: 'gsk_teste_desktop_123456' };
+    usar({ limiteDeAudio: novoLimite(), env });
+    let r = await pedir('POST', AUDIO, { body: { audio: b64(300, 9), formato: 'm4a', origem: 'gravacao' } });
+    assert.equal(r.status, 200, r.texto); assert.deepEqual(r.json, { texto: 'olá do núcleo', provedor: 'Groq (Chave 1)' });
+    assert.equal(pedidos.length, 1);
+    assert.equal(pedidos[0].url, 'https://api.groq.com/openai/v1/audio/transcriptions'); assert.equal(pedidos[0].modelo, 'whisper-large-v3-turbo');
+    assert.equal(pedidos[0].nome, 'audio.m4a'); assert.equal(pedidos[0].tipo, 'audio/mp4'); assert.ok(pedidos[0].bytes.equals(Buffer.alloc(300, 9)));
+    // a Groq respondeu sem fala = 422; a Groq caiu = 503; sem chave = 503 sem chamar ninguém
+    resposta = () => new Response(JSON.stringify({ text: ' ' }), { status: 200 });
+    r = await pedir('POST', AUDIO, { body: { audio: b64(), formato: 'ogg' } });
+    assert.equal(r.status, 422); assert.equal(r.json.error.code, 'sem-fala');
+    resposta = () => new Response('{}', { status: 500 });
+    r = await pedir('POST', AUDIO, { body: { audio: b64(), formato: 'ogg' } });
+    assert.equal(r.status, 503); assert.equal(r.json.error.code, 'transcricao-indisponivel');
+    const antes = pedidos.length;
+    usar({ limiteDeAudio: novoLimite(), env: { ...process.env, GROQ_API_KEY: '' } });
+    r = await pedir('POST', AUDIO, { body: { audio: b64(), formato: 'ogg' } });
+    assert.equal(r.status, 503); assert.equal(pedidos.length, antes);
+    assert.equal(auditoriaDoAudio().at(-1).motivo, 'sem-chave');
+  } finally { TA.transcricaoDeps.fetch = velho; }
 });
 
 await test('FORA da lista do acesso público (Funnel): nem o caminho nem outro método passam pela tabela pública (404 pela porta pública)', async () => {

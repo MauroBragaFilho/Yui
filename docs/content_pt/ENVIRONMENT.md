@@ -123,7 +123,7 @@ Modelos aposentados (por exemplo `gemini-2.0-*`, `gemini-1.5-*`) são trocados a
 | `HORDE_API_KEY`, `HORDE_IMAGE_API_KEY`, `HORDE_URL` | AI Horde (`0000000000` = anônimo). [Registro](https://aihorde.net/register) |
 | `RAWG_API_KEY` | Informações de jogos |
 | `GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`, `GEMINI_TTS_INSTRUCTIONS` | **Aposentadas:** o TTS agora é local e nenhum código as lê mais (o serviço `ttsService` do Gemini foi removido). Pode apagar do `.env`. A fala local está na tabela de TTS abaixo |
-| `HF_STT_URL`, `OPENAI_STT_URL`, `OPENAI_STT_KEY`, `OPENAI_API_KEY`, `LOCAL_STT_URL`, `WHISPER_LOCAL_URL`, `WITAI_TOKEN` (ou `WIT_AI_KEY`) | Provedores de transcrição de voz (usam também `GROQ_API_KEY`, `GEMINI_API_KEY` e `HF_TOKEN`) |
+| `HF_STT_URL`, `OPENAI_STT_URL`, `OPENAI_STT_KEY`, `OPENAI_API_KEY`, `LOCAL_STT_URL`, `WHISPER_LOCAL_URL`, `WITAI_TOKEN` (ou `WIT_AI_KEY`) | Provedores de transcrição da **call de voz e do rádio** (usam também `GROQ_API_KEY`, `GEMINI_API_KEY` e `HF_TOKEN`). O **áudio recebido** (mensagem de voz e arquivo de áudio no Discord, áudio do app) não usa nenhum destes: só a Groq, pela `GROQ_API_KEY` (veja `YUI_AUDIO`) |
 
 ### 🔎 Pesquisa na web
 
@@ -441,8 +441,8 @@ A voz precisa de um codificador **Opus**. O `package.json` traz o `opusscript` (
 | `YUI_VISION_FIRST` | Qual provedor de visão tenta primeiro: `gemini` (padrão) ou `groq` | `gemini` |
 | `YUI_VISION_MAX_MB` | Tamanho máximo de cada imagem, em MB (1 a 15) | `4` |
 | `YUI_VISION_MAX_IMAGES` | Imagens analisadas por mensagem (1 a 5) | `3` |
-| `YUI_AUDIO` | `false` desliga o áudio recebido (mensagem de voz e arquivo de áudio na DM do Discord, e a rota `POST /v1/desktop/audio/transcricao` do app) | ligado |
-| `YUI_AUDIO_MAX_MB` | Tamanho máximo de cada áudio recebido, em MB (1 a 24) | `10` |
+| `YUI_AUDIO` | `false` desliga o áudio recebido (mensagem de voz e arquivo de áudio no Discord, e a rota `POST /v1/desktop/audio/transcricao` do app). A transcrição é só pela **Groq** (`whisper-large-v3-turbo`, sem outro provedor de reserva) e usa a mesma `GROQ_API_KEY` da IA (várias chaves separadas por vírgula: se uma falha, vai a próxima). Sem `GROQ_API_KEY`, o áudio recebido fica indisponível. Formatos: ogg, opus, webm, mp3, m4a, mp4, wav e flac (AAC puro a Groq não aceita). O áudio fica só na memória e o texto nunca vai a log | ligado |
+| `YUI_AUDIO_MAX_MB` | Tamanho máximo de cada áudio recebido, em MB (1 a 24; o teto fica abaixo do limite de arquivo da Groq) | `10` |
 | `GROQ_VISION_MODEL` | Modelo do Groq para visão (o Llama 4 Scout saiu do Groq; o Qwen aceita imagem, mas errou contagem em teste) | `qwen/qwen3.8-27b` |
 | `GEMINI_VISION_MODEL` | Modelo do Gemini para visão | `gemini-flash-lite-latest` |
 | `YUI_MORNING_REPORT` / `YUI_MORNING_REPORT_HOUR` | Relatório matinal por DM ao dono (lembretes de hoje, pendências das listas e a saúde da Yui). `false` volta ao relatório só de saúde; hora no fuso do dono, `YUI_FUSO` (0 a 23; se faltar, usa `YUI_HEALTH_REPORT_HOUR`) | `true` / `8` |
