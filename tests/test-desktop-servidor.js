@@ -484,7 +484,7 @@ await test('segurança: nenhum código das yui_* age sobre o computador, importa
   assert.doesNotMatch(fonte, /spawn[(]|execSync|child_process/);
   const rotas = fs.readFileSync(path.join(raiz, 'src/core/desktop/rotas.js'), 'utf8');
   assert.match(rotas, /servidor: deps\.servidor !== undefined/);
-  // o código do Discord nunca importa o servidor das ferramentas do Desktop; no cérebro, só o laço da DM do dono (O.S. da Fase 1, 10/12)
+  // o código do Discord nunca importa o servidor das ferramentas do Desktop; no cérebro, só o laço da DM do dono (Fase 1, 10/12)
   const varrer = (dir, achados = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) { if (e.name !== 'node_modules') varrer(p, achados); } else if (/\.(js|mjs|ts)$/.test(e.name) && /ferramentasServidor\.js'/.test(fs.readFileSync(p, 'utf8'))) achados.push(path.relative(raiz, p).replace(/\\/g, '/'));

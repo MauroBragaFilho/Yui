@@ -14,7 +14,7 @@
 //    processo ganhar a corrida, este recusa. Só um processo por vez retoma (mutex `.owner.takeover`, também com 'wx'),
 //    e quem renomeia confere que tirou do lugar exatamente a trava que julgou abandonada;
 //  - release() só apaga o arquivo se o token ainda for o nosso;
-//  - a MÁQUINA é reconhecida pelo nome OU pelo `machineId` gravado na trava (Fase 1 da Asuna, 10/12/2026: o PC mudou de nome e a Yui não subia, porque a trava
+//  - a MÁQUINA é reconhecida pelo nome OU pelo `machineId` gravado na trava (Fase 1, 10/12/2026: o PC mudou de nome e a Yui não subia, porque a trava
 //    antiga parecia de outra máquina). Trava de outra máquina de verdade segue recusada sempre. O `machineId` é um resumo do número de série do disco do sistema
 //    (Windows) ou do /etc/machine-id (Linux): não muda com o nome do PC, não roda programa nenhum e não viaja com a pasta da Yui.
 //

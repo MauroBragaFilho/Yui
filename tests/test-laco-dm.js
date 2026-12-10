@@ -191,7 +191,7 @@ await test('falha persistente com resposta honesta do modelo: sai a do modelo; c
   const honesta = montar({ passos: [usa(chamada('yui_lembretes_criar', CRIAR)), texto('Não consegui criar agora, o arquivo está ocupado.')] });
   assert.equal((await comDiscoRuim(honesta.arquivo, 99, () => honesta.pedir('me lembra amanhã às 9h'))).texto, 'Não consegui criar agora, o arquivo está ocupado.');
   const esconde = montar({ passos: [usa(chamada('yui_lembretes_criar', CRIAR)), texto('Amanhã vai ser um dia cheio.')] });
-  assert.equal((await comDiscoRuim(esconde.arquivo, 99, () => esconde.pedir('me lembra amanhã às 9h'))).texto, 'Amanhã vai ser um dia cheio.\n\nNão consegui criar o lembrete.');
+  assert.equal((await comDiscoRuim(esconde.arquivo, 99, () => esconde.pedir('me lembra amanhã às 9h'))).texto, 'Amanhã vai ser um dia cheio.\n\nNão consegui criar o lembrete. Motivo: não consegui executar isso agora.');
 });
 await test('BLOQUEIO por permissão: a política nega, nada roda, não se insiste e o "feito" não sai', async () => {
   const engine = createPolicyEngine({ mode: 'enforce', audit: () => {} });
@@ -201,6 +201,7 @@ await test('BLOQUEIO por permissão: a política nega, nada roda, não se insist
   assert.deepEqual(m.executadas.map((e) => e.decisao), ['deny'], 'a segunda chamada igual nem chega à ferramenta');
   assert.equal(m.noDisco().length, 0);
   assert.equal(L.afirmaTerFeito(r.texto), false, r.texto);
+  assert.equal(r.texto, 'Não consegui criar o lembrete. Motivo: bloqueado no teste.', 'o impedimento exato');
 });
 await test('a política que LANÇA também nega (falha fechada)', async () => {
   const engine = { gate() { throw new Error('quebrou'); } };

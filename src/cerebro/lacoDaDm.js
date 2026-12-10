@@ -239,7 +239,7 @@ export function criarLacoDaDm(deps = {}) {
   function contarPeloCodigo(registros) {
     const feitas = registros.filter((x) => x.escreve && x.ok).map((x) => x.conteudo);
     const pendente = registros.find((x) => x.aprovacao);
-    const falharam = naoFeitas(registros).map((x) => `Não consegui ${ROTULO[x.nome] ?? 'fazer isso'}.`);
+    const falharam = naoFeitas(registros).map(explicarFalha);
     const partes = [...feitas, ...(pendente ? [`Preciso da sua aprovação: responda "sim ${pendente.aprovacao.codigo}". Nada foi feito ainda.`] : []), ...falharam];
     return partes.length ? partes.join('\n') : TEXTO_NAO_FIZ;
   }
@@ -248,6 +248,12 @@ export function criarLacoDaDm(deps = {}) {
     const ultimas = new Map();
     for (const x of registros) if (x.escreve && !x.aprovacao) ultimas.set(x.nome, ultimas.get(x.nome)?.ok ? ultimas.get(x.nome) : x);
     return [...ultimas.values()].filter((x) => !x.ok);
+  };
+  /** A falha em uma frase, com o impedimento que a ferramenta deu. */
+  const explicarFalha = (x) => {
+    const motivo = x.decisao === 'argumentos' ? 'faltou um dado do pedido.'
+      : x.conteudo.replace(/^(?:Erro: |Negado pela política da Yui: )/, '').replace(/ Nada foi (?:executado|feito)(?:; não insista)?\.$/, '').trim().slice(0, 200);
+    return `Não consegui ${ROTULO[x.nome] ?? 'fazer isso'}.${motivo ? ` Motivo: ${motivo}` : ''}`;
   };
   const admiteFalha = (texto) => /\b(?:nao (?:consegui|deu|foi|pude|rolou|achei|encontrei|posso)|falh\w+|erro|negad\w+|nao esta|nao existe)\b/.test(normal(texto));
 
@@ -321,7 +327,7 @@ export function criarLacoDaDm(deps = {}) {
         if (mente(texto)) { contadores.afirmacoesBarradas += 1; texto = contarPeloCodigo(registros); }
         else {
           const faltou = naoFeitas(registros);
-          if (faltou.length && !admiteFalha(texto)) texto = `${texto}\n\n${faltou.map((x) => `Não consegui ${ROTULO[x.nome] ?? 'fazer isso'}.`).join(' ')}`;
+          if (faltou.length && !admiteFalha(texto)) texto = `${texto}\n\n${faltou.map(explicarFalha).join(' ')}`;
         }
       } else if (registros.some((x) => x.escreve)) texto = contarPeloCodigo(registros);
       else { contadores.desistiu += 1; return null; }

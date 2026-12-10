@@ -11,7 +11,7 @@ import { ORIGINS } from './permissionMatrix.js';
  *  - YUI_POLICY_MODE=enforce: a tarefa só roda se o motor decidir AUTO. As que alteram o computador
  *    (manutenção: atualizar yt-dlp, baixar binários, atualizar dados em src/data) viram DENY com YUI_READ_ONLY=true.
  * Tarefas fora da tabela rodam como antes (a tabela é a lista do que existe hoje).
- * FALHA FECHADA (Fase 1 da Asuna, 10/12/2026): erro ao avaliar a política de uma tarefa da tabela = a tarefa NÃO roda, em qualquer modo; vai à auditoria e ao log
+ * FALHA FECHADA (Fase 1, 10/12/2026): erro ao avaliar a política de uma tarefa da tabela = a tarefa NÃO roda, em qualquer modo; vai à auditoria e ao log
  * no máximo 1 vez por hora por tarefa (há tarefas de minuto em minuto). Na passada seguinte ela tenta de novo.
  */
 

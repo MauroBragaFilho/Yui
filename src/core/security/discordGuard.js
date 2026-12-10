@@ -11,7 +11,7 @@ import { classesImpostas, ferramentaDoRegistro } from './classes.js';
  *  - YUI_POLICY_MODE=enforce: DENY (somente leitura, papel ou origem) e CRITICAL (só no computador da Yui)
  *    respondem com mensagem privada e a interação não executa. ASK segue (o próprio fluxo já confirma).
  * Interação que não está na tabela não é avaliada.
- * FALHA FECHADA (Fase 1 da Asuna, 10/12/2026): erro ao avaliar a política de uma interação da tabela BLOQUEIA a interação, em qualquer modo, e fica na auditoria.
+ * FALHA FECHADA (Fase 1, 10/12/2026): erro ao avaliar a política de uma interação da tabela BLOQUEIA a interação, em qualquer modo, e fica na auditoria.
  */
 
 const TEXTO_ERRO_NA_POLITICA = '🛑 Não consegui conferir a política de segurança agora, então não executei. Tente de novo daqui a pouco.';
