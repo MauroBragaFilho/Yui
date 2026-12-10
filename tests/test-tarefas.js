@@ -1,7 +1,7 @@
 // FASE E: tarefas persistentes (src/core/tarefas). Sem rede, sem Discord, sem IA: banco tarefas.db de verdade (node:sqlite, WAL) numa pasta temporária,
 // fachada da B2 de verdade com um registro de teste, executor e medidor de recursos dublês, relógio falso.
 //  estados e transições; retomada após "queda" (fecha e reabre o banco); prioridade e dependência; ausência do dono: classes 1-2 executam, 3+ param;
-//  limite de recursos pausa (RAM, CPU, cota de IA); bloqueio de permissão nunca contornado; off = nada roda; comandos do dono; adaptador dos planos.
+//  limite de recursos pausa (RAM, CPU, cota de IA); bloqueio de permissão nunca contornado; off = nada roda; comandos do dono.
 // Execução: npm run test:tarefas   (node tests/test-tarefas.js)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,7 +25,6 @@ const { criarOrquestrador, prioridade, urgencia } = await imp('src/core/tarefas/
 const { criarComandos, reconhecerComando } = await imp('src/core/tarefas/comandos.js');
 const { iniciarTarefas } = await imp('src/core/tarefas/servico.js');
 const { modoTarefas, limitesDeTarefas } = await imp('src/core/tarefas/modo.js');
-const { planoParaObjetivo } = await imp('src/core/tarefas/adaptadorPlanos.js');
 const { criarFachada } = await imp('src/core/orquestracao/fachada.js');
 const { criarRegistro, registroPadrao } = await imp('src/core/runtime/registro.js');
 const { ferr } = await imp('src/core/runtime/ferramentas/_ajuda.js');
@@ -403,17 +402,6 @@ await test('criar (escopo mostrado), aprovar, listar, evidências, pausar e canc
   assert.equal(c.vistaDoPainel(DONO).length, 2);
   assert.equal(c.acao(OUTRO, { tipo: 'cancelar', alvo: 'objetivo', id }).ok, false, 'objetivo de outra pessoa não é achado');
   limparBanco();
-});
-
-section('Adaptador dos planos');
-await test('plano vira especificação de objetivo (sem migrar nada); encerrado = null', () => {
-  const plano = { id: 'abc123', userId: DONO, estado: 'aguardando', passos: [{ ferramenta: 'agenda', args: { periodo: 'hoje' }, estado: 'pendente' }, { ferramenta: 'lembretes', args: {}, estado: 'pendente' }] };
-  const o = planoParaObjetivo(plano);
-  assert.deepEqual(o.escopo, ['agenda', 'lembretes']);
-  assert.equal(o.origem, 'plano');
-  assert.equal(o.aprovado, false);
-  assert.equal(planoParaObjetivo({ ...plano, estado: 'concluido' }), null);
-  assert.equal(planoParaObjetivo({ ...plano, passos: [{ x: 1 }] }), null);
 });
 
 fecharStoreDeTarefas();

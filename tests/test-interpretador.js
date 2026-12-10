@@ -51,7 +51,7 @@ const obsMod = await imp('src/core/inteligencia/observador.js');
 const met = await imp('src/core/inteligencia/metricas.js');
 const rel = await imp('src/core/inteligencia/relatorio.js');
 const bat = await imp('src/core/inteligencia/bateria.js');
-const { criarDisjuntor, disjuntorDeIa } = await imp('src/core/ai/disjuntor.js');
+const { criarDisjuntor } = await imp('src/core/ai/disjuntor.js');
 const perfis = await imp('src/core/ai/perfis.js');
 const rota = await imp('src/core/ai/rotaPerfil.js');
 const manager = await imp('src/core/ai/manager.js');
@@ -613,7 +613,6 @@ try {
   });
   await test('nenhuma rede foi tentada em todo o teste (a IA é sempre o dublê)', () => {
     assert.equal(redeTentada, 0);
-    assert.equal(disjuntorDeIa.estado('interpretar').estado, 'fechado', 'o disjuntor do processo nunca foi tocado');
   });
 } finally {
   say(`\n${passed} testes OK${failures.length ? `, ${failures.length} falha(s): ${failures.join(' | ')}` : ''}`);

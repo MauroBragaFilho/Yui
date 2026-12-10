@@ -219,7 +219,6 @@ export const SUITES = [
   'test:interpretadortriagem',
   'test:devtarefas',
   'test:sondahardware',
-  'test:ialocal',
   // A rota privada com IA local (YUI_IA_LOCAL_PRIVADA, desligada por padrão): a chamada privada tenta o modelo local ANTES da cadeia e cai para ela na mesma chamada (computador fora,
   // prazo, resposta vazia, só raciocínio, JSON quebrado, pedido grande), o disjuntor, a pública que nunca passa por ali e a chave desligada que não muda nada; servidor FALSO em 127.0.0.1.
   'test:ialocalprivada',

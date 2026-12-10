@@ -17,7 +17,7 @@ export const arquivoDosDisjuntores = (env = process.env) => path.join(env?.DATAB
 let _disjuntor = null;
 /**
  * O disjuntor PRÓPRIO do interpretador (um por provedor: `interpretar:<provedor>`), PERSISTENTE: o estado sobrevive ao reinício (parecer da Liz, 02/12/2026).
- * Criado só no primeiro uso (nada de disco ao importar o módulo). O `disjuntorDeIa` (compartilhado, só RAM) segue como está para os outros.
+ * Criado só no primeiro uso (nada de disco ao importar o módulo).
  * Só chaves e números no arquivo.
  */
 export const disjuntorDoInterpretador = {

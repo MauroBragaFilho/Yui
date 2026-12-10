@@ -747,8 +747,7 @@ try {
     for (let i = 0; i < 3; i += 1) dm.falha('x');
     assert.equal(fs.readdirSync(dirDj).length, antes);
   });
-  await test('o interpretador usa o disjuntorDoInterpretador (persistido em <DATABASE_DIR>/interpretador-disjuntores.json) e não toca o disjuntorDeIa compartilhado', async () => {
-    const { disjuntorDeIa } = await imp('src/core/ai/disjuntor.js');
+  await test('o interpretador usa o disjuntorDoInterpretador (persistido em <DATABASE_DIR>/interpretador-disjuntores.json)', async () => {
     const arquivo = interp.arquivoDosDisjuntores(process.env);
     assert.equal(arquivo, path.join(process.env.DATABASE_DIR, 'interpretador-disjuntores.json'));
     assert.equal(interp.arquivoDosDisjuntores({}), path.join(process.cwd(), 'database', 'interpretador-disjuntores.json'), 'sem DATABASE_DIR: o mesmo padrão do resto do código');
@@ -764,7 +763,6 @@ try {
     const r = await interp.interpretarComMeta({ texto: GENERICA }, { cadeia: () => CADEIA(), chamar: nova });
     assert.equal(nova.calls.length, 0, 'depois do reinício, aberto = nenhuma chamada');
     assert.deepEqual(r.meta.tentativas.map((t) => t.motivo), ['disjuntor-aberto', 'disjuntor-aberto']);
-    assert.equal(disjuntorDeIa.estado('interpretar:gemini').estado, 'fechado', 'o compartilhado (só RAM) nunca foi tocado');
     assert.ok(!fs.readFileSync(arquivo, 'utf8').includes('agenda'), 'nada do texto no arquivo');
     interp.disjuntorDoInterpretador.zerar();
     interp.disjuntorDoInterpretador.esquecerParaTeste();

@@ -4,7 +4,7 @@ Critério da Liz: interface documentada e adaptador atual testável sem tocar no
 
 Entregas:
 - Interface: `src/core/memory/memoryStore.js` (JSDoc + `validarAdaptador`).
-- Adaptador do motor atual: `src/core/memory/adaptadores/sqljs.js` (camada fina sobre `store.js` e `db.js`) e `adaptadores/nodesqlite.js` (o mesmo, exigindo que os bancos de memória abram no node:sqlite).
+- Adaptador do motor atual: `src/core/memory/adaptadores/sqljs.js` (camada fina sobre `store.js` e `db.js`) (o `nodesqlite.js`, que era o mesmo adaptador exigindo node:sqlite, foi removido na poda da Fase 1: nada o usava em produção; `criarAdaptadorSqlJs({ nome: 'native', motorEsperado: 'native' })` faz o mesmo).
 - Teste: `npm run test:memorystore` (`tests/test-memorystore.js`, registrado em `SUITES`, roda sob o bloqueio de integração externa do CI).
 
 ## 1. Mapa de persistência (quem lê e grava o quê)
@@ -76,7 +76,7 @@ Regras herdadas (e testadas): o escopo vem do `principal` resolvido pelo backend
 ## 3. Adaptadores
 
 - `sqljs.js`: `criarAdaptadorSqlJs()`. Delega a `store.js` (`remember`, `recall`, `forget`...), sem copiar regra. Só `get`, `transaction`, `health`, `stats` e `close` usam `db.js` diretamente. Reporta o motor que o `db.js` abriu.
-- `nodesqlite.js`: `criarAdaptadorNodeSqlite()`. O mesmo adaptador, que **recusa abrir** se `YUI_DB_NATIVE` não incluir `memory-personal,memory-discord` (impede migrar por acidente). Quem escolhe o motor continua sendo o `db.js`.
+- (removido) `nodesqlite.js`: `criarAdaptadorNodeSqlite()` era o mesmo adaptador, que **recusa abrir** se `YUI_DB_NATIVE` não incluir `memory-personal,memory-discord` (impede migrar por acidente). Quem escolhe o motor continua sendo o `db.js`.
 
 Nada em produção importa estes arquivos. O caminho de produção segue `facade.js` -> `store.js` -> `db.js`.
 

@@ -16,7 +16,8 @@ delete process.env.YUI_DB_NATIVE;
 
 const { OPERACOES, validarAdaptador } = await import('../src/core/memory/memoryStore.js');
 const { criarAdaptadorSqlJs } = await import('../src/core/memory/adaptadores/sqljs.js');
-const { criarAdaptadorNodeSqlite } = await import('../src/core/memory/adaptadores/nodesqlite.js');
+// a variante "exige node:sqlite" (antes nodesqlite.js, removido por não ter quem a use em produção) é o mesmo adaptador com `motorEsperado: 'native'`
+const criarAdaptadorNodeSqlite = () => criarAdaptadorSqlJs({ nome: 'native', motorEsperado: 'native' });
 const { getDbWrapper } = await import('../src/database/db.js');
 const { ROLES, MEMORY_SCOPES } = await import('../src/core/permissions.js');
 
@@ -113,7 +114,7 @@ async function contrato(store, motorEsperado) {
 await contrato(criarAdaptadorSqlJs(), 'sqljs');
 console.log('  [sqljs] contrato OK');
 
-// a variante nodesqlite recusa abrir sem YUI_DB_NATIVE (não migra por acidente)
+// a variante com motorEsperado 'native' recusa abrir sem YUI_DB_NATIVE (não migra por acidente)
 await assert.rejects(() => criarAdaptadorNodeSqlite().init(), /Motor esperado/);
 const dbApi = await import('../src/database/db.js');
 dbApi.closeAllDatabases();

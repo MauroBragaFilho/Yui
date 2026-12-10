@@ -328,15 +328,13 @@ async function bootstrap() {
       }
     }
   } catch (err) { tarefas = null; logger.error(`[Cérebro] as tarefas não subiram (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem elas.`); }
-  // Fase G, automelhoria (YUI_AUTOMELHORIA, padrão off): com off nem carrega o módulo. Os comandos ("propostas de melhoria", "aprova melhoria N") vão pela
-  // porta das tarefas (precisa de YUI_TAREFAS ligada). Nunca faz merge, push nem deploy: só prepara o pacote de revisão.
+  // Fase G, automelhoria (YUI_AUTOMELHORIA, padrão off): com off nem carrega o módulo. Os comandos ("propostas de melhoria", "rejeita melhoria N") vão pela
+  // porta das tarefas (precisa de YUI_TAREFAS ligada). Só LISTA propostas (o modo "ativo" antigo foi retirado: YUI_AUTOMELHORIA=ativo vira "propor", com aviso no log).
   try {
     if (String(process.env.YUI_AUTOMELHORIA ?? 'off').trim().toLowerCase() !== 'off') {
       const am = await import('./core/automelhoria/servico.js');
-      const { gitReal, testesReais } = await import('./core/automelhoria/executor.js');
-      const { medidorPadrao } = await import('./core/tarefas/orquestrador.js');
-      const { AVALIACAO_MS, TIQUE_MS: TIQUE_AM } = await import('./core/automelhoria/modo.js');
-      const automelhoria = am.criarAutomelhoria({ logger, tarefasStore: tarefas?.store ?? null, git: gitReal(), rodarTestes: testesReais(), medir: medidorPadrao(), dono: ownerId ? String(ownerId) : null, avisar: async (dono, texto) => { if (dono) await dmThroughBot(dono, texto, 'alerta'); } });
+      const { AVALIACAO_MS } = await import('./core/automelhoria/modo.js');
+      const automelhoria = am.criarAutomelhoria({ logger });
       if (automelhoria && tarefas) {
         const { definirPortaDeTarefas } = await import('./core/tarefas/porta.js');
         const original = tarefas.comandos.processar;
@@ -348,7 +346,6 @@ async function bootstrap() {
         const avaliar = () => automelhoria.avaliar().catch(() => null);
         setTimeout(avaliar, 120_000).unref?.();
         setInterval(avaliar, AVALIACAO_MS).unref?.();
-        setInterval(() => { automelhoria.tique().catch(() => null); }, TIQUE_AM).unref?.();
       }
     }
   } catch (err) { logger.error(`[Cérebro] a automelhoria não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ela.`); }

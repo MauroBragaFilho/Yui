@@ -5,7 +5,7 @@
 // privacidade total). Chamada PÚBLICA nunca passa por aqui. O computador com o modelo é uma DEPENDÊNCIA EXTERNA: a Yui nunca presume que ele está no ar (prazos, disjuntor, sondagem).
 //
 // DESLIGADO por padrão: sem YUI_IA_LOCAL_PRIVADA=on nada aqui toca a rede nem muda um byte do que a Yui manda a qualquer provedor. As chaves são lidas A CADA USO (nunca no
-// import). Este módulo é independente do perfil `privado` do OmniRoute (core/ai/rotaPerfil.js) e do perfil `local` reservado (core/ai/local.js): não os liga nem os desliga.
+// import). Este módulo é independente do perfil `privado` do OmniRoute (core/ai/rotaPerfil.js) e do perfil `local` reservado (core/ai/perfis.js): não os liga nem os desliga.
 //
 // Desenho:
 //  - UM ponto de encaixe por modo de execução, sempre ANTES da cadeia: o llmHandler (processo único: um provedor "local-privada" à frente da lista, só em chamada
