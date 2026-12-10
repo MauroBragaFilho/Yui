@@ -137,6 +137,7 @@
     "test:interpretador": "node tests/test-interpretador.js",
     "test:interpretadorativo": "node tests/test-interpretador-ativo.js",
     "test:interpretadortriagem": "node tests/test-interpretador-triagem.js",
+    "test:lacodm": "node tests/test-laco-dm.js",
     "interpretacao:relatorio": "node scripts/interpretacao-relatorio.mjs",
     "interpretacao:avaliar": "node scripts/interpretacao-avaliar.mjs --real",
     "youtube:autorizar": "node scripts/youtube-autorizar.mjs",

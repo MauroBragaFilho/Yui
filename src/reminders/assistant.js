@@ -589,6 +589,8 @@ export function scopedReminderStore(store, userId, ownerView, authorName = '') {
     addFor: ownerView ? (targetId, data) => store.add({ ...data, userId: String(targetId), from: authorName || 'o dono', fromOwner: true }) : null,
     list: () => store.list().filter(mine),
     get: (id) => { const r = store.get(id); return mine(r) ? r : null; },
+    // o que está GRAVADO agora (a conferência depois de uma escrita); um armazenamento sem essa leitura responde com o que tem na memória
+    conferir: (id) => { const r = typeof store.conferir === 'function' ? store.conferir(id) : store.get(id); return mine(r) ? r : null; },
     add: (data) => store.add({ ...data, userId: uid }),
     remove: (id) => (mine(store.get(id)) ? store.remove(id) : false),
     removeAll: () => { let n = 0; for (const r of store.list().filter(mine)) if (store.remove(r.id)) n++; return n; },

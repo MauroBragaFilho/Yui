@@ -90,6 +90,7 @@ import { decidirLeitura, pedidoDoGoogle, textoDeConsultaDeLista, textoDeConsulta
 import { fusoDoDono } from '../core/fuso.js';
 import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
+import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, NOTA_NADA_MUDOU } from './lacoDaDm.js';
 import { emSombra } from '../core/orquestracao/fachada.js';
 import { doTurnoDoChat } from '../core/orquestracao/adaptadores.js';
 
@@ -226,6 +227,8 @@ function stepOptionsFromWire(o) {
     guildName: optStr(x.guildName, 200), channelName: optStr(x.channelName, 200),
     // a letra da música do turno, montada pelo bot (o status do Spotify só existe lá): dado cercado pelo código, entra no prompt da chamada principal
     contextoDoBot: optStr(x.contextoDoBot, 8000),
+    // o bot confirma que a mensagem foi digitada pelo dono na DM, sem encaminhar nem anexar (só restringe: quem decide o laço da DM é o cérebro, lacoDaDm.js)
+    pedidoDireto: bool(x.pedidoDireto),
   };
 }
 
@@ -267,6 +270,9 @@ export function createChatBrain(deps = {}) {
   const rotearGoogle = deps.google ?? ((a) => preRotaGoogle({ ...a, env }));
   // O observador da Fase B (injetável para teste). Com YUI_INTERPRETADOR off (padrão) `iniciar` devolve null na hora: nada roda.
   const observador = deps.observador ?? criarObservador({ env });
+  // O laço da DM do dono (YUI_LACO_DM, padrão off: nem é criado). Executa o pedido, confere o resultado e só então responde.
+  let lacoCriado = deps.lacoDaDm ?? null;
+  const lacoDm = () => (lacoDaDmLigado(env) ? (lacoCriado ??= criarLacoDaDm({ env, logger })) : null);
   // Fase C: as leituras que o interpretador executa (injetáveis para teste). Cada uma é o MESMO caminho de uma pré-rota existente; sem a chave de cada recurso, devolvem null.
   const lerGoogle = deps.googleLeitura ?? ((a) => lerGooglePorPedido({ ...a, env }));
   const lerLembretes = deps.lembretesLeitura ?? (({ userId, text }) => routeReminders({ text, userId, canal: 'cerebro' }, { env }));
@@ -965,7 +971,14 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     });
     let text;
     portao('ia'); // o ponto mais crítico: é aqui que o contexto privado seguiria para o provedor
-    try {
+    // O laço da DM do dono: só o pedido com cara de tarefa; null = nada foi feito lá e a chamada de sempre (abaixo) responde.
+    const laco = lacoDm();
+    const lacoPode = Boolean(laco) && laco.elegivel({ ctx, call, o, fala: f.ownText, dadosDeFora: Boolean(google?.prompt || skill?.bloco || usedSearch || dadosDoClima || porIntencao || searchFailure || localPrivada?.privada) });
+    const pedirAoLaco = () => laco.responder({ ctx, system, history, prompt: finalPrompt, fala: f.ownText, ferramentasDoBot: ofereceFerramentas ? channel.toolsActive.filter((n) => !channel.toolsDisabled.includes(n)) : [], perfil, deadlineAt: o.deadlineAt });
+    const pelaTarefa = lacoPode && laco.atende(ctx.userId, f.ownText);
+    let doLaco = pelaTarefa ? await pedirAoLaco() : null;
+    if (doLaco) text = doLaco.texto;
+    else try {
       text = String(await callAi({ prompt: finalPrompt, system, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada }) ?? '');
     } catch (err) {
       counters.aiFailures += 1;
@@ -980,9 +993,16 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       return { text: LIMITS_REACHED_TEXT, model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
     }
     portao('ia'); // a resposta foi gerada com contexto privado: se a audiência mudou durante a espera, ela é descartada (nunca entregue)
+    // A conversa comum afirmou que criou/apagou algo sem ter ferramenta nenhuma: o pedido ganha a vez do laço; sem ele, a resposta sai com o aviso de que nada mudou.
+    if (lacoPode && !doLaco && !/^\s*(?:```(?:json)?\s*)?\{/.test(text) && afirmaTerFeito(text, { fala: f.ownText, estrito: true })) {
+      doLaco = pelaTarefa ? null : await pedirAoLaco(); // (se o laço já desistiu neste passo, não insiste)
+      text = doLaco ? doLaco.texto : `${text}\n${NOTA_NADA_MUDOU}`;
+    }
+    // o resultado de ferramenta (agenda, lembretes, memória) é dado pessoal lido agora: fora do contexto por horas, como as pré-rotas
+    if (doLaco?.usouFerramenta) marcarPesquisado(f.turnId);
     // Resposta idêntica à anterior (a chamada principal): pede UMA vez outra resposta, como a fila do bot fazia com o histórico dele.
     // Com o clima (ou a web da pesquisa por intenção) a resposta pode legitimamente se repetir, e o novo pedido iria SEM os dados (o modelo inventaria): não repete.
-    if (o.main && history.length && !dadosDoClima && !(porIntencao && usedSearch)) {
+    if (o.main && history.length && !dadosDoClima && !doLaco && !(porIntencao && usedSearch)) {
       const last = [...history].reverse().find((h) => h.role === 'assistant');
       const lastClean = footerless(last?.content);
       if (lastClean.length > 15 && footerless(text) === lastClean) {
@@ -1001,7 +1021,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     }
     // Recusa genérica de um modelo ("Desculpa, não posso ajudar com isso") a uma pergunta de JOGO (GTA Online: "golpe" e "Cayo Perico" são missões, não crimes): refaz UMA vez,
     // com o contexto de que é um jogo. Só com YUI_IA_REFAZER_RECUSA=true, só na chamada principal e só com assunto de GTA; nunca mais de uma nova tentativa.
-    if (String(env?.YUI_IA_REFAZER_RECUSA ?? '').trim().toLowerCase() === 'true' && o.main && pareceRecusaGenerica(text) && isGtaTopic(f.ownText || o.searchPrompt || '')) {
+    if (String(env?.YUI_IA_REFAZER_RECUSA ?? '').trim().toLowerCase() === 'true' && o.main && !doLaco && pareceRecusaGenerica(text) && isGtaTopic(f.ownText || o.searchPrompt || '')) {
       counters.recusasRefeitas += 1;
       logger.warn?.('[Conversa] o modelo deu uma recusa genérica a uma pergunta de jogo: refazendo UMA vez com o contexto do jogo.');
       portao('ia');
@@ -1149,7 +1169,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       for (const key of [...ramHistory.keys()]) if (key.startsWith(`voice:${guildId}:`)) { ramHistory.delete(key); removed += 1; }
       return { removed };
     },
-    stats: () => ({ ...counters, open: open.size, ramKeys: ramHistory.size, committed: committed.size, queues: queues.size, researched: researched.size, webTurns: webByTurn.size, clima: clima.stats(), ...(contAud.decididos ? { audiencia: { ...contAud } } : {}) }),
+    stats: () => ({ ...counters, open: open.size, ramKeys: ramHistory.size, committed: committed.size, queues: queues.size, researched: researched.size, webTurns: webByTurn.size, clima: clima.stats(), ...(lacoCriado?.contadores ? { lacoDaDm: lacoCriado.contadores() } : {}), ...(contAud.decididos ? { audiencia: { ...contAud } } : {}) }),
     // ── Para o /yui do cérebro (src/cerebro/pesquisa.js) ──
     /** O pedido de clima da fala (ou null): decidido por código, só em chamada dirigida à Yui. */
     pedidoDeClima: (f, texto) => pedidoDeClimaDoTurno(f, {}, String(texto ?? ''), false),

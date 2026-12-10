@@ -61,6 +61,11 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
     fs.renameSync(tmp, file);
   }
 
+  /** Grava; se o disco recusar, desfaz a mudança na memória (o que não foi gravado não existe) e repassa o erro. Assim tentar de novo nunca duplica. */
+  function salvarOuVoltar(desfazer) {
+    try { save(); } catch (err) { desfazer(); throw err; }
+  }
+
   const sorted = () => [...load().items].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
 
   return {
@@ -79,17 +84,29 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
       const uid = userId ? String(userId) : null;
       if (uid && s.items.filter((x) => x.userId === uid).length >= REMINDER_LIMITS.maxPerUser) throw new ReminderError('limite', `Você já tem ${REMINDER_LIMITS.maxPerUser} lembretes; apague alguns para criar outro.`);
       const r = { id: s.nextId++, text: clean, at: toIso(when), repeat: repeat || null, createdAt: toIso(now()), tries: 0, lastFiredAt: null, userId: uid, ...(from ? { from: cleanReminderText(from).slice(0, 40), fromOwner: fromOwner === true } : {}) };
-      s.items.push(r);
-      save();
+      const antes = s.items;
+      s.items = [...antes, r];
+      salvarOuVoltar(() => { s.items = antes; });
       return { ...r };
     },
 
     remove(id) {
       const s = load();
-      const before = s.items.length;
-      s.items = s.items.filter((r) => r.id !== Number(id));
-      if (s.items.length !== before) { save(); return true; }
-      return false;
+      const antes = s.items;
+      s.items = antes.filter((r) => r.id !== Number(id));
+      if (s.items.length === antes.length) return false;
+      salvarOuVoltar(() => { s.items = antes; });
+      return true;
+    },
+
+    /**
+     * O lembrete como está GRAVADO no arquivo agora (null = não está lá). Lê o disco, nunca a memória: é a conferência depois de uma escrita.
+     * Lança se o arquivo não puder ser lido (aí não dá para afirmar nada).
+     */
+    conferir(id) {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const r = (Array.isArray(raw?.items) ? raw.items : []).find((x) => x?.id === Number(id));
+      return r ? { ...r } : null;
     },
 
     removeAll() {
@@ -106,10 +123,11 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
       if (!r) return null;
       const when = new Date(at);
       if (Number.isNaN(when.getTime())) throw new ReminderError('data', 'Data inválida.');
+      const antes = { ...r };
       r.at = toIso(when);
       r.tries = 0;
       delete r.entrega; // horário novo, decidido por quem adiou: a entrega da ocorrência antiga deixa de valer
-      save();
+      salvarOuVoltar(() => { Object.assign(r, antes); });
       return { ...r };
     },
 
