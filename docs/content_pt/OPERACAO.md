@@ -22,7 +22,9 @@ Como a Yui roda hoje, como reiniciá-la, onde ficam os logs e os dados e o que f
 
 ## 🖥️ 1. Como a Yui roda
 
-Desde **03/11/2026** a Yui roda num **notebook servidor dedicado**, e não mais no PC do dono:
+> ⚠️ **Desde 02/12/2026 a produção é o Neon** (`D:\Yui-neon`, tarefa `YuiNeon`) e o notebook está desligado: veja o [estado atual](../README.md#-estado-atual-resumo). O que esta página diz do notebook fica como referência.
+
+De **03/11/2026** a 02/12/2026 a Yui rodou num **notebook servidor dedicado**, e não no PC do dono:
 
 | Item | Como está (conferido por SSH em 10/11/2026) |
 |------|---------------------------------------------|

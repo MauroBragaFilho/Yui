@@ -10,24 +10,24 @@ A Yui começou como um bot de Discord sobre o **GTA Online** e hoje é uma **pla
 
 ```
                     ┌────────────────────────────────────────────────────────┐
-                    │    NOTEBOOK SERVIDOR (Windows 10, Wi-Fi, C:\Yui)       │
-                    │    YuiBot e YuiWebApp sobem no boot (conta SYSTEM)     │
+                    │    NEON (PC do dono, Windows 11, D:\Yui-neon)          │
+                    │    tarefa YuiNeon: sobe no boot, sem login             │
                     │                                                        │
-  Discord  ◄──────► │  BOT DO DISCORD ──┐                                    │
-  (servidores,      │  (comandos, GTA,  │                                    │
-   DMs)             │   música, voz)    ▼                                    │
-                    │               YUI CORE ◄──── YUI API (:3939)           │ ◄── App web (:8081)
-                    │   permissões · memória · persona · Agent               │ ◄── App Android (via Tailscale)
-                    │               │                                        │
-                    │               ▼                                        │
-                    │   LM Studio (se houver) → YUI GATEWAY (:20130) → provedores de IA
-                    │   Groq · Gemini · HF · OpenRouter · Cloudflare · Together · Pollinations
-                    │   + provedores próprios, como o OmniRoute (:20128, no mesmo notebook)
-                    └────────────────────────────────────────────────────────┘
-                                       ▲  YuiAtualizar (1x por dia): baixa o main,
-                                       │  copia para C:\Yui e reinicia a YuiBot
-  PC de desenvolvimento ── push ──► GitHub (MauroBragaFilho/Yui, branch main)
-  (D:\Projetos\Yui, com Git; tarefas da Yui desativadas)
+                    │   SUPERVISOR (src/supervisor.js) cuida dos dois:       │
+                    │                                                        │
+  Discord  ◄──────► │   BOT (src/index.js)  ◄─ canal ─►  CÉREBRO             │
+  (servidores,      │   comandos, GTA,      (local)      (src/cerebro.js)    │
+   DMs)             │   música, voz                      permissões, memória,│
+                    │                                    lembretes, IA,      │
+                    │                                    YUI API (:3939)     │ ◄── Yui Desktop e app Android
+                    │                                        │               │     (só pelo Tailscale)
+                    │                                        ▼               │
+                    │        OmniRoute (:20128) e YUI GATEWAY (:20130)       │
+                    └────────────────────────────────┬───────────────────────┘
+                                                     ▼
+                              provedores de IA na nuvem (sem IA local)
+
+  D:\Projetos\Yui (com Git) ── push ──► GitHub (branch main) ── roteiro no Neon ──► D:\Yui-neon
 ```
 
 | Peça | O que é | Onde |
@@ -37,10 +37,10 @@ A Yui começou como um bot de Discord sobre o **GTA Online** e hoje é uma **pla
 | **Yui API** | Interface HTTP do Core (login, chat, memória, painel) | `src/core/api` |
 | **Yui Gateway** | Servidor de IA próprio, compatível com OpenAI, com failover | `src/gateway` |
 | **App da Yui** | Cliente Android e web (chat, **código**, memória, painel do dono) | `apps/yui-app` |
-| **Código** | A Yui lendo e editando os seus projetos, com aprovação (sem tela no painel desde 11/11/2026; o que era do Jarvis). Age na máquina onde a Yui roda (hoje, o notebook) | `src/core/dev` |
-| **Atualizador** | Traz o `main` do GitHub para o notebook uma vez por dia, com volta automática se a Yui não subir | `scripts/atualizar-yui.ps1` (no notebook, `C:\Tools\atualizar-yui.ps1`) |
-| **Scripts do notebook** | Instalação sem internet, SSH e limpeza do Windows | `scripts/instalar-tudo-offline.ps1`, `scripts/instalar-ssh.ps1`, `scripts/otimizar-windows.ps1` |
-| **Yui Desktop** | A janela do app no computador (Electron), com seletor de pasta e "Iniciar a Yui" | `D:\Projetos\Projeto Jarvis\Yui Desktop` (fora deste repositório) |
+| **Código** | A Yui lendo e editando os seus projetos, com aprovação (sem tela no painel desde 11/11/2026; o que era do Jarvis) | `src/core/dev` |
+| **Supervisor** | Sobe o cérebro e o bot, confere a saúde de cada um e religa o que cair ou travar | `src/supervisor.js`, `src/operacao` |
+| **Scripts do notebook** (fora de uso) | Instalação sem internet, atualizador, SSH e limpeza do Windows do notebook que foi a produção até 02/12/2026 | `scripts/instalar-tudo-offline.ps1`, `scripts/atualizar-yui.ps1`, `scripts/instalar-ssh.ps1`, `scripts/otimizar-windows.ps1` |
+| **Yui Desktop** | O app do computador: conversa com a Yui e o agente de código, com aprovação | repositório próprio (fora deste) |
 
 ---
 
@@ -73,11 +73,12 @@ A Yui começou como um bot de Discord sobre o **GTA Online** e hoje é uma **pla
 
 ## 🟢 Estado atual (resumo)
 
-- **Produção:** desde 03/11/2026 a Yui roda num **notebook servidor dedicado** (ASUS X450LD, i7-4500U, 4 GB de RAM, HD, Windows 10 em português), ligado no Wi-Fi (IP por DHCP) e na tailnet, com acesso por SSH com chave. O código fica em `C:\Yui`, sem Git. Três tarefas do Agendador, como conta SYSTEM: `YuiBot` e `YuiWebApp` sobem **na inicialização do sistema**, sem login, e se religam 15 s depois de qualquer queda; `YuiAtualizar` aplica uma vez por dia o que estiver no `main` do GitHub. Detalhes em [Operação](content_pt/OPERACAO.md#-1-como-a-yui-roda).
-- **Ativos no notebook** (conferidos por SSH em 10/11/2026): bot do Discord, memória por usuário, Yui API (`127.0.0.1:3939`, `/v1/health` respondendo), app web (`127.0.0.1:8081`) e Yui Gateway (`127.0.0.1:20130`). No mesmo notebook rodam também, como projetos separados, o OmniRoute (`:20128`) e o BDS Server (`:80`, o servidor de arquivos que a Biblioteca por conversa consulta quando `YUI_BDS_URL` está definido). O `YuiSupervisor` (R08) existe no repositório, mas **não** está instalado.
-- **Atualizar a produção** = commit + push no `main`; o notebook aplica na próxima execução da `YuiAtualizar` (ou na hora, por SSH). Veja [Operação](content_pt/OPERACAO.md#-7-atualizar-o-código).
-- **Uma Yui por token:** no PC de desenvolvimento as tarefas `YuiBot` e `YuiWebApp` estão **desativadas**, e a VPS da AWS não é a produção e não deve rodar o bot (o estado dela não foi conferido desde a mudança). Duas Yuis com o mesmo token respondem em dobro.
-- **Segurança padrão:** a Yui é **somente leitura** no computador (não apaga, grava, move nem executa programas), tudo escuta só em `127.0.0.1` (acesso remoto só pela tailnet), o painel de administração é exclusivo do dono e, no privado do Discord, as mensagens comuns só são respondidas para o dono.
+- **Produção:** desde **02/12/2026** a Yui roda no **Neon**, o PC do dono (Windows 11), na pasta `D:\Yui-neon`. O notebook, que era a produção desde 03/11/2026, está **desligado**; o que a documentação diz sobre ele vale como referência.
+- **Como sobe:** a tarefa `YuiNeon` do Agendador, na inicialização e sem login, abre o supervisor, que cuida de **dois processos** (o cérebro e o bot) e religa o que cair. O `YuiNeonBackup` envia o backup cifrado todo dia às 05:30. Para reiniciar: crie o arquivo `D:\Yui-neon\logs\supervisor.parar`; ela para limpo e volta sozinha em segundos. O log é o `D:\Yui-neon\logs\supervisor.log` (horário em UTC).
+- **Ativos no Neon:** bot do Discord, memória por usuário, Yui API (`:3939`), Yui Gateway (`127.0.0.1:20130`) e, como projeto separado, o OmniRoute (`:20128`). O painel web está desligado.
+- **Atualizar a produção:** o push no `main` **não** publica sozinho. Depois dele, um roteiro no Neon aplica o commit em `D:\Yui-neon`, com cópia da versão anterior, e a Yui reinicia. A versão no ar está em `D:\Yui-neon\.versao-instalada`.
+- **Uma Yui por token:** as tarefas antigas `YuiBot` e `YuiWebApp` do Neon ficam **desativadas**, e o notebook só volta com a do Neon parada. Duas Yuis com o mesmo token respondem em dobro.
+- **Segurança padrão:** a Yui é **somente leitura** no computador (não apaga, grava, move nem executa programas), de fora do PC ela só é alcançada pela rede privada do Tailscale, o painel de administração é exclusivo do dono e, no privado do Discord, as mensagens comuns só são respondidas para o dono.
 - **Pendências conhecidas:** streaming das respostas, transporte MCP (Whisper), app em aparelho físico e aprovações nativas na Yui Desktop. Lista completa em [Assistente pessoal](content_pt/ASSISTENTE_PESSOAL.md#-pendências).
 
 ---
