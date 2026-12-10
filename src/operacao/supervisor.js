@@ -202,7 +202,8 @@ export function createSupervisor({
       try { info = travas.inspecionar(`${travas.dir}/${name}.db`, { staleMs: travas.staleMs }); } catch { info = null; }
       const dono = info?.owner?.pid;
       if (!info?.exists || info.stale || !dono) continue;
-      if (info.owner?.hostname && travas.hostname && info.owner.hostname !== travas.hostname) continue;
+      const daqui = typeof travas.mesmaMaquina === 'function' ? travas.mesmaMaquina(info.owner) : !(info.owner?.hostname && travas.hostname && info.owner.hostname !== travas.hostname);
+      if (!daqui) continue;
       let morto = dono === pidMorto;
       if (!morto && typeof travas.processoExiste === 'function') {
         try { morto = travas.processoExiste(dono) === false; } catch { morto = false; }

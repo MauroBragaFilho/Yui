@@ -13,7 +13,10 @@
 //  - a retomada é atômica: a trava velha é renomeada para `.owner.stale-<hora>` e a nova é criada com 'wx'; se outro
 //    processo ganhar a corrida, este recusa. Só um processo por vez retoma (mutex `.owner.takeover`, também com 'wx'),
 //    e quem renomeia confere que tirou do lugar exatamente a trava que julgou abandonada;
-//  - release() só apaga o arquivo se o token ainda for o nosso.
+//  - release() só apaga o arquivo se o token ainda for o nosso;
+//  - a MÁQUINA é reconhecida pelo nome OU pelo `machineId` gravado na trava (Fase 1 da Asuna, 10/12/2026: o PC mudou de nome e a Yui não subia, porque a trava
+//    antiga parecia de outra máquina). Trava de outra máquina de verdade segue recusada sempre. O `machineId` é um resumo do número de série do disco do sistema
+//    (Windows) ou do /etc/machine-id (Linux): não muda com o nome do PC, não roda programa nenhum e não viaja com a pasta da Yui.
 //
 // Ainda NÃO está ligado ao db.js (isso é da integração, atrás da chave YUI_DB_OWNER_ROLE).
 import fs from 'node:fs';
@@ -36,6 +39,31 @@ const QUERY_TIMEOUT_MS = 20_000;
 
 /** Hora de início deste processo (ms desde 1970), calculada uma vez na carga do módulo. */
 export const PROCESS_START_MS = Math.round(Date.now() - process.uptime() * 1000);
+
+const resumo = (t) => crypto.createHash('sha256').update(`yui-maquina:${t}`).digest('hex').slice(0, 16);
+let machineIdCache;
+/** Identidade estável deste computador (16 letras e números) ou null se não deu para saber (aí vale só o nome, como antes). */
+export function localMachineId() {
+  if (machineIdCache !== undefined) return machineIdCache;
+  machineIdCache = null;
+  try {
+    if (process.platform === 'win32') {
+      const raiz = path.parse(process.env.SystemRoot || process.env.windir || 'C:\\Windows').root;
+      const serie = fs.statSync(raiz, { bigint: true }).dev; // no Windows, o número de série do volume
+      if (serie > 0n) machineIdCache = resumo(`win:${serie}`);
+    } else {
+      const id = fs.readFileSync('/etc/machine-id', 'utf8').trim();
+      if (/^[0-9a-f]{16,64}$/i.test(id)) machineIdCache = resumo(`unix:${id.toLowerCase()}`);
+    }
+  } catch { /* sem identidade: vale o nome */ }
+  return machineIdCache;
+}
+
+/** A trava é DESTE computador? Sem nome na trava = sim (como sempre); senão, o mesmo nome ou a mesma identidade. */
+export function sameMachine(owner, { hostname = os.hostname(), machineId = localMachineId() } = {}) {
+  if (!owner?.hostname || owner.hostname === hostname) return true;
+  return Boolean(machineId) && owner.machineId === machineId;
+}
 
 const stats = { acquired: 0, refused: 0, takeovers: 0, hung: 0, released: 0, lost: 0, lastConflict: null };
 
@@ -275,9 +303,9 @@ function takeOverStale(lockPath, judged, content, { now, staleMs }) {
  * @param {string} dbPath caminho do .db
  * @param {{role: string, heartbeatMs?: number, staleMs?: number,
  *          queryProcess?: (pid: number) => {alive: boolean, startMs: number|null},
- *          now?: () => number, hostname?: string, releaseOnExit?: boolean,
+ *          now?: () => number, hostname?: string, machineId?: string|null, releaseOnExit?: boolean,
  *          onLost?: (info: {lockPath: string, reason: string, owner: object|null}) => void}} options
- * @returns {{token: string, path: string, record: object, takeover: boolean, staleFile: string|null,
+ * @returns {{token: string, path: string, record: object, takeover: boolean, staleFile: string|null, renamedFrom: string|null,
  *            readonly held: boolean, release: () => boolean}}
  * @throws {Error} code YUI_DB_OWNER_HELD (dono vivo) ou YUI_DB_OWNER_HUNG (dono vivo sem batimento), com err.owner
  */
@@ -288,6 +316,7 @@ export function acquireOwnerLock(dbPath, {
   queryProcess = defaultQueryProcess,
   now = Date.now,
   hostname = os.hostname(),
+  machineId = localMachineId(),
   releaseOnExit = true,
   onLost = null,
 } = {}) {
@@ -300,6 +329,7 @@ export function acquireOwnerLock(dbPath, {
     role: role.trim(),
     pid: process.pid,
     hostname,
+    ...(machineId ? { machineId } : {}),
     processStartMs: PROCESS_START_MS,
     acquiredAt: new Date(now()).toISOString(),
     token,
@@ -308,6 +338,7 @@ export function acquireOwnerLock(dbPath, {
 
   let takeover = false;
   let movedTo = null;
+  let renamedFrom = null; // o nome antigo deste computador, quando a trava retomada foi escrita antes de ele mudar de nome
   if (!tryCreate(lockPath, content)) {
     const current = readLock(lockPath);
     if (!current) {
@@ -321,7 +352,7 @@ export function acquireOwnerLock(dbPath, {
       }
       // Batimento parado: decide se o dono registrado ainda existe.
       if (owner) {
-        if (owner.hostname && owner.hostname !== hostname) {
+        if (!sameMachine(owner, { hostname, machineId })) {
           // Não dá para consultar processo de outra máquina: nunca retoma sozinho.
           throw refuse(OWNER_HUNG, lockPath, { owner, heartbeatAgeMs, reason: `a trava é da máquina ${owner.hostname}; confira e apague à mão se for sobra` });
         }
@@ -343,9 +374,10 @@ export function acquireOwnerLock(dbPath, {
       movedTo = result.movedTo;
       takeover = result.takeover;
       if (takeover) {
+        if (owner?.hostname && owner.hostname !== hostname) renamedFrom = owner.hostname;
         stats.takeovers += 1;
         conflict('takeover', lockPath, {
-          reason: !owner ? 'trava ilegível e sem batimento' : 'dono antigo não existe mais (morto ou PID reaproveitado)',
+          reason: !owner ? 'trava ilegível e sem batimento' : renamedFrom ? 'dono antigo não existe mais (trava de quando este computador tinha outro nome)' : 'dono antigo não existe mais (morto ou PID reaproveitado)',
           owner: publicOwner(owner), heartbeatAgeMs, staleFile: movedTo,
         });
       }
@@ -411,6 +443,7 @@ export function acquireOwnerLock(dbPath, {
     record: publicOwner(record),
     takeover,
     staleFile: movedTo,
+    renamedFrom,
     get held() { return held; },
     release,
   };

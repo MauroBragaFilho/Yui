@@ -789,6 +789,17 @@ try {
     await waitUntil(() => f2.abertos.length === 1, 3_000, 'subir depois de a trava do dono morto vencer');
     assert.ok(Date.now() - t1 >= 280, `esperou a trava do dono morto (${Date.now() - t1} ms)`);
     await s2.parar('fim');
+    // O PC mudou de nome: a trava do dono morto com o nome antigo conta, se a identidade da máquina for a mesma; a de outra máquina não conta.
+    for (const [machineId, espera] of [['aqui', true], ['outra', false]]) {
+      const f3 = fakeSpawner();
+      const t2 = Date.now();
+      const insp3 = () => ({ exists: true, stale: Date.now() - t2 >= 300, heartbeatAgeMs: Date.now() - t2, owner: { pid: 777777, hostname: 'nome-antigo', machineId } });
+      const s3 = mkSup({ spawnFilho: f3.spawnFilho, specs: especificacoes('dois', { bancos: { cerebro: ['memory-personal'] } }).slice(0, 1), travas: { dir: 'x', staleMs: 300, heartbeatMs: 50, hostname: 'nome-novo', mesmaMaquina: (o) => o.machineId === 'aqui', inspecionar: insp3, processoExiste: () => false } });
+      s3.iniciar();
+      await waitUntil(() => f3.abertos.length === 1, 3_000, 'subir');
+      assert.equal(Date.now() - t2 >= 280, espera, `${machineId}: ${Date.now() - t2} ms`);
+      await s3.parar('fim');
+    }
   });
 
   await test('Discord fora (e bot sem canal com o cérebro pronto) por tempo demais: religa só o bot', async () => {
