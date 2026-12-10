@@ -297,6 +297,9 @@ try {
       const code = fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
       assert.doesNotMatch(code, /Get-Process|tasklist|wmic|netstat|Get-CimInstance|process\.kill\s*\(/i, `${f} não pode procurar nem encerrar processo por PID`);
     }
+    // O retrato da lentidão lista os processos da Yui para o log, e só: nunca encerra nada nem lê a linha de comando.
+    const retrato = fs.readFileSync(path.join(ROOT, 'src/operacao/retrato.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    assert.doesNotMatch(retrato, /kill\s*\(|taskkill|Stop-Process|Terminate|CommandLine/i, 'o retrato só lê');
   });
 
   // ═════ A. Supervisor de verdade ═════
@@ -622,19 +625,16 @@ try {
 
   await test('processo que cai sem parar: religa com espera crescente (20, 40, 80, 160, 160 ms) e só pelo handle', async () => {
     const { spawnFilho, abertos } = fakeSpawner({ comportamento: { cerebro: { sai: 10 } } });
-    const s = mkSup({ spawnFilho, specs: especificacoes('dois').slice(0, 1) });
-    const subidas = [];
-    const orig = spawnFilho;
-    const s2 = mkSup({ specs: especificacoes('dois').slice(0, 1), spawnFilho: (spec) => { subidas.push(Date.now()); return orig(spec); } });
-    void s;
-    s2.iniciar();
-    await waitUntil(() => subidas.length >= 6, 5_000, 'seis subidas');
-    await s2.parar('fim');
-    const gaps = subidas.slice(1).map((v, i) => v - subidas[i]);
-    // Cada intervalo = vida do processo (~15 ms) + a espera; a espera dobra até o teto.
-    assert.ok(gaps[1] > gaps[0] && gaps[2] > gaps[1] && gaps[3] > gaps[2], `a espera precisa crescer: ${gaps.join(', ')}`);
-    assert.ok(gaps[4] < 160 + 120, `com teto: ${gaps.join(', ')}`);
-    assert.equal(s2.estado().processos.cerebro.quedasSeguidas >= 5, true);
+    // Confere a espera que o supervisor PEDE ao relógio, não o tempo que passou: numa máquina ocupada (a CI) os milissegundos medidos variam.
+    const esperas = [];
+    const relogio = { setTimeout: (fn, ms) => { if (ms !== T_RAPIDO.prazoSaudeMs) esperas.push(ms); return setTimeout(fn, ms); }, clearTimeout, setInterval, clearInterval };
+    const s = mkSup({ spawnFilho, specs: especificacoes('dois').slice(0, 1), relogio });
+    s.iniciar();
+    await waitUntil(() => abertos.length >= 6, 10_000, 'seis subidas');
+    const pedidas = esperas.slice(0, 5);
+    await s.parar('fim');
+    assert.deepEqual(pedidas, [20, 40, 80, 160, 160], 'a espera dobra até o teto');
+    assert.equal(s.estado().processos.cerebro.quedasSeguidas >= 5, true);
     assert.ok(abertos.every((p) => p.saiu));
   });
 
@@ -667,6 +667,50 @@ try {
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(s.estado().processos.cerebro.falhasSaude ?? 0, 0);
     await s.parar('fim');
+  });
+
+  await test('telemetria da lentidão: um retrato por vez no log (máquina lenta e processo travado), com o papel de cada processo; retrato que falha não atrapalha', async () => {
+    const mudos = new Set();
+    const comportamento = { cerebro: { responde: () => !mudos.has('cerebro'), ignoraDesligar: true }, bot: { responde: () => !mudos.has('bot'), ignoraDesligar: true } };
+    const pedidos = []; let resposta = async () => 'CPU da máquina 97%';
+    const { spawnFilho, abertos } = fakeSpawner({ comportamento });
+    const logs0 = logs.length;
+    const doLog = () => logs.slice(logs0).filter((l) => /Retrato da máquina/.test(l));
+    const s = mkSup({ spawnFilho, tempos: { ...T_RAPIDO, retratoMs: 200 }, retrato: (papeis) => { pedidos.push(papeis); return resposta(); } });
+    s.iniciar();
+    await waitUntil(() => s.estado().processos.bot.estado === 'pronto' && s.estado().processos.cerebro.estado === 'pronto', 5_000, 'os dois prontos');
+    assert.equal(pedidos.length, 0, 'sem lentidão, nenhum retrato');
+    mudos.add('cerebro').add('bot');
+    await waitUntil(() => doLog().length >= 1, 5_000, 'o retrato no log');
+    assert.deepEqual(doLog(), ['info Retrato da máquina (máquina lenta): CPU da máquina 97%.']);
+    assert.deepEqual(Object.values(pedidos[0]).sort(), ['bot', 'cerebro'], 'cada PID vai com o papel');
+    assert.deepEqual(Object.keys(pedidos[0]).map(Number).sort(), abertos.map((p) => p.pid).sort());
+    mudos.clear();
+    await new Promise((r) => setTimeout(r, 250)); // passa o intervalo mínimo entre retratos
+    resposta = async () => { throw Object.assign(new Error('x'), { code: 'PRAZO' }); };
+    mudos.add('cerebro'); // só o cérebro trava: é religado, com o retrato antes
+    await waitUntil(() => abertos.filter((p) => p.papel === 'cerebro').length >= 2, 5_000, 'o cérebro religado mesmo com o retrato falhando');
+    assert.equal(pedidos.length, 2);
+    assert.ok(doLog().includes('aviso Retrato da máquina (cerebro travado): não consegui medir (PRAZO).'));
+    await s.parar('fim');
+  });
+
+  await test('retrato da máquina: CPU, RAM e só os processos da Yui (a árvore do supervisor), somados por nome; sem linha de comando; sem a lista, sai o resto', async () => {
+    const { retratoDaMaquina, processosDaYui, lerProcessos } = await import('../src/operacao/retrato.js');
+    const s = 10_000_000; // 1 s em unidades de 100 ns
+    const leitura = (relogio, fator) => [`#${relogio}`, `10,1,${50 * 1048576},0,node.exe`, `20,10,${800 * 1048576},${4 * fator * s},node.exe`, `21,10,${300 * 1048576},0,node.exe`,
+      `30,20,${60 * 1048576},${fator * s},ffmpeg.exe`, `31,20,${40 * 1048576},${fator * s},ffmpeg.exe`, `32,21,${90 * 1048576},0,yt-dlp.exe`, '40,10,999,0,powershell.exe', '41,40,999,0,conhost.exe',
+      `900,1,${5000 * 1048576},${9 * fator * s},EpicGamesLauncher.exe`, `901,900,999,0,nome, com vírgula.exe`, '0,0,8192,0,System Idle Process'].join('\r\n');
+    const texto = `${leitura(1000, 0)}\r\n${leitura(1000 + s, 1)}\r\n`;
+    assert.deepEqual(processosDaYui(lerProcessos(texto), { raiz: 10, papeis: { 20: 'cerebro', 21: 'bot' }, nucleos: 8 }).map((g) => [g.nome, g.n, g.bytes / 1048576, g.cpu]),
+      [['cerebro', 1, 800, 50], ['bot', 1, 300, 0], ['ffmpeg', 2, 100, 25], ['yt-dlp', 1, 90, 0]], 'o launcher do dono, o próprio supervisor e o PowerShell do retrato ficam de fora');
+    const linha = await retratoDaMaquina({ raiz: 10, papeis: { 20: 'cerebro', 21: 'bot' }, consultar: async () => texto, amostraMs: 20 });
+    assert.match(linha, /^CPU da máquina (\d+|\?)%, RAM livre \d+,\d de \d+,\d GB; processos da Yui: cerebro 800 MB e \d+% de CPU; bot 300 MB e 0% de CPU; ffmpeg x2 100 MB e \d+% de CPU; yt-dlp 90 MB e 0% de CPU$/);
+    assert.ok(!/Epic/.test(linha), 'nada do computador do dono');
+    const sem = await retratoDaMaquina({ consultar: async () => { throw Object.assign(new Error('C:\\caminho'), { code: 'PRAZO' }); }, amostraMs: 20 });
+    assert.match(sem, /^CPU da máquina .*; processos da Yui: não deu para listar \(PRAZO\)$/);
+    assert.deepEqual(processosDaYui(lerProcessos('lixo'), { raiz: 10 }), []);
+    assert.deepEqual(processosDaYui(lerProcessos('#1\r\n50,51,1,1,a.exe\r\n51,50,1,1,b.exe\r\n#2\r\n50,51,1,1,a.exe\r\n51,50,1,1,b.exe'), { raiz: 10 }), [], 'um ciclo de pais não trava');
   });
 
   await test('máquina lenta: o relógio do supervisor atrasado dá graça; passada a graça, o travado sozinho é religado', async () => {

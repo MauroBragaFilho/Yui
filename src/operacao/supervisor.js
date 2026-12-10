@@ -49,6 +49,7 @@ export const TEMPOS_PADRAO = Object.freeze({
   paradaMs: 20_000, // prazo do desligamento limpo de cada processo antes de encerrar pelo handle
   esperaCerebroMs: 120_000, // quanto o bot espera o cérebro ficar pronto antes de subir sem ele
   unicoReinicioMs: 15_000, // modo único: o mesmo intervalo do laço da tarefa de hoje
+  retratoMs: 60_000, // telemetria da lentidão: no máximo um retrato da máquina por minuto
   estadoMs: 30_000, // sem mudança, o arquivo de estado é renovado no máximo a cada 30 s (o watchdog estranha depois de 3 min)
   reinicioAtrasoMs: 700, // reinício controlado (pedido do dono pelo app): espera isto antes de parar o bot, para a resposta HTTP do cérebro sair
 });
@@ -105,6 +106,7 @@ const noop = () => {};
  *   travas?: { dir: string, staleMs: number, heartbeatMs: number, inspecionar: (dbPath: string, opts: object) => object } | null,
  *   log?: (nivel: 'info'|'aviso'|'erro', msg: string) => void,
  *   gravarEstado?: (estado: object) => void,
+ *   retrato?: ((papeis: Record<string, string>) => Promise<string>) | null,
  *   agora?: () => number,
  *   relogio?: { setTimeout: Function, clearTimeout: Function, setInterval: Function, clearInterval: Function },
  * }} options
@@ -117,6 +119,7 @@ export function createSupervisor({
   travas = null,
   log = noop,
   gravarEstado = noop,
+  retrato = null, // telemetria da lentidão (src/operacao/retrato.js); sem ela, só as linhas de sempre
   agora = Date.now,
   relogio = { setTimeout, clearTimeout, setInterval, clearInterval },
 } = {}) {
@@ -474,6 +477,17 @@ export function createSupervisor({
     return { slot, r };
   }
 
+  let ultimoRetrato = null;
+  /** Na hora da lentidão, anota no log a CPU, a RAM e os processos da Yui. Não segura a rodada de saúde e nunca lança. */
+  function anotarRetrato(motivo) {
+    if (!retrato || (ultimoRetrato !== null && agora() - ultimoRetrato < t.retratoMs)) return;
+    ultimoRetrato = agora();
+    const papeis = Object.fromEntries([...slots.values()].filter((s) => s.proc && s.pid).map((s) => [s.pid, s.spec.papel]));
+    Promise.resolve().then(() => retrato(papeis))
+      .then((texto) => log('info', `Retrato da máquina (${motivo}): ${texto}.`))
+      .catch((err) => log('aviso', `Retrato da máquina (${motivo}): não consegui medir (${err?.code || err?.name || 'erro'}).`));
+  }
+
   async function aplicarSaude(slot, r, { maquinaLenta = false } = {}) {
     if (!r || r.ok !== true) {
       if (maquinaLenta) {
@@ -483,6 +497,7 @@ export function createSupervisor({
       }
       slot.falhasSaude += 1;
       log('aviso', `${slot.spec.papel}: sem resposta de saúde (${slot.falhasSaude} de ${t.falhasParaReligar}).`);
+      if (slot.estado === 'pronto' && slot.falhasSaude >= t.falhasParaReligar) anotarRetrato(`${slot.spec.papel} travado`);
       if (slot.estado === 'pronto' && slot.falhasSaude >= t.falhasParaReligar) await religar(slot, `não respondeu à saúde ${slot.falhasSaude} vezes seguidas (travado)`);
       return;
     }
@@ -515,7 +530,10 @@ export function createSupervisor({
       lentasSeguidas = todosMudos ? lentasSeguidas + 1 : 0;
       const lenta = graca > 0 || (todosMudos && lentasSeguidas <= t.rodadasLentasMax);
       if (graca > 0) graca -= 1;
-      if (todosMudos && lentasSeguidas === 1) log('aviso', 'Todos os processos ficaram sem responder juntos: máquina lenta (disco/antivírus?); as falhas não contam para religar por até 3 min.');
+      if (todosMudos && lentasSeguidas === 1) {
+        log('aviso', 'Todos os processos ficaram sem responder juntos: máquina lenta (disco/antivírus?); as falhas não contam para religar por até 3 min.');
+        anotarRetrato('máquina lenta');
+      }
       for (const x of respostas) await aplicarSaude(x.slot, x.r, { maquinaLenta: lenta }).catch((err) => log('aviso', `${x.slot.spec.papel}: falha na verificação (${err?.message})`));
     } finally {
       rodadaSaude = false;
@@ -539,6 +557,7 @@ export function createSupervisor({
           if (atraso > t.maquinaLentaMs && t.rodadasDeGraca > 0) {
             graca = t.rodadasDeGraca;
             log('aviso', `O relógio do supervisor atrasou ${Math.round(atraso / 1000)} s: a máquina inteira travou (disco/antivírus?). As falhas de saúde das próximas ${graca} rodadas não contam para religar.`);
+            anotarRetrato(`relógio atrasado ${Math.round(atraso / 1000)} s`);
           }
           rodadaDeSaude();
         }, t.saudeMs);

@@ -25,6 +25,7 @@ import os from 'node:os';
 import { acquireOwnerLock, inspectOwnerLock, processExists } from './database/ownerLock.js';
 import { writeJsonAtomic } from './core/channel/idemPersistente.js';
 import { processUsage } from './operacao/filho.js';
+import { retratoDaMaquina } from './operacao/retrato.js';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(RAIZ, '.env'), quiet: true });
@@ -97,6 +98,7 @@ const supervisor = createSupervisor({
   tempos: temposDoAmbiente(env),
   travas: { dir: dbDir, heartbeatMs, staleMs, hostname: os.hostname(), inspecionar: inspectOwnerLock, processoExiste: processExists },
   log,
+  retrato: teste ? null : (papeis) => retratoDaMaquina({ papeis }), // os testes não abrem o PowerShell
   gravarEstado: (estado) => writeJsonAtomic(ESTADO_FILE, { ...estado, supervisor: { pid: process.pid, uso: processUsage() } }),
 });
 
