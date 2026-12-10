@@ -846,6 +846,37 @@ try {
     assert.deepEqual(cg.calls.map((x) => x.indice), [0, 1]);
   });
 
+  await test('a configuração recomendada (o exemplo do .env_example) é válida e, na cadeia de verdade, o que é pessoal ou incerto só vai à Groq com retenção zero', async () => {
+    const linha = fs.readFileSync(path.join(repoRoot, '.env_example'), 'utf8').split(/\r?\n/).find((l) => l.startsWith('# YUI_IA_PERFIS={"interpretar"'));
+    const json = linha.slice('# YUI_IA_PERFIS='.length);
+    const exemplo = JSON.parse(json);
+    const v = perfis.validarPerfil('interpretar', exemplo.interpretar);
+    assert.equal(v.ok, true, JSON.stringify(v.erros));
+    assert.equal(v.perfil.provedor, 'gemini', 'o Gemini é o primeiro');
+    assert.equal(v.perfil.recebePessoal, undefined, 'o exemplo nunca libera mensagem pessoal sem retenção zero');
+    assert.deepEqual(v.perfil.reserva.map((i) => [i.provedor, i.retencaoZero]), [['groq', true]]);
+    const chamadosPor = async (perfil, texto, respostas) => {
+      perfis.esquecerConfigDePerfisParaTeste();
+      const chamar = dubleChamar(respostas);
+      const r = await interp.interpretarComMeta({ texto }, { env: envCadeia(JSON.stringify({ interpretar: perfil })), chamar, disjuntor: criarDisjuntor() });
+      return { provedores: chamar.calls.map((c) => (c.indice ? 'groq' : 'gemini')), r };
+    };
+    const respostas = () => ({ 0: () => ({ ok: false, motivo: 'cota' }), 1: okTxt(BOM_GROQ, 'groq') });
+    const g = await chamadosPor(exemplo.interpretar, GENERICA, respostas());
+    assert.deepEqual(g.provedores, ['gemini', 'groq'], 'genérica: Gemini e, na falha, Groq');
+    assert.equal(g.r.meta.reserva, true);
+    for (const texto of [PESSOAL, INCERTA]) {
+      assert.deepEqual((await chamadosPor(exemplo.interpretar, texto, respostas())).provedores, ['groq'], texto);
+      // sem a declaração de retenção zero na reserva, ninguém recebe a mensagem
+      const semDeclarar = structuredClone(exemplo.interpretar);
+      delete semDeclarar.reserva[0].retencaoZero;
+      const s = await chamadosPor(semDeclarar, texto, respostas());
+      assert.deepEqual(s.provedores, [], texto);
+      assert.equal(s.r.meta.motivo, 'sem-rota-para-a-categoria');
+    }
+    perfis.esquecerConfigDePerfisParaTeste();
+  });
+
   section('F. Registro da suíte');
   await test('a suíte está no package.json, no run-ci e no README_TESTES, e o script de avaliação conhece a triagem', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
