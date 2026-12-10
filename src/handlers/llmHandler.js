@@ -3807,10 +3807,17 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     // `quando` do modelo; senão pergunta (nada é gravado). O pedido é a fala do próprio autor, nunca os args que o modelo mandou.
                     const remPedido = typeof options?.searchPrompt === 'string' ? options.searchPrompt : '';
                     const remAncora = prepararCriarLembrete({ pedido: remPedido, args: toolData.args, userId });
-                    const remAsk = remAncora.ok ? reminderTextFromTool(remAncora.args) : null;
+                    // AGENDA PRIMEIRO: na DM do dono, com a escrita no Google ligada, o lembrete fica para quem PEDIU lembrete ("me lembra", "me avisa"). O resto que a IA
+                    // mandou para cá é compromisso e vai para a Agenda do Google (avisa no celular), com a confirmação de sempre.
+                    let remAgenda = false;
+                    if (remPedido && !guildId && !options.guildId && isOwnerId(userId) && String(process.env.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
+                        const { falaDeAgenda, pedeLembrete } = await import('../integrations/google/pedidoDeAgenda.js');
+                        remAgenda = falaDeAgenda(remPedido) || !pedeLembrete(remPedido);
+                    }
+                    const remAsk = remAncora.ok ? reminderTextFromTool(remAncora.args, { agenda: remAgenda }) : null;
                     let remText = remAncora.ok ? 'Não entendi o horário nem o assunto. Diga, por exemplo: “me lembra amanhã às 9h de pagar a conta”.' : remAncora.text;
                     if (remAsk) {
-                        const remRes = await routeReminders({ text: remAsk, userId, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
+                        const remRes = await routeReminders({ text: remAsk, userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
                         remText = remRes.handled ? remRes.text : 'Não entendi o horário. Diga, por exemplo: “me lembra daqui 10 minutos de ...” ou “me lembra amanhã às 9h de ...”.';
                     }
                     await unifiedReply(remText);

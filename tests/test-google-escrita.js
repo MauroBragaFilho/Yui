@@ -51,7 +51,7 @@ const servidor = http.createServer((req, res) => {
     if ((m = /^\/calendar\/v3\/calendars\/([^/]+)\/events$/.exec(u.pathname)) && req.method === 'POST') {
       if (estado.falharPost) return json(500, { error: 'backend' });
       const b = JSON.parse(corpo); const id = `ev${++estado.seq}`;
-      const ev = { id, status: 'confirmed', summary: b.summary, location: b.location, start: b.start, end: b.end, htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
+      const ev = { id, status: 'confirmed', summary: b.summary, location: b.location, start: b.start, end: b.end, ...(b.recurrence && !estado.perderRepeticao ? { recurrence: b.recurrence } : {}), htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
       estado.eventos.set(id, ev); return json(200, ev);
     }
     if ((m = /^\/calendar\/v3\/calendars\/[^/]+\/events\/([^/]+)$/.exec(u.pathname))) {
@@ -645,6 +645,118 @@ await test('(f) sem horário de término: pergunta; aceita término ou duração
   limpar(); const m3 = montar();
   await ROTEAR(m3, SEMFIM);
   assert.equal((await ROTEAR(m3, 'até 19h', { userId: 'outro' })).handled, false);
+});
+
+section('L. agenda primeiro (10/12): o pedido de agenda nunca vira lembrete do Discord');
+const { lerPedidoDeAgenda, pedeLembrete, falaDeAgenda, separarFaixa } = await imp('src/integrations/google/pedidoDeAgenda.js');
+// quinta, 10/12/2026, 14:30 em Cuiabá (UTC-4)
+const DEZ = new Date('2026-12-10T18:30:00Z');
+const lido = (t) => ass.reconhecerPedido(t, DEZ, 'America/Cuiaba');
+await test('reconhece o pedido dito de muitos jeitos: mesmo título e mesmo horário', () => {
+  for (const t of [
+    'adiciona dentista dia 15 às 14h no calendário', 'adiciona no calendário dentista dia 15 às 14h', 'adiciona dentista dia 15 às 14h na minha agenda', 'adiciona à agenda/calendário dentista dia 15 às 14h',
+    'põe no meu calendário a dentista dia 15 às 14h', 'bota no google calendar dentista dia 15 às 14h', 'registra na agenda dentista dia 15 às 14h', 'inclui na agenda dentista dia 15 às 14h',
+    'quero adicionar na agenda dentista dia 15 às 14h', 'preciso que você adicione no calendário dentista dia 15 às 14h', 'tem como colocar na agenda dentista dia 15 às 14h?', 'agenda dentista dia 15 às 14h',
+    'agenda pra mim dentista dia 15 às 14h', 'agenda: dentista dia 15 às 14h', 'agendar dentista dia 15 às 14h', 'marca dentista dia 15 às 14h', 'cria evento dentista dia 15 às 14h', 'cria um evento na agenda: dentista dia 15 às 14h',
+    'Yui, tenho dentista dia 15 às 14h, adiciona na agenda', 'dentista dia 15 às 14h, coloca no calendário', 'cria um lembrete na agenda dentista dia 15 às 14h',
+  ]) {
+    const p = lido(t);
+    assert.equal(p?.tipo, 'agenda', t);
+    assert.deepEqual(p.itens.map((i) => [i.titulo, i.inicio.toISOString()]), [['Dentista', '2026-12-15T18:00:00.000Z']], t);
+  }
+});
+await test('o que NÃO é pedido de agenda segue a conversa: perguntas, negação, lembrete pedido, agendar outra coisa, conversa sobre a agenda', () => {
+  for (const t of [
+    'o que tem na agenda amanhã?', 'mostra a minha agenda de amanhã', 'agenda de hoje', 'agenda amanhã', 'como eu coloco um evento no calendário do iPhone?', 'você já adicionou na agenda o dentista dia 15?',
+    'não coloca na agenda o dentista dia 15 às 14h', 'para de colocar na agenda o dentista', 'ontem tentei colocar na agenda do celular e não deu', 'ela confunde adicionar na agenda com lembrete',
+    'prefiro que priorize adicionar na agenda ou calendário, pois chega no meu celular', 'me lembra amanhã às 9h de colocar o dentista na agenda', 'me lembra de ver a agenda amanhã às 9h', 'marca presença amanhã às 8h',
+    'marca o João', 'agenda o post para amanhã às 9h', 'agenda um lembrete amanhã às 9h pagar conta', 'tenho algo pra marcar na agenda amanhã?', 'a agenda do show sai amanhã às 9h', 'cancela o dentista da agenda dia 15',
+    'coloca a música agenda cheia às 10h', 'anota na lista de compras: pão', 'salva na memória que eu gosto de agenda às 10h', 'marca <@222222222222222222> amanhã às 9h',
+  ]) assert.equal(lido(t), null, t);
+  assert.equal(lerPedidoDeAgenda('x'.repeat(400)), null);
+});
+await test('lembrete pedido com todas as letras continua lembrete; agenda citada como destino é agenda', () => {
+  for (const t of ['me lembra amanhã às 9h de pagar a conta', 'me avisa daqui a 10 minutos', 'cria um lembrete dentista dia 15 às 14h', 'coloca um timer de 5 min']) assert.equal(pedeLembrete(t), true, t);
+  for (const t of ['anota aí: dentista dia 15 às 14h', 'dia 15 às 14h', 'tenho reunião amanhã']) assert.equal(pedeLembrete(t), false, t);
+  assert.equal(falaDeAgenda('cria um lembrete no meu calendário'), true); assert.equal(falaDeAgenda('mostra a agenda'), false);
+});
+await test('faixa de horário: "das 14h às 16h" vira evento de 2 horas', () => {
+  assert.deepEqual(separarFaixa('reunião dia 15 das 14h às 16h30'), { texto: 'reunião dia 15 às 14:00', duracaoMin: 150 });
+  assert.deepEqual(separarFaixa('viagem de 10 a 15'), { texto: 'viagem de 10 a 15', duracaoMin: null });
+  assert.deepEqual(lido('adiciona no calendário reunião dia 15 das 14h às 16h').itens.map((i) => [i.titulo, i.inicio.toISOString(), i.duracaoMin]), [['Reunião', '2026-12-15T18:00:00.000Z', 120]]);
+});
+const falar = (m, store, text, now = DEZ) => routeReminders({ text, userId: OWNER }, { store, env: m.env, now, isOwner: () => true, escritaGoogle: m.assistente });
+await test('DM do dono: a Fase D não toma mais o pedido de agenda; "me lembra" continua com ela; com a escrita do Google desligada, nada muda', async () => {
+  const { criarFaseD } = await imp('src/core/orquestracao/acoesLocais.js');
+  const gravados = [];
+  const lembretes = () => ({ add: (r) => { const x = { id: gravados.length + 1, ...r, at: new Date(r.at).toISOString() }; gravados.push(x); return x; }, get: (id) => gravados.find((x) => x.id === id) ?? null, list: () => gravados });
+  const faseD = (escrita) => criarFaseD({ env: { YUI_FASE_D: 'ativo', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}) }, adaptadores: { lembretes }, gravar: () => {}, agora: () => DEZ.getTime() });
+  const dm = (texto) => ({ userId: OWNER, texto, canal: 'discord', tipoDeCanal: 'dm', ehDono: true });
+  for (const t of ['coloca na agenda amanhã às 18h reunião', 'cria um lembrete na agenda dentista dia 15 às 14h', 'adiciona esse evento no meu calendário']) assert.deepEqual(await faseD('ativo').processar(dm(t)), { handled: false }, t);
+  assert.equal(gravados.length, 0);
+  const l = await faseD('ativo').processar(dm('me lembra amanhã às 9h de pagar a conta'));
+  assert.equal(l.handled, true); assert.equal(gravados.length, 1);
+  const d = await faseD(null).processar(dm('coloca na agenda amanhã às 18h reunião'));
+  assert.equal(d.handled, true); assert.equal(gravados.length, 2, 'sem a escrita no Google, o comportamento de antes');
+});
+await test('ponta a ponta: propõe o evento, só cria no "sim", relê, e nenhum lembrete é gravado', async () => {
+  limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-agenda.json') });
+  const r = await falar(m, store, 'adiciona dentista dia 15 às 14h no calendário');
+  assert.match(r.text, /Vou criar este evento na sua agenda do Google:\n\*\*Dentista\*\* — terça-feira, 15 de dezembro de 2026 às 14:00/);
+  assert.equal(escritas().length, 0);
+  assert.match((await falar(m, store, 'sim')).text, /^Feito: criei "Dentista" na agenda/);
+  assert.equal(estado.eventos.size, 1); assert.equal(store.list().length, 0);
+});
+await test('repetição: "toda segunda" vai para a agenda com a regra do Google, mostrada na proposta e conferida na releitura', async () => {
+  for (const [r, regra] of [[{ kind: 'daily' }, 'RRULE:FREQ=DAILY'], [{ kind: 'weekdays' }, 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'], [{ kind: 'weekly', weekday: 0 }, 'RRULE:FREQ=WEEKLY;BYDAY=SU'], [{ kind: 'monthly', day: 5 }, 'RRULE:FREQ=MONTHLY;BYMONTHDAY=5'], [{ kind: 'x' }, null], [null, null]]) assert.equal(esc.regraDeRepeticao(r), regra);
+  limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-rep.json') });
+  const r = await falar(m, store, 'coloca na agenda toda segunda às 19h aula de inglês');
+  assert.match(r.text, /\*\*Aula de inglês\*\* — toda segunda às 19:00, a partir de segunda-feira, 14 de dezembro de 2026 às 19:00/);
+  assert.match((await falar(m, store, 'sim')).text, /^Feito:/);
+  assert.deepEqual([...estado.eventos.values()].map((e) => e.recurrence), [['RRULE:FREQ=WEEKLY;BYDAY=MO']]);
+  assert.equal(store.list().length, 0);
+  // o Google "esquece" a repetição: não é dado como feito
+  estado.perderRepeticao = true;
+  await falar(m, store, 'coloca na agenda todo dia às 8h remédio');
+  assert.match((await falar(m, store, 'sim')).text, /^Não criei "Remédio"/);
+  estado.perderRepeticao = false;
+  // regra inventada: recusada sem chamar o Google
+  limpar();
+  const x = await esc.EXECUTORES['google.agenda.criar']({ titulo: 'a', inicio: DEZ.toISOString(), repete: 'RRULE:FREQ=SECONDLY' }, { autenticador: m.autenticador, env: m.env, fetchImpl, hosts });
+  assert.deepEqual(x, { ok: false, motivo: 'parametros' }); assert.equal(escritas().length, 0);
+});
+await test('sem dia nem hora: pergunta uma vez e a resposta completa o MESMO pedido; outra conversa não é tomada', async () => {
+  limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-quando.json') });
+  assert.match((await falar(m, store, 'bota o dentista na agenda')).text, /Para colocar "Dentista" na agenda do Google preciso do dia e do horário/);
+  assert.match((await falar(m, store, 'amanhã às 9h')).text, /\*\*Dentista\*\* — sexta-feira, 11 de dezembro de 2026 às 09:00/);
+  await falar(m, store, 'não');
+  await falar(m, store, 'bota o dentista na agenda');
+  assert.equal((await falar(m, store, 'você viu o jogo ontem?')).handled, false);
+  assert.equal((await falar(m, store, 'amanhã às 9h')).handled, false, 'a pergunta já caiu');
+  assert.equal(escritas().length, 0); assert.equal(store.list().length, 0);
+});
+await test('a lista nas linhas de baixo vira um evento por linha; horário que já passou é dito, sem proposta', async () => {
+  limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-lista.json') });
+  const r = await falar(m, store, 'coloca na agenda amanhã:\n09:00 dentista\n12:00 almoço com a equipe\n16:00 reunião');
+  assert.match(r.text, /Vou criar 3 eventos/); assert.match(r.text, /2\. \*\*Almoço com a equipe\*\* — sexta-feira, 11 de dezembro de 2026 às 12:00/);
+  await falar(m, store, 'não');
+  const p = await falar(m, store, 'coloca na agenda dia 01/02/2020 às 8h reunião');
+  assert.equal(p.handled, true); assert.doesNotMatch(p.text, /Vou criar/);
+  assert.equal(store.list().length, 0);
+});
+await test('a IA chamou criar_lembrete para um compromisso: o texto vira pedido de agenda; sem o Google liberado, vira lembrete com a explicação', async () => {
+  const { reminderTextFromTool } = await imp('src/reminders/assistant.js');
+  const args = { quando: 'dia 15 às 14h', texto: 'dentista' };
+  assert.equal(reminderTextFromTool(args), 'me lembra dia 15 às 14h de dentista');
+  const t = reminderTextFromTool(args, { agenda: true });
+  assert.equal(lido(t)?.itens?.[0]?.titulo, 'Dentista');
+  limpar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-ia.json') });
+  const r = await falar(montar({ escopos: LEITURA }), store, t);
+  assert.match(r.text, /A agenda do Google ainda não está liberada/); assert.equal(store.list().length, 1);
+  // a ligação no bot: só o dono, na DM, com a escrita ligada, e nunca quando ele pediu lembrete
+  const llm = fs.readFileSync(path.join(repoRoot, 'src/handlers/llmHandler.js'), 'utf8');
+  assert.match(llm, /if \(remPedido && !guildId && !options\.guildId && isOwnerId\(userId\) && String\(process\.env\.YUI_GOOGLE_ESCRITA/);
+  assert.match(llm, /remAgenda = falaDeAgenda\(remPedido\) \|\| !pedeLembrete\(remPedido\);/);
 });
 
 section('I. Gmail nunca');

@@ -659,13 +659,14 @@ export async function routeReminders(pedido = {}, deps = {}) {
  * Texto de pedido de lembrete a partir dos argumentos que o MODELO mandou na ferramenta criar_lembrete ({ quando, texto }).
  * Só vale para a própria pessoa: menções (<@id>, @nome), canais e quebras de linha somem, e o tamanho é limitado. O horário continua sendo
  * interpretado pelo código (parseWhen), nunca pelo modelo. Devolve null se faltar horário ou assunto.
+ * `agenda`: o pedido é de compromisso (não de lembrete) e vai para a Agenda do Google.
  */
-export function reminderTextFromTool(args = {}) {
+export function reminderTextFromTool(args = {}, { agenda = false } = {}) {
   const clean = (v) => String(v ?? '').replace(/<@[!&]?\d+>|<#\d+>|@\S+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
   const quando = clean(args?.quando);
   const assunto = clean(args?.texto);
   if (!quando || !assunto) return null;
-  return `me lembra ${quando} de ${assunto}`;
+  return agenda ? `coloca na agenda: ${assunto} ${quando}` : `me lembra ${quando} de ${assunto}`;
 }
 
 // ── Âncora validada pelo CÓDIGO (criar_lembrete com referencia + relacao) ──

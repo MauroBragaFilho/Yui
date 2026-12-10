@@ -54,13 +54,25 @@ export async function escreverNoGoogle({ autenticador, recurso, url, metodo, cor
   return { ok: false, motivo: 'erro' };
 }
 
-/** O corpo do evento: título, início e fim (início + duração) com o fuso do dono. */
-export function corpoDoEvento({ titulo, inicio, duracaoMin = DURACAO_PADRAO_MIN, fuso, local = '' }) {
+const REGRA_RE = /^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY)(?:;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU))*|;BYMONTHDAY=\d{1,2})?$/;
+const DIAS_DA_SEMANA = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+/** A repetição lida da frase (when.js: daily, weekdays, weekly, monthly) na regra que o Google entende. null = sem repetição conhecida. */
+export function regraDeRepeticao(r) {
+  if (r?.kind === 'daily') return 'RRULE:FREQ=DAILY';
+  if (r?.kind === 'weekdays') return 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
+  if (r?.kind === 'weekly' && DIAS_DA_SEMANA[r.weekday]) return `RRULE:FREQ=WEEKLY;BYDAY=${DIAS_DA_SEMANA[r.weekday]}`;
+  if (r?.kind === 'monthly' && r.day >= 1 && r.day <= 31) return `RRULE:FREQ=MONTHLY;BYMONTHDAY=${r.day}`;
+  return null;
+}
+
+/** O corpo do evento: título, início e fim (início + duração) com o fuso do dono, e a repetição, se houver. */
+export function corpoDoEvento({ titulo, inicio, duracaoMin = DURACAO_PADRAO_MIN, fuso, local = '', repete = null }) {
   const ms = Date.parse(inicio);
   const dur = Number.isInteger(duracaoMin) && duracaoMin > 0 && duracaoMin <= 24 * 60 ? duracaoMin : DURACAO_PADRAO_MIN;
   return {
     summary: textoLimpo(titulo),
     ...(textoLimpo(local) ? { location: textoLimpo(local) } : {}),
+    ...(repete ? { recurrence: [repete] } : {}),
     start: { dateTime: new Date(ms).toISOString(), timeZone: fuso },
     end: { dateTime: new Date(ms + dur * 60_000).toISOString(), timeZone: fuso },
   };
@@ -79,6 +91,9 @@ async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, h
   if (esperado === null) return null;
   if (textoLimpo(e.summary) !== esperado.summary) return null;
   if (Date.parse(e.start?.dateTime ?? '') !== Date.parse(esperado.start.dateTime)) return null;
+  // com repetição: o Google tem de devolver a mesma frequência (o texto da regra ele pode reescrever)
+  const freq = esperado.recurrence ? REGRA_RE.exec(esperado.recurrence[0])?.[1] : null;
+  if (freq && !(Array.isArray(e.recurrence) && e.recurrence.some((x) => String(x).includes(`FREQ=${freq}`)))) return null;
   return e;
 }
 
@@ -89,9 +104,9 @@ async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, h
 export const EXECUTORES = Object.freeze({
   async 'google.agenda.criar'(p, d) {
     const fuso = p.fuso || fusoDoGoogle(d.env);
-    if (!p.titulo || Number.isNaN(Date.parse(p.inicio ?? ''))) return falha('parametros');
+    if (!p.titulo || Number.isNaN(Date.parse(p.inicio ?? '')) || (p.repete && !REGRA_RE.test(p.repete))) return falha('parametros');
     const agenda = agendaOk(p.agenda);
-    const corpo = corpoDoEvento({ titulo: p.titulo, inicio: p.inicio, duracaoMin: p.duracaoMin, fuso, local: p.local });
+    const corpo = corpoDoEvento({ titulo: p.titulo, inicio: p.inicio, duracaoMin: p.duracaoMin, fuso, local: p.local, repete: p.repete });
     const w = await escreverNoGoogle({ ...d, recurso: 'agenda', metodo: 'POST', url: `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events`, corpo });
     if (!w.ok) return w;
     const id = typeof w.json?.id === 'string' && ID_RE.test(w.json.id) ? w.json.id : null;
