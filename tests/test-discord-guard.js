@@ -103,6 +103,32 @@ await test('ferramentas da IA (download/imagem) passam pelo guarda; o resto não
   assert.equal(guardToolCall({ tool: 'search_web', userId: MEMBER, engine: engine('enforce', true) }), null);
   assert.equal(guardToolCall({}), null);
 });
+await test('FALHA FECHADA: qualquer erro ao avaliar a política BLOQUEIA a ferramenta (em observe e em enforce) e fica na auditoria', async () => {
+  const { guardToolCall } = await import('../src/core/security/discordGuard.js');
+  const quebra = () => { throw Object.assign(new Error('detalhe que não pode vazar'), { code: 'EQUEBROU' }); };
+  const casos = {
+    'o motor quebra ao decidir': { mode: () => 'enforce', env: {}, gate: quebra },
+    'o motor quebra em observe': { mode: () => 'observe', env: {}, gate: quebra },
+    'o motor quebra ao dizer o modo': { mode: quebra, env: {}, gate: () => ({ decision: 'AUTO', enforced: false }) },
+    'a lista de classes impostas quebra': { mode: () => 'observe', get env() { return quebra(); }, gate: () => ({ decision: 'AUTO', enforced: false }) },
+    'o motor não devolve decisão': { mode: () => 'enforce', env: {}, gate: () => undefined },
+    'não é um motor': {},
+  };
+  for (const [nome, e] of Object.entries(casos)) {
+    const audit = [];
+    const r = guardToolCall({ tool: 'download_video', userId: MEMBER, guildId: '9', engine: e, auditFn: (ev, _c, d) => audit.push([ev, d]) });
+    assert.match(r?.message ?? '(liberou)', /não executei/, nome);
+    assert.ok(!r.message.includes('detalhe'), 'a mensagem não leva o erro');
+    assert.equal(audit.length, 1, nome);
+    assert.equal(audit[0][0], 'policy.interaction_blocked');
+    assert.equal(audit[0][1].tool, 'download_video');
+    assert.ok(!JSON.stringify(audit).includes('detalhe'), 'a auditoria leva só o código do erro');
+  }
+  // a auditoria quebrada não reabre a porta
+  assert.ok(guardToolCall({ tool: 'download_video', userId: MEMBER, engine: casos['o motor quebra ao decidir'], auditFn: quebra })?.message);
+  // sem erro, nada mudou: o motor de verdade segue liberando o que a matriz libera
+  assert.equal(guardToolCall({ tool: 'download_video', userId: MEMBER, guildId: '9', engine: engine('observe', true) }), null);
+});
 await test('auto-ban por nome de servidor/canal exige palavra inteira (sem falso positivo em "pintores" ou "sexologia")', async () => {
   process.env.YUI_BANS_FILE = path.join(tmp, 'bans-a.json');
   const { checkAutoBan } = await import('../src/handlers/banHandler.js');

@@ -112,9 +112,13 @@ const LLM_TOOLS = {
   generate_image: 'chat.generate_image',
 };
 
-/** Guarda das ferramentas chamadas pela IA na conversa. Mesmo contrato de guardInteraction (null = segue). */
-export function guardToolCall({ tool, userId, channelId = null, guildId = null, isDM = false, guildAdmin = false, engine = getPolicyEngine(), auditFn = audit } = {}) {
+/**
+ * Guarda das ferramentas chamadas pela IA na conversa. Mesmo contrato de guardInteraction (null = segue), com uma diferença: FALHA FECHADA.
+ * Qualquer erro ao avaliar a política (montar o motor incluído) bloqueia a ferramenta, em qualquer modo, e fica na auditoria.
+ */
+export function guardToolCall({ tool, userId, channelId = null, guildId = null, isDM = false, guildAdmin = false, engine: motorDado = null, auditFn = audit } = {}) {
   try {
+    const engine = motorDado ?? getPolicyEngine();
     let action = Object.hasOwn(LLM_TOOLS, tool) ? LLM_TOOLS[tool] : null;
     // B2.5: com enforce (ou alguma classe imposta) o guarda usa o REGISTRO: a ação vem do acaoMatriz/apelido da ferramenta, e em enforce
     // ferramenta fora do registro é recusada. Em observe sem classes impostas (padrão) a tabela acima é a única, como antes.
@@ -135,7 +139,8 @@ export function guardToolCall({ tool, userId, channelId = null, guildId = null, 
     if (!enforced || decision === POLICY_STATES.AUTO || decision === POLICY_STATES.ASK) return null;
     try { auditFn('policy.interaction_blocked', ctx, { action, origin, decision, reason: verdict?.reason ?? null, tool }); } catch { /* */ }
     return { message: decision === POLICY_STATES.CRITICAL ? '🔐 Ação crítica: só pode ser feita no computador da Yui.' : '🛑 Isso não é permitido pela política de segurança da Yui neste momento.' };
-  } catch {
-    return null;
+  } catch (err) {
+    try { auditFn('policy.interaction_blocked', null, { action: null, decision: POLICY_STATES.DENY, reason: 'erro ao avaliar a política (bloqueada)', erro: String(err?.code ?? err?.name ?? 'erro').slice(0, 40), tool: String(tool ?? '').slice(0, 64) }); } catch { /* a auditoria nunca muda a decisão */ }
+    return { message: '🛑 Não consegui conferir a política de segurança agora, então não executei. Tente de novo daqui a pouco.' };
   }
 }
