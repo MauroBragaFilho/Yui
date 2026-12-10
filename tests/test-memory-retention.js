@@ -61,6 +61,46 @@ envelhece(A, 40 * DAY);
 db().prepare('UPDATE memories SET expires_at = ? WHERE user_id = ?').run(Date.now() - 1000, A);
 assert.equal(mem.purgeExpired() >= 1, true, 'vencida e sem conversa: some');
 
+// 6b) A limpeza diária (purgeExpired) leva SÓ o vencido dos outros: o que está no prazo fica, e o do dono nunca sai (nem o que ele gravou num canal público).
+{
+  const [VENCIDO, NO_PRAZO] = ['666666666666666666', '777777777777777777'];
+  const donoEmPublico = { ...owner, memoryScope: MEMORY_SCOPES.PUBLIC };
+  mem.remember(pub(VENCIDO), { content: 'lembrança vencida' });
+  mem.remember(pub(NO_PRAZO), { content: 'lembrança no prazo' });
+  mem.remember(owner, { content: 'pessoal do dono' });
+  mem.remember(donoEmPublico, { content: 'do dono num canal público' });
+  assert.equal(expiry(owner.userId), null, 'a do dono em canal público nasce sem prazo');
+  mem.touchUser(donoEmPublico);
+  assert.equal(expiry(owner.userId), null, 'e conversar não cria prazo');
+  // 31 dias depois, com o relógio adiantado: NO_PRAZO conversou no 20º dia.
+  const agoraReal = Date.now;
+  const inicio = agoraReal();
+  try {
+    Date.now = () => inicio + 20 * DAY;
+    mem.touchUser(pub(NO_PRAZO));
+    Date.now = () => inicio + 31 * DAY;
+    assert.equal(mem.purgeExpired(), 1, 'só a vencida sai');
+    assert.deepEqual(db().prepare('SELECT content FROM memories ORDER BY content').all().map((r) => r.content), ['do dono num canal público', 'lembrança no prazo']);
+    assert.deepEqual(mem.listMemories(owner).map((m) => m.content), ['pessoal do dono'], 'a memória pessoal do dono é permanente');
+    assert.equal(seen(VENCIDO), undefined, 'o registro de quem sumiu também sai');
+    assert.equal(mem.purgeExpired(), 0, 'rodar de novo não tira mais nada');
+    Date.now = () => inicio + 3650 * DAY;
+    mem.purgeExpired();
+    assert.deepEqual(db().prepare('SELECT content FROM memories').all().map((r) => r.content), ['do dono num canal público'], 'dez anos depois, só a do dono');
+    assert.equal(mem.listMemories(owner).length, 1);
+  } finally { Date.now = agoraReal; }
+  mem.forgetAll(donoEmPublico);
+  mem.forgetAll(owner);
+}
+
+// 6c) Sem a variável no .env, o padrão é 30 dias (não permanente).
+{
+  delete process.env.MEMORY_RETENTION_DAYS;
+  assert.equal(mem.isPermanent(), false);
+  assert.equal(mem.retentionDays(), 30);
+  process.env.MEMORY_RETENTION_DAYS = '30';
+}
+
 // 7) Memória desligada: conversar não mexe em nada.
 mem.remember(pub(A), { content: 'outra memória' });
 envelhece(A, 2 * HOUR);

@@ -38,9 +38,9 @@ export function retentionLabel() {
   return isPermanent() ? 'permanente' : `${retentionDays()} dias sem interação`;
 }
 
-/** Quando uma memória escrita agora expira (null = nunca). */
-function expiryFrom(now) {
-  return isPermanent() ? null : now + retentionDays() * DAY_MS;
+/** Quando uma memória escrita agora expira (null = nunca). A do dono nunca expira, nem a que ele grava num canal público. */
+function expiryFrom(ctx, now) {
+  return isPermanent() || ctx.role === ROLES.OWNER ? null : now + retentionDays() * DAY_MS;
 }
 
 export async function initMemory() {
@@ -118,7 +118,7 @@ export function touchUser(ctx, { minIntervalMs = 0, onlyExisting = false } = {})
     `INSERT INTO memory_users (user_id, first_seen, last_seen) VALUES (?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET last_seen = excluded.last_seen`
   ).run(ctx.userId, now, now);
-  db.prepare('UPDATE memories SET expires_at = ? WHERE user_id = ?').run(expiryFrom(now), ctx.userId);
+  db.prepare('UPDATE memories SET expires_at = ? WHERE user_id = ?').run(expiryFrom(ctx, now), ctx.userId);
 }
 
 export function remember(ctx, { type = 'fact', content, tags = [], source = '', importance = 1 }) {
@@ -128,7 +128,7 @@ export function remember(ctx, { type = 'fact', content, tags = [], source = '', 
 
   const { db, personal } = dbFor(ctx);
   const now = Date.now();
-  const expiresAt = personal ? null : expiryFrom(now);
+  const expiresAt = personal ? null : expiryFrom(ctx, now);
 
   // Idempotente: o mesmo texto do mesmo usuário não vira outra linha, só renova.
   // A comparação é feita em JS (normalizada): o lower() do SQLite não trata maiúsculas acentuadas.

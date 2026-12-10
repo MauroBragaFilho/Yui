@@ -137,7 +137,7 @@ O ecossistema de voz da Yui permite que ela participe de chamadas de voz e atend
 
 A Yui lembra de preferências, nome e anotações de cada pessoa, em bancos **separados** por escopo:
 
-- **Pública (Discord):** guarda por **30 dias sem interação** por padrão (`MEMORY_RETENTION_DAYS`; `0` = permanente, valor atual do notebook) e é limpa todo dia às 05:30 UTC. Entra no contexto como "o que você sabe sobre este usuário".
+- **Pública (Discord):** guarda por **30 dias sem interação** por padrão (`MEMORY_RETENTION_DAYS`; `0` = permanente) e é limpa todo dia às 05:30 UTC. Entra no contexto como "o que você sabe sobre este usuário".
 - **Pessoal (dono):** permanente, usada só em DM e canais privados, nunca em canais públicos.
 - **Captura automática:** frases como "me chama de X" ou "lembra que eu gosto de Y" são salvas sem duplicar.
 - **Controle do usuário:** `/yui-memoria` (ver, lembrar, esquecer, apagar tudo). O dono administra pelo `/yui-criador memorias` (só metadados) ou pelo painel (Admin → Memória), onde **vê e apaga o conteúdo** de cada lembrança de cada usuário; a leitura do conteúdo é auditada (sem o texto) e membros recebem 403.
