@@ -23,14 +23,22 @@
 //  - na ferramenta (04/12/2026): o mesmo caminho, mas quem pergunta é a IA do chat. A ferramenta devolve as opções e
 //    o que fazer com a resposta; a IA chama de novo com o artista escolhido. Aqui não fica nada guardado (o chat do Desktop já guarda a conversa).
 //    O palpite de artista da IA (quando o dono não disse) só vale se o Genius não decidiu: sem ele, só o título no LRCLIB traz covers.
+//
+// Letra que virava MP3 (10/12/2026, pedido do Braga): no Discord, a frase que o código não reconhece vai para a IA, que só tem a ferramenta de baixar
+// música. Quando ela escolhe essa ferramenta e a pessoa falou em letra (ou acabou de pedir uma que não veio, há até SEM_LETRA_MS, e não pediu o áudio),
+// `letraNoLugarDaMusica` busca a LETRA da música que a ferramenta ia baixar. Aqui a busca é a da ferramenta, que já sairia para o catálogo de músicas.
 import { clienteLrclibDoProcesso } from './lrclib.js';
 import { clienteGeniusDoProcesso, geniusLigado, lerPedidoNoGenius, linkDoGenius, mesmoArtista, OPCOES_MAX } from './genius.js';
-import { detectarPedidoDeLetra, detectarSeguimentoDeLetra, buscaAlternativa, escolherOpcao, respostaComoArtista, temArtistaNaBusca } from './pedido.js';
+import {
+  detectarPedidoDeLetra, detectarSeguimentoDeLetra, buscaAlternativa, escolherOpcao, respostaComoArtista, temArtistaNaBusca,
+  contextoValido, querALetra, pedeOAudio, buscaSemALetra,
+} from './pedido.js';
 import { audit as auditoriaDoCore } from '../audit.js';
 
 export const SEGUIMENTO_MS = 10 * 60 * 1000;
 export const SEGUIMENTO_MAX_CONVERSAS = 500;
 export const PERGUNTA_MS = 10 * 60 * 1000;
+export const SEM_LETRA_MS = 5 * 60 * 1000;
 /**
  * Sem o Genius, a lista do LRCLIB é ruidosa (covers e o mesmo artista com nomes diferentes), então a regra é contida (medido em 04/12/2026):
  *  - o primeiro com OPCAO_MIN_VERSOES versões ou mais e DOMINIO_VEZES vezes as do segundo decide sozinho ("True Faith": New Order 9, George Michael 3);
@@ -42,6 +50,7 @@ export const DOMINIO_VEZES = 3;
 
 const ultimoPedido = new Map(); // conversa -> hora (ms) do último pedido de letra
 const perguntas = new Map(); // conversa -> { em, titulo, opcoes: [{ artista, titulo, url }] }
+const semLetra = new Map(); // conversa -> hora (ms) do último pedido de letra que terminou SEM a letra
 
 function guardar(mapa, chave, valor) {
   mapa.delete(chave);
@@ -58,10 +67,11 @@ function perguntaPendente(conversa, agora) {
   return p && agora - p.em >= 0 && agora - p.em <= PERGUNTA_MS ? p : null;
 }
 /** Só para teste: esquece todos os seguimentos e as perguntas abertas. */
-export const esquecerSeguimentos = () => { ultimoPedido.clear(); perguntas.clear(); };
+export const esquecerSeguimentos = () => { ultimoPedido.clear(); perguntas.clear(); semLetra.clear(); };
 
 export const TEXTO_NAO_ACHEI = 'Não achei essa letra no LRCLIB. Tenta escrever "Artista - Música".';
 export const TEXTO_INDISPONIVEL = 'O LRCLIB não respondeu agora. Tenta de novo daqui a pouco.';
+export const TEXTO_QUAL_MUSICA = 'De qual música você quer a letra? Manda "Artista - Música".';
 export const TEXTO_DM_ENVIADA = 'Te mandei a letra na DM.';
 export const TEXTO_DM_FECHADA = 'Não consegui te mandar a letra na DM (parece que ela está fechada). Abra suas mensagens diretas e peça de novo.';
 export const FONTE = 'Letra: LRCLIB';
@@ -179,7 +189,49 @@ function respostaFinal({ r, link = '' }, { markdown }) {
  * @returns {Promise<{ handled: false, motivo: string } | { handled: true, tipo: 'letra'|'instrumental'|'nao-achei'|'link'|'pergunta'|'indisponivel', texto: string,
  *   chars: number, via: 'pedido'|'seguimento'|'escolha' }>}
  */
-export async function resolverPedidoDeLetra({ texto, contexto = { direct: true }, env = process.env, markdown = true, conversa = null } = {}, deps = {}) {
+export async function resolverPedidoDeLetra(p = {}, deps = {}) {
+  const r = await resolver(p, deps);
+  anotarSemLetra(p?.conversa, r, deps);
+  return r;
+}
+
+/** Guarda (ou esquece) que o último pedido de letra desta conversa terminou sem a letra. */
+function anotarSemLetra(conversa, r, deps) {
+  if (!r?.handled || typeof conversa !== 'string' || !conversa) return;
+  if (r.tipo === 'letra' || r.tipo === 'instrumental') semLetra.delete(conversa);
+  else guardar(semLetra, conversa, typeof deps?.agora === 'function' ? deps.agora() : Date.now());
+}
+
+/**
+ * A IA escolheu BAIXAR a música, mas a pessoa quer a letra? Então busca a letra dessa música. `handled: false` = o download segue como sempre.
+ * @param {{ texto: string, busca: string|(() => Promise<string>|string), contexto?: object, env?: object, markdown?: boolean, conversa?: string|null }} p
+ *   `texto`: SÓ a fala do próprio autor (é ela que decide); `busca`: a música que a ferramenta ia baixar (a função só roda se for mesmo a letra)
+ */
+export async function letraNoLugarDaMusica({ texto, busca, contexto = { direct: true }, env = process.env, markdown = true, conversa = null } = {}, deps = {}) {
+  if (!letrasLigado(env) || !contextoValido(contexto) || typeof texto !== 'string') return { handled: false, motivo: 'contexto' };
+  const agora = typeof deps.agora === 'function' ? deps.agora() : Date.now();
+  const chave = typeof conversa === 'string' && conversa ? conversa : null;
+  const em = chave ? semLetra.get(chave) : null;
+  const recente = typeof em === 'number' && agora - em >= 0 && agora - em <= SEM_LETRA_MS;
+  if (!querALetra(texto) && !(recente && !pedeOAudio(texto))) return { handled: false, motivo: 'nao-e-letra' };
+  let r;
+  try {
+    const q = buscaSemALetra(typeof busca === 'function' ? await busca() : busca);
+    if (chave) notarPedido(chave, agora);
+    const achado = q ? await buscarComAjuda(q, { env, deps, podePerguntar: Boolean(chave) }) : null;
+    if (!achado) r = { handled: true, tipo: 'qual-musica', texto: TEXTO_QUAL_MUSICA, chars: 0 };
+    else if (achado.pergunta) {
+      guardar(perguntas, chave, { em: agora, titulo: achado.titulo, opcoes: achado.pergunta });
+      r = { handled: true, tipo: 'pergunta', texto: textoDaPergunta(achado.titulo, achado.pergunta), chars: 0 };
+    } else r = respostaFinal(achado, { markdown });
+  } catch {
+    r = { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
+  }
+  anotarSemLetra(chave, r, deps);
+  return { ...r, via: 'musica' };
+}
+
+async function resolver({ texto, contexto = { direct: true }, env = process.env, markdown = true, conversa = null } = {}, deps = {}) {
   try {
     if (!letrasLigado(env)) return { handled: false, motivo: 'desligado' };
     const agora = typeof deps.agora === 'function' ? deps.agora() : Date.now();
@@ -281,12 +333,12 @@ export function respostaDoResultado(r, { markdown = true } = {}) {
  * Registra o pedido na auditoria: só o resultado, o canal ('dm' | 'servidor' | 'app' | 'desktop'), a entrega e o tamanho. Nunca a letra nem o nome da música
  * (nem os artistas da pergunta). Nunca lança.
  * @param {object} ctx  o contexto da pessoa (userId, role, platform...)
- * @param {{ resultado: string, canal: string, entrega?: string, chars?: number, via?: string }} dados  `via`: só "seguimento" e "escolha" entram (o pedido
+ * @param {{ resultado: string, canal: string, entrega?: string, chars?: number, via?: string }} dados  `via`: só "seguimento", "escolha" e "musica" entram (o pedido
  *   comum não muda o registro)
  */
 export function auditarPedidoDeLetra(ctx, { resultado, canal, entrega = null, chars = 0, via = null }, auditar = auditoriaDoCore) {
   try {
-    auditar('letra.pedido', ctx, { resultado, canal, ...(entrega ? { entrega } : {}), ...(via === 'seguimento' || via === 'escolha' ? { via } : {}), chars: Number(chars) || 0 });
+    auditar('letra.pedido', ctx, { resultado, canal, ...(entrega ? { entrega } : {}), ...(['seguimento', 'escolha', 'musica'].includes(via) ? { via } : {}), chars: Number(chars) || 0 });
   } catch { /* a auditoria nunca derruba a resposta */ }
 }
 

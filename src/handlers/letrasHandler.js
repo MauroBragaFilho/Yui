@@ -9,7 +9,7 @@
 // Seguimento: logo depois de um pedido de letra, "e a X?" e "Artista - Música" também valem (a conversa é a pessoa + o servidor, ou a DM).
 // A pergunta "qual artista?" e o link do Genius (quando o LRCLIB não tem a letra) também não são a letra: ficam no próprio canal; a resposta à pergunta
 // ("2", "New Order") traz a letra, que no servidor vai para a DM como qualquer outra.
-import { letrasLigado, resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
+import { letrasLigado, resolverPedidoDeLetra, letraNoLugarDaMusica, auditarPedidoDeLetra, chaveDaConversa, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
 import { splitForDiscord, DEFAULT_PART_BUDGET } from '../discord/longReply.js';
 
 export const MAX_PARTES_NA_DM = 8;
@@ -34,12 +34,24 @@ export async function enviarNaDm(alvo, texto, { dividir = splitForDiscord } = {}
  * @returns {Promise<{ handled: false } | { handled: true, text: string, tipo: string, canal: string, entrega?: string }>}
  */
 export async function rotearLetraDoDiscord(entrada = {}, deps = {}) {
+  return entregar(resolverPedidoDeLetra, entrada, deps);
+}
+
+/**
+ * A IA escolheu a ferramenta de baixar música, mas a pessoa quer a letra (10/12/2026): a letra, com as mesmas regras de entrega. `handled: false` = baixa.
+ * @param {object} entrada  a mesma de `rotearLetraDoDiscord`, mais `busca`: a música que a ferramenta ia baixar (texto ou função)
+ */
+export async function letraEmVezDaMusica(entrada = {}, deps = {}) {
+  return entregar(letraNoLugarDaMusica, entrada, deps);
+}
+
+async function entregar(resolver, entrada, deps) {
   try {
     const env = deps.env ?? process.env;
     if (!letrasLigado(env)) return { handled: false };
     const emServidor = Boolean(entrada.guildId);
-    const r = await resolverPedidoDeLetra({
-      texto: entrada.text, env, markdown: true,
+    const r = await resolver({
+      texto: entrada.text, busca: entrada.busca, env, markdown: true,
       contexto: { direct: entrada.direct === true, voice: entrada.voice === true, radioMode: entrada.radioMode === true, disableTools: entrada.disableTools === true, thirdPartyPrompt: entrada.thirdPartyPrompt === true, hasAttachment: entrada.hasAttachment === true },
       conversa: chaveDaConversa('discord', entrada.ctx?.userId, entrada.guildId || 'dm'),
     }, { cliente: deps.cliente, fetchImpl: deps.fetchImpl, genius: deps.genius, geniusFetch: deps.geniusFetch, agora: deps.agora });

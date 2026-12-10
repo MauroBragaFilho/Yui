@@ -1214,4 +1214,99 @@ await test('Desktop: o palpite de artista da IA só vale quando o Genius não de
   assert.deepEqual(lr5.buscas, ['Banda Teste - Faixa de Teste']);
 });
 
+say('10. A letra que virava MP3 (10/12/2026): a IA escolhe baixar a música, mas a pessoa pediu a letra');
+
+const P13 = await import('../src/core/letras/pedido.js');
+const { letraEmVezDaMusica } = await import('../src/handlers/letrasHandler.js');
+
+await test('a fala quer a LETRA: "letra" ou "lyrics"; "sem letra", "com letra", letra do alfabeto e "a música e a letra" não contam', () => {
+  for (const s of ['acho linda a letra de Faixa de Teste, manda ela', 'baixa a letra da música Faixa de Teste', 'me vê a letra dessa música', 'quero as LETRAS do disco', 'yui, lyrics pls']) assert.equal(P13.querALetra(s), true, s);
+  for (const s of ['baixa a música Faixa de Teste', 'Faixa de Teste sem letra', 'não quero a letra, quero a música', 'baixa a Faixa de Teste com letra', 'aquela que tem a letra triste', 'a primeira letra do nome',
+    'baixa a música Faixa de Teste e me manda a letra', 'manda o mp3 e a letra', '', null]) assert.equal(P13.querALetra(s), false, String(s));
+});
+await test('a fala pede o ÁUDIO com todas as letras', () => {
+  for (const s of ['baixa aí', 'quero a música Faixa de Teste', 'manda o mp3', 'toca Faixa de Teste', 'me manda essa música']) assert.equal(P13.pedeOAudio(s), true, s);
+  for (const s of ['Faixa de Teste da Banda Teste', 'é da Banda Teste', 'tenta de novo']) assert.equal(P13.pedeOAudio(s), false, s);
+});
+await test('a busca da ferramenta sai sem a palavra "letra"', () => {
+  for (const [de, para] of [['letra Faixa de Teste Banda Teste', 'Faixa de Teste Banda Teste'], ['a letra da música Faixa de Teste', 'Faixa de Teste'], ['Faixa de Teste lyrics', 'Faixa de Teste'],
+    ['Banda Teste - Faixa de Teste', 'Banda Teste - Faixa de Teste'], ['essa música', ''], ['', ''], [undefined, '']]) assert.equal(P13.buscaSemALetra(de), para, String(de));
+});
+await test('mais jeitos de pedir a letra são reconhecidos antes da IA', () => {
+  for (const [frase, busca] of [['baixa a letra da música Faixa de Teste', 'Faixa de Teste'], ['pega a letra de Faixa de Teste', 'Faixa de Teste'], ['procura pela letra de Faixa de Teste', 'Faixa de Teste'],
+    ['letra: Faixa de Teste', 'Faixa de Teste'], ['letra "Faixa de Teste"', 'Faixa de Teste'], ['manda a letra Banda Teste - Faixa de Teste', 'Banda Teste - Faixa de Teste']]) {
+    const r = P13.detectarPedidoDeLetra(frase, { direct: true });
+    assert.equal(r.letra, true, frase); assert.equal(r.busca, busca, frase);
+  }
+  for (const s of ['letra maiúscula', 'escreve com letra bonita', 'baixa a música Faixa de Teste', 'não manda a letra de Faixa de Teste']) assert.equal(P13.detectarPedidoDeLetra(s, { direct: true }).letra, false, s);
+});
+await test('letraEmVezDaMusica: pedido de letra vira a letra; pedido de música segue para o download; depois de um "não achei", a fala seguinte também é letra (até SEM_LETRA_MS)', async () => {
+  SV.esquecerSeguimentos();
+  let agora = 1_000_000;
+  const aud = [];
+  const com = (resultados) => ({ fetchImpl: lrclibFalso({ resultados }).fetchImpl, agora: () => agora, audit: (...a) => aud.push(a) });
+  const base = { guildId: null, ctx: { userId: DONO, role: 'OWNER' }, direct: true };
+  const a = await letraEmVezDaMusica({ ...base, text: 'acho linda a letra de Faixa de Teste, manda ela', busca: 'Banda Teste - Faixa de Teste' }, com([ITEM_TESTE]));
+  assert.equal(a.tipo, 'letra'); assert.ok(a.text.includes('linha um da letra de teste'));
+  assert.equal(aud.at(-1)[2].via, 'musica');
+  let chamou = 0;
+  const musica = await letraEmVezDaMusica({ ...base, text: 'me arruma Faixa de Teste', busca: () => { chamou += 1; return 'x'; } }, com([ITEM_TESTE]));
+  assert.deepEqual([musica.handled, chamou], [false, 0], 'a letra chegou: a fala seguinte, sem "letra", não é mais letra');
+  const nao = await rotearLetraDoDiscord({ ...base, text: 'letra de Faixa Que Não Existe' }, com([]));
+  assert.equal(nao.tipo, 'nao-achei');
+  agora += 60_000;
+  assert.equal((await letraEmVezDaMusica({ ...base, text: 'baixa Faixa de Teste', busca: 'Banda Teste - Faixa de Teste' }, com([ITEM_TESTE]))).handled, false, 'pediu o áudio: baixa');
+  const b = await letraEmVezDaMusica({ ...base, text: 'Faixa de Teste da Banda Teste', busca: 'Banda Teste - Faixa de Teste' }, com([ITEM_TESTE]));
+  assert.equal(b.tipo, 'letra');
+  await rotearLetraDoDiscord({ ...base, text: 'letra de Faixa Que Não Existe' }, com([]));
+  agora += SV.SEM_LETRA_MS + 1;
+  assert.equal((await letraEmVezDaMusica({ ...base, text: 'Faixa de Teste da Banda Teste', busca: 'x y' }, com([ITEM_TESTE]))).handled, false, 'passou do prazo');
+  const outra = await letraEmVezDaMusica({ ...base, ctx: { userId: '333', role: 'MEMBER' }, text: 'Faixa de Teste', busca: 'x y' }, com([ITEM_TESTE]));
+  assert.equal(outra.handled, false, 'o "não achei" de uma pessoa não vale para outra');
+});
+await test('letraEmVezDaMusica: sem a música pergunta qual é; no servidor a letra vai na DM; voz, rádio e YUI_LETRAS=off seguem para o download', async () => {
+  SV.esquecerSeguimentos();
+  const f = lrclibFalso({ resultados: [ITEM_TESTE] });
+  const base = { guildId: null, ctx: { userId: DONO, role: 'OWNER' }, direct: true, text: 'me vê a letra dessa música', busca: 'Banda Teste - Faixa de Teste' };
+  const sem = await letraEmVezDaMusica({ ...base, busca: async () => '' }, { fetchImpl: f.fetchImpl, audit: () => {} });
+  assert.equal(sem.text, SV.TEXTO_QUAL_MUSICA);
+  assert.equal(f.chamadas.length, 0);
+  const dm = [];
+  const serv = await letraEmVezDaMusica({ ...base, guildId: '700000000000000002' }, { fetchImpl: f.fetchImpl, audit: () => {}, dm: async (x) => { dm.push(x); return true; } });
+  assert.equal(serv.text, SV.TEXTO_DM_ENVIADA);
+  assert.ok(dm[0].includes('linha um da letra de teste'));
+  for (const extra of [{ voice: true }, { radioMode: true }, { direct: false }]) assert.equal((await letraEmVezDaMusica({ ...base, ...extra }, { fetchImpl: f.fetchImpl, audit: () => {} })).handled, false);
+  assert.equal((await letraEmVezDaMusica(base, { env: { YUI_LETRAS: 'off' }, fetchImpl: f.fetchImpl, audit: () => {} })).handled, false);
+});
+
+// a fila de verdade, com a IA falsa que escolhe a ferramenta de música
+const ferramentaDaIa = { tool: 'search_and_download_music', args: { query: 'Banda Teste - Faixa de Teste' } };
+let pedidosDaIa = 0;
+axios.post = async () => { pedidosDaIa += 1; return { status: 200, headers: {}, data: { model: 'falso', choices: [{ message: { role: 'assistant', content: JSON.stringify({ thought: 'x', ...ferramentaDaIa }) }, finish_reason: 'stop' }] } }; };
+process.env.GROQ_API_KEY = 'gsk_chave_falsa_so_para_o_teste_1234567890';
+async function falarComIa(texto) {
+  SV.esquecerSeguimentos(); esquecerClienteDoProcesso();
+  lrclibDaFila.chamadas.length = 0; pedidosDaIa = 0;
+  lrclibDaFila.estado.resultados = [ITEM_TESTE];
+  const m = mencao({ content: texto, userId: DONO });
+  await llm.addToQueue(texto, m, 'mention', { allowSearch: false, searchPrompt: texto });
+  await waitFor(() => finais(m).length > 0, 15_000);
+  await sleep(150);
+  return m;
+}
+await test('na fila de verdade: a IA escolhe baixar a música e a resposta é a letra (nada é baixado)', async () => {
+  const m = await falarComIa('acho linda a letra de Faixa de Teste, manda ela');
+  assert.ok(pedidosDaIa >= 1, 'a IA falsa foi chamada');
+  const tudo = finais(m).join('\n');
+  assert.ok(tudo.includes('linha um da letra de teste') && tudo.includes('Letra: LRCLIB'), tudo.slice(0, 300));
+  assert.ok(!m.outs.some((o) => o?.files?.length || JSON.stringify(o?.embeds ?? '').includes('Buscando Música')));
+});
+await test('na fila de verdade: pedido de MÚSICA continua indo para o download, sem passar pelo LRCLIB', async () => {
+  const m = await falarComIa('baixa Faixa de Teste da Banda Teste');
+  assert.ok(pedidosDaIa >= 1, 'a IA falsa foi chamada');
+  assert.equal(lrclibDaFila.chamadas.length, 0);
+  assert.ok(!finais(m).join('\n').includes('Letra: LRCLIB'));
+});
+delete process.env.GROQ_API_KEY;
+
 say(`\n${passed} testes OK`);

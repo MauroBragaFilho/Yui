@@ -28,11 +28,15 @@ const PALAVRAS_DO_PREFIXO = new Set(`
   manda mande mandar envia envie enviar passa passe passar mostra mostre mostrar acha ache achar procura procure procurar busca busque buscar
   pesquisa pesquise pesquisar encontra encontre encontrar traz traga trazer ve veja ver le leia ler lista liste diz diga fala fale escreve escreva escrever
   cola cole colar copia copie descobre descubra descobrir
+  baixa baixe baixar pega pegue pegar puxa puxe puxar dizer ver tenta tente tentar consulta consulte consultar pela pelas cade ta novamente novo
   a o as os um uma uns umas aqui ali la agora ja tambem so mesmo mais na no internet web google online net
 `.split(/\s+/).filter(Boolean));
 
 // letra(s) de/da/do [a/essa/esta música de/da/do] SUBJETO
 const LETRA_RE = /\b(?:letras?|lyrics?)\s+(?:(?:completas?|inteiras?)\s+)?(?:(?:da|do|das|dos)\s+(?:(?:musica|cancao)\s+(?:(?:de|da|do)\s+)?)?|(?:de|of|for)\s+(?:(?:a|essa|esta)\s+(?:musica|cancao)\s+(?:(?:de|da|do)\s+)?)?)(.+)$/d;
+
+// sem o "de": "letra: X", "letra "X"", "letra Artista - Música" (o separador diz que é música: "letra maiúscula" não passa)
+const LETRA_SEM_DE_RE = /\b(?:letras?|lyrics?)(?:\s*:\s*|\s+(?=["“”«„])|\s+(?=\S.*\s[-–—]\s\S))(.+)$/d;
 
 // o que a pessoa quer é a análise, não o texto da letra
 const ANALISE_RE = /\be\s+(?:depois\s+|tambem\s+)?(?:me\s+)?(?:explic|traduz|traduc|interpret|analis|resum)\w*/;
@@ -67,7 +71,7 @@ export function detectarPedidoDeLetra(text, ctx = {}) {
   if (/https?:\/\//i.test(clean)) return { letra: false, motivo: 'link' };
   const folded = fold(clean);
   const mesmoTamanho = folded.length === clean.length;
-  const m = LETRA_RE.exec(folded);
+  const m = LETRA_RE.exec(folded) ?? LETRA_SEM_DE_RE.exec(folded);
   if (!m || !m.indices?.[1]) return { letra: false, motivo: 'sem-letra' };
   // o que vem antes de "letra": só cumprimento, educação e verbo de pedir
   const antes = folded.slice(0, m.index).split(/[^a-z0-9]+/).filter(Boolean);
@@ -181,6 +185,38 @@ export function detectarSeguimentoDeLetra(text, ctx = {}) {
   return { letra: true, busca, motivo: 'seguimento' };
 }
 
+// ── letra x música (10/12/2026) ──
+// A frase de letra que o código não reconhece vai para a IA, que só tem a ferramenta de BAIXAR música: "me manda a letra dessa música" virava MP3. As duas
+// funções abaixo só decidem o que a pessoa quer (a letra ou o áudio) quando a IA já escolheu baixar; quem busca é `letraNoLugarDaMusica` (servico.js).
+const FALA_EM_LETRA = /\b(?:letras?|lyrics?)\b/;
+// "sem letra", "não quero a letra", "com letra", "a que tem a letra ..." e a letra do alfabeto: nada disso é pedido da letra da música
+const NAO_E_A_LETRA = /\b(?:sem|com|tem|cuja|nao\s+(?:e|eh|era|quero|queria|preciso|precisa|manda|mande))\s+(?:(?:a|as|da|das|essa|esta)\s+)?(?:letras?|lyrics?)\b|\b(?:primeira|segunda|ultima)\s+letra\b|\bletras?\s+(?:maiuscula|minuscula|inicial|do\s+alfabeto)/;
+// o arquivo de áudio junto: "manda o mp3 e a letra", "baixa a música e a letra"
+const AUDIO_JUNTO = /\b(?:mp3|m4a|flac|audio)\b|\b(?:musica|faixa|som)\b.*\be\s+(?:(?:me|tambem|depois|manda|mande|envia|envie|passa|passe|mostra|mostre|traz)\s+)*(?:a\s+)?letra|\bletra\s+e\s+(?:a|o)\s+(?:musica|som)\b/;
+const PEDE_AUDIO = /\b(?:baix\w*|download\w*|mp3|m4a|flac|audio|toca\w*|toque|ouvir|escutar|radio|arquivo|clipe)\b|\b(?:manda|mande|envia|envie|quero|passa|passe)\s+(?:(?:a|o|as|essa|esse|aquela|ai|aqui|me)\s+)*(?:musicas?|faixa|som|cancao)\b/;
+
+/** A pessoa quer a LETRA da música (e não o áudio)? */
+export function querALetra(text) {
+  const f = fold(text).replace(/\s+/g, ' ');
+  return FALA_EM_LETRA.test(f) && !NAO_E_A_LETRA.test(f) && !AUDIO_JUNTO.test(f);
+}
+
+/** A pessoa pediu o ÁUDIO com todas as letras ("baixa", "mp3", "toca", "quero a música X")? */
+export function pedeOAudio(text) {
+  return PEDE_AUDIO.test(fold(text).replace(/\s+/g, ' '));
+}
+
+/** O que a IA pôs na busca da ferramenta de música, sem a palavra "letra": "letra Hurt Johnny Cash" e "a letra da música Hurt" viram só a música. */
+export function buscaSemALetra(busca) {
+  const b = String(busca ?? '').replace(/\s+/g, ' ').trim().slice(0, PEDIDO_MAX_CHARS);
+  const pedido = detectarPedidoDeLetra(b, { direct: true });
+  const q = pedido.letra ? pedido.busca : b
+    .replace(/^(?:(?:a|as)\s+)?(?:letras?|lyrics?)\s+(?:(?:completas?|inteiras?)\s+)?(?:(?:de|da|do|of)\s+)?(?:(?:m[uú]sica|can[cç][aã]o)\s+)?/i, '')
+    .replace(/\s+(?:letras?|lyrics?)$/i, '');
+  const limpa = q.replace(/^[\s"'“”‘’«»,;:.!?-]+|[\s"'“”‘’«»,;:.!?…-]+$/g, '').slice(0, BUSCA_MAX).trim();
+  return limpa.length < 2 || SUJEITO_VAGO.test(fold(limpa)) ? '' : limpa;
+}
+
 export const RESPOSTA_MAX_CHARS = 80;
 const ORDINAIS = Object.freeze({ primeira: 1, primeiro: 1, segunda: 2, segundo: 2, terceira: 3, terceiro: 3, quarta: 4, quarto: 4, quinta: 5, quinto: 5, ultima: -1, ultimo: -1 });
 // palavras que não escolhem nada na resposta ("a do New Order", "o 2", "pode ser a segunda", "opção 3")
@@ -191,7 +227,7 @@ const ENCHIMENTO = new Set(`
 const palavrasDe = (t) => fold(t).split(/[^a-z0-9]+/).filter(Boolean);
 
 // os mesmos sinais de `detectarPedidoDeLetra`: só fala DIRETA à Yui, em texto
-const contextoValido = ({ voice = false, direct = false, radioMode = false, disableTools = false, thirdPartyPrompt = false, hasAttachment = false } = {}) =>
+export const contextoValido = ({ voice = false, direct = false, radioMode = false, disableTools = false, thirdPartyPrompt = false, hasAttachment = false } = {}) =>
   direct && !voice && !radioMode && !disableTools && !thirdPartyPrompt && !hasAttachment;
 const limparResposta = (texto) => {
   if (typeof texto !== 'string' || /\n/.test(texto.trim())) return '';

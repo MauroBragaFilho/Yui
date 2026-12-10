@@ -36,7 +36,7 @@ import { isOwnerId } from '../core/permissions.js';
 // Lista de mods (Minecraft): o CÓDIGO procura cada nome no Modrinth e monta a lista com os links (Porta M, antes da Porta A).
 import { routeModList } from './modListResolver.js';
 import { routeLibrary } from './libraryIntent.js';
-import { rotearLetraDoDiscord } from './letrasHandler.js';
+import { rotearLetraDoDiscord, letraEmVezDaMusica } from './letrasHandler.js';
 import { routeLists } from './listAssistant.js';
 import { planosLigados, pedidoDePlano } from '../core/planos/pedido.js';
 import { portaDePlanos } from '../core/planos/porta.js';
@@ -3418,6 +3418,27 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                         recordContextTurn('O download do áudio falhou.');
                         savePromptToHistory(prompt, userTag, userId, `[TOOL: DOWNLOAD_AUDIO]`, interaction);
                         return;
+                    }
+                    // A pessoa pediu a LETRA e a IA (ou o fallback) escolheu baixar a música: manda a letra, não o MP3 (10/12/2026; src/core/letras/servico.js). Quem decide
+                    // é a fala do próprio autor; "quero a 2" (selected_index) é a lista de músicas e segue para o download.
+                    if ((toolData.tool === 'search_and_download_music' && !(Number(toolData.args.selected_index) > 0)) || toolData.tool === 'get_current_music') {
+                        const letraNoLugar = await letraEmVezDaMusica({
+                            text: ownQuestion, guildId: options.guildId || guildId, author: interaction?.author ?? interaction?.user ?? null, ctx: coreCtx,
+                            direct: directToYui, voice: isVoice, radioMode: options.radioMode === true, disableTools: options.disableTools === true,
+                            thirdPartyPrompt: options.thirdPartyPrompt === true, hasAttachment: typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0,
+                            busca: toolData.tool === 'search_and_download_music' ? toolData.args.query : async () => {
+                                const ouvindo = await getCurrentMusicFromUser(userId, getDiscordClient());
+                                return ouvindo?.success ? [ouvindo.artist, ouvindo.title].filter(Boolean).join(' - ') : '';
+                            }
+                        });
+                        if (letraNoLugar.handled) {
+                            logger.info(`[Letra] a IA escolheu baixar a música; foi a letra (${letraNoLugar.tipo}).`);
+                            setContextLine('Busquei a letra da música pedida.');
+                            await unifiedReply(letraNoLugar.text);
+                            recordContextTurn('Busquei a letra da música pedida.');
+                            savePromptToHistory(prompt, userTag, userId, '[TOOL: LETRA]', interaction);
+                            return;
+                        }
                     }
                     if (toolData.tool === 'get_current_music') {
                         const discordClient = getDiscordClient();
