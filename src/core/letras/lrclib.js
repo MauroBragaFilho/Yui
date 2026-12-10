@@ -4,6 +4,9 @@
 //  - o cliente se identifica (o LRCLIB recusa quem vem sem User-Agent próprio) e NUNCA manda e-mail, chave ou dado de quem pediu: só o texto da busca;
 //  - a busca é por texto livre (GET /api/search?q=) e o CÓDIGO escolhe o melhor resultado: o artista e o título têm de bater com o pedido; entre os que batem,
 //    vence o que tem letra em texto (plainLyrics). A letra com tempos (syncedLyrics, formato LRC) nunca é usada;
+//  - o LRCLIB guarda várias versões da MESMA música, e algumas estão pela metade (10/12/2026: "Finch - Letters to You" tinha 4 de 644 caracteres e 17 de 908 a
+//    951): vale a versão em que a maioria concorda (`versaoCompleta`). Letra curta demais para a duração: uma 2ª busca, pelo artista e título que o próprio
+//    LRCLIB deu, atrás de mais versões; se continuar curta, a resposta leva `incompleta: true` e a Yui avisa;
 //  - prazo de 8 s por busca; erro de rede, prazo, resposta que não é JSON e status 5xx/429 = "indisponivel" (nunca vai para o cache);
 //  - cache em memória (só neste processo): até 100 músicas por 24 h e os "não achei" por 1 h;
 //  - `fetch` injetável (os testes nunca chamam o LRCLIB de verdade).
@@ -20,7 +23,10 @@ export const NAO_ACHEI_TTL_MS = 60 * 60 * 1000;
 export const NAO_ACHEI_MAX = 200;
 export const BUSCA_MAX_CHARS = 120;
 export const LETRA_MAX_CHARS = 12000;
-const MAX_RESULTADOS = 25;
+const MAX_RESULTADOS = 50;
+// menos letra que isto por segundo de música é sinal de letra pela metade (o comum vai de 2,5 a 10)
+const CHARS_POR_SEGUNDO_MIN = 1.6;
+const DURACAO_MIN_S = 60;
 
 /** Sem acento, minúsculo, sem apóstrofo (Letter's = Letters) e só letras e números separados por espaço. */
 export function normalizar(s) {
@@ -72,7 +78,7 @@ export function pontuar(r, pedido) {
 
 /**
  * Escolhe o melhor resultado. Passa só quem tem (quase) o título inteiro no pedido e, se a pessoa escreveu o artista, ele bate com o do resultado; entre os que passam, vence quem tem
- * letra em texto, depois a maior pontuação (empate: o primeiro, na ordem do LRCLIB). Sem letra em nenhum, um instrumental
+ * letra em texto, depois a maior pontuação (empate: o primeiro, na ordem do LRCLIB); entre as versões dessa mesma música, a completa (`versaoCompleta`). Sem letra em nenhum, um instrumental
  * que bate vale ("é instrumental"). Devolve null quando nada serve.
  */
 export function escolherMelhor(resultados, pedido) {
@@ -87,7 +93,39 @@ export function escolherMelhor(resultados, pedido) {
   candidatos.sort((a, b) => rank(b) - rank(a) || b.p - a.p || a.i - b.i);
   const melhor = candidatos[0];
   if (rank(melhor) === 0) return null; // bateu, mas sem letra e sem ser instrumental: não há o que mostrar
-  return melhor.r;
+  if (rank(melhor) === 1) return melhor.r;
+  const chave = chaveDaMusica(melhor.r);
+  return versaoCompleta(candidatos.filter((c) => rank(c) === 2 && chaveDaMusica(c.r) === chave).map((c) => c.r));
+}
+
+/** A mesma música: artista e título sem o que está entre parênteses e sem o artista repetido no título ("Johnny Cash - Hurt" de Johnny Cash é "Hurt"). */
+function chaveDaMusica(r) {
+  const artista = uteis(tokens(semTopic(r?.artistName)));
+  const titulo = uteis(tokensDoTitulo(r?.trackName ?? r?.name));
+  const semArtista = titulo.filter((t) => !artista.includes(t));
+  return `${artista.join(' ')}|${(semArtista.length ? semArtista : titulo).join(' ')}`;
+}
+
+/** A letra é curta demais para a duração da música? Sem duração confiável, não dá para saber (false). */
+export function curtaDemais(r) {
+  const s = Number(r?.duration);
+  return temLetra(r) && r.instrumental !== true && s >= DURACAO_MIN_S && letraEmTexto(r).length / s < CHARS_POR_SEGUNDO_MIN;
+}
+
+/**
+ * Entre as versões da MESMA música (na ordem de preferência), a que está completa: junta as de tamanho parecido (até 10% menores que a maior do grupo) e fica com
+ * o grupo de mais versões (empate: o de letra maior). Se esse grupo é curto demais para a duração, fica com o de letra maior. Dentro do grupo, a primeira.
+ */
+export function versaoCompleta(versoes) {
+  if (versoes.length < 2) return versoes[0] ?? null;
+  const grupos = [];
+  for (const v of versoes.map((r, i) => ({ r, i, tam: letraEmTexto(r).length })).sort((a, b) => b.tam - a.tam || a.i - b.i)) {
+    const g = grupos.at(-1);
+    if (g && v.tam >= g[0].tam * 0.9) g.push(v); else grupos.push([v]);
+  }
+  const primeira = (g) => g.reduce((a, b) => (b.i < a.i ? b : a)).r;
+  const maioria = grupos.reduce((a, b) => (b.length > a.length ? b : a)); // grupos já vêm da letra maior para a menor: no empate fica a maior
+  return curtaDemais(primeira(maioria)) ? primeira(grupos[0]) : primeira(maioria);
 }
 
 // "Various Artists" e afins não são um artista para oferecer na pergunta
@@ -144,12 +182,12 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
     while (mapa.size > max) mapa.delete(mapa.keys().next().value);
   }
 
-  async function pedir(q) {
+  async function pedir(consulta) {
     const ctl = new AbortController();
     let timer;
     const prazo = new Promise((_, rej) => { timer = setTimeout(() => { ctl.abort(); rej(Object.assign(new Error('prazo'), { code: 'PRAZO' })); }, prazoMs); });
     try {
-      const url = `${base}/api/search?q=${encodeURIComponent(q)}`;
+      const url = `${base}/api/search?${consulta}`;
       const res = await Promise.race([
         f()(url, { method: 'GET', headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: ctl.signal }),
         prazo,
@@ -167,6 +205,22 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
     }
   }
 
+  const porTexto = (q) => pedir(`q=${encodeURIComponent(q)}`);
+
+  /** A lista do LRCLIB; quando a letra escolhida é curta demais, com mais versões da mesma música (busca por artista e título). Nunca piora a lista. */
+  async function comMaisVersoes(q, dados) {
+    const melhor = escolherMelhor(dados, q);
+    if (!melhor || !curtaDemais(melhor)) return dados;
+    const artista = umaLinha(melhor.artistName, 120);
+    const titulo = umaLinha(String(melhor.trackName ?? melhor.name ?? '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' '), 160)
+      .split(/\s[-–—]\s/).filter((p) => normalizar(p) && normalizar(p) !== normalizar(artista)).join(' ');
+    if (!artista || !titulo) return dados;
+    const r = await pedir(`track_name=${encodeURIComponent(titulo)}&artist_name=${encodeURIComponent(artista)}`);
+    if (r.estado !== 'ok') return dados;
+    const ids = new Set(dados.map((x) => x?.id));
+    return [...dados, ...r.dados.filter((x) => x && !ids.has(x.id))];
+  }
+
   /** A melhor música da lista do LRCLIB como resposta de `buscar`, guardada no cache (a letra, ou o "não achei"). */
   function concluir(chave, q, dados) {
     const melhor = escolherMelhor(dados, q);
@@ -179,6 +233,7 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
       album: umaLinha(melhor.albumName, 160),
       letra: instrumental ? '' : letraEmTexto(melhor),
       instrumental,
+      ...(curtaDemais(melhor) ? { incompleta: true } : {}),
     };
     if (!valor.instrumental && !valor.letra) { guardar(naoAchadas, chave, { em: agora() }, NAO_ACHEI_MAX); return { ok: false, motivo: 'nao-achei' }; }
     guardar(achadas, chave, { em: agora(), valor }, cacheMax);
@@ -188,7 +243,7 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
   return {
     /**
      * Busca a letra de UMA música pelo texto livre do pedido ("Finch - Letter's to You", "Letters to You").
-     * @returns {Promise<{ ok: true, artista: string, musica: string, album: string, letra: string, instrumental: boolean } | { ok: false, motivo: 'nao-achei'|'indisponivel' }>}
+     * @returns {Promise<{ ok: true, artista: string, musica: string, album: string, letra: string, instrumental: boolean, incompleta?: true } | { ok: false, motivo: 'nao-achei'|'indisponivel' }>}
      */
     async buscar(texto) {
       const q = String(texto ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, BUSCA_MAX_CHARS);
@@ -202,9 +257,9 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
       if (n && t - n.em <= naoAcheiTtlMs) return { ok: false, motivo: 'nao-achei' };
       if (n) naoAchadas.delete(chave);
 
-      const r = await pedir(q);
+      const r = await porTexto(q);
       if (r.estado !== 'ok') return { ok: false, motivo: 'indisponivel' };
-      return concluir(chave, q, r.dados);
+      return concluir(chave, q, await comMaisVersoes(q, r.dados));
     },
     /**
      * Os artistas que têm este título (`opcoesDeArtista`), para decidir se a Yui pergunta "qual artista?". Sempre vai à rede, uma vez: a mesma lista já
@@ -215,11 +270,11 @@ export function criarClienteLrclib({ fetchImpl = null, agora = () => Date.now(),
       const q = String(texto ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, BUSCA_MAX_CHARS);
       const chave = chaveDe(q);
       if (!chave) return { ok: false, motivo: 'nao-achei' };
-      const r = await pedir(q);
+      const r = await porTexto(q);
       if (r.estado !== 'ok') return { ok: false, motivo: 'indisponivel' };
       achadas.delete(chave);
       naoAchadas.delete(chave);
-      concluir(chave, q, r.dados);
+      concluir(chave, q, await comMaisVersoes(q, r.dados));
       return { ok: true, opcoes: opcoesDeArtista(r.dados, q) };
     },
     /** A letra que já está no cache (ou null), SEM ir à rede: para quem só quer usar a letra se ela já foi buscada. */

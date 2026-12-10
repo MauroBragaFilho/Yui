@@ -35,7 +35,7 @@ const test = async (name, fn) => { await fn(); passed += 1; say(`  ok   ${name}`
 // ── as letras FALSAS (inventadas) ──
 const LETRA_A = 'linha um da letra de teste\nlinha dois da letra de teste\n\nlinha quatro da letra de teste';
 const LETRA_B = 'verso um da outra letra inventada\nverso dois da outra letra inventada';
-const item = (o) => ({ id: 1, trackName: 'Letters to You', artistName: 'Finch', albumName: 'Say Hello to Sunshine', duration: 200, instrumental: false, plainLyrics: LETRA_A, syncedLyrics: '[00:01.00] tempo que nunca deve aparecer', ...o });
+const item = (o) => ({ id: 1, trackName: 'Letters to You', artistName: 'Finch', albumName: 'Say Hello to Sunshine', duration: 20, instrumental: false, plainLyrics: LETRA_A, syncedLyrics: '[00:01.00] tempo que nunca deve aparecer', ...o });
 
 /** O LRCLIB falso: guarda as chamadas (URL, método, cabeçalhos) e responde o que o cenário manda. */
 function lrclibFalso({ resultados = [], status = 200, falha = null, pendurar = false, corpoInvalido = false } = {}) {
@@ -1277,6 +1277,41 @@ await test('letraEmVezDaMusica: sem a música pergunta qual é; no servidor a le
   assert.ok(dm[0].includes('linha um da letra de teste'));
   for (const extra of [{ voice: true }, { radioMode: true }, { direct: false }]) assert.equal((await letraEmVezDaMusica({ ...base, ...extra }, { fetchImpl: f.fetchImpl, audit: () => {} })).handled, false);
   assert.equal((await letraEmVezDaMusica(base, { env: { YUI_LETRAS: 'off' }, fetchImpl: f.fetchImpl, audit: () => {} })).handled, false);
+});
+
+await test('letra pela metade: entre as versões da MESMA música vale a da maioria; no empate, a maior; curta demais para a duração, a maior', () => {
+  const de = (n) => 'verso inventado de teste\n'.repeat(n).trim();
+  const v = (n, o = {}) => item({ plainLyrics: de(n), duration: 100, ...o });
+  const linhas = (r) => r.plainLyrics.split('\n').length;
+  const pedido = 'Finch - Letters to You';
+  assert.equal(linhas(L.escolherMelhor([v(20), v(30), v(31), v(20), v(30)], pedido)), 30, 'a maioria concorda (30, 31, 30); a primeira dela');
+  assert.equal(linhas(L.escolherMelhor([v(20), v(30)], pedido)), 30, 'uma de cada: a maior');
+  assert.equal(linhas(L.escolherMelhor([v(30), v(30), v(90)], pedido)), 30, 'uma versão enorme sozinha não vence a maioria');
+  assert.equal(linhas(L.escolherMelhor([v(5), v(5), v(30)], pedido)), 30, 'a maioria é curta demais para 100 s: a maior');
+  assert.equal(linhas(L.escolherMelhor([v(20), v(30, { trackName: 'Letters to You (Live)' }), v(30, { trackName: 'Finch - Letters to You' })], pedido)), 30, 'parênteses e o artista no título não separam as versões');
+  assert.equal(L.escolherMelhor([v(20), v(30, { artistName: 'Outra Finch' }), v(30, { artistName: 'Outra Finch' })], pedido).artistName, 'Finch', 'a versão de outro artista não entra na conta');
+});
+await test('letra curta demais: 2ª busca por artista e título; achou a inteira, usa; não achou, avisa; a 2ª busca fora do ar não atrapalha', async () => {
+  const curta = item({ id: 7, plainLyrics: 'verso curto de teste', duration: 200 });
+  const inteira = item({ id: 8, plainLyrics: 'verso inventado de teste\n'.repeat(30).trim(), duration: 200 });
+  const cenario = (segunda) => {
+    const urls = [];
+    return { urls, fetchImpl: async (url) => { urls.push(new URL(url)); if (urls.length > 1 && !segunda) throw new TypeError('fetch failed'); return new Response(JSON.stringify(urls.length > 1 ? segunda : [curta]), { status: 200 }); } };
+  };
+  const a = cenario([curta, inteira]);
+  const ra = await L.criarClienteLrclib({ fetchImpl: a.fetchImpl }).buscar('Finch - Letters to You');
+  assert.equal(ra.letra.split('\n').length, 30); assert.equal(ra.incompleta, undefined);
+  assert.equal(a.urls.length, 2);
+  assert.deepEqual([a.urls[1].searchParams.get('artist_name'), a.urls[1].searchParams.get('track_name')], ['Finch', 'Letters to You']);
+  for (const c of [cenario([curta]), cenario([]), cenario(null)]) {
+    const r = await L.criarClienteLrclib({ fetchImpl: c.fetchImpl }).buscar('Finch - Letters to You');
+    assert.deepEqual([r.ok, r.letra, r.incompleta], [true, 'verso curto de teste', true]);
+    assert.ok(SV.montarMensagemDaLetra(r).includes(SV.TEXTO_INCOMPLETA));
+  }
+  assert.ok(!SV.montarMensagemDaLetra(ra).includes(SV.TEXTO_INCOMPLETA));
+  const sem = lrclibFalso({ resultados: [item({ plainLyrics: 'verso curto de teste', duration: undefined })] });
+  assert.equal((await L.criarClienteLrclib({ fetchImpl: sem.fetchImpl }).buscar('Finch - Letters to You')).incompleta, undefined);
+  assert.equal(sem.chamadas.length, 1, 'sem duração não dá para desconfiar');
 });
 
 // a fila de verdade, com a IA falsa que escolhe a ferramenta de música

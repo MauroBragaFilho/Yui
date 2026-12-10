@@ -75,6 +75,7 @@ export const TEXTO_QUAL_MUSICA = 'De qual música você quer a letra? Manda "Art
 export const TEXTO_DM_ENVIADA = 'Te mandei a letra na DM.';
 export const TEXTO_DM_FECHADA = 'Não consegui te mandar a letra na DM (parece que ela está fechada). Abra suas mensagens diretas e peça de novo.';
 export const FONTE = 'Letra: LRCLIB';
+export const TEXTO_INCOMPLETA = 'Essa letra é curta para a duração da música: pode estar incompleta.';
 
 /** YUI_LETRAS (padrão ativo). Só "off" (e os sinônimos óbvios) desliga; valor desconhecido mantém o padrão. */
 export function letrasLigado(env = process.env) {
@@ -88,7 +89,7 @@ export function montarMensagemDaLetra(r, { markdown = true } = {}) {
   const titulo = [r.artista, r.musica].filter(Boolean).join(' — ') || 'Letra';
   const cab = `${negrito(titulo)}${r.album ? ` (${r.album})` : ''}`;
   if (r.instrumental) return `${cab}\nEssa música é instrumental, não tem letra.\n\n${FONTE}`;
-  return `${cab}\n\n${r.letra}\n\n${FONTE}`;
+  return `${cab}\n\n${r.letra}\n\n${r.incompleta ? `${TEXTO_INCOMPLETA}\n` : ''}${FONTE}`;
 }
 
 /** A pergunta "qual artista?" com as opções numeradas. */
