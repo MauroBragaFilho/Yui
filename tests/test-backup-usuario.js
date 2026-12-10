@@ -97,7 +97,8 @@ fs.writeFileSync(path.join(cheio, 'desktop-aparelhos.json'), JSON.stringify({
   acessos: { [crypto.createHash('sha256').update(token).digest('hex')]: { aparelhoId: 'abcd1234', expiraEm: agora + 900_000, usado: true } },
   renovacoes: {},
 }));
-const completo = await createMemoryBackup({ dbDir: cheio, dataDir: dados, backupDir: path.join(root, 'b-cheio'), key });
+// protectDir falso: a permissão da cópia em claro (icacls, um programa de fora) é do test:backupwal; aqui os dados são de mentira.
+const completo = await createMemoryBackup({ dbDir: cheio, dataDir: dados, backupDir: path.join(root, 'b-cheio'), key, snapshotOptions: { protectDir: () => {} } });
 assert.deepEqual(completo.skipped, []);
 const prometidos = [...bancos, ...DATA_FILES, 'lembretes.json', 'planos.json', 'desktop-aparelhos.json', 'listas__123456789.json', `desktop-conversas__${idConversa}.json`];
 assert.deepEqual(completo.manifest.files.map((f) => f.name).sort(), [...prometidos].sort(), 'nada a menos e nada a mais (o .tmp da conversa fica de fora)');
