@@ -3098,11 +3098,11 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 sensitive: coreCtx.memoryScope === 'personal',
                 privateChat, // só a OFERTA de search_web olha isto (DM de qualquer pessoa: o YUI_PRIVATE_SEARCH decide); o resto segue o `sensitive`
                 turnoPrincipal: true, // cérebro separado: a chamada principal do turno (ele confere a repetição com o histórico dele)
+                conhecimento: [conhecimentoLocal?.bloco, veiculoLocal?.bloco].filter(Boolean).join('\n\n'),
+                contextoDoTurno: letraDoTurno.bloco,
                 pedidoDireto: directToYui && !isVoice && interaction?.isVoice !== true && !guildId && !options.guildId && isOwnerId(userId) && options.radioMode !== true
                     && options.thirdPartyPrompt !== true && options.disableTools !== true && Boolean(ownQuestion) && (interaction?.attachments?.size ?? 0) === 0
                     && !(interaction?.reference?.type === 1 || interaction?.messageSnapshots?.size > 0 || !!interaction?.webhookId || interaction?.author?.bot === true),
-                conhecimento: [conhecimentoLocal?.bloco, veiculoLocal?.bloco].filter(Boolean).join('\n\n'),
-                contextoDoTurno: letraDoTurno.bloco,
                 guildName,
                 channelName,
                 onProviderAttempt: async (providerKey) => {
