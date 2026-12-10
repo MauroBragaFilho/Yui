@@ -174,5 +174,43 @@ await test('pré-rota: só o dono e só com YUI_DESKTOP=ativo devolvem o MESMO r
   assert.equal(outro, null);
 });
 
+await test('CÉREBRO SEPARADO (a produção): quem agenda as 21:00 é o cérebro; a DM vai pelo bot (canal), com chave do dia; dia vazio, bot fora e "off" não mandam nada', async () => {
+  const { startCerebroReminders } = await import('../src/cerebro/lembretes.js');
+  const registro = path.join(tmp, 'desktop-cerebro.jsonl');
+  const agendar = (extra = {}, { responde = async () => ({ sent: true }) } = {}) => {
+    const agendas = []; const pedidos = []; const avisos = [];
+    const channel = { isConnected: () => true, request: async (alvo, acao, params, opcoes) => { pedidos.push({ alvo, acao, params, opcoes }); return responde(); } };
+    const logger = { info: () => {}, warn: (m) => avisos.push(m), error: () => {} };
+    const env = { YUI_DESKTOP: 'ativo', YUI_FUSO: 'America/Cuiaba', YUI_DESKTOP_LOG: registro, YUI_MORNING_REPORT: 'false', YUI_HEALTH_REPORT: 'false', ...extra };
+    const servico = startCerebroReminders({ channel, logger, ownerId: '111', env, tickMs: 3_600_000, avisos: null, schedule: (cron, fn, o) => { agendas.push({ cron, fn, fuso: o?.timezone }); return { stop: () => {} }; } });
+    servico.stop();
+    return { resumo: agendas.filter((a) => a.fuso === 'America/Cuiaba'), pedidos, avisos };
+  };
+  const escrever = (linhas) => fs.writeFileSync(registro, linhas.map((l) => JSON.stringify(l)).join('\n'));
+
+  escrever([{ ts: new Date().toISOString(), decisao: 'allow', sessaoHash: 's', ferramenta: 'Read' }]);
+  const a = agendar();
+  assert.deepEqual(a.resumo.map((x) => x.cron), ['0 21 * * *'], 'uma vez por dia, às 21:00 de Cuiabá');
+  await a.resumo[0].fn();
+  assert.equal(a.pedidos.length, 1);
+  assert.equal(a.pedidos[0].alvo, 'bot'); assert.equal(a.pedidos[0].acao, 'discord.dm.send');
+  assert.equal(a.pedidos[0].params.userId, '111'); assert.equal(a.pedidos[0].params.motivo, 'relatorio', 'um motivo que o bot aceita');
+  assert.match(a.pedidos[0].params.text, /^Resumo do Desktop \(últimas 24 h\)\n- 1 conversa\n- 1 leitura/);
+  assert.match(a.pedidos[0].opcoes.idem, /^desktop-resumo:\d{4}-\d{2}-\d{2}$/, 'a mesma chave no dia: repetir não duplica a DM');
+
+  escrever([]);
+  const vazio = agendar(); await vazio.resumo[0].fn();
+  assert.equal(vazio.pedidos.length, 0, 'dia sem atividade não manda nada');
+
+  escrever([{ ts: new Date().toISOString(), decisao: 'allow', sessaoHash: 's', ferramenta: 'Read' }]);
+  const fora = agendar({}, { responde: async () => { throw Object.assign(new Error('x'), { code: 'NOT_CONNECTED' }); } });
+  await fora.resumo[0].fn(); // não lança
+  assert.ok(fora.avisos.some((m) => /resumo do dia não saiu/.test(m)), 'o log diz que não saiu');
+
+  assert.equal(agendar({ YUI_DESKTOP_RESUMO_HORA: 'off' }).resumo.length, 0);
+  assert.equal(agendar({ YUI_DESKTOP: 'off' }).resumo.length, 0);
+  assert.deepEqual(agendar({ YUI_DESKTOP_RESUMO_HORA: '7:30' }).resumo.map((x) => x.cron), ['30 7 * * *']);
+});
+
 console.log(`\n${passed} testes OK`);
 process.exit(0);

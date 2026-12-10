@@ -25,6 +25,8 @@ import { getReminderStore } from '../reminders/assistant.js';
 import { entregarLembretesDevidos, resumoIncertos } from './entregaLembretes.js';
 import { createMorningComposer } from '../reminders/service.js';
 import { morningSchedule, sendMorningReport, shouldCatchUp } from '../reminders/morning.js';
+import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
+import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
 
 export const DEFAULT_TICK_MS = 60_000;
 const MIN_TICK_MS = 200;
@@ -179,6 +181,18 @@ export function startCerebroReminders({
         sendHealthReport({ client: healthClient }).catch((err) => logger.warn?.(`[Saúde] Relatório falhou: ${err.message}`));
       }), { timezone: health.timezone }));
     }
+  }
+
+  // Resumo do dia do Desktop (YUI_DESKTOP=ativo; 21:00 por padrão): o mesmo do reminders/service.js, que o bot separado não agenda. Dia sem atividade não manda nada.
+  const resumoDesktop = desktopLigado(env) ? horarioDoResumoDoDesktop(env) : null;
+  if (resumoDesktop) {
+    tasks.push(schedule(resumoDesktop.cron, guardedJob('desktop.resumo', () => enviarResumoDoDia({
+      env,
+      enviar: (text) => sendDm(ownerId, text, { idem: `desktop-resumo:${new Date().toISOString().slice(0, 10)}`, motivo: 'relatorio' }),
+    })
+      .then((r) => { if (r.motivo === 'dm-nao-saiu') logger.warn?.('[Desktop] A DM do resumo do dia não saiu (bot ou Discord fora?).'); })
+      .catch((err) => logger.warn?.(`[Desktop] Resumo do dia falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`))), { timezone: resumoDesktop.timezone }));
+    logger.info?.(`[Lembretes] Resumo do dia do Desktop às ${String(resumoDesktop.hour).padStart(2, '0')}:${String(resumoDesktop.minute).padStart(2, '0')} (${resumoDesktop.timezone}).`);
   }
 
   // Limpeza diária da memória temporária expirada: roda no dono dos bancos de memória (o bot separado não a agenda).
