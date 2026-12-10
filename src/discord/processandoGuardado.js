@@ -15,6 +15,10 @@
 //    diz "Processando..." (se já virou resposta, ou se é de outra conversa ou de outro turno, NÃO edita e só apaga o registro);
 //  - erro passageiro do Discord: o registro fica para a próxima subida (até vencer); mensagem apagada ou canal inacessível: o registro sai.
 // Nada do texto da conversa é guardado: só ids, estado e horas.
+//
+// Menção de texto SEM mensagem provisória (só o "Yui está digitando..."): o registro é do tipo "digitando" (digitando: true,
+// mensagemProcessando: null) e a CHAVE é o id da mensagem ORIGINAL da pessoa. Na volta, o bot confere se a original ainda existe e se ele já
+// respondeu a ela (mensagem do bot depois dela com reference.messageId igual); se não respondeu, responde à original com o aviso.
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeJsonAtomic } from '../core/channel/idemPersistente.js';
@@ -22,6 +26,7 @@ import { logger as defaultLogger } from '../utils/logger.js';
 
 export const PROCESSANDO_PREFIXO = '🧠 **Processando...**';
 export const AVISO_REINICIO = '⚠️ Fui reiniciada no meio deste pedido e a resposta se perdeu. Pede de novo, por favor.';
+const AVISO_FILA_PREFIXO = 'Sua solicitação está na fila';
 export const ESTADOS = Object.freeze(['processando', 'pesquisando', 'entregando']);
 const VERSAO = 1;
 const MAX_REGISTROS = 500;
@@ -67,7 +72,9 @@ export function createProcessandoStore({ file, ttlMs = validadeMs(), now = Date.
     const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
     const list = parsed && parsed.versao === VERSAO && parsed.registros && typeof parsed.registros === 'object' ? parsed.registros : {};
     for (const [k, r] of Object.entries(list)) {
-      if (!r || !ID_RE.test(k) || r.mensagemProcessando !== k || !ID_RE.test(String(r.canal ?? '')) || !Number.isFinite(r.atualizadoEm)) continue;
+      // Registro "digitando" (sem mensagem provisória): a chave é o id da mensagem ORIGINAL e mensagemProcessando é null.
+      const chaveOk = r && r.digitando === true ? (r.mensagemProcessando === null && r.mensagemOriginal === k) : r?.mensagemProcessando === k;
+      if (!r || !ID_RE.test(k) || !chaveOk || !ID_RE.test(String(r.canal ?? '')) || !Number.isFinite(r.atualizadoEm)) continue;
       entries.set(k, { ...r });
     }
     counters.carregados = entries.size;
@@ -98,12 +105,15 @@ export function createProcessandoStore({ file, ttlMs = validadeMs(), now = Date.
   return {
     file: target,
     /** Guarda o "Processando..." de um turno. Ids inválidos = não guarda (devolve false). */
-    guardar({ mensagemOriginal, mensagemProcessando, canal, conversa, turno, resposta = true, estado = 'processando' } = {}) {
-      const k = String(mensagemProcessando ?? '');
+    guardar({ mensagemOriginal, mensagemProcessando, digitando = false, canal, conversa, turno, resposta = true, estado = 'processando' } = {}) {
+      // Registro "digitando": não há mensagem provisória; a chave é o id da mensagem ORIGINAL da pessoa.
+      const soDigita = digitando === true;
+      const k = String(soDigita ? mensagemOriginal : mensagemProcessando ?? '');
       if (!ID_RE.test(k) || !ID_RE.test(String(canal ?? ''))) return false;
       const reg = {
         mensagemOriginal: ID_RE.test(String(mensagemOriginal ?? '')) ? String(mensagemOriginal) : null,
-        mensagemProcessando: k,
+        mensagemProcessando: soDigita ? null : k,
+        ...(soDigita ? { digitando: true } : {}),
         canal: String(canal),
         conversa: CONVERSA_RE.test(String(conversa ?? '')) ? String(conversa) : null,
         turno: typeof turno === 'string' ? turno.slice(0, 80) : null,
@@ -141,6 +151,45 @@ const passageiro = (err) => {
   return !Number.isFinite(status) || status >= 500 || status === 429 || status === 408;
 };
 
+/** A chave do registro: o id da mensagem "Processando..." (formato antigo) ou o da mensagem original (registro "digitando"). */
+export const chaveDe = (r) => (r?.digitando === true ? r.mensagemOriginal : r?.mensagemProcessando);
+
+/**
+ * Registro "digitando": não há mensagem para editar. Confere que a original ainda existe (no canal guardado) e, olhando as mensagens depois
+ * dela, se o bot já respondeu a ela (reference.messageId); se já respondeu, só apaga o registro; senão responde à original com o aviso.
+ */
+async function recuperarDigitando({ r, store, client, eu, out, texto }) {
+  const chave = chaveDe(r);
+  let canal = null;
+  let msg = null;
+  try {
+    canal = await client.channels.fetch(r.canal);
+    if (!canal?.messages?.fetch) throw Object.assign(new Error('canal sem mensagens'), { status: 404 });
+    msg = await canal.messages.fetch(r.mensagemOriginal);
+  } catch (err) {
+    if (passageiro(err)) { out.mantidas += 1; return; }
+    store.remover(chave); out.falhas += 1; return; // original apagada, sem acesso: nada a fazer
+  }
+  const canalDaMsg = String(msg?.channelId ?? msg?.channel?.id ?? '');
+  if (!msg || String(msg.id) !== r.mensagemOriginal || !eu || canalDaMsg !== r.canal) {
+    store.remover(chave); out.recusadas += 1; return;
+  }
+  try {
+    const depois = await canal.messages.fetch({ after: r.mensagemOriginal, limit: 50 });
+    const lista = typeof depois?.values === 'function' ? [...depois.values()] : (Array.isArray(depois) ? depois : []);
+    // o aviso de fila ("Sua solicitação está na fila", apagado em 10 s) também é reply do bot à original, mas não é resposta
+    const jaRespondida = lista.some((m) => String(m?.author?.id ?? '') === String(eu) && String(m?.reference?.messageId ?? '') === r.mensagemOriginal && !String(m?.content ?? '').startsWith(AVISO_FILA_PREFIXO));
+    if (jaRespondida) { store.remover(chave); out.recusadas += 1; return; }
+    await msg.reply({ content: texto, failIfNotExists: false, allowedMentions: { parse: [] } });
+    store.remover(chave);
+    out.editadas += 1;
+  } catch (err) {
+    if (passageiro(err)) { out.mantidas += 1; return; }
+    store.remover(chave);
+    out.falhas += 1;
+  }
+}
+
 /**
  * Depois de um reinício: atualiza as mensagens "Processando..." que ficaram paradas e apaga os registros. Nunca lança.
  * @param {{ store: ReturnType<typeof createProcessandoStore>, client: object, logger?: object, texto?: string }} o
@@ -151,7 +200,8 @@ export async function recuperarProcessando({ store, client, logger = defaultLogg
   if (!store || !client) return out;
   const eu = client.user?.id ?? null;
   for (const r of store.listar()) {
-    if (store.vencido(r)) { store.remover(r.mensagemProcessando); out.vencidas += 1; continue; }
+    if (store.vencido(r)) { store.remover(chaveDe(r)); out.vencidas += 1; continue; }
+    if (r.digitando === true) { await recuperarDigitando({ r, store, client, eu, out, texto }); continue; }
     let msg = null;
     try {
       const canal = await client.channels.fetch(r.canal);
@@ -185,7 +235,7 @@ export async function recuperarProcessando({ store, client, logger = defaultLogg
     }
   }
   if (out.editadas || out.vencidas || out.recusadas || out.falhas) {
-    logger.info?.(`[Processando] depois do reinício: ${out.editadas} mensagem(ns) "Processando..." avisada(s), ${out.vencidas} vencida(s) descartada(s), ${out.recusadas} que não conferiam (não editadas), ${out.falhas} inacessível(is), ${out.mantidas} para a próxima.`);
+    logger.info?.(`[Processando] depois do reinício: ${out.editadas} pedido(s) avisado(s) (mensagem "Processando..." editada ou resposta à original), ${out.vencidas} vencida(s) descartada(s), ${out.recusadas} que não conferiam (não editadas), ${out.falhas} inacessível(is), ${out.mantidas} para a próxima.`);
   }
   return out;
 }

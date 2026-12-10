@@ -1198,7 +1198,7 @@ await test('FILA: ANTI-ECO não descarta resposta a mensagem longa nem a pedido 
   await runQueue(shortUser, c, { allowSearch: false, disableTools: true, searchPrompt: shortUser }, () => c.replies.some((r) => /É Paris\./.test(r.content ?? '')));
   assert.equal(localCalls.length, 2, 'o eco curto deveria continuar sendo regenerado');
 });
-await test('FILA (menção): a mensagem "Processando..." é EDITADA com a parte 1 e as demais saem por channel.send em resposta à anterior', async () => {
+await test('FILA (menção): sem mensagem "Processando...", a parte 1 sai como reply NOVO e as demais por channel.send em resposta à anterior', async () => {
   await sleep(1200); // deixa a fila ociosa (o processQueue só libera 1 s depois do item anterior)
   const list = ['Lista:', ...listLines(74)].join('\n');
   resetLocal([{ text: list, finish: 'stop' }]);
@@ -1208,10 +1208,11 @@ await test('FILA (menção): a mensagem "Processando..." é EDITADA com a parte 
   assert.ok(await waitFor(lastIsFinal, 30000), 'as partes não chegaram');
   await sleep(100);
   const names = w.timeline.map((t) => t.name);
-  assert.deepEqual(names.slice(0, 2), ['reply', 'edit'], '1º o "Processando...", depois a parte 1 EDITANDO essa mensagem');
-  assert.ok(names.slice(2).every((n) => n === 'send') && names.length >= 4);
-  assert.match(w.timeline[0].payload.content, /Processando/);
-  assert.match(w.timeline[1].payload.content, /^Lista:[\s\S]*-# parte 1\/\d+$/);
+  assert.equal(names[0], 'reply', 'a parte 1 é um reply novo à mensagem da pessoa (nada de "Processando..." nem edição)');
+  assert.ok(names.slice(1).every((n) => n === 'send') && names.length >= 3);
+  assert.ok(!w.timeline.some((t) => /Processando/.test(t.payload?.content ?? '')), 'nenhuma mensagem provisória');
+  assert.ok(!w.ops('edit').length, 'nada foi editado');
+  assert.match(w.timeline[0].payload.content, /^Lista:[\s\S]*-# parte 1\/\d+$/);
   w.ops('send').forEach((t) => {
     const prev = w.timeline[w.timeline.indexOf(t) - 1];
     assert.equal(t.payload.reply.messageReference.id, `${prev.name}-${prev.n}`, 'cada parte responde à anterior');
@@ -1219,7 +1220,7 @@ await test('FILA (menção): a mensagem "Processando..." é EDITADA com a parte 
     assert.equal(t.payload.allowedMentions, SAFE_ALLOWED_MENTIONS);
   });
   assert.equal(w.maxInFlight, 1, 'houve envio em paralelo');
-  const nums = [...w.timeline.slice(1).map((t) => stripMarker(t.payload.content)).join('\n').matchAll(/^(\d+)\. \[Mod número/gm)].map((m) => Number(m[1]));
+  const nums = [...w.timeline.map((t) => stripMarker(t.payload.content)).join('\n').matchAll(/^(\d+)\. \[Mod número/gm)].map((m) => Number(m[1]));
   assert.deepEqual(nums, Array.from({ length: 74 }, (_, k) => k + 1));
 });
 

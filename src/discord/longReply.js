@@ -1122,6 +1122,9 @@ export async function sendLongReply(options = {}) {
  *  3. Última cartada: se nada entregou (e o alvo da edição ainda existe), o "Processando..." é trocado por um aviso curto
  *     (DELIVERY_FAILED_TEXT). Não vale para envio com arquivo: quem envia arquivo (llmHandler) explica a falha pelo seu lado.
  * `reply.progress` (createProgressReporter): progresso do agente na mensagem "Processando...", fechado antes da resposta final.
+ * `semMensagemDeProgresso` (só menção): não existe mensagem "Processando..."; o texto de progresso sem mensagem prévia, arquivo, embed
+ * ou botão vira no-op (devolve null, não mexe em lastDelivery) e chama `aoProgresso()` (renova o "digitando"). `aoEntregarTexto()` é
+ * chamado quando uma resposta de texto de verdade foi entregue (para o "digitando").
  */
 export function createUnifiedReply({
     interaction,
@@ -1135,8 +1138,13 @@ export function createUnifiedReply({
     onError = null,
     limits = {},
     deps = {},
+    semMensagemDeProgresso = false,
+    aoProgresso = null,
+    aoEntregarTexto = null,
 } = {}) {
     let localReply = null;
+    // A resposta de verdade (texto) foi entregue: quem digitava para (o "digitando" não reaparece depois). Nunca lança.
+    const avisarEntrega = () => { if (typeof aoEntregarTexto === 'function') { try { aoEntregarTexto(); } catch (_) { /* */ } } };
     const getRm = typeof getReplyMessage === 'function' ? getReplyMessage : () => localReply;
     const setRm = typeof setReplyMessage === 'function' ? setReplyMessage : (m) => { localReply = m; };
     const idText = typeof interaction?.id === 'string' ? interaction.id : '';
@@ -1222,7 +1230,11 @@ export function createUnifiedReply({
         const p = { content: text, files: [], components: [], embeds: [], allowedMentions: { parse: [] } };
         if (type === 'mention') {
             const rm = getRm();
-            if (!rm || typeof rm.edit !== 'function') return false;
+            if (!rm || typeof rm.edit !== 'function') {
+                // Sem mensagem provisória (só digitando): o progresso apenas renova o "digitando".
+                if (semMensagemDeProgresso && !rm && typeof aoProgresso === 'function') { try { aoProgresso(); } catch (_) { /* */ } }
+                return false;
+            }
             await rm.edit(p);
             return true;
         }
@@ -1251,6 +1263,12 @@ export function createUnifiedReply({
         }
         const isProgress = typeof content === 'string' && content.includes('Processando...');
         const realText = typeof content === 'string' && content.trim() !== '' && !isProgress;
+        // Menção que só "digita": o texto de progresso (sem arquivo, embed nem botão) e sem mensagem já criada não vira mensagem;
+        // só avisa quem digita (renovar). Com mensagem existente, ou com embed/arquivo/botão, segue como sempre.
+        if (semMensagemDeProgresso && isProgress && type === 'mention' && !getRm() && !hasExtras(files, components, embeds)) {
+            if (typeof aoProgresso === 'function') { try { aoProgresso(); } catch (_) { /* nunca derruba a entrega */ } }
+            return null;
+        }
         // A edição de progresso em andamento termina ANTES da entrega (e, numa resposta de verdade, o progresso fecha): nenhuma
         // edição velha pode chegar depois e deixar o subtexto de progresso como estado final.
         if (!isProgress && progress.edits > 0) {
@@ -1276,6 +1294,7 @@ export function createUnifiedReply({
                 });
                 reply.lastDelivery = delivery;
                 if (type === 'mention' && delivery.firstMessage && (!getRm() || delivery.firstReplaced)) setRm(delivery.firstMessage);
+                if (delivery.ok && realText) avisarEntrega();
                 return delivery.ok ? delivery.message : null;
             }
         }
@@ -1323,6 +1342,7 @@ export function createUnifiedReply({
         }
         if (!failure) {
             reply.lastDelivery = { ok: true, mode: 'single', parts: 1, sentParts: 1, chars, durationMs: Date.now() - t0, ...(retried ? { retried } : {}) };
+            if (realText) avisarEntrega();
             return message;
         }
         const err = failure;
@@ -1335,6 +1355,7 @@ export function createUnifiedReply({
             const sent = await resendAsNewMessage(payload, err, Math.min(resendMaxMs, Math.max(resendMinMs, deliveryBudgetMs - (Date.now() - t0))));
             if (sent) {
                 reply.lastDelivery = { ok: true, mode: 'single', parts: 1, sentParts: 1, chars, durationMs: Date.now() - t0, degraded: true, ...(retried ? { retried } : {}) };
+                avisarEntrega();
                 return sent;
             }
         }

@@ -29,17 +29,24 @@ const listStore = () => (lists ??= createListStore());
 
 /** Função que monta o relatório do dia (usada pelo agendador e pelo "resumo do dia" no chat/painel). */
 export function createMorningComposer({ client = null, env = process.env } = {}) {
-  return (now = new Date(), { dm = false } = {}) => composeMorningReport({
+  return (now = new Date(), { dm = false, sobPedido = false } = {}) => composeMorningReport({
     now,
     reminderStore: getReminderStore(),
     listStore: listStore(),
     ownerId: ownerUserId(env),
     health: () => buildHealthReport(collectHealth({ discordOnline: client?.isReady?.() ?? null })),
     // Agenda e tarefas do Google (etapa 15): só no relatório que vai por DM ao dono (sendMorningReport passa dm: true) e só com YUI_GOOGLE=true; sem a chave, ou sem
-    // conexão, o relatório é idêntico ao de sempre. O "resumo do dia" pedido no chat (que pode aparecer num canal) nunca leva a agenda.
-    google: dm === true && googleLigado(env) ? async (n) => (await import('../integrations/google/index.js')).linhasDoRelatorioMatinal({ env, now: n }) : null,
+    // conexão, o relatório é idêntico ao de sempre. O "resumo do dia" pedido no chat só leva a agenda numa conversa privada do dono (dm: true); num canal, nunca.
+    // Pedido pela pessoa (sobPedido) e o Google não respondeu: diz isso, em vez de parecer que o dia está vazio.
+    google: dm === true && googleLigado(env) ? async (n) => {
+      const linhas = await (await import('../integrations/google/index.js')).linhasDoRelatorioMatinal({ env, now: n });
+      return linhas ?? (sobPedido ? ['Não consegui ler a sua agenda e as suas tarefas do Google agora.'] : null);
+    } : null,
   });
 }
+
+/** O "resumo do dia" / "o que tenho pra hoje?" pedido na conversa. `privado` = conversa só do dono (aí entram a agenda e as tarefas do Google). */
+export const resumoDoDiaPedido = ({ privado = false } = {}, opcoes = {}) => createMorningComposer(opcoes)(new Date(), { dm: privado === true, sobPedido: true });
 
 export function startReminderService({ cron, client = null, logger, env = process.env, avisos = filtroDoProcesso() } = {}) {
   const schedule = (name, expr, fn, options) => cron.schedule(expr, guardedJob(name, fn), options);

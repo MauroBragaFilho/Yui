@@ -25,6 +25,7 @@ export const JANELA_MS = 10 * 60_000; // pergunta pendente, desfazer e confirma�
 export const CONFIANCA_MINIMA = 0.9;
 export { FERRAMENTAS_DA_FASE_D, CANAIS_DA_FASE_D };
 
+import { ehCredencial, AVISO_CREDENCIAL } from '../memory/v2/politica.js';
 import { modoFaseD } from './modoFaseD.js';
 export { modoFaseD };
 
@@ -51,7 +52,7 @@ const RE_LEMBRAR_MEMORIA = [
 // Classe 3: só confirmação explícita ("ok"/"isso"/"pode" soltos podem responder a outra coisa).
 const RE_SIM = /^(?:sim|confirmo|confirma|confirmado|sim,? confirmo|pode apagar|pode sim)[\s.!]*$/;
 /** Resposta a uma pergunta pendente que, na verdade, é outro assunto (pergunta, fala longa): a pendência cai e segue o fluxo. */
-const pareceOutroAssunto = (bruto, falta) => /\?\s*$/.test(bruto) || /^(?:qual|quais|quando|onde|como|quem|por ?que|o que|quanto|voce|vc|me (?:fala|diz|conta|explica))b/.test(normChars(bruto).trim()) || bruto.split(/\s+/).length > (falta === 'lista' ? 5 : 25);
+const pareceOutroAssunto = (bruto, falta) => /\?\s*$/.test(bruto) || /^(?:qual|quais|quando|onde|como|quem|por ?que|o que|quanto|voce|vc|me (?:fala|diz|conta|explica))\b/.test(normChars(bruto).trim()) || bruto.split(/\s+/).length > (falta === 'lista' ? 5 : 25);
 const RE_NAO = /^(?:nao|n|cancela|cancelar|deixa|deixa pra la|melhor nao|esquece)[\s.!]*$/;
 const RE_DESFAZ = /^(?:desfaz|desfaca|desfazer|desfaz isso|desfaz ai|volta atras|desfaz o ultimo)[\s.!]*$/;
 
@@ -223,6 +224,7 @@ export function criarExecutor(adapt) {
     async 'lista.limpar'(p, u) { const r = await LS().clearList(u, p.lista); return { ok: true, dados: { lista: r.name, total: r.count } }; },
     async 'lista.apagar'(p, u) { const r = await LS().deleteList(u, p.lista); return { ok: true, dados: { lista: r.name, total: r.count } }; },
     async 'memoria.lembrar'(p, u) {
+      if (ehCredencial(p.texto)) return { ok: false, mensagem: AVISO_CREDENCIAL };
       const antes = new Set((await M.listar(u)).map((m) => String(m.id)));
       await M.lembrar(u, p.texto);
       // só a nota NOVA pode ser desfeita (se a memória deduplicou, não há o que desfazer: a antiga fica)

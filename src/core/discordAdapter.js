@@ -1,5 +1,6 @@
 import { buildContext } from './permissions.js';
 import * as memory from './memory/facade.js';
+import { ehCredencial } from './memory/v2/politica.js';
 import { continuidadeLigada, falaDeContinuidade, juntarContinuidade } from './continuidade.js';
 import { logger } from '../utils/logger.js';
 
@@ -112,6 +113,7 @@ function captureItems(text) {
     const m = clean.match(rule.re);
     if (!m) continue;
     const content = rule.format ? rule.format(m[1], m[0]) : m[1].trim();
+    if (ehCredencial(content) || ehCredencial(clean)) continue; // senha, código ou chave nunca vira memória
     const lower = content.toLowerCase();
     if (savedTexts.some((t) => t.includes(lower) || lower.includes(t))) continue;
     items.push({ type: rule.type, content, importance: rule.importance, source: 'discord-auto' });

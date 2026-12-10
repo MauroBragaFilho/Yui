@@ -5,6 +5,7 @@ import { checkBan } from '../../handlers/banHandler.js';
 import { contextFromDiscord, isMemoryEnabled } from '../../core/discordAdapter.js';
 import { memory, audit } from '../../core/index.js';
 import { descartarContinuidade } from '../../core/continuidade.js';
+import { ehCredencial, AVISO_CREDENCIAL } from '../../core/memory/v2/politica.js';
 import { forgetUserContext } from '../../core/context/contextStore.js';
 import { apagarDoHistorico } from '../../core/historico.js';
 import { logger } from '../../utils/logger.js';
@@ -114,7 +115,9 @@ export const memoriaCommand = {
       }
 
       if (sub === 'lembrar') {
-        await memory.remember(ctx, { type: 'note', content: interaction.options.getString('texto', true), importance: 3, source: 'discord-command' });
+        const texto = interaction.options.getString('texto', true);
+        if (ehCredencial(texto)) return reply({ content: `🔒 ${AVISO_CREDENCIAL}` });
+        await memory.remember(ctx, { type: 'note', content: texto, importance: 3, source: 'discord-command' });
         return reply({ content: `✅ Guardei na ${scopeLabel(ctx)}.` });
       }
 

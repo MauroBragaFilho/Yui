@@ -21,6 +21,7 @@ import { ligarAjustesDaCadeia, lerAjusteIa, maxTokensDoPainel, VARIAVEIS_GERAIS 
 import { stripThinking as stripThinkingCore, extractThinkingFallback, isSystemReply, EMPTY_REPLY_TEXT, corrigirAfirmacaoSemAcao } from '../core/ai/limpezaResposta.js';
 import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CEREBRO_UNAVAILABLE_TEXT, forgetVoiceInCerebro } from '../discord/turnoCerebro.js';
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
+import { comecarADigitar } from '../discord/digitando.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU } from './audienciaVoz.js';
 import { getGateway, gatewayInChain } from '../gateway/index.js';
 import fs from 'fs';
@@ -119,7 +120,7 @@ import {
 } from './youtubeAudioHandler.js';
 import { searchGames, getTorrentOrMagnet, createPaginationComponents, normalizeString } from './gameHandler.js';
 import { generateImage } from './imageHandler.js';
-import { detectImageRequest, pickCreativePrompt, sanitizeEnhancedPrompt, takeImageQuota, imagePreRouteEnabled } from './imageIntent.js';
+import { detectImageRequest, pickCreativePrompt, sanitizeEnhancedPrompt, takeImageQuota, imagePreRouteEnabled, pedidoDeImagemImproprio } from './imageIntent.js';
 import { getSteamGameInfo } from './steamHandler.js';
 import { convertCurrency } from './currencyHandler.js';
 import { getGameInfoWithSteamFallback, compareSpecs, formatVerdict } from './gameInfoHandler.js';
@@ -1955,11 +1956,20 @@ function researchForQueue(params) {
 // Cérebro separado (etapa 6): o "Processando..." GUARDADO (discord/processandoGuardado.js). Enquanto o turno da fila está aberto, o bot guarda o
 // id da mensagem original e o do "Processando...", o canal, a conversa, o estado e a hora; no fim do turno o registro sai. Se o bot cair no
 // meio, na volta ele avisa nessa mensagem ("fui reiniciada no meio, pede de novo"). No processo único nada disto liga (sem store e sem turno).
-function guardarProcessando({ interaction, replyMessage, guildId, channelId, userId }) {
+// Sem mensagem provisória (só "digitando"): o registro é do tipo "digitando" e a chave é o id da mensagem ORIGINAL da pessoa.
+function guardarProcessando({ interaction, replyMessage, guildId, channelId, userId, digitando = false }) {
     const turn = currentContext();
     const store = processandoStore();
-    if (!store || !isRemoteTurn(turn) || !replyMessage?.id) return false;
+    if (!store || !isRemoteTurn(turn)) return false;
     try {
+        if (digitando) {
+            if (!interaction?.id) return false;
+            const canal = String(interaction.channelId ?? interaction.channel?.id ?? channelId ?? '');
+            const ok = store.guardar({ mensagemOriginal: interaction.id, mensagemProcessando: null, digitando: true, canal, conversa: processandoConversaDe({ guildId, channelId, userId }), turno: turn.turnId, resposta: true });
+            if (ok) turn.processando = String(interaction.id);
+            return ok;
+        }
+        if (!replyMessage?.id) return false;
         const canal = String(replyMessage.channelId ?? replyMessage.channel?.id ?? channelId ?? '');
         const ok = store.guardar({ mensagemOriginal: interaction?.id, mensagemProcessando: replyMessage.id, canal, conversa: processandoConversaDe({ guildId, channelId, userId }), turno: turn.turnId, resposta: true });
         if (ok) turn.processando = String(replyMessage.id);
@@ -2526,6 +2536,11 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
     console.log(`----------------------`);
     notifyQueueUpdate();
     let replyMessage = null;
+    // Menção de texto (DM, menção, resposta): nada de mensagem "Processando..."; só o "Yui está digitando..." nativo (discord/digitando.js).
+    // Comando de barra, voz e rádio seguem com a mensagem provisória de sempre.
+    const soDigita = type === 'mention' && !isVoice && options.radioMode !== true;
+    let digitando = null;
+    const pararDeDigitar = () => { if (digitando) { try { digitando.parar(); } catch (_) { /* */ } } };
     let lastSendError = null; // último erro de envio do unifiedReply (para distinguir "arquivo grande demais" de outras falhas)
     // Envio com divisão automática de respostas longas (src/discord/longReply.js). Contrato antigo preservado:
     // devolve a mensagem que carrega botões/embeds/arquivos (na resposta dividida, a última parte) ou null.
@@ -2542,8 +2557,20 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
             lastSendError = err;
             logger.error(`[UnifiedReply] Erro ao responder: ${scrubLogText(err?.message, 200)}`);
         },
-        limits: { maxParts: parseMaxParts() }
+        limits: { maxParts: parseMaxParts() },
+        semMensagemDeProgresso: soDigita,
+        aoProgresso: () => digitando?.renovar(),
+        aoEntregarTexto: pararDeDigitar
     });
+    // Mention sem mensagem provisória: a primeira resposta cria o reply; as seguintes editam a que existe. Lança se falhar (quem chama conta com isso).
+    const entregarPayload = async (payload) => {
+        if (type === 'mention') {
+            if (replyMessage) await replyMessage.edit(payload);
+            else replyMessage = await interaction.reply({ ...payload, failIfNotExists: false });
+        } else {
+            await interaction.editReply(payload);
+        }
+    };
     // Voz unificada, turno PRIVADO: todo texto, embed ou arquivo derivado do turno vai por DM ao dono; o canal só recebe frases fixas (pelo unifiedReplyBase).
     const unifiedReply = audCtl ? audCtl.envolverReply(unifiedReplyBase) : unifiedReplyBase;
     // Voz unificada: o turno não vai ser entregue (a call mudou ou o prazo estourou). Responde só a frase fixa (ou nada) e NADA vai ao cérebro.
@@ -2565,8 +2592,7 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
     // Devolve false se o resultado foi descartado (o chamador dá `return`).
     const entregarResultadoDeFerramenta = async (payload) => {
         if (!audCtl) {
-            if (type === 'mention') await replyMessage.edit(payload);
-            else await interaction.editReply(payload);
+            await entregarPayload(payload);
             return true;
         }
         if (await portaDeEntregaVoz()) return false;
@@ -2673,9 +2699,15 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             return await unifiedReply(null, [], [banRow], [banEmbed]);
         }
         if (!options.radioMode) {
-            await unifiedReply('🧠 **Processando...**');
-            // Cérebro separado (etapa 6): o "Processando..." fica guardado até o fim do turno; se o bot cair no meio, ele é avisado na volta.
-            guardarProcessando({ interaction, replyMessage, guildId, channelId: realChannelId, userId });
+            if (soDigita) {
+                // Sem mensagem provisória: só o "Yui está digitando..." nativo; a resposta chega como mensagem nova (reply à da pessoa).
+                digitando = comecarADigitar(interaction?.channel);
+            } else {
+                await unifiedReply('🧠 **Processando...**');
+            }
+            // Cérebro separado (etapa 6): o pedido em andamento fica guardado até o fim do turno; se o bot cair no meio, a pessoa é avisada na volta
+            // (editando o "Processando..." ou, sem ele, respondendo à mensagem original).
+            guardarProcessando({ interaction, replyMessage, guildId, channelId: realChannelId, userId, digitando: soDigita });
         }
         const startTime = Date.now();
         // Só metadados: o texto do usuário nunca vai para o log.
@@ -2725,6 +2757,8 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         // O "Processando..." vira progresso (no máximo 3 edições, mínimo de 1,2 s entre elas): o embed "Executando Ação" não existe mais na pesquisa.
         const researchProgress = (line) => {
             try {
+                // Só digitando (sem mensagem provisória): o progresso não cria mensagem; apenas mantém o "digitando" vivo.
+                if (soDigita && !replyMessage) { digitando?.renovar(); return false; }
                 return typeof unifiedReply.progress?.show === 'function' ? unifiedReply.progress.show(line) : unifiedReply(`🧠 **Processando...**\n${line}`);
             } catch (_) { return false; }
         };
@@ -2862,7 +2896,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 await unifiedReply(remOff);
                 return;
             }
-            const remRouted = await routeReminders({ text: restoreMentionIds(ownQuestion, interaction?.mentions?.users), userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '' }, { report: async () => (await import('../reminders/service.js')).createMorningComposer()() });
+            const remRouted = await routeReminders({ text: restoreMentionIds(ownQuestion, interaction?.mentions?.users), userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', privado: coreCtx.memoryScope === 'personal' }, { report: async (o) => (await import('../reminders/service.js')).resumoDoDiaPedido(o) });
             if (remRouted.handled) {
                 await unifiedReply(remRouted.text);
                 return;
@@ -3607,8 +3641,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                     new ButtonBuilder().setCustomId(`compress_video_${fileId}`).setLabel('🔄 Tentar Compressão').setStyle(ButtonStyle.Primary)
                                 );
                                 const payload = { content: '', embeds: [compressEmbed], components: [row] };
-                                if (type === 'mention') await replyMessage.edit(payload);
-                                else await interaction.editReply(payload);
+                                await entregarPayload(payload);
                                 setContextLine('O vídeo passou do limite de tamanho do servidor; ofereci tentar comprimir.');
                             }
                         } catch (videoError) {
@@ -3650,8 +3683,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                     .addFields({ name: '🔗 Magnet Link (Backup)', value: `\`\`\`${clampText(String(bestGame.magnet ?? ''), 1000)}\`\`\`` })
                                     .setFooter({ text: 'Yui Torrent Search • by oBraga' });
                                 const payload = { content: '', embeds: [gameEmbed], files: [attachment], components: [] };
-                                if (type === 'mention') await replyMessage.edit(payload);
-                                else await interaction.editReply(payload);
+                                await entregarPayload(payload);
                                 recordContextTurn('Busquei o jogo pedido e enviei o arquivo de download.');
                                 savePromptToHistory(prompt, userTag, userId, `[TOOL: SEARCH_GAME - ${gameName}]`, interaction);
                                 return;
@@ -4204,8 +4236,7 @@ if (!specsKnown) {
                             .setTimestamp();
 
                         const payload = { content: fields.length > 0 ? 'Não sei se seu PC roda sem saber suas specs. Me fala o processador, a placa de vídeo e a RAM que eu comparo!' : 'Não achei requisitos pra esse jogo.', embeds: [resultEmbed], files: [] };
-                        if (type === 'mention') await replyMessage.edit(payload);
-                        else await interaction.editReply(payload);
+                        await entregarPayload(payload);
 
                         addToolExchangeToHistory(channelId, ownText, `[Mostrou requisitos de "${gameQuery}"]`);
                         recordContextTurn('Mostrei os requisitos do jogo e pedi as specs do PC para comparar.');
@@ -4256,8 +4287,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                     } catch (e) {}
 
                     const payload = { content: commentText(yuiComment), embeds: [resultEmbed], files: [], allowedMentions: NO_MENTIONS };
-                    if (type === 'mention') await replyMessage.edit(payload);
-                    else await interaction.editReply(payload);
+                    await entregarPayload(payload);
 
                     addToolExchangeToHistory(channelId, ownText, `[Comparou specs com "${gameQuery}" -> ${verdictText}]`);
                     recordContextTurn('Comparei as specs do PC com os requisitos do jogo pedido e mostrei o veredito.');
@@ -4268,14 +4298,8 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 if (toolData.tool === 'generate_image') {
                     const imagePrompt = typeof toolData.args.prompt === 'string' ? toolData.args.prompt : '';
                     let imageNegative = toolData.args.negative_prompt || '';
-                    const NSFW_POSITIVE_KEYWORDS = [
-                        'nude', 'naked', 'nsfw', 'porn', 'sex', 'hentai', 'gore', 'blood',
-                        'explicit', 'adult', 'r18', 'r34', 'erotic', 'lewd', 'topless',
-                        'nua', 'pelada', 'sexo', 'pornô', 'porno', 'violento', 'sangrento',
-                        'decapitad', 'tortura', 'mutilad', 'genitali', 'vagina', 'penis', 'pênis', 'cp', 'pornografia'
-                    ];
-                    const lowerImagePrompt = imagePrompt.toLowerCase();
-                    const hasNsfwRequest = NSFW_POSITIVE_KEYWORDS.some(kw => lowerImagePrompt.includes(kw));
+                    // A mesma regra do chat do app (palavra inteira, sem acento): imageIntent.js
+                    const hasNsfwRequest = pedidoDeImagemImproprio(imagePrompt);
                     if (hasNsfwRequest) {
                         logger.warn(`[GenerateImage] Bloqueado pedido NSFW (${imagePrompt.length} caracteres)`);
                         const scoldPrompt = `O usuário te pediu para gerar uma imagem com conteúdo NSFW/impróprio: "${clampText(imagePrompt, 100, { ellipsis: '' })}". Dê uma bronca curta e natural nele, na sua personalidade Yui, sem gerar a imagem. Seja direta, sem rodeios, pode ser um pouco irônica.`;
@@ -4359,8 +4383,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                                     new ButtonBuilder().setLabel('Apoiar projeto').setURL('https://bio.site/oBraga').setStyle(ButtonStyle.Link).setEmoji('💖')
                                 );
                                 const payload = { content: commentText(yuiComment), embeds: [imageEmbed], files: imageFiles, components: [supportBtnRow], allowedMentions: NO_MENTIONS };
-                                if (type === 'mention') await replyMessage.edit(payload);
-                                else await interaction.editReply(payload);
+                                await entregarPayload(payload);
                                 addToolExchangeToHistory(channelId, ownText, `[Gerou imagem via ${imageData.modelName}] ${commentText(yuiComment)}`);
                                 recordContextTurn('Gerei uma imagem a partir do pedido e enviei.');
                                 savePromptToHistory(prompt, userTag, userId, `[TOOL: GENERATE_IMAGE - "${imagePrompt}"]`, interaction);
@@ -4772,6 +4795,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
         recordErrorExchange(unifiedReply.lastDelivery);
     } finally {
         audCtl?.finalizar(); // voz unificada: limpa o temporizador do prazo e emite a linha única [VOZ-LAT]
+        pararDeDigitar(); // sempre: o "digitando" não pode sobrar depois do turno (sucesso, erro ou retorno antecipado)
         soltarProcessando(); // o turno terminou (entregue, com erro ou com o aviso): o "Processando..." guardado sai
         setTimeout(runQueueSafely, 1000);
     }

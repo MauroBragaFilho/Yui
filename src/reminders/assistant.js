@@ -30,11 +30,24 @@ const RE = {
   cancelAll: /^(?:cancela|cancele|apaga|apague|remove|remova|exclui|exclua|deleta|delete|limpa|limpe|tira|tire)\s+(?:todos os |todos |tudo dos |tudo de |os )?(?:meus )?lembretes\s*[?!.]*$/,
   cancelNum: /^(?:cancela|cancele|apaga|apague|remove|remova|exclui|exclua|deleta|delete|tira|tire)\s+(?:o |a )?(?:meu )?lembrete\s*(?:numero |n[o.]? ?|#)?(\d{1,4})\s*[?!.]*$/,
   cancelText: /^(?:cancela|cancele|apaga|apague|remove|remova|exclui|exclua|deleta|delete|tira|tire)\s+(?:o |a )?(?:meu )?lembrete\s+(?:de |da |do |sobre |que )?(.+?)\s*[?!.]*$/,
-  snooze: /^(?:adia|adie|empurra|empurre|posterga|postergue|remarca|remarque)\s+(?:o |a )?(?:meu )?lembrete\s*(?:numero |n[o.]? ?|#)?(\d{1,4})\s+(?:por |mais |em |para |pra |ate )?(.+?)\s*[?!.]*$/,
+  snooze: /^(?:adia|adie|empurra|empurre|posterga|postergue|remarca|remarque)\s+(?:o |a )?(?:meu )?lembrete\s*(?:numero |n[o.]? ?|#)?(\d{1,4})\s+(por |mais |em |para |pra |ate )?(.+?)\s*[?!.]*$/,
   // Recuperação de um aviso com entrega INCERTA (cérebro separado): só o dono decide.
   resend: /^(?:reenvia|reenvie|reenviar|(?:manda|mande|envia|envie) de novo)\s+(?:o |a )?(?:meu )?lembrete\s*(?:numero |n[o.]? ?|#)?(\d{1,4})\s*[?!.]*$/,
   discard: /^(?:descarta|descarte|descartar)\s+(?:o |a )?(?:aviso do |meu )?lembrete\s*(?:numero |n[o.]? ?|#)?(\d{1,4})\s*[?!.]*$/,
 };
+
+/**
+ * "adia o lembrete 2 para 15h" é o RELÓGIO (15:00); "por 30 minutos", "mais 1 hora" e "para 2 horas" são duração. O "para" só vale como hora quando o que vem
+ * depois não é uma duração: sem unidade ("para 15"), com minutos ("para 15h30") ou com "h/horas" a partir das 6.
+ */
+function quandoDoAdiamento(ligacao, quando) {
+  const n = normChars(quando);
+  if (/^(?:para|pra|ate)\b/.test(ligacao ?? '')) {
+    const m = /^(\d{1,2})(?::\d{2}|\s*h\d{2}|(\s*h(?:oras?)?\b))?(?![\d/:]|\s*(?:m|min|minutos?|seg\w*|dias?|semanas?|mes|meses|de\s+(?!(?:hoje|amanha|manha|tarde|noite|madrugada|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b)\w+)\b)/.exec(n);
+    if (m && !(m[2] && Number(m[1]) < 6 && !/\b(?:manha|tarde|noite|madrugada|amanha)\b/.test(n))) return `às ${quando}`;
+  }
+  return /^\d|^(?:um|uma|meia|meio|dois|duas|tres)\b/.test(n) ? `em ${quando}` : quando; // "por 30 minutos" / "mais 1 hora"
+}
 
 /** Tira a ligação do começo ("de pagar", "que tenho dentista", "para ligar") e a pontuação do fim. */
 function cleanBody(text) {
@@ -161,10 +174,8 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
   if (RE.cancelAll.test(head)) return { action: 'cancel', all: true };
   if ((m = RE.cancelNum.exec(head))) return { action: 'cancel', id: Number(m[1]) };
   if ((m = RE.snooze.exec(head))) {
-    const idx = head.indexOf(m[2], m.index);
-    let when = headOriginal.slice(idx, idx + m[2].length);
-    if (/^\d|^(?:um|uma|meia|meio|dois|duas|tres)\b/i.test(normChars(when))) when = `em ${when}`; // "por 30 minutos" / "mais 1 hora"
-    return { action: 'snooze', id: Number(m[1]), when };
+    const fim = m.index + m[0].replace(/\s*[?!.]*$/, '').length;
+    return { action: 'snooze', id: Number(m[1]), when: quandoDoAdiamento(m[2], headOriginal.slice(fim - m[3].length, fim)) };
   }
   if (RE.list.test(head) || RE.hasAny.test(head)) {
     const scope = (RE.list.exec(head) || RE.hasAny.exec(head))[1] || null;
@@ -426,7 +437,7 @@ export function formatReminderList(items, now = new Date(), scope = null) {
   return [`**${head}** (${list.length})`, ...list.slice(0, 30).map((r) => line(r, now)), ...(list.length > 30 ? [`… e mais ${list.length - 30}.`] : [])].join('\n');
 }
 
-export async function runReminderRequest({ text, store, now = new Date(), report = null, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null, deModelo = false, onCriado = null }) {
+export async function runReminderRequest({ text, store, now = new Date(), report = null, privado = false, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null, deModelo = false, onCriado = null }) {
   const req = parseReminderRequest(text, now, { deModelo });
   if (!req) return null;
   if (req.action === 'agenda' && !isOwner) return null; // o resumo do dia é do dono
@@ -452,7 +463,7 @@ export async function runReminderRequest({ text, store, now = new Date(), report
       registrar('reminder.incerto_descartado', { id: r.id, repeat: Boolean(r.repeat) });
       return `Descartei o aviso incerto do lembrete #${r.id}${r.repeat ? '; ele continua valendo para a próxima vez' : ''}. Nada foi reenviado.`;
     }
-    if (req.action === 'agenda') return report ? await report() : 'O resumo do dia não está disponível agora.';
+    if (req.action === 'agenda') return report ? await report({ privado }) : 'O resumo do dia não está disponível agora.';
     if (req.action === 'list') return formatReminderList(store.list(), now, req.scope);
     if (req.target && req.action !== 'add') {
       if (!isOwner) return 'Eu só crio lembrete para você mesmo. Para você: “me lembra daqui 10 minutos de ...”.';
@@ -532,7 +543,10 @@ export async function runReminderRequest({ text, store, now = new Date(), report
     if (req.action === 'snooze') {
       const r = store.get(req.id);
       if (!r) return `Não achei o lembrete #${req.id}. Diga “meus lembretes” para ver os números.`;
-      const w = parseWhen(req.when, now);
+      let w = parseWhen(req.when, now);
+      // só a hora ("para 15h") de um lembrete de outro dia: vale o dia DELE, senão "adiar" traria o aviso para antes
+      const marcado = new Date(r.at);
+      if (w.ok && !w.hasDay && marcado > now && w.at < marcado) w = parseWhen(req.when, marcado);
       if (!w.ok) return `Não entendi para quando adiar (${w.message}). Exemplos: “adia o lembrete ${r.id} por 30 minutos”, “adia o lembrete ${r.id} para amanhã às 9h”.`;
       const upd = store.reschedule(r.id, w.at);
       return `Adiado! O lembrete #${upd.id} (${upd.text}) vai avisar **${describeWhen(upd.at, now)}**.`;
@@ -618,7 +632,8 @@ function observarLembrete(texto, userId, env) {
 }
 
 export async function routeReminders(pedido = {}, deps = {}) {
-  const { text, userId, authorName = '', canal = null, guildId = null, channelId = null, deModelo = false } = pedido ?? {};
+  // `privado`: a conversa é só do dono (DM, app): o "o que tenho pra hoje?" também leva a agenda e as tarefas do Google.
+  const { text, userId, authorName = '', canal = null, guildId = null, channelId = null, deModelo = false, privado = false } = pedido ?? {};
   const { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = deps ?? {};
   if (String(env?.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
@@ -629,7 +644,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
   if (remindersRemote && !store) {
     // Cérebro separado: ele interpreta e grava. Fora do ar: se a frase É um pedido de lembrete, avisa; senão segue a conversa.
     try {
-      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? '') });
+      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? ''), ...(privado === true ? { privado: true } : {}) });
       return out && typeof out === 'object' && out.handled === true ? { handled: true, text: String(out.text ?? ''), researched: true } : { handled: false };
     } catch {
       return parseReminderRequest(text, now) ? { handled: true, text: REMINDERS_UNAVAILABLE_TEXT, researched: true } : { handled: false };
@@ -651,7 +666,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
     if (g?.handled) return { handled: true, text: String(g.text ?? ''), researched: true };
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }
-  const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo, onCriado: (r) => registrarUltimoLembrete(String(userId), r, now, conv) });
+  const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, privado: privado === true, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo, onCriado: (r) => registrarUltimoLembrete(String(userId), r, now, conv) });
   // Fase B: o pedido de lembrete do DONO também entra na observação do interpretador (só registra; YUI_INTERPRETADOR=observar). Nunca atrasa nem lança.
   if (reply !== null && ownerView) observarLembrete(String(text ?? ''), String(userId), env);
   return reply === null ? { handled: false } : { handled: true, text: notaDoGoogle ? `${reply}\n${notaDoGoogle}` : reply, researched: true };

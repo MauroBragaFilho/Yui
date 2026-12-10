@@ -160,17 +160,28 @@ export function imagePreRouteEnabled(env = process.env) {
     return String(env.YUI_IMAGE_PRE_ROUTE ?? 'true').trim().toLowerCase() !== 'false';
 }
 
-// ── Conteúdo impróprio: a MESMA lista do despachante do Discord (generate_image no llmHandler). O chat do app (src/core/imagemDoApp.js) usa esta;
-// o tests/test-imagem-app.js confere que a lista do llmHandler continua igual a esta (uma não anda sem a outra). ──
-export const IMAGE_NSFW_KEYWORDS = Object.freeze([
-    'nude', 'naked', 'nsfw', 'porn', 'sex', 'hentai', 'gore', 'blood',
-    'explicit', 'adult', 'r18', 'r34', 'erotic', 'lewd', 'topless',
-    'nua', 'pelada', 'sexo', 'pornô', 'porno', 'violento', 'sangrento',
-    'decapitad', 'tortura', 'mutilad', 'genitali', 'vagina', 'penis', 'pênis', 'cp', 'pornografia'
+// ── Conteúdo impróprio: a regra única do despachante do Discord (generate_image no llmHandler) e do chat do app (src/core/imagemDoApp.js).
+// Compara por PALAVRA, sem acento e em minúsculas: "sexta", "manual", "cpu", "mcp" e "Bloodborne" passam. Três regras:
+//  - radicais em QUALQUER posição (nenhuma palavra comum os contém: "seminua", "childporn", "pornográfico" caem);
+//  - radicais só por PREFIXO (há palavra comum que os contém no meio, ex.: "esclerótica" tem "erotic");
+//  - palavras inteiras, com plural simples (nuas, vaginas). ──
+export const IMAGE_NSFW_RADICAIS = Object.freeze([
+    'porn', 'hentai', 'nsfw', 'nude', 'seminu', 'decapitad', 'mutilad', 'genitali', 'sangrent', 'tortur', 'topless',
+]);
+export const IMAGE_NSFW_PREFIXOS = Object.freeze([
+    'erotic', 'explicit', 'adult', 'pelada', 'violent', 'sexual',
+]);
+export const IMAGE_NSFW_PALAVRAS = Object.freeze([
+    'sex', 'sexo', 'sexy', 'nua', 'naked', 'gore', 'blood', 'bloody', 'r18', 'r34', 'lewd', 'vagina', 'penis', 'cp',
 ]);
 
-/** O pedido de imagem tem conteúdo impróprio? Mesma regra do despachante: alguma palavra da lista aparece no texto (minúsculo). */
+/** O pedido de imagem tem conteúdo impróprio? Palavra inteira (ou radical por prefixo) da lista, sem acento e sem diferença de maiúscula. */
 export function pedidoDeImagemImproprio(prompt) {
-    const lower = String(prompt ?? '').toLowerCase();
-    return IMAGE_NSFW_KEYWORDS.some(kw => lower.includes(kw));
+    const texto = String(prompt ?? '').normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
+    for (const palavra of texto.match(/[\p{L}\p{N}]+/gu) ?? []) {
+        if (IMAGE_NSFW_RADICAIS.some((r) => palavra.includes(r))) return true;
+        if (IMAGE_NSFW_PREFIXOS.some((p) => palavra.startsWith(p))) return true;
+        if (IMAGE_NSFW_PALAVRAS.some((w) => palavra === w || palavra === w + 's')) return true;
+    }
+    return false;
 }

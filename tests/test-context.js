@@ -916,7 +916,13 @@ function fakeMention({ userId = '111', channelId, guildId = 'g1', direct = true,
     mentions: { has: () => direct, everyone: false, repliedUser: null },
     channel: { id: channelId, name: 'geral', send: async () => ({ id: 'sent' }) },
     finals, failed: false,
-    async reply() { return replyMsg; },
+    // Menção sem mensagem provisória (só "digitando"): a resposta de verdade é um reply NOVO; o "Processando..." só existe nos outros caminhos.
+    async reply(p) {
+      if (/Processando|Sua solicitação está na fila/.test(String(p?.content ?? ''))) return replyMsg; // progresso e aviso de fila não são a resposta
+      if (failEdit) { msg.failed = true; throw Object.assign(new Error('falha forçada (teste)'), { status: 403, code: 50013 }); }
+      finals.push(p);
+      return replyMsg;
+    },
   };
   const replyMsg = {
     id: 'proc', channel: msg.channel,

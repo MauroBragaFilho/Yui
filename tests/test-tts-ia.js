@@ -178,7 +178,7 @@ const initResult = await tts.initTts({
 
 // ── Mensagens falsas do Discord ──────────────────────────────────────────────────────────────────
 /** Mensagem de voz como a do voiceHandler: isVoice, canal de texto REAL, autor humano. */
-function fakeVoiceMessage({ userId = '222', guildId = GUILD, channelId = TEXT_CHANNEL, content = 'qual a capital da Austrália' } = {}) {
+function fakeVoiceMessage({ userId = '222', guildId = GUILD, channelId = TEXT_CHANNEL, content = 'qual a capital da Austrália', comoTexto = false } = {}) {
   const finals = [];
   const channel = { id: channelId, name: 'geral', send: async () => ({ id: 'sent' }) };
   const replyMsg = {
@@ -201,7 +201,9 @@ function fakeVoiceMessage({ userId = '222', guildId = GUILD, channelId = TEXT_CH
     channelId,
     mentions: { has: () => false, everyone: false },
     finals,
-    async reply() { return replyMsg; },
+    // comoTexto: sem options.voice (texto/rádio com isVoice) o pedido é de menção: a resposta de verdade é um reply novo, sem "Processando...".
+    // Na voz de verdade o reply continua só a mensagem provisória (os avisos de prazo não contam como resposta).
+    async reply(p) { if (comoTexto && !/Processando|Sua solicitação está na fila/.test(String(p?.content ?? ''))) finals.push(p); return replyMsg; },
   };
 }
 /** Mensagem de texto (menção à Yui), como a do test-context. */
@@ -216,7 +218,8 @@ function fakeTextMessage({ userId = '222', channelId = TEXT_CHANNEL, guildId = G
     mentions: { has: () => true, everyone: false, repliedUser: null },
     channel: { id: channelId, name: 'geral', send: async () => ({ id: 'sent' }) },
     finals,
-    async reply() { return replyMsg; },
+    // Menção de texto não cria mais o "Processando...": a resposta de verdade é um reply novo.
+    async reply(p) { if (!/Processando|Sua solicitação está na fila/.test(String(p?.content ?? ''))) finals.push(p); return replyMsg; },
   };
   const replyMsg = {
     id: 'proc', channel: msg.channel,
@@ -792,7 +795,7 @@ await test('voz nunca vira memória (a transcrição é fala de terceiros ouvida
 });
 await test('texto do chat e mensagem do rádio (isVoice sem options.voice) NUNCA disparam fala', async () => {
   const before = captured.length;
-  const radioLike = fakeVoiceMessage({ userId: '601', guildId: 'g-radio' });
+  const radioLike = fakeVoiceMessage({ userId: '601', guildId: 'g-radio', comoTexto: true });
   await run(radioLike, 'toca uma música', { allowSearch: false, voiceTranscript: 'toca uma música', voiceRequestedAt: Date.now() }, { script: [{ text: 'Claro, vou tocar.' }] });
   const text = fakeTextMessage({ userId: '601', guildId: 'g-radio' });
   await run(text, '<@999> oi', { allowSearch: false, searchPrompt: 'oi', voiceTranscript: 'oi', voiceRequestedAt: Date.now() }, { script: [{ text: 'Oi.' }] });

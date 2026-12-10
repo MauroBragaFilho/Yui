@@ -1,4 +1,5 @@
-// FASE F (memória estendida, doc 04 §3 e §4): as REGRAS, módulo puro (sem disco, sem rede). Só é usado com YUI_MEMORIA_V2=ativo.
+// FASE F (memória estendida, doc 04 §3 e §4): as REGRAS, módulo puro (sem disco, sem rede). Só é usado com YUI_MEMORIA_V2=ativo, menos ehCredencial, que
+// vale sempre: nenhuma gravação na memória (conversa, "guarda na memória", /yui-memoria, app) aceita senha, código ou chave.
 
 export const CLASSES = Object.freeze(['fato', 'hipotese', 'preferencia', 'inferencia']);
 export const ORIGENS = Object.freeze(['dono_disse', 'ferramenta', 'observado', 'web', 'inferido']);
@@ -24,8 +25,10 @@ const CREDENCIAL_FORMATO = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, // JWT
   /\b(?:\d[ -]?){13,19}\b/, // número de cartão
 ];
+/** O que a Yui diz quando pedem para guardar uma senha, código ou chave. */
+export const AVISO_CREDENCIAL = 'Isso parece senha, código ou chave de acesso, e eu não guardo esse tipo de coisa na memória. Não salvei nada.';
 export function ehCredencial(texto) {
-  const bruto = String(texto ?? '');
+  const bruto = String(texto ?? '').replace(/<(?:@[!&]?|#|a?:\w+:)\d+>/g, ' '); // menção, canal e emoji do Discord têm um número comprido que não é cartão
   return CREDENCIAL_PALAVRA.test(semAcento(bruto)) || CREDENCIAL_FORMATO.some((re) => re.test(bruto));
 }
 

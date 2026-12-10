@@ -182,7 +182,13 @@ function fakeMention({ userId = '222', channelId = 'chan-llm', guildId = 'g-llm'
     mentions: { has: () => true, everyone: false, repliedUser: null },
     channel: { id: channelId, name: 'geral', send: async () => ({ id: 'sent' }) },
     finals, replies,
-    async reply(opts) { replies.push(opts); return replyMsg; },
+    // Menção sem mensagem provisória: a resposta de verdade é um reply NOVO (os avisos de fila e as recusas continuam fora dos "finais").
+    async reply(opts) {
+      replies.push(opts);
+      const c = String(opts?.content ?? '');
+      if (c && !/Processando|na fila|fila está cheia/.test(c)) finals.push(opts);
+      return replyMsg;
+    },
   };
   const replyMsg = {
     id: 'proc',

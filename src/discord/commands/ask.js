@@ -408,7 +408,8 @@ export const askCommand = {
       // Lembretes desligados NESTE servidor (painel ou /yui-ferramentas): a mesma recusa da conversa, sem gravar nada (DM igual).
       const remOff = listRouted.handled ? null : recusaDeLembrete({ guildId: entry.guildId, text: pergunta, isToolDisabled, interpretar: parseReminderRequest });
       const remRouted = listRouted.handled ? listRouted : remOff ? { handled: true, text: remOff, researched: true }
-        : await routeReminders(entry, { report: async () => (await import('../../reminders/service.js')).createMorningComposer()() });
+        // a agenda do Google só entra no "o que tenho pra hoje?" quando só o dono vê a resposta (privada, ou na DM com a Yui; nunca na DM de terceiros)
+        : await routeReminders({ ...entry, privado: sensitive && (ephemeral || interaction.context === 1) }, { report: async (o) => (await import('../../reminders/service.js')).resumoDoDiaPedido(o) });
       const modRouted = remRouted.handled ? remRouted : await routeModList(entry, deps);
       // Cérebro separado (etapa 6): depois das pré-rotas do bot (listas, lembretes, mods), o /yui INTEIRO vai ao cérebro num pedido só (chat.yui):
       // a Porta A, a resposta com a busca automática, as Portas C e D e a nova resposta com a mesma web. O bot fica com a interface (o

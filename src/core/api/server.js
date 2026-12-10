@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { alertOwner } from '../alerts.js';
 import { buildContext, isReadOnlyMode } from '../permissions.js';
 import * as memory from '../memory/store.js';
+import { ehCredencial, AVISO_CREDENCIAL } from '../memory/v2/politica.js';
 import * as ai from '../ai/manager.js';
 import { diagnosticoDosLimites } from '../ai/limitesTokens.js';
 import { buildMemoryBlock, captureFromUserText, isMemoryEnabled } from '../discordAdapter.js';
@@ -1025,6 +1026,7 @@ export function createApiServer({
       if (route === 'POST /v1/memory') {
         if (!isMemoryEnabled()) return send(res, 503, { error: 'memória desativada' });
         const body = await readJson(req);
+        if (ehCredencial(body.content)) return send(res, 422, { error: AVISO_CREDENCIAL, code: 'credencial' });
         memory.remember(ctx, {
           type: body.type || 'note',
           content: body.content,

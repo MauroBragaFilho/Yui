@@ -92,4 +92,21 @@ assert.equal((await describeImageDataUrls([png()], '')).ok, false);
 assert.equal(isDiscordCdn('https://cdn.discordapp.com/a/b.png'), true); assert.equal(isDiscordCdn('https://media.discordapp.net/a'), true);
 for (const x of ['http://cdn.discordapp.com/a', 'https://evil.com/a', 'https://cdn.discordapp.com.evil.com/a', 'https://u:p@cdn.discordapp.com/a', 'https://cdn.discordapp.com:8443/a', 'não é url']) assert.equal(isDiscordCdn(x), false, x);
 
+// imagem de outra mensagem (respondida/encaminhada): o bloco diz de onde veio, vem cercado e NÃO marca anexo nenhum como lido
+{
+  const anexos = { items: [{ name: 'foto.png', ext: 'png', status: 'skipped', reason: 'type' }] };
+  const v = { ok: true, text: 'Um gato.', count: 1 };
+  for (const [origem, rotulo] of [['respondida', 'da mensagem respondida'], ['encaminhada', 'da mensagem encaminhada']]) {
+    const bloco = applyVisionToAttachments(anexos, v, { origem });
+    assert.ok(bloco.startsWith('Descrição da(s) 1 imagem(ns) ' + rotulo + ', feita por um modelo de visão'), bloco);
+    assert.ok(bloco.includes('Um gato.') && bloco.includes('['), 'conteúdo cercado');
+    assert.equal(anexos.items[0].status, 'skipped');
+  }
+  assert.ok(applyVisionToAttachments(anexos, v).includes('imagem(ns) anexada(s)'), 'padrão: imagem da própria mensagem');
+  assert.equal(anexos.items[0].status, 'read');
+  assert.equal(applyVisionToAttachments(anexos, { ok: false, reason: 'failed' }, { origem: 'respondida' }), '');
+}
+// pickImageAttachments aceita a coleção (Map) de uma mensagem encaminhada e respeita o limite de imagens
+assert.equal(pickImageAttachments(new Map([['1', att('a.png', 'image/png')], ['2', att('b.png', 'image/png')]]), { maxImages: 1 }).images.length, 1);
+
 console.log('test-vision OK'); process.exit(0);

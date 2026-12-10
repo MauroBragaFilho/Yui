@@ -4,7 +4,7 @@
  *   - as pendências (itens ainda abertos nas listas pessoais),
  *   - a saúde da Yui (memória, disco, erros, atualizador, backup, religadas do watchdog).
  * Só lê o que já existe; com YUI_GOOGLE=true e conectado, o relatório por DM ganha a seção "Agenda e tarefas de hoje" (Google, somente leitura; nunca e-mail).
- * Também sai sob pedido ("resumo do dia"), mas essa versão (que pode aparecer num canal) nunca leva a agenda do Google.
+ * Também sai sob pedido ("resumo do dia", "o que tenho pra hoje?"): na conversa privada do dono leva a agenda do Google; num canal, nunca.
  *
  * YUI_MORNING_REPORT=false desliga (volta ao relatório de saúde sozinho); YUI_MORNING_REPORT_HOUR muda a hora (0 a 23, no fuso do dono).
  * Se a Yui estava fora do ar às 08:00, o relatório sai assim que ela volta (até o meio-dia), uma vez por dia.

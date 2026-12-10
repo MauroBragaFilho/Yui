@@ -163,7 +163,7 @@ function send({ user, guild = null, channel, text }) {
 }
 const readCanal = () => { try { return fs.readFileSync(CANAL, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const isProgress = (c) => /Processando|Sua solicitação está na fila/.test(c);
-/** As respostas de verdade (sem progresso) a uma mensagem, na ordem em que saíram. */
+/** As respostas de verdade (sem progresso) a uma mensagem, na ordem em que saíram. Menção não cria mais a mensagem "Processando...": só o evento 'digitando'. */
 const finalsFor = (id) => readCanal().filter((e) => e.paraMensagem === id && ['reply', 'edit', 'send'].includes(e.tipo) && e.content && !isProgress(e.content)).map((e) => e.content);
 async function reply(id, timeoutMs = 30_000) {
   await waitUntil(() => finalsFor(id).length > 0, timeoutMs, () => `a resposta à mensagem ${id}\n--- bot ---\n${tail(bot?.out ?? '')}\n--- cérebro ---\n${tail(cerebro?.out ?? '')}`);
@@ -332,7 +332,7 @@ try {
     iaControl({ atrasoMs: 4000 });
     const desdeOnde = cerebro.out.length;
     const id = send({ ...D, text: 'tok-D3 pergunta lenta' });
-    await waitUntil(() => readCanal().some((e) => e.paraMensagem === id && isProgress(e.content ?? '')), 15_000, 'o "Processando..."');
+    await waitUntil(() => readCanal().some((e) => e.paraMensagem === id && e.tipo === 'digitando'), 15_000, 'o "digitando" (menção sem mensagem provisória)');
     // Espera a IA falsa AVISAR que a chamada começou (o pedido está de fato em andamento no cérebro). Um sleep fixo não serve em máquina
     // lenta (o notebook): o pedido ainda nem tinha saído do bot quando o tempo acabava, e o cérebro caía antes dele (sem 'caiu no meio').
     await waitFor(cerebro, /\[IA falsa\] chamada em andamento/, 60_000, desdeOnde);
@@ -380,7 +380,7 @@ try {
   await test('o bot cai no meio da conversa (IA lenta): o turno interrompido não entra no contexto; o bot volta e a conversa segue', async () => {
     iaControl({ atrasoMs: 3000 });
     const id = send({ ...B, text: 'tok-B7 interrompida' });
-    await waitUntil(() => readCanal().some((e) => e.paraMensagem === id && isProgress(e.content ?? '')), 15_000, 'o "Processando..."');
+    await waitUntil(() => readCanal().some((e) => e.paraMensagem === id && e.tipo === 'digitando'), 15_000, 'o "digitando" (menção sem mensagem provisória)');
     await sleep(800);
     await derrubar(bot);
     iaControl({});
@@ -390,7 +390,10 @@ try {
     await waitUntil(() => /conectado ao cérebro/.test(bot.out), 15_000, 'o bot novo conectar');
     const b8 = await say(B, 'tok-B8 voltei');
     assert.deepEqual(seen(b8.text), ['tok-B1', 'tok-B2', 'tok-B3', 'tok-B6'], 'nem a interrompida nem as do período fora');
-    assert.equal(finalsFor(id).length, 0, 'a mensagem interrompida ficou sem resposta (o bot caiu): o usuário pede de novo');
+    // Sem mensagem provisória, o aviso de reinício vai como resposta à mensagem original (e só ele: a resposta perdida nunca aparece).
+    await waitUntil(() => finalsFor(id).length > 0, 15_000, 'o aviso de reinício (resposta à mensagem original)');
+    assert.equal(finalsFor(id).length, 1, 'só o aviso de reinício; a resposta do turno interrompido não chegou');
+    assert.match(finalsFor(id)[0], /Fui reiniciada no meio deste pedido/);
     assert.equal((await contextTurns('memory-context', 'tok-B7')).length, 0);
   });
 

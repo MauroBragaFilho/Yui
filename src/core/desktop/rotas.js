@@ -30,7 +30,7 @@ import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
 import { describeImageDataUrls, visionSettings } from '../../services/vision.js';
-import { transcreverAudio, audioSettings, FORMATOS_DE_AUDIO } from '../audio/transcreverAudio.js';
+import { transcreverAudio, audioSettings, FORMATOS_DE_ENTRADA } from '../audio/transcreverAudio.js';
 import { falarTexto } from '../audio/falarTexto.js';
 import { imagensDaUltimaFala, temParteDeImagem, criarCacheDaVisao, resolverVisao, SEM_TEXTO } from './imagensDoChat.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
@@ -933,8 +933,8 @@ async function transcricaoDeAudio(ctx, req, res, d) {
   }
   const formato = typeof corpo.formato === 'string' ? corpo.formato.trim().toLowerCase() : '';
   const origem = corpo.origem === undefined || corpo.origem === null ? 'arquivo' : corpo.origem;
-  const invalida = (msg, extra = {}) => { auditar('desktop.audio', ctx, { formato: Object.hasOwn(FORMATOS_DE_AUDIO, formato) ? formato : null, resultado: 'entrada-invalida', ...extra }); return entradaInvalida(msg); };
-  if (!Object.hasOwn(FORMATOS_DE_AUDIO, formato)) throw invalida(`"formato" precisa ser um destes: ${Object.keys(FORMATOS_DE_AUDIO).join(', ')}.`);
+  const invalida = (msg, extra = {}) => { auditar('desktop.audio', ctx, { formato: Object.hasOwn(FORMATOS_DE_ENTRADA, formato) ? formato : null, resultado: 'entrada-invalida', ...extra }); return entradaInvalida(msg); };
+  if (!Object.hasOwn(FORMATOS_DE_ENTRADA, formato)) throw invalida(`"formato" precisa ser um destes: ${Object.keys(FORMATOS_DE_ENTRADA).join(', ')}.`);
   if (!ORIGENS_DO_AUDIO.includes(origem)) throw invalida('"origem" precisa ser "gravacao" ou "arquivo".');
   const b64 = typeof corpo.audio === 'string' ? corpo.audio : '';
   if (!b64 || b64.length % 4 !== 0 || !BASE64_PURO.test(b64)) throw invalida('"audio" precisa ser base64 puro (sem o prefixo data:), não vazio.');

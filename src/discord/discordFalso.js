@@ -64,7 +64,30 @@ function fakeChannelFromLog(channelId, env) {
     id: channelId,
     messages: {
       async fetch(messageId) {
+        // Busca de várias mensagens (usada na volta do "digitando"): as do bot DEPOIS de `after`, com a quem respondem.
+        if (messageId && typeof messageId === 'object') {
+          const depois = (id) => { try { return BigInt(id) > BigInt(String(messageId.after ?? '0')); } catch { return true; } };
+          const todas = readLines(outFile);
+          const apagadas = new Set(todas.filter((e) => e.tipo === 'delete').map((e) => e.mensagemId));
+          const lista = todas.filter((e) => (e.tipo === 'reply' || e.tipo === 'send') && e.canal === channelId && e.mensagemId && !apagadas.has(e.mensagemId) && depois(e.mensagemId))
+            .map((e) => [e.mensagemId, { id: e.mensagemId, channelId, author: { id: FAKE_BOT_ID, bot: true }, reference: { messageId: e.paraMensagem }, content: String(e.content ?? '') }]);
+          return new Map(lista);
+        }
         const id = String(messageId);
+        // Mensagem ORIGINAL de uma pessoa (está no arquivo de entrada): dá para buscá-la e responder a ela.
+        const entrada = String(env.YUI_TESTE_DISCORD_FALSO_ENTRADA ?? '').trim();
+        const dela = entrada ? readLines(entrada).find((m) => String(m.id) === id && String(m.channelId) === channelId) : null;
+        if (dela) {
+          const msg = {
+            id, channelId, channel: { id: channelId }, author: { id: String(dela.userId), bot: false }, content: String(dela.content ?? ''), reference: null,
+            async reply(payload) {
+              const mensagemId = `${id}98`;
+              write({ tipo: 'reply', paraMensagem: id, mensagemId, canal: channelId, content: typeof payload === 'string' ? payload : String(payload?.content ?? '') });
+              return { id: mensagemId, channelId };
+            },
+          };
+          return msg;
+        }
         const lines = readLines(outFile).filter((e) => e.mensagemId === id);
         const first = lines.find((e) => e.tipo === 'reply' || e.tipo === 'send');
         if (!first || first.canal !== channelId || lines.some((e) => e.tipo === 'delete')) throw naoExiste();
@@ -187,7 +210,7 @@ export function startFakeInbox({ client, onMessage, onInteraction = null, env = 
       id: String(m.channelId), name: 'geral', type: guild ? 0 : 1, guild,
       isTextBased: () => true, permissionsFor: () => ({ has: () => true }),
       messages: { fetch: async () => new Map() },
-      async sendTyping() {},
+      async sendTyping() { write({ tipo: 'digitando', paraMensagem: id, canal: channel.id }); },
       async send(payload) {
         const ref = typeof payload === 'object' ? payload?.reply?.messageReference?.id ?? null : null;
         const msg = sent(ref ?? id);

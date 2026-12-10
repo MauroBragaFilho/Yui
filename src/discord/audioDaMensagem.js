@@ -14,7 +14,7 @@
  */
 import { MessageFlags } from 'discord.js';
 import { isDiscordCdn } from '../services/vision.js';
-import { audioSettings, formatoDeAudio, transcreverAudio } from '../core/audio/transcreverAudio.js';
+import { audioSettings, formatoDeEntrada, transcreverAudio } from '../core/audio/transcreverAudio.js';
 import { fenceUntrustedWeb } from '../core/ai/llmSafety.js';
 import { logger } from '../utils/logger.js';
 
@@ -23,11 +23,11 @@ export const audioDiscordDeps = { fetch: (...a) => globalThis.fetch(...a) };
 
 /** Formato de um anexo do Discord: pelo contentType e, na falta, pela extensão do nome. '' se não for áudio aceito. */
 export function formatoDoAnexo(att) {
-  const porMime = formatoDeAudio(att?.contentType);
+  const porMime = formatoDeEntrada(att?.contentType);
   if (porMime) return porMime;
   const ext = /\.([A-Za-z0-9]{1,5})$/.exec(String(att?.name ?? ''))?.[1];
   const mime = String(att?.contentType ?? '').split(';')[0].trim().toLowerCase();
-  if (ext && (!mime || mime === 'application/octet-stream' || mime.startsWith('audio/') || mime.startsWith('video/'))) return formatoDeAudio(ext);
+  if (ext && (!mime || mime === 'application/octet-stream' || mime.startsWith('audio/') || mime.startsWith('video/'))) return formatoDeEntrada(ext);
   return '';
 }
 

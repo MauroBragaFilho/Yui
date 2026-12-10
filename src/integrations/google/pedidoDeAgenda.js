@@ -64,12 +64,15 @@ export function tituloDoPedido(texto) {
 }
 
 const RE_FAIXA = /\bd[ae]s?\s+(\d{1,2})(?::(\d{2})|h(\d{2})?)?\s*(?:as|a|ate(?:\s+as)?)\s+(\d{1,2})(?::(\d{2})|h(\d{2})?|\s+horas?\b)(?![\d/])/;
+// "das 14 às 16", sem "h" nenhum: só com "às" no meio ("de 2 a 3 pessoas" não é horário) e sem mês depois ("de 14 às 16 de dezembro")
+const RE_FAIXA_SEM_H = /\bd[ae]s?\s+(\d{1,2})(?::(\d{2})|h(\d{2})?)?\s+(?:as|ate\s+as)\s+(\d{1,2})()()\b(?![\d/:h]|\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b)/;
 /** "reunião dia 15 das 14h às 16h" -> { texto: "reunião dia 15 às 14:00", duracaoMin: 120 }. Sem faixa legível, o texto volta como veio. */
 export function separarFaixa(texto) {
   const t = String(texto ?? '').normalize('NFC');
-  const m = RE_FAIXA.exec(normChars(t));
+  const n = normChars(t);
+  const m = RE_FAIXA.exec(n) ?? RE_FAIXA_SEM_H.exec(n);
   if (!m) return { texto: t, duracaoMin: null };
-  const ini = Number(m[1]) * 60 + Number(m[2] ?? m[3] ?? 0); const fim = Number(m[4]) * 60 + Number(m[5] ?? m[6] ?? 0);
+  const ini = Number(m[1]) * 60 + Number(m[2] ?? m[3] ?? 0); const fim = Number(m[4]) * 60 + Number(m[5] || m[6] || 0);
   if (Number(m[1]) > 23 || Number(m[4]) > 23 || fim <= ini) return { texto: t, duracaoMin: null };
   const hora = `às ${String(Math.floor(ini / 60)).padStart(2, '0')}:${String(ini % 60).padStart(2, '0')}`;
   return { texto: `${t.slice(0, m.index)}${hora}${t.slice(m.index + m[0].length)}`, duracaoMin: fim - ini };
