@@ -699,13 +699,13 @@ try {
     const { retratoDaMaquina, processosDaYui, lerProcessos } = await import('../src/operacao/retrato.js');
     const s = 10_000_000; // 1 s em unidades de 100 ns
     const leitura = (relogio, fator) => [`#${relogio}`, `10,1,${50 * 1048576},0,node.exe`, `20,10,${800 * 1048576},${4 * fator * s},node.exe`, `21,10,${300 * 1048576},0,node.exe`,
-      `30,20,${60 * 1048576},${fator * s},ffmpeg.exe`, `31,20,${40 * 1048576},${fator * s},ffmpeg.exe`, `32,21,${90 * 1048576},0,yt-dlp.exe`, '40,10,999,0,powershell.exe', '41,40,999,0,conhost.exe',
+      `30,20,${60 * 1048576},${fator * s},ffmpeg.exe`, `31,20,${40 * 1048576},${fator * s},ffmpeg.exe`, `32,21,${90 * 1048576},0,yt-dlp.exe`, '40,10,999,0,powershell.exe', '41,40,999,0,conhost.exe', `42,21,${30 * 1048576},0,powershell.exe`,
       `900,1,${5000 * 1048576},${9 * fator * s},EpicGamesLauncher.exe`, `901,900,999,0,nome, com vírgula.exe`, '0,0,8192,0,System Idle Process'].join('\r\n');
     const texto = `${leitura(1000, 0)}\r\n${leitura(1000 + s, 1)}\r\n`;
     assert.deepEqual(processosDaYui(lerProcessos(texto), { raiz: 10, papeis: { 20: 'cerebro', 21: 'bot' }, nucleos: 8 }).map((g) => [g.nome, g.n, g.bytes / 1048576, g.cpu]),
-      [['cerebro', 1, 800, 50], ['bot', 1, 300, 0], ['ffmpeg', 2, 100, 25], ['yt-dlp', 1, 90, 0]], 'o launcher do dono, o próprio supervisor e o PowerShell do retrato ficam de fora');
+      [['cerebro', 1, 800, 50], ['bot', 1, 300, 0], ['ffmpeg', 2, 100, 25], ['yt-dlp', 1, 90, 0], ['powershell', 1, 30, 0]], 'o launcher do dono, o próprio supervisor e o PowerShell do retrato ficam de fora');
     const linha = await retratoDaMaquina({ raiz: 10, papeis: { 20: 'cerebro', 21: 'bot' }, consultar: async () => texto, amostraMs: 20 });
-    assert.match(linha, /^CPU da máquina (\d+|\?)%, RAM livre \d+,\d de \d+,\d GB; processos da Yui: cerebro 800 MB e \d+% de CPU; bot 300 MB e 0% de CPU; ffmpeg x2 100 MB e \d+% de CPU; yt-dlp 90 MB e 0% de CPU$/);
+    assert.match(linha, /^CPU da máquina (\d+|\?)%, RAM livre \d+,\d de \d+,\d GB; processos da Yui: cerebro 800 MB e \d+% de CPU; bot 300 MB e 0% de CPU; ffmpeg x2 100 MB e \d+% de CPU; yt-dlp 90 MB e 0% de CPU; powershell 30 MB e 0% de CPU$/);
     assert.ok(!/Epic/.test(linha), 'nada do computador do dono');
     const sem = await retratoDaMaquina({ consultar: async () => { throw Object.assign(new Error('C:\\caminho'), { code: 'PRAZO' }); }, amostraMs: 20 });
     assert.match(sem, /^CPU da máquina .*; processos da Yui: não deu para listar \(PRAZO\)$/);

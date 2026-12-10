@@ -46,7 +46,8 @@ export function processosDaYui([antes, depois] = [], { raiz, papeis = {}, nucleo
   };
   const grupos = new Map();
   for (const [pid, p] of depois.processos) {
-    if (pid === raiz || p.nome.toLowerCase() === 'powershell' || p.nome.toLowerCase() === 'conhost' || !daArvore(pid)) continue; // o PowerShell é este retrato
+    const nomeMin = p.nome.toLowerCase();
+    if (pid === raiz || nomeMin === 'conhost' || (nomeMin === 'powershell' && p.pai === raiz) || !daArvore(pid)) continue; // o PowerShell do supervisor é este retrato
     const nome = papeis[pid] ?? p.nome;
     const g = grupos.get(nome) ?? { nome, n: 0, bytes: 0, cpu: 0 };
     const cpu0 = antes.processos.get(pid)?.cpu;
