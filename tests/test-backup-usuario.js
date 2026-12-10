@@ -62,5 +62,68 @@ assert.deepEqual(store.due(), [], 'nada sai sozinho ao subir');
 assert.deepEqual(r.vencidos.ids, [1, 2]);
 assert.equal(JSON.parse(fs.readFileSync(r.vencidos.arquivo, 'utf8')).items.length, 2);
 
+// BACKUP COMPLETO + RESTAURAÇÃO NUMA PASTA LIMPA: tudo o que a lista promete vai, volta igual e ABRE de verdade
+// (as conversas e os aparelhos do Yui Desktop e o tarefas.db inclusive, este com a Yui de pé: linhas ainda só no -wal).
+const { MEMORY_DATABASES, EXTRA_DATABASES, DATA_FILES } = await import('../src/core/memory/backup.js');
+const { SCHEMA } = await import('../src/core/tarefas/store.js');
+const { criarConversas } = await import('../src/core/desktop/conversas.js');
+const { criarAparelhos } = await import('../src/core/desktop/aparelhos.js');
+const { DatabaseSync } = await import('node:sqlite');
+const cheio = path.join(root, 'cheio');
+const dados = path.join(root, 'cheio-data');
+fs.mkdirSync(path.join(cheio, 'listas'), { recursive: true });
+fs.mkdirSync(dados);
+const bancos = [...MEMORY_DATABASES, ...EXTRA_DATABASES];
+const abertos = bancos.map((nome) => {
+  const db = new DatabaseSync(path.join(cheio, nome));
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;');
+  db.exec(nome === 'tarefas.db' ? SCHEMA : 'CREATE TABLE itens (id INTEGER PRIMARY KEY, nome TEXT)');
+  if (nome === 'tarefas.db') db.exec("INSERT INTO objetivos (titulo, dono, estado, criado_em, atualizado_em) VALUES ('objetivo de teste', '111', 'proposta', 1, 1)");
+  else db.prepare('INSERT INTO itens (nome) VALUES (?)').run(`linha de ${nome}`);
+  return db;
+});
+assert.ok(fs.statSync(path.join(cheio, 'tarefas.db-wal')).size > 0, 'o banco está mesmo em uso, com escrita no -wal');
+for (const nome of DATA_FILES) fs.writeFileSync(path.join(dados, nome), JSON.stringify({ de: nome }));
+fs.writeFileSync(path.join(cheio, 'lembretes.json'), JSON.stringify({ nextId: 2, items: [item(1, '2099-01-01T12:00:00.000Z')] }));
+fs.writeFileSync(path.join(cheio, 'planos.json'), '{"versao":1,"planos":[]}');
+fs.writeFileSync(path.join(cheio, 'listas', '123456789.json'), '{"lists":{"mercado":["café"]}}');
+const idConversa = '0123456789ab';
+criarConversas({ pasta: path.join(cheio, 'desktop-conversas') }).anexarTurno(idConversa, { fala: 'pergunta de teste', resposta: 'resposta de teste' });
+fs.writeFileSync(path.join(cheio, 'desktop-conversas', `${idConversa}.json.99.abcd.tmp`), 'gravação no meio');
+const token = `ydk_a_${crypto.randomBytes(32).toString('base64url')}`;
+const agora = Date.now();
+fs.writeFileSync(path.join(cheio, 'desktop-aparelhos.json'), JSON.stringify({
+  aparelhos: { abcd1234: { id: 'abcd1234', nome: 'PC de teste', plataforma: 'windows', userId: '111', criadoEm: agora, ultimoUsoEm: agora, revogadoEm: null } },
+  acessos: { [crypto.createHash('sha256').update(token).digest('hex')]: { aparelhoId: 'abcd1234', expiraEm: agora + 900_000, usado: true } },
+  renovacoes: {},
+}));
+const completo = await createMemoryBackup({ dbDir: cheio, dataDir: dados, backupDir: path.join(root, 'b-cheio'), key });
+assert.deepEqual(completo.skipped, []);
+const prometidos = [...bancos, ...DATA_FILES, 'lembretes.json', 'planos.json', 'desktop-aparelhos.json', 'listas__123456789.json', `desktop-conversas__${idConversa}.json`];
+assert.deepEqual(completo.manifest.files.map((f) => f.name).sort(), [...prometidos].sort(), 'nada a menos e nada a mais (o .tmp da conversa fica de fora)');
+for (const f of fs.readdirSync(completo.folder)) assert.ok(!fs.readFileSync(path.join(completo.folder, f)).includes('resposta de teste'), 'nada em claro no lote');
+const limpa = path.join(root, 'pasta-limpa');
+await restoreMemoryBackup({ backupFolder: completo.folder, targetDir: limpa, key });
+assert.deepEqual(fs.readdirSync(limpa).sort(), [...bancos, ...DATA_FILES, 'lembretes.json', 'planos.json', 'desktop-aparelhos.json', 'desktop-conversas', 'listas'].sort());
+for (const nome of bancos) {
+  const db = new DatabaseSync(path.join(limpa, nome), { readOnly: true });
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok', nome);
+  if (nome === 'tarefas.db') assert.equal(db.prepare('SELECT titulo FROM objetivos').get().titulo, 'objetivo de teste', 'o que estava só no -wal também voltou');
+  else assert.equal(db.prepare('SELECT nome FROM itens').get().nome, `linha de ${nome}`);
+  db.close();
+}
+for (const nome of DATA_FILES) assert.deepEqual(JSON.parse(fs.readFileSync(path.join(limpa, nome), 'utf8')), { de: nome });
+for (const rel of ['lembretes.json', 'planos.json', 'listas/123456789.json', 'desktop-aparelhos.json', `desktop-conversas/${idConversa}.json`]) assert.ok(fs.readFileSync(path.join(limpa, rel)).equals(fs.readFileSync(path.join(cheio, rel))), rel);
+const conversa = criarConversas({ pasta: path.join(limpa, 'desktop-conversas') }).obter(idConversa);
+assert.deepEqual(conversa.mensagens.map((m) => m.content), ['pergunta de teste', 'resposta de teste'], 'a conversa do Desktop abre na pasta restaurada');
+const aparelhos = criarAparelhos({ arquivo: path.join(limpa, 'desktop-aparelhos.json'), dono: () => '111', avisar: async () => {} });
+assert.equal(aparelhos.autenticarAparelho({ headers: { authorization: `Bearer ${token}` } }).ok, true, 'o aparelho pareado continua entrando, sem parear de novo');
+for (const db of abertos) db.close();
+
+// Nome de pasta que não é da lista nunca vira caminho na restauração.
+const { userDataSources } = await import('../src/core/memory/backup.js');
+fs.writeFileSync(path.join(cheio, 'desktop-conversas', 'NAO-E-ID.json'), '{}');
+assert.ok(!userDataSources(cheio).files.some((f) => f.name.includes('NAO-E-ID')));
+
 fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
-console.log('4 testes OK');
+console.log('6 testes OK');

@@ -130,31 +130,45 @@ export const MEMORY_DATABASES = [
   'memory-context-personal.db',
 ];
 
-/** Outros bancos que não se refazem sozinhos (seguidos do YouTube/Twitch e o core). Entram no backup junto com os de memória. */
-export const EXTRA_DATABASES = ['core.db', 'social-youtube.db', 'social-twitch.db'];
+/** Outros bancos que não se refazem sozinhos (seguidos do YouTube/Twitch, o core e as tarefas). Entram no backup junto com os de memória. */
+export const EXTRA_DATABASES = ['core.db', 'social-youtube.db', 'social-twitch.db', 'tarefas.db'];
 
 /** Arquivos de configuração da Yui em src/data que se perderiam com o disco (bloqueios, termos aceitos, ajustes por servidor). Só entram com `dataDir`. */
 export const DATA_FILES = ['bans.json', 'accepted_servers.json', 'server_settings.json', 'server_tools.json'];
 
-// JSON de DATABASE_DIR que são do usuário: lembretes, listas e planos. Falha em um deles não derruba o resto do backup.
+// JSON de DATABASE_DIR que são do usuário: lembretes, listas, planos, os aparelhos do Yui Desktop e as conversas dele. Falha em um deles não derruba o resto do backup.
 // Os planos (planos.json) entram: na subida a Yui marca o que estava aprovado/executando como interrompido e nada roda de novo (servico.js, recuperar).
 // A fila de avisos e o estado das buscas acompanhadas ficam de FORA de propósito: restaurá-los poderia reenviar.
-// No manifesto o nome não leva caminho: a lista <id>.json vira "listas__<id>.json" e volta para listas/ na restauração.
+// O tarefas.db entra: as tarefas só rodam ferramentas de leitura, então retomar uma que já tinha terminado depois do backup não repete efeito nenhum.
+// Os aparelhos (desktop-aparelhos.json) levam só o sha256 dos tokens. Um aparelho revogado DEPOIS do backup volta ativo na restauração: confira a lista.
+// No manifesto o nome não leva caminho: o arquivo <pasta>/<nome> vira "<pasta>__<nome>" e volta para a pasta na restauração.
 export const REMINDERS_FILE = 'lembretes.json';
 export const PLANS_FILE = 'planos.json';
-const LIST_FILE_RE = /^\d{5,25}\.json$/;
-const LIST_ENTRY_RE = /^listas__(\d{5,25}\.json)$/;
+export const DEVICES_FILE = 'desktop-aparelhos.json';
+/** Pastas de DATABASE_DIR que entram arquivo por arquivo, e o nome aceito em cada uma. */
+const USER_FOLDERS = { listas: /^\d{5,25}\.json$/, 'desktop-conversas': /^[0-9a-f]{12,32}\.json$/ };
+
+/** "<pasta>__<nome>" do manifesto -> { pasta, nome }, só para as pastas e os nomes aceitos; qualquer outro nome -> null. */
+function userFolderEntry(entryName) {
+  for (const [pasta, re] of Object.entries(USER_FOLDERS)) {
+    const prefixo = `${pasta}__`;
+    if (entryName.startsWith(prefixo) && re.test(entryName.slice(prefixo.length))) return { pasta, nome: entryName.slice(prefixo.length) };
+  }
+  return null;
+}
 
 /** @returns {{ files: Array<{name: string, srcPath: string}>, errors: Array<{name: string, error: string}> }} */
 export function userDataSources(dbDir) {
-  const files = [REMINDERS_FILE, PLANS_FILE].map((name) => ({ name, srcPath: path.join(dbDir, name) }));
+  const files = [REMINDERS_FILE, PLANS_FILE, DEVICES_FILE].map((name) => ({ name, srcPath: path.join(dbDir, name) }));
   const errors = [];
-  try {
-    for (const f of fs.readdirSync(path.join(dbDir, 'listas')).filter((n) => LIST_FILE_RE.test(n)).sort()) {
-      files.push({ name: `listas__${f}`, srcPath: path.join(dbDir, 'listas', f) });
+  for (const [pasta, re] of Object.entries(USER_FOLDERS)) {
+    try {
+      for (const f of fs.readdirSync(path.join(dbDir, pasta)).filter((n) => re.test(n)).sort()) {
+        files.push({ name: `${pasta}__${f}`, srcPath: path.join(dbDir, pasta, f) });
+      }
+    } catch (err) {
+      if (err.code !== 'ENOENT') errors.push({ name: pasta, error: err.code || err.name });
     }
-  } catch (err) {
-    if (err.code !== 'ENOENT') errors.push({ name: 'listas', error: err.code || err.name });
   }
   return { files, errors };
 }
@@ -634,9 +648,9 @@ export async function restoreMemoryBackup(options = {}) {
     // Grava num temporário e só depois troca: -wal/-shm/-journal velhos ao lado do destino são apagados ANTES de o banco
     // restaurado entrar no lugar (senão o SQLite reaplicaria um WAL antigo por cima dele). Se não der para apagar
     // (banco aberto), a restauração para e o arquivo de destino fica como estava.
-    const list = LIST_ENTRY_RE.exec(item.name);
-    const targetFile = list ? path.join(targetDir, 'listas', list[1]) : path.join(targetDir, item.name);
-    if (list) fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+    const entry = userFolderEntry(item.name);
+    const targetFile = entry ? path.join(targetDir, entry.pasta, entry.nome) : path.join(targetDir, item.name);
+    if (entry) fs.mkdirSync(path.dirname(targetFile), { recursive: true });
     const tmpFile = `${targetFile}.${process.pid}.tmp`;
     let sidecarsRemoved;
     try {
