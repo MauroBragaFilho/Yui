@@ -188,7 +188,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega na DM dele). "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h"); "texto" só o assunto.`,
+      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega só na DM dele no Discord). Use SÓ quando ele pedir lembrete ou aviso: compromisso, evento, agenda ou calendário é com google_agenda_criar. "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h"); "texto" só o assunto.`,
       props: { texto: { type: 'string', maxLength: 300, description: 'do que lembrar, curto' }, quando: { type: 'string', maxLength: 120, description: 'quando avisar' } }, required: ['texto', 'quando'],
       acao: 'reminders.own', legado: 'allow', escreve: true, repeteEscrita: true, disponivel: () => true,
       async executar({ texto, quando }) {
@@ -273,7 +273,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     },
     // ── escritas no Google (a MESMA ação google.write da DM: SEMPRE com confirmação do dono pelo "sim CÓDIGO") ──
     {
-      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`,
+      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`,
       props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 } }, required: ['titulo', 'inicio'],
       acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
