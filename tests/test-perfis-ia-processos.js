@@ -433,19 +433,27 @@ try {
     const privado = [PRIV];
     const onde = [];
     for (const p of allProcs) onde.push([`saída de ${p.label}`, p.out]);
-    const pular = (rel) => /(^|[\\/])(node_modules|src|persona|knowledge)([\\/]|$)/.test(rel) || /\.(db|db-wal|db-shm|owner)$/i.test(rel) || /^(entrada|canal|dms|perfis-ia)\.json/.test(path.basename(rel)) || /historico\.txt$/i.test(rel);
+    const pular = (rel) => /(^|[\\/])(node_modules|src|persona|knowledge)([\\/]|$)/.test(rel) || /\.(db|db-wal|db-shm|owner)$/i.test(rel) || /\.db\.\d+\.tmp$/i.test(rel) || /^(entrada|canal|dms|perfis-ia)\.json/.test(path.basename(rel)) || /historico\.txt$/i.test(rel);
     let arquivos = 0;
+    let sumiram = 0;
     const varre = (dir) => {
       for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
         const abs = path.join(dir, d.name);
         const rel = path.relative(T, abs);
         if (d.isDirectory()) { if (!pular(`${rel}/`)) varre(abs); continue; }
-        if (pular(rel) || fs.statSync(abs).size > 20 * 1024 * 1024) continue;
-        arquivos += 1;
-        onde.push([`arquivo ${rel}`, fs.readFileSync(abs, 'utf8')]);
+        if (pular(rel)) continue;
+        try {
+          if (fs.statSync(abs).size > 20 * 1024 * 1024) continue;
+          onde.push([`arquivo ${rel}`, fs.readFileSync(abs, 'utf8')]);
+          arquivos += 1;
+        } catch (err) {
+          if (err.code !== 'ENOENT') throw err;
+          sumiram += 1; // o temporário de uma gravação atômica virou o arquivo final entre o readdir e a leitura
+        }
       }
     };
-    varre(T);
+    // Se um arquivo sumiu no meio, varre tudo de novo: o conteúdo dele está no arquivo final e precisa ser conferido.
+    for (let i = 0; i < 5; i += 1) { sumiram = 0; varre(T); if (!sumiram) break; }
     assert.ok(arquivos >= 3, `deveria haver logs e arquivos de estado para conferir (${arquivos})`);
     // a auditoria do cérebro (o hash encadeado) e as DMs de alerta
     onde.push(['as DMs de alerta (Discord falso)', readDms().map((x) => x.text).join('\n')]);

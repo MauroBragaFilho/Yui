@@ -245,6 +245,8 @@ try {
     const mem = await readDbRows('memory-personal', `SELECT user_id, content, expires_at FROM memories WHERE user_id = '${OWNER}'`);
     assert.deepEqual(mem.map((r) => r.content), ['O nome do usuário é Braga Teste.']);
     assert.equal(mem[0].expires_at, null, 'a memória do Braga é permanente');
+    // O commit do último turno sai depois da entrega da resposta: espera a troca inteira (fala + resposta) chegar ao disco antes de contar.
+    await waitUntil(async () => (await contextTurns('memory-context-personal')).length >= 6, 10_000, 'as três trocas do Braga gravadas no contexto');
     const personal = await contextTurns('memory-context-personal');
     assert.deepEqual(personal.filter((r) => r.role === 'user').map((r) => r.content.match(/tok-A\d/)[0]), ['tok-A1', 'tok-A2', 'tok-A3']);
     assert.equal(personal.length, 6, 'três trocas inteiras (fala + resposta)');

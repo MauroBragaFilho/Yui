@@ -340,6 +340,7 @@ await test('sair: o aparelho se revoga (o token cai na hora) e continua na lista
 await test('aparelhos pela API: o dono lista e revoga; membro, sem token e token de aparelho não', async () => {
   const x = await abrir();
   const a = await x.parear('Desktop A');
+  T += 1000; // a lista sai pela data de criação: no mesmo instante a ordem dependeria do id sorteado
   const b = await x.parear('Desktop B');
   const lista = await x.http('GET', '/v1/desktop/aparelhos', { token: DONO });
   assert.equal(lista.status, 200);

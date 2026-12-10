@@ -431,7 +431,8 @@ try {
     const doDiscord = audit.filter((e) => JSON.stringify(e).includes('"via":"discord"'));
     assert.ok(doDiscord.some((e) => e.event === 'admin.config.set' && JSON.stringify(e).includes('REQUIRE_TOS')));
     assert.ok(doDiscord.some((e) => e.event === 'admin.config.remove'));
-    for (const e of doDiscord) assert.ok(!/"valor"|"value"|0\.8|"777"/.test(JSON.stringify(e)), 'a auditoria nunca leva o valor');
+    // sem o horário do registro: "...:20.812Z" contém "0.8" e não é valor de ajuste nenhum
+    for (const e of doDiscord) assert.ok(!/"valor"|"value"|0\.8|"777"/.test(JSON.stringify({ ...e, ts: undefined })), 'a auditoria nunca leva o valor');
   });
 
   await test('/yui-criador modelo e o formulário "Modelos & Pensamento" do painel master gravam no MESMO cofre e mostram o relido; fora da faixa é recusado sem cortar', async () => {
