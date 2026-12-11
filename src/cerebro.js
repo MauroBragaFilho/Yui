@@ -14,12 +14,14 @@
 // Este arquivo e src/cerebro/ NÃO podem alcançar o Discord, nem por import dinâmico (tests/test-core-import-graph.js).
 import './utils/netDefaultsBoot.js'; // prazo padrão de rede (fetch e axios): precisa vir antes de tudo
 import './core/painelConfigBoot.js'; // valores salvos no painel (secrets/painel-config.json) por cima do .env, antes de a configuração ser lida
+import path from 'node:path';
 import { config } from './config/index.js';
 import { logger } from './utils/logger.js';
 import { appComandosLigado } from './handlers/listAssistant.js';
 import { closeAllDatabases, databaseOwnerStats, databaseStats } from './database/db.js';
 import { iniciarPodaDoHistorico } from './core/historico.js';
 import { initMemory } from './core/memory/store.js';
+import { initInteractionStats } from './core/interactionStats.js';
 import { isMemoryEnabled } from './core/discordAdapter.js';
 import * as ai from './core/ai/manager.js';
 import { applyAiSettings } from './core/aiSettings.js';
@@ -230,6 +232,7 @@ async function bootstrap() {
   // 2. Memória: o cérebro é o dono (pega a trava de dono antes de abrir; outro cérebro vivo na mesma pasta = recusa).
   await initMemory();
   iniciarPodaDoHistorico({ logger }); // registro de uso (historico.txt): YUI_HISTORICO_DIAS
+  initInteractionStats(path.join(config.database.dir, 'interaction-stats.json')); // o gráfico das últimas 24 h sobrevive ao reinício
   logger.info('[Cérebro] Memória aberta (dono: cérebro).');
   // Contexto por horas: os arquivos são do cérebro (a limpeza horária roda aqui). O bot separado só pede o apagar.
   if (contextEnabled() || contextFilesExist()) {

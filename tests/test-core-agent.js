@@ -70,6 +70,7 @@ await test('validateArgs: tipos, obrigatórios, enum, tamanho e argumentos extra
   const t = tools.getTool('test.echo');
   assert.deepEqual(tools.validateArgs(t, { text: ' oi ' }), { text: 'oi' });
   assert.throws(() => tools.validateArgs(t, {}), /obrigatório/);
+  assert.throws(() => tools.validateArgs(t, { text: '   ' }), /obrigatório/, 'só espaços é vazio');
   assert.throws(() => tools.validateArgs(t, { text: 'x'.repeat(21) }), /longo/);
   assert.throws(() => tools.validateArgs(t, { text: 'a', extra: 1 }), /desconhecido/);
   assert.throws(() => tools.validateArgs(tools.getTool('test.danger'), { mode: 'z' }), /um de/);

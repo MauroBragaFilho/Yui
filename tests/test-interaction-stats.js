@@ -39,6 +39,14 @@ assert.deepEqual(countProblems(null), { loginFail: 0, toolError: 0, toolDenied: 
 
 console.log('OK: interactionStats');
 
+// ── quem conta guarda: o cérebro sempre, e o bot só quando roda sozinho ──
+{
+  const fs = await import('node:fs');
+  const ler = (f) => fs.readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
+  assert.match(ler('cerebro.js'), /^ {2}initInteractionStats\(path\.join\(config\.database\.dir/m);
+  assert.match(ler('index.js'), /if \(!SEPARADO\) initInteractionStats\(/);
+}
+
 // ── persistência: reiniciar não zera a contagem ──
 {
   const fs = await import('node:fs');

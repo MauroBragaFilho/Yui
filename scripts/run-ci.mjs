@@ -338,7 +338,11 @@ for (const name of SUITES) {
     argv = [...bloqueio.argv, ...argv];
     envExtra = { NODE_ENV: 'test', ...bloqueio.env(name) };
   }
-  const r = spawnSync(programa, argv, { cwd: root, encoding: 'utf8', timeout: PRAZO_MS[name] ?? 180_000, env: { ...process.env, NO_COLOR: '1', ...envExtra } });
+  const rodar = () => spawnSync(programa, argv, { cwd: root, encoding: 'utf8', timeout: PRAZO_MS[name] ?? 180_000, env: { ...process.env, NO_COLOR: '1', ...envExtra } });
+  let r = rodar();
+  // Travou até o prazo (já aconteceu na máquina do GitHub com uma suíte de 0,2 s, depois do último teste): roda de novo UMA vez. Teste que falha não é repetido.
+  const travou = r.error?.code === 'ETIMEDOUT';
+  if (travou) { console.log(`⏳ ${name} passou do prazo; rodando de novo (uma vez)`); r = rodar(); }
   const tentativas = bloqueio ? bloqueio.lista() : [];
   const usosDasExcecoes = bloqueio ? bloqueio.resumo() : [];
   if (pastaBloqueio) { try { fs.rmSync(pastaBloqueio, { recursive: true, force: true, maxRetries: 3 }); } catch { /* sobra em %TEMP%: inofensiva */ } }
@@ -348,7 +352,7 @@ for (const name of SUITES) {
   // Qualquer tentativa de integração externa bloqueada derruba a suíte, mesmo que ela tenha passado (nenhum teste normal acessa algo de fora em silêncio)
   const passed = (r.status === 0 || libuvExit) && tentativas.length === 0;
   const aviso = tentativas.length ? `\n[bloqueio de integração externa] ${tentativas.length} tentativa(s) bloqueada(s) em ${name}:\n${tentativas.slice(0, 10).map((l) => JSON.stringify(l)).join('\n')}` : '';
-  const nota = [r.status !== 0 && libuvExit && tentativas.length === 0 ? 'aborto do libuv ao sair (tolerado)' : '', como.modo === 'envolvida' ? 'sob o bloqueio' : '', tentativas.length ? `${tentativas.length} tentativa(s) externa(s)` : ''].filter(Boolean).join('; ');
+  const nota = [r.status !== 0 && libuvExit && tentativas.length === 0 ? 'aborto do libuv ao sair (tolerado)' : '', como.modo === 'envolvida' ? 'sob o bloqueio' : '', travou ? 'travou e rodou de novo' : '', tentativas.length ? `${tentativas.length} tentativa(s) externa(s)` : ''].filter(Boolean).join('; ');
   results.push({ name, status: passed ? 'ok' : 'FALHOU', ms: Date.now() - t0, note: nota, modo: como.modo, usos: usosDasExcecoes, out: passed ? '' : `${out.split('\n').slice(-25).join('\n')}${aviso}` });
   console.log(`${passed ? '✔' : '✖'} ${name} (${((Date.now() - t0) / 1000).toFixed(1)}s)${nota ? ` — ${nota}` : ''}`);
 }

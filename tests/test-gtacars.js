@@ -395,6 +395,22 @@ console.log('\n11. SERVICE — updateVehicles (download, dedupe, guards):');
   const dedupe = await service.updateVehicles({ force: true });
   assert(dedupe.ok === true && dedupe.count === 2, 'ids duplicados colapsados (4 raw → 2 únicos)');
   assert(readCache().count === 2, 'cache escrito apenas com veículos únicos');
+  console.log('    Na subida do bot:');
+  {
+    let soltar; let terminou = false;
+    const demorada = () => new Promise((r) => { soltar = () => { terminou = true; r({ ok: true }); }; });
+    await service.atualizarNaSubida({ atualizar: demorada, temBase: () => true });
+    assert(terminou === false, 'com base em cache, a subida não espera a atualização');
+    soltar();
+    const espera = service.atualizarNaSubida({ atualizar: demorada, temBase: () => false });
+    await new Promise((r) => setTimeout(r, 5));
+    soltar(); await espera;
+    assert(terminou === true, 'sem base nenhuma, espera terminar');
+    const avisos = [];
+    await service.atualizarNaSubida({ atualizar: async () => { throw new Error('caiu'); }, temBase: () => false, aviso: (m) => avisos.push(m) });
+    await service.atualizarNaSubida({ atualizar: async () => ({ ok: false, reason: 'api-vazia' }), temBase: () => false, aviso: (m) => avisos.push(m) });
+    assert(avisos.length === 2 && /caiu/.test(avisos[0]) && /api-vazia/.test(avisos[1]), 'falha vira aviso, nunca derruba a subida');
+  }
 console.log('\n12. RESTAURAÇÃO + PROBE DE REDE REAL (opcional):');
   // Restaura o cache real (se havia um) ou remove o arquivo de teste.
   try {

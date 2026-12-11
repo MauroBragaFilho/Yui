@@ -121,7 +121,7 @@ export async function preRotaDoApp({ ctx, message, histories }, {
 
   // Mesma ordem da DM: listas, lembretes, memória. Erro em algo que ESCREVE não cai na IA (ela poderia fingir que fez).
   try {
-    const listas = await routeLists({ text: message, userId }, { env, store: listStore });
+    const listas = await routeLists({ text: message, userId, privado: ctx?.memoryScope === 'personal' }, { env, store: listStore });
     if (listas.handled) return { kind: 'listas', reply: listas.text };
   } catch (err) {
     if (parseListRequest(message)) return falha('listas', err, FALHA_LISTAS);

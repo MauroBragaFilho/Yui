@@ -9,6 +9,8 @@
  * caracteres; a 1ª linha, 300) e regex sem aninhamento (sem backtracking caro).
  */
 import { ListError, LIST_LIMITS, cleanText, formatList } from './listStore.js';
+import { isOwnerId } from '../core/permissions.js';
+import { ehListaDeTarefas } from '../integrations/google/pedidoDeTarefa.js';
 
 const MAX_TEXT = 4000;
 const MAX_HEAD = 300;
@@ -200,9 +202,14 @@ export function appComandosLigado(env = process.env) {
  * (researched: true = a troca NÃO vai ao contexto/histórico: o conteúdo da lista é dado pessoal).
  * Caso contrário { handled: false }. YUI_LISTS_ENABLED=false desliga. Exige userId (lista é por pessoa).
  */
-export async function routeLists({ text, userId } = {}, { store: injected = null, env = process.env } = {}) {
+export async function routeLists({ text, userId, privado = false } = {}, { store: injected = null, env = process.env, isOwner = isOwnerId } = {}) {
   if (!listasLigadas(env)) return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
+  // "a lista de tarefas" do dono é a do Google (a mesma de "minhas tarefas"): criar e mostrar seguem para a porta do Google, e não para uma lista local com esse nome.
+  if (privado === true && String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo' && isOwner(String(userId))) {
+    const req = parseListRequest(text);
+    if (req && (req.action === 'add' || req.action === 'show') && ehListaDeTarefas(req.listName)) return { handled: false };
+  }
   if (listsRemote && !injected && (listasNoCerebro || appComandosLigado(env))) {
     if (!parseListRequest(text)) return { handled: false };
     try {
