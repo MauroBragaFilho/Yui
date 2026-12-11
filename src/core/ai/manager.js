@@ -17,6 +17,9 @@ import { tentarPerfil } from './rotaPerfil.js';
 import { buscarConhecimento, tirarCodigos } from '../../utils/knowledgeBase.js';
 import { contextoDeVeiculoParaConversa } from '../../services/gta/vehicles/contextoDeVeiculos.js';
 import { localPrivadaLigada, chamarLocalPrivada, ErroRotaLocalFechada } from './localPrivada.js';
+// Resposta cortada pelo limite de tokens: pede a continuação e emenda, ou avisa.
+import { completarResposta, isTruncatedFinish, mensagensDaContinuacao } from './respostaCortada.js';
+import { removeThinkBlocks } from './limpezaResposta.js';
 export { verificarRotaPrivada, estadoDosPerfis, estadoDaRotaPrivada, ErroDePerfil } from './rotaPerfil.js';
 
 /**
@@ -34,6 +37,9 @@ export { verificarRotaPrivada, estadoDosPerfis, estadoDaRotaPrivada, ErroDePerfi
  *   }
  * `sensitive: true` (opcional) = nunca provedor anônimo, mesmo sem memória pessoal no ctx; `isolated: true` (opcional) = chamada
  * sem histórico nem memória (a síntese da pesquisa do Core, ver isolatedChat). Backend que não os conhece os ignora.
+ *
+ * `continuar` (opcional) = resposta cortada pelo limite de tokens pede a continuação (respostaCortada.js). Na conversa (`chat()`) o padrão é sim, com aviso à
+ * pessoa se ainda faltar o fim; na chamada isolada (`isolatedChat()`) o padrão é não, e nunca há aviso (o texto vai para o código). Quem só chama não passa nada.
  *
  * Perfis de IA (etapa 9, perfis.js e rotaPerfil.js): `chat()` e `isolatedChat()` aceitam `perfil` (o nome de um perfil ou { nome, ponto }), escolhido pelo
  * CÉREBRO. Com o perfil configurado a chamada vai ao OmniRoute com o `modelo` do perfil (a Yui não tem um segundo roteador). Perfil não privado que falha
@@ -130,7 +136,10 @@ function montarLogBackend(backendName, meta, ms, extra = '') {
   return `${base} ${ms}ms${extraSuffix}`;
 }
 
-export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null }) {
+/** O fim da linha de log quando a resposta veio cortada pelo limite de tokens (só números; nada quando ela veio inteira). */
+const corteNoLog = (r) => (r?.cortada === true ? ` cortada=sim continuacoes=${Number(r.continuacoes) || 0} final=${r.incompleta === true ? 'incompleta' : 'completa'}` : '');
+
+export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = true }) {
   const backend = activeBackendFor(ctx);
 
   // Personalidade decidida pelo backend a partir do contexto (papel + canal).
@@ -145,16 +154,16 @@ export async function chat({ prompt, system = '', history = [], ctx, memoryBlock
     return local;
   }
   if (perfil) {
-    const via = await viaPerfil({ perfil, persona, history, memoryBlock, prompt, ctx, sensitive, deadlineAt });
+    const via = await viaPerfil({ perfil, persona, history, memoryBlock, prompt, ctx, sensitive, deadlineAt, continuar });
     if (via) {
-      logger.info(`[AI] perfil=${via.nome} combo=${via.combo} ${Date.now() - started}ms`);
+      logger.info(`[AI] perfil=${via.nome} combo=${via.combo} ${Date.now() - started}ms${corteNoLog(via)}`);
       recordInteraction();
       return via.texto;
     }
   }
   const meta = {};
-  const text = await backend.chat({ prompt, system: persona, history, ctx, memoryBlock, ...(deadlineAt ? { deadlineAt } : {}), ...(sensitive === true ? { sensitive: true } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(backend.name === 'gateway' ? { meta } : {}) });
-  logger.info(montarLogBackend(backend.name, meta, Date.now() - started));
+  const text = await backend.chat({ prompt, system: persona, history, ctx, memoryBlock, ...(deadlineAt ? { deadlineAt } : {}), ...(sensitive === true ? { sensitive: true } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === false ? { continuar: false } : {}), ...(backend.name === 'gateway' ? { meta } : {}) });
+  logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started)}${corteNoLog(meta)}`);
   recordInteraction();
   return text;
 }
@@ -215,7 +224,7 @@ function activeBackendFor(ctx) {
  * (pergunta + evidência cercada como dado não confiável) e o `system`. `sensitive: true` = nunca provedor anônimo. Não conta no gráfico
  * de interações (quem conta é a resposta entregue do turno, como na síntese do bot). AI_PRIVATE_LOCAL_ONLY vale como no chat().
  */
-export async function isolatedChat({ prompt, system = '', ctx = null, sensitive = false, deadlineAt = null, tokensPorProvedor = false, perfil = null, localPrivada = null } = {}) {
+export async function isolatedChat({ prompt, system = '', ctx = null, sensitive = false, deadlineAt = null, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = false } = {}) {
   const backend = activeBackendFor(ctx);
   const started = Date.now();
   const local = await tentarRotaLocalPrivada({ backend, sensitive, ctx, localPrivada, persona: system || buildPersonaPrompt(ctx), memoryBlock: '', history: [], prompt, deadlineAt });
@@ -224,18 +233,18 @@ export async function isolatedChat({ prompt, system = '', ctx = null, sensitive 
     return local;
   }
   if (perfil) {
-    const via = await viaPerfil({ perfil, persona: system || buildPersonaPrompt(ctx), history: [], memoryBlock: '', prompt, ctx, sensitive, deadlineAt });
+    const via = await viaPerfil({ perfil, persona: system || buildPersonaPrompt(ctx), history: [], memoryBlock: '', prompt, ctx, sensitive, deadlineAt, continuar, aviso: false });
     if (via) {
-      logger.info(`[AI] perfil=${via.nome} combo=${via.combo} ${Date.now() - started}ms (sem histórico nem memória)`);
+      logger.info(`[AI] perfil=${via.nome} combo=${via.combo} ${Date.now() - started}ms (sem histórico nem memória)${corteNoLog(via)}`);
       return via.texto;
     }
   }
   const meta = {};
   const text = await backend.chat({
     prompt, system: system || buildPersonaPrompt(ctx), history: [], ctx, memoryBlock: '',
-    sensitive: sensitive === true, isolated: true, ...(deadlineAt ? { deadlineAt } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(backend.name === 'gateway' ? { meta } : {}),
+    sensitive: sensitive === true, isolated: true, ...(deadlineAt ? { deadlineAt } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === true ? { continuar: true } : {}), ...(backend.name === 'gateway' ? { meta } : {}),
   });
-  logger.info(montarLogBackend(backend.name, meta, Date.now() - started, '(sem histórico nem memória)'));
+  logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started, '(sem histórico nem memória)')}${corteNoLog(meta)}`);
   return text;
 }
 
@@ -262,7 +271,7 @@ export async function chamarSoPeloPerfil({ perfil, system = '', prompt, deadline
   }
 }
 
-async function viaPerfil({ perfil, persona, history, memoryBlock, prompt, ctx, sensitive, deadlineAt }) {
+async function viaPerfil({ perfil, persona, history, memoryBlock, prompt, ctx, sensitive, deadlineAt, continuar = true, aviso = true }) {
   const privada = sensitive === true || ctx?.memoryScope === 'personal';
   const somenteLocal = String(process.env.AI_PRIVATE_LOCAL_ONLY || 'false').toLowerCase() === 'true' && ctx?.memoryScope === 'personal';
   const messages = [
@@ -271,7 +280,20 @@ async function viaPerfil({ perfil, persona, history, memoryBlock, prompt, ctx, s
     { role: 'user', content: prompt },
   ];
   const r = await tentarPerfil({ perfil, privada, messages, deadlineAt, somenteLocal });
-  return r.via === 'perfil' ? { texto: r.texto, nome: r.nome, combo: r.combo } : null;
+  if (r.via !== 'perfil') return null;
+  const base = { texto: r.texto, nome: r.nome, combo: r.combo };
+  if (r.cortada !== true) return base;
+  if (!continuar) return { ...base, cortada: true, continuacoes: 0, incompleta: true };
+  // A continuação vai pelo MESMO perfil, com a mesma regra de privacidade; se ele não atender, fica a parte que já existe.
+  const fim = await completarResposta({
+    texto: r.texto, cortada: true, aviso, deadlineAt, limpar: removeThinkBlocks,
+    pedir: async (parcial, restanteMs) => {
+      const mais = await tentarPerfil({ perfil, privada, messages: mensagensDaContinuacao(messages, parcial), deadlineAt: Date.now() + restanteMs, somenteLocal });
+      if (mais.via !== 'perfil') throw new Error('o perfil não atendeu a continuação');
+      return { texto: mais.texto, cortada: mais.cortada === true };
+    },
+  });
+  return { ...base, texto: fim.texto, cortada: true, continuacoes: fim.continuacoes, incompleta: fim.cortada };
 }
 
 // ───────────────────────── Pesquisa na web (entradas FORA da fila: app/API, /yui e +yui) ─────────────────────────
@@ -662,7 +684,7 @@ function registerOpenAiCompatible() {
   registerBackend({
     name: 'openai-compatible',
     local: String(process.env.AI_BASE_LOCAL || 'false').toLowerCase() === 'true',
-    async chat({ prompt, system, history, memoryBlock, tokensPorProvedor }) {
+    async chat({ prompt, system, history, memoryBlock, tokensPorProvedor, deadlineAt, isolated, continuar = isolated !== true }) {
       const { porProvedor } = lerPedidoDeLimite(tokensPorProvedor);
       const persona = system || process.env.AI_SYSTEM_PROMPT ||
         'Você é a Yui, prestativa, direta e simpática. Não se apresente como assistente, IA ou bot. Responda em português do Brasil.';
@@ -673,20 +695,29 @@ function registerOpenAiCompatible() {
       ];
       const headers = { 'Content-Type': 'application/json' };
       if (process.env.AI_API_KEY) headers.Authorization = `Bearer ${process.env.AI_API_KEY}`;
-      const { data } = await axios.post(
+      const pedir = async (mensagens, timeout = 90_000) => (await axios.post(
         endpoint,
         {
           model: process.env.AI_MODEL || undefined,
-          messages,
+          messages: mensagens,
           // O cérebro (tokensPorProvedor) usa o limite deste backend com o teto global; o app, o AI_MAX_TOKENS abaixo do teto global
           // (core/ai/limitesTokens.js: os limites unificados; com os padrões, os mesmos 1500 de sempre).
           max_tokens: porProvedor ? limiteOpenAiCompativel(process.env) : limiteAppOpenAiCompativel(process.env),
         },
-        { headers, timeout: 90_000 }
-      );
-      const text = data?.choices?.[0]?.message?.content;
+        { headers, timeout }
+      )).data?.choices?.[0];
+      const primeira = await pedir(messages);
+      const text = primeira?.message?.content;
       if (!text || !String(text).trim()) throw new Error('Resposta vazia do backend openai-compatible');
-      return String(text).trim();
+      if (!continuar || !isTruncatedFinish(primeira.finish_reason)) return String(text).trim();
+      const fim = await completarResposta({
+        texto: text, cortada: true, aviso: isolated !== true, deadlineAt, limpar: removeThinkBlocks,
+        pedir: async (parcial, restanteMs) => {
+          const mais = await pedir(mensagensDaContinuacao(messages, parcial), restanteMs);
+          return { texto: mais?.message?.content ?? '', cortada: isTruncatedFinish(mais?.finish_reason) };
+        },
+      });
+      return fim.texto;
     },
   });
 }
@@ -699,7 +730,7 @@ function registerGateway() {
   registerBackend({
     name: 'gateway',
     local: false,
-    async chat({ prompt, system, history, ctx, memoryBlock, sensitive, tokensPorProvedor, meta }) {
+    async chat({ prompt, system, history, ctx, memoryBlock, sensitive, tokensPorProvedor, meta, deadlineAt, isolated, continuar = isolated !== true }) {
       const { getGateway } = await import('../../gateway/index.js');
       // O cérebro (tokensPorProvedor, etapa 6): cada provedor recebe o limite DELE (a configuração do canal do Discord, com o ajuste do
       // painel; a capacidade; o teto global). O app (sem o pedido): o AI_MAX_TOKENS, cortado pela capacidade de cada provedor e pelo teto
@@ -707,15 +738,17 @@ function registerGateway() {
       const { porProvedor, canal } = lerPedidoDeLimite(tokensPorProvedor);
       const persona = system || process.env.AI_SYSTEM_PROMPT ||
         'Você é a Yui, prestativa, direta e simpática. Não se apresente como assistente, IA ou bot. Responda em português do Brasil.';
-      const result = await getGateway().chat({
+      const messages = [
+        { role: 'system', content: persona + (memoryBlock || '') },
+        ...history.map((m) => ({ role: m.role, content: m.content })),
+        { role: 'user', content: prompt },
+      ];
+      const pedir = (mensagens, extra = {}) => getGateway().chat({
         model: process.env.AI_MODEL || 'auto',
-        messages: [
-          { role: 'system', content: persona + (memoryBlock || '') },
-          ...history.map((m) => ({ role: m.role, content: m.content })),
-          { role: 'user', content: prompt },
-        ],
+        messages: mensagens,
         max_tokens: porProvedor ? tetoGlobal(process.env) : Math.min(aiMaxTokens(process.env), tetoGlobal(process.env)),
-      }, { sensitive: sensitive === true || ctx?.memoryScope === 'personal', maxTokensFor: porProvedor ? limitePorProvedor(process.env, { canal }) : limitePorProvedorNoApp(process.env) });
+      }, { sensitive: sensitive === true || ctx?.memoryScope === 'personal', maxTokensFor: porProvedor ? limitePorProvedor(process.env, { canal }) : limitePorProvedorNoApp(process.env), ...extra });
+      const result = await pedir(messages);
       if (meta && typeof meta === 'object') {
         const via = result?.x_gateway;
         meta.provider = via?.provider ?? null;
@@ -725,7 +758,20 @@ function registerGateway() {
       }
       const text = result?.choices?.[0]?.message?.content;
       if (!text || !String(text).trim()) throw new Error('Resposta vazia do gateway');
-      return String(text).trim();
+      if (!isTruncatedFinish(result.choices[0].finish_reason)) return String(text).trim();
+      const anotar = (continuacoes, incompleta) => { if (meta && typeof meta === 'object') Object.assign(meta, { cortada: true, continuacoes, incompleta }); };
+      if (!continuar) { anotar(0, true); return String(text).trim(); }
+      // A continuação repete o pedido (mesmo modelo, mesma privacidade, mesmos limites): em geral cai no mesmo provedor; se ele estiver fora, outro continua.
+      const fim = await completarResposta({
+        texto: text, cortada: true, aviso: isolated !== true, deadlineAt, limpar: removeThinkBlocks,
+        pedir: async (parcial, restanteMs) => {
+          const mais = await pedir(mensagensDaContinuacao(messages, parcial), { deadlineMs: restanteMs });
+          const escolha = mais?.choices?.[0];
+          return { texto: escolha?.message?.content ?? '', cortada: isTruncatedFinish(escolha?.finish_reason) };
+        },
+      });
+      anotar(fim.continuacoes, fim.cortada);
+      return fim.texto;
     },
   });
 }

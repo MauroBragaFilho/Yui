@@ -318,6 +318,13 @@ try {
       manager.initAiManager();
     }
   });
+  await test('resposta cortada: na conversa por texto a chamada é a de sempre; na voz o cérebro pede para NÃO continuar (o aviso escrito seria lido em voz alta)', async () => {
+    const { chat, ai } = brains();
+    await chat.turn({ ...facts({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi' }), step: 1, prompt: 'user: "oi"', options: { main: true } }, META);
+    assert.equal('continuar' in ai.calls.at(-1), false);
+    await chat.turn({ ...facts({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi de novo' }), step: 1, prompt: 'user: "oi de novo"', options: { main: true, voicePersona: true } }, META);
+    assert.equal(ai.calls.at(-1).continuar, false);
+  });
   await test('o cérebro pede o limite por provedor em TODA chamada à IA (conversa, síntese da pesquisa, otimizador da busca)', async () => {
     const { chat, research, ai } = brains();
     await chat.turn({ ...facts({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi' }), step: 1, prompt: 'user: "oi"', options: { main: true } }, META);

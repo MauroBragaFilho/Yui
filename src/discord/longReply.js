@@ -81,11 +81,11 @@ const PAIR_MAX_SPAN = 800;
 
 /** Texto de reserva quando a resposta é só espaço e não há arquivo, embed nem botão: o Discord recusa mensagem vazia. */
 export const EMPTY_REPLY_TEXT = '⚠️ Não consegui montar uma resposta agora. Tente de novo.';
-export const TRUNCATION_NOTICE = '(resposta cortada pelo limite do modelo; peça para continuar)';
 export const PROMISE_NOTICE = '(Não guardei nada nem consigo avisar depois.)';
-export const CONTINUE_INSTRUCTION = 'Continue exatamente de onde parou, sem repetir nada do que já escreveu e sem introdução. Se a última palavra ficou incompleta, recomece por ela. Termine a resposta.';
-export const MAX_CONTINUATIONS = 2;
-export const MAX_CONTINUED_CHARS = 8000;
+// A continuação da resposta cortada mora em core/ai/respostaCortada.js (o AI Manager usa as mesmas peças); daqui só são reexportadas.
+export {
+    TRUNCATION_NOTICE, CONTINUE_INSTRUCTION, MAX_CONTINUATIONS, MAX_CONTINUED_CHARS, isTruncatedFinish, looksLikeToolJson, mergeContinuation,
+} from '../core/ai/respostaCortada.js';
 
 const NOOP_LOGGER = Object.freeze({ info() {}, warn() {}, error() {}, debug() {} });
 
@@ -1374,17 +1374,6 @@ export function createUnifiedReply({
 // Resposta cortada por limite de tokens: continuação
 // ---------------------------------------------------------------------------------------------
 
-/** finish_reason de "acabou o orçamento de saída" (OpenAI: length; Gemini nativo: MAX_TOKENS). */
-export function isTruncatedFinish(reason) {
-    return /^(length|max_tokens|max_output_tokens)$/i.test(String(reason ?? '').trim());
-}
-
-/** O rascunho parece uma chamada de ferramenta em JSON? Então não se continua (não é texto para o usuário). */
-export function looksLikeToolJson(text) {
-    const t = String(text ?? '').trim();
-    return t.startsWith('{') || /"tool"\s*:/.test(t) || /^tool_code/i.test(t);
-}
-
 /** Decodifica o miolo de uma string JSON que pode ter sido cortada no meio (escape incompleto, par substituto solto). */
 function decodeJsonStringPartial(raw) {
     const s = String(raw ?? '').replace(/\\u[0-9a-fA-F]{0,3}$/, ''); // \uXXXX cortado
@@ -1423,27 +1412,6 @@ export function recoverReplyContent(argumentsText) {
     const m = /"content"\s*:\s*"((?:[^"\\]|\\[\s\S])*)("?)/.exec(raw);
     if (!m) return { content: '', parsed: false, complete: false };
     return { content: decodeJsonStringPartial(m[1]), parsed: false, complete: m[2] === '"' };
-}
-
-/**
- * Junta o rascunho com a continuação, tirando a sobreposição da emenda (até 80 caracteres que o modelo repetiu).
- */
-export function mergeContinuation(draft, continuation) {
-    const a = String(draft ?? '').replace(/\s+$/, '');
-    let b = String(continuation ?? '').replace(/^\s+/, '');
-    if (!b) return a;
-    if (!a) return b;
-    const maxK = Math.min(80, a.length, b.length);
-    for (let k = maxK; k >= 5; k--) {
-        const piece = b.slice(0, k);
-        const at = a.length - k;
-        if (a.endsWith(piece) && (at === 0 || !/[\p{L}\p{N}]/u.test(a[at - 1]) || !/[\p{L}\p{N}]/u.test(piece[0]))) {
-            return a + b.slice(k);
-        }
-    }
-    if (/^[,.;:!?)\]}]/.test(b)) return a + b;
-    if (/^(?:\d{1,3}[.)]|[-*•#>])\s/.test(b)) return `${a}\n${b}`;
-    return `${a} ${b}`;
 }
 
 // ---------------------------------------------------------------------------------------------

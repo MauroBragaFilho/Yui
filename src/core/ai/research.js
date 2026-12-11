@@ -152,6 +152,7 @@ export function createCoreResearch(io = {}) {
             ctx: { userId: userId ?? null, platform: 'api', memoryScope: 'public' },
             sensitive: o?.sensitive === true,
             deadlineAt: o?.deadlineAt ?? null,
+            continuar: true, // a síntese cortada pelo limite de tokens pede o resto
           }),
           forbiddenKeywords: keywords,
           isBlacklisted,
