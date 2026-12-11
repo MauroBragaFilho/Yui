@@ -18,6 +18,8 @@ import { getPolicyEngine, originFor } from '../core/security/policyEngine.js';
 import { forgetUserContext, forgetGuildContext } from '../core/context/contextStore.js';
 import { routeReminders, getReminderStore, scopedReminderStore } from '../reminders/assistant.js';
 import { descartarContinuidade } from '../core/continuidade.js';
+import { ORIGENS, CLASSES, TIPOS_V2 } from '../core/memory/v2/politica.js';
+import { assuntoNormalizado } from '../core/memory/v2/marcar.js';
 import { routeLists } from '../handlers/listAssistant.js';
 import { researchSlots, RESEARCH_BUSY_REPLY } from '../core/ai/manager.js';
 import { ChannelError } from '../core/channel/protocol.js';
@@ -34,6 +36,16 @@ const clampInt = (value, min, max, fallback) => {
   const n = Number(value);
   return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
+/** Origem, classe, assunto, pedido explícito e tipo v2 que o bot mandou: só o que existe, já validado (valor fora da lista recusa o pedido). */
+function marcaDaMemoria(p) {
+  const out = {};
+  if (p?.origem !== undefined && p.origem !== null) { if (!ORIGENS.includes(p.origem)) throw bad('Origem inválida.'); out.origem = p.origem; }
+  if (p?.classe !== undefined && p.classe !== null) { if (!CLASSES.includes(p.classe)) throw bad('Classe inválida.'); out.classe = p.classe; }
+  if (p?.assunto !== undefined && p.assunto !== null) { if (typeof p.assunto !== 'string') throw bad('Assunto inválido.'); out.assunto = assuntoNormalizado(p.assunto); }
+  if (p?.tipoV2 !== undefined && p.tipoV2 !== null) { if (!TIPOS_V2.includes(p.tipoV2)) throw bad('Tipo inválido.'); out.tipoV2 = p.tipoV2; }
+  if (p?.pedidoExplicito !== undefined && p.pedidoExplicito !== null) { if (typeof p.pedidoExplicito !== 'boolean') throw bad('Pedido explícito inválido.'); out.pedidoExplicito = p.pedidoExplicito; }
+  return out;
+}
 const optionalId = (value, label) => {
   if (value === null || value === undefined || value === '') return null;
   const id = String(value);
@@ -111,7 +123,7 @@ export function registerCerebroMethods(server, deps = {}) {
     const ctx = contextFromWire(p?.ctx, meta);
     gateAction(engine, 'memory.write_own', ctx, meta);
     const tags = Array.isArray(p?.tags) ? p.tags.slice(0, 20).map((t) => String(t).slice(0, 60)) : [];
-    return store.remember(ctx, { type: String(p?.type ?? 'fact'), content: String(p?.content ?? ''), tags, source: String(p?.source ?? '').slice(0, 100), importance: clampInt(p?.importance, 1, 5, 1) });
+    return store.remember(ctx, { type: String(p?.type ?? 'fact'), content: String(p?.content ?? ''), tags, source: String(p?.source ?? '').slice(0, 100), importance: clampInt(p?.importance, 1, 5, 1), ...marcaDaMemoria(p) });
   });
   handle('memory.forget', async (p, meta) => {
     const ctx = contextFromWire(p?.ctx, meta);

@@ -78,8 +78,13 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
 
 export function remember(ctx, item = {}) {
   if (!remote) return store.remember(ctx, item);
-  const { type = 'fact', content, tags = [], source = '', importance = 1 } = item;
-  return ask('memory.remember', { ctx: wireContext(ctx), type, content: String(content ?? ''), tags: [].concat(tags).map(String), source: String(source ?? ''), importance }, { effect: true });
+  const { type = 'fact', content, tags = [], source = '', importance = 1, origem, classe, assunto, pedidoExplicito, tipoV2 } = item;
+  // Fase 2: origem, classe, assunto, pedido explícito e tipo v2 vão pelo canal só quando existem (o cérebro valida de novo)
+  const marca = {
+    ...(origem ? { origem: String(origem) } : {}), ...(classe ? { classe: String(classe) } : {}), ...(assunto ? { assunto: String(assunto) } : {}),
+    ...(pedidoExplicito === true ? { pedidoExplicito: true } : {}), ...(tipoV2 ? { tipoV2: String(tipoV2) } : {}),
+  };
+  return ask('memory.remember', { ctx: wireContext(ctx), type, content: String(content ?? ''), tags: [].concat(tags).map(String), source: String(source ?? ''), importance, ...marca }, { effect: true });
 }
 
 export function forget(ctx, id) {

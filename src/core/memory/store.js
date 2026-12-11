@@ -8,7 +8,8 @@ import path from 'node:path';
 import { config } from '../../config/index.js';
 import { logger } from '../../utils/logger.js';
 import { migrarMemoriaV2 } from './v2/migracao.js';
-import { memoriaV2Ligada } from './v2/politica.js';
+import { memoriaV2Ligada, politicaDeGravacao, ORIGENS } from './v2/politica.js';
+import { aplicarMarca, assuntoNormalizado } from './v2/marcar.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DB_PERSONAL = 'memory-personal';
@@ -121,14 +122,37 @@ export function touchUser(ctx, { minIntervalMs = 0, onlyExisting = false } = {})
   db.prepare('UPDATE memories SET expires_at = ? WHERE user_id = ?').run(expiryFrom(ctx, now), ctx.userId);
 }
 
-export function remember(ctx, { type = 'fact', content, tags = [], source = '', importance = 1 }) {
+/**
+ * Grava (ou renova) uma lembrança. Opcionais da Fase 2 (só valem com YUI_MEMORIA_V2=ativo e as colunas da migração):
+ *  - origem: de onde veio ('dono_disse', 'ferramenta', 'observado', 'web', 'inferido'); sem origem vale 'observado' (o mais conservador);
+ *  - classe, assunto, tipoV2, pedidoExplicito: como no `lembrarV2`; o `type` do chamador nunca muda;
+ *  - semMarca: o chamador (o `lembrarV2`) já marca a linha sozinho.
+ * Com a v2 ligada a gravação passa pela política: se ela recusar (credencial, ou dado sensível sem pedido explícito) nada é gravado e a
+ * resposta é `{ changes: 0, recusado: motivo }`, sem lançar. Com a v2 desligada, nada disso existe e o comportamento é o de sempre.
+ */
+export function remember(ctx, { type = 'fact', content, tags = [], source = '', importance = 1, origem = null, classe = null, assunto = null, pedidoExplicito = false, tipoV2 = null, semMarca = false } = {}) {
   const text = String(content ?? '').trim();
   if (!text) throw new Error('Conteúdo da memória vazio.');
   if (!VALID_TYPES.has(type)) throw new Error(`Tipo de memória inválido: ${type}`);
 
   const { db, personal } = dbFor(ctx);
+  let marca = null;
+  if (!semMarca && memoriaV2Ligada() && temColunaEstado(db)) {
+    const de = ORIGENS.includes(origem) ? origem : 'observado';
+    const politica = politicaDeGravacao({ texto: text, origem: de, classe: classe ?? (type === 'preference' ? 'preferencia' : null), tipo: tipoV2, pedidoExplicito: pedidoExplicito === true });
+    if (!politica.grava) {
+      audit('memory.v2.recusa', ctx, { motivo: politica.motivo });
+      return { changes: 0, recusado: politica.motivo };
+    }
+    marca = { politica, origem: de, assunto: assuntoNormalizado(assunto) };
+  }
+  return marca ? db.transaction(() => gravar(ctx, db, personal, { type, text, tags, source, importance, marca }))() : gravar(ctx, db, personal, { type, text, tags, source, importance, marca });
+}
+
+function gravar(ctx, db, personal, { type, text, tags, source, importance, marca }) {
   const now = Date.now();
   const expiresAt = personal ? null : expiryFrom(ctx, now);
+  const marcar = (id) => aplicarMarca(db, { id, userId: ctx.userId, politica: marca.politica, origem: marca.origem, texto: text, type, assunto: marca.assunto, now });
 
   // Idempotente: o mesmo texto do mesmo usuário não vira outra linha, só renova.
   // A comparação é feita em JS (normalizada): o lower() do SQLite não trata maiúsculas acentuadas.
@@ -141,7 +165,11 @@ export function remember(ctx, { type = 'fact', content, tags = [], source = '', 
       .run(now, expiresAt, Math.max(existing.importance, Math.min(5, Math.max(1, importance | 0))), existing.id);
     if (!personal) touchUser(ctx);
     audit('memory.write', ctx, { scope: ctx.memoryScope, type, deduplicated: true });
-    return { changes: 1, deduplicated: true };
+    if (!marca) return { changes: 1, deduplicated: true };
+    // A linha antiga sem origem ganha a marca agora; uma linha arquivada que o dono volta a afirmar volta a valer.
+    const linha = db.prepare('SELECT origem, estado FROM memories WHERE id = ?').get(existing.id);
+    const conflito = !linha?.origem || (linha.estado === 'arquivado' && marca.origem === 'dono_disse') ? marcar(existing.id) : null;
+    return { changes: 1, deduplicated: true, id: existing.id, conflito };
   }
 
   const result = db.prepare(
@@ -152,8 +180,10 @@ export function remember(ctx, { type = 'fact', content, tags = [], source = '', 
     String(source).slice(0, 100), Math.min(5, Math.max(1, importance | 0)), now, now, expiresAt
   );
   if (!personal) touchUser(ctx);
-  audit('memory.write', ctx, { scope: ctx.memoryScope, type });
-  return result;
+  audit('memory.write', ctx, { scope: ctx.memoryScope, type, ...(marca ? { origem: marca.origem } : {}) });
+  if (!marca) return result;
+  const id = db.prepare('SELECT id FROM memories WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(ctx.userId).id;
+  return { ...result, id, conflito: marcar(id) };
 }
 
 /**

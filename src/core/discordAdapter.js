@@ -101,7 +101,7 @@ function memoryBlockText(ctx, found) {
 const CAPTURE_RULES = [
   { re: /\bmeu nome (?:é|e)\s+([\p{L}][\p{L}' -]{1,40})/iu, type: 'fact', importance: 4, format: (m) => `O nome do usuário é ${m.trim()}.` },
   { re: /\beu\s+(?:gosto|amo|adoro|prefiro|odeio)\s+(.{3,200})/i, type: 'preference', importance: 2, format: (m, full) => full.trim() },
-  { re: /\b(?:lembra|lembre|guarda|guarde|anota|anote|memoriza|memorize)(?:r)?\s+(?:que|isso)?[:\s]+(.{4,300})/i, type: 'note', importance: 3 },
+  { re: /\b(?:lembra|lembre|guarda|guarde|anota|anote|memoriza|memorize)(?:r)?\s+(?:que|isso)?[:\s]+(.{4,300})/i, type: 'note', importance: 3, explicito: true },
 ];
 
 /** O que a fala do usuário pede para guardar (só as regras acima; sem gravar nada). */
@@ -116,7 +116,8 @@ function captureItems(text) {
     if (ehCredencial(content) || ehCredencial(clean)) continue; // senha, código ou chave nunca vira memória
     const lower = content.toLowerCase();
     if (savedTexts.some((t) => t.includes(lower) || lower.includes(t))) continue;
-    items.push({ type: rule.type, content, importance: rule.importance, source: 'discord-auto' });
+    // Fase 2: a fala é da própria pessoa sobre si (origem dono_disse); "lembra que ..." é pedido explícito (deixa gravar dado sensível)
+    items.push({ type: rule.type, content, importance: rule.importance, source: 'discord-auto', origem: 'dono_disse', ...(rule.explicito ? { pedidoExplicito: true } : {}) });
     savedTexts.push(lower);
   }
   return items;
@@ -140,8 +141,8 @@ export function captureFromUserText(ctx, text) {
       let saved = 0;
       try {
         for (const item of items) {
-          await memory.remember(ctx, item);
-          saved++;
+          const r = await memory.remember(ctx, item);
+          if (!r?.recusado) saved++;
         }
       } catch (err) {
         logger.warn(`[Core] Falha ao capturar memória: ${err.message}`);
@@ -152,8 +153,8 @@ export function captureFromUserText(ctx, text) {
   let saved = 0;
   try {
     for (const item of items) {
-      memory.remember(ctx, item);
-      saved++;
+      const r = memory.remember(ctx, item);
+      if (!r?.recusado) saved++;
     }
   } catch (err) {
     logger.warn(`[Core] Falha ao capturar memória: ${err.message}`);

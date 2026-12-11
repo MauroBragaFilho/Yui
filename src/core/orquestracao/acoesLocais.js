@@ -172,7 +172,7 @@ export async function adaptadoresDeProducao() {
     lembretes: () => getReminderStore(),
     listas: () => (listas ??= createListStore()),
     memoria: {
-      lembrar: (userId, texto) => memoria.remember(memCtx(userId), { type: 'fact', content: texto, source: 'faseD' }),
+      lembrar: (userId, texto) => memoria.remember(memCtx(userId), { type: 'fact', content: texto, source: 'faseD', origem: 'dono_disse', pedidoExplicito: true }),
       esquecer: (userId, id) => memoria.forget(memCtx(userId), id),
       esquecerTudo: (userId) => memoria.forgetAll(memCtx(userId)),
       listar: (userId) => memoria.listMemories(memCtx(userId), { limit: 500 }),

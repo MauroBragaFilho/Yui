@@ -117,7 +117,8 @@ export const memoriaCommand = {
       if (sub === 'lembrar') {
         const texto = interaction.options.getString('texto', true);
         if (ehCredencial(texto)) return reply({ content: `🔒 ${AVISO_CREDENCIAL}` });
-        await memory.remember(ctx, { type: 'note', content: texto, importance: 3, source: 'discord-command' });
+        const gravou = await memory.remember(ctx, { type: 'note', content: texto, importance: 3, source: 'discord-command', origem: 'dono_disse', pedidoExplicito: true });
+        if (gravou?.recusado) return reply({ content: '🔒 Não guardei essa informação.' });
         return reply({ content: `✅ Guardei na ${scopeLabel(ctx)}.` });
       }
 

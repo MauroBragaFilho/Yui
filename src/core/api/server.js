@@ -1033,6 +1033,8 @@ export function createApiServer({
           tags: body.tags || [],
           importance: body.importance || 3,
           source: 'api',
+          origem: 'dono_disse',
+          pedidoExplicito: true,
         });
         return send(res, 201, { ok: true, scope: ctx.memoryScope });
       }
