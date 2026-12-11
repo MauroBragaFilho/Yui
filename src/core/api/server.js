@@ -18,6 +18,7 @@ import { confirmacoesDoPainel, marcarSessao, sessaoDe } from './confirmacao.js';
 import { guardRoute, actionForRoute } from '../security/routeGuard.js';
 import { startLocalApprovalChannel, isLocalRequest as isLocalRequestBruto } from '../security/localChannel.js';
 import { ehPedidoPublico, ipDoPedido, iniciarAcessoPublico, metaDoPedidoPublico } from './acessoPublico.js';
+import { iniciarRedeDeCasa } from './redeDeCasa.js';
 
 // Um pedido que veio pela porta pública (Funnel) NUNCA é local, mesmo sem X-Forwarded-For (a conexão vem do tailscaled, em 127.0.0.1).
 const isLocalRequest = (req) => !ehPedidoPublico(req) && isLocalRequestBruto(req);
@@ -1127,6 +1128,8 @@ export function startApi(client = null, overrides = {}) {
   });
   // Acesso fora do Tailscale (Funnel): a porta pública só existe com YUI_ACESSO_PUBLICO=ativo; fecha junto com este servidor.
   server.acessoPublico = iniciarAcessoPublico({ apiServer: server, ...(overrides.acessoPublico ?? {}) });
+  // A porta da rede de casa (o Yui Desktop fala por ela antes do Tailscale): só existe com YUI_REDE_DE_CASA=ativo; fecha junto com este servidor.
+  server.redeDeCasa = iniciarRedeDeCasa({ apiServer: server, ...(overrides.redeDeCasa ?? {}) });
   server.listen(port, host, () =>
     logger.info(`[API] Yui API ouvindo em http://${host}:${port} (${tokens.length} token(s); login por senha ${panel.enabled ? 'ATIVO' : 'desativado'}; prova de identidade ${identidade.ativa ? 'ATIVA' : 'desligada'})`)
   );

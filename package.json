@@ -53,6 +53,7 @@
     "test:desktopservidor": "node tests/test-desktop-servidor.js",
     "test:acessopublico": "node tests/test-acesso-publico.js",
     "test:acessopublico-isolamento": "node tests/test-acesso-publico-isolamento.js",
+    "test:rededecasa": "node tests/test-rede-de-casa.js",
     "test:desktopprograma": "node tests/test-desktop-programa.js",
     "test:desktopconversas": "node tests/test-desktop-conversas.js",
     "test:desktoppainel": "node tests/test-desktop-painel.js",

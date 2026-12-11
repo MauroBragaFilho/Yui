@@ -86,6 +86,9 @@ const NEW_VARS = [
   // o acesso ao app do celular fora do Tailscale, pelo Funnel (30/11; desligado por padrão)
   ['YUI_ACESSO_PUBLICO', 'off'],
   ['YUI_ACESSO_PUBLICO_PORTA', '3945'],
+  // o Yui Desktop pela rede de casa antes do Tailscale (11/12; desligado por padrão)
+  ['YUI_REDE_DE_CASA', 'off'],
+  ['YUI_REDE_DE_CASA_PORTA', '3943'],
 ];
 
 // Scripts novos desta rodada e o arquivo de teste de cada um.
