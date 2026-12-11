@@ -19,6 +19,7 @@ import { getReminderStore } from './assistant.js';
 import { runDueReminders } from './runner.js';
 import { composeMorningReport, morningSchedule, sendMorningReport, shouldCatchUp } from './morning.js';
 import { googleLigado } from '../integrations/google/config.js';
+import { linhasDoCanalNoRelatorio, leituraAutomatica } from '../integrations/youtube/index.js';
 import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
 import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
 import { labLigado } from '../core/laboratorio/servico.js';
@@ -42,6 +43,8 @@ export function createMorningComposer({ client = null, env = process.env } = {})
       const linhas = await (await import('../integrations/google/index.js')).linhasDoRelatorioMatinal({ env, now: n });
       return linhas ?? (sobPedido ? ['Não consegui ler a sua agenda e as suas tarefas do Google agora.'] : null);
     } : null,
+    // O canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo): só por DM; desligado ou sem dados, o relatório é idêntico ao de sempre.
+    canal: dm === true ? () => linhasDoCanalNoRelatorio({ env }) : null,
   });
 }
 
@@ -91,6 +94,13 @@ export function startReminderService({ cron, client = null, logger, env = proces
       }, { timezone: health.timezone });
       logger.info(`[Scheduler] Relatório diário de saúde às ${String(health.hour).padStart(2, '0')}:00 (${health.timezone}).`);
     }
+  }
+
+  // o canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo): a leitura dos números, para medir o crescimento (não manda nada)
+  const canal = leituraAutomatica(env);
+  if (canal) {
+    schedule('canal.leitura', canal.cron, () => canal.rodar(), { timezone: canal.timezone });
+    logger.info(`[Scheduler] Canal do YouTube: leitura às ${canal.horas.join('h e ')}h (${canal.timezone}).`);
   }
 
   // 3) resumo do dia do Desktop (o que o agente fez no computador do dono; só com YUI_DESKTOP=ativo). O mesmo caminho da DM ao dono; dia sem atividade não manda nada.

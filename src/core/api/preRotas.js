@@ -13,6 +13,7 @@ import { apagarDoHistorico } from '../historico.js';
 import { forgetUserContext } from '../context/contextStore.js';
 import { rotearContinuidade, descartarContinuidade } from '../continuidade.js';
 import { routeLists, parseListRequest, appComandosLigado } from '../../handlers/listAssistant.js';
+import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { detectMemoryIntent, runMemoryIntent, hasForgetAllPending, clearForgetAllPending } from '../../handlers/chatIntents.js';
 import { routeReminders, parseReminderRequest, getReminderStore } from '../../reminders/assistant.js';
 import { youtubeLigado } from '../../adaptadores/youtube/adaptador.js';
@@ -131,6 +132,11 @@ export async function preRotaDoApp({ ctx, message, histories }, {
     if (lembretes.handled) return { kind: 'lembretes', reply: lembretes.text };
   } catch (err) {
     if (parseReminderRequest(message)) return falha('lembretes', err, FALHA_LEMBRETES);
+  }
+  // O canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo): só leitura. Uma falha aqui segue para a IA.
+  if (canalLigado(env)) {
+    const canal = await portaDoCanal(env).rotearNoApp({ ctx, texto: message }).catch(() => null);
+    if (canal) return { kind: 'canal', reply: canal };
   }
   const intent = detectMemoryIntent(message, { direct: true, pendingForgetAll: apagarPendente });
   if (intent.kind !== 'none') {
