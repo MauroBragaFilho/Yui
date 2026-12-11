@@ -126,5 +126,43 @@ const { userDataSources } = await import('../src/core/memory/backup.js');
 fs.writeFileSync(path.join(cheio, 'desktop-conversas', 'NAO-E-ID.json'), '{}');
 assert.ok(!userDataSources(cheio).files.some((f) => f.name.includes('NAO-E-ID')));
 
+// A reserva (neon-reserva-fria.ps1) põe no src\data só os ajustes; lembretes, listas e conversas voltam para database.
+const ps1 = fs.readFileSync(new URL('../scripts/neon-reserva-fria.ps1', import.meta.url), 'utf8');
+assert.deepEqual([.../^\$ajustes = (.+)$/m.exec(ps1)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]), DATA_FILES, 'a lista do script é a do backup');
+assert.match(ps1, /foreach \(\$f in Get-ChildItem \$tmp\) \{/, 'as pastas (listas, conversas) também são levadas');
+
+// UM BANCO SUMIU (M24): o backup sai com o resto, mas diz o que falta, e o último lote que tem o arquivo nunca é apagado.
+{
+  const { arquivosQueSumiram, descreverFaltas } = await import('../src/core/memory/backup.js');
+  const dir = path.join(root, 'sumico');
+  const dbs = path.join(dir, 'db');
+  const data = path.join(dir, 'data');
+  const lotes = path.join(dir, 'b');
+  for (const d of [path.join(dbs, 'listas'), data]) fs.mkdirSync(d, { recursive: true });
+  const gravar = (nome, t = nome) => fs.writeFileSync(path.join(nome.endsWith('.db') || nome.includes('/') ? dbs : data, nome), t);
+  const rodar = async () => { const r = await createMemoryBackup({ dbDir: dbs, dataDir: data, backupDir: lotes, key, maxKeep: 2 }); await new Promise((ok) => setTimeout(ok, 5)); return r; };
+  for (const n of ['memory-personal.db', 'core.db']) gravar(n);
+  for (const n of ['bans.json', 'channel_settings.json']) gravar(n, '{}');
+  gravar('listas/123456789.json', '{}');
+  const primeiro = await rodar();
+  assert.deepEqual(primeiro.sumiram, [], 'o que nunca existiu (os outros bancos e ajustes) não é falta');
+  assert.equal(descreverFaltas(primeiro), '');
+  for (const f of [path.join(dbs, 'core.db'), path.join(data, 'channel_settings.json'), path.join(dbs, 'listas', '123456789.json')]) fs.rmSync(f);
+  const segundo = await rodar();
+  assert.deepEqual(segundo.sumiram, ['core.db', 'channel_settings.json'], 'a lista que a pessoa apagou não é falta');
+  assert.equal(descreverFaltas(segundo), 'sumiu core.db, channel_settings.json');
+  assert.deepEqual(segundo.manifest.files.map((f) => f.name), ['memory-personal.db', 'bans.json'], 'o resto vai mesmo assim');
+  for (let i = 0; i < 4; i++) assert.deepEqual((await rodar()).sumiram, ['core.db', 'channel_settings.json'], 'continua avisando');
+  const guardados = fs.readdirSync(lotes).sort();
+  assert.equal(guardados.length, 3, 'os 2 da rotação e o último que tem o que sumiu');
+  assert.equal(guardados[0], path.basename(primeiro.folder));
+  for (const n of ['core.db']) gravar(n);
+  gravar('channel_settings.json', '{}');
+  assert.deepEqual((await rodar()).sumiram, [], 'voltou: nada falta');
+  assert.equal(fs.readdirSync(lotes).length, 2, 'e a rotação volta ao normal');
+  assert.deepEqual(arquivosQueSumiram({ dbDir: dbs, dataDir: data, backupDir: path.join(dir, 'nao-existe') }), []);
+  assert.equal(descreverFaltas({ sumiram: ['a.db'], skipped: [{ name: 'lembretes.json', error: 'SyntaxError' }] }), 'sumiu a.db; não deu para ler lembretes.json (SyntaxError)');
+}
+
 fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
-console.log('6 testes OK');
+console.log('7 testes OK');

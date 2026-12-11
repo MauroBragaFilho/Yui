@@ -130,11 +130,14 @@ export const MEMORY_DATABASES = [
   'memory-context-personal.db',
 ];
 
-/** Outros bancos que não se refazem sozinhos (seguidos do YouTube/Twitch, o core e as tarefas). Entram no backup junto com os de memória. */
-export const EXTRA_DATABASES = ['core.db', 'social-youtube.db', 'social-twitch.db', 'tarefas.db'];
+/** Outros bancos que não se refazem sozinhos (seguidos do YouTube/Twitch, o core, as tarefas e o histórico do GTA). Entram no backup junto com os de memória. */
+export const EXTRA_DATABASES = ['core.db', 'social-youtube.db', 'social-twitch.db', 'tarefas.db', 'gta-diario.db', 'gta-semanal.db', 'newswire.db'];
 
-/** Arquivos de configuração da Yui em src/data que se perderiam com o disco (bloqueios, termos aceitos, ajustes por servidor). Só entram com `dataDir`. */
-export const DATA_FILES = ['bans.json', 'accepted_servers.json', 'server_settings.json', 'server_tools.json'];
+/** Arquivos de configuração da Yui em src/data que se perderiam com o disco (fora do git): bloqueios, termos aceitos, ajustes e textos por servidor e por canal, as frases do status, as pessoas acompanhadas e as specs de PC. Só entram com `dataDir`. A lista $ajustes de scripts/neon-reserva-fria.ps1 tem de ser a mesma (test:backupusuario confere). */
+export const DATA_FILES = [
+  'bans.json', 'accepted_servers.json', 'server_settings.json', 'server_tools.json', 'channel_settings.json', 'server_prompts.json',
+  'presence.json', 'presenceEvents.json', 'watchedUsers.json', 'user_pc_specs.json',
+];
 
 // JSON de DATABASE_DIR que são do usuário: lembretes, listas, planos, os aparelhos do Yui Desktop e as conversas dele. Falha em um deles não derruba o resto do backup.
 // Os planos (planos.json) entram: na subida a Yui marca o que estava aprovado/executando como interrompido e nada roda de novo (servico.js, recuperar).
@@ -422,6 +425,32 @@ export function verifyMemoryBackup(options = {}) {
   return { manifest, version, files: files.map((f) => ({ name: f.item.name, sha256: f.sha256, bytes: f.data.length })) };
 }
 
+/** Os bancos e ajustes que o backup espera, com o lugar de cada um (os arquivos da pessoa, que ela mesma apaga, não entram aqui). */
+const fontesEsperadas = (dbDir, dataDir) => [
+  ...[...MEMORY_DATABASES, ...EXTRA_DATABASES].map((name) => ({ name, srcPath: path.join(dbDir, name) })),
+  ...(dataDir ? DATA_FILES.map((name) => ({ name, srcPath: path.join(dataDir, name) })) : []),
+];
+
+const loteTem = (lote, name) => fs.existsSync(path.join(lote.path, `${name}.enc`));
+
+/**
+ * Os bancos e ajustes que SUMIRAM: já estiveram num backup completo desta pasta e agora não existem na origem. O que nunca existiu (função desligada, instalação
+ * nova) não conta. Olha só os nomes dos arquivos cifrados: não precisa da chave.
+ * @returns {string[]}
+ */
+export function arquivosQueSumiram({ dbDir, dataDir = null, backupDir }) {
+  const lotes = listBackups(backupDir).filter((b) => b.complete);
+  return fontesEsperadas(dbDir, dataDir).filter(({ name, srcPath }) => !fs.existsSync(srcPath) && lotes.some((b) => loteTem(b, name))).map(({ name }) => name);
+}
+
+/** O que faltou num backup, numa linha para o log e o aviso ('' quando não faltou nada). */
+export function descreverFaltas({ sumiram = [], skipped = [] } = {}) {
+  return [
+    sumiram.length ? `sumiu ${sumiram.join(', ')}` : '',
+    skipped.length ? `não deu para ler ${skipped.map((s) => `${s.name} (${s.error})`).join(', ')}` : '',
+  ].filter(Boolean).join('; ');
+}
+
 /**
  * Executa o backup consistente e cifrado dos bancos de memória.
  * @param {object} options
@@ -432,6 +461,7 @@ export function verifyMemoryBackup(options = {}) {
  * @param {string|Buffer|Uint8Array} [options.key] Chave de 32 bytes
  * @param {object} [options.snapshotOptions] Opções da cópia consistente dos bancos WAL (readDatabaseSnapshot): tmpDir e,
  *   só em testes, protectDir/afterSnapshot
+ * @returns {Promise<object>} `skipped`: existiam e não deu para ler; `sumiram`: estavam em backups anteriores e não existem mais. O resto vai mesmo assim.
  */
 export async function createMemoryBackup(options = {}) {
   const dbDir = options.dbDir || path.resolve(config.database?.dir || 'database');
@@ -481,10 +511,8 @@ export async function createMemoryBackup(options = {}) {
     fs.mkdirSync(batchFolder); // sem recursive: se o nome já existir, falha em vez de misturar dois lotes
     backupBatchFolder = batchFolder;
 
-    const sources = [
-      ...[...MEMORY_DATABASES, ...EXTRA_DATABASES].map((name) => ({ name, srcPath: path.join(dbDir, name) })),
-      ...(options.dataDir ? DATA_FILES.map((name) => ({ name, srcPath: path.join(options.dataDir, name) })) : []),
-    ];
+    const sources = fontesEsperadas(dbDir, options.dataDir);
+    const sumiram = arquivosQueSumiram({ dbDir, dataDir: options.dataDir, backupDir });
     const userData = userDataSources(dbDir);
     const skipped = [...userData.errors];
     for (const { name, srcPath } of userData.files) sources.push({ name, srcPath, optional: true });
@@ -527,6 +555,13 @@ export async function createMemoryBackup(options = {}) {
       throw new Error(`Nenhum banco de memória encontrado em ${dbDir} para efetuar backup.`);
     }
 
+    // Um banco que sempre foi ao backup e não existe mais: o resto vai, mas isto NÃO é um backup normal (antes a falta passava em silêncio).
+    if (sumiram.length) {
+      const nomes = sumiram.join(', ');
+      logger.error(`[Backup] SUMIRAM da pasta de dados (estavam em backups anteriores): ${nomes}. O último backup que os tem fica guardado.`);
+      alertOwner('memory.backup.sumiu', 'Arquivo da Yui sumiu', `O backup foi feito, mas estes arquivos estavam nos anteriores e não existem mais: ${nomes}. Guardei o último backup que os tem.`, { level: 'error' });
+    }
+
     if (skipped.length) {
       const detail = skipped.map((s) => `${s.name} (${s.error})`).join(', ');
       logger.warn(`[Backup] Ficaram de fora deste backup: ${detail}`);
@@ -549,9 +584,10 @@ export async function createMemoryBackup(options = {}) {
     completed = true;
 
     // Rotação: manter os últimos maxKeep backups COMPLETOS (os incompletos têm a limpeza própria)
-    rotateBackups(backupDir, maxKeep);
+    rotateBackups(backupDir, maxKeep, sumiram);
 
-    logger.info(`[Backup] Backup de memória concluído com sucesso: ${backupBatchFolder} (${backedUpCount} bancos).`);
+    const faltas = descreverFaltas({ sumiram, skipped });
+    logger.info(`[Backup] Backup de memória ${faltas ? `concluído, mas INCOMPLETO (${faltas})` : 'concluído com sucesso'}: ${backupBatchFolder} (${backedUpCount} arquivos).`);
     return {
       success: true,
       folder: backupBatchFolder,
@@ -559,6 +595,7 @@ export async function createMemoryBackup(options = {}) {
       count: backedUpCount,
       manifest,
       skipped,
+      sumiram,
     };
   } catch (err) {
     // Lote que não chegou ao fim (ou não passou na conferência) não fica para trás confundindo uma restauração. Se não der
@@ -578,12 +615,15 @@ export async function createMemoryBackup(options = {}) {
 
 /**
  * Remove os backups COMPLETOS mais antigos além de maxKeep (pela data no nome). Incompletos não contam aqui: nunca
- * empurram um completo para fora; quem os apaga é cleanupIncompleteBackups.
+ * empurram um completo para fora; quem os apaga é cleanupIncompleteBackups. O último backup que tem um arquivo que sumiu
+ * (`sumiram`) nunca é apagado: é a única cópia dele.
  */
-function rotateBackups(backupDir, maxKeep) {
+function rotateBackups(backupDir, maxKeep, sumiram = []) {
   try {
     const complete = listBackups(backupDir).filter((b) => b.complete).reverse(); // mais recentes primeiro
+    const unicos = new Set(sumiram.map((name) => complete.find((b) => loteTem(b, name))?.name));
     for (const item of complete.slice(maxKeep)) {
+      if (unicos.has(item.name)) continue;
       fs.rmSync(item.path, { recursive: true, force: true });
       logger.info(`[Backup] Rotação: backup antigo removido: ${item.name}`);
     }

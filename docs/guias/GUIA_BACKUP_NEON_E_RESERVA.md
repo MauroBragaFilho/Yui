@@ -42,6 +42,10 @@ A tarefa roda como voce, so com o PC ocioso, com ou sem tomada, em prioridade ba
 - **O que e conferido:** o manifesto de cada lote existe e o "selo" SHA-256 dele bate (prova que o backup terminou e nao esta truncado) e ha arquivos cifrados ao lado. **O que nao e conferido aqui:** o conteudo de dentro, porque os hashes de cada banco ficam dentro do manifesto cifrado. Essa conferencia completa acontece no notebook (`node scripts/backup-offsite.mjs --verify`) e tambem na hora de ativar a reserva (a restauracao decifra e confere cada arquivo).
 - O historico do git e mantido inteiro (os 30 backups).
 
+**O que vai no backup:** os bancos (memoria, tarefas, seguidos do YouTube/Twitch, historico do GTA), os lembretes, listas, planos, aparelhos e conversas do Yui Desktop, e os ajustes de `src\data` (bloqueios, termos, ajustes e textos por servidor e por canal, frases do status, pessoas acompanhadas). **Nao vao:** o `.env`, a pasta `secrets` e a chave de cifra (veja "Guardar fora do Neon").
+
+**Se um arquivo sumir:** quando um banco ou ajuste que ja estava nos backups deixa de existir, o resto e enviado mesmo assim, mas o log diz `FALHA: backup incompleto: sumiu ...` (nunca `OK`), o relatorio da manha avisa e o ultimo backup que tem o arquivo nao e apagado.
+
 ## Preparar a reserva (uma vez, e de vez em quando para atualizar)
 
 ```
@@ -88,7 +92,7 @@ Diferencas da reserva: o IP e outro, entao qualquer coisa que dependa do enderec
 ## Voltar ao notebook depois
 
 1. **Pare a reserva primeiro:** `.\neon-reserva-fria.ps1 -Desativar` (cria o arquivo `logs\supervisor.parar`; o supervisor encerra o bot e o cerebro direito; nada e morto a forca). Espere ele dizer "a reserva parou".
-2. **Leve os dados novos de volta.** Enquanto a reserva rodou, a memoria da Yui mudou em `D:\YuiReserva\database` (arquivos `.db`) e `D:\YuiReserva\src\data` (`bans.json`, `accepted_servers.json`, `server_settings.json`, `server_tools.json`). Se o notebook foi consertado **com os discos intactos**, copie esses arquivos da reserva por cima dos do notebook (`C:\Yui\database` e `C:\Yui\src\data`) **com a Yui do notebook parada**. Se o notebook foi **reinstalado/trocado**, instale a Yui nele normalmente e copie esses mesmos arquivos para as mesmas pastas, depois restaure a chave de cifra em `C:\Tools\backup\backup.key` e o `.env`.
+2. **Leve os dados novos de volta.** Enquanto a reserva rodou, a memoria da Yui mudou em `D:\YuiReserva\database` (arquivos `.db`) e `D:\YuiReserva\src\data` (`bans.json`, `server_settings.json` e os outros ajustes). Se o notebook foi consertado **com os discos intactos**, copie esses arquivos da reserva por cima dos do notebook (`C:\Yui\database` e `C:\Yui\src\data`) **com a Yui do notebook parada**. Se o notebook foi **reinstalado/trocado**, instale a Yui nele normalmente e copie esses mesmos arquivos para as mesmas pastas, depois restaure a chave de cifra em `C:\Tools\backup\backup.key` e o `.env`.
    - Sempre copie os `.db` junto de quaisquer `-wal`/`-shm` ao lado, ou, mais simples, pare a reserva (passo 1) antes: parar limpo ja descarrega tudo nos `.db`.
    - Faca uma copia dos arquivos do notebook antes de sobrescrever.
 3. Religue a Yui do notebook (tarefa `YuiBot`) e confira que ela esta online. **So entao** a reserva pode ser considerada de volta ao repouso. Nunca deixe as duas ligadas.

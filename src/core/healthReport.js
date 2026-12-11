@@ -89,6 +89,15 @@ export function readLogStats({ logDir, now = Date.now(), readFile, statFile } = 
   return out;
 }
 
+/** O log do backup: YUI_BACKUP_LOG; senão o do notebook (C:/Tools/backup); senão a pasta <instalação>-backup ao lado da Yui (é assim no Neon). */
+export function logDoBackup({ env = process.env, platform = process.platform, cwd = process.cwd(), existe = fs.existsSync } = {}) {
+  if (env.YUI_BACKUP_LOG) return env.YUI_BACKUP_LOG;
+  if (platform !== 'win32') return '';
+  const doNotebook = 'C:/Tools/backup/backup.log';
+  const aoLado = path.join(`${path.resolve(cwd)}-backup`, 'backup.log');
+  return !existe(doNotebook) && existe(aoLado) ? aoLado : doNotebook;
+}
+
 /** Última conclusão registrada no log do atualizador: { ok, text } ou null. */
 export function readLastUpdate({ file, readFile = fs.readFileSync } = {}) {
   if (!file) return null;
@@ -206,7 +215,7 @@ export function summarizeDatabases(list) {
 export function collectHealth({
   now = Date.now(), osImpl = os, fsImpl = fs, cwd = process.cwd(), logDir = path.resolve('logs'),
   uptimeSeconds = process.uptime(), rssBytes = process.memoryUsage().rss, interactions = interactionSeries, updateLog = process.env.YUI_UPDATE_LOG || (process.platform === 'win32' ? 'C:\\Tools\\atualizar-yui.log' : ''),
-  backupLog = process.env.YUI_BACKUP_LOG || (process.platform === 'win32' ? 'C:/Tools/backup/backup.log' : ''),
+  backupLog = logDoBackup(),
   supervisorLog = process.env.YUI_SUPERVISOR_LOG || (process.platform === 'win32' ? 'C:/Tools/supervisor/supervisor.log' : ''),
   discordOnline = null, readFile, statFile, dbStats = database.databaseStats, lembretes = entregaDosLembretes,
   configuracao = diagnosticoDosLimites,
@@ -269,7 +278,7 @@ export function buildHealthReport(d) {
   if (reconexoesMerecemAviso(d.reconnects, d.reconnectsPeakHour)) issues.push(`${d.reconnects} reconexões (pico de ${d.reconnectsPeakHour ?? '?'} numa hora)`);
   if (d.errors >= 20) issues.push(`${d.errors} erros no log`);
   if (d.lastUpdate && !d.lastUpdate.ok) issues.push('a última atualização falhou');
-  if (d.lastBackup && !d.lastBackup.ok) issues.push('o último backup falhou');
+  if (d.lastBackup && !d.lastBackup.ok) issues.push(/^FALHA: backup incompleto/.test(d.lastBackup.text ?? '') ? 'o último backup saiu incompleto' : 'o último backup falhou');
   else if (d.lastBackup?.at && d.now - d.lastBackup.at > 36 * 3600 * 1000) issues.push('o backup fora do notebook está atrasado (mais de 36 h)');
   if (d.supervisor?.count > 0) issues.push(`o supervisor religou a Yui ${d.supervisor.count}x (${d.supervisor.last})`);
   if (d.uptimeSeconds < 6 * 3600) issues.push(`reiniciou há ${formatUptime(d.uptimeSeconds)}`);

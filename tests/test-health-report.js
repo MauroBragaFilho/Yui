@@ -7,7 +7,7 @@ import path from 'node:path';
 const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-health-db-'));
 process.env.DATABASE_DIR = dbDir;
 process.env.YUI_DB_NATIVE = '';
-const { parseLogLine, readSupervisorStats, readLogStats, readLastUpdate, collectHealth, buildHealthReport, sendHealthReport, healthReportSchedule, formatUptime, formatBytes, summarizeDatabases, picoNaJanela, reconexoesMerecemAviso } = await import('../src/core/healthReport.js');
+const { parseLogLine, readSupervisorStats, readLogStats, readLastUpdate, logDoBackup, collectHealth, buildHealthReport, sendHealthReport, healthReportSchedule, formatUptime, formatBytes, summarizeDatabases, picoNaJanela, reconexoesMerecemAviso } = await import('../src/core/healthReport.js');
 
 let ok = 0;
 const eq = (a, b, m) => { assert.deepEqual(a, b, m); ok += 1; };
@@ -99,6 +99,16 @@ const oldBk = buildHealthReport({ ...withBk, lastBackup: { ok: true, at: now - 4
 assert.ok(oldBk.issues.includes('o backup fora do notebook está atrasado (mais de 36 h)')); ok += 1;
 const badBk = buildHealthReport({ ...withBk, lastBackup: { ok: false, at: now, text: 'ERRO: x' } });
 assert.ok(badBk.issues.includes('o último backup falhou')); ok += 1;
+// backup que saiu sem um arquivo: a linha FALHA do scripts/backup-offsite.mjs vira um problema no relatório, com outro nome
+fs.writeFileSync(bk, `${stamp(now - 5 * H).slice(0, 10)} ${stamp(now - 5 * H).slice(11)} FALHA: backup incompleto: sumiu core.db; o resto foi enviado (7 arquivos, pasta backup-x).`);
+const semBanco = buildHealthReport(collectHealth({ now, osImpl: fakeOs, fsImpl: fakeFs, logDir: dir, uptimeSeconds: 3 * 86400, rssBytes: 1, interactions: () => ({ total: 1 }), updateLog: '', backupLog: bk }));
+assert.ok(semBanco.issues.includes('o último backup saiu incompleto')); ok += 1;
+assert.match(semBanco.body, /sumiu core\.db/); ok += 1;
+// onde fica o log do backup: o do ambiente, o do notebook, ou a pasta ao lado da instalação (Neon)
+eq(logDoBackup({ env: { YUI_BACKUP_LOG: 'X:/b.log' }, platform: 'win32', cwd: 'D:/Yui-neon', existe: () => true }), 'X:/b.log');
+eq(logDoBackup({ env: {}, platform: 'win32', cwd: 'D:/Yui-neon', existe: () => true }), 'C:/Tools/backup/backup.log');
+eq(logDoBackup({ env: {}, platform: 'win32', cwd: dir, existe: (f) => f === path.join(`${path.resolve(dir)}-backup`, 'backup.log') }), path.join(`${path.resolve(dir)}-backup`, 'backup.log'));
+eq(logDoBackup({ env: {}, platform: 'linux', cwd: dir, existe: () => true }), '');
 eq(buildHealthReport({ ...withBk, lastBackup: null }).body.includes('Backup fora do notebook'), false, 'sem log de backup a linha some');
 
 // supervisor

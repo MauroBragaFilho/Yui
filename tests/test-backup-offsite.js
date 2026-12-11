@@ -203,6 +203,20 @@ check(!fs.readdirSync(isolatedTemp).some((n) => n.startsWith('yui-snap-')), 'a c
 r = run(['--verify']);
 check(r.status === 0 && /restauração testada com backup-20[0-8]\d.*: 4 arquivos .*1 incompleto\(s\) mais novo\(s\) ignorado\(s\): backup-2099/.test(lastLog()), `verificação pulou o incompleto mais novo: ${lastLog()} ${r.stderr}`);
 
+// 10) um banco que sempre foi ao backup some: o resto é enviado, mas o log NÃO diz OK e o script sai com erro; enquanto faltar, segue avisando
+const social = path.join(work, 'database', 'social-youtube.db');
+const copiaSocial = fs.readFileSync(social);
+fs.rmSync(social);
+const antesSumir = commits();
+r = run();
+check(r.status === 1 && /FALHA: backup incompleto: sumiu social-youtube\.db; o resto foi enviado \(3 arquivos/.test(lastLog()), `banco sumido: ${lastLog()} ${r.stderr}`);
+check(commits() === antesSumir + 1, 'o resto foi enviado mesmo assim');
+r = run();
+check(r.status === 1 && /FALHA: backup incompleto: sumiu social-youtube\.db; nada novo a enviar/.test(lastLog()), `sem mudança, mas o banco segue sumido: ${lastLog()}`);
+fs.writeFileSync(social, copiaSocial);
+r = run();
+check(r.status === 0 && /OK: backup cifrado enviado \(4 arquivos/.test(lastLog()), `o banco voltou: ${lastLog()} ${r.stderr}`);
+
 // 8) nenhuma cópia em claro sobrou no TEMP (as verificações decifram os bancos em pastas yui-snap-*)
 const leftovers = fs.readdirSync(isolatedTemp, { recursive: true }).filter((n) => /yui-snap-|\.db$/.test(String(n)));
 check(leftovers.length === 0, `sobrou no TEMP: ${leftovers.join(', ')}`);
