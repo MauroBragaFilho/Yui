@@ -51,6 +51,7 @@ axios.post = async () => { throw new Error('offline (teste)'); };
 axios.get = async () => { throw new Error('offline (teste)'); };
 globalThis.fetch = async (u) => { throw new Error(`fetch bloqueado no teste: ${String(u).slice(0, 40)}`); };
 const realWrite = fs.writeFileSync;
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guarded(file, ...rest) {
   if (/[\\/]data[\\/][^\\/]+\.json$/.test(String(file)) && !String(file).startsWith(tmp)) return undefined; // nada nos arquivos de dados reais
   return realWrite.call(this, file, ...rest);

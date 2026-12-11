@@ -134,6 +134,7 @@ const budget = await imp('src/utils/promptBudget.js');
 const yt = await imp('src/handlers/youtubeAudioHandler.js');
 const ic = await imp(IC_REL);
 const { MediaError, MEDIA_MESSAGES, mentionsOrigin } = mediaUrls;
+const videoCompressao = await imp('src/utils/videoCompressao.js');
 
 // ---- mini framework ---------------------------------------------------------------------------
 let passed = 0;
@@ -487,6 +488,52 @@ await test('falta de memória (MEMORY_ERROR): avisa para falar com o dono; víde
   assert.strictEqual(gone.events[0][0], 'reply');
   assert.strictEqual(gone.events[0][1].ephemeral, true);
   assert.ok(gone.events[0][1].content.includes('expirou'));
+});
+
+await test('botão de compressão: só quem pediu o vídeo usa; outra pessoa recebe recusa privada e nada é comprimido', async () => {
+  const { id, filePath } = pendingVideo();
+  videoCompressao.registrarDonoDoVideo(id, 'u-dono', { aoExpirar: yt.removePendingVideo });
+  const record = [];
+  const intruso = buttonInteraction(id, { userId: 'u-intruso' });
+  await ic.runCompressVideo(intruso, { enqueueCompression: fakeCompression(record) });
+  assert.strictEqual(record.length, 0, 'não comprimiu para o intruso');
+  assert.strictEqual(intruso.events[0][0], 'reply');
+  assert.strictEqual(intruso.events[0][1].ephemeral, true);
+  assert.ok(/só quem pediu/i.test(intruso.events[0][1].content), intruso.events[0][1].content);
+  assert.ok(yt.getPendingVideo(id) && fs.existsSync(filePath), 'o arquivo do dono continua guardado');
+  const dono = buttonInteraction(id, { userId: 'u-dono' });
+  await ic.runCompressVideo(dono, { enqueueCompression: fakeCompression(record) });
+  assert.strictEqual(record.length, 1, 'o dono comprime');
+  assert.strictEqual(yt.getPendingVideo(id), undefined);
+});
+
+await test('botão de compressão: depois de 15 minutos responde que expirou, apaga o arquivo e não comprime', async () => {
+  const { id, filePath } = pendingVideo();
+  videoCompressao.registrarDonoDoVideo(id, 'u-dono', { agora: Date.now() - 16 * 60 * 1000, aoExpirar: yt.removePendingVideo });
+  const record = [];
+  const it = buttonInteraction(id, { userId: 'u-dono' });
+  await ic.runCompressVideo(it, { enqueueCompression: fakeCompression(record) });
+  assert.strictEqual(record.length, 0);
+  assert.strictEqual(it.events[0][0], 'reply');
+  assert.ok(it.events[0][1].content.includes('expirou') && it.events[0][1].content.includes('15 minutos'), it.events[0][1].content);
+  assert.strictEqual(yt.getPendingVideo(id), undefined, 'pendência removida');
+  assert.ok(!fs.existsSync(filePath), 'arquivo apagado');
+  videoCompressao.esquecerDonoDoVideo(id);
+});
+
+await test('registro do dono: ok, outro, expirado e desconhecido; o prazo chama aoExpirar e esquece o dono', async () => {
+  const t0 = 1_000_000;
+  videoCompressao.registrarDonoDoVideo('v-a', 'u1', { agora: t0, prazoMs: 20 });
+  assert.strictEqual(videoCompressao.checarDonoDoVideo('v-a', 'u1', { agora: t0 + 5 }), 'ok');
+  assert.strictEqual(videoCompressao.checarDonoDoVideo('v-a', 'u2', { agora: t0 + 5 }), 'outro');
+  assert.strictEqual(videoCompressao.checarDonoDoVideo('v-a', 'u1', { agora: t0 + 25 }), 'expirado');
+  assert.strictEqual(videoCompressao.checarDonoDoVideo('nunca', 'u1'), 'desconhecido');
+  let expirou = null;
+  videoCompressao.registrarDonoDoVideo('v-b', 'u1', { prazoMs: 10, aoExpirar: (i) => { expirou = i; } });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(expirou, 'v-b');
+  assert.strictEqual(videoCompressao.checarDonoDoVideo('v-b', 'u1'), 'desconhecido');
+  videoCompressao.esquecerDonoDoVideo('v-a');
 });
 
 await test('o execute real encaminha o botão compress_video_ para runCompressVideo (pendência inexistente: resposta privada, sem ffmpeg)', async () => {

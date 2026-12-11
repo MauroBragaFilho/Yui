@@ -13,6 +13,10 @@ import { weeklyService } from '../engines/gtao/systems/weekly/service.js';
 import { memory } from '../core/index.js';
 import { startReminderService } from '../reminders/service.js';
 import { guardedJob } from '../core/security/jobGuard.js';
+import { guildRepository } from '../database/repositories/guildRepo.js';
+import { publicationRepository } from '../database/repositories/publicationRepo.js';
+import { gtaoRepository } from '../database/repositories/gtaoRepo.js';
+import { youtubeRepository } from '../database/repositories/youtubeRepo.js';
 
 // Toda tarefa agendada passa pelo motor de políticas (jobGuard): em observe só registra, em enforce só roda se permitido.
 const schedule = (name, expr, fn, options) => cron.schedule(expr, guardedJob(name, fn), options);
@@ -23,6 +27,58 @@ export function minutesToCron(minutes) {
   if (n < 60) return `*/${n} * * * *`;
   const hours = Math.min(24, Math.round(n / 60));
   return hours >= 24 ? '0 0 * * *' : `0 */${hours} * * *`;
+}
+
+// ── Reset diário atrasado ──
+// O reset sai às 06:00 UTC (02:00 em Cuiabá). Se o bot estava fora nessa hora, na subida publica UMA vez o do dia (o que já saiu em cada servidor fica registrado
+// no banco, e o publicador não repete). Uma vez por processo, para não insistir a cada passada se um servidor falha sempre.
+export const HORA_DO_RESET_UTC = 6;
+let diarioAtrasadoTentado = false;
+export function limparDiarioAtrasadoParaTestes() { diarioAtrasadoTentado = false; }
+/** @returns {Promise<{ acao: 'nada' | 'publicado' | 'sem-dados', motivo?: string, publicados?: number }>} */
+export async function recuperarDiarioAtrasado({
+  client, agora = new Date(), guildas = () => guildRepository.getAll(), jaPublicado = (...a) => publicationRepository.isPublished(...a),
+  snapshot = (dia) => gtaoRepository.getDaily(dia)?.data ?? null, coletar = () => gtaoEngine.collectDaily(), publicar = (c, d) => discordPublisher.publishDaily(c, d), log = logger,
+} = {}) {
+  if (diarioAtrasadoTentado) return { acao: 'nada', motivo: 'ja-tentado' };
+  if (agora.getUTCHours() < HORA_DO_RESET_UTC) return { acao: 'nada', motivo: 'antes-da-hora' };
+  const dia = agora.toISOString().split('T')[0];
+  const faltam = guildas().filter((g) => g.daily_channel_id && !jaPublicado('daily', dia, g.guild_id));
+  if (faltam.length === 0) return { acao: 'nada', motivo: 'ja-publicado' };
+  diarioAtrasadoTentado = true;
+  const dados = snapshot(dia) ?? await coletar();
+  if (!dados) return { acao: 'sem-dados' };
+  const publicados = await publicar(client, dados);
+  log.info(`[Scheduler] Reset Diário atrasado (${dia}): ${publicados} publicação(ões) na subida.`);
+  return { acao: 'publicado', publicados };
+}
+
+// ── Avisos do YouTube que não saíram ──
+// O motor marca o vídeo como "visto" ao montar o evento, antes de publicar. Se o Discord falha, o aviso se perderia: então o evento fica numa fila em memória e
+// é tentado de novo nas passadas seguintes (no máximo MAX_TENTATIVAS_YOUTUBE no total, para um canal que falha sempre não repetir para sempre).
+// O publicador não repete o que já saiu em cada servidor, então tentar de novo é seguro.
+export const MAX_TENTATIVAS_YOUTUBE = 3;
+const filaYoutube = new Map(); // `${videoId}:${type}` -> { event, tentativas }
+export function limparFilaYoutubeParaTestes() { filaYoutube.clear(); }
+export function tamanhoDaFilaYoutube() { return filaYoutube.size; }
+/** Algum servidor inscrito ainda não recebeu este vídeo? Live fica de fora: repetir o aviso fora de ordem (agendada depois de ao vivo) confunde mais do que ajuda. */
+export function faltaPublicarYoutube(event, { inscricoes = (id) => youtubeRepository.getSubscriptionsByChannel(id), jaPublicado = (...a) => publicationRepository.isPublished(...a) } = {}) {
+  if (event?.type !== 'video' && event?.type !== 'short') return false;
+  const chave = event.type === 'video' ? 'notify_videos' : 'notify_shorts';
+  return inscricoes(event.channelId).some((s) => s[chave] === 1 && !jaPublicado('youtube', `${event.videoId}:${event.type}`, s.guild_id));
+}
+export async function publicarEventosDoYoutube(client, events, { publicar = (c, e) => discordPublisher.publishYoutubeEvent(c, e), falta = faltaPublicarYoutube, log = logger, maxTentativas = MAX_TENTATIVAS_YOUTUBE } = {}) {
+  const lote = [...filaYoutube.values()].map((x) => x.event);
+  for (const e of events) if (!filaYoutube.has(`${e.videoId}:${e.type}`)) lote.push(e);
+  for (const event of lote) {
+    const chave = `${event.videoId}:${event.type}`;
+    try { await publicar(client, event); } catch (err) { log.warn(`[Scheduler] Falha ao publicar o aviso do YouTube (${event.type}): ${err.message}`); }
+    let pendente = false;
+    try { pendente = falta(event); } catch { /* sem como saber: não insiste */ }
+    if (!pendente) { filaYoutube.delete(chave); continue; }
+    const tentativas = (filaYoutube.get(chave)?.tentativas ?? 0) + 1;
+    if (tentativas >= maxTentativas) { filaYoutube.delete(chave); log.warn(`[Scheduler] Aviso do YouTube (${event.type}) sem publicar depois de ${tentativas} tentativas; desisto.`); } else filaYoutube.set(chave, { event, tentativas });
+  }
 }
 
 /**
@@ -100,6 +156,12 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
     timezone: 'UTC',
   });
   logger.info('[Scheduler] Reset Diário do GTA Online agendado para 06:00 UTC.');
+  // se o bot estava fora às 06:00 UTC, publica o do dia na subida (uma vez); sem o delay o Discord ainda nem conectou
+  setTimeout(() => {
+    guardedJob('scheduler.daily', async () => {
+      try { await recuperarDiarioAtrasado({ client }); } catch (err) { logger.warn(`[Scheduler] Reset Diário atrasado falhou: ${err.message}`); }
+    })();
+  }, 90 * 1000).unref?.();
 
   // 4. Verificação de Atualização Semanal via Newswire (quarta e quinta, a cada hora entre 09:00 e 20:00 UTC)
   //    DESATIVADO por padrão. O Reddit (task 4.5) é a fonte primária agora.
@@ -193,16 +255,14 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
           const med = youtubeEngine.medicao?.();
           if (med && med.seq !== ultimoCicloRelatado) { ultimoCicloRelatado = med.seq; void relatarGastoDoAvisador(med.unidades); }
         } catch { /* o relato nunca derruba o ciclo */ }
-        if (events.length > 0) {
-          logger.info(`[Scheduler] Publicando ${events.length} evento(s) do YouTube...`);
-          for (const event of events) {
-            // E3.2: o canal de um amigo da live (só na memória do avisador) não tem aviso em servidor; a live dele vai para o cérebro só como evento mínimo (nada de título ou nome).
-            // (também o do canal do dono, com YUI_LIVE_DONO_AUTO: quem filtra é o relato, que não faz nada para os outros)
-            if (event.amigo === true || event.type === 'live_started' || event.type === 'live_ended') void relatarLiveEvento(event);
-            if (event.soInterno === true) continue;
-            await discordPublisher.publishYoutubeEvent(client, event);
-          }
+        if (events.length > 0) logger.info(`[Scheduler] Publicando ${events.length} evento(s) do YouTube...`);
+        for (const event of events) {
+          // E3.2: o canal de um amigo da live (só na memória do avisador) não tem aviso em servidor; a live dele vai para o cérebro só como evento mínimo (nada de título ou nome).
+          // (também o do canal do dono, com YUI_LIVE_DONO_AUTO: quem filtra é o relato, que não faz nada para os outros)
+          if (event.amigo === true || event.type === 'live_started' || event.type === 'live_ended') void relatarLiveEvento(event);
         }
+        // publica os novos e tenta de novo os que falharam antes (fila em memória, no máximo 3 tentativas cada)
+        await publicarEventosDoYoutube(client, events.filter((event) => event.soInterno !== true));
       } catch (err) {
         logger.error(`[Scheduler] Erro na tarefa do YouTube: ${err.message}`);
         alertOwner('youtube', 'Falha nos avisos do YouTube', err.message, { cooldownMinutes: 120 });

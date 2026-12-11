@@ -335,7 +335,7 @@ const bodyText = (c) => JSON.stringify(c.body ?? {});
 await test('sensitive: nenhum pedido vai para Pollinations nem para o Horde (nem para o HF sem token)', async () => {
   calls.length = 0;
   const out = await generateResponse('conversa privada do dono', 'chan-priv', { sensitive: true, allowSearch: false, disableTools: true });
-  assert.match(out, /Limites de Processamento/);
+  assert.match(out, /Limites de Processamento|nenhuma das IAs que eu uso/);
   assert.equal(calls.filter(isPollinations).length, 0, 'Pollinations recebeu conversa sensível');
   assert.equal(calls.filter(isHorde).length, 0, 'Horde recebeu conversa sensível');
   assert.equal(calls.filter((c) => c.url === config.hfApiUrl).length, 0, 'Hugging Face sem token (anônimo) recebeu conversa sensível');
@@ -434,7 +434,7 @@ function fakeSlash({ userId = '222', channelId, guildId = 'g1' }) {
     async reply(p) { this.replies.push(p); return { id: 'm1' }; },
   };
 }
-async function runQueue(prompt, interaction, options, expect = /Limites de Processamento/) {
+async function runQueue(prompt, interaction, options, expect = /Limites de Processamento|nenhuma das IAs que eu uso/) {
   await llm.addToQueue(prompt, interaction, 'slash', options);
   const t0 = Date.now();
   const done = () => interaction.replies.some((r) => typeof r.content === 'string' && expect.test(r.content));

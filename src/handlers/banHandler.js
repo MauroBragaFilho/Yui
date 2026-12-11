@@ -143,9 +143,20 @@ async function handleBanInteraction(interaction, client) {
                 return interaction.reply({ content: '❌ Apenas Administradores ou Moderadores podem solicitar apelação por bloqueios de servidor/canal.', ephemeral: true });
             }
         }
-        await interaction.message.delete().catch(() => {});
-        await interaction.reply({ content: '✅ Apelação enviada com sucesso para o canal de desenvolvedor. Aguarde a revisão.', ephemeral: true });
-        const appealChannel = client.channels.cache.get(config.appealChannelId);
+        // Só confirma depois que o canal foi achado (cache e, na falta, busca) e a mensagem saiu. Se não deu, diz com clareza e NÃO apaga a
+        // mensagem do botão (a pessoa pode tentar de novo).
+        const responder = async (content) => {
+            if (interaction.deferred || interaction.replied) return interaction.editReply({ content });
+            return interaction.reply({ content, ephemeral: true });
+        };
+        if (typeof interaction.deferReply === 'function') await interaction.deferReply({ ephemeral: true }).catch(() => {});
+        let appealChannel = null;
+        const appealChannelId = config.appealChannelId;
+        if (appealChannelId) {
+            appealChannel = client.channels.cache.get(appealChannelId) || null;
+            if (!appealChannel && typeof client.channels.fetch === 'function') appealChannel = await client.channels.fetch(appealChannelId).catch(() => null);
+        }
+        let enviada = false;
         if (appealChannel) {
             const embed = new EmbedBuilder()
                 .setColor(0xF59E0B)
@@ -166,12 +177,23 @@ async function handleBanInteraction(interaction, client) {
                     .setLabel('❌ Manter Bloqueio')
                     .setStyle(ButtonStyle.Danger)
             );
-            await appealChannel.send({
-                content: `🔔 Um novo appeal requer atenção dos Administradores (<@${config.ownerId}> [\[Abrir Perfil\](https://discord.com/users/${config.ownerId})]).`,
-                embeds: [embed],
-                components: [row]
-            });
+            try {
+                await appealChannel.send({
+                    content: `🔔 Um novo appeal requer atenção dos Administradores (<@${config.ownerId}> [\[Abrir Perfil\](https://discord.com/users/${config.ownerId})]).`,
+                    embeds: [embed],
+                    components: [row]
+                });
+                enviada = true;
+            } catch (err) {
+                console.error('[Ban] Falha ao enviar a apelação ao canal de apelações:', err?.message ?? err);
+            }
         }
+        if (!enviada) {
+            await responder('❌ Não consegui enviar a apelação agora (o canal de apelações não está configurado ou não está acessível). Tente de novo mais tarde; o botão continua aqui.').catch(() => {});
+            return;
+        }
+        await interaction.message.delete().catch(() => {});
+        await responder('✅ Apelação enviada com sucesso para o canal de desenvolvedor. Aguarde a revisão.').catch(() => {});
     } else if (cid.startsWith('unban_')) {
         if (!config.isOwner(interaction.user.id)) return interaction.reply({ content: '❌ Somente dono!', ephemeral: true });
         const parts = cid.split('_');

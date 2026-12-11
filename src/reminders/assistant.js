@@ -283,16 +283,21 @@ export function registrarUltimoLembrete(userId, r, now = new Date(), conv = 'des
 export function limparCorrecoesParaTestes() { ultimosLembretes.clear(); correcoesPendentes.clear(); escolhasPendentes.clear(); }
 
 const RE_REJEICAO = /\b(?:e|era|eh) (?:para|pra) (?:o lembrete |ele |isso )?ser\b/;
+// Só é correção quando o que vem depois PARECE um dia ou horário ("é amanhã", "19h", "dia 4", "daqui a 2 horas"); "e amanhã eu viajo" ou "não, 10 pessoas" não.
+const RE_INICIO_QUANDO = /^(?:(?:o|no|na|em|as|a|ao|para|pra|p)\s+)*(?:\d|amanha|hoje|depois de amanha|dia\b|meio[ -]?dia|meia[ -]?noite|(?:de |pela |a )?(?:manha|tarde|noite)\b|cedo|daqui|vespera|(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)\b|(?:proxim|semana|mes\b|fim de semana|final de semana)|uma? |duas? |tres |quatro |cinco |seis |sete |oito |nove |dez |onze |doze )/;
 const RE_RELEVANTE = /lembrete|\bser\b|\bdia\b|\bhora|\d|amanha|hoje|vespera|anterior|segunda|terca|quarta|quinta|sexta|sabado|domingo|antes|evento|depois/;
 
 /** Lê uma frase de correção. @returns {null | { w: parseWhen-ok | null, conflito?: string }}  (w null = corrigiu, mas não disse para quando) */
 function reconhecerCorrecao(bruto, now) {
-  const head = normChars(String(bruto ?? '').split(/\r?\n/)[0].replace(/^\s*@?yui[\s,:;!-]+/i, '')).trim();
+  const raiz = String(bruto ?? '').split(/\r?\n/)[0].replace(/^\s*@?yui[\s,:;!-]+/i, '').trim().toLowerCase();
+  const head = normChars(raiz).trim();
   if (!head || head.length > 220) return null;
   let m; let tipo; let rest;
-  if ((m = /^(?:nao|errado|errada|errou|incorreto|calma|espera|opa)\b[\s,.!:;-]*(.*)$/.exec(head))) { tipo = 'neg'; rest = m[1]; }
+  if ((m = /^(?:nao|errado|errada|errou|errei|incorreto|calma|espera|opa)\b[\s,.!:;-]*(.*)$/.exec(head))) { tipo = 'neg'; rest = m[1]; }
+  else if ((m = /^na verdade\b[\s,.!:;-]*(.*)$/.exec(head))) { tipo = 'verdade'; rest = m[1]; }
   else if ((m = /^(?:entao[ ,]+)?(?:muda|mude|troca|troque|altera|altere|corrige|corrija|remarca|remarque|ajusta|ajuste|conserta|conserte)\b(?: (?:isso|ele|esse|o lembrete|o ultimo lembrete|o lembrete que voce criou))*[\s,]*(?:(?:para|pra|p) )?(.*)$/.exec(head))) { tipo = 'muda'; rest = m[1]; }
-  else if ((m = /^(?:(?:o )?lembrete )?(?:era|seria|deveria ser|devia ser|deve ser|tem que ser|tinha que ser|e|eh)\s+(?:(?:para|pra|no|na|em) )?(.*)$/.exec(head))) { tipo = 'era'; rest = m[1]; }
+  // "é amanhã" só vale com o "é" acentuado (ou "eh"): o "e" solto é a conjunção ("e amanhã eu viajo")
+  else if ((m = /^(?:(?:o )?lembrete )?(?:era|seria|deveria ser|devia ser|deve ser|tem que ser|tinha que ser|eh|\u00e9)\s+(?:(?:para|pra|no|na|em) )?(.*)$/.exec(raiz))) { tipo = 'era'; rest = normChars(m[1]); }
   else return null;
   rest = rest.replace(/[?!.\s]+$/, '').trim();
   if (!rest || !RE_RELEVANTE.test(rest)) return null;
@@ -303,13 +308,14 @@ function reconhecerCorrecao(bruto, now) {
   for (const parte of partes) {
     const limpa = parte.replace(/^(?:ele |o lembrete |isso )?(?:devera ser|deve ser|tem que ser|tinha que ser|deveria ser|devia ser|seria|era|e|eh|ser)?\s*(?:(?:para|pra) )?/, '').trim();
     if (!limpa || (rejeicao && RE_REJEICAO.test(parte))) continue; // "não é para ser amanhã": o que vem depois do "ser" é o que NÃO vale
+    if (!RE_INICIO_QUANDO.test(limpa)) continue; // não parece dia nem horário
     const w = parseWhen(limpa, now);
     if (w.ok) return { w };
     if (w.reason === 'conflito') return { w: null, conflito: w.message };
     if (w.reason === 'passado') return { w: null, passado: w.message }; // "não, é hoje às 10h" (já passou): é correção, mas o horário não serve
   }
   // não achou horário novo: só vale como correção se houve rejeição explícita, âncora ("no dia anterior ao evento") ou foi dito "lembrete"
-  if (rejeicao || temAncoraNaConversa(rest, now) || /lembrete/.test(rest) || tipo === 'muda') return { w: null };
+  if (rejeicao || temAncoraNaConversa(rest, now) || (/lembrete/.test(rest) && tipo !== 'neg') || tipo === 'muda') return { w: null };
   return null;
 }
 
@@ -644,7 +650,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
   if (remindersRemote && !store) {
     // Cérebro separado: ele interpreta e grava. Fora do ar: se a frase É um pedido de lembrete, avisa; senão segue a conversa.
     try {
-      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? ''), ...(privado === true ? { privado: true } : {}) });
+      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? ''), ...(privado === true ? { privado: true } : {}), ...(guildId ? { guildId: String(guildId) } : {}), ...(channelId ? { channelId: String(channelId) } : {}) });
       return out && typeof out === 'object' && out.handled === true ? { handled: true, text: String(out.text ?? ''), researched: true } : { handled: false };
     } catch {
       return parseReminderRequest(text, now) ? { handled: true, text: REMINDERS_UNAVAILABLE_TEXT, researched: true } : { handled: false };

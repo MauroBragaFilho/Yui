@@ -25,12 +25,12 @@ function sleepSync(ms) {
 }
 
 /** Grava `data` em `file` de forma atômica e durável (temporário + fsync + rename, com novas tentativas no Windows). */
-export function writeJsonAtomic(file, data) {
+export function writeJsonAtomic(file, data, space = undefined) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   const fd = fs.openSync(tmp, 'w');
   try {
-    fs.writeSync(fd, JSON.stringify(data));
+    fs.writeSync(fd, JSON.stringify(data, null, space));
     try { fs.fsyncSync(fd); } catch { /* fsync é melhor esforço */ }
   } finally {
     fs.closeSync(fd);

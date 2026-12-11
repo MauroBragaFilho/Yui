@@ -32,7 +32,7 @@ const G_ON = '700000000000000002'; // servidor com tudo no padrão (ligado)
 const SERVER_TOOLS = path.join(tmp, 'server_tools.json');
 // O interruptor do servidor, gravado ANTES de importar o llmHandler (ele lê o arquivo ao subir): o mesmo formato que o painel grava.
 fs.writeFileSync(SERVER_TOOLS, JSON.stringify({
-  [G_OFF]: { enabled: [], disabled: ['gta_online', 'criar_lembrete', 'listar_lembretes', 'get_current_music', 'search_and_download_music', 'download_audio', 'generate_image'] },
+  [G_OFF]: { enabled: [], disabled: ['join_voice_call', 'leave_voice_call', 'gta_online', 'criar_lembrete', 'listar_lembretes', 'get_current_music', 'search_and_download_music', 'download_audio', 'generate_image'] },
 }, null, 2));
 Object.assign(process.env, {
   DATABASE_DIR: tmp,
@@ -73,6 +73,7 @@ dns.lookup = (host, opts, cb) => { const e = new Error('ENOTFOUND (teste)'); e.c
 // Escritas nos arquivos REAIS de dados do projeto são desviadas (o histórico em disco também).
 const realWriteFileSync = fs.writeFileSync;
 const realAppendFile = fs.appendFile;
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guardedWrite(file, ...rest) {
   const f = String(file);
   if (/[\\/]src[\\/]data[\\/][^\\/]+\.json$/.test(f) && !f.startsWith(tmp)) return undefined;
@@ -124,6 +125,7 @@ const recusa = (tool) => `⚠️ A ferramenta \`${tool}\` está desativada neste
 // ── IA local falsa (LM Studio): responde texto fixo; conta as chamadas ───────────────────────────
 const URL_LOCAL = config.localLlmUrl;
 let localCalls = 0;
+let modeloDiz = 'Resposta do modelo falso.'; // o texto que a IA falsa devolve (os testes de ferramenta trocam por um JSON de ferramenta)
 function sse(text) {
   const lines = [];
   for (const ch of [text]) lines.push(`data: ${JSON.stringify({ model: 'modelo-falso', choices: [{ delta: { content: ch }, finish_reason: null }] })}`);
@@ -134,7 +136,7 @@ function sse(text) {
 postHook = (url) => {
   if (url !== URL_LOCAL) return undefined;
   localCalls += 1;
-  return { data: sse('Resposta do modelo falso.') };
+  return { data: sse(modeloDiz) };
 };
 
 // ── Mensagem de menção falsa (como a do messageCreate) ───────────────────────────────────────────
@@ -293,6 +295,52 @@ await test('atalho da música do status: com a ferramenta ligada o atalho roda (
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
+await test('atalho da música do status: frase de OUTRA pessoa no contexto não dispara o atalho (só a fala do próprio autor conta)', async () => {
+  localCalls = 0;
+  const m = fakeMention({ userId: MEMBER, guildId: G_ON, content: 'oi yui, tudo bem?' });
+  // o prompt da fila traz o histórico do canal (com a frase de outro membro); a fala do autor é só o que está em searchPrompt
+  const comContexto = 'Mensagens anteriores no canal:\nfulano: baixa a musica que eu to ouvindo\n\nana: oi yui, tudo bem?';
+  await llm.addToQueue(comContexto, m, 'mention', { allowSearch: false, guildId: G_ON, searchPrompt: 'oi yui, tudo bem?' });
+  assert.ok(await waitFor(() => finalTexts(m).length > 0), 'a fila não respondeu');
+  const textos = finalTexts(m);
+  assert.ok(!textos.some((t) => t.startsWith('🎵')), `o atalho da música disparou pela frase de outra pessoa: ${textos.join(' | ')}`);
+  assert.ok(localCalls >= 1, 'a conversa seguiu para a IA');
+});
+await test('atalho da música do status: sem fala própria (searchPrompt ausente) o atalho não age', async () => {
+  localCalls = 0;
+  const m = fakeMention({ userId: MEMBER, guildId: G_ON, content: 'oi' });
+  await llm.addToQueue('fulano: baixa a musica que eu to ouvindo', m, 'mention', { allowSearch: false, guildId: G_ON });
+  assert.ok(await waitFor(() => finalTexts(m).length > 0 || localCalls > 0), 'a fila não respondeu');
+  await sleep(150);
+  assert.ok(!finalTexts(m).some((t) => t.startsWith('🎵')), finalTexts(m).join(' | '));
+});
+await test('ferramenta SEM args desligada no servidor (join_voice_call, antes passava direto): recusa com a frase do despachante', async () => {
+  modeloDiz = '{"tool":"join_voice_call","thought":"entrar na call"}';
+  try {
+    const m = await mention('vem pra call comigo', { guildId: G_OFF });
+    assert.deepEqual(finalTexts(m), [recusa('join_voice_call')]);
+  } finally { modeloDiz = 'Resposta do modelo falso.'; }
+});
+await test('as cinco ferramentas fora do bloco com args (join, leave, gta_online, listar e criar lembrete) sem args e desligadas: todas recusam', async () => {
+  for (const tool of ['leave_voice_call', 'gta_online', 'listar_lembretes', 'criar_lembrete']) {
+    modeloDiz = `{"tool":"${tool}","thought":"x"}`;
+    try {
+      const m = fakeMention({ userId: MEMBER, guildId: G_OFF, content: 'conversa qualquer' });
+      localCalls = 0;
+      await llm.addToQueue('conversa qualquer', m, 'mention', { allowSearch: false, guildId: G_OFF, searchPrompt: 'conversa qualquer', chatter: false });
+      assert.ok(await waitFor(() => finalTexts(m).length > 0), `${tool}: sem resposta`);
+      assert.deepEqual(finalTexts(m), [recusa(tool)], tool);
+    } finally { modeloDiz = 'Resposta do modelo falso.'; }
+  }
+});
+await test('a mesma ferramenta sem args num servidor com ela ligada (join_voice_call habilitada) NÃO é recusada', async () => {
+  modeloDiz = '{"tool":"listar_lembretes","thought":"listar"}';
+  try {
+    const m = await mention('que lembretes eu tenho anotados por aí', { guildId: G_ON });
+    assert.ok(!finalTexts(m).some((t) => /desativada neste servidor/.test(t)), finalTexts(m).join(' | '));
+  } finally { modeloDiz = 'Resposta do modelo falso.'; }
+});
+
 section('C. O /yui (ask.js) e o "+yui musica" (prefixRouter.js)');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 const { askCommand } = await import(pathToFileURL(path.join(repoRoot, 'src/discord/commands/ask.js')).href);

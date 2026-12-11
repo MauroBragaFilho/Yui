@@ -13,6 +13,7 @@ import {
 } from '../services/deezerMusicService.js';
 import { downloadAudio } from '../handlers/youtubeAudioHandler.js';
 import { getYtdlpPath } from '../utils/binaries.js';
+import { runTool } from '../utils/mediaUrls.js';
 import { logger } from '../utils/logger.js';
 
 import { TEMP_RADIO_DIR, cleanTempRadioAudio } from './radioCleaner.js';
@@ -20,6 +21,8 @@ import { TEMP_RADIO_DIR, cleanTempRadioAudio } from './radioCleaner.js';
 // Caracteres que nunca aparecem num link legítimo de YouTube/Deezer/Spotify (controle, aspas, shell).
 const BLOCKED_URL_CHARS = /[\u0000-\u001f\u007f"'`<>\\^{}|]/;
 const YTDLP_MAX_BUFFER = 10 * 1024 * 1024;
+// Chamadas à API do Deezer nunca podem ficar penduradas (o pedido do rádio esperaria para sempre).
+const DEEZER_API_TIMEOUT_MS = 10 * 1000;
 // A rádio não pode ficar esperando o deemix para sempre: teto de 60 s (ou menos, se YUI_DEEZER_TIMEOUT_S for menor).
 const RADIO_DEEZER_TIMEOUT_CAP_MS = 60 * 1000;
 
@@ -124,16 +127,10 @@ async function getCookiesPath() {
     return (cookiesPath && fs.existsSync(cookiesPath)) ? cookiesPath : '';
 }
 
-function runYtdlp(args, timeout, execFileImpl = execFile) {
-    return new Promise((resolve) => {
-        try {
-            execFileImpl(getYtdlpPath(), args, { maxBuffer: YTDLP_MAX_BUFFER, timeout, windowsHide: true }, (err, stdout) => {
-                resolve({ err: err || null, stdout: stdout ? String(stdout) : '' });
-            });
-        } catch (err) {
-            resolve({ err, stdout: '' });
-        }
-    });
+// runTool (mediaUrls.js): no prazo derruba a árvore do yt-dlp (o .exe abre um filho que ficava órfão) e nunca rejeita.
+async function runYtdlp(args, timeout, execFileImpl = execFile, killImpl) {
+    const run = await runTool(getYtdlpPath(), args, { timeoutMs: timeout, maxBuffer: YTDLP_MAX_BUFFER, execFileImpl, killImpl });
+    return { err: run.error || null, stdout: run.stdout || '', timedOut: run.timedOut };
 }
 
 async function resolveDeezerTrack(url) {
@@ -141,7 +138,7 @@ async function resolveDeezerTrack(url) {
         const clean = extractUrl(url);
         const match = clean.match(/deezer\.com\/(?:.+?\/)?track\/(\d+)/);
         if (!match) return null;
-        const res = await axios.get(`https://api.deezer.com/track/${match[1]}`);
+        const res = await axios.get(`https://api.deezer.com/track/${match[1]}`, { timeout: DEEZER_API_TIMEOUT_MS });
         const t = res.data;
         if (!t || !t.id) return null;
         return {
@@ -164,7 +161,7 @@ async function resolveDeezerPlaylist(url) {
         const clean = extractUrl(url);
         const match = clean.match(/deezer\.com\/(?:.+?\/)?playlist\/(\d+)/);
         if (!match) return [];
-        const res = await axios.get(`https://api.deezer.com/playlist/${match[1]}`);
+        const res = await axios.get(`https://api.deezer.com/playlist/${match[1]}`, { timeout: DEEZER_API_TIMEOUT_MS });
         const tracks = (res.data?.tracks?.data || []).slice(0, 100);
         return tracks.map(t => ({
             id: String(t.id),
@@ -232,7 +229,7 @@ async function resolveDeezerAlbum(url) {
         const clean = extractUrl(url);
         const match = clean.match(/deezer\.com\/(?:.+?\/)?album\/(\d+)/);
         if (!match) return [];
-        const res = await axios.get(`https://api.deezer.com/album/${match[1]}`);
+        const res = await axios.get(`https://api.deezer.com/album/${match[1]}`, { timeout: DEEZER_API_TIMEOUT_MS });
         const tracks = (res.data?.tracks?.data || []).slice(0, 100);
         return tracks.map(t => ({
             id: String(t.id),

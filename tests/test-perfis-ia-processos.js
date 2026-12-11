@@ -335,7 +335,7 @@ try {
     const mb = send({ ...BRAGA, text: `${PRIV}f1 mais um segredo` });
     const rb = await reply(mb);
     assert.match(rb, FECHADA, `o Braga recebe a mensagem curta e clara: ${rb}`);
-    assert.doesNotMatch(rb, /Limites de Processamento/, 'não é o aviso de "IA fora"');
+    assert.doesNotMatch(rb, /Limites de Processamento|nenhuma das IAs que eu uso/, 'não é o aviso de "IA fora"');
     assert.deepEqual(comMarca(`${PRIV}f1`).map((x) => [x.modelo, x.papel]), [['combo-privado', 'privada']], 'uma chamada só, ao combo privado: nunca à rota geral');
     assert.equal(omni.requisicoes.length, antes + 1, 'e mais nenhuma chamada a lugar nenhum (o fluxo de hoje não foi usado)');
     omni.definir('combo-privado', { decisao: 'permitido' });

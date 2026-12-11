@@ -307,7 +307,11 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     at = atTime(day.date, h, min, fz);
     if (at <= now) {
       if (day.kind === 'semana' && day.delta === 0) at = addDays(at, 7, fz); // "na sexta às 9h" dito na sexta depois das 9h: a da semana que vem
-      else if (day.fromDayWord) { const pd = partesNoFuso(day.date, fz); at = dayAt(pd.ano, pd.mes, pd.dia, fz, h, min); } // o mesmo dia, no mês seguinte
+      else if (day.fromDayWord) { // o mesmo dia, no mês seguinte que TENHA esse dia ("dia 31" passado em outubro vai para dezembro, nunca vira 1º de dezembro)
+        const pd = partesNoFuso(day.date, fz); let mo = pd.mes; // pd.mes é 1-based: como índice (0-based), já é o mês seguinte
+        for (let i = 0; i < 13 && pd.dia > daysInMonth(pd.ano + Math.floor(mo / 12), mo % 12); i++) mo += 1;
+        at = dayAt(pd.ano + Math.floor(mo / 12), mo % 12, pd.dia, fz, h, min);
+      }
       else return fail('passado', day.kind === 'hoje' ? 'Esse horário já passou hoje.' : 'Essa data já passou.');
     }
   } else {

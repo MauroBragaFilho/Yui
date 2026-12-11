@@ -505,7 +505,7 @@ await test('PRIVADA + timeout / HTTP 500 / vazia / só raciocínio / JSON quebra
 await test('o local e a cadeia fora: o aviso de sempre (a rota local não esconde nem inventa o erro)', async () => {
   zerar(); chainDown = true; ligar(await portaFechada());
   const r = await gerar('oi', { sensitive: true, disableTools: true });
-  assert.ok(/Limites de Processamento/.test(r), r);
+  assert.ok(/nenhuma das IAs que eu uso respondeu/.test(r), r);
 });
 await test('PÚBLICA nunca usa o local: nenhuma requisição ao servidor, a cadeia responde', async () => {
   zerar(); srv.limpar(); srv.estado.modo = 'ok'; ligar(srv.url);

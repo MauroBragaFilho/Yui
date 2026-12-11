@@ -69,6 +69,7 @@ const realWriteFileSync = fs.writeFileSync;
 const realAppendFile = fs.appendFile;
 const diverted = [];
 const appended = []; // o que seria gravado no historico.txt (só a lista, nunca o arquivo real)
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guardedWrite(file, ...rest) {
   const f = String(file);
   if (/[\\/]data[\\/](server_tools|bans|currency_cache|channel_settings|server_prompts|server_settings)\.json$/.test(f)) { diverted.push(f); return undefined; }
@@ -481,7 +482,7 @@ section('C. TG-08/C2: pedido grande demais não vira cota falsa nem alerta ao do
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 const BIG = 'palavra '.repeat(7000); // cerca de 56 mil caracteres: passa de 12 mil tokens e do limite dos provedores anônimos
 const SMALL_OPTS = { allowSearch: false, disableTools: true };
-const OLD_QUOTA_TEXT = /Limites de Processamento Atingidos/;
+const OLD_QUOTA_TEXT = /Limites de Processamento Atingidos|nenhuma das IAs que eu uso/;
 
 await test('413 e 400 de contexto em todos os provedores tentados: frase de tamanho, nenhuma exceção e NENHUM alerta', async () => {
   resetLocal(); freshAlerts();

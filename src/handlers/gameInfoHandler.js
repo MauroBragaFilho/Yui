@@ -3,6 +3,7 @@ import * as cheerio from 'cheerio';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compararPlacas } from '../utils/gpuRanking.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -292,6 +293,8 @@ function compareSpecs(userSpecs, gameReqs) {
     const rec = gameReqs.recommended || {};
     const issues = [];
     const strengths = [];
+    const unverified = []; // o que não deu para comparar: nunca conta como "atende" nem como problema
+    const notes = [];
 
     // Comparar RAM
     if (userSpecs.ram && min.memory) {
@@ -313,13 +316,15 @@ function compareSpecs(userSpecs, gameReqs) {
 
     // Comparar GPU (por nome)
     if (userSpecs.gpu && min.graphics) {
-        const userGpuLower = userSpecs.gpu.toLowerCase();
-        const minGpuWords = min.graphics.toLowerCase().split(/\s+/).filter(w => w.length > 3);
-        const matchesMin = minGpuWords.filter(w => userGpuLower.includes(w)).length;
-        if (matchesMin < 1 && !userGpuLower.includes('rtx') && !userGpuLower.includes('gtx')) {
-            issues.push(`GPU: ${userSpecs.gpu} pode ser inferior ao mínimo (${min.graphics})`);
+        // Compara a geração/modelo (tabela de desempenho relativo): GTX 1650 não "passa" por ser GTX. Placa fora da tabela: não conta nem a favor nem contra.
+        const gpu = compararPlacas(userSpecs.gpu, min.graphics);
+        notes.push(...gpu.aviso);
+        if (gpu.resultado === 'abaixo') {
+            issues.push(`GPU: ${userSpecs.gpu} é inferior ao mínimo (${min.graphics})`);
+        } else if (gpu.resultado === 'acima') {
+            strengths.push(`GPU: ${userSpecs.gpu} atende o mínimo (${min.graphics})`);
         } else {
-            strengths.push(`GPU: ${userSpecs.gpu} parece atender`);
+            unverified.push(`GPU: ${gpu.detalhe}`);
         }
     }
 
@@ -342,7 +347,9 @@ function compareSpecs(userSpecs, gameReqs) {
 
     // Determinar veredito
     let verdict;
-    if (issues.length === 0 && strengths.length > 0) {
+    if (issues.length === 0 && unverified.length > 0) {
+        verdict = 'unknown'; // sem problema achado, mas faltou conferir algo: não afirma que roda
+    } else if (issues.length === 0 && strengths.length > 0) {
         const hasRec = strengths.some(s => s.includes('acima do recomendado'));
         verdict = hasRec ? 'comfortable' : 'minimum';
     } else if (issues.length === 1) {
@@ -354,7 +361,7 @@ function compareSpecs(userSpecs, gameReqs) {
     }
 
     return {
-        verdict, issues, strengths,
+        verdict, issues, strengths, unverified, notes,
         minimum: { processor: min.processor, memory: min.memory, graphics: min.graphics, storage: min.storage },
         recommended: { processor: rec.processor, memory: rec.memory, graphics: rec.graphics, storage: rec.storage }
     };

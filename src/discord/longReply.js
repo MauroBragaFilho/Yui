@@ -1457,7 +1457,6 @@ const DEFERRAL_RE = new RegExp(`\\b${DEFERRAL}\\b`);
 
 // Promessas inequívocas: valem sozinhas.
 const PROMISE_PATTERNS = [
-    /\b(?:anotei|anotado|anotada|guardei|salvei|registrei|memorizei)\b/,
     /\bdeixei (?:anotad[oa]|guardad[oa]|salv[oa]|registrad[oa])\b/,
     /\bvou (?:te )?(?:anotar|guardar|registrar|agendar)\b/,
     /\bvou (?:te )?avisar(?!\s*(?::|que\b|de que\b))/,
@@ -1487,11 +1486,27 @@ function sentenceAround(t, index, length) {
     return t.slice(start, next ? index + length + next.index : t.length);
 }
 
+// "anotei/guardei/salvei..." só é promessa de memória quando fala de guardar o pedido ou a informação da pessoa.
+// "Salvei o jogo antes do chefe", "anotei as receitas abaixo:" são outra coisa. Na dúvida, não acusa.
+const MEMORY_VERB_RE = /\b(?:anotei|anotado|anotada|guardei|salvei|registrei|memorizei)\b/g;
+const OTHER_OBJECT_RE = /^\s*(?:(?:o|a|os|as|um|uma|esse|essa|este|esta|seu|sua|meu|minha)\s+)?(?:jogo|arquivo|imagem|foto|progresso|documento|video|audio|planilha|codigo|projeto|config\w*|mapa|partida|texto|pdf|resultado|resposta|receita|print|captura|save|backup|pagina|tabela|script|musica)s?\b/;
+const MEMORY_COMPLEMENT_RE = /^\s*(?:(?:isso|aqui|ai|ali|tudo|ja|certo|certinho|direitinho|sim|ok|pra voce|para voce|pro senhor)\b|(?:o|a|os|as)?\s*(?:lista|pedido|recado|lembrete|ideia|nota|informacao|compromisso|numero|nome|data|horario)s?\b|(?:seu|sua|seus|suas|teu|tua)\s+\S+|(?:na|no|em)\s+(?:minha\s+)?(?:memoria|agenda|lembrete|caderno)\b|(?:o|a)\s+\S+\s+aqui\b)/;
+function memoryPromiseAt(t, m) {
+    const after = t.slice(m.index + m[0].length);
+    if (/^\s*(?:$|[.!?,;)]|\n)/.test(after)) return true;
+    if (/^\s*:/.test(after)) return false;
+    if (OTHER_OBJECT_RE.test(after)) return false;
+    return MEMORY_COMPLEMENT_RE.test(after);
+}
+
 /** A resposta promete uma ação futura (anotar, avisar, mandar depois)? */
 export function promisesFutureAction(text) {
     // sem rodapé "-# ..." e sem URLs (um "/depois.html" no link não é marcador de adiamento)
     const t = deaccent(String(text ?? '').replace(/^-# .*$/gm, ' ').replace(/https?:\/\/\S+/gi, ' '));
     const negated = (m) => NEGATION_BEFORE_RE.test(t.slice(Math.max(0, m.index - 20), m.index));
+    for (const m of t.matchAll(MEMORY_VERB_RE)) {
+        if (!negated(m) && memoryPromiseAt(t, m)) return true;
+    }
     for (const re of PROMISE_PATTERNS) {
         for (const m of t.matchAll(new RegExp(re.source, 'g'))) {
             if (!negated(m)) return true;

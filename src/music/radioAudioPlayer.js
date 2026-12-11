@@ -61,8 +61,7 @@ function getPlayer(guildId) {
  * Encerra o stream ativo de um guild, lidando tanto com o YouTubeBufferStream
  * (tem .destroy()) quanto com o handle { process, stream } do ffmpeg (Deezer).
  */
-function destroyActiveStream(guildId) {
-    const active = activeStreams.get(guildId);
+function destroyStreamHandle(active) {
     if (!active) return;
     try {
         if (active.process && typeof active.process.kill === 'function') {
@@ -74,6 +73,12 @@ function destroyActiveStream(guildId) {
             try { active.destroy(); } catch (_) {}
         }
     } catch (_) {}
+}
+
+function destroyActiveStream(guildId) {
+    const active = activeStreams.get(guildId);
+    if (!active) return;
+    destroyStreamHandle(active);
     activeStreams.delete(guildId);
 }
 
@@ -182,6 +187,23 @@ async function playTrack(guildId, track, textChannel, client) {
         currentResources.delete(guildId);
     }
 
+    // Época desta chamada: se alguém parar, pular ou sair da call enquanto esperamos (yt-dlp, download, embed), a época sobe
+    // (bumpEpoch) e esta chamada velha NÃO pode tocar a faixa antiga por cima do que veio depois.
+    const myEpoch = advanceEpochs.get(guildId) || 0;
+    // Stream criado por ESTA chamada (nunca mexe no stream da faixa nova, guardado em activeStreams por outra chamada).
+    let ownStream = null;
+    const isStale = () => {
+        if ((advanceEpochs.get(guildId) || 0) !== myEpoch) return true;
+        const s = getSession(guildId);
+        return !s || s._leaving === true;
+    };
+    const abandonOwnStream = () => {
+        if (!ownStream) return;
+        destroyStreamHandle(ownStream);
+        if (activeStreams.get(guildId) === ownStream) activeStreams.delete(guildId);
+        ownStream = null;
+    };
+
     updateSession(guildId, { status: 'BUFFERING', currentTrack: track });
     await updateEmbed(guildId, textChannel, client);
 
@@ -253,6 +275,7 @@ async function playTrack(guildId, track, textChannel, client) {
     }
 
     try {
+        if (isStale()) return;
         // Sem o Opus o createAudioResource(Raw) lança na criação do Encoder: falha logo, sem gastar yt-dlp/ffmpeg.
         if (!isOpusAvailable()) {
             throw environmentError('Codificador Opus indisponível (instale opusscript ou @discordjs/opus)');
@@ -260,6 +283,7 @@ async function playTrack(guildId, track, textChannel, client) {
 
         if (track.source === 'youtube') {
             const progressiveStream = createYouTubeProgressiveStream(track.link);
+            ownStream = progressiveStream;
             activeStreams.set(guildId, progressiveStream);
             // ANTES do await: se o yt-dlp/ffmpeg falhar ao abrir, o stream emite 'error' e, sem ouvinte, isso derrubaria o processo.
             progressiveStream.on('error', (e) => {
@@ -267,6 +291,7 @@ async function playTrack(guildId, track, textChannel, client) {
             });
 
             await progressiveStream.waitUntilReady();
+            if (isStale()) { abandonOwnStream(); return; }
 
             const resource = createAudioResource(progressiveStream, { inputType: StreamType.Raw });
             // Registra ANTES do play: é por este registro que o Idle sabe que o fim é o da faixa atual.
@@ -280,10 +305,12 @@ async function playTrack(guildId, track, textChannel, client) {
             if (!filePath || !fs.existsSync(filePath)) {
                 filePath = await downloadTrackToDisk(track);
             }
+            if (isStale()) return;
 
             updateSession(guildId, { status: 'PLAYING', currentTrack: { ...track, localPath: filePath } });
 
             const pcmHandle = createFilePcmStream(filePath);
+            ownStream = pcmHandle;
             activeStreams.set(guildId, pcmHandle);
             // O erro também chega ao player ('error'), que cuida do disjuntor; aqui só registra.
             pcmHandle.stream.on('error', (e) => {
@@ -299,6 +326,8 @@ async function playTrack(guildId, track, textChannel, client) {
         prefetchNextTrack(guildId).catch(() => {});
 
     } catch (err) {
+        // Parada/pulo/saída durante a espera: o erro é consequência disso (stream destruído), não falha da faixa.
+        if (isStale()) { abandonOwnStream(); return; }
         const kind = classifyPlaybackError(err);
         logger.warn(`[RadioPlayer] Falha ao tocar faixa "${track.title}" (servidor ${guildId}, fonte ${track.source}, tipo ${kind}): ${errMsg(err)}`);
 

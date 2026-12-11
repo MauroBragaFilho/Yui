@@ -63,6 +63,7 @@ globalThis.fetch = async (u) => {
   return jsonResp({ results: [1, 2, 3].map((i) => ({ title: `Resultado ${i} sobre ${q.slice(0, 60)}`, url: `https://fonte${i}.exemplo-teste.org/artigo-${i}-${n}`, content: `Trecho ${i} da web (chamada ${n}) para a consulta ${marcas}: informação útil.` })) });
 };
 const realWrite = fs.writeFileSync;
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guarded(file, ...rest) {
   if (/[\\/]data[\\/][^\\/]+\.json$/.test(String(file)) && !String(file).startsWith(tmp)) return undefined; // nada nos arquivos de dados reais
   return realWrite.call(this, file, ...rest);

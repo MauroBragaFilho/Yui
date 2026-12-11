@@ -56,6 +56,7 @@ axios.post = async (url, body) => {
 axios.get = async () => { throw new Error('offline (teste)'); };
 globalThis.fetch = async (u) => { throw new Error(`fetch bloqueado no teste: ${String(u).slice(0, 40)}`); };
 const realWrite = fs.writeFileSync;
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guarded(file, ...rest) {
   if (/[\\/]data[\\/][^\\/]+\.json$/.test(String(file)) && !String(file).startsWith(tmp)) return undefined; // nada nos arquivos de dados reais
   return realWrite.call(this, file, ...rest);
@@ -325,7 +326,7 @@ try {
     }
   });
 
-  await test('IA fora: o aviso de sempre ("Limites de Processamento"), marcado como falha', async () => {
+  await test('IA fora: o aviso de sempre (nenhuma IA respondeu), marcado como falha', async () => {
     const ai = { listBackends: () => [{ name: 'x', active: true }], async chat() { throw new Error('todos os provedores falharam'); } };
     const brain = conversa.createChatBrain({ ai, logger: quiet, context: { enabled: () => false } });
     const r = await brain.turn(turnParams({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi' }), META);

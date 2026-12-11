@@ -796,12 +796,22 @@ export function nextTrack(g) {
     yt: write('yt.mjs', `import { Readable } from 'node:stream';
 const H = globalThis.__radioHarness;
 class FakeStream extends Readable {
-  constructor(mode) { super(); this.mode = mode; this.ending = false; }
+  constructor(mode) { super(); this.mode = mode; this.ending = false; this.release = null; this.fail = null; }
   _read() { if (this.mode === 'empty' || this.ending) this.push(null); else this.push(Buffer.alloc(3840)); }
   finish() { this.ending = true; }
-  async waitUntilReady() {}
+  // 'slow': a prontidão só vem quando o teste libera (release) ou quando o stream é destruído (como o 'end' do ffmpeg fazia: resolvia a espera);
+  // 'slowfail': destruir o stream REJEITA a espera (como o _destroy novo do youtubeBufferStream).
+  async waitUntilReady() {
+    if (this.mode !== 'slow' && this.mode !== 'slowfail') return;
+    await new Promise((res, rej) => { this.release = res; this.fail = rej; });
+  }
+  _destroy(err, cb) {
+    if (this.mode === 'slow' && this.release) this.release();
+    if (this.mode === 'slowfail' && this.fail) this.fail(new Error('Stream encerrado antes de ficar pronto'));
+    cb(err);
+  }
 }
-export function createYouTubeProgressiveStream(link) { const s = new FakeStream(String(link).startsWith('empty') ? 'empty' : 'good'); H.streams.push(s); return s; }
+export function createYouTubeProgressiveStream(link) { const s = new FakeStream(String(link).startsWith('empty') ? 'empty' : String(link).startsWith('slowfail') ? 'slowfail' : String(link).startsWith('slow') ? 'slow' : 'good'); H.streams.push(s); return s; }
 `),
     prefetch: write('prefetch.mjs', `export async function prefetchNextTrack() {}\n`),
     logger: write('logger.mjs', `const H = globalThis.__radioHarness;\nconst mk = (l) => (m) => { H.logs[l].push(String(m)); };\nexport const logger = { info: mk('info'), warn: mk('warn'), error: mk('error'), debug() {} };\nexport default logger;\n`),
@@ -976,6 +986,75 @@ if (!binaries.isOpusAvailable()) {
       assert.equal(r.H.streams.length, 1, 'nenhuma faixa nova');
       assert.equal(r.H.updates.slice(antes).length, 0, 'a sessão não foi tocada pelo player depois do stop');
       assert.equal(r.semAudio(), 0);
+    } finally { r.cleanup(); }
+  });
+
+  await test('parar durante o carregamento do YouTube: a faixa velha NÃO começa depois, não conta falha e não agenda avanço', async () => {
+    const r = await createRadioHarness({ playlist: ['slow', 'good'] });
+    try {
+      const pendente = r.mod.playTrack('g1', r.track(0), r.textChannel, null);
+      await until(() => r.H.streams.length === 1, 3000);
+      r.mod.stopPlayer('g1'); // o stream é destruído e a espera de prontidão resolve (o defeito de antes)
+      await pendente;
+      await r.H.advance(10_000);
+      await realWait(100);
+      assert.ok(!r.H.updates.some((u) => u.patch.status === 'PLAYING'), 'a sessão nunca voltou a PLAYING');
+      assert.equal(r.mod.getPlayer('g1'), null, 'nenhum player tocando');
+      assert.equal(r.H.streams.length, 1, 'nada avançou');
+      assert.equal(r.semAudio(), 0);
+      assert.ok(!r.H.logs.warn.some((m) => /Falha ao tocar faixa/.test(m)), 'não contou como falha');
+      assert.equal(r.texts().filter((m) => /Parei o rádio/.test(m)).length, 0);
+    } finally { r.cleanup(); }
+  });
+
+  await test('parar durante o carregamento quando a espera REJEITA (stream destruído): também não conta falha nem avança', async () => {
+    const r = await createRadioHarness({ playlist: ['slowfail', 'good'] });
+    try {
+      const pendente = r.mod.playTrack('g1', r.track(0), r.textChannel, null);
+      await until(() => r.H.streams.length === 1, 3000);
+      r.mod.stopPlayer('g1');
+      await pendente;
+      await r.H.advance(10_000);
+      await realWait(100);
+      assert.ok(!r.H.logs.warn.some((m) => /Falha ao tocar faixa/.test(m)), 'não é falha da faixa');
+      assert.equal(r.H.sent.filter((m) => m && m.notFound).length, 0, 'sem "música não encontrada"');
+      assert.equal(r.H.streams.length, 1, 'nada avançou');
+      assert.ok(!r.H.updates.some((u) => u.patch.status === 'PLAYING'));
+    } finally { r.cleanup(); }
+  });
+
+  await test('pular durante o carregamento: a faixa velha, ao ficar pronta, sai sem tocar e sem destruir o stream da faixa nova', async () => {
+    const r = await createRadioHarness({ playlist: ['slow', 'good'] });
+    try {
+      const velha = r.mod.playTrack('g1', r.track(0), r.textChannel, null);
+      await until(() => r.H.streams.length === 1, 3000);
+      await r.mod.playTrack('g1', r.track(1), r.textChannel, null); // o usuário pulou
+      assert.equal(r.H.streams.length, 2);
+      assert.equal(r.H.streams[0].destroyed, true, 'o stream da faixa velha foi destruído pela troca');
+      r.H.streams[0].release?.(); // só agora a espera velha termina
+      await velha;
+      await r.H.advance(5000);
+      assert.equal(r.H.streams[1].destroyed, false, 'o stream da faixa nova continua vivo');
+      assert.equal(r.session().currentTrack.title, 'Faixa 1');
+      assert.equal(r.session().status, 'PLAYING');
+      assert.equal(r.mod.getPlayer('g1').state.status, 'playing');
+      assert.equal(r.semAudio(), 0);
+      assert.ok(!r.H.logs.warn.some((m) => /Falha ao tocar faixa/.test(m)));
+    } finally { r.cleanup(); }
+  });
+
+  await test('sessão que sumiu ou está saindo da call durante o carregamento: a chamada velha não toca', async () => {
+    const r = await createRadioHarness({ playlist: ['slow'] });
+    try {
+      const pendente = r.mod.playTrack('g1', r.track(0), r.textChannel, null);
+      await until(() => r.H.streams.length === 1, 3000);
+      r.session()._leaving = true; // saída da call sem passar pelo stopPlayer
+      r.H.streams[0].release();
+      await pendente;
+      await r.H.advance(5000);
+      assert.ok(!r.H.updates.some((u) => u.patch.status === 'PLAYING'));
+      assert.equal(r.H.streams[0].destroyed, true, 'o stream da faixa abandonada foi destruído');
+      assert.ok(!r.H.logs.warn.some((m) => /Falha ao tocar faixa/.test(m)));
     } finally { r.cleanup(); }
   });
 

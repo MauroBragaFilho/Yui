@@ -16,13 +16,21 @@ import {
 } from '../services/deezerMusicService.js';
 import { checkBan } from './banHandler.js';
 import { getYtdlpPath, getFfmpegPath } from '../utils/binaries.js';
-import { resolveExistingPath, resolveBinaryPath, createRequestDir, getMediaUserMessage, DEEZER_FALLBACK_NOTICE } from '../utils/mediaUrls.js';
+import { resolveExistingPath, resolveBinaryPath, createRequestDir, getMediaUserMessage, DEEZER_FALLBACK_NOTICE, runTool } from '../utils/mediaUrls.js';
 import { prepareAudioForDelivery, describePrepared } from '../utils/audioFit.js';
 import { clampText } from '../discord/embedLimits.js';
 import config from '../config.js';
 import { logger } from '../utils/logger.js';
 
 const musicSessions = new Map();
+// A escolha pendente ("qual dessas?") vale por 15 minutos; depois a pessoa busca de novo (e o mapa não cresce para sempre).
+const MUSIC_SESSION_TTL_MS = 15 * 60 * 1000;
+
+function sweepExpiredMusicSessions(now = Date.now()) {
+    for (const [key, s] of musicSessions) {
+        if (!s || now - (Number(s.timestamp) || 0) > MUSIC_SESSION_TTL_MS) musicSessions.delete(key);
+    }
+}
 
 function formatDuration(seconds) {
     const mins = Math.floor(seconds / 60);
@@ -38,6 +46,7 @@ async function handleMusicSearchAndDownload(query, selectedIndex = null, context
     }
 
     if (selectedIndex !== null && selectedIndex !== undefined) {
+        sweepExpiredMusicSessions();
         const session = musicSessions.get(userId);
         if (!session || !session.results || session.results.length === 0) {
             return { error: 'Nenhuma pesquisa de música pendente foi encontrada. Faça a busca novamente.' };
@@ -81,6 +90,7 @@ async function handleMusicSearchAndDownload(query, selectedIndex = null, context
         return await executeDownloadAndPackage(topResult, { context });
     }
 
+    sweepExpiredMusicSessions();
     musicSessions.set(userId, {
         query: cleanQuery,
         results,
@@ -218,24 +228,21 @@ export async function downloadFromYoutubeFallback(track, deps = {}) {
             ffmpegPath: resolveExistingPath(ffmpegPath) || ''
         });
 
-        const { error, stdout } = await new Promise((resolve) => {
-            try {
-                execFileImpl(resolveBinaryPath(deps.ytdlpPath || getYtdlpPath()), args, {
-                    timeout: deps.timeoutMs || YT_FALLBACK_TIMEOUT_MS,
-                    maxBuffer: 20 * 1024 * 1024,
-                    windowsHide: true,
-                    cwd: requestDir
-                }, (err, out) => resolve({ error: err || null, stdout: String(out ?? '') }));
-            } catch (err) {
-                resolve({ error: err, stdout: '' });
-            }
+        // runTool (mediaUrls.js): no prazo derruba a ÁRVORE do yt-dlp (o .exe abre um filho que segurava a pasta do pedido e
+        // deixava lixo), inclusive quando a raiz já saiu e só um neto segura o pipe. Nunca rejeita.
+        const { error, stdout, timedOut } = await runTool(resolveBinaryPath(deps.ytdlpPath || getYtdlpPath()), args, {
+            timeoutMs: deps.timeoutMs || YT_FALLBACK_TIMEOUT_MS,
+            maxBuffer: 20 * 1024 * 1024,
+            cwd: requestDir,
+            execFileImpl,
+            killImpl: deps.killImpl
         });
 
         // Só vale arquivo MP3 dentro da subpasta deste pedido.
         const mp3 = fs.readdirSync(requestDir).find((name) => /\.mp3$/i.test(name));
         const filePath = mp3 ? path.join(requestDir, mp3) : null;
         if (!filePath || fs.statSync(filePath).size === 0) {
-            const reason = error ? (error.killed ? 'tempo esgotado' : `saída ${error.code ?? '?'}`) : 'nenhum arquivo gerado (filtro de duração?)';
+            const reason = error ? (timedOut || error.killed ? 'tempo esgotado' : `saída ${error.code ?? '?'}`) : 'nenhum arquivo gerado (filtro de duração?)';
             throw new Error(`yt-dlp sem resultado: ${reason}`);
         }
         const info = readYtdlpJson(stdout);

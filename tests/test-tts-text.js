@@ -254,6 +254,10 @@ table('porcentagem, ordinal, hora, data', [
   ['Às 14h30 do dia 14/10/2026', 'Às catorze e trinta do dia catorze de outubro de dois mil e vinte e seis'],
   ['1/2', 'um meio'], ['3/4', 'três quartos'], ['24/7', 'vinte e quatro por sete'], ['1920x1080', 'mil novecentos e vinte por mil e oitenta'],
   ['5v5', 'cinco contra cinco'],
+  // item 12: dd/mm sem ano é data; fração, nota, placar e "24/7" ficam como estão
+  ['A reunião é 10/12 às 14h', 'A reunião é dez de dezembro às catorze horas'], ['Vence dia 15/03.', 'Vence dia quinze de março.'], ['Em 1/12 tem show', 'Em primeiro de dezembro tem show'],
+  ['nota 8/10', 'nota oito por dez'], ['Dou nota 9/10 pra ele', 'Dou nota nove por dez pra ele'], ['1/2 xícara de açúcar', 'um meio xícara de açúcar'], ['placar 3/2', 'placar três por dois'],
+  ['10/10 recomendo', 'dez por dez recomendo'], ['30/02', 'trinta por zero dois'], ['4/5 estrelas', 'quatro por cinco estrelas'],
 ]);
 table('unidades', [
   ['16 GB', 'dezesseis gigabytes'], ['16GB', 'dezesseis gigabytes'], ['1 GB', 'um gigabyte'], ['512 MB', 'quinhentos e doze megabytes'],

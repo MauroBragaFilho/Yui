@@ -174,6 +174,8 @@ export const SUITES = [
   'test:tarefas',
   // Saneamento: as frases reais que falhavam (resposta cortada, datas, "adia para 15h", "das 14 às 16", "minhas tarefas", objetivos só anotados, senha na memória). Sem rede.
   'test:saneamento',
+  // Consertos médios do bot (10/12/2026): gravação atômica das configurações, apelação de ban, termos 1x/hora, placa de vídeo no "roda no meu PC", Twitch desligada, valor do câmbio, imagens. Sem rede.
+  'test:consertosmedios',
   // Fase G: automelhoria (YUI_AUTOMELHORIA, padrão off): propostas a partir de sinais, área isolada e pacote de revisão com git, IA e testes dublês (sem rede).
   'test:automelhoria',
   'test:sync-offline',

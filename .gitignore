@@ -81,6 +81,7 @@ database/*.db-shm
 database/*.json
 logs/
 src/data/accepted_servers.json
+src/data/*.corrompido-*
 src/data/bans.json
 src/data/historico.txt*
 src/data/hltb_cache.json

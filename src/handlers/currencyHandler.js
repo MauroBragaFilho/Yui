@@ -61,8 +61,35 @@ async function getCache() {
     }
 }
 
+/**
+ * Lê o valor de um pedido de câmbio. Número passa direto; texto aceita "1,5", "1.500,00", "1500.50", "R$ 2.000", "1.500" (milhar, como no Brasil).
+ * Devolve null quando não dá para entender (quem chama usa 1, como sempre).
+ */
+function parseAmount(value) {
+    if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
+    if (typeof value !== 'string') return null;
+    let s = value.trim().replace(/[^\d.,-]/g, '');
+    if (!s || s.startsWith('-') || /-/.test(s)) return null;
+    const lastDot = s.lastIndexOf('.');
+    const lastComma = s.lastIndexOf(',');
+    if (lastDot !== -1 && lastComma !== -1) {
+        // o último separador é o decimal; o outro é de milhar
+        const decimal = lastDot > lastComma ? '.' : ',';
+        const milhar = decimal === '.' ? ',' : '.';
+        s = s.split(milhar).join('').replace(decimal, '.');
+    } else if (lastComma !== -1) {
+        // só vírgula: uma vírgula é decimal (pt-BR); várias, ou uma com três casas ("1,500"), são milhar
+        s = (s.match(/,/g) || []).length > 1 || /^[1-9]\d{0,2},\d{3}$/.test(s) ? s.split(',').join('') : s.replace(',', '.');
+    } else if (lastDot !== -1) {
+        // só ponto: "1.500" e "1.500.000" são milhar; "1500.50" e "1.5" são decimal
+        s = /^[1-9]\d{0,2}(\.\d{3})+$/.test(s) ? s.split('.').join('') : s;
+    }
+    const n = Number(s);
+    return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 async function convertCurrency(amount, from, to) {
-    if (!amount || isNaN(amount)) amount = 1;
+    amount = parseAmount(amount) ?? 1;
     from = String(from).toUpperCase().trim();
     to = String(to).toUpperCase().trim();
     
@@ -190,7 +217,7 @@ async function convertCurrency(amount, from, to) {
     }
 }
 
-export { convertCurrency };
+export { convertCurrency, parseAmount };
 export default {
     convertCurrency
 };

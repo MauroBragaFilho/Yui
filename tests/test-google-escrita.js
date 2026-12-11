@@ -568,6 +568,27 @@ await test('(c) falha ou tempo esgotado da API do Google: nada de "Feito" nem de
   estado.mentirNaReleitura = true;
   assert.doesNotMatch((await ROTEAR(m3, 'sim')).text, /^Feito/);
 });
+await test('item 9: o Google criou mas a releitura falhou: "criei, mas não consegui conferir", e pedir de novo não cria outro', async () => {
+  limpar(); esc.limparCriadosSemConferirParaTestes();
+  let falharLeitura = true;
+  const semLeitura = (url, o) => (falharLeitura && /\/events\/[^/?]+$/.test(String(url).split('?')[0]) && (!o?.method || o.method === 'GET')
+    ? Promise.resolve(new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } })) : fetchImpl(url, o));
+  const m = montar({ fetchOverride: semLeitura });
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  const r = await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true });
+  assert.match(r.text, /^Criei, mas não consegui conferir: "Reunião"/, r.text); assert.doesNotMatch(r.text, /Feito/);
+  assert.equal(estado.eventos.size, 1);
+  // de novo, ainda sem conseguir ler: não cria outro
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true })).text, /^Criei, mas não consegui conferir/);
+  assert.equal(estado.eventos.size, 1, 'nenhum segundo evento');
+  // a leitura volta: confere o MESMO evento e confirma, ainda um só
+  falharLeitura = false;
+  await m.assistente.rotear({ text: 'coloca na agenda amanhã às 18h reunião', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true })).text, /^Feito/);
+  assert.equal(estado.eventos.size, 1);
+  esc.limparCriadosSemConferirParaTestes();
+});
 await test('(d) repetir o "sim" não cria dois eventos', async () => {
   limpar();
   const m = montar();
@@ -734,6 +755,52 @@ await test('sem dia nem hora: pergunta uma vez e a resposta completa o MESMO ped
   assert.equal((await falar(m, store, 'você viu o jogo ontem?')).handled, false);
   assert.equal((await falar(m, store, 'amanhã às 9h')).handled, false, 'a pergunta já caiu');
   assert.equal(escritas().length, 0); assert.equal(store.list().length, 0);
+});
+await test('só o dia foi dito: pergunta só a hora, e a resposta vale para AQUELE dia (nunca para hoje)', async () => {
+  limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-dia.json') });
+  for (const [resposta, hora] of [['às 14h', '14:00'], ['14h30', '14:30'], ['16', '16:00'], ['meio-dia', '12:00']]) {
+    assert.equal((await falar(m, store, 'coloca na agenda reunião dia 15')).text, 'Que horas é "Reunião", dia 15/12/2026?');
+    assert.match((await falar(m, store, resposta)).text, new RegExp(`\\*\\*Reunião\\*\\* — terça-feira, 15 de dezembro de 2026 às ${hora}`), resposta);
+    await falar(m, store, 'não');
+  }
+  // mudou de dia na resposta: vale o que disse por último
+  await falar(m, store, 'coloca na agenda reunião dia 15');
+  assert.match((await falar(m, store, 'dia 16 às 10h')).text, /16 de dezembro de 2026 às 10:00/);
+  await falar(m, store, 'não');
+  // outra conversa no lugar da hora: a pergunta cai
+  await falar(m, store, 'coloca na agenda reunião dia 15');
+  assert.equal((await falar(m, store, 'você viu o jogo ontem?')).handled, false);
+  assert.equal(escritas().length, 0);
+});
+await test('item 2: depois de "qual dia e horário?", um pedido novo completo não vira a resposta; a data/hora de verdade ainda vira', async () => {
+  limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-quando2.json') });
+  await falar(m, store, 'bota o dentista na agenda');
+  const novo = await falar(m, store, 'marca almoço com a Ana amanhã às 12h na agenda');
+  assert.match(novo.text, /\*\*Almoço com a Ana\*\*/); assert.doesNotMatch(novo.text, /Dentista/);
+  await falar(m, store, 'não');
+  await falar(m, store, 'bota o dentista na agenda');
+  assert.match((await falar(m, store, 'dia 12 às 14h')).text, /\*\*Dentista\*\* — sábado, 12 de dezembro de 2026 às 14:00/);
+  await falar(m, store, 'não');
+  await falar(m, store, 'bota o dentista na agenda');
+  assert.match((await falar(m, store, 'cria evento reunião amanhã às 10h')).text, /\*\*Reunião\*\*/);
+  await falar(m, store, 'não');
+  assert.equal((await falar(m, store, 'amanhã às 9h')).handled, false, 'a pergunta caiu');
+});
+await test('itens 3 a 5: "me acorda/me chama" é aviso; festa que cruza a meia-noite; "até 10h30"; sem vírgula; sem hora não vira 9h', () => {
+  assert.equal(pedeLembrete('me acorda às 7h'), true); assert.equal(pedeLembrete('me chama às 15h'), true);
+  assert.equal(pedeLembrete('coloca na agenda dentista às 15h'), false);
+  const f = lerPedidoDeAgenda('marca festa sexta das 22h às 2h na agenda', DEZ);
+  assert.deepEqual(f.itens.map((i) => [i.text, i.at.toISOString(), i.duracaoMin]), [['festa', '2026-12-12T02:00:00.000Z', 240]]);
+  assert.deepEqual(separarFaixa('festa das 22 às 2'), { texto: 'festa às 22:00', duracaoMin: 240 });
+  assert.deepEqual(separarFaixa('plantão das 14 às 2'), { texto: 'plantão das 14 às 2', duracaoMin: null });
+  { const so = lerPedidoDeAgenda('marca reunião sexta até 10h30 na agenda', DEZ); assert.equal(so.semHorario, true); assert.equal(so.titulo, 'reunião'); assert.ok(so.dia instanceof Date); }
+  const a = lerPedidoDeAgenda('marca reunião dia 12 às 14h até 15h30 na agenda', DEZ);
+  assert.deepEqual(a.itens.map((i) => [i.text, i.duracaoMin]), [['reunião', 90]]);
+  const sv = lerPedidoDeAgenda('na agenda coloca reunião dia 12 às 14h', DEZ); const cv = lerPedidoDeAgenda('na agenda, coloca reunião dia 12 às 14h', DEZ);
+  assert.deepEqual(sv, cv); assert.equal(sv.itens[0].text, 'reunião');
+  { const so = lerPedidoDeAgenda('coloca na agenda reunião dia 12', DEZ); assert.equal(so.semHorario, true); assert.equal(so.titulo, 'reunião'); assert.ok(so.dia instanceof Date); }
+  assert.equal(lido('coloca na agenda reunião dia 12').tipo, 'agenda-sem-horario');
+  assert.equal(lido('coloca na agenda reunião dia 12 às 9h').tipo, 'agenda');
 });
 await test('a lista nas linhas de baixo vira um evento por linha; horário que já passou é dito, sem proposta', async () => {
   limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-lista.json') });
