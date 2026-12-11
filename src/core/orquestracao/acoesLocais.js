@@ -407,11 +407,12 @@ export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes =
     const curto = normChars(String(texto ?? '')).trim();
     const agoraD = new Date(agora());
 
-    // AGENDA PRIMEIRO (escrita no Google ligada): "coloca na agenda..." é da Agenda do Google, que avisa no celular. Sem isto, o "lembrete" abaixo tomava o pedido antes
+    // AGENDA PRIMEIRO (escrita no Google ligada): "coloca na agenda..." é da Agenda do Google, que avisa no celular, e "coloca na lista de tarefas..." é das Tarefas do
+    // Google (as mesmas de "minhas tarefas"). Sem isto, o "lembrete" e a lista local abaixo tomavam o pedido antes
     // da porta da agenda. Sem o Google liberado, a porta dos lembretes (logo depois) cria o lembrete e diz por quê.
     if (String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
-      const { ehPedidoDeAgenda } = await import('../../integrations/google/assistenteEscrita.js');
-      if (ehPedidoDeAgenda(texto, agoraD)) {
+      const [{ ehPedidoDeAgenda }, { ehPedidoDeTarefa }] = await Promise.all([import('../../integrations/google/assistenteEscrita.js'), import('../../integrations/google/pedidoDeTarefa.js')]);
+      if (ehPedidoDeTarefa(texto, agoraD) || ehPedidoDeAgenda(texto, agoraD)) {
         const antes = vivo(pendentes, u);
         if (antes?.tipo === 'confirmacao') try { am().decide(antes.ticketId, { approve: false, approverId: u, approverRole: ROLES.OWNER }); } catch { /* já decidido */ }
         pendentes.delete(u); // pedido novo: a pergunta ou a confirmação antiga cai

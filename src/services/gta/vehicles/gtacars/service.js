@@ -232,6 +232,17 @@ export function getVehiclesByDlc(dlcId) {
  * ------------------------------------------------------------------ */
 
 /**
+ * A atualização na subida do bot. Com uma base em cache, roda em segundo plano: são ~17 páginas (uns 30 s) que antes
+ * seguravam o login no Discord. Sem base nenhuma (a primeira vez), espera terminar. Nunca lança.
+ */
+export async function atualizarNaSubida({ atualizar = updateVehicles, temBase = () => state.count > 0, aviso = (m) => logger.warn(m) } = {}) {
+  const rodando = Promise.resolve().then(() => atualizar()).then((report) => {
+    if (!report?.ok) aviso(`[Bootstrap] GTACars sem atualização: ${report?.reason || 'desconhecido'} (${report?.error || ''})`);
+  }).catch((err) => { aviso(`[Bootstrap] GTACars indisponível, seguindo com o cache local: ${err?.message}`); });
+  if (!temBase()) await rodando;
+}
+
+/**
  * Baixa a base completa do GTACars, valida, salva no cache e atualiza o
  * estado em memória. Nunca lança — retorna um relatório:
  *   { ok, count, updatedAt, saved, reason? }

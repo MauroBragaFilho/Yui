@@ -13,6 +13,7 @@
 import { parseReminderRequest } from '../../reminders/assistant.js';
 import { normChars, parseWhen, describeRepeat } from '../../reminders/when.js';
 import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
+import { lerPedidoDeTarefa } from './pedidoDeTarefa.js';
 import { escritaLigada, googleLigado, fusoDoGoogle } from './config.js';
 import { temEscopoDeEscrita } from './endpoints.js';
 import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa, regraDeRepeticao } from './escrita.js';
@@ -85,6 +86,9 @@ export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
     const titulo = limparTitulo(corpo(m).replace(/^["“']|["”']$/g, ''));
     return titulo ? { tipo: 'concluir', titulo } : null;
   }
+  // A tarefa dita do jeito que a pessoa fala ("cria uma tarefa: pagar a luz", "coloca comprar pão nas minhas tarefas").
+  const tarefa = lerPedidoDeTarefa(texto, now, fuso);
+  if (tarefa) return tarefa;
   // O pedido dito de outro jeito ("adiciona dentista dia 15 às 14h no calendário"). O do anúncio colado ("adiciona esse evento no meu calendário") tem fluxo próprio.
   if (pedidoDeEventoColado(texto)) return null;
   const livre = lerPedidoDeAgenda(texto, now);
@@ -466,9 +470,13 @@ export function criarAssistenteDeEscrita(deps) {
       return proporEventos(uid, pedido.itens, canal, fuso);
     }
     if (!temEscopoDeEscrita(escopos, 'tarefas')) return { handled: true, text: TEXTO_SEM_ESCOPO };
-    if (pedido.tipo === 'tarefa') {
-      const params = { titulo: pedido.titulo, lista: '@default', ...(pedido.prazo ? { prazo: pedido.prazo } : {}) };
-      return propor(uid, [{ toolId: 'google.tarefas.criar', params, linha: `**${pedido.titulo}**${pedido.prazo ? ` — prazo ${pedido.prazo.split('-').reverse().join('/')}` : ' — sem prazo'}, lista principal`, feito: `criei a tarefa "${pedido.titulo}"`, naoFeito: `criei a tarefa "${pedido.titulo}"` }], 'Vou criar esta tarefa no Google:', canal);
+    if (pedido.tipo === 'tarefa' || pedido.tipo === 'tarefas') {
+      const itens = (pedido.itens ?? [pedido]).map(({ titulo, prazo }) => ({
+        toolId: 'google.tarefas.criar', params: { titulo, lista: '@default', ...(prazo ? { prazo } : {}) },
+        linha: `**${titulo}**${prazo ? ` — prazo ${prazo.split('-').reverse().join('/')}` : ' — sem prazo'}, lista principal`,
+        feito: `criei a tarefa "${titulo}"`, naoFeito: `criei a tarefa "${titulo}"`,
+      }));
+      return propor(uid, itens, itens.length > 1 ? `Vou criar ${itens.length} tarefas no Google:` : 'Vou criar esta tarefa no Google:', canal);
     }
     const achada = await procurarTarefa({ autenticador: deps.autenticador, titulo: pedido.titulo, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
     if (!achada.ok) return { handled: true, text: `Não consegui ler as tarefas do Google: ${textoDaFalha(achada.motivo)}.` };

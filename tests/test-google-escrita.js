@@ -36,6 +36,10 @@ const { createApprovalManager } = await imp('src/core/security/approvalManager.j
 const { requestContextDoCore } = await imp('src/core/orquestracao/adaptadores.js');
 const { routeReminders } = await imp('src/reminders/assistant.js');
 const { createReminderStore } = await imp('src/reminders/store.js');
+const { lerPedidoDeTarefa, ehPedidoDeTarefa, ehListaDeTarefas } = await imp('src/integrations/google/pedidoDeTarefa.js');
+const { routeLists } = await imp('src/handlers/listAssistant.js');
+const { criarFaseD } = await imp('src/core/orquestracao/acoesLocais.js');
+const { classificarPedido } = await imp('src/integrations/google/intencao.js');
 
 // ── O Google falso ──
 const estado = { eventos: new Map(), tarefas: new Map(), pedidos: [], seq: 0, falharPost: false, mentirNaReleitura: false };
@@ -475,6 +479,70 @@ await test('criar tarefa com prazo e concluir tarefa, cada uma com confirmação
   assert.equal([...estado.tarefas.values()][0].status, 'completed');
   const r3 = await m.assistente.rotear({ text: 'conclui a tarefa inexistente', userId: OWNER, isOwner: true, now: AGORA });
   assert.match(r3.text, /Não achei tarefa pendente/);
+});
+await test('a tarefa dita do jeito que a pessoa fala: criar e concluir, com o prazo e a grafia da pessoa', () => {
+  const ler = (t) => ass.reconhecerPedido(t, AGORA, 'America/Cuiaba');
+  const uma = (titulo, prazo = null) => ({ tipo: 'tarefa', titulo, prazo });
+  const casos = {
+    'cria uma tarefa: pagar a luz': uma('Pagar a luz'), 'cria uma tarefa pagar a luz': uma('Pagar a luz'), 'Adiciona a tarefa Comprar Café': uma('Comprar Café'),
+    'nova tarefa: pagar a luz amanhã': uma('Pagar a luz', '2026-11-29'), 'tarefa: ligar pro João': uma('Ligar pro João'), 'cria uma tarefa:\npagar a luz': uma('Pagar a luz'),
+    'cria uma tarefa pra amanhã: pagar a luz': uma('Pagar a luz', '2026-11-29'), 'cria uma tarefa para eu pagar a luz dia 5': uma('Pagar a luz', '2026-12-05'),
+    'cria uma tarefa pra mim: pagar a luz': uma('Pagar a luz'), 'Yui, pode colocar comprar ração nas minhas tarefas?': uma('Comprar ração'),
+    'quero que você crie uma tarefa de comprar pão': uma('Comprar pão'), 'cria uma tarefa "Revisar roteiro" para segunda': uma('Revisar roteiro', '2026-11-30'),
+    'coloca comprar café na lista de tarefas': uma('Comprar café'), 'bota pagar a luz nas tarefas, por favor': uma('Pagar a luz'), 'põe nas minhas tarefas: ligar pro banco': uma('Ligar pro banco'),
+    'adiciona pagar a internet na minha lista de tarefas do google até dia 5': uma('Pagar a internet', '2026-12-05'),
+    'anota na lista de tarefas: comprar café, pão': { tipo: 'tarefas', itens: [{ titulo: 'Comprar café', prazo: null }, { titulo: 'Pão', prazo: null }] },
+    'anota na lista de tarefas:\n- pagar a luz\n- comprar pão amanhã': { tipo: 'tarefas', itens: [{ titulo: 'Pagar a luz', prazo: null }, { titulo: 'Comprar pão', prazo: '2026-11-29' }] },
+    'marca a tarefa pagar a luz como feita': { tipo: 'concluir', titulo: 'Pagar a luz' }, 'risca a tarefa pagar a luz': { tipo: 'concluir', titulo: 'Pagar a luz' },
+    'dá baixa na tarefa pagar a luz': { tipo: 'concluir', titulo: 'Pagar a luz' },
+  };
+  for (const [t, esperado] of Object.entries(casos)) assert.deepEqual(ler(t), esperado, t);
+});
+await test('conversa, consulta e assunto parecido não viram tarefa', () => {
+  for (const t of ['minhas tarefas', 'mostra minha lista de tarefas', 'quais tarefas eu tenho', 'cria uma tarefa', 'cria uma tarefa?', 'coloca isso nas minhas tarefas', 'cria uma tarefa agendada no windows',
+    'cria uma tarefa no agendador', 'coloca as minhas tarefas em ordem', 'cria um lembrete para as tarefas da escola', 'coloca um lembrete nas tarefas', 'põe café na lista do mercado', 'fiz a tarefa de casa',
+    'a tarefa de hoje foi difícil', 'salva pra mim as minhas tarefas em um arquivo', 'anota na lista de compras: tarefas', 'cancela tarefa 3', 'pausa a tarefa 2', 'adiciona a tarefa 3',
+    'cria uma tarefa de fundo que acompanha o preço', 'o que são tarefas?', 'me ajuda a criar uma tarefa no Planner']) {
+    assert.equal(lerPedidoDeTarefa(t, AGORA, 'America/Cuiaba'), null, t); assert.equal(ehPedidoDeTarefa(t, AGORA), false, t);
+  }
+  for (const n of ['tarefas', 'Tarefas do Google', 'minhas tarefas']) assert.equal(ehListaDeTarefas(n), true, n);
+  for (const n of ['compras', 'tarefas da casa', '']) assert.equal(ehListaDeTarefas(n), false, n);
+});
+await test('"cria uma tarefa: ..." pela conversa: nada é escrito antes do "sim"; várias tarefas saem numa proposta só', async () => {
+  limpar();
+  const m = montar();
+  const p = await m.assistente.rotear({ text: 'cria uma tarefa: pagar a luz', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(p.text, /Vou criar esta tarefa no Google:\n\*\*Pagar a luz\*\* — sem prazo/);
+  assert.equal(escritas().length, 0, 'nada antes do sim');
+  assert.match((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true })).text, /Feito: criei a tarefa "Pagar a luz"/);
+  const v = await m.assistente.rotear({ text: 'anota na lista de tarefas: comprar café, ração', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(v.text, /Vou criar 2 tarefas no Google:\n1\. \*\*Comprar café\*\*.*\n2\. \*\*Ração\*\*/);
+  assert.equal(((await m.assistente.rotear({ text: 'sim', userId: OWNER, isOwner: true })).text.match(/^Feito: /gm) ?? []).length, 2);
+  assert.deepEqual([...estado.tarefas.values()].map((t) => t.title), ['Pagar a luz', 'Comprar café', 'Ração']);
+  const c = await m.assistente.rotear({ text: 'marca a tarefa pagar a luz como feita', userId: OWNER, isOwner: true, now: AGORA });
+  assert.match(c.text, /Pagar a luz\*\* \(lista principal\) → concluída/);
+  assert.deepEqual(await m.assistente.rotear({ text: 'cria uma tarefa: pagar a luz', userId: '222222222222222222', isOwner: false, now: AGORA }), { handled: false }, 'só o dono');
+});
+await test('"lista de tarefas" do dono vai para o Google (Fase D e porta das listas); com o Google desligado, noutra lista, no servidor ou com outra pessoa, tudo como antes', async () => {
+  const ligado = { YUI_GOOGLE_ESCRITA: 'ativo', YUI_FASE_D: 'ativo', YUI_APP_COMANDOS: 'false' };
+  const chamadas = [];
+  const store = new Proxy({}, { get: (_, k) => (k === 'then' ? undefined : async (...a) => { chamadas.push([k, ...a]); return k === 'addItems' ? { name: a[1], added: 1, total: 1, skipped: 0, items: [] } : null; }) });
+  const listas = (text, { env = ligado, userId = OWNER, privado = true } = {}) => routeLists({ text, userId, privado }, { store, env, isOwner: (id) => id === OWNER });
+  for (const t of ['coloca comprar café na lista de tarefas', 'anota na lista de tarefas: pão', 'mostra minha lista de tarefas']) {
+    chamadas.length = 0;
+    assert.deepEqual(await listas(t), { handled: false }, t);
+    assert.equal(chamadas.length, 0, t);
+    for (const [onde, o] of [['Google desligado', { env: {} }], ['outra pessoa', { userId: '222222222222222222' }], ['servidor', { privado: false }]]) assert.equal((await listas(t, o)).handled, true, `${onde}: ${t}`);
+  }
+  assert.equal(classificarPedido('mostra minha lista de tarefas')?.tipo, 'tarefas', 'quem mostra é a leitura do Google');
+  assert.equal((await listas('anota na lista de compras: pão')).handled, true, 'as outras listas continuam locais');
+  const criadas = [];
+  const adaptadores = { lembretes: () => ({}), listas: () => ({ getList: async () => null, addItems: async (u, l, i) => { criadas.push([l, i]); return { name: l, added: i.length, total: i.length }; } }), memoria: {} };
+  const faseD = (env) => criarFaseD({ env, adaptadores }).processar({ userId: OWNER, texto: 'coloca comprar café na lista de tarefas', canal: 'discord', tipoDeCanal: 'dm', ehDono: true, origem: 'direct' });
+  assert.equal((await faseD({ ...process.env, ...ligado })).handled, false, 'a Fase D deixa passar');
+  assert.deepEqual(criadas, []);
+  assert.equal((await faseD({ ...process.env, YUI_FASE_D: 'ativo' })).handled, true, 'com o Google desligado, a lista local de sempre');
+  assert.equal(criadas.length, 1);
 });
 await test('alterar e cancelar evento pelos executores (com releitura)', async () => {
   limpar();

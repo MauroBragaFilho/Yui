@@ -2863,7 +2863,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         }
         // Porta L (listas pessoais): "anota na lista X: ...", "mostra a lista X", "tira o item 3...": o CÓDIGO executa no arquivo da própria pessoa; nada vai ao histórico nem ao contexto.
         if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
-            const listRouted = await routeLists({ text: ownQuestion, userId });
+            const listRouted = await routeLists({ text: ownQuestion, userId, privado: coreCtx.memoryScope === 'personal' });
             if (listRouted.handled) {
                 await unifiedReply(listRouted.text);
                 return;

@@ -66,6 +66,10 @@ export function validateArgs(tool, rawArgs) {
       if (!Number.isFinite(v)) throw new Error(`${key} deve ser número`);
     } else {
       v = String(v).trim();
+      if (!v) { // só espaços = vazio
+        if (spec.required) throw new Error(`argumento obrigatório ausente: ${key}`);
+        continue;
+      }
       if (v.length > (spec.max || 200)) throw new Error(`${key} muito longo`);
     }
     if (spec.enum && !spec.enum.includes(v) && spec.enum.includes(v.toLowerCase())) v = v.toLowerCase();

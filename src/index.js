@@ -12,7 +12,7 @@ import { ensureYoutubeSchema } from './database/repositories/youtubeRepo.js';
 import { downloadTunables } from './utils/tunables.js';
 import { downloadVehicleData } from './utils/vehicleData.js';
 import { downloadWeaponData } from './utils/weaponData.js';
-import { updateVehicles as updateGtaCarsVehicles } from './services/gta/vehicles/gtacars/service.js';
+import { atualizarNaSubida as atualizarCarrosNaSubida } from './services/gta/vehicles/gtacars/service.js';
 import { validateMediaTools, startYtdlpAutoUpdate } from './utils/binaries.js';
 import { initMemory } from './core/index.js';
 import { startApi } from './core/api/server.js';
@@ -187,6 +187,8 @@ async function bootstrap() {
     // trava de dono no arquivo: nunca dois processos gravando o mesmo). YUI_COTA_HORA_DISCO=false volta a só memória.
     ligarCotaHora({ papel: 'unico', logger });
   }
+  // O gráfico das últimas 24 h sobrevive ao reinício. Com o cérebro separado, quem responde (e conta) é ele: o arquivo é dele.
+  if (!SEPARADO) initInteractionStats(path.join(config.database.dir, 'interaction-stats.json'));
   logger.info('[Bootstrap] Todos os bancos de dados inicializados com sucesso.');
 
   // 1.1 Baixar/atualizar os tunables (RDO.GG) para a Van de Armas
@@ -209,15 +211,9 @@ async function bootstrap() {
   }
 
   // 1.2.1 Atualizar base de veículos do GTACars (fonte independente). O cache
-  // já é carregado no import do service; este update garante frescor (24h).
-  try {
-    const report = jobAllowed('maintenance.gtacars_update') ? await updateGtaCarsVehicles() : { ok: true };
-    if (!report?.ok) {
-      logger.warn(`[Bootstrap] GTACars sem atualização: ${report?.reason || 'desconhecido'} (${report?.error || ''})`);
-    }
-  } catch (err) {
-    logger.warn(`[Bootstrap] GTACars indisponível, seguindo com o cache local: ${err.message}`);
-  }
+  // já é carregado no import do service; este update garante frescor (24h), em
+  // segundo plano: não segura o login (só espera se ainda não há base nenhuma).
+  if (jobAllowed('maintenance.gtacars_update')) await atualizarCarrosNaSubida();
 
   // 1.3 Validação e Auto-Download de ferramentas de mídia (yt-dlp, ffmpeg) e checagem de voz (Opus, criptografia)
   let mediaStatus = null;

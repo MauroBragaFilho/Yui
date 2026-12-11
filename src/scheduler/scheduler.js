@@ -245,7 +245,7 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
   // 5. Verificação periódica do YouTube (Default: a cada 5 minutos)
   if (config.youtube.intervalMinutes > 0) {
     let ultimoCicloRelatado = 0;
-    const youtubeCronExpr = `*/${config.youtube.intervalMinutes} * * * *`;
+    const youtubeCronExpr = minutesToCron(config.youtube.intervalMinutes);
     schedule('scheduler.youtube', youtubeCronExpr, async () => {
       try {
         logger.info('[Scheduler] Disparando checagem agendada do YouTube...');
@@ -275,7 +275,7 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
 
   // 6. Verificação periódica da Twitch (Default: a cada 2 minutos)
   if (config.twitch.intervalMinutes > 0) {
-    const twitchCronExpr = `*/${config.twitch.intervalMinutes} * * * *`;
+    const twitchCronExpr = minutesToCron(config.twitch.intervalMinutes);
     schedule('scheduler.twitch', twitchCronExpr, async () => {
       try {
         logger.info('[Scheduler] Disparando checagem agendada da Twitch...');
