@@ -28,9 +28,8 @@
 // vai ao cérebro, que é o dono. Depois de uma queda, a pesquisa fica indisponível até o prazo de abandono da trava do dono morto vencer (~75 s com os
 // tempos de produção) ou até o outro processo sair.
 import path from 'node:path';
-import os from 'node:os';
 import { getDefaultBudget, hourlyFileFor, hourlyPersistEnabled } from './budget.js';
-import { acquireOwnerLock, defaultQueryProcess, processExists, OWNER_HELD, OWNER_HUNG } from '../database/ownerLock.js';
+import { acquireOwnerLock, defaultQueryProcess, processExists, sameMachine, OWNER_HELD, OWNER_HUNG } from '../database/ownerLock.js';
 import { ownerLockTiming } from '../database/owners.js';
 
 /** Os papéis de quem liga a cota por hora (veja a tabela acima). */
@@ -106,7 +105,7 @@ export function ligarCotaHora({ papel, budget = getDefaultBudget(), env = proces
   /** O registro da trava é de um processo DESTE computador que não existe mais? (só pergunta ao sistema; nunca encerra nada) */
   const donoMorto = (owner) => {
     if (!owner || !Number.isInteger(owner.pid) || owner.pid === process.pid) return false;
-    if (owner.hostname && owner.hostname !== os.hostname()) return false;
+    if (!sameMachine(owner)) return false;
     try { return processoExiste(owner.pid) === false; } catch { return false; } // só pergunta ao sistema (sinal 0), sem PowerShell
   };
   const agendar = (ms) => {
@@ -149,6 +148,7 @@ export function ligarCotaHora({ papel, budget = getDefaultBudget(), env = proces
     }
     estado.aguardandoTrava = false;
     estado.ligada = true;
+    if (trava.renamedFrom) log('warn', `[Cota] A trava da cota por hora era deste mesmo computador com o nome antigo (${trava.renamedFrom}) e o processo não existe mais; retomei.`);
     estado.codigo = null;
     estado.motivo = null;
     estado.carregadas = budget.persistirHora(file);

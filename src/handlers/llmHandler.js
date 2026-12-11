@@ -1896,6 +1896,8 @@ async function generateThroughCerebro(turn, prompt, channelId, options = {}) {
         allowSearch: options.allowSearch === true,
         searchPrompt: typeof options.searchPrompt === 'string' ? options.searchPrompt.slice(0, 2000) : null,
         // a letra da música do turno (core/letras/contexto.js), montada aqui no bot (o status do Spotify só existe neste processo): o cérebro põe no prompt como dado
+        // laço da DM do dono (YUI_LACO_DM, no cérebro): o bot só confirma que a mensagem foi digitada por ele na DM, sem encaminhar nem anexar
+        pedidoDireto: options.pedidoDireto === true,
         contextoDoBot: typeof options.contextoDoTurno === 'string' && options.contextoDoTurno ? options.contextoDoTurno.slice(0, 8000) : null,
     });
     // Voz unificada (contrato B): o nível que o CÉREBRO decidiu para este passo. Invalidado = o texto devolvido não vale e nada sai.
@@ -3098,6 +3100,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 turnoPrincipal: true, // cérebro separado: a chamada principal do turno (ele confere a repetição com o histórico dele)
                 conhecimento: [conhecimentoLocal?.bloco, veiculoLocal?.bloco].filter(Boolean).join('\n\n'),
                 contextoDoTurno: letraDoTurno.bloco,
+                pedidoDireto: directToYui && !isVoice && interaction?.isVoice !== true && !guildId && !options.guildId && isOwnerId(userId) && options.radioMode !== true
+                    && options.thirdPartyPrompt !== true && options.disableTools !== true && Boolean(ownQuestion) && (interaction?.attachments?.size ?? 0) === 0
+                    && !(interaction?.reference?.type === 1 || interaction?.messageSnapshots?.size > 0 || !!interaction?.webhookId || interaction?.author?.bot === true),
                 guildName,
                 channelName,
                 onProviderAttempt: async (providerKey) => {
@@ -3807,10 +3812,17 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     // `quando` do modelo; senão pergunta (nada é gravado). O pedido é a fala do próprio autor, nunca os args que o modelo mandou.
                     const remPedido = typeof options?.searchPrompt === 'string' ? options.searchPrompt : '';
                     const remAncora = prepararCriarLembrete({ pedido: remPedido, args: toolData.args, userId });
-                    const remAsk = remAncora.ok ? reminderTextFromTool(remAncora.args) : null;
+                    // AGENDA PRIMEIRO: na DM do dono, com a escrita no Google ligada, o lembrete fica para quem PEDIU lembrete ("me lembra", "me avisa"). O resto que a IA
+                    // mandou para cá é compromisso e vai para a Agenda do Google (avisa no celular), com a confirmação de sempre.
+                    let remAgenda = false;
+                    if (remPedido && !guildId && !options.guildId && isOwnerId(userId) && String(process.env.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
+                        const { falaDeAgenda, pedeLembrete } = await import('../integrations/google/pedidoDeAgenda.js');
+                        remAgenda = falaDeAgenda(remPedido) || !pedeLembrete(remPedido);
+                    }
+                    const remAsk = remAncora.ok ? reminderTextFromTool(remAncora.args, { agenda: remAgenda }) : null;
                     let remText = remAncora.ok ? 'Não entendi o horário nem o assunto. Diga, por exemplo: “me lembra amanhã às 9h de pagar a conta”.' : remAncora.text;
                     if (remAsk) {
-                        const remRes = await routeReminders({ text: remAsk, userId, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
+                        const remRes = await routeReminders({ text: remAsk, userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
                         remText = remRes.handled ? remRes.text : 'Não entendi o horário. Diga, por exemplo: “me lembra daqui 10 minutos de ...” ou “me lembra amanhã às 9h de ...”.';
                     }
                     await unifiedReply(remText);

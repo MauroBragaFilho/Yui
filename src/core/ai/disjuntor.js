@@ -6,7 +6,7 @@
 // o estado `{ chave: { seguidas, abertoAte } }` é lido na criação e gravado (pequeno, síncrono, atômico: temporário + renomear) a cada mudança de estado.
 // Arquivo ilegível ou corrompido = começa tudo fechado, sem lançar. Só chaves e números vão para o disco: nunca texto, nunca conteúdo. Sem `arquivo`, só RAM.
 //
-// Fase B: só o interpretador usa. Os outros perfis NÃO mudam de comportamento; quem quiser usar depois chama `disjuntorDeIa` com a sua chave.
+// Fase B: só o interpretador usa. Os outros perfis NÃO mudam de comportamento; quem quiser usar depois cria o seu com `criarDisjuntor`.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -92,6 +92,3 @@ export function criarDisjuntor({ falhas = FALHAS_PARA_ABRIR, abertoMs = ABERTO_P
     zerar() { chaves.clear(); gravar(); },
   };
 }
-
-/** O disjuntor do processo (a chave é o provedor/perfil, por exemplo "interpretar"). */
-export const disjuntorDeIa = criarDisjuntor();

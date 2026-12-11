@@ -18,7 +18,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-owner-lock-'));
 // registrados) e NENHUMA exceção é declarada: eles só seguram uma trava de arquivo e respondem pela saída padrão.
 const BLOQUEIO = criarBloqueio(path.join(tmp, 'bloqueio'), { teste: 'test:ownerlock', liberar: {} });
 const {
-  acquireOwnerLock, inspectOwnerLock, ownerLockStats, ownerLockPath, defaultQueryProcess,
+  acquireOwnerLock, inspectOwnerLock, ownerLockStats, ownerLockPath, defaultQueryProcess, localMachineId, sameMachine,
   OWNER_HELD, OWNER_HUNG, PROCESS_START_MS,
 } = await import('../src/database/ownerLock.js');
 
@@ -31,9 +31,9 @@ const staleFiles = (dbPath) => fs.readdirSync(path.dirname(dbPath)).filter((n) =
 const children = new Set();
 
 /** Grava uma trava "de outro processo" à mão, com o batimento parado há ageMs. */
-function writeForeignLock(dbPath, { pid = 424242, processStartMs = 1_700_000_000_000, hostname = os.hostname(), token = 'token-velho', ageMs = 120_000, raw = null } = {}) {
+function writeForeignLock(dbPath, { pid = 424242, processStartMs = 1_700_000_000_000, hostname = os.hostname(), machineId, token = 'token-velho', ageMs = 120_000, raw = null } = {}) {
   const file = ownerLockPath(dbPath);
-  const content = raw ?? JSON.stringify({ role: 'bot', pid, hostname, processStartMs, acquiredAt: new Date(Date.now() - ageMs).toISOString(), token });
+  const content = raw ?? JSON.stringify({ role: 'bot', pid, hostname, machineId, processStartMs, acquiredAt: new Date(Date.now() - ageMs).toISOString(), token });
   fs.writeFileSync(file, content);
   const t = new Date(Date.now() - ageMs);
   fs.utimesSync(file, t, t);
@@ -89,7 +89,9 @@ try {
     try {
       assert.equal(h.path, `${path.resolve(dbPath)}.owner`);
       const rec = readJson(h.path);
-      assert.deepEqual(Object.keys(rec).sort(), ['acquiredAt', 'hostname', 'pid', 'processStartMs', 'role', 'token']);
+      assert.deepEqual(Object.keys(rec).filter((k) => k !== 'machineId').sort(), ['acquiredAt', 'hostname', 'pid', 'processStartMs', 'role', 'token']);
+      assert.equal(rec.machineId, localMachineId() ?? undefined);
+      if (process.platform === 'win32') assert.match(rec.machineId, /^[0-9a-f]{16}$/, 'no Windows a identidade sempre existe');
       assert.equal(rec.role, 'cerebro');
       assert.equal(rec.pid, process.pid);
       assert.equal(rec.hostname, os.hostname());
@@ -272,6 +274,40 @@ try {
     assert.equal(defaultQueryProcess(sleeper.pid).alive, true);
     sleeper.kill(); // encerra o filho que o próprio teste abriu, pelo handle
     await waitExit(sleeper);
+  });
+
+  await test('o PC mudou de NOME: a trava antiga dele (mesma identidade) com o processo morto é retomada, com o aviso; processo vivo segue recusado', () => {
+    const morto = () => ({ alive: false, startMs: null });
+    const pegar = (dbPath, o = {}) => acquireOwnerLock(dbPath, { role: 'bot', hostname: 'NOME-NOVO', machineId: 'maquina-aaaa', queryProcess: morto, ...o });
+    const retomado = db('renomeado');
+    writeForeignLock(retomado, { hostname: 'NOME-ANTIGO', machineId: 'maquina-aaaa' });
+    const h = pegar(retomado);
+    assert.deepEqual([h.takeover, h.renamedFrom, readJson(h.path).hostname, staleFiles(retomado).length], [true, 'NOME-ANTIGO', 'NOME-NOVO', 1]);
+    assert.match(ownerLockStats().lastConflict.reason, /outro nome/);
+    // a segunda instância, com a primeira de pé, é recusada (mesmo com outro nome)
+    expectCode(() => pegar(retomado, { hostname: 'NOME-ANTIGO', queryProcess: defaultQueryProcess }), OWNER_HELD);
+    h.release();
+    // processo VIVO com a mesma hora de início: recusa, como sempre (nunca duas instâncias)
+    const vivo = db('renomeado-vivo');
+    writeForeignLock(vivo, { hostname: 'NOME-ANTIGO', machineId: 'maquina-aaaa', processStartMs: 1_700_000_000_000 });
+    expectCode(() => pegar(vivo, { queryProcess: () => ({ alive: true, startMs: 1_700_000_000_500 }) }), OWNER_HUNG);
+    expectCode(() => pegar(vivo, { queryProcess: () => ({ alive: true, startMs: null }) }), OWNER_HUNG);
+    // batimento recente: recusa sem nem consultar
+    const recente = db('renomeado-recente');
+    writeForeignLock(recente, { hostname: 'NOME-ANTIGO', machineId: 'maquina-aaaa', ageMs: 1_000 });
+    expectCode(() => pegar(recente), OWNER_HELD);
+    // OUTRA máquina (identidade diferente), trava antiga sem identidade, ou este PC sem identidade: recusa, e o processo nem é consultado
+    let asked = 0;
+    const queryProcess = () => { asked += 1; return { alive: false, startMs: null }; };
+    for (const [nome, machineId, minha] of [['outra', 'maquina-bbbb', 'maquina-aaaa'], ['sem-id-na-trava', undefined, 'maquina-aaaa'], ['sem-id-aqui', 'maquina-aaaa', null], ['nenhum-tem-id', undefined, null]]) {
+      const d = db(`renomeado-${nome}`);
+      writeForeignLock(d, { hostname: 'NOME-ANTIGO', machineId });
+      expectCode(() => pegar(d, { machineId: minha, queryProcess }), OWNER_HUNG);
+      assert.deepEqual(staleFiles(d), [], nome);
+    }
+    assert.equal(asked, 0);
+    assert.deepEqual([sameMachine({ hostname: 'A', machineId: 'x' }, { hostname: 'B', machineId: 'x' }), sameMachine({ hostname: 'A' }, { hostname: 'A', machineId: 'x' }), sameMachine({ hostname: 'A' }, { hostname: 'B', machineId: null }), sameMachine(null)], [true, true, false, true]);
+    assert.equal(localMachineId(), localMachineId(), 'estável no processo');
   });
 
   await test('release não apaga a trava de outro token; o batimento percebe a perda (onLost)', async () => {

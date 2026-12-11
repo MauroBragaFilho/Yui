@@ -44,12 +44,12 @@ export function ttlDaAprovacao(env = process.env) {
 }
 
 /** Texto exato da operação para o dono. */
-export function resumoDaOperacao({ toolId, ferramenta, alvo, motivo = null }) {
+export function resumoDaOperacao({ toolId, ferramenta, alvo, motivo = null, quem = 'Desktop' }) {
   const onde = String(alvo ?? '').slice(0, 300) || '(sem caminho)';
   const porque = motivo ? ` Motivo e impacto: ${String(motivo).slice(0, 400)}.` : '';
-  if (toolId.startsWith('desktop.mcp')) return `Desktop quer USAR A FERRAMENTA MCP ${String(ferramenta).slice(0, 80)} no projeto ${onde}.${porque}`;
-  if (porque) return `Desktop quer ${VERBO[toolId] ?? String(ferramenta).slice(0, 40).toUpperCase()} ${onde}.${porque}`;
-  return `Desktop quer ${VERBO[toolId] ?? String(ferramenta).slice(0, 40).toUpperCase()} ${onde}`;
+  if (toolId.startsWith('desktop.mcp')) return `${quem} quer USAR A FERRAMENTA MCP ${String(ferramenta).slice(0, 80)} no projeto ${onde}.${porque}`;
+  if (porque) return `${quem} quer ${VERBO[toolId] ?? String(ferramenta).slice(0, 40).toUpperCase()} ${onde}.${porque}`;
+  return `${quem} quer ${VERBO[toolId] ?? String(ferramenta).slice(0, 40).toUpperCase()} ${onde}`;
 }
 
 /**
@@ -60,13 +60,15 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
   let aviso = avisar;
   let aguardando = null; // { ticketId, canal, codigo }: a ÚNICA que uma resposta COM o código responde
   const trocados = []; // códigos de pedidos substituídos (recusados): responder com eles não aprova nada
+  const decisoes = new Set(); // quem pediu a aprovação e quer saber da resposta (a conversa da DM, src/cerebro/lacoDaDm.js): ({ id, codigo, aprovada }) => true se o pedido é dele
+  const contar = (dados) => { let dele = false; for (const fn of decisoes) { try { if (fn(dados) === true) dele = true; } catch { /* um gancho com defeito nunca muda a decisão */ } } return dele; };
   const respostas = new Set(); // ganchos que também respondem na DM do dono (core/desktop/aparelhos.js: "sim 123456" do pareamento e "meus aparelhos do desktop")
 
   const recusar = (id, motivo = null) => { try { am().decide(id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: motivo }); } catch { /* já decidida ou expirada */ } };
 
   /** Abre a autorização vinculada e avisa o dono. Uma nova substitui (e recusa) a anterior ainda pendente. */
-  function abrir({ ctx, toolId, riskClass, toolVersion, ferramenta, parametros, cwd, sessao, alvo, motivo = null }) {
-    const summary = resumoDaOperacao({ toolId, ferramenta, alvo, motivo });
+  function abrir({ ctx, toolId, riskClass, toolVersion, ferramenta, parametros, cwd, sessao, alvo, motivo = null, quem = 'Desktop' }) {
+    const summary = resumoDaOperacao({ toolId, ferramenta, alvo, motivo, quem });
     const t = am().request({
       action: acaoDoDesktop(toolId), params: vinculoDaChamada({ ferramenta, parametros, cwd, sessao }), level: LEVELS.ASK, riskClass, toolVersion, maxUses: 1,
       ttlMs: ttlDaAprovacao(env), requester: { userId: String(ctx?.userId ?? ''), role: ROLES.OWNER }, origin: ORIGINS.REMOTE,
@@ -141,10 +143,12 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     if (RE_APROVA.test(palavra)) {
       try {
         am().decide(ticketId, { approve: true, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: ORIGINS.DISCORD_DM });
+        if (contar({ id: ticketId, codigo, aprovada: true })) return { handled: true, decisao: 'aprovada', text: `Aprovado (${codigo}). Vou fazer agora e já te digo se deu certo.` };
         return { handled: true, decisao: 'aprovada', text: `Aprovado (${codigo}). O Desktop pode fazer isso UMA vez (se a chamada mudar, peço de novo).` };
       } catch { return { handled: true, decisao: 'negada', text: 'Não consegui aprovar (o pedido já não vale).' }; }
     }
     recusar(ticketId, ORIGINS.DISCORD_DM);
+    if (contar({ id: ticketId, codigo, aprovada: false })) return { handled: true, decisao: 'negada', text: `Negado (${codigo}). Não vou fazer isso.` };
     if (RE_NEGA.test(palavra)) return { handled: true, decisao: 'negada', text: `Negado (${codigo}). O Desktop não vai fazer isso.` };
     return { handled: true, decisao: 'negada', text: `Não entendi como aprovação, então NEGUEI o pedido ${codigo} do Desktop. Para aprovar, responda só "sim" + o código quando ele pedir de novo.` };
   }
@@ -181,7 +185,7 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     return { ok: true };
   }
 
-  return { abrir, estado, conferir, responder, pendentes, recusarPedido, avisarDono, registrarResposta: (fn) => { if (typeof fn === 'function') respostas.add(fn); }, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };
+  return { abrir, estado, conferir, responder, pendentes, recusarPedido, avisarDono, registrarResposta: (fn) => { if (typeof fn === 'function') respostas.add(fn); }, registrarDecisao: (fn) => { if (typeof fn === 'function') decisoes.add(fn); }, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };
 }
 
 let compartilhado = null;

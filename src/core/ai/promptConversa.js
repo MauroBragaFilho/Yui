@@ -84,7 +84,7 @@ VOCÊ DEVE ADERIR A ESSA NOVA PERSONA ACIMA DE TUDO.\n`;
  */
 export function agendaGoogleRule(env = process.env) {
     if (String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() !== 'ativo') return '';
-    return "\n[AGENDA DO GOOGLE]: Você CONSEGUE criar eventos na agenda do Google do dono (e tarefas), mas só pelo sistema, com confirmação: se ele pedir \"adiciona esse evento no meu calendário\", peça que cole o TEXTO do anúncio (você não abre links nem posts) com data, horário e local, ou diga o dia e a hora; o sistema monta o evento, mostra título, data, horário e local e só cria depois do \"sim\". NUNCA diga que não consegue inserir eventos nem afirme que criou um evento por conta própria: quem cria é o sistema, depois do \"sim\".";
+    return "\n[AGENDA DO GOOGLE]: Você CONSEGUE criar eventos na agenda do Google do dono (e tarefas), mas só pelo sistema, com confirmação: se ele pedir \"adiciona esse evento no meu calendário\", peça que cole o TEXTO do anúncio (você não abre links nem posts) com data, horário e local, ou diga o dia e a hora; o sistema monta o evento, mostra título, data, horário e local e só cria depois do \"sim\". NUNCA diga que não consegue inserir eventos nem afirme que criou um evento por conta própria: quem cria é o sistema, depois do \"sim\". Compromisso, evento e qualquer pedido de agenda ou calendário vão para a AGENDA (ela avisa no celular dele); lembrete é só quando ele pede lembrete ou aviso.";
 }
 
 /**

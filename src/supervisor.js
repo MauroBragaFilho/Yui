@@ -22,7 +22,7 @@ import dotenv from 'dotenv';
 import { createSupervisor, especificacoes, temposDoAmbiente } from './operacao/supervisor.js';
 import { databasesOf, ownerLockTiming } from './database/owners.js';
 import os from 'node:os';
-import { acquireOwnerLock, inspectOwnerLock, processExists } from './database/ownerLock.js';
+import { acquireOwnerLock, inspectOwnerLock, processExists, sameMachine } from './database/ownerLock.js';
 import { writeJsonAtomic } from './core/channel/idemPersistente.js';
 import { processUsage } from './operacao/filho.js';
 import { retratoDaMaquina } from './operacao/retrato.js';
@@ -61,6 +61,7 @@ try {
   log('erro', `Já existe um supervisor nesta pasta (${err.code || 'trava'}): ${String(err.message).slice(0, 200)}. Nada foi iniciado.`);
   process.exit(1);
 }
+if (trava.renamedFrom) log('aviso', `A trava do supervisor era deste mesmo computador com o nome antigo (${trava.renamedFrom}) e o processo não existe mais; retomei.`);
 
 // Saída dos filhos: 'ignorar' (padrão: o log de cada processo já vai para logs/app-*.log; o fim do stderr de um processo que
 // cai vai para o log do supervisor), 'herdar' (no console do supervisor, para rodar à mão) ou 'arquivo' (logs/<papel>-saida.log).
@@ -96,7 +97,7 @@ const supervisor = createSupervisor({
   specs: especificacoes(modo, { env, bancos: { cerebro: databasesOf('cerebro'), bot: databasesOf('bot') } }),
   spawnFilho,
   tempos: temposDoAmbiente(env),
-  travas: { dir: dbDir, heartbeatMs, staleMs, hostname: os.hostname(), inspecionar: inspectOwnerLock, processoExiste: processExists },
+  travas: { dir: dbDir, heartbeatMs, staleMs, hostname: os.hostname(), mesmaMaquina: sameMachine, inspecionar: inspectOwnerLock, processoExiste: processExists },
   log,
   retrato: teste ? null : (papeis) => retratoDaMaquina({ papeis }), // os testes não abrem o PowerShell
   gravarEstado: (estado) => writeJsonAtomic(ESTADO_FILE, { ...estado, supervisor: { pid: process.pid, uso: processUsage() } }),

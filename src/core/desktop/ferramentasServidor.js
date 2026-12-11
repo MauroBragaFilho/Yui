@@ -17,6 +17,7 @@ import { hashParams } from '../security/approvalManager.js';
 import { POLICY_STATES } from '../permissions.js';
 import { criarFerramentasDePlano, argumentosValidos } from '../planos/ferramentas.js';
 import { parseWhen, describeWhen, describeRepeat } from '../../reminders/when.js';
+import { cleanReminderText } from '../../reminders/store.js';
 import { instanteNoFuso } from '../fuso.js';
 import { portaoDoRecurso, fraseDoPortaoFechado } from '../../integrations/google/portao.js';
 import { escritaLigada, googleLigado, fusoDoGoogle } from '../../integrations/google/config.js';
@@ -76,7 +77,11 @@ export const FICAM_DE_FORA = Object.freeze([
   'gmail', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.alterar', // sem caminho por conversa na DM
 ]);
 
-const falha = (m) => Object.assign(new Error(m), { expor: true });
+const falha = (m, extra = {}) => Object.assign(new Error(m), { expor: true, ...extra });
+/** Só se afirma que uma escrita deu certo depois de reler o que ficou gravado. */
+function exigirConferencia(ok) {
+  if (!ok) throw falha('Fiz o pedido, mas não consegui confirmar que ficou gravado. Confira antes de repetir.');
+}
 const semControle = (t, max = 300) => String(t ?? '').replace(/[\p{Cc}\p{Cf}`]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
 
 // ───────────────────────── argumentos ─────────────────────────
@@ -157,11 +162,13 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         const a = argumentosValidos(f(), args);
         if (!a) throw falha('Argumentos inválidos para esta ferramenta.');
         try { return await f().run(a, { userId: String(ctx?.userId ?? '') }); } catch (err) {
-          throw err?.expor ? err : falha('Não consegui fazer isso agora.');
+          throw err?.expor ? err : falha('Não consegui fazer isso agora.', { passageira: true });
         }
       },
     };
   }
+  /** O lembrete que está no disco agora; null = não está; erro de leitura = undefined (não dá para afirmar nada). */
+  const gravado = (store, id) => { try { return (typeof store.conferir === 'function' ? store.conferir(id) : store.get(id)) ?? null; } catch { return undefined; } };
 
   const PERIODO = { type: 'string', enum: ['hoje', 'amanha', 'semana'], description: 'hoje, amanha ou semana (próximos 7 dias)' };
   const defs = [
@@ -181,13 +188,19 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega na DM dele). "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h"); "texto" só o assunto.`,
+      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega só na DM dele no Discord). Use SÓ quando ele pedir lembrete ou aviso: compromisso, evento, agenda ou calendário é com google_agenda_criar. "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h"); "texto" só o assunto.`,
       props: { texto: { type: 'string', maxLength: 300, description: 'do que lembrar, curto' }, quando: { type: 'string', maxLength: 120, description: 'quando avisar' } }, required: ['texto', 'quando'],
-      acao: 'reminders.own', legado: 'allow', disponivel: () => true,
+      acao: 'reminders.own', legado: 'allow', escreve: true, repeteEscrita: true, disponivel: () => true,
       async executar({ texto, quando }) {
         const w = lerQuando(quando);
         try {
-          const novo = (await storeDoDono()).add({ text: texto, at: w.at, repeat: w.repeat ?? null });
+          const store = await storeDoDono();
+          // o mesmo lembrete, na mesma hora, já existe (a chamada repetida, ou o turno refeito depois de um reinício): nunca dois avisos iguais
+          const igual = store.list().find((r) => r.text === cleanReminderText(texto) && r.at === new Date(w.at).toISOString() && JSON.stringify(r.repeat ?? null) === JSON.stringify(w.repeat ?? null));
+          if (igual && gravado(store, igual.id)) return `Esse lembrete já existe: ${visaoDoLembrete(igual)}`;
+          const novo = store.add({ text: texto, at: w.at, repeat: w.repeat ?? null });
+          const g = gravado(store, novo.id);
+          exigirConferencia(g && g.text === novo.text && g.at === novo.at);
           return `Lembrete criado: ${visaoDoLembrete(novo)}`;
         } catch (err) {
           if (err?.name === 'ReminderError' || ['vazio', 'limite', 'data'].includes(err?.code)) throw falha(String(err.message).slice(0, 200));
@@ -198,22 +211,26 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     {
       id: 'lembretes_adiar', descricao: `${DESC}Adia um lembrete do dono: informe o id e "minutos" (adiar por) ou "quando" (para quando).`,
       props: { id: { type: 'integer', minimum: 1, maximum: 999999999, description: 'id do lembrete' }, minutos: { type: 'integer', minimum: 1, maximum: 525600 }, quando: { type: 'string', maxLength: 120 } }, required: ['id'],
-      acao: 'admin.reminders_edit', legado: 'allow', disponivel: () => true,
+      acao: 'admin.reminders_edit', legado: 'allow', escreve: true, repeteEscrita: true, disponivel: () => true,
       async executar({ id, minutos, quando }) {
         let para;
         if (minutos) para = new Date(agora().getTime() + minutos * 60_000);
         else if (quando) para = lerQuando(quando).at;
         else throw falha('Diga por quantos minutos ("minutos") ou para quando ("quando") adiar.');
-        const r = (await storeDoDono()).reschedule(id, para);
+        const store = await storeDoDono();
+        const r = store.reschedule(id, para);
         if (!r) throw falha('Lembrete não encontrado.');
+        exigirConferencia(gravado(store, id)?.at === r.at);
         return `Lembrete adiado: ${visaoDoLembrete(r)}`;
       },
     },
     {
       id: 'lembretes_apagar', descricao: `${DESC}Apaga um lembrete do dono pelo id.`, props: { id: { type: 'integer', minimum: 1, maximum: 999999999, description: 'id do lembrete' } }, required: ['id'],
-      acao: 'admin.reminders_edit', legado: 'allow', disponivel: () => true,
+      acao: 'admin.reminders_edit', legado: 'allow', escreve: true, repeteEscrita: true, disponivel: () => true,
       async executar({ id }) {
-        if (!(await storeDoDono()).remove(id)) throw falha('Lembrete não encontrado.');
+        const store = await storeDoDono();
+        if (!store.remove(id)) throw falha('Lembrete não encontrado.');
+        exigirConferencia(gravado(store, id) === null);
         return `Lembrete #${id} apagado.`;
       },
     },
@@ -256,9 +273,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     },
     // ── escritas no Google (a MESMA ação google.write da DM: SEMPRE com confirmação do dono pelo "sim CÓDIGO") ──
     {
-      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`,
+      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`,
       props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 } }, required: ['titulo', 'inicio'],
-      acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
+      acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
       async preparar(a) {
         const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(a.inicio);
@@ -280,7 +297,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     {
       id: 'google_tarefas_criar', descricao: `${DESC}Cria uma tarefa no Google Tarefas do dono. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "prazo" opcional: AAAA-MM-DD.`,
       props: { titulo: { type: 'string', maxLength: 300 }, prazo: { type: 'string', maxLength: 10, description: 'AAAA-MM-DD' } }, required: ['titulo'],
-      acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.criar', riscoClasse: 4, verbo: 'CRIAR NO GOOGLE TAREFAS a tarefa',
+      acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NO GOOGLE TAREFAS a tarefa',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
       async preparar(a) {
         if (a.prazo && !/^\d{4}-\d{2}-\d{2}$/.test(a.prazo)) throw falha('"prazo" precisa ser AAAA-MM-DD.');
@@ -293,7 +310,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     {
       id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.`,
       props: { titulo: { type: 'string', maxLength: 300 } }, required: ['titulo'],
-      acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.concluir', riscoClasse: 4, verbo: 'CONCLUIR NO GOOGLE TAREFAS a tarefa',
+      acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.concluir', escreve: true, riscoClasse: 4, verbo: 'CONCLUIR NO GOOGLE TAREFAS a tarefa',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
       async preparar(a) {
         checarEscopo('tarefas');
@@ -345,6 +362,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
 
   return {
     nomes: () => [...porNome.keys()],
+    /** A ferramenta muda alguma coisa (cria, altera, apaga)? Só leitura ou desconhecida = false. */
+    escreve: (nome) => porNome.get(nome)?.escreve === true,
     /** As ferramentas disponíveis AGORA, no formato OpenAI (nome com prefixo), sem as que colidem com um nome do app (o do app vence). */
     listar(ctx, nomesDoApp = new Set()) {
       const out = [];
@@ -361,13 +380,16 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     },
     /**
      * Executa UMA chamada `yui_*` pedida pelo modelo. Nunca lança.
-     * @param {{ ctx: object, nome: string, argumentos: string|object, oferecidas: Set<string>, sessao?: string }} p
-     * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean }>}
+     * @param {{ ctx: object, nome: string, argumentos: string|object, oferecidas: Set<string>, sessao?: string, quem?: string }} p  `quem`: quem pede, no aviso de aprovação (padrão "Desktop")
+     * `repetivel` (só em 'erro'): a falha pode ser passageira E tentar de novo não arrisca repetir um efeito. Leitura, ou lembrete (que, se falha, não grava nada);
+     * nunca uma escrita no Google (pode ter gravado antes de falhar) nem um pedido que está errado ("lembrete não encontrado").
+     * `aprovacao` (só em 'confirm'): { id, codigo } do pedido aberto na DM.
+     * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean, repetivel?: boolean, aprovacao?: { id: string, codigo: string } }>}
      */
-    async executar({ ctx, nome, argumentos, oferecidas, sessao = 'desktop' }) {
+    async executar({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined }) {
       // toda yui_lab_* que NÃO deu certo (negada, erro, argumentos, indisponível, aguardando) leva a instrução: não procurar o projeto com as ferramentas do computador
       const ehLab = String(nome ?? '').startsWith('yui_lab_');
-      const out = (conteudo, decisao, executou = false) => ({ conteudo: cortarEmBytes(ehLab && decisao !== 'allow' ? `${conteudo} ${AVISO_LAB_SEM_FERRAMENTAS_DO_PC}` : conteudo, MAX_RESULTADO_BYTES), decisao, executou });
+      const out = (conteudo, decisao, executou = false, extra = {}) => ({ ...extra, conteudo: cortarEmBytes(ehLab && decisao !== 'allow' ? `${conteudo} ${AVISO_LAB_SEM_FERRAMENTAS_DO_PC}` : conteudo, MAX_RESULTADO_BYTES), decisao, executou });
       const def = porNome.get(nome);
       if (!def || !oferecidas?.has(nome)) return out(`Erro: a ferramenta "${String(nome).slice(0, 60)}" não está disponível nesta conversa. Nada foi executado.`, 'desconhecida');
       const d = decidir(def, ctx);
@@ -376,7 +398,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       try { args = lerArgumentos(def.props, def.required, argumentos); } catch (err) { return out(`Erro nos argumentos: ${err.message}`, 'argumentos'); }
       const comPrazo = (p) => {
         let t;
-        const prazo = new Promise((_, rej) => { t = setTimeout(() => rej(falha('A ferramenta demorou demais.')), PRAZO_DA_FERRAMENTA_MS); t.unref?.(); });
+        const prazo = new Promise((_, rej) => { t = setTimeout(() => rej(falha('A ferramenta demorou demais.', { passageira: true, demorou: true })), PRAZO_DA_FERRAMENTA_MS); t.unref?.(); });
         return Promise.race([p, prazo]).finally(() => clearTimeout(t));
       };
       try {
@@ -392,7 +414,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         const aberta = pendentes.get(chave);
         if (aberta) {
           const e = serv.estado(aberta.ticketId);
-          if (e?.estado === 'pendente') return out(`Ainda aguardando o dono aprovar na DM (código ${aberta.codigo}). Não repita agora: avise o dono e pare.`, 'confirm');
+          if (e?.estado === 'pendente') return out(`Ainda aguardando o dono aprovar na DM (código ${aberta.codigo}). Não repita agora: avise o dono e pare.`, 'confirm', false, { aprovacao: { id: aberta.ticketId, codigo: aberta.codigo } });
           if (e?.estado === 'negada') { pendentes.delete(chave); return out('O dono NEGOU este pedido. Nada foi feito; não insista.', 'deny'); }
           if (e?.estado === 'aprovada') {
             const c = serv.conferir({ id: aberta.ticketId, toolId, toolVersion: VERSAO_DA_FERRAMENTA, vinculo });
@@ -402,14 +424,16 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
           }
           pendentes.delete(chave); // expirada ou já usada: pede de novo abaixo
         }
-        const ab = serv.abrir({ ctx, toolId, riskClass: def.riscoClasse ?? 3, toolVersion: VERSAO_DA_FERRAMENTA, ferramenta: nome, parametros: prep.params, cwd: null, sessao: aparelho, alvo: prep.alvo });
+        const ab = serv.abrir({ ctx, toolId, riskClass: def.riscoClasse ?? 3, toolVersion: VERSAO_DA_FERRAMENTA, ferramenta: nome, parametros: prep.params, cwd: null, sessao: aparelho, alvo: prep.alvo, ...(quem ? { quem } : {}) });
         pendentes.set(chave, { ticketId: ab.id, codigo: ab.codigo, toolId });
         if (pendentes.size > 50) pendentes.delete(pendentes.keys().next().value);
         return out(ab.avisado
           ? `Aguardando a aprovação do dono: pedi na DM dele ("sim ${ab.codigo}" ou "não ${ab.codigo}", vale 10 minutos, uma vez). Nada foi feito ainda. Avise o dono e, quando ele disser que aprovou, repita EXATAMENTE a mesma chamada.`
-          : 'Não consegui avisar o dono na DM para aprovar, então nada foi feito. Diga isso a ele.', 'confirm');
+          : 'Não consegui avisar o dono na DM para aprovar, então nada foi feito. Diga isso a ele.', 'confirm', false, ab.avisado ? { aprovacao: { id: ab.id, codigo: ab.codigo } } : {});
       } catch (err) {
-        return out(`Erro: ${err?.expor ? err.message : 'não consegui executar isso agora.'}`, 'erro');
+        const passageira = !err?.expor || err.passageira === true;
+        const semRiscoDeRepetir = def.escreve !== true || (def.repeteEscrita === true && err?.demorou !== true);
+        return out(`Erro: ${err?.expor ? err.message : 'não consegui executar isso agora.'}`, 'erro', false, { repetivel: passageira && semRiscoDeRepetir });
       }
     },
   };

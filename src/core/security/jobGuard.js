@@ -1,4 +1,5 @@
 import { audit } from '../audit.js';
+import { logger } from '../../utils/logger.js';
 import { POLICY_STATES, ROLES } from '../permissions.js';
 import { getPolicyEngine } from './policyEngine.js';
 import { ORIGINS } from './permissionMatrix.js';
@@ -10,6 +11,8 @@ import { ORIGINS } from './permissionMatrix.js';
  *  - YUI_POLICY_MODE=enforce: a tarefa só roda se o motor decidir AUTO. As que alteram o computador
  *    (manutenção: atualizar yt-dlp, baixar binários, atualizar dados em src/data) viram DENY com YUI_READ_ONLY=true.
  * Tarefas fora da tabela rodam como antes (a tabela é a lista do que existe hoje).
+ * FALHA FECHADA (Fase 1, 10/12/2026): erro ao avaliar a política de uma tarefa da tabela = a tarefa NÃO roda, em qualquer modo; vai à auditoria e ao log
+ * no máximo 1 vez por hora por tarefa (há tarefas de minuto em minuto). Na passada seguinte ela tenta de novo.
  */
 
 export const JOBS = Object.freeze({
@@ -38,11 +41,12 @@ const SYSTEM_CTX = Object.freeze({ platform: 'system', userId: 'system', role: R
 const THROTTLE_MS = 60 * 60 * 1000;
 const lastLogged = new Map();
 
-/** A tarefa pode rodar agora? (nunca lança erro) */
-export function jobAllowed(name, { engine = getPolicyEngine(), auditFn = audit, now = Date.now } = {}) {
+/** A tarefa pode rodar agora? (nunca lança erro; erro ao avaliar a política = não) */
+export function jobAllowed(name, { engine: motorDado = null, auditFn = audit, now = Date.now, log = logger } = {}) {
+  const action = Object.hasOwn(JOBS, name) ? JOBS[name] : null;
+  if (!action) return true;
   try {
-    const action = Object.hasOwn(JOBS, name) ? JOBS[name] : null;
-    if (!action) return true;
+    const engine = motorDado ?? getPolicyEngine();
     // YUI_MANUTENCAO=off: desliga a manutenção automática (yt-dlp, binários, dados do GTA). Os testes de arquitetura usam para não sair para a rede.
     if (action === 'job.maintenance' && String(process.env.YUI_MANUTENCAO ?? '').trim().toLowerCase() === 'off') {
       if (now() - (lastLogged.get(name) ?? 0) >= THROTTLE_MS) {
@@ -64,9 +68,22 @@ export function jobAllowed(name, { engine = getPolicyEngine(), auditFn = audit, 
     }
     if (due) { lastLogged.set(name, now()); engine.gate({ action, ctx: SYSTEM_CTX, origin: ORIGINS.LOCAL_PC, legacy: 'allow', target: name }); }
     return true;
-  } catch {
-    return true; // o guarda nunca derruba uma tarefa
+  } catch (err) {
+    registrarErro(name, action, err, { auditFn, now, log });
+    return false;
   }
+}
+
+/** O erro que parou a tarefa, na auditoria e no log (só o código do erro, nunca a mensagem). Nunca lança. */
+function registrarErro(name, action, err, { auditFn, now, log }) {
+  try {
+    const chave = `erro:${name}`;
+    if (now() - (lastLogged.get(chave) ?? 0) < THROTTLE_MS) return;
+    lastLogged.set(chave, now());
+    const erro = String(err?.code ?? err?.name ?? 'erro').slice(0, 40);
+    try { auditFn('policy.job_skipped', SYSTEM_CTX, { job: name, action, decision: POLICY_STATES.DENY, reason: 'erro ao avaliar a política (a tarefa não rodou)', erro }); } catch { /* a auditoria quebrada não libera a tarefa */ }
+    log.error(`[Política] a tarefa "${name}" NÃO rodou: erro ao avaliar a política (${erro}).`);
+  } catch { /* registrar nunca muda a decisão */ }
 }
 
 /** Envolve a função da tarefa: só roda se o motor permitir. */

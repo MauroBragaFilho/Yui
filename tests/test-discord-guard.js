@@ -85,9 +85,32 @@ await test('enforce: administrador do servidor segue configurando o próprio ser
   const e = engine('enforce', false);
   assert.equal(guardInteraction({ data: slash('yui-servidor'), userId: MEMBER, guildId: '9', guildAdmin: true, engine: e }), null);
 });
-await test('o guarda nunca lança erro, mesmo com dados inválidos', () => {
+await test('o guarda nunca lança erro: sem dados segue; dados inválidos são recusados', () => {
   assert.equal(guardInteraction({}), null);
-  assert.equal(guardInteraction({ data: null }), null);
+  assert.match(guardInteraction({ data: null, auditFn: () => {} })?.message ?? '(liberou)', /não executei/);
+});
+await test('FALHA FECHADA: erro ao avaliar a política BLOQUEIA a interação da tabela (em observe e em enforce) e fica na auditoria', () => {
+  const quebra = () => { throw Object.assign(new Error('detalhe que não pode vazar'), { code: 'EQUEBROU' }); };
+  const casos = {
+    'o motor quebra em enforce': { mode: () => 'enforce', gate: quebra },
+    'o motor quebra em observe': { mode: () => 'observe', gate: quebra },
+    'o motor não devolve decisão': { mode: () => 'enforce', gate: () => undefined },
+    'não é um motor': {},
+  };
+  const entradas = [slash('yui-servidor'), { kind: 'component', customId: 'banlist_unban_1' }, { kind: 'prefix', name: 'musica' }];
+  for (const [nome, e] of Object.entries(casos)) for (const data of entradas) {
+    const audit = [];
+    const r = guardInteraction({ data, userId: MEMBER, guildId: '9', guildAdmin: true, engine: e, auditFn: (ev, _c, d) => audit.push([ev, d]) });
+    assert.match(r?.message ?? '(liberou)', /não executei/, nome);
+    assert.ok(!r.message.includes('detalhe'));
+    assert.equal(audit.length, 1, nome);
+    assert.deepEqual([audit[0][0], audit[0][1].decision, audit[0][1].erro === 'EQUEBROU' || audit[0][1].erro === 'TypeError'], ['policy.interaction_blocked', 'DENY', true]);
+    assert.ok(!JSON.stringify(audit).includes('detalhe'), 'a auditoria leva só o código do erro');
+    // interação fora da tabela (navegação de painel) não depende do motor
+    assert.equal(guardInteraction({ data: { kind: 'component', customId: 'help_pagina_2' }, userId: MEMBER, engine: e }), null, nome);
+  }
+  // a auditoria quebrada não reabre a porta
+  assert.ok(guardInteraction({ data: slash('yui-servidor'), userId: MEMBER, guildId: '9', engine: casos['não é um motor'], auditFn: quebra })?.message);
 });
 await test('vigia: o interactionCreate chama o guarda antes dos handlers', () => {
   const src = fs.readFileSync(new URL('../src/events/interactionCreate.js', import.meta.url), 'utf8');

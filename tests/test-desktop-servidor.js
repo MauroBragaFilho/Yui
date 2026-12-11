@@ -477,20 +477,28 @@ await test('auditoria desktop.chat: nomes yui_* executados e as decisões; NUNCA
   assert.ok(!bruto.includes('cria o lembrete e vê a agenda'), 'a fala nunca na auditoria');
 });
 
-await test('segurança: nenhum código das yui_* age sobre o computador, importa o Discord ou o autorizador de arquivos; o chat do Discord segue sem elas', async () => {
+await test('segurança: nenhum código das yui_* age sobre o computador, importa o Discord ou o autorizador de arquivos; no Discord, só a DM do dono (YUI_LACO_DM), com a lista fechada de nomes', async () => {
   const fonte = fs.readFileSync(path.join(raiz, 'src/core/desktop/ferramentasServidor.js'), 'utf8');
   const imports = [...fonte.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
   for (const i of imports) assert.doesNotMatch(i, /discord|handlers\/|child_process|dev\/terminal|agent\/tools|desktopAutorizar/, i);
   assert.doesNotMatch(fonte, /spawn[(]|execSync|child_process/);
   const rotas = fs.readFileSync(path.join(raiz, 'src/core/desktop/rotas.js'), 'utf8');
   assert.match(rotas, /servidor: deps\.servidor !== undefined/);
-  // o Discord e o cérebro nunca importam o servidor das ferramentas do Desktop
+  // o código do Discord nunca importa o servidor das ferramentas do Desktop; no cérebro, só o laço da DM do dono (Fase 1, 10/12)
   const varrer = (dir, achados = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) { if (e.name !== 'node_modules') varrer(p, achados); } else if (/\.(js|mjs|ts)$/.test(e.name) && /ferramentasServidor\.js'/.test(fs.readFileSync(p, 'utf8'))) achados.push(path.relative(raiz, p).replace(/\\/g, '/'));
   } return achados; };
   // o ciclo do laboratório (src/core/laboratorio/ciclo.js, L3) é o único outro: importa por import() dinâmico, oferece SÓ as yui_lab_* (filtradas por nome) e roda no servidor, nunca no chat do Discord
-  assert.deepEqual(varrer(path.join(raiz, 'src')).sort(), ['src/core/desktop/rotas.js', 'src/core/laboratorio/ciclo.js']);
+  assert.deepEqual(varrer(path.join(raiz, 'src')).sort(), ['src/cerebro/lacoDaDm.js', 'src/core/desktop/rotas.js', 'src/core/laboratorio/ciclo.js']);
+  // o laço da DM (src/cerebro/lacoDaDm.js): desligado por padrão, por import() dinâmico, oferece SÓ os nomes da lista fechada (nunca laboratório, imagem, pesquisa nem nada do computador)
+  const dm = await import('../src/cerebro/lacoDaDm.js');
+  const fonteDm = fs.readFileSync(path.join(raiz, 'src/cerebro/lacoDaDm.js'), 'utf8');
+  assert.equal(dm.lacoDaDmLigado({}), false);
+  for (const n of dm.FERRAMENTAS_DA_DM) assert.match(n, /^yui_(?:agenda|tarefas|listas|memoria|bds|lembretes|google_agenda|google_tarefas)_[a-z]+$/, n);
+  assert.match(fonteDm, /filter\(\(t\) => permitidas\.has\(t\.function\.name\)\)/);
+  assert.match(fonteDm, /toolsApp: \[\]/, 'nenhuma ferramenta do app (arquivos e comandos do computador)');
+  for (const m of fonteDm.matchAll(/(?:from|import\() ?'([^']+)'/g)) assert.doesNotMatch(m[1], /handlers\/|src\/discord|child_process|dev\/terminal|agent\/tools|desktopAutorizar/, m[1]);
   const ciclo = fs.readFileSync(path.join(raiz, 'src/core/laboratorio/ciclo.js'), 'utf8');
   assert.match(ciclo, /filter\(\(t\) => permitida\(t\.function\.name\)\)/);
   assert.match(ciclo, /String\(nome\)\.startsWith\('yui_lab_'\)/, 'o ciclo normal só oferece yui_lab_*; o modo somenteAnalise restringe ainda mais');

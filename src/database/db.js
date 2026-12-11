@@ -1,10 +1,9 @@
 import initSqlJs from 'sql.js';
 import path from 'path';
 import fs from 'fs';
-import os from 'os';
 import { config } from '../config/index.js';
 import { logger } from '../utils/logger.js';
-import { acquireOwnerLock, defaultQueryProcess, ownerLockStats, OWNER_HELD } from './ownerLock.js';
+import { acquireOwnerLock, defaultQueryProcess, ownerLockStats, sameMachine, OWNER_HELD } from './ownerLock.js';
 import { databaseOwner, ownerLockTiming, ownerRoleFromEnv, ownershipError } from './owners.js';
 
 const databaseDir = path.resolve(config.database.dir);
@@ -202,7 +201,7 @@ const ownerCounters = { notOwner: 0, waitedForDeadOwner: 0, lost: 0 };
 /** O registro da trava é de um processo DESTE computador que não existe mais? (sinal 0: só pergunta, nunca encerra nada) */
 function ownerIsDead(owner) {
   if (!owner || !Number.isInteger(owner.pid) || owner.pid === process.pid) return false;
-  if (owner.hostname && owner.hostname !== os.hostname()) return false;
+  if (!sameMachine(owner)) return false;
   try { return defaultQueryProcess(owner.pid).alive === false; } catch { return false; }
 }
 
@@ -237,8 +236,13 @@ async function acquireOwnership(name, dbPath) {
   }
   const timing = ownerLockTiming();
   const options = { role, ...timing, onLost: (info) => onOwnerLockLost(name, info) };
+  const pegar = () => {
+    const trava = acquireOwnerLock(dbPath, options);
+    if (trava.renamedFrom) logger.warn(`[Database] "${name}": a trava era deste mesmo computador com o nome antigo (${trava.renamedFrom}) e o processo não existe mais; retomei.`);
+    return trava;
+  };
   try {
-    return acquireOwnerLock(dbPath, options);
+    return pegar();
   } catch (err) {
     if (err?.code !== OWNER_HELD || !ownerIsDead(err.owner)) {
       recordOpenFailure(name, err);
@@ -249,7 +253,7 @@ async function acquireOwnership(name, dbPath) {
     logger.warn(`[Database] "${name}": a trava é de um processo que não existe mais (PID ${err.owner.pid}); aguardando ${Math.round(waitMs / 1000)} s para retomá-la.`);
     await new Promise((r) => setTimeout(r, waitMs));
     try {
-      return acquireOwnerLock(dbPath, options);
+      return pegar();
     } catch (again) {
       recordOpenFailure(name, again);
       throw again;

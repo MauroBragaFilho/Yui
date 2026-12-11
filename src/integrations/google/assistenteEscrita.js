@@ -11,10 +11,11 @@
 // Escrita ativa mas sem o escopo (ou o Google desligado): um pedido de AGENDA segue para os lembretes da Yui como hoje, com a `nota` de que a agenda do
 // Google ainda não está liberada; um pedido de TAREFA responde que é preciso reconectar a conta pelo painel.
 import { parseReminderRequest } from '../../reminders/assistant.js';
-import { normChars, parseWhen } from '../../reminders/when.js';
+import { normChars, parseWhen, describeRepeat } from '../../reminders/when.js';
+import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
 import { escritaLigada, googleLigado, fusoDoGoogle } from './config.js';
 import { temEscopoDeEscrita } from './endpoints.js';
-import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa } from './escrita.js';
+import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa, regraDeRepeticao } from './escrita.js';
 import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO, partesNoFuso, instanteNoFuso, diasNoMes } from '../../core/fuso.js';
 
 const POLITE = '(?:(?:voce\\s+)?(?:poderia|podia|pode|consegue|conseguiria|daria)\\s+|da\\s+(?:pra|para)\\s+(?:voce\\s+)?|(?:queria|quero|gostaria|preciso)\\s+que\\s+(?:voce\\s+)?|por favor[, ]*)?';
@@ -45,7 +46,7 @@ const limparTitulo = (t) => maiuscula(String(t ?? '').replace(/^(?:de|do|da|para
 
 /**
  * Reconhece um pedido de escrita. null = não é. Pura (sem rede).
- * @returns {null | { tipo: 'agenda', itens: Array<{ titulo: string, inicio: Date }> } | { tipo: 'agenda-sem-horario' } | { tipo: 'tarefa', titulo: string, prazo: string|null } | { tipo: 'concluir', titulo: string }}
+ * @returns {null | { tipo: 'agenda', itens: Array<{ titulo: string, inicio: Date, repete?: object, duracaoMin?: number }> } | { tipo: 'agenda-sem-horario', titulo?: string, aviso?: string } | { tipo: 'tarefa', titulo: string, prazo: string|null } | { tipo: 'concluir', titulo: string }}
  */
 export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
   const original = limparCabeca(texto);
@@ -55,12 +56,19 @@ export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
   let m;
   if ((m = RE.agenda.exec(head)) || (m = RE.evento.exec(head))) {
     const body = corpo(m);
-    if (!body) return { tipo: 'agenda-sem-horario' };
-    const r = parseReminderRequest(`lembrete: ${body}`, now);
-    const itens = r?.action === 'add' ? [r] : r?.action === 'add-multiple' ? r.items : null;
-    if (!itens) return { tipo: 'agenda-sem-horario' };
-    if (itens.some((i) => i.repeat || !(i.at instanceof Date))) return null; // repetição: fica com os lembretes da Yui
-    return { tipo: 'agenda', itens: itens.map((i) => ({ titulo: limparTitulo(i.text), inicio: i.at })).filter((i) => i.titulo) };
+    // a lista nas linhas de baixo ("coloca na agenda amanhã:" + "09:00 dentista" + "12:00 almoço") vale como o resto do pedido
+    const linhas = String(texto ?? '').normalize('NFC').split(/\r?\n/).slice(1).map((l) => l.trim()).filter(Boolean).slice(0, 12);
+    let r = null;
+    for (const tentativa of linhas.length ? [`${body}\n${linhas.join('\n')}`, body] : [body]) {
+      const faixa = separarFaixa(tentativa.trim());
+      if (!faixa.texto) continue;
+      r = parseReminderRequest(`lembrete: ${faixa.texto}`, now);
+      const itens = r?.target ? null : r?.action === 'add' ? [{ ...r, duracaoMin: faixa.duracaoMin }] : r?.action === 'add-multiple' ? r.items : null;
+      if (!itens || itens.some((i) => !(i.at instanceof Date))) continue;
+      return { tipo: 'agenda', itens: itens.map(itemDaAgenda).filter((i) => i.titulo) };
+    }
+    if (r?.action === 'ask-when') return { tipo: 'agenda-sem-horario', titulo: limparTitulo(r.text) }; // só falta dizer quando
+    return { tipo: 'agenda-sem-horario', ...(r?.message ? { aviso: String(r.message) } : {}) }; // "esse horário já passou", duas datas diferentes...
   }
   if ((m = RE.tarefa.exec(head))) {
     const body = corpo(m);
@@ -73,7 +81,20 @@ export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
     const titulo = limparTitulo(corpo(m).replace(/^["“']|["”']$/g, ''));
     return titulo ? { tipo: 'concluir', titulo } : null;
   }
+  // O pedido dito de outro jeito ("adiciona dentista dia 15 às 14h no calendário"). O do anúncio colado ("adiciona esse evento no meu calendário") tem fluxo próprio.
+  if (pedidoDeEventoColado(texto)) return null;
+  const livre = lerPedidoDeAgenda(texto, now);
+  if (livre?.itens) return { tipo: 'agenda', itens: livre.itens.map(itemDaAgenda).filter((i) => i.titulo) };
+  if (livre?.semHorario) return { tipo: 'agenda-sem-horario', titulo: limparTitulo(livre.titulo) };
   return null;
+}
+
+const itemDaAgenda = (i) => ({ titulo: limparTitulo(i.text), inicio: i.at, ...(i.repeat ? { repete: i.repeat } : {}), ...(i.duracaoMin ? { duracaoMin: i.duracaoMin } : {}) });
+
+/** A frase é um pedido de pôr algo na AGENDA (por qualquer dos caminhos)? Só leitura do texto. Quem usa: a Fase D, para não tomar o pedido como lembrete. */
+export function ehPedidoDeAgenda(texto, now = new Date()) {
+  const p = reconhecerPedido(texto, now);
+  return p ? p.tipo === 'agenda' || p.tipo === 'agenda-sem-horario' : pedidoDeEventoColado(texto) !== null;
 }
 
 // ── Evento a partir do TEXTO COLADO de um anúncio ("adiciona esse evento no meu calendário" + o texto do post) ──
@@ -322,6 +343,23 @@ export function criarAssistenteDeEscrita(deps) {
     return propor(uid, [item], 'Vou criar este evento na sua agenda do Google:', canal);
   }
 
+  /** Abre a proposta dos eventos (um ticket por evento) e espera o "sim". */
+  function proporEventos(uid, lista, canal, fuso) {
+    esperando.delete(uid);
+    const itens = lista.map((i) => {
+      const regra = i.repete ? regraDeRepeticao(i.repete) : null;
+      const duracaoMin = i.duracaoMin ?? DURACAO_PADRAO_MIN;
+      const params = { titulo: i.titulo, inicio: i.inicio.toISOString(), duracaoMin, agenda: AGENDA_PADRAO, fuso, ...(regra ? { repete: regra } : {}) };
+      const quando = regra ? `${describeRepeat(i.repete)}, a partir de ${quandoNoFuso(i.inicio, fuso)}` : quandoNoFuso(i.inicio, fuso);
+      return {
+        toolId: 'google.agenda.criar', params,
+        linha: `**${i.titulo}** — ${quando} (${rotuloDoFuso(fuso)}), duração ${duracaoTexto(duracaoMin)}, agenda principal`,
+        feito: `criei "${i.titulo}" na agenda (${quando})`, naoFeito: `criei "${i.titulo}"`,
+      };
+    });
+    return propor(uid, itens, itens.length > 1 ? `Vou criar ${itens.length} eventos na sua agenda do Google:` : 'Vou criar este evento na sua agenda do Google:', canal);
+  }
+
   /** Pedido de evento com o texto do anúncio (na mesma mensagem ou na seguinte) e as respostas às perguntas do que faltou. null = não é com este fluxo. */
   function tratarEventoColado(uid, text, canal, fuso, agoraD, norm) {
     const esp = esperando.get(uid);
@@ -352,6 +390,10 @@ export function criarAssistenteDeEscrita(deps) {
       if (r.tipo === 'invalido') return reperguntar(`Não consegui usar esse horário (o término tem de ser depois do início, ${dois(ini.h)}:${dois(ini.m)}). ${PERGUNTA_FIM}`);
       const fim = r.tipo === 'fim' ? r.fim : { h: Math.floor(((ini.h * 60 + ini.m + r.min) % 1440) / 60), m: (ini.h * 60 + ini.m + r.min) % 60 };
       return completarEvento(uid, { ...esp.dados, hora: { ini, fim } }, canal, fuso, agoraD);
+    }
+    if (esp.tipo === 'quando') { // a resposta ao "qual é o dia e o horário?"
+      const w = String(text).trim().length <= 80 ? parseWhen(String(text), agoraD) : null;
+      return w?.ok && w.at instanceof Date ? proporEventos(uid, [{ titulo: esp.titulo, inicio: w.at, ...(w.repeat ? { repete: w.repeat } : {}) }], canal, fuso) : null;
     }
     const lido = extrairEvento(text, agoraD, fuso);
     if (esp.tipo === 'texto') {
@@ -394,17 +436,13 @@ export function criarAssistenteDeEscrita(deps) {
     const escopos = escoposDeEscrita();
     if (pedido.tipo === 'agenda' || pedido.tipo === 'agenda-sem-horario') {
       if (!temEscopoDeEscrita(escopos, 'agenda')) return { handled: false, nota: TEXTO_SEM_LIBERACAO };
+      if (pedido.aviso) return { handled: true, text: pedido.aviso };
+      if (pedido.tipo === 'agenda-sem-horario' && pedido.titulo) {
+        esperando.set(uid, { tipo: 'quando', titulo: pedido.titulo, canal: String(canal), expiraEm: agora() + JANELA_MS });
+        return { handled: true, text: `Para colocar "${pedido.titulo}" na agenda do Google preciso do dia e do horário. Qual é?`, pergunta: true };
+      }
       if (pedido.tipo === 'agenda-sem-horario' || !pedido.itens.length) return { handled: true, text: 'Para colocar na agenda do Google preciso do dia e do horário (ex.: "coloca na agenda amanhã às 18h reunião").' };
-      const itens = pedido.itens.map((i) => {
-        const params = { titulo: i.titulo, inicio: i.inicio.toISOString(), duracaoMin: DURACAO_PADRAO_MIN, agenda: AGENDA_PADRAO, fuso };
-        const quando = quandoNoFuso(i.inicio, fuso);
-        return {
-          toolId: 'google.agenda.criar', params,
-          linha: `**${i.titulo}** — ${quando} (${rotuloDoFuso(fuso)}), duração ${duracaoTexto(DURACAO_PADRAO_MIN)}, agenda principal`,
-          feito: `criei "${i.titulo}" na agenda (${quando})`, naoFeito: `criei "${i.titulo}"`,
-        };
-      });
-      return propor(uid, itens, itens.length > 1 ? `Vou criar ${itens.length} eventos na sua agenda do Google:` : 'Vou criar este evento na sua agenda do Google:', canal);
+      return proporEventos(uid, pedido.itens, canal, fuso);
     }
     if (!temEscopoDeEscrita(escopos, 'tarefas')) return { handled: true, text: TEXTO_SEM_ESCOPO };
     if (pedido.tipo === 'tarefa') {

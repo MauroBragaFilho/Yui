@@ -52,10 +52,43 @@ await test('enforce + somente leitura: manutenção segue (não é modifies); pu
 await test('enforce com somente leitura desligado: a manutenção roda', () => {
   assert.equal(jobAllowed('maintenance.ytdlp_update', { engine: engine('enforce', false) }), true);
 });
-await test('tarefa fora da tabela roda como antes, e o guarda nunca lança erro', () => {
+await test('tarefa fora da tabela roda como antes', () => {
   assert.equal(jobAllowed('qualquer.coisa', { engine: engine('enforce', true) }), true);
-  assert.equal(jobAllowed('maintenance.ytdlp_update', { engine: { mode() { throw new Error('x'); } } }), true);
   assert.equal(jobAllowed(undefined), true);
+});
+await test('FALHA FECHADA: erro ao avaliar a política = a tarefa não roda (em observe e em enforce), com auditoria e log no máximo 1 vez por hora', () => {
+  const quebra = () => { throw Object.assign(new Error('detalhe que não pode vazar'), { code: 'EQUEBROU' }); };
+  const casos = {
+    'o motor quebra ao dizer o modo': { mode: quebra },
+    'o motor quebra ao decidir (enforce)': { mode: () => 'enforce', evaluate: quebra, gate: () => ({}) },
+    'o motor não devolve decisão (enforce)': { mode: () => 'enforce', evaluate: () => undefined, gate: () => ({}) },
+    'o registro quebra em observe': { mode: () => 'observe', gate: quebra },
+    'não é um motor': {},
+  };
+  for (const [nome, e] of Object.entries(casos)) {
+    resetJobGuardForTests();
+    const audit = [];
+    const linhas = [];
+    let t = 10_000_000;
+    const o = { engine: e, auditFn: (ev, _c, d) => audit.push([ev, d]), log: { error: (l) => linhas.push(l) }, now: () => t };
+    assert.equal(jobAllowed('maintenance.ytdlp_update', o), false, nome);
+    assert.equal(jobAllowed('maintenance.ytdlp_update', o), nome === 'o registro quebra em observe', `${nome}: 2ª passada`);
+    assert.equal(audit.length, 1, nome);
+    assert.equal(audit[0][0], 'policy.job_skipped');
+    assert.deepEqual([audit[0][1].job, audit[0][1].decision], ['maintenance.ytdlp_update', 'DENY']);
+    assert.equal(linhas.length, 1, nome);
+    assert.ok(!JSON.stringify([audit, linhas]).includes('detalhe'), 'só o código do erro');
+    t += 60 * 60 * 1000 + 1;
+    assert.equal(jobAllowed('maintenance.ytdlp_update', o), false, nome);
+    assert.equal(audit.length, 2, 'uma hora depois registra de novo');
+    let rodou = false;
+    guardedJob('reminders.tick', () => { rodou = true; }, o)();
+    assert.equal(rodou, false, `${nome}: guardedJob também não roda`);
+  }
+  // a auditoria e o log quebrados não liberam a tarefa
+  assert.equal(jobAllowed('alerts.send', { engine: casos['não é um motor'], auditFn: quebra, log: { error: quebra } }), false);
+  // o motor de verdade segue liberando
+  assert.equal(jobAllowed('reminders.tick', { engine: engine('observe', false) }), true);
 });
 await test('guardedJob só chama a função quando permitido e repassa os argumentos', async () => {
   const calls = [];

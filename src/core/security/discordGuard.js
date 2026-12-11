@@ -11,7 +11,15 @@ import { classesImpostas, ferramentaDoRegistro } from './classes.js';
  *  - YUI_POLICY_MODE=enforce: DENY (somente leitura, papel ou origem) e CRITICAL (só no computador da Yui)
  *    respondem com mensagem privada e a interação não executa. ASK segue (o próprio fluxo já confirma).
  * Interação que não está na tabela não é avaliada.
+ * FALHA FECHADA (Fase 1, 10/12/2026): erro ao avaliar a política de uma interação da tabela BLOQUEIA a interação, em qualquer modo, e fica na auditoria.
  */
+
+const TEXTO_ERRO_NA_POLITICA = '🛑 Não consegui conferir a política de segurança agora, então não executei. Tente de novo daqui a pouco.';
+
+/** Erro ao avaliar a política: na auditoria só o código do erro (nunca a mensagem). Nunca lança. */
+function auditarErroNaPolitica(auditFn, err, extra) {
+  try { auditFn('policy.interaction_blocked', null, { action: null, decision: POLICY_STATES.DENY, reason: 'erro ao avaliar a política (bloqueada)', erro: String(err?.code ?? err?.name ?? 'erro').slice(0, 40), ...extra }); } catch { /* a auditoria quebrada não reabre a porta */ }
+}
 
 // Comandos de barra -> ação. Para /yui-criador a ação depende do subcomando.
 const SLASH = {
@@ -81,10 +89,12 @@ export function actionForInteraction({ kind, name = '', sub = null, customId = '
 /**
  * @returns {null | { message: string }} null = segue; senão a mensagem privada a mostrar (a interação NÃO executa).
  */
-export function guardInteraction({ data, userId, channelId = null, guildId = null, isDM = false, guildAdmin = false, engine = getPolicyEngine(), auditFn = audit } = {}) {
+export function guardInteraction({ data, userId, channelId = null, guildId = null, isDM = false, guildAdmin = false, engine: motorDado = null, auditFn = audit } = {}) {
+  let action = null;
   try {
-    const action = actionForInteraction(data);
+    action = actionForInteraction(data);
     if (!action) return null;
+    const engine = motorDado ?? getPolicyEngine();
     const ctx = buildContext({ platform: 'discord', userId, channelId, guildId, isDM });
     const origin = isDM ? ORIGINS.DISCORD_DM : ORIGINS.DISCORD_GUILD;
     // O código antigo decide dentro de cada handler (dono, ManageGuild...): para o motor, legacy = allow.
@@ -99,8 +109,9 @@ export function guardInteraction({ data, userId, channelId = null, guildId = nul
       return { message: '🔐 Ação crítica: só pode ser feita no computador da Yui, não pelo Discord.' };
     }
     return null;
-  } catch {
-    return null; // o guarda nunca derruba uma interação
+  } catch (err) {
+    auditarErroNaPolitica(auditFn, err, { acao: action });
+    return { message: TEXTO_ERRO_NA_POLITICA };
   }
 }
 
@@ -140,7 +151,7 @@ export function guardToolCall({ tool, userId, channelId = null, guildId = null, 
     try { auditFn('policy.interaction_blocked', ctx, { action, origin, decision, reason: verdict?.reason ?? null, tool }); } catch { /* */ }
     return { message: decision === POLICY_STATES.CRITICAL ? '🔐 Ação crítica: só pode ser feita no computador da Yui.' : '🛑 Isso não é permitido pela política de segurança da Yui neste momento.' };
   } catch (err) {
-    try { auditFn('policy.interaction_blocked', null, { action: null, decision: POLICY_STATES.DENY, reason: 'erro ao avaliar a política (bloqueada)', erro: String(err?.code ?? err?.name ?? 'erro').slice(0, 40), tool: String(tool ?? '').slice(0, 64) }); } catch { /* a auditoria nunca muda a decisão */ }
-    return { message: '🛑 Não consegui conferir a política de segurança agora, então não executei. Tente de novo daqui a pouco.' };
+    auditarErroNaPolitica(auditFn, err, { tool: String(tool ?? '').slice(0, 64) });
+    return { message: TEXTO_ERRO_NA_POLITICA };
   }
 }
