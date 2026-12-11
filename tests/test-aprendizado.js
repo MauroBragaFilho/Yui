@@ -213,7 +213,8 @@ console.log('Bloco 2: correção pelo chat');
 
 await test('as regras puras: correção, "lembra que meu X é Y", assunto sem acento e até 3 palavras', () => {
   const c = apr.detectarCorrecao('Corrige: meu aniversário é 15/04.');
-  assert.deepEqual(c, { kind: 'correcao', assunto: 'aniversario', texto: 'Meu aniversário é 15/04' });
+  assert.deepEqual(c, { kind: 'correcao', forte: true, assunto: 'aniversario', texto: 'Meu aniversário é 15/04' });
+  assert.equal(apr.detectarCorrecao('na verdade, meu aniversário é 15/04')?.forte, false, 'marca fraca');
   for (const f of ['corrija: minha cor favorita é verde', 'na verdade, minha cor favorita é verde', 'Na verdade minha cor favorita é verde', 'errei, minha cor favorita é verde', 'me enganei: minha cor favorita é verde', '<@999999> corrige que minha cor favorita é verde', 'Yui, corrige: minha cor favorita é verde']) {
     assert.equal(apr.detectarCorrecao(f)?.assunto, 'cor favorita', f);
   }
@@ -501,6 +502,64 @@ await test('Desktop: pergunta e "sim" pela mesma interface; chave off e outro do
   assert.ok(i > src.indexOf('const pre = rotearComentariosDeMidia') && i < src.indexOf('resolverPedidoDeLetra('), 'junto das pré-rotas, antes da letra');
   assert.ok(src.slice(src.lastIndexOf('if (!programa && !continuacao && !subagente) {', i), i).includes('const pre = rotearComentariosDeMidia'), 'só em mensagem nova (não programa, continuação nem subagente)');
   assert.match(src.slice(i - 200, i), /if \(!retomada\)/);
+});
+
+// ───────────────────────── revisão: marcas fracas, conjunção "e", busca com acento, porta da DM ─────────────────────────
+console.log('Revisão');
+
+await test('"na verdade, ..." sem valor anterior no assunto é conversa comum: segue para a IA e nada grava', async () => {
+  limpar(); ligar();
+  assert.deepEqual(await rotear('na verdade, minha ideia é fazer um bolo'), { handled: false });
+  assert.equal(linhas().length, 0);
+  assert.deepEqual(await rotear('errei, meu problema é outro'), { handled: false });
+  assert.equal(linhas().length, 0);
+  const forte = await rotear('corrige: minha ideia é fazer um bolo'); // o pedido explícito grava mesmo sem anterior
+  assert.equal(forte.kind, 'guardado'); assert.equal(linhas().length, 1);
+  desligar();
+});
+
+await test('"na verdade, ..." com valor anterior no mesmo assunto corrige', async () => {
+  limpar(); ligar();
+  await rotear('lembra que meu time é o Flamengo');
+  const r = await rotear('na verdade, meu time é o Palmeiras');
+  assert.equal(r.kind, 'corrigido');
+  assert.equal(achar('Meu time é o Flamengo').estado, 'arquivado'); assert.equal(achar('Meu time é o Palmeiras').estado, 'ativo');
+  desligar();
+});
+
+await test('"e" é verbo só em frase sem acento e sem pronome logo depois', () => {
+  assert.equal(apr.detectarLembraFato('lembra que minha mãe e eu fomos ao cinema'), null);
+  assert.equal(apr.detectarLembraFato('lembra que minha mae e eu fomos ao cinema'), null);
+  assert.equal(apr.detectarLembraFato('lembra que minha irmã e a Ana viajaram'), null);
+  assert.equal(apr.detectarLembraFato('lembra que meu time e o flamengo')?.assunto, 'time');
+  assert.equal(apr.detectarLembraFato('lembra que minha mãe é professora')?.assunto, 'mae');
+  assert.equal(apr.detectarCorrecao('corrige: meu time e o santos')?.assunto, 'time');
+});
+
+await test('a busca da memória acha conteúdo com acento pela pergunta com ou sem acento (DM e Desktop)', async () => {
+  limpar(); ligar();
+  store.remember(ctxDM, { type: 'fact', content: 'Aniversário do Braga é em março', origem: 'dono_disse', pedidoExplicito: true });
+  store.remember(ctxDM, { type: 'fact', content: 'Gosta de café sem açúcar', origem: 'dono_disse', pedidoExplicito: true });
+  for (const q of ['aniversário', 'aniversario', 'ANIVERSÁRIO']) {
+    const achadas = store.recall(ctxDesktop, q);
+    assert.equal(achadas.length, 1, q); assert.match(achadas[0].content, /Aniversário/);
+  }
+  assert.equal(store.recall(ctxDM, 'acucar').length, 1);
+  assert.equal(store.recall(ctxDM, 'casa').length, 0, 'o filtro largo do banco não deixa passar o que não casa sem acento');
+  desligar();
+});
+
+await test('porta da DM: mensagem que não é "sim"/"não" descarta a pergunta mesmo sem passar pelo roteador', async () => {
+  limpar(); ligar();
+  await rotear('lembra que meu bairro é Centro');
+  assert.equal((await rotear('lembra que meu bairro é Boa Esperança')).kind, 'pergunta');
+  apr.observarAprendizado(DONO, 'dm', 'sim'); // "sim" sozinho não descarta
+  apr.observarAprendizado(DONO, 'dm', '+yui diario'); // comando por prefixo descarta
+  assert.deepEqual(await rotear('sim'), { handled: false });
+  assert.equal(achar('Meu bairro é Centro').estado, 'contestado');
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'events', 'messageCreate.js'), 'utf8');
+  assert.match(src, /observarAprendizado\(message\.author\.id, 'dm', message\.content/);
+  desligar();
 });
 
 srv.close();

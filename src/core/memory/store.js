@@ -203,9 +203,11 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
   // Fase F ligada: o histórico (arquivado) não volta para o prompt.
   if (memoriaV2Ligada() && temColunaEstado(db)) where.push("(estado IS NULL OR estado <> 'arquivado')");
   if (tokens.length) {
+    // O token vem sem acento ("aniversario") e o lower() do SQLite não tira acento ("aniversário"): no filtro do banco cada vogal e o "c"
+    // viram "_" (um caractere qualquer, acentuado ou não). A conferência exata, sem acento, é feita abaixo, em JS.
     const clause = "(lower(content) LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')";
     where.push('(' + tokens.map(() => clause).join(' OR ') + ')');
-    for (const t of tokens) params.push(`%${escapeLike(t)}%`, `%${escapeLike(t)}%`);
+    for (const t of tokens) { const p = `%${escapeLike(t).replace(/[aeiouc]/g, '_')}%`; params.push(p, p); }
   }
 
   const rows = db.prepare(
@@ -217,8 +219,8 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
     const hay = normalize(`${r.content} ${r.tags}`);
     const hits = tokens.reduce((n, t) => n + (hay.includes(t) ? 1 : 0), 0);
     const ageDays = (now - r.updated_at) / DAY_MS;
-    return { ...r, score: hits * 3 + r.importance + 1 / (1 + ageDays) };
-  }).sort((a, b) => b.score - a.score).slice(0, limit);
+    return { ...r, hits, score: hits * 3 + r.importance + 1 / (1 + ageDays) };
+  }).filter((r) => !tokens.length || r.hits > 0).map(({ hits, ...r }) => r).sort((a, b) => b.score - a.score).slice(0, limit);
 
   if (personal) audit('memory.read', ctx, { scope: ctx.memoryScope, results: scored.length });
   return scored;
@@ -274,13 +276,15 @@ export function forgetAll(ctx) {
  *    para quem chama perguntar; `resolverAprendizado` fecha a pergunta.
  * @returns {{ desligada: true } | { recusado: string } | { id: number, deduplicated: boolean, conflito: null|'corrigido'|'substituido'|'contestado', anteriores: Array<{id:number, texto:string}> }}
  */
-export function aprender(ctx, { texto, assunto, correcao = false } = {}) {
+export function aprender(ctx, { texto, assunto, correcao = false, soComAnterior = false } = {}) {
   const a = assuntoNormalizado(assunto);
   const { db } = dbFor(ctx);
   if (!memoriaV2Ligada() || !a || !temColunaEstado(db)) return { desligada: true };
   return db.transaction(() => {
     const valor = normV2(texto);
     const antes = mesmoAssunto(db, ctx.userId, a, 0).filter((r) => normV2(r.content) !== valor);
+    // Correção por marca fraca ("na verdade", "errei"): sem outro valor guardado no assunto, não grava nada (era conversa comum).
+    if (soComAnterior && !antes.length) return { semAnterior: true };
     const r = remember(ctx, { type: 'fact', content: texto, source: 'aprendizado', importance: 4, origem: 'dono_disse', pedidoExplicito: true, assunto: a });
     if (r.recusado) return { recusado: r.recusado };
     const id = r.id;

@@ -42,14 +42,21 @@ function limpar(texto) {
   return String(texto ?? '').normalize('NFC').replace(/^\s*(?:<@!?\d+>\s*)+/, '').trim().replace(/^@?yui\b[\s,:!-]*/i, '').trim();
 }
 
+// `forte`: o pedido de corrigir é explícito ("corrige: ...") e vale mesmo sem um valor anterior. As outras marcas ("na verdade", "errei",
+// "me enganei") também aparecem em conversa comum ("na verdade, minha ideia é..."): só valem como correção quando já havia outro valor
+// guardado no mesmo assunto; sem ele, a fala segue o fluxo normal e nada é gravado.
 const CORRECOES = [
-  /^(?:corrige|corrija)\s*(?:que\s*|[:,-]\s*)(.+)$/is,
-  /^na\s+verdade\s*[,:-]?\s+(.+)$/is,
-  /^(?:errei|me\s+enganei)\s*[,:.-]?\s+(.+)$/is,
+  { re: /^(?:corrige|corrija)\s*(?:que\s*|[:,-]\s*)(.+)$/is, forte: true },
+  { re: /^na\s+verdade\s*[,:-]?\s+(.+)$/is, forte: false },
+  { re: /^(?:errei|me\s+enganei)\s*[,:.-]?\s+(.+)$/is, forte: false },
 ];
 
-const FATO_RE = /^(meu|minha)\s+([\p{L}][\p{L}\d '-]{0,58}?)\s+(?:agora\s+)?(?:é|e|eh)\s+(.{1,300})$/isu;
+const FATO_RE = /^(meu|minha)\s+([\p{L}][\p{L}\d '-]{0,58}?)\s+(?:agora\s+)?(é|e|eh)\s+(.{1,300})$/isu;
 const POSSESSIVO_RE = /^(?:meu|minha|meus|minhas)\s/i;
+// "e" sem acento só vale como verbo em frase escrita sem acento ("meu time e o flamengo"); com acento na frase, "e" é a conjunção
+// ("minha mãe e eu fomos..."). Valor que começa com pronome pessoal também é a conjunção ("minha mae e eu...").
+const TEM_ACENTO_RE = /[^\x00-\x7F]/;
+const PRONOME_RE = /^(?:eu|ele|ela|eles|elas|nos|nós|a gente|voce|você|vc|voces|vocês|vcs)\b/i;
 
 /** "X" de "meu X é Y" como assunto: sem acento, minúsculas, até 3 palavras. Mais que isso (ou vazio) = null. */
 export function extrairAssunto(x) {
@@ -65,8 +72,9 @@ export function detectarFato(frase) {
   const m = FATO_RE.exec(t);
   if (!m) return null;
   const assunto = extrairAssunto(m[2]);
-  const valor = m[3].trim();
-  if (!assunto || !valor || valor.length > MAX_VALOR || POSSESSIVO_RE.test(valor)) return null;
+  const valor = m[4].trim();
+  if (!assunto || !valor || valor.length > MAX_VALOR || POSSESSIVO_RE.test(valor) || PRONOME_RE.test(valor)) return null;
+  if (m[3].toLowerCase() === 'e' && TEM_ACENTO_RE.test(t)) return null;
   return { assunto, texto: t.charAt(0).toUpperCase() + t.slice(1) };
 }
 
@@ -74,11 +82,11 @@ export function detectarFato(frase) {
 export function detectarCorrecao(texto) {
   const t = limpar(texto);
   if (!t || t.length > MAX_FALA || /[\r\n]/.test(t)) return null;
-  for (const re of CORRECOES) {
+  for (const { re, forte } of CORRECOES) {
     const m = re.exec(t);
     if (!m) continue;
     const fato = detectarFato(m[1]);
-    return fato ? { kind: 'correcao', ...fato } : null;
+    return fato ? { kind: 'correcao', forte, ...fato } : null;
   }
   return null;
 }
@@ -102,6 +110,16 @@ const NAO_RE = /^(?:nao(?:[\s,]+(?:obrigado|fica|fico|com o antigo|o antigo|deix
 
 const pendentes = new Map(); // `${interface}:${userId}` -> { novoId, antigosIds, novo, antigo, ate }
 const chave = (interfaceId, userId) => `${interfaceId}:${userId}`;
+
+/**
+ * Para a porta de entrada das mensagens da DM (como `observarMensagem` da continuidade): o que não for "sim"/"não" sozinho descarta a
+ * pergunta pendente, mesmo que a mensagem nunca chegue a `rotearAprendizado` (comando por prefixo, anexo, fila recusada).
+ */
+export function observarAprendizado(userId, interfaceId, text, { comAnexo = false } = {}) {
+  if (!pendentes.size) return;
+  const dito = semAcento(limpar(text));
+  if (comAnexo || !(SIM_RE.test(dito) || NAO_RE.test(dito))) descartarAprendizado(userId, interfaceId);
+}
 
 /** Descarta a pergunta pendente desta pessoa (sem `interfaceId`, a de todas as interfaces). */
 export function descartarAprendizado(userId, interfaceId = null) {
@@ -143,8 +161,9 @@ export async function rotearAprendizado({ text, ctx, interfaceId, memory, enable
     const pedido = detectarAprendizado(text);
     if (!pedido) return NAO_TRATADO;
     if (ehCredencial(pedido.texto)) return resposta('credencial', AVISO_CREDENCIAL);
-    const r = await memory.aprender(ctx, { texto: pedido.texto, assunto: pedido.assunto, correcao: pedido.kind === 'correcao' });
-    if (!r || r.desligada) return NAO_TRATADO;
+    const correcao = pedido.kind === 'correcao';
+    const r = await memory.aprender(ctx, { texto: pedido.texto, assunto: pedido.assunto, correcao, soComAnterior: correcao && !pedido.forte });
+    if (!r || r.desligada || r.semAnterior) return NAO_TRATADO;
     if (r.recusado) return resposta(r.recusado === 'credencial' ? 'credencial' : 'recusado', r.recusado === 'credencial' ? AVISO_CREDENCIAL : 'Não guardei essa informação.');
     const anteriores = Array.isArray(r.anteriores) ? r.anteriores : [];
     if (pedido.kind === 'correcao' && anteriores.length) return resposta('corrigido', `Corrigido: ${mostrar(pedido.texto)}. O antigo ficou no histórico.`);

@@ -88,9 +88,9 @@ export function remember(ctx, item = {}) {
 }
 
 /** Aprendizado pelo chat (Fase 2): grava com o assunto e trata o conflito. Ver store.aprender. */
-export function aprender(ctx, { texto, assunto, correcao = false } = {}) {
-  if (!remote) return store.aprender(ctx, { texto, assunto, correcao });
-  return ask('memory.aprender', { ctx: wireContext(ctx), texto: String(texto ?? ''), assunto: String(assunto ?? ''), correcao: correcao === true }, { effect: true });
+export function aprender(ctx, { texto, assunto, correcao = false, soComAnterior = false } = {}) {
+  if (!remote) return store.aprender(ctx, { texto, assunto, correcao, soComAnterior });
+  return ask('memory.aprender', { ctx: wireContext(ctx), texto: String(texto ?? ''), assunto: String(assunto ?? ''), correcao: correcao === true, soComAnterior: soComAnterior === true }, { effect: true });
 }
 
 /** O "sim"/"não" da pergunta do aprendizado. Ver store.resolverAprendizado. */

@@ -132,7 +132,7 @@ export function registerCerebroMethods(server, deps = {}) {
     gateAction(engine, 'memory.write_own', ctx, meta);
     const assunto = assuntoNormalizado(p?.assunto);
     if (!assunto) throw bad('Assunto inválido.');
-    return store.aprender(ctx, { texto: String(p?.texto ?? '').slice(0, 2000), assunto, correcao: p?.correcao === true });
+    return store.aprender(ctx, { texto: String(p?.texto ?? '').slice(0, 2000), assunto, correcao: p?.correcao === true, soComAnterior: p?.soComAnterior === true });
   });
   handle('memory.resolverAprendizado', async (p, meta) => {
     const ctx = contextFromWire(p?.ctx, meta);
