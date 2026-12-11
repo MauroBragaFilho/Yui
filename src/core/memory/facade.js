@@ -87,6 +87,18 @@ export function remember(ctx, item = {}) {
   return ask('memory.remember', { ctx: wireContext(ctx), type, content: String(content ?? ''), tags: [].concat(tags).map(String), source: String(source ?? ''), importance, ...marca }, { effect: true });
 }
 
+/** Aprendizado pelo chat (Fase 2): grava com o assunto e trata o conflito. Ver store.aprender. */
+export function aprender(ctx, { texto, assunto, correcao = false } = {}) {
+  if (!remote) return store.aprender(ctx, { texto, assunto, correcao });
+  return ask('memory.aprender', { ctx: wireContext(ctx), texto: String(texto ?? ''), assunto: String(assunto ?? ''), correcao: correcao === true }, { effect: true });
+}
+
+/** O "sim"/"não" da pergunta do aprendizado. Ver store.resolverAprendizado. */
+export function resolverAprendizado(ctx, { manter, novoId, antigosIds } = {}) {
+  if (!remote) return store.resolverAprendizado(ctx, { manter, novoId, antigosIds });
+  return ask('memory.resolverAprendizado', { ctx: wireContext(ctx), manter: String(manter ?? ''), novoId: Number(novoId), antigosIds: [].concat(antigosIds ?? []).map(Number) }, { effect: true });
+}
+
 export function forget(ctx, id) {
   if (!remote) return store.forget(ctx, id);
   return ask('memory.forget', { ctx: wireContext(ctx), id: Number(id) }, { effect: true });

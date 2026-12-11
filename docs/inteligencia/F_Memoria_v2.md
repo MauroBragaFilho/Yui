@@ -10,6 +10,8 @@ Com as chaves no padrão o comportamento não muda (só a migração aditiva rod
 | `src/core/memory/v2/migracao.js` | migração aditiva (doc 04 §2), idempotente, cópia antes, reversível |
 | `src/core/memory/v2/politica.js` | regras puras: gravação (§3), credencial/sensível, precedência e conflito (§4) |
 | `src/core/memory/v2/memoriaV2.js` | operações, pelo adaptador MemoryStore (B2.7) + colunas novas; painel; hipóteses |
+| `src/core/memory/v2/marcar.js` | preencher as colunas da v2 e tratar o conflito do mesmo assunto; usado pelo `lembrarV2` e pelo `store.remember` |
+| `src/core/memory/aprendizado.js` | Fase 2: correção pelo chat ("corrige: meu X é Y") e pergunta "fico com o novo?"; `YUI_APRENDIZADO` |
 | `src/core/continuidade.js` | `proporHipotese`: a hipótese usa o mesmo fluxo de proposta ("sim" sozinho, 2 min) |
 | `src/core/avisos/agrupar.js` | resumo periódico das rotinas; exceções na hora; horário silencioso (`YUI_SILENCIO`) |
 | `src/core/api/admin.js` + `server.js` | `GET /v1/admin/memoria-v2`, `GET .../conflitos`, `PUT/DELETE .../:id`, `POST .../conflitos/:id` |
@@ -32,5 +34,5 @@ trocar o `CHECK` exigiria recriar a tabela (não aditivo).
 ## Pendências
 
 - Painel (React): telas da memória v2 e dos conflitos (a API está pronta).
-- Quem chama `registrarInferencia`/`lembrarV2` na conversa (pré-rota do "lembra que" e as inferências) ainda não está ligado.
+- Fase 2 (ramo `fase2-memoria-v2`, bloco 1 e 2): toda gravação nova pelo `store.remember` passa pela política e leva origem, confiança, classe e assunto (`v2/marcar.js`); a correção pelo chat (`YUI_APRENDIZADO`, `memory/aprendizado.js`) está ligada na DM, no app e no Desktop. Ainda sem chamador: as inferências (`registrarInferencia`) e as regras "da próxima vez" (blocos 3 e 4 do desenho).
 - Agrupamento no bot separado (o agrupador vive no cérebro / processo único).

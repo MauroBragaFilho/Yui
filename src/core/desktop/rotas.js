@@ -22,6 +22,7 @@ import path from 'node:path';
 import * as aiPadrao from '../ai/manager.js';
 import * as memoriaPadrao from '../memory/store.js';
 import { buildMemoryBlock, captureFromUserText, isMemoryEnabled } from '../discordAdapter.js';
+import { rotearAprendizado } from '../memory/aprendizado.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
 import { audit } from '../audit.js';
 import { logger } from '../../utils/logger.js';
@@ -615,6 +616,11 @@ async function conversar(ctx, req, res, d) {
   if (!programa && !continuacao && !subagente) {
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente });
+    // Aprendizado pelo chat (YUI_APRENDIZADO, Fase 2): "corrige: meu X é Y" e "lembra que meu X é Y"; a mesma memória da DM. Só mensagem nova (não retomada).
+    if (!retomada) {
+      const apr = await rotearAprendizado({ text: fala, ctx, interfaceId: 'desktop', memory: d.memoria, enabled: d.memoriaLigada(), semProposta: urlsDeImagem.length > 0, env: d.env });
+      if (apr.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: apr.text, conversaId, sessao, agente, via: 'memoria' });
+    }
     // letra de música por CÓDIGO, como no Discord e no app (04/12/2026): "letra de X" passa pelo Genius e pela pergunta "qual artista?", e "2" escolhe.
     // No teste do Braga, a IA do chat mandava a busca já com o artista que ELA escolhia e a pergunta nunca aparecia. Fala vaga ("a letra dessa música")
     // não é pedido e segue para a IA (com a letra do que está tocando); com imagem, na retomada ou com arquivo no meio ("escreve a letra de X num

@@ -1,7 +1,9 @@
-// Fase 2 da Yui (memória unificada), bloco 1: origem e confiança em toda memória nova (store.remember). Bancos e pastas temporários, sem rede e sem IA de verdade.
+// Fase 2 da Yui (memória unificada), blocos 1 e 2: origem e confiança em toda memória nova (store.remember) e correção pelo chat
+// (YUI_APRENDIZADO), a mesma memória na DM, no app e no Desktop. Bancos e pastas temporários, sem rede e sem IA de verdade.
 // Execução: npm run test:aprendizado   (node tests/test-aprendizado.js)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { useIsolatedDatabaseDir, assertNotRealDatabaseDir } from './helpers/isolatedDatabaseDir.js';
@@ -24,10 +26,15 @@ assertNotRealDatabaseDir(path.resolve(config.database.dir));
 const { getDbWrapper } = await import('../src/database/db.js');
 const store = await import('../src/core/memory/store.js');
 const facade = await import('../src/core/memory/facade.js');
+const apr = await import('../src/core/memory/aprendizado.js');
 const pol = await import('../src/core/memory/v2/politica.js');
 const v2 = await import('../src/core/memory/v2/memoriaV2.js');
 const { buildContext } = await import('../src/core/permissions.js');
 const { registerCerebroMethods } = await import('../src/cerebro/metodos.js');
+const { buildMemoryBlock } = await import('../src/core/discordAdapter.js');
+const { criarFerramentasDoServidor } = await import('../src/core/desktop/ferramentasServidor.js');
+const { preRotaDoApp } = await import('../src/core/api/preRotas.js');
+const { despacharRotaDesktop } = await import('../src/core/desktop/rotas.js');
 await store.initMemory();
 
 let passed = 0;
@@ -48,8 +55,9 @@ const pessoal = () => getDbWrapper('memory-personal');
 const publico = () => getDbWrapper('memory-discord');
 const linhas = (db = pessoal()) => db.prepare('SELECT * FROM memories ORDER BY id').all();
 const achar = (texto, db = pessoal()) => db.prepare('SELECT * FROM memories WHERE content = ?').get(texto) ?? undefined;
-const limpar = () => { for (const db of [pessoal(), publico()]) { db.prepare('DELETE FROM memories').run(); db.prepare('DELETE FROM memory_conflitos').run(); } };
+const limpar = () => { for (const db of [pessoal(), publico()]) { db.prepare('DELETE FROM memories').run(); db.prepare('DELETE FROM memory_conflitos').run(); } apr.__resetAprendizadoForTests(); };
 const abertos = () => pessoal().prepare('SELECT COUNT(*) AS n FROM memory_conflitos WHERE resolucao IS NULL').get().n;
+const rotear = (text, o = {}) => apr.rotearAprendizado({ text, ctx: ctxDM, interfaceId: 'dm', memory: facade, env: ON, ...o });
 
 // ───────────────────────── Bloco 1: origem e confiança ─────────────────────────
 console.log('Bloco 1: origem e confiança');
@@ -200,6 +208,302 @@ await test('memory.remember do canal leva origem, classe, assunto, tipoV2 e pedi
   } finally { facade.setMemoryRemote(null); }
 });
 
+// ───────────────────────── Bloco 2: correção pelo chat ─────────────────────────
+console.log('Bloco 2: correção pelo chat');
+
+await test('as regras puras: correção, "lembra que meu X é Y", assunto sem acento e até 3 palavras', () => {
+  const c = apr.detectarCorrecao('Corrige: meu aniversário é 15/04.');
+  assert.deepEqual(c, { kind: 'correcao', assunto: 'aniversario', texto: 'Meu aniversário é 15/04' });
+  for (const f of ['corrija: minha cor favorita é verde', 'na verdade, minha cor favorita é verde', 'Na verdade minha cor favorita é verde', 'errei, minha cor favorita é verde', 'me enganei: minha cor favorita é verde', '<@999999> corrige que minha cor favorita é verde', 'Yui, corrige: minha cor favorita é verde']) {
+    assert.equal(apr.detectarCorrecao(f)?.assunto, 'cor favorita', f);
+  }
+  assert.equal(apr.detectarLembraFato('lembra que meu aniversário é 12/03')?.kind, 'lembra');
+  assert.equal(apr.detectarLembraFato('Lembra que minha mãe se chama Rosa'), null, 'sem "é" não é fato');
+  assert.equal(apr.detectarLembraFato('lembra que meu time de futebol é o Flamengo')?.assunto, 'time de futebol');
+  assert.equal(apr.extrairAssunto('Aniversário de Casamento'), 'aniversario de casamento');
+  assert.equal(apr.extrairAssunto('time de futebol do meu pai'), null, 'mais de 3 palavras não vira assunto');
+  for (const nao of ['meu aniversário é 12/03', 'corrige: o céu é azul', 'corrige: meu aniversário é quando?', 'na verdade eu gosto de café', 'lembra que o jantar é às 20h', 'corrige: meu pai e minha mãe são de Minas', 'corrige: meu time do coração do meu pai é o Cuiabá']) {
+    assert.equal(apr.detectarAprendizado(nao), null, nao);
+  }
+});
+
+await test('quem pode: só o dono, memória pessoal, conversa 1:1 (DM, app e o ctx do aparelho do Desktop)', () => {
+  assert.equal(apr.podeAprender(ctxDM), true); assert.equal(apr.podeAprender(ctxApp), true); assert.equal(apr.podeAprender(ctxDesktop), true);
+  assert.equal(apr.podeAprender(ctxServidor), false); assert.equal(apr.podeAprender(ctxTerceiro), false); assert.equal(apr.podeAprender(null), false);
+  assert.equal(apr.podeAprender({ ...ctxDesktop, principal: { tipo: 'aparelho', aparelhoId: 'x', userId: OUTRO } }), false, 'aparelho de outra pessoa');
+  assert.equal(apr.podeAprender({ ...ctxDesktop, principal: { tipo: 'chave', userId: DONO } }), false, 'principal que não é aparelho');
+  assert.equal(apr.podeAprender({ ...ctxDesktop, canal: 'outro' }), false);
+  assert.equal(apr.podeAprender({ ...ctxDM, canal: 'desktop:owner' }), false, 'canal do desktop sem principal');
+});
+
+await test('chaves: sem YUI_APRENDIZADO ou sem a v2, nada é tratado nem gravado', async () => {
+  limpar(); ligar();
+  assert.equal(apr.aprendizadoLigado(ON), true);
+  assert.equal(apr.aprendizadoLigado({ YUI_APRENDIZADO: 'ativo' }), false, 'exige a v2');
+  assert.equal(apr.aprendizadoLigado({ YUI_MEMORIA_V2: 'ativo' }), false);
+  assert.equal(apr.aprendizadoLigado({ YUI_MEMORIA_V2: 'ativo', YUI_APRENDIZADO: 'true' }), false);
+  for (const env of [{}, { YUI_APRENDIZADO: 'ativo' }, { YUI_MEMORIA_V2: 'ativo' }]) {
+    assert.deepEqual(await rotear('corrige: meu aniversário é 15/04', { env }), { handled: false });
+  }
+  assert.deepEqual(await rotear('corrige: meu aniversário é 15/04', { enabled: false }), { handled: false });
+  assert.equal(linhas().length, 0);
+  desligar(); // a v2 desligada no store: o aprendizado nunca grava
+  assert.deepEqual(await rotear('corrige: meu aniversário é 15/04'), { handled: false });
+  assert.equal(linhas().length, 0); ligar();
+});
+
+await test('terceiros, servidor e anexo: nada é tratado nem gravado', async () => {
+  limpar();
+  assert.deepEqual(await rotear('corrige: meu aniversário é 15/04', { ctx: ctxTerceiro }), { handled: false });
+  assert.deepEqual(await rotear('lembra que meu aniversário é 15/04', { ctx: ctxServidor }), { handled: false });
+  assert.deepEqual(await rotear('corrige: meu aniversário é 15/04', { semProposta: true }), { handled: false });
+  assert.equal(linhas().length + linhas(publico()).length, 0);
+});
+
+await test('primeira vez: "lembra que meu X é Y" só guarda, com origem, assunto e pedido explícito', async () => {
+  limpar();
+  const r = await rotear('lembra que meu aniversário é 12/03');
+  assert.deepEqual(r, { handled: true, kind: 'guardado', text: 'Guardei: Meu aniversário é 12/03.' });
+  const l = achar('Meu aniversário é 12/03');
+  assert.equal(l.assunto, 'aniversario'); assert.equal(l.origem, 'dono_disse'); assert.equal(l.estado, 'ativo'); assert.equal(l.type, 'fact');
+  assert.equal((await rotear('corrige: minha cor favorita é verde')).text, 'Guardei: Minha cor favorita é verde.', 'correção sem anterior só guarda');
+});
+
+await test('correção explícita: grava o novo, arquiva o antigo (substitui_id), resolve o conflito e avisa', async () => {
+  limpar();
+  await rotear('lembra que meu aniversário é 12/03');
+  const r = await rotear('corrige: meu aniversário é 15/04');
+  assert.deepEqual(r, { handled: true, kind: 'corrigido', text: 'Corrigido: Meu aniversário é 15/04. O antigo ficou no histórico.' });
+  const velho = achar('Meu aniversário é 12/03'); const novo = achar('Meu aniversário é 15/04');
+  assert.equal(velho.estado, 'arquivado'); assert.equal(novo.estado, 'ativo'); assert.equal(novo.substitui_id, velho.id); assert.equal(novo.origem, 'dono_disse');
+  assert.equal(abertos(), 0);
+  assert.ok(!store.recall(ctxDM, 'aniversário', { limit: 8 }).some((m) => m.content.includes('12/03')), 'o histórico não volta para o prompt');
+  // contestados também são arquivados
+  await rotear('lembra que meu time é o Cuiabá'); await rotear('lembra que meu time é o Mixto'); // pergunta pendente
+  apr.descartarAprendizado(DONO);
+  assert.equal(achar('Meu time é o Cuiabá').estado, 'contestado');
+  const t = await rotear('na verdade, meu time é o Dourado');
+  assert.equal(t.kind, 'corrigido');
+  assert.deepEqual(pessoal().prepare("SELECT estado FROM memories WHERE content LIKE 'Meu time%' ORDER BY id").all().map((x) => x.estado), ['arquivado', 'arquivado', 'ativo']);
+  assert.equal(abertos(), 0);
+});
+
+await test('outro valor no mesmo assunto, sem correção: grava, deixa o conflito e pergunta; "sim" fica com o novo', async () => {
+  limpar();
+  await rotear('lembra que minha cidade é Cuiabá');
+  const p = await rotear('lembra que minha cidade é Várzea Grande');
+  assert.deepEqual(p, { handled: true, kind: 'pergunta', text: 'Antes você me disse "Minha cidade é Cuiabá". Fico com o novo? Responda sim ou não.' });
+  assert.equal(achar('Minha cidade é Cuiabá').estado, 'contestado'); assert.equal(achar('Minha cidade é Várzea Grande').estado, 'contestado');
+  assert.equal(abertos(), 1);
+  const s = await rotear('sim');
+  assert.equal(s.kind, 'novo'); assert.match(s.text, /fiquei com o novo: Minha cidade é Várzea Grande/);
+  assert.equal(achar('Minha cidade é Cuiabá').estado, 'arquivado'); assert.equal(achar('Minha cidade é Várzea Grande').estado, 'ativo');
+  assert.equal(achar('Minha cidade é Várzea Grande').substitui_id, achar('Minha cidade é Cuiabá').id);
+  assert.equal(abertos(), 0);
+  assert.deepEqual(await rotear('sim'), { handled: false }, 'um "sim" depois não decide nada');
+});
+
+await test('"não" mantém o antigo (o novo vai para o histórico); voltar a afirmar o arquivado reativa', async () => {
+  limpar();
+  await rotear('lembra que minha cidade é Cuiabá');
+  await rotear('lembra que minha cidade é Várzea Grande');
+  const n = await rotear('não');
+  assert.equal(n.kind, 'antigo'); assert.match(n.text, /fiquei com o antigo: Minha cidade é Cuiabá/);
+  assert.equal(achar('Minha cidade é Cuiabá').estado, 'ativo'); assert.equal(achar('Minha cidade é Várzea Grande').estado, 'arquivado');
+  assert.equal(abertos(), 0);
+  const v = await rotear('lembra que minha cidade é Várzea Grande');
+  assert.equal(v.kind, 'pergunta'); assert.equal(achar('Minha cidade é Várzea Grande').estado, 'contestado');
+});
+
+await test('proposta: qualquer outra mensagem descarta (os dois ficam contestados), vale 2 min e é presa à interface', async () => {
+  limpar();
+  const T0 = 1_000_000;
+  await rotear('lembra que minha cidade é Cuiabá', { now: T0 });
+  await rotear('lembra que minha cidade é Várzea Grande', { now: T0 });
+  assert.deepEqual(await rotear('que horas são?', { now: T0 + 1000 }), { handled: false });
+  assert.deepEqual(await rotear('sim', { now: T0 + 2000 }), { handled: false }, 'a pergunta foi descartada');
+  assert.deepEqual(pessoal().prepare('SELECT estado FROM memories ORDER BY id').all().map((x) => x.estado), ['contestado', 'contestado']);
+  assert.match(v2.perguntasDosConflitos(ctxDM), /Minha cidade é Cuiabá/, 'a pergunta segue para o resumo');
+  limpar(); // expira
+  await rotear('lembra que minha cidade é Cuiabá', { now: T0 }); await rotear('lembra que minha cidade é Várzea Grande', { now: T0 });
+  assert.deepEqual(await rotear('sim', { now: T0 + 2 * 60 * 1000 + 1 }), { handled: false });
+  limpar(); // presa à interface: o "sim" do app não decide a pergunta da DM
+  await rotear('lembra que minha cidade é Cuiabá', { now: T0 }); await rotear('lembra que minha cidade é Várzea Grande', { now: T0 });
+  assert.deepEqual(await rotear('sim', { now: T0 + 5, interfaceId: 'app', ctx: ctxApp }), { handled: false });
+  assert.equal((await rotear('sim', { now: T0 + 6 })).kind, 'novo', 'a da DM seguiu valendo');
+});
+
+await test('só um "sim" sozinho decide; descartarAprendizado limpa (apagar tudo, voz)', async () => {
+  limpar();
+  await rotear('lembra que minha cidade é Cuiabá'); await rotear('lembra que minha cidade é Várzea Grande');
+  assert.deepEqual(await rotear('sim, mas não sei'), { handled: false });
+  assert.equal(achar('Minha cidade é Cuiabá').estado, 'contestado');
+  limpar();
+  await rotear('lembra que minha cidade é Cuiabá'); await rotear('lembra que minha cidade é Chapada');
+  apr.descartarAprendizado(DONO, 'dm');
+  assert.deepEqual(await rotear('sim'), { handled: false });
+  await rotear('lembra que minha cidade é Poconé');
+  apr.descartarAprendizado(DONO);
+  assert.deepEqual(await rotear('sim'), { handled: false });
+});
+
+await test('credencial: a resposta é o aviso e nada grava', async () => {
+  limpar();
+  const r = await rotear('lembra que minha senha do wifi é abc12345');
+  assert.deepEqual(r, { handled: true, kind: 'credencial', text: pol.AVISO_CREDENCIAL });
+  assert.equal((await rotear('corrige: minha senha é 9999')).kind, 'credencial');
+  assert.equal(linhas().length, 0);
+});
+
+await test('valor sensível grava (é sempre pedido explícito) e o mesmo valor repetido não pergunta', async () => {
+  limpar();
+  assert.equal((await rotear('lembra que meu remédio é a losartana')).kind, 'guardado');
+  assert.equal(achar('Meu remédio é a losartana').sensibilidade, 'sensivel');
+  await rotear('lembra que minha cidade é Cuiabá');
+  const igual = await rotear('lembra que minha cidade é cuiabá');
+  assert.equal(igual.kind, 'guardado'); assert.equal(pessoal().prepare("SELECT COUNT(*) AS n FROM memories WHERE content LIKE 'Minha cidade%'").get().n, 1);
+});
+
+await test('mesmo resultado com o cérebro separado (memory.aprender e memory.resolverAprendizado pelo canal)', async () => {
+  limpar(); facade.setMemoryRemote(ligacao);
+  try {
+    assert.equal((await rotear('lembra que minha cidade é Cuiabá')).kind, 'guardado');
+    assert.equal((await rotear('corrige: minha cidade é Chapada')).kind, 'corrigido');
+    assert.equal(achar('Minha cidade é Cuiabá').estado, 'arquivado');
+    assert.equal((await rotear('lembra que minha cidade é Poconé')).kind, 'pergunta');
+    assert.equal((await rotear('sim')).kind, 'novo');
+    assert.equal(achar('Minha cidade é Chapada').estado, 'arquivado'); assert.equal(achar('Minha cidade é Poconé').estado, 'ativo');
+    // o cérebro valida e não confia no bot
+    await assert.rejects(() => ligacao.request('memory.aprender', { ctx: { userId: DONO, isDM: true }, texto: 'x', assunto: '' }), /Assunto/);
+    await assert.rejects(() => ligacao.request('memory.resolverAprendizado', { ctx: { userId: DONO, isDM: true }, manter: 'tudo', novoId: 1, antigosIds: [2] }), /inválida/);
+    await assert.rejects(() => ligacao.request('memory.resolverAprendizado', { ctx: { userId: DONO, isDM: true }, manter: 'novo', novoId: 1, antigosIds: ['2; DROP'] }), /inválidos/);
+    // item de outra pessoa nunca é tocado
+    store.remember(ctxTerceiro, { type: 'fact', content: 'Dado do terceiro', origem: 'dono_disse', assunto: 'cidade' });
+    const alheio = publico().prepare("SELECT id FROM memories WHERE content = 'Dado do terceiro'").get().id;
+    const r = await ligacao.request('memory.resolverAprendizado', { ctx: { userId: DONO, isDM: true }, manter: 'novo', novoId: achar('Minha cidade é Poconé').id, antigosIds: [alheio] });
+    assert.equal(r.ok, false);
+    assert.equal(publico().prepare('SELECT estado FROM memories WHERE id = ?').get(alheio).estado, 'ativo');
+  } finally { facade.setMemoryRemote(null); }
+  const fonte = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'cerebro', 'metodos.js'), 'utf8');
+  assert.match(fonte, /handle\('memory\.aprender'[\s\S]*?gateAction\(engine, 'memory\.write_own'/);
+  assert.match(fonte, /handle\('memory\.resolverAprendizado'[\s\S]*?gateAction\(engine, 'memory\.write_own'/);
+});
+
+// ───────────── o critério: corrigir na DM vale no Desktop ─────────────
+console.log('Critério: a mesma memória na DM e no Desktop');
+
+await test('corrige pela DM; o Desktop (bloco de memória e memoria_buscar) mostra só o valor novo', async () => {
+  limpar();
+  await rotear('lembra que meu aniversário é 12/03'); // origem: DM
+  const antes = buildMemoryBlock(ctxDesktop, 'quando é meu aniversário?');
+  assert.match(antes, /12\/03/);
+  const r = await rotear('corrige: meu aniversário é 15/04'); // DM, ctx da DM
+  assert.equal(r.kind, 'corrigido');
+  const bloco = buildMemoryBlock(ctxDesktop, 'quando é meu aniversário?');
+  assert.match(bloco, /15\/04/); assert.doesNotMatch(bloco, /12\/03/);
+  const ferr = criarFerramentasDoServidor({ env: { ...process.env }, deps: { memoriaLigada: () => true } });
+  const oferecidas = new Set(ferr.listar(ctxDesktop).map((f) => f.function.name));
+  assert.ok(oferecidas.has('yui_memoria_buscar'));
+  const out = await ferr.executar({ ctx: ctxDesktop, nome: 'yui_memoria_buscar', argumentos: JSON.stringify({ busca: 'meu aniversário' }), oferecidas });
+  assert.equal(out.decisao, 'allow');
+  assert.match(out.conteudo, /15\/04/); assert.doesNotMatch(out.conteudo, /12\/03/);
+});
+
+await test('o caminho contrário: corrige pelo Desktop e a DM vê só o novo', async () => {
+  limpar();
+  await rotear('lembra que minha cor favorita é azul', { ctx: ctxDesktop, interfaceId: 'desktop' });
+  assert.equal((await rotear('na verdade, minha cor favorita é verde', { ctx: ctxDesktop, interfaceId: 'desktop' })).kind, 'corrigido');
+  const bloco = buildMemoryBlock(ctxDM, 'qual minha cor favorita?');
+  assert.match(bloco, /verde/); assert.doesNotMatch(bloco, /azul/);
+});
+
+// ───────────── os três lugares ligados ─────────────
+console.log('Os três lugares');
+
+await test('app (preRotas): corrige e pergunta pela mesma interface; chave off não muda nada', async () => {
+  limpar();
+  const pre = async (message, env = ON) => preRotaDoApp({ ctx: ctxApp, message }, { env });
+  assert.equal((await pre('lembra que meu aniversário é 12/03')).kind, 'aprendizado.guardado');
+  const c = await pre('corrige: meu aniversário é 15/04');
+  assert.deepEqual({ kind: c.kind, reply: c.reply }, { kind: 'aprendizado.corrigido', reply: 'Corrigido: Meu aniversário é 15/04. O antigo ficou no histórico.' });
+  assert.equal((await pre('lembra que meu aniversário é 20/05')).kind, 'aprendizado.pergunta');
+  assert.equal((await pre('sim')).kind, 'aprendizado.novo');
+  assert.equal(await pre('corrige: meu aniversário é 01/01', {}), null, 'chave off: segue o fluxo normal');
+  assert.equal(achar('Meu aniversário é 01/01'), undefined);
+  const terceiro = await preRotaDoApp({ ctx: ctxTerceiro, message: 'corrige: meu aniversário é 01/01' }, { env: ON });
+  assert.equal(terceiro, null);
+});
+
+await test('DM (llmHandler): a porta vem logo depois da continuidade, só com as mesmas condições e o dono; apagar tudo e voz descartam', () => {
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'handlers', 'llmHandler.js'), 'utf8').replace(/\r\n/g, '\n');
+  const iCont = src.indexOf('rotearContinuidade({');
+  const iApr = src.indexOf('rotearAprendizado({');
+  assert.ok(iCont > 0 && iApr > iCont && iApr < src.indexOf('await routeLists({'));
+  assert.ok(src.slice(iCont, iApr).includes('await unifiedReply(cont.text)'), 'logo depois do bloco da continuidade');
+  const porta = src.slice(src.lastIndexOf('if (aprendizadoLigado()', iApr), iApr);
+  for (const trava of ['!guildId', '!options.guildId', 'directToYui', '!isVoice', 'isVoice !== true', 'radioMode !== true', 'thirdPartyPrompt !== true', 'isOwnerId(userId)']) assert.ok(porta.includes(trava), trava);
+  const corpo = src.slice(iApr, iApr + 900);
+  assert.match(corpo, /interfaceId: 'dm'/); assert.match(corpo, /semProposta:/); assert.match(corpo, /await unifiedReply\(apr\.text\);\s+return;/);
+  assert.match(src, /descartarContinuidade\(userId, 'dm'\); descartarAprendizado\(userId, 'dm'\)/);
+  assert.match(src, /wipeContext: async \(uid\) => \{ descartarContinuidade\(uid\); descartarAprendizado\(uid\)/);
+  const ler = (f) => fs.readFileSync(path.join(import.meta.dirname, '..', 'src', f), 'utf8');
+  assert.match(ler('discord/canalCerebro.js'), /descartarAprendizado\(String\(p\.userId\)\)/);
+  assert.match(ler('discord/commands/memoria.js'), /descartarAprendizado\(userId\)/);
+});
+
+// o Desktop: o chat de verdade (despacharRotaDesktop), com IA falsa
+const cfg = { ctx: ctxDesktop, deps: {} };
+const srv = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  despacharRotaDesktop({ route: `${req.method} ${url.pathname}`, req, res, url, ctx: cfg.ctx, deps: { ligado: () => true, agora: () => new Date('2026-12-11T15:00:00Z'), cache: { em: 0, valor: null }, ...cfg.deps } })
+    .then((tratou) => { if (!tratou) { res.writeHead(418); res.end('{}'); } });
+});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${srv.address().port}`;
+const iaFalsa = () => { const chamadas = []; return { chamadas, chatTurn: async (a) => { chamadas.push(a); return { text: 'Oi, dono.', researched: false }; } }; };
+const conversar = async (fala) => {
+  const res = await fetch(`${base}/v1/desktop/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: fala }] }) });
+  return { status: res.status, json: await res.json().catch(() => null) };
+};
+
+await test('Desktop (rotas): a pré-rota corrige antes da IA, responde no formato do chat e audita o caminho', async () => {
+  limpar(); ligar();
+  const ia = iaFalsa();
+  cfg.deps = { ai: ia, memoria: store, memoriaLigada: () => true };
+  const a = await conversar('lembra que meu aniversário é 12/03');
+  assert.equal(a.status, 200); assert.equal(a.json.choices[0].message.content, 'Guardei: Meu aniversário é 12/03.');
+  const b = await conversar('corrige: meu aniversário é 15/04');
+  assert.equal(b.json.choices[0].message.content, 'Corrigido: Meu aniversário é 15/04. O antigo ficou no histórico.');
+  assert.equal(ia.chamadas.length, 0, 'a IA nem foi chamada');
+  assert.equal(achar('Meu aniversário é 12/03').estado, 'arquivado');
+  assert.match(fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8'), /"via":"memoria"/);
+  const c = await conversar('me conta uma piada');
+  assert.equal(c.json.choices[0].message.content, 'Oi, dono.'); assert.equal(ia.chamadas.length, 1, 'conversa comum segue para a IA');
+});
+
+await test('Desktop: pergunta e "sim" pela mesma interface; chave off e outro dono seguem para a IA; a posição no código', async () => {
+  limpar(); ligar();
+  const ia = iaFalsa();
+  cfg.deps = { ai: ia, memoria: store, memoriaLigada: () => true };
+  await conversar('lembra que minha cidade é Cuiabá');
+  assert.match((await conversar('lembra que minha cidade é Chapada')).json.choices[0].message.content, /Fico com o novo\?/);
+  assert.match((await conversar('sim')).json.choices[0].message.content, /fiquei com o novo: Minha cidade é Chapada/);
+  assert.equal(ia.chamadas.length, 0);
+  desligar();
+  await conversar('corrige: minha cidade é Poconé');
+  assert.equal(ia.chamadas.length, 1, 'chave off: a IA responde como sempre'); assert.equal(achar('Minha cidade é Poconé'), undefined);
+  ligar();
+  cfg.ctx = { ...ctxDesktop, principal: { tipo: 'aparelho', aparelhoId: 'x', userId: OUTRO } };
+  await conversar('corrige: minha cidade é Poconé');
+  assert.equal(ia.chamadas.length, 2); cfg.ctx = ctxDesktop;
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'core', 'desktop', 'rotas.js'), 'utf8').replace(/\r\n/g, '\n');
+  const i = src.indexOf('rotearAprendizado({');
+  assert.ok(i > src.indexOf('const pre = rotearComentariosDeMidia') && i < src.indexOf('resolverPedidoDeLetra('), 'junto das pré-rotas, antes da letra');
+  assert.ok(src.slice(src.lastIndexOf('if (!programa && !continuacao && !subagente) {', i), i).includes('const pre = rotearComentariosDeMidia'), 'só em mensagem nova (não programa, continuação nem subagente)');
+  assert.match(src.slice(i - 200, i), /if \(!retomada\)/);
+});
+
+srv.close();
 isolated.cleanup();
 console.log(`\n${passed} testes OK`);
 process.exit(0);

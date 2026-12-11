@@ -5,6 +5,7 @@ import { memory as coreMemory, audit as coreAudit } from '../core/index.js';
 import { forgetUserContext } from '../core/context/contextStore.js';
 import { registrarNoHistorico, neutralizarParaHistorico, apagarDoHistorico } from '../core/historico.js';
 import { continuidadeLigada, rotearContinuidade, descartarContinuidade } from '../core/continuidade.js';
+import { aprendizadoLigado, rotearAprendizado, descartarAprendizado } from '../core/memory/aprendizado.js';
 import { detectMemoryIntent, runMemoryIntent, hasForgetAllPending, clearForgetAllPending, detectSummaryRequest, takeSummaryQuota, pickMessagesToSummarize, detectGtaIntent, detectRadioIntent } from './chatIntents.js';
 import { runGtaIntent, buildGtaModelPrompt } from './gtaChat.js';
 import { buscarConhecimento, tirarCodigos } from '../utils/knowledgeBase.js';
@@ -2773,8 +2774,20 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return;
             }
         }
+        // Aprendizado (YUI_APRENDIZADO, Fase 2): "corrige: meu X é Y" e "lembra que meu X é Y" do dono na DM, pela memória v2. As mesmas condições da continuidade.
+        if (aprendizadoLigado() && !guildId && !options.guildId && directToYui && !isVoice && interaction?.isVoice !== true && options.radioMode !== true && options.thirdPartyPrompt !== true && isOwnerId(userId)) {
+            const apr = await rotearAprendizado({
+                text: ownQuestion, ctx: coreCtx, interfaceId: 'dm', memory: coreMemory, enabled: isMemoryEnabled(),
+                semProposta: !ownQuestion || options.disableTools === true || Boolean(options.attachmentBlock) || (interaction?.attachments?.size ?? 0) > 0
+            });
+            if (apr.handled) {
+                if (apr.kind === 'pergunta') clearForgetAllPending(userId); // um "sim" depois não pode valer para duas confirmações
+                await unifiedReply(apr.text);
+                return;
+            }
+        }
         // Fala por voz não confirma nada, mas é "outra mensagem": descarta a proposta pendente da DM.
-        if (isVoice || interaction?.isVoice === true) descartarContinuidade(userId, 'dm');
+        if (isVoice || interaction?.isVoice === true) { descartarContinuidade(userId, 'dm'); descartarAprendizado(userId, 'dm'); }
         // "Apagar tudo" pendente: o que passa por aqui e não é confirmar nem desistir encerra a pendência, antes das portas que respondem e saem
         // (cobre a mensagem que chegou enquanto o pedido ainda estava na fila, e a fala por voz).
         if (hasForgetAllPending(userId) && detectMemoryIntent(ownQuestion, { direct: directToYui, voice: isVoice, pendingForgetAll: true }).kind === 'none') {
@@ -2982,7 +2995,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 const memRun = await runMemoryIntent(memIntent, {
                     userId, isDM: !guildId, enabled: isMemoryEnabled(), memoryCtx: coreCtx, memory: coreMemory, audit: coreAudit,
                     scopeLabel: coreCtx.memoryScope === 'personal' ? '🔒 memória pessoal (permanente)' : (coreMemory.isPermanent?.() ? '🕒 memória do servidor (permanente)' : `🕒 memória temporária (${coreMemory.retentionDays()} dias sem interação)`),
-                    wipeContext: async (uid) => { descartarContinuidade(uid); try { return (await forgetUserContext(uid)).turns; } catch (_) { return 0; } },
+                    wipeContext: async (uid) => { descartarContinuidade(uid); descartarAprendizado(uid); try { return (await forgetUserContext(uid)).turns; } catch (_) { return 0; } },
                     wipeHistory: apagarDoHistorico
                 });
                 if (memRun.handled) {

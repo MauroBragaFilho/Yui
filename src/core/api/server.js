@@ -33,6 +33,7 @@ import { fioCompartilhado } from './historicoCompartilhado.js';
 import { preRotaDoApp, preRotaDeImagem, preRotaDeLetra } from './preRotas.js';
 import { imagensDoApp, FERRAMENTA_DE_IMAGEM } from '../imagemDoApp.js';
 import { descartarContinuidade } from '../continuidade.js';
+import { descartarAprendizado } from '../memory/aprendizado.js';
 import { forgetUserContext } from '../context/contextStore.js';
 import { apagarDoHistorico } from '../historico.js';
 import { criarIdentidade } from './identidade.js';
@@ -1052,6 +1053,7 @@ export function createApiServer({
         // Apagar tudo vale também para as falas recentes: o histórico em RAM do app e o contexto por horas desta pessoa.
         histories.delete(ctx.userId);
         descartarContinuidade(ctx.userId);
+        descartarAprendizado(ctx.userId);
         aoApagarMemoria?.(ctx.userId);
         await forgetUserContext(ctx.userId);
         // E as entradas desta pessoa no registro de uso (historico.txt).

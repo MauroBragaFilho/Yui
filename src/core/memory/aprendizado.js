@@ -1,0 +1,159 @@
+// Aprendizado pelo chat (Fase 2, bloco 2), chave YUI_APRENDIZADO (padrão: off; só vale com YUI_MEMORIA_V2=ativo).
+//
+// O dono corrige ou ensina um fato sobre ele ("corrige: meu aniversário é 12/03", "lembra que minha cor favorita é verde") e a MESMA memória
+// vale na DM do Discord, no app e no Desktop (o banco memory-personal é um só). O assunto vem do X de "meu/minha X é Y":
+//  - com a marca de correção ("corrige:", "na verdade,", "errei,", "me enganei,"): grava o novo e arquiva o antigo, sem perguntar;
+//  - sem a marca, se já havia outro valor no assunto: grava, deixa o conflito registrado e pergunta "Fico com o novo?" (proposta em RAM,
+//    2 minutos, presa à interface, só um "sim" ou "não" sozinho decide; qualquer outra mensagem descarta a pergunta e os dois ficam "contestado").
+//
+// Só o DONO, na memória pessoal e numa conversa privada 1:1 (DM do Discord, app e Desktop). Módulo sem Discord e sem rede: a memória entra por
+// parâmetro (a fachada, memory/facade.js: funciona no processo único e com o cérebro separado). Nunca lança.
+import { podeContinuidade, VALIDADE_MS } from '../continuidade.js';
+import { memoriaV2Ligada, ehCredencial, AVISO_CREDENCIAL, detectarLembra } from './v2/politica.js';
+
+const INTERFACES = ['dm', 'app', 'desktop'];
+const MAX_FALA = 400;
+const MAX_VALOR = 300;
+const MAX_PALAVRAS_DO_ASSUNTO = 3;
+const MAX_MOSTRA = 200;
+
+/** A chave do aprendizado: `YUI_APRENDIZADO=ativo` E a memória v2 ligada (sem a v2 não há assunto nem conflito). */
+export function aprendizadoLigado(env = process.env) {
+  return String(env?.YUI_APRENDIZADO ?? '').trim().toLowerCase() === 'ativo' && memoriaV2Ligada(env);
+}
+
+/**
+ * Só o dono, na memória pessoal e numa conversa 1:1. Aceita:
+ *  - a DM do Discord e o app (buildContext puro: sem `principal`);
+ *  - o Desktop: o ctx montado pelo servidor (canal 'desktop:owner' e principal de aparelho do próprio dono; a plataforma não conta).
+ * Qualquer outro `principal` ou canal é recusado.
+ */
+export function podeAprender(ctx) {
+  if (!podeContinuidade(ctx)) return false;
+  if (ctx.principal === undefined) return ctx.canal === undefined;
+  const p = ctx.principal;
+  return ctx.canal === 'desktop:owner' && p?.tipo === 'aparelho' && String(p.userId ?? '') === String(ctx.userId);
+}
+
+const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** Tira a menção e o nome da Yui do começo. */
+function limpar(texto) {
+  return String(texto ?? '').normalize('NFC').replace(/^\s*(?:<@!?\d+>\s*)+/, '').trim().replace(/^@?yui\b[\s,:!-]*/i, '').trim();
+}
+
+const CORRECOES = [
+  /^(?:corrige|corrija)\s*(?:que\s*|[:,-]\s*)(.+)$/is,
+  /^na\s+verdade\s*[,:-]?\s+(.+)$/is,
+  /^(?:errei|me\s+enganei)\s*[,:.-]?\s+(.+)$/is,
+];
+
+const FATO_RE = /^(meu|minha)\s+([\p{L}][\p{L}\d '-]{0,58}?)\s+(?:agora\s+)?(?:é|e|eh)\s+(.{1,300})$/isu;
+const POSSESSIVO_RE = /^(?:meu|minha|meus|minhas)\s/i;
+
+/** "X" de "meu X é Y" como assunto: sem acento, minúsculas, até 3 palavras. Mais que isso (ou vazio) = null. */
+export function extrairAssunto(x) {
+  const a = semAcento(x).replace(/[^a-z0-9\s'-]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!a) return null;
+  return a.split(' ').length > MAX_PALAVRAS_DO_ASSUNTO ? null : a;
+}
+
+/** "meu/minha X é Y" -> { assunto, texto } (o texto é a frase como a pessoa disse, sem ponto final). Outra coisa = null. */
+export function detectarFato(frase) {
+  const t = String(frase ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().replace(/[.!\s]+$/, '');
+  if (!t || t.length > MAX_FALA || t.includes('?')) return null;
+  const m = FATO_RE.exec(t);
+  if (!m) return null;
+  const assunto = extrairAssunto(m[2]);
+  const valor = m[3].trim();
+  if (!assunto || !valor || valor.length > MAX_VALOR || POSSESSIVO_RE.test(valor)) return null;
+  return { assunto, texto: t.charAt(0).toUpperCase() + t.slice(1) };
+}
+
+/** Correção explícita: "corrige: ...", "na verdade, ...", "errei, ...", "me enganei, ..." seguida de "meu/minha X é Y". */
+export function detectarCorrecao(texto) {
+  const t = limpar(texto);
+  if (!t || t.length > MAX_FALA || /[\r\n]/.test(t)) return null;
+  for (const re of CORRECOES) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const fato = detectarFato(m[1]);
+    return fato ? { kind: 'correcao', ...fato } : null;
+  }
+  return null;
+}
+
+/** "lembra que meu/minha X é Y" (sem a marca de correção). */
+export function detectarLembraFato(texto) {
+  const t = limpar(texto);
+  if (!t || t.length > MAX_FALA || /[\r\n]/.test(t)) return null;
+  const l = detectarLembra(t);
+  const fato = l ? detectarFato(l.conteudo) : null;
+  return fato ? { kind: 'lembra', ...fato } : null;
+}
+
+/** O que a fala pede, ou null. A correção vem primeiro. */
+export function detectarAprendizado(texto) {
+  return detectarCorrecao(texto) ?? detectarLembraFato(texto);
+}
+
+const SIM_RE = /^(?:sim(?:[\s,]+(?:pode|fica|fico|com o novo|o novo))?|confirmo|pode ficar|fica com o novo|isso mesmo)[\s.!]*$/;
+const NAO_RE = /^(?:nao(?:[\s,]+(?:obrigado|fica|fico|com o antigo|o antigo|deixa))?|cancela|cancelar|cancele|deixa|deixa pra la|fica com o antigo)[\s.!]*$/;
+
+const pendentes = new Map(); // `${interface}:${userId}` -> { novoId, antigosIds, novo, antigo, ate }
+const chave = (interfaceId, userId) => `${interfaceId}:${userId}`;
+
+/** Descarta a pergunta pendente desta pessoa (sem `interfaceId`, a de todas as interfaces). */
+export function descartarAprendizado(userId, interfaceId = null) {
+  for (const i of interfaceId ? [interfaceId] : INTERFACES) pendentes.delete(chave(i, userId));
+}
+export function __resetAprendizadoForTests() { pendentes.clear(); }
+
+const resposta = (kind, text) => ({ handled: true, kind, text });
+const NAO_TRATADO = Object.freeze({ handled: false });
+const mostrar = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_MOSTRA);
+const ERRO = 'Não consegui mexer na sua memória agora. Tente de novo daqui a pouco.';
+
+/**
+ * Trata a mensagem. `handled:false` = segue o fluxo normal. Nunca lança.
+ * `semProposta`: a mensagem tem anexo ou não é só texto do autor: não decide nem cria nada (e descarta a pergunta pendente).
+ * `enabled`: a memória está ligada (YUI_MEMORY_ENABLED); desligada, nada é gravado.
+ * @returns {Promise<{handled:false} | {handled:true, kind:string, text:string}>}
+ */
+export async function rotearAprendizado({ text, ctx, interfaceId, memory, enabled = true, semProposta = false, env = process.env, now = Date.now() } = {}) {
+  try {
+    if (!aprendizadoLigado(env) || !podeAprender(ctx)) return NAO_TRATADO;
+    const k = chave(interfaceId, ctx.userId);
+    const pendente = pendentes.get(k);
+    pendentes.delete(k); // qualquer mensagem consome a pergunta
+    if (semProposta || !enabled) return NAO_TRATADO;
+    const dito = semAcento(limpar(text));
+    if (pendente && now <= pendente.ate) {
+      if (SIM_RE.test(dito)) {
+        const r = await memory.resolverAprendizado(ctx, { manter: 'novo', novoId: pendente.novoId, antigosIds: pendente.antigosIds });
+        if (r?.ok !== true) return resposta('erro', 'Não achei mais esses itens na sua memória; não mudei nada.');
+        return resposta('novo', `Certo, fiquei com o novo: ${pendente.novo}. O antigo ficou no histórico.`);
+      }
+      if (NAO_RE.test(dito)) {
+        const r = await memory.resolverAprendizado(ctx, { manter: 'antigo', novoId: pendente.novoId, antigosIds: pendente.antigosIds });
+        if (r?.ok !== true) return resposta('erro', 'Não achei mais esses itens na sua memória; não mudei nada.');
+        return resposta('antigo', `Certo, fiquei com o antigo: ${pendente.antigo}. O novo ficou no histórico.`);
+      }
+    }
+    const pedido = detectarAprendizado(text);
+    if (!pedido) return NAO_TRATADO;
+    if (ehCredencial(pedido.texto)) return resposta('credencial', AVISO_CREDENCIAL);
+    const r = await memory.aprender(ctx, { texto: pedido.texto, assunto: pedido.assunto, correcao: pedido.kind === 'correcao' });
+    if (!r || r.desligada) return NAO_TRATADO;
+    if (r.recusado) return resposta(r.recusado === 'credencial' ? 'credencial' : 'recusado', r.recusado === 'credencial' ? AVISO_CREDENCIAL : 'Não guardei essa informação.');
+    const anteriores = Array.isArray(r.anteriores) ? r.anteriores : [];
+    if (pedido.kind === 'correcao' && anteriores.length) return resposta('corrigido', `Corrigido: ${mostrar(pedido.texto)}. O antigo ficou no histórico.`);
+    if (pedido.kind === 'lembra' && r.conflito === 'contestado' && anteriores.length) {
+      pendentes.set(k, { novoId: r.id, antigosIds: anteriores.map((a) => a.id), novo: mostrar(pedido.texto), antigo: mostrar(anteriores[0].texto), ate: now + VALIDADE_MS });
+      return resposta('pergunta', `Antes você me disse "${mostrar(anteriores[0].texto)}". Fico com o novo? Responda sim ou não.`);
+    }
+    return resposta('guardado', `Guardei: ${mostrar(pedido.texto)}.`);
+  } catch (_) {
+    return resposta('erro', ERRO);
+  }
+}

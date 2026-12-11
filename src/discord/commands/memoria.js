@@ -5,6 +5,7 @@ import { checkBan } from '../../handlers/banHandler.js';
 import { contextFromDiscord, isMemoryEnabled } from '../../core/discordAdapter.js';
 import { memory, audit } from '../../core/index.js';
 import { descartarContinuidade } from '../../core/continuidade.js';
+import { descartarAprendizado } from '../../core/memory/aprendizado.js';
 import { ehCredencial, AVISO_CREDENCIAL } from '../../core/memory/v2/politica.js';
 import { forgetUserContext } from '../../core/context/contextStore.js';
 import { apagarDoHistorico } from '../../core/historico.js';
@@ -78,7 +79,7 @@ export const memoriaCommand = {
     const sub = interaction.options.getSubcommand();
     const userId = interaction.user.id;
 
-    if (sub === 'apagar-tudo') descartarContinuidade(userId); // um "sim" depois não regrava o que foi apagado
+    if (sub === 'apagar-tudo') { descartarContinuidade(userId); descartarAprendizado(userId); } // um "sim" depois não regrava o que foi apagado
 
     // O contexto por horas é apagável mesmo com a memória desligada ou para quem está bloqueado.
     const removedContext = sub === 'apagar-tudo' ? await wipeConversationContext(userId) : 0;

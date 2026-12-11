@@ -9,7 +9,7 @@ import { config } from '../../config/index.js';
 import { logger } from '../../utils/logger.js';
 import { migrarMemoriaV2 } from './v2/migracao.js';
 import { memoriaV2Ligada, politicaDeGravacao, ORIGENS } from './v2/politica.js';
-import { aplicarMarca, assuntoNormalizado } from './v2/marcar.js';
+import { aplicarMarca, assuntoNormalizado, mesmoAssunto, norm as normV2, preencher, resolverConflitosDe } from './v2/marcar.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DB_PERSONAL = 'memory-personal';
@@ -264,6 +264,68 @@ export function forgetAll(ctx) {
   apagarPlanosDe(ctx.userId); // planos com aprovação (sem arquivo, nada acontece)
   apagarVinculoDe(ctx.userId); // vínculo da live dos amigos (só onde o serviço mora; sem vínculo, nada acontece)
   return changes;
+}
+
+/**
+ * Aprendizado pelo chat (Fase 2, bloco 2): grava o que o dono disse com o ASSUNTO e trata o conflito com o que já valia sobre ele.
+ *  - `correcao: true` (o dono marcou "corrige: ..."): os itens ativos ou contestados do mesmo assunto vão para o histórico (arquivado)
+ *    e o novo os substitui, sem perguntar;
+ *  - sem a marca: se já havia outro valor ativo no assunto, o conflito fica registrado (os dois "contestado") e `anteriores` os lista,
+ *    para quem chama perguntar; `resolverAprendizado` fecha a pergunta.
+ * @returns {{ desligada: true } | { recusado: string } | { id: number, deduplicated: boolean, conflito: null|'corrigido'|'substituido'|'contestado', anteriores: Array<{id:number, texto:string}> }}
+ */
+export function aprender(ctx, { texto, assunto, correcao = false } = {}) {
+  const a = assuntoNormalizado(assunto);
+  const { db } = dbFor(ctx);
+  if (!memoriaV2Ligada() || !a || !temColunaEstado(db)) return { desligada: true };
+  return db.transaction(() => {
+    const valor = normV2(texto);
+    const antes = mesmoAssunto(db, ctx.userId, a, 0).filter((r) => normV2(r.content) !== valor);
+    const r = remember(ctx, { type: 'fact', content: texto, source: 'aprendizado', importance: 4, origem: 'dono_disse', pedidoExplicito: true, assunto: a });
+    if (r.recusado) return { recusado: r.recusado };
+    const id = r.id;
+    const resumo = (rows) => rows.map((x) => ({ id: x.id, texto: String(x.content) }));
+    if (correcao && antes.length) {
+      const ids = antes.map((x) => x.id);
+      for (const x of ids) preencher(db, x, { estado: 'arquivado' });
+      preencher(db, id, { estado: 'ativo', substitui_id: ids[0], validado_em: Date.now() });
+      resolverConflitosDe(db, ctx.userId, [id, ...ids], 'corrigido');
+      audit('memory.v2.corrigido', ctx, { arquivados: ids.length });
+      return { id, deduplicated: r.deduplicated === true, conflito: 'corrigido', anteriores: resumo(antes) };
+    }
+    const contestados = r.conflito === 'contestado'
+      ? antes.filter((x) => db.prepare('SELECT estado FROM memories WHERE id = ?').get(x.id)?.estado === 'contestado') : [];
+    return { id, deduplicated: r.deduplicated === true, conflito: r.conflito ?? null, anteriores: resumo(contestados) };
+  })();
+}
+
+/**
+ * O "sim" ou o "não" da pergunta do `aprender`: 'novo' mantém o valor novo (o antigo vai para o histórico), 'antigo' mantém o antigo
+ * (o novo vai para o histórico). Só mexe em itens do próprio usuário que ainda estão ativos ou contestados.
+ * @returns {{ desligada: true } | { ok: boolean }}
+ */
+export function resolverAprendizado(ctx, { manter, novoId, antigosIds } = {}) {
+  const { db } = dbFor(ctx);
+  if (!memoriaV2Ligada() || !temColunaEstado(db)) return { desligada: true };
+  if (manter !== 'novo' && manter !== 'antigo') return { ok: false };
+  const meu = (n) => (Number.isInteger(Number(n)) && Number(n) > 0
+    ? db.prepare("SELECT id FROM memories WHERE id = ? AND user_id = ? AND estado IN ('ativo','contestado')").get(Number(n), ctx.userId) : null);
+  const novo = meu(novoId);
+  const antigos = [...new Set([].concat(antigosIds ?? []).map(Number))].filter((n) => meu(n));
+  if (!novo || !antigos.length) return { ok: false };
+  const agora = Date.now();
+  db.transaction(() => {
+    if (manter === 'novo') {
+      for (const x of antigos) preencher(db, x, { estado: 'arquivado' });
+      preencher(db, novo.id, { estado: 'ativo', substitui_id: antigos[0], validado_em: agora });
+    } else {
+      preencher(db, novo.id, { estado: 'arquivado' });
+      for (const x of antigos) preencher(db, x, { estado: 'ativo', validado_em: agora });
+    }
+    resolverConflitosDe(db, ctx.userId, [novo.id, ...antigos], `manter:${manter}`);
+  })();
+  audit('memory.v2.conflito', ctx, { manter });
+  return { ok: true };
 }
 
 export function listMemories(ctx, { limit = 50 } = {}) {
