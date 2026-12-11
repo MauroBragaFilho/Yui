@@ -34,5 +34,5 @@ trocar o `CHECK` exigiria recriar a tabela (não aditivo).
 ## Pendências
 
 - Painel (React): telas da memória v2 e dos conflitos (a API está pronta).
-- Fase 2 (ramo `fase2-memoria-v2`, bloco 1 e 2): toda gravação nova pelo `store.remember` passa pela política e leva origem, confiança, classe e assunto (`v2/marcar.js`); a correção pelo chat (`YUI_APRENDIZADO`, `memory/aprendizado.js`) está ligada na DM, no app e no Desktop. Ainda sem chamador: as inferências (`registrarInferencia`) e as regras "da próxima vez" (blocos 3 e 4 do desenho).
+- Fase 2 (ramo `fase2-memoria-v2`, blocos 1 a 3): toda gravação nova pelo `store.remember` passa pela política e leva origem, confiança, classe e assunto (`v2/marcar.js`); a correção pelo chat (`YUI_APRENDIZADO`, `memory/aprendizado.js`) está ligada na DM, no app e no Desktop. As regras "da próxima vez" (procedimentos `tipo_v2=procedure`, sem assunto, listar e apagar pelo número) entram no prompt num bloco próprio (`memory.regras`, até 10, as da área da fala primeiro), e o hábito contado de passagem só grava com o "sim" (`v2/regras.js`, bloco 3). Ainda sem chamador: as inferências (`registrarInferencia`); a ponte de conversa é o bloco 4 do desenho.
 - Agrupamento no bot separado (o agrupador vive no cérebro / processo único).

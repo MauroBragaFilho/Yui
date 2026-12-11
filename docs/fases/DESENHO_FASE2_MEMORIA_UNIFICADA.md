@@ -77,17 +77,23 @@ Com as chaves novas em `off`, o comportamento de hoje se mantém, salvo o Bloco 
 ## 5. Bloco 3: "da próxima vez, faça assim" (P9) e validar o aprendizado (P23)
 
 **Regra explícita** ("da próxima vez, ...", "sempre que eu pedir ..., ...", "quando eu pedir ..., ...", "nunca mais ...", "não faça mais ..."):
-- grava um procedimento: `tipo_v2=procedure`, `classe=preferencia`, `origem=dono_disse`, confiança 1;
-- o assunto é a área achada por palavras (agenda, tarefas, lembretes, listas, música, pesquisa, imagem, canal; senão `geral`), ou o nome da skill quando o catálogo de skills achar uma;
+- grava um procedimento: `tipo_v2=procedure`, `type=preference`, `classe=preferencia`, `origem=dono_disse`, confiança 1;
+- a área vai nas `tags` (`regra`, mais a área achada por palavras: agenda, tarefas, lembretes, listas, música, pesquisa, imagem, canal; senão `geral`; ou o nome da skill quando o catálogo achar uma);
+- a regra NÃO usa o `assunto`: várias regras da mesma área convivem, sem virar conflito;
 - responde "Combinado: ... Para desfazer: "esquece a regra #N".".
 
 **Uso das regras:**
 - entram no prompt da DM e do Desktop num bloco próprio, marcado como dados, com no máximo 10 regras (as da área da fala primeiro);
 - o código das ferramentas não muda.
 
-**Listar e apagar:** "quais são as minhas regras?" mostra a lista com os números. "esquece a regra #N" apaga, só se o item for um procedimento.
+**Listar e apagar:** "quais são as minhas regras?" mostra a lista com os números. "esquece a regra #N" apaga, só se o item for um procedimento do próprio dono.
 
-**Validar (P23):** uma frase de hábito sem pedido ("eu sempre ...", "geralmente eu ...", "costumo ...") não grava sozinha. A Yui propõe "Quer que eu guarde como regra: ...? Responda sim ou não.". Só o "sim" grava.
+**Validar (P23):** um hábito contado de passagem não grava sozinho.
+- **Quando conta como hábito:** a mensagem começa com "eu sempre", "geralmente eu", "eu costumo" ou "costumo", tem até 12 palavras e não tem pergunta.
+- **O que a Yui faz:** propõe "Quer que eu guarde isso sobre você: "..."? Responda sim ou não." pelo mesmo fluxo de 2 minutos.
+- **"Sim":** grava como fato (`dono_disse`, pedido explícito).
+- **Qualquer outra resposta:** nada grava.
+- **Nunca propõe:** credencial nem dado sensível.
 
 ## 6. Bloco 4: a conversa recente passa entre a DM e o Desktop (P10)
 

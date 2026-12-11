@@ -332,6 +332,27 @@ export function resolverAprendizado(ctx, { manter, novoId, antigosIds } = {}) {
   return { ok: true };
 }
 
+/**
+ * As regras do dono (Fase 2, bloco 3): procedimentos ATIVOS que ele mesmo pediu (`tipo_v2='procedure'`, origem `dono_disse`), só na memória pessoal e
+ * com a v2 ligada; fora disso, lista vazia. As da `area` (tag) vêm primeiro; dentro de cada grupo, as mais recentes. Nunca lança por falta de coluna.
+ * @returns {Array<{id:number, content:string, tags:string, updated_at:number}>}
+ */
+export function regras(ctx, { limit = 10, area = null } = {}) {
+  const { db, personal } = dbFor(ctx);
+  if (!personal || !memoriaV2Ligada() || !temColunaEstado(db)) return [];
+  const n = Math.min(200, Math.max(1, Number.isInteger(Number(limit)) ? Number(limit) : 10));
+  const rows = db.prepare(
+    `SELECT id, content, tags, updated_at FROM memories
+     WHERE user_id = ? AND tipo_v2 = 'procedure' AND origem = 'dono_disse' AND (estado IS NULL OR estado = 'ativo')
+     ORDER BY updated_at DESC, id DESC LIMIT 300`
+  ).all(ctx.userId);
+  const alvo = area ? normalize(String(area)) : null;
+  const daArea = (r) => (alvo ? String(r.tags ?? '').split(',').includes(alvo) : false);
+  const ordenadas = [...rows.filter(daArea), ...rows.filter((r) => !daArea(r))].slice(0, n);
+  audit('memory.read', ctx, { scope: ctx.memoryScope, results: ordenadas.length, regras: true });
+  return ordenadas;
+}
+
 export function listMemories(ctx, { limit = 50 } = {}) {
   const { db, personal } = dbFor(ctx);
   const now = Date.now();

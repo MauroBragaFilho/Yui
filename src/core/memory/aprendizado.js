@@ -6,10 +6,16 @@
 //  - sem a marca, se já havia outro valor no assunto: grava, deixa o conflito registrado e pergunta "Fico com o novo?" (proposta em RAM,
 //    2 minutos, presa à interface, só um "sim" ou "não" sozinho decide; qualquer outra mensagem descarta a pergunta e os dois ficam "contestado").
 //
+// Bloco 3 (Fase 2): regras do dono ("da próxima vez, ...", "nunca mais ..."; listar e apagar pelo número) e a validação de hábitos contados de passagem
+// ("eu sempre ..."): a Yui propõe guardar e só o "sim" grava. A regra é dado (procedimento v2), nunca programa: entra no prompt num bloco próprio.
+//
 // Só o DONO, na memória pessoal e numa conversa privada 1:1 (DM do Discord, app e Desktop). Módulo sem Discord e sem rede: a memória entra por
 // parâmetro (a fachada, memory/facade.js: funciona no processo único e com o cérebro separado). Nunca lança.
 import { podeContinuidade, VALIDADE_MS } from '../continuidade.js';
-import { memoriaV2Ligada, ehCredencial, AVISO_CREDENCIAL, detectarLembra } from './v2/politica.js';
+import { memoriaV2Ligada, ehCredencial, ehSensivel, AVISO_CREDENCIAL, detectarLembra } from './v2/politica.js';
+import { detectarRegra, detectarListarRegras, detectarApagarRegra, detectarHabito, areaDaRegra, MAX_REGRA } from './v2/regras.js';
+import { carregarCatalogo } from '../skills/carregador.js';
+import { filtrarPermitidas } from '../skills/catalogo.js';
 
 const INTERFACES = ['dm', 'app', 'desktop'];
 const MAX_FALA = 400;
@@ -108,7 +114,8 @@ export function detectarAprendizado(texto) {
 const SIM_RE = /^(?:sim(?:[\s,]+(?:pode|fica|fico|com o novo|o novo))?|confirmo|pode ficar|fica com o novo|isso mesmo)[\s.!]*$/;
 const NAO_RE = /^(?:nao(?:[\s,]+(?:obrigado|fica|fico|com o antigo|o antigo|deixa))?|cancela|cancelar|cancele|deixa|deixa pra la|fica com o antigo)[\s.!]*$/;
 
-const pendentes = new Map(); // `${interface}:${userId}` -> { novoId, antigosIds, novo, antigo, ate }
+// `${interface}:${userId}` -> { tipo: 'conflito', novoId, antigosIds, novo, antigo, ate } ou { tipo: 'habito', texto, ate }
+const pendentes = new Map();
 const chave = (interfaceId, userId) => `${interfaceId}:${userId}`;
 
 /**
@@ -131,14 +138,56 @@ const resposta = (kind, text) => ({ handled: true, kind, text });
 const NAO_TRATADO = Object.freeze({ handled: false });
 const mostrar = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_MOSTRA);
 const ERRO = 'Não consegui mexer na sua memória agora. Tente de novo daqui a pouco.';
+const SEM_REGRAS = 'Você ainda não tem regras. Para criar uma, diga por exemplo: "da próxima vez, responda mais curto".';
+
+/** As skills do catálogo do dono, para escolher a área da regra (só com YUI_SKILLS ligada; qualquer falha = sem skills). */
+function skillsDoDono(env) {
+  try {
+    if (!['true', '1', 'on', 'sim', 'yes'].includes(String(env?.YUI_SKILLS ?? '').trim().toLowerCase())) return [];
+    return filtrarPermitidas(carregarCatalogo({ env }).skills, env);
+  } catch { return []; }
+}
+
+/** Regra, listar, apagar. `handled:false` = não é nada disso. */
+async function tratarRegras({ text, ctx, memory, env, skills }) {
+  const regra = detectarRegra(text);
+  if (regra) {
+    if (regra.longa) return resposta('longa', `Essa regra ficou longa demais (o limite é ${MAX_REGRA} caracteres). Pode me dizer de um jeito mais curto? Não guardei nada.`);
+    if (ehCredencial(regra.texto)) return resposta('credencial', AVISO_CREDENCIAL);
+    const area = areaDaRegra(regra.texto, skills ?? skillsDoDono(env));
+    const r = await memory.remember(ctx, {
+      type: 'preference', content: regra.texto, tags: ['regra', area], source: 'regra', importance: 4,
+      origem: 'dono_disse', classe: 'preferencia', tipoV2: 'procedure', pedidoExplicito: true,
+    });
+    if (r?.recusado) return resposta(r.recusado === 'credencial' ? 'credencial' : 'recusado', r.recusado === 'credencial' ? AVISO_CREDENCIAL : 'Não guardei essa regra.');
+    if (!(r?.id > 0)) return resposta('erro', ERRO);
+    return resposta('regra', `Combinado: ${regra.texto}. Para desfazer: "esquece a regra #${r.id}".`);
+  }
+  if (detectarListarRegras(text)) {
+    const lista = await memory.regras(ctx, { limit: 100 });
+    if (!Array.isArray(lista) || !lista.length) return resposta('regras', SEM_REGRAS);
+    return resposta('regras', `Suas regras:\n${lista.map((x) => `#${x.id} - ${String(x.content).replace(/\s+/g, ' ').trim()}`).join('\n')}`);
+  }
+  const apagar = detectarApagarRegra(text);
+  if (apagar) {
+    const lista = await memory.regras(ctx, { limit: 200 });
+    const alvo = Array.isArray(lista) ? lista.find((x) => Number(x.id) === apagar.id) : null;
+    if (!alvo || (await memory.forget(ctx, alvo.id)) !== true) {
+      return resposta('regra_inexistente', `Não achei a regra #${apagar.id} entre as suas. Para ver os números, pergunte: "quais são as minhas regras?".`);
+    }
+    return resposta('regra_apagada', `Apaguei a regra #${apagar.id}: ${mostrar(alvo.content)}.`);
+  }
+  return null;
+}
 
 /**
  * Trata a mensagem. `handled:false` = segue o fluxo normal. Nunca lança.
  * `semProposta`: a mensagem tem anexo ou não é só texto do autor: não decide nem cria nada (e descarta a pergunta pendente).
  * `enabled`: a memória está ligada (YUI_MEMORY_ENABLED); desligada, nada é gravado.
+ * `skills`: a lista de skills para achar a área da regra (sem ela, o catálogo do dono só com YUI_SKILLS ligada; nos testes, injetada).
  * @returns {Promise<{handled:false} | {handled:true, kind:string, text:string}>}
  */
-export async function rotearAprendizado({ text, ctx, interfaceId, memory, enabled = true, semProposta = false, env = process.env, now = Date.now() } = {}) {
+export async function rotearAprendizado({ text, ctx, interfaceId, memory, enabled = true, semProposta = false, env = process.env, now = Date.now(), skills = null } = {}) {
   try {
     if (!aprendizadoLigado(env) || !podeAprender(ctx)) return NAO_TRATADO;
     const k = chave(interfaceId, ctx.userId);
@@ -146,7 +195,14 @@ export async function rotearAprendizado({ text, ctx, interfaceId, memory, enable
     pendentes.delete(k); // qualquer mensagem consome a pergunta
     if (semProposta || !enabled) return NAO_TRATADO;
     const dito = semAcento(limpar(text));
-    if (pendente && now <= pendente.ate) {
+    if (pendente?.tipo === 'habito' && now <= pendente.ate) {
+      if (SIM_RE.test(dito)) {
+        const r = await memory.remember(ctx, { type: 'fact', content: pendente.texto, source: 'aprendizado', importance: 3, origem: 'dono_disse', pedidoExplicito: true });
+        if (r?.recusado) return resposta(r.recusado === 'credencial' ? 'credencial' : 'recusado', r.recusado === 'credencial' ? AVISO_CREDENCIAL : 'Não guardei essa informação.');
+        return resposta('guardado', 'Guardei.');
+      }
+      if (NAO_RE.test(dito)) return resposta('descartado', 'Certo, não guardei.');
+    } else if (pendente && now <= pendente.ate) {
       if (SIM_RE.test(dito)) {
         const r = await memory.resolverAprendizado(ctx, { manter: 'novo', novoId: pendente.novoId, antigosIds: pendente.antigosIds });
         if (r?.ok !== true) return resposta('erro', 'Não achei mais esses itens na sua memória; não mudei nada.');
@@ -159,7 +215,15 @@ export async function rotearAprendizado({ text, ctx, interfaceId, memory, enable
       }
     }
     const pedido = detectarAprendizado(text);
-    if (!pedido) return NAO_TRATADO;
+    if (!pedido) {
+      const tratada = await tratarRegras({ text, ctx, memory, env, skills });
+      if (tratada) return tratada;
+      // Hábito contado de passagem ("eu sempre ..."): propõe guardar e espera o "sim" (nunca credencial nem dado sensível).
+      const habito = detectarHabito(text);
+      if (!habito || ehCredencial(habito.texto) || ehSensivel(habito.texto)) return NAO_TRATADO;
+      pendentes.set(k, { tipo: 'habito', texto: habito.texto, ate: now + VALIDADE_MS });
+      return resposta('pergunta', `Quer que eu guarde isso sobre você: "${mostrar(habito.texto)}"? Responda sim ou não.`);
+    }
     if (ehCredencial(pedido.texto)) return resposta('credencial', AVISO_CREDENCIAL);
     const correcao = pedido.kind === 'correcao';
     const r = await memory.aprender(ctx, { texto: pedido.texto, assunto: pedido.assunto, correcao, soComAnterior: correcao && !pedido.forte });
@@ -168,7 +232,7 @@ export async function rotearAprendizado({ text, ctx, interfaceId, memory, enable
     const anteriores = Array.isArray(r.anteriores) ? r.anteriores : [];
     if (pedido.kind === 'correcao' && anteriores.length) return resposta('corrigido', `Corrigido: ${mostrar(pedido.texto)}. O antigo ficou no histórico.`);
     if (pedido.kind === 'lembra' && r.conflito === 'contestado' && anteriores.length) {
-      pendentes.set(k, { novoId: r.id, antigosIds: anteriores.map((a) => a.id), novo: mostrar(pedido.texto), antigo: mostrar(anteriores[0].texto), ate: now + VALIDADE_MS });
+      pendentes.set(k, { tipo: 'conflito', novoId: r.id, antigosIds: anteriores.map((a) => a.id), novo: mostrar(pedido.texto), antigo: mostrar(anteriores[0].texto), ate: now + VALIDADE_MS });
       return resposta('pergunta', `Antes você me disse "${mostrar(anteriores[0].texto)}". Fico com o novo? Responda sim ou não.`);
     }
     return resposta('guardado', `Guardei: ${mostrar(pedido.texto)}.`);

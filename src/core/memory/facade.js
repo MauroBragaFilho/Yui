@@ -99,6 +99,12 @@ export function resolverAprendizado(ctx, { manter, novoId, antigosIds } = {}) {
   return ask('memory.resolverAprendizado', { ctx: wireContext(ctx), manter: String(manter ?? ''), novoId: Number(novoId), antigosIds: [].concat(antigosIds ?? []).map(Number) }, { effect: true });
 }
 
+/** As regras do dono (Fase 2, bloco 3). Ver store.regras. */
+export function regras(ctx, { limit = 10, area = null } = {}) {
+  if (!remote) return store.regras(ctx, { limit, area });
+  return ask('memory.regras', { ctx: wireContext(ctx), limit, area: area ? String(area) : null });
+}
+
 export function forget(ctx, id) {
   if (!remote) return store.forget(ctx, id);
   return ask('memory.forget', { ctx: wireContext(ctx), id: Number(id) }, { effect: true });

@@ -120,6 +120,10 @@ export function registerCerebroMethods(server, deps = {}) {
     const ctx = contextFromWire(p?.ctx, meta);
     return store.listMemories(ctx, { limit: clampInt(p?.limit, 1, 500, 50) });
   });
+  handle('memory.regras', async (p, meta) => {
+    const ctx = contextFromWire(p?.ctx, meta);
+    return store.regras(ctx, { limit: clampInt(p?.limit, 1, 200, 10), area: typeof p?.area === 'string' ? p.area.slice(0, 80) : null });
+  });
   handle('memory.remember', async (p, meta) => {
     const ctx = contextFromWire(p?.ctx, meta);
     gateAction(engine, 'memory.write_own', ctx, meta);
