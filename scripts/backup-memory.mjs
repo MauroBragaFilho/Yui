@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import 'dotenv/config';
 import path from 'node:path';
-import { createMemoryBackup } from '../src/core/memory/backup.js';
+import { createMemoryBackup, descreverFaltas } from '../src/core/memory/backup.js';
 
 async function main() {
   const args = process.argv.slice(2);
@@ -18,13 +18,16 @@ async function main() {
 
   console.log('Iniciando backup de memória da Yui...');
   const res = await createMemoryBackup({
+    dataDir: path.resolve('src', 'data'), // os ajustes por servidor e por canal também
     ...(backupDir ? { backupDir } : {}),
     ...(maxKeep ? { maxKeep } : {}),
   });
 
-  console.log(`Backup finalizado com sucesso!`);
+  const faltas = descreverFaltas(res);
+  console.log(faltas ? `ATENÇÃO: backup feito, mas INCOMPLETO: ${faltas}.` : `Backup finalizado com sucesso!`);
+  if (faltas) process.exitCode = 1;
   console.log(`Destino: ${res.folder}`);
-  console.log(`Bancos salvos (${res.count}):`);
+  console.log(`Arquivos salvos (${res.count}):`);
   for (const f of res.manifest.files) {
     console.log(`  - ${f.name} (${f.sizeOriginal} bytes -> ${f.sizeEncrypted} bytes cifrados)`);
   }

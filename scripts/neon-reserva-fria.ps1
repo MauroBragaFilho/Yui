@@ -180,8 +180,11 @@ $dbDir = Join-Path $Reserva 'database'
 $dataDir = Join-Path $Reserva 'src\data'
 New-Item -ItemType Directory -Force $dbDir, $dataDir | Out-Null
 $guarda = Join-Path $dbDir ('anterior-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-foreach ($f in Get-ChildItem $tmp -File) {
-    $destinoDir = if ($f.Extension -eq '.db') { $dbDir } else { $dataDir }
+# So os ajustes voltam para src\data (a mesma lista DATA_FILES de src\core\memory\backup.js); o resto (bancos, lembretes, planos, aparelhos e as pastas de
+# listas e conversas) mora em database.
+$ajustes = 'bans.json', 'accepted_servers.json', 'server_settings.json', 'server_tools.json', 'channel_settings.json', 'server_prompts.json', 'presence.json', 'presenceEvents.json', 'watchedUsers.json', 'user_pc_specs.json'
+foreach ($f in Get-ChildItem $tmp) {
+    $destinoDir = if ($ajustes -contains $f.Name) { $dataDir } else { $dbDir }
     $alvo = Join-Path $destinoDir $f.Name
     if (Test-Path $alvo) {
         New-Item -ItemType Directory -Force $guarda | Out-Null
@@ -191,7 +194,7 @@ foreach ($f in Get-ChildItem $tmp -File) {
     Move-Item $f.FullName $alvo -Force
 }
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue   # os bancos decifrados nao ficam soltos
-Marca 'bancos no lugar'
+Marca 'bancos e arquivos no lugar'
 
 # 4) .env (copia, nao guardada pelo script alem da propria reserva). Avisa so os NOMES das variaveis com caminho de disco.
 Copy-Item $ArquivoEnv (Join-Path $Reserva '.env') -Force

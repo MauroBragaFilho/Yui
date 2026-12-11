@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   createMemoryBackup, restoreMemoryBackup, verifyMemoryBackup, listBackups, findLatestCompleteBackup,
-  MEMORY_DATABASES, EXTRA_DATABASES, DATA_FILES, userDataSources,
+  MEMORY_DATABASES, EXTRA_DATABASES, DATA_FILES, userDataSources, arquivosQueSumiram, descreverFaltas,
 } from '../src/core/memory/backup.js';
 import { createPrivateTempDir, cleanupStaleSnapshotDirs } from '../src/database/snapshot.js';
 
@@ -110,17 +110,25 @@ export function sourcesFingerprint({ dbDir = cfg.dbDir, dataDir = cfg.dataDir } 
   return h.digest('hex');
 }
 
+/** Faltou um arquivo que sempre foi ao backup: a linha do log (lida pelo relatório diário) e o código de saída dizem isso; nunca "OK". */
+function incompleto(detalhe) {
+  logLine(`FALHA: backup incompleto: ${detalhe}`);
+  process.exitCode = 1;
+}
+
 async function backup({ force }) {
   if (!cfg.keyFile || !fs.existsSync(cfg.keyFile)) throw new Error(`chave de cifra não encontrada (${cfg.keyFile || 'YUI_BACKUP_KEY_FILE'})`);
   const remoteHadMain = ensureClone();
   const stateFile = path.join(stateDir, 'last-sha');
   const fp = sourcesFingerprint();
   const last = fs.existsSync(stateFile) ? fs.readFileSync(stateFile, 'utf8').trim() : '';
+  const backupsRoot = path.join(cfg.workDir, 'backups');
   if (!force && fp === last) {
+    const faltas = descreverFaltas({ sumiram: arquivosQueSumiram({ dbDir: cfg.dbDir, dataDir: cfg.dataDir, backupDir: backupsRoot }) });
+    if (faltas) return incompleto(`${faltas}; nada novo a enviar.`);
     logLine('OK: sem mudanças desde o último envio; nada a enviar.');
     return;
   }
-  const backupsRoot = path.join(cfg.workDir, 'backups');
   // createMemoryBackup já apagou os lotes incompletos abandonados (parados há mais de 30 min) e conferiu, com a chave, o
   // lote novo. Mesmo assim o lote novo é conferido de novo aqui: só vai para o repositório o que restaura.
   const res = await createMemoryBackup({ dbDir: cfg.dbDir, dataDir: cfg.dataDir, backupDir: backupsRoot, maxKeep: cfg.keep, keyFile: cfg.keyFile });
@@ -139,6 +147,8 @@ async function backup({ force }) {
   git(remoteHadMain ? ['push', 'origin', 'HEAD:main'] : ['push', '-u', 'origin', 'HEAD:main']);
   fs.writeFileSync(stateFile, fp, 'utf8');
   const skipped = incomplete.length ? `; ${incomplete.length} pasta(s) incompleta(s) fora do envio: ${incomplete.map((b) => b.name).join(', ')}` : '';
+  const faltas = descreverFaltas(res);
+  if (faltas) return incompleto(`${faltas}; o resto foi enviado (${res.count} arquivos, pasta ${path.basename(res.folder)})${skipped}.`);
   logLine(`OK: backup cifrado enviado (${res.count} arquivos, pasta ${path.basename(res.folder)})${skipped}.`);
 }
 
