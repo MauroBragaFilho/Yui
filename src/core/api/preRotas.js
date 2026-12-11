@@ -43,7 +43,7 @@ const chaveDoApp = (userId) => `app:${userId}`; // a confirmação de "apagar tu
  */
 export async function preRotaDoApp({ ctx, message, histories }, {
   env = process.env, memory = memoryStore, reminderStore = getReminderStore, listStore = null, aoMudar = null, aoApagarMemoria = null,
-  report = async () => (await import('../../reminders/service.js')).createMorningComposer()(), audit = coreAudit, logger = defaultLogger, faseD = null,
+  report = async (o) => (await import('../../reminders/service.js')).resumoDoDiaPedido(o), audit = coreAudit, logger = defaultLogger, faseD = null,
 } = {}) {
   if (!ctx?.userId || ctx.role !== 'OWNER' || ctx.memoryScope !== 'personal') return null;
   const userId = String(ctx.userId);
@@ -127,7 +127,7 @@ export async function preRotaDoApp({ ctx, message, histories }, {
     if (parseListRequest(message)) return falha('listas', err, FALHA_LISTAS);
   }
   try {
-    const lembretes = await routeReminders({ text: message, userId, canal: 'api' }, { store: reminderStore(), env, report, audit, aoMudar });
+    const lembretes = await routeReminders({ text: message, userId, canal: 'api', privado: ctx?.memoryScope === 'personal' }, { store: reminderStore(), env, report, audit, aoMudar });
     if (lembretes.handled) return { kind: 'lembretes', reply: lembretes.text };
   } catch (err) {
     if (parseReminderRequest(message)) return falha('lembretes', err, FALHA_LEMBRETES);

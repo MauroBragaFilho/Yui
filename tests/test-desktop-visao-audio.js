@@ -327,14 +327,16 @@ await test('200 { texto, provedor }; o transcritor recebe os bytes e o formato; 
   assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes(b64(300, 9)), 'nem o áudio');
 });
 
-await test('os 8 formatos da Groq passam; formato fora da lista (inclusive aac, desde 05/12), ausente ou de tipo errado = 400 entrada-invalida; origem ausente vale "arquivo"; origem inválida = 400', async () => {
+await test('os 8 formatos da Groq mais oga e aac passam; formato fora da lista, ausente ou de tipo errado = 400 entrada-invalida; origem ausente vale "arquivo"; origem inválida = 400', async () => {
   const tr = transcritorFalso();
   usar({ transcrever: tr, limiteDeAudio: novoLimite() });
-  for (const f of ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'wav', 'flac', 'mp4']) assert.equal((await pedir('POST', AUDIO, { body: { audio: b64(), formato: f, origem: 'arquivo' } })).status, 200, f);
-  assert.equal(tr.chamadas.length, 8);
+  for (const f of ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'wav', 'flac', 'mp4', 'oga', 'aac']) assert.equal((await pedir('POST', AUDIO, { body: { audio: b64(), formato: f, origem: 'arquivo' } })).status, 200, f);
+  assert.equal(tr.chamadas.length, 10);
+  assert.deepEqual(tr.chamadas.slice(-2).map((c) => c.formato), ['oga', 'aac'], 'o transcritor recebe o formato como veio (o mapeamento e a conversão são do serviço)');
+  assert.deepEqual(auditoriaDoAudio().slice(-2).map((a) => a.formato), ['oga', 'aac']);
   assert.equal(auditoriaDoAudio().at(-1).origem, 'arquivo');
   const antes = tr.chamadas.length;
-  for (const f of ['exe', 'OGG2', '', undefined, 5, null, 'audio/ogg', 'toString', 'aac']) {
+  for (const f of ['exe', 'OGG2', '', undefined, 5, null, 'audio/ogg', 'toString', 'aac2', 'mp5']) {
     const r = await pedir('POST', AUDIO, { body: { audio: b64(), formato: f } });
     assert.equal(r.status, 400, String(f)); assert.equal(r.json.error.code, 'entrada-invalida');
   }

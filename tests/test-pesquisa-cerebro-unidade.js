@@ -797,15 +797,93 @@ try {
     assert.deepEqual(out, { editadas: 1, vencidas: 1, recusadas: 4, falhas: 1, mantidas: 1 });
     assert.deepEqual(s.listar().map((r) => r.mensagemProcessando), ['300000000000000008'], 'só o do erro passageiro fica para a próxima');
   });
+  await test('registro "digitando" (menção sem mensagem provisória): a chave é a mensagem ORIGINAL; grava, recarrega, atualiza e remove', () => {
+    const f = path.join(tmp, 'db', 'p4.json');
+    const s = processando.createProcessandoStore({ file: f, logger: quiet });
+    const ORIG = '110000000000000001';
+    assert.equal(s.guardar({ mensagemOriginal: ORIG, mensagemProcessando: null, digitando: true, canal: CHAN, conversa: `ch:${CHAN}:u:${MEMBER}`, turno: 't9' }), true);
+    assert.equal(s.guardar({ mensagemOriginal: 'abc', digitando: true, canal: CHAN }), false, 'sem o id da original não há o que guardar');
+    const r = s.listar()[0];
+    assert.equal(r.digitando, true);
+    assert.equal(r.mensagemProcessando, null);
+    assert.equal(r.mensagemOriginal, ORIG);
+    assert.equal(processando.chaveDe(r), ORIG);
+    assert.equal(s.atualizar(ORIG, 'pesquisando'), true);
+    assert.equal(processando.createProcessandoStore({ file: f, logger: quiet }).listar()[0].estado, 'pesquisando', 'o registro sobrevive à recarga');
+    // o formato antigo continua valendo ao lado do novo
+    assert.equal(s.guardar({ mensagemOriginal: ORIG, mensagemProcessando: '210000000000000001', canal: CHAN }), true);
+    assert.equal(processando.createProcessandoStore({ file: f, logger: quiet }).size, 2);
+    assert.equal(s.remover(ORIG), true);
+    assert.equal(s.remover('210000000000000001'), true);
+    assert.equal(processando.createProcessandoStore({ file: f, logger: quiet }).size, 0);
+  });
+  await test('depois do reinício, registro "digitando": responde à original SÓ se o bot ainda não respondeu; erros e vencidos como antes', async () => {
+    let now = Date.now();
+    const s = processando.createProcessandoStore({ file: path.join(tmp, 'db', 'p5.json'), ttlMs: 60_000, now: () => now });
+    const BOT = '900000000000000001';
+    const base = '120000000000000';
+    const orig = (n) => `${base}${String(n).padStart(3, '0')}`;
+    const msgs = new Map();
+    const depois = new Map(); // mensagens que vieram depois de cada original
+    const mk = (id, { canal = CHAN } = {}) => {
+      const m = { id, channelId: canal, author: { id: MEMBER }, replied: null, async reply(p) { m.replied = p; return { id: `${id}9` }; } };
+      msgs.set(id, m);
+      return m;
+    };
+    const semResposta = mk(orig(1));
+    const jaRespondida = mk(orig(2));
+    depois.set(orig(2), [{ id: '120000000000099', author: { id: BOT }, reference: { messageId: orig(2) } }]);
+    const respostaDeOutro = mk(orig(3)); // o bot respondeu a OUTRA mensagem: continua sem resposta a esta
+    depois.set(orig(3), [{ id: '120000000000098', author: { id: BOT }, reference: { messageId: '199999999999999999' } }, { id: '120000000000097', author: { id: MEMBER }, reference: { messageId: orig(3) } }, { id: '120000000000096', author: { id: BOT }, reference: { messageId: orig(3) }, content: 'Sua solicitação está na fila. Posição: 1.' }]); // o aviso de fila não é resposta
+    const outroCanal = mk(orig(4), { canal: '555555555555555000' });
+    const vencida = mk(orig(6));
+    for (const m of [semResposta, jaRespondida, respostaDeOutro, outroCanal]) s.guardar({ mensagemOriginal: m.id, digitando: true, canal: CHAN, conversa: `ch:${CHAN}:u:${MEMBER}` });
+    s.guardar({ mensagemOriginal: orig(5), digitando: true, canal: CHAN }); // original apagada
+    s.guardar({ mensagemOriginal: orig(7), digitando: true, canal: CHAN }); // Discord fora agora (500)
+    now -= 120_000;
+    s.guardar({ mensagemOriginal: vencida.id, digitando: true, canal: CHAN });
+    now += 120_000;
+    const buscasDepois = [];
+    const client = {
+      user: { id: BOT },
+      channels: {
+        async fetch(id) {
+          return {
+            id,
+            messages: {
+              async fetch(arg) {
+                if (arg && typeof arg === 'object') { buscasDepois.push(arg); return new Map((depois.get(arg.after) ?? []).map((m) => [m.id, m])); }
+                if (arg === orig(7)) throw Object.assign(new Error('Internal'), { status: 500 });
+                const m = msgs.get(arg);
+                if (!m) throw Object.assign(new Error('Unknown Message'), { status: 404, code: 10008 });
+                return m;
+              },
+            },
+          };
+        },
+      },
+    };
+    const out = await processando.recuperarProcessando({ store: s, client, logger: quiet });
+    assert.equal(semResposta.replied?.content, processando.AVISO_REINICIO, 'sem resposta do bot: respondeu à original com o aviso');
+    assert.equal(semResposta.replied.failIfNotExists, false);
+    assert.deepEqual(semResposta.replied.allowedMentions, { parse: [] });
+    assert.equal(respostaDeOutro.replied?.content, processando.AVISO_REINICIO, 'o bot só tinha respondido a outra mensagem');
+    for (const m of [jaRespondida, outroCanal, vencida]) assert.equal(m.replied, null, `não respondeu a ${m.id}`);
+    assert.ok(buscasDepois.every((b) => b.limit === 50), 'olha as 50 mensagens seguintes');
+    assert.deepEqual(out, { editadas: 2, vencidas: 1, recusadas: 2, falhas: 1, mantidas: 1 });
+    assert.deepEqual(s.listar().map((r) => r.mensagemOriginal), [orig(7)], 'só o erro passageiro fica para a próxima');
+  });
   await test('a fila guarda o "Processando..." durante o turno (com o estado) e apaga no fim; no processo único nada é guardado', async () => {
     const store = processando.ligarProcessando({ file: path.join(tmp, 'db', 'p3.json'), logger: quiet });
     try {
       const estados = [];
-      await comCerebro(async () => { estados.push(store.listar().map((r) => r.estado)); return 'oi de volta tok-S1'; }, async () => {
+      const tipos = [];
+      await comCerebro(async () => { estados.push(store.listar().map((r) => r.estado)); tipos.push(store.listar().map((r) => [r.digitando === true, r.mensagemProcessando])); return 'oi de volta tok-S1'; }, async () => {
         const m = fakeMention({ userId: MEMBER, channelId: '555555555555555806', guildId: GUILD, text: 'tok-S1 oi' });
         await ask(m, 'tok-S1 oi');
         await waitFinal(m);
         assert.deepEqual(estados, [['processando']], 'durante o turno o registro existia');
+        assert.deepEqual(tipos, [[[true, null]]], 'sem mensagem provisória o registro é do tipo "digitando"');
         assert.equal(store.listar()[0]?.mensagemProcessando ?? null, null, 'no fim o registro saiu');
         await sleep(200);
         assert.equal(store.size, 0);

@@ -166,11 +166,15 @@ export function stripThinking(text, { isKnownToolName = isKnownToolNameDefault }
         console.warn('[StripThinking] Não foi possível isolar raciocínio MCP. Mantendo resposta original.');
     }
     let clean = text.trim();
-    if (clean.length <= THINK_LABEL_SCAN_MAX && /^[\(\[\*]*\s*(?:thought|thinking|pensamento|pensamentos|thinking\s+process|racioc[íi]nio|plan|planejamento)s?[\*\)\]]*\s*:?/i.test(clean)) {
+    // O rótulo é a palavra inteira seguida de dois-pontos ("Pensamento: ...", "**Raciocínio:** ..."): "Planta precisa de sol" e "Planejamento da semana" são resposta.
+    const rotulo = clean.length <= THINK_LABEL_SCAN_MAX ? /^[([*]*\s*(thoughts?|thinking(?:\s+process)?|pensamentos?|racioc[íi]nios?|plans?|planejamentos?)\s*[*)\]]*\s*:/i.exec(clean) : null;
+    // "Planejamento: ..." costuma ser a própria resposta: só é raciocínio quando vem um "Resposta: ..." depois.
+    const soComResposta = rotulo !== null && /^plan/i.test(rotulo[1]);
+    if (rotulo) {
         const labelMatch = clean.match(/[\(\[\*]*\s*(?:response|reply|resposta|fala|yui|output|text|speech|final\s+speech)\s*[\*\)\]]*\s*:\s*([\s\S]+)$/i);
         if (labelMatch) {
             clean = labelMatch[1].replace(/^[\(\[\*]*\s*(?:fala|resposta|yui|speech)\s*[\*\)\]]*\s*:\s*/i, '').trim();
-        } else {
+        } else if (!soComResposta) {
             const lines = clean.split('\n').map(l => l.trim()).filter(l => l.length > 0);
             if (lines.length > 1) {
                 let lastLine = lines[lines.length - 1];
@@ -186,8 +190,9 @@ export function stripThinking(text, { isKnownToolName = isKnownToolNameDefault }
         }
     }
     clean = clean.replace(/^[\(\[\*]*\s*(?:gerar\s*resposta|gerar_resposta|resposta|fala|yui|output|text|speech)\s*[\*\)\]]*\s*:\s*/i, '').trim();
-    const quotedMatch = clean.match(/^(['"]{1,3})([\s\S]+?)\1/);
-    if (quotedMatch) {
+    // Aspas só saem quando envolvem a resposta INTEIRA: em `"Duna" é um filme ótimo` elas são do texto.
+    const quotedMatch = clean.match(/^(['"]{1,3})([\s\S]+)\1$/);
+    if (quotedMatch && !quotedMatch[2].includes(quotedMatch[1][0])) {
         clean = quotedMatch[2].trim();
     }
     return clean;

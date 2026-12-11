@@ -395,7 +395,7 @@ try {
   });
 
   await test('backup da memória e backup externo com o cérebro rodando: leem por cópia consistente, sem tomar a trava', async () => {
-    const w = await api('POST', '/v1/memory', { content: 'segredo-do-backup: eu gosto de Sultan RS', type: 'preference' });
+    const w = await api('POST', '/v1/memory', { content: 'frase-do-backup: eu gosto de Sultan RS', type: 'preference' });
     assert.ok([200, 201].includes(w.status), JSON.stringify(w.json));
     const lockBefore = fs.readFileSync(path.join(DB, 'memory-personal.db.owner'), 'utf8');
     const keyHex = crypto.randomBytes(32).toString('hex');

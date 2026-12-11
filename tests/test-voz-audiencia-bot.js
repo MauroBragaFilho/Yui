@@ -1090,7 +1090,9 @@ await test('ferramentas de leitura (check_steam, convert_currency, check_game_in
     assert.match(t, /isInternalComment: true, \.\.\.\(audCtl \? \{ noHistory: true \} : \{\}\)/, `${nome}: noHistory no comentário interno`);
   }
   const helper = src.slice(src.indexOf('const entregarResultadoDeFerramenta'), src.indexOf('const explainTooLargeUpload'));
-  assert.match(helper, /if \(!audCtl\) \{[\s\S]*?replyMessage\.edit\(payload\)[\s\S]*?interaction\.editReply\(payload\)[\s\S]*?return true;/, 'sem controle: a edição de sempre');
+  assert.match(helper, /if \(!audCtl\) \{[\s\S]*?await entregarPayload\(payload\);[\s\S]*?return true;/, 'sem controle: a entrega de sempre (entregarPayload: edita a mensagem existente, ou responde quando não há provisória)');
+  const entregar = src.slice(src.indexOf('const entregarPayload'), src.indexOf('const entregarResultadoDeFerramenta'));
+  assert.match(entregar, /replyMessage\.edit\(payload\)[\s\S]*?interaction\.reply\([\s\S]*?interaction\.editReply\(payload\)/, 'entregarPayload: edit, reply novo e editReply');
   assert.match(helper, /await portaDeEntregaVoz\(\)[\s\S]*?unifiedReply\(payload\.content, \[\], \[\], payload\.embeds\)/);
 });
 await test('turno PRIVADO: a resposta da IA vai mascarada ao webhook de avisos (o alerta de prompt continua) e a fala recebe o portão audienciaOk', async () => {

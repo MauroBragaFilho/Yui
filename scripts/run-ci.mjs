@@ -122,6 +122,8 @@ export const SUITES = [
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo
   // só (prompt igual ao do processo único, ordem, idempotência, canal falso); a de ponta a ponta usa processos de verdade (~2 min).
   'test:chatturnunidade',
+  // Menção sem mensagem "Processando...": só o "digitando" nativo (renova, teto, para no fim) e a resposta como mensagem nova.
+  'test:digitando',
   'test:chatturn',
   // Etapa 6: a pesquisa inteira no cérebro, os limites de tokens por provedor, o "Processando..." guardado e o JSON de ferramenta do cérebro como
   // pedido. A unidade roda num processo só (com o canal de verdade e um cabo TCP cortado no meio da pesquisa); a de ponta a ponta usa processos
@@ -170,6 +172,8 @@ export const SUITES = [
   'test:fased',
   // Fase E: tarefas persistentes (YUI_TAREFAS, padrão off): banco WAL numa pasta temporária, fachada real com registro de teste, dublês (sem rede).
   'test:tarefas',
+  // Saneamento: as frases reais que falhavam (resposta cortada, datas, "adia para 15h", "das 14 às 16", "minhas tarefas", objetivos só anotados, senha na memória). Sem rede.
+  'test:saneamento',
   // Fase G: automelhoria (YUI_AUTOMELHORIA, padrão off): propostas a partir de sinais, área isolada e pacote de revisão com git, IA e testes dublês (sem rede).
   'test:automelhoria',
   'test:sync-offline',

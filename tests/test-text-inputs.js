@@ -160,7 +160,8 @@ function makeMsg({ content, authorId = 'U222', username = 'alice', channel, repl
 const otherMsg = (text, who = 'bob', ts) => ({ id: `o${seq++}`, content: text, author: { id: `U-${who}`, username: who, bot: false }, createdTimestamp: ts ?? Date.now() - 100000 + seq, attachments: new Collection() });
 const att = (name, { size = 3000, url, contentType = null } = {}) => ({ name, size, url: url ?? `https://cdn.discordapp.com/attachments/1/2/${encodeURIComponent(name)}?ex=aa&is=bb&hm=cc`, contentType });
 const attCollection = (...list) => new Collection(list.map((a, i) => [String(i + 1), a]));
-const edited = (m) => m.ops.some((o) => o.op === 'edit');
+// Menção sem mensagem provisória: a resposta de verdade é um reply NOVO (o aviso de fila e o progresso não contam).
+const edited = (m) => m.ops.some((o) => o.op === 'edit' || (o.op === 'reply' && o.text && !/Processando|Sua solicitação está na fila/.test(o.text)));
 /** Roda a mensagem pelo fluxo REAL (execute -> addToQueue -> processQueue) e espera a resposta (ou o tempo). */
 async function runMention(msg, { expectCall = true } = {}) {
   resetLocal();
@@ -781,6 +782,7 @@ await test('menção SÓ com .txt legível: vai para a IA com a fala neutra (sem
 // (Reg 4 do pacote R) Com texto próprio, foto/vídeo/PDF entram só na nota neutra "[o usuário anexou: ...]": o aviso "Você NÃO leu... Avise isso" passou a valer só quando
 // a mensagem NÃO tem texto (e para .txt/.md/.log que falharam), e fica coberto em tests/test-leftovers-final.js. Esta asserção seguia o comportamento antigo.
 await test('menção só com imagem: resposta fixa (sem IA, sem nome de arquivo); com texto + imagem a IA recebe só a nota neutra do anexo (sem "NÃO leu" nem "Avise isso")', async () => {
+  process.env.YUI_VISION = 'off'; // sem visão não há nota de imagem não vista (com a visão ligada e sem chave, a nota existe: test-leftovers-final.js)
   const f = fakeFetch({}, { fallback: 'x' });
   attachmentDeps.fetchText = f;
   const ch1 = makeChannel('chan-att3');
@@ -795,6 +797,7 @@ await test('menção só com imagem: resposta fixa (sem IA, sem nome de arquivo)
   const withText = makeMsg({ content: `<@${BOT}> o que é isso?`, channel: ch2, attachments: attCollection(att('foto.png', { size: 120_000 })) });
   await runMention(withText);
   attachmentDeps.fetchText = realFetch;
+  delete process.env.YUI_VISION;
   const prompt = promptOf();
   assert.ok(prompt.includes('[o usuário anexou: foto.png (117 KB)]'));
   assert.ok(!/NÃO leu/.test(prompt), 'com texto próprio a foto não gera o aviso "Você NÃO leu"');

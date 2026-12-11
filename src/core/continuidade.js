@@ -7,6 +7,7 @@
 // Regras: só o DONO, memória pessoal e conversa privada 1:1 (nunca servidor, call ou voz). Quem chama só passa a fala do próprio
 // autor (nunca texto de terceiros ou citação). Módulo sem Discord e sem rede: a memória entra por parâmetro.
 import { ROLES, MEMORY_SCOPES, CHANNEL_KINDS } from './permissions.js';
+import { ehCredencial, AVISO_CREDENCIAL } from './memory/v2/politica.js';
 
 export const VALIDADE_MS = 2 * 60 * 1000;
 const MAX_PEDIDO = 600;
@@ -162,6 +163,7 @@ export async function rotearContinuidade({ text, ctx, interfaceId, memory, enabl
     if (!enabled) return resposta('desativada', 'A memória está desativada no momento; não guardei nada.');
     if (pedido.kind === 'listar') return resposta('lista', await listar(ctx, memory, pedido.type));
     if (pedido.kind === 'longo') return resposta('longo', `Esse texto passa de ${MAX_CONTEUDO} caracteres. Resuma e peça de novo; não guardei nada.`);
+    if (ehCredencial(pedido.content)) return resposta('credencial', AVISO_CREDENCIAL);
     pendentes.set(k, { type: pedido.type, content: pedido.content, ate: now + VALIDADE_MS });
     return resposta('proposta', `Vou guardar como ${nome(pedido.type)} exatamente este texto:\n"${pedido.content}"\nPosso guardar? Responda sim ou não.`);
   } catch (_) {

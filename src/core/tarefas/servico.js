@@ -34,7 +34,7 @@ export async function iniciarTarefas({ env = process.env, logger = null, avisar 
   const orquestrador = criarOrquestrador({ store, fachada, registro, env, agora, ehDono, avisar, logger, ...(medir ? { medir } : {}) });
   const retomadas = orquestrador.retomar();
   if (retomadas) logger?.info?.(`[Tarefas] ${retomadas} tarefa(s) retomada(s) do último passo verificado.`);
-  const comandos = criarComandos({ store, registro });
+  const comandos = criarComandos({ store, registro, modo: () => modoTarefas(env) });
   let intervalo = null;
   let tiqueAtual = null;
   const tique = () => {

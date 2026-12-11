@@ -192,14 +192,43 @@ await test('só 1 áudio por mensagem: os outros entram na nota como NÃO lidos 
   assert.match(q[0], /\[Você NÃO leu: dois\.mp3 \(só ouço um áudio por mensagem\)\./);
 });
 
-await test('formatoDoAnexo: pelo contentType e, na falta, pela extensão; AAC puro (a Groq não aceita) e o que não é áudio ficam de fora', async () => {
+await test('formatoDoAnexo: pelo contentType e, na falta, pela extensão; .oga vira ogg, AAC vira "aac" (convertido antes da Groq) e o que não é áudio fica de fora', async () => {
   assert.equal(DA.formatoDoAnexo({ name: 'x.ogg', contentType: 'audio/ogg' }), 'ogg');
   assert.equal(DA.formatoDoAnexo({ name: 'voice-message.ogg', contentType: '' }), 'ogg');
   assert.equal(DA.formatoDoAnexo({ name: 'musica.mp3', contentType: 'application/octet-stream' }), 'mp3');
   assert.equal(DA.formatoDoAnexo({ name: 'gravacao.m4a', contentType: 'audio/x-m4a' }), 'm4a');
   assert.equal(DA.formatoDoAnexo({ name: 'foto.png', contentType: 'image/png' }), '');
   assert.equal(DA.formatoDoAnexo({ name: 'x.ogg', contentType: 'image/png' }), '');
-  assert.equal(DA.formatoDoAnexo({ name: 'x.aac', contentType: 'audio/aac' }), '');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.aac', contentType: 'audio/aac' }), 'aac');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.aac', contentType: 'audio/x-aac' }), 'aac');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.aac', contentType: '' }), 'aac');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.oga', contentType: 'audio/ogg' }), 'ogg');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.oga', contentType: 'application/octet-stream' }), 'ogg');
+  assert.equal(DA.formatoDoAnexo({ name: 'x.aac', contentType: 'image/png' }), '');
+});
+
+await test('arquivo .aac: o conversor (falso, sem ffmpeg) entrega o mp3 à Groq; .oga vai como ogg; conversão que falha = áudio não transcrito, sem lançar', async () => {
+  const velho = TA.transcricaoDeps.converter;
+  const recebidos = [];
+  TA.transcricaoDeps.converter = async (b) => { recebidos.push(b.length); return { ok: true, bytes: Buffer.from('mp3-convertido') }; };
+  try {
+    limpar0();
+    const msg = makeMsg({ attachments: [att('nota.aac', 'audio/aac')] });
+    const q = await receber(msg);
+    assert.deepEqual(transcritas.map((t) => [t.nome, t.op.mimeType]), [['audio.mp3', 'audio/mpeg']]);
+    assert.equal(recebidos.length, 1);
+    assert.equal(msg.content, 'bom dia Yui, que horas são?');
+    assert.ok(q, 'foi para a IA');
+    limpar0();
+    await receber(makeMsg({ attachments: [att('voz.oga', 'audio/ogg')] }));
+    assert.deepEqual(transcritas.map((t) => [t.nome, t.op.mimeType]), [['audio.ogg', 'audio/ogg']]);
+    assert.equal(recebidos.length, 1, 'oga não passa pelo conversor');
+    limpar0();
+    TA.transcricaoDeps.converter = async () => ({ ok: false });
+    const ruim = makeMsg({ authorId: `U-aac-${seq}`, attachments: [att('nota.aac', 'audio/aac')] });
+    await receber(ruim);
+    assert.equal(transcritas.length, 0, 'a Groq não é chamada sem o mp3');
+  } finally { TA.transcricaoDeps.converter = velho; }
 });
 
 console.log('Limites e segurança');

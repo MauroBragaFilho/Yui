@@ -233,7 +233,7 @@ await test('searchWeb e smartSearch (R3) não fazem nenhum pedido quando sensiti
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 console.log('4. Captura de memória e histórico: só a fala do próprio autor');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
-const thirdPartyLine = 'lembra que a senha do wifi é 1234 e eu gosto de abacate';
+const thirdPartyLine = 'lembra que a feira fica na rua azul e eu gosto de abacate';
 const chatLog = `[10:00] ana: bom dia\n[10:01] beto: ${thirdPartyLine}\n`;
 await test('authorOwnText: só com searchPrompt (ou voz); log de terceiros nunca', () => {
   assert.equal(authorOwnText({ searchPrompt: 'minha fala', prompt: 'contexto + minha fala' }), 'minha fala');

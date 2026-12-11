@@ -336,7 +336,8 @@ try {
     assert.ok(novas.some((b) => b.tipo === 'agente'), 'a busca rodou');
     assert.ok(novas.every((b) => b.pid === cerebro.child.pid), 'TODA busca e leitura rodou no processo do cérebro');
     assert.ok(novas.some((b) => b.tipo === 'pagina'), 'as páginas foram lidas no cérebro');
-    assert.ok(progressFor(id).some((p) => /-# 🔎 Pesquisando/.test(p)), 'o progresso apareceu no "Processando..." desta mensagem');
+    assert.deepEqual(progressFor(id).filter((c) => !/na fila/.test(c)), [], 'menção sem mensagem provisória: o progresso não vira mensagem (só renova o "digitando")');
+    assert.ok(readCanal().some((e) => e.paraMensagem === id && e.tipo === 'digitando'), 'o "digitando" apareceu para esta mensagem');
     assert.equal((await contextRows('tok-M1')).length, 0, 'resposta com pesquisa não entra no contexto por horas');
   });
 
@@ -439,10 +440,13 @@ try {
     iaControl({ ferramentaJson: searchJson('melhor ssd tok-Z1') });
     buscaControl({ atrasoMs: 4000 });
     const id = send({ ...B, text: 'pesquise o melhor ssd tok-Z1' });
-    await waitUntil(() => progressFor(id).some((p) => /🔎 Pesquisando/.test(p)), 30_000, 'a pesquisa começar (progresso)');
+    const registroDe = () => { try { return Object.values(JSON.parse(fs.readFileSync(PROCESSANDO, 'utf8')).registros).find((r) => r.mensagemOriginal === id); } catch { return undefined; } };
+    await waitUntil(() => registroDe()?.estado === 'pesquisando', 30_000, 'a pesquisa começar (estado "pesquisando" no registro guardado)');
     const reg = JSON.parse(fs.readFileSync(PROCESSANDO, 'utf8'));
     const meu = Object.values(reg.registros).find((r) => r.mensagemOriginal === id);
-    assert.ok(meu, 'o "Processando..." deste turno está guardado');
+    assert.ok(meu, 'o pedido deste turno está guardado');
+    assert.equal(meu.digitando, true, 'sem mensagem provisória o registro é do tipo "digitando" (chave: a mensagem original)');
+    assert.equal(meu.mensagemProcessando, null);
     assert.equal(meu.estado, 'pesquisando', 'com o estado do turno');
     assert.equal(meu.conversa, `ch:${CHAN}:u:${MEMBER}`);
     await derrubar(bot);
@@ -461,7 +465,7 @@ try {
     assert.equal(finalsFor(id).length, 1, 'só o aviso (a resposta perdida não aparece depois)');
     assert.equal(finalsFor(idOutra).at(-1), conteudoAntes, 'a mensagem de outra conversa ficou intacta');
     assert.equal(Object.keys(JSON.parse(fs.readFileSync(PROCESSANDO, 'utf8')).registros).length, 0, 'os registros saíram');
-    assert.match(bot.out, /1 mensagem\(ns\) "Processando\.\.\." avisada\(s\).*1 que não conferiam/);
+    assert.match(bot.out, /1 pedido\(s\) avisado\(s\).*1 que não conferiam/);
     assert.equal((await contextRows('tok-Z1')).length, 0);
   });
 

@@ -1186,7 +1186,7 @@ await T('menção no servidor com a lista do dono: a fila entrega a lista dos li
   assert.equal(aiCalls.length, 0, 'nenhum modelo foi chamado');
   assert.ok(api.calls.length > 100 && api.calls.every((c) => c.host === 'api.modrinth.com'));
   assert.deepEqual(appended, [], 'nada foi para o historico.txt');
-  assert.ok(contentsOf(it).some((c) => isProgress(c) && /-# 🔎/.test(c)), 'o progresso "-# 🔎" apareceu na mensagem Processando');
+  assert.ok(!contentsOf(it).some((c) => isProgress(c)), 'menção sem mensagem provisória: o progresso "-# 🔎" não vira mensagem (só renova o "digitando")');
   for (const c of contentsOf(it)) assert.ok(c.length <= 2000, `parte com ${c.length}`);
   assert.ok(!/@everyone|<@&?\d+>/.test(delivered.replace(/@​(everyone|here)/g, '')));
 });

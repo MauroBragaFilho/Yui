@@ -32,7 +32,8 @@ export function reconhecerComando(texto) {
     const assunto = m[1].replace(/[.!?]+$/, '');
     return { tipo: 'criar', assunto, intervaloMs: Math.max(INTERVALO_MIN_MS, ms) };
   }
-  if (/^(?:meus|lista|listar|mostra|ver) (?:os )?objetivos$|^minhas tarefas( de fundo)?$|^(?:lista|mostra) (?:as )?tarefas$/.test(t)) return { tipo: 'listar' };
+  // "minhas tarefas" e "mostra as tarefas" são as do Google (a pré-rota do cérebro); aqui só o que é claramente dos objetivos da Yui.
+  if (/^(?:meus|lista|listar|mostra|ver) (?:os )?objetivos$|^(?:minhas |(?:lista|mostra) (?:as )?)tarefas de fundo$/.test(t)) return { tipo: 'listar' };
   m = t.match(/^(aprova|aprovo|pausa|pause|retoma|retome|cancela|cancele)\s+(?:o |a )?(objetivo|tarefa)\s+#?(\d{1,7})[.!]?$/);
   if (m) {
     const verbo = m[1].startsWith('aprov') ? 'aprovar' : m[1].startsWith('paus') ? 'pausar' : m[1].startsWith('retom') ? 'retomar' : 'cancelar';
@@ -44,13 +45,20 @@ export function reconhecerComando(texto) {
   return null;
 }
 
+/** O que a Yui diz enquanto YUI_TAREFAS=observar. */
+export const AVISO_SO_ANOTADO = 'Por enquanto eu só anoto: ainda não executo tarefas de fundo sozinha, então nada vai rodar.';
+
 const quando = (ms) => (ms >= 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.round(ms / 60_000)} min`);
 
 /**
  * Serviço de comandos. `registro` (B2) para mostrar a classe de cada ferramenta e recusar o que o canal não permite.
  * @returns {{ processar({ userId, texto, canal, tipoDeCanal, ehDono }): Promise<{handled: boolean, text?: string}>, acao(...) }}
  */
-export function criarComandos({ store, registro }) {
+export function criarComandos({ store, registro, modo = () => 'ativo' }) {
+  // YUI_TAREFAS=observar: nada roda, só fica anotado. A resposta diz isso, em vez de prometer que vai acompanhar.
+  const soAnota = () => modo() === 'observar';
+  const aviso = () => (soAnota() ? `\n${AVISO_SO_ANOTADO}` : '');
+
   function vistaObjetivo(o) {
     const ts = store.tarefasDoObjetivo(o.id);
     return `#${o.id} ${o.titulo} [${o.estado}]${ts.map((t) => `\n   tarefa ${t.id}: ${ROTULOS[t.estado] ?? t.estado}${t.motivo ? ` (${t.motivo})` : ''}`).join('')}`;
@@ -70,7 +78,7 @@ export function criarComandos({ store, registro }) {
         if (negadas.length) return { ok: false, text: `O objetivo ${id} usa ${negadas.join(', ')}; essa aprovação só vale pela DM do Discord.` };
         for (const t of ts) if (t.estado === E.AGUARDANDO_APROVACAO) store.mudarEstado(t.id, E.PRONTA, { motivo: 'aprovada pelo dono' });
         store.mudarObjetivo(o.id, 'ativo', 'aprovado pelo dono');
-        return { ok: true, text: `Objetivo ${id} aprovado. Vou seguir só com: ${o.escopo.join(', ')}.` };
+        return { ok: true, text: `Objetivo ${id} aprovado. ${soAnota() ? `Anotei o que posso usar: ${o.escopo.join(', ')}.${aviso()}` : `Vou seguir só com: ${o.escopo.join(', ')}.`}` };
       }
       if (tipo === 'pausar') {
         for (const t of ts) if ([E.PRONTA, E.AGUARDANDO_DEPENDENCIA].includes(t.estado)) store.mudarEstado(t.id, E.PAUSADA, { motivo: 'dono' });
@@ -81,7 +89,7 @@ export function criarComandos({ store, registro }) {
         if (o.estado !== 'pausado') return { ok: false, text: `O objetivo ${id} não está pausado.` };
         for (const t of ts) if (t.estado === E.PAUSADA) store.mudarEstado(t.id, E.PRONTA, { motivo: 'retomada pelo dono' });
         store.mudarObjetivo(o.id, 'ativo', 'retomado pelo dono');
-        return { ok: true, text: `Objetivo ${id} retomado.` };
+        return { ok: true, text: `Objetivo ${id} retomado.${aviso()}` };
       }
       if (tipo === 'cancelar') {
         for (const t of ts) store.mudarEstado(t.id, E.CANCELADA, { motivo: 'dono' });
@@ -101,7 +109,7 @@ export function criarComandos({ store, registro }) {
           if (t.estado === E.BLOQUEADA && /^decisao_do_dono/.test(String(t.motivo))) return { ok: false, text: `A tarefa ${id} tem um passo que exige a sua confirmação a cada vez; faça esse passo direto comigo.` };
           store.mudarEstado(t.id, E.PRONTA, { motivo: 'retomada pelo dono' });
           if (o.estado === 'pausado') store.mudarObjetivo(o.id, 'ativo', 'retomado pelo dono');
-          return { ok: true, text: `Tarefa ${id} retomada.` };
+          return { ok: true, text: `Tarefa ${id} retomada.${aviso()}` };
         }
         if (tipo === 'cancelar') { store.mudarEstado(t.id, E.CANCELADA, { motivo: 'dono' }); return { ok: true, text: `Tarefa ${id} cancelada.` }; }
       } catch (err) {
@@ -124,11 +132,13 @@ export function criarComandos({ store, registro }) {
       if (!def.allowedChannels.includes(canal)) return { handled: true, text: `Para acompanhar isso eu preciso pesquisar na web, e essa aprovação é só pela DM do Discord.` };
       const titulo = `Acompanhar ${c.assunto}`.slice(0, 120);
       const { objetivoId } = store.criarObjetivo({ titulo, dono, escopo: [passo.toolId], canal, tipoCanal: tipoDeCanal, tarefas: [{ titulo, passos: [passo], intervaloMs: c.intervaloMs }] });
-      return { handled: true, text: `Objetivo ${objetivoId} proposto: ${titulo}, a cada ${quando(c.intervaloMs)}.\nEscopo (só isto, classe ${def.riskClass}): ${def.id} (${def.description}).\nPara começar, responda: aprova objetivo ${objetivoId}` };
+      const escopo = `Escopo (só isto, classe ${def.riskClass}): ${def.id} (${def.description}).`;
+      if (soAnota()) return { handled: true, text: `Anotei o objetivo ${objetivoId}: ${titulo}, a cada ${quando(c.intervaloMs)}.${aviso()}\n${escopo}\nPara deixar aprovado desde já: aprova objetivo ${objetivoId}` };
+      return { handled: true, text: `Objetivo ${objetivoId} proposto: ${titulo}, a cada ${quando(c.intervaloMs)}.\n${escopo}\nPara começar, responda: aprova objetivo ${objetivoId}` };
     }
     if (c.tipo === 'listar') {
       const os = store.listarObjetivos({ dono, limite: 10 });
-      return { handled: true, text: os.length ? `Seus objetivos:\n${os.map(vistaObjetivo).join('\n')}` : 'Você não tem objetivos.' };
+      return { handled: true, text: os.length ? `Seus objetivos:\n${os.map(vistaObjetivo).join('\n')}${aviso()}` : 'Você não tem objetivos.' };
     }
     if (c.tipo === 'evidencias') {
       let lista;

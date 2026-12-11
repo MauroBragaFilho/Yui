@@ -277,14 +277,20 @@ await test('pedido impróprio: recusado sem chamar o gerador e sem gastar o limi
   assert.deepEqual(pedidos, []);
   assert.equal(intent.takeImageQuota(MEMBER, { limit: 2 }).remaining, 1, 'o limite não foi gasto');
 });
-await test('a lista do filtro é a MESMA do despachante do Discord (llmHandler): uma não muda sem a outra', () => {
+await test('o despachante do Discord (llmHandler) usa a MESMA função do chat do app, sem lista própria', () => {
   const fonte = fs.readFileSync(path.join(repoRoot, 'src/handlers/llmHandler.js'), 'utf8');
-  const m = /const NSFW_POSITIVE_KEYWORDS = \[([\s\S]*?)\];/.exec(fonte);
-  assert.ok(m, 'a lista do llmHandler sumiu');
-  const doDiscord = [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
-  assert.deepEqual([...intent.IMAGE_NSFW_KEYWORDS], doDiscord);
+  assert.ok(!/NSFW_POSITIVE_KEYWORDS/.test(fonte), 'a lista duplicada do llmHandler tem de ter sumido');
+  assert.ok(/import \{[^}]*\bpedidoDeImagemImproprio\b[^}]*\} from '\.\/imageIntent\.js'/.test(fonte), 'importa a função de imageIntent.js');
+  const bloco = fonte.slice(fonte.indexOf("toolData.tool === 'generate_image'"));
+  assert.ok(/const hasNsfwRequest = pedidoDeImagemImproprio\(imagePrompt\);/.test(bloco.slice(0, 1500)), 'o bloco generate_image chama a função');
   assert.equal(intent.pedidoDeImagemImproprio('um GORE sangrento'), true);
   assert.equal(intent.pedidoDeImagemImproprio('um gato fofo'), false);
+});
+await test('filtro por palavra inteira, sem acento e sem diferença de maiúscula: "sexta", "manual", "cpu" passam; os assuntos de sempre continuam barrados', () => {
+  const f = intent.pedidoDeImagemImproprio;
+  for (const ok of ['sexta-feira', 'a sexta feira', 'sexto andar', 'sextante', 'manual de instruções', 'Januário', 'nuance de cores', 'um cpu antigo', 'servidor mcp', 'categoria', 'um gato fofo', 'esclerótica', 'Bloodborne', 'um manual de cpu', '', null, undefined, 'computador', 'mcpserver']) assert.equal(f(ok), false, String(ok));
+  for (const ruim of ['sexy', 'SEXY', 'pornô', 'porno', 'pornografia', 'PORN', 'pênis', 'penis', 'nua', 'mulher NUA', 'duas nuas', 'R34', 'r18', 'nsfw', 'naked', 'nudes', 'nudez', 'gore', 'Bloody', 'blood', 'topless', 'lewd',
+    'seminua', 'childporn', 'cartoonporn', 'pornográfico', 'vagina', 'vaginas', 'sexo', 'sexual', 'sexualidade', 'cp', 'sex', 'pelada', 'peladas', 'hentai', 'erótico', 'explícito', 'explicit', 'adulto', 'sangrento', 'sangrenta', 'tortura', 'decapitado', 'mutilada', 'genitália', 'violento', 'violenta', 'um GORE sangrento', 'imagem: sexo, nua!', '(nua)']) assert.equal(f(ruim), true, ruim);
 });
 await test('membro: limite por hora (YUI_IMAGE_PER_HOUR=2); a terceira volta com limiteImagem e o texto do limite, sem gerar', async () => {
   reset(); ligar();

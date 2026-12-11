@@ -2,6 +2,7 @@
 // sem Discord, sem disco e sem provedor de reserva. A Groq é FALSA (transcricaoDeps.fetch trocado): nenhum teste usa a rede, e as chaves são de mentira.
 // Execução: npm run test:transcreveraudio   (node tests/test-transcrever-audio.js)
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,8 +43,8 @@ console.log('Desacoplado');
 await test('o serviço não importa Discord, disco, sttService nem nada além do logger (é do núcleo e o áudio fica só na memória)', async () => {
   const src = fs.readFileSync(path.join(here, '..', 'src/core/audio/transcreverAudio.js'), 'utf8');
   const imports = [...src.matchAll(/^\s*import\s[^'"]*?from\s*['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-  assert.deepEqual(imports, ['../../utils/logger.js']);
-  assert.ok(!/\bimport\(/.test(src) && !/\brequire\(/.test(src), 'sem import dinâmico nem require');
+  assert.deepEqual(imports, ['node:child_process', 'node:fs', 'node:path', 'node:url', '../../utils/logger.js']); // só o conversor de AAC (ffmpeg por pipe) e a busca do binário
+  assert.ok(!/\bimport\(/.test(src) && !/\brequire\(/.test(src), 'sem import dinâmico nem require (o núcleo não alcança utils/binaries.js)');
   assert.ok(!/writeFile|createWriteStream|tmpdir|mkdtemp/.test(src), 'nada de arquivo temporário');
 });
 
@@ -59,7 +60,7 @@ await test('formatos aceitos são os da Groq (AAC puro fica de fora), com o mime
 
 await test('formatoDoNome: pela extensão do nome (.ogg, .mp3, .wav, .m4a...); sem extensão aceita o formato ou o mime; o resto é recusado', async () => {
   const casos = [['voice-message.ogg', 'ogg'], ['Gravação 05-12.M4A', 'm4a'], ['reuniao.mp3', 'mp3'], ['nota.wav', 'wav'], ['clip.webm', 'webm'], ['x.opus', 'opus'],
-    ['mp3', 'mp3'], ['audio/mpeg', 'mp3'], ['musica.aac', ''], ['foto.png', ''], ['semextensao', ''], ['arquivo.tar.gz', ''], ['', ''], [null, ''], ['toString', '']];
+    ['mp3', 'mp3'], ['audio/mpeg', 'mp3'], ['musica.aac', 'aac'], ['voz.oga', 'ogg'], ['foto.png', ''], ['semextensao', ''], ['arquivo.tar.gz', ''], ['', ''], [null, ''], ['toString', '']];
   for (const [nome, esperado] of casos) assert.equal(T.formatoDoNome(nome), esperado, String(nome));
 });
 
@@ -146,7 +147,7 @@ await test('o que não chega à Groq: desligado, formato fora da lista, vazio, n
   const chamadas = groqFalsa(texto('não era para chamar'));
   const casos = [
     [BUF, 'a.ogg', { ...ENV, YUI_AUDIO: 'false' }, 'disabled'],
-    [BUF, 'a.aac', ENV, 'formato'], [BUF, 'foto.png', ENV, 'formato'], [BUF, '', ENV, 'formato'],
+    [BUF, 'a.exe', ENV, 'formato'], [BUF, 'foto.png', ENV, 'formato'], [BUF, '', ENV, 'formato'],
     [Buffer.alloc(0), 'a.ogg', ENV, 'vazio'], ['não é buffer', 'a.ogg', ENV, 'vazio'], [null, 'a.ogg', ENV, 'vazio'], [[1, 2, 3], 'a.ogg', ENV, 'vazio'],
     [Buffer.alloc(1024 * 1024 + 1), 'a.ogg', { ...ENV, YUI_AUDIO_MAX_MB: '1' }, 'grande'],
     [BUF, 'a.ogg', {}, 'sem-chave'], [BUF, 'a.ogg', { GROQ_API_KEY: 'sua_chave_groq_aqui' }, 'sem-chave'],
@@ -177,6 +178,105 @@ await test('o log leva só chave usada, bytes, formato e contagem de caracteres:
   assert.ok(linhas.every((l) => !l.includes('SEGREDO') && !l.includes(CHAVE1) && !l.includes(CHAVE2) && !l.includes('gsk_')), linhas.join('\n'));
   assert.ok(linhas.some((l) => /Groq \(Chave 2\)/.test(l) && /bytes=16/.test(l) && /chars=23/.test(l)), linhas.join('\n'));
   assert.ok(linhas.some((l) => /Falha na Groq \(Chave 1\) \(HTTP 500/.test(l)), linhas.join('\n'));
+});
+
+
+console.log('AAC e OGA (entrada convertida)');
+
+await test('FORMATOS_DE_ENTRADA = os da Groq + oga + aac; FORMATOS_DE_AUDIO fica como estava; formatoDeEntrada mapeia oga e as variantes de aac', async () => {
+  assert.deepEqual(Object.keys(T.FORMATOS_DE_ENTRADA).sort(), ['aac', 'flac', 'm4a', 'mp3', 'mp4', 'oga', 'ogg', 'opus', 'wav', 'webm']);
+  assert.equal(T.FORMATOS_DE_ENTRADA.oga, 'audio/ogg'); assert.equal(T.FORMATOS_DE_ENTRADA.aac, 'audio/aac');
+  assert.ok(Object.isFrozen(T.FORMATOS_DE_ENTRADA));
+  for (const v of ['oga', '.OGA', 'audio/oga']) assert.equal(T.formatoDeEntrada(v), 'ogg', v);
+  for (const v of ['aac', '.AAC', 'audio/aac', 'audio/x-aac', 'audio/aacp', 'audio/aac; codecs=mp4a']) assert.equal(T.formatoDeEntrada(v), 'aac', v);
+  for (const v of ['ogg', 'mp3', 'audio/mpeg', 'm4a']) assert.equal(T.formatoDeEntrada(v), T.formatoDeAudio(v), v);
+  for (const v of ['exe', '', null, undefined, 'toString', 'constructor', 'audio/aacx']) assert.equal(T.formatoDeEntrada(v), '', String(v));
+  assert.equal(T.formatoDoNome('gravacao.oga'), 'ogg'); assert.equal(T.formatoDoNome('nota.AAC'), 'aac');
+});
+
+await test('.oga vai à Groq como ogg (só mapeado, sem conversão)', async () => {
+  const chamadas = groqFalsa(texto('oi'));
+  let convertido = 0;
+  T.transcricaoDeps.converter = async () => { convertido++; return { ok: false }; };
+  assert.equal((await T.transcreverAudio(BUF, 'voz.oga', { env: ENV })).ok, true);
+  assert.deepEqual([chamadas[0].nome, chamadas[0].tipo], ['audio.ogg', 'audio/ogg']);
+  assert.equal(convertido, 0);
+});
+
+await test('.aac: o conversor recebe os bytes e a Groq recebe o mp3 convertido (audio.mp3, audio/mpeg)', async () => {
+  const chamadas = groqFalsa(texto('texto do aac'));
+  const recebidos = [];
+  T.transcricaoDeps.converter = async (b) => { recebidos.push(Buffer.from(b)); return { ok: true, bytes: Buffer.from('mp3-convertido') }; };
+  const r = await T.transcreverAudio(BUF, 'voz.aac', { env: ENV });
+  assert.deepEqual([r.ok, r.texto], [true, 'texto do aac']);
+  assert.deepEqual(recebidos, [BUF]);
+  assert.deepEqual([chamadas[0].nome, chamadas[0].tipo, chamadas[0].bytes.toString()], ['audio.mp3', 'audio/mpeg', 'mp3-convertido']);
+  assert.equal((await T.transcreverAudio(BUF, 'audio/x-aac', { env: ENV })).ok, true, 'também pelo mime');
+});
+
+await test('.aac: conversor que falha, lança, devolve vazio ou passa do teto = { ok:false, reason:"falhou" } e a Groq não é chamada', async () => {
+  const chamadas = groqFalsa(texto('não era para chamar'));
+  const conversores = [
+    async () => ({ ok: false }), async () => { throw new Error('ffmpeg sumiu'); }, async () => ({ ok: true, bytes: Buffer.alloc(0) }),
+    async () => ({ ok: true, bytes: Buffer.alloc(25 * 1024 * 1024) }), async () => null, async () => ({ ok: true, bytes: 'texto' }),
+  ];
+  for (const c of conversores) {
+    T.transcricaoDeps.converter = c;
+    assert.deepEqual(await T.transcreverAudio(BUF, 'voz.aac', { env: ENV }), { ok: false, reason: 'falhou' });
+  }
+  assert.equal(chamadas.length, 0);
+});
+
+await test('.aac: sem chave, desligado, vazio e grande demais respondem antes de converter', async () => {
+  let convertido = 0;
+  T.transcricaoDeps.converter = async () => { convertido++; return { ok: true, bytes: Buffer.from('x') }; };
+  assert.equal((await T.transcreverAudio(BUF, 'a.aac', { env: {} })).reason, 'sem-chave');
+  assert.equal((await T.transcreverAudio(BUF, 'a.aac', { env: { ...ENV, YUI_AUDIO: 'false' } })).reason, 'disabled');
+  assert.equal((await T.transcreverAudio(Buffer.alloc(0), 'a.aac', { env: ENV })).reason, 'vazio');
+  assert.equal((await T.transcreverAudio(Buffer.alloc(1024 * 1024 + 1), 'a.aac', { env: { ...ENV, YUI_AUDIO_MAX_MB: '1' } })).reason, 'grande');
+  assert.equal(convertido, 0);
+});
+
+await test('converterAacParaMp3 (ffmpeg de mentira): entra e sai por pipe; erro, teto, prazo e programa ausente viram { ok:false } sem lançar', async () => {
+  const falso = (roteiro) => {
+    const visto = { mortes: 0, entrou: null, args: null };
+    visto.abrir = (exe, args) => {
+      visto.args = args;
+      const filho = new EventEmitter();
+      filho.stdout = new EventEmitter(); filho.stdin = new EventEmitter();
+      filho.stdin.end = (b) => { visto.entrou = b; setImmediate(() => roteiro(filho)); };
+      filho.kill = () => { visto.mortes += 1; };
+      return filho;
+    };
+    return visto;
+  };
+  const bom = falso((c) => { c.stdout.emit('data', Buffer.from('mp')); c.stdout.emit('data', Buffer.from('3!')); c.emit('close', 0); });
+  const r = await T.converterAacParaMp3(BUF, { abrir: bom.abrir });
+  assert.equal(r.ok, true); assert.equal(r.bytes.toString(), 'mp3!'); assert.equal(bom.entrou, BUF);
+  assert.deepEqual(bom.args.filter((a) => a.startsWith('pipe:')), ['pipe:0', 'pipe:1'], 'nada passa pelo disco');
+  for (const roteiro of [(c) => c.emit('close', 1), (c) => c.emit('close', 0), (c) => c.emit('error', new Error('ENOENT')), (c) => { c.stdin.emit('error', new Error('EPIPE')); c.emit('close', 1); }]) {
+    assert.deepEqual(await T.converterAacParaMp3(BUF, { abrir: falso(roteiro).abrir }), { ok: false });
+  }
+  assert.deepEqual(await T.converterAacParaMp3(BUF, { abrir: () => { throw new Error('bloqueado'); } }), { ok: false });
+  const grande = falso((c) => c.stdout.emit('data', Buffer.alloc(10)));
+  assert.deepEqual(await T.converterAacParaMp3(BUF, { abrir: grande.abrir, tetoBytes: 5 }), { ok: false }); assert.equal(grande.mortes, 1);
+  const preso = falso(() => {});
+  assert.deepEqual(await T.converterAacParaMp3(BUF, { abrir: preso.abrir, prazoMs: 30 }), { ok: false }); assert.equal(preso.mortes, 1);
+});
+
+await test('o log da conversão nunca leva o nome do arquivo nem o conteúdo', async () => {
+  const linhas = [];
+  const velhos = { info: logger.info, warn: logger.warn, error: logger.error };
+  logger.info = (m) => linhas.push(String(m)); logger.warn = (m) => linhas.push(String(m)); logger.error = (m) => linhas.push(String(m));
+  try {
+    T.transcricaoDeps.converter = async () => ({ ok: false });
+    await T.transcreverAudio(BUF, 'reuniao-secreta.aac', { env: ENV });
+    groqFalsa(texto('SEGREDO-FALADO'));
+    T.transcricaoDeps.converter = async () => ({ ok: true, bytes: Buffer.from('mp3') });
+    await T.transcreverAudio(BUF, 'reuniao-secreta.aac', { env: ENV });
+  } finally { Object.assign(logger, velhos); }
+  assert.ok(linhas.length >= 2, linhas.join('\n'));
+  assert.ok(linhas.every((l) => !/reuniao|secreta|SEGREDO|gsk_/i.test(l)), linhas.join('\n'));
 });
 
 console.log(`\ntest-transcrever-audio OK (${passed} testes)`);
