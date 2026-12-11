@@ -200,6 +200,28 @@ await test('só o dono: outro papel recebe 403 escopo-negado e a IA não é cham
   cfg.ctx = CTX_DONO;
 });
 
+await test('o canal do YouTube do dono no chat do app: a pergunta sai dos números lidos por código, sem IA; o resto, o canal desligado ou com defeito seguem para a IA', async () => {
+  const pedidos = [];
+  const canal = { rotearNoApp: async ({ ctx, texto }) => { pedidos.push({ role: ctx.role, texto }); if (/defeito/.test(texto)) throw new Error('quebrou'); return /meu canal/.test(texto) ? 'Seu canal: 159 inscritos.' : null; } };
+  const ia = iaFalsa();
+  usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {}, canal });
+  const r = await chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: 'como tá meu canal?' }] } });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.choices[0].message.content, 'Seu canal: 159 inscritos.');
+  assert.equal(ia.chamadas.length, 0, 'sem IA');
+  assert.deepEqual(pedidos, [{ role: 'OWNER', texto: 'como tá meu canal?' }]);
+  for (const fala of ['qual a capital do Brasil?', 'meu canal com defeito']) {
+    const outra = await chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: fala }] } });
+    assert.equal(outra.json.choices[0].message.content, 'Oi, dono.', fala);
+  }
+  assert.equal(ia.chamadas.length, 2);
+  // sem a porta falsa e com YUI_CANAL_YOUTUBE desligado (o padrão), o canal nem é consultado
+  const ia2 = iaFalsa();
+  usar({ ai: ia2, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {}, env: {} });
+  assert.equal((await chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: 'como tá meu canal?' }] } })).json.choices[0].message.content, 'Oi, dono.');
+  assert.equal(ia2.chamadas.length, 1);
+});
+
 console.log('Chat: o mesmo manager de IA do app, com ferramentas DESLIGADAS de verdade');
 
 const TOKEN = 'owner-token-0123456789'; const TOKEN_OUTRO = 'other-token-0123456789';
