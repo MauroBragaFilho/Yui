@@ -547,8 +547,9 @@ export function createChatBrain(deps = {}) {
 
   // tokensPorProvedor (etapa 6): o tamanho da resposta segue o limite de cada provedor, com o teto global (core/ai/limitesTokens.js) e o
   // ajuste do painel do Discord que o bot mandou como fato do canal (ajustes da Liz).
-  async function callAi({ prompt, system, history, ctx, sensitive, deadlineAt, channel, perfil = null, localPrivada = null }) {
-    return ai.chat({ prompt, system, history, ctx, memoryBlock: '', sensitive, tokensPorProvedor: pedidoDeLimiteDoCanal(channel), ...(deadlineAt ? { deadlineAt } : {}), ...campoPerfil(perfil), ...(localPrivada ? { localPrivada } : {}) });
+  async function callAi({ prompt, system, history, ctx, sensitive, deadlineAt, channel, perfil = null, localPrivada = null, voz = false }) {
+    // na voz a resposta cortada não pede continuação (a fala já demora) e o aviso escrito seria lido em voz alta
+    return ai.chat({ prompt, system, history, ctx, memoryBlock: '', sensitive, tokensPorProvedor: pedidoDeLimiteDoCanal(channel), ...(deadlineAt ? { deadlineAt } : {}), ...campoPerfil(perfil), ...(localPrivada ? { localPrivada } : {}), ...(voz ? { continuar: false } : {}) });
   }
 
   /**
@@ -979,7 +980,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     let doLaco = pelaTarefa ? await pedirAoLaco() : null;
     if (doLaco) text = doLaco.texto;
     else try {
-      text = String(await callAi({ prompt: finalPrompt, system, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada }) ?? '');
+      text = String(await callAi({ prompt: finalPrompt, system, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada, voz: o.voicePersona === true }) ?? '');
     } catch (err) {
       counters.aiFailures += 1;
       // A falha FECHADA do perfil privado (etapa 9): nada saiu a nenhum provedor; a pessoa recebe a mensagem curta e clara, sem o aviso de "IA fora"
@@ -1013,7 +1014,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
           const again = buildConversationSystemPrompt({
             serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
           });
-          const retry = String(await callAi({ prompt: `(responda de forma diferente, com outras palavras): ${f.ownText || prompt}`, system: again.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null }) ?? '');
+          const retry = String(await callAi({ prompt: `(responda de forma diferente, com outras palavras): ${f.ownText || prompt}`, system: again.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null, voz: o.voicePersona === true }) ?? '');
           if (retry.trim()) text = retry;
         } catch { /* fica a primeira */ }
         portao('ia');
@@ -1029,7 +1030,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         const reforco = buildConversationSystemPrompt({
           serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
         });
-        const outra = String(await callAi({ prompt: pedidoReforcado(f.ownText || prompt), system: reforco.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null }) ?? '');
+        const outra = String(await callAi({ prompt: pedidoReforcado(f.ownText || prompt), system: reforco.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null, voz: o.voicePersona === true }) ?? '');
         if (outra.trim() && !pareceRecusaGenerica(outra)) text = outra;
       } catch { /* fica a primeira resposta */ }
       portao('ia');

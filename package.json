@@ -111,6 +111,7 @@
     "test:fased": "node tests/test-fase-d.js",
     "test:tarefas": "node tests/test-tarefas.js",
     "test:saneamento": "node tests/test-saneamento.js",
+    "test:respostacortada": "node tests/test-resposta-cortada.js",
     "test:consertosmedios": "node tests/test-consertos-medios.js",
     "test:automelhoria": "node tests/test-automelhoria.js",
     "test:sync-offline": "node tests/test-sync-offline.js",

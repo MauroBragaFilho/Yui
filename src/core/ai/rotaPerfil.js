@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { logger as defaultLogger } from '../../utils/logger.js';
 import { audit } from '../audit.js';
 import { alertOwner } from '../alerts.js';
+import { isTruncatedFinish } from './respostaCortada.js';
 import { lerDecisaoTolerante, lerDecisaoEstrita, CABECALHO_DA_DECISAO, PROVEDORES_CONHECIDOS } from './decisaoOmniRoute.js';
 import {
   carregarPerfis, perfisAtivos, privadoDeclarado, resolverProvedorDoPerfil, limiteDoPerfil, avaliarConfigDoPrivado, NOMES_DE_PERFIL,
@@ -163,6 +164,7 @@ async function postar({ provedor, modelo, messages, maxTokens, temperatura = nul
     try { valorDoCabecalho = res.headers?.get?.(cabecalho) ?? null; } catch { valorDoCabecalho = null; }
     return {
       texto: typeof conteudo === 'string' ? conteudo.trim() : '', cabecalho: valorDoCabecalho, status: res.status, latenciaMs: Math.max(0, deps.agora() - t0),
+      ...(isTruncatedFinish(json?.choices?.[0]?.finish_reason) ? { cortada: true } : {}), // parou pelo limite de tokens: quem chama pede a continuação
       ...(comFerramentas ? { mensagem, usage: json?.usage ?? null } : {}),
     };
   } catch (e) {
@@ -373,7 +375,7 @@ async function chamarPrivado({ messages, deadlineAt, ponto, env, tools = null, t
   const t = lerDecisaoTolerante(r.cabecalho, { conhecidos: perfil.provedoresPermitidos });
   c.ok += 1;
   registrar({ ponto, perfil: 'privado', combo: perfil.modelo, provedor: e.provedor, estrategia: t.estrategia, fallback: false, limiteTokens: limite.efetivo, latenciaMs: r.latenciaMs, resultado: 'ok', motivo: null, decisao: 'verificada' });
-  return { texto: r.texto, nome: 'privado', combo: perfil.modelo, provedor: e.provedor, latenciaMs: r.latenciaMs, ...(r.mensagem !== undefined ? { mensagem: r.mensagem, usage: r.usage } : {}) };
+  return { texto: r.texto, nome: 'privado', combo: perfil.modelo, provedor: e.provedor, latenciaMs: r.latenciaMs, ...(r.cortada ? { cortada: true } : {}), ...(r.mensagem !== undefined ? { mensagem: r.mensagem, usage: r.usage } : {}) };
 }
 
 // ── A porta de entrada (o AI Manager chama só esta) ─────────────────────────────────────────────────────────────────────────────────
@@ -457,7 +459,7 @@ export async function tentarPerfil({ perfil, privada = false, messages, deadline
   const d = lerDecisaoTolerante(resposta.cabecalho, { conhecidos });
   c.ok += 1;
   registrar({ ponto, perfil: nome, combo: p.modelo, provedor: d.provedor, estrategia: d.estrategia, fallback: false, limiteTokens: limite.efetivo, latenciaMs: d.latenciaMs ?? resposta.latenciaMs, resultado: 'ok', motivo: null, decisao: d.confirmada ? 'confirmada' : 'nao-confirmada' });
-  return { via: 'perfil', texto: resposta.texto, nome, combo: p.modelo, provedor: d.provedor, latenciaMs: resposta.latenciaMs, ...(resposta.mensagem !== undefined ? { mensagem: resposta.mensagem, usage: resposta.usage } : {}) };
+  return { via: 'perfil', texto: resposta.texto, nome, combo: p.modelo, provedor: d.provedor, latenciaMs: resposta.latenciaMs, ...(resposta.cortada ? { cortada: true } : {}), ...(resposta.mensagem !== undefined ? { mensagem: resposta.mensagem, usage: resposta.usage } : {}) };
 }
 
 /**

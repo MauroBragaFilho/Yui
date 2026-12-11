@@ -175,7 +175,7 @@ export function createResearchBrain(deps = {}) {
     const sintese = async ({ prompt, ctx, sensitive, deadlineAt }) => {
       const perfil = campoPerfil((deps.selecionarPerfil ?? ((t) => selecionarPerfil(t, { env })))({ ponto: 'sintese-pesquisa', privada: sensitive === true }));
       const call = typeof ai.isolatedChat === 'function'
-        ? ai.isolatedChat({ prompt, system: systemFor(sensitive === true), ctx, sensitive: sensitive === true, deadlineAt, tokensPorProvedor, ...perfil })
+        ? ai.isolatedChat({ prompt, system: systemFor(sensitive === true), ctx, sensitive: sensitive === true, deadlineAt, tokensPorProvedor, continuar: true, ...perfil })
         : ai.chat({ prompt, system: systemFor(sensitive === true), history: [], ctx, memoryBlock: '', sensitive: sensitive === true, deadlineAt, tokensPorProvedor, ...perfil });
       return stripThinking(String((await call) ?? ''));
     };
