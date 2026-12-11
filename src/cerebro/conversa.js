@@ -69,6 +69,7 @@ import { TEXTO_PRIVADA_REENVIAR } from './pesquisaRetomada.js';
 import { localPrivadaLigada } from '../core/ai/localPrivada.js';
 // Google (etapa 15, somente leitura, desligado): a pré-rota por código só do dono (agenda, tarefas e e-mails travado). Sem YUI_GOOGLE devolve null e nada muda.
 import { preRotaGoogle, lerGooglePorPedido } from '../integrations/google/index.js';
+import { preRotaDoCanal } from '../integrations/youtube/index.js';
 // Etapa 11: o clima como ferramenta própria e a pesquisa por intenção.
 import { createClimaService, climaConfig, detectarPedidoDeClima, interpretarContinuacaoDeClima, interpretarRespostaDeCidade, montarPromptDeClima, textoDeFalhaDoClima } from '../core/tools/clima.js';
 import { avaliarPesquisaPorIntencao } from './intencaoBusca.js';
@@ -268,6 +269,8 @@ export function createChatBrain(deps = {}) {
   const escolherPerfil = deps.selecionarPerfil ?? ((t) => selecionarPerfil(t, { env }));
   // A pré-rota do Google (etapa 15): injetável para teste. Sem YUI_GOOGLE devolve null.
   const rotearGoogle = deps.google ?? ((a) => preRotaGoogle({ ...a, env }));
+  // O canal do YouTube do dono (YUI_CANAL_YOUTUBE, padrão desligado): devolve o mesmo formato da pré-rota do Google; injetável para teste.
+  const rotearCanal = deps.canalYoutube ?? ((a) => preRotaDoCanal({ ...a, env }));
   // O observador da Fase B (injetável para teste). Com YUI_INTERPRETADOR off (padrão) `iniciar` devolve null na hora: nada roda.
   const observador = deps.observador ?? criarObservador({ env });
   // O laço da DM do dono (YUI_LACO_DM, padrão off: nem é criado). Executa o pedido, confere o resultado e só então responde.
@@ -809,9 +812,16 @@ export function createChatBrain(deps = {}) {
       if (leituraGoogle || climaDoInterpretador) { obs?.acao('executou-leitura'); obs?.marcar('interpretador'); }
     }
     const googlePendente = leituraGoogle ? null : rotearGoogle({ ctx, call: chamadaDoGoogle, texto: f.ownText || o.searchPrompt || '', prompt });
-    const google = leituraGoogle ?? (googlePendente ? await googlePendente : null); // desligado: null na hora, sem esperar nada
+    let google = leituraGoogle ?? (googlePendente ? await googlePendente : null); // desligado: null na hora, sem esperar nada
     portao('google');
     if ((google?.resposta || google?.prompt) && !leituraGoogle) obs?.marcar('google');
+    // O canal do YouTube do dono: os números, os comentários e a análise seguem o mesmo caminho dos dados do Google (dado de fora: sem ferramentas e fora do contexto por horas).
+    const canalPendente = google ? null : rotearCanal({ ctx, call, texto: f.ownText || o.searchPrompt || '', prompt });
+    if (canalPendente) {
+      google = await canalPendente;
+      portao('canal');
+      if (google) obs?.marcar('canal');
+    }
     if (google?.resposta) {
       marcarPesquisado(f.turnId);
       return { text: google.resposta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };

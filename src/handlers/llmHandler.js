@@ -6,6 +6,7 @@ import { forgetUserContext } from '../core/context/contextStore.js';
 import { registrarNoHistorico, neutralizarParaHistorico, apagarDoHistorico } from '../core/historico.js';
 import { continuidadeLigada, rotearContinuidade, descartarContinuidade } from '../core/continuidade.js';
 import { aprendizadoLigado, rotearAprendizado, descartarAprendizado } from '../core/memory/aprendizado.js';
+import { canalLigado, classificarPedidoDoCanal } from '../integrations/youtube/index.js';
 import { detectMemoryIntent, runMemoryIntent, hasForgetAllPending, clearForgetAllPending, detectSummaryRequest, takeSummaryQuota, pickMessagesToSummarize, detectGtaIntent, detectRadioIntent } from './chatIntents.js';
 import { runGtaIntent, buildGtaModelPrompt } from './gtaChat.js';
 import { buscarConhecimento, tirarCodigos } from '../utils/knowledgeBase.js';
@@ -3034,7 +3035,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 }
             }
             const sumReq = detectSummaryRequest(ownQuestion, intentCtx);
-            if (sumReq.explicit && interaction?.channel?.messages?.fetch) {
+            // "me dá um resumo do meu canal" na conversa privada do dono é do canal do YouTube (o cérebro responde), não o resumo do chat
+            const doCanalDoDono = sumReq.explicit && canalLigado() && coreCtx.role === 'OWNER' && coreCtx.memoryScope === 'personal' && classificarPedidoDoCanal(ownQuestion) !== null;
+            if (sumReq.explicit && !doCanalDoDono && interaction?.channel?.messages?.fetch) {
                 const quota = takeSummaryQuota(userId, { isOwner: isOwnerId(userId) });
                 if (!quota.ok) {
                     await unifiedReply(`Calma, só faço um resumo por minuto. Tenta de novo em ${Math.ceil(quota.retryAfterMs / 1000)} s.`);

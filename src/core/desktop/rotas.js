@@ -52,6 +52,7 @@ import {
 } from './midia.js';
 import { letraParaOChat, letraParaOComentario } from './letraDoOuvindo.js';
 import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDoMarkdown } from '../letras/servico.js';
+import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
@@ -236,6 +237,8 @@ function carregarDeps(deps = {}) {
     letras: deps.letras ?? null,
     // o pedido de letra por código ("letra de X", letras/servico.js): o cliente do Genius (null = o do processo; só age com o GENIUS_ACCESS_TOKEN); os testes passam um falso
     genius: deps.genius ?? null,
+    // o canal do YouTube do dono no chat (integrations/youtube): null = o do processo, só com YUI_CANAL_YOUTUBE=ativo; os testes passam um falso
+    canal: deps.canal ?? null,
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -634,6 +637,13 @@ async function conversar(ctx, req, res, d) {
         auditarPedidoDeLetra(ctx, { resultado: letra.tipo, canal: 'desktop', chars: letra.chars, via: letra.via });
         return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasDoMarkdown(letra.texto), conversaId, sessao, agente, via: 'letra' });
       }
+    }
+    // o canal do YouTube do dono (11/12/2026), como na DM e no chat do celular: "como tá meu canal?" sai dos números lidos por código, sem IA. A análise
+    // escrita pela IA fica na DM. Só o dono (a porta confere), nunca com imagem nem na retomada; um defeito aqui segue para a IA.
+    if (!retomada && !urlsDeImagem.length) {
+      const porta = d.canal ?? (canalLigado(d.env) ? portaDoCanal(d.env) : null);
+      const doCanal = porta ? await Promise.resolve().then(() => porta.rotearNoApp({ ctx, texto: fala })).catch(() => null) : null;
+      if (typeof doCanal === 'string' && doCanal) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: doCanal, conversaId, sessao, agente, via: 'canal' });
     }
   }
   // A fala efetiva (texto + descrição das imagens) vai ao modelo e ao histórico; `falaDoUsuario` é só o que a pessoa escreveu (memória, letra, perfil e pré-rotas olham esta).

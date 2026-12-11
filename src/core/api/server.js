@@ -412,6 +412,7 @@ export function createApiServer({
     // Lacunas do painel, entrega B (só leitura, só o dono; fora do routeGuard como as outras leituras): live do YouTube, autorização do Google, planos e avisos.
     if (m === 'GET' && p === '/v1/admin/live') return admin.live(ctx);
     if (m === 'GET' && p === '/v1/admin/google') return admin.google(ctx);
+    if (m === 'GET' && p === '/v1/admin/canal') return admin.canal(ctx); // o canal do YouTube do dono (YUI_CANAL_YOUTUBE)
     if (m === 'GET' && p === '/v1/admin/planos') return admin.planos(ctx);
     // Fase E (YUI_TAREFAS): a lista dos objetivos e tarefas persistentes (só leitura) e pausar/retomar/cancelar (no routeGuard, como decidir um plano).
     if (m === 'GET' && p === '/v1/admin/tarefas') return admin.tarefas(ctx);

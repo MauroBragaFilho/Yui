@@ -4,6 +4,7 @@
  *   - as pendências (itens ainda abertos nas listas pessoais),
  *   - a saúde da Yui (memória, disco, erros, atualizador, backup, religadas do watchdog).
  * Só lê o que já existe; com YUI_GOOGLE=true e conectado, o relatório por DM ganha a seção "Agenda e tarefas de hoje" (Google, somente leitura; nunca e-mail).
+ * Com YUI_CANAL_YOUTUBE=ativo, o relatório por DM ganha também a seção "Seu canal no YouTube" (só leitura).
  * Também sai sob pedido ("resumo do dia", "o que tenho pra hoje?"): na conversa privada do dono leva a agenda do Google; num canal, nunca.
  *
  * YUI_MORNING_REPORT=false desliga (volta ao relatório de saúde sozinho); YUI_MORNING_REPORT_HOUR muda a hora (0 a 23, no fuso do dono).
@@ -38,7 +39,7 @@ const clock = (d, fuso) => { const p = partesNoFuso(d, fuso); return `${pad(p.ho
  * Texto do relatório. Tudo entra por parâmetro (puro):
  *  reminders: [{ id, text, at, repeat }]    lists: [{ name, open, items?: string[] }]    healthLines: string[]    healthIssues: string[]
  */
-export function buildMorningReport({ now = new Date(), reminders = [], lists = [], healthLines = [], healthIssues = [], googleLines = [] } = {}) {
+export function buildMorningReport({ now = new Date(), reminders = [], lists = [], healthLines = [], healthIssues = [], googleLines = [], canalLines = [] } = {}) {
   const fuso = fusoDoDono();
   const hoje = partesNoFuso(now, fuso);
   const amanha = somarDias(hoje, 1);
@@ -60,6 +61,7 @@ export function buildMorningReport({ now = new Date(), reminders = [], lists = [
 
   // Agenda e tarefas do Google (etapa 15, só com YUI_GOOGLE=true e conectado): sem as linhas o relatório é idêntico ao de sempre.
   if (googleLines.length) out.push('', '**📅 Agenda e tarefas de hoje**', ...googleLines);
+  if (canalLines.length) out.push('', '**📺 Seu canal no YouTube**', ...canalLines);
 
   const open = lists.filter((l) => l.open > 0);
   if (open.length) {
@@ -80,7 +82,7 @@ export function buildMorningReport({ now = new Date(), reminders = [], lists = [
 }
 
 /** Junta os dados reais (lembretes, listas do dono, saúde) e monta o texto. Tudo injetável para teste. */
-export async function composeMorningReport({ now = new Date(), reminderStore, listStore = null, ownerId = null, health = null, google = null } = {}) {
+export async function composeMorningReport({ now = new Date(), reminderStore, listStore = null, ownerId = null, health = null, google = null, canal = null } = {}) {
   const reminders = reminderStore ? reminderStore.list().filter((r) => !r.userId) : []; // só os do dono (os de outras pessoas vão por DM para elas)
   let lists = [];
   if (listStore && ownerId) {
@@ -106,7 +108,12 @@ export async function composeMorningReport({ now = new Date(), reminderStore, li
   if (typeof google === 'function') {
     try { const got = await google(now); googleLines = Array.isArray(got) ? got : []; } catch { googleLines = []; }
   }
-  return buildMorningReport({ now, reminders, lists, healthLines, healthIssues, googleLines });
+  // `canal`: as linhas do canal do YouTube do dono (só por DM; null = desligado). Falha = sem a seção.
+  let canalLines = [];
+  if (typeof canal === 'function') {
+    try { const got = await canal(); canalLines = Array.isArray(got) ? got : []; } catch { canalLines = []; }
+  }
+  return buildMorningReport({ now, reminders, lists, healthLines, healthIssues, googleLines, canalLines });
 }
 
 // ── Uma vez por dia, também depois de uma queda ──

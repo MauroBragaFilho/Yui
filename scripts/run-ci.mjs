@@ -205,6 +205,7 @@ export const SUITES = [
   'test:google',
   'test:googlecontinuacao',
   'test:googleautorizar',
+  'test:meucanal',
   'test:googleescrita',
   // Etapa 17 (itens 6 e 7, só PREPARO, tudo desligado por chave e sem efeito): o contrato único canal <-> cérebro (pedido e resposta estritos, papel nunca vindo do pedido, tamanho e estilo por canal), o
   // adaptador de YouTube Live contra um servidor FALSO em loopback (estados, quando falar, cota, 200 caracteres, o chat nunca manda), as tarefas do Yui Dev (máquina de estados, branch isolada, push só da branch,
