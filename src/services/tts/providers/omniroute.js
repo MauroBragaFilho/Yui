@@ -122,9 +122,15 @@ export function prepareOmnirouteText(raw, { maxChars = MAX_TEXT_CHARS, keepMarks
   return { text: t.slice(0, end).trim(), cut: true, tooLong: false };
 }
 
-/** O corpo `input` da chamada: a instrução de estilo (se houver), dois-pontos e o texto. */
+/** Uma etiqueta de tom do Gemini, sozinha: "[cheerfully]". Muda a entonação e não é lida, ao contrário da frase ("Say cheerfully"). */
+const TONE_TAG_RE = /^\[[^[\]]{1,60}\]$/;
+/** Frase curta demais para a etiqueta: em "Pronto!" o Gemini LIA a etiqueta em voz alta (medido em 10/12/2026), então o texto vai puro. */
+export const MIN_CHARS_FOR_TONE_TAG = 15;
+
+/** O corpo `input` da chamada: a instrução de estilo (se houver), dois-pontos e o texto. Etiqueta de tom não vai em frase curta. */
 export function composeInput(style, text) {
   const s = String(style ?? '').replace(/[\s:]+$/, '');
+  if (TONE_TAG_RE.test(s) && String(text ?? '').length < MIN_CHARS_FOR_TONE_TAG) return text;
   return s ? `${s}: ${text}` : text;
 }
 
