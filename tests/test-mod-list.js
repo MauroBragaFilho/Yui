@@ -1066,6 +1066,7 @@ console.log('10. Entradas REAIS: menção e DM na fila do llmHandler, /yui e +yu
 const realWriteFileSync = fs.writeFileSync;
 const realAppendFile = fs.appendFile;
 const appended = [];
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guardedWrite(file, ...rest) {
   if (/[\\/]data[\\/](server_tools|bans|currency_cache|channel_settings|server_prompts|server_settings)\.json$/.test(String(file))) return undefined;
   return realWriteFileSync.call(this, file, ...rest);

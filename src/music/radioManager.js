@@ -107,6 +107,62 @@ async function startRadioInChannel(voiceChannel, textChannel, client, { esperaSe
     return startRadioIn(voiceChannel, textChannel, client, { requestedBy: 'painel', esperaSemNinguemMs });
 }
 
+// Queda de conexão: mudança de canal/região ou soluço de rede reconecta sozinha em segundos (o @discordjs/voice volta para
+// Signalling/Connecting). Só encerra o rádio se a reconexão não vier. Uma espera por vez por servidor.
+const radioReconnecting = new Set();
+const RADIO_RECONNECT_START_MS = 5000;
+const RADIO_RECONNECT_READY_MS = 20000;
+
+/**
+ * Trata o evento Disconnected da conexão do rádio. As dependências são injetáveis para teste (`enters`, `deps`).
+ * @returns {Promise<'reconectou'|'encerrou'|'ignorado'>}
+ */
+async function handleRadioDisconnected({ connection, guildId, textChannel, enters = entersState, deps = {} }) {
+    const d = { getSession, stopPlayer, destroySession, cleanupSessionAudioFiles, log: logger, ...deps };
+    try {
+        if (radioReconnecting.has(guildId)) return 'ignorado';
+        const s0 = d.getSession(guildId);
+        if (!s0 || s0._leaving) return 'ignorado';
+        radioReconnecting.add(guildId);
+        try {
+            let voltou = false;
+            try {
+                // Promise.any (e não race): basta UM dos dois estados chegar; a falha por tempo de um não pode abortar o outro.
+                await Promise.any([
+                    enters(connection, VoiceConnectionStatus.Signalling, RADIO_RECONNECT_START_MS),
+                    enters(connection, VoiceConnectionStatus.Connecting, RADIO_RECONNECT_START_MS)
+                ]);
+                await enters(connection, VoiceConnectionStatus.Ready, RADIO_RECONNECT_READY_MS);
+                voltou = true;
+            } catch (_) { /* sem reconexão: segue para o encerramento */ }
+
+            const s = d.getSession(guildId);
+            if (!s || s._leaving) return 'ignorado'; // a saída normal (ou outro caminho) já cuida
+            if (voltou) {
+                d.log.info(`[Radio] Conexão de voz voltou sozinha (servidor ${guildId}); o rádio segue.`);
+                return 'reconectou';
+            }
+            d.log.info(`[Radio] Desconectada do canal de voz (servidor ${guildId}) e sem reconexão; encerrando a sessão do rádio.`);
+            d.stopPlayer(guildId);
+            if (s.embedMessageId && textChannel) {
+                try {
+                    const embedMsg = await textChannel.messages.fetch(s.embedMessageId);
+                    await embedMsg?.delete?.().catch(() => {});
+                } catch (_) {}
+            }
+            d.cleanupSessionAudioFiles(s);
+            d.destroySession(guildId);
+            try { connection.destroy(); } catch (_) {}
+            return 'encerrou';
+        } finally {
+            radioReconnecting.delete(guildId);
+        }
+    } catch (err) {
+        try { d.log.warn(`[Radio] Falha ao tratar a desconexão (servidor ${guildId}): ${errMsg(err)}`); } catch (_) {}
+        return 'ignorado';
+    }
+}
+
 async function startRadioIn(voiceChannel, textChannel, client, { requestedBy = null, esperaSemNinguemMs = 0 } = {}) {
     const guildId = voiceChannel.guild.id;
 
@@ -173,6 +229,8 @@ async function startRadioIn(voiceChannel, textChannel, client, { requestedBy = n
         return { success: false, error: '❌ Não foi possível conectar ao canal de voz (tempo limite esgotado ou desconectado).' };
     }
 
+    // Daqui até o fim, qualquer falha (import, embed no canal, escuta) deixava a conexão de voz aberta sem sessão: agora encerra tudo.
+    try {
     const { isToolDisabled } = await import('../handlers/llmHandler.js');
     const session = createSession(guildId, voiceChannel.id, textChannel.id);
     // A Yui nunca fala por cima da música: se havia resposta falada em curso na call de IA, ela para agora (e com a
@@ -185,25 +243,9 @@ async function startRadioIn(voiceChannel, textChannel, client, { requestedBy = n
     const msg = await textChannel.send({ embeds, components });
     updateSession(guildId, { embedMessageId: msg.id });
 
-    connection.on(VoiceConnectionStatus.Disconnected, async () => {
-        // Handler async: qualquer exceção aqui viraria Unhandled Rejection, então fica tudo em try/catch.
-        try {
-            const s = getSession(guildId);
-            if (s && !s._leaving) {
-                logger.info(`[Radio] Desconectada do canal de voz (servidor ${guildId}); encerrando a sessão do rádio.`);
-                stopPlayer(guildId);
-                if (s.embedMessageId && textChannel) {
-                    try {
-                        const embedMsg = await textChannel.messages.fetch(s.embedMessageId);
-                        await embedMsg?.delete?.().catch(() => {});
-                    } catch (_) {}
-                }
-                cleanupSessionAudioFiles(s);
-                destroySession(guildId);
-            }
-        } catch (err) {
-            logger.warn(`[Radio] Falha ao encerrar a sessão após desconexão (servidor ${guildId}): ${errMsg(err)}`);
-        }
+    connection.on(VoiceConnectionStatus.Disconnected, () => {
+        // Nunca lança (a função trata tudo): uma exceção aqui viraria Unhandled Rejection.
+        handleRadioDisconnected({ connection, guildId, textChannel }).catch(() => {});
     });
 
     setupRadioVoiceReceiver(connection, guildId, textChannel, client, voiceChannel);
@@ -215,6 +257,13 @@ async function startRadioIn(voiceChannel, textChannel, client, { requestedBy = n
     monitorEmptyChannel(guildId, voiceChannel, textChannel, emptyGraceUntil);
 
     return { success: true };
+    } catch (err) {
+        logger.warn(`[Radio] Falha ao montar o Modo Rádio (servidor ${guildId}); encerrando a conexão de voz: ${errMsg(err)}`);
+        try { stopPlayer(guildId); } catch (_) {}
+        try { destroySession(guildId); } catch (_) {}
+        try { connection.destroy(); } catch (_) {}
+        return { success: false, error: '❌ Não consegui ligar o Modo Rádio agora. Tente de novo em instantes.' };
+    }
 }
 
 // Ouvinte de fala por receiver: evita empilhar ouvintes 'start' se o receiver for configurado de novo.
@@ -776,7 +825,7 @@ const CHAT_KIND_TO_INTENT = { pause: 'PAUSE', resume: 'RESUME', stop: 'STOP', ne
  * (via startRadioMode, o mesmo caminho do comando); os outros pedidos seguem para a conversa normal (handled:false).
  * Nunca lança. Devolve { handled, text }.
  */
-async function runRadioChatIntent({ kind, query, member, textChannel, client }) {
+async function runRadioChatIntent({ kind, query, member, textChannel, client, fraco = false, musica = false }) {
     try {
         const guildId = member?.guild?.id || null;
         const userId = member?.id || null;
@@ -784,6 +833,10 @@ async function runRadioChatIntent({ kind, query, member, textChannel, client }) 
         const voiceId = member.voice?.channelId || null;
         let session = getSession(guildId);
         if (!session && kind !== 'play') return { handled: false, text: '' };
+        // Pedido fraco ("bota X" sem palavra de música): só vale com o rádio já ligada e a pessoa na call dela; senão é conversa.
+        if (fraco && kind === 'play' && (!session || !voiceId || session.voiceChannelId !== voiceId)) return { handled: false, text: '' };
+        // Controle de quem está fora da call do rádio: só responde "precisa estar no canal" se a frase fala de música/rádio/call.
+        if (kind !== 'play' && !musica && (!voiceId || (session && session.voiceChannelId !== voiceId))) return { handled: false, text: '' };
         if (!voiceId) {
             return { handled: true, text: kind === 'play' ? 'Entra num canal de voz primeiro que eu ligo o rádio e toco pra você.' : 'Você precisa estar no canal de voz do rádio para controlar a música.' };
         }
@@ -819,7 +872,7 @@ export { startRadioMode, leaveRadioCall, setupRadioVoiceReceiver, radioAmbiguous
 // Painel (lacunas do painel, item 10; src/core/api/radioAdmin.js): iniciar num canal escolhido, pôr na fila, pular e buscar, com as mesmas regras acima.
 export { startRadioInChannel, enqueueRadioResult, skipRadioTrack, resolveRadioInput };
 // Só para os testes (M3): os caminhos que enviam texto com eco de título/busca ao canal e a regra de menção deles.
-export { processDirectRadioVoiceCommand, processRadioVoiceCommand, radioAllowedMentions };
+export { processDirectRadioVoiceCommand, processRadioVoiceCommand, radioAllowedMentions, handleRadioDisconnected };
 
 export default {
     startRadioMode,

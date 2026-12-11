@@ -51,6 +51,7 @@ import { executeGameCommand } from '../handlers/gameHandler.js';
 import { handleSauceCommand } from '../handlers/sauceHandler.js';
 import { getSteamGameInfo } from '../handlers/steamHandler.js';
 import { convertCurrency } from '../handlers/currencyHandler.js';
+import { registrarDonoDoVideo, checarDonoDoVideo, esquecerDonoDoVideo } from '../utils/videoCompressao.js';
 // Etapa 7: o comentário curto embaixo do embed (/steam_jogo e /converter_moeda). Sem o cérebro separado, o generateResponse de sempre (o mesmo
 // pedido, de core/ai/promptComentario.js); com ele, o chat.comentario do cérebro (discord/comentarioCerebro.js).
 import { comentarioDaYui } from '../discord/comentarioCerebro.js';
@@ -274,6 +275,9 @@ export async function runBaixarVideo(interaction, deps = {}) {
             });
         } else {
             storedFileId = storeVideoForCompression(videoData.filePath);
+            const dadosDoVideo = videoData;
+            // Só quem pediu o vídeo usa o botão, e ele vale por 15 minutos (em memória); passado o prazo o arquivo é apagado.
+            registrarDonoDoVideo(storedFileId, userId, { aoExpirar: (id) => { removePendingVideo(id); cleanupDownload(dadosDoVideo); } });
             const sizeLabel = formatMB(videoData.fileSize);
             // O teto usado tem folga (10 MB vira 9,5 MB): se tamanho e limite arredondam para o mesmo número, mostra o teto real.
             const limitLabel = sizeLabel === formatUploadLimit(attachmentLimit) ? formatMB(attachmentLimit) : formatUploadLimit(attachmentLimit);
@@ -282,7 +286,7 @@ export async function runBaixarVideo(interaction, deps = {}) {
             const compressEmbed = new EmbedBuilder()
                 .setColor(0xF39C12)
                 .setTitle('📦 Vídeo Grande Demais')
-                .setDescription(`O vídeo \`${videoTitle}\` tem **${sizeLabel}**, mas o limite deste servidor é **${limitLabel}**.\n\nClique no botão abaixo para tentar comprimir o vídeo automaticamente.\n\n⏰ *O arquivo ficará disponível por 6 horas.*`)
+                .setDescription(`O vídeo \`${videoTitle}\` tem **${sizeLabel}**, mas o limite deste servidor é **${limitLabel}**.\n\nClique no botão abaixo para tentar comprimir o vídeo automaticamente.\n\n⏰ *O botão vale por 15 minutos, só para quem pediu o vídeo.*`)
                 .setFooter({ text: 'Yui Media • by oBraga' })
                 .setTimestamp();
             const row = new ActionRowBuilder().addComponents(
@@ -294,6 +298,7 @@ export async function runBaixarVideo(interaction, deps = {}) {
         // O botão de compressão nunca chegou a aparecer: solta o arquivo guardado (a limpeza geral roda no finally).
         if (storedFileId) {
             removePendingVideo(storedFileId);
+            esquecerDonoDoVideo(storedFileId);
             storedFileId = null;
         }
         logDownloadFailure('BaixarVideo', error);
@@ -340,9 +345,19 @@ export async function runCompressVideo(interaction, deps = {}) {
     const runCompression = deps.enqueueCompression || enqueueCompression;
     const fileId = String(interaction.customId || '').replace('compress_video_', '');
     const pending = getPendingVideo(fileId);
-    if (!pending) {
-        return interaction.reply({ content: '⏰ Este vídeo já expirou (limite de 6 horas). Faça o download novamente.', ephemeral: true });
+    const dono = checarDonoDoVideo(fileId, interaction.user?.id);
+    if (pending && dono === 'outro') {
+        return interaction.reply({ content: '❌ Só quem pediu o vídeo pode usar este botão.', ephemeral: true });
     }
+    if (pending && dono === 'expirado') {
+        removePendingVideo(fileId);
+        esquecerDonoDoVideo(fileId);
+    }
+    if (!pending || dono === 'expirado') {
+        return interaction.reply({ content: '⏰ Este vídeo já expirou (limite de 15 minutos). Faça o download novamente.', ephemeral: true });
+    }
+    // Clique aceito: renova o prazo (do mesmo dono) para o arquivo não ser apagado no meio da compressão.
+    if (dono === 'ok') registrarDonoDoVideo(fileId, interaction.user?.id, { aoExpirar: removePendingVideo });
     // Mesmo limite do /baixar_video: o do servidor do botão (10 MB no servidor comum), já com a folga de segurança.
     const attachmentLimit = getUploadLimitBytes(interaction.guild);
     const isQueue = isCompressionActive();
@@ -369,6 +384,7 @@ export async function runCompressVideo(interaction, deps = {}) {
         logCompressionAction({ user: interaction.user, guild: interaction.guild }, 'Sucesso', `Tamanho: ${sizeMB} MB`);
         try { if (fs.existsSync(result.filePath)) fs.unlinkSync(result.filePath); } catch (e) {}
         removePendingVideo(fileId);
+        esquecerDonoDoVideo(fileId);
     } catch (compressError) {
         // O arquivo comprimido que não chegou a ser enviado (envio recusado) não fica para trás.
         if (result && result.filePath) {

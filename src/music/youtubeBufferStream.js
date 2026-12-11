@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import config from '../config.js';
 import { getYtdlpPath, getFfmpegPath } from '../utils/binaries.js';
+import { killProcessTree } from '../utils/mediaUrls.js';
 
 const SAMPLE_RATE = 48000;
 const CHANNELS = 2;
@@ -24,6 +25,9 @@ class YouTubeBufferStream extends Readable {
         this.isFinishedDownloading = false;
         this.isBuffering = false;
         this.destroyedStream = false;
+        // Dublês de teste (processo filho falso); em produção valem o spawn real e a derrubada da árvore de processos.
+        this._spawn = options.spawnImpl || spawn;
+        this._killTree = options.killTreeImpl || killProcessTree;
 
         this.minInitialBytes = (options.minBufferSec || DEFAULT_MIN_INITIAL_SEC) * BYTES_PER_SECOND;
         this.maxBufferBytes = (options.maxBufferSec || DEFAULT_MAX_BUFFER_SEC) * BYTES_PER_SECOND;
@@ -33,6 +37,8 @@ class YouTubeBufferStream extends Readable {
             this._resolveReady = resolve;
             this._rejectReady = reject;
         });
+        // Se ninguém espera a prontidão (waitUntilReady) e o stream morre, a rejeição não pode virar erro não tratado.
+        this.readyPromise.catch(() => {});
 
         this._startProcess();
     }
@@ -67,8 +73,8 @@ class YouTubeBufferStream extends Readable {
         const ytdlpBin = getYtdlpPath();
         const ffmpegBin = getFfmpegPath();
 
-        this.ytdlpProcess = spawn(ytdlpBin, ytdlpArgs);
-        this.ffmpegProcess = spawn(ffmpegBin, ffmpegArgs);
+        this.ytdlpProcess = this._spawn(ytdlpBin, ytdlpArgs);
+        this.ffmpegProcess = this._spawn(ffmpegBin, ffmpegArgs);
 
         this.ytdlpProcess.stdout.pipe(this.ffmpegProcess.stdin);
 
@@ -146,7 +152,7 @@ class YouTubeBufferStream extends Readable {
     }
 
     _destroy(err, callback) {
-        if (this.destroyedStream) return;
+        if (this.destroyedStream) { if (callback) callback(err); return; }
         this.destroyedStream = true;
         this.bufferQueue = [];
         this.bufferedBytes = 0;
@@ -155,11 +161,21 @@ class YouTubeBufferStream extends Readable {
             this.push(null);
         } catch (_) {}
 
+        // Quem espera a faixa ficar pronta não pode ficar pendurado (nem receber "pronto" de um stream morto).
+        if (this._rejectReady) {
+            const reject = this._rejectReady;
+            this._rejectReady = null;
+            this._resolveReady = null;
+            reject(err || new Error('Stream do YouTube encerrado antes de ficar pronto'));
+        }
+
+        // No Windows o yt-dlp.exe abre um processo filho: matar só o pai deixa o filho órfão. killProcessTree (mediaUrls.js)
+        // derruba a árvore, mas só enquanto o filho ainda está vivo (o PID de um processo que já saiu pode ser de outro programa).
         if (this.ytdlpProcess) {
-            try { this.ytdlpProcess.kill('SIGKILL'); } catch (_) {}
+            try { this._killTree(this.ytdlpProcess); } catch (_) {}
         }
         if (this.ffmpegProcess) {
-            try { this.ffmpegProcess.kill('SIGKILL'); } catch (_) {}
+            try { this._killTree(this.ffmpegProcess); } catch (_) {}
         }
 
         if (callback) callback(err);

@@ -662,6 +662,40 @@ await test('downloadFromYoutubeFallback: execFile com array, cwd e saída dentro
   assert.equal(call.options.windowsHide, true);
   assert.ok(call.options.timeout > 0);
 });
+await test('downloadFromYoutubeFallback: prazo estourado derruba a ÁRVORE do yt-dlp (killProcessTree via runTool), rejeita com "tempo esgotado" e remove a subpasta', async () => {
+  const baseDir = newDir('ytbase');
+  const filho = { pid: 777, exitCode: null, signalCode: null };
+  const mortos = [];
+  // execFile falso que NUNCA responde (o yt-dlp.exe travado): só o killImpl do runTool o encerra.
+  const trava = (file, args, options, cb) => { filho.cb = cb; return filho; };
+  const killImpl = (child) => { mortos.push(child); child.exitCode = null; child.cb(Object.assign(new Error('timeout'), { killed: true, signal: 'SIGTERM' }), '', ''); };
+  await assert.rejects(
+    handler.downloadFromYoutubeFallback(track, { execFileImpl: trava, killImpl, timeoutMs: 120, baseDir, cookiesPath: '', ffmpegPath: '', extraFlags: [] }),
+    /yt-dlp sem resultado: tempo esgotado/
+  );
+  assert.deepEqual(mortos, [filho], 'a árvore do filho foi derrubada antes do prazo do Node');
+  assert.equal(listDir(baseDir).length, 0, 'a pasta do pedido não ficou como lixo');
+});
+await test('downloadFromYoutubeFallback: prazo estourado com a RAIZ já encerrada (neto segura o pipe): não prende o pedido e não mata PID que pode ser de outro', async () => {
+  const baseDir = newDir('ytbase');
+  const filho = { pid: 888, exitCode: 0, signalCode: null };
+  let killTaskkill = 0;
+  const trava = (file, args, options, cb) => filho; // callback nunca chega
+  const killImpl = (child) => { killTaskkill += 1; /* o killProcessTree padrão não age sobre filho que já saiu */ };
+  const t0 = Date.now();
+  await assert.rejects(
+    handler.downloadFromYoutubeFallback(track, { execFileImpl: trava, killImpl, timeoutMs: 120, baseDir, cookiesPath: '', ffmpegPath: '', extraFlags: [] }),
+    /yt-dlp sem resultado: tempo esgotado/
+  );
+  assert.ok(Date.now() - t0 < 3000, 'resolveu no prazo, sem esperar o neto');
+  assert.equal(killTaskkill, 1);
+  assert.equal(listDir(baseDir).length, 0);
+});
+await test('escolha de música pendente (Deezer) expira em 15 minutos', async () => {
+  const src = fs.readFileSync(path.join(root, 'src/handlers/deezerMusicHandler.js'), 'utf8');
+  assert.match(src, /MUSIC_SESSION_TTL_MS = 15 \* 60 \* 1000/);
+  assert.match(src, /sweepExpiredMusicSessions\(\);\s*const session = musicSessions\.get\(userId\)/);
+});
 await test('downloadFromYoutubeFallback: sem arquivo => rejeita e remove a subpasta', async () => {
   const baseDir = newDir('ytbase');
   const fake = fakeExecFile(() => ({ error: exitError(1) }));

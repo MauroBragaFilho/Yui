@@ -110,6 +110,7 @@ dns.lookup = (host, opts, cb) => { const e = new Error('ENOTFOUND (teste)'); e.c
 const realWriteFileSync = fs.writeFileSync;
 const realAppendFile = fs.appendFile;
 const appended = []; // o que seria gravado no historico.txt
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guardedWrite(file, ...rest) {
   if (/[\\/]data[\\/](server_tools|bans|currency_cache|channel_settings|server_prompts|server_settings)\.json$/.test(String(file))) return undefined;
   return realWriteFileSync.call(this, file, ...rest);
@@ -464,7 +465,7 @@ for (const written of ['default_api.search_web({"query": "preço do ps5 hoje"})'
     const { it } = await ask({ text: 'pesquise o preço do ps5 hoje', script: (n, body) => (isSynthBody(body) ? SYNTH_ANSWER : written) });
     const out = finalText(it);
     assert.ok(isResearchAnswer(out), out);
-    assert.ok(!/Limites de Processamento/.test(out));
+    assert.ok(!/Limites de Processamento|nenhuma das IAs que eu uso/.test(out));
     assert.equal(searches(), 1);
   });
 }

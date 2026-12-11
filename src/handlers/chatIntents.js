@@ -305,11 +305,34 @@ export function detectGtaIntent(text, ctx = {}) {
 // Permite ligar, pausar, passar música, ver o que está tocando e parar a rádio diretamente pelo chat.
 const RADIO_KEYWORD_RE = /\b(?:radio|musica|som|playlist|toca|tocar|pausa|pausar|pula|skip|proxima musica)\b/i;
 
+// Palavra que mostra que a frase é sobre música/rádio/call (a conversa comum não tem). Texto já sem acento.
+const RADIO_MUSIC_WORD_RE = /\b(?:musica|musicas|som|radio|playlist|faixa|album|cancao|lofi)\b/i;
+const RADIO_CALL_WORD_RE = /\b(?:call|canal de voz)\b/i;
+// "toca aqui", "toca o barco": expressões, não pedido de música (o que vem depois do verbo).
+const RADIO_IDIOM_RE = /^(?:(?:aqui|ai|ali|la|o barco|a vida|pra frente|para frente|em frente|a campainha|o bonde|o terror|o pau)(?:\s+(?:ai|ali|ja|agora|ne|ok|mesmo))?|n[eo]ss[ea]\s+(?:assunto|tema|ponto|topico)|n[eo]ste\s+(?:assunto|tema|ponto))$/i;
+// Pedido "fraco" (bota/coloca/solta sem palavra de música): "bota fé", "coloca no grupo" são conversa.
+const RADIO_WEAK_BAD_START_RE = /^(?:no|na|nos|nas|em|pra|para|a|o|os|as|um|uma|isso|isto|aquilo|ele|ela|eles|elas|ai|aqui|la|fe|mais|menos|ele|tudo|de|do|da|que|com|por)\b/i;
+const RADIO_COURTESY_RE = /^(?:pode|poderia|podia|agora|entao|ai|vai|bora|vamos|ok|ei|oi|ola|mano|cara|e ai|me|voce pode|vc pode)(?=[\s,.!?:;-]|$)[\s,.!?:;-]*/i;
+
+function radioStripCourtesy(folded) {
+    let t = folded.trim();
+    for (let i = 0; i < 6; i++) {
+        const next = t.replace(RADIO_COURTESY_RE, '');
+        if (next === t) break;
+        t = next;
+    }
+    return t.trim();
+}
+
 /**
  * Detecta intenção de controle de rádio por conversa.
+ * - "toca/tocar/reproduz X" é tocar (menos expressões como "toca aqui").
+ * - "bota/coloca/solta X" só é tocar com palavra de música; sem ela devolve play com `fraco: true` (quem decide é o runRadioChatIntent).
+ * - pausar/retomar só em frase curta que COMEÇA pelo controle, ou com palavra de música na frase.
+ * `musica` diz se a frase tem palavra de música/rádio/call (controle de quem está fora da call só responde nesse caso).
  * @param {string} text
  * @param {object} ctx
- * @returns {{kind:'none'|'play'|'pause'|'resume'|'stop'|'next'|'info', query?:string, reason:string}}
+ * @returns {{kind:'none'|'play'|'pause'|'resume'|'stop'|'next'|'info', query?:string, fraco?:boolean, musica?:boolean, reason:string}}
  */
 export function detectRadioIntent(text, ctx = {}) {
     const clean = gate(text, { ...ctx, radioMode: false });
@@ -318,27 +341,57 @@ export function detectRadioIntent(text, ctx = {}) {
     const RADIO_NOT_ORDER = /\b(?:nao|nunca|como voce|consegue|sera que|por ?que|da pra|ser capaz|gosto de|lembra que)\b/i;
     if (RADIO_NOT_ORDER.test(folded)) return { kind: 'none', reason: 'pergunta de capacidade ou negacao' };
 
-    if (/\b(?:pausa|pausar|pause|silencio|espera um pouco)\b/i.test(folded)) {
-        return { kind: 'pause', reason: 'pausar radio' };
+    const core = radioStripCourtesy(folded.replace(/[.,!?:;\s]+$/, ''));
+    const words = core.split(/\s+/).filter(Boolean).length;
+    const short = words <= 4;
+    const hasMusic = RADIO_MUSIC_WORD_RE.test(core);
+    const musica = hasMusic || RADIO_CALL_WORD_RE.test(core);
+    const out = (kind, reason, extra = {}) => ({ kind, reason, musica, ...extra });
+
+    // 1) Frase que COMEÇA com verbo de tocar: o resto é o pedido (título), salvo quando o resto é um controle.
+    const startPlay = core.match(/^(toca|tocar|toque|reproduz|reproduzir|reproduza|bota|botar|bote|coloca|colocar|coloque|solta|soltar|solte)\s+(.+)$/i);
+    if (startPlay) {
+        const verb = startPlay[1].toLowerCase();
+        const rest = startPlay[2].trim();
+        if (/^(?:a\s+|o\s+)?proxima(?:\s+(?:musica|faixa))?$/i.test(rest)) return out('next', 'proxima musica');
+        if (/^(?:a\s+|o\s+|essa\s+)?(?:(?:musica|faixa)\s+)?anterior$/i.test(rest)) return out('none', 'musica anterior nao tem atalho por conversa');
+        if (/^(?:o\s+som|a\s+musica|o\s+radio|a\s+radio)$/i.test(rest)) return out('resume', 'retomar radio');
+        if (/^(?:uma imagem|um desenho|foto)\b/i.test(rest)) return out('none', 'pedido de imagem');
+        if (RADIO_IDIOM_RE.test(rest)) return out('none', 'expressao comum, nao e pedido de musica');
+        const query = rest.replace(/^(?:a\s+musica\s+|o\s+som\s+|musica\s+|radio\s+)/i, '').trim();
+        if (query.length < 2 || query.length > 100) return out('none', 'pedido de musica sem nome');
+        const strong = /^(?:toca|tocar|toque|reproduz|reproduzir|reproduza)$/.test(verb) || hasMusic;
+        if (strong) return out('play', 'tocar musica', { query });
+        if (RADIO_WEAK_BAD_START_RE.test(query)) return out('none', 'bota/coloca/solta sem musica e sem nome de faixa');
+        return out('play', 'tocar musica (pedido fraco)', { query, fraco: true });
     }
-    if (/\b(?:despausa|despausar|retoma|retomar|continua|continue)\b/i.test(folded)) {
-        return { kind: 'resume', reason: 'retomar radio' };
+
+    // 2) Controles: frase curta que começa pelo controle, ou frase com palavra de música.
+    if (/^(?:pausa|pausar|pause|silencio)\b/i.test(core) ? short : (hasMusic && /\b(?:pausa|pausar|pause|silencio)\b/i.test(core))) {
+        return out('pause', 'pausar radio');
+    }
+    if ((short && (/^(?:despausa|despausar|retoma|retomar)\b/i.test(core) || /^(?:continua|continue)(?:\s+(?:tocar|tocando|toca))?(?:\s+(?:a\s+)?(?:musica|som|radio))?$/i.test(core) || /^(?:volta|voltar) a tocar$/i.test(core)))
+        || (hasMusic && /\b(?:despausa|despausar|retoma|retomar|continua|continue)\b/i.test(core))) {
+        return out('resume', 'retomar radio');
     }
     if (/\b(?:para o radio|parar o radio|para a radio|desliga o radio|desliga a musica|para a musica|parar a musica|desconecta|sai da call)\b/i.test(folded)) {
-        return { kind: 'stop', reason: 'parar radio' };
+        return out('stop', 'parar radio');
     }
-    if (/\b(?:proxima musica|passa a musica|passa essa musica|passa essa|pula essa|troca de musica|pula musica|skip)\b/i.test(folded)) {
-        return { kind: 'next', reason: 'proxima musica' };
+    if (/\b(?:proxima|pula|pular|passa|passar|troca|trocar)\s+(?:(?:a|essa|esta|de|da|dessa)\s+)?(?:musica|faixa)\b/i.test(core)
+        || /^(?:proxima|skip|pula|pular|passa essa|pula essa)$/i.test(core)) {
+        return out('next', 'proxima musica');
     }
     if (/\b(?:que musica e essa|qual musica ta tocando|o que ta tocando|nome da musica)\b/i.test(folded)) {
-        return { kind: 'info', reason: 'info da musica atual' };
+        return out('info', 'info da musica atual');
     }
-    const playMatch = folded.match(/\b(?:toca|tocar|bota|botar|coloca|colocar|solta|soltar)\s+(?:a\s+musica\s+|o\s+som\s+|musica\s+|radio\s+)?(.{2,100})$/i);
+
+    // 3) "toca/tocar/reproduz X" no meio da frase continua sendo pedido de música (menos expressões).
+    const playMatch = folded.match(/\b(?:toca|tocar|reproduz|reproduzir)\s+(?:a\s+musica\s+|o\s+som\s+|musica\s+|radio\s+)?(.{2,100})$/i);
     if (playMatch && playMatch[1]) {
         const query = playMatch[1].trim();
-        if (!/^(?:uma imagem|um desenho|foto)\b/i.test(query)) {
-            return { kind: 'play', query, reason: 'tocar musica' };
+        if (!/^(?:uma imagem|um desenho|foto)\b/i.test(query) && !RADIO_IDIOM_RE.test(query)) {
+            return out('play', 'tocar musica', { query });
         }
     }
-    return { kind: 'none', reason: 'sem intencao de radio clara' };
+    return out('none', 'sem intencao de radio clara');
 }

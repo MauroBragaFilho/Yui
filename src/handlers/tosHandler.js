@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { gravarJsonSeguro, lerJsonComCopia, guardarCopiaCorrompida } from '../utils/jsonSeguro.js';
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import { checkAutoBan } from './banHandler.js';
@@ -13,7 +14,9 @@ let acceptedServers = [];
 function loadAcceptedServers() {
     if (fs.existsSync(TERMS_FILE)) {
         try {
-            const raw = JSON.parse(fs.readFileSync(TERMS_FILE, 'utf8'));
+            // JSON estragado: guarda a cópia (.corrompido-<data>) antes de seguir com vazio (a próxima gravação não apaga o que sobrou).
+            const raw = lerJsonComCopia(TERMS_FILE, () => [], { rotulo: 'accepted_servers.json' });
+            if (!Array.isArray(raw) && raw !== null && raw !== undefined) guardarCopiaCorrompida(TERMS_FILE);
             if (Array.isArray(raw)) {
                 const map = new Map();
                 for (const item of raw) {
@@ -79,7 +82,7 @@ function saveAcceptedServer(guildName, guildId, ownerId, userId, via = null) {
     } else {
         acceptedServers.push(entry);
     }
-    fs.writeFileSync(TERMS_FILE, JSON.stringify(acceptedServers, null, 2));
+    gravarJsonSeguro(TERMS_FILE, acceptedServers); // atômico (temporário + rename)
 }
 
 function removeAcceptedServer(guildId) {
@@ -87,7 +90,7 @@ function removeAcceptedServer(guildId) {
     const initialLen = acceptedServers.length;
     acceptedServers = acceptedServers.filter(s => s.guildId !== guildId);
     if (acceptedServers.length !== initialLen) {
-        fs.writeFileSync(TERMS_FILE, JSON.stringify(acceptedServers, null, 2));
+        gravarJsonSeguro(TERMS_FILE, acceptedServers);
     }
 }
 function getAcceptedServer(guildId) {
@@ -226,7 +229,7 @@ function buildTosPagePayload(pageIndex = 0, maxVisited = 0, isLegacy = false) {
 async function sendTermsOfService(target) {
     const guild = target.guild;
     const guildId = target.guildId || (target.guild ? target.guild.id : null);
-    if (!guild || !guildId) return;
+    if (!guild || !guildId) return false;
     const now = Date.now();
     const diffDays = (now - (guild.joinedTimestamp || now)) / (1000 * 60 * 60 * 24);
     const isLegacy = diffDays >= 7;
@@ -237,11 +240,16 @@ async function sendTermsOfService(target) {
             await target.editReply({ content: null, ...payload });
         } else if (typeof target.reply === 'function') {
             await target.reply({ ...payload, failIfNotExists: false });
+        } else {
+            return false;
         }
+        return true;
     } catch (err) {
         console.error('[TOS] Erro ao enviar mensagem de ToS:', err.message);
+        return false;
     }
 }
+
 
 async function handleTosInteraction(interaction) {
     if (!interaction.isButton()) return;

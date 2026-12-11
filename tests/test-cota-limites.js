@@ -50,6 +50,7 @@ globalThis.fetch = async (u, init) => {
   throw new Error(`fetch bloqueado no teste: ${url.slice(0, 40)}`);
 };
 const realWrite = fs.writeFileSync;
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guarded(file, ...rest) {
   if (/[\\/]data[\\/][^\\/]+\.json$/.test(String(file)) && !String(file).startsWith(tmp)) return undefined; // nada nos arquivos de dados reais
   return realWrite.call(this, file, ...rest);

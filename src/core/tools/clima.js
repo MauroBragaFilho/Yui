@@ -198,6 +198,8 @@ const SINAIS_COM_LOCAL = [
 const COM_LOCAL_MAIUSCULO = /\b(?:[Cc]lima|[Tt]emperatura|[Pp]revis[ãa]o do tempo)\s+(?:(?:de|em|na|no)\s+)?\p{Lu}/u;
 // O sujeito é figurado (o jogo, o preço, o servidor, o PC...): nunca é o céu.
 const SUJEITO_FIGURADO = /\b(?:jogo|jogos|preco|precos|servidor|servidores|discussao|debate|pc|notebook|computador|meta|mercado|cafe|comida|agua|cpu|gpu|placa|console|ps5|xbox|partida|campeonato|time|torcida|crise|economia|bolsa|ambiente|briga|treta|spam|bot|chat|call|grupo|lobby|sala|quarto|motor|celular|bateria|forno|geladeira|sopa|cerveja|leite|banho|chuveiro|panela|fritadeira|sinal|wifi|internet|rede|conversa|clima\s+d[aeo]s?)\b/;
+const PERGUNTA_RETORICA = /(?:,|\s)\s*(?:ne|nao\s+e|nao|certo|ta|viu|hein|ne\s+nao|ne\s+mesmo)\s*\?+\s*$/;
+const PEDIDO_REAL_DE_CLIMA = /\b(?:como|qual|quais|quanto|quantos|quando|previsao|me\s+(?:diz|fala|passa|mostra)|(?:vai|ira|deve|pode)\s+(?:chover|nevar|fazer|ter|esfriar|esquentar)|sera\s+que|clima\s+(?:em|de|na|no|para|pra)|tempo\s+(?:em|de|na|no|para|pra))\b/;
 const CHOVER_FIGURADO = /\bchover\s+(?:muito\s+|bastante\s+|tanto\s+|mais\s+)?(?:spam|bala|balas|mensagem|mensagens|pedido|pedidos|notificac\w+|dinheiro|gente|critica|criticas|elogio|elogios|ideia|ideias|bug|bugs|ban|bans|raid|raids|convite|convites|reclamac\w+|problema|problemas|trabalho|conta|contas|boleto|boletos)\b|\bchover\s+(?:no|na|nos|nas)\s+(?:servidor|chat|canal|grupo|call|discord|jogo|lobby|sala|time|equipe|empresa)\b/;
 
 // Mensagem MISTA: outro pedido de ferramenta junto do clima ("baixa a música X e me diz se vai chover", "me lembra de ver o clima"): o clima NÃO assume
@@ -437,6 +439,8 @@ export function detectarPedidoDeClima(texto) {
   if (misturaComFerramenta(n)) return nao('mistura_com_ferramenta');
   const locais = extrairLocais(raw, n);
   const local = locais[0] ?? null;
+  // "Tá calor aqui, né?": comentário com pergunta-retórica no fim, sem cidade dita e sem pergunta de verdade, não é pedido de clima
+  if (!local && PERGUNTA_RETORICA.test(n) && !PEDIDO_REAL_DE_CLIMA.test(n)) return nao('comentario');
   if (forte && CHOVER_FIGURADO.test(n)) return nao('sujeito_figurado');
   if (fraco) {
     if (SUJEITO_FIGURADO.test(n)) return nao('sujeito_figurado');

@@ -63,7 +63,7 @@ const escrever = (nome, code) => { const f = path.join(stubDir, nome); fs.writeF
 const stubArquivo = (rel, code) => porArquivo.set(pathToFileURL(path.join(repoRoot, rel)).href.toLowerCase(), escrever(`a${porArquivo.size}.mjs`, code));
 const stubPacote = (nome, code) => porPacote.set(nome, escrever(`p${porPacote.size}.mjs`, code));
 stubPacote('@discordjs/voice', `
-export const VoiceConnectionStatus = { Ready: 'ready', Disconnected: 'disconnected' };
+export const VoiceConnectionStatus = { Ready: 'ready', Disconnected: 'disconnected', Signalling: 'signalling', Connecting: 'connecting' };
 export const EndBehaviorType = { AfterSilence: 1 };
 export const joinVoiceChannel = (o) => { R.chamadas.push(['joinVoiceChannel', o.channelId, o.guildId]); return { on() {}, destroy() { R.chamadas.push(['destroyConn']); }, receiver: {} }; };
 export const entersState = async () => {};
@@ -486,6 +486,125 @@ try {
     R.resolved = { type: 'track', track: faixa(50) };
     assert.equal((await deps.resolve('samba', G1)).track.title, 'Faixa 50');
     assert.deepEqual(R.chamadas.at(-1), ['resolveInput', 'samba', G1]);
+  });
+
+  // ── Rádio por conversa e queda de conexão (consertos médios: Porta M mais estrita; reconexão antes de encerrar) ──
+  const SV2 = '500000000000000099';
+  const membroDe = (guildId, voiceId) => ({ id: OWNER, guild: { id: guildId }, voice: { channelId: voiceId } });
+
+  await test('runRadioChatIntent: controle de quem está FORA da call só responde "precisa estar no canal" se a frase fala de música/rádio/call; senão segue para a conversa', async () => {
+    R.sessoes.clear();
+    R.sessoes.set(G1, { guildId: G1, voiceChannelId: V1, textChannelId: T1, status: 'PLAYING', playlist: [], currentIndex: -1, voiceMode: 'DIRECT' });
+    for (const kind of ['pause', 'resume', 'next', 'stop', 'info']) {
+      assert.equal((await manager.runRadioChatIntent({ kind, musica: false, member: membroDe(G1, null), textChannel: canalDeTexto })).handled, false, `${kind} sem música, fora da call`);
+      assert.equal((await manager.runRadioChatIntent({ kind, musica: false, member: membroDe(G1, SV2), textChannel: canalDeTexto })).handled, false, `${kind} sem música, em outro canal`);
+    }
+    const a = await manager.runRadioChatIntent({ kind: 'pause', musica: true, member: membroDe(G1, null), textChannel: canalDeTexto });
+    assert.equal(a.handled, true);
+    assert.match(a.text, /canal de voz/);
+    const b = await manager.runRadioChatIntent({ kind: 'next', musica: true, member: membroDe(G1, SV2), textChannel: canalDeTexto });
+    assert.equal(b.handled, true);
+    assert.match(b.text, /mesmo canal de voz/);
+    const c = await manager.runRadioChatIntent({ kind: 'pause', musica: false, member: membroDe(G1, V1), textChannel: canalDeTexto });
+    assert.deepEqual([c.handled, c.text], [true, 'Pausando a música.'], 'quem está na call do rádio sempre é atendido');
+  });
+
+  await test('runRadioChatIntent: pedido FRACO ("bota X" sem palavra de música) só é atendido com a rádio ligada e a pessoa na call dela; "tocar" forte continua respondendo', async () => {
+    R.sessoes.clear();
+    R.chamadas.length = 0;
+    R.resolved = { type: 'track', track: faixa(70) };
+    // sem sessão: é conversa
+    assert.equal((await manager.runRadioChatIntent({ kind: 'play', query: 'evidencias', fraco: true, member: membroDe(G1, V1), textChannel: canalDeTexto })).handled, false);
+    assert.ok(!R.chamadas.some((c) => c[0] === 'joinVoiceChannel' || c[0] === 'resolveInput'), 'não liga a rádio nem busca nada');
+    R.sessoes.set(G1, { guildId: G1, voiceChannelId: V1, textChannelId: T1, status: 'PLAYING', playlist: [], currentIndex: 0, voiceMode: 'DIRECT' });
+    // com sessão, mas fora da call ou em outro canal: conversa
+    assert.equal((await manager.runRadioChatIntent({ kind: 'play', query: 'evidencias', fraco: true, member: membroDe(G1, null), textChannel: canalDeTexto })).handled, false);
+    assert.equal((await manager.runRadioChatIntent({ kind: 'play', query: 'evidencias', fraco: true, member: membroDe(G1, SV2), textChannel: canalDeTexto })).handled, false);
+    assert.ok(!R.chamadas.some((c) => c[0] === 'resolveInput'));
+    // com sessão e na call do rádio: atende
+    const ok = await manager.runRadioChatIntent({ kind: 'play', query: 'evidencias', fraco: true, member: membroDe(G1, V1), textChannel: canalDeTexto });
+    assert.equal(ok.handled, true);
+    assert.ok(R.chamadas.some((c) => c[0] === 'resolveInput' && c[1] === 'evidencias'));
+    // forte (não fraco) fora da call: resposta franca, como antes
+    const forte = await manager.runRadioChatIntent({ kind: 'play', query: 'lofi', member: membroDe(G1, null), textChannel: canalDeTexto });
+    assert.equal(forte.handled, true);
+    assert.match(forte.text, /canal de voz/);
+  });
+
+  const fakeConn = () => { const c = { destroyed: 0, destroy() { c.destroyed += 1; } }; return c; };
+  const chamadasDeps = () => { const l = []; return { l, deps: { stopPlayer: (g) => l.push(['stopPlayer', g]), destroySession: (g) => { l.push(['destroySession', g]); R.sessoes.delete(g); }, cleanupSessionAudioFiles: () => l.push(['cleanup']), log: { info() {}, warn() {} } } }; };
+  const sessaoViva = () => { R.sessoes.clear(); R.sessoes.set(G1, { guildId: G1, voiceChannelId: V1, textChannelId: T1, status: 'PLAYING', playlist: [], embedMessageId: null }); };
+
+  await test('queda curta: espera Signalling OU Connecting (5 s) e depois Ready (20 s); se a conexão volta, o rádio segue (sessão intacta, conexão não destruída)', async () => {
+    sessaoViva();
+    const conn = fakeConn();
+    const chamadas = [];
+    const enters = async (c, estado, ms) => { chamadas.push([estado, ms]); if (estado === 'signalling') throw new Error('timeout (só Connecting chegou)'); };
+    const { l, deps } = chamadasDeps();
+    const r = await manager.handleRadioDisconnected({ connection: conn, guildId: G1, textChannel: canalDeTexto, enters, deps });
+    assert.equal(r, 'reconectou');
+    assert.equal(conn.destroyed, 0);
+    assert.deepEqual(l, [], 'nada foi parado nem apagado');
+    assert.ok(R.sessoes.has(G1));
+    assert.deepEqual(chamadas.map((c) => c[1]).sort((a, b) => a - b), [5000, 5000, 20000]);
+    assert.equal(chamadas.at(-1)[1], 20000, 'o Ready é esperado depois da corrida');
+  });
+
+  await test('queda sem volta (ou 4014 sem reconectar): encerra como antes (para o player, limpa, destrói a sessão) e AGORA destrói a conexão', async () => {
+    for (const falha of ['nenhum estado', 'ready nunca chega']) {
+      sessaoViva();
+      const conn = fakeConn();
+      const enters = async (c, estado) => { if (falha === 'nenhum estado' || estado === 'ready') throw new Error('timeout'); };
+      const { l, deps } = chamadasDeps();
+      const r = await manager.handleRadioDisconnected({ connection: conn, guildId: G1, textChannel: canalDeTexto, enters, deps });
+      assert.equal(r, 'encerrou', falha);
+      assert.deepEqual(l.map((x) => x[0]), ['stopPlayer', 'cleanup', 'destroySession'], falha);
+      assert.equal(conn.destroyed, 1, falha);
+      assert.ok(!R.sessoes.has(G1));
+    }
+  });
+
+  await test('uma espera por vez por servidor (não empilha); respeita a saída normal (_leaving) e a sessão que já sumiu', async () => {
+    sessaoViva();
+    const conn = fakeConn();
+    let liberar;
+    const trava = new Promise((res) => { liberar = res; });
+    let chamadasEnters = 0;
+    const enters = async () => { chamadasEnters += 1; await trava; };
+    const { deps } = chamadasDeps();
+    const primeira = manager.handleRadioDisconnected({ connection: conn, guildId: G1, textChannel: canalDeTexto, enters, deps });
+    await new Promise((res) => setTimeout(res, 5));
+    const segunda = await manager.handleRadioDisconnected({ connection: conn, guildId: G1, textChannel: canalDeTexto, enters, deps });
+    assert.equal(segunda, 'ignorado');
+    assert.equal(chamadasEnters, 2, 'só a primeira espera (Signalling e Connecting em corrida)');
+    liberar();
+    assert.equal(await primeira, 'reconectou');
+    // _leaving: a saída normal cuida
+    R.sessoes.get(G1)._leaving = true;
+    const enters2 = async () => { throw new Error('não deve esperar'); };
+    assert.equal(await manager.handleRadioDisconnected({ connection: conn, guildId: G1, textChannel: canalDeTexto, enters: enters2, deps }), 'ignorado');
+    assert.equal(conn.destroyed, 0);
+    // a sessão some durante a espera (alguém usou /sair): não encerra de novo nem destrói a conexão
+    sessaoViva();
+    const enters3 = async () => { R.sessoes.delete(G1); throw new Error('timeout'); };
+    const { l, deps: deps3 } = chamadasDeps();
+    assert.equal(await manager.handleRadioDisconnected({ connection: conn, guildId: G1, textChannel: canalDeTexto, enters: enters3, deps: deps3 }), 'ignorado');
+    assert.deepEqual(l, []);
+    assert.equal(conn.destroyed, 0);
+    // depois de terminar, uma nova queda pode ser tratada de novo (a trava foi solta)
+    sessaoViva();
+    const { deps: deps4 } = chamadasDeps();
+    assert.equal(await manager.handleRadioDisconnected({ connection: conn, guildId: G1, textChannel: canalDeTexto, enters: async () => {}, deps: deps4 }), 'reconectou');
+  });
+
+  await test('erro ao montar o Modo Rádio depois da conexão pronta (ex.: o canal de texto recusa o painel): destrói a conexão e a sessão, sem deixar a call aberta', async () => {
+    R.sessoes.clear();
+    R.chamadas.length = 0;
+    const canalQuebrado = { id: T1, guild: guild1, send: async () => { throw new Error('sem permissão'); }, messages: { fetch: async () => ({ delete: async () => ({}) }) } };
+    const r = await comIntervalosPresos(() => manager.startRadioInChannel(vozVazia, canalQuebrado, R.client));
+    assert.equal(r.success, false);
+    assert.ok(R.chamadas.some((c) => c[0] === 'destroyConn'), 'a conexão de voz foi destruída');
+    assert.ok(R.chamadas.some((c) => c[0] === 'destroySession' && c[1] === G1) && !R.sessoes.has(G1), 'a sessão não ficou');
   });
 
   // ═════════════════════════════════════════════════════════════════════════════════════════════

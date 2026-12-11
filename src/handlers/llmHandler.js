@@ -14,7 +14,7 @@ import { resolveMentions, neutralizeMassMentions } from '../discord/mentions.js'
 import { restoreMentionIds } from '../utils/mentions.js';
 import { alertOwner } from '../core/alerts.js';
 import { buildPersonaPrompt } from '../core/persona.js';
-import { toolsDefinitionText, toolsCompactText, radioPromptBlock, buildConversationSystemPrompt, searchOfferedFor } from '../core/ai/promptConversa.js';
+import { toolsDefinitionText, toolsCompactText, radioPromptBlock, buildConversationSystemPrompt, searchOfferedFor, LIMITS_REACHED_TEXT } from '../core/ai/promptConversa.js';
 import { localPrivadaLigada, chamarLocalPrivada, fallbackLocalPrivada, ErroRotaLocalFechada } from '../core/ai/localPrivada.js';
 import { LIMITES_PADRAO_CADEIA } from '../core/ai/limitesTokens.js';
 import { ligarAjustesDaCadeia, lerAjusteIa, maxTokensDoPainel, VARIAVEIS_GERAIS } from '../core/ai/ajustesIa.js';
@@ -25,6 +25,7 @@ import { comecarADigitar } from '../discord/digitando.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU } from './audienciaVoz.js';
 import { getGateway, gatewayInChain } from '../gateway/index.js';
 import fs from 'fs';
+import { gravarJsonSeguro, lerJsonComCopia } from '../utils/jsonSeguro.js';
 import path from 'path';
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -116,8 +117,10 @@ import {
     unlockUser,
     canBypass,
     storeVideoForCompression,
+    removePendingVideo,
     formatVideoSuccessMessage
 } from './youtubeAudioHandler.js';
+import { registrarDonoDoVideo, esquecerDonoDoVideo } from '../utils/videoCompressao.js';
 import { searchGames, getTorrentOrMagnet, createPaginationComponents, normalizeString } from './gameHandler.js';
 import { generateImage } from './imageHandler.js';
 import { detectImageRequest, pickCreativePrompt, sanitizeEnhancedPrompt, takeImageQuota, imagePreRouteEnabled, pedidoDeImagemImproprio } from './imageIntent.js';
@@ -203,17 +206,14 @@ const serverToolsPath = process.env.YUI_SERVER_TOOLS_FILE || path.join(__dirname
 let serverToolsConfig = {};
 function loadServerTools() {
     if (fs.existsSync(serverToolsPath)) {
-        try {
-            serverToolsConfig = JSON.parse(fs.readFileSync(serverToolsPath, 'utf8'));
-        } catch (error) {
-            console.error('[MCP] Erro ao carregar server_tools.json:', error);
-            serverToolsConfig = {};
-        }
+        // JSON estragado: guarda uma cópia (.corrompido-<data>) antes de seguir com vazio.
+        const data = lerJsonComCopia(serverToolsPath, () => ({}), { rotulo: 'server_tools.json' });
+        serverToolsConfig = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
     }
 }
 function saveServerTools() {
     try {
-        fs.writeFileSync(serverToolsPath, JSON.stringify(serverToolsConfig, null, 2));
+        gravarJsonSeguro(serverToolsPath, serverToolsConfig); // atômico (temporário + rename)
         return true;
     } catch (error) {
         console.error('[MCP] Erro ao salvar server_tools.json:', error);
@@ -475,22 +475,13 @@ const channelSettingsPath = process.env.YUI_CHANNEL_SETTINGS_FILE || path.join(_
 let channelSettings = {};
 function loadChannelSettings() {
     if (fs.existsSync(channelSettingsPath)) {
-        try {
-            const data = JSON.parse(fs.readFileSync(channelSettingsPath, 'utf8'));
-            if (Array.isArray(data)) {
-                channelSettings = {};
-            } else {
-                channelSettings = data;
-            }
-        } catch (error) {
-            console.error('Erro ao carregar channel_settings.json:', error);
-            channelSettings = {};
-        }
+        const data = lerJsonComCopia(channelSettingsPath, () => ({}), { rotulo: 'channel_settings.json' });
+        channelSettings = Array.isArray(data) || !data || typeof data !== 'object' ? {} : data;
     }
 }
 function saveChannelSettings() {
     try {
-        fs.writeFileSync(channelSettingsPath, JSON.stringify(channelSettings, null, 2));
+        gravarJsonSeguro(channelSettingsPath, channelSettings);
         return true;
     } catch (error) {
         console.error('Erro ao salvar channel_settings.json:', error);
@@ -502,17 +493,13 @@ const serverPromptsPath = path.join(__dirname, '../data/server_prompts.json');
 let serverPrompts = {};
 function loadServerPrompts() {
     if (fs.existsSync(serverPromptsPath)) {
-        try {
-            serverPrompts = JSON.parse(fs.readFileSync(serverPromptsPath, 'utf8'));
-        } catch (error) {
-            console.error('Erro ao carregar server_prompts.json:', error);
-            serverPrompts = {};
-        }
+        const data = lerJsonComCopia(serverPromptsPath, () => ({}), { rotulo: 'server_prompts.json' });
+        serverPrompts = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
     }
 }
 function saveServerPrompts() {
     try {
-        fs.writeFileSync(serverPromptsPath, JSON.stringify(serverPrompts, null, 2));
+        gravarJsonSeguro(serverPromptsPath, serverPrompts);
     } catch (error) {
         console.error('Erro ao salvar server_prompts.json:', error);
     }
@@ -536,18 +523,14 @@ let serverSettings = {};
 
 function loadServerSettings() {
     if (fs.existsSync(serverSettingsPath)) {
-        try {
-            serverSettings = JSON.parse(fs.readFileSync(serverSettingsPath, 'utf8'));
-        } catch (error) {
-            console.error('Erro ao carregar server_settings.json:', error);
-            serverSettings = {};
-        }
+        const data = lerJsonComCopia(serverSettingsPath, () => ({}), { rotulo: 'server_settings.json' });
+        serverSettings = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
     }
 }
 
 function saveServerSettings() {
     try {
-        fs.writeFileSync(serverSettingsPath, JSON.stringify(serverSettings, null, 2));
+        gravarJsonSeguro(serverSettingsPath, serverSettings);
         return true;
     } catch (error) {
         console.error('Erro ao salvar server_settings.json:', error);
@@ -2298,7 +2281,7 @@ async function generateResponse(prompt, channelId = null, options = {}) {
     }
     // Quando foi o PRAZO da pesquisa que cortou a cadeia, não é queda dos provedores: sem alerta ao dono.
     if (!researchDeadlineHit) alertOwner('ai-down', 'Todos os provedores de IA falharam', String(lastError ?? 'sem detalhes'), { level: 'error', cooldownMinutes: 15 });
-    return `⚡ **Limites de Processamento Atingidos:** Todos os nossos provedores de IA atingiram a cota temporária de tokens ou estão temporariamente indisponíveis. Tente interagir novamente daqui algumas horas! ✨`;
+    return LIMITS_REACHED_TEXT;
 }
 // ── Voz (TTS): regras puras, exportadas para teste ───────────────────────────────────────────────────────────────────
 
@@ -3030,7 +3013,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 const radioIntent = detectRadioIntent(ownQuestion, intentCtx);
                 if (radioIntent.kind !== 'none') {
                     const { runRadioChatIntent } = await import('../music/radioManager.js');
-                    const radioRun = await runRadioChatIntent({ kind: radioIntent.kind, query: radioIntent.query, member: interaction.member, textChannel: interaction.channel, client: interaction.client || getDiscordClient() });
+                    const radioRun = await runRadioChatIntent({ kind: radioIntent.kind, query: radioIntent.query, fraco: radioIntent.fraco === true, musica: radioIntent.musica === true, member: interaction.member, textChannel: interaction.channel, client: interaction.client || getDiscordClient() });
                     if (radioRun.handled) {
                         if (radioRun.text) await unifiedReply(radioRun.text);
                         return;
@@ -3385,7 +3368,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     logger.warn(`[Parser] JSON da IA contém apenas pensamento (${Object.keys(toolData).length} chave(s))`);
                     processedResponse = keys.thought_trace || "⚠️ O modelo não gerou uma resposta válida.";
                 }
-                if (toolData.tool && toolData.args) {
+                // Ponto ÚNICO da checagem "desligada neste servidor". Vale COM ou SEM `args`: as ferramentas que o despachante executa fora do bloco abaixo
+                // (join_voice_call, leave_voice_call, gta_online, listar_lembretes, criar_lembrete) vêm muitas vezes sem args e antes passavam direto.
+                if (typeof toolData.tool === 'string' && toolData.tool) {
                     const targetGuildId = options?.guildId || guildId;
                     if (isToolDisabled(targetGuildId, toolData.tool)) {
                         logger.warn(`[MCP TOOL] Ferramenta '${scrubLogText(String(toolData.tool), 40)}' está desativada no servidor ${scrubLogText(String(targetGuildId), 32)}. Execução abortada.`);
@@ -3396,6 +3381,8 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                         await unifiedReply(disabledToolText);
                         return;
                     }
+                }
+                if (toolData.tool && toolData.args) {
                     if (isVoice) {
                         // Voz: o raciocínio do modelo pode repetir o que a pessoa disse; só o nome da ferramenta e o tamanho vão para o log.
                         logger.info(`[MCP TOOL] Detectado: ${scrubLogText(String(toolData.tool), 40)} (raciocínio de ${String(toolData.thought ?? '').length} caracteres)`);
@@ -3607,6 +3594,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                             return;
                         }
                         lockUser(videoUserId);
+                        let videoData = null;
+                        // Vídeo grande demais fica guardado para o botão "Tentar Compressão" (15 min): nesse caso o arquivo NÃO pode ser apagado agora.
+                        let storedVideoId = null;
                         try {
                             if (type === 'mention' && interaction.suppressEmbeds) {
                                 try { await interaction.suppressEmbeds(true); } catch (e) {}
@@ -3617,7 +3607,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                 .setDescription(`A Yui está baixando o vídeo solicitado.\n\n🧠 **Pensamento da IA:**\n> *${toolData.thought || 'Detectado link de vídeo'}*`)
                                 .setFooter({ text: 'Yui Media • Tool Use: download_video' });
                             await unifiedReply(null, [], [], [videoEmbed]);
-                            const videoData = await downloadVideo(toolData.args.url, { source: 'MCP', userId, userTag, guildName: interaction.guild?.name || 'DM' });
+                            videoData = await downloadVideo(toolData.args.url, { source: 'MCP', userId, userTag, guildName: interaction.guild?.name || 'DM' });
                             const guild = interaction.guild || interaction?.guild;
                             // Limite de envio pelo helper único (10 MB sem boost, com folga de 5%), no lugar dos 25 MB fixos que o Discord recusava (TG-02).
                             const verdict = videoUploadVerdict(guild, videoData.fileSize);
@@ -3628,13 +3618,14 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                 await unifiedReply(formatVideoSuccessMessage(videoData, showDetails), [attachment]);
                                 await explainTooLargeUpload();
                                 setContextLine('Baixei o vídeo do link pedido e enviei o arquivo.');
-                                try { if (fs.existsSync(videoData.filePath)) fs.unlinkSync(videoData.filePath); } catch (e) {}
                             } else {
                                 const fileId = storeVideoForCompression(videoData.filePath);
+                                storedVideoId = fileId;
+                                registrarDonoDoVideo(fileId, userId, { aoExpirar: (id) => { removePendingVideo(id); cleanupDownload(videoData); } }); // só quem pediu usa o botão; vale por 15 min
                                 const compressEmbed = new EmbedBuilder()
                                     .setColor(0xF59E0B)
                                     .setTitle('📦 Vídeo Grande Demais')
-                                    .setDescription(`O vídeo **${clampText(codeSafe(videoData.metadata.title), 200)}** tem **${verdict.sizeText}**, mas o limite deste servidor é **${verdict.limitText}**.\n\nClique no botão abaixo para tentar comprimir o vídeo automaticamente.\n\n⏰ *O arquivo ficará disponível por 6 horas.*`)
+                                    .setDescription(`O vídeo **${clampText(codeSafe(videoData.metadata.title), 200)}** tem **${verdict.sizeText}**, mas o limite deste servidor é **${verdict.limitText}**.\n\nClique no botão abaixo para tentar comprimir o vídeo automaticamente.\n\n⏰ *O botão vale por 15 minutos, só para quem pediu o vídeo.*`)
                                     .setFooter({ text: 'Yui Media • by oBraga' })
                                     .setTimestamp();
                                 const row = new ActionRowBuilder().addComponents(
@@ -3645,10 +3636,18 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                 setContextLine('O vídeo passou do limite de tamanho do servidor; ofereci tentar comprimir.');
                             }
                         } catch (videoError) {
+                            // O botão de compressão nunca chegou a aparecer: solta o arquivo guardado (a limpeza geral roda no finally).
+                            if (storedVideoId) {
+                                removePendingVideo(storedVideoId);
+                                esquecerDonoDoVideo(storedVideoId);
+                                storedVideoId = null;
+                            }
                             logger.warn(`[DownloadVideo] Erro (código: ${videoError?.code || 'n/d'}): ${scrubLogText(videoError?.message, 150)}`);
                             await unifiedReply(`❌ ${getMediaUserMessage(videoError, 'Não consegui baixar o vídeo agora. Tente de novo em instantes.')}`);
                         } finally {
                             unlockUser(videoUserId);
+                            // Apaga o arquivo e a subpasta temporária do pedido (já enviado ou com erro); o que o botão de compressão ainda vai usar fica.
+                            if (!storedVideoId) cleanupDownload(videoData);
                         }
                         recordContextTurn('O download do vídeo falhou.');
                         savePromptToHistory(prompt, userTag, userId, `[TOOL: DOWNLOAD_VIDEO]`, interaction);
@@ -3729,7 +3728,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                         time: 120000
                                     });
                                     
-                                    collector.on('collect', async i => {
+                                    collector.on('collect', async i => { try {
                                         if (i.user.id !== userId) {
                                             return i.reply({ content: '❌ Faça sua própria busca por texto.', ephemeral: true });
                                         }
@@ -3758,7 +3757,14 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                             await i.editReply({ content: '', embeds: [successEmbed], files: [attachment] });
                                             collector.stop();
                                         }
-                                    });
+                                    } catch (err) { // sem isto a mensagem ficava em "Processando..." e a pessoa sem resposta
+                                        logger.warn(`[SearchGame] Falha ao atender o botão: ${scrubLogText(err?.message, 150)}`);
+                                        const aviso = '❌ Não consegui buscar esse jogo agora. Faça a busca de novo em instantes.';
+                                        try {
+                                            if (i.deferred || i.replied) await i.editReply({ content: aviso, embeds: [], components: [] });
+                                            else await i.reply({ content: aviso, ephemeral: true });
+                                        } catch { /* a interação já não aceita resposta */ }
+                                    } });
                                     
                                     collector.on('end', (collected, reason) => {
                                         if (reason === 'time') {
@@ -4270,7 +4276,7 @@ const reqsForCompare = reqs || { minimum: {}, recommended: {} };
                     const resultEmbed = new EmbedBuilder()
                         .setColor(verdictColor)
                         .setTitle(clampText(`💻 ${steamInfo && steamInfo.success ? steamInfo.name : gameQuery} no seu PC`, 256))
-                        .setDescription(`**Veredito: ${verdictText}**\n\n**Suas specs:** CPU ${userSpecs.cpu || 'não informado'} • GPU ${userSpecs.gpu || 'não informado'} • RAM ${userSpecs.ram || 'não informado'}`)
+                        .setDescription(clampText(`**Veredito: ${verdictText}**\n\n**Suas specs:** CPU ${userSpecs.cpu || 'não informado'} • GPU ${userSpecs.gpu || 'não informado'} • RAM ${userSpecs.ram || 'não informado'}${[...(comparison.unverified || []), ...(comparison.notes || [])].length ? `\n\n⚠️ ${[...(comparison.unverified || []), ...(comparison.notes || [])].join('\n⚠️ ')}` : ''}`, 3800))
                         .addFields(compFields)
                         .setFooter({ text: 'Fonte: Steam • Yui' })
                         .setTimestamp();
@@ -4502,7 +4508,9 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
             }
         }
 
-        const cleanPromptLower = (prompt || '').toLowerCase().trim();
+        // Só a fala do PRÓPRIO autor (o prompt traz o histórico e as mensagens de outras pessoas). Sem fala própria, o atalho não age.
+        const musicOwnText = authorOwnText({ searchPrompt: options.searchPrompt, prompt, thirdPartyPrompt: options.thirdPartyPrompt === true, isVoice });
+        const cleanPromptLower = String(musicOwnText || '').toLowerCase().trim();
         const hasUrl = /https?:\/\//i.test(cleanPromptLower);
         const isAskingYui = /(?:voc[eê]|vc|yui|bot)\s+t[aá]\s+(?:me\s+)?(escutando|ouvindo)|t[aá]\s+me\s+(escutando|ouvindo)|t[aá]\s+ouvindo\s+(?:a\s+gente|n[oó]s)/i.test(cleanPromptLower);
         const matchesCurrentMusicIntent = !hasUrl && !isAskingYui && (

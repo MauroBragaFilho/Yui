@@ -10,6 +10,7 @@ import { fenceUntrustedWeb } from '../handlers/llmSafety.js';
 import { safeFetchText } from '../search/safeFetch.js';
 import { clipHeadTail } from '../utils/promptBudget.js';
 import { logger } from '../utils/logger.js';
+import { enviarTermosLimitado } from '../utils/limiteTermos.js';
 import { observarMensagem } from '../core/continuidade.js';
 import { observarParaApagarTudo } from '../handlers/chatIntents.js';
 import { isOwnerId } from '../core/permissions.js';
@@ -581,7 +582,7 @@ export default {
                 const settings = getChannelSettings(message.channelId);
                 const isChatterActive = settings?.chatter?.active || false;
                 if (isMention || hasYuiName || isReplyToBot || isChatterActive) {
-                    await sendTermsOfService(message);
+                    await enviarTermosLimitado(message, sendTermsOfService); // no máximo uma vez por hora por servidor
                 }
                 return;
             }

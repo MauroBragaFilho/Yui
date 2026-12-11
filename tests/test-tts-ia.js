@@ -65,6 +65,7 @@ const historyAppends = [];
 // arquivo real também são interceptados, senão o teste gravaria no src/data/bans.json de verdade.
 const BANS_REAL = path.join('data', 'bans.json');
 const realRenameSync = fs.renameSync;
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guardedWrite(file, ...rest) {
   if (String(file).endsWith(path.join('data', 'server_tools.json'))) { interceptedToolWrites.push(String(file)); return undefined; }
   if (String(file).endsWith(BANS_REAL) || String(file).endsWith(`${BANS_REAL}.tmp`)) { interceptedBanWrites.push(String(file)); return undefined; }
@@ -72,6 +73,8 @@ fs.writeFileSync = function guardedWrite(file, ...rest) {
 };
 fs.renameSync = function guardedRename(from, to, ...rest) {
   if (String(to).endsWith(BANS_REAL)) { interceptedBanWrites.push(String(to)); return undefined; }
+  // O server_tools.json também é gravado de forma atômica (temporário + rename, utils/jsonSeguro.js): o rename para o arquivo real é interceptado e o temporário sai.
+  if (String(to).endsWith(path.join('data', 'server_tools.json'))) { interceptedToolWrites.push(String(to)); try { fs.rmSync(from, { force: true }); } catch { /* */ } return undefined; }
   return realRenameSync.call(this, from, to, ...rest);
 };
 fs.appendFile = function guardedAppend(file, data, cb) {

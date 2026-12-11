@@ -7,6 +7,7 @@
 //    reconectar a conta pelo painel), sem chamar o Google. O token antigo (só leitura) continua lendo normalmente;
 //  - depois de escrever, RELÊ pela API e só devolve ok quando o que voltou bate com o pedido (título e horário; status da tarefa). Falha = { ok: false }.
 //  - o resultado leva só códigos fixos, o id e o link do Google (nunca token nem corpo de resposta).
+import { createHash } from 'node:crypto';
 import { hostsDoGoogle, temEscopoDeEscrita } from './endpoints.js';
 import { pedirJson } from './http.js';
 import { lerDoGoogle } from './cliente.js';
@@ -82,10 +83,17 @@ const agendaOk = (a) => (typeof a === 'string' && ID_RE.test(a) ? a : AGENDA_PAD
 const listaOk = (l) => (typeof l === 'string' && ID_RE.test(l) ? l : LISTA_PADRAO);
 const falha = (motivo) => ({ ok: false, motivo });
 
-/** Relê o evento e confere com o esperado (título e início). */
-async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, hosts, timeoutMs }) {
+// Eventos que o Google ACEITOU criar mas cuja releitura falhou: uma nova tentativa com o mesmo pedido não cria outro, só confere este (em memória, 30 min).
+const JANELA_CRIADO_SEM_CONFERIR_MS = 30 * 60_000;
+const criadosSemConferir = new Map(); // chave do pedido -> { id, link, em }
+const chaveDoPedido = (agenda, corpo) => createHash('sha256').update(`${agenda}\n${JSON.stringify(corpo)}`).digest('hex');
+export function limparCriadosSemConferirParaTestes() { criadosSemConferir.clear(); }
+const LEITURA_FALHOU = Symbol('leitura-falhou');
+
+/** Relê o evento e confere com o esperado (título e início). Com `distinguir`, a leitura que falhou volta como LEITURA_FALHOU (e não como null). */
+async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, hosts, timeoutMs, distinguir = false }) {
   const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(id)}`, fetchImpl, timeoutMs });
-  if (!r.ok) return null;
+  if (!r.ok) return distinguir ? LEITURA_FALHOU : null;
   const e = r.json ?? {};
   if (e.status === 'cancelled') return esperado === null ? e : null;
   if (esperado === null) return null;
@@ -107,11 +115,26 @@ export const EXECUTORES = Object.freeze({
     if (!p.titulo || Number.isNaN(Date.parse(p.inicio ?? '')) || (p.repete && !REGRA_RE.test(p.repete))) return falha('parametros');
     const agenda = agendaOk(p.agenda);
     const corpo = corpoDoEvento({ titulo: p.titulo, inicio: p.inicio, duracaoMin: p.duracaoMin, fuso, local: p.local, repete: p.repete });
+    // já criado numa tentativa cuja conferência falhou: NÃO cria de novo, só tenta conferir o mesmo evento
+    const chave = chaveDoPedido(agenda, corpo);
+    const antes = criadosSemConferir.get(chave);
+    if (antes && Date.now() - antes.em > JANELA_CRIADO_SEM_CONFERIR_MS) criadosSemConferir.delete(chave);
+    else if (antes) {
+      const rel = await conferirEvento({ ...d, agenda, id: antes.id, esperado: corpo, distinguir: true });
+      if (rel === LEITURA_FALHOU) return { ok: false, motivo: 'criado-nao-conferido', id: antes.id };
+      criadosSemConferir.delete(chave);
+      if (!rel) return falha('nao-verificado');
+      return { ok: true, id: antes.id, link: linkSeguro(rel.htmlLink) ?? antes.link, verificado: true };
+    }
     const w = await escreverNoGoogle({ ...d, recurso: 'agenda', metodo: 'POST', url: `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events`, corpo });
     if (!w.ok) return w;
     const id = typeof w.json?.id === 'string' && ID_RE.test(w.json.id) ? w.json.id : null;
     if (!id) return falha('nao-verificado');
-    const lido = await conferirEvento({ ...d, agenda, id, esperado: corpo });
+    const lido = await conferirEvento({ ...d, agenda, id, esperado: corpo, distinguir: true });
+    if (lido === LEITURA_FALHOU) { // o Google aceitou; só a releitura falhou: o evento existe, então lembra para não duplicar
+      criadosSemConferir.set(chave, { id, link: linkSeguro(w.json.htmlLink), em: Date.now() });
+      return { ok: false, motivo: 'criado-nao-conferido', id };
+    }
     if (!lido) return falha('nao-verificado');
     return { ok: true, id, link: linkSeguro(lido.htmlLink) ?? linkSeguro(w.json.htmlLink), verificado: true };
   },

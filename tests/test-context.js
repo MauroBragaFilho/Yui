@@ -1150,7 +1150,7 @@ await test('ERRO DA IA (todos os provedores falharam): grava o PAR (fala + "erro
   await llm.addToQueue(finalPromptOf('pergunta durante a queda'), m, 'mention', { allowSearch: true, searchPrompt: 'pergunta durante a queda', guildId: 'g1' });
   assert.ok(await waitFor(() => m.finals.length > 0, 60000), 'a fila não terminou');
   await sleep(250);
-  assert.ok(m.finals.some((p) => /Limites de Processamento/.test(p.content ?? '')));
+  assert.ok(m.finals.some((p) => /erro ao processar seu pedido: nenhuma das IAs/.test(p.content ?? '')));
   assert.deepEqual(peek(keyFor('222', chan)), ['user:pergunta durante a queda', 'assistant:erro da ia']);
   await ask('voltou?', fakeMention({ userId: '222', channelId: chan }));
   assert.deepEqual(historyPart(lastMessages()), ['user:pergunta durante a queda', 'assistant:erro da ia']);

@@ -3,6 +3,25 @@ import { setGlobalContext } from '../setGlobalContext.js';
 import { twitchRepository } from '../../database/repositories/twitchRepo.js';
 import { getTwitchUser } from '../../handlers/twitchApiHandler.js';
 import { clampText } from '../embedLimits.js';
+import config from '../../config.js';
+
+/** O monitoramento da Twitch só roda com TWITCH_INTERVAL_MINUTES > 0 (a mesma leitura do scheduler, src/scheduler/scheduler.js). */
+export function twitchMonitoramentoLigado() {
+  return config.twitch.intervalMinutes > 0;
+}
+
+/** A confirmação do /yui-seguir-twitch. Com a Twitch desligada o pedido fica salvo, mas a frase não promete aviso agora. */
+export function textoSeguindo({ twitchUser, discordChannel, mentionRole = null, twitchLigada = true }) {
+  return (
+    `✅ **Agora seguindo!**\n\n` +
+    `🎮 **Streamer:** ${clampText(twitchUser.displayName, 100)} (${clampText(twitchUser.login, 40)})\n` +
+    `📍 **Publicação:** ${discordChannel}\n` +
+    `${mentionRole ? `👥 **Menção:** <@&${mentionRole.id}>\n` : ''}` +
+    (twitchLigada
+      ? `🔴 Você será avisado quando ele(a) entrar ao vivo.`
+      : `⚠️ Os avisos da Twitch estão **desligados** agora. O pedido ficou salvo e os avisos vão valer quando forem ligados.`)
+  );
+}
 
 export const seguirTwitchCommand = {
   data: setGlobalContext(
@@ -88,13 +107,9 @@ export const seguirTwitchCommand = {
       });
     }
 
+    // O monitoramento só roda com TWITCH_INTERVAL_MINUTES > 0 (a mesma leitura do scheduler): com a Twitch desligada o pedido fica salvo, mas ninguém é avisado ainda.
     return interaction.editReply({
-      content:
-        `✅ **Agora seguindo!**\n\n` +
-        `🎮 **Streamer:** ${clampText(twitchUser.displayName, 100)} (${clampText(twitchUser.login, 40)})\n` +
-        `📍 **Publicação:** ${discordChannel}\n` +
-        `${mentionRole ? `👥 **Menção:** <@&${mentionRole.id}>` : ''}` +
-        `🔴 Você será avisado quando ele(a) entrar ao vivo.`,
+      content: textoSeguindo({ twitchUser, discordChannel, mentionRole, twitchLigada: twitchMonitoramentoLigado() }),
     });
   },
 };

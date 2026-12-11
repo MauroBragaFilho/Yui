@@ -27,7 +27,7 @@ export const MCP_TOOLS_FILE = path.join(here, '../../data/mcp_tools.json');
 export const NEVER_PROMISE_RULE_NO_TOOLS = 'Toda resposta tem de ser FINAL: nunca diga que vai pesquisar, verificar ou voltar depois ("vou pesquisar", "um segundo", "já volto"), porque você não consegue mandar nada depois. Responda com o que sabe ou diga que não sabe.';
 
 /** Resposta quando TODOS os provedores de IA falharam (o contexto por horas a reconhece como erro da IA: contextStore.isErrorReply). */
-export const LIMITS_REACHED_TEXT = `⚡ **Limites de Processamento Atingidos:** Todos os nossos provedores de IA atingiram a cota temporária de tokens ou estão temporariamente indisponíveis. Tente interagir novamente daqui algumas horas! ✨`;
+export const LIMITS_REACHED_TEXT = '⚠️ Tive um erro ao processar seu pedido: nenhuma das IAs que eu uso respondeu agora (pode ser limite de uso ou serviço fora do ar). Tenta de novo daqui a alguns minutos.';
 
 /**
  * Bloco [MODO RÁDIO] do servidor (a música que toca na call). '' sem rádio tocando, pausada ou carregando. Nunca lança.

@@ -3,7 +3,7 @@
 // O problema: "adiciona dentista dia 15 às 14h no calendário" não era reconhecido, caía na IA, e a única ferramenta de escrita que ela tinha era a do
 // lembrete do Discord. A agenda avisa no celular; o lembrete só chega na DM. Então o lembrete fica para quem PEDE lembrete ("me lembra", "me avisa").
 //
-//   lerPedidoDeAgenda(texto, agora)   -> null | { itens: [{ text, at, repeat, duracaoMin? }] } | { semHorario: true, titulo }
+//   lerPedidoDeAgenda(texto, agora)   -> null | { itens: [{ text, at, repeat, duracaoMin? }] } | { semHorario: true, titulo, dia? }  (dia = Date do dia já dito, quando só falta a hora)
 //   separarFaixa(texto)               -> "das 14h às 16h" vira "às 14h" + a duração
 //   pedeLembrete(texto)               -> a pessoa pediu lembrete/aviso com todas as letras?
 //   falaDeAgenda(texto)               -> a frase cita a agenda ou o calendário como destino?
@@ -30,7 +30,8 @@ const VERBO_G = new RegExp(`\\b(?:${IMPERATIVOS}|${INFINITIVOS})\\b`, 'g');
 const EH_INFINITIVO = new RegExp(`^(?:${INFINITIVOS})$`);
 
 const RE_LEITURA = /^(?:yui[\s,:;!-]+)?(?:o que|oq|que|qual|quais|quando|onde|como|quem|quant[oa]s?|por ?que|mostra|mostre|ve|veja|olha|confere|lista|liste|le|leia|abre|abra|consulta|apaga|remove|tira|cancela|desmarca)\b/;
-const RE_LEMBRETE = /\b(?:lembr\w*|avis(?:a|e|ar|asse|o|os)|alarme|despertador|desperta|timer|temporizador|cronometro|notifica\w*)\b|\bdaqui (?:a )?(?:\w+ ){1,3}(?:min\w*|horas?)\b/;
+// "me acorda às 7h" e "me chama às 15h" são aviso (lembrete), não compromisso
+const RE_LEMBRETE = /\b(?:lembr\w*|avis(?:a|e|ar|asse|o|os)|alarme|despertador|desperta|acord(?:a|e|ar)|timer|temporizador|cronometro|notifica\w*)\b|\bme\s+cham(?:a|e|ar)\b|\bdaqui (?:a )?(?:\w+ ){1,3}(?:min\w*|horas?)\b/;
 // "nao coloca na agenda", "para de marcar": não é pedido ("não esquece de colocar" é)
 const RE_NEGADO = /\b(?:nao|nunca)\b(?!\s+(?:se\s+)?(?:esquec|deix))|\bpar[ae] de\b/;
 const RE_AVISO_ANTES = /\bme\s+(?:lembr|avis)\w*|^(?:yui[\s,:;!-]+)?(?:lembr|avis)\w*/;
@@ -71,11 +72,28 @@ export function separarFaixa(texto) {
   const t = String(texto ?? '').normalize('NFC');
   const n = normChars(t);
   const m = RE_FAIXA.exec(n) ?? RE_FAIXA_SEM_H.exec(n);
-  if (!m) return { texto: t, duracaoMin: null };
-  const ini = Number(m[1]) * 60 + Number(m[2] ?? m[3] ?? 0); const fim = Number(m[4]) * 60 + Number(m[5] || m[6] || 0);
-  if (Number(m[1]) > 23 || Number(m[4]) > 23 || fim <= ini) return { texto: t, duracaoMin: null };
+  if (!m) return soAte(t, n);
+  const ini = Number(m[1]) * 60 + Number(m[2] ?? m[3] ?? 0); let fim = Number(m[4]) * 60 + Number(m[5] || m[6] || 0);
+  if (Number(m[1]) > 23 || Number(m[4]) > 23 || fim === ini) return { texto: t, duracaoMin: null };
+  if (fim < ini) { // "das 22h às 2h": cruza a meia-noite (só de noite para madrugada; "das 14 às 2" continua sem leitura)
+    if (ini < 17 * 60 || fim > 9 * 60) return { texto: t, duracaoMin: null };
+    fim += 24 * 60;
+  }
   const hora = `às ${String(Math.floor(ini / 60)).padStart(2, '0')}:${String(ini % 60).padStart(2, '0')}`;
   return { texto: `${t.slice(0, m.index)}${hora}${t.slice(m.index + m[0].length)}`, duracaoMin: fim - ini };
+}
+
+// "reunião às 14h até 15h30" (duração) e "reunião até 10h30" (só o fim, sem início): o "até ..." não fica no título.
+const RE_ATE = /\s*\bate\s+(?:as\s+)?(\d{1,2})(?::(\d{2})|h(\d{2})?)(?![\d/])/;
+const RE_INICIO = /\bas\s+(\d{1,2})(?::(\d{2})|h(\d{2})?)(?![\d/])/;
+function soAte(t, n) {
+  const a = RE_ATE.exec(n);
+  if (!a || Number(a[1]) > 23) return { texto: t, duracaoMin: null };
+  const texto = `${t.slice(0, a.index)}${t.slice(a.index + a[0].length)}`;
+  const i = RE_INICIO.exec(n.slice(0, a.index));
+  if (!i || Number(i[1]) > 23) return { texto, duracaoMin: null };
+  const ini = Number(i[1]) * 60 + Number(i[2] ?? i[3] ?? 0); const fim = Number(a[1]) * 60 + Number(a[2] ?? a[3] ?? 0);
+  return { texto, duracaoMin: fim > ini ? fim - ini : null };
 }
 
 /** Lê "dentista dia 15 às 14h" (o pedido já sem o verbo e sem "na agenda"). null = sem dia nem horário legível. */
@@ -87,6 +105,11 @@ function lerCorpo(corpo, agora) {
   if (!r || r.target) return null;
   const itens = r.action === 'add' ? [r] : r.action === 'add-multiple' ? r.items : null;
   if (!itens?.length || itens.some((i) => !(i.at instanceof Date) || !tituloDoPedido(i.text))) return null;
+  // só o dia, sem hora dita ("reunião dia 12"): não vira 9h calado, pergunta o horário
+  if (itens.length === 1 && !itens[0].repeat) {
+    const w = parseWhen(c, agora);
+    if (w.ok && w.hasDay && !w.hasTime) return { semHorario: true, titulo: tituloDoPedido(itens[0].text), dia: w.at };
+  }
   return itens.map((i) => ({ text: tituloDoPedido(i.text), at: i.at, repeat: i.repeat ?? null, ...(duracaoMin && itens.length === 1 ? { duracaoMin } : {}) }));
 }
 
@@ -99,7 +122,7 @@ function acharVerbo(sem, ini, fim) {
   for (const m of sem.matchAll(VERBO_G)) {
     const antes = sem.slice(0, m.index);
     if (RE_NEGADO.test(antes) || RE_AVISO_ANTES.test(antes)) continue;
-    const noComeco = cortesia.test(antes);
+    const noComeco = cortesia.test(antes.replace(/^\s+/, '')); // "na agenda coloca ..." (o "na agenda" apagado deixa só espaços antes do verbo)
     const novaOracao = /(?:[,.;:!?–—-]\s*|\b(?:e|entao|ai|depois|favor|pf|pfv|agora|ja|tambem|yui)\s+)$/.test(antes);
     const noFim = acabaNoLugar && !pergunta && m.index < ini && !/\b(?:ele|ela|voce|vc|tu|eu|quem|que|se|gente)\s+$/.test(antes);
     if (EH_INFINITIVO.test(m[0]) ? noComeco : noComeco || novaOracao || noFim) serve.push({ ini: m.index, fim: m.index + m[0].length, firme: noComeco || novaOracao });
@@ -121,6 +144,7 @@ function porLugar(original, n, agora) {
   const pedido = [limpar(meio).replace(rotulo, ''), limpar(depois)].filter(Boolean).join(' ');
   const inteiro = [limparAntes(antes), pedido].filter(Boolean).join(' ');
   const itens = lerCorpo(pedido, agora) ?? (inteiro !== pedido ? lerCorpo(inteiro, agora) : null);
+  if (itens?.semHorario) return itens;
   if (itens) return { itens };
   // sem dia nem hora: só pergunta se o pedido é claro ("bota o dentista na agenda")
   const titulo = tituloDoPedido(pedido);
@@ -137,7 +161,7 @@ function porVerbo(original, n, agora) {
     const c = limpar(corpo(m));
     if (RE_NAO_E_COMPROMISSO.test(normChars(c))) return null;
     const itens = lerCorpo(c, agora);
-    return itens ? { itens } : null;
+    return itens?.semHorario ? itens : itens ? { itens } : null;
   }
   if ((m = RE_MARCAR.exec(n))) { // "marca" sozinho é ambíguo: exige o dia E o horário
     const c = limpar(corpo(m));

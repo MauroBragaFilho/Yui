@@ -232,6 +232,11 @@ await test('B: sinais fracos ("vai esquentar", "tá quente", "faz calor") só co
   for (const t of sim) assert.equal(detectarPedidoDeClima(t).clima, true, t);
 });
 
+await test('item 7: comentário com "né" no fim ("Tá calor aqui, né?") não é pedido de clima; pergunta de verdade e cidade dita continuam', () => {
+  for (const t of ['Tá calor aqui, né?', 'Hoje tá frio, né?', 'O clima está ótimo hoje, né?', 'tá quente hoje, né não?']) assert.equal(detectarPedidoDeClima(t).clima, false, t);
+  for (const t of ['tá quente aí?', 'Tá calor aqui?', 'como está o clima aqui, né?', 'vai chover hoje, né?', 'qual a previsão do tempo amanhã, né?', 'tá calor em Cuiabá, né?']) assert.equal(detectarPedidoDeClima(t).clima, true, t);
+});
+
 await test('B: mensagem MISTA (outro pedido de ferramenta junto) não é sequestrada pelo clima: o outro pedido não se perde', () => {
   const mistas = ['baixa a música X e me diz se vai chover amanhã', 'me lembra de ver o clima amanhã', 'cria um lembrete pro clima de amanhã em Manaus', 'toca uma música e me diz se vai chover',
     'gera uma imagem de um dia de chuva e vê o clima em Manaus', 'me avisa se vai chover amanhã em Cuiabá', 'mostra a imagem do gato e depois o clima em Manaus', 'baixa o vídeo e como está o clima em Recife?'];

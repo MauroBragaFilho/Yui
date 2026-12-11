@@ -732,6 +732,9 @@ await test('FILTRO DE PROMESSAS: "anotei", "te aviso", "vou te mandar" ganham o 
     'vou guardar isso', 'vou agendar um lembrete', 'vou te enviar o link https://exemplo.com/x em breve', 'Vou registrar isso',
   ];
   for (const t of deferred) assert.equal(promisesFutureAction(t), true, t);
+  // item 1: verbos de guardar com objeto de outra coisa não são promessa de memória
+  for (const x of ['Salvei o jogo antes do chefe.', 'O jogo já está salvo.', 'Anotei as receitas abaixo:\n1. bolo', 'Salvei o arquivo na pasta.', 'Registrei o progresso da missão.', 'Guardei a imagem no disco.']) assert.equal(promisesFutureAction(x), false, x);
+  for (const x of ['Anotei isso!', 'Guardei seu pedido.', 'Anotei na agenda.', 'Salvei pra você.', 'Anotado.', 'Registrei o lembrete.']) assert.equal(promisesFutureAction(x), true, x);
   const out = applyPromiseNotice(`Anotei tudo!\n${FOOT}`);
   assert.equal(out, `Anotei tudo!\n\n${PROMISE_NOTICE}\n${FOOT}`);
   assert.equal(PROMISE_NOTICE, '(Não guardei nada nem consigo avisar depois.)');

@@ -637,12 +637,23 @@ console.log('Correção do último lembrete');
   // conversa comum e outros comandos NÃO são tomados por correção
   eq((await diz(DONO, 'não, obrigado', em(8))).handled, false, '"não, obrigado" é conversa');
   eq((await diz(DONO, 'não sei', em(8))).handled, false);
+  // frases que NÃO são correção (o "e" é conjunção; "não, 10 pessoas" não é horário)
+  for (const frase of ['e amanhã eu vou viajar', 'e hoje foi um dia cansativo.', 'não, 10 pessoas vão', 'não, esse lembrete é chato demais', 'na verdade eu gosto de pizza']) {
+    eq((await diz(DONO, frase, em(8))).handled, false, frase);
+  }
+  eq(stR.list()[0].at, L(2026, 12, 5, 14, 0).toISOString(), 'nada foi alterado pelas frases que não são correção');
+  // sinais claros continuam valendo
+  o = await diz(DONO, 'na verdade é às 15h', em(8));
+  ok(o.handled && o.text.includes('Corrigido') && o.text.includes('15:00'), o.text);
+  o = await diz(DONO, 'errei, é às 14h', em(8));
+  ok(o.handled && o.text.includes('14:00'), o.text);
+  eq(stR.list()[0].at, L(2026, 12, 5, 14, 0).toISOString());
   ok((await diz(DONO, 'meus lembretes', em(8))).text.includes('#1'), 'listar continua funcionando');
   // outra pessoa não corrige o lembrete do dono
   eq((await diz(OUTRO, 'muda para as 21h', em(8))).handled, false);
   eq(stR.list()[0].at, L(2026, 12, 5, 14, 0).toISOString());
   // depois de 10 minutos da criação, vira conversa de novo
-  eq((await diz(DONO, 'muda para as 9h', em(17))).handled, false, 'janela de 10 min vencida (conta da última correção)');
+  eq((await diz(DONO, 'muda para as 9h', em(19))).handled, false, 'janela de 10 min vencida (conta da última correção)');
   eq(stR.list().length, 1);
   // "cancela o lembrete 1" segue igual
   o = await diz(DONO, 'me lembra amanhã às 9h de outra coisa', em(20));

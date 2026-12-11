@@ -206,10 +206,57 @@ test('Modo rádio por conversa', async () => {
     assert.equal(detectRadioIntent('toca lofi', { ...ctx, direct: false }).kind, 'none');
 });
 
+test('Rádio por conversa: conversa comum NÃO vira comando; "bota/coloca/solta" sem palavra de música é pedido fraco', async () => {
+    const { detectRadioIntent } = await import('../src/handlers/chatIntents.js');
+    const ctx = { direct: true, voice: false, radioMode: false, disableTools: false, thirdPartyPrompt: false, hasAttachment: false };
+    const k = (t) => detectRadioIntent(t, ctx);
+
+    // conversa: nada de rádio
+    for (const frase of ['bota fé', 'coloca no grupo', 'continua a história', 'espera um pouco', 'bota isso na conta', 'coloca ele na lista', 'solta a mão dele',
+        'toca aqui', 'toca o barco', 'toca nesse assunto', 'toca a vida', 'toca pra frente', 'toca a campainha', 'pausa essa conversa pra mim agora']) {
+        assert.equal(k(frase).kind, 'none', frase);
+    }
+    // "toca/tocar/reproduz X" continua sendo tocar
+    assert.deepEqual([k('toca Para Elisa').kind, k('toca Para Elisa').query, k('toca Para Elisa').fraco], ['play', 'Para Elisa', undefined]);
+    assert.equal(k('toca Espera por mim').kind, 'play');
+    assert.equal(k('reproduz roxette').kind, 'play');
+    assert.equal(k('yui pode tocar legiao urbana').kind, 'play');
+    // "bota/coloca/solta" com palavra de música: tocar de verdade
+    for (const frase of ['bota uma música do queen', 'coloca uma playlist de rock', 'solta um som aí', 'coloca lofi', 'bota o álbum do Legião', 'coloca a faixa 3', 'solta uma canção do Djavan', 'bota a rádio los santos']) {
+        const r = k(frase);
+        assert.equal(r.kind, 'play', frase);
+        assert.notEqual(r.fraco, true, frase);
+    }
+    // sem palavra de música: pedido FRACO (quem decide é o runRadioChatIntent, com rádio ligada e a pessoa na call)
+    for (const frase of ['bota Evidências', 'coloca roxette', 'solta Legião Urbana']) {
+        const r = k(frase);
+        assert.equal(r.kind, 'play', frase);
+        assert.equal(r.fraco, true, frase);
+    }
+    // controles: só com frase curta que começa pelo controle, ou com palavra de música
+    assert.equal(k('pausa').kind, 'pause');
+    assert.equal(k('pausa o som').kind, 'pause');
+    assert.equal(k('para tudo e pausa a música agora mesmo por favor').kind, 'pause');
+    assert.equal(k('retoma a playlist').kind, 'resume');
+    assert.equal(k('continua tocando').kind, 'resume');
+    assert.equal(k('volta a tocar').kind, 'resume');
+    assert.equal(k('solta o som').kind, 'resume');
+    for (const frase of ['pula a música', 'pula essa música', 'próxima', 'passa a música', 'passa essa música', 'toca a próxima']) assert.equal(k(frase).kind, 'next', frase);
+    assert.equal(k('toca a anterior').kind, 'none');
+    // "musica" marca frases que falam de música/rádio/call (o runRadioChatIntent só reclama de quem está fora da call nesse caso)
+    assert.equal(k('pausa o som').musica, true);
+    assert.equal(k('pausa').musica, false);
+    assert.equal(k('sai da call').musica, true);
+    assert.equal(k('próxima').musica, false);
+    // links nunca (a porta já recusa)
+    assert.equal(k('toca https://youtu.be/dQw4w9WgXcQ').kind, 'none');
+});
+
 test('Rádio por conversa: ligada ao llmHandler (Porta M)', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../src/handlers/llmHandler.js', import.meta.url), 'utf8');
     assert.ok(src.includes('detectRadioIntent(') && src.includes('runRadioChatIntent('), 'Porta M deve estar no llmHandler');
+    assert.ok(src.includes('fraco: radioIntent.fraco === true') && src.includes('musica: radioIntent.musica === true'), 'a Porta M passa fraco e musica ao rádio');
 });
 
 test('Portas N e R estão ligadas ao fluxo da conversa (llmHandler)', async () => {

@@ -292,6 +292,11 @@ const RE_UNIT = new RegExp(
 const RE_TIMES_SUFFIX = new RegExp(String.raw`${NOT_IN_NUMBER}(${NUM})[xX×](?![\p{L}\p{N}])`, 'gu');
 const RE_NUMERO = /(?<![\p{L}\p{N}])n\.?[º°]\.?\s?(?=\d)/giu;
 const RE_ORDINAL = new RegExp(String.raw`${NOT_IN_NUMBER}(\d{1,3})\s?([ºª°])`, 'gu');
+// dd/mm sem ano ("10/12" = 10 de dezembro): só quando é data de verdade e o contexto não é nota, placar, receita ou "24/7"
+const RE_DATE_SHORT = /(?<![\d/.,-])(\d{1,2})\/(\d{1,2})(?![\d/])/g;
+const DATE_SHORT_BEFORE_NOT = /(?:nota|notas|placar|resultado|score|rating|pontos?|pontua\w*|gols?|jogo|ganhou|perdeu|venceu|ganhamos|perdemos|jogamos|empat\w+|acert\w+|errou|errei|avalia\w+|dou|dei|merece|vale|capitulo|cap|pagina|pag|fase|rodada|temporada|ep|episodio|parte|licao|aula|questao|item|versao|v)\s*(?:de\s+|do\s+|da\s+|:\s*|-\s*)?$/i;
+const DATE_SHORT_AFTER_NOT = /^\s*(?:x[ií]caras?|colher(?:es)?|copos?|litros?|kg\b|g\b|ml\b|mg\b|l\b|pontos?|gols?|estrelas?|%|de\s+(?:x[ií]cara|colher|copo|litro|kg|tablete|barra|pizza|bolo|um|uma|\d)|dos\s|das\s|pessoas|vezes|anos|min|h\b|horas?)/i;
+const DATE_SHORT_CUE = /(?:\bdia|\bem|\bate|\bate o dia|\bno dia|\bpara|\bpra|\bate dia|\bdesde|\bapartir de|\bdata|\bsobre|\bferiado|\baniversario|\bvence|\bvencimento|\bprazo|\bsai|\bsaiu|\bcomeca|\bacaba|\bate)\s*(?:o\s+|a\s+)?$/i;
 const RE_FRACTION = /(?<!\d|\d[.,/])(\d{1,3})\/(\d{1,3})(?![\d/])/g;
 const RE_NUMBER = new RegExp(`${NOT_IN_NUMBER}(${NUM})`, 'gu');
 // Substantivos que indicam ordinal quando o número vem com "°" ("1° lugar"); sem eles "30°" são graus.
@@ -384,6 +389,16 @@ function expandNumbers(text) {
   };
   t = t.replace(RE_DATE_ISO, (m, y, mo, d) => dateWords(d, mo, y, m));
   t = t.replace(RE_DATE_BR, (m, d, mo, y) => dateWords(d, mo, y, m));
+  t = t.replace(RE_DATE_SHORT, (m, d, mo, offset, str) => {
+    const day = Number(d); const month = Number(mo);
+    if (day < 1 || month < 1 || month > 12 || day > [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]) return m;
+    if (FRACTIONS.has(`${d}/${mo}`) || m === '24/7') return m;
+    const antes = str.slice(Math.max(0, offset - 30), offset).normalize('NFD').replace(/\p{Diacritic}/gu, '');
+    const depois = str.slice(offset + m.length, offset + m.length + 24);
+    if (DATE_SHORT_BEFORE_NOT.test(antes) || DATE_SHORT_AFTER_NOT.test(depois)) return m;
+    if (day === month && !DATE_SHORT_CUE.test(antes)) return m; // "10/10", "8/8": mais provável nota ou placar do que data
+    return pad(`${day === 1 ? 'primeiro' : cardinal(day, false)} de ${MONTHS[month - 1]}`);
+  });
 
   t = t.replace(RE_TIME, (m, h, mm) => {
     const hours = Number(h);

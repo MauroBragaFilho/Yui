@@ -297,6 +297,54 @@ await test('"Quando?" pendente e a pessoa pergunta outra coisa (sem "?"): a pend
   }
 });
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+section('9. Agendador: reset diário atrasado e avisos do YouTube que falharam');
+const sch = await imp('src/scheduler/scheduler.js');
+await test('reset diário: bot fora às 06:00 UTC publica UMA vez na subida; antes da hora, já publicado e segunda tentativa não fazem nada', async () => {
+  sch.limparDiarioAtrasadoParaTestes();
+  const chamadas = [];
+  const base = { client: {}, guildas: () => [{ guild_id: 'A', daily_channel_id: 'c1' }, { guild_id: 'B', daily_channel_id: null }], snapshot: () => null, coletar: async () => { chamadas.push('coletou'); return { date: '2026-12-10' }; }, publicar: async (c, d) => { chamadas.push(`publicou ${d.date}`); return 1; }, log: { info() {} } };
+  assert.deepEqual(await sch.recuperarDiarioAtrasado({ ...base, agora: new Date('2026-12-10T05:59:00Z'), jaPublicado: () => false }), { acao: 'nada', motivo: 'antes-da-hora' });
+  assert.deepEqual(await sch.recuperarDiarioAtrasado({ ...base, agora: new Date('2026-12-10T08:00:00Z'), jaPublicado: () => true }), { acao: 'nada', motivo: 'ja-publicado' });
+  assert.deepEqual(chamadas, []);
+  assert.deepEqual(await sch.recuperarDiarioAtrasado({ ...base, agora: new Date('2026-12-10T08:00:00Z'), jaPublicado: () => false }), { acao: 'publicado', publicados: 1 });
+  assert.deepEqual(chamadas, ['coletou', 'publicou 2026-12-10']);
+  assert.deepEqual(await sch.recuperarDiarioAtrasado({ ...base, agora: new Date('2026-12-10T09:00:00Z'), jaPublicado: () => false }), { acao: 'nada', motivo: 'ja-tentado' }, 'uma vez por processo');
+  assert.equal(chamadas.length, 2);
+  sch.limparDiarioAtrasadoParaTestes();
+});
+await test('YouTube: aviso que não saiu volta na passada seguinte, no máximo 3 tentativas; o que saiu não repete e uma falha não derruba os outros', async () => {
+  sch.limparFilaYoutubeParaTestes();
+  const log = { warn() {} }; const tentativas = {};
+  const evento = (id) => ({ videoId: id, type: 'video', channelId: 'UC1' });
+  let sempreFalha = true;
+  const saiu = new Set(); const falta = (e) => !saiu.has(e.videoId);
+  const publicar = async (c, e) => { tentativas[e.videoId] = (tentativas[e.videoId] ?? 0) + 1; if (e.videoId === 'ruim') { if (sempreFalha) throw new Error('canal sumiu'); } saiu.add(e.videoId); return 1; };
+  await sch.publicarEventosDoYoutube({}, [evento('ruim'), evento('bom')], { publicar, falta, log });
+  assert.equal(tentativas.bom, 1); assert.equal(tentativas.ruim, 1); assert.equal(sch.tamanhoDaFilaYoutube(), 1);
+  await sch.publicarEventosDoYoutube({}, [], { publicar, falta, log });
+  assert.equal(tentativas.bom, 1, 'o que saiu não é tentado de novo'); assert.equal(tentativas.ruim, 2);
+  await sch.publicarEventosDoYoutube({}, [], { publicar, falta, log });
+  assert.equal(tentativas.ruim, 3); assert.equal(sch.tamanhoDaFilaYoutube(), 0, 'desistiu depois de 3');
+  await sch.publicarEventosDoYoutube({}, [], { publicar, falta, log });
+  assert.equal(tentativas.ruim, 3, 'sem repetição infinita');
+  // volta a funcionar na 2ª tentativa
+  sempreFalha = true; await sch.publicarEventosDoYoutube({}, [evento('ruim')], { publicar, falta, log }); sempreFalha = false;
+  await sch.publicarEventosDoYoutube({}, [], { publicar, falta, log });
+  assert.equal(sch.tamanhoDaFilaYoutube(), 0); assert.equal(tentativas.ruim, 5);
+  // o publicador devolveu 0 porque ninguém quer ou já recebeu: não é falha, não repete
+  sch.limparFilaYoutubeParaTestes();
+  await sch.publicarEventosDoYoutube({}, [evento('zero')], { publicar: async () => 0, falta: () => false, log });
+  assert.equal(sch.tamanhoDaFilaYoutube(), 0);
+  // o que falta publicar: só vídeo e short, só de quem quer receber e ainda não recebeu
+  const inscricoes = () => [{ guild_id: 'A', notify_videos: 1, notify_shorts: 0 }];
+  assert.equal(sch.faltaPublicarYoutube(evento('v'), { inscricoes, jaPublicado: () => false }), true);
+  assert.equal(sch.faltaPublicarYoutube(evento('v'), { inscricoes, jaPublicado: () => true }), false);
+  assert.equal(sch.faltaPublicarYoutube({ ...evento('v'), type: 'short' }, { inscricoes, jaPublicado: () => false }), false);
+  assert.equal(sch.faltaPublicarYoutube({ ...evento('v'), type: 'live_started' }, { inscricoes, jaPublicado: () => false }), false);
+  sch.limparFilaYoutubeParaTestes();
+});
+
 console.log(`\n${passed} ok, ${failures.length} falha(s)`);
 for (const f of failures) console.log(`  - ${f}`);
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ }

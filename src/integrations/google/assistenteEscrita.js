@@ -65,6 +65,10 @@ export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
       r = parseReminderRequest(`lembrete: ${faixa.texto}`, now);
       const itens = r?.target ? null : r?.action === 'add' ? [{ ...r, duracaoMin: faixa.duracaoMin }] : r?.action === 'add-multiple' ? r.items : null;
       if (!itens || itens.some((i) => !(i.at instanceof Date))) continue;
+      if (itens.length === 1 && !itens[0].repeat) { // só o dia, sem hora dita: não vira 9h calado, pergunta o horário
+        const w = parseWhen(faixa.texto, now);
+        if (w.ok && w.hasDay && !w.hasTime && limparTitulo(itens[0].text)) return { tipo: 'agenda-sem-horario', titulo: limparTitulo(itens[0].text), dia: w.at };
+      }
       return { tipo: 'agenda', itens: itens.map(itemDaAgenda).filter((i) => i.titulo) };
     }
     if (r?.action === 'ask-when') return { tipo: 'agenda-sem-horario', titulo: limparTitulo(r.text) }; // só falta dizer quando
@@ -85,7 +89,7 @@ export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
   if (pedidoDeEventoColado(texto)) return null;
   const livre = lerPedidoDeAgenda(texto, now);
   if (livre?.itens) return { tipo: 'agenda', itens: livre.itens.map(itemDaAgenda).filter((i) => i.titulo) };
-  if (livre?.semHorario) return { tipo: 'agenda-sem-horario', titulo: limparTitulo(livre.titulo) };
+  if (livre?.semHorario) return { tipo: 'agenda-sem-horario', titulo: limparTitulo(livre.titulo), ...(livre.dia ? { dia: livre.dia } : {}) };
   return null;
 }
 
@@ -242,6 +246,7 @@ export function lerFimOuDuracao(norm, ini) {
 const FALHAS = Object.freeze({
   'sem-escopo-escrita': TEXTO_SEM_ESCOPO,
   'nao-verificado': 'o Google não confirmou na releitura, então não considero feito',
+  'criado-nao-conferido': 'o Google aceitou criar, mas não consegui conferir; olhe na agenda antes de pedir de novo (se pedir de novo, não crio outro)',
   'escrita-desligada': 'a escrita no Google está desligada',
   rede: 'o Google não respondeu',
   cota: 'o Google limitou os pedidos agora',
@@ -301,6 +306,7 @@ export function criarAssistenteDeEscrita(deps) {
       const out = await deps.fachada.conduzir(ctx, { ponto: 'google.escrita', intencao: { id: it.toolId, fonte: 'rule' }, params: it.params, aprovacaoId: it.ticketId, idempotencyKey: `google-escrita:${it.ticketId}` }, { modo: 'ativo' });
       const r = out?.resultado;
       if (out?.executou && r?.ok === true && r.verificado === true) linhas.push(`Feito: ${it.feito}${r.link ? ` — ${r.link}` : ''}`);
+      else if (r?.motivo === 'criado-nao-conferido') linhas.push(`Criei, mas não consegui conferir: ${it.feito.replace(/^criei /, '')}. Olhe na agenda; se pedir de novo, não crio outro.`);
       else linhas.push(`Não ${it.naoFeito}: ${r?.motivo ? textoDaFalha(r.motivo) : out?.autorizacao && out.autorizacao !== 'consumida' ? out.autorizacao : 'a execução foi recusada'}.`);
     }
     return { handled: true, text: linhas.join('\n') };
@@ -341,6 +347,14 @@ export function criarAssistenteDeEscrita(deps) {
       feito: `criei "${dados.titulo}" na agenda (${quando})`, naoFeito: `criei "${dados.titulo}"`,
     };
     return propor(uid, [item], 'Vou criar este evento na sua agenda do Google:', canal);
+  }
+
+  /** "marca dentista amanhã às 10h": verbo de comando + assunto que não é só data/hora = pedido novo, não a resposta ao "qual dia e horário?". */
+  function ehPedidoNovo(norm) {
+    const m = /^(?:yui[\s,:;!-]+)?(?:por favor[\s,]+)?(?:cria|crie|marca|marque|agenda|agende|adiciona|adicione|coloca|coloque|bota|bote|poe|ponha|anota|anote|lembra|lembre|me lembra|me avisa|manda|mande|abre|abra|apaga|apague|cancela|cancele|mostra|mostre|toca|toque|pesquisa|busca|procura|baixa|baixe|faz|faca|diz|fala)\b(.*)$/.exec(norm);
+    if (!m) return false;
+    const sobra = m[1].replace(/\b(?:dia|de|do|da|pra|para|as|a|o|hoje|amanha|depois|semana|proxima|proximo|que|vem|mes|ano|hora|horas|h|min|minutos|manha|tarde|noite|segunda|terca|quarta|quinta|sexta|sabado|domingo|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|na|no|em|um|uma|e)\b|\d+(?:h\d*|:\d+)?|[:/.,;!?-]+/g, ' ');
+    return /[a-z]{3,}/.test(sobra);
   }
 
   /** Abre a proposta dos eventos (um ticket por evento) e espera o "sim". */
@@ -392,7 +406,13 @@ export function criarAssistenteDeEscrita(deps) {
       return completarEvento(uid, { ...esp.dados, hora: { ini, fim } }, canal, fuso, agoraD);
     }
     if (esp.tipo === 'quando') { // a resposta ao "qual é o dia e o horário?"
-      const w = String(text).trim().length <= 80 ? parseWhen(String(text), agoraD) : null;
+      if (ehPedidoNovo(norm)) return null; // outro comando com outro assunto: a pergunta cai e o pedido segue
+      const resposta = String(text).trim();
+      let w = resposta.length <= 80 ? parseWhen(resposta, agoraD) : null;
+      if (esp.dia && resposta.length <= 80 && !w?.hasDay) { // o dia já foi dito no pedido ("reunião dia 12"): a resposta "às 14h" é a hora daquele dia
+        const dmy = esp.dia.split('-').reverse().join('/');
+        w = [`${dmy} às ${resposta.replace(/^(?:às|as|ás)\s+/i, '')}`, `${dmy} ${resposta}`].map((t) => parseWhen(t, agoraD)).find((x) => x?.ok && x.hasTime && !x.text) ?? null;
+      }
       return w?.ok && w.at instanceof Date ? proporEventos(uid, [{ titulo: esp.titulo, inicio: w.at, ...(w.repeat ? { repete: w.repeat } : {}) }], canal, fuso) : null;
     }
     const lido = extrairEvento(text, agoraD, fuso);
@@ -438,7 +458,8 @@ export function criarAssistenteDeEscrita(deps) {
       if (!temEscopoDeEscrita(escopos, 'agenda')) return { handled: false, nota: TEXTO_SEM_LIBERACAO };
       if (pedido.aviso) return { handled: true, text: pedido.aviso };
       if (pedido.tipo === 'agenda-sem-horario' && pedido.titulo) {
-        esperando.set(uid, { tipo: 'quando', titulo: pedido.titulo, canal: String(canal), expiraEm: agora() + JANELA_MS });
+        esperando.set(uid, { tipo: 'quando', titulo: pedido.titulo, ...(pedido.dia ? { dia: chaveDoDia(pedido.dia, fuso) } : {}), canal: String(canal), expiraEm: agora() + JANELA_MS });
+        if (pedido.dia) return { handled: true, text: `Que horas é "${pedido.titulo}", dia ${chaveDoDia(pedido.dia, fuso).split('-').reverse().join('/')}?`, pergunta: true };
         return { handled: true, text: `Para colocar "${pedido.titulo}" na agenda do Google preciso do dia e do horário. Qual é?`, pergunta: true };
       }
       if (pedido.tipo === 'agenda-sem-horario' || !pedido.itens.length) return { handled: true, text: 'Para colocar na agenda do Google preciso do dia e do horário (ex.: "coloca na agenda amanhã às 18h reunião").' };

@@ -106,6 +106,7 @@ dns.lookup = (host, opts, cb) => { const e = new Error('ENOTFOUND (teste)'); e.c
 const realWriteFileSync = fs.writeFileSync;
 const realAppendFile = fs.appendFile;
 const appended = []; // o que seria gravado no historico.txt
+await import('./helpers/guardaDeDados.mjs'); // a gravação atômica também não chega aos dados reais
 fs.writeFileSync = function guardedWrite(file, ...rest) {
   if (/[\\/]data[\\/](server_tools|bans|currency_cache|channel_settings|server_prompts|server_settings)\.json$/.test(String(file))) return undefined;
   return realWriteFileSync.call(this, file, ...rest);
@@ -479,8 +480,8 @@ await test('Q12 todos os provedores falham na síntese => resumo sem IA, NUNCA "
   const { it } = await ask({ text: SEARCH_ASK, script: (n, body) => (isSynthBody(body) ? undefined : SEARCH_JSON('Hytale lançamento')) });
   const out = finalText(it);
   assert.ok(isSummary(out), out);
-  assert.ok(!/Limites de Processamento/.test(out));
-  assert.ok(!/Limites de Processamento/.test(contentsOf(it).join('\n')));
+  assert.ok(!/Limites de Processamento|nenhuma das IAs que eu uso/.test(out));
+  assert.ok(!/Limites de Processamento|nenhuma das IAs que eu uso/.test(contentsOf(it).join('\n')));
 });
 await test('Q13 a síntese devolve JSON de ferramenta, JSON quebrado ou tool_call nativo => resumo; nenhuma ferramenta executa e o JSON nunca chega ao usuário', async () => {
   for (const [label, which, bad] of [
@@ -863,12 +864,12 @@ await test('Q25 (F4) a chamada escrita como TEXTO (print(default_api.search_web(
     const out = finalText(it);
     assert.ok(isResearchAnswer(out), `${JSON.stringify(text)} => ${out}`);
     assert.equal(searches(), 1, JSON.stringify(text));
-    assert.ok(!/Limites de Processamento/.test(out));
+    assert.ok(!/Limites de Processamento|nenhuma das IAs que eu uso/.test(out));
   }
 });
 await test('Gemini escrevendo OUTRA ferramenta como texto (download) continua sendo formato inválido: o provedor falha e nada é executado (só a pesquisa escrita é aproveitada)', async () => {
-  const { it } = await ask({ which: 'gemini', text: 'baixa isso pra mim', script: () => 'print(default_api.download_audio(url="https://exemplo.test/musica"))', until: (x) => /Limites de Processamento/.test(finalText(x)) });
-  assert.match(finalText(it), /Limites de Processamento/);
+  const { it } = await ask({ which: 'gemini', text: 'baixa isso pra mim', script: () => 'print(default_api.download_audio(url="https://exemplo.test/musica"))', until: (x) => /Limites de Processamento|nenhuma das IAs que eu uso/.test(finalText(x)) });
+  assert.match(finalText(it), /Limites de Processamento|nenhuma das IAs que eu uso/);
   assert.ok(!embedTitles(it).length, `nenhuma ferramenta executou: ${JSON.stringify(embedTitles(it))}`);
   assert.equal(searches(), 0);
 });
@@ -941,7 +942,7 @@ await test('Q46 zumbi: o prazo da pesquisa CANCELA a geração do provedor local
   await sleep(50);
   assert.ok(ms < 3000, `a cadeia levou ${ms} ms`);
   assert.equal(hang.destroyed, true, 'o stream do provedor local foi destruído pelo prazo');
-  assert.match(out, /Limites de Processamento/);
+  assert.match(out, /Limites de Processamento|nenhuma das IAs que eu uso/);
   assert.equal(sent.length, 0, 'prazo da pesquisa não é queda dos provedores: sem alerta ao dono');
   postHook = null;
 });
@@ -1185,7 +1186,7 @@ await test('F1 na fila: uma saída de 60 mil caracteres só de ")a(" e outra de 
     try {
       const { it } = await ask({ text: 'oi yui', script: () => text, until: (x) => contentsOf(x).some((c) => !isProgressText(c)) });
       assert.ok(contentsOf(it).some((c) => !isProgressText(c)), `${label}: o usuário recebeu uma resposta final, não só o "Processando..."`);
-      if (label === '<think>') assert.ok(contentsOf(it).some((c) => /respondeu algo vazio/.test(c) && !/Limites de Processamento/.test(c)), 'a frase diz que a resposta veio vazia, sem culpar a cota'); // só <think> repetido não é resposta: a cadeia segue e, sem nenhuma resposta, sai o aviso de limites
+      if (label === '<think>') assert.ok(contentsOf(it).some((c) => /respondeu algo vazio/.test(c) && !/Limites de Processamento|nenhuma das IAs que eu uso/.test(c)), 'a frase diz que a resposta veio vazia, sem culpar a cota'); // só <think> repetido não é resposta: a cadeia segue e, sem nenhuma resposta, sai o aviso de limites
     } finally { clearInterval(timer); }
     assert.ok(maxLag < 1500, `${label}: o laço de eventos parou ${maxLag} ms`);
   }

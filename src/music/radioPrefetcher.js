@@ -1,20 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import { getSession } from './radioDatabase.js';
 import { downloadTrackToDisk } from './radioProviders.js';
+import { TEMP_RADIO_DIR } from './radioCleaner.js';
 
 const activePrefetchQueues = new Set();
-const TEMP_DIR = path.join(__dirname, '../../temp_radio_audio');
-
-function cleanupOrphanedAudioFiles() {
+// A MESMA pasta onde o rádio grava (e que o radioCleaner varre): antes apontava para ../../temp_radio_audio, que não é onde os arquivos ficam.
+function cleanupOrphanedAudioFiles(dir = TEMP_RADIO_DIR) {
     try {
-        if (fs.existsSync(TEMP_DIR)) {
-            const files = fs.readdirSync(TEMP_DIR);
+        if (fs.existsSync(dir)) {
+            const files = fs.readdirSync(dir);
             for (const file of files) {
                 try {
-                    fs.unlinkSync(path.join(TEMP_DIR, file));
+                    fs.unlinkSync(path.join(dir, file));
                 } catch (_) {}
             }
         }
