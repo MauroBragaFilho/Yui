@@ -25,6 +25,7 @@ import { getReminderStore } from '../reminders/assistant.js';
 import { entregarLembretesDevidos, resumoIncertos } from './entregaLembretes.js';
 import { createMorningComposer } from '../reminders/service.js';
 import { morningSchedule, sendMorningReport, shouldCatchUp } from '../reminders/morning.js';
+import { leituraAutomatica } from '../integrations/youtube/index.js';
 import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
 import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
 
@@ -181,6 +182,13 @@ export function startCerebroReminders({
         sendHealthReport({ client: healthClient }).catch((err) => logger.warn?.(`[Saúde] Relatório falhou: ${err.message}`));
       }), { timezone: health.timezone }));
     }
+  }
+
+  // O canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo): a leitura dos números, para medir o crescimento (não manda nada).
+  const canal = leituraAutomatica(env);
+  if (canal) {
+    tasks.push(schedule(canal.cron, guardedJob('canal.leitura', () => canal.rodar()), { timezone: canal.timezone }));
+    logger.info?.(`[Lembretes] Canal do YouTube: leitura às ${canal.horas.join('h e ')}h (${canal.timezone}).`);
   }
 
   // Resumo do dia do Desktop (YUI_DESKTOP=ativo; 21:00 por padrão): o mesmo do reminders/service.js, que o bot separado não agenda. Dia sem atividade não manda nada.

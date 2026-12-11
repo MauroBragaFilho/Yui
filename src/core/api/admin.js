@@ -25,6 +25,7 @@ import { montarDiagnostico } from '../diagnostico.js';
 import * as memoriaV2 from '../memory/v2/memoriaV2.js';
 import { memoriaV2Ligada } from '../memory/v2/politica.js';
 import { criarPedidoDeVerificacao } from '../ai/verificacaoRotaPrivada.js';
+import { portaDoCanal } from '../../integrations/youtube/index.js';
 import { addCustom, addCustomKey, setCustomOptions, addKey, AiSettingsError, describeAi, isEditEnabled, removeCustom, removeKey, setCloudflareAccount, setEnabled } from '../aiSettings.js';
 
 /**
@@ -935,6 +936,11 @@ export function createAdmin({
       let r;
       try { r = await ler().listas(String(ctx.userId ?? '')); } catch { r = { situacao: 'ilegivel', listas: [] }; }
       return vistaDasListas(r, { ligado: r?.ligado !== false });
+    },
+    /** O canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo; só leitura): a tela "Meu canal" do Yui Desktop. */
+    async canal(ctx) {
+      requireOwner(ctx);
+      return portaDoCanal(deps?.env ?? process.env).dadosDaTela();
     },
     /** As skills instaladas e quais estão permitidas (item 12, só leitura; ligar e desligar cada uma fica para uma v2). */
     async skills(ctx) {

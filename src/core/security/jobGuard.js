@@ -29,6 +29,7 @@ export const JOBS = Object.freeze({
   'alerts.send': 'job.notify',
   'monitores.tick': 'job.notify', // etapa 16 (proatividade): a passada dos monitores de busca do dono
   'eventos.tick': 'job.notify', // etapa 16 (proatividade): a conferência dos alertas por evento (disco, memória, internet, supervisor)
+  'canal.leitura': 'job.notify', // a leitura dos números do canal do YouTube do dono (só lê; YUI_CANAL_YOUTUBE=ativo)
   'cleanup.context': 'job.cleanup_files',
   'cleanup.radio_temp': 'job.cleanup_files',
   'maintenance.ytdlp_update': 'job.maintenance',
