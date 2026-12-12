@@ -299,6 +299,21 @@ As tarefas (`tarefas.db`), os lembretes (`lembretes.json`), os planos (`planos.j
    npm run test:backup
    ```
 
+#### Cofre de configuração no backup (`YUI_BACKUP_COFRE=ativo`) e restauração numa máquina nova
+
+O cofre do painel (`secrets/painel-config.json`) é protegido pela DPAPI: ligada à conta (`YuiServico`) e à máquina, uma cópia crua do arquivo não abre em outro lugar. Com `YUI_BACKUP_COFRE=ativo` o backup inclui `cofre.json.enc`: os valores do cofre, abertos em memória pelo próprio módulo do cofre e cifrados com a mesma chave e o mesmo formato do resto do backup (nunca vão em claro para o disco, o log ou o terminal). Mudou o cofre, o envio externo manda um backup novo. Se o cofre já esteve num backup e depois some ou não abre, o backup sai com o aviso "sumiu cofre.json" e o último lote que o tem não é apagado pela rotação.
+
+Não entram: o `.env` e os outros arquivos de `secrets/` (tokens do Google, do canal, cotas), que a Yui não sabe abrir; guarde-os por fora.
+
+Restaurar o cofre numa máquina nova (a Yui parada ou não):
+
+1. Instale a Yui, ponha a chave do backup (`YUI_BACKUP_KEY_FILE`; a cópia offline do dono) e baixe o lote `backup-...` do repositório de backup.
+2. Como a conta que vai rodar a Yui (a DPAPI é dela): `node scripts/restore-memory.mjs --from <lote> --cofre`. É uma **simulação**: lista só os NOMES das chaves e se cada uma é nova, igual ou diferente do que já está no cofre desta máquina.
+3. Conferiu? Repita com `--aplicar`: cada valor é gravado pelo cofre (protegido de novo para esta conta e máquina). Reinicie a Yui.
+4. O restante (bancos, lembretes) volta como sempre: `node scripts/restore-memory.mjs --from <lote> --to <destino>`. Essa restauração comum **nunca** grava o cofre em claro.
+
+Mover chaves do `.env` para o cofre: `node scripts/env-para-cofre.mjs [caminho-do-.env]` é uma **simulação** (tabela de nomes e decisão, sem valores, sem mudar nada). Ficam no `.env` sempre: o token do Discord, o dono, `YUI_READ_ONLY`, políticas e privacidade, a API (porta e token), o pareamento de aparelhos, o painel (`YUI_PAINEL_*`), o backup (`YUI_BACKUP_*`), senhas e caminhos de arquivo, mais tudo o que não está no catálogo do cofre e, a menos que se peça `--incluir-sensiveis`, os ajustes que afrouxam privacidade/segurança. Para mover de verdade, como a conta que roda a Yui: ligar `YUI_BACKUP_COFRE=ativo`, rodar o backup, conferir com `node scripts/restore-memory.mjs --from <lote> --cofre` e então `node scripts/env-para-cofre.mjs --aplicar [--backup-dir <pasta>]` (recusa sem backup completo com o cofre feito há menos de 60 minutos; `--sem-backup-eu-sei` pula a conferência com um aviso forte). Antes de mexer, guarda uma cópia `.env.<data>.bak` ao lado e comenta as linhas movidas (`# movido para o cofre em <data>: CHAVE=`), sem o valor. A cópia do `.env` tem as chaves em claro: apague-a depois de conferir.
+
 #### Backup fora do notebook, num repositório privado do GitHub (`scripts/backup-offsite.mjs`)
 
 Todo dia, depois da atualização das 04:00, a tarefa `YuiBackup` (SYSTEM) cifra os bancos e os envia para o repositório **privado** `MauroBragaFilho/Yui-backup`. Só vão arquivos cifrados; o texto em claro nunca sai do notebook. Entram: memória e contexto, `core.db`, os seguidos do YouTube e da Twitch, as tarefas, os lembretes, os planos, as listas, os aparelhos e as conversas do Yui Desktop (`database/tarefas.db`, `lembretes.json`, `planos.json`, `listas/`, `desktop-aparelhos.json`, `desktop-conversas/`), e de `src/data` os bloqueios, os servidores que aceitaram os Termos e as configurações por servidor. A fila de avisos e os monitores ficam de fora para a restauração não reenviar nada; os planos voltam, mas na subida o que estava aprovado ou executando vira "interrompido" e nada roda de novo. **Não entram** `.env`, tokens e chaves: se o notebook morrer, recrie-os.

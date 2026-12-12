@@ -262,6 +262,8 @@ npm run test:lists        # listas pessoais por conversa natural: JSON por usuá
 npm run test:backupusuario # lembretes e listas no backup cifrado: ida e volta, arquivo ruim não derruba o resto, backup antigo restaura
 npm run test:historico    # historico.txt: poda por 7 dias, exclusão por pessoa e dois processos gravando (pasta temporária)
 npm run test:wavc2pa      # o manifesto C2PA no fim do WAV é cortado; áudio legítimo nunca
+npm run test:backupcofre  # o cofre do painel no backup cifrado (YUI_BACKUP_COFRE): desligado não muda nada, ligado entra cifrado sem nada em claro, restauração em simulação e com --aplicar, aviso se sumir
+npm run test:envparacofre # migração .env -> cofre: simulação sem valores, críticos e fora do catálogo ficam, --aplicar exige backup recente, cópia do .env e linhas comentadas
 npm run test:backup       # backup cifrado e rotativo da memória, restauração e alerta de falha (diretório temporário)
 npm run test:audit        # auditoria com hash encadeado: adulteração, remoção e reordenação detectadas
 npm run test:library      # biblioteca por conversa (Porta B) e cliente do BDS Server, só leitura
@@ -290,6 +292,8 @@ node tests/test-weekly-combined-embed.js   # composição de todas as páginas
 | `test:core-agent` | 21 | Uma ferramenta por turno, confirmação de 2 min, negação |
 | `test:readonly` | 15 | Bloqueio de apagar/gravar/executar por padrão |
 | `test:backup` | 6 | Backup cifrado e rotativo da memória, restauração por hash e alerta de falha (diretório temporário) |
+| `test:backupcofre` | 7 | O cofre do painel no backup cifrado (`YUI_BACKUP_COFRE`): desligado não muda o backup, ligado traz `cofre.json.enc` que decifra para as mesmas entradas e sem nenhum valor em claro (isca) na pasta nem no log, a restauração comum nunca grava o cofre, simulação só com nomes e `--aplicar` pelo cofre (inclusive um cofre de verdade em pasta temporária), cofre ilegível avisa, sem chave nada vai, cofre que sumiu é falta (M24) |
+| `test:envparacofre` | 4 | Migração `.env` para o cofre: classificação (mover, crítica, fora do catálogo, sensível, inválida, vazia, conflito), simulação pelo script sem valores e sem mudar nada, `--aplicar` recusado sem backup recente, cópia do `.env`, linhas movidas comentadas sem valor, recusa do cofre não comenta |
 | `test:audit` | 8 | Auditoria com hash encadeado: adulteração, remoção e reordenação são detectadas |
 | `test:library` | 10 | Biblioteca por conversa (Porta B) e cliente do BDS Server: detecção, só dono/privado, só leitura (GET), formatação e falhas |
 | `test:letras` | 33 | Letras de música pelo LRCLIB (`YUI_LETRAS`, padrão ativo), com `fetch` falso e letras inventadas (nenhuma letra real), sem rede: o cliente (melhor resultado, `plainLyrics` vazio, instrumental, não achei, fora do ar e prazo, cache de 24 h e 1 h, `User-Agent` próprio), o pedido reconhecido por código (e "toca X", "coloca X no rádio", "qual música está tocando" que NÃO viram letra), a Porta do Discord na fila de verdade (o caso do dono na DM, DM de outra pessoa, servidor manda por DM e responde "Te mandei a letra na DM.", DM fechada, interruptor `off`), a pré-rota do chat do app e a ferramenta `yui_letra_buscar` do Yui Desktop; auditoria sem a letra |

@@ -6,6 +6,7 @@ import { alertOwner } from '../alerts.js';
 import { logger } from '../../utils/logger.js';
 import { config } from '../../config/index.js';
 import { nextAfterFire } from '../../reminders/when.js';
+import * as painelCofre from '../painelConfig.js';
 import { readDatabaseSnapshot, removeSqliteSidecars, cleanupStaleSnapshotDirs } from '../../database/snapshot.js';
 
 const MAGIC_HEADER = 'YUI_BACKUP_V1';
@@ -425,6 +426,39 @@ export function verifyMemoryBackup(options = {}) {
   return { manifest, version, files: files.map((f) => ({ name: f.item.name, sha256: f.sha256, bytes: f.data.length })) };
 }
 
+// ── Cofre de configuração do painel (YUI_BACKUP_COFRE=ativo) ───────────────────────────────────────────────────────────
+// O cofre (secrets/painel-config.json) é protegido pela DPAPI: ligada à conta e à máquina, uma cópia crua não abre em outro lugar. Com a chave do
+// backup ligada, entram os VALORES já abertos pelo próprio módulo do cofre (em memória, nunca em claro no disco), cifrados como todo o resto
+// (cofre.json.enc, mesmo formato e mesmo manifesto). Só o cofre do painel entra: os outros arquivos de secrets/ (tokens, cotas) a Yui não sabe abrir.
+export const COFRE_NAME = 'cofre.json';
+
+/** O interruptor: `ativo` liga; qualquer outra coisa (inclusive vazio e `off`) deixa o backup como era. */
+export function cofreAtivo(options = {}, env = process.env) {
+  if (typeof options.cofreAtivo === 'boolean') return options.cofreAtivo;
+  return String(env.YUI_BACKUP_COFRE ?? 'off').trim().toLowerCase() === 'ativo';
+}
+
+/** Lê o cofre pelo módulo dele ({ estado, situacao }). `options.cofre.ler` troca a leitura (testes). Nunca lança. */
+function lerCofreDoPainel(options = {}) {
+  try {
+    return (options.cofre?.ler || painelCofre.lerCofre)();
+  } catch {
+    return { estado: null, situacao: 'ilegivel' };
+  }
+}
+
+/** Impressão (SHA-256) do estado do cofre para o envio externo perceber mudança; '' com o interruptor desligado. Não devolve valor nenhum. */
+export function impressaoDoCofre(options = {}) {
+  if (!cofreAtivo(options)) return '';
+  const { estado, situacao } = lerCofreDoPainel(options);
+  return sha256Hex(Buffer.from(JSON.stringify([situacao, estado?.valores ?? null]), 'utf8'));
+}
+
+/** O conteúdo de cofre.json: só os valores e as datas (as versões ficam de fora; a restauração grava de novo pelo cofre). */
+function montarCofreJson(estado) {
+  return Buffer.from(JSON.stringify({ version: 1, criadoEm: new Date().toISOString(), valores: estado.valores || {}, alteradoEm: estado.alteradoEm || {} }, null, 2), 'utf8');
+}
+
 /** Os bancos e ajustes que o backup espera, com o lugar de cada um (os arquivos da pessoa, que ela mesma apaga, não entram aqui). */
 const fontesEsperadas = (dbDir, dataDir) => [
   ...[...MEMORY_DATABASES, ...EXTRA_DATABASES].map((name) => ({ name, srcPath: path.join(dbDir, name) })),
@@ -438,9 +472,15 @@ const loteTem = (lote, name) => fs.existsSync(path.join(lote.path, `${name}.enc`
  * nova) não conta. Olha só os nomes dos arquivos cifrados: não precisa da chave.
  * @returns {string[]}
  */
-export function arquivosQueSumiram({ dbDir, dataDir = null, backupDir }) {
+export function arquivosQueSumiram({ dbDir, dataDir = null, backupDir, cofreAtivo: comCofre = cofreAtivo(), cofreSituacao, cofre }) {
   const lotes = listBackups(backupDir).filter((b) => b.complete);
-  return fontesEsperadas(dbDir, dataDir).filter(({ name, srcPath }) => !fs.existsSync(srcPath) && lotes.some((b) => loteTem(b, name))).map(({ name }) => name);
+  const sumiram = fontesEsperadas(dbDir, dataDir).filter(({ name, srcPath }) => !fs.existsSync(srcPath) && lotes.some((b) => loteTem(b, name))).map(({ name }) => name);
+  // Com o interruptor ligado, o cofre que já esteve num backup e agora não abre (ou sumiu) é falta, como um banco que sumiu.
+  if (comCofre && lotes.some((b) => loteTem(b, COFRE_NAME))) {
+    const situacao = cofreSituacao ?? lerCofreDoPainel({ cofre }).situacao;
+    if (situacao !== 'ok') sumiram.push(COFRE_NAME);
+  }
+  return sumiram;
 }
 
 /** O que faltou num backup, numa linha para o log e o aviso ('' quando não faltou nada). */
@@ -512,7 +552,9 @@ export async function createMemoryBackup(options = {}) {
     backupBatchFolder = batchFolder;
 
     const sources = fontesEsperadas(dbDir, options.dataDir);
-    const sumiram = arquivosQueSumiram({ dbDir, dataDir: options.dataDir, backupDir });
+    const comCofre = cofreAtivo(options);
+    const leituraCofre = comCofre ? lerCofreDoPainel(options) : null; // uma leitura só (cada abertura com a DPAPI chama o PowerShell)
+    const sumiram = arquivosQueSumiram({ dbDir, dataDir: options.dataDir, backupDir, cofreAtivo: comCofre, cofreSituacao: leituraCofre?.situacao });
     const userData = userDataSources(dbDir);
     const skipped = [...userData.errors];
     for (const { name, srcPath } of userData.files) sources.push({ name, srcPath, optional: true });
@@ -553,6 +595,29 @@ export async function createMemoryBackup(options = {}) {
 
     if (backedUpCount === 0) {
       throw new Error(`Nenhum banco de memória encontrado em ${dbDir} para efetuar backup.`);
+    }
+
+    // O cofre do painel (só com YUI_BACKUP_COFRE=ativo): os valores abertos em memória, cifrados com a chave do backup. Nunca em claro no disco, nunca no log.
+    let cofreChaves = 0;
+    if (comCofre) {
+      if (leituraCofre.situacao === 'ok') {
+        const cofreBuf = montarCofreJson(leituraCofre.estado);
+        const encrypted = encryptBackupBuffer(cofreBuf, key);
+        writeFileDurable(path.join(batchFolder, `${COFRE_NAME}.enc`), encrypted);
+        manifest.files.push({
+          name: COFRE_NAME,
+          encName: `${COFRE_NAME}.enc`,
+          sizeOriginal: cofreBuf.length,
+          sizeEncrypted: encrypted.length,
+          sha256Original: sha256Hex(cofreBuf),
+          sha256Encrypted: sha256Hex(encrypted),
+          mode: 'cofre',
+        });
+        backedUpCount++;
+        cofreChaves = Object.keys(leituraCofre.estado.valores || {}).length;
+      } else if (leituraCofre.situacao === 'ilegivel' && !sumiram.includes(COFRE_NAME)) {
+        skipped.push({ name: COFRE_NAME, error: 'cofre ilegível (protegido por outra conta ou quebrado)' });
+      } // 'ausente': ainda não há cofre, nada a guardar
     }
 
     // Um banco que sempre foi ao backup e não existe mais: o resto vai, mas isto NÃO é um backup normal (antes a falta passava em silêncio).
@@ -596,6 +661,7 @@ export async function createMemoryBackup(options = {}) {
       manifest,
       skipped,
       sumiram,
+      cofre: { ativo: comCofre, incluido: comCofre && leituraCofre.situacao === 'ok', chaves: cofreChaves },
     };
   } catch (err) {
     // Lote que não chegou ao fim (ou não passou na conferência) não fica para trás confundindo uma restauração. Se não der
@@ -685,6 +751,7 @@ export async function restoreMemoryBackup(options = {}) {
   const restored = [];
 
   for (const { item, data: dbData, sha256 } of files) {
+    if (item.name === COFRE_NAME) continue; // o cofre NUNCA vai em claro para a pasta de destino: só restaurarCofreDoBackup grava, pelo cofre
     // Grava num temporário e só depois troca: -wal/-shm/-journal velhos ao lado do destino são apagados ANTES de o banco
     // restaurado entrar no lugar (senão o SQLite reaplicaria um WAL antigo por cima dele). Se não der para apagar
     // (banco aberto), a restauração para e o arquivo de destino fica como estava.
@@ -714,4 +781,52 @@ export async function restoreMemoryBackup(options = {}) {
     manifest,
     vencidos,
   };
+}
+
+/**
+ * Restaura o COFRE do painel a partir de um lote (cofre.json.enc): decifra com a chave do backup e grava cada valor pelo próprio cofre
+ * (`definir`), que o protege de novo para a conta e a máquina de agora. O lote inteiro é conferido antes. Sem `aplicar` é só SIMULAÇÃO:
+ * lista os NOMES das chaves, nunca os valores, e não grava nada. Nunca devolve nem registra um valor.
+ * @param {object} options
+ * @param {string} options.backupFolder Pasta do lote (backup-...)
+ * @param {boolean} [options.aplicar] true grava no cofre; o padrão é a simulação
+ * @param {{ler?: Function, definir?: Function}} [options.cofre] troca a leitura e a gravação do cofre (testes)
+ * @returns {{aplicar: boolean, total: number, chaves: Array<{chave: string, situacao: 'nova'|'igual'|'diferente'|'fora-do-catalogo'}>, gravadas: string[], recusadas: Array<{chave: string, motivo: string}>}}
+ */
+export function restaurarCofreDoBackup(options = {}) {
+  const key = resolveBackupKey(options);
+  const { files } = loadVerifiedBackup(options.backupFolder, key);
+  const arq = files.find((f) => f.item.name === COFRE_NAME);
+  if (!arq) throw new Error('Este backup não tem o cofre (cofre.json.enc): foi feito com YUI_BACKUP_COFRE desligado.');
+  let dados;
+  try {
+    dados = JSON.parse(arq.data.toString('utf8'));
+  } catch {
+    throw new Error('O cofre do backup está ilegível (JSON inválido).');
+  }
+  const valores = dados && typeof dados.valores === 'object' && dados.valores ? dados.valores : {};
+  const aplicar = options.aplicar === true;
+  const atual = (options.cofre?.ler || painelCofre.lerCofre)();
+  if (aplicar && atual.situacao === 'ilegivel') {
+    throw new Error('O cofre desta máquina existe mas não abre (arquivo quebrado ou de outra conta). Nada foi gravado: confira o arquivo antes.');
+  }
+  const noCofre = atual.situacao === 'ok' ? atual.estado.valores : {};
+  const definir = options.cofre?.definir || ((k, v) => painelCofre.definir(k, v));
+  const chaves = [];
+  const gravadas = [];
+  const recusadas = [];
+  for (const [chave, valor] of Object.entries(valores)) {
+    if (typeof valor !== 'string') continue;
+    const situacao = !Object.hasOwn(noCofre, chave) ? 'nova' : noCofre[chave] === valor ? 'igual' : 'diferente';
+    chaves.push({ chave, situacao });
+    if (!aplicar || situacao === 'igual') continue;
+    try {
+      definir(chave, valor);
+      gravadas.push(chave);
+    } catch (err) {
+      recusadas.push({ chave, motivo: String(err?.status ?? err?.code ?? err?.name ?? 'erro') }); // sem a mensagem: ela pode citar o conteúdo
+    }
+  }
+  logger.info(`[Backup] Cofre do backup ${aplicar ? 'restaurado' : 'conferido (simulação)'}: ${chaves.length} chave(s), ${gravadas.length} gravada(s), ${recusadas.length} recusada(s).`);
+  return { aplicar, total: chaves.length, chaves, gravadas, recusadas };
 }

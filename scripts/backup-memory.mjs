@@ -26,6 +26,7 @@ async function main() {
   const faltas = descreverFaltas(res);
   console.log(faltas ? `ATENÇÃO: backup feito, mas INCOMPLETO: ${faltas}.` : `Backup finalizado com sucesso!`);
   if (faltas) process.exitCode = 1;
+  if (res.cofre?.ativo) console.log(res.cofre.incluido ? `Cofre do painel incluído (cifrado): ${res.cofre.chaves} chave(s).` : 'Cofre do painel NÃO incluído (ainda não existe ou não abriu: veja os avisos acima).');
   console.log(`Destino: ${res.folder}`);
   console.log(`Arquivos salvos (${res.count}):`);
   for (const f of res.manifest.files) {
