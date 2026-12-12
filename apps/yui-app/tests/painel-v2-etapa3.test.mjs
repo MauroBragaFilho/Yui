@@ -135,7 +135,7 @@ test('nada se perde: todo testID da etapa 2 continua existindo em algum lugar', 
   const antes = JSON.parse(ler('tests/fixtures/testids-etapa2.json'));
   const navTexto = ler('src/nav.ts');
   // testID antigo que saiu de propósito -> o que o substitui (conferido logo abaixo)
-  const trocados = new Map([['config-grupo-todos', 'config-nivel-${n.nivel}']]); // etapa 5: o filtro "Todos" (os 137 cartões de uma vez) virou os três níveis
+  const trocados = new Map([['config-grupo-todos', 'config-grupo-${g.grupo}']]); // etapa 5: o filtro "Todos" (os 137 cartões de uma vez) virou os níveis; em 12/12/2026 os níveis saíram e ficou o grupo (com "Opções avançadas" no fim)
   const faltando = [];
   for (const id of antes.estaticos) {
     if (trocados.has(id)) continue;
