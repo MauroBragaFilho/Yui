@@ -5,9 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { criarBloqueioTemporario } from './helpers/bloqueioExternoTeste.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-env-cofre-'));
 process.env.TEMP = process.env.TMP = process.env.TMPDIR = root;
+// Os dois `node` auxiliares (o script de ponta a ponta) rodam sob o bloqueio de integração externa: rede, DNS, UDP, programas e workers falham e ficam
+// registrados; nenhuma exceção (o script só lê o .env e o cofre de mentira).
+const BLOQUEIO = criarBloqueioTemporario({ teste: 'test:envparacofre', liberar: {} });
 const E = await import('../src/core/envParaCofre.js');
 const B = await import('../src/core/memory/backup.js');
 const { configureAlerts } = await import('../src/core/alerts.js');
@@ -63,7 +67,7 @@ const decisoes = (it) => Object.fromEntries(it.map((i) => [i.chave, i.decisao]))
   const env = path.join(root, '.env');
   fs.writeFileSync(env, envTexto);
   const antes = fs.readFileSync(env);
-  const r = spawnSync(process.execPath, ['scripts/env-para-cofre.mjs', env], { encoding: 'utf8', env: { ...process.env, YUI_PAINEL_CONFIG_FILE: path.join(root, 'nao-existe', 'c.json') } });
+  const r = spawnSync(process.execPath, [...BLOQUEIO.argv, 'scripts/env-para-cofre.mjs', env], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test', ...BLOQUEIO.env('env-para-cofre'), YUI_PAINEL_CONFIG_FILE: path.join(root, 'nao-existe', 'c.json') } });
   assert.equal(r.status, 0, r.stderr);
   isca(r.stdout + r.stderr);
   for (const k of ['BRAVE_API_KEY', 'fica-critica', 'move', 'segredo', 'SIMULAÇÃO']) assert.ok(r.stdout.includes(k), `a tabela tem ${k}`);
@@ -99,7 +103,7 @@ const cofreAusente = { ler: () => ({ estado: { valores: {} }, situacao: 'ausente
   // o script recusa de ponta a ponta, sem tocar no .env
   const env = path.join(root, '.env2');
   fs.writeFileSync(env, envTexto);
-  const r = spawnSync(process.execPath, ['scripts/env-para-cofre.mjs', env, '--aplicar', '--backup-dir', path.join(root, 'vazio')], { encoding: 'utf8', env: { ...process.env, YUI_BACKUP_COFRE: 'off', YUI_PAINEL_CONFIG_FILE: path.join(root, 'nao-existe', 'c.json') } });
+  const r = spawnSync(process.execPath, [...BLOQUEIO.argv, 'scripts/env-para-cofre.mjs', env, '--aplicar', '--backup-dir', path.join(root, 'vazio')], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test', ...BLOQUEIO.env('env-para-cofre-recusa'), YUI_BACKUP_COFRE: 'off', YUI_PAINEL_CONFIG_FILE: path.join(root, 'nao-existe', 'c.json') } });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /recusado/);
   isca(r.stdout + r.stderr);
@@ -135,5 +139,6 @@ const cofreAusente = { ler: () => ({ estado: { valores: {} }, situacao: 'ausente
   assert.ok(!JSON.stringify(r2).includes('ISCA-'), 'o erro não vaza o valor');
 }
 
+BLOQUEIO.fechar('test:envparacofre'); // falha alto se o script tentou rede, DNS, UDP, programa ou worker
 fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 console.log('4 blocos OK');
