@@ -325,21 +325,9 @@ async function bootstrap() {
     if (modoTarefas(process.env) !== 'off') {
       const { iniciarTarefas } = await import('./core/tarefas/servico.js');
       const { definirPortaDeTarefas } = await import('./core/tarefas/porta.js');
-      // Impedimento (Importante) e novidade (Informativo) passam pelo filtro de avisos; com YUI_AVISOS_FILTRO=off é a DM direta de sempre.
-      // A novidade nunca é guardada na fila (o texto não vai ao disco): se o silêncio ou o teto segura, volta como 'adiado' e a próxima rodada tenta de novo.
-      const avisarTarefa = async (dono, texto, { chave = 'tarefa:impedimento' } = {}) => {
-        const r = await avisos.filtrar({ chave, texto });
-        if (r?.acao === 'adiado') return;
-        try { await dmThroughBot(dono, texto, 'alerta'); } catch (err) { if ((await avisos.filtrar({ chave, texto, falhou: true }))?.acao === 'adiado') return; throw err; }
-        observarAviso({ chave });
-      };
-      const entregarTarefa = async (dono, texto, { chave = 'tarefa:achado' } = {}) => {
-        if (!avisos.podeSair(chave)) return 'adiado';
-        await dmThroughBot(dono, texto, 'alerta');
-        avisos.registrarEnvio(chave);
-        observarAviso({ chave });
-        return 'enviado';
-      };
+      // Impedimento (Importante) e novidade (Informativo) passam pelo filtro de avisos (src/core/tarefas/avisosDoCerebro.js); com YUI_AVISOS_FILTRO=off é a DM direta de sempre.
+      const { criarAvisosDasTarefas } = await import('./core/tarefas/avisosDoCerebro.js');
+      const { avisarTarefa, entregarTarefa } = criarAvisosDasTarefas({ avisos, dmThroughBot, observarAviso });
       tarefas = await iniciarTarefas({ logger, ehDono: (id) => isOwnerId(id) || id === String(ownerId), avisar: avisarTarefa, entregar: entregarTarefa });
       if (tarefas) {
         definirPortaDeTarefas(tarefas.comandos);
