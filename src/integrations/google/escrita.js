@@ -90,8 +90,21 @@ const chaveDoPedido = (agenda, corpo) => createHash('sha256').update(`${agenda}\
 export function limparCriadosSemConferirParaTestes() { criadosSemConferir.clear(); }
 const LEITURA_FALHOU = Symbol('leitura-falhou');
 
+/** Uma leitura (GET) que devolve também o status HTTP: 404/410 ("sumiu") se distingue de uma falha qualquer. Só códigos fixos, nunca o corpo da resposta de erro. */
+async function lerComStatus({ autenticador, recurso, url, fetchImpl = globalThis.fetch, timeoutMs = PRAZO_DA_CHAMADA_MS }) {
+  const t = await autenticador.obterToken({ recurso });
+  if (!t.ok) return { ok: false, status: 0, motivo: t.motivo };
+  const r = await pedirJson(url, { fetchImpl, timeoutMs, headers: { Authorization: `Bearer ${t.token}` } });
+  if (r.ok) return { ok: true, status: r.status, json: r.json };
+  if (r.status === 401) { autenticador.descartarToken?.(); return { ok: false, status: r.status, motivo: 'erro' }; }
+  if (r.status === 403) return { ok: false, status: r.status, motivo: 'negado' };
+  if (r.status === 429) return { ok: false, status: r.status, motivo: 'cota' };
+  if (r.motivo === 'rede' || r.motivo === 'tempo' || r.status >= 500) return { ok: false, status: r.status, motivo: 'rede' };
+  return { ok: false, status: r.status, motivo: 'erro' };
+}
+
 /** Relê o evento e confere com o esperado (título e início). Com `distinguir`, a leitura que falhou volta como LEITURA_FALHOU (e não como null). */
-async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, hosts, timeoutMs, distinguir = false }) {
+async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, hosts, timeoutMs, distinguir = false, conferirFim = false }) {
   const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(id)}`, fetchImpl, timeoutMs });
   if (!r.ok) return distinguir ? LEITURA_FALHOU : null;
   const e = r.json ?? {};
@@ -99,6 +112,7 @@ async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, h
   if (esperado === null) return null;
   if (textoLimpo(e.summary) !== esperado.summary) return null;
   if (Date.parse(e.start?.dateTime ?? '') !== Date.parse(esperado.start.dateTime)) return null;
+  if (conferirFim && Date.parse(e.end?.dateTime ?? '') !== Date.parse(esperado.end.dateTime)) return null;
   // com repetição: o Google tem de devolver a mesma frequência (o texto da regra ele pode reescrever)
   const freq = esperado.recurrence ? REGRA_RE.exec(esperado.recurrence[0])?.[1] : null;
   if (freq && !(Array.isArray(e.recurrence) && e.recurrence.some((x) => String(x).includes(`FREQ=${freq}`)))) return null;
@@ -143,6 +157,8 @@ export const EXECUTORES = Object.freeze({
     if (!p.eventoId || !ID_RE.test(p.eventoId)) return falha('parametros');
     const atual = await lerDoGoogle({ autenticador: d.autenticador, recurso: 'agenda', url: `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(p.eventoId)}`, fetchImpl: d.fetchImpl, timeoutMs: d.timeoutMs });
     if (!atual.ok) return falha(atual.motivo === 'negado' ? 'nao-encontrado' : atual.motivo);
+    if (atual.json?.recurringEventId || atual.json?.recurrence) return falha('recorrente'); // a série não é mexida por aqui
+    if (!atual.json?.start?.dateTime) return falha('dia-inteiro'); // evento de dia inteiro não tem horário para remarcar
     const fuso = p.fuso || fusoDoGoogle(d.env);
     const iniAtual = atual.json?.start?.dateTime; const fimAtual = atual.json?.end?.dateTime;
     const durAtual = iniAtual && fimAtual ? Math.round((Date.parse(fimAtual) - Date.parse(iniAtual)) / 60_000) : DURACAO_PADRAO_MIN;
@@ -150,18 +166,24 @@ export const EXECUTORES = Object.freeze({
     if (Number.isNaN(Date.parse(corpo.start.dateTime))) return falha('parametros');
     const w = await escreverNoGoogle({ ...d, recurso: 'agenda', metodo: 'PATCH', url: `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(p.eventoId)}`, corpo });
     if (!w.ok) return w;
-    const lido = await conferirEvento({ ...d, agenda, id: p.eventoId, esperado: corpo });
+    const lido = await conferirEvento({ ...d, agenda, id: p.eventoId, esperado: corpo, conferirFim: true });
     if (!lido) return falha('nao-verificado');
     return { ok: true, id: p.eventoId, link: linkSeguro(lido.htmlLink), verificado: true };
   },
   async 'google.agenda.cancelar'(p, d) {
     const agenda = agendaOk(p.agenda);
     if (!p.eventoId || !ID_RE.test(p.eventoId)) return falha('parametros');
-    const w = await escreverNoGoogle({ ...d, recurso: 'agenda', metodo: 'DELETE', url: `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(p.eventoId)}` });
+    const url = `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(p.eventoId)}`;
+    const antes = await lerComStatus({ autenticador: d.autenticador, recurso: 'agenda', url, fetchImpl: d.fetchImpl, timeoutMs: d.timeoutMs });
+    if (!antes.ok) return falha(antes.status === 404 || antes.status === 410 ? 'nao-encontrado' : antes.motivo);
+    if (antes.json?.status === 'cancelled') return falha('nao-encontrado');
+    if (antes.json?.recurringEventId || antes.json?.recurrence) return falha('recorrente'); // a série não é apagada por aqui
+    const w = await escreverNoGoogle({ ...d, recurso: 'agenda', metodo: 'DELETE', url });
     if (!w.ok) return w;
-    const r = await lerDoGoogle({ autenticador: d.autenticador, recurso: 'agenda', url: `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(p.eventoId)}`, fetchImpl: d.fetchImpl, timeoutMs: d.timeoutMs });
-    // relido: cancelado (status) ou sumido (404/410 viram 'erro' no lerDoGoogle) conta como verificado; ainda ativo = não verificado
-    if ((r.ok && r.json?.status !== 'cancelled') || (!r.ok && r.motivo !== 'erro')) return falha('nao-verificado');
+    const r = await lerComStatus({ autenticador: d.autenticador, recurso: 'agenda', url, fetchImpl: d.fetchImpl, timeoutMs: d.timeoutMs });
+    // relido: cancelado (status) ou sumido (404/410) conta como verificado; ainda ativo (ou releitura que falhou) = não verificado
+    const sumiu = r.ok ? r.json?.status === 'cancelled' : r.status === 404 || r.status === 410;
+    if (!sumiu) return falha('nao-verificado');
     return { ok: true, id: p.eventoId, link: null, verificado: true };
   },
   async 'google.tarefas.criar'(p, d) {
@@ -199,6 +221,18 @@ export const EXECUTORES = Object.freeze({
     if (!r.ok || (corpo.title && textoLimpo(r.json?.title) !== corpo.title)) return falha('nao-verificado');
     return { ok: true, id: p.tarefaId, link: linkSeguro(r.json?.webViewLink), verificado: true };
   },
+  async 'google.tarefas.apagar'(p, d) {
+    const lista = listaOk(p.lista);
+    if (!p.tarefaId || !ID_RE.test(p.tarefaId)) return falha('parametros');
+    const url = `${d.hosts().tarefas}/lists/${encodeURIComponent(lista)}/tasks/${encodeURIComponent(p.tarefaId)}`;
+    const w = await escreverNoGoogle({ ...d, recurso: 'tarefas', metodo: 'DELETE', url });
+    if (!w.ok) return w;
+    const r = await lerComStatus({ autenticador: d.autenticador, recurso: 'tarefas', url, fetchImpl: d.fetchImpl, timeoutMs: d.timeoutMs });
+    // relida: sumiu (404/410) ou o Google a devolve marcada como apagada
+    const sumiu = r.ok ? r.json?.deleted === true : r.status === 404 || r.status === 410;
+    if (!sumiu) return falha('nao-verificado');
+    return { ok: true, id: p.tarefaId, link: null, verificado: true };
+  },
 });
 
 /**
@@ -225,6 +259,69 @@ export async function procurarTarefa({ autenticador, titulo, lista = LISTA_PADRA
   const parecidas = exatas.length ? exatas : itens.filter((t) => normalizar(t.title).includes(alvo));
   if (parecidas.length !== 1) return { ok: true, tarefa: null, varias: parecidas.length > 1 };
   return { ok: true, tarefa: { id: parecidas[0].id, titulo: textoLimpo(parecidas[0].title) }, varias: false };
+}
+
+/** O título sem as etiquetas entre colchetes ("[TESTE] Revisão da Yui" vira "revisao da yui"), sem acento nem caixa; só a etiqueta (sem mais nada) volta inteira. */
+export function semEtiquetas(t) {
+  const sem = normalizar(String(t ?? '').replace(/\[[^\]]*\]/g, ' '));
+  return sem || normalizar(t);
+}
+
+/** Dos itens com título, os que casam com o pedido: título igual (se houver) ou que CONTÉM o pedido; ignora caixa, acento e etiquetas [..]. */
+export function casarTitulo(itens, pedido, tituloDe = (i) => i.titulo) {
+  const alvo = semEtiquetas(pedido);
+  if (!alvo) return [];
+  const exatos = itens.filter((i) => semEtiquetas(tituloDe(i)) === alvo);
+  return exatos.length ? exatos : itens.filter((i) => semEtiquetas(tituloDe(i)).includes(alvo));
+}
+
+/**
+ * Procura eventos da agenda pelo título na janela [de, ate). Só leitura. Uma série que se repete aparece UMA vez (recorrente: true).
+ * { ok: true, eventos: [{ id, titulo, inicio, fim, dia, recorrente }], truncado } ou { ok: false, motivo }.
+ */
+export async function procurarEventos({ autenticador, titulo, de, ate, agenda = AGENDA_PADRAO, fetchImpl, hosts = hostsDoGoogle, timeoutMs, maxPaginas = 4 }) {
+  if (!semEtiquetas(titulo)) return { ok: true, eventos: [], truncado: false };
+  const todos = [];
+  let pagina = null; let paginas = 0;
+  do {
+    const q = new URLSearchParams({ timeMin: de.toISOString(), timeMax: ate.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250', fields: 'nextPageToken,items(id,summary,start,end,status,recurringEventId,recurrence)' });
+    if (pagina) q.set('pageToken', pagina);
+    const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/${encodeURIComponent(agendaOk(agenda))}/events?${q}`, fetchImpl, timeoutMs });
+    if (!r.ok) return r;
+    for (const e of Array.isArray(r.json?.items) ? r.json.items : []) {
+      if (!e || e.status === 'cancelled' || typeof e.id !== 'string' || !ID_RE.test(e.id)) continue;
+      const inicio = typeof e.start?.dateTime === 'string' && !Number.isNaN(Date.parse(e.start.dateTime)) ? e.start.dateTime : null;
+      const dia = !inicio && typeof e.start?.date === 'string' && DIA_RE.test(e.start.date) ? e.start.date : null;
+      if (!inicio && !dia) continue;
+      const fim = typeof e.end?.dateTime === 'string' && !Number.isNaN(Date.parse(e.end.dateTime)) ? e.end.dateTime : null;
+      todos.push({ id: e.id, titulo: textoLimpo(e.summary) || '(sem título)', inicio, fim, dia, recorrente: Boolean(e.recurringEventId || e.recurrence), serie: typeof e.recurringEventId === 'string' ? e.recurringEventId : e.id });
+    }
+    paginas += 1;
+    pagina = typeof r.json?.nextPageToken === 'string' && r.json.nextPageToken && r.json.nextPageToken.length <= 2000 ? r.json.nextPageToken : null;
+  } while (pagina && paginas < maxPaginas);
+  const vistas = new Set();
+  const eventos = casarTitulo(todos, titulo).filter((e) => { if (!e.recorrente) return true; if (vistas.has(e.serie)) return false; vistas.add(e.serie); return true; });
+  return { ok: true, eventos, truncado: Boolean(pagina) };
+}
+
+/** Procura as tarefas PENDENTES pelo título (todas as que casam; ignora caixa, acento e etiquetas [..]). Só leitura. { ok: true, tarefas: [{ id, titulo, vence }], truncado } ou { ok: false, motivo }. */
+export async function procurarTarefas({ autenticador, titulo, lista = LISTA_PADRAO, fetchImpl, hosts = hostsDoGoogle, timeoutMs, maxPaginas = 5 }) {
+  if (!semEtiquetas(titulo)) return { ok: true, tarefas: [], truncado: false };
+  const todas = [];
+  let pagina = null; let paginas = 0;
+  do {
+    const q = new URLSearchParams({ showCompleted: 'false', showHidden: 'false', maxResults: '100' });
+    if (pagina) q.set('pageToken', pagina);
+    const r = await lerDoGoogle({ autenticador, recurso: 'tarefas', url: `${hosts().tarefas}/lists/${encodeURIComponent(listaOk(lista))}/tasks?${q}`, fetchImpl, timeoutMs });
+    if (!r.ok) return r;
+    for (const t of Array.isArray(r.json?.items) ? r.json.items : []) {
+      if (!t || t.status === 'completed' || t.deleted === true || typeof t.id !== 'string' || !ID_RE.test(t.id)) continue;
+      todas.push({ id: t.id, titulo: textoLimpo(t.title) || '(sem título)', vence: typeof t.due === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t.due) ? t.due.slice(0, 10) : null });
+    }
+    paginas += 1;
+    pagina = typeof r.json?.nextPageToken === 'string' && r.json.nextPageToken && r.json.nextPageToken.length <= 2000 ? r.json.nextPageToken : null;
+  } while (pagina && paginas < maxPaginas);
+  return { ok: true, tarefas: casarTitulo(todas, titulo), truncado: Boolean(pagina) };
 }
 
 function normalizar(t) {

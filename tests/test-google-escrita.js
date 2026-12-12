@@ -42,7 +42,7 @@ const { criarFaseD } = await imp('src/core/orquestracao/acoesLocais.js');
 const { classificarPedido } = await imp('src/integrations/google/intencao.js');
 
 // ── O Google falso ──
-const estado = { eventos: new Map(), tarefas: new Map(), pedidos: [], seq: 0, falharPost: false, mentirNaReleitura: false };
+const estado = { eventos: new Map(), tarefas: new Map(), pedidos: [], seq: 0, falharPost: false, mentirNaReleitura: false, ignorarDelete: false, ignorarPatch: false };
 const servidor = http.createServer((req, res) => {
   let corpo = '';
   req.on('data', (c) => { corpo += c; });
@@ -58,12 +58,17 @@ const servidor = http.createServer((req, res) => {
       const ev = { id, status: 'confirmed', summary: b.summary, location: b.location, start: b.start, end: b.end, ...(b.recurrence && !estado.perderRepeticao ? { recurrence: b.recurrence } : {}), htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
       estado.eventos.set(id, ev); return json(200, ev);
     }
+    if ((m = /^\/calendar\/v3\/calendars\/[^/]+\/events$/.exec(u.pathname)) && req.method === 'GET') { // a lista (busca por título): só o que cai na janela e não foi cancelado
+      const de = Date.parse(u.searchParams.get('timeMin') ?? ''); const ate = Date.parse(u.searchParams.get('timeMax') ?? '');
+      const items = [...estado.eventos.values()].filter((e) => e.status !== 'cancelled' && Date.parse(e.start?.dateTime ?? e.start?.date ?? '') >= de && Date.parse(e.start?.dateTime ?? e.start?.date ?? '') < ate);
+      return json(200, { items });
+    }
     if ((m = /^\/calendar\/v3\/calendars\/[^/]+\/events\/([^/]+)$/.exec(u.pathname))) {
       const ev = estado.eventos.get(decodeURIComponent(m[1]));
       if (!ev) return json(404, { error: 'not_found' });
       if (req.method === 'GET') return json(200, estado.mentirNaReleitura ? { ...ev, summary: 'outra coisa' } : ev);
-      if (req.method === 'PATCH') { Object.assign(ev, JSON.parse(corpo)); return json(200, ev); }
-      if (req.method === 'DELETE') { ev.status = 'cancelled'; res.writeHead(204); return res.end(); }
+      if (req.method === 'PATCH') { if (!estado.ignorarPatch) Object.assign(ev, JSON.parse(corpo)); return json(200, ev); }
+      if (req.method === 'DELETE') { if (!estado.ignorarDelete) ev.status = 'cancelled'; res.writeHead(204); return res.end(); }
     }
     if ((m = /^\/tasks\/v1\/lists\/[^/]+\/tasks$/.exec(u.pathname))) {
       if (req.method === 'GET') return json(200, { items: [...estado.tarefas.values()].filter((t) => t.status !== 'completed') });
@@ -73,6 +78,7 @@ const servidor = http.createServer((req, res) => {
       const t = estado.tarefas.get(decodeURIComponent(m[1]));
       if (!t) return json(404, { error: 'not_found' });
       if (req.method === 'PATCH') Object.assign(t, JSON.parse(corpo));
+      if (req.method === 'DELETE') { if (!estado.ignorarDelete) estado.tarefas.delete(t.id); res.writeHead(204); return res.end(); }
       return json(200, t);
     }
     return json(404, { error: 'rota' });
@@ -83,7 +89,7 @@ const base = `http://127.0.0.1:${servidor.address().port}`;
 const hosts = () => E.hostsDeBaseLocal(base);
 const fetchImpl = (url, o) => { if (!String(url).startsWith(base)) throw new Error(`rede fora do loopback: ${url}`); return globalThis.fetch(url, o); };
 const escritas = () => estado.pedidos.filter((p) => p.metodo !== 'GET' && p.caminho !== '/token');
-const limpar = () => { estado.eventos.clear(); estado.tarefas.clear(); estado.pedidos.length = 0; estado.falharPost = false; estado.mentirNaReleitura = false; };
+const limpar = () => { estado.eventos.clear(); estado.tarefas.clear(); estado.pedidos.length = 0; estado.falharPost = false; estado.mentirNaReleitura = false; estado.ignorarDelete = false; estado.ignorarPatch = false; };
 
 let passed = 0;
 const failures = [];
@@ -97,17 +103,17 @@ const section = (t) => console.log(`\n${t}`);
 const LEITURA = [E.ESCOPOS.agenda, E.ESCOPOS.tarefas];
 const ESCRITA = [E.ESCOPOS_DE_ESCRITA.agenda, E.ESCOPOS_DE_ESCRITA.tarefas];
 let nArq = 0;
-function montar({ escopos = ESCRITA, escrita = 'ativo', fuso = 'America/Cuiaba', fetchOverride = null, timeoutMs = undefined } = {}) {
+function montar({ escopos = ESCRITA, escrita = 'ativo', fuso = 'America/Cuiaba', fetchOverride = null, timeoutMs = undefined, alterar = null } = {}) {
   const fx = fetchOverride ?? fetchImpl;
   const arquivo = path.join(tmp, `token${++nArq}.json`);
   arq.gravarArquivoDeToken(arquivo, { client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: REFRESH_TOKEN, escopos }, { restringir: () => {} });
-  const env = { YUI_GOOGLE: 'true', YUI_GOOGLE_TOKEN_ARQUIVO: arquivo, YUI_GOOGLE_FUSO: fuso, YUI_FUSO: 'America/Cuiaba', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}) };
+  const env = { YUI_GOOGLE: 'true', YUI_GOOGLE_TOKEN_ARQUIVO: arquivo, YUI_GOOGLE_FUSO: fuso, YUI_FUSO: 'America/Cuiaba', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}), ...(alterar ? { YUI_GOOGLE_ALTERAR: alterar } : {}) };
   const autenticador = criarAutenticador({ env, hosts, fetchImpl: fx, alertar: async () => true, log: { warn() {} }, restringir: () => {} });
   const aprovacoes = createApprovalManager({ auditFn: () => {}, persistFile: null, env });
   const linhas = [];
   const fachada = criarFachada({ env, registro: criarRegistroPadrao(), aprovacoes, execucaoLiberada: true, executar: esc.executorDoGoogle({ autenticador, env, fetchImpl: fx, hosts, ...(timeoutMs ? { timeoutMs } : {}) }), gravar: async (l) => { linhas.push(l); } });
   const contexto = (userId) => requestContextDoCore({ userId, role: 'OWNER', memoryScope: 'none' }, { canal: 'discord', authLevel: 'discord-session' });
-  const assistente = ass.criarAssistenteDeEscrita({ env, fachada, aprovacoes, autenticador, contexto, fetchImpl: fx, hosts });
+  const assistente = ass.criarAssistenteDeEscrita({ env, fachada, aprovacoes, autenticador, contexto, fetchImpl: fx, hosts, gerarCodigo: () => 'K7QF', agora: () => Date.now() });
   return { env, autenticador, aprovacoes, fachada, assistente, contexto, linhas, arquivo };
 }
 // sábado, 28/11/2026, 12:00 em Cuiabá (UTC-4)
@@ -892,6 +898,360 @@ await test('a IA chamou criar_lembrete para um compromisso: o texto vira pedido 
   const llm = fs.readFileSync(path.join(repoRoot, 'src/handlers/llmHandler.js'), 'utf8');
   assert.match(llm, /if \(remPedido && !guildId && !options\.guildId && isOwnerId\(userId\) && String\(process\.env\.YUI_GOOGLE_ESCRITA/);
   assert.match(llm, /remAgenda = falaDeAgenda\(remPedido\) \|\| !pedeLembrete\(remPedido\);/);
+});
+
+section('M. alterar e cancelar evento, apagar tarefa (YUI_GOOGLE_ALTERAR)');
+const DM = 'discord-dm:1';
+const dizer = (m, text, extra = {}) => m.assistente.rotear({ text, userId: OWNER, isOwner: true, now: AGORA, canal: DM, ...extra });
+const semToken = () => estado.pedidos.filter((p) => p.caminho !== '/token');
+const novoEvento = (id, titulo, ini, fim, extra = {}) => { estado.eventos.set(id, { id, status: 'confirmed', summary: titulo, start: { dateTime: ini, timeZone: 'America/Cuiaba' }, end: { dateTime: fim, timeZone: 'America/Cuiaba' }, htmlLink: `https://www.google.com/calendar/event?eid=${id}`, ...extra }); return estado.eventos.get(id); };
+const novaTarefa = (id, titulo, extra = {}) => { estado.tarefas.set(id, { id, title: titulo, status: 'needsAction', due: null, webViewLink: `https://tasks.google.com/task/${id}`, ...extra }); };
+// amanhã (domingo 29/11), 14:00-16:00 em Cuiabá (UTC-4)
+const AMANHA_14 = '2026-11-29T18:00:00.000Z'; const AMANHA_16 = '2026-11-29T20:00:00.000Z';
+
+await test('chave off (ou sem a escrita): nada é reconhecido, nada é lido, o comportamento é o de hoje', async () => {
+  assert.equal(cfg.alterarLigado({}), false);
+  assert.equal(cfg.alterarLigado({ YUI_GOOGLE_ALTERAR: 'ativo' }), false, 'sem a escrita não vale');
+  assert.equal(cfg.alterarLigado({ YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_ALTERAR: 'true' }), false);
+  assert.equal(cfg.alterarLigado({ YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_ALTERAR: ' Ativo ' }), true);
+  limpar();
+  const m = montar(); // escrita ativa, ALTERAR off
+  novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16); novaTarefa('t1', 'Pagar a luz');
+  for (const t of ['muda o evento Revisão da Yui para 15h', 'cancela o evento Revisão da Yui', 'apaga a tarefa Pagar a luz', 'sim K7QF']) {
+    assert.deepEqual(await dizer(m, t), { handled: false }, t);
+  }
+  assert.equal(semToken().length, 0, 'nem leu o Google');
+  assert.equal(escritas().length, 0);
+});
+
+await test('reconhecimento por código: as formas pedidas, o dia dito, o destino e o que não é pedido', () => {
+  const f = 'America/Cuiaba';
+  const r = (t) => ass.reconhecerAlteracao(t, AGORA, f);
+  const d = (t) => { const x = r(t); return x && x.tipo === 'remarcar' ? [x.titulo, x.dia, x.destino.dia, x.destino.hora] : x; };
+  assert.deepEqual(d('muda o evento Revisão da Yui de amanhã para 15h'), ['Revisão da Yui', '2026-11-29', null, { h: 15, m: 0 }]);
+  assert.deepEqual(d('Remarca o evento Revisão da Yui (de amanhã) para as 15:30'), ['Revisão da Yui', '2026-11-29', null, { h: 15, m: 30 }]);
+  assert.deepEqual(d('altera o evento Dentista para sexta às 10h'), ['Dentista', null, '2026-12-04', { h: 10, m: 0 }]);
+  assert.deepEqual(d('adia o evento Dentista para segunda'), ['Dentista', null, '2026-11-30', null]);
+  assert.deepEqual(d('passa o evento Ir para a escola para 7h'), ['Ir para a escola', null, null, { h: 7, m: 0 }], 'o "para" do título não é o destino');
+  assert.deepEqual(d('muda Revisão da Yui de amanhã para começar às 15h'), ['Revisão da Yui', '2026-11-29', null, { h: 15, m: 0 }]);
+  assert.equal(r('muda Revisão da Yui de amanhã para começar às 15h').livre, true);
+  assert.equal(r('muda o evento Dentista para 15h').livre, false);
+  assert.deepEqual(r('cancela o evento Revisão da Yui de amanhã'), { tipo: 'cancelar-evento', titulo: 'Revisão da Yui', dia: '2026-11-29', tituloInteiro: 'Revisão da Yui de amanhã' });
+  assert.deepEqual(r('por favor, apaga o compromisso "Dentista" da agenda'), { tipo: 'cancelar-evento', titulo: 'Dentista', dia: null });
+  assert.deepEqual(r('exclui a tarefa Pagar a luz'), { tipo: 'apagar-tarefa', titulo: 'Pagar a luz' });
+  assert.deepEqual(r('remove a tarefa [TESTE] Pagar a luz da lista de tarefas'), { tipo: 'apagar-tarefa', titulo: '[TESTE] Pagar a luz' });
+  assert.equal(r('muda o evento Dentista').tipo, 'aviso');
+  // não é pedido: outros assuntos
+  for (const t of ['muda o lembrete do dentista para 15h', 'muda o volume para 15h', 'muda para as 19h', 'apaga o lembrete 3', 'apaga a lista de compras', 'cancela a tarefa agendada do windows', 'coloca na agenda amanhã às 18h reunião', 'o que tem na agenda amanhã?', 'muda de assunto']) assert.equal(r(t), null, t);
+  assert.equal(ass.ehPedidoDeAlteracao('cancela o evento X'), true);
+  assert.equal(ass.ehPedidoDeAlteracao('oi tudo bem'), false);
+});
+
+await test('remarcar: acha por título (sem caixa, acento nem [TESTE]), mantém a duração e mostra antes → depois; só o "sim" simples executa, relê e diz Feito', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', '[TESTE] Revisão da Yui', AMANHA_14, AMANHA_16);
+  novoEvento('ev2', 'Dentista', '2026-11-30T12:00:00.000Z', '2026-11-30T13:00:00.000Z');
+  const r = await dizer(m, 'muda o evento revisao da yui de amanhã para 15h');
+  assert.equal(r.handled, true);
+  assert.match(r.text, /^Vou remarcar este evento na sua agenda do Google:/);
+  assert.match(r.text, /\*\*\[TESTE\] Revisão da Yui\*\* — domingo, 29 de novembro de 2026: 14:00–16:00 → 15:00–17:00 \(horário de Cuiabá\), agenda principal/);
+  assert.match(r.text, /Responda \*\*sim\*\* para fazer/);
+  assert.deepEqual(r.proposta[0].params, { eventoId: 'ev1', titulo: '[TESTE] Revisão da Yui', inicio: '2026-11-29T19:00:00.000Z', duracaoMin: 120, agenda: 'primary', fuso: 'America/Cuiaba' });
+  assert.equal(escritas().length, 0, 'nada antes do sim');
+  assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 1);
+  const ok = await dizer(m, 'sim');
+  assert.match(ok.text, /^Feito: remarquei "\[TESTE\] Revisão da Yui" para domingo, 29 de novembro de 2026 às 15:00–17:00 — https:\/\/www\.google\.com\/calendar\/event\?eid=ev1$/);
+  const e = estado.eventos.get('ev1');
+  assert.equal(e.start.dateTime, '2026-11-29T19:00:00.000Z'); assert.equal(e.end.dateTime, '2026-11-29T21:00:00.000Z');
+  assert.equal(estado.eventos.get('ev2').start.dateTime, '2026-11-30T12:00:00.000Z', 'o outro evento não foi tocado');
+  assert.ok(estado.pedidos.some((p) => p.metodo === 'GET' && p.caminho.endsWith('/events/ev1')), 'releu o evento');
+  assert.equal(escritas().length, 1);
+});
+
+await test('remarcar para um dia novo ("para sexta às 10h"): mostra os dois dias e mantém a duração; só o dia dito mantém a hora', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Dentista', AMANHA_14, AMANHA_16);
+  const r = await dizer(m, 'remarca o evento Dentista para sexta às 10h');
+  assert.match(r.text, /domingo, 29 de novembro de 2026 às 14:00–16:00 → sexta-feira, 4 de dezembro de 2026 às 10:00–12:00 \(horário de Cuiabá\)/);
+  assert.equal(r.proposta[0].params.inicio, '2026-12-04T14:00:00.000Z');
+  const ok = await dizer(m, 'sim');
+  assert.match(ok.text, /^Feito: remarquei "Dentista" para sexta-feira, 4 de dezembro de 2026 às 10:00–12:00/);
+  assert.equal(estado.eventos.get('ev1').end.dateTime, '2026-12-04T16:00:00.000Z');
+  const m2 = montar({ alterar: 'ativo' });
+  novoEvento('ev3', 'Aula', AMANHA_14, AMANHA_16);
+  const r2 = await dizer(m2, 'adia o evento Aula para segunda');
+  assert.equal(r2.proposta[0].params.inicio, '2026-11-30T18:00:00.000Z', 'segunda, mesma hora (14h)');
+  assert.equal(r2.proposta[0].params.duracaoMin, 120);
+});
+
+await test('remarcar dito sem a palavra "evento" ("muda X de amanhã para começar às 15h") também vale; se não achar, a conversa segue', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+  const r = await dizer(m, 'muda Revisão da Yui de amanhã para começar às 15h');
+  assert.match(r.text, /14:00–16:00 → 15:00–17:00/);
+  const sem = await dizer(m, 'muda o jantar de amanhã para começar às 21h');
+  assert.deepEqual(sem, { handled: false }, 'sem evento com esse título: não toma a conversa');
+});
+
+await test('remarcar: horário que já passou, mesmo horário, evento de dia inteiro e sem destino', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Dentista', AMANHA_14, AMANHA_16);
+  assert.match((await dizer(m, 'muda o evento Dentista para hoje às 8h')).text, /já passou/);
+  assert.match((await dizer(m, 'muda o evento Dentista para 14h')).text, /já está nesse horário/);
+  assert.match((await dizer(m, 'muda o evento Dentista')).text, /Para quando devo mudar/);
+  estado.eventos.set('dia', { id: 'dia', status: 'confirmed', summary: 'Feriado', start: { date: '2026-11-29' }, end: { date: '2026-11-30' } });
+  assert.match((await dizer(m, 'muda o evento Feriado para 15h')).text, /dia inteiro, sem horário para remarcar/);
+  assert.equal(escritas().length, 0);
+  assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 0);
+});
+
+await test('remarcar: o Google não confirma na releitura = diz que não confirmou (nada de "Feito")', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Dentista', AMANHA_14, AMANHA_16);
+  await dizer(m, 'muda o evento Dentista para 15h');
+  estado.ignorarPatch = true; // o PATCH responde 200, mas não grava
+  const r = await dizer(m, 'sim');
+  assert.doesNotMatch(r.text, /Feito/);
+  assert.match(r.text, /^Não remarquei "Dentista": o Google não confirmou na releitura, então não considero feito\./);
+  estado.ignorarPatch = false;
+});
+
+await test('cancelar evento: exige "sim CÓDIGO"; "sim" sozinho e código errado não fazem nada; o certo cancela, relê e diz Feito; o código vale uma vez', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+  const r = await dizer(m, 'cancela o evento Revisão da Yui (de amanhã)');
+  assert.match(r.text, /^Vou cancelar este evento da sua agenda do Google:\n\*\*Revisão da Yui\*\* — domingo, 29 de novembro de 2026 às 14:00–16:00 \(horário de Cuiabá\), agenda principal\nPara cancelar, responda: sim K7QF \(vale por 10 minutos, uma vez só; sem o código não vale\)\./);
+  const so = await dizer(m, 'sim');
+  assert.match(so.text, /preciso do código: responda sim K7QF/);
+  const errado = await dizer(m, 'sim ZZZZ');
+  assert.match(errado.text, /não é o do pedido, então não fiz nada\. Para cancelar, responda: sim K7QF/);
+  assert.equal(escritas().length, 0);
+  assert.equal(estado.eventos.get('ev1').status, 'confirmed');
+  const ok = await dizer(m, 'Sim k7qf!');
+  assert.match(ok.text, /^Feito: cancelei "Revisão da Yui" \(domingo, 29 de novembro de 2026 às 14:00\)$/);
+  assert.equal(estado.eventos.get('ev1').status, 'cancelled');
+  assert.equal(escritas().length, 1);
+  assert.deepEqual(await dizer(m, 'sim K7QF'), { handled: false }, 'o código não vale de novo');
+  assert.equal(escritas().length, 1);
+});
+
+await test('cancelar evento: três códigos errados cancelam o pedido; "não" cancela; outra conversa derruba; o pedido vence em 10 min', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+  await dizer(m, 'cancela o evento Revisão da Yui');
+  await dizer(m, 'sim AAAA'); await dizer(m, 'sim BBBB');
+  assert.match((await dizer(m, 'sim CCCC')).text, /Cancelei o pedido: nada foi feito/);
+  assert.deepEqual(await dizer(m, 'sim K7QF'), { handled: false });
+  await dizer(m, 'cancela o evento Revisão da Yui');
+  assert.match((await dizer(m, 'não')).text, /não mexi no Google/);
+  assert.deepEqual(await dizer(m, 'sim K7QF'), { handled: false });
+  await dizer(m, 'cancela o evento Revisão da Yui');
+  await dizer(m, 'que horas são?');
+  assert.deepEqual(await dizer(m, 'sim K7QF'), { handled: false }, 'outra conversa descartou o pedido');
+  assert.equal(estado.eventos.get('ev1').status, 'confirmed');
+  assert.equal(escritas().length, 0);
+  // o vencimento (10 min): com o relógio do processo adiantado
+  const m2 = montar({ alterar: 'ativo' });
+  await dizer(m2, 'cancela o evento Revisão da Yui');
+  const antigo = Date.now; const t0 = antigo();
+  Date.now = () => t0 + 11 * 60_000;
+  try { assert.match((await dizer(m2, 'sim K7QF')).text, /já venceu/); } finally { Date.now = antigo; }
+  assert.equal(escritas().length, 0);
+});
+
+await test('cancelar evento: o evento continua ativo na releitura = "Não cancelei", sem Feito', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+  await dizer(m, 'cancela o evento Revisão da Yui');
+  estado.ignorarDelete = true;
+  const r = await dizer(m, 'sim K7QF');
+  assert.doesNotMatch(r.text, /Feito/);
+  assert.match(r.text, /^Não cancelei "Revisão da Yui": o Google não confirmou na releitura/);
+  estado.ignorarDelete = false;
+});
+
+await test('apagar tarefa: acha entre as pendentes (sem [TESTE], parcial), exige "sim CÓDIGO", apaga e confirma que sumiu', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novaTarefa('t1', '[TESTE] Pagar a luz', { due: '2026-12-01T00:00:00.000Z' }); novaTarefa('t2', 'Comprar pão'); novaTarefa('t3', 'Já feita', { status: 'completed' });
+  const r = await dizer(m, 'apaga a tarefa pagar a LUZ');
+  assert.match(r.text, /^Vou apagar esta tarefa do Google \(ela some da lista\):\n\*\*\[TESTE\] Pagar a luz\*\* \(lista principal\), prazo 01\/12\/2026\nPara apagar, responda: sim K7QF \(vale por 10 minutos/);
+  assert.match((await dizer(m, 'sim')).text, /preciso do código/);
+  assert.equal(estado.tarefas.size, 3);
+  assert.equal(escritas().length, 0);
+  const ok = await dizer(m, 'sim K7QF');
+  assert.equal(ok.text, 'Feito: apaguei a tarefa "[TESTE] Pagar a luz"');
+  assert.equal(estado.tarefas.has('t1'), false); assert.equal(estado.tarefas.has('t2'), true);
+  assert.equal(escritas().length, 1);
+  // não achou
+  assert.equal((await dizer(m, 'apaga a tarefa trocar o pneu')).text, 'Não achei tarefa pendente com "trocar o pneu" no Google.');
+  assert.equal((await dizer(m, 'apaga a tarefa já feita')).text, 'Não achei tarefa pendente com "já feita" no Google.', 'concluída não conta');
+  // a tarefa continua lá na releitura
+  await dizer(m, 'apaga a tarefa comprar pão');
+  estado.ignorarDelete = true;
+  assert.match((await dizer(m, 'sim K7QF')).text, /^Não apaguei a tarefa "Comprar pão": o Google não confirmou na releitura/);
+  estado.ignorarDelete = false;
+});
+
+await test('vários itens com o mesmo título: lista numerada, "responda o número", o número escolhe e mostra a proposta; número fora da lista pede de novo', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Revisão da Yui 1', AMANHA_14, AMANHA_16);
+  novoEvento('ev2', '[TESTE] Revisão da Yui 2', '2026-12-02T18:00:00.000Z', '2026-12-02T19:00:00.000Z');
+  const l = await dizer(m, 'cancela o evento Revisão da Yui');
+  assert.match(l.text, /^Achei 2 eventos com "Revisão da Yui"\. Qual deles\? Responda o número \(ou não para desistir\):\n1\. \*\*Revisão da Yui 1\*\* — domingo, 29 de novembro de 2026 às 14:00\n2\. \*\*\[TESTE\] Revisão da Yui 2\*\* — quarta-feira, 2 de dezembro de 2026 às 14:00$/);
+  assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 0, 'ainda sem proposta');
+  assert.match((await dizer(m, '7')).text, /Não tem o número 7/);
+  const p = await dizer(m, 'o 2');
+  assert.match(p.text, /^Vou cancelar este evento/);
+  assert.match(p.text, /\[TESTE\] Revisão da Yui 2/);
+  assert.match(p.text, /sim K7QF/);
+  assert.equal(p.proposta[0].params.eventoId, 'ev2');
+  assert.match((await dizer(m, 'sim K7QF')).text, /^Feito: cancelei "\[TESTE\] Revisão da Yui 2"/);
+  assert.equal(estado.eventos.get('ev1').status, 'confirmed');
+  // o número sem lista pendente não é nada
+  assert.deepEqual(await dizer(m, '2'), { handled: false });
+  // remarcar também usa a lista; "não" desiste
+  const m2 = montar({ alterar: 'ativo' });
+  estado.eventos.get('ev2').status = 'confirmed';
+  await dizer(m2, 'muda o evento Revisão da Yui para 18h');
+  assert.match((await dizer(m2, 'não')).text, /não mexi no Google/);
+  assert.deepEqual(await dizer(m2, '1'), { handled: false });
+  // tarefas
+  novaTarefa('t1', 'Ligar para o banco'); novaTarefa('t2', 'Ligar para a mãe');
+  const lt = await dizer(m, 'apaga a tarefa ligar');
+  assert.match(lt.text, /^Achei 2 tarefas pendentes com "ligar"\. Qual delas\?/);
+  assert.match(lt.text, /1\. \*\*Ligar para o banco\*\* — sem prazo\n2\. \*\*Ligar para a mãe\*\* — sem prazo/);
+  const pt = await dizer(m, '2');
+  assert.equal(pt.proposta[0].params.tarefaId, 't2');
+  assert.match(pt.text, /sim K7QF/);
+});
+
+await test('o título certo (igual) vence os parciais; achar por um pedaço do título; o dia dito restringe a busca', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Revisão', AMANHA_14, AMANHA_16);
+  novoEvento('ev2', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+  assert.equal((await dizer(m, 'cancela o evento revisão')).proposta[0].params.eventoId, 'ev1', 'igual primeiro');
+  assert.equal((await dizer(m, 'cancela o evento da yui')).proposta[0].params.eventoId, 'ev2', 'pedaço do título');
+  // evento só daqui a 10 dias: sem o dia, acha (30 dias); com "de amanhã", não
+  novoEvento('ev3', 'Consulta', '2026-12-08T14:00:00.000Z', '2026-12-08T15:00:00.000Z');
+  assert.equal((await dizer(m, 'cancela o evento Consulta')).proposta[0].params.eventoId, 'ev3');
+  assert.equal((await dizer(m, 'cancela o evento Consulta de amanhã')).text, 'Não achei evento com "Consulta" no dia 29/11/2026 na sua agenda do Google.');
+  assert.equal((await dizer(m, 'cancela o evento Viagem')).text, 'Não achei evento com "Viagem" nos próximos 30 dias na sua agenda do Google.');
+  // fora dos 30 dias: não acha
+  novoEvento('ev4', 'Congresso', '2027-03-10T14:00:00.000Z', '2027-03-10T15:00:00.000Z');
+  assert.match((await dizer(m, 'cancela o evento Congresso')).text, /^Não achei evento/);
+  // título que termina como um dia mas é o título inteiro
+  novoEvento('ev5', 'Aula de sexta', '2026-12-04T14:00:00.000Z', '2026-12-04T15:00:00.000Z');
+  assert.equal((await dizer(m, 'cancela o evento Aula de sexta')).proposta[0].params.eventoId, 'ev5');
+  assert.equal(escritas().length, 0);
+});
+
+await test('evento que se repete: não é mexido, a Yui diz isso (e o executor também recusa)', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1_20261129T180000Z', 'Standup', AMANHA_14, AMANHA_16, { recurringEventId: 'ev1' });
+  for (const t of ['cancela o evento Standup', 'muda o evento Standup para 15h']) {
+    const r = await dizer(m, t);
+    assert.equal(r.text, '"Standup" se repete (é uma série) e eu não mexo em série por aqui. Para mudar ou cancelar, use o Google Agenda.', t);
+  }
+  assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 0);
+  // várias ocorrências da mesma série contam como UM evento que se repete (nada de lista de 30 dias)
+  novoEvento('ev1_20261130T180000Z', 'Standup', '2026-11-30T18:00:00.000Z', '2026-11-30T20:00:00.000Z', { recurringEventId: 'ev1' });
+  assert.match((await dizer(m, 'cancela o evento Standup')).text, /se repete/);
+  // o executor recusa sozinho (defesa: nunca toca na série)
+  const d = { autenticador: m.autenticador, env: m.env, fetchImpl, hosts };
+  estado.pedidos.length = 0;
+  assert.equal((await esc.EXECUTORES['google.agenda.cancelar']({ eventoId: 'ev1_20261129T180000Z' }, d)).motivo, 'recorrente');
+  assert.equal((await esc.EXECUTORES['google.agenda.alterar']({ eventoId: 'ev1_20261129T180000Z', inicio: '2026-11-29T19:00:00.000Z' }, d)).motivo, 'recorrente');
+  assert.equal(escritas().length, 0);
+});
+
+await test('executores: cancelar/apagar relêem; 404 depois de apagar vale; já apagado = nao-encontrado; releitura que falha = não verificado', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  const d = { autenticador: m.autenticador, env: m.env, fetchImpl, hosts };
+  novoEvento('ev1', 'X', AMANHA_14, AMANHA_16); novaTarefa('t1', 'Y');
+  assert.deepEqual(await esc.EXECUTORES['google.tarefas.apagar']({ tarefaId: 't1' }, d), { ok: true, id: 't1', link: null, verificado: true });
+  assert.equal((await esc.EXECUTORES['google.tarefas.apagar']({ tarefaId: 't1' }, d)).motivo, 'nao-encontrado');
+  assert.equal((await esc.EXECUTORES['google.tarefas.apagar']({}, d)).motivo, 'parametros');
+  assert.equal((await esc.EXECUTORES['google.agenda.cancelar']({ eventoId: 'ev1' }, d)).ok, true);
+  assert.equal((await esc.EXECUTORES['google.agenda.cancelar']({ eventoId: 'ev1' }, d)).motivo, 'nao-encontrado', 'já cancelado');
+  // o Google responde 404 na releitura depois do DELETE: sumiu = verificado
+  novoEvento('ev9', 'Z', AMANHA_14, AMANHA_16);
+  const fx404 = async (url, o) => { const r = await fetchImpl(url, o); if (o?.method === 'DELETE') estado.eventos.delete('ev9'); return r; };
+  assert.equal((await esc.EXECUTORES['google.agenda.cancelar']({ eventoId: 'ev9' }, { ...d, fetchImpl: fx404 })).ok, true);
+  // a releitura cai (500) depois do DELETE: não afirma
+  novoEvento('ev8', 'W', AMANHA_14, AMANHA_16);
+  let apagou = false;
+  const fx500 = (url, o) => { if (o?.method === 'DELETE') { apagou = true; return fetchImpl(url, o); } if (apagou && /\/events\/ev8/.test(url)) return Promise.resolve(new Response('{}', { status: 500 })); return fetchImpl(url, o); };
+  assert.equal((await esc.EXECUTORES['google.agenda.cancelar']({ eventoId: 'ev8' }, { ...d, fetchImpl: fx500 })).motivo, 'nao-verificado');
+  // alterar confere início E fim
+  novoEvento('ev7', 'V', AMANHA_14, AMANHA_16);
+  const a = await esc.EXECUTORES['google.agenda.alterar']({ eventoId: 'ev7', inicio: '2026-11-29T19:00:00.000Z', duracaoMin: 90 }, d);
+  assert.equal(a.ok, true); assert.equal(estado.eventos.get('ev7').end.dateTime, '2026-11-29T20:30:00.000Z');
+});
+
+await test('sem o escopo de escrita da agenda/tarefas: manda reconectar; o pedido "livre" não toma a conversa', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo', escopos: LEITURA });
+  assert.equal((await dizer(m, 'cancela o evento X')).text, esc.TEXTO_SEM_ESCOPO);
+  assert.equal((await dizer(m, 'apaga a tarefa X')).text, esc.TEXTO_SEM_ESCOPO);
+  assert.deepEqual(await dizer(m, 'muda X de amanhã para começar às 15h'), { handled: false });
+  assert.equal(semToken().length, 0);
+});
+
+await test('só o dono; o Google falhando ao ler diz a verdade; a nova ferramenta google.tarefas.apagar é classe 4 com "ask" e fica fora da DM', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  assert.deepEqual(await m.assistente.rotear({ text: 'cancela o evento X', userId: '222222222222222222', isOwner: false, now: AGORA }), { handled: false });
+  const fx500 = (url, o) => (/\/events\?/.test(url) || /\/tasks\?/.test(url) ? Promise.resolve(new Response('{}', { status: 500 })) : fetchImpl(url, o));
+  const m5 = montar({ alterar: 'ativo', fetchOverride: fx500 });
+  assert.match((await dizer(m5, 'cancela o evento X')).text, /^Não consegui ler a agenda do Google: o Google não respondeu\./);
+  assert.match((await dizer(m5, 'apaga a tarefa X')).text, /^Não consegui ler as tarefas do Google: o Google não respondeu\./);
+  const def = criarRegistroPadrao().consultar('google.tarefas.apagar');
+  assert.equal(def.riskClass, 4); assert.equal(def.confirmationPolicy, 'ask'); assert.deepEqual(def.roles, ['owner']);
+  assert.equal(m.fachada.avaliar(m.contexto(OWNER), { toolId: 'google.tarefas.apagar', params: { tarefaId: 't1' } }).decision, 'confirm');
+  const { FICAM_DE_FORA } = await imp('src/core/desktop/ferramentasServidor.js');
+  assert.ok(FICAM_DE_FORA.includes('google.tarefas.apagar'));
+});
+
+await test('a regra do prompt da conversa só fala em mudar/cancelar/apagar com a chave ligada', async () => {
+  const { agendaGoogleRule } = await imp('src/core/ai/promptConversa.js');
+  const base = agendaGoogleRule({ YUI_GOOGLE_ESCRITA: 'ativo' });
+  assert.match(base, /CONSEGUE criar eventos/); assert.doesNotMatch(base, /muda o evento/);
+  const alt = agendaGoogleRule({ YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_ALTERAR: 'ativo' });
+  assert.match(alt, /muda o evento X para 15h/); assert.match(alt, /cancela o evento X/); assert.match(alt, /apaga a tarefa X/); assert.match(alt, /NUNCA diga que só consegue criar/);
+  assert.equal(alt.startsWith(base), true, 'só acrescenta no fim');
+  assert.equal(agendaGoogleRule({ YUI_GOOGLE_ALTERAR: 'ativo' }), '', 'sem a escrita, nada');
+});
+
+await test('pela rota dos lembretes (DM do dono): o pedido de cancelar vai ao Google, nunca vira lembrete', async () => {
+  limpar();
+  const m = montar({ alterar: 'ativo' });
+  novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+  const store = createReminderStore({ file: path.join(tmp, 'lemb-alterar.json') });
+  const dep = { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente };
+  const r = await routeReminders({ text: 'cancela o evento Revisão da Yui', userId: OWNER }, dep);
+  assert.equal(r.handled, true); assert.match(r.text, /^Vou cancelar este evento/);
+  const ok = await routeReminders({ text: 'sim K7QF', userId: OWNER }, dep);
+  assert.match(ok.text, /^Feito: cancelei/);
+  assert.equal(store.list().length, 0);
+  // com a chave off, a mesma frase segue o caminho de sempre (os lembretes), sem tocar no Google
+  const off = montar();
+  const antes = estado.pedidos.length;
+  const r2 = await routeReminders({ text: 'cancela o evento Revisão da Yui', userId: OWNER }, { ...dep, env: off.env, escritaGoogle: off.assistente });
+  assert.doesNotMatch(String(r2.text ?? ''), /Vou cancelar este evento/);
+  assert.equal(estado.pedidos.length, antes);
 });
 
 section('I. Gmail nunca');
