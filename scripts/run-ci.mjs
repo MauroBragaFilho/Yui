@@ -175,6 +175,10 @@ export const SUITES = [
   'test:fased',
   // Fase E: tarefas persistentes (YUI_TAREFAS, padrão off): banco WAL numa pasta temporária, fachada real com registro de teste, dublês (sem rede).
   'test:tarefas',
+  // Integração das tarefas persistentes com o filtro de avisos de verdade (ciclo completo, silêncio, teto, impedimento, reinício, troca de modo, canal falho). Pasta temporária, dublês, sem rede.
+  'test:tarefas-integracao',
+  // Integração do filtro de avisos de verdade com o agrupador (regras por classe à noite, os dois juntos às 07:00). Pasta temporária, sem rede.
+  'test:avisos-integracao',
   // Saneamento: as frases reais que falhavam (resposta cortada, datas, "adia para 15h", "das 14 às 16", "minhas tarefas", objetivos só anotados, senha na memória). Sem rede.
   'test:saneamento',
   // Resposta cortada pelo limite de tokens: a Yui pede a continuação e emenda, ou avisa (Gateway de verdade com provedor falso; sem rede, sem IA).
