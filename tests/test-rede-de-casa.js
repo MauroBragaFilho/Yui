@@ -12,7 +12,7 @@ import { certificadoDeTeste } from './helpers/certificadoDeTeste.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-rede-casa-'));
 Object.assign(process.env, { DATABASE_DIR: tmp, YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'), YUI_OWNER_ID: '111111111111111111', LOG_LEVEL: 'error', YUI_MEMORY_ENABLED: 'false' });
-for (const k of ['YUI_REDE_DE_CASA', 'YUI_REDE_DE_CASA_PORTA', 'YUI_REDE_DE_CASA_NOME', 'YUI_DESKTOP']) delete process.env[k];
+for (const k of ['YUI_REDE_DE_CASA', 'YUI_REDE_DE_CASA_PORTA', 'YUI_REDE_DE_CASA_NOME', 'YUI_REDE_DE_CASA_CERT_DIR', 'YUI_DESKTOP']) delete process.env[k];
 process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch { /* inofensivo */ } });
 
 const R = await import('../src/core/api/redeDeCasa.js');
@@ -24,7 +24,16 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`  ok   
 const NOME = 'pc.exemplo.ts.net';
 const A = certificadoDeTeste(NOME);
 const B = certificadoDeTeste(NOME);
-const LIGADA = { YUI_REDE_DE_CASA: 'ativo', YUI_DESKTOP: 'ativo' };
+// os testes nunca olham a pasta de verdade (C:\ProgramData\YuiRedeDeCasa): a chave de pasta aponta para uma pasta vazia daqui
+const SEM_ARQUIVOS = path.join(tmp, 'sem-certificado'); fs.mkdirSync(SEM_ARQUIVOS);
+const LIGADA = { YUI_REDE_DE_CASA: 'ativo', YUI_DESKTOP: 'ativo', YUI_REDE_DE_CASA_CERT_DIR: SEM_ARQUIVOS };
+/** Uma pasta de certificado nova, com os arquivos de `par` (ou sem eles). */
+function pastaCom(par) {
+  const d = fs.mkdtempSync(path.join(tmp, 'cert-'));
+  if (par) { fs.writeFileSync(path.join(d, 'cert.pem'), par.cert); fs.writeFileSync(path.join(d, 'key.pem'), par.key); }
+  return d;
+}
+const portaLivre = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** O `tailscale` falso: guarda o que pediram; `cert` devolve o certificado da vez. */
@@ -61,11 +70,11 @@ function pedir(porta, caminho, { metodo = 'GET', corpo = null, ca = A.cert, nome
   });
 }
 async function subir(opcoes = {}) {
-  const a = await apiFalsa(); const t = opcoes.tailscale ?? tailscaleFalso(); const logger = loggerFalso(); const agenda = [];
+  const a = await apiFalsa(); const t = opcoes.tailscale ?? tailscaleFalso(); const logger = loggerFalso(); const agenda = []; const vigia = [];
   const rede = R.iniciarRedeDeCasa({ apiServer: a.api, env: opcoes.env ?? LIGADA, logger, executar: t.executar, enderecoPermitido: opcoes.enderecoPermitido ?? (() => true), host: '127.0.0.1', porta: opcoes.porta ?? 0,
-    agendar: (fn, ms) => { agenda.push({ fn, ms }); return () => {}; } });
+    agendar: (fn, ms) => { agenda.push({ fn, ms }); return () => {}; }, agendarVigia: (fn, ms) => { vigia.push({ fn, ms }); return () => {}; } });
   if (rede) await rede.pronto;
-  return { ...a, rede, tailscale: t, logger, agenda, porta: rede?.servidor()?.address()?.port ?? null, fechar: async () => { rede?.fechar(); await a.fechar(); } };
+  return { ...a, rede, tailscale: t, logger, agenda, vigia, porta: rede?.servidor()?.address()?.port ?? null, fechar: async () => { rede?.fechar(); await a.fechar(); } };
 }
 
 console.log('A chave');
@@ -73,7 +82,7 @@ console.log('A chave');
 await test('desligada por padrão, e só com o Yui Desktop ligado: sem porta e sem chamar o Tailscale', async () => {
   for (const env of [{}, { YUI_REDE_DE_CASA: 'ativo' }, { YUI_REDE_DE_CASA: 'off', YUI_DESKTOP: 'ativo' }, { YUI_REDE_DE_CASA: 'sim', YUI_DESKTOP: 'ativo' }]) {
     const s = await subir({ env });
-    assert.equal(s.rede, null); assert.equal(s.tailscale.pedidos.length, 0);
+    assert.equal(s.rede.servidor(), null); assert.equal(s.rede.ativa(), false); assert.equal(s.tailscale.pedidos.length, 0);
     await s.fechar();
   }
   assert.equal(R.redeDeCasaLigada({ YUI_REDE_DE_CASA: ' Ativo ', YUI_DESKTOP: 'ativo' }), true);
@@ -84,6 +93,7 @@ await test('a porta: 3943, ou a da chave se for válida', () => {
   for (const v of ['80', '70000', 'abc', '-1', '3943.5']) assert.equal(R.portaDaRedeDeCasa({ YUI_REDE_DE_CASA_PORTA: v }), 3943, v);
 });
 await test('a API só sobe com a chave dela: sem YUI_API_ENABLED, nada disto existe', () => { delete process.env.YUI_API_ENABLED; assert.equal(startApi(null), null); });
+await test('sem servidor da API não há controlador', () => { assert.equal(R.iniciarRedeDeCasa({ env: LIGADA }), null); });
 
 console.log('Quem entra e o que atende');
 
@@ -185,6 +195,148 @@ await test('fecha junto com a API', async () => {
   await s.fechar(); await espera(20);
   await assert.rejects(pedir(s.porta, '/v1/desktop/resumo'));
   assert.equal(s.rede.servidor(), null);
+});
+
+console.log('O certificado da pasta protegida');
+
+const NOME_B = 'outro.exemplo.ts.net';
+await test('cert.pem e key.pem da pasta: a porta abre, o nome vem do certificado e o tailscale nem é chamado', async () => {
+  const s = await subir({ env: { ...LIGADA, YUI_REDE_DE_CASA_CERT_DIR: pastaCom(A) } });
+  assert.equal(s.tailscale.pedidos.length, 0);
+  assert.equal((await pedir(s.porta, '/v1/desktop/resumo')).status, 200);
+  assert.match(s.logger.linhas.join('\n'), /LIGADA em https:\/\/pc\.exemplo\.ts\.net/);
+  assert.equal(s.agenda.at(-1).ms, R.RELER_ARQUIVOS_MS); // vindo de arquivo, relê a cada 1 h
+  await s.fechar();
+});
+await test('YUI_REDE_DE_CASA_NOME vale na frente do nome do certificado (certificado de outro nome é recusado)', async () => {
+  const d = pastaCom(A);
+  const c = await R.obterCertificado({ env: { YUI_REDE_DE_CASA_NOME: NOME, YUI_REDE_DE_CASA_CERT_DIR: d } });
+  assert.equal(c.nome, NOME); assert.equal(c.origem, 'arquivos');
+  await assert.rejects(R.obterCertificado({ env: { YUI_REDE_DE_CASA_NOME: NOME_B, YUI_REDE_DE_CASA_CERT_DIR: d } }), /certificado-de-outro-nome/);
+  await assert.rejects(R.obterCertificado({ env: { YUI_REDE_DE_CASA_NOME: 'yui.com', YUI_REDE_DE_CASA_CERT_DIR: d } }), /nome-invalido/);
+  assert.equal(R.nomeDoCertificado(A.cert), NOME); assert.equal(R.nomeDoCertificado('lixo'), null);
+});
+await test('chave de outro certificado, nome fora do .ts.net e certificado vencido: recusados, nada escuta e o tailscale não entra no lugar', async () => {
+  const casos = [
+    [{ cert: A.cert, key: B.key }, /chave-de-outro-certificado/],
+    [certificadoDeTeste('pc.exemplo.com'), /certificado-sem-nome-ts-net/],
+    [certificadoDeTeste(NOME, { dias: -2 }), /certificado-vencido/],
+    [certificadoDeTeste(NOME, { dias: 0.5 }), /certificado-vencido/], // menos de 1 dia
+    [{ cert: A.cert, key: '-----BEGIN PRIVATE KEY-----\r\nxxxx\r\n-----END PRIVATE KEY-----\r\n' }, /arquivo-invalido/],
+    [{ cert: 'isto não é PEM', key: 'nem isto' }, /certificado-sem-nome-ts-net/],
+  ];
+  for (const [par, erro] of casos) {
+    const s = await subir({ env: { ...LIGADA, YUI_REDE_DE_CASA_CERT_DIR: pastaCom(par) } });
+    assert.equal(s.rede.servidor(), null); assert.equal(s.tailscale.pedidos.length, 0);
+    assert.match(s.logger.linhas.join('\n'), erro); assert.match(s.logger.linhas.join('\n'), /certificado da pasta foi recusado/);
+    assert.equal(s.agenda.at(-1).ms, R.TENTAR_DE_NOVO_MS);
+    await s.fechar();
+  }
+});
+await test('sem os dois arquivos: cai no caminho do tailscale; lerArquivo e pasta injetados também valem', async () => {
+  for (const d of [SEM_ARQUIVOS, pastaCom(null)]) {
+    const s = await subir({ env: { ...LIGADA, YUI_REDE_DE_CASA_CERT_DIR: d } });
+    assert.equal(s.tailscale.pedidos.length, 2); assert.ok(s.rede.servidor());
+    assert.equal(s.agenda.at(-1).ms, R.RENOVAR_A_CADA_MS);
+    await s.fechar();
+  }
+  const so = pastaCom(null); fs.writeFileSync(path.join(so, 'cert.pem'), A.cert); // só um dos dois: não serve
+  assert.equal((await R.obterCertificado({ env: {}, pasta: so, executar: tailscaleFalso().executar })).origem, 'tailscale');
+  const lidos = [];
+  const c = await R.obterCertificado({ env: {}, pasta: 'X:\\pasta-falsa', lerArquivo: (p) => { lidos.push(p); return p.endsWith('cert.pem') ? A.cert : A.key; } });
+  assert.equal(c.origem, 'arquivos'); assert.deepEqual(lidos.map((p) => path.basename(p)), ['cert.pem', 'key.pem']);
+  assert.equal(R.pastaDoCertificado({ YUI_REDE_DE_CASA_CERT_DIR: ' D:\\x ' }), 'D:\\x');
+  assert.ok(R.pastaDoCertificado({}) === null || R.pastaDoCertificado({}) === R.PASTA_DO_CERTIFICADO);
+});
+await test('renovação: arquivos novos entram pela próxima conferência, sem derrubar a porta', async () => {
+  const d = pastaCom(A);
+  const s = await subir({ env: { ...LIGADA, YUI_REDE_DE_CASA_CERT_DIR: d } });
+  assert.equal((await pedir(s.porta, '/v1/desktop/resumo', { ca: A.cert })).status, 200);
+  fs.writeFileSync(path.join(d, 'cert.pem'), B.cert); fs.writeFileSync(path.join(d, 'key.pem'), B.key);
+  await s.rede.conferir();
+  assert.equal((await pedir(s.porta, '/v1/desktop/resumo', { ca: B.cert })).status, 200);
+  await assert.rejects(pedir(s.porta, '/v1/desktop/resumo', { ca: A.cert }));
+  // arquivo estragado na renovação: mantém o certificado atual
+  fs.writeFileSync(path.join(d, 'key.pem'), A.key);
+  await s.rede.conferir();
+  assert.equal((await pedir(s.porta, '/v1/desktop/resumo', { ca: B.cert })).status, 200);
+  await s.fechar();
+});
+await test('vence em menos de 14 dias: um aviso só, sem conteúdo; e nenhum log leva PEM', async () => {
+  const perto = certificadoDeTeste(NOME, { dias: 5 });
+  const s = await subir({ env: { ...LIGADA, YUI_REDE_DE_CASA_CERT_DIR: pastaCom(perto) } });
+  assert.ok(s.rede.servidor());
+  await s.rede.conferir(); await s.rede.conferir();
+  const avisos = s.logger.linhas.filter((l) => /vence em menos de 14 dias/.test(l));
+  assert.equal(avisos.length, 1);
+  const tudo = s.logger.linhas.join('\n');
+  assert.ok(!/BEGIN|PRIVATE|CERTIFICATE|MII/.test(tudo), 'nada de PEM no log');
+  await s.fechar();
+  const ruim = await subir({ env: { ...LIGADA, YUI_REDE_DE_CASA_CERT_DIR: pastaCom({ cert: A.cert, key: B.key }) } });
+  assert.ok(!/BEGIN|PRIVATE|MII/.test(ruim.logger.linhas.join('\n')));
+  await ruim.fechar();
+});
+
+console.log('A chave vale sem reiniciar');
+
+/** O vigia à mão: o teste dispara a conferência quando quer. */
+async function comVigia(envInicial, fn, extra = {}) {
+  const a = await apiFalsa(); const t = tailscaleFalso(); const logger = loggerFalso(); const vigia = [];
+  const env = { ...envInicial };
+  const rede = R.iniciarRedeDeCasa({ apiServer: a.api, env, logger, executar: t.executar, enderecoPermitido: () => true, host: '127.0.0.1', agendar: () => () => {},
+    agendarVigia: (fn2, ms) => { const e = { fn: fn2, ms }; vigia.push(e); return () => { e.cancelado = true; }; }, ...extra });
+  const bater = async () => { const e = vigia.filter((v) => !v.cancelado).at(-1); e.fn(); await rede.pronto; };
+  try { await fn({ env, rede, logger, bater, vigia, t, a }); } finally { rede.fechar(); await a.fechar(); }
+}
+await test('começa desligada (nada escuta, nada é chamado); ao ligar a chave a porta abre sem recriar a API; ao desligar fecha', async () => {
+  const porta = await portaLivre();
+  await comVigia({ ...LIGADA, YUI_REDE_DE_CASA: 'off', YUI_REDE_DE_CASA_PORTA: String(porta) }, async ({ env, rede, logger, bater, vigia, t }) => {
+    assert.ok(rede); assert.equal(rede.servidor(), null); assert.equal(t.pedidos.length, 0); assert.equal(vigia.at(-1).ms, R.VIGIA_MS);
+    await bater(); assert.equal(rede.servidor(), null); // nada mudou
+    env.YUI_REDE_DE_CASA = 'ativo'; await bater();
+    assert.ok(rede.servidor()); assert.equal(rede.servidor().address().port, porta);
+    assert.equal((await pedir(porta, '/v1/desktop/resumo')).status, 200);
+    env.YUI_REDE_DE_CASA = 'off'; await bater();
+    assert.equal(rede.servidor(), null); await espera(20);
+    await assert.rejects(pedir(porta, '/v1/desktop/resumo'));
+    env.YUI_REDE_DE_CASA = 'ativo'; await bater(); // e liga de novo
+    assert.equal((await pedir(porta, '/v1/desktop/resumo')).status, 200);
+    const trocas = logger.linhas.filter((l) => /ligada pela chave|desligada pela chave/.test(l));
+    assert.equal(trocas.length, 3); assert.ok(!/PRIVATE|BEGIN/.test(logger.linhas.join('\n')));
+  });
+});
+await test('desligar com a conferência em andamento não deixa porta aberta', async () => {
+  await comVigia({ ...LIGADA, YUI_REDE_DE_CASA: 'off', YUI_REDE_DE_CASA_PORTA: String(await portaLivre()) }, async ({ env, rede, bater }) => {
+    env.YUI_REDE_DE_CASA = 'ativo';
+    const e = bater(); env.YUI_REDE_DE_CASA = 'off'; // liga e já desliga antes de o certificado chegar
+    await e; rede.vigiar(); await rede.pronto; await espera(20);
+    assert.equal(rede.servidor(), null);
+  });
+});
+await test('a porta da chave muda: fecha e reabre na nova', async () => {
+  const p1 = await portaLivre(); const p2 = await portaLivre();
+  await comVigia({ ...LIGADA, YUI_REDE_DE_CASA_PORTA: String(p1) }, async ({ env, rede, bater }) => {
+    await rede.pronto; assert.equal(rede.servidor().address().port, p1);
+    env.YUI_REDE_DE_CASA_PORTA = String(p2); await bater();
+    assert.equal(rede.servidor().address().port, p2); await espera(20);
+    await assert.rejects(pedir(p1, '/v1/desktop/resumo'));
+    assert.equal((await pedir(p2, '/v1/desktop/resumo')).status, 200);
+  });
+});
+await test('sem o Yui Desktop ligado a rede também desliga; fechar() para o vigia e a porta', async () => {
+  await comVigia({ ...LIGADA, YUI_REDE_DE_CASA_PORTA: String(await portaLivre()) }, async ({ env, rede, bater, vigia }) => {
+    await rede.pronto; assert.ok(rede.servidor());
+    env.YUI_DESKTOP = 'off'; await bater(); assert.equal(rede.servidor(), null); assert.equal(rede.ativa(), false);
+    env.YUI_DESKTOP = 'ativo'; await bater(); assert.ok(rede.servidor());
+    rede.fechar();
+    assert.equal(rede.servidor(), null); assert.ok(vigia.every((v) => v.cancelado), 'o vigia foi cancelado');
+    env.YUI_REDE_DE_CASA = 'ativo'; rede.vigiar(); assert.equal(rede.servidor(), null); // fechado é fechado
+  });
+});
+await test('o catálogo do painel: a chave vale na hora (sem reiniciar)', async () => {
+  const { CATALOGO } = await import('../src/core/painelConfig.js');
+  const c = CATALOGO.find((x) => x.chave === 'YUI_REDE_DE_CASA');
+  assert.equal(c.reinicio, false); assert.match(c.descricao, /15 segundos/);
 });
 
 console.log(`\n${passed} testes OK.`);
