@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   createMemoryBackup, restoreMemoryBackup, verifyMemoryBackup, listBackups, findLatestCompleteBackup,
-  MEMORY_DATABASES, EXTRA_DATABASES, DATA_FILES, userDataSources, arquivosQueSumiram, descreverFaltas,
+  MEMORY_DATABASES, EXTRA_DATABASES, DATA_FILES, userDataSources, arquivosQueSumiram, descreverFaltas, impressaoDoCofre,
 } from '../src/core/memory/backup.js';
 import { createPrivateTempDir, cleanupStaleSnapshotDirs } from '../src/database/snapshot.js';
 
@@ -107,6 +107,8 @@ export function sourcesFingerprint({ dbDir = cfg.dbDir, dataDir = cfg.dataDir } 
       h.update(name).update(data);
     } catch { /* ausente ou ilegível */ }
   }
+  const cofre = impressaoDoCofre(); // só com YUI_BACKUP_COFRE=ativo: mudou o cofre, há o que enviar
+  if (cofre) h.update('cofre').update(cofre);
   return h.digest('hex');
 }
 

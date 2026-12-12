@@ -282,6 +282,8 @@
     "test:dev": "node --test \"tests/dev/**/*.test.js\"",
     "test:backup": "node tests/test-memory-backup.js",
     "test:backupusuario": "node tests/test-backup-usuario.js",
+    "test:backupcofre": "node tests/test-backup-cofre.js",
+    "test:envparacofre": "node tests/test-env-para-cofre.js",
     "test:historico": "node tests/test-historico.js",
     "test:wavc2pa": "node tests/test-wav-c2pa.js",
     "test:audit": "node tests/test-audit-chained.js",
