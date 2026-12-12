@@ -1,30 +1,45 @@
 ﻿<#
 .SYNOPSIS
-  Prepara o YuiLab Worker (laboratório da Yui) no notebook: conta sem privilégio, pastas com ACL, git portátil com manifesto de hashes, segredo da fila, config.json,
-  tarefa agendada e as chaves do .env. Proposta: docs/fases/PROPOSTA_WORKER_LABORATORIO_2026-12-01.md.
+  Prepara o YuiLab Worker (laboratório da Yui) no PC de produção (Neon: Yui em D:\Yui-neon, rodando como a conta YuiServico, Windows 11 Pro): conta sem privilégio, pastas com ACL, git portátil com
+  manifesto de hashes, segredo da fila, config.json, tarefa agendada (prioridade baixa) e as chaves do .env. Proposta: docs/fases/PROPOSTA_WORKER_LABORATORIO_2026-12-01.md.
 
 .DESCRIPTION
-  ESTE SCRIPT SÓ RODA COM O OK DO BRAGA, NO NOTEBOOK, COMO ADMINISTRADOR. Na etapa de código ele foi apenas ESCRITO (nunca executado).
+  ESTE SCRIPT SÓ MUDA ALGUMA COISA COM -Aplicar, COM O OK DO BRAGA, COMO ADMINISTRADOR. Sem -Aplicar ele roda em SIMULAÇÃO: só lê (não precisa de administrador), imprime cada mudança que faria
+  e não cria, não muda e não escreve nada.
 
   Modos:
     -Simular  (padrão)  só imprime o que faria; não cria, não muda, não escreve nada.
     -Aplicar            faz de verdade.
 
-  Recusa rodar (nos dois modos, antes de qualquer passo) se C:\Yui, C:\Tools, C:\OmniRoute ou C:\BDS-Server ainda derem ESCRITA a
-  "Usuários autenticados" (S-1-5-11) ou "Usuários" (S-1-5-32-545): essa correção vem antes, com o Braga (a conta YuiLab é do grupo Usuários).
+  Recusa rodar (nos dois modos, antes de qualquer passo) se a pasta da Yui, a do estado, C:\Tools, C:\OmniRoute ou C:\BDS-Server ainda derem ESCRITA a
+  "Usuários autenticados" (S-1-5-11) ou "Usuários" (S-1-5-32-545): essa correção vem antes, com o Braga (a conta YuiLab é do grupo Usuários). Em disco que não é o do Windows (D:), as pastas
+  novas herdam "Usuários autenticados: Modificar" da raiz do disco: é por isso que a trava existe.
 
   O que o -Aplicar faz, em ordem:
-    1. conta local YuiLab (usuário padrão, fora de Administradores, senha aleatória descartada; o passo 6 põe outra, guardada só pelo Agendador);
-    2. pastas em C:\YuiLab com as ACLs da tabela (DACL protegida em todas);
-    3. o código do worker (os 10 arquivos do fechamento dos imports) copiado para C:\YuiLab\worker\app (somente leitura para a YuiLab: ela não consegue trocá-lo) e o git portátil
+    1. conta local YuiLab (usuário padrão, fora de Administradores, senha aleatória descartada; o passo 7 põe outra, guardada só pelo Agendador);
+    2. pastas em C:\YuiLab com as ACLs da tabela (DACL protegida em todas). Quem escreve os pedidos na fila é a conta de SERVIÇO da Yui (-ContaServico, YuiServico), não o SISTEMA;
+    3. PRODUÇÃO FECHADA PARA A YuiLab: ACE de NEGAR leitura (RX, herdada) para a conta em <Yui>\.env (e .env.*), <Yui>\secrets, <Yui>\database, <Yui>\logs e na pasta do estado;
+    4. o código do worker (os 10 arquivos do fechamento dos imports) copiado de <Yui> para C:\YuiLab\worker\app (somente leitura para a YuiLab: ela não consegue trocá-lo) e o git portátil
        (git.exe + 4 DLLs) copiado para C:\YuiLab\ferramentas\git\mingw64\bin, com o manifesto de SHA-256;
-    4. o segredo da fila (32 bytes aleatórios em C:\YuiLab\worker\canal) e o config.json;
-    5. regras do Firewall do Windows que bloqueiam a conta YuiLab (entrada e saída): o worker não precisa de rede;
-    6. a tarefa YuiLabWorker (senha aleatória guardada pelo Agendador, porque o Windows 10 Home recusa S4U; só "logon como lote"; nível Limitado, reinício automático, começa com o Windows);
-    7. as chaves YUI_LAB=ativo, YUI_LAB_MODO=worker, YUI_LAB_RAIZ e YUI_LAB_WORKER_CONFIG no .env da Yui (com cópia de segurança do .env).
-  Depois: reiniciar a Yui para ler o .env e rodar scripts\laboratorio\testar-isolamento-worker.ps1 -Executar.
+    5. o segredo da fila (32 bytes aleatórios em C:\YuiLab\worker\canal) e o config.json (com o prazo rígido e a prioridade do worker);
+    6. regras do Firewall do Windows que bloqueiam a conta YuiLab (entrada e saída): o worker não precisa de rede. ATENÇÃO: o Firewall NÃO filtra o loopback (127.0.0.1); as portas internas da Yui
+       (3939, 3940, 3941, 3943, 3945, 20128, 20130) se protegem por senha/segredo em arquivo que a YuiLab não consegue ler (passo 3). O testar-isolamento-worker.ps1 confere isso;
+    7. a tarefa YuiLabWorker (senha aleatória guardada pelo Agendador; só "logon como lote"; nível Limitado, PRIORIDADE BAIXA, reinício automático, começa com o Windows);
+    8. as chaves YUI_LAB=ativo, YUI_LAB_MODO=worker, YUI_LAB_RAIZ e YUI_LAB_WORKER_CONFIG no .env da Yui (com cópia de segurança do .env, que também fica negada à YuiLab).
+  Depois: reiniciar a Yui (a tarefa YuiServico) para ler o .env e rodar scripts\laboratorio\testar-isolamento-worker.ps1 -Executar.
   Para atualizar o código do worker depois de um deploy (os arquivos copiados), rode de novo com -Aplicar (idempotente: não recria a conta nem troca o segredo).
 
+.PARAMETER Yui
+  A pasta da Yui em produção (padrão D:\Yui-neon). De lá saem o código do worker e o .env.
+.PARAMETER Estado
+  A pasta do estado da Yui (padrão: <Yui>-estado, D:\Yui-neon-estado). Fica negada à YuiLab.
+.PARAMETER ContaServico
+  A conta Windows que roda a Yui (a tarefa agendada; padrão YuiServico). É ela que escreve os pedidos na fila e lê as respostas.
+.PARAMETER GitFonte
+  De onde vem o git portátil. Vazio: usa C:\YuiLab\ferramentas\git\mingw64\bin se já existir, senão o Git for Windows instalado (C:\Program Files\Git\mingw64\bin ou o do PATH).
+  Os SHA-256 do git.exe e das DLLs são fixados no script: se o git do PC for de outra versão o -Aplicar recusa (e a simulação mostra o hash achado).
+.PARAMETER PortasDeProducao
+  As portas internas da Yui (127.0.0.1) que a YuiLab não pode usar (padrão 3939, 3940, 3941, 3943, 3945, 20128, 20130). Só alimenta o aviso e o teste de isolamento: o Firewall não filtra o loopback.
 .PARAMETER RenovarSegredo
   Gera um segredo novo para a fila (o padrão é manter o que já existe).
 #>
@@ -33,15 +48,19 @@ param(
   [switch]$Aplicar,
   [switch]$Simular,
   [string]$Raiz = 'C:\YuiLab',
-  [string]$Yui = 'C:\Yui',
-  [string]$GitFonte = 'C:\YuiLab\ferramentas\git\mingw64\bin',
+  [string]$Yui = 'D:\Yui-neon',
+  [string]$Estado = '',
+  [string]$ContaServico = 'YuiServico',
+  [string]$GitFonte = '',
   [string]$NodeExe = '',
   [string]$Conta = 'YuiLab',
+  [int[]]$PortasDeProducao = @(3939, 3940, 3941, 3943, 3945, 20128, 20130),
   [switch]$RenovarSegredo
 )
 $ErrorActionPreference = 'Stop'
 if ($Aplicar -and $Simular) { throw 'Use -Simular OU -Aplicar, não os dois.' }
 $modoAplicar = [bool]$Aplicar
+if (-not $Estado) { $Estado = $Yui.TrimEnd('\') + '-estado' }
 
 $SID_SISTEMA = 'S-1-5-18'
 $SID_ADMIN = 'S-1-5-32-544'
@@ -49,7 +68,7 @@ $SID_USUARIOS = 'S-1-5-32-545'
 $SID_AUTENTICADOS = 'S-1-5-11'
 $ARQUIVOS_DO_GIT = @('git.exe', 'libiconv-2.dll', 'libintl-8.dll', 'libpcre2-8-0.dll', 'zlib1.dll')
 # o git mínimo conferido em 01/12/2026 (Git for Windows 2.55.0.windows.3 do PC do Braga; git.exe assinado por Johannes Schindelin; as DLLs não têm
-# assinatura, o normal nele, e são idênticas às instaladas). Já guardado em C:\YuiLab\ferramentas\git (o notebook não tem git instalado).
+# assinatura, o normal nele, e são idênticas às instaladas). No notebook ele já estava guardado em C:\YuiLab\ferramentas\git; no Neon vem do Git for Windows instalado (GitFonte).
 $GIT_ESPERADO = @{
   'git.exe'          = '1a0043555d254618f2d56c936c3d9a1fbfb878bc878416a133c346bc7835eda9'
   'libiconv-2.dll'   = '7a282a854e01be726c6cccfe46f548c716aa45b3014818468253aaa4efbcd067'
@@ -84,7 +103,7 @@ function Escrever([string]$texto) { Write-Host $texto }
 function Detalhe([string]$texto) { Write-Host ('    -> ' + $texto) }
 
 $passoAtual = 0
-$totalDePassos = 8
+$totalDePassos = 9
 function Passo([string]$titulo, [scriptblock]$acao) {
   $script:passoAtual++
   Escrever ('[{0}/{1}] {2}' -f $script:passoAtual, $totalDePassos, $titulo)
@@ -109,7 +128,7 @@ function Get-EscritaIndevida([string]$pasta) {
   return $achados
 }
 $indevidas = @()
-foreach ($p in @('C:\Yui', 'C:\Tools', 'C:\OmniRoute', 'C:\BDS-Server')) { $indevidas += Get-EscritaIndevida $p }
+foreach ($p in @($Yui, $Estado, 'C:\Tools', 'C:\OmniRoute', 'C:\BDS-Server')) { $indevidas += Get-EscritaIndevida $p }
 if ($indevidas.Count -gt 0) {
   Escrever 'RECUSADO: estas pastas ainda dão escrita a "Usuários autenticados" ou a "Usuários" (a conta YuiLab é do grupo Usuários):'
   foreach ($i in $indevidas) { Escrever ('  - ' + $i) }
@@ -126,7 +145,9 @@ if ($modoAplicar) {
 }
 if (-not $NodeExe) { $cmd = Get-Command node.exe -ErrorAction SilentlyContinue; if ($cmd) { $NodeExe = $cmd.Source } }
 if (-not $NodeExe) { $NodeExe = 'C:\Program Files\nodejs\node.exe' }
-Escrever ('Raiz: {0} | Yui: {1} | node: {2} | conta: {3}' -f $Raiz, $Yui, $NodeExe, $Conta)
+Escrever ('Raiz: {0} | Yui: {1} | estado: {2} | node: {3} | conta: {4} | conta de serviço da Yui: {5}' -f $Raiz, $Yui, $Estado, $NodeExe, $Conta, $ContaServico)
+if ($NodeExe -like 'C:\Users\*') { Escrever ('AVISO: o node.exe está dentro de C:\Users ({0}); a conta {1} não consegue executá-lo. Use o node instalado para todos (C:\Program Files\nodejs) ou passe -NodeExe.' -f $NodeExe, $Conta) }
+if ($PortasDeProducao.Count -gt 0) { Escrever ('Portas internas da Yui (127.0.0.1), fora do alcance do Firewall: {0}. A proteção delas é a senha/segredo em arquivo (passo 3 nega a leitura à {1}).' -f ($PortasDeProducao -join ', '), $Conta) }
 
 function Set-Acl-Icacls([string]$pasta, [string[]]$regras) {
   # DACL protegida (sem herança) e só as regras da tabela; cada regra é "*SID:(OI)(CI)F"
@@ -137,8 +158,8 @@ function Set-Acl-Icacls([string]$pasta, [string[]]$regras) {
     if ($LASTEXITCODE -ne 0) { throw ('icacls /grant:r {0} falhou em {1}' -f $r, $pasta) }
   }
 }
-function Get-SidDaConta {
-  try { return (New-Object System.Security.Principal.NTAccount($env:COMPUTERNAME, $Conta)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return $null }
+function Get-SidDaConta([string]$nome = $Conta) {
+  try { return (New-Object System.Security.Principal.NTAccount($env:COMPUTERNAME, $nome)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return $null }
 }
 function Get-Sha256([string]$arquivo) { return (Get-FileHash -LiteralPath $arquivo -Algorithm SHA256).Hash.ToLower() }
 
@@ -151,7 +172,7 @@ Passo ('Conta local {0}: usuário padrão (grupo Usuários), fora de Administrad
     $senha = ConvertTo-SecureString -String ([Convert]::ToBase64String($bytes)) -AsPlainText -Force
     New-LocalUser -Name $Conta -Password $senha -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires -Description 'Worker sem privilégio do laboratório da Yui' | Out-Null  # o Windows aceita no máximo 48 caracteres
     Remove-Variable senha, bytes
-    Detalhe 'conta criada; a senha foi descartada (o passo 6 põe outra, guardada só pelo Agendador)'
+    Detalhe 'conta criada; a senha foi descartada (o passo 7 põe outra, guardada só pelo Agendador)'
   } else { Detalhe 'a conta já existe' }
   $noGrupoUsuarios = Get-LocalGroupMember -SID $SID_USUARIOS -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ('*\' + $Conta) }
   if (-not $noGrupoUsuarios) { Add-LocalGroupMember -SID $SID_USUARIOS -Member $Conta }
@@ -163,16 +184,24 @@ if (-not $modoAplicar) { Detalhe ('faria: New-LocalUser {0} (senha aleatória de
 # ───────── 2. pastas e ACLs ─────────
 $sidWorker = Get-SidDaConta
 if (-not $sidWorker) { $sidWorker = '<SID da ' + $Conta + '>' }
+# a conta que roda a Yui (tarefa YuiServico): é ela, e não o SISTEMA, quem escreve os pedidos da fila e lê as respostas. Vai para o config.json como sids.sistema (o "dono dos pedidos" da política da fila).
+$sidServico = Get-SidDaConta $ContaServico
+if (-not $sidServico) {
+  if ($modoAplicar) { throw ('Não achei a conta {0} (a que roda a Yui). Ajuste -ContaServico.' -f $ContaServico) }
+  $sidServico = '<SID da ' + $ContaServico + '>'
+  Escrever ('AVISO: a conta {0} não existe neste PC; a simulação usa um SID de mentira. O -Aplicar recusaria.' -f $ContaServico)
+}
 $tabela = @(
-  @{ Pasta = $Raiz;             Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:RX' -f $sidWorker)) },
+  @{ Pasta = $Raiz;             Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:RX' -f $sidWorker), ('*{0}:RX' -f $sidServico)) },
   @{ Pasta = $pastaProjetos;    Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)M' -f $sidWorker)) },
   @{ Pasta = $pastaFerramentas; Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $sidWorker)) },
-  @{ Pasta = $pastaWorker;      Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $sidWorker)) },
-  @{ Pasta = $pastaFila;        Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:RX' -f $sidWorker)) },
-  # pedidos: só o SISTEMA (YuiBot) e Administradores escrevem; a YuiLab só lê
-  @{ Pasta = $pastaPedidos;     Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $sidWorker)) },
-  # respostas: só a YuiLab e Administradores escrevem; o SISTEMA só lê
-  @{ Pasta = $pastaRespostas;   Regras = @(('*{0}:(OI)(CI)M' -f $sidWorker), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $SID_SISTEMA)) },
+  # worker: a conta de serviço da Yui lê o config.json e o segredo (o cliente da fila); a YuiLab lê e executa o código
+  @{ Pasta = $pastaWorker;      Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $sidWorker), ('*{0}:(OI)(CI)RX' -f $sidServico)) },
+  @{ Pasta = $pastaFila;        Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:RX' -f $sidWorker), ('*{0}:RX' -f $sidServico)) },
+  # pedidos: só a conta de serviço da Yui (YuiBot e cérebro) e Administradores escrevem; a YuiLab só lê. O SISTEMA fica de fora: a política da fila (acl.js) recusa qualquer outro SID com escrita
+  @{ Pasta = $pastaPedidos;     Regras = @(('*{0}:(OI)(CI)F' -f $sidServico), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $sidWorker)) },
+  # respostas: só a YuiLab e Administradores escrevem; a conta de serviço da Yui só lê
+  @{ Pasta = $pastaRespostas;   Regras = @(('*{0}:(OI)(CI)M' -f $sidWorker), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $sidServico)) },
   @{ Pasta = $pastaEstado;      Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)M' -f $sidWorker)) },
   @{ Pasta = $pastaTmp;         Regras = @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)M' -f $sidWorker)) },
   # vazio: o cwd neutro do git; a YuiLab só lê (nada nasce lá dentro)
@@ -194,8 +223,47 @@ if (-not $modoAplicar) {
   foreach ($t in $tabela) { Detalhe ('{0}  (herança removida)  {1}' -f $t.Pasta, ($t.Regras -join '  ')) }
 }
 
-# ───────── 3. o código do worker e o git portátil ─────────
+# ───────── 3. a produção fechada para a YuiLab ─────────
+# O worker não precisa de NADA da Yui em produção. Mesmo que "Usuários" ou "Usuários autenticados" deem leitura na pasta, a ACE de NEGAR (RX) para o SID da YuiLab vale mais que qualquer permissão.
+# Pastas: herdam para os filhos ((OI)(CI)); arquivos (.env e cópias .env.*): só neles. O que não existe é pulado.
+$pastasNegadas = @((Join-Path $Yui 'secrets'), (Join-Path $Yui 'database'), (Join-Path $Yui 'logs'), $Estado)
+function Get-ArquivosDeEnvDaYui { if (Test-Path -LiteralPath $Yui) { return @(Get-ChildItem -LiteralPath $Yui -Force -File -Filter '.env*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) } else { return @() } }
+function Negar-LeituraDaConta([string]$caminho, [bool]$ehPasta) {
+  # tira a negação antiga (idempotente) e põe a nova
+  & $icacls $caminho '/remove:d' ('*' + $sidWorker) | Out-Null
+  $regra = if ($ehPasta) { '*{0}:(OI)(CI)(RX)' -f $sidWorker } else { '*{0}:(RX)' -f $sidWorker }
+  & $icacls $caminho '/deny' $regra | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw ('icacls /deny {0} falhou em {1}' -f $regra, $caminho) }
+}
+Passo ('Produção fechada: nega a leitura da conta {0} em .env, secrets, database, logs e no estado da Yui' -f $Conta) {
+  foreach ($pasta in $pastasNegadas) {
+    if (Test-Path -LiteralPath $pasta) { Negar-LeituraDaConta $pasta $true; Detalhe ('negado (pasta, herdado): ' + $pasta) } else { Detalhe ('não existe, pulado: ' + $pasta) }
+  }
+  foreach ($arq in (Get-ArquivosDeEnvDaYui)) { Negar-LeituraDaConta $arq $false; Detalhe ('negado (arquivo): ' + $arq) }
+}
+if (-not $modoAplicar) {
+  foreach ($pasta in $pastasNegadas) {
+    Detalhe ('faria: icacls "{0}" /remove:d *{1} ; icacls "{0}" /deny *{1}:(OI)(CI)(RX)   [{2}]' -f $pasta, $sidWorker, $(if (Test-Path -LiteralPath $pasta) { 'existe' } else { 'não existe: seria pulado' }))
+  }
+  $envs = Get-ArquivosDeEnvDaYui
+  if ($envs.Count -eq 0) { Detalhe ('faria: icacls "{0}" /deny *{1}:(RX)   [o arquivo .env não foi achado: seria pulado]' -f (Join-Path $Yui '.env'), $sidWorker) }
+  foreach ($arq in $envs) { Detalhe ('faria: icacls "{0}" /deny *{1}:(RX)   [arquivo]' -f $arq, $sidWorker) }
+  Detalhe ('as portas internas ({0}) NÃO são filtradas pelo Firewall (loopback): a defesa é a senha/segredo em arquivo, que a negação acima esconde da conta' -f ($PortasDeProducao -join ', '))
+}
+
+# ───────── 4. o código do worker e o git portátil ─────────
 $manifesto = [ordered]@{}
+# o git portátil: o já guardado em C:\YuiLab, senão o Git for Windows instalado (o Neon não tem o git guardado)
+function Resolve-GitFonte {
+  if ($GitFonte) { return $GitFonte }
+  $candidatos = @((Join-Path $pastaGit 'mingw64\bin'), 'C:\Program Files\Git\mingw64\bin')
+  $g = Get-Command git.exe -ErrorAction SilentlyContinue
+  if ($g) { $candidatos += (Join-Path (Split-Path -Parent (Split-Path -Parent $g.Source)) 'mingw64\bin') }
+  foreach ($c in $candidatos) { if (Test-Path -LiteralPath (Join-Path $c 'git.exe')) { return $c } }
+  return $candidatos[0]
+}
+$GitFonte = Resolve-GitFonte
+Escrever ('git portátil vem de: ' + $GitFonte)
 Passo 'Código do worker (10 arquivos) em worker\app e git portátil em ferramentas\git, com o manifesto de SHA-256' {
   foreach ($rel in $ARQUIVOS_DO_WORKER) {
     $origem = Join-Path $Yui $rel
@@ -239,7 +307,7 @@ if (-not $modoAplicar) {
 }
 
 # ───────── 4. o segredo e a configuração ─────────
-Passo 'Segredo da fila (32 bytes aleatórios em worker\canal) e config.json' {
+Passo 'Segredo da fila (32 bytes aleatórios em worker\canal) e config.json (prazo rígido e prioridade)' {
   if ((-not (Test-Path -LiteralPath $arquivoSegredo)) -or $RenovarSegredo) {
     $b = New-Object byte[] 32
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
@@ -250,17 +318,21 @@ Passo 'Segredo da fila (32 bytes aleatórios em worker\canal) e config.json' {
   $config = [ordered]@{
     raiz = $pastaProjetos; fila = $pastaFila; segredo = $arquivoSegredo; estado = $pastaEstado; vazio = $pastaVazio; tmp = $pastaTmp
     git = [ordered]@{ exe = (Join-Path $pastaGit 'mingw64\bin\git.exe'); manifesto = $manifesto }
-    sids = [ordered]@{ sistema = $SID_SISTEMA; administradores = $SID_ADMIN; worker = $sidWorker }
+    # "sistema" é o dono dos PEDIDOS da fila (quem escreve): no Neon é a conta de serviço da Yui (YuiServico), não o SISTEMA
+    sids = [ordered]@{ sistema = $sidServico; administradores = $SID_ADMIN; worker = $sidWorker }
     intervaloMs = 250
+    # o limite rígido de cada pedido (o YuiBot espera 60 s) e a prioridade do processo: uma tarefa pesada do laboratório não pode travar a DM nem a voz
+    prazoDaOperacaoMs = 50000
+    prioridade = 'abaixo-do-normal'
   }
   [IO.File]::WriteAllText($arquivoConfig, ($config | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
   Detalhe ('config.json gravado em ' + $arquivoConfig)
   Set-Acl-Icacls $pastaWorker @(('*{0}:(OI)(CI)F' -f $SID_SISTEMA), ('*{0}:(OI)(CI)F' -f $SID_ADMIN), ('*{0}:(OI)(CI)RX' -f $sidWorker))
 }
-if (-not $modoAplicar) { Detalhe ('faria: segredo em {0} (se ainda não existir) e config.json em {1} com os SIDs (sistema {2}, administradores {3}, worker {4})' -f $arquivoSegredo, $arquivoConfig, $SID_SISTEMA, $SID_ADMIN, $sidWorker) }
+if (-not $modoAplicar) { Detalhe ('faria: segredo em {0} (se ainda não existir) e config.json em {1} com os SIDs (dono dos pedidos = conta {5} {2}, administradores {3}, worker {4}), prazoDaOperacaoMs 50000 e prioridade abaixo-do-normal' -f $arquivoSegredo, $arquivoConfig, $sidServico, $SID_ADMIN, $sidWorker, $ContaServico) }
 
 # ───────── 5. o firewall: a conta YuiLab não abre rede ─────────
-Passo 'Firewall: bloqueia a conta YuiLab (saída e entrada); o worker não precisa de rede' {
+Passo 'Firewall: bloqueia a conta YuiLab (saída e entrada); o worker não precisa de rede. O loopback (127.0.0.1) o Firewall NÃO filtra: ver o passo 3' {
   $sdd = 'D:(A;;CC;;;' + $sidWorker + ')'
   foreach ($dir in @('Outbound', 'Inbound')) {
     $nome = 'YuiLab: sem rede (' + $dir + ')'
@@ -305,9 +377,11 @@ Passo ('Tarefa agendada {0}: senha guardada pelo Agendador, nível Limitado, rei
   $argumentos = '--max-old-space-size=96 "{0}" --config "{1}"' -f $entrada, $arquivoConfig
   $acao = New-ScheduledTaskAction -Execute $NodeExe -Argument $argumentos -WorkingDirectory $pastaWorker
   $gatilho = New-ScheduledTaskTrigger -AtStartup
-  $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-  # O Windows 10 Home recusa tarefa S4U para conta comum (0x80070005 até rodando como SISTEMA; testado em 01/12/2026). Decisão do Braga: a tarefa
-  # roda com SENHA GUARDADA. A senha é aleatória, gerada aqui, posta na conta e entregue direto ao Agendador (que a guarda no cofre do Windows);
+  $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 7
+  # -Priority 7 = prioridade "abaixo do normal" do Agendador (0 a 10; 4 é a normal): o worker e o git que ele abre não disputam CPU com a DM e a voz da Yui. O prazo rígido de cada pedido e a
+  # prioridade do processo (os.setPriority) ficam no próprio worker; sem limite de execução da tarefa porque ela é o serviço (se o worker sai por estourar o prazo, o reinício automático o sobe de novo).
+  # O Windows 10 Home recusava tarefa S4U para conta comum (0x80070005 até rodando como SISTEMA; testado em 01/12/2026) e a decisão do Braga foi: a tarefa
+  # roda com SENHA GUARDADA (mantida no Windows 11 Pro: já testada, e o caminho é o mesmo). A senha é aleatória, gerada aqui, posta na conta e entregue direto ao Agendador (que a guarda no cofre do Windows);
   # nunca é impressa nem gravada em arquivo. A conta só pode fazer "logon como lote" (interativo, rede e Remote Desktop negados).
   Set-DireitosDaConta $sidWorker
   $senha = Nova-SenhaAleatoria
@@ -318,7 +392,7 @@ Passo ('Tarefa agendada {0}: senha guardada pelo Agendador, nível Limitado, rei
   Start-ScheduledTask -TaskName $nomeDaTarefa
   Detalhe ('tarefa criada e iniciada: {0} {1}' -f $NodeExe, $argumentos)
 }
-if (-not $modoAplicar) { Detalhe ('faria: direitos da conta (logon como lote; nega interativo, rede e Remote Desktop), senha aleatória nunca impressa e Register-ScheduledTask {0} (senha guardada pelo Agendador, Limited, AtStartup, reinício a cada 1 min) executando {1} --max-old-space-size=96 worker\app\src\laboratorio-worker.js --config config.json' -f $nomeDaTarefa, $NodeExe) }
+if (-not $modoAplicar) { Detalhe ('faria: direitos da conta (logon como lote; nega interativo, rede e Remote Desktop), senha aleatória nunca impressa e Register-ScheduledTask {0} (senha guardada pelo Agendador, Limited, prioridade 7 = abaixo do normal, AtStartup, reinício a cada 1 min) executando {1} --max-old-space-size=96 worker\app\src\laboratorio-worker.js --config config.json' -f $nomeDaTarefa, $NodeExe) }
 
 # ───────── 7. o .env da Yui ─────────
 function Set-LinhaDoEnv([string]$arquivo, [string]$chave, [string]$valor) {
@@ -334,20 +408,21 @@ function Set-LinhaDoEnv([string]$arquivo, [string]$chave, [string]$valor) {
 }
 $arquivoEnv = Join-Path $Yui '.env'
 $chavesDoEnv = [ordered]@{ YUI_LAB = 'ativo'; YUI_LAB_MODO = 'worker'; YUI_LAB_RAIZ = $pastaProjetos; YUI_LAB_WORKER_CONFIG = $arquivoConfig }
-Passo ('Chaves no .env da Yui ({0}), com cópia de segurança' -f $arquivoEnv) {
+Passo ('Chaves no .env da Yui ({0}), com cópia de segurança (também negada à {1})' -f $arquivoEnv, $Conta) {
   if (-not (Test-Path -LiteralPath $arquivoEnv)) { throw ('Não achei ' + $arquivoEnv) }
   $copia = $arquivoEnv + '.bak-yuilab-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
   Copy-Item -LiteralPath $arquivoEnv -Destination $copia
-  Detalhe ('cópia de segurança: ' + $copia + ' (tem as mesmas permissões do .env; apague quando conferir)')
+  Negar-LeituraDaConta $copia $false
+  Detalhe ('cópia de segurança: ' + $copia + ' (leitura negada à ' + $Conta + '; apague quando conferir)')
   foreach ($k in $chavesDoEnv.Keys) { Set-LinhaDoEnv $arquivoEnv $k $chavesDoEnv[$k]; Detalhe ('{0}=<definido>' -f $k) }
 }
 if (-not $modoAplicar) { foreach ($k in $chavesDoEnv.Keys) { Detalhe ('faria: {0}={1} em {2}' -f $k, $chavesDoEnv[$k], $arquivoEnv) } }
 
 # ───────── 8. depois ─────────
 Passo 'Próximos passos' {
-  Detalhe 'reinicie a Yui para ler o .env novo (a tarefa YuiBot/YuiAtualizar, como sempre)'
+  Detalhe ('reinicie a Yui para ler o .env novo (a tarefa agendada da conta {0}, como sempre; vale para o bot e para o cérebro)' -f $ContaServico)
   Detalhe ('confira: Get-ScheduledTask {0}; o log do worker fica em {1}\worker.log' -f $nomeDaTarefa, $pastaEstado)
-  Detalhe 'rode scripts\laboratorio\testar-isolamento-worker.ps1 -Executar'
+  Detalhe ('rode scripts\laboratorio\testar-isolamento-worker.ps1 -Executar -Yui "{0}" -Estado "{1}" -ContaServico {2}' -f $Yui, $Estado, $ContaServico)
 }
 if (-not $modoAplicar) {
   Escrever ''

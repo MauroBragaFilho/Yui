@@ -22,8 +22,7 @@ import { googleLigado } from '../integrations/google/config.js';
 import { linhasDoCanalNoRelatorio, leituraAutomatica } from '../integrations/youtube/index.js';
 import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
 import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
-import { labLigado } from '../core/laboratorio/servico.js';
-import { cicloDoProcesso, horarioDoCiclo, horarioDoResumoDoCiclo } from '../core/laboratorio/ciclo.js';
+import { agendarLaboratorio } from '../core/laboratorio/agenda.js';
 
 let lists = null;
 const listStore = () => (lists ??= createListStore());
@@ -113,22 +112,5 @@ export function startReminderService({ cron, client = null, logger, env = proces
   }
   // 4) laboratório da Yui (YUI_LAB=ativo; src/core/laboratorio/ciclo.js): o MESMO agendador e a MESMA execução protegida (guardedJob). O ciclo de madrugada só existe com YUI_LAB_CICLO_HORA
   // diferente de "off" (padrão off); o resumo da manhã só vai por DM se o ciclo rodou; o aviso de cópia nova confere o lab-manifesto.json a cada 10 minutos.
-  if (labLigado(env)) {
-    const cicloLab = horarioDoCiclo(env);
-    if (cicloLab) {
-      schedule('laboratorio.ciclo', cicloLab.cron, () => cicloDoProcesso(env).rodar({ origem: 'madrugada' })
-        .then((r) => { logger.info(`[Laboratório] ciclo de madrugada: ${r.ok ? `analisou ${r.projeto}, ${r.propostas.length} proposta(s)${r.limite ? `, parou no limite de ${r.limite}` : ''}` : `não rodou (${r.motivo ?? r.erro ?? 'erro'})`}.`); })
-        .catch((err) => logger.warn(`[Laboratório] Ciclo falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)), { timezone: cicloLab.timezone });
-      logger.info(`[Scheduler] Laboratório: ciclo de análise às ${String(cicloLab.hour).padStart(2, '0')}:${String(cicloLab.minute).padStart(2, '0')} (${cicloLab.timezone}).`);
-      const resumoLab = horarioDoResumoDoCiclo(env);
-      if (resumoLab) {
-        schedule('laboratorio.resumo', resumoLab.cron, () => cicloDoProcesso(env).enviarResumoDaManha()
-          .then((r) => { if (r.motivo === 'dm-nao-saiu') logger.warn('[Laboratório] A DM do resumo da manhã não saiu (Discord fora?).'); })
-          .catch((err) => logger.warn(`[Laboratório] Resumo da manhã falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)), { timezone: resumoLab.timezone });
-        logger.info(`[Scheduler] Laboratório: resumo da manhã às ${String(resumoLab.hour).padStart(2, '0')}:${String(resumoLab.minute).padStart(2, '0')} (${resumoLab.timezone}).`);
-      }
-    }
-    schedule('laboratorio.copias', '*/10 * * * *', () => cicloDoProcesso(env).avisarCopiasNovas()
-      .catch((err) => logger.warn(`[Laboratório] Aviso de cópia nova falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`)));
-  }
+  agendarLaboratorio({ env, logger, agendar: schedule }); // (o mesmo agendamento que o cérebro usa com o cérebro separado: src/core/laboratorio/agenda.js)
 }

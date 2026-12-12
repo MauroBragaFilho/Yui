@@ -28,6 +28,7 @@ import { morningSchedule, sendMorningReport, shouldCatchUp } from '../reminders/
 import { leituraAutomatica } from '../integrations/youtube/index.js';
 import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
 import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
+import { agendarLaboratorio } from '../core/laboratorio/agenda.js';
 
 export const DEFAULT_TICK_MS = 60_000;
 const MIN_TICK_MS = 200;
@@ -202,6 +203,10 @@ export function startCerebroReminders({
       .catch((err) => logger.warn?.(`[Desktop] Resumo do dia falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`))), { timezone: resumoDesktop.timezone }));
     logger.info?.(`[Lembretes] Resumo do dia do Desktop às ${String(resumoDesktop.hour).padStart(2, '0')}:${String(resumoDesktop.minute).padStart(2, '0')} (${resumoDesktop.timezone}).`);
   }
+
+  // Laboratório da Yui (YUI_LAB=ativo): o ciclo de análise, o resumo da manhã e o aviso de cópia nova. Com o cérebro separado o bot não agenda nada disso (reminders/service.js só roda no processo único):
+  // o ciclo precisa da IA, da fila do worker e do estado, que são daqui, e a DM sai pelo bot (alerts, discord.dm.send).
+  agendarLaboratorio({ env, logger, agendar: (nome, expr, fn, opcoes) => tasks.push(schedule(expr, guardedJob(nome, fn), opcoes)) });
 
   // Limpeza diária da memória temporária expirada: roda no dono dos bancos de memória (o bot separado não a agenda).
   tasks.push(schedule('30 5 * * *', guardedJob('scheduler.memory_purge', () => {

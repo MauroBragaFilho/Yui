@@ -12,14 +12,16 @@
 // prepararProposta e voltarABase em andamento: se sobrar, na inicialização vira "interrompida" e o estado anterior é recuperado (reset -q mantendo as edições; limpar temporários; refazer o voltarABase).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { criarVerificadorDeAcl } from './acl.js';
 import * as F from './fila.js';
 import { gitDoLaboratorio } from './gitTravado.js';
-import { lerConfiguracao, normalizarConfiguracao, pastasDaFila } from './workerConfig.js';
+import { lerConfiguracao, normalizarConfiguracao, pastasDaFila, PRAZO_PADRAO_MS } from './workerConfig.js';
 import { baseDoProjeto, copiasDoLaboratorio, criarLaboratorio, NOME_DE_PROJETO, projetosDoLaboratorio, SUFIXO_TEMPORARIO } from './servico.js';
 
 export const MENSAGEM_INDISPONIVEL = 'O laboratório está indisponível no momento.';
+export const MENSAGEM_PRAZO = 'A operação do laboratório demorou demais e foi interrompida.';
 export const MENSAGEM_ERRO_GENERICO = 'Não consegui executar essa operação no laboratório agora.';
 const IDADE_DOS_REIVINDICADOS_MS = 60 * 60_000;
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -28,6 +30,19 @@ const minusculo = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const mesmoCaminho = (a, b) => minusculo(path.resolve(a)) === minusculo(path.resolve(b));
 /** Comandos do git que gravam na cópia: conferidos ANTES e DEPOIS (o diretório do git não pode ter mudado no meio). */
 export const COMANDOS_DE_ESCRITA = Object.freeze(['add', 'reset', 'clean', 'checkout', 'restore', 'rm', 'commit', 'update-index', 'apply', 'stash']);
+
+/**
+ * Põe o processo do worker em prioridade BAIXA no Windows (o git que ele abre herda): uma tarefa pesada do laboratório não pode travar a DM nem a voz da Yui, que rodam no mesmo PC.
+ * 'abaixo-do-normal' (padrão) ou 'ociosa' (só usa a CPU que sobra). Nunca lança: se o sistema recusar, devolve { ok: false } e o worker segue (o prazo rígido continua valendo).
+ * @param {string} prioridade
+ * @param {{ so?: { setPriority: Function, constants: { priority: object } }, pid?: number }} [o]  (testes) o módulo os falso
+ * @returns {{ ok: boolean, nivel?: number, motivo?: string }}
+ */
+export function aplicarPrioridade(prioridade, { so = os, pid = 0 } = {}) {
+  const niveis = so.constants.priority;
+  const nivel = prioridade === 'ociosa' ? niveis.PRIORITY_LOW : niveis.PRIORITY_BELOW_NORMAL;
+  try { so.setPriority(pid, nivel); return { ok: true, nivel }; } catch (err) { return { ok: false, motivo: String(err?.code ?? err?.message ?? 'erro').slice(0, 80) }; }
+}
 
 /**
  * A saída de `rev-parse --path-format=absolute --absolute-git-dir --git-common-dir` bate com o `.git` esperado da cópia? Os DOIS caminhos têm de ser ABSOLUTOS e iguais ao esperado
@@ -116,9 +131,10 @@ export function conferirGitDaCopia(base) {
  * @param {(pasta: string) => Promise<string>} [o.lerSddl]  (testes) a leitura da ACL
  * @param {() => Date} [o.agora]
  * @param {(nivel: string, evento: string, dados?: object) => void} [o.log]
+ * @param {(info: { id: string, op: string }) => void} [o.aoEstourarPrazo]  chamado depois que um pedido estourou o prazo rígido (a resposta de erro já saiu e o worker parou de atender): o processo do worker usa para sair e a tarefa agendada o reinicia
  * @param {{ aposConferencia?: Function, aposVerificacao?: Function }} [o.ganchos]  SÓ PARA TESTE (injetado por opção, nunca por variável de ambiente): rodam entre a conferência do .git e o comando
  */
-export function criarWorker({ config, lerSddl = null, agora = () => new Date(), log = null, ganchos = null }) {
+export function criarWorker({ config, lerSddl = null, agora = () => new Date(), log = null, ganchos = null, aoEstourarPrazo = null }) {
   const { pedidos, respostas, fila } = pastasDaFila(config);
   const reivindicados = path.join(config.estado, 'reivindicados');
   const diarioDir = path.join(config.estado, 'diario');
@@ -131,6 +147,9 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
   const verificadorDeAcl = criarVerificadorDeAcl({ pastas: { pedidos, respostas }, sids: config.sids, lerSddl, agora: () => agora().getTime(), tmp: config.tmp });
   const envDoLab = { YUI_LAB: 'ativo', YUI_LAB_RAIZ: config.raiz, DATABASE_DIR: config.estado };
   let indisponivelAtual = null;
+  const prazoMs = Number.isInteger(config.prazoDaOperacaoMs) ? config.prazoDaOperacaoMs : PRAZO_PADRAO_MS;
+  let prazoAte = null; // o fim do prazo do pedido em andamento (Date.now); o git não começa um comando depois dele
+  let interrompido = false; // um pedido estourou o prazo: o worker não atende mais nada (o que ficou rodando pode ainda estar escrevendo) até o processo ser reiniciado
   let parado = false;
   let timer = null;
   let emVarredura = false;
@@ -163,7 +182,14 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
     const gitDir = path.join(base, '.git');
     // (só testes) o gancho roda ENTRE a conferência do .git e a do git: é onde um teste troca o .git por uma junção
     if (ganchos?.aposConferencia) await ganchos.aposConferencia({ base, args: [...args] });
-    const comum = { cwd: config.vazio, gitDir, workTree: base, programa: config.git.exe, isolado: { tmp: config.tmp, home: gitHome }, timeoutMs: o.timeoutMs ?? 60_000 };
+    // o prazo rígido do pedido vale também para o git: nenhum comando começa depois dele e nenhum passa do que sobrou
+    let timeoutMs = o.timeoutMs ?? 60_000;
+    if (prazoAte !== null) {
+      const resta = prazoAte - Date.now();
+      if (resta <= 200) throw falha(MENSAGEM_PRAZO);
+      timeoutMs = Math.min(timeoutMs, resta);
+    }
+    const comum = { cwd: config.vazio, gitDir, workTree: base, programa: config.git.exe, isolado: { tmp: config.tmp, home: gitHome }, timeoutMs };
     // o diretório do .git que o PRÓPRIO git vai usar é conferido imediatamente antes de CADA comando (inclui reset --hard e clean) e, nos que gravam, também DEPOIS
     await conferirDiretorioDoGit(base, comum, 'antes');
     if (ganchos?.aposVerificacao) await ganchos.aposVerificacao({ base, args: [...args] });
@@ -250,6 +276,14 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
     }
   }
 
+  /** Roda a operação com o prazo RÍGIDO (workerConfig.prazoDaOperacaoMs). Estourou: rejeita com { prazo: true } e a operação que sobrou rodando não tem mais a quem responder. */
+  async function comPrazo(promessa) {
+    prazoAte = Date.now() + prazoMs;
+    let temporizador;
+    const estouro = new Promise((_, rejeitar) => { temporizador = setTimeout(() => rejeitar(Object.assign(falha(MENSAGEM_PRAZO), { prazo: true })), prazoMs); });
+    try { return await Promise.race([promessa, estouro]); } finally { clearTimeout(temporizador); prazoAte = null; }
+  }
+
   /** O estado: operações interrompidas e a saúde do git e da ACL. */
   async function estado() {
     const acl = await ambienteDaFila();
@@ -306,10 +340,18 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
       if (!registro.usar(id)) { registrar('aviso', 'pedido-recusado', { id, motivo: 'id-repetido' }); return 'recusado'; }
       // 5) a operação
       try {
-        const resultado = await executar(p.op, p.args, id);
+        const resultado = await comPrazo(executar(p.op, p.args, id));
         responder({ id, nonce: p.nonce, ok: true, resultado });
         return 'ok';
       } catch (err) {
+        if (err?.prazo === true) {
+          // estourou: responde o erro agora e PARA de atender; o diário da operação (se havia escrita) é refeito quando o processo reiniciar (iniciar -> recuperarDiarios)
+          registrar('erro', 'prazo-estourado', { id, op: p.op, prazoMs });
+          responder({ id, nonce: p.nonce, ok: false, erro: { mensagem: MENSAGEM_PRAZO, expor: true } });
+          interrompido = true;
+          try { aoEstourarPrazo?.({ id, op: p.op }); } catch { /* inofensivo */ }
+          return 'prazo';
+        }
         registrar('aviso', 'operacao-falhou', { id, op: p.op, erro: String(err?.message ?? err).slice(0, 200) });
         responder({ id, nonce: p.nonce, ok: false, erro: { mensagem: err?.expor ? String(err.message).slice(0, 600) : MENSAGEM_ERRO_GENERICO, expor: err?.expor === true } });
         return 'erro-da-operacao';
@@ -330,6 +372,7 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
       const nomes = F.nomesDeMensagens(pedidos);
       const novosVistos = new Set();
       for (const nome of nomes) {
+        if (interrompido) break;
         novosVistos.add(nome);
         if (vistos.has(nome)) continue;
         vistos.add(nome);
@@ -421,14 +464,14 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
   function comecar() {
     parado = false;
     const laco = async () => {
-      if (parado) return;
+      if (parado || interrompido) return;
       try { await varrer(); } catch (err) { registrar('erro', 'varredura', { erro: String(err?.message ?? err).slice(0, 200) }); }
-      if (!parado) { timer = setTimeout(laco, config.intervaloMs); timer.unref?.(); }
+      if (!parado && !interrompido) { timer = setTimeout(laco, config.intervaloMs); timer.unref?.(); }
     };
     timer = setTimeout(laco, 0);
     timer.unref?.();
   }
   function parar() { parado = true; if (timer) clearTimeout(timer); timer = null; }
 
-  return { iniciar, comecar, parar, varrer, processarArquivo, estado, limparTemporarios, lab, executarGit: git, config, registrar, pastas: { pedidos, respostas, reivindicados, diario: diarioDir } };
+  return { iniciar, comecar, parar, varrer, estaInterrompido: () => interrompido, processarArquivo, estado, limparTemporarios, lab, executarGit: git, config, registrar, pastas: { pedidos, respostas, reivindicados, diario: diarioDir } };
 }

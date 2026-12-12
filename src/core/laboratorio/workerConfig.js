@@ -3,8 +3,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+// O prazo rígido de cada pedido: o YuiBot espera 60 s pela resposta (clienteWorker.js), então o worker responde (com erro) antes disso.
+export const PRAZO_MIN_MS = 5_000;
+export const PRAZO_MAX_MS = 55_000;
+export const PRAZO_PADRAO_MS = 50_000;
+export const PRIORIDADES = Object.freeze(['abaixo-do-normal', 'ociosa']);
+export const PRIORIDADE_PADRAO = 'abaixo-do-normal';
+
 /**
  * Lê e confere o config.json do worker (e do cliente). Campos: raiz, fila, segredo, estado, vazio, tmp, git { exe, manifesto, raiz? }, sids { sistema, administradores, worker }.
+ * `prazoDaOperacaoMs`: prazo RÍGIDO de cada pedido (5 a 55 s; padrão 50 s, abaixo dos 60 s que o YuiBot espera). `prioridade`: 'abaixo-do-normal' (padrão) ou 'ociosa': a prioridade do processo no Windows.
  * `git.manifesto`: { "mingw64/bin/git.exe": sha256, ... } (caminhos relativos à raiz do git; padrão: duas pastas acima da pasta do git.exe).
  */
 export function lerConfiguracao(caminho) {
@@ -30,6 +38,8 @@ export function normalizarConfiguracao(c) {
   const s = c.sids ?? {};
   for (const k of ['sistema', 'administradores', 'worker']) if (typeof s[k] !== 'string' || !s[k].trim()) erro(`falta sids.${k}`);
   out.sids = { sistema: s.sistema.trim(), administradores: s.administradores.trim(), worker: s.worker.trim() };
+  out.prazoDaOperacaoMs = Number.isInteger(c.prazoDaOperacaoMs) && c.prazoDaOperacaoMs >= PRAZO_MIN_MS && c.prazoDaOperacaoMs <= PRAZO_MAX_MS ? c.prazoDaOperacaoMs : PRAZO_PADRAO_MS;
+  out.prioridade = PRIORIDADES.includes(c.prioridade) ? c.prioridade : PRIORIDADE_PADRAO;
   out.intervaloMs = Number.isInteger(c.intervaloMs) && c.intervaloMs >= 20 && c.intervaloMs <= 10_000 ? c.intervaloMs : 250;
   return out;
 }

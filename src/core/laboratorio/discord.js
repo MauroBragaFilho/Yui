@@ -3,6 +3,7 @@
 // Sem IA, sem ferramenta, sem arquivo: só a leitura da lista guardada. Só o dono, só com YUI_LAB=ativo; qualquer outra frase segue para o fluxo normal.
 // (A ANÁLISE sob pedido, "analisa o laboratório", fica mais abaixo: dispara o ciclo em segundo plano, SEMPRE no modo `somenteAnalise`: o Discord só pede, consulta e lê o resumo.)
 import { fusoDoDono } from '../fuso.js';
+import { ROLES, MEMORY_SCOPES } from '../permissions.js';
 import { labLigado, criarPropostas, AVISO_DE_SEGURANCA } from './servico.js';
 import { cicloDoProcesso } from './ciclo.js';
 
@@ -119,4 +120,24 @@ export async function rotearAnaliseDoLab({ text, isOwner } = {}, { env = process
   } catch {
     return casou ? { handled: true, text: 'Não consegui começar a análise do laboratório agora.', kind: 'lab.analise' } : { handled: false };
   }
+}
+
+// ───────────────────────── a mesma pré-rota no CÉREBRO (cérebro separado, YUI_CEREBRO_EXTERNO=true) ─────────────────────────
+// Com o cérebro separado a conversa do Discord é um turno do cérebro (chat.turn): o generateResponse do bot devolve antes das pré-rotas acima, então "propostas do laboratório" e
+// "analisa o laboratório" iam para a IA, que podia inventar a lista. O cérebro chama esta função no passo principal (src/cerebro/conversa.js). O ciclo também roda no cérebro: a IA, a fila do worker
+// e o estado são daqui, e o resumo sai pela DM do bot (alerts). Mesmas regras de antes: só o dono, só conversa privada, só frase inteira, só com YUI_LAB=ativo.
+
+/**
+ * @param {{ ctx?: object, call?: object, texto?: string }} p  o contexto do turno do cérebro
+ * @param {{ env?: object, propostas?: object, ciclo?: object }} [o]  (testes) propostas e ciclo falsos
+ * @returns {Promise<null | { resposta: string, kind: string }>}  null = não é com este assunto (a conversa segue o fluxo normal)
+ */
+export async function preRotaDoLabNoCerebro({ ctx, call = {}, texto } = {}, { env = process.env, propostas = null, ciclo = null } = {}) {
+  if (!labLigado(env)) return null;
+  if (!ctx || ctx.role !== ROLES.OWNER || ctx.memoryScope !== MEMORY_SCOPES.PERSONAL) return null;
+  if (call.voice || call.voiceItem || call.voiceInteraction || call.thirdParty || call.chatter) return null;
+  const lista = rotearPropostasDoLab({ text: texto, isOwner: true }, { env, ...(propostas ? { propostas } : {}) });
+  if (lista.handled) return { resposta: lista.text, kind: lista.kind };
+  const analise = await rotearAnaliseDoLab({ text: texto, isOwner: true }, { env, ...(ciclo ? { ciclo } : {}) });
+  return analise.handled ? { resposta: analise.text, kind: analise.kind } : null;
 }
