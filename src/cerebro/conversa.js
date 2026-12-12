@@ -51,7 +51,7 @@ import {
   buildConversationSystemPrompt, toolsDefinitionFromNames, loadMcpTools, searchOfferedFor, LIMITS_REACHED_TEXT,
 } from '../core/ai/promptConversa.js';
 import {
-  contextEnabled, resolveContextTarget, isDirectCall, initContextStore, readContextTurns, readContextLastAt, recordContextExchangeOnce, isUnsafeForContext,
+  contextEnabled, resolveContextTarget, isDirectCall, initContextStore, readContextTurns, readContextLastAt, recordContextExchangeOnce, isUnsafeForContext, isErrorReply,
 } from '../core/context/contextStore.js';
 import { ChannelError } from '../core/channel/protocol.js';
 import { smartSearchDetailed, createWebContextMemo, fetchPageContent } from '../core/ai/searchManager.js';
@@ -92,6 +92,7 @@ import { fusoDoDono } from '../core/fuso.js';
 import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
 import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, NOTA_NADA_MUDOU } from './lacoDaDm.js';
+import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 import { emSombra } from '../core/orquestracao/fachada.js';
 import { doTurnoDoChat } from '../core/orquestracao/adaptadores.js';
 
@@ -876,6 +877,11 @@ export function createChatBrain(deps = {}) {
     if (o.memory && !call.thirdParty && !o.thirdParty) {
       try { memoryBlock = String((await memoryBlockFor(ctx, f.memoryQuery || prompt)) ?? ''); } catch { memoryBlock = ''; }
     }
+    // A ponte de conversa (YUI_PONTE_DE_CONVERSA, padrão off): as últimas trocas do Yui Desktop, marcadas como dado, só na DM do dono (texto, a chamada principal). Vai junto da
+    // memória (o provedor nunca é anônimo com ela, abaixo). Só RAM: nada daqui vai a disco.
+    if (o.main && ponteLigada(env) && ehConversaPrivadaDoDono({ ctx, call, o })) {
+      try { memoryBlock += blocoDaPonte('dm', now()); } catch { /* a ponte nunca derruba a resposta */ }
+    }
     portao('memoria');
     const persona = o.persona ? personaFor(ctx) : undefined;
     // Conhecimento de jogos: só na chamada principal da conversa (o /yui já traz o dele no contexto), nunca na conversa espontânea nem no registro de
@@ -1077,6 +1083,11 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       return { ok: true, context: false, history: 0, duplicate: false };
     }
     if (f.call.voiceItem && f.audiencia && f.audiencia.decisao.nivel !== NIVEL.PRIVADO) target = null;
+    // A ponte de conversa: a troca da DM do dono (a fala dele e a resposta que ele recebeu) fica na RAM para o Yui Desktop. Só a conversa comum: o que pesquisou na web ou usou
+    // ferramenta já veio sem `contextLine` acima. Nunca voz, servidor nem outra pessoa.
+    if (contextLine && f.ownText && f.call.record !== false && ponteLigada(env) && ehConversaPrivadaDoDono({ ctx: f.ctx, call: f.call }) && !isUnsafeForContext(contextLine) && !isErrorReply(contextLine)) {
+      try { registrarNaPonte({ origem: 'dm', pergunta: f.ownText, resposta: contextLine, agora: now() }); } catch { /* a ponte nunca derruba o commit */ }
+    }
     let recorded = { context: false, history: 0, duplicate: false };
     if (target) {
       // Contexto por horas ativo: só o contexto (o histórico em RAM do canal fica intocado, como no processo único).

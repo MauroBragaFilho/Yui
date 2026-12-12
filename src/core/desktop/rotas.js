@@ -38,6 +38,7 @@ import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
 import { somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
 import { gravadorEmArquivo, hashCurto } from '../orquestracao/fachada.js';
 import { aoEsquecerTudo } from './gancho.js';
+import { ponte as ponteDeConversa, ponteLigada } from '../ponteDeConversa.js';
 import {
   MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, montarSistemaDoSubagente, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
@@ -213,6 +214,7 @@ function carregarDeps(deps = {}) {
     limiteDeFala: deps.limiteDeFala ?? limiteDeFalaPadrao,
     limiteDePrograma: deps.limiteDePrograma ?? limiteDeProgramaPadrao, // (chave, agoraMs, max) => true quando passou (origem programa: 30 por 10 min por aparelho)
     persona: deps.persona ?? undefined,
+    ponte: deps.ponte ?? ponteDeConversa, // a ponte de conversa DM <-> Desktop (YUI_PONTE_DE_CONVERSA; só RAM)
     cache: deps.cache ?? cacheDasLeituras,
     // modo agente: as ferramentas da PRÓPRIA Yui no servidor (yui_*), oferecidas junto das do app. `servidor: null` desliga; sem a chave, vale o padrão (ligadas), exceto com
     // YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off. Nunca na origem "programa" nem sem `tools`.
@@ -565,6 +567,14 @@ async function compactarManual(ctx, res, d, { id, stream }) {
   return responderTexto(res, d, { resposta: texto, stream, usage: usoDoTurno(null, r.antes * 4, texto.length) });
 }
 
+/**
+ * A ponte de conversa (YUI_PONTE_DE_CONVERSA, padrão off) vale neste turno? Só o chat do DONO (a rota já conferiu o papel), em texto: nunca a origem "programa", o subagente nem
+ * a retomada. Devolve a ponte ou null. A chave é lida a cada uso.
+ */
+function ponteDoTurno(ctx, d, { programa = null, subagente = null, retomada = false } = {}) {
+  return d.ponte && ponteLigada(d.env) && ctx?.role === 'OWNER' && !programa && !subagente && !retomada ? d.ponte : null;
+}
+
 async function conversar(ctx, req, res, d) {
   const origem = lerOrigemDoPedido(req.headers); // 400 antes de ler o corpo
   const tarefa = lerTarefaDoPedido(req.headers);
@@ -663,7 +673,9 @@ async function conversar(ctx, req, res, d) {
   const memoriaBase = (await d.montarMemoria(ctx, falaDoUsuario)) ?? '';
   // a letra da música que está tocando, quando a fala é sobre ela ou canta um verso (no máximo ~2 s de espera; sem ela, a regra é dizer que não sabe)
   const letraDoMomento = await letraParaOChat({ ouvindo, fala: falaDoUsuario, env: d.env }, { cliente: d.letras });
-  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco].filter(Boolean).join('\n\n')}`;
+  const ponte = ponteDoTurno(ctx, d, { programa, retomada: Boolean(retomada) });
+  const blocoDaPonte = ponte ? ponte.blocoPara('desktop', d.agora().getTime()) : '';
+  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim()].filter(Boolean).join('\n\n')}`;
   const extraDeAuditoria = { ...(programa ? { origem: 'programa', programa: programa.nome } : {}), ...extraDaVisao };
   let turno;
   let resposta;
@@ -695,6 +707,8 @@ async function conversar(ctx, req, res, d) {
     // (origem "programa": nada vai ao fio do app e nenhuma memória é capturada)
     if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta: turno?.historyLine ?? resposta });
     else d.fio.gravar(CANAL_DESKTOP, fala, turno?.historyLine ?? resposta, { sessao, em: d.agora().getTime() });
+    // a ponte: só a conversa comum (a que pesquisou na web tem `historyLine` e nunca vai), em texto
+    if (ponte && !turno?.historyLine && !urlsDeImagem.length && fala && falaDoUsuario !== SEM_TEXTO) { try { ponte.registrar({ origem: 'desktop', pergunta: falaDoUsuario, resposta, agora: d.agora().getTime() }); } catch { /* a ponte nunca derruba a conversa */ } }
     try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...extraDeAuditoria, resultado: 'ok' });
@@ -737,7 +751,9 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
   const letraDoMomento = subagente ? { bloco: '' } : await letraParaOChat({ ouvindo, fala: falaDoUsuario, env: d.env }, { cliente: d.letras });
-  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco].filter(Boolean).join('\n\n');
+  const ponte = ponteDoTurno(ctx, d, { subagente, retomada });
+  const blocoDaPonte = ponte ? ponte.blocoPara('desktop', d.agora().getTime()) : '';
+  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim()].filter(Boolean).join('\n\n');
   const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, retomada, conversa });
   const maxChars = Number.parseInt(String(d.env.YUI_DESKTOP_AGENTE_CONTEXTO_CHARS ?? ''), 10);
   const limiteDaJanela = Number.isInteger(maxChars) && maxChars >= 20_000 ? maxChars : CONTEXTO_MAX_CHARS_PADRAO;
@@ -832,6 +848,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     // a trilha do turno (as yui_* guardadas, a cauda do app e as yui_* novas) vai junto, cada resultado cortado em 8 KB
     if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, trilha: [...guardados, ...cauda, ...laco.novos], resposta });
     else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
+    // a ponte: só o turno de conversa comum (sem ferramenta do app nem da Yui: o que veio de arquivo, agenda ou comando não passa para a DM), em texto
+    if (ponte && !cauda.length && !guardados.length && !laco.execucoes.length && !extraDaVisao.imagens?.length && fala && falaDoUsuario !== SEM_TEXTO) { try { ponte.registrar({ origem: 'desktop', pergunta: falaDoUsuario, resposta, agora: d.agora().getTime() }); } catch { /* a ponte nunca derruba a conversa */ } }
     try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { ...base, toolCalls: 0, respostaChars: resposta.length, resultado: 'ok' });

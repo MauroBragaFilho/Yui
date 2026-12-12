@@ -154,6 +154,7 @@ import {
     isErrorReply,
     isUnsafeForContext
 } from '../core/context/contextStore.js';
+import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 const geminiCooldowns = {};
 // A regra "toda resposta é FINAL" sem citar ferramenta (NEVER_PROMISE_RULE_NO_TOOLS) e o resto do texto do prompt de sistema moram em
 // core/ai/promptConversa.js (uma fonte só para o bot e o cérebro).
@@ -2718,7 +2719,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const ownText = authorOwnText({ searchPrompt: options.searchPrompt, prompt, thirdPartyPrompt: options.thirdPartyPrompt === true, isVoice: interaction?.isVoice === true });
         // `await`: com o cérebro separado a memória vem do cérebro pelo canal (no processo único o valor já vem pronto).
         // Turno do cérebro (etapa 5): quem monta o bloco de memória é o próprio cérebro, no chat.turn (aqui fica vazio de propósito).
-        const memoryBlock = (options.radioMode || options.thirdPartyPrompt === true || isRemoteTurn(currentContext())) ? '' : await buildMemoryBlock(coreCtx, options.searchPrompt || prompt);
+        let memoryBlock = (options.radioMode || options.thirdPartyPrompt === true || isRemoteTurn(currentContext())) ? '' : await buildMemoryBlock(coreCtx, options.searchPrompt || prompt);
+        // A ponte de conversa (YUI_PONTE_DE_CONVERSA, padrão off), processo único: as últimas trocas do Yui Desktop, marcadas como dado, só na DM do dono em texto. Com o cérebro
+        // separado o bloco é montado lá (src/cerebro/conversa.js). Só RAM; vai junto da memória (o provedor nunca é anônimo com ela).
+        if (!isRemoteTurn(currentContext()) && !guildId && !isVoice && ponteLigada() && ehConversaPrivadaDoDono({ ctx: coreCtx, call: { chatter: options.chatter === true, thirdParty: options.thirdPartyPrompt === true }, o: { radioMode: options.radioMode === true } })) {
+            try { const ponteBloco = blocoDaPonte('dm'); if (ponteBloco) memoryBlock = String(memoryBlock ?? '') + ponteBloco; } catch (_) { /* a ponte nunca derruba a resposta */ }
+        }
         const thoughtLeakRegex = /\{\s*"thought"\s*:/i;
         let lastAttemptTime = 0;
         let lastAttemptKey = '';
@@ -4788,6 +4794,12 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 // (a guarda final trocou a promessa pelo aviso: no histórico isso vale "erro da ia", nunca a fala do aviso)
                 addToHistory(channelId, 'assistant', delivery.ok ? historyCopy((guardReplaced || toolJsonReplaced) ? ERROR_MARKER : (researchHistoryLine ?? processedResponse), { parts: delivery.parts }) : 'erro da ia');
                 recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta });
+                // A ponte de conversa (processo único; com o cérebro separado quem grava é ele, no chat.commit): só a conversa comum entregue, em texto, na DM do dono.
+                if (delivery.ok && !isRemoteTurn(currentContext()) && !guildId && !isVoice && !toolRan && !webSearchUsed && genMeta?.usedSearch !== true && !guardReplaced && !toolJsonReplaced
+                    && !isErrorReply(processedResponse) && !isUnsafeForContext(processedResponse) && ponteLigada()
+                    && ehConversaPrivadaDoDono({ ctx: coreCtx, call: { chatter: options.chatter === true, thirdParty: options.thirdPartyPrompt === true }, o: { radioMode: options.radioMode === true } })) {
+                    try { registrarNaPonte({ origem: 'dm', pergunta: ownText, resposta: processedResponse }); } catch (_) { /* a ponte nunca derruba a entrega */ }
+                }
             }
             // Uma linha por entrega, só metadados (nunca o conteúdo).
             logger.info(formatDeliveryLog({
