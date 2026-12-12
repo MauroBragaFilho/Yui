@@ -28,6 +28,7 @@ const EXATOS: Record<string, Vista> = {
   'memory.read': v('Memória consultada', 'psychology'),
   'memory.forget': v('Lembrança apagada', 'delete'),
   'memory.forgetAll': v('Memória apagada', 'delete'),
+  'memory.v2.corrigido': v('Lembrança corrigida pelo chat', 'psychology'),
   'context.forgetAll': v('Contexto das conversas apagado', 'delete'),
   'memory.admin.list': v('Pessoas com memória consultadas', 'psychology'),
   'memory.admin.inspect': v('Memória de uma pessoa consultada', 'psychology'),
