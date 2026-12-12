@@ -56,6 +56,8 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_MEMORIA_V2', 'YUI_AVISOS_AGRUPAR', 'YUI_AVISOS_RESUMO_MIN',
     // ponte de conversa (Fase 2, bloco 4): YUI_PONTE_DE_CONVERSA é lida a cada uso (cérebro e processo único); conferida em tests/test-ponte-de-conversa.js
     'YUI_PONTE_DE_CONVERSA',
+    // porta da rede de casa (12/12/2026): YUI_REDE_DE_CASA é lida a cada 15 s pelo vigia de src/core/api/redeDeCasa.js (cérebro, onde a API roda); conferida em tests/test-rede-de-casa.js
+    'YUI_REDE_DE_CASA',
     'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_VOZ_REENTRAR', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',
     // letras (04/12/2026): GENIUS_ACCESS_TOKEN é lida a cada pedido de letra pelo src/core/letras/genius.js (bot e cérebro); conferida em tests/test-letras.js
     'GENIUS_ACCESS_TOKEN',
