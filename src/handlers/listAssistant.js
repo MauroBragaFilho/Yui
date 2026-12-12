@@ -8,7 +8,7 @@
  * conversa comum nunca é capturada. Só mexe nas listas do PRÓPRIO usuário. Entrada limitada (4000
  * caracteres; a 1ª linha, 300) e regex sem aninhamento (sem backtracking caro).
  */
-import { ListError, LIST_LIMITS, cleanText, formatList } from './listStore.js';
+import { ListError, LIST_LIMITS, cleanText, formatList, stripQuotes } from './listStore.js';
 import { isOwnerId } from '../core/permissions.js';
 import { ehListaDeTarefas } from '../integrations/google/pedidoDeTarefa.js';
 
@@ -45,7 +45,7 @@ function listName(raw) {
 export function splitItems(blob) {
   return String(blob ?? '')
     .split(/[\n;,]+/)
-    .map((s) => s.replace(/^\s*(?:[-*•–]|\d{1,3}[.)])\s*/, '').trim())
+    .map((s) => stripQuotes(s.replace(/^\s*(?:[-*•–]|\d{1,3}[.)])\s*/, '')))
     .filter(Boolean);
 }
 
@@ -95,7 +95,7 @@ export function parseListRequest(raw) {
   m = head.match(RE.delList);
   if (m && !/\bitem\b/.test(head)) return { action: 'delete', listName: listName(m[1]) };
   m = head.match(RE.removeText);
-  if (m) return { action: 'remove', which: cleanText(m[1], LIST_LIMITS.maxItemChars), listName: listName(m[2]) };
+  if (m) return { action: 'remove', which: cleanText(stripQuotes(m[1]), LIST_LIMITS.maxItemChars), listName: listName(m[2]) };
   m = head.match(RE.show) || head.match(RE.show2);
   if (m) return { action: 'show', listName: listName(m[1]) };
   return null;

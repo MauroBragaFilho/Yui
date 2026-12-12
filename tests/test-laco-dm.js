@@ -356,6 +356,16 @@ await test('a auditoria leva só o nome, a decisão e os números (nunca os argu
   assert.ok(!JSON.stringify(linhas).includes('segredo'));
 });
 
+await test('o prompt do laço manda contar só o que a ferramenta devolveu e nunca chutar a causa', async () => {
+  const modelo = modeloFalso([texto('ok')]);
+  const servidor = { listar: () => [{ type: 'function', function: { name: 'yui_lembretes_criar', parameters: {} } }], escreve: () => true, executar: async () => ({ conteudo: 'x', decisao: 'ok' }) };
+  const laco = L.criarLacoDaDm({ env: ENV_G, logger: QUIETO, audit: () => {}, servidor, modelo, esperar: async () => {}, agoraTexto: () => '' });
+  await laco.responder({ ctx: CTX, system: 's', history: [], prompt: 'p', fala: 'me lembra' });
+  const sistema = modelo.chamadas[0].messages[0].content;
+  assert.ok(sistema.includes('Conte só o que a ferramenta devolveu'));
+  assert.ok(sistema.includes('nunca chute a causa'));
+});
+
 console.log('C. No cérebro');
 let seq = 900000000000000000n;
 const turno = ({ user = DONO, guild = null, texto: t, call = {}, options = {} }) => ({

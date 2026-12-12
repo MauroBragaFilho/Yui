@@ -24,6 +24,7 @@ import { criarMedidor } from '../core/latenciaVoz.js';
 import { isOwnerId } from '../core/permissions.js';
 import { wakeWordInFirstWords } from '../services/tts/policy.js';
 import { logger } from '../utils/logger.js';
+import { parseReminderRequest } from '../reminders/assistant.js';
 
 // ── Textos fixos (nunca derivados de conversa) ──
 export const FRASE_MUDOU_CALL = 'Mudou quem está na call, então não respondo isso agora.';
@@ -39,6 +40,23 @@ export const AVISO_DM_FALHOU = 'Não consegui te responder por mensagem privada.
  */
 export const FERRAMENTAS_LEITURA_VOZ = Object.freeze(['gta_online', 'convert_currency', 'check_game_info', 'check_steam']);
 export const FERRAMENTAS_PESSOAIS_VOZ = Object.freeze(['listar_lembretes']);
+
+/** Frase fixa da call de servidor: ali ninguém lê dado pessoal em voz alta, e nunca se diz que "não existe". */
+export const FRASE_LEMBRETE_NA_CALL = 'Aqui na call do servidor eu não leio seus lembretes, porque todo mundo ouve. Me pergunta na DM que eu mostro.';
+
+/**
+ * Pedido de LEITURA de lembretes ("quais lembretes eu tenho?", "tem lembrete número 24?", "meus lembretes", "o que tenho na agenda"). Só leitura:
+ * quem cria, adia ou apaga não entra aqui. Serve para a call de servidor responder com a frase fixa em vez de o modelo (sem dados) dizer que não há nada.
+ */
+export function pedidoDeLeituraDeLembretes(texto) {
+    const bruto = String(texto ?? '').slice(0, 400);
+    const acao = parseReminderRequest(bruto)?.action;
+    if (acao === 'list' || acao === 'agenda') return true;
+    const n = bruto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (!/\blembretes?\b/.test(n)) return false;
+    if (/\b(cri[ae]r?|faz|faca|fazer|adicion[ae]r?|anot[ae]r?|marc[ae]r?|coloc[ae]r?|poe|apag[ae]r?|cancel[ae]r?|remov[ae]r?|exclu[ia]r?|tir[ae]r?|adi[ae]r?|me lembr[ae])\b/.test(n)) return false;
+    return /\b(quais|qual|quantos|tem|tenho|existe|algum|nenhum|numero|n\.?o?|lista\w*|mostr\w+|le|ler|leia|meus?|minhas?|ativos?)\b/.test(n);
+}
 
 export const vozUnificadaOn = (env = process.env) => lerChavesVoz(env).unificada === true;
 

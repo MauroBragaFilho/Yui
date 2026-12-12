@@ -23,7 +23,7 @@ import { stripThinking as stripThinkingCore, extractThinkingFallback, isSystemRe
 import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CEREBRO_UNAVAILABLE_TEXT, forgetVoiceInCerebro } from '../discord/turnoCerebro.js';
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
 import { comecarADigitar } from '../discord/digitando.js';
-import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU } from './audienciaVoz.js';
+import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
 import { getGateway, gatewayInChain } from '../gateway/index.js';
 import fs from 'fs';
 import { gravarJsonSeguro, lerJsonComCopia } from '../utils/jsonSeguro.js';
@@ -2861,6 +2861,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             } catch (_) {
                 logger.warn('[TAREFAS] falhou; segue o fluxo atual.');
             }
+        }
+        // Call de servidor (voz pública) + pedido de LEITURA de lembretes: a voz pública não tem ferramentas pessoais, então o modelo diria que "não há lembrete" (falso).
+        // Frase fixa por código, sem chamar o modelo e sem nada no histórico: ali todo mundo ouve, e a leitura fica para a DM.
+        if (isVoice && (options.guildId || guildId) && coreCtx.memoryScope !== 'personal' && ownQuestion && pedidoDeLeituraDeLembretes(ownQuestion)) {
+            await unifiedReply(FRASE_LEMBRETE_NA_CALL);
+            return;
         }
         // Porta L (listas pessoais): "anota na lista X: ...", "mostra a lista X", "tira o item 3...": o CÓDIGO executa no arquivo da própria pessoa; nada vai ao histórico nem ao contexto.
         if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
