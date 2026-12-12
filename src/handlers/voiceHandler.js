@@ -37,7 +37,11 @@ import {
     createSpeakerGuard,
     errMsg
 } from '../utils/voiceSafety.js';
+import { modoReentrar, julgarQueda, humanoNoCanal, criarReentrada, observarGateway, horaDoUltimoProblemaGateway } from './voiceReentrada.js';
 const activeConnections = new Map();
+
+// Reentrada na call depois de uma queda de rede (chave YUI_VOZ_REENTRAR): uma sequência por servidor.
+const reentrada = criarReentrada({ logger });
 
 // Ouvinte de fala por receiver: evita empilhar ouvintes 'start' quando joinVoiceCall
 // é chamado de novo no mesmo canal. A guarda de "quem está sendo captado" fica DENTRO
@@ -639,6 +643,9 @@ async function joinVoiceCall(member, textChannel, replyFn = null) {
         } catch (e) {}
     }
 
+    // Passa a anotar (só a hora) os problemas do gateway: um 4014 logo depois deles é queda de rede.
+    observarGateway(member.client);
+
     let connection = null;
     try {
         logger.info(`[VOICE] Conectando ao canal de voz ${voiceChannel.id} (servidor ${guildId}), pedido por ${member.id} via ${origem}.`);
@@ -662,7 +669,7 @@ async function joinVoiceCall(member, textChannel, replyFn = null) {
 
         activeConnections.set(guildId, stateData);
 
-        connection.on(VoiceConnectionStatus.Disconnected, async () => {
+        connection.on(VoiceConnectionStatus.Disconnected, async (_antes, estadoNovo) => {
             // Handler async: nada aqui pode virar Unhandled Rejection.
             try {
                 if (stateData.isLeaving) return;
@@ -679,8 +686,25 @@ async function joinVoiceCall(member, textChannel, replyFn = null) {
                 if (stateData.isLeaving || activeConnections.get(guildId) !== stateData) return;
 
                 logger.warn(`[VOICE] Desconectada do canal de voz (servidor ${guildId}).`);
+
+                // Com a chave ligada, só volta se a queda parece de rede (não se tiraram a Yui) e ainda há gente na call.
+                let reentrar = false;
+                if (modoReentrar() === 'ativo' && !reentrada.pendente(guildId)) {
+                    const julgamento = julgarQueda({ estado: estadoNovo || connection.state, guild: voiceChannel.guild, canalId: stateData.voiceChannelId, ultimaQuedaDoGateway: horaDoUltimoProblemaGateway(), agora: Date.now() });
+                    reentrar = julgamento.voltar;
+                    logger.info(`[VOICE] Reentrada na call ${reentrar ? 'liberada' : 'não liberada'}: ${julgamento.motivo} (servidor ${guildId}).`);
+                }
+
                 activeConnections.delete(guildId);
                 cleanupVoiceSession(guildId);
+                if (reentrar) {
+                    stateData.isLeaving = true;
+                    try { stateData.listenerHandle?.detach?.(); } catch (e) {}
+                    try { receiverListeners.get(connection.receiver)?.notifier?.detach?.(); } catch (e) {}
+                    try { connection.destroy(); } catch (e) {}
+                    await reentrarNaCall({ guildId, guild: voiceChannel.guild, canalId: stateData.voiceChannelId, textChannel });
+                    return;
+                }
                 if (textChannel && typeof textChannel.send === 'function') {
                     try {
                         await textChannel.send('⚠️ Fui removida do canal de voz.');
@@ -720,9 +744,44 @@ async function joinVoiceCall(member, textChannel, replyFn = null) {
     }
 }
 
+/** Sequência de reentrada: até 3 tentativas no MESMO canal, pelo mesmo caminho de entrada de sempre. */
+async function reentrarNaCall({ guildId, guild, canalId, textChannel }) {
+    const semBarulho = async () => {}; // as mensagens do caminho de entrada ficam de fora: aqui sai só uma linha curta
+    const resultado = await reentrada.rodar(guildId, {
+        canalId,
+        temGente: () => !!humanoNoCanal(guild, canalId),
+        entrar: async () => {
+            const membro = humanoNoCanal(guild, canalId);
+            if (!membro) return false;
+            return await joinVoiceCall(membro, textChannel, semBarulho);
+        }
+    });
+    if (resultado === 'cancelada' || resultado === 'ja-em-andamento') {
+        // Saiu de propósito no meio de uma tentativa que acabou dando certo: não deixa a conexão pendurada.
+        if (resultado === 'cancelada' && activeConnections.has(guildId)) {
+            try { await leaveVoiceCall(guildId); } catch (e) {}
+        }
+        return;
+    }
+    let msg;
+    if (resultado === 'voltou') msg = '🔁 Caí da call e voltei.';
+    else if (resultado === 'falhou') msg = '⚠️ Fui removida do canal de voz (tentei voltar 3 vezes).';
+    else msg = '⚠️ Fui removida do canal de voz.';
+    if (textChannel && typeof textChannel.send === 'function') {
+        try { await textChannel.send({ content: msg, allowedMentions: { parse: [] } }); } catch (err) {}
+    }
+}
+
 async function leaveVoiceCall(guildId, textChannel = null, replyFn = null) {
+    // Saída manual cancela qualquer reentrada que esteja esperando.
+    const cancelouReentrada = reentrada.cancelar(guildId, 'saída manual');
     const existingConn = getVoiceConnection(guildId);
     const stateData = activeConnections.get(guildId);
+
+    if (!stateData && !existingConn && cancelouReentrada) {
+        await sendOrReply('👋 Saí do canal de voz.', textChannel, replyFn);
+        return true;
+    }
 
     if (!stateData && !existingConn) {
         await sendOrReply('ℹ️ Não estou em nenhum canal de voz neste servidor.', textChannel, replyFn);
@@ -1101,6 +1160,13 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
 
 async function handleVoiceStateUpdate(oldState, newState) {
     const guildId = oldState.guild.id;
+    // Reentrada esperando e a call esvaziou: desiste (é a saída por inatividade).
+    const esperando = reentrada.pendente(guildId);
+    if (esperando && !activeConnections.has(guildId) && !humanoNoCanal(oldState.guild, esperando.canalId)) {
+        logger.info(`[VOICE] Todos os usuários saíram da call (servidor ${guildId}). Reentrada cancelada por inatividade.`);
+        reentrada.cancelar(guildId, 'inatividade');
+        return;
+    }
     if (!activeConnections.has(guildId)) return;
 
     const stateData = activeConnections.get(guildId);
@@ -1120,11 +1186,14 @@ async function handleVoiceStateUpdate(oldState, newState) {
     }
 }
 
+/** Só para teste: o controle das reentradas. */
+const __reentradaParaTeste = reentrada;
+
 function getActiveVoiceConnection(guildId) {
     return activeConnections.get(guildId);
 }
 
-export { joinVoiceCall, leaveVoiceCall, handleVoiceStateUpdate, getActiveVoiceConnection, handleCapturedAudio, processVoiceTranscription, setupVoiceReceiver };
+export { joinVoiceCall, leaveVoiceCall, handleVoiceStateUpdate, getActiveVoiceConnection, handleCapturedAudio, processVoiceTranscription, setupVoiceReceiver, __reentradaParaTeste };
 // Medição da call (voz unificada): funções puras com dublê de client, implementadas em audienciaVoz.js.
 export { contarHumanosNaCall, donoNaCall };
 export default {
