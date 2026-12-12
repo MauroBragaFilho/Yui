@@ -176,6 +176,7 @@
     "test:aprendizado": "node tests/test-aprendizado.js",
     "test:planos": "node tests/test-planos.js",
     "test:gateway": "node tests/test-gateway.js",
+    "test:gatewayunicobot": "node tests/test-gateway-unico-bot.js",
     "test:config": "node tests/test-config.js",
     "test:vision": "node tests/test-vision.js",
     "test:gtachat": "node tests/test-gta-chat.js",
