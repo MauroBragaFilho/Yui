@@ -481,7 +481,8 @@ export function cleanStaleTempFiles(dir = databaseDir, { fsImpl = fs, now = Date
     const full = path.join(dir, file);
     try {
       const st = fsImpl.statSync(full);
-      if (!st.isFile() || now - st.mtimeMs < maxAgeMs) continue;
+      // maxAgeMs <= 0 = "todo temporário de gravação": não depende do relógio nem do mtime (no Windows ele pode empatar ou ficar à frente do agora)
+      if (!st.isFile() || (maxAgeMs > 0 && now - st.mtimeMs < maxAgeMs)) continue;
       fsImpl.unlinkSync(full);
       removed.push(file);
     } catch {
