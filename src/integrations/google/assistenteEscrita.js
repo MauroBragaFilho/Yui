@@ -13,7 +13,7 @@
 import { parseReminderRequest } from '../../reminders/assistant.js';
 import { normChars, parseWhen, describeRepeat } from '../../reminders/when.js';
 import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
-import { lerPedidoDeTarefa } from './pedidoDeTarefa.js';
+import { lerPedidoDeTarefa, tirarSobrasDoTitulo } from './pedidoDeTarefa.js';
 import { escritaLigada, googleLigado, fusoDoGoogle } from './config.js';
 import { temEscopoDeEscrita } from './endpoints.js';
 import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa, regraDeRepeticao } from './escrita.js';
@@ -43,7 +43,7 @@ export const TEXTO_SEM_LIBERACAO = 'A agenda do Google ainda não está liberada
 
 const limparCabeca = (t) => String(t ?? '').normalize('NFC').split(/\r?\n/)[0].slice(0, 600).replace(/^\s*@?yui[\s,:;!-]+/i, '').trim();
 const maiuscula = (t) => (t ? t[0].toLocaleUpperCase('pt-BR') + t.slice(1) : t);
-const limparTitulo = (t) => maiuscula(String(t ?? '').replace(/^(?:de|do|da|para|pra|que)\s+/i, '').replace(/[\s,;:.!?-]+$/, '').trim()).slice(0, 300);
+const limparTitulo = (t) => maiuscula(tirarSobrasDoTitulo(String(t ?? '').replace(/^(?:de|do|da|para|pra|que)\s+/i, '')).trim()).slice(0, 300);
 
 /**
  * Reconhece um pedido de escrita. null = não é. Pura (sem rede).

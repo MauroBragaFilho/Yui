@@ -895,6 +895,13 @@ await test('a IA chamou criar_lembrete para um compromisso: o texto vira pedido 
 });
 
 section('I. Gmail nunca');
+await test('título sem sobras: conectivo, "nas tarefas de" e crase soltos no fim saem; a etiqueta [TESTE] fica', () => {
+  assert.equal(lido('Agenda [TESTE] Café rápido para o dia 15')?.titulo, '[TESTE] Café rápido');
+  assert.equal(lido('pode colocar aí a tarefa Aulão de Véspera SEMA nas tarefas de amanhã')?.titulo, 'Aulão de Véspera SEMA');
+  assert.equal(lido('Coloca na agenda: [TESTE] Revisão da Yui amanhã das 14 às 16`')?.itens?.[0]?.titulo, '[TESTE] Revisão da Yui');
+  assert.equal(lido('coloca na agenda reunião com o João amanhã às 10h')?.itens?.[0]?.titulo, 'Reunião com o João', 'palavra do meio não sai');
+});
+
 await test('nenhum pedido feito ao Google falso tocou o Gmail', () => {
   assert.equal(estado.pedidos.filter((p) => /gmail/i.test(p.caminho)).length, 0);
 });

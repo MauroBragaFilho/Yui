@@ -54,6 +54,15 @@ export function listSlug(name) {
   return slug.slice(0, 40);
 }
 
+/** Tira aspas/crase em volta do item ("pilha AA", “pilha AA”, `pilha AA`), sem mexer nas do meio. */
+export function stripQuotes(value) {
+  return String(value ?? '').replace(/^[\s"“”„«'‘’`]+|[\s"“”»'‘’`]+$/g, '').trim();
+}
+
+const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Nome para comparar: sem etiqueta entre colchetes ("[TESTE]"), sem acento, caixa nem pontuação. */
+const baseDoNome = (s) => semAcento(String(s ?? '').replace(/\[[^\]]*\]/g, ' ')).replace(/[^a-z0-9]+/g, ' ').trim();
+
 const queues = new Map(); // userId -> Promise (serializa leitura-modificação-gravação)
 
 /**
@@ -143,10 +152,23 @@ export function createListStore({ dir = defaultListDir(), now = () => Date.now()
     return run;
   }
 
-  const need = (data, name) => {
+  /**
+   * Acha a lista pelo nome. O nome exato (mesmo slug) sempre vale. Sem ele: igual ignorando caixa, acento e etiqueta ("[TESTE] mercado" = "mercado");
+   * com `parcial`, também aceita o nome que CONTÉM o que foi dito. Mais de uma candidata: pergunta qual (nunca escolhe sozinho).
+   */
+  const need = (data, name, { parcial = true } = {}) => {
     const slug = listSlug(name);
     if (!slug) throw new ListError('NAME', 'Qual é o nome da lista?');
-    return { slug, list: data.lists[slug] };
+    if (data.lists[slug]) return { slug, list: data.lists[slug] };
+    const alvo = /\[[^\]]*\]/.test(String(name)) ? '' : baseDoNome(name); // quem escreveu a etiqueta quer ESSA lista (sem ela, outra etiqueta não vale)
+    if (alvo) {
+      const entradas = Object.entries(data.lists);
+      let achadas = entradas.filter(([, l]) => baseDoNome(l.name) === alvo);
+      if (!achadas.length && parcial) achadas = entradas.filter(([, l]) => (' ' + baseDoNome(l.name) + ' ').includes(' ' + alvo + ' '));
+      if (achadas.length > 1) throw new ListError('AMBIGUOUS', `Achei mais de uma lista com esse nome: ${achadas.map(([, l]) => l.name).join(', ')}. Qual delas?`);
+      if (achadas.length === 1) return { slug: achadas[0][0], list: achadas[0][1] };
+    }
+    return { slug, list: undefined };
   };
 
   return {
@@ -154,7 +176,7 @@ export function createListStore({ dir = defaultListDir(), now = () => Date.now()
 
     /** Acrescenta itens (cria a lista se não existir). Devolve { name, added, total, duplicated }. */
     addItems: (userId, listName, items) => withUser(userId, (data) => {
-      const { slug } = need(data, listName);
+      const { slug } = need(data, listName, { parcial: false });
       let list = data.lists[slug];
       if (!list) {
         if (Object.keys(data.lists).length >= LIST_LIMITS.maxLists) throw new ListError('LIMIT', `Você já tem ${LIST_LIMITS.maxLists} listas; apague alguma antes.`);
@@ -164,7 +186,7 @@ export function createListStore({ dir = defaultListDir(), now = () => Date.now()
       let duplicated = 0;
       const seen = new Set(list.items.map((i) => i.text.toLowerCase()));
       for (const raw of Array.isArray(items) ? items : [items]) {
-        const text = cleanText(raw, LIST_LIMITS.maxItemChars);
+        const text = cleanText(stripQuotes(raw), LIST_LIMITS.maxItemChars);
         if (!text) continue;
         if (seen.has(text.toLowerCase())) { duplicated++; continue; }
         if (list.items.length >= LIST_LIMITS.maxItems) throw new ListError('LIMIT', `Essa lista já tem ${LIST_LIMITS.maxItems} itens.`);
@@ -194,7 +216,10 @@ export function createListStore({ dir = defaultListDir(), now = () => Date.now()
       if (!list) throw new ListError('NOLIST', 'Não achei essa lista.');
       let idx = -1;
       if (typeof which === 'number') idx = which - 1;
-      else idx = list.items.findIndex((i) => i.text.toLowerCase() === cleanText(which, LIST_LIMITS.maxItemChars).toLowerCase());
+      else {
+        const alvo = semAcento(cleanText(stripQuotes(which), LIST_LIMITS.maxItemChars));
+        idx = list.items.findIndex((i) => semAcento(i.text) === alvo);
+      }
       if (!Number.isInteger(idx) || idx < 0 || idx >= list.items.length) throw new ListError('NOITEM', 'Não achei esse item.');
       const [gone] = list.items.splice(idx, 1);
       list.updatedAt = now();
@@ -213,14 +238,14 @@ export function createListStore({ dir = defaultListDir(), now = () => Date.now()
     }),
 
     deleteList: (userId, listName) => withUser(userId, (data) => {
-      const { slug, list } = need(data, listName);
+      const { slug, list } = need(data, listName, { parcial: false });
       if (!list) throw new ListError('NOLIST', 'Não achei essa lista.');
       delete data.lists[slug];
       return { save: true, result: { name: list.name, count: list.items.length } };
     }),
 
     clearList: (userId, listName) => withUser(userId, (data) => {
-      const { list } = need(data, listName);
+      const { list } = need(data, listName, { parcial: false });
       if (!list) throw new ListError('NOLIST', 'Não achei essa lista.');
       const count = list.items.length;
       list.items = [];

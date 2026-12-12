@@ -42,6 +42,23 @@ const letras = (t) => (String(t ?? '').match(/\p{L}/gu) ?? []).length;
 const maiuscula = (t) => (t ? t[0].toLocaleUpperCase('pt-BR') + t.slice(1) : t);
 const semMarcador = (l) => l.replace(/^\s*(?:[-*•–]|\d{1,2}[.)])\s+/, '').trim();
 
+// Sobras no fim do título depois de tirar a data e a hora ("Café rápido para", "Aulão nas tarefas de", crase solta): sai tudo, em laço até estabilizar.
+// Só sai o que sobra DEPOIS de outra palavra: se o título for uma palavra só, ela fica. Etiqueta entre colchetes ("[TESTE]") nunca é tocada.
+const PONTA_SOLTA = /^[\s,;:.!?\-–—"'“”‘’`]+|[\s,;:.!?\-–—"'“”‘’`]+$/g;
+const RECIPIENTE_NO_FIM = /\s+(?:nas?|nos?|em)\s+(?:(?:minhas?|meus?|nossas?|nossos?)\s+)?(?:tarefas?|agenda|calend[aá]rio|lista)(?:\s+(?:de|do|da|para|pra))?$/i;
+const LIGACAO_NO_FIM = /\s+(?:para|pra|pro|no|na|nos|nas|em|de|do|da|dos|das|a|o|às|as|ao|e|com|dia)$/i;
+export function tirarSobrasDoTitulo(bruto) {
+  let s = String(bruto ?? '').replace(PONTA_SOLTA, '');
+  for (let i = 0; i < 12; i += 1) {
+    const antes = s;
+    for (const re of [RECIPIENTE_NO_FIM, LIGACAO_NO_FIM]) {
+      const cortado = s.replace(re, '').replace(PONTA_SOLTA, '');
+      if (cortado && /\S\s+\S|\S/.test(cortado)) s = cortado;
+    }
+    if (s === antes) break;
+  }
+  return s;
+}
 /** O título limpo: sem "pra mim", "de", "para eu" no começo, sem aspas em volta e sem pontuação nas pontas. */
 function limparTitulo(t) {
   let s = String(t ?? '').trim();
@@ -52,7 +69,7 @@ function limparTitulo(t) {
     s = s.replace(/^["“'](.+)["”']$/, '$1');
     if (s === antes) break;
   }
-  return maiuscula(s.trim()).slice(0, 300);
+  return maiuscula(tirarSobrasDoTitulo(s).trim()).slice(0, 300);
 }
 
 /** Um item ("pagar a luz sexta") -> { titulo, prazo } ou null. A hora não existe nas tarefas do Google: só o dia vira prazo; o que se repete fica inteiro no título. */
