@@ -8,7 +8,9 @@
 //  - BATIMENTO: enquanto o token no arquivo for o nosso, a data de modificação do arquivo é renovada a cada heartbeatMs;
 //  - trava com batimento recente: a segunda abertura como dono é RECUSADA (código YUI_DB_OWNER_HELD);
 //  - batimento parado há mais de staleMs: só é retomada se o processo registrado não existe mais OU existe com outra hora
-//    de início (o Windows reaproveitou o PID). Processo vivo com a mesma hora de início é RECUSADO (YUI_DB_OWNER_HUNG) e
+//    de início (o Windows reaproveitou o PID) OU só sobra no sistema: o sinal 0 ainda o acha, mas a lista de processos
+//    respondeu que ele não está nela (processo encerrado que nunca mais roda código; 12/12/2026). Consulta da lista que
+//    falhou não conta como prova. Processo vivo com a mesma hora de início é RECUSADO (YUI_DB_OWNER_HUNG) e
 //    vira alerta: este módulo NUNCA encerra processo nenhum (a consulta usa só o sinal 0, que apenas pergunta se existe);
 //  - a retomada é atômica: a trava velha é renomeada para `.owner.stale-<hora>` e a nova é criada com 'wx'; se outro
 //    processo ganhar a corrida, este recusa. Só um processo por vez retoma (mutex `.owner.takeover`, também com 'wx'),
@@ -123,28 +125,49 @@ function windowsPowerShell() {
 }
 
 /**
- * Hora de início de um processo (ms desde 1970) ou null se não deu para saber.
- * Windows: CreationDate do Win32_Process (CIM), convertida para milissegundos UTC pelo próprio PowerShell (sem depender
- * do formato de data do idioma). Fora dele: `ps -o lstart=` com LC_ALL=C.
+ * O que a LISTA DE PROCESSOS do sistema diz de um PID:
+ *  - `listado`: o processo está na lista; `startMs` é a hora de início (ms desde 1970) ou null se a lista não a deu;
+ *  - `ausente`: a consulta funcionou e o PID NÃO está na lista;
+ *  - `desconhecido`: a consulta falhou ou estourou o prazo (não dá para concluir nada).
+ * Windows: Win32_Process (CIM), com a hora convertida para milissegundos UTC pelo próprio PowerShell (sem depender do formato
+ * de data do idioma) e o erro da consulta separado de "não achou" (`-ErrorAction Stop`). Fora dele: `ps -o lstart=` com
+ * LC_ALL=C (saída 1 sem texto = ausente).
+ * @returns {{status: 'listado'|'ausente'|'desconhecido', startMs: number|null}}
  */
-export function readProcessStartMs(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  try {
-    if (process.platform === 'win32') {
-      const script = `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p) { ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() }`;
-      const out = execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], {
+export function readProcessInfo(pid) {
+  const desconhecido = { status: 'desconhecido', startMs: null };
+  if (!Number.isInteger(pid) || pid <= 0) return desconhecido;
+  if (process.platform === 'win32') {
+    let out;
+    try {
+      const script = `try { $p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop; if (-not $p) { 'AUSENTE' } elseif ($p.CreationDate) { 'INICIO ' + ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() } else { 'LISTADO' } } catch { 'ERRO' }`;
+      out = execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], {
         encoding: 'utf8', windowsHide: true, timeout: QUERY_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      return /^\d+$/.test(out) ? Number(out) : null;
+    } catch {
+      return desconhecido;
     }
+    const inicio = /^INICIO (\d+)$/.exec(out);
+    if (inicio) return { status: 'listado', startMs: Number(inicio[1]) };
+    if (out === 'LISTADO') return { status: 'listado', startMs: null };
+    if (out === 'AUSENTE') return { status: 'ausente', startMs: null };
+    return desconhecido;
+  }
+  try {
     const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
       encoding: 'utf8', timeout: QUERY_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, LC_ALL: 'C' },
     }).trim();
     const ms = Date.parse(out);
-    return Number.isFinite(ms) ? ms : null;
-  } catch {
-    return null;
+    return { status: 'listado', startMs: Number.isFinite(ms) ? ms : null };
+  } catch (err) {
+    if (err?.status === 1 && !String(err?.stdout ?? '').trim()) return { status: 'ausente', startMs: null };
+    return desconhecido;
   }
+}
+
+/** Hora de início de um processo (ms desde 1970) ou null se não deu para saber (ver readProcessInfo). */
+export function readProcessStartMs(pid) {
+  return readProcessInfo(pid).startMs;
 }
 
 /**
@@ -164,8 +187,9 @@ export function processExists(pid) {
 /**
  * Consulta padrão: o processo existe? e quando começou?
  * A existência vem do sinal 0, que só PERGUNTA ao sistema (não entrega sinal nenhum). EPERM = existe, mas é de outro
- * usuário: conta como vivo.
- * @returns {{alive: boolean, startMs: number|null}}
+ * usuário: conta como vivo. Quando o sinal 0 diz que existe, a lista de processos é consultada também: `listed` é true (está
+ * na lista), false (a lista respondeu e ele NÃO está nela) ou null (a lista não respondeu).
+ * @returns {{alive: boolean, startMs: number|null, listed?: boolean|null}}
  */
 export function defaultQueryProcess(pid) {
   let alive;
@@ -176,7 +200,8 @@ export function defaultQueryProcess(pid) {
     alive = err?.code === 'EPERM';
   }
   if (!alive) return { alive: false, startMs: null };
-  return { alive: true, startMs: readProcessStartMs(pid) };
+  const info = readProcessInfo(pid);
+  return { alive: true, startMs: info.startMs, listed: info.status === 'listado' ? true : info.status === 'ausente' ? false : null };
 }
 
 function conflict(kind, lockPath, details) {
@@ -338,6 +363,7 @@ export function acquireOwnerLock(dbPath, {
 
   let takeover = false;
   let movedTo = null;
+  let ghost = false; // o dono só existe como sobra no sistema (fora da lista de processos)
   let renamedFrom = null; // o nome antigo deste computador, quando a trava retomada foi escrita antes de ele mudar de nome
   if (!tryCreate(lockPath, content)) {
     const current = readLock(lockPath);
@@ -358,7 +384,12 @@ export function acquireOwnerLock(dbPath, {
         }
         let q;
         try { q = queryProcess(owner.pid) || {}; } catch { q = { alive: true, startMs: null }; }
-        if (q.alive) {
+        // O sinal 0 diz "existe", mas a lista de processos respondeu que o PID não está nela: é a sobra de um processo que já
+        // acabou (encerrado e ainda preso no sistema, que nunca mais roda código). Em 12/12/2026 um cérebro encerrado pelo
+        // supervisor ficou assim e a Yui recusou a própria subida por 55 min. Só vale com a resposta "ausente": consulta que
+        // falhou (listed null) continua sem prova e recusa.
+        ghost = q.alive === true && q.listed === false;
+        if (q.alive && !ghost) {
           if (!Number.isFinite(q.startMs)) {
             throw refuse(OWNER_HUNG, lockPath, { owner, heartbeatAgeMs, reason: 'processo vivo e hora de início indisponível (sem prova de PID reaproveitado)' });
           }
@@ -377,7 +408,7 @@ export function acquireOwnerLock(dbPath, {
         if (owner?.hostname && owner.hostname !== hostname) renamedFrom = owner.hostname;
         stats.takeovers += 1;
         conflict('takeover', lockPath, {
-          reason: !owner ? 'trava ilegível e sem batimento' : renamedFrom ? 'dono antigo não existe mais (trava de quando este computador tinha outro nome)' : 'dono antigo não existe mais (morto ou PID reaproveitado)',
+          reason: !owner ? 'trava ilegível e sem batimento' : ghost ? 'dono antigo fora da lista de processos (sobra de um processo encerrado)' : renamedFrom ? 'dono antigo não existe mais (trava de quando este computador tinha outro nome)' : 'dono antigo não existe mais (morto ou PID reaproveitado)',
           owner: publicOwner(owner), heartbeatAgeMs, staleFile: movedTo,
         });
       }

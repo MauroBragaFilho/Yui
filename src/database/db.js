@@ -198,11 +198,17 @@ export function databaseStats() {
 // Só com YUI_DB_OWNER_ROLE definido (cerebro ou bot). Sem ela (o processo único de hoje) nada disto roda.
 const ownerCounters = { notOwner: 0, waitedForDeadOwner: 0, lost: 0 };
 
-/** O registro da trava é de um processo DESTE computador que não existe mais? (sinal 0: só pergunta, nunca encerra nada) */
+/**
+ * O registro da trava é de um processo DESTE computador que não existe mais? (sinal 0: só pergunta, nunca encerra nada)
+ * Conta também a sobra de processo encerrado que o sinal 0 ainda acha, mas que a lista de processos diz que não está lá.
+ */
 function ownerIsDead(owner) {
   if (!owner || !Number.isInteger(owner.pid) || owner.pid === process.pid) return false;
   if (!sameMachine(owner)) return false;
-  try { return defaultQueryProcess(owner.pid).alive === false; } catch { return false; }
+  try {
+    const q = defaultQueryProcess(owner.pid);
+    return q.alive === false || q.listed === false;
+  } catch { return false; }
 }
 
 /** A trava sumiu ou passou a ter outro dono: fecha o banco SEM gravar (dois processos escrevendo no mesmo arquivo perdem dados). */

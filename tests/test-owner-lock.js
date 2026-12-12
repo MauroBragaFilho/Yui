@@ -18,7 +18,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-owner-lock-'));
 // registrados) e NENHUMA exceção é declarada: eles só seguram uma trava de arquivo e respondem pela saída padrão.
 const BLOQUEIO = criarBloqueio(path.join(tmp, 'bloqueio'), { teste: 'test:ownerlock', liberar: {} });
 const {
-  acquireOwnerLock, inspectOwnerLock, ownerLockStats, ownerLockPath, defaultQueryProcess, localMachineId, sameMachine,
+  acquireOwnerLock, inspectOwnerLock, ownerLockStats, ownerLockPath, defaultQueryProcess, readProcessInfo, localMachineId, sameMachine,
   OWNER_HELD, OWNER_HUNG, PROCESS_START_MS,
 } = await import('../src/database/ownerLock.js');
 
@@ -217,6 +217,51 @@ try {
       assert.equal(readJson(h.path).token, h.token);
       assert.deepEqual(staleFiles(dbPath), [path.basename(h.staleFile)]);
     } finally { h.release(); }
+  });
+
+  await test('dono fora da lista de processos (sobra de processo encerrado, 12/12/2026): retoma; consulta sem resposta: recusa', () => {
+    // O caso real: o sinal 0 ainda achava o PID do cérebro encerrado, mas a lista de processos não o tinha mais. A Yui recusava
+    // a própria subida (YUI_DB_OWNER_HUNG) em laço, por 55 min, até alguém renomear as travas à mão.
+    const dbPath = db('fantasma');
+    const { content } = writeForeignLock(dbPath, { pid: 22104 });
+    const h = acquireOwnerLock(dbPath, { role: 'cerebro', queryProcess: () => ({ alive: true, startMs: null, listed: false }) });
+    try {
+      assert.equal(h.takeover, true);
+      assert.equal(fs.readFileSync(h.staleFile, 'utf8'), content, 'a trava velha foi preservada com outro nome');
+      assert.equal(ownerLockStats().lastConflict.kind, 'takeover');
+      assert.match(ownerLockStats().lastConflict.reason, /fora da lista de processos/);
+    } finally { h.release(); }
+
+    // A lista NÃO respondeu (listed null) ou respondeu que ele ESTÁ nela: sem prova de que acabou, recusa como antes.
+    const semResposta = db('fantasma-sem-resposta');
+    const trava = writeForeignLock(semResposta, { pid: 22104 }).content;
+    expectCode(() => acquireOwnerLock(semResposta, { role: 'cerebro', queryProcess: () => ({ alive: true, startMs: null, listed: null }) }), OWNER_HUNG);
+    expectCode(() => acquireOwnerLock(semResposta, { role: 'cerebro', queryProcess: () => ({ alive: true, startMs: null, listed: true }) }), OWNER_HUNG);
+    expectCode(() => acquireOwnerLock(semResposta, { role: 'cerebro', queryProcess: () => ({ alive: true, startMs: null }) }), OWNER_HUNG);
+    assert.equal(fs.readFileSync(ownerLockPath(semResposta), 'utf8'), trava, 'a trava fica intacta');
+    assert.deepEqual(staleFiles(semResposta), [], 'nada foi renomeado');
+    // Na lista e com a mesma hora de início: continua sendo um dono travado de verdade.
+    const listado = db('fantasma-listado');
+    writeForeignLock(listado, { pid: 22104, processStartMs: 1_700_000_000_000 });
+    expectCode(() => acquireOwnerLock(listado, { role: 'cerebro', queryProcess: () => ({ alive: true, startMs: 1_700_000_000_500, listed: true }) }), OWNER_HUNG);
+  });
+
+  await test('readProcessInfo: listado (com hora), ausente (a lista respondeu sem ele) e desconhecido (PID inválido)', async () => {
+    const eu = readProcessInfo(process.pid);
+    assert.equal(eu.status, 'listado');
+    assert.ok(Number.isFinite(eu.startMs), 'hora de início deste processo');
+    assert.ok(Math.abs(eu.startMs - PROCESS_START_MS) < 60_000, 'a hora bate com a deste processo');
+    assert.equal(defaultQueryProcess(process.pid).listed, true);
+    for (const invalido of [0, -1, 1.5, 'abc', null]) assert.deepEqual(readProcessInfo(invalido), { status: 'desconhecido', startMs: null });
+    // Um filho que já terminou: fora da lista.
+    const filho = spawnChild("console.log('fim');");
+    const pid = filho.pid;
+    await waitExit(filho);
+    await sleep(300);
+    const info = readProcessInfo(pid);
+    assert.ok(['ausente', 'listado'].includes(info.status), `status ${info.status}`);
+    if (info.status === 'listado') assert.notEqual(info.startMs, null, 'só se o Windows já reaproveitou o PID para outro processo');
+    else assert.equal(info.startMs, null);
   });
 
   await test('PID reaproveitado (vivo, com outra hora de início): retoma; dentro da tolerância de 3 s: recusa', () => {
