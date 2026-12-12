@@ -65,7 +65,7 @@ export function Tarefas({ client }: { client: YuiClient }) {
         <Card style={styles.card}>
           <Badge label="Desligadas" color={colors.muted} />
           <Text testID="tarefas-desligadas" style={styles.hint}>
-            As tarefas persistentes estão desligadas ("Tarefas persistentes (Fase E)" em Configuração e chaves).
+            As tarefas persistentes estão desligadas ("Tarefas persistentes (Fase E)" em Configuração).
           </Text>
         </Card>
       ) : null}

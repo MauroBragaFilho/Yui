@@ -49,7 +49,7 @@ test('situação: desligada e indisponível sem botões; fora de live = Entrar; 
   assert.deepEqual(situacaoDaLive(V({ ligado: false, disponivel: false, estado: 'desligado' })), {
     titulo: 'Desligada', texto: situacaoDaLive(V({ ligado: false })).texto, tom: 'neutro', podeEntrar: false, podeSair: false,
   });
-  assert.match(situacaoDaLive(V({ ligado: false })).texto, /"Yui na live" em Configuração e chaves/);
+  assert.match(situacaoDaLive(V({ ligado: false })).texto, /"Yui na live" em Configuração/);
   assert.deepEqual(['titulo', 'podeEntrar', 'podeSair'].map((k) => situacaoDaLive(V({ disponivel: false }))[k]), ['Indisponível', false, false]);
   assert.deepEqual(['titulo', 'podeEntrar', 'podeSair'].map((k) => situacaoDaLive(V())[k]), ['Fora de live', true, false]);
   assert.deepEqual(['titulo', 'podeEntrar', 'podeSair'].map((k) => situacaoDaLive(V({ estado: 'encerrada' }))[k]), ['Fora de live', true, false]);

@@ -1,4 +1,4 @@
-// Grupos e busca da tela "Configuração e chaves". Sem React para poder ser testado em Node.
+// Grupos e busca da tela "Configuração". Sem React para poder ser testado em Node.
 type Ajuste = { chave: string; rotulo: string; grupo: string; descricao: string };
 
 export const gruposDosAjustes = (itens: Ajuste[]): string[] => [...new Set(itens.map((i) => i.grupo))];
@@ -151,7 +151,7 @@ export function secoesDoGrupo<T extends AjusteDaTela>(itens: T[], grupo: string 
 export const LIMITE_DA_BUSCA = 30;
 
 /** Busca em todos os grupos, avançados também (nome, descrição, grupo e chave, sem acento). Devolve só os primeiros `limite` e quantos ficaram de fora. */
-export function buscarAjustes<T extends Ajuste & AjusteDeNivel>(itens: T[], busca: string, limite = LIMITE_DA_BUSCA): { itens: T[]; total: number; restantes: number } {
+export function buscarAjustes<T extends Ajuste & AjusteDaTela>(itens: T[], busca: string, limite = LIMITE_DA_BUSCA): { itens: T[]; total: number; restantes: number } {
   const todos = filtrarAjustes(itens, null, busca);
   const lista = todos.slice(0, Math.max(0, limite));
   return { itens: lista, total: todos.length, restantes: todos.length - lista.length };

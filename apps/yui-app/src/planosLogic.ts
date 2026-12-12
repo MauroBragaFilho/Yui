@@ -174,10 +174,10 @@ export function resumoDosPlanos(lista: PlanoLike[]): string {
 export function avisoDosPlanos(r: { ligado: boolean; auto: boolean; ilegivel: boolean; painel?: boolean } | null): string | null {
   if (!r) return null;
   if (r.ilegivel) return 'Não consegui ler o arquivo dos planos (planos.json). A Yui não executa nada enquanto ele estiver assim.';
-  if (!r.ligado) return 'Os planos estão desligados ("Planos com aprovação" em Configuração e chaves). A lista mostra o que sobrou de antes, por até 7 dias.';
+  if (!r.ligado) return 'Os planos estão desligados ("Planos com aprovação" em Configuração). A lista mostra o que sobrou de antes, por até 7 dias.';
   const onde = r.painel === true
     ? 'Aprove ou recuse aqui ou pelos botões da DM: as regras são as mesmas e a primeira decisão vale.'
-    : 'Aprovar pelo painel está desligado ("Aprovar e recusar planos pelo painel" em Configuração e chaves); use os botões da DM.';
+    : 'Aprovar pelo painel está desligado ("Aprovar e recusar planos pelo painel" em Configuração); use os botões da DM.';
   return r.auto
     ? `Aprovação automática ligada: os planos de leitura começam sem esperar você (a pesquisa na web continua pedindo). ${onde}`
     : `Os planos esperam a sua aprovação. ${onde}`;
@@ -300,7 +300,7 @@ export function linhaObservada(a: AvisoLike, agora: Date = new Date()): LinhaDeA
 export function textoDoModo(modo: string): { titulo: string; texto: string; tom: Tom } {
   if (modo === 'ligar') return { titulo: 'Filtro ligado', texto: 'Os avisos fora de hora (silêncio ou teto do dia) ficam guardados e saem depois. Críticos e lembretes saem sempre na hora.', tom: 'ok' };
   if (modo === 'observar') return { titulo: 'Filtro só observando', texto: 'Tudo ainda sai na hora; abaixo está o que o filtro teria adiado, desde que cada processo ligou.', tom: 'atencao' };
-  return { titulo: 'Filtro desligado', texto: 'Todos os avisos saem na hora. Para observar ou ligar o filtro, use "Avisos na hora certa" em Configuração e chaves.', tom: 'neutro' };
+  return { titulo: 'Filtro desligado', texto: 'Todos os avisos saem na hora. Para observar ou ligar o filtro, use "Avisos na hora certa" em Configuração.', tom: 'neutro' };
 }
 
 const ORIGENS: Record<string, string> = { cerebro: 'Cérebro', bot: 'Bot do Discord', unico: 'Yui' };

@@ -219,7 +219,7 @@ const INTEGRATION_STATUS: Record<IntegrationStatus, { label: string; color: stri
   missing: { label: 'Falta configurar', color: colors.warning },
 };
 
-/** Estado de cada integração (somente leitura: aqui só se vê; cada ajuste muda na seção do assunto ou em Configuração e chaves). */
+/** Estado de cada integração (somente leitura: aqui só se vê; cada ajuste muda na seção do assunto ou em Configuração). */
 export function Integracoes({ client }: Props) {
   const { data, error, loading, reload } = useLoad<IntegrationGroup[]>(() => client.admin.integrations());
   return (
@@ -517,11 +517,11 @@ export function Ia({ client, irParaConfig }: Props & { irParaConfig: () => void 
   return (
     <View style={styles.section}>
       <AiProviders client={client} onChanged={reload} />
-      {/* Lacunas do painel, item 6: modelos, temperatura, prazo e tamanho das respostas ficam no cofre (Configuração e chaves), o mesmo que o painel do Discord grava. */}
+      {/* Lacunas do painel, item 6: modelos, temperatura, prazo e tamanho das respostas ficam no cofre (Configuração), o mesmo que o painel do Discord grava. */}
       <Card style={styles.card}>
         <Text style={styles.cardTitle}>Modelos e ajustes das respostas</Text>
-        <Text style={styles.hint}>Modelo de cada provedor, temperatura, prazo, tamanho das respostas e mostrar o modelo no rodapé ficam em Configuração e chaves, grupo Inteligência. É o mesmo lugar que o painel do Discord (/yui-criador e /yui-config_ia) grava.</Text>
-        <Button testID="ia-abrir-config" label="Abrir Configuração e chaves" variant="ghost" compact onPress={irParaConfig} />
+        <Text style={styles.hint}>Modelo de cada provedor, temperatura, prazo, tamanho das respostas e mostrar o modelo no rodapé ficam em Configuração, grupo Inteligência. É o mesmo lugar que o painel do Discord (/yui-criador e /yui-config_ia) grava.</Text>
+        <Button testID="ia-abrir-config" label="Abrir Configuração" variant="ghost" compact onPress={irParaConfig} />
       </Card>
       <Text style={styles.sectionTitle}>Saúde do Yui Gateway</Text>
       <Text style={styles.hint}>O Yui Gateway tenta os provedores abaixo em ordem e passa para o próximo se um falhar. Aparece logo depois do LM Studio na cadeia da Yui.</Text>

@@ -199,7 +199,7 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
   const editavel = data.edicaoLigada && data.problema !== 'cofre-ilegivel';
   return (
     <View style={styles.section}>
-      <SectionHeading title="Configuração e chaves" hint="Ajustes e chaves da Yui, guardados no cofre do painel." />
+      <SectionHeading title="Configuração" hint="Ajustes e chaves da Yui, guardados no cofre do painel." />
       {data.problema === 'cofre-ilegivel' ? (
         <View style={styles.alertBox}>
           <Icon name="error" size={20} color={colors.danger} />

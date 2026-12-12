@@ -38,7 +38,7 @@ const ENTREGA: Record<string, string> = {
 
 /** O aviso da tela quando o servidor responde `ligado: false`. */
 export const TEXTO_MONITORES_DESLIGADOS =
-  'Os monitores estão desligados. Eles só funcionam com o cérebro separado e com "Monitores de busca" ligado em Configuração e chaves (grupo Monitores); depois de ligar, reinicie a Yui.';
+  'Os monitores estão desligados. Eles só funcionam com o cérebro separado e com "Monitores de busca" ligado em Configuração (grupo Monitores); depois de ligar, reinicie a Yui.';
 
 /** Como o estado aparece (selo e tom). Estado desconhecido aparece como veio, sem tom. */
 export function estadoDoMonitor(estado: string): { texto: string; tom: Tom } {

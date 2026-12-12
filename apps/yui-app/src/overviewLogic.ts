@@ -85,7 +85,7 @@ export function textoDosLimites(alerta: LimitesDoAlerta | null | undefined): str
   if (!partes.length) return 'Os limites do alerta de RAM e disco estão desligados: as barras ficam sem cor de alerta.';
   const minutos = alerta.ramLivreMinMB && alerta.ramMinutos ? ` (na RAM, depois de ${fmt(alerta.ramMinutos)} min seguidos)` : '';
   // Pedido da Liz na revisão da Fase 1: o amarelo é atenção PREVENTIVA; o alerta por DM ainda não saiu.
-  return `Vermelho: ${partes.join(' ou ')}, a condição do alerta por DM${minutos}. Amarelo é só atenção preventiva: até o dobro desses limites, sem alerta por DM. Os limites ficam em Configuração e chaves, grupo Alertas.`;
+  return `Vermelho: ${partes.join(' ou ')}, a condição do alerta por DM${minutos}. Amarelo é só atenção preventiva: até o dobro desses limites, sem alerta por DM. Os limites ficam em Configuração, grupo Alertas.`;
 }
 
 /** "C:\" -> "C:"; "/" -> "/"; sem valor -> null. Só a unidade, nunca o caminho. */

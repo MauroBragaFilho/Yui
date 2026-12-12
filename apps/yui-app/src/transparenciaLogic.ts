@@ -20,7 +20,7 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
 
 // ── Listas ──
 
-export const TEXTO_LISTAS_DESLIGADAS = 'As listas pela conversa estão desligadas (Configuração e chaves, grupo Conversa). As que já existem continuam aqui.';
+export const TEXTO_LISTAS_DESLIGADAS = 'As listas pela conversa estão desligadas (Configuração, grupo Conversa). As que já existem continuam aqui.';
 export const TEXTO_LISTAS_VAZIAS = 'Você ainda não tem listas. Na sua DM: "anota na lista de compras: leite, pão".';
 export const TEXTO_LISTAS_ILEGIVEIS = 'Não consegui ler o arquivo das suas listas. Nada foi mexido nele; a Yui arruma na próxima vez que você mexer numa lista pela conversa.';
 
@@ -59,7 +59,7 @@ export const motivoDaSkill = (m: string) => MOTIVOS[m] ?? m;
 
 /** A linha de cima: desligadas (YUI_SKILLS), ou quantas valem e por quê (todas ou só as da lista). */
 export function textoDoFiltro(v: Pick<SkillsView, 'ligado' | 'filtro' | 'total' | 'ativas'>): { texto: string; tom: Tom } {
-  if (!v.ligado) return { texto: 'As skills estão desligadas (Configuração e chaves, grupo Inteligência). Nenhuma é usada agora.', tom: 'neutro' };
+  if (!v.ligado) return { texto: 'As skills estão desligadas (Configuração, grupo Inteligência). Nenhuma é usada agora.', tom: 'neutro' };
   if (v.filtro === 'lista') return { texto: `${plural(v.ativas, 'skill permitida', 'skills permitidas')} de ${v.total} (só as da lista de permitidas).`, tom: v.ativas ? 'ok' : 'atencao' };
   if (!v.total) return { texto: 'Nenhuma skill instalada.', tom: 'neutro' };
   return { texto: `${v.total === 1 ? 'A única skill instalada vale' : `Todas as ${v.total} skills instaladas valem`} (a lista de permitidas está vazia).`, tom: 'ok' };
@@ -82,7 +82,7 @@ export function vistaDaSkill(s: SkillView, ligado = true): { nome: string; orige
 
 export type FiltroDaContinuidade = 'todos' | 'projeto' | 'decisao';
 export const TEXTO_CONTINUIDADE_SEM_MEMORIA = 'A memória está desligada: os projetos e as decisões não podem ser lidos agora.';
-export const TEXTO_CONTINUIDADE_DESLIGADA = 'Registrar novos projetos e decisões pela conversa está desligado ("Registrar projetos e decisões" em Configuração e chaves). O que já foi guardado continua aqui.';
+export const TEXTO_CONTINUIDADE_DESLIGADA = 'Registrar novos projetos e decisões pela conversa está desligado ("Registrar projetos e decisões" em Configuração). O que já foi guardado continua aqui.';
 export const TEXTO_CONTINUIDADE_VAZIA = 'Nada registrado ainda. Na sua DM: "novo projeto: nome do projeto" ou "registra a decisão: o que foi decidido".';
 
 /** "2 projetos e 1 decisão" / "Nada registrado". */

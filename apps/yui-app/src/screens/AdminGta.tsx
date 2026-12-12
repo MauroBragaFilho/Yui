@@ -125,7 +125,7 @@ export function Gta({ client }: { client: YuiClient }) {
   return (
     <View style={styles.section}>
       <SectionHeading title="GTA" hint="O que saiu, onde e de onde vem" right={<Button label="Atualizar" variant="ghost" icon="refresh" compact onPress={reload} loading={loading} />} />
-      <Text style={styles.hint}>Republicar manda de novo o mais recente no canal configurado do servidor escolhido. Os canais de cada servidor ficam em Servidores; ligar e desligar o semanal e as notícias, em Configuração e chaves.</Text>
+      <Text style={styles.hint}>Republicar manda de novo o mais recente no canal configurado do servidor escolhido. Os canais de cada servidor ficam em Servidores; ligar e desligar o semanal e as notícias, em Configuração.</Text>
       {loading && !data ? <StateView kind="loading" /> : null}
       {error ? <StateView kind="error" testID="admin-error" message={error} onRetry={reload} /> : null}
       {aviso ? <Text accessibilityRole="alert" style={styles.warn}>{aviso}</Text> : null}
