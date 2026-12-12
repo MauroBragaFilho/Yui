@@ -152,7 +152,7 @@ export async function rotearContinuidade({ text, ctx, interfaceId, memory, enabl
     if (pendente && now <= pendente.ate) {
       if (SIM_RE.test(dito)) {
         if (!enabled) return resposta('desativada', 'A memória está desativada no momento; não guardei nada.');
-        const r = await memory.remember(ctx, { type: pendente.type, content: pendente.content, source: 'continuidade', importance: 4 });
+        const r = await memory.remember(ctx, { type: pendente.type, content: pendente.content, source: 'continuidade', importance: 4, origem: 'dono_disse', pedidoExplicito: true });
         if (r?.deduplicated) return resposta('gravado', 'Esse texto já estava guardado na sua memória; só renovei o registro.');
         return resposta('gravado', `Guardei como ${nome(pendente.type)}: "${pendente.content}"`);
       }

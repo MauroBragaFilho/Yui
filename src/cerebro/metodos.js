@@ -18,6 +18,9 @@ import { getPolicyEngine, originFor } from '../core/security/policyEngine.js';
 import { forgetUserContext, forgetGuildContext } from '../core/context/contextStore.js';
 import { routeReminders, getReminderStore, scopedReminderStore } from '../reminders/assistant.js';
 import { descartarContinuidade } from '../core/continuidade.js';
+import { descartarAprendizado } from '../core/memory/aprendizado.js';
+import { ORIGENS, CLASSES, TIPOS_V2 } from '../core/memory/v2/politica.js';
+import { assuntoNormalizado } from '../core/memory/v2/marcar.js';
 import { routeLists } from '../handlers/listAssistant.js';
 import { researchSlots, RESEARCH_BUSY_REPLY } from '../core/ai/manager.js';
 import { ChannelError } from '../core/channel/protocol.js';
@@ -34,6 +37,16 @@ const clampInt = (value, min, max, fallback) => {
   const n = Number(value);
   return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
+/** Origem, classe, assunto, pedido explícito e tipo v2 que o bot mandou: só o que existe, já validado (valor fora da lista recusa o pedido). */
+function marcaDaMemoria(p) {
+  const out = {};
+  if (p?.origem !== undefined && p.origem !== null) { if (!ORIGENS.includes(p.origem)) throw bad('Origem inválida.'); out.origem = p.origem; }
+  if (p?.classe !== undefined && p.classe !== null) { if (!CLASSES.includes(p.classe)) throw bad('Classe inválida.'); out.classe = p.classe; }
+  if (p?.assunto !== undefined && p.assunto !== null) { if (typeof p.assunto !== 'string') throw bad('Assunto inválido.'); out.assunto = assuntoNormalizado(p.assunto); }
+  if (p?.tipoV2 !== undefined && p.tipoV2 !== null) { if (!TIPOS_V2.includes(p.tipoV2)) throw bad('Tipo inválido.'); out.tipoV2 = p.tipoV2; }
+  if (p?.pedidoExplicito !== undefined && p.pedidoExplicito !== null) { if (typeof p.pedidoExplicito !== 'boolean') throw bad('Pedido explícito inválido.'); out.pedidoExplicito = p.pedidoExplicito; }
+  return out;
+}
 const optionalId = (value, label) => {
   if (value === null || value === undefined || value === '') return null;
   const id = String(value);
@@ -107,11 +120,31 @@ export function registerCerebroMethods(server, deps = {}) {
     const ctx = contextFromWire(p?.ctx, meta);
     return store.listMemories(ctx, { limit: clampInt(p?.limit, 1, 500, 50) });
   });
+  handle('memory.regras', async (p, meta) => {
+    const ctx = contextFromWire(p?.ctx, meta);
+    return store.regras(ctx, { limit: clampInt(p?.limit, 1, 200, 10), area: typeof p?.area === 'string' ? p.area.slice(0, 80) : null });
+  });
   handle('memory.remember', async (p, meta) => {
     const ctx = contextFromWire(p?.ctx, meta);
     gateAction(engine, 'memory.write_own', ctx, meta);
     const tags = Array.isArray(p?.tags) ? p.tags.slice(0, 20).map((t) => String(t).slice(0, 60)) : [];
-    return store.remember(ctx, { type: String(p?.type ?? 'fact'), content: String(p?.content ?? ''), tags, source: String(p?.source ?? '').slice(0, 100), importance: clampInt(p?.importance, 1, 5, 1) });
+    return store.remember(ctx, { type: String(p?.type ?? 'fact'), content: String(p?.content ?? ''), tags, source: String(p?.source ?? '').slice(0, 100), importance: clampInt(p?.importance, 1, 5, 1), ...marcaDaMemoria(p) });
+  });
+  // Aprendizado pelo chat (Fase 2): grava com o assunto e trata o conflito; a pergunta "fico com o novo?" é resolvida por memory.resolverAprendizado.
+  handle('memory.aprender', async (p, meta) => {
+    const ctx = contextFromWire(p?.ctx, meta);
+    gateAction(engine, 'memory.write_own', ctx, meta);
+    const assunto = assuntoNormalizado(p?.assunto);
+    if (!assunto) throw bad('Assunto inválido.');
+    return store.aprender(ctx, { texto: String(p?.texto ?? '').slice(0, 2000), assunto, correcao: p?.correcao === true, soComAnterior: p?.soComAnterior === true });
+  });
+  handle('memory.resolverAprendizado', async (p, meta) => {
+    const ctx = contextFromWire(p?.ctx, meta);
+    gateAction(engine, 'memory.write_own', ctx, meta);
+    const lista = Array.isArray(p?.antigosIds) ? p.antigosIds.slice(0, 20) : [];
+    if (!['novo', 'antigo'].includes(p?.manter)) throw bad('Escolha inválida.');
+    if (!Number.isInteger(p?.novoId) || p.novoId < 1 || !lista.length || !lista.every((n) => Number.isInteger(n) && n > 0)) throw bad('Números de lembrança inválidos.');
+    return store.resolverAprendizado(ctx, { manter: p.manter, novoId: p.novoId, antigosIds: lista });
   });
   handle('memory.forget', async (p, meta) => {
     const ctx = contextFromWire(p?.ctx, meta);
@@ -124,6 +157,7 @@ export function registerCerebroMethods(server, deps = {}) {
     const ctx = contextFromWire(p?.ctx, meta);
     gateAction(engine, 'memory.wipe_own', ctx, meta);
     descartarContinuidade(ctx.userId); // a proposta do app vive neste processo
+    descartarAprendizado(ctx.userId);
     return store.forgetAll(ctx);
   });
   handle('memory.touch', async (p, meta) => {
@@ -172,6 +206,7 @@ export function registerCerebroMethods(server, deps = {}) {
     if (!userId) throw bad('Usuário ausente.');
     gateAction(engine, 'memory.wipe_own', buildContext({ platform: 'discord', userId, isDM: true }), meta);
     descartarContinuidade(userId);
+    descartarAprendizado(userId);
     return forgetUserContext(userId);
   });
   handle('context.forgetGuild', async (p) => {

@@ -30,6 +30,7 @@ import { setMemoryRemote } from '../core/memory/facade.js';
 import { setContextRemote } from '../core/context/contextStore.js';
 import { setRemindersRemote } from '../reminders/assistant.js';
 import { descartarContinuidade } from '../core/continuidade.js';
+import { descartarAprendizado } from '../core/memory/aprendizado.js';
 import { setListsRemote, setListasNoCerebro } from '../handlers/listAssistant.js';
 import { setChatRemote } from './turnoCerebro.js';
 import { buildContext, isOwnerId, ROLES } from '../core/permissions.js';
@@ -390,7 +391,7 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
   });
   // O painel (no cérebro) mudou as chaves/provedores de IA ou zerou os descansos: a cadeia de IA do bot acompanha.
   // "Apagar tudo" feito no cérebro (app): a proposta de continuidade da DM vive na memória deste processo.
-  channel.on('continuidade.descartar', (p) => { if (p?.userId) descartarContinuidade(String(p.userId)); });
+  channel.on('continuidade.descartar', (p) => { if (p?.userId) { descartarContinuidade(String(p.userId)); descartarAprendizado(String(p.userId)); } });
   channel.on('ai.settingsChanged', (payload) => { applyAiSettingsChange(payload, logger); });
   // Quem grava as listas: se o cérebro subiu com YUI_APP_COMANDOS, o bot pede a ele mesmo com a chave dele ainda antiga.
   channel.on('listas.dono', (p) => { setListasNoCerebro(p?.cerebro === true); });

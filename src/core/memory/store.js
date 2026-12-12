@@ -8,7 +8,8 @@ import path from 'node:path';
 import { config } from '../../config/index.js';
 import { logger } from '../../utils/logger.js';
 import { migrarMemoriaV2 } from './v2/migracao.js';
-import { memoriaV2Ligada } from './v2/politica.js';
+import { memoriaV2Ligada, politicaDeGravacao, ORIGENS } from './v2/politica.js';
+import { aplicarMarca, assuntoNormalizado, mesmoAssunto, norm as normV2, preencher, resolverConflitosDe } from './v2/marcar.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DB_PERSONAL = 'memory-personal';
@@ -121,14 +122,37 @@ export function touchUser(ctx, { minIntervalMs = 0, onlyExisting = false } = {})
   db.prepare('UPDATE memories SET expires_at = ? WHERE user_id = ?').run(expiryFrom(ctx, now), ctx.userId);
 }
 
-export function remember(ctx, { type = 'fact', content, tags = [], source = '', importance = 1 }) {
+/**
+ * Grava (ou renova) uma lembrança. Opcionais da Fase 2 (só valem com YUI_MEMORIA_V2=ativo e as colunas da migração):
+ *  - origem: de onde veio ('dono_disse', 'ferramenta', 'observado', 'web', 'inferido'); sem origem vale 'observado' (o mais conservador);
+ *  - classe, assunto, tipoV2, pedidoExplicito: como no `lembrarV2`; o `type` do chamador nunca muda;
+ *  - semMarca: o chamador (o `lembrarV2`) já marca a linha sozinho.
+ * Com a v2 ligada a gravação passa pela política: se ela recusar (credencial, ou dado sensível sem pedido explícito) nada é gravado e a
+ * resposta é `{ changes: 0, recusado: motivo }`, sem lançar. Com a v2 desligada, nada disso existe e o comportamento é o de sempre.
+ */
+export function remember(ctx, { type = 'fact', content, tags = [], source = '', importance = 1, origem = null, classe = null, assunto = null, pedidoExplicito = false, tipoV2 = null, semMarca = false } = {}) {
   const text = String(content ?? '').trim();
   if (!text) throw new Error('Conteúdo da memória vazio.');
   if (!VALID_TYPES.has(type)) throw new Error(`Tipo de memória inválido: ${type}`);
 
   const { db, personal } = dbFor(ctx);
+  let marca = null;
+  if (!semMarca && memoriaV2Ligada() && temColunaEstado(db)) {
+    const de = ORIGENS.includes(origem) ? origem : 'observado';
+    const politica = politicaDeGravacao({ texto: text, origem: de, classe: classe ?? (type === 'preference' ? 'preferencia' : null), tipo: tipoV2, pedidoExplicito: pedidoExplicito === true });
+    if (!politica.grava) {
+      audit('memory.v2.recusa', ctx, { motivo: politica.motivo });
+      return { changes: 0, recusado: politica.motivo };
+    }
+    marca = { politica, origem: de, assunto: assuntoNormalizado(assunto) };
+  }
+  return marca ? db.transaction(() => gravar(ctx, db, personal, { type, text, tags, source, importance, marca }))() : gravar(ctx, db, personal, { type, text, tags, source, importance, marca });
+}
+
+function gravar(ctx, db, personal, { type, text, tags, source, importance, marca }) {
   const now = Date.now();
   const expiresAt = personal ? null : expiryFrom(ctx, now);
+  const marcar = (id) => aplicarMarca(db, { id, userId: ctx.userId, politica: marca.politica, origem: marca.origem, texto: text, type, assunto: marca.assunto, now });
 
   // Idempotente: o mesmo texto do mesmo usuário não vira outra linha, só renova.
   // A comparação é feita em JS (normalizada): o lower() do SQLite não trata maiúsculas acentuadas.
@@ -141,7 +165,11 @@ export function remember(ctx, { type = 'fact', content, tags = [], source = '', 
       .run(now, expiresAt, Math.max(existing.importance, Math.min(5, Math.max(1, importance | 0))), existing.id);
     if (!personal) touchUser(ctx);
     audit('memory.write', ctx, { scope: ctx.memoryScope, type, deduplicated: true });
-    return { changes: 1, deduplicated: true };
+    if (!marca) return { changes: 1, deduplicated: true };
+    // A linha antiga sem origem ganha a marca agora; uma linha arquivada que o dono volta a afirmar volta a valer.
+    const linha = db.prepare('SELECT origem, estado FROM memories WHERE id = ?').get(existing.id);
+    const conflito = !linha?.origem || (linha.estado === 'arquivado' && marca.origem === 'dono_disse') ? marcar(existing.id) : null;
+    return { changes: 1, deduplicated: true, id: existing.id, conflito };
   }
 
   const result = db.prepare(
@@ -152,8 +180,10 @@ export function remember(ctx, { type = 'fact', content, tags = [], source = '', 
     String(source).slice(0, 100), Math.min(5, Math.max(1, importance | 0)), now, now, expiresAt
   );
   if (!personal) touchUser(ctx);
-  audit('memory.write', ctx, { scope: ctx.memoryScope, type });
-  return result;
+  audit('memory.write', ctx, { scope: ctx.memoryScope, type, ...(marca ? { origem: marca.origem } : {}) });
+  if (!marca) return result;
+  const id = db.prepare('SELECT id FROM memories WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(ctx.userId).id;
+  return { ...result, id, conflito: marcar(id) };
 }
 
 /**
@@ -173,9 +203,11 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
   // Fase F ligada: o histórico (arquivado) não volta para o prompt.
   if (memoriaV2Ligada() && temColunaEstado(db)) where.push("(estado IS NULL OR estado <> 'arquivado')");
   if (tokens.length) {
+    // O token vem sem acento ("aniversario") e o lower() do SQLite não tira acento ("aniversário"): no filtro do banco cada vogal e o "c"
+    // viram "_" (um caractere qualquer, acentuado ou não). A conferência exata, sem acento, é feita abaixo, em JS.
     const clause = "(lower(content) LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')";
     where.push('(' + tokens.map(() => clause).join(' OR ') + ')');
-    for (const t of tokens) params.push(`%${escapeLike(t)}%`, `%${escapeLike(t)}%`);
+    for (const t of tokens) { const p = `%${escapeLike(t).replace(/[aeiouc]/g, '_')}%`; params.push(p, p); }
   }
 
   const rows = db.prepare(
@@ -187,8 +219,8 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
     const hay = normalize(`${r.content} ${r.tags}`);
     const hits = tokens.reduce((n, t) => n + (hay.includes(t) ? 1 : 0), 0);
     const ageDays = (now - r.updated_at) / DAY_MS;
-    return { ...r, score: hits * 3 + r.importance + 1 / (1 + ageDays) };
-  }).sort((a, b) => b.score - a.score).slice(0, limit);
+    return { ...r, hits, score: hits * 3 + r.importance + 1 / (1 + ageDays) };
+  }).filter((r) => !tokens.length || r.hits > 0).map(({ hits, ...r }) => r).sort((a, b) => b.score - a.score).slice(0, limit);
 
   if (personal) audit('memory.read', ctx, { scope: ctx.memoryScope, results: scored.length });
   return scored;
@@ -234,6 +266,91 @@ export function forgetAll(ctx) {
   apagarPlanosDe(ctx.userId); // planos com aprovação (sem arquivo, nada acontece)
   apagarVinculoDe(ctx.userId); // vínculo da live dos amigos (só onde o serviço mora; sem vínculo, nada acontece)
   return changes;
+}
+
+/**
+ * Aprendizado pelo chat (Fase 2, bloco 2): grava o que o dono disse com o ASSUNTO e trata o conflito com o que já valia sobre ele.
+ *  - `correcao: true` (o dono marcou "corrige: ..."): os itens ativos ou contestados do mesmo assunto vão para o histórico (arquivado)
+ *    e o novo os substitui, sem perguntar;
+ *  - sem a marca: se já havia outro valor ativo no assunto, o conflito fica registrado (os dois "contestado") e `anteriores` os lista,
+ *    para quem chama perguntar; `resolverAprendizado` fecha a pergunta.
+ * @returns {{ desligada: true } | { recusado: string } | { id: number, deduplicated: boolean, conflito: null|'corrigido'|'substituido'|'contestado', anteriores: Array<{id:number, texto:string}> }}
+ */
+export function aprender(ctx, { texto, assunto, correcao = false, soComAnterior = false } = {}) {
+  const a = assuntoNormalizado(assunto);
+  const { db } = dbFor(ctx);
+  if (!memoriaV2Ligada() || !a || !temColunaEstado(db)) return { desligada: true };
+  return db.transaction(() => {
+    const valor = normV2(texto);
+    const antes = mesmoAssunto(db, ctx.userId, a, 0).filter((r) => normV2(r.content) !== valor);
+    // Correção por marca fraca ("na verdade", "errei"): sem outro valor guardado no assunto, não grava nada (era conversa comum).
+    if (soComAnterior && !antes.length) return { semAnterior: true };
+    const r = remember(ctx, { type: 'fact', content: texto, source: 'aprendizado', importance: 4, origem: 'dono_disse', pedidoExplicito: true, assunto: a });
+    if (r.recusado) return { recusado: r.recusado };
+    const id = r.id;
+    const resumo = (rows) => rows.map((x) => ({ id: x.id, texto: String(x.content) }));
+    if (correcao && antes.length) {
+      const ids = antes.map((x) => x.id);
+      for (const x of ids) preencher(db, x, { estado: 'arquivado' });
+      preencher(db, id, { estado: 'ativo', substitui_id: ids[0], validado_em: Date.now() });
+      resolverConflitosDe(db, ctx.userId, [id, ...ids], 'corrigido');
+      audit('memory.v2.corrigido', ctx, { arquivados: ids.length });
+      return { id, deduplicated: r.deduplicated === true, conflito: 'corrigido', anteriores: resumo(antes) };
+    }
+    const contestados = r.conflito === 'contestado'
+      ? antes.filter((x) => db.prepare('SELECT estado FROM memories WHERE id = ?').get(x.id)?.estado === 'contestado') : [];
+    return { id, deduplicated: r.deduplicated === true, conflito: r.conflito ?? null, anteriores: resumo(contestados) };
+  })();
+}
+
+/**
+ * O "sim" ou o "não" da pergunta do `aprender`: 'novo' mantém o valor novo (o antigo vai para o histórico), 'antigo' mantém o antigo
+ * (o novo vai para o histórico). Só mexe em itens do próprio usuário que ainda estão ativos ou contestados.
+ * @returns {{ desligada: true } | { ok: boolean }}
+ */
+export function resolverAprendizado(ctx, { manter, novoId, antigosIds } = {}) {
+  const { db } = dbFor(ctx);
+  if (!memoriaV2Ligada() || !temColunaEstado(db)) return { desligada: true };
+  if (manter !== 'novo' && manter !== 'antigo') return { ok: false };
+  const meu = (n) => (Number.isInteger(Number(n)) && Number(n) > 0
+    ? db.prepare("SELECT id FROM memories WHERE id = ? AND user_id = ? AND estado IN ('ativo','contestado')").get(Number(n), ctx.userId) : null);
+  const novo = meu(novoId);
+  const antigos = [...new Set([].concat(antigosIds ?? []).map(Number))].filter((n) => meu(n));
+  if (!novo || !antigos.length) return { ok: false };
+  const agora = Date.now();
+  db.transaction(() => {
+    if (manter === 'novo') {
+      for (const x of antigos) preencher(db, x, { estado: 'arquivado' });
+      preencher(db, novo.id, { estado: 'ativo', substitui_id: antigos[0], validado_em: agora });
+    } else {
+      preencher(db, novo.id, { estado: 'arquivado' });
+      for (const x of antigos) preencher(db, x, { estado: 'ativo', validado_em: agora });
+    }
+    resolverConflitosDe(db, ctx.userId, [novo.id, ...antigos], `manter:${manter}`);
+  })();
+  audit('memory.v2.conflito', ctx, { manter });
+  return { ok: true };
+}
+
+/**
+ * As regras do dono (Fase 2, bloco 3): procedimentos ATIVOS que ele mesmo pediu (`tipo_v2='procedure'`, origem `dono_disse`), só na memória pessoal e
+ * com a v2 ligada; fora disso, lista vazia. As da `area` (tag) vêm primeiro; dentro de cada grupo, as mais recentes. Nunca lança por falta de coluna.
+ * @returns {Array<{id:number, content:string, tags:string, updated_at:number}>}
+ */
+export function regras(ctx, { limit = 10, area = null } = {}) {
+  const { db, personal } = dbFor(ctx);
+  if (!personal || !memoriaV2Ligada() || !temColunaEstado(db)) return [];
+  const n = Math.min(200, Math.max(1, Number.isInteger(Number(limit)) ? Number(limit) : 10));
+  const rows = db.prepare(
+    `SELECT id, content, tags, updated_at FROM memories
+     WHERE user_id = ? AND tipo_v2 = 'procedure' AND origem = 'dono_disse' AND (estado IS NULL OR estado = 'ativo')
+     ORDER BY updated_at DESC, id DESC LIMIT 300`
+  ).all(ctx.userId);
+  const alvo = area ? normalize(String(area)) : null;
+  const daArea = (r) => (alvo ? String(r.tags ?? '').split(',').includes(alvo) : false);
+  const ordenadas = [...rows.filter(daArea), ...rows.filter((r) => !daArea(r))].slice(0, n);
+  audit('memory.read', ctx, { scope: ctx.memoryScope, results: ordenadas.length, regras: true });
+  return ordenadas;
 }
 
 export function listMemories(ctx, { limit = 50 } = {}) {
