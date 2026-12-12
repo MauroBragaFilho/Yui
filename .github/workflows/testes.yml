@@ -28,6 +28,11 @@ jobs:
       - name: App (lógica contra a API real, IA falsa)
         working-directory: apps/yui-app
         run: |
+          # O PowerShell não para quando um programa nativo falha: só o código do
+          # último comando valeria. Por isso cada passo confere o $LASTEXITCODE.
           npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tsc --noEmit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
