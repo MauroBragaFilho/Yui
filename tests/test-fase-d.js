@@ -64,13 +64,13 @@ function armazenamentos({ quebrarVerificacao = false } = {}) {
   };
 }
 
-function montar({ env = { YUI_FASE_D: 'ativo' }, quebrarVerificacao = false } = {}) {
+function montar({ env = { YUI_FASE_D: 'ativo' }, quebrarVerificacao = false, lembretesNoCerebro = null } = {}) {
   const relogio = { t: Date.parse('2026-11-28T12:00:00Z') };
   const agora = () => relogio.t;
   const adapt = armazenamentos({ quebrarVerificacao });
   const am = createApprovalManager({ auditFn: () => {}, now: agora, persistFile: null, env: {} });
   const linhas = [];
-  const d = criarFaseD({ env, adaptadores: adapt, aprovacoes: am, gravar: async (l) => { linhas.push(l); }, agora });
+  const d = criarFaseD({ env, adaptadores: adapt, aprovacoes: am, gravar: async (l) => { linhas.push(l); }, agora, ...(lembretesNoCerebro ? { lembretesNoCerebro } : {}) });
   const dm = (texto, extra = {}) => d.processar({ userId: DONO, texto, canal: 'discord', tipoDeCanal: 'dm', ehDono: true, origem: 'direct', ...extra });
   return { d, dm, adapt, am, linhas, relogio };
 }
@@ -351,6 +351,46 @@ await test('desfazer cancelar com horário já passado não recria', async () =>
   await dm('cancela o lembrete 1'); assert.equal(adapt._lem().length, 0);
   relogio.t += 6 * 60_000;
   const r = await dm('desfaz'); assert.match(r.text, /já passou/); assert.equal(adapt._lem().length, 0);
+});
+
+section('10. Cérebro separado: o lembretes.json é do cérebro');
+// O bug de 11/12/2026: com YUI_CEREBRO_EXTERNO o atalho da DM gravava o lembrete no bot, com a cópia do bot. O agendador do cérebro não o via
+// e a próxima gravação do cérebro (ex.: um lembrete criado pela IA) o apagava. Agora o pedido de lembrete segue para o cérebro (routeReminders).
+await test('pedidos de lembrete não são tratados aqui e nada é gravado', async () => {
+  const { dm, adapt, linhas } = montar({ lembretesNoCerebro: () => true });
+  for (const t of ['me lembra amanhã às 9h de pagar a conta', 'me lembra de [TESTE] beber água daqui a 2 horas', 'cancela o lembrete 1', 'cancela o lembrete de beber água',
+    'adia o lembrete 1 para 15h', 'apaga todos os meus lembretes']) {
+    assert.equal((await dm(t)).handled, false, t);
+  }
+  assert.equal(adapt.c.escritas, 0); assert.equal(adapt._lem().length, 0);
+  assert.ok(!linhas.some((l) => String(l.toolId).startsWith('lembrete.')), 'nenhum lembrete pela fachada do bot');
+});
+await test('sem horário: não pergunta "Quando?" aqui (quem pergunta é o cérebro) e a resposta seguinte também segue', async () => {
+  const { dm, adapt, d } = montar({ lembretesNoCerebro: () => true });
+  assert.equal((await dm('me lembra de pagar a conta')).handled, false);
+  assert.equal(d._estado.pendentes.size, 0, 'nenhuma pergunta pendente de lembrete no bot');
+  assert.equal((await dm('amanhã às 10h')).handled, false); assert.equal(adapt._lem().length, 0);
+});
+await test('listas e memória continuam com a Fase D', async () => {
+  const { dm, adapt } = montar({ lembretesNoCerebro: () => true });
+  assert.equal((await dm('anota na lista de compras: leite')).verificado, true);
+  assert.equal(adapt._listas.get('compras').items.length, 1);
+  assert.equal((await dm('guarda na memoria: gosto de chá')).verificado, true);
+  assert.equal((await dm('desfaz')).handled, true, 'desfazer da memória continua');
+});
+await test('padrão: segue o canal do cérebro instalado pelo bot (setRemindersRemote)', async () => {
+  const { setRemindersRemote } = await imp('src/reminders/assistant.js');
+  const adapt = armazenamentos();
+  const am = createApprovalManager({ auditFn: () => {}, now: () => Date.parse('2026-11-28T12:00:00Z'), persistFile: null, env: {} });
+  const d = criarFaseD({ env: { YUI_FASE_D: 'ativo' }, adaptadores: adapt, aprovacoes: am, gravar: async () => {}, agora: () => Date.parse('2026-11-28T12:00:00Z') });
+  const dm = (texto) => d.processar({ userId: DONO, texto, canal: 'discord', tipoDeCanal: 'dm', ehDono: true, origem: 'direct' });
+  try {
+    setRemindersRemote({ route: async () => ({ handled: true, text: 'ok' }), list: async () => [] });
+    assert.equal((await dm('me lembra amanhã às 9h de pagar a conta')).handled, false);
+    assert.equal(adapt._lem().length, 0);
+  } finally { setRemindersRemote(null); }
+  assert.equal((await dm('me lembra amanhã às 9h de pagar a conta')).verificado, true, 'processo único: a Fase D grava como antes');
+  assert.equal(adapt._lem().length, 1);
 });
 
 console.log(`\n${passed} verificações ok${failures.length ? `, ${failures.length} FALHARAM:\n - ${failures.join('\n - ')}` : ''}`);
