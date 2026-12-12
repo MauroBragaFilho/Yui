@@ -10,12 +10,28 @@
 //  - Recursos (doc 02 §7): RAM livre < 400 MB, CPU > 85% ou a cota diária de IA de fundo esgotada pausam as tarefas de fundo.
 //  - Retomada após reinício: o que estava executando volta a "pronta" e continua do último passo verificado.
 //  - Verificação (RF-12): o passo só conta como feito com resultado conferido; o registro (RF-14) fica nas evidências (resumo + hash, sem texto bruto).
+//  - Entrega autônoma (YUI_TAREFAS_ENTREGA=ativo): depois de uma rodada verificada, o dono recebe o resultado por DM (montada por código, sem IA) só quando ele
+//    é novo: primeira rodada ou hash diferente do último entregue. Só o hash fica no disco (evidência entrega.*); o texto vive na memória durante a rodada.
 //  - Modo "observar": decide pela fachada em SOMBRA e registra o que faria; nenhum passo executa e nenhum estado muda.
 import os from 'node:os';
 import { ESTADOS as E, TERMINAIS, hashDoTexto } from './store.js';
 import { limitesDeTarefas, modoTarefas } from './modo.js';
 
 export const MAX_TENTATIVAS = 3;
+export const ENTREGA_MAX_CARACTERES = 1500;
+export const CHAVE_ACHADO = 'tarefa:achado';
+export const CHAVE_IMPEDIMENTO = 'tarefa:impedimento';
+
+/** YUI_TAREFAS_ENTREGA: off (padrão) | ativo. Só vale com YUI_TAREFAS=ativo. */
+export const entregaAtiva = (env = process.env) => String(env.YUI_TAREFAS_ENTREGA ?? 'off').trim().toLowerCase() === 'ativo';
+
+/** O texto da DM de novidade (por código): cabeçalho + resultado, cortado em ~1500 caracteres. */
+export function textoDaEntrega(obj, resultado) {
+  const titulo = String(obj.titulo ?? '').replace(/^acompanhar\s+/i, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const corpo = String(resultado ?? '').trim();
+  const cortado = corpo.length > ENTREGA_MAX_CARACTERES ? `${corpo.slice(0, ENTREGA_MAX_CARACTERES - 1).trimEnd()}…` : corpo;
+  return `Objetivo ${obj.id}${titulo ? ` (${titulo})` : ''}: novidade\n${cortado}`;
+}
 export const ESPERA_RETENTATIVA_MS = 15 * 60_000;
 const DIA_MS = 24 * 3_600_000;
 
@@ -80,16 +96,32 @@ const diaDe = (ms) => new Date(ms).toISOString().slice(0, 10);
  * @param {object} o.fachada       criarFachada() da B2 (conduzir)
  * @param {object} o.registro      registro da B2 (consultar)
  * @param {Function} [o.ehDono]    (userId) -> bool
- * @param {Function} [o.avisar]    (dono, texto) -> Promise (aviso ao dono; erro é engolido)
+ * @param {Function} [o.avisar]    (dono, texto, { chave }) -> Promise (aviso de impedimento ao dono; erro é engolido)
+ * @param {Function} [o.entregar]  (dono, texto, { chave }) -> Promise<'enviado'|'adiado'> (a novidade de uma rodada; lança se não saiu). Padrão: usa `avisar`.
  * @param {Function} [o.medir]     () -> { ramLivreMB, cpuPct }
  */
-export function criarOrquestrador({ store, fachada, registro, env = process.env, agora = () => Date.now(), ehDono = () => false, avisar = async () => {}, medir = medidorPadrao(), logger = null } = {}) {
+export function criarOrquestrador({ store, fachada, registro, env = process.env, agora = () => Date.now(), ehDono = () => false, avisar = async () => {}, entregar = null, medir = medidorPadrao(), logger = null } = {}) {
   let rodando = 0;
   let emTique = false;
   const modo = () => modoTarefas(env);
   const limites = () => limitesDeTarefas(env);
   const log = (m) => { try { logger?.info?.(`[Tarefas] ${m}`); } catch { /* */ } };
-  const aviso = async (dono, texto) => { try { await avisar(dono, texto); } catch { /* o aviso nunca derruba o tique */ } };
+  const aviso = async (dono, texto) => { try { await avisar(dono, texto, { chave: CHAVE_IMPEDIMENTO }); } catch { /* o aviso nunca derruba o tique */ } };
+  const entrega = entregar ?? (async (dono, texto, extra) => { await avisar(dono, texto, extra); return 'enviado'; });
+
+  /** Entrega a novidade da rodada ao dono (só com a chave ligada). Compara o hash com o do último entregue; nada do texto vai ao disco. */
+  async function entregarNovidade(t, obj, texto) {
+    try {
+      const hash = hashDoTexto(texto);
+      const ultima = store.evidencias(t.id, 200).find((e) => e.tipo === 'entrega.enviada' || e.tipo === 'entrega.semnovidade');
+      if (ultima && ultima.hash === hash) { store.registrar({ objetivoId: obj.id, tarefaId: t.id, tipo: 'entrega.semnovidade', resumo: 'sem novidade', hash }); return; }
+      const r = await entrega(obj.dono, textoDaEntrega(obj, texto), { chave: CHAVE_ACHADO });
+      if (r === 'adiado') { store.registrar({ objetivoId: obj.id, tarefaId: t.id, tipo: 'entrega.adiada', resumo: 'novidade adiada (silêncio ou teto do dia); sai na próxima rodada se ainda for novidade' }); return; }
+      store.registrar({ objetivoId: obj.id, tarefaId: t.id, tipo: 'entrega.enviada', resumo: 'novidade enviada', hash });
+    } catch (err) {
+      try { store.registrar({ objetivoId: obj.id, tarefaId: t.id, tipo: 'entrega.falhou', resumo: `novidade não enviada (${String(err?.code ?? 'erro').slice(0, 40)}); tenta na próxima rodada` }); } catch { /* */ }
+    }
+  }
 
   function contexto(obj, t, n) {
     return {
@@ -167,6 +199,7 @@ export function criarOrquestrador({ store, fachada, registro, env = process.env,
     rodando += 1;
     try {
       t = store.mudarEstado(t.id, E.EXECUTANDO, { motivo: null });
+      const textos = []; // só em memória: o texto dos passos desta rodada (para a entrega); nunca vai ao disco
       for (const passo of store.passos(t.id)) {
         if (passo.estado === 'verificado') continue;
         const def = registro.consultar(passo.tool_id);
@@ -195,8 +228,10 @@ export function criarOrquestrador({ store, fachada, registro, env = process.env,
         const texto = typeof res.resultado === 'string' ? res.resultado : JSON.stringify(res.resultado);
         store.marcarPasso(t.id, passo.n, 'verificado');
         store.registrar({ objetivoId: obj.id, tarefaId: t.id, passoN: passo.n, tipo: 'passo.verificado', resumo: `${passo.tool_id}: ok (${texto.length} caracteres)`, hash: hashDoTexto(texto) });
+        textos.push(texto);
         t = store.mudarEstado(t.id, E.EXECUTANDO);
       }
+      if (textos.length && entregaAtiva(env)) await entregarNovidade(t, obj, textos.join('\n\n'));
       store.contarTentativa(t.id, true);
       if (t.intervalo_ms) {
         store.reiniciarPassos(t.id);

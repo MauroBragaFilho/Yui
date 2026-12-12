@@ -21,7 +21,7 @@ fs.mkdirSync(path.join(tmp, 'db'), { recursive: true });
 
 const imp = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
 const { abrirStoreDeTarefas, fecharStoreDeTarefas, ESTADOS: E, ErroDeTransicao, NOME_DO_BANCO } = await imp('src/core/tarefas/store.js');
-const { criarOrquestrador, prioridade, urgencia } = await imp('src/core/tarefas/orquestrador.js');
+const { criarOrquestrador, prioridade, urgencia, textoDaEntrega, ENTREGA_MAX_CARACTERES } = await imp('src/core/tarefas/orquestrador.js');
 const { criarComandos, reconhecerComando } = await imp('src/core/tarefas/comandos.js');
 const { iniciarTarefas } = await imp('src/core/tarefas/servico.js');
 const { modoTarefas, limitesDeTarefas } = await imp('src/core/tarefas/modo.js');
@@ -57,7 +57,7 @@ const agora = () => relogio;
 let recursos = { ramLivreMB: 2000, cpuPct: 10 };
 
 /** Ambiente montado: store, fachada real com gravador em memória, executor dublê. */
-async function montar({ modo = 'ativo', ehDono = (id) => id === DONO, execucoes = [], falhar = {}, env: extra = {} } = {}) {
+async function montar({ modo = 'ativo', ehDono = (id) => id === DONO, execucoes = [], falhar = {}, env: extra = {}, entregar = null } = {}) {
   const env = { ...process.env, YUI_TAREFAS: modo, ...extra };
   const store = await abrirStoreDeTarefas({ agora });
   const registro = registroDeTeste();
@@ -69,7 +69,7 @@ async function montar({ modo = 'ativo', ehDono = (id) => id === DONO, execucoes 
   };
   const fachada = criarFachada({ env, registro, executar, execucaoLiberada: true, agora, gravar: async (l) => { linhas.push(l); } });
   const avisos = [];
-  const orq = criarOrquestrador({ store, fachada, registro, env, agora, ehDono, avisar: async (d, t) => { avisos.push(t); }, medir: () => recursos });
+  const orq = criarOrquestrador({ store, fachada, registro, env, agora, ehDono, avisar: async (d, t) => { avisos.push(t); }, ...(entregar ? { entregar } : {}), medir: () => recursos });
   return { env, store, registro, orq, linhas, avisos, execucoes, comandos: criarComandos({ store, registro }) };
 }
 function objetivo(store, { passos = [{ toolId: 't.ler' }], escopo = null, dono = DONO, tarefas = null, aprovar = true, ...resto } = {}) {
@@ -402,6 +402,85 @@ await test('criar (escopo mostrado), aprovar, listar, evidências, pausar e canc
   assert.equal(c.vistaDoPainel(DONO).length, 2);
   assert.equal(c.acao(OUTRO, { tipo: 'cancelar', alvo: 'objetivo', id }).ok, false, 'objetivo de outra pessoa não é achado');
   limparBanco();
+});
+
+section('Entrega autônoma (YUI_TAREFAS_ENTREGA)');
+const HORA = 3_600_000;
+const recorrente = (store) => objetivo(store, { tarefas: [{ titulo: 'preço', passos: [{ toolId: 't.ler' }], intervaloMs: 6 * HORA }] });
+await test('chave desligada (padrão): nada é enviado numa rodada com sucesso', async () => {
+  const x = await montar({ falhar: { 't.ler': 'RTX 5070: R$ 4.000' } });
+  const { tarefaIds: [id] } = recorrente(x.store);
+  await x.orq.tique();
+  assert.equal(x.avisos.length, 0);
+  assert.equal(x.store.evidencias(id).filter((e) => e.tipo.startsWith('entrega.')).length, 0);
+  limparBanco();
+});
+await test('ligada: primeira rodada envia; mesmo hash não envia; hash novo envia; cabeçalho e só hash no disco', async () => {
+  const dados = { 't.ler': 'RTX 5070: R$ 4.000' };
+  const enviados = [];
+  const x = await montar({ falhar: dados, env: { YUI_TAREFAS_ENTREGA: 'ativo' }, entregar: async (d, t, e) => { enviados.push({ d, t, e }); return 'enviado'; } });
+  const { objetivoId, tarefaIds: [id] } = recorrente(x.store);
+  await x.orq.tique();
+  assert.equal(enviados.length, 1);
+  assert.equal(enviados[0].d, DONO);
+  assert.equal(enviados[0].e.chave, 'tarefa:achado');
+  assert.equal(enviados[0].t, `Objetivo ${objetivoId} (teste): novidade\nRTX 5070: R$ 4.000`);
+  relogio += 7 * HORA; await x.orq.tique();
+  assert.equal(enviados.length, 1, 'mesmo resultado: sem novidade');
+  dados['t.ler'] = 'RTX 5070: R$ 3.800';
+  relogio += 7 * HORA; await x.orq.tique();
+  assert.equal(enviados.length, 2);
+  assert.match(enviados[1].t, /R\$ 3\.800/);
+  relogio += 7 * HORA; await x.orq.tique();
+  assert.equal(enviados.length, 2);
+  const tipos = x.store.evidencias(id, 200).filter((e) => e.tipo.startsWith('entrega.')).map((e) => e.tipo).reverse();
+  assert.deepEqual(tipos, ['entrega.enviada', 'entrega.semnovidade', 'entrega.enviada', 'entrega.semnovidade']);
+  const tudo = JSON.stringify(x.store.evidencias(id, 500));
+  assert.ok(!tudo.includes('RTX') && !tudo.includes('3.800'), 'o texto bruto não vai para as evidências');
+  const texto = await x.comandos.processar({ userId: DONO, texto: `evidências do objetivo ${objetivoId}`, ehDono: true });
+  assert.match(texto.text, /novidade enviada/);
+  assert.match(texto.text, /sem novidade/);
+  assert.ok(!texto.text.includes('RTX'));
+  for (const f of fs.readdirSync(tmp, { recursive: true })) {
+    const p = path.join(tmp, f);
+    if (fs.statSync(p).isFile() && !/tarefas\.db/.test(p)) assert.ok(!fs.readFileSync(p, 'utf8').includes('R$ 3.800'), `texto bruto em ${f}`);
+  }
+  limparBanco();
+});
+await test('adiado (silêncio/teto) não conta como entregue: a próxima rodada tenta de novo; erro de envio também', async () => {
+  const respostas = ['adiado', 'erro', 'enviado'];
+  const enviados = [];
+  const x = await montar({ falhar: { 't.ler': 'mesmo texto' }, env: { YUI_TAREFAS_ENTREGA: 'ativo' }, entregar: async (d, t) => { const r = respostas.shift(); if (r === 'erro') throw new Error('bot fora'); if (r === 'enviado') enviados.push(t); return r; } });
+  const { tarefaIds: [id] } = recorrente(x.store);
+  for (let i = 0; i < 4; i += 1) { await x.orq.tique(); relogio += 7 * HORA; }
+  assert.equal(enviados.length, 1);
+  assert.deepEqual(x.store.evidencias(id, 200).filter((e) => e.tipo.startsWith('entrega.')).map((e) => e.tipo).reverse(), ['entrega.adiada', 'entrega.falhou', 'entrega.enviada', 'entrega.semnovidade']);
+  assert.equal(x.store.obterTarefa(id).estado, E.PRONTA, 'a rodada continua verificada');
+  limparBanco();
+});
+await test('sem entregar injetado, usa o avisar com a chave tarefa:achado; impedimento mantém o texto de sempre e a chave tarefa:impedimento', async () => {
+  const chaves = [];
+  const x = await montar({ falhar: { 't.ler': 'olá' }, env: { YUI_TAREFAS_ENTREGA: 'ativo' } });
+  const orq = criarOrquestrador({ store: x.store, fachada: criarFachada({ env: x.env, registro: x.registro, executar: async () => 'olá', execucaoLiberada: true, agora, gravar: async () => {} }), registro: x.registro, env: x.env, agora, ehDono: (id) => id === DONO, avisar: async (d, t, e) => { chaves.push([e.chave, t]); }, medir: () => recursos });
+  const { objetivoId } = recorrente(x.store);
+  await orq.tique();
+  assert.equal(chaves.length, 1);
+  assert.equal(chaves[0][0], 'tarefa:achado');
+  assert.match(chaves[0][1], new RegExp(`^Objetivo ${objetivoId} `));
+  limparBanco();
+  const y = await montar({ falhar: { 't.apagar': 'x' } });
+  objetivo(y.store, { passos: [{ toolId: 't.apagar' }] });
+  await y.orq.tique();
+  assert.match(y.avisos[0], /^A tarefa \d+ \("teste"\) parou: decisao do dono \(passo 1 é classe 3\)\. Ela precisa da sua decisão; nada foi feito\.$/);
+  limparBanco();
+});
+await test('textoDaEntrega: corta em ~1500 caracteres com reticências e tira "Acompanhar" do título', () => {
+  const t = textoDaEntrega({ id: 7, titulo: 'Acompanhar o preço da RTX 5070' }, 'a'.repeat(5000));
+  const [cab, corpo] = t.split('\n');
+  assert.equal(cab, 'Objetivo 7 (o preço da RTX 5070): novidade');
+  assert.equal(corpo.length, ENTREGA_MAX_CARACTERES);
+  assert.ok(corpo.endsWith('…'));
+  assert.equal(textoDaEntrega({ id: 1, titulo: 'x' }, 'curto'), 'Objetivo 1 (x): novidade\ncurto');
 });
 
 fecharStoreDeTarefas();

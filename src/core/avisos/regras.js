@@ -34,6 +34,7 @@ export const TABELA = Object.freeze({
   'ia-perfil-privado-fechado': IMPORTANTE,
   'media:opus': IMPORTANTE,
   'memory-purge': IMPORTANTE,
+  'tarefa:impedimento': IMPORTANTE, // uma tarefa parou ou falhou (src/core/tarefas)
   'weekly-publish': IMPORTANTE,
   // Informativo
   boot: INFORMATIVO,
@@ -44,6 +45,7 @@ export const TABELA = Object.freeze({
   'evento:supervisor': INFORMATIVO,
   'monitor:novidade': INFORMATIVO,
   'monitor:fim': INFORMATIVO,
+  'tarefa:achado': INFORMATIVO, // a novidade de um objetivo (YUI_TAREFAS_ENTREGA)
   // Resumo
   matinal: RESUMO,
   'health-daily': RESUMO,

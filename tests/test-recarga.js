@@ -43,7 +43,7 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     // entrega E (27/11/2026, item 3 v2): YUI_PLANOS_PAINEL é lida a cada pedido só pela API do painel (o bot nunca a lê); conferida em tests/test-painel-acoes.js
     'YUI_PLANOS_PAINEL',
     // Fase E (28/11/2026): os limites das tarefas persistentes são lidos a cada tique pelo orquestrador (cérebro); conferidos em tests/test-tarefas.js
-    'YUI_TAREFAS_COTA_IA_DIA', 'YUI_TAREFAS_CPU_MAX', 'YUI_TAREFAS_RAM_MIN_MB', 'YUI_TAREFAS_SIMULTANEAS',
+    'YUI_TAREFAS_COTA_IA_DIA', 'YUI_TAREFAS_CPU_MAX', 'YUI_TAREFAS_ENTREGA', 'YUI_TAREFAS_RAM_MIN_MB', 'YUI_TAREFAS_SIMULTANEAS',
     // entrega F (27/11/2026, item 11): YUI_APP_IMAGEM é lida a cada pedido só pela API (a pré-rota e a ferramenta de imagem do chat); conferida em tests/test-imagem-app.js
     'YUI_APP_IMAGEM',
     // entrega F parte 2 (27/11/2026, item 14): YUI_GOOGLE_REAUTORIZAR_PAINEL é lida a cada pedido só pela API (as rotas de reautorizar o Google); conferida em tests/test-painel-google.js

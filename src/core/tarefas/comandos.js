@@ -145,7 +145,7 @@ export function criarComandos({ store, registro, modo = () => 'ativo' }) {
       if (c.alvo === 'objetivo') { const o = store.obterObjetivo(c.id); lista = o && o.dono === dono ? store.evidenciasDoObjetivo(c.id, 15) : null; }
       else { const t = store.obterTarefa(c.id); const o = t ? store.obterObjetivo(t.objetivo_id) : null; lista = o && o.dono === dono ? store.evidencias(c.id, 15) : null; }
       if (!lista) return { handled: true, text: `Não achei ${c.alvo === 'objetivo' ? 'o objetivo' : 'a tarefa'} ${c.id}.` };
-      return { handled: true, text: lista.length ? lista.map((e) => `• ${new Date(e.ts).toISOString().slice(0, 16).replace('T', ' ')} ${e.tipo}${e.tarefa_id ? ` (tarefa ${e.tarefa_id})` : ''}: ${e.resumo ?? ''}`).join('\n') : 'Sem evidências ainda.' };
+      return { handled: true, text: lista.length ? lista.map((e) => `• ${new Date(e.ts).toISOString().slice(0, 16).replace('T', ' ')} ${e.tipo}${e.tarefa_id ? ` (tarefa ${e.tarefa_id})` : ''}: ${e.tipo === 'entrega.enviada' ? 'novidade enviada' : e.tipo === 'entrega.semnovidade' ? 'sem novidade' : e.resumo ?? ''}`).join('\n') : 'Sem evidências ainda.' };
     }
     return { handled: true, text: acao(dono, c, canal).text };
   }

@@ -53,7 +53,7 @@ await test('toda chave de alerta do código tem classe na tabela', () => {
   const semClasse = chaves.filter((c) => !Object.hasOwn(R.TABELA, c) && !Object.hasOwn(R.PREFIXOS, c));
   assert.deepEqual(semClasse, [], 'ponha a chave em src/core/avisos/regras.js');
   for (const c of ['boot', 'ai-down', 'crash:', 'provider:', 'lock-key', 'health-daily', 'evento:supervisor', 'google-reautorizar', 'weekly-publish']) assert.ok(chaves.includes(c), `o leitor não achou ${c}`);
-  const outrosPontos = ['lembrete', 'matinal', 'monitor:novidade', 'monitor:fim'];
+  const outrosPontos = ['lembrete', 'matinal', 'monitor:novidade', 'monitor:fim', 'tarefa:achado', 'tarefa:impedimento'];
   assert.deepEqual(Object.keys(R.TABELA).filter((c) => !chaves.includes(c) && !outrosPontos.includes(c)), [], 'linha da tabela sem uso');
 });
 await test('classe por chave; desconhecida é crítica e não vai para o log', () => {
@@ -61,6 +61,8 @@ await test('classe por chave; desconhecida é crítica e não vai para o log', (
   assert.equal(R.classeDaChave('provider:abc'), 'importante');
   assert.equal(R.classeDaChave('evento:novo'), 'critico');
   assert.equal(R.classeDaChave('constructor'), 'critico');
+  assert.equal(R.classeDaChave('tarefa:achado'), 'informativo');
+  assert.equal(R.classeDaChave('tarefa:impedimento'), 'importante');
   assert.equal(R.rotuloDaChave('crash:senha 123'), 'crash');
   assert.equal(R.rotuloDaChave('segredo-x:abc'), 'desconhecida');
 });
