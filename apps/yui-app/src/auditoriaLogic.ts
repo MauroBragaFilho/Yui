@@ -183,7 +183,7 @@ const EXATOS: Record<string, Vista> = {
   'admin.bds.rename': v('Item renomeado no servidor de arquivos', 'folder'),
   'admin.bds.delete': v('Item enviado para a lixeira', 'delete'),
   'admin.bds.restore': v('Item restaurado da lixeira', 'folder'),
-  'admin.bds.purge': v('Item apagado de vez', 'delete', 'bad'),
+  'admin.bds.purge': v('Item apagado permanentemente', 'delete', 'bad'),
   'google.reauth.start': v('Reautorização do Google iniciada', 'lock'),
   'google.reauth.ok': v('Google reautorizado', 'lock', 'good'),
   'google.reauth.fail': v('Reautorização do Google não concluída', 'lock', 'bad'),
