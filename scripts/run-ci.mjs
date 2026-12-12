@@ -117,6 +117,8 @@ export const SUITES = [
   'test:laboratorioworkerseguranca',
   // Laboratório da Yui, testes NEGATIVOS permanentes (01/12, condição da Liz): o servidor recusa escape de caminho antes de enfileirar (nada em fila\pedidos), o worker não escreve fora da raiz, HMAC errado não executa, worker fora do ar não ativa caminho alternativo, somente leitura com classes 1-7 (commands.run e dev.write_apply_diff DENY, laboratório AUTO) e a instrução de não usar as ferramentas do computador. Pula com aviso sem o git do PC.
   'test:laboratorionegativos',
+  // Laboratório da Yui no PC de produção (12/12): o agendamento do ciclo nos dois modos (processo único e cérebro separado), a pré-rota "propostas/analisa o laboratório" no cérebro, a prioridade baixa e o prazo rígido do worker, e o texto dos scripts de ativação e de isolamento (simulação, conta de serviço, pastas e portas negadas). Dublês, nenhuma conta nem ACL de verdade.
+  'test:laboratorioneon',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

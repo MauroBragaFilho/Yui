@@ -70,6 +70,7 @@ import { localPrivadaLigada } from '../core/ai/localPrivada.js';
 // Google (etapa 15, somente leitura, desligado): a pré-rota por código só do dono (agenda, tarefas e e-mails travado). Sem YUI_GOOGLE devolve null e nada muda.
 import { preRotaGoogle, lerGooglePorPedido } from '../integrations/google/index.js';
 import { preRotaDoCanal } from '../integrations/youtube/index.js';
+import { preRotaDoLabNoCerebro } from '../core/laboratorio/discord.js';
 // Etapa 11: o clima como ferramenta própria e a pesquisa por intenção.
 import { createClimaService, climaConfig, detectarPedidoDeClima, interpretarContinuacaoDeClima, interpretarRespostaDeCidade, montarPromptDeClima, textoDeFalhaDoClima } from '../core/tools/clima.js';
 import { avaliarPesquisaPorIntencao } from './intencaoBusca.js';
@@ -272,6 +273,8 @@ export function createChatBrain(deps = {}) {
   const rotearGoogle = deps.google ?? ((a) => preRotaGoogle({ ...a, env }));
   // O canal do YouTube do dono (YUI_CANAL_YOUTUBE, padrão desligado): devolve o mesmo formato da pré-rota do Google; injetável para teste.
   const rotearCanal = deps.canalYoutube ?? ((a) => preRotaDoCanal({ ...a, env }));
+  // O laboratório da Yui (YUI_LAB=ativo): "propostas do laboratório" e "analisa o laboratório" pela DM do dono, por código. No cérebro separado o bot não chega às pré-rotas do llmHandler; injetável para teste.
+  const rotearLab = deps.laboratorio ?? ((a) => preRotaDoLabNoCerebro(a, { env }));
   // O observador da Fase B (injetável para teste). Com YUI_INTERPRETADOR off (padrão) `iniciar` devolve null na hora: nada roda.
   const observador = deps.observador ?? criarObservador({ env });
   // O laço da DM do dono (YUI_LACO_DM, padrão off: nem é criado). Executa o pedido, confere o resultado e só então responde.
@@ -811,6 +814,13 @@ export function createChatBrain(deps = {}) {
       leituraGoogle = feita?.google ?? null;
       climaDoInterpretador = feita?.clima ?? null;
       if (leituraGoogle || climaDoInterpretador) { obs?.acao('executou-leitura'); obs?.marcar('interpretador'); }
+    }
+    // O laboratório da Yui: a lista de propostas ou o pedido de análise, resposta do código (a IA não vê nem inventa). Desligado ou outra frase: segue o fluxo. Um defeito aqui nunca derruba a conversa.
+    const labResposta = leituraGoogle ? null : await Promise.resolve(rotearLab({ ctx, call, texto: f.ownText || '' })).catch(() => null);
+    if (labResposta?.resposta) {
+      obs?.marcar('laboratorio');
+      marcarPesquisado(f.turnId);
+      return { text: labResposta.resposta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
     }
     const googlePendente = leituraGoogle ? null : rotearGoogle({ ctx, call: chamadaDoGoogle, texto: f.ownText || o.searchPrompt || '', prompt });
     let google = leituraGoogle ?? (googlePendente ? await googlePendente : null); // desligado: null na hora, sem esperar nada
