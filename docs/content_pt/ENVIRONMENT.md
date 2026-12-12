@@ -61,6 +61,7 @@ A Yui tenta os provedores em ordem: **LM Studio/local → Yui Gateway → Huggin
 | `HF_TOKEN`, `HF_API_URL`, `HF_MODEL` | Hugging Face ([tokens](https://huggingface.co/settings/tokens)) |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_MODEL` | Workers AI (precisa dos dois primeiros) |
 | `TOGETHER_API_KEY`, `TOGETHER_MODEL` | Together AI: geração de imagem e, só no Gateway, texto (`TOGETHER_MODEL`, padrão `meta-llama/Llama-3.3-70B-Instruct-Turbo-Free`) |
+| `NVIDIA_API_KEY` (ou `NVIDIA_API_KEYS`, com vírgula), `NVIDIA_API_URL`, `NVIDIA_MODEL` | NVIDIA NIM no Gateway ([chaves](https://build.nvidia.com)): padrão `https://integrate.api.nvidia.com/v1/chat/completions` e modelo `nvidia/nemotron-3.5-super-vl-120b-a12b` (o `nvidia/nemotron-3-ultra-550b-a55b` também fica disponível). Só entra com chave, na prioridade 85 (depois dos demais), e **nunca** recebe conversa privada nem `retencaoZero` |
 | `YUI_IA_MOSTRAR_MODELO` | `true` mostra no rodapé das respostas do Discord o modelo que respondeu. Também no painel web e no do Discord (grupo Inteligência; vale na hora). Padrão `false` |
 | `YUI_IA_MOSTRAR_MODELO_PENSANDO` | `true` mostra o modelo na mensagem de "pensando..." do Discord. Também no painel (vale na hora). Padrão `false` |
 | `YUI_IA_RETENTATIVAS` | Quantas vezes a Yui pede de novo ao modelo quando a resposta vem quebrada (0 a 10). Também no painel (vale na hora). Padrão `0` |

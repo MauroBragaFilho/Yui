@@ -49,6 +49,7 @@ export const CATALOGO = Object.freeze([
   segredo({ chave: 'BRAVE_API_KEY', rotulo: 'Brave Search', grupo: 'Chaves', descricao: 'Chave da busca Brave (pesquisa na web).', reinicio: true }),
   segredo({ chave: 'TAVILY_API_KEY', rotulo: 'Tavily Search', grupo: 'Chaves', descricao: 'Chave da busca Tavily (pesquisa na web).', reinicio: true }),
   segredo({ chave: 'GENIUS_ACCESS_TOKEN', rotulo: 'Genius (letras de música)', grupo: 'Chaves', descricao: 'Token de acesso gratuito do Genius (crie um cliente em genius.com/api-clients e use "Generate Access Token"). Com ele, o pedido de letra só com o título escolhe o artista mais visto ou pergunta qual você quer, e quando o LRCLIB não tem a letra a Yui manda o link da página do Genius. A letra continua vindo do LRCLIB. Vale na hora, sem reiniciar.', reinicio: false }),
+  segredo({ chave: 'NVIDIA_API_KEY', rotulo: 'NVIDIA (NIM)', grupo: 'Chaves', descricao: 'Chave da NVIDIA (build.nvidia.com), usada só no Gateway de IA, depois dos outros provedores. Nunca recebe conversa privada.', reinicio: true }),
   segredo({ chave: 'HORDE_API_KEY', rotulo: 'AI Horde', grupo: 'Chaves', descricao: 'Chave do AI Horde.', reinicio: true }),
   segredo({ chave: 'TWITCH_CLIENT_SECRET', rotulo: 'Twitch (segredo do cliente)', grupo: 'Chaves', descricao: 'Segredo do aplicativo da Twitch.', reinicio: true }),
   // Voz
