@@ -66,6 +66,7 @@ const NEW_VARS = [
   ['YUI_VOZ_GOOGLE', 'false'],
   ['YUI_VOZ_TOOLS', 'false'],
   ['YUI_VOZ_PRAZO_S', '8'],
+  ['YUI_VOZ_REENTRAR', 'off'],
   ['YUI_HISTORICO_COMPARTILHADO', 'false'],
   // a checagem rápida de vida do Gateway (ligada por padrão para provedor próprio fora desta máquina)
   ['YUI_GATEWAY_CHECAGEM_RAPIDA', 'true'],

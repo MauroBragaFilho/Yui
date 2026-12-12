@@ -225,6 +225,7 @@
     "test:longreply": "node tests/test-longreply.js",
     "test:context": "node tests/test-context.js",
     "test:voicerobust": "node tests/test-voice-robust.js",
+    "test:vozreentrar": "node tests/test-voz-reentrar.js",
     "test:youtubeengine": "node tests/test-youtube-engine.js",
     "test:youtubelive": "node tests/test-youtube-live-edit.js",
     "test:interactionstats": "node tests/test-interaction-stats.js",
