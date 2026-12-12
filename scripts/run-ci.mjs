@@ -228,6 +228,8 @@ export const SUITES = [
   'test:interpretadortriagem',
   // O laço da DM do dono (YUI_LACO_DM, desligado por padrão; IA, Google e política dublês, lembretes em pasta temporária): sucesso conferido, recuperação na 2ª tentativa, falha persistente sem "feito" falso, bloqueio, aprovação
   'test:lacodm',
+  // A ponte de conversa entre a DM do dono e o Yui Desktop (YUI_PONTE_DE_CONVERSA, desligada por padrão; IA falsa, só RAM, nada em disco, sem rede): 3 trocas por lado, 2 horas, cortes, dado marcado, só o dono, esquecer tudo
+  'test:ponteconversa',
   'test:devtarefas',
   'test:sondahardware',
   // A rota privada com IA local (YUI_IA_LOCAL_PRIVADA, desligada por padrão): a chamada privada tenta o modelo local ANTES da cadeia e cai para ela na mesma chamada (computador fora,

@@ -53,6 +53,8 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     // leitura do chat da live em fluxo (28/11/2026): YUI_YOUTUBE_LEITURA é lida a cada entrada na live, só pelo serviço da live (cérebro); conferida em tests/test-youtube-fluxo.js
     // Fase F (28/11/2026): YUI_MEMORIA_V2, YUI_AVISOS_AGRUPAR e YUI_AVISOS_RESUMO_MIN são lidas a cada uso; conferidas em tests/test-memoria-v2.js e tests/test-avisos-agrupar.js
     'YUI_MEMORIA_V2', 'YUI_AVISOS_AGRUPAR', 'YUI_AVISOS_RESUMO_MIN',
+    // ponte de conversa (Fase 2, bloco 4): YUI_PONTE_DE_CONVERSA é lida a cada uso (cérebro e processo único); conferida em tests/test-ponte-de-conversa.js
+    'YUI_PONTE_DE_CONVERSA',
     'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',
     // letras (04/12/2026): GENIUS_ACCESS_TOKEN é lida a cada pedido de letra pelo src/core/letras/genius.js (bot e cérebro); conferida em tests/test-letras.js
     'GENIUS_ACCESS_TOKEN'], ...IA,
