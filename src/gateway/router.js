@@ -186,7 +186,8 @@ export function createRouter({
     list = list.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
     if (!list.length) throw new GatewayError(404, `Modelo "${requested}" desconhecido. Use auto, smart, fast, um combo ou provedor/modelo.`);
     if (sensitive) {
-      const privateOnly = list.filter((t) => !t.provider.anonymous);
+      // anônimo (Pollinations...) e `semPrivado` (NVIDIA: retenção não confirmável) nunca recebem conversa sensível
+      const privateOnly = list.filter((t) => !t.provider.anonymous && !t.provider.semPrivado);
       if (!privateOnly.length) throw new GatewayError(503, 'Conversa sensível: nenhum provedor privado disponível para este modelo.', { retryAfter: 60 });
       list = privateOnly;
     }
@@ -453,6 +454,7 @@ export function createRouter({
         id: p.id,
         label: p.label,
         anonymous: Boolean(p.anonymous),
+        semPrivado: Boolean(p.semPrivado),
         priority: p.priority,
         keys: p.noAuth ? 0 : p.keys.length,
         keysCoolingDown: p.noAuth ? 0 : p.keys.filter((_, i) => keyUntil(p, i) > t0).length,

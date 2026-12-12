@@ -12,7 +12,9 @@ import { audit as coreAudit } from '../audit.js';
 import { apagarDoHistorico } from '../historico.js';
 import { forgetUserContext } from '../context/contextStore.js';
 import { rotearContinuidade, descartarContinuidade } from '../continuidade.js';
+import { rotearAprendizado, descartarAprendizado } from '../memory/aprendizado.js';
 import { routeLists, parseListRequest, appComandosLigado } from '../../handlers/listAssistant.js';
+import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { detectMemoryIntent, runMemoryIntent, hasForgetAllPending, clearForgetAllPending } from '../../handlers/chatIntents.js';
 import { routeReminders, parseReminderRequest, getReminderStore } from '../../reminders/assistant.js';
 import { youtubeLigado } from '../../adaptadores/youtube/adaptador.js';
@@ -76,6 +78,11 @@ export async function preRotaDoApp({ ctx, message, histories }, {
   if (cont.handled) {
     return { kind: `continuidade.${cont.kind}`, reply: cont.text };
   }
+  // Aprendizado pelo chat (YUI_APRENDIZADO, Fase 2): "corrige: meu X é Y" e "lembra que meu X é Y"; a mesma memória da DM e do Desktop. Chave off: nada acontece.
+  const apr = await rotearAprendizado({ text: message, ctx, interfaceId: 'app', memory, enabled: isMemoryEnabled(), env });
+  if (apr.handled) {
+    return { kind: `aprendizado.${apr.kind}`, reply: apr.text };
+  }
   // Registro de canais autorizados da live (entrada automática por moderação, plano §13): as MESMAS frases da DM, só o dono. Erro nunca cai na IA (ela poderia fingir que registrou ou apagou).
   if (reconhecerFraseDeCanal(message)) {
     try {
@@ -132,6 +139,11 @@ export async function preRotaDoApp({ ctx, message, histories }, {
   } catch (err) {
     if (parseReminderRequest(message)) return falha('lembretes', err, FALHA_LEMBRETES);
   }
+  // O canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo): só leitura. Uma falha aqui segue para a IA.
+  if (canalLigado(env)) {
+    const canal = await portaDoCanal(env).rotearNoApp({ ctx, texto: message }).catch(() => null);
+    if (canal) return { kind: 'canal', reply: canal };
+  }
   const intent = detectMemoryIntent(message, { direct: true, pendingForgetAll: apagarPendente });
   if (intent.kind !== 'none') {
     const run = await runMemoryIntent(intent, {
@@ -140,6 +152,7 @@ export async function preRotaDoApp({ ctx, message, histories }, {
       wipeContext: async (uid) => {
         histories?.delete(uid);
         descartarContinuidade(uid);
+        descartarAprendizado(uid);
         aoApagarMemoria?.(uid);
         return (await forgetUserContext(uid)).turns;
       },

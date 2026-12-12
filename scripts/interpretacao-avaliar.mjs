@@ -6,6 +6,9 @@
 //   YUI_IA_PERFIS={"interpretar":{"modelo":"openai/gpt-oss-20b","provedor":"groq","maxTokens":600,"privacidade":"geral","temperatura":0}}
 // e o provedor cadastrado como de costume. O mesmo perfil no Gemini:
 //   YUI_IA_PERFIS={"interpretar":{"modelo":"gemini-flash-lite-latest","provedor":"gemini","maxTokens":600,"privacidade":"geral","temperatura":0}}
+// NVIDIA (NIM; só com NVIDIA_API_KEY; NUNCA com retencaoZero nem recebePessoal; em modo de observação, só frases genéricas):
+//   YUI_IA_PERFIS={"interpretar":{"modelo":"nvidia/nemotron-3.5-super-vl-120b-a12b","provedor":"nvidia","maxTokens":600,"privacidade":"geral","temperatura":0}}
+//   (ou "modelo":"nvidia/nemotron-3-ultra-550b-a55b")
 // E a cadeia fechada Gemini -> Groq (a Groq na `reserva`, com `retencaoZero: true`, é a única que recebe mensagem pessoal ou incerta):
 //   YUI_IA_PERFIS={"interpretar":{"modelo":"gemini-flash-lite-latest","provedor":"gemini","maxTokens":600,"privacidade":"geral","temperatura":0,"reserva":[{"provedor":"groq","modelo":"openai/gpt-oss-20b","retencaoZero":true,"raciocinio":"low"}]}}
 // TRIAGEM: toda rodada roda a triagem local (src/core/inteligencia/triagem.js) em cada frase e mostra "Triagem: genérica n, pessoal n, incerta n"; cada item salvo leva

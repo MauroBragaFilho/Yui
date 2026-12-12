@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { createOmnirouteProvider, prepareOmnirouteText, composeInput, resolveOmnirouteRoute, detectAudioFormat, MAX_TEXT_CHARS } from '../src/services/tts/providers/omniroute.js';
+import { createOmnirouteProvider, prepareOmnirouteText, composeInput, resolveOmnirouteRoute, detectAudioFormat, MAX_TEXT_CHARS, MIN_CHARS_FOR_TONE_TAG } from '../src/services/tts/providers/omniroute.js';
 import { createFakeProvider } from '../src/services/tts/providers/fake.js';
 import { createEngine } from '../src/services/tts/engine.js';
 import { findSecret } from '../src/services/tts/secretGuard.js';
@@ -141,6 +141,14 @@ await test('composeInput: o estilo vem antes, com dois-pontos; sem estilo o text
   assert.equal(composeInput('Say it warmly:  ', 'Oi.'), 'Say it warmly: Oi.');
   assert.equal(composeInput('', 'Oi.'), 'Oi.');
   assert.equal(composeInput(undefined, 'Oi.'), 'Oi.');
+});
+
+await test('composeInput: a etiqueta de tom ("[cheerfully]") não vai em frase curta (o Gemini a lia em voz alta); a frase de estilo não muda', () => {
+  assert.equal(composeInput('[cheerfully]', 'Oi Braga, tudo bem por aí?'), '[cheerfully]: Oi Braga, tudo bem por aí?');
+  assert.equal(composeInput('[cheerfully]: ', 'Beleza, já fiz.'), '[cheerfully]: Beleza, já fiz.');
+  for (const curta of ['Pronto!', 'Oi!', 'Sim.', 'x'.repeat(MIN_CHARS_FOR_TONE_TAG - 1)]) assert.equal(composeInput('[cheerfully]', curta), curta);
+  assert.equal(composeInput('[a] fala [b]', 'Oi!'), '[a] fala [b]: Oi!', 'só vale para uma etiqueta sozinha');
+  assert.equal(getTtsConfig({ YUI_TTS_OMNIROUTE_ESTILO: '[cheerfully]' }).omnirouteStyle, '[cheerfully]', 'a configuração aceita a etiqueta');
 });
 
 // ═══ C. A chamada e a rota ═════════════════════════════════════════════════════════════════════════════════════

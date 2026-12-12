@@ -66,6 +66,7 @@ const NEW_VARS = [
   ['YUI_VOZ_GOOGLE', 'false'],
   ['YUI_VOZ_TOOLS', 'false'],
   ['YUI_VOZ_PRAZO_S', '8'],
+  ['YUI_VOZ_REENTRAR', 'off'],
   ['YUI_HISTORICO_COMPARTILHADO', 'false'],
   // a checagem rápida de vida do Gateway (ligada por padrão para provedor próprio fora desta máquina)
   ['YUI_GATEWAY_CHECAGEM_RAPIDA', 'true'],
@@ -78,6 +79,8 @@ const NEW_VARS = [
   ['YUI_APP_IMAGEM', 'false'],
   // as letras de música por conversa (LRCLIB; ligadas por padrão)
   ['YUI_LETRAS', 'ativo'],
+  // onde vai a letra pedida num canal de servidor (12/12/2026; padrão no próprio canal)
+  ['YUI_LETRAS_SERVIDOR', 'canal'],
   // reautorizar o Google pelo painel (lacunas do painel, item 14; desligada por padrão)
   ['YUI_GOOGLE_REAUTORIZAR_PAINEL', 'false'],
   // as conversas por conversa do Yui Desktop e do celular (30/11)
@@ -89,6 +92,8 @@ const NEW_VARS = [
   // o Yui Desktop pela rede de casa antes do Tailscale (11/12; desligado por padrão)
   ['YUI_REDE_DE_CASA', 'off'],
   ['YUI_REDE_DE_CASA_PORTA', '3943'],
+  // Fase 2 da Yui (memória unificada, 11/12): a correção pelo chat; só vale com YUI_MEMORIA_V2=ativo
+  ['YUI_APRENDIZADO', 'off'],
 ];
 
 // Scripts novos desta rodada e o arquivo de teste de cada um.

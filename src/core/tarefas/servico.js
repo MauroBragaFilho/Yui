@@ -26,12 +26,12 @@ export function executorDeLeitura({ env = process.env, ferramentas = null } = {}
 /**
  * @returns {Promise<null | { comandos, orquestrador, store, tique, parar }>}
  */
-export async function iniciarTarefas({ env = process.env, logger = null, avisar = async () => {}, ehDono = () => false, executar = null, medir = undefined, agora = () => Date.now(), timer = true } = {}) {
+export async function iniciarTarefas({ env = process.env, logger = null, avisar = async () => {}, entregar = undefined, ehDono = () => false, executar = null, medir = undefined, agora = () => Date.now(), timer = true } = {}) {
   if (modoTarefas(env) === 'off') return null;
   const store = await abrirStoreDeTarefas({ agora });
   const registro = registroDasTarefas();
   const fachada = criarFachada({ env, registro, executar: executar ?? executorDeLeitura({ env }), execucaoLiberada: true, agora });
-  const orquestrador = criarOrquestrador({ store, fachada, registro, env, agora, ehDono, avisar, logger, ...(medir ? { medir } : {}) });
+  const orquestrador = criarOrquestrador({ store, fachada, registro, env, agora, ehDono, avisar, ...(entregar ? { entregar } : {}), logger, ...(medir ? { medir } : {}) });
   const retomadas = orquestrador.retomar();
   if (retomadas) logger?.info?.(`[Tarefas] ${retomadas} tarefa(s) retomada(s) do último passo verificado.`);
   const comandos = criarComandos({ store, registro, modo: () => modoTarefas(env) });

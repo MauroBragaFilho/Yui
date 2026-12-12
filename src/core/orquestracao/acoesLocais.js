@@ -16,7 +16,7 @@ import { FERRAMENTAS_DA_FASE_D, CANAIS_DA_FASE_D } from '../runtime/ferramentas/
 import { getApprovalManager, LEVELS } from '../security/approvalManager.js';
 import { ROLES, isOwnerId } from '../permissions.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
-import { parseReminderRequest, registrarUltimoLembrete } from '../../reminders/assistant.js';
+import { parseReminderRequest, registrarUltimoLembrete, isRemindersRemote } from '../../reminders/assistant.js';
 import { parseWhen, normChars, describeWhen } from '../../reminders/when.js';
 import { parseListRequest } from '../../handlers/listAssistant.js';
 import { detectMemoryIntent } from '../../handlers/chatIntents.js';
@@ -172,7 +172,7 @@ export async function adaptadoresDeProducao() {
     lembretes: () => getReminderStore(),
     listas: () => (listas ??= createListStore()),
     memoria: {
-      lembrar: (userId, texto) => memoria.remember(memCtx(userId), { type: 'fact', content: texto, source: 'faseD' }),
+      lembrar: (userId, texto) => memoria.remember(memCtx(userId), { type: 'fact', content: texto, source: 'faseD', origem: 'dono_disse', pedidoExplicito: true }),
       esquecer: (userId, id) => memoria.forget(memCtx(userId), id),
       esquecerTudo: (userId) => memoria.forgetAll(memCtx(userId)),
       listar: (userId) => memoria.listMemories(memCtx(userId), { limit: 500 }),
@@ -297,7 +297,7 @@ const RESUMO = {
 /**
  * @param {object} deps  tudo injetável (os testes usam dublês): env, adaptadores, aprovacoes (approvalManager), fachada, gravar, agora
  */
-export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes = null, fachada = null, registro = null, gravar = null, agora = () => Date.now() } = {}) {
+export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes = null, fachada = null, registro = null, gravar = null, agora = () => Date.now(), lembretesNoCerebro = isRemindersRemote } = {}) {
   const reg = registro ?? criarRegistroDaFaseD();
   let adapt = adaptadores;
   const obterAdapt = async () => (adapt ??= await adaptadoresDeProducao());
@@ -411,8 +411,9 @@ export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes =
     // Google (as mesmas de "minhas tarefas"). Sem isto, o "lembrete" e a lista local abaixo tomavam o pedido antes
     // da porta da agenda. Sem o Google liberado, a porta dos lembretes (logo depois) cria o lembrete e diz por quê.
     if (String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
-      const [{ ehPedidoDeAgenda }, { ehPedidoDeTarefa }] = await Promise.all([import('../../integrations/google/assistenteEscrita.js'), import('../../integrations/google/pedidoDeTarefa.js')]);
-      if (ehPedidoDeTarefa(texto, agoraD) || ehPedidoDeAgenda(texto, agoraD)) {
+      const [{ ehPedidoDeAgenda, ehPedidoDeAlteracao }, { ehPedidoDeTarefa }, { alterarLigado }] = await Promise.all([import('../../integrations/google/assistenteEscrita.js'), import('../../integrations/google/pedidoDeTarefa.js'), import('../../integrations/google/config.js')]);
+      // alterar/cancelar evento e apagar tarefa (YUI_GOOGLE_ALTERAR=ativo) também são da porta do Google, nunca de lembrete ou lista
+      if (ehPedidoDeTarefa(texto, agoraD) || ehPedidoDeAgenda(texto, agoraD) || (alterarLigado(env) && ehPedidoDeAlteracao(texto, agoraD))) {
         const antes = vivo(pendentes, u);
         if (antes?.tipo === 'confirmacao') try { am().decide(antes.ticketId, { approve: false, approverId: u, approverRole: ROLES.OWNER }); } catch { /* já decidido */ }
         pendentes.delete(u); // pedido novo: a pergunta ou a confirmação antiga cai
@@ -458,6 +459,10 @@ export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes =
         return { handled: true, text: PERGUNTAS[falta], pergunta: true };
       }
     } else if (pend?.tipo === 'pergunta') pendentes.delete(u); // pedido novo: a pergunta antiga cai
+    // Cérebro separado (o bot com YUI_CEREBRO_EXTERNO): o lembretes.json é do CÉREBRO. O pedido de lembrete segue o fluxo de sempre
+    // (routeReminders pede ao cérebro). Gravar daqui usava a cópia do bot: o agendador do cérebro não via o lembrete novo, e a próxima
+    // gravação do cérebro apagava o que o bot tinha escrito.
+    if (p && String(p.toolId).startsWith('lembrete.') && lembretesNoCerebro()) return { handled: false };
     if (!p) return { handled: false };
     if (p.falta) {
       pendentes.set(u, { tipo: 'pergunta', toolId: p.toolId, params: p.params, falta: p.falta, expira: agora() + JANELA_MS });

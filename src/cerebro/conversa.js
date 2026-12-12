@@ -51,7 +51,7 @@ import {
   buildConversationSystemPrompt, toolsDefinitionFromNames, loadMcpTools, searchOfferedFor, LIMITS_REACHED_TEXT,
 } from '../core/ai/promptConversa.js';
 import {
-  contextEnabled, resolveContextTarget, isDirectCall, initContextStore, readContextTurns, readContextLastAt, recordContextExchangeOnce, isUnsafeForContext,
+  contextEnabled, resolveContextTarget, isDirectCall, initContextStore, readContextTurns, readContextLastAt, recordContextExchangeOnce, isUnsafeForContext, isErrorReply,
 } from '../core/context/contextStore.js';
 import { ChannelError } from '../core/channel/protocol.js';
 import { smartSearchDetailed, createWebContextMemo, fetchPageContent } from '../core/ai/searchManager.js';
@@ -69,6 +69,8 @@ import { TEXTO_PRIVADA_REENVIAR } from './pesquisaRetomada.js';
 import { localPrivadaLigada } from '../core/ai/localPrivada.js';
 // Google (etapa 15, somente leitura, desligado): a pré-rota por código só do dono (agenda, tarefas e e-mails travado). Sem YUI_GOOGLE devolve null e nada muda.
 import { preRotaGoogle, lerGooglePorPedido } from '../integrations/google/index.js';
+import { preRotaDoCanal } from '../integrations/youtube/index.js';
+import { preRotaDoLabNoCerebro } from '../core/laboratorio/discord.js';
 // Etapa 11: o clima como ferramenta própria e a pesquisa por intenção.
 import { createClimaService, climaConfig, detectarPedidoDeClima, interpretarContinuacaoDeClima, interpretarRespostaDeCidade, montarPromptDeClima, textoDeFalhaDoClima } from '../core/tools/clima.js';
 import { avaliarPesquisaPorIntencao } from './intencaoBusca.js';
@@ -91,6 +93,7 @@ import { fusoDoDono } from '../core/fuso.js';
 import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
 import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, NOTA_NADA_MUDOU } from './lacoDaDm.js';
+import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 import { emSombra } from '../core/orquestracao/fachada.js';
 import { doTurnoDoChat } from '../core/orquestracao/adaptadores.js';
 
@@ -268,6 +271,10 @@ export function createChatBrain(deps = {}) {
   const escolherPerfil = deps.selecionarPerfil ?? ((t) => selecionarPerfil(t, { env }));
   // A pré-rota do Google (etapa 15): injetável para teste. Sem YUI_GOOGLE devolve null.
   const rotearGoogle = deps.google ?? ((a) => preRotaGoogle({ ...a, env }));
+  // O canal do YouTube do dono (YUI_CANAL_YOUTUBE, padrão desligado): devolve o mesmo formato da pré-rota do Google; injetável para teste.
+  const rotearCanal = deps.canalYoutube ?? ((a) => preRotaDoCanal({ ...a, env }));
+  // O laboratório da Yui (YUI_LAB=ativo): "propostas do laboratório" e "analisa o laboratório" pela DM do dono, por código. No cérebro separado o bot não chega às pré-rotas do llmHandler; injetável para teste.
+  const rotearLab = deps.laboratorio ?? ((a) => preRotaDoLabNoCerebro(a, { env }));
   // O observador da Fase B (injetável para teste). Com YUI_INTERPRETADOR off (padrão) `iniciar` devolve null na hora: nada roda.
   const observador = deps.observador ?? criarObservador({ env });
   // O laço da DM do dono (YUI_LACO_DM, padrão off: nem é criado). Executa o pedido, confere o resultado e só então responde.
@@ -808,10 +815,24 @@ export function createChatBrain(deps = {}) {
       climaDoInterpretador = feita?.clima ?? null;
       if (leituraGoogle || climaDoInterpretador) { obs?.acao('executou-leitura'); obs?.marcar('interpretador'); }
     }
+    // O laboratório da Yui: a lista de propostas ou o pedido de análise, resposta do código (a IA não vê nem inventa). Desligado ou outra frase: segue o fluxo. Um defeito aqui nunca derruba a conversa.
+    const labResposta = leituraGoogle ? null : await Promise.resolve(rotearLab({ ctx, call, texto: f.ownText || '' })).catch(() => null);
+    if (labResposta?.resposta) {
+      obs?.marcar('laboratorio');
+      marcarPesquisado(f.turnId);
+      return { text: labResposta.resposta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
+    }
     const googlePendente = leituraGoogle ? null : rotearGoogle({ ctx, call: chamadaDoGoogle, texto: f.ownText || o.searchPrompt || '', prompt });
-    const google = leituraGoogle ?? (googlePendente ? await googlePendente : null); // desligado: null na hora, sem esperar nada
+    let google = leituraGoogle ?? (googlePendente ? await googlePendente : null); // desligado: null na hora, sem esperar nada
     portao('google');
     if ((google?.resposta || google?.prompt) && !leituraGoogle) obs?.marcar('google');
+    // O canal do YouTube do dono: os números, os comentários e a análise seguem o mesmo caminho dos dados do Google (dado de fora: sem ferramentas e fora do contexto por horas).
+    const canalPendente = google ? null : rotearCanal({ ctx, call, texto: f.ownText || o.searchPrompt || '', prompt });
+    if (canalPendente) {
+      google = await canalPendente;
+      portao('canal');
+      if (google) obs?.marcar('canal');
+    }
     if (google?.resposta) {
       marcarPesquisado(f.turnId);
       return { text: google.resposta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
@@ -865,6 +886,11 @@ export function createChatBrain(deps = {}) {
     let memoryBlock = '';
     if (o.memory && !call.thirdParty && !o.thirdParty) {
       try { memoryBlock = String((await memoryBlockFor(ctx, f.memoryQuery || prompt)) ?? ''); } catch { memoryBlock = ''; }
+    }
+    // A ponte de conversa (YUI_PONTE_DE_CONVERSA, padrão off): as últimas trocas do Yui Desktop, marcadas como dado, só na DM do dono (texto, a chamada principal). Vai junto da
+    // memória (o provedor nunca é anônimo com ela, abaixo). Só RAM: nada daqui vai a disco.
+    if (o.main && ponteLigada(env) && ehConversaPrivadaDoDono({ ctx, call, o })) {
+      try { memoryBlock += blocoDaPonte('dm', now()); } catch { /* a ponte nunca derruba a resposta */ }
     }
     portao('memoria');
     const persona = o.persona ? personaFor(ctx) : undefined;
@@ -1067,6 +1093,11 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       return { ok: true, context: false, history: 0, duplicate: false };
     }
     if (f.call.voiceItem && f.audiencia && f.audiencia.decisao.nivel !== NIVEL.PRIVADO) target = null;
+    // A ponte de conversa: a troca da DM do dono (a fala dele e a resposta que ele recebeu) fica na RAM para o Yui Desktop. Só a conversa comum: o que pesquisou na web ou usou
+    // ferramenta já veio sem `contextLine` acima. Nunca voz, servidor nem outra pessoa.
+    if (contextLine && f.ownText && f.call.record !== false && ponteLigada(env) && ehConversaPrivadaDoDono({ ctx: f.ctx, call: f.call }) && !isUnsafeForContext(contextLine) && !isErrorReply(contextLine)) {
+      try { registrarNaPonte({ origem: 'dm', pergunta: f.ownText, resposta: contextLine, agora: now() }); } catch { /* a ponte nunca derruba o commit */ }
+    }
     let recorded = { context: false, history: 0, duplicate: false };
     if (target) {
       // Contexto por horas ativo: só o contexto (o histórico em RAM do canal fica intocado, como no processo único).

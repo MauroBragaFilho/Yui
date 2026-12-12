@@ -11,6 +11,7 @@
  *   YUI_GATEWAY_DISABLE=pollinations,together     desliga provedores
  *   YUI_GATEWAY_PRIORITY=groq,gemini              ordem de preferência (os demais seguem depois)
  *   YUI_GATEWAY_CUSTOM=[{...}]                    provedores extras (veja loadCustomProviders)
+ *   (NVIDIA: NVIDIA_API_KEY / NVIDIA_API_KEYS, NVIDIA_API_URL, NVIDIA_MODEL; nunca recebe conversa sensível)
  *   YUI_GATEWAY_COMBOS={"rapido":["groq/openai/gpt-oss-20b","gemini/gemini-2.5-flash-lite"]}
  */
 
@@ -141,6 +142,15 @@ export function loadProviders(env = process.env) {
     endpoint: 'https://api.together.xyz/v1/chat/completions',
     keys: splitKeys(env.TOGETHER_API_KEY),
     models: [model(env.TOGETHER_MODEL || 'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free', 'smart')],
+  });
+
+  // NVIDIA (NIM, compatível com a API OpenAI): só entra com chave e fica DEPOIS de todos os provedores usados hoje.
+  // `semPrivado`: o roteador nunca manda a ele conversa sensível (a Yui não confirma a retenção zero da NVIDIA).
+  add({
+    id: 'nvidia', label: 'NVIDIA (NIM)', priority: 85, semPrivado: true,
+    endpoint: env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1/chat/completions',
+    keys: splitKeys(env.NVIDIA_API_KEY, env.NVIDIA_API_KEYS),
+    models: [model(env.NVIDIA_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'smart'), model('nvidia/nemotron-3-ultra-550b-a55b', 'smart')],
   });
 
   // Gratuito e sem chave: público e anônimo, por isso fica por último e NUNCA

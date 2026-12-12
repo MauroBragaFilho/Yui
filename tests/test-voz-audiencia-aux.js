@@ -6,6 +6,8 @@ import os from 'node:os';
 import { registrarAudiencia } from '../src/core/auditoriaAudiencia.js';
 import { criarMedidor, formatarLinha } from '../src/core/latenciaVoz.js';
 import { verifyAudit } from '../src/core/audit.js';
+import { pedidoDeLeituraDeLembretes, FRASE_LEMBRETE_NA_CALL } from '../src/handlers/audienciaVoz.js';
+import { voicePersonaText, VOICE_PERSONA_FALLBACK } from '../src/core/persona.js';
 import { decidirAudiencia, INTERFACE } from '../src/core/politicaAudiencia.js';
 
 const NOME = 'Fulano de Tal Secreto';
@@ -136,4 +138,16 @@ test('latência de voz: linha, medidor e robustez', async (t) => {
     assert.doesNotThrow(() => { nan.inicio('stt'); nan.fim('stt'); });
     assert.deepEqual(nan.valores(), {});
   });
+});
+
+test('call de servidor: pedido de leitura de lembretes tem frase fixa; criar ou conversar não', () => {
+  for (const f of ['quais lembretes eu tenho?', 'tem lembrete número 24?', 'meus lembretes', 'lista os lembretes ativos']) assert.equal(pedidoDeLeituraDeLembretes(f), true, f);
+  for (const f of ['me lembra de ligar amanhã às 9h', 'cria um lembrete para sexta', 'cancela o lembrete 3', 'toca uma música', 'como está o tempo']) assert.equal(pedidoDeLeituraDeLembretes(f), false, f);
+  assert.match(FRASE_LEMBRETE_NA_CALL, /DM/);
+  assert.doesNotMatch(FRASE_LEMBRETE_NA_CALL, /nenhum|não há/i);
+});
+
+test('o prompt de voz manda sugerir a DM para dado pessoal, sem dizer que não existe', () => {
+  assert.match(voicePersonaText(), /Nunca afirme que não existe/);
+  assert.match(VOICE_PERSONA_FALLBACK, /Nunca afirme que não existe/);
 });

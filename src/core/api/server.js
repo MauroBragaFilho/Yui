@@ -34,6 +34,7 @@ import { fioCompartilhado } from './historicoCompartilhado.js';
 import { preRotaDoApp, preRotaDeImagem, preRotaDeLetra } from './preRotas.js';
 import { imagensDoApp, FERRAMENTA_DE_IMAGEM } from '../imagemDoApp.js';
 import { descartarContinuidade } from '../continuidade.js';
+import { descartarAprendizado } from '../memory/aprendizado.js';
 import { forgetUserContext } from '../context/contextStore.js';
 import { apagarDoHistorico } from '../historico.js';
 import { criarIdentidade } from './identidade.js';
@@ -412,6 +413,7 @@ export function createApiServer({
     // Lacunas do painel, entrega B (só leitura, só o dono; fora do routeGuard como as outras leituras): live do YouTube, autorização do Google, planos e avisos.
     if (m === 'GET' && p === '/v1/admin/live') return admin.live(ctx);
     if (m === 'GET' && p === '/v1/admin/google') return admin.google(ctx);
+    if (m === 'GET' && p === '/v1/admin/canal') return admin.canal(ctx); // o canal do YouTube do dono (YUI_CANAL_YOUTUBE)
     if (m === 'GET' && p === '/v1/admin/planos') return admin.planos(ctx);
     // Fase E (YUI_TAREFAS): a lista dos objetivos e tarefas persistentes (só leitura) e pausar/retomar/cancelar (no routeGuard, como decidir um plano).
     if (m === 'GET' && p === '/v1/admin/tarefas') return admin.tarefas(ctx);
@@ -455,6 +457,7 @@ export function createApiServer({
 
     // Configuração e chaves pelo painel (só o dono): lista fechada de ajustes; o segredo só entra, nunca sai.
     if (m === 'GET' && p === '/v1/admin/config') return admin.config(ctx);
+    if (m === 'GET' && p === '/v1/admin/desktop/areas-livres') return admin.desktopAreasLivres(ctx);
     if ((r = p.match(/^\/v1\/admin\/config\/([A-Z0-9_]{3,80})$/)) && m === 'PUT') {
       const body = await readJson(req);
       return admin.configSet(ctx, r[1], body.valor, body.confirm, body.versao);
@@ -1034,6 +1037,8 @@ export function createApiServer({
           tags: body.tags || [],
           importance: body.importance || 3,
           source: 'api',
+          origem: 'dono_disse',
+          pedidoExplicito: true,
         });
         return send(res, 201, { ok: true, scope: ctx.memoryScope });
       }
@@ -1051,6 +1056,7 @@ export function createApiServer({
         // Apagar tudo vale também para as falas recentes: o histórico em RAM do app e o contexto por horas desta pessoa.
         histories.delete(ctx.userId);
         descartarContinuidade(ctx.userId);
+        descartarAprendizado(ctx.userId);
         aoApagarMemoria?.(ctx.userId);
         await forgetUserContext(ctx.userId);
         // E as entradas desta pessoa no registro de uso (historico.txt).

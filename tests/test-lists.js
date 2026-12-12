@@ -147,6 +147,30 @@ await test('fluxo completo', async () => {
   assert.equal(await run('que dia é hoje?'), null);
   assert.match(await run('anota na lista:'), /Qual é o nome|O que eu anoto/);
 });
+await test('nome da lista: ignora caixa, acento e etiqueta; aceita parte única; várias = pergunta qual', async () => {
+  const s = mk('tol');
+  await s.addItems(U1, '[TESTE] mercado', ['Pilha AA', 'Pão']);
+  const run = (text) => runListRequest({ text, userId: U1, store: s });
+  assert.match(await run('Remove a Pilha AA da lista do mercado'), /Tirei "Pilha AA" da lista \*\*\[TESTE\] mercado\*\*/);
+  assert.match(await run('mostra a lista MERCADO'), /\[TESTE\] mercado/);
+  assert.match(await run('tira pao da lista do mercado'), /Tirei "Pão"/, 'item sem acento e sem caixa');
+  await s.addItems(U1, '[ROTINA] mercado', ['leite']);
+  const amb = await run('mostra a lista mercado');
+  assert.match(amb, /mais de uma lista/);
+  assert.match(amb, /\[TESTE\] mercado/);
+  assert.match(amb, /\[ROTINA\] mercado/);
+  assert.equal((await s.getList(U1, '[ROTINA] mercado')).items.length, 1, 'nada foi mexido ao perguntar');
+  assert.match(await run('apaga a lista mer'), /Não achei essa lista|mais de uma/, 'apagar nunca por parte');
+});
+await test('aspas em volta do item saem ao anotar e ao tirar', async () => {
+  const s = mk('asp');
+  const run = (text) => runListRequest({ text, userId: U1, store: s });
+  assert.match(await run('Adiciona "pilha AA" na lista [TESTE] mercado'), /Anotei 1 item/);
+  assert.deepEqual((await s.getList(U1, '[TESTE] mercado')).items.map((i) => i.text), ['pilha AA']);
+  assert.deepEqual(splitItems('“leite”, \'pão\', `ovos`'), ['leite', 'pão', 'ovos']);
+  assert.match(await run('tira "Pilha AA" da lista [TESTE] mercado'), /Tirei "pilha AA" da lista/);
+  assert.doesNotMatch(await run('mostra a lista [TESTE] mercado'), /""/);
+});
 await test('erro interno vira mensagem educada (sem vazar caminho)', async () => {
   const quebrado = { listLists: async () => { throw new Error('EACCES D:/segredo/x.json'); } };
   const r = await runListRequest({ text: 'minhas listas', userId: U1, store: quebrado });

@@ -5,6 +5,8 @@ import { memory as coreMemory, audit as coreAudit } from '../core/index.js';
 import { forgetUserContext } from '../core/context/contextStore.js';
 import { registrarNoHistorico, neutralizarParaHistorico, apagarDoHistorico } from '../core/historico.js';
 import { continuidadeLigada, rotearContinuidade, descartarContinuidade } from '../core/continuidade.js';
+import { aprendizadoLigado, rotearAprendizado, descartarAprendizado } from '../core/memory/aprendizado.js';
+import { canalLigado, classificarPedidoDoCanal } from '../integrations/youtube/index.js';
 import { detectMemoryIntent, runMemoryIntent, hasForgetAllPending, clearForgetAllPending, detectSummaryRequest, takeSummaryQuota, pickMessagesToSummarize, detectGtaIntent, detectRadioIntent } from './chatIntents.js';
 import { runGtaIntent, buildGtaModelPrompt } from './gtaChat.js';
 import { buscarConhecimento, tirarCodigos } from '../utils/knowledgeBase.js';
@@ -22,7 +24,7 @@ import { stripThinking as stripThinkingCore, extractThinkingFallback, isSystemRe
 import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CEREBRO_UNAVAILABLE_TEXT, forgetVoiceInCerebro } from '../discord/turnoCerebro.js';
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
 import { comecarADigitar } from '../discord/digitando.js';
-import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU } from './audienciaVoz.js';
+import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
 import { getGateway, gatewayInChain } from '../gateway/index.js';
 import fs from 'fs';
 import { gravarJsonSeguro, lerJsonComCopia } from '../utils/jsonSeguro.js';
@@ -152,6 +154,7 @@ import {
     isErrorReply,
     isUnsafeForContext
 } from '../core/context/contextStore.js';
+import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 const geminiCooldowns = {};
 // A regra "toda resposta é FINAL" sem citar ferramenta (NEVER_PROMISE_RULE_NO_TOOLS) e o resto do texto do prompt de sistema moram em
 // core/ai/promptConversa.js (uma fonte só para o bot e o cérebro).
@@ -2716,7 +2719,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const ownText = authorOwnText({ searchPrompt: options.searchPrompt, prompt, thirdPartyPrompt: options.thirdPartyPrompt === true, isVoice: interaction?.isVoice === true });
         // `await`: com o cérebro separado a memória vem do cérebro pelo canal (no processo único o valor já vem pronto).
         // Turno do cérebro (etapa 5): quem monta o bloco de memória é o próprio cérebro, no chat.turn (aqui fica vazio de propósito).
-        const memoryBlock = (options.radioMode || options.thirdPartyPrompt === true || isRemoteTurn(currentContext())) ? '' : await buildMemoryBlock(coreCtx, options.searchPrompt || prompt);
+        let memoryBlock = (options.radioMode || options.thirdPartyPrompt === true || isRemoteTurn(currentContext())) ? '' : await buildMemoryBlock(coreCtx, options.searchPrompt || prompt);
+        // A ponte de conversa (YUI_PONTE_DE_CONVERSA, padrão off), processo único: as últimas trocas do Yui Desktop, marcadas como dado, só na DM do dono em texto. Com o cérebro
+        // separado o bloco é montado lá (src/cerebro/conversa.js). Só RAM; vai junto da memória (o provedor nunca é anônimo com ela).
+        if (!isRemoteTurn(currentContext()) && !guildId && !isVoice && ponteLigada() && ehConversaPrivadaDoDono({ ctx: coreCtx, call: { chatter: options.chatter === true, thirdParty: options.thirdPartyPrompt === true }, o: { radioMode: options.radioMode === true } })) {
+            try { const ponteBloco = blocoDaPonte('dm'); if (ponteBloco) memoryBlock = String(memoryBlock ?? '') + ponteBloco; } catch (_) { /* a ponte nunca derruba a resposta */ }
+        }
         const thoughtLeakRegex = /\{\s*"thought"\s*:/i;
         let lastAttemptTime = 0;
         let lastAttemptKey = '';
@@ -2773,8 +2781,20 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return;
             }
         }
+        // Aprendizado (YUI_APRENDIZADO, Fase 2): "corrige: meu X é Y" e "lembra que meu X é Y" do dono na DM, pela memória v2. As mesmas condições da continuidade.
+        if (aprendizadoLigado() && !guildId && !options.guildId && directToYui && !isVoice && interaction?.isVoice !== true && options.radioMode !== true && options.thirdPartyPrompt !== true && isOwnerId(userId)) {
+            const apr = await rotearAprendizado({
+                text: ownQuestion, ctx: coreCtx, interfaceId: 'dm', memory: coreMemory, enabled: isMemoryEnabled(),
+                semProposta: !ownQuestion || options.disableTools === true || Boolean(options.attachmentBlock) || (interaction?.attachments?.size ?? 0) > 0
+            });
+            if (apr.handled) {
+                if (apr.kind === 'pergunta') clearForgetAllPending(userId); // um "sim" depois não pode valer para duas confirmações
+                await unifiedReply(apr.text);
+                return;
+            }
+        }
         // Fala por voz não confirma nada, mas é "outra mensagem": descarta a proposta pendente da DM.
-        if (isVoice || interaction?.isVoice === true) descartarContinuidade(userId, 'dm');
+        if (isVoice || interaction?.isVoice === true) { descartarContinuidade(userId, 'dm'); descartarAprendizado(userId, 'dm'); }
         // "Apagar tudo" pendente: o que passa por aqui e não é confirmar nem desistir encerra a pendência, antes das portas que respondem e saem
         // (cobre a mensagem que chegou enquanto o pedido ainda estava na fila, e a fala por voz).
         if (hasForgetAllPending(userId) && detectMemoryIntent(ownQuestion, { direct: directToYui, voice: isVoice, pendingForgetAll: true }).kind === 'none') {
@@ -2860,6 +2880,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             } catch (_) {
                 logger.warn('[TAREFAS] falhou; segue o fluxo atual.');
             }
+        }
+        // Call de servidor (voz pública) + pedido de LEITURA de lembretes: a voz pública não tem ferramentas pessoais, então o modelo diria que "não há lembrete" (falso).
+        // Frase fixa por código, sem chamar o modelo e sem nada no histórico: ali todo mundo ouve, e a leitura fica para a DM.
+        if (isVoice && (options.guildId || guildId) && coreCtx.memoryScope !== 'personal' && ownQuestion && pedidoDeLeituraDeLembretes(ownQuestion)) {
+            await unifiedReply(FRASE_LEMBRETE_NA_CALL);
+            return;
         }
         // Porta L (listas pessoais): "anota na lista X: ...", "mostra a lista X", "tira o item 3...": o CÓDIGO executa no arquivo da própria pessoa; nada vai ao histórico nem ao contexto.
         if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
@@ -2951,7 +2977,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         }
         // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
         // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.
-        // Servidor: a letra nunca vai para o canal (vai na DM de quem pediu e o canal só avisa). "Toca a música X" e o rádio não passam por aqui (não têm a palavra "letra").
+        // Servidor: no próprio canal (padrão) ou, com YUI_LETRAS_SERVIDOR=dm, na DM de quem pediu (o canal só avisa). "Toca a música X" e o rádio não passam por aqui (não têm a palavra "letra").
         if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
             const letraRouted = await rotearLetraDoDiscord({
                 text: ownQuestion, guildId: options.guildId || guildId, author: interaction?.author ?? interaction?.user ?? null, ctx: coreCtx,
@@ -2982,7 +3008,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 const memRun = await runMemoryIntent(memIntent, {
                     userId, isDM: !guildId, enabled: isMemoryEnabled(), memoryCtx: coreCtx, memory: coreMemory, audit: coreAudit,
                     scopeLabel: coreCtx.memoryScope === 'personal' ? '🔒 memória pessoal (permanente)' : (coreMemory.isPermanent?.() ? '🕒 memória do servidor (permanente)' : `🕒 memória temporária (${coreMemory.retentionDays()} dias sem interação)`),
-                    wipeContext: async (uid) => { descartarContinuidade(uid); try { return (await forgetUserContext(uid)).turns; } catch (_) { return 0; } },
+                    wipeContext: async (uid) => { descartarContinuidade(uid); descartarAprendizado(uid); try { return (await forgetUserContext(uid)).turns; } catch (_) { return 0; } },
                     wipeHistory: apagarDoHistorico
                 });
                 if (memRun.handled) {
@@ -3021,7 +3047,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 }
             }
             const sumReq = detectSummaryRequest(ownQuestion, intentCtx);
-            if (sumReq.explicit && interaction?.channel?.messages?.fetch) {
+            // "me dá um resumo do meu canal" na conversa privada do dono é do canal do YouTube (o cérebro responde), não o resumo do chat
+            const doCanalDoDono = sumReq.explicit && canalLigado() && coreCtx.role === 'OWNER' && coreCtx.memoryScope === 'personal' && classificarPedidoDoCanal(ownQuestion) !== null;
+            if (sumReq.explicit && !doCanalDoDono && interaction?.channel?.messages?.fetch) {
                 const quota = takeSummaryQuota(userId, { isOwner: isOwnerId(userId) });
                 if (!quota.ok) {
                     await unifiedReply(`Calma, só faço um resumo por minuto. Tenta de novo em ${Math.ceil(quota.retryAfterMs / 1000)} s.`);
@@ -4766,6 +4794,12 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 // (a guarda final trocou a promessa pelo aviso: no histórico isso vale "erro da ia", nunca a fala do aviso)
                 addToHistory(channelId, 'assistant', delivery.ok ? historyCopy((guardReplaced || toolJsonReplaced) ? ERROR_MARKER : (researchHistoryLine ?? processedResponse), { parts: delivery.parts }) : 'erro da ia');
                 recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta });
+                // A ponte de conversa (processo único; com o cérebro separado quem grava é ele, no chat.commit): só a conversa comum entregue, em texto, na DM do dono.
+                if (delivery.ok && !isRemoteTurn(currentContext()) && !guildId && !isVoice && !toolRan && !webSearchUsed && genMeta?.usedSearch !== true && !guardReplaced && !toolJsonReplaced
+                    && !isErrorReply(processedResponse) && !isUnsafeForContext(processedResponse) && ponteLigada()
+                    && ehConversaPrivadaDoDono({ ctx: coreCtx, call: { chatter: options.chatter === true, thirdParty: options.thirdPartyPrompt === true }, o: { radioMode: options.radioMode === true } })) {
+                    try { registrarNaPonte({ origem: 'dm', pergunta: ownText, resposta: processedResponse }); } catch (_) { /* a ponte nunca derruba a entrega */ }
+                }
             }
             // Uma linha por entrega, só metadados (nunca o conteúdo).
             logger.info(formatDeliveryLog({

@@ -78,8 +78,31 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
 
 export function remember(ctx, item = {}) {
   if (!remote) return store.remember(ctx, item);
-  const { type = 'fact', content, tags = [], source = '', importance = 1 } = item;
-  return ask('memory.remember', { ctx: wireContext(ctx), type, content: String(content ?? ''), tags: [].concat(tags).map(String), source: String(source ?? ''), importance }, { effect: true });
+  const { type = 'fact', content, tags = [], source = '', importance = 1, origem, classe, assunto, pedidoExplicito, tipoV2 } = item;
+  // Fase 2: origem, classe, assunto, pedido explícito e tipo v2 vão pelo canal só quando existem (o cérebro valida de novo)
+  const marca = {
+    ...(origem ? { origem: String(origem) } : {}), ...(classe ? { classe: String(classe) } : {}), ...(assunto ? { assunto: String(assunto) } : {}),
+    ...(pedidoExplicito === true ? { pedidoExplicito: true } : {}), ...(tipoV2 ? { tipoV2: String(tipoV2) } : {}),
+  };
+  return ask('memory.remember', { ctx: wireContext(ctx), type, content: String(content ?? ''), tags: [].concat(tags).map(String), source: String(source ?? ''), importance, ...marca }, { effect: true });
+}
+
+/** Aprendizado pelo chat (Fase 2): grava com o assunto e trata o conflito. Ver store.aprender. */
+export function aprender(ctx, { texto, assunto, correcao = false, soComAnterior = false } = {}) {
+  if (!remote) return store.aprender(ctx, { texto, assunto, correcao, soComAnterior });
+  return ask('memory.aprender', { ctx: wireContext(ctx), texto: String(texto ?? ''), assunto: String(assunto ?? ''), correcao: correcao === true, soComAnterior: soComAnterior === true }, { effect: true });
+}
+
+/** O "sim"/"não" da pergunta do aprendizado. Ver store.resolverAprendizado. */
+export function resolverAprendizado(ctx, { manter, novoId, antigosIds } = {}) {
+  if (!remote) return store.resolverAprendizado(ctx, { manter, novoId, antigosIds });
+  return ask('memory.resolverAprendizado', { ctx: wireContext(ctx), manter: String(manter ?? ''), novoId: Number(novoId), antigosIds: [].concat(antigosIds ?? []).map(Number) }, { effect: true });
+}
+
+/** As regras do dono (Fase 2, bloco 3). Ver store.regras. */
+export function regras(ctx, { limit = 10, area = null } = {}) {
+  if (!remote) return store.regras(ctx, { limit, area });
+  return ask('memory.regras', { ctx: wireContext(ctx), limit, area: area ? String(area) : null });
 }
 
 export function forget(ctx, id) {

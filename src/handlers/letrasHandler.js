@@ -3,13 +3,14 @@
 //
 // Onde entrega:
 //  - DM (do dono ou de qualquer pessoa): a letra inteira, com o cabeçalho "Artista — Música (álbum)" e a fonte "Letra: LRCLIB" (o unifiedReply divide as respostas longas);
-//  - canal de SERVIDOR: a letra NUNCA vai para o canal. Vai na DM de quem pediu e o canal só lê "Te mandei a letra na DM."; DM fechada = o canal diz que não
-//    conseguiu mandar, sem publicar a letra. Instrumental, "não achei" e "fora do ar" não têm letra: respondem no próprio canal.
+//  - canal de SERVIDOR (YUI_LETRAS_SERVIDOR, 12/12/2026): `canal` (padrão, pedido do Braga) = a letra inteira no próprio canal, do mesmo jeito que na DM (o unifiedReply
+//    divide e não deixa @everyone, @here nem cargo); `dm` = o jeito de 30/11: a letra vai na DM de quem pediu e o canal só lê "Te mandei a letra na DM."; DM fechada = o canal
+//    diz que não conseguiu mandar, sem publicar a letra. Instrumental, "não achei" e "fora do ar" não têm letra: respondem no próprio canal.
 // Só pedido DIRETO à Yui, em texto (nada de voz, rádio, anexo, log de terceiros nem ferramentas desligadas). YUI_LETRAS=off desliga.
 // Seguimento: logo depois de um pedido de letra, "e a X?" e "Artista - Música" também valem (a conversa é a pessoa + o servidor, ou a DM).
 // A pergunta "qual artista?" e o link do Genius (quando o LRCLIB não tem a letra) também não são a letra: ficam no próprio canal; a resposta à pergunta
-// ("2", "New Order") traz a letra, que no servidor vai para a DM como qualquer outra.
-import { letrasLigado, resolverPedidoDeLetra, letraNoLugarDaMusica, auditarPedidoDeLetra, chaveDaConversa, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
+// ("2", "New Order") traz a letra, que no servidor segue o YUI_LETRAS_SERVIDOR como qualquer outra.
+import { letrasLigado, letrasNoServidor, resolverPedidoDeLetra, letraNoLugarDaMusica, auditarPedidoDeLetra, chaveDaConversa, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
 import { splitForDiscord, DEFAULT_PART_BUDGET } from '../discord/longReply.js';
 
 export const MAX_PARTES_NA_DM = 8;
@@ -59,8 +60,8 @@ async function entregar(resolver, entrada, deps) {
     const canal = emServidor ? 'servidor' : 'dm';
     let text = r.texto;
     let entrega = 'canal';
-    if (emServidor && r.tipo === 'letra') {
-      // servidor: a letra nunca é publicada no canal
+    if (emServidor && r.tipo === 'letra' && letrasNoServidor(env) === 'dm') {
+      // servidor com YUI_LETRAS_SERVIDOR=dm: a letra não é publicada no canal
       const enviar = deps.dm ?? ((t) => enviarNaDm(entrada.author, t));
       const ok = await enviar(r.texto);
       text = ok ? TEXTO_DM_ENVIADA : TEXTO_DM_FECHADA;

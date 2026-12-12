@@ -8,7 +8,8 @@ import { getDbWrapper } from '../../../database/db.js';
 import { MEMORY_SCOPES } from '../../permissions.js';
 import { audit } from '../../audit.js';
 import { criarAdaptadorSqlJs } from '../adaptadores/sqljs.js';
-import { memoriaV2Ligada, politicaDeGravacao, resolverConflito, ehCredencial, ORIGENS } from './politica.js';
+import { memoriaV2Ligada, politicaDeGravacao, ehCredencial, ORIGENS } from './politica.js';
+import { norm, curto, preencher, assuntoNormalizado, aplicarMarca } from './marcar.js';
 
 const DB = Object.freeze({ personal: 'memory-personal', public: 'memory-discord' });
 const LIMIAR_HIPOTESE = 3;
@@ -18,24 +19,6 @@ let adaptadorPadrao = null;
 const storeDe = (deps) => deps?.store ?? (adaptadorPadrao ??= criarAdaptadorSqlJs());
 const dbDe = (ctx) => getDbWrapper(ctx?.memoryScope === MEMORY_SCOPES.PERSONAL ? DB.personal : DB.public);
 const DESLIGADA = Object.freeze({ desligada: true });
-const curto = (t, n = 120) => String(t ?? '').slice(0, n);
-const norm = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-
-function preencher(db, id, campos) {
-  const chaves = Object.keys(campos);
-  db.prepare(`UPDATE memories SET ${chaves.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...chaves.map((c) => campos[c]), id);
-}
-
-/** Itens do mesmo assunto, ativos ou contestados, do mesmo usuário (fora o próprio). */
-function mesmoAssunto(db, ctx, assunto, exceto) {
-  if (!assunto) return [];
-  return db.prepare("SELECT * FROM memories WHERE user_id = ? AND assunto = ? AND id <> ? AND estado IN ('ativo','contestado') ORDER BY id DESC LIMIT 20")
-    .all(ctx.userId, assunto, exceto);
-}
-
-function registrarConflito(db, ctx, a, b, now) {
-  db.prepare('INSERT INTO memory_conflitos (user_id, memoria_a, memoria_b, detectado_em) VALUES (?, ?, ?, ?)').run(ctx.userId, a, b, now);
-}
 
 /**
  * Grava pela política (doc 04 §3) e trata conflito (doc 04 §4).
@@ -54,32 +37,11 @@ export function lembrarV2(ctx, item, { env = process.env, now = Date.now(), ...d
   }
   const store = storeDe(deps);
   const db = dbDe(ctx);
-  const assunto = item.assunto ? norm(item.assunto).slice(0, 80) : null;
+  const assunto = assuntoNormalizado(item.assunto);
   return store.transaction(ctx.memoryScope === MEMORY_SCOPES.PERSONAL ? 'personal' : 'public', () => {
-    const { id } = store.put(ctx, { type: p.type, content: String(item.texto).trim(), source: `v2:${item.origem}`, importance: p.confianca >= 1 ? 4 : 2 });
-    preencher(db, id, {
-      classe: p.classe, confianca: p.confianca, origem: item.origem, evidencia: item.evidencia ? curto(item.evidencia, 300) : null,
-      projeto: item.projeto ? curto(item.projeto, 80) : null, assunto, sensibilidade: p.sensibilidade, tipo_v2: p.tipoV2,
-      validado_em: item.origem === 'dono_disse' ? now : null, estado: 'ativo',
-    });
-    let conflito = null;
-    // Episódio (ferramenta/web) não contesta fato: fica só como registro.
-    if (!p.tipoV2 || p.tipoV2 === 'procedure') {
-      const novo = { id, type: p.type, classe: p.classe, origem: item.origem };
-      for (const antigo of mesmoAssunto(db, ctx, assunto, id)) {
-        if (norm(antigo.content) === norm(item.texto)) continue;
-        if (resolverConflito(antigo, novo) === 'substituir') {
-          preencher(db, antigo.id, { estado: 'arquivado' });
-          preencher(db, id, { substitui_id: antigo.id });
-          conflito = conflito ?? 'substituido';
-        } else {
-          preencher(db, antigo.id, { estado: 'contestado' });
-          preencher(db, id, { estado: 'contestado' });
-          registrarConflito(db, ctx, antigo.id, id, now);
-          conflito = 'contestado';
-        }
-      }
-    }
+    // semMarca: a marca (colunas e conflito) é aplicada aqui embaixo, uma vez só (o store.remember não repete)
+    const { id } = store.put(ctx, { type: p.type, content: String(item.texto).trim(), source: `v2:${item.origem}`, importance: p.confianca >= 1 ? 4 : 2, semMarca: true });
+    const conflito = aplicarMarca(db, { id, userId: ctx.userId, politica: p, origem: item.origem, texto: item.texto, type: p.type, assunto, projeto: item.projeto, evidencia: item.evidencia, now });
     audit('memory.v2.write', ctx, { classe: p.classe, origem: item.origem, ...(conflito ? { conflito } : {}) });
     return { gravado: true, id, conflito };
   });

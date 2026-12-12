@@ -20,7 +20,7 @@ import { parseWhen, describeWhen, describeRepeat } from '../../reminders/when.js
 import { cleanReminderText } from '../../reminders/store.js';
 import { instanteNoFuso } from '../fuso.js';
 import { portaoDoRecurso, fraseDoPortaoFechado } from '../../integrations/google/portao.js';
-import { escritaLigada, googleLigado, fusoDoGoogle } from '../../integrations/google/config.js';
+import { escritaLigada, alterarLigado, googleLigado, fusoDoGoogle } from '../../integrations/google/config.js';
 import { temEscopoDeEscrita } from '../../integrations/google/endpoints.js';
 import { executorDoGoogle, procurarTarefa, TEXTO_SEM_ESCOPO } from '../../integrations/google/escrita.js';
 import { googleDoProcesso } from '../../integrations/google/index.js';
@@ -74,7 +74,7 @@ export const FICAM_DE_FORA = Object.freeze([
   'commands.run', 'commands.list', 'projects.open', 'apps.open', 'files.search', 'system.info', // agem sobre um computador (no Desktop: só as do app)
   'download_audio', 'download_video', 'search_and_download_music', 'media.download', // downloads para o computador da Yui
   'ia_automod', 'moderation', 'join_voice_call', 'leave_voice_call', 'voice_tts', 'radio', // Discord: moderação, voz e música
-  'gmail', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.alterar', // sem caminho por conversa na DM
+  'gmail', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.alterar', 'google.tarefas.apagar', // sem caminho por conversa na DM
 ]);
 
 const falha = (m, extra = {}) => Object.assign(new Error(m), { expor: true, ...extra });
@@ -133,6 +133,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
   const aprovacoes = async () => (typeof deps.aprovacoes === 'function' ? deps.aprovacoes() : deps.aprovacoes ?? (await import('../orquestracao/desktopAprovacao.js')).aprovacoesDoDesktop());
 
   const fusoDoDono = () => fusoDoGoogle(env);
+  // Com YUI_GOOGLE_ALTERAR=ativo: mudar horário, cancelar evento e apagar tarefa não são ferramentas daqui; o dono pede direto e o sistema trata com confirmação.
+  const dicaAlterar = () => (alterarLigado(env) ? ' Mudar o horário de um evento, cancelar um evento e apagar uma tarefa NÃO são ferramentas daqui: o dono pede direto ("muda o evento X para 15h", "cancela o evento X", "apaga a tarefa X") e o sistema trata com confirmação.' : '');
   const formatarData = (d) => new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(), dateStyle: 'short', timeStyle: 'short' }).format(d);
   const autenticador = () => deps.google?.autenticador ?? (googleLigado(env) ? googleDoProcesso(env).autenticador : null);
 
@@ -273,7 +275,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     },
     // ── escritas no Google (a MESMA ação google.write da DM: SEMPRE com confirmação do dono pelo "sim CÓDIGO") ──
     {
-      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`,
+      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.${dicaAlterar()}`,
       props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 } }, required: ['titulo', 'inicio'],
       acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
@@ -308,7 +310,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.`,
+      id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.${dicaAlterar()}`,
       props: { titulo: { type: 'string', maxLength: 300 } }, required: ['titulo'],
       acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.concluir', escreve: true, riscoClasse: 4, verbo: 'CONCLUIR NO GOOGLE TAREFAS a tarefa',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),

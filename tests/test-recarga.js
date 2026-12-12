@@ -35,7 +35,8 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_IA_HORDE_MAX_TOKENS', 'YUI_IA_HORDE_TEMPERATURA', 'YUI_IA_HORDE_TIMEOUT_MS', 'YUI_IA_LMSTUDIO_MAX_TOKENS', 'YUI_IA_LMSTUDIO_TEMPERATURA', 'YUI_IA_LMSTUDIO_TIMEOUT_MS', 'YUI_IA_MOSTRAR_MODELO',
     'YUI_IA_MOSTRAR_MODELO_PENSANDO', 'YUI_IA_POLLINATIONS_MAX_TOKENS', 'YUI_IA_POLLINATIONS_TIMEOUT_MS', 'YUI_IA_RETENTATIVAS'];
   assert.deepEqual(vivas, [...['REDDIT_FETCH_MODE', 'YUI_ALERTS', 'YUI_AUTOMOD_AI_BAN', 'YUI_AVISOS_FILTRO', 'YUI_AVISOS_POR_DIA', 'YUI_CLIMA', 'YUI_CLIMA_CIDADE_PADRAO', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS',
-    'YUI_CONTEXT_TTL_HOURS', 'YUI_CONTINUIDADE', 'YUI_DL_MAX_CONCURRENT', 'YUI_DL_MAX_FILESIZE_MB', 'YUI_DL_MAX_MINUTES', 'YUI_DL_TIMEOUT_SECONDS', 'YUI_FASE_D', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_APP_PUBLICADO', 'YUI_GOOGLE', 'YUI_HISTORICO_COMPARTILHADO', 'YUI_HISTORICO_DIAS',
+    'YUI_CONTEXT_TTL_HOURS', 'YUI_CONTINUIDADE', 'YUI_DL_MAX_CONCURRENT', 'YUI_DL_MAX_FILESIZE_MB', 'YUI_DL_MAX_MINUTES', 'YUI_DL_TIMEOUT_SECONDS', 'YUI_FASE_D', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR', 'YUI_GOOGLE_APP_PUBLICADO', 'YUI_GOOGLE', 'YUI_HISTORICO_COMPARTILHADO', 'YUI_HISTORICO_DIAS', 'YUI_DESKTOP_AREAS_LIVRES',
+    // pasta segura do Yui Desktop (12/12/2026): YUI_DESKTOP_AREAS_LIVRES é lida a cada pedido do app (areasLivres em desktopAutorizar.js); conferida em tests/test-areas-livres.js
     // live dos amigos, etapa 1 (28/11/2026): YUI_LIVE_AMIGOS é lida a cada pedido pelo serviço (no cérebro ou no processo único); conferida em tests/test-live-amigos.js
     'YUI_IA_REFAZER_RECUSA', 'YUI_IMAGE_PER_HOUR', 'YUI_INTERPRETADOR', 'YUI_LISTS_ENABLED', 'YUI_LIVE_AMIGOS', 'YUI_LIVE_AMIGOS_LIVE',
     // entrada na live do dono (01/12/2026): YUI_LIVE_DONO_AUTO e YUI_LIVE_DONO_CANAL_ID são lidas a cada evento do avisador (process.env); conferidas em tests/test-live-dono-auto.js
@@ -43,7 +44,7 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     // entrega E (27/11/2026, item 3 v2): YUI_PLANOS_PAINEL é lida a cada pedido só pela API do painel (o bot nunca a lê); conferida em tests/test-painel-acoes.js
     'YUI_PLANOS_PAINEL',
     // Fase E (28/11/2026): os limites das tarefas persistentes são lidos a cada tique pelo orquestrador (cérebro); conferidos em tests/test-tarefas.js
-    'YUI_TAREFAS_COTA_IA_DIA', 'YUI_TAREFAS_CPU_MAX', 'YUI_TAREFAS_RAM_MIN_MB', 'YUI_TAREFAS_SIMULTANEAS',
+    'YUI_TAREFAS_COTA_IA_DIA', 'YUI_TAREFAS_CPU_MAX', 'YUI_TAREFAS_ENTREGA', 'YUI_TAREFAS_RAM_MIN_MB', 'YUI_TAREFAS_SIMULTANEAS',
     // entrega F (27/11/2026, item 11): YUI_APP_IMAGEM é lida a cada pedido só pela API (a pré-rota e a ferramenta de imagem do chat); conferida em tests/test-imagem-app.js
     'YUI_APP_IMAGEM',
     // entrega F parte 2 (27/11/2026, item 14): YUI_GOOGLE_REAUTORIZAR_PAINEL é lida a cada pedido só pela API (as rotas de reautorizar o Google); conferida em tests/test-painel-google.js
@@ -53,11 +54,15 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     // leitura do chat da live em fluxo (28/11/2026): YUI_YOUTUBE_LEITURA é lida a cada entrada na live, só pelo serviço da live (cérebro); conferida em tests/test-youtube-fluxo.js
     // Fase F (28/11/2026): YUI_MEMORIA_V2, YUI_AVISOS_AGRUPAR e YUI_AVISOS_RESUMO_MIN são lidas a cada uso; conferidas em tests/test-memoria-v2.js e tests/test-avisos-agrupar.js
     'YUI_MEMORIA_V2', 'YUI_AVISOS_AGRUPAR', 'YUI_AVISOS_RESUMO_MIN',
-    'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',
+    // ponte de conversa (Fase 2, bloco 4): YUI_PONTE_DE_CONVERSA é lida a cada uso (cérebro e processo único); conferida em tests/test-ponte-de-conversa.js
+    'YUI_PONTE_DE_CONVERSA',
+    'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_VOZ_REENTRAR', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',
     // letras (04/12/2026): GENIUS_ACCESS_TOKEN é lida a cada pedido de letra pelo src/core/letras/genius.js (bot e cérebro); conferida em tests/test-letras.js
-    'GENIUS_ACCESS_TOKEN'], ...IA,
+    'GENIUS_ACCESS_TOKEN',
+    // letras num canal de servidor (12/12/2026): YUI_LETRAS_SERVIDOR é lida a cada pedido de letra pela porta do Discord (bot); conferida em tests/test-letras.js
+    'YUI_LETRAS_SERVIDOR'], ...IA,
     'YUI_AUTOMOD_MODO_PADRAO', 'YUI_AUTOMOD_PADRAO', 'YUI_CANAL_APELACOES', 'YUI_MUSICA_MANTER_CARTAO', 'YUI_SALVAR_HISTORICO'].sort());
-  assert.ok(cfg.CATALOGO.filter((c) => c.chave.startsWith('YUI_VOZ_')).every((c) => c.reinicio));
+  assert.ok(cfg.CATALOGO.filter((c) => c.chave.startsWith('YUI_VOZ_') && c.chave !== 'YUI_VOZ_REENTRAR').every((c) => c.reinicio));
   for (const chave of ['YUI_CONTEXT_TTL_HOURS', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS']) assert.match(cfg.CATALOGO.find((c) => c.chave === chave).descricao, /apaga de vez/);
 });
 

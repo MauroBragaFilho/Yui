@@ -24,9 +24,9 @@ const scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf
 
 /** Suítes que rodam sem rede, sem Discord e sem Windows específico. Acrescente aqui ao criar uma nova. */
 export const SUITES = [
-  'test:core', 'test:core-api', 'test:core-agent', 'test:readonly', 'test:permgaps', 'test:panel', 'test:alerts', 'test:avisos', 'test:avisosfila', 'test:avisos-agrupar', 'test:memoria-v2', 'test:planos',
+  'test:core', 'test:core-api', 'test:core-agent', 'test:readonly', 'test:permgaps', 'test:panel', 'test:alerts', 'test:avisos', 'test:avisosfila', 'test:avisos-agrupar', 'test:memoria-v2', 'test:aprendizado', 'test:planos',
   'test:persona', 'test:mentions', 'test:search', 'test:gateway', 'test:config', 'test:memperm', 'test:memret', 'test:memorystore', 'test:audiencia', 'test:vozaudaux', 'test:vozaudcerebro', 'test:vozaudbot', 'test:histcomp', 'test:fase2', 'test:gatewaychecagem', 'test:hybrid',
-  'test:audit', 'test:backup', 'test:backupusuario', 'test:historico', 'test:wavc2pa', 'test:dmowner', 'test:chatintents', 'test:imageintent', 'test:library', 'test:letras',
+  'test:audit', 'test:backup', 'test:backupusuario', 'test:backupcofre', 'test:envparacofre', 'test:historico', 'test:wavc2pa', 'test:dmowner', 'test:chatintents', 'test:imageintent', 'test:library', 'test:letras',
   // Lacunas do painel, entrega F, item 11: a imagem no Chat do app (YUI_APP_IMAGEM, desligada): política, pré-rota dos dois lados, link curto, filtro, limite,
   // auditoria sem o pedido e a entrega bot -> cérebro pelo canal de verdade (gerador falso, sem rede).
   'test:imagemapp',
@@ -118,6 +118,8 @@ export const SUITES = [
   'test:laboratorioworkerseguranca',
   // Laboratório da Yui, testes NEGATIVOS permanentes (01/12, condição da Liz): o servidor recusa escape de caminho antes de enfileirar (nada em fila\pedidos), o worker não escreve fora da raiz, HMAC errado não executa, worker fora do ar não ativa caminho alternativo, somente leitura com classes 1-7 (commands.run e dev.write_apply_diff DENY, laboratório AUTO) e a instrução de não usar as ferramentas do computador. Pula com aviso sem o git do PC.
   'test:laboratorionegativos',
+  // Laboratório da Yui no PC de produção (12/12): o agendamento do ciclo nos dois modos (processo único e cérebro separado), a pré-rota "propostas/analisa o laboratório" no cérebro, a prioridade baixa e o prazo rígido do worker, e o texto dos scripts de ativação e de isolamento (simulação, conta de serviço, pastas e portas negadas). Dublês, nenhuma conta nem ACL de verdade.
+  'test:laboratorioneon',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo
@@ -199,6 +201,7 @@ export const SUITES = [
   'test:recusageral',
   'test:painelconfig',
   'test:recarga',
+  'test:areaslivres',
   'test:painelservidor',
   // Etapa 15 (Google, SOMENTE LEITURA, desligado, só com um Google FALSO em loopback): a unidade (os endereços só em um arquivo, o arquivo da autorização restrito e atômico, o
   // autenticador com o invalid_grant avisando uma vez, a Agenda e as Tarefas no fuso, os dados cercados, a pré-rota só do dono em conversa privada, o Gmail travado, o relatório
@@ -206,6 +209,7 @@ export const SUITES = [
   'test:google',
   'test:googlecontinuacao',
   'test:googleautorizar',
+  'test:meucanal',
   'test:googleescrita',
   // Etapa 17 (itens 6 e 7, só PREPARO, tudo desligado por chave e sem efeito): o contrato único canal <-> cérebro (pedido e resposta estritos, papel nunca vindo do pedido, tamanho e estilo por canal), o
   // adaptador de YouTube Live contra um servidor FALSO em loopback (estados, quando falar, cota, 200 caracteres, o chat nunca manda), as tarefas do Yui Dev (máquina de estados, branch isolada, push só da branch,
@@ -228,6 +232,8 @@ export const SUITES = [
   'test:interpretadortriagem',
   // O laço da DM do dono (YUI_LACO_DM, desligado por padrão; IA, Google e política dublês, lembretes em pasta temporária): sucesso conferido, recuperação na 2ª tentativa, falha persistente sem "feito" falso, bloqueio, aprovação
   'test:lacodm',
+  // A ponte de conversa entre a DM do dono e o Yui Desktop (YUI_PONTE_DE_CONVERSA, desligada por padrão; IA falsa, só RAM, nada em disco, sem rede): 3 trocas por lado, 2 horas, cortes, dado marcado, só o dono, esquecer tudo
+  'test:ponteconversa',
   'test:devtarefas',
   'test:sondahardware',
   // A rota privada com IA local (YUI_IA_LOCAL_PRIVADA, desligada por padrão): a chamada privada tenta o modelo local ANTES da cadeia e cai para ela na mesma chamada (computador fora,
@@ -302,7 +308,7 @@ export const SUITES = [
   'test:tts-engine', 'test:tts-output', 'test:tts-azure', 'test:tts-edge', 'test:tts-ia',
   // GTA Online, rádio, vídeo e mídia: leitores, notícias, tradução e o semanal do Reddit com a resposta gravada (RSS e navegador falsos). Sem rede.
   'test:vision', 'test:gtachat', 'test:gtabase', 'test:gtacars', 'test:ask-gtacars', 'test:conhecimento', 'test:letraconversa', 'test:veiculosconversa', 'test:radiochat', 'test:translate', 'test:newswirepick', 'test:social',
-  'test:weekly-reddit', 'test:voicerobust', 'test:youtubeengine', 'test:youtubelive', 'test:binaries-spotdl',
+  'test:weekly-reddit', 'test:voicerobust', 'test:vozreentrar', 'test:youtubeengine', 'test:youtubelive', 'test:binaries-spotdl',
   // Operação: ponte do BDS (BDS de mentira), backup para fora do PC, importação de memória, pendências da integração, reconexão do Discord e bootstrap limpo.
   'test:bdsproxy', 'test:backupoffsite', 'test:importarmemoria', 'test:pendencias', 'test:discordreconnect', 'test:cleanbootstrap',
   // Scripts do PowerShell (Windows): as decisões do supervisor, a troca atômica do painel e o atualizador no modo dois processos (código em pasta temporária, token falso).
