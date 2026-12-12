@@ -10,15 +10,15 @@ import { ajustesDoGrupo, ajustesDoNivel, buscarAjustes, escolherConfig, gruposDo
 const raiz = path.resolve(import.meta.dirname, '..');
 const ler = (rel) => fs.readFileSync(path.join(raiz, rel), 'utf8').replace(/\r\n/g, '\n');
 
-// O catálogo real do servidor (os 146 ajustes): a classificação tem que cobrir todos, hoje e quando alguém acrescentar um.
+// O catálogo real do servidor (os 147 ajustes): a classificação tem que cobrir todos, hoje e quando alguém acrescentar um.
 const { CATALOGO } = await import(pathToFileURL(path.resolve(raiz, '..', '..', 'src', 'core', 'painelConfig.js')).href);
 const itens = CATALOGO.map((i) => ({ chave: i.chave, rotulo: i.rotulo, grupo: i.grupo, tipo: i.tipo, descricao: i.descricao ?? '', secreto: i.tipo === 'segredo', confirmar: i.confirmar ?? undefined, padrao: i.padrao }));
 
-test('o catálogo tem 146 ajustes e cada um cai em exatamente um dos três níveis', () => {
-  assert.equal(itens.length, 146);
+test('o catálogo tem 147 ajustes e cada um cai em exatamente um dos três níveis', () => {
+  assert.equal(itens.length, 147);
   const porNivel = { 1: 0, 2: 0, 3: 0 };
   for (const i of itens) { const n = nivelDoAjuste(i); assert.ok([1, 2, 3].includes(n), i.chave); porNivel[n] += 1; }
-  assert.equal(porNivel[1] + porNivel[2] + porNivel[3], 146);
+  assert.equal(porNivel[1] + porNivel[2] + porNivel[3], 147);
   // cada nível tem conteúdo de verdade (nenhum fica vazio nem engole tudo)
   for (const n of [1, 2, 3]) assert.ok(porNivel[n] >= 20 && porNivel[n] <= 70, `nível ${n} com ${porNivel[n]}`);
   assert.deepEqual(NIVEIS.map((n) => n.rotulo), ['Do dia a dia', 'Avançado', 'Técnico']);
