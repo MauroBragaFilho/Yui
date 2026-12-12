@@ -24,7 +24,7 @@ const scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf
 
 /** Suítes que rodam sem rede, sem Discord e sem Windows específico. Acrescente aqui ao criar uma nova. */
 export const SUITES = [
-  'test:core', 'test:core-api', 'test:core-agent', 'test:readonly', 'test:permgaps', 'test:panel', 'test:alerts', 'test:avisos', 'test:avisosfila', 'test:avisos-integracao', 'test:avisos-agrupar', 'test:memoria-v2', 'test:aprendizado', 'test:planos',
+  'test:core', 'test:core-api', 'test:core-agent', 'test:readonly', 'test:permgaps', 'test:panel', 'test:alerts', 'test:avisos', 'test:avisosfila', 'test:avisos-agrupar', 'test:memoria-v2', 'test:aprendizado', 'test:planos',
   'test:persona', 'test:mentions', 'test:search', 'test:gateway', 'test:config', 'test:memperm', 'test:memret', 'test:memorystore', 'test:audiencia', 'test:vozaudaux', 'test:vozaudcerebro', 'test:vozaudbot', 'test:histcomp', 'test:fase2', 'test:gatewaychecagem', 'test:hybrid',
   'test:audit', 'test:backup', 'test:backupusuario', 'test:backupcofre', 'test:envparacofre', 'test:historico', 'test:wavc2pa', 'test:dmowner', 'test:chatintents', 'test:imageintent', 'test:library', 'test:letras',
   // Lacunas do painel, entrega F, item 11: a imagem no Chat do app (YUI_APP_IMAGEM, desligada): política, pré-rota dos dois lados, link curto, filtro, limite,
@@ -177,6 +177,8 @@ export const SUITES = [
   'test:tarefas',
   // Integração das tarefas persistentes com o filtro de avisos de verdade (ciclo completo, silêncio, teto, impedimento, reinício, troca de modo, canal falho). Pasta temporária, dublês, sem rede.
   'test:tarefas-integracao',
+  // Integração do filtro de avisos de verdade com o agrupador (regras por classe à noite, os dois juntos às 07:00). Pasta temporária, sem rede.
+  'test:avisos-integracao',
   // Saneamento: as frases reais que falhavam (resposta cortada, datas, "adia para 15h", "das 14 às 16", "minhas tarefas", objetivos só anotados, senha na memória). Sem rede.
   'test:saneamento',
   // Resposta cortada pelo limite de tokens: a Yui pede a continuação e emenda, ou avisa (Gateway de verdade com provedor falso; sem rede, sem IA).
