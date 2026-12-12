@@ -5,7 +5,7 @@
 //
 // Regras (parecer da Liz para o painel):
 //  - LISTA FECHADA: só os nomes do CATALOGO podem ser gravados. O token do Discord, a senha e a sessão do painel, o dono, as políticas de segurança, a rota privada, o Gmail, a retenção da
-//    memória, os caminhos de arquivo e os comandos NÃO estão aqui de propósito (continuam só no .env/na decisão do dono).
+//    memória, os caminhos de arquivo (menos a pasta segura do Yui Desktop, validada) e os comandos NÃO estão aqui de propósito (continuam só no .env/na decisão do dono).
 //  - SEGREDO só ENTRA: nenhuma resposta devolve o valor, só "definido" e, quando veio do painel, os 4 últimos caracteres. Nem o log, nem a auditoria, nem o erro levam o valor.
 //  - Escrita atômica com permissão restrita e cópia de segurança do arquivo anterior (`.bak`, também restrita); YUI_PAINEL_CONFIG_EDIT=false trava toda edição.
 //  - CRIPTOGRAFIA EM REPOUSO (parecer da Liz, 25/11): com YUI_PAINEL_CONFIG_DPAPI=true (Windows) o arquivo e o `.bak` são gravados protegidos pela DPAPI (escopo do USUÁRIO que roda a Yui; a conta SISTEMA no
@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { conferirAreas, mensagemDeRecusa } from './orquestracao/areasLivres.js';
 
 export class PainelConfigError extends Error {
   constructor(status, message) {
@@ -104,6 +105,9 @@ export const CATALOGO = Object.freeze([
   // Fase 4 (28/11/2026): escrita na Agenda e nas Tarefas do Google (o Gmail nunca). Lida a cada uso; desligada, nada muda.
   opcao({ chave: 'YUI_GOOGLE_APP_PUBLICADO', rotulo: 'Google: projeto publicado', grupo: 'Geral', descricao: '"Testando" (padrão): o Google faz a autorização vencer 7 dias depois, e o painel avisa antes. "Publicado": o projeto do Google já saiu do modo Testando, a autorização não vence em 7 dias e o painel para de mostrar esse prazo e esse aviso.', reinicio: false, opcoes: ['false', 'true'], padrao: 'false' }),
   opcao({ chave: 'YUI_GOOGLE_ESCRITA', confirmar: ['ativo'], rotulo: 'Google: escrever na Agenda e nas Tarefas', grupo: 'Geral', descricao: '"Desligada" (padrão): a Yui só lê o Google, como sempre. "Ativa": pedidos como "coloca na agenda amanhã às 18h ..." ou "adiciona uma tarefa no Google ..." viram uma proposta que mostra o evento ou a tarefa final e só é feita depois do seu "sim" (vale 10 minutos, uma vez; mudou algo, nova confirmação); depois de criar, a Yui relê no Google e só então diz "feito" com o link. Exige reconectar a conta pelo painel (Reautorizar o Google), que passa a pedir a permissão de escrita só da Agenda e das Tarefas; o Gmail nunca. Sem essa permissão, "coloca na agenda" continua criando os lembretes da Yui.', reinicio: false, opcoes: ['off', 'ativo'], padrao: 'off' }),
+  // Pasta segura do Yui Desktop (12/12/2026; a ÚNICA exceção de caminho, aprovada pela Asuna): lida a cada pedido do app, por isso vale na hora. A regra (areasLivres.js) recusa raiz, pasta pessoal,
+  // AppData, sistema, a pasta da Yui, o fork e rede, e confere o caminho REAL (atalho/junção). Pasta que não existe neste PC é aceita (o dono usa dois). O valor salvo já vai normalizado.
+  texto({ chave: 'YUI_DESKTOP_AREAS_LIVRES', rotulo: 'Pasta segura do Yui Desktop', grupo: 'Geral', descricao: 'Pastas (separadas por ponto e vírgula, ex.: D:/Projetos) onde o agente do Yui Desktop lê, escreve, roda comandos e faz commit sem perguntar. Apagar um projeto inteiro, a .git ou um push forçado continuam pedindo OK. Não vale: raiz do disco, pasta pessoal, AppData, sistema, pasta da Yui e rede. Vazio volta ao valor do .env.', reinicio: false, max: 1000, padrao: '', normalizar: (v) => conferirAreas(v).aceitas.join(';'), validar: (v) => { const r = conferirAreas(v); if (!r.ok) throw new PainelConfigError(400, `Pasta segura do Yui Desktop: não aceitei ${mensagemDeRecusa(r.recusadas)}.`); } }),
   // Voz na call e privacidade (na dúvida, deixe desligado)
   bool({ chave: 'YUI_VOZ_UNIFICADA', confirmar: ['true'], rotulo: 'Voz unificada (memória pessoal na call)', grupo: 'Privacidade', descricao: 'ATENÇÃO, PRIVACIDADE: com você sozinho na call, a Yui usa na voz a sua memória pessoal e a persona, e fala isso em voz alta. Quem estiver perto do alto-falante ouve.', reinicio: true, padrao: 'false' }),
   bool({ chave: 'YUI_VOZ_GOOGLE', confirmar: ['true'], rotulo: 'Agenda do Google por voz', grupo: 'Privacidade', descricao: 'ATENÇÃO, PRIVACIDADE: com você sozinho na call, a Yui pode falar os compromissos da sua agenda em voz alta. Só vale com a voz unificada e o Google ligados.', reinicio: true, padrao: 'false' }),
@@ -373,8 +377,8 @@ export function validarValor(item, bruto) {
       if (CONTROLE_RE.test(s)) throw new PainelConfigError(400, `${item.rotulo}: o texto não pode ter quebra de linha nem caractere de controle.`);
       if (t.length > (item.max ?? 200)) throw new PainelConfigError(400, `${item.rotulo}: no máximo ${item.max ?? 200} caracteres.`);
       if (item.formato && t && !item.formato.test(t)) throw new PainelConfigError(400, `${item.rotulo}: formato inválido.`);
-      if (item.validar && t) { try { item.validar(t); } catch { throw new PainelConfigError(400, `${item.rotulo}: valor inválido.`); } }
-      return t;
+      if (item.validar && t) { try { item.validar(t); } catch (e) { if (e instanceof PainelConfigError) throw e; throw new PainelConfigError(400, `${item.rotulo}: valor inválido.`); } }
+      return item.normalizar && t ? item.normalizar(t) : t;
     }
   }
 }
@@ -546,6 +550,14 @@ export function descreverItem(chave, env = process.env) {
   } catch {
     return { chave: c.chave, rotulo: c.rotulo, tipo: c.tipo, reinicio: c.reinicio, origem: 'padrao', edicaoLigada: false, valor: c.secreto ? null : (c.padrao ?? ''), problema: 'cofre-ilegivel' };
   }
+}
+
+/** O valor de uma chave ANTES de o cofre mexer nele (o do .env ou do ambiente), ou '' se não havia. Não serve para segredo. */
+export function valorOriginal(chave, env = process.env) {
+  const c = POR_CHAVE.get(String(chave));
+  if (!c || c.secreto) return '';
+  const v = originais.has(c.chave) ? originais.get(c.chave) : env[c.chave];
+  return v === undefined ? '' : String(v);
 }
 
 /** Só para teste: esquece o que o módulo lembra do ambiente. */

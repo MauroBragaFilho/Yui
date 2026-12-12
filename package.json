@@ -127,6 +127,7 @@
     "test:recusageral": "node tests/test-recusa-generica.js",
     "test:painelconfig": "node tests/test-painel-config.js",
     "test:recarga": "node tests/test-recarga.js",
+    "test:areaslivres": "node tests/test-areas-livres.js",
     "test:painelservidor": "node tests/test-painel-servidor.js",
     "test:google": "node tests/test-google-unidade.js",
     "test:googlecontinuacao": "node tests/test-google-continuacao.js",

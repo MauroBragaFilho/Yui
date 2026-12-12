@@ -455,6 +455,7 @@ export function createApiServer({
 
     // Configuração e chaves pelo painel (só o dono): lista fechada de ajustes; o segredo só entra, nunca sai.
     if (m === 'GET' && p === '/v1/admin/config') return admin.config(ctx);
+    if (m === 'GET' && p === '/v1/admin/desktop/areas-livres') return admin.desktopAreasLivres(ctx);
     if ((r = p.match(/^\/v1\/admin\/config\/([A-Z0-9_]{3,80})$/)) && m === 'PUT') {
       const body = await readJson(req);
       return admin.configSet(ctx, r[1], body.valor, body.confirm, body.versao);

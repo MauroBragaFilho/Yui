@@ -8,7 +8,8 @@ import { listTools } from '../agent/tools.js';
 import { checkToolAccess, isOwnerId, isReadOnlyMode, ROLES } from '../permissions.js';
 import { isMemoryEnabled } from '../discordAdapter.js';
 import { audit, auditFilePath } from '../audit.js';
-import { descrever as descreverConfig, definir as definirConfig, remover as removerConfig, exigeConfirmacao, PainelConfigError } from '../painelConfig.js';
+import { conferirAreas } from '../orquestracao/areasLivres.js';
+import { descrever as descreverConfig, descreverItem as descreverItemConfig, valorOriginal as valorOriginalConfig, definir as definirConfig, remover as removerConfig, exigeConfirmacao, PainelConfigError } from '../painelConfig.js';
 import { interactionSeries } from '../interactionStats.js';
 import { parseWhen, describeWhen, describeRepeat } from '../../reminders/when.js';
 import { ReminderError } from '../../reminders/store.js';
@@ -1457,6 +1458,16 @@ export function createAdmin({
     async config(ctx) {
       requireOwner(ctx);
       return descreverConfig();
+    },
+    // Pasta segura do Yui Desktop (só o dono): o que vale agora, o que não existe neste PC e o padrão do .env. Só lê; gravar e voltar ao padrão passam por PUT/DELETE /v1/admin/config/YUI_DESKTOP_AREAS_LIVRES.
+    // Aqui entraria, no futuro, a confirmação por DM ("sim CÓDIGO") antes de ampliar a lista (hoje não há, decisão do dono).
+    async desktopAreasLivres(ctx) {
+      requireOwner(ctx);
+      const chave = 'YUI_DESKTOP_AREAS_LIVRES';
+      const atual = conferirAreas(process.env[chave]);
+      const padrao = conferirAreas(valorOriginalConfig(chave)).aceitas;
+      const item = descreverItemConfig(chave);
+      return { areas: atual.aceitas, inexistentes: atual.inexistentes, recusadas: atual.recusadas, padrao, origem: item?.origem ?? 'padrao', versao: item?.versao ?? 0, edicaoLigada: item?.edicaoLigada ?? false };
     },
     // `versao`: a que a tela viu (correção C5 do parecer da Liz). Se o Discord ou outra aba gravou no meio, o cofre recusa com 409 e nada é sobrescrito.
     async configSet(ctx, chave, valor, confirm, versao) {
