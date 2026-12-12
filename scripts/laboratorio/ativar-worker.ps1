@@ -350,26 +350,93 @@ function Nova-SenhaAleatoria {
   return ([Convert]::ToBase64String($b) + 'aA1-')   # 68 caracteres; o sufixo garante a regra de complexidade do Windows
 }
 # Direitos de usuário da conta: "logon como lote" (a tarefa precisa) e NEGA o logon interativo, pela rede e pelo Remote Desktop.
-# Só essas quatro linhas são aplicadas pelo secedit; os outros direitos não mudam. Um retrato dos direitos de antes fica em worker\.
+# Pela API do LSA (LsaAddAccountRights): só ACRESCENTA o direito a ESTA conta, sem regravar a lista de quem já o tem. O secedit
+# regravava a linha inteira do direito e, no Neon (12/12/2026, Windows 11), recusou o SeDenyInteractiveLogonRight com código 1
+# (o SeBatchLogonRight tinha entrado). Um retrato dos direitos de antes (secedit /export, só leitura) continua em worker\.
+$codigoDireitos = @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class YuiLabDireitos {
+  [StructLayout(LayoutKind.Sequential)]
+  struct LSA_UNICODE_STRING { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct LSA_OBJECT_ATTRIBUTES { public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+  [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr systemName, ref LSA_OBJECT_ATTRIBUTES attributes, uint access, out IntPtr policy);
+  [DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, LSA_UNICODE_STRING[] rights, uint count);
+  [DllImport("advapi32.dll")] static extern uint LsaEnumerateAccountRights(IntPtr policy, byte[] sid, out IntPtr rights, out uint count);
+  [DllImport("advapi32.dll")] static extern uint LsaFreeMemory(IntPtr buffer);
+  [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+  [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+  const uint POLICY_VIEW_LOCAL_INFORMATION = 0x1;
+  const uint POLICY_CREATE_ACCOUNT = 0x10;
+  const uint POLICY_LOOKUP_NAMES = 0x800;
+  const uint STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034;
+
+  static IntPtr Abrir(uint acesso) {
+    LSA_OBJECT_ATTRIBUTES a = new LSA_OBJECT_ATTRIBUTES();
+    a.Length = Marshal.SizeOf(typeof(LSA_OBJECT_ATTRIBUTES));
+    IntPtr p;
+    uint st = LsaOpenPolicy(IntPtr.Zero, ref a, acesso, out p);
+    if (st != 0) throw new Win32Exception(LsaNtStatusToWinError(st));
+    return p;
+  }
+  static byte[] Binario(string sid) {
+    SecurityIdentifier s = new SecurityIdentifier(sid);
+    byte[] b = new byte[s.BinaryLength];
+    s.GetBinaryForm(b, 0);
+    return b;
+  }
+  public static string[] Listar(string sid) {
+    IntPtr p = Abrir(POLICY_LOOKUP_NAMES | POLICY_VIEW_LOCAL_INFORMATION);
+    try {
+      IntPtr lista; uint n;
+      uint st = LsaEnumerateAccountRights(p, Binario(sid), out lista, out n);
+      if (st == STATUS_OBJECT_NAME_NOT_FOUND) return new string[0];
+      if (st != 0) throw new Win32Exception(LsaNtStatusToWinError(st));
+      try {
+        string[] r = new string[n];
+        int tam = Marshal.SizeOf(typeof(LSA_UNICODE_STRING));
+        for (int i = 0; i < n; i++) {
+          LSA_UNICODE_STRING u = (LSA_UNICODE_STRING)Marshal.PtrToStructure(new IntPtr(lista.ToInt64() + i * tam), typeof(LSA_UNICODE_STRING));
+          r[i] = Marshal.PtrToStringUni(u.Buffer, u.Length / 2);
+        }
+        return r;
+      } finally { LsaFreeMemory(lista); }
+    } finally { LsaClose(p); }
+  }
+  public static void Acrescentar(string sid, string direito) {
+    IntPtr p = Abrir(POLICY_LOOKUP_NAMES | POLICY_CREATE_ACCOUNT);
+    LSA_UNICODE_STRING u = new LSA_UNICODE_STRING();
+    u.Buffer = Marshal.StringToHGlobalUni(direito);
+    u.Length = (ushort)(direito.Length * 2);
+    u.MaximumLength = (ushort)(u.Length + 2);
+    try {
+      uint st = LsaAddAccountRights(p, Binario(sid), new LSA_UNICODE_STRING[] { u }, 1);
+      if (st != 0) throw new Win32Exception(LsaNtStatusToWinError(st));
+    } finally {
+      Marshal.FreeHGlobal(u.Buffer);
+      LsaClose(p);
+    }
+  }
+}
+'@
+$direitosDaConta = @('SeBatchLogonRight', 'SeDenyInteractiveLogonRight', 'SeDenyNetworkLogonRight', 'SeDenyRemoteInteractiveLogonRight')
 function Set-DireitosDaConta([string]$sid) {
   $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
   $antes = Join-Path $pastaWorker ('direitos-antes-' + $ts + '.inf')
-  secedit /export /cfg $antes /areas USER_RIGHTS | Out-Null
+  secedit /export /cfg $antes /areas USER_RIGHTS | Out-Null   # só o retrato de antes (leitura)
   if ($LASTEXITCODE -ne 0) { throw 'secedit /export falhou' }
-  $linhas = Get-Content -LiteralPath $antes
-  # UM direito por chamada do secedit: com os quatro juntos ele devolveu código 1 no notebook (01/12/2026); um a um, todos aplicaram
-  foreach ($direito in 'SeBatchLogonRight', 'SeDenyInteractiveLogonRight', 'SeDenyNetworkLogonRight', 'SeDenyRemoteInteractiveLogonRight') {
-    $atual = $linhas | Where-Object { $_ -like ($direito + ' *') -or $_ -like ($direito + '=*') } | Select-Object -First 1
-    $valores = if ($atual) { @((($atual -split '=', 2)[1]).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } else { @() }
-    if ($valores | Where-Object { $_ -eq ('*' + $sid) -or $_ -eq $Conta -or $_ -like ('*\' + $Conta) }) { continue }   # já tem
-    $valores += ('*' + $sid)
-    $inf = Join-Path $env:TEMP ('yuilab-direito-' + $ts + '-' + $direito + '.inf'); $db = Join-Path $env:TEMP ('yuilab-direito-' + $ts + '-' + $direito + '.sdb')
-    @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]', ($direito + ' = ' + ($valores -join ','))) | Set-Content -LiteralPath $inf -Encoding Unicode
-    secedit /configure /db $db /cfg $inf /areas USER_RIGHTS /quiet | Out-Null
-    $codigo = $LASTEXITCODE
-    Remove-Item -LiteralPath $inf, $db -Force -ErrorAction SilentlyContinue
-    if ($codigo -ne 0) { throw ('secedit /configure falhou em {0} (código {1})' -f $direito, $codigo) }
+  if (-not ('YuiLabDireitos' -as [type])) { Add-Type -TypeDefinition $codigoDireitos }
+  $tem = @([YuiLabDireitos]::Listar($sid))
+  foreach ($direito in $direitosDaConta) {
+    if ($tem -contains $direito) { continue }   # já tem (rodar de novo não muda nada)
+    [YuiLabDireitos]::Acrescentar($sid, $direito)
   }
+  $agora = @([YuiLabDireitos]::Listar($sid))
+  $faltam = @($direitosDaConta | Where-Object { $agora -notcontains $_ })
+  if ($faltam.Count) { throw ('direitos que não entraram na conta: ' + ($faltam -join ', ')) }
   Detalhe ('direitos da conta: logon como lote; interativo, rede e Remote Desktop negados (retrato de antes: ' + $antes + ')')
 }
 Passo ('Tarefa agendada {0}: senha guardada pelo Agendador, nível Limitado, reinício automático, começa com o Windows' -f $nomeDaTarefa) {

@@ -191,7 +191,7 @@ O dano possível fica limitado ao que a `YuiLab` alcança: as cópias em `C:\Yui
 2. **S4U recusado.** O `ativar-worker.ps1` encontrou o **Windows 10 Home**, que recusa registrar tarefa S4U para conta comum: 0x80070005, inclusive rodando como SISTEMA e pela API COM, com a `YuiLab` e com a `bds`. Decisão do Braga: a tarefa roda com **senha guardada**.
    - A senha é aleatória, de 68 caracteres, gerada no notebook e posta na conta.
    - Ela é entregue direto ao Agendador, que a guarda no cofre do Windows, e nunca é impressa nem gravada em arquivo.
-   - A conta só tem "logon como lote": logon interativo, pela rede e Remote Desktop são negados. Os direitos são aplicados um por um pelo `secedit`, porque os quatro juntos falharam com código 1.
+   - A conta só tem "logon como lote": logon interativo, pela rede e Remote Desktop são negados. Os direitos entram pela API do LSA (`LsaAddAccountRights`), que só acrescenta o direito à conta YuiLab sem regravar a lista de quem já o tem; o script confere no fim que os quatro entraram. O `secedit` usado antes recusou o `SeDenyInteractiveLogonRight` no Neon em 12/12/2026 (código 1).
 3. **Dois defeitos do script**, achados na execução e corrigidos com teste:
    - a descrição da conta passava de 48 caracteres;
    - a lista de arquivos copiados não tinha `modo.js` nem `workerConfig.js`, e o worker não subiria.
