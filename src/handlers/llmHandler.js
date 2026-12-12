@@ -2952,7 +2952,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         }
         // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
         // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.
-        // Servidor: a letra nunca vai para o canal (vai na DM de quem pediu e o canal só avisa). "Toca a música X" e o rádio não passam por aqui (não têm a palavra "letra").
+        // Servidor: no próprio canal (padrão) ou, com YUI_LETRAS_SERVIDOR=dm, na DM de quem pediu (o canal só avisa). "Toca a música X" e o rádio não passam por aqui (não têm a palavra "letra").
         if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion) {
             const letraRouted = await rotearLetraDoDiscord({
                 text: ownQuestion, guildId: options.guildId || guildId, author: interaction?.author ?? interaction?.user ?? null, ctx: coreCtx,

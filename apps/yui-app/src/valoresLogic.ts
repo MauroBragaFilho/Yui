@@ -31,6 +31,7 @@ export const ROTULOS_DE_VALORES: Readonly<Record<string, Readonly<Record<string,
   YUI_AUTOMOD_MODO_PADRAO: ROTULOS_DO_AUTOMOD,
   YUI_PESQUISA_POR_INTENCAO: { off: 'Nunca', servidor: 'Só nos servidores', dono: 'Nos servidores e na sua DM' },
   YUI_LETRAS: { ativo: 'Ativo', off: 'Desligado' },
+  YUI_LETRAS_SERVIDOR: { canal: 'No canal', dm: 'Na DM de quem pediu' },
 });
 
 /** Como um valor de um ajuste aparece: a tradução, se houver; senão o próprio valor. */

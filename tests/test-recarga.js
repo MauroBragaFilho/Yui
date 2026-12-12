@@ -55,7 +55,9 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_MEMORIA_V2', 'YUI_AVISOS_AGRUPAR', 'YUI_AVISOS_RESUMO_MIN',
     'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',
     // letras (04/12/2026): GENIUS_ACCESS_TOKEN é lida a cada pedido de letra pelo src/core/letras/genius.js (bot e cérebro); conferida em tests/test-letras.js
-    'GENIUS_ACCESS_TOKEN'], ...IA,
+    'GENIUS_ACCESS_TOKEN',
+    // letras num canal de servidor (12/12/2026): YUI_LETRAS_SERVIDOR é lida a cada pedido de letra pela porta do Discord (bot); conferida em tests/test-letras.js
+    'YUI_LETRAS_SERVIDOR'], ...IA,
     'YUI_AUTOMOD_MODO_PADRAO', 'YUI_AUTOMOD_PADRAO', 'YUI_CANAL_APELACOES', 'YUI_MUSICA_MANTER_CARTAO', 'YUI_SALVAR_HISTORICO'].sort());
   assert.ok(cfg.CATALOGO.filter((c) => c.chave.startsWith('YUI_VOZ_')).every((c) => c.reinicio));
   for (const chave of ['YUI_CONTEXT_TTL_HOURS', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS']) assert.match(cfg.CATALOGO.find((c) => c.chave === chave).descricao, /apaga de vez/);

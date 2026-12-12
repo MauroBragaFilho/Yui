@@ -78,6 +78,8 @@ const NEW_VARS = [
   ['YUI_APP_IMAGEM', 'false'],
   // as letras de música por conversa (LRCLIB; ligadas por padrão)
   ['YUI_LETRAS', 'ativo'],
+  // onde vai a letra pedida num canal de servidor (12/12/2026; padrão no próprio canal)
+  ['YUI_LETRAS_SERVIDOR', 'canal'],
   // reautorizar o Google pelo painel (lacunas do painel, item 14; desligada por padrão)
   ['YUI_GOOGLE_REAUTORIZAR_PAINEL', 'false'],
   // as conversas por conversa do Yui Desktop e do celular (30/11)
