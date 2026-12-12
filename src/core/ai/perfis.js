@@ -53,7 +53,7 @@ const ID_DE_PROVEDOR_DO_PERFIL_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 /** Os esforços de raciocínio aceitos no campo opcional `raciocinio` (vai como `reasoning_effort` na Groq). */
 export const ESFORCOS_DE_RACIOCINIO = Object.freeze(['low', 'medium', 'high']);
 /** Provedores para os quais `retencaoZero: true` nunca é aceito (a Yui não consegue confirmar a retenção zero deles). */
-export const PROVEDORES_SEM_RETENCAO_ZERO = Object.freeze(['gemini', 'omniroute']);
+export const PROVEDORES_SEM_RETENCAO_ZERO = Object.freeze(['gemini', 'omniroute', 'nvidia']);
 /** O máximo de itens na `reserva` do perfil `interpretar`. */
 export const RESERVA_MAX = 2;
 const CHAVES_DO_ITEM_DA_RESERVA = new Set(['provedor', 'modelo', 'maxTokens', 'temperatura', 'raciocinio', 'retencaoZero', 'recebePessoal']);
@@ -364,7 +364,7 @@ export function resolverProvedorDoPerfil(perfil, env = process.env) {
   return {
     ok: true,
     provedor: {
-      id: p.id, endpoint: p.endpoint, chave: p.noAuth ? null : (p.keys?.[0] ?? null), anonimo: Boolean(p.anonymous),
+      id: p.id, endpoint: p.endpoint, chave: p.noAuth ? null : (p.keys?.[0] ?? null), anonimo: Boolean(p.anonymous) || p.semPrivado === true, // "anonimo" aqui = não recebe conteúdo privado (também a NVIDIA)
       maxTokens: Number.isInteger(p.maxTokens) ? p.maxTokens : null,
     },
   };

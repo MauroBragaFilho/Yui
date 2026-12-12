@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 // Isola do .env real: nenhuma chave verdadeira pode influenciar este teste.
 for (const k of ['GROQ_API_KEY', 'GROQ_API_KEYS', 'GEMINI_API_KEY', 'GEMINI_API_KEYS', 'HF_TOKEN', 'OPENROUTER_API_KEY', 'CLOUDFLARE_API_TOKEN',
-  'CLOUDFLARE_ACCOUNT_ID', 'TOGETHER_API_KEY', 'YUI_GATEWAY_DISABLE', 'YUI_GATEWAY_PRIORITY', 'YUI_GATEWAY_CUSTOM', 'YUI_GATEWAY_COMBOS', 'YUI_GATEWAY_IN_CHAIN',
+  'CLOUDFLARE_ACCOUNT_ID', 'TOGETHER_API_KEY', 'NVIDIA_API_KEY', 'NVIDIA_API_KEYS', 'NVIDIA_API_URL', 'NVIDIA_MODEL', 'YUI_GATEWAY_DISABLE', 'YUI_GATEWAY_PRIORITY', 'YUI_GATEWAY_CUSTOM', 'YUI_GATEWAY_COMBOS', 'YUI_GATEWAY_IN_CHAIN',
   'YUI_GATEWAY_ENABLED', 'YUI_GATEWAY_KEYS', 'AI_MODEL', 'AI_BACKEND', 'AI_BASE_URL']) process.env[k] = '';
 
 const { loadProviders, loadCombos, loadCustomProviders, splitKeys } = await import('../src/gateway/providers.js');
@@ -101,6 +101,27 @@ await test('só provedores com chave válida entram; o anônimo grátis entra se
   const { providers } = loadProviders({ GROQ_API_KEY: 'gsk_abcdefghijklmnop', TOGETHER_API_KEY: 'curta' });
   assert.deepEqual(providers.map((p) => p.id), ['groq', 'pollinations']);
   assert.equal(providers.find((p) => p.id === 'pollinations').anonymous, true);
+});
+await test('NVIDIA: ausente sem chave; com chave entra com endpoint, modelos e prioridade depois dos demais, marcada semPrivado', () => {
+  const semChave = { GROQ_API_KEY: 'gsk_abcdefghijklmnop', GEMINI_API_KEY: 'AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1', HF_TOKEN: 'hf_abcdefghijklmnop', OPENROUTER_API_KEY: 'or-abcdefghijklmnop', TOGETHER_API_KEY: 'tg-abcdefghijklmnop' };
+  const antes = loadProviders(semChave).providers;
+  assert.ok(!antes.some((p) => p.id === 'nvidia'), 'sem NVIDIA_API_KEY o provedor não existe');
+  assert.ok(!loadProviders({ ...semChave, NVIDIA_API_KEY: 'curta' }).providers.some((p) => p.id === 'nvidia'), 'chave curta demais não vale');
+  const depois = loadProviders({ ...semChave, NVIDIA_API_KEY: 'nvapi-abcdefghijklmnop' }).providers;
+  assert.deepEqual(depois.filter((p) => p.id !== 'nvidia').map((p) => p.id), antes.map((p) => p.id), 'a ordem dos demais não muda');
+  const nv = depois.find((p) => p.id === 'nvidia');
+  assert.equal(nv.endpoint, 'https://integrate.api.nvidia.com/v1/chat/completions');
+  assert.deepEqual(nv.models.map((m) => m.id), ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3-ultra-550b-a55b']);
+  assert.equal(nv.semPrivado, true);
+  assert.equal(nv.anonymous, false);
+  const ids = depois.map((p) => p.id);
+  assert.equal(ids.indexOf('nvidia'), ids.length - 2, 'só o Pollinations vem depois');
+  assert.equal(ids.at(-1), 'pollinations');
+  const custom = loadProviders({ NVIDIA_API_KEYS: 'nvapi-aaaaaaaaaaaa,nvapi-bbbbbbbbbbbb', NVIDIA_API_URL: 'https://nim.test/v1/chat/completions', NVIDIA_MODEL: 'nvidia/x' }).providers.find((p) => p.id === 'nvidia');
+  assert.equal(custom.keys.length, 2);
+  assert.equal(custom.endpoint, 'https://nim.test/v1/chat/completions');
+  assert.equal(custom.models[0].id, 'nvidia/x');
+  assert.ok(!loadProviders({ NVIDIA_API_KEY: 'nvapi-abcdefghijklmnop', YUI_GATEWAY_DISABLE: 'nvidia' }).providers.some((p) => p.id === 'nvidia'));
 });
 await test('Gemini aceita GEMINI_API_KEY (singular) e GEMINI_API_KEYS (plural), sem repetir', () => {
   const k1 = 'AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1';
@@ -388,6 +409,21 @@ await test('conversa SENSÍVEL nunca vai a provedor anônimo; sem sensibilidade 
   const c = newRouter({ anon: () => okJson('x') });
   await rejects(c.router.chat({ model: 'anon', messages: REQ.messages }, { sensitive: true }), (e) => { assert.equal(e.status, 503); assert.match(e.message, /sens/i); });
   assert.equal(c.calls.length, 0);
+});
+await test('conversa SENSÍVEL nunca vai a provedor semPrivado (NVIDIA), mesmo pedido pelo nome; sem sensibilidade ele atende', async () => {
+  const providers = [...mkProviders().slice(0, 1), { id: 'nvidia', label: 'NVIDIA', priority: 85, semPrivado: true, endpoint: 'https://nvidia.test/v1/chat/completions', keys: ['nvapi-0001-eeeeeeee'], headers: {}, models: [{ id: 'nvidia/m', tier: 'smart' }] }];
+  const mk = (handlers) => { const f = makeFetch(handlers); return { calls: f.calls, router: createRouter({ providers, fetchImpl: f.fetchImpl, combos: {}, maxAttempts: 10 }) }; };
+  const a = mk({ alfa: () => err(500), nvidia: () => okJson('da nvidia') });
+  const livre = await a.router.chat(REQ);
+  assert.equal(livre.x_gateway.provider, 'nvidia');
+  const b = mk({ alfa: () => err(500), nvidia: () => okJson('da nvidia') });
+  await rejects(b.router.chat(REQ, { sensitive: true }), (e) => assert.equal(e.status, 502));
+  assert.ok(!hostsOf(b.calls).includes('nvidia'), 'a NVIDIA nem foi chamada');
+  const c = mk({ nvidia: () => okJson('x') });
+  await rejects(c.router.chat({ model: 'nvidia', messages: REQ.messages }, { sensitive: true }), (e) => { assert.equal(e.status, 503); assert.match(e.message, /sens/i); });
+  await rejects(c.router.chat({ model: 'nvidia/nvidia/m', messages: REQ.messages }, { sensitive: true }), (e) => assert.equal(e.status, 503));
+  assert.equal(c.calls.length, 0);
+  assert.equal(c.router.status().providers.find((p) => p.id === 'nvidia').semPrivado, true);
 });
 await test('payload: repassa parâmetros úteis, troca o modelo, limita max_tokens e respeita dropParams', async () => {
   const provs = mkProviders();

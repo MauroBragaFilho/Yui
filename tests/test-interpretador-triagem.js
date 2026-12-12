@@ -166,6 +166,23 @@ try {
     assert.equal(r.perfil.reserva[0].temperatura, 0.2);
     assert.equal(r.perfil.reserva[1].retencaoZero, false);
   });
+  await test('NVIDIA: perfil com provedor nvidia é aceito para geral; retencaoZero true é recusado (perfil e reserva)', () => {
+    const NV = () => ({ modelo: 'nvidia/nemotron-3.5-super-vl-120b-a12b', provedor: 'nvidia', maxTokens: 600, privacidade: 'geral', temperatura: 0 });
+    const ok = perfis.validarPerfil('interpretar', NV());
+    assert.equal(ok.ok, true, JSON.stringify(ok.erros));
+    assert.equal(ok.perfil.provedor, 'nvidia');
+    assert.equal(perfis.validarPerfil('interpretar', { ...NV(), modelo: 'nvidia/nemotron-3-ultra-550b-a55b' }).ok, true);
+    assert.equal(perfis.validarPerfil('conversa', { ...NV(), maxTokens: 1024 }).ok, true);
+    assert.ok(perfis.PROVEDORES_SEM_RETENCAO_ZERO.includes('nvidia'));
+    assert.ok(codigos('interpretar', { ...NV(), retencaoZero: true }).includes('retencao-zero-nao-confirmavel'));
+    assert.ok(codigos('interpretar', { modelo: 'x-modelo', provedor: 'groq', maxTokens: 600, privacidade: 'geral', reserva: [{ provedor: 'nvidia', modelo: 'nvidia/x', retencaoZero: true }] }).includes('retencao-zero-nao-confirmavel'));
+  });
+  await test('NVIDIA: o provedor cadastrado conta como "anonimo" para o roteamento de perfis (nunca recebe mensagem pessoal)', () => {
+    const r = perfis.resolverProvedorDoPerfil({ provedor: 'nvidia' }, { NVIDIA_API_KEY: 'nvapi-abcdefghijklmnop' });
+    assert.equal(r.ok, true);
+    assert.equal(r.provedor.anonimo, true);
+    assert.equal(perfis.resolverProvedorDoPerfil({ provedor: 'nvidia' }, {}).ok, false, 'sem chave: provedor não cadastrado');
+  });
   await test('retencaoZero true é recusado para gemini e omniroute (perfil e item), com o código certo', () => {
     assert.ok(codigos('interpretar', { ...BASE(), retencaoZero: true }).includes('retencao-zero-nao-confirmavel'));
     assert.ok(codigos('conversa', { modelo: 'auto', maxTokens: 1024, privacidade: 'geral', retencaoZero: true }).includes('retencao-zero-nao-confirmavel'), 'omniroute é o provedor padrão');
