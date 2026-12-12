@@ -54,6 +54,12 @@ export function modoDeEscrita(env = process.env) {
 }
 export const escritaLigada = (env = process.env) => modoDeEscrita(env) === 'ativo';
 
+/**
+ * Alterar e cancelar evento, apagar tarefa (YUI_GOOGLE_ALTERAR = off (padrão) | ativo). Só vale com a escrita (YUI_GOOGLE_ESCRITA=ativo) também ligada.
+ * Desligada, o assistente de escrita nem reconhece esses pedidos e tudo fica como antes. Lida a cada uso.
+ */
+export const alterarLigado = (env = process.env) => escritaLigada(env) && String(env?.YUI_GOOGLE_ALTERAR ?? '').trim().toLowerCase() === 'ativo';
+
 /** O caminho do arquivo da autorização. */
 export function arquivoDoToken(env = process.env) {
   const configurado = String(env?.YUI_GOOGLE_TOKEN_ARQUIVO ?? '').trim();

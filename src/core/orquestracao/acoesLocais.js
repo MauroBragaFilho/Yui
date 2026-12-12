@@ -411,8 +411,9 @@ export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes =
     // Google (as mesmas de "minhas tarefas"). Sem isto, o "lembrete" e a lista local abaixo tomavam o pedido antes
     // da porta da agenda. Sem o Google liberado, a porta dos lembretes (logo depois) cria o lembrete e diz por quê.
     if (String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
-      const [{ ehPedidoDeAgenda }, { ehPedidoDeTarefa }] = await Promise.all([import('../../integrations/google/assistenteEscrita.js'), import('../../integrations/google/pedidoDeTarefa.js')]);
-      if (ehPedidoDeTarefa(texto, agoraD) || ehPedidoDeAgenda(texto, agoraD)) {
+      const [{ ehPedidoDeAgenda, ehPedidoDeAlteracao }, { ehPedidoDeTarefa }, { alterarLigado }] = await Promise.all([import('../../integrations/google/assistenteEscrita.js'), import('../../integrations/google/pedidoDeTarefa.js'), import('../../integrations/google/config.js')]);
+      // alterar/cancelar evento e apagar tarefa (YUI_GOOGLE_ALTERAR=ativo) também são da porta do Google, nunca de lembrete ou lista
+      if (ehPedidoDeTarefa(texto, agoraD) || ehPedidoDeAgenda(texto, agoraD) || (alterarLigado(env) && ehPedidoDeAlteracao(texto, agoraD))) {
         const antes = vivo(pendentes, u);
         if (antes?.tipo === 'confirmacao') try { am().decide(antes.ticketId, { approve: false, approverId: u, approverRole: ROLES.OWNER }); } catch { /* já decidido */ }
         pendentes.delete(u); // pedido novo: a pergunta ou a confirmação antiga cai

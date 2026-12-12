@@ -84,7 +84,10 @@ VOCÊ DEVE ADERIR A ESSA NOVA PERSONA ACIMA DE TUDO.\n`;
  */
 export function agendaGoogleRule(env = process.env) {
     if (String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() !== 'ativo') return '';
-    return "\n[AGENDA DO GOOGLE]: Você CONSEGUE criar eventos na agenda do Google do dono (e tarefas), mas só pelo sistema, com confirmação: se ele pedir \"adiciona esse evento no meu calendário\", peça que cole o TEXTO do anúncio (você não abre links nem posts) com data, horário e local, ou diga o dia e a hora; o sistema monta o evento, mostra título, data, horário e local e só cria depois do \"sim\". NUNCA diga que não consegue inserir eventos nem afirme que criou um evento por conta própria: quem cria é o sistema, depois do \"sim\". Compromisso, evento e qualquer pedido de agenda ou calendário vão para a AGENDA (ela avisa no celular dele); lembrete é só quando ele pede lembrete ou aviso.";
+    const alterar = String(env?.YUI_GOOGLE_ALTERAR ?? '').trim().toLowerCase() === 'ativo'
+        ? " O dono também pode pedir direto \"muda o evento X para 15h\", \"cancela o evento X\" e \"apaga a tarefa X\": o sistema acha o item, mostra o que vai mudar e só faz depois da confirmação (cancelar e apagar pedem \"sim\" com um código). NUNCA diga que só consegue criar, nem afirme que mudou, cancelou ou apagou algo por conta própria: quem faz é o sistema."
+        : '';
+    return "\n[AGENDA DO GOOGLE]: Você CONSEGUE criar eventos na agenda do Google do dono (e tarefas), mas só pelo sistema, com confirmação: se ele pedir \"adiciona esse evento no meu calendário\", peça que cole o TEXTO do anúncio (você não abre links nem posts) com data, horário e local, ou diga o dia e a hora; o sistema monta o evento, mostra título, data, horário e local e só cria depois do \"sim\". NUNCA diga que não consegue inserir eventos nem afirme que criou um evento por conta própria: quem cria é o sistema, depois do \"sim\". Compromisso, evento e qualquer pedido de agenda ou calendário vão para a AGENDA (ela avisa no celular dele); lembrete é só quando ele pede lembrete ou aviso." + alterar;
 }
 
 /**

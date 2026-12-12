@@ -15,4 +15,5 @@ export const FERRAMENTAS_DO_GOOGLE = [
   ferr({ ...G, id: 'google.tarefas.criar', desc: 'Cria uma tarefa no Google Tarefas do dono.', op: 'create', rev: 'c', params: 'titulo:string!/300, prazo:string/10, lista:string/200', efeitos: ['cria uma tarefa na conta Google do dono'] }),
   ferr({ ...G, id: 'google.tarefas.concluir', desc: 'Marca uma tarefa do Google Tarefas do dono como concluída.', op: 'update', rev: 'r', params: 'tarefaId:string!/1024, titulo:string/300, lista:string/200', efeitos: ['conclui uma tarefa na conta Google do dono'] }),
   ferr({ ...G, id: 'google.tarefas.alterar', desc: 'Altera o título ou o prazo de uma tarefa do Google Tarefas do dono.', op: 'update', rev: 'c', params: 'tarefaId:string!/1024, titulo:string/300, prazo:string/10, lista:string/200', efeitos: ['altera uma tarefa na conta Google do dono'] }),
+  ferr({ ...G, id: 'google.tarefas.apagar', desc: 'Apaga uma tarefa do Google Tarefas do dono.', op: 'delete', rev: 'c', params: 'tarefaId:string!/1024, titulo:string/300, lista:string/200', efeitos: ['apaga uma tarefa na conta Google do dono'] }),
 ];
