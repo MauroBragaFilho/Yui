@@ -16,10 +16,10 @@ test('Admin: a rolagem volta ao topo quando a seção muda', () => {
   assert.match(s, /<ConfigPainel [^>]*aoTrocarFiltro=\{topo\}/);
 });
 
-test('Configuração: todo filtro de nível e de grupo passa pelo aviso de troca (volta ao topo)', () => {
-  // painel v2, etapa 5: o filtro "Todos" saiu (a tela desenha só o grupo escolhido); nível e grupo seguem avisando a troca.
+test('Configuração: toda troca de grupo passa pelo aviso de troca (volta ao topo)', () => {
+  // sem níveis desde 12/12/2026 (tudo junto por grupo, "Opções avançadas" no fim): o grupo segue avisando a troca.
   const s = tela('AdminConfig.tsx');
-  assert.match(s, /const escolher = \(nivel: NivelDoAjuste, grupo\?: string \| null\) => \{\s+setEscolha\(escolherConfig\(data\.itens, \{ nivel, grupo: grupo \?\? null \}\)\);\s+aoTrocarFiltro\?\.\(\);\s+\};/);
+  assert.match(s, /const escolher = \(grupo: string\) => \{\s+setEscolha\(escolherGrupo\(data\.itens, grupo\)\);\s+aoTrocarFiltro\?\.\(\);\s+\};/);
   assert.doesNotMatch(s, /onPress=\{\(\) => setGrupo\(/, 'chip de filtro chamando setGrupo direto não volta ao topo');
   assert.doesNotMatch(s, /onPress=\{\(\) => setEscolha\(/, 'nem setEscolha direto');
 });

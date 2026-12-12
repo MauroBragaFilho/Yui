@@ -94,7 +94,7 @@ export const DESTINOS: Destino[] = [
   // A memória das OUTRAS pessoas (privacidade e apagamento) mora na Segurança; a "Minha memória" é do Conhecimento.
   { key: 'memoria-outros', area: 'admin', grupo: 'seguranca', label: 'Memória de outras pessoas', testID: 'admin-tab-memoria', dono: true },
 
-  { key: 'config', area: 'admin', grupo: 'configuracao', label: 'Configuração e chaves', testID: 'admin-tab-config', dono: true },
+  { key: 'config', area: 'admin', grupo: 'configuracao', label: 'Configuração', testID: 'admin-tab-config', dono: true },
 
   { key: 'voce', area: 'voce', label: 'Você', testID: 'voce-perfil', dono: false },
 ];

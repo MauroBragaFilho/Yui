@@ -110,7 +110,7 @@ test('cancelar pede confirmação explícita, com o número e o assunto, e diz q
 test('desligados: o aviso diz onde ligar e que precisa do cérebro separado e de reinício', () => {
   assert.match(TEXTO_MONITORES_DESLIGADOS, /desligados/);
   assert.match(TEXTO_MONITORES_DESLIGADOS, /cérebro separado/);
-  assert.match(TEXTO_MONITORES_DESLIGADOS, /Configuração e chaves/);
+  assert.match(TEXTO_MONITORES_DESLIGADOS, /Configuração/);
   assert.match(TEXTO_MONITORES_DESLIGADOS, /reinicie/);
 });
 

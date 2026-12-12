@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { ApiError, type ConfigItem, type ConfigOverview, type YuiClient } from '../api/client.ts';
 import { confirmAction } from '../components/confirm.ts';
 import { useAviso, useOcupado } from '../components/ocupado.ts';
-import { ajustesDoGrupo, buscarAjustes, campoDoAjuste, escolherConfig, gruposDoNivel, LIMITE_DA_BUSCA, NIVEIS, nivelDoAjuste, rotuloDoGrupo, textoDoPadrao, TEXTO_SEM_HISTORICO, type NivelDoAjuste } from '../configLogic.ts';
+import { buscarAjustes, campoDoAjuste, escolherGrupo, GRUPO_AVANCADO, gruposDaTela, LIMITE_DA_BUSCA, rotuloDoGrupo, secoesDoGrupo, textoDoPadrao, TEXTO_SEM_HISTORICO } from '../configLogic.ts';
 import { perguntaDoAjuste } from '../guildLogic.ts';
 import { rotuloDoValor } from '../valoresLogic.ts';
 import { AvisoDeResultado, Badge, Button, Card, Chip, FieldLabel, Icon, SectionHeading, StateView, TextField } from '../components/ui.tsx';
@@ -161,7 +161,7 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
   const [data, setData] = useState<ConfigOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [escolha, setEscolha] = useState<{ nivel: NivelDoAjuste; grupo: string | null } | null>(null);
+  const [escolha, setEscolha] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
   const [limiteDaBusca, setLimiteDaBusca] = useState(LIMITE_DA_BUSCA);
   const [sobre, setSobre] = useState(false);
@@ -183,20 +183,23 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
   if (error && !data) return <StateView kind="error" testID="config-error" title="Não consegui abrir a configuração" message={error} onRetry={reload} />;
   if (!data) return <StateView kind="loading" title="Abrindo a configuração…" />;
 
-  const atual = escolha ?? escolherConfig(data.itens, { grupo: grupoInicial ?? null });
-  const escolher = (nivel: NivelDoAjuste, grupo?: string | null) => {
-    setEscolha(escolherConfig(data.itens, { nivel, grupo: grupo ?? null }));
+  // Sem níveis (pedido do Braga, 12/12/2026): um grupo por vez com tudo junto, e "Opções avançadas" por último.
+  const atual = escolha ?? escolherGrupo(data.itens, grupoInicial ?? null);
+  const escolher = (grupo: string) => {
+    setEscolha(escolherGrupo(data.itens, grupo));
     aoTrocarFiltro?.();
   };
-  const grupos = gruposDoNivel(data.itens, atual.nivel);
+  const grupos = gruposDaTela(data.itens);
   const termo = busca.trim();
   const achados = termo ? buscarAjustes(data.itens, termo, limiteDaBusca) : null;
-  // Só o que está na tela entra na árvore: o grupo escolhido, ou os achados da busca.
-  const visiveis = achados ? achados.itens : ajustesDoGrupo(data.itens, atual.nivel, atual.grupo);
+  // Só o que está na tela entra na árvore: o grupo escolhido (nas avançadas, com o grupo de origem como subtítulo), ou os achados da busca.
+  const secoes = achados ? [{ titulo: null, itens: achados.itens }] : secoesDoGrupo(data.itens, atual);
+  const visiveis = secoes.flatMap((x) => x.itens);
+  const mostrarChave = atual === GRUPO_AVANCADO || Boolean(achados);
   const editavel = data.edicaoLigada && data.problema !== 'cofre-ilegivel';
   return (
     <View style={styles.section}>
-      <SectionHeading title="Configuração e chaves" hint="Ajustes e chaves da Yui, guardados no cofre do painel." />
+      <SectionHeading title="Configuração" hint="Ajustes e chaves da Yui, guardados no cofre do painel." />
       {data.problema === 'cofre-ilegivel' ? (
         <View style={styles.alertBox}>
           <Icon name="error" size={20} color={colors.danger} />
@@ -239,20 +242,22 @@ export function ConfigPainel({ client, grupoInicial, aoTrocarFiltro }: { client:
           {termo ? null : (
             <>
               <View style={styles.chips}>
-                {NIVEIS.map((n) => <Chip key={n.nivel} testID={`config-nivel-${n.nivel}`} label={`${n.rotulo} (${data.itens.filter((i) => nivelDoAjuste(i) === n.nivel).length})`} on={atual.nivel === n.nivel} onPress={() => escolher(n.nivel)} />)}
+                {grupos.map((g) => <Chip key={g.grupo} testID={`config-grupo-${g.grupo}`} label={`${rotuloDoGrupo(g.grupo)} (${g.total})`} on={atual === g.grupo} onPress={() => escolher(g.grupo)} />)}
               </View>
-              <Text testID="config-nivel-ajuda" style={styles.ajudaDoNivel}>{NIVEIS.find((n) => n.nivel === atual.nivel)?.ajuda}</Text>
-              <View style={styles.chips}>
-                {grupos.map((g) => <Chip key={g.grupo} testID={`config-grupo-${g.grupo}`} label={`${rotuloDoGrupo(g.grupo)} (${g.total})`} on={atual.grupo === g.grupo} onPress={() => escolher(atual.nivel, g.grupo)} />)}
-              </View>
+              {atual === GRUPO_AVANCADO ? <Text testID="config-avancadas-ajuda" style={styles.ajudaDoGrupo}>Modelos, vozes, prazos, limites, intervalos e recursos internos. Mexa só se souber o que faz.</Text> : null}
             </>
           )}
         </>
       ) : null}
-      {achados ? <Text testID="config-busca-resumo" style={styles.hint}>{achados.total === 0 ? 'Nenhum ajuste com esse texto.' : `${achados.total} ${achados.total === 1 ? 'ajuste encontrado' : 'ajustes encontrados'} em todos os níveis.`}</Text> : null}
+      {achados ? <Text testID="config-busca-resumo" style={styles.hint}>{achados.total === 0 ? 'Nenhum ajuste com esse texto.' : `${achados.total} ${achados.total === 1 ? 'ajuste encontrado' : 'ajustes encontrados'} em todos os grupos.`}</Text> : null}
       {data.itens.length > 0 && visiveis.length === 0 && !achados ? <StateView kind="empty" title="Nenhum ajuste neste grupo" /> : null}
-      {visiveis.map((i) => (
-        <ConfigCard key={i.chave} item={i} editable={editavel} client={client} reload={reload} mostrarChave={atual.nivel === 3 || Boolean(achados)} />
+      {secoes.map((secao) => (
+        <React.Fragment key={secao.titulo ?? 'grupo'}>
+          {secao.titulo ? <Text testID={`config-secao-${secao.titulo}`} style={styles.subtitulo}>{rotuloDoGrupo(secao.titulo)}</Text> : null}
+          {secao.itens.map((i) => (
+            <ConfigCard key={i.chave} item={i} editable={editavel} client={client} reload={reload} mostrarChave={mostrarChave} />
+          ))}
+        </React.Fragment>
       ))}
       {achados && achados.restantes > 0 ? (
         <Button testID="config-busca-mais" label={`Mostrar mais ${Math.min(achados.restantes, LIMITE_DA_BUSCA)} (faltam ${achados.restantes})`} variant="ghost" onPress={() => setLimiteDaBusca((l) => l + LIMITE_DA_BUSCA)} />
@@ -265,7 +270,8 @@ const styles = StyleSheet.create({
   section: { gap: spacing.md },
   hidden: { display: 'none' },
   chave: { color: colors.muted, fontSize: 12, lineHeight: 17, fontFamily: 'monospace' },
-  ajudaDoNivel: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+  ajudaDoGrupo: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+  subtitulo: { color: colors.muted, fontSize: 13, fontWeight: '600', marginTop: spacing.sm },
   warn: { color: colors.warning, fontSize: 13, lineHeight: 18 },
   card: { gap: spacing.sm },
   intro: { backgroundColor: colors.surfaceAlt },

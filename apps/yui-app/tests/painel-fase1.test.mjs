@@ -116,7 +116,7 @@ test('integrações: a retenção vem do cálculo da memória (nada de "retenç�
   assert.equal(memoria({ retencao: 'permanente' }).detail, 'retenção: permanente');
   assert.equal(memoria({ retencao: '30 dias sem interação' }).detail, 'retenção: 30 dias sem interação');
   assert.equal(memoria({}).detail, 'ligada', 'sem o cálculo da memória, a linha não inventa prazo (antes: "retenção de 0 dias")');
-  assert.equal(memoria({ memoryEnabled: false }).detail, 'desligada ("Memória por usuário" em Configuração e chaves)');
+  assert.equal(memoria({ memoryEnabled: false }).detail, 'desligada ("Memória por usuário" em Configuração)');
   // e o admin passa o cálculo da memória (o mesmo das outras telas)
   assert.match(ler(RAIZ, 'src', 'core', 'api', 'admin.js'), /retencao: safeIsPermanent\(\) \? 'permanente' : safeRetentionDays\(\) \? `\$\{safeRetentionDays\(\)\} dias sem interação` : null,/);
 });

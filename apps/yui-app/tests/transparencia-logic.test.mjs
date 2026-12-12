@@ -25,7 +25,7 @@ test('listas: resumo (listas, itens e feitos, no singular e no plural) e o cart�
   assert.deepEqual([v.titulo, v.contagem, v.quando], ['Mercado', '3 itens, 1 feito', 'Mudou em 26/11/2026']);
   assert.deepEqual(v.itens.map((i) => `${i.n}:${i.texto}:${i.feito}`), ['1:leite:true', '2:pão:false', '3:café:false']);
   assert.deepEqual([vistaDaLista(LISTA({ total: 0, feitos: 0, itens: [], atualizadaEm: null })).contagem, vistaDaLista(LISTA({ atualizadaEm: null })).quando], ['Vazia', '']);
-  assert.match(TEXTO_LISTAS_DESLIGADAS, /Configuração e chaves/);
+  assert.match(TEXTO_LISTAS_DESLIGADAS, /Configuração/);
 });
 
 test('skills: a linha do filtro (desligadas, só a lista, todas) e o cartão (origem, licença, selo, o que foi ignorado); motivo em português', () => {

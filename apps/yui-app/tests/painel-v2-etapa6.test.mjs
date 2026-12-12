@@ -34,8 +34,8 @@ test('confirmações do lote: apagar vai para a lixeira (dá para restaurar); es
   assert.equal(vinte.sim, 'Apagar');
   const e = perguntaDeEsvaziar(3);
   assert.equal(e.titulo, 'Esvaziar a lixeira?');
-  assert.match(e.texto, /3 itens serão apagados de vez\. Isso não pode ser desfeito\./);
-  assert.match(perguntaDeEsvaziar(1).texto, /1 item será apagado de vez/);
+  assert.match(e.texto, /3 itens serão apagados permanentemente\. Isso não pode ser desfeito\./);
+  assert.match(perguntaDeEsvaziar(1).texto, /1 item será apagado permanentemente/);
   assert.equal(e.sim, 'Esvaziar');
 });
 

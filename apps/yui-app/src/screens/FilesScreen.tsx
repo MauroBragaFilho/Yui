@@ -185,7 +185,7 @@ export function FilesScreen({ client }: Props) {
     setError(null); setNotice(null); setLote({ feitos: 0, total: alvos.length });
     const r = await emLote(alvos, (c) => client.bds.purge(c), (feitos, total) => setLote({ feitos, total }));
     setLote(null);
-    const aviso = avisoDoLote(r, { um: 'apagado de vez', varios: 'apagados de vez' });
+    const aviso = avisoDoLote(r, { um: 'apagado permanentemente', varios: 'apagados permanentemente' });
     if (aviso.tipo === 'ok') setNotice(aviso.texto); else setError(aviso.texto);
     await refresh();
   }
@@ -405,16 +405,16 @@ export function FilesScreen({ client }: Props) {
                 <View style={styles.menu}>
                   {confirm?.path === it.path && confirm.kind === 'esvaziar' ? (
                     <>
-                      <Text style={styles.warn}>Apagar “{it.name}” de vez? Isso não pode ser desfeito.</Text>
+                      <Text style={styles.warn}>Apagar “{it.name}” permanentemente? Isso não pode ser desfeito.</Text>
                       <View style={styles.actions}>
-                        <Button testID="files-purge-ok" label="Apagar de vez" variant="danger" onPress={async () => { setConfirm(null); await act('Apagado definitivamente.', () => client.bds.purge(it.path)); }} />
+                        <Button testID="files-purge-ok" label="Apagar permanentemente" variant="danger" onPress={async () => { setConfirm(null); await act('Apagado definitivamente.', () => client.bds.purge(it.path)); }} />
                         <Button label="Cancelar" variant="ghost" onPress={() => setConfirm(null)} />
                       </View>
                     </>
                   ) : (
                     <View style={styles.actions}>
                       <Button testID="files-restore" label="Restaurar" icon="restore" onPress={() => act('Restaurado.', () => client.bds.restore(it.path))} />
-                      <Button label="Apagar de vez" icon="delete_forever" variant="ghost" onPress={() => setConfirm({ path: it.path, kind: 'esvaziar' })} />
+                      <Button label="Apagar permanentemente" icon="delete_forever" variant="ghost" onPress={() => setConfirm({ path: it.path, kind: 'esvaziar' })} />
                     </View>
                   )}
                 </View>

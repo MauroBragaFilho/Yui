@@ -1,4 +1,4 @@
-// Grupos e busca da tela "Configuração e chaves". Sem React para poder ser testado em Node.
+// Grupos e busca da tela "Configuração". Sem React para poder ser testado em Node.
 type Ajuste = { chave: string; rotulo: string; grupo: string; descricao: string };
 
 export const gruposDosAjustes = (itens: Ajuste[]): string[] => [...new Set(itens.map((i) => i.grupo))];
@@ -24,94 +24,134 @@ export function filtrarAjustes<T extends Ajuste>(itens: T[], grupo: string | nul
   return grupo === null ? itens : itens.filter((i) => i.grupo === grupo);
 }
 
-// ───────────────────────── Painel v2, etapa 5: configuração por níveis ─────────────────────────
-// O servidor não classifica os ajustes por nível (e a API não muda): a classificação é daqui, pela regra do inventário
-// (docs/fases/PAINEL_V2_INVENTARIO.md, seção 3), com a lista dos casos especiais e testes que impedem um ajuste novo de ficar sem nível.
+// ───────────────────────── Configuração: tudo junto, com "Opções avançadas" no fim ─────────────────────────
+// Pedido do Braga (12/12/2026): uma pessoa só mexe no painel, então os três níveis (do dia a dia, avançado e técnico) saíram. Cada grupo mostra
+// os seus ajustes juntos; o que é avançado de verdade (modelos, vozes, prazos, limites, intervalos e recursos internos) vai para um grupo
+// próprio da tela, "Opções avançadas", sempre o último. O servidor não classifica (a API não muda): a regra é daqui, com testes que impedem
+// um ajuste novo de ficar sem lugar.
 
-export type NivelDoAjuste = 1 | 2 | 3;
+/** O grupo do fim. É um nome só da tela: nenhum ajuste do servidor tem esse grupo. */
+export const GRUPO_AVANCADO = 'Opções avançadas';
 
-export const NIVEIS: { nivel: NivelDoAjuste; rotulo: string; ajuda: string }[] = [
-  { nivel: 1, rotulo: 'Do dia a dia', ajuda: 'Ligar e desligar funções e escolher como a Yui age, com texto simples.' },
-  { nivel: 2, rotulo: 'Avançado', ajuda: 'Limites, prazos, tentativas e chaves de serviços.' },
-  { nivel: 3, rotulo: 'Técnico', ajuda: 'Os nomes brutos das chaves (YUI_*), modelos, vozes e recursos internos. Mexa só se souber o que faz.' },
-];
+/** Abre primeiro; "Chaves" (colar uma chave de serviço, coisa de uma vez só) fica logo antes das avançadas. */
+const GRUPO_INICIAL = 'Geral';
+const GRUPOS_NO_FIM = ['Chaves'];
 
-type AjusteDeNivel = { chave: string; rotulo: string; grupo: string; tipo: string };
+type AjusteDaTela = { chave: string; rotulo: string; grupo: string; tipo: string };
 
-/** Ajustes que a regra por tipo não acerta: do dia a dia (texto ou opção que a pessoa realmente escolhe). */
-const NIVEL_1 = new Set([
-  'YUI_FUSO', 'YUI_CLIMA_CIDADE_PADRAO', 'YUI_SILENCIO', 'YUI_AUTOMOD_AI_BAN', 'YUI_AUTOMOD_MODO_PADRAO', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR', 'YUI_PESQUISA_POR_INTENCAO', 'YUI_LETRAS', 'YUI_LETRAS_SERVIDOR', 'YUI_PONTE_DE_CONVERSA', 'YUI_REDE_DE_CASA',
-  // Voz: só os quatro liga/desliga (os demais são limites e ajustes finos)
-  'YUI_TTS_OMNIROUTE', 'YUI_TTS_CLOUD', 'YUI_TTS_ENABLED', 'YUI_TTS_BARGE_IN', 'YUI_VOZ_REENTRAR',
+/** Avançados apesar do tipo: nomes de modelo e de voz, o estilo da voz, endereço e ID técnicos e recursos internos por fase. */
+const AVANCADOS = new Set([
+  'GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'LOCAL_LLM_MODEL',
+  'YUI_TTS_OMNIROUTE_MODELO', 'YUI_TTS_OMNIROUTE_VOZ', 'YUI_TTS_OMNIROUTE_ESTILO', 'YUI_TTS_AZURE_VOICE', 'YUI_TTS_EDGE_VOICE',
+  'YUI_ALERTA_INTERNET_ALVO', 'YUI_LIVE_DONO_CANAL_ID', 'REDDIT_FETCH_MODE', 'YTDLP_AUTO_UPDATE',
+  'YUI_GOOGLE_APP_PUBLICADO', 'YUI_GOOGLE_REAUTORIZAR_PAINEL', 'YUI_FASE_D', 'YUI_SYNC_OFFLINE', 'YUI_FACHADA',
 ]);
 
-/** Técnico: recursos internos por fase, modelos, vozes, prazos de voz e os intervalos de serviços externos. */
-const NIVEL_3 = new Set([
-  'REDDIT_FETCH_MODE', 'YUI_GOOGLE_APP_PUBLICADO', 'YUI_GOOGLE_REAUTORIZAR_PAINEL',
-  'YUI_FASE_D', 'YUI_MEMORIA_V2', 'YUI_AUTOMELHORIA', 'YUI_AUTOMELHORIA_TEMPO_MAX_MIN', 'YUI_SYNC_OFFLINE', 'YUI_TAREFAS', 'YUI_TAREFAS_ENTREGA', 'YUI_YOUTUBE_LEITURA', 'YUI_INTERPRETADOR', 'YUI_AVISOS_FILTRO', 'YUI_AVISOS_AGRUPAR',
-  'YUI_TTS_OMNIROUTE_KEEPALIVE_MINUTES', 'YUI_TTS_ESPERA_429_S', 'YUI_TTS_OMNIROUTE_TIMEOUT_MS', 'YUI_VOZ_PRAZO_S',
-  'YOUTUBE_INTERVAL_MINUTES', 'TWITCH_INTERVAL_MINUTES', 'YTDLP_UPDATE_HOUR', 'YTDLP_AUTO_UPDATE', 'YUI_ALERTA_INTERNET_ALVO',
+/** Números que a pessoa escolhe no uso normal (a hora do resumo, quanto guardar, tetos e limites que ela entende); os outros números vão para as avançadas. */
+const NUMEROS_DO_DIA_A_DIA = new Set([
+  'YUI_MORNING_REPORT_HOUR', 'YUI_CONTEXT_TTL_HOURS', 'YUI_HISTORICO_DIAS', 'YUI_ALERTA_DISCO_GB', 'YUI_ALERTA_RAM_MB', 'YUI_AVISOS_POR_DIA',
+  'YUI_TTS_OMNIROUTE_TETO_DIA', 'YUI_DL_MAX_MINUTES', 'YUI_DL_MAX_FILESIZE_MB', 'YUI_UPLOAD_LIMIT_MB', 'YUI_IMAGE_PER_HOUR',
 ]);
-
-/** Avançado, apesar do tipo texto: a região do Azure e o canal das apelações. */
-const NIVEL_2 = new Set(['AZURE_SPEECH_REGION', 'YUI_CANAL_APELACOES']);
 
 /**
- * O nível de um ajuste. Casos especiais primeiro; depois a regra por tipo: ligar/desligar = do dia a dia; número, decimal e chave de serviço
- * (segredo) = avançado; texto e opção sem lista própria = técnico (nomes de modelo, voz e recursos internos).
+ * Avançado = número (limite, prazo, tentativa, intervalo, temperatura) ou um caso da lista. Liga/desliga, escolhas, textos do dia a dia e
+ * chaves de serviço ficam no grupo deles.
  */
-export function nivelDoAjuste(item: AjusteDeNivel): NivelDoAjuste {
-  if (NIVEL_3.has(item.chave)) return 3;
-  if (NIVEL_2.has(item.chave)) return 2;
-  if (NIVEL_1.has(item.chave)) return 1;
-  switch (item.tipo) {
-    case 'bool': return 1;
-    case 'int':
-    case 'decimal':
-    case 'segredo': return 2;
-    default: return 3;
-  }
+export function ehAvancado(item: AjusteDaTela): boolean {
+  if (AVANCADOS.has(item.chave)) return true;
+  if (NUMEROS_DO_DIA_A_DIA.has(item.chave)) return false;
+  return item.tipo === 'int' || item.tipo === 'decimal';
 }
 
-/** O nome do grupo na tela. "Geral" (que dava confusão com a seção Geral do Admin) aparece como "Região e fontes"; a chave interna não muda. */
-const ROTULO_DO_GRUPO: Record<string, string> = { Geral: 'Região e fontes' };
-export const rotuloDoGrupo = (g: string): string => ROTULO_DO_GRUPO[g] ?? g;
+/** O grupo em que o ajuste aparece na tela: o dele, ou "Opções avançadas". */
+export const grupoNaTela = (item: AjusteDaTela): string => (ehAvancado(item) ? GRUPO_AVANCADO : item.grupo);
 
-export const ajustesDoNivel = <T extends AjusteDeNivel>(itens: T[], nivel: NivelDoAjuste): T[] => itens.filter((i) => nivelDoAjuste(i) === nivel);
+/** O nome do grupo na tela: o mesmo do servidor (o "Região e fontes" no lugar de "Geral" saiu com os níveis). */
+export const rotuloDoGrupo = (g: string): string => g;
 
-/** Os grupos que têm ajuste no nível, na ordem em que aparecem, com a quantidade. */
-export function gruposDoNivel<T extends AjusteDeNivel>(itens: T[], nivel: NivelDoAjuste): { grupo: string; total: number }[] {
+const peso = (g: string): number => (g === GRUPO_INICIAL ? -1 : GRUPOS_NO_FIM.includes(g) ? 1 : 0);
+
+/** Os grupos da tela com a quantidade: "Geral" primeiro, os outros na ordem do catálogo, "Chaves" perto do fim e "Opções avançadas" por último. */
+export function gruposDaTela<T extends AjusteDaTela>(itens: T[]): { grupo: string; total: number }[] {
   const mapa = new Map<string, number>();
-  for (const i of ajustesDoNivel(itens, nivel)) mapa.set(i.grupo, (mapa.get(i.grupo) ?? 0) + 1);
-  return [...mapa].map(([grupo, total]) => ({ grupo, total }));
+  let avancados = 0;
+  for (const i of itens) {
+    if (ehAvancado(i)) avancados += 1;
+    else mapa.set(i.grupo, (mapa.get(i.grupo) ?? 0) + 1);
+  }
+  const grupos = [...mapa].map(([grupo, total]) => ({ grupo, total })).sort((a, b) => peso(a.grupo) - peso(b.grupo)); // estável: o resto fica na ordem do catálogo
+  return avancados ? [...grupos, { grupo: GRUPO_AVANCADO, total: avancados }] : grupos;
 }
-
-export type EscolhaDeConfig = { nivel: NivelDoAjuste; grupo: string | null };
 
 /**
- * Qual nível e grupo abrir. `grupoPedido` vem de um atalho (a IA abre "Inteligência", a Voz abre "Voz"): vale o primeiro nível que tem ajuste desse grupo.
- * Sem pedido, abre o nível 1 no primeiro grupo. Um nível ou grupo que não existe cai no primeiro que existe.
+ * Qual grupo abrir. `pedido` vem de um atalho (a IA abre "Inteligência", a Voz abre "Voz"). Um grupo que só tem ajuste avançado leva às
+ * "Opções avançadas"; um grupo que não existe cai no primeiro. Sem ajustes, null.
  */
-export function escolherConfig<T extends AjusteDeNivel>(itens: T[], pedido: { nivel?: NivelDoAjuste; grupo?: string | null } = {}): EscolhaDeConfig {
-  let nivel: NivelDoAjuste = pedido.nivel ?? 1;
-  if (pedido.grupo && !pedido.nivel) {
-    const achado = ([1, 2, 3] as NivelDoAjuste[]).find((n) => gruposDoNivel(itens, n).some((g) => g.grupo === pedido.grupo));
-    if (achado) nivel = achado;
-  }
-  const grupos = gruposDoNivel(itens, nivel);
-  const grupo = pedido.grupo && grupos.some((g) => g.grupo === pedido.grupo) ? pedido.grupo : (grupos[0]?.grupo ?? null);
-  return { nivel, grupo };
+export function escolherGrupo<T extends AjusteDaTela>(itens: T[], pedido: string | null = null): string | null {
+  const grupos = gruposDaTela(itens);
+  if (pedido && grupos.some((g) => g.grupo === pedido)) return pedido;
+  if (pedido && itens.some((i) => i.grupo === pedido)) return GRUPO_AVANCADO;
+  return grupos[0]?.grupo ?? null;
 }
 
-/** Só o grupo escolhido no nível escolhido: é isso que a tela desenha (antes eram os 137 cartões de uma vez, uma página de 30 mil px). */
-export function ajustesDoGrupo<T extends AjusteDeNivel>(itens: T[], nivel: NivelDoAjuste, grupo: string | null): T[] {
-  return ajustesDoNivel(itens, nivel).filter((i) => grupo === null || i.grupo === grupo);
+/** Só o grupo escolhido: é isso que a tela desenha (antes eram os 137 cartões de uma vez, uma página de 30 mil px). */
+export function ajustesDoGrupo<T extends AjusteDaTela>(itens: T[], grupo: string | null): T[] {
+  if (grupo === null) return [];
+  if (grupo !== GRUPO_AVANCADO) return itens.filter((i) => i.grupo === grupo && !ehAvancado(i));
+  const ordem = [...new Set(itens.map((i) => i.grupo))].sort((a, b) => peso(a) - peso(b)); // a mesma ordem dos botões de grupo
+  return itens.filter(ehAvancado).sort((a, b) => ordem.indexOf(a.grupo) - ordem.indexOf(b.grupo)); // estável: dentro do grupo, a ordem do catálogo
+}
+
+/**
+ * Subtítulos dentro de um grupo grande (revisão de UI da Asuna, 12/12/2026: acima de 10 a 12 cartões sem divisão, a pessoa para de ler).
+ * A ordem aqui é a ordem na tela; um ajuste do grupo que não está em nenhuma parte cai em "Outros", no fim (nada some).
+ */
+const SUBGRUPOS: Record<string, { titulo: string; chaves: string[] }[]> = {
+  Conversa: [
+    { titulo: 'Conversa e memória', chaves: ['YUI_CONTEXT_ENABLED', 'YUI_CONTEXT_TTL_HOURS', 'YUI_HISTORICO_COMPARTILHADO', 'YUI_PONTE_DE_CONVERSA', 'YUI_MEMORY_ENABLED', 'YUI_MEMORIA_V2', 'YUI_APRENDIZADO', 'YUI_CONTINUIDADE', 'YUI_HISTORICO_DIAS', 'YUI_APP_COMANDOS'] },
+    { titulo: 'Planos, tarefas e raciocínio', chaves: ['YUI_LACO_DM', 'YUI_INTERPRETADOR', 'YUI_PLANOS', 'YUI_PLANOS_AUTO', 'YUI_PLANOS_PAINEL', 'YUI_TAREFAS', 'YUI_TAREFAS_ENTREGA', 'YUI_AUTOMELHORIA'] },
+    { titulo: 'Funções pela conversa', chaves: ['YUI_PESQUISA_POR_INTENCAO', 'YUI_RESEARCH_ENABLED', 'YUI_LISTS_ENABLED', 'YUI_REMINDERS_ENABLED', 'YUI_CLIMA', 'YUI_LETRAS', 'YUI_LETRAS_SERVIDOR'] },
+    { titulo: 'Live', chaves: ['YUI_YOUTUBE_LIVE', 'YUI_YOUTUBE_LEITURA', 'YUI_LIVE_DONO_AUTO', 'YUI_LIVE_AMIGOS', 'YUI_LIVE_AMIGOS_LIVE', 'YUI_LIVE_ENTRADA_AUTO'] },
+  ],
+};
+export const TITULO_OUTROS = 'Outros';
+
+/** Junta itens seguidos com o mesmo título numa parte só (a lista já vem na ordem certa). */
+function emPartes<T>(lista: T[], tituloDe: (i: T) => string): { titulo: string | null; itens: T[] }[] {
+  const secoes: { titulo: string | null; itens: T[] }[] = [];
+  for (const i of lista) {
+    const t = tituloDe(i);
+    const ultima = secoes[secoes.length - 1];
+    if (ultima && ultima.titulo === t) ultima.itens.push(i);
+    else secoes.push({ titulo: t, itens: [i] });
+  }
+  return secoes;
+}
+
+/**
+ * O grupo escolhido em partes, cada uma com o seu subtítulo: nas "Opções avançadas", uma parte por grupo de origem; num grupo grande
+ * (hoje, Conversa), as partes de SUBGRUPOS; nos outros, uma parte só, sem subtítulo.
+ */
+export function secoesDoGrupo<T extends AjusteDaTela>(itens: T[], grupo: string | null): { titulo: string | null; itens: T[] }[] {
+  const lista = ajustesDoGrupo(itens, grupo);
+  if (!lista.length) return [];
+  if (grupo === GRUPO_AVANCADO) return emPartes(lista, (i) => i.grupo);
+  const partes = grupo ? SUBGRUPOS[grupo] : undefined;
+  if (!partes) return [{ titulo: null, itens: lista }];
+  const parteDe = (i: T) => partes.findIndex((p) => p.chaves.includes(i.chave));
+  const ordenada = [...lista].sort((a, b) => {
+    const pa = parteDe(a), pb = parteDe(b);
+    const ia = pa < 0 ? partes.length : pa, ib = pb < 0 ? partes.length : pb;
+    if (ia !== ib) return ia - ib;
+    return pa < 0 ? 0 : partes[pa].chaves.indexOf(a.chave) - partes[pb].chaves.indexOf(b.chave);
+  });
+  return emPartes(ordenada, (i) => { const p = parteDe(i); return p < 0 ? TITULO_OUTROS : partes[p].titulo; });
 }
 
 export const LIMITE_DA_BUSCA = 30;
 
-/** Busca em todos os níveis (nome, descrição, grupo e chave, sem acento). Devolve só os primeiros `limite` e quantos ficaram de fora. */
-export function buscarAjustes<T extends Ajuste & AjusteDeNivel>(itens: T[], busca: string, limite = LIMITE_DA_BUSCA): { itens: T[]; total: number; restantes: number } {
+/** Busca em todos os grupos, avançados também (nome, descrição, grupo e chave, sem acento). Devolve só os primeiros `limite` e quantos ficaram de fora. */
+export function buscarAjustes<T extends Ajuste & AjusteDaTela>(itens: T[], busca: string, limite = LIMITE_DA_BUSCA): { itens: T[]; total: number; restantes: number } {
   const todos = filtrarAjustes(itens, null, busca);
   const lista = todos.slice(0, Math.max(0, limite));
   return { itens: lista, total: todos.length, restantes: todos.length - lista.length };

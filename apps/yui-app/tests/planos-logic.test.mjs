@@ -89,7 +89,7 @@ test('resumo dos planos e o aviso do topo (desligados, arquivo ilegível, autom�
   // entrega E: com `painel`, aprovar aqui ou pela DM; sem ele (ou servidor antigo), o caminho para ligar
   assert.match(avisoDosPlanos({ ligado: true, auto: false, ilegivel: false, painel: true }), /Aprove ou recuse aqui ou pelos botões da DM: as regras são as mesmas e a primeira decisão vale\./);
   assert.match(avisoDosPlanos({ ligado: true, auto: true, ilegivel: false, painel: true }), /^Aprovação automática ligada: .* Aprove ou recuse aqui/);
-  assert.match(avisoDosPlanos({ ligado: true, auto: false, ilegivel: false, painel: false }), /"Aprovar e recusar planos pelo painel" em Configuração e chaves/);
+  assert.match(avisoDosPlanos({ ligado: true, auto: false, ilegivel: false, painel: false }), /"Aprovar e recusar planos pelo painel" em Configuração/);
   assert.doesNotMatch(avisoDosPlanos({ ligado: true, auto: false, ilegivel: false }), /ainda não existe/);
 });
 

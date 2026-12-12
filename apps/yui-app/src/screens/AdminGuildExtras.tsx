@@ -158,7 +158,7 @@ function Funcoes({ client, guild, irParaCanais }: { client: YuiClient; guild: Ad
         </View>
       ))}
       {irParaCanais ? <Button testID="guild-gta-canais" label="Escolher os canais" variant="ghost" compact onPress={irParaCanais} /> : null}
-      <Text style={styles.hint}>Ligar ou desligar o semanal e as notícias para todos os servidores fica em Configuração e chaves.</Text>
+      <Text style={styles.hint}>Ligar ou desligar o semanal e as notícias para todos os servidores fica em Configuração.</Text>
     </View>
   );
 }

@@ -6,7 +6,7 @@ import { gravarPeloDiscord } from '../discord/cofreRemoto.js';
 import { clampOptions, clampText } from '../discord/embedLimits.js';
 
 // O PAINEL DE CONFIGURAÇÃO DO DISCORD (/yui-criador bot_config e /yui-config_ia). Lacunas do painel, item 6 (26/11/2026; decisão do dono: "gravar no
-// mesmo cofre"): as páginas gravam no COFRE do painel (src/core/painelConfig.js, o mesmo da aba "Configuração e chaves" do painel web), pelo cérebro quando ele
+// mesmo cofre"): as páginas gravam no COFRE do painel (src/core/painelConfig.js, o mesmo da aba "Configuração" do painel web), pelo cérebro quando ele
 // é separado (src/discord/cofreRemoto.js). Os dois painéis mostram o mesmo valor e nada se perde no reinício. O src/config/config.json não é mais gravado.
 // Três tipos de página:
 //  - 'cofre': grava no cofre, com a validação dele (faixa, opções, formato), a confirmação dos valores sensíveis e a auditoria; mostra o valor relido do cofre;
@@ -465,7 +465,7 @@ function textoDaPersistencia(page, d) {
     if (page.persistence === 'env') return `📄 Só no .env (\`${page.envVar}\`): fica fora do painel de propósito, porque o endereço decide para onde vão a chave e a conversa. Para mudar, edite o .env e reinicie a Yui.`;
     const onde = d?.origem === 'painel' ? 'Salvo no cofre: sobrevive ao reinício.' : d?.origem === 'env' ? `Ainda não ajustado no painel: vale o .env (\`${page.chave}\`).` : 'Ainda não ajustado no painel: vale o padrão.';
     const quando = d?.reinicio ? 'Mudança vale depois de reiniciar a Yui.' : 'Mudança vale na hora.';
-    return `🔐 Cofre do painel (o mesmo do painel web, em Configuração e chaves). ${onde} ${quando}`;
+    return `🔐 Cofre do painel (o mesmo do painel web, em Configuração). ${onde} ${quando}`;
 }
 
 // Só as páginas que ainda mudam a memória do bot têm o aviso do .env: nas do cofre o valor salvo vence o .env (e o .env nunca é reescrito).
@@ -523,7 +523,7 @@ function buildHomePage() {
     const embed = new EmbedBuilder()
         .setColor(0x7C3AED)
         .setTitle('⚙️ Central de Configuração — Yui')
-        .setDescription('Painel administrativo das configurações do bot.\nUse as **setas** para navegar ou **Ir Para** para pular direto a uma config.\n\n🔐 Quase tudo aqui grava no **cofre do painel**: o mesmo da aba "Configuração e chaves" do painel web. Os dois mostram o mesmo valor e nada se perde no reinício.\n\n**Categorias disponíveis:**')
+        .setDescription('Painel administrativo das configurações do bot.\nUse as **setas** para navegar ou **Ir Para** para pular direto a uma config.\n\n🔐 Quase tudo aqui grava no **cofre do painel**: o mesmo da aba "Configuração" do painel web. Os dois mostram o mesmo valor e nada se perde no reinício.\n\n**Categorias disponíveis:**')
         .setFooter({ text: `Página 0/${CONFIG_PAGES.length} • Home • Yui Config • by oBraga` })
         .setTimestamp();
 
@@ -1064,7 +1064,7 @@ async function handleConfigIaCommand(interaction) {
         const embed = new EmbedBuilder()
             .setColor(0x7C3AED)
             .setTitle('⚙️ Configurações • Parâmetros de IA')
-            .setDescription('Valores atuais, relidos do cofre do painel (o mesmo do painel web, em Configuração e chaves, grupo Inteligência). Para mudar: `/yui-config_ia provider setting value`.');
+            .setDescription('Valores atuais, relidos do cofre do painel (o mesmo do painel web, em Configuração, grupo Inteligência). Para mudar: `/yui-config_ia provider setting value`.');
         for (const [prov, campos] of Object.entries(VARIAVEIS_DA_CADEIA)) {
             const linhas = Object.entries(campos).map(([campo, variavel]) => `${NOMES_DOS_CAMPOS[campo] ?? campo}: \`${valorDaCadeia(variavel)}\``);
             embed.addFields({ name: NOMES_DOS_PROVEDORES[prov] ?? prov, value: clampText(linhas.join('\n'), 1000), inline: true });

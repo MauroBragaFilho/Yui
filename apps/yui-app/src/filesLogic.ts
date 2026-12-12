@@ -171,7 +171,7 @@ export function describeBdsStatus(s: Record<string, unknown> | null | undefined)
 
 const AUDIT_ACTIONS: Record<string, string> = {
   inicio: 'Servidor iniciado', preview: 'Visualizou', download: 'Baixou', upload: 'Enviou', rename: 'Renomeou', delete: 'Apagou (lixeira)',
-  restore: 'Restaurou', purge: 'Apagou de vez', mkdir: 'Criou pasta', login: 'Entrou', logout: 'Saiu',
+  restore: 'Restaurou', purge: 'Apagou permanentemente', mkdir: 'Criou pasta', login: 'Entrou', logout: 'Saiu',
 };
 
 /** Linha da auditoria do BDS Server em português: "Enviou" (ação) e quem fez. */
@@ -210,7 +210,7 @@ export function perguntaDeApagarEmLote(n: number): { titulo: string; texto: stri
 
 /** Confirmação de esvaziar a lixeira: aqui não tem volta. */
 export function perguntaDeEsvaziar(n: number): { titulo: string; texto: string; sim: string } {
-  return { titulo: 'Esvaziar a lixeira?', texto: `${plural(n, 'item será apagado', 'itens serão apagados')} de vez. Isso não pode ser desfeito.`, sim: 'Esvaziar' };
+  return { titulo: 'Esvaziar a lixeira?', texto: `${plural(n, 'item será apagado', 'itens serão apagados')} permanentemente. Isso não pode ser desfeito.`, sim: 'Esvaziar' };
 }
 
 export type ResultadoDoLote = { feitos: number; falhas: { caminho: string; erro: string }[] };

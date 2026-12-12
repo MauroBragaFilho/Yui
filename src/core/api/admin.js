@@ -91,9 +91,9 @@ export const LIMITE_DAS_ENTRADAS = Object.freeze({ max: 10, janelaMs: 60_000 });
 export const LIMITE_DA_REPUBLICACAO = Object.freeze({ janelaMs: 10 * 60_000 });
 export const TIPOS_DA_REPUBLICACAO = Object.freeze(['diario', 'semanal', 'noticia']);
 const NOME_DO_TIPO = Object.freeze({ diario: 'diário', semanal: 'semanal', noticia: 'de notícias' });
-const LIVE_DESLIGADA = 'A live do YouTube está desligada ("Yui na live" em Configuração e chaves).';
+const LIVE_DESLIGADA = 'A live do YouTube está desligada ("Yui na live" em Configuração).';
 // Entrega F, parte 2 (item 14): reautorizar o Google pelo painel (YUI_GOOGLE_REAUTORIZAR_PAINEL; desligada = 404).
-const GOOGLE_PAINEL_DESLIGADO = 'Reautorizar o Google pelo painel está desligado ("Reautorizar o Google pelo painel" em Configuração e chaves).';
+const GOOGLE_PAINEL_DESLIGADO = 'Reautorizar o Google pelo painel está desligado ("Reautorizar o Google pelo painel" em Configuração).';
 const GOOGLE_FORA_DO_PROCESSO = 'Reautorizar o Google só funciona no processo que serve o painel.';
 const LINK_DA_LIVE_INVALIDO = 'Esse link não parece de uma live do YouTube.';
 /** true = passou do limite (e o pedido não conta); false = conta e segue. */
@@ -1077,7 +1077,7 @@ export function createAdmin({
 
     async decidirPlano(ctx, id, body = {}) {
       requireOwner(ctx);
-      if (!planosPeloPainel()) throw new AdminError(404, 'Aprovar planos pelo painel está desligado ("Aprovar e recusar planos pelo painel" em Configuração e chaves).');
+      if (!planosPeloPainel()) throw new AdminError(404, 'Aprovar planos pelo painel está desligado ("Aprovar e recusar planos pelo painel" em Configuração).');
       const planoId = String(id ?? '');
       if (!/^[0-9a-f]{6,32}$/.test(planoId)) throw new AdminError(400, 'Plano inválido.');
       const versao = Number(body?.versao);
@@ -1453,7 +1453,7 @@ export function createAdmin({
     },
 
     // ── Provedores de IA: chaves e provedores próprios (as chaves só entram, nunca saem) ──
-    // Configuração e chaves pelo painel (cofre secrets/painel-config.json, lista fechada em src/core/painelConfig.js): só o dono; segredo só ENTRA (nenhuma resposta o devolve);
+    // Configuração pelo painel (cofre secrets/painel-config.json, lista fechada em src/core/painelConfig.js): só o dono; segredo só ENTRA (nenhuma resposta o devolve);
     // a auditoria leva só o NOME do ajuste, nunca o valor.
     async config(ctx) {
       requireOwner(ctx);
