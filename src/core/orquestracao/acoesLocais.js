@@ -16,7 +16,7 @@ import { FERRAMENTAS_DA_FASE_D, CANAIS_DA_FASE_D } from '../runtime/ferramentas/
 import { getApprovalManager, LEVELS } from '../security/approvalManager.js';
 import { ROLES, isOwnerId } from '../permissions.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
-import { parseReminderRequest, registrarUltimoLembrete } from '../../reminders/assistant.js';
+import { parseReminderRequest, registrarUltimoLembrete, isRemindersRemote } from '../../reminders/assistant.js';
 import { parseWhen, normChars, describeWhen } from '../../reminders/when.js';
 import { parseListRequest } from '../../handlers/listAssistant.js';
 import { detectMemoryIntent } from '../../handlers/chatIntents.js';
@@ -297,7 +297,7 @@ const RESUMO = {
 /**
  * @param {object} deps  tudo injetável (os testes usam dublês): env, adaptadores, aprovacoes (approvalManager), fachada, gravar, agora
  */
-export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes = null, fachada = null, registro = null, gravar = null, agora = () => Date.now() } = {}) {
+export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes = null, fachada = null, registro = null, gravar = null, agora = () => Date.now(), lembretesNoCerebro = isRemindersRemote } = {}) {
   const reg = registro ?? criarRegistroDaFaseD();
   let adapt = adaptadores;
   const obterAdapt = async () => (adapt ??= await adaptadoresDeProducao());
@@ -458,6 +458,10 @@ export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes =
         return { handled: true, text: PERGUNTAS[falta], pergunta: true };
       }
     } else if (pend?.tipo === 'pergunta') pendentes.delete(u); // pedido novo: a pergunta antiga cai
+    // Cérebro separado (o bot com YUI_CEREBRO_EXTERNO): o lembretes.json é do CÉREBRO. O pedido de lembrete segue o fluxo de sempre
+    // (routeReminders pede ao cérebro). Gravar daqui usava a cópia do bot: o agendador do cérebro não via o lembrete novo, e a próxima
+    // gravação do cérebro apagava o que o bot tinha escrito.
+    if (p && String(p.toolId).startsWith('lembrete.') && lembretesNoCerebro()) return { handled: false };
     if (!p) return { handled: false };
     if (p.falta) {
       pendentes.set(u, { tipo: 'pergunta', toolId: p.toolId, params: p.params, falta: p.falta, expira: agora() + JANELA_MS });
