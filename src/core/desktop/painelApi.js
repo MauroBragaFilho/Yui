@@ -88,6 +88,7 @@ export const LISTA_DO_PAINEL = Object.freeze([
   L('DELETE', '/admin/ai/custom/[a-z0-9-]{1,64}', '/admin/ai/custom/:id'),
   L('POST', '/admin/ai/test/[a-z0-9-]{1,64}', '/admin/ai/test/:provedor'),
   L('POST', '/admin/gateway/reset', '/admin/gateway/reset'),
+  L('GET', '/admin/desktop/areas-livres', '/admin/desktop/areas-livres'),
   L('PUT', '/admin/config/[A-Z0-9_]{3,80}', '/admin/config/:chave'),
   L('DELETE', '/admin/config/[A-Z0-9_]{3,80}', '/admin/config/:chave'),
   // operação

@@ -52,6 +52,7 @@ Decisão do Braga (30/11/2026): tudo o que o painel web faz passa a ser feito pe
 | GET | `/admin/continuidade` | `GET /v1/admin/continuidade` |  |
 | GET | `/admin/morning` | `GET /v1/admin/morning` |  |
 | GET | `/admin/config` | `GET /v1/admin/config` |  |
+| GET | `/admin/desktop/areas-livres` | `GET /v1/admin/desktop/areas-livres` | pasta segura do app: `{ areas, inexistentes, recusadas, padrao, origem, versao, edicaoLigada }`; gravar e voltar ao padrão pelo `PUT`/`DELETE /admin/config/YUI_DESKTOP_AREAS_LIVRES` |
 | GET | `/admin/ai` | `GET /v1/admin/ai` |  |
 | GET | `/admin/monitores` | `GET /v1/admin/monitores` |  |
 | GET | `/admin/reminders` | `GET /v1/admin/reminders` |  |

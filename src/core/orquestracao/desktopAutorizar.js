@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { avaliarSeguranca, gravadorEmArquivo, hashCurto, hashDosParametros } from './fachada.js';
 import { registroPadrao } from '../runtime/registro.js';
+import { conferirAreas } from './areasLivres.js';
 import { aprovacoesDoDesktop, vinculoDaChamada } from './desktopAprovacao.js';
 
 export const POLITICA_DO_DESKTOP = 'desktop-projeto-v2';
@@ -54,10 +55,17 @@ export function projetosPermitidos(env = process.env) {
   return String(env.YUI_DESKTOP_PROJETOS ?? '').split(';').map((p) => normalizarCaminho(p)).filter(Boolean);
 }
 
-/** Áreas livres (YUI_DESKTOP_AREAS_LIVRES, separadas por ';'): tudo dentro delas conta como projeto aberto, menos a pasta da Yui e o fork. Área ampla demais (raiz, pasta pessoal, sistema) é ignorada. */
+/** Áreas livres (YUI_DESKTOP_AREAS_LIVRES, separadas por ';'): tudo dentro delas conta como projeto aberto, menos a pasta da Yui e o fork.
+ * A regra é a MESMA do cofre do painel (areasLivres.js: raiz, pasta pessoal, AppData, sistema, Yui, rede e atalho para esses lugares) mais a conferência de projeto amplo daqui.
+ * Entrada recusada é descartada em silêncio (defesa em profundidade para um .env editado à mão); só a QUANTIDADE vai para o log, nunca o caminho. */
+let ultimaContagemRecusada = 0;
 export function areasLivres(env = process.env, raiz = process.cwd()) {
-  return String(env.YUI_DESKTOP_AREAS_LIVRES ?? '').split(';').map((p) => normalizarCaminho(p)).filter(Boolean)
-    .filter((p) => !motivoDeCwdAmplo(p, { env, raiz, area: true }));
+  const r = conferirAreas(env.YUI_DESKTOP_AREAS_LIVRES, { env, raiz, extra: (n) => motivoDeCwdAmplo(normalizarCaminho(n), { env, raiz, area: true }) });
+  if (r.recusadas.length !== ultimaContagemRecusada) {
+    ultimaContagemRecusada = r.recusadas.length;
+    if (r.recusadas.length) console.warn(`[desktop] ${r.recusadas.length} área(s) livre(s) recusada(s) e ignorada(s): confira Ajustes > Pasta segura.`);
+  }
+  return r.aceitas.map((p) => normalizarCaminho(p)).filter(Boolean);
 }
 
 const dentro = (alvo, pasta) => alvo === pasta || alvo.startsWith(`${pasta}/`);
