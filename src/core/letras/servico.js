@@ -3,6 +3,8 @@
 // e em core/desktop/ferramentasServidor.js, a ferramenta que a IA do chat usa quando a frase não é reconhecida).
 //
 // YUI_LETRAS: `ativo` (padrão) liga; `off` desliga TUDO (a frase volta a seguir o caminho de antes e a ferramenta do Desktop some). Lida a cada pedido.
+// YUI_LETRAS_SERVIDOR (12/12/2026, pedido do Braga): onde vai a letra pedida num canal de servidor. `canal` (padrão) = no próprio canal; `dm` = na DM de quem
+// pediu, o jeito de 30/11. Lida a cada pedido.
 // A auditoria leva só o resultado, o canal e o tamanho: NUNCA a letra, e o nome da música não entra.
 //
 // Seguimento (04/12/2026): cada conversa (a chave que a porta passa em `conversa`) guarda SÓ a hora do último pedido de letra, em memória. Até
@@ -81,6 +83,11 @@ export const TEXTO_INCOMPLETA = 'Essa letra é curta para a duração da música
 export function letrasLigado(env = process.env) {
   const v = String(env?.YUI_LETRAS ?? '').trim().toLowerCase();
   return !['off', 'false', '0', 'nao', 'não', 'no', 'desligado', 'desligada'].includes(v);
+}
+
+/** YUI_LETRAS_SERVIDOR (padrão `canal`): onde vai a letra pedida num canal de servidor. Só "dm" manda para a DM; valor desconhecido mantém o padrão. */
+export function letrasNoServidor(env = process.env) {
+  return String(env?.YUI_LETRAS_SERVIDOR ?? '').trim().toLowerCase() === 'dm' ? 'dm' : 'canal';
 }
 
 /** "Artista — Música (álbum)", a letra e a fonte. `markdown: false` para telas que mostram o texto cru. */

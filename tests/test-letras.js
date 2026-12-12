@@ -1,5 +1,6 @@
 // Letras de música pelo LRCLIB (YUI_LETRAS): o cliente (escolha do melhor resultado, prazo, cache, User-Agent), o reconhecimento do pedido por CÓDIGO, a porta do Discord
-// (DM inteira; servidor manda na DM e responde no canal; DM fechada), a pré-rota do chat do app e a ferramenta yui_letra_buscar do Yui Desktop.
+// (DM inteira; servidor no próprio canal por padrão ou, com YUI_LETRAS_SERVIDOR=dm, na DM com o aviso no canal; DM fechada), a pré-rota do chat do app e a
+// ferramenta yui_letra_buscar do Yui Desktop.
 // Só dublês: o LRCLIB é falso (fetch injetado, nada de rede) e TODAS as letras abaixo são inventadas para o teste (nunca letra de música real).
 // Execução: npm run test:letras   (node tests/test-letras.js)
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ Object.assign(process.env, {
   YUI_SEARCH_BUDGET_FILE: path.join(tmp, 'search-budget.json'), YUI_SEARCH_PROVIDERS: 'searxng', SEARXNG_URL: 'http://searx.invalid/', YUI_QUEUE_MAX_PER_USER: '20',
 });
 for (const k of ['GEMINI_API_KEY', 'GEMINI_API_KEYS', 'GROQ_API_KEY', 'GROQ_API_KEYS', 'HF_TOKEN', 'AI_API_KEY', 'AI_BASE_URL', 'LOCAL_LLM_URL', 'YUI_CEREBRO_EXTERNO', 'YUI_PRIVATE_CHANNEL_IDS', 'YUI_IMAGE_PRE_ROUTE', 'YUI_BDS_URL',
-  'YUI_LETRAS', 'GENIUS_ACCESS_TOKEN', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA']) delete process.env[k];
+  'YUI_LETRAS', 'YUI_LETRAS_SERVIDOR', 'GENIUS_ACCESS_TOKEN', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA']) delete process.env[k];
 
 const L = await import('../src/core/letras/lrclib.js');
 const { detectarPedidoDeLetra } = await import('../src/core/letras/pedido.js');
@@ -271,11 +272,29 @@ await test('a DM de letra longa vai pelo mecanismo de respostas longas (o texto 
   assert.ok(splitForDiscord(r.text).every((p) => p.length <= 2000));
 });
 
-await test('servidor: a letra NÃO vai ao canal; vai na DM de quem pediu e o canal responde "Te mandei a letra na DM."', async () => {
+await test('servidor (padrão YUI_LETRAS_SERVIDOR=canal): a letra inteira no próprio canal, nada na DM; valor desconhecido também fica no canal', async () => {
+  for (const env of [{}, { YUI_LETRAS_SERVIDOR: 'canal' }, { YUI_LETRAS_SERVIDOR: ' CANAL ' }, { YUI_LETRAS_SERVIDOR: 'qualquer' }]) {
+    const autor = { send: async () => { throw new Error('no canal a letra não vai na DM'); } };
+    const f = lrclibFalso({ resultados: [ITEM_TESTE] });
+    const r = await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: autor }), { env, fetchImpl: f.fetchImpl, audit: auditar, dm: async () => { throw new Error('no canal não manda DM'); } });
+    assert.equal(r.handled, true);
+    assert.equal(r.tipo, 'letra');
+    assert.equal(r.canal, 'servidor');
+    assert.equal(r.entrega, 'canal');
+    assert.ok(r.text.startsWith('**Banda Teste — Faixa de Teste** (Disco de Teste)\n\n'), r.text);
+    assert.ok(r.text.includes(LETRA_A));
+    assert.ok(r.text.trimEnd().endsWith('Letra: LRCLIB'));
+  }
+  assert.equal(SV.letrasNoServidor({}), 'canal');
+  assert.equal(SV.letrasNoServidor({ YUI_LETRAS_SERVIDOR: ' DM ' }), 'dm');
+  assert.equal(SV.letrasNoServidor({ YUI_LETRAS_SERVIDOR: 'off' }), 'canal');
+});
+
+await test('servidor com YUI_LETRAS_SERVIDOR=dm: a letra NÃO vai ao canal; vai na DM de quem pediu e o canal responde "Te mandei a letra na DM."', async () => {
   const enviadas = [];
   const autor = { send: async (m) => { enviadas.push(m); return {}; } };
   const f = lrclibFalso({ resultados: [ITEM_TESTE] });
-  const r = await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: autor }), { fetchImpl: f.fetchImpl, audit: auditar });
+  const r = await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: autor }), { env: { YUI_LETRAS_SERVIDOR: 'dm' }, fetchImpl: f.fetchImpl, audit: auditar });
   assert.equal(r.handled, true);
   assert.equal(r.text, 'Te mandei a letra na DM.');
   assert.equal(r.canal, 'servidor');
@@ -289,15 +308,15 @@ await test('servidor: a letra NÃO vai ao canal; vai na DM de quem pediu e o can
   assert.deepEqual(enviadas[0].allowedMentions, { parse: [] });
 });
 
-await test('servidor com DM fechada: o canal diz que não conseguiu mandar na DM, sem publicar a letra', async () => {
+await test('servidor com YUI_LETRAS_SERVIDOR=dm e a DM fechada: o canal diz que não conseguiu mandar na DM, sem publicar a letra', async () => {
   const autor = { send: async () => { throw Object.assign(new Error('Cannot send messages to this user'), { code: 50007 }); } };
   const f = lrclibFalso({ resultados: [ITEM_TESTE] });
-  const r = await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: autor }), { fetchImpl: f.fetchImpl, audit: auditar });
+  const r = await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: autor }), { env: { YUI_LETRAS_SERVIDOR: 'dm' }, fetchImpl: f.fetchImpl, audit: auditar });
   assert.equal(r.handled, true);
   assert.equal(r.entrega, 'dm-falhou');
   assert.match(r.text, /Não consegui te mandar a letra na DM/);
   assert.ok(!r.text.includes('linha um') && !r.text.includes('Banda Teste'), 'nenhuma parte da letra no canal');
-  const semAutor = await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: null }), { fetchImpl: f.fetchImpl, audit: auditar });
+  const semAutor = await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: null }), { env: { YUI_LETRAS_SERVIDOR: 'dm' }, fetchImpl: f.fetchImpl, audit: auditar });
   assert.match(semAutor.text, /Não consegui te mandar a letra na DM/);
 });
 
@@ -354,7 +373,9 @@ await test('só pedido direto em texto: voz, rádio, anexo, terceiros e conversa
 await test('a auditoria leva só o resultado, o canal, a entrega e o tamanho: nunca a letra nem o nome da música', async () => {
   const antes = auditorias.length;
   const f = lrclibFalso({ resultados: [ITEM_TESTE] });
+  await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: { send: async () => ({}) } }), { env: { YUI_LETRAS_SERVIDOR: 'dm' }, fetchImpl: f.fetchImpl, audit: auditar });
   await rotearLetraDoDiscord(entrada({ guildId: '333333333333333333', author: { send: async () => ({}) } }), { fetchImpl: f.fetchImpl, audit: auditar });
+  assert.deepEqual(auditorias.slice(antes + 1).map((x) => [x.dados.canal, x.dados.entrega]), [['servidor', 'canal']]);
   const a = auditorias[antes];
   assert.equal(a.evento, 'letra.pedido');
   assert.deepEqual(Object.keys(a.dados).sort(), ['canal', 'chars', 'entrega', 'resultado']);
@@ -463,6 +484,11 @@ await test('o módulo de letras não usa chave, e-mail nem a letra nos registros
   assert.equal(c.padrao, 'ativo');
   assert.deepEqual(c.opcoes, ['ativo', 'off']);
   assert.equal(c.reinicio, false);
+  const s = CATALOGO.find((i) => i.chave === 'YUI_LETRAS_SERVIDOR');
+  assert.ok(s);
+  assert.equal(s.padrao, 'canal');
+  assert.deepEqual(s.opcoes, ['canal', 'dm']);
+  assert.equal(s.reinicio, false);
 });
 
 say('7. A fila de verdade do llmHandler (Porta de letras: DM, servidor e o caso do dono)');
@@ -541,18 +567,34 @@ await test('DM de outra pessoa: também a letra inteira', async () => {
   assert.ok(t.includes('**Banda Teste — Faixa de Teste** (Disco de Teste)') && t.includes('linha dois da letra de teste') && t.includes('Letra: LRCLIB'), t.slice(0, 200));
   assert.equal(m.dms.length, 0, 'na DM a resposta é a própria conversa');
 });
-await test('canal de servidor: a letra NÃO aparece no canal; chega na DM e o canal diz "Te mandei a letra na DM."', async () => {
+await test('canal de servidor (padrão): a letra inteira aparece no próprio canal, sem DM e sem @everyone, @here nem cargo', async () => {
   const m = await falar('yui, me manda a letra de Banda Teste - Faixa de Teste', { guildId: '700000000000000002' });
-  assert.deepEqual(finais(m), ['Te mandei a letra na DM.']);
-  assert.ok(!m.outs.map(textoDe).join('\n').includes('linha um'));
-  assert.ok(m.dms.length >= 1);
-  assert.ok(m.dms.map(textoDe).join('\n').includes('linha um da letra de teste'));
+  const t = finais(m).join('\n');
+  assert.ok(t.includes('**Banda Teste — Faixa de Teste** (Disco de Teste)') && t.includes('linha um da letra de teste') && t.includes('Letra: LRCLIB'), t.slice(0, 200));
+  assert.ok(!t.includes('Te mandei a letra na DM'));
+  assert.equal(m.dms.length, 0, 'nada vai na DM');
+  const comLetra = m.outs.filter((x) => typeof x === 'object' && x && /linha um/.test(textoDe(x)));
+  assert.ok(comLetra.length >= 1);
+  for (const p of comLetra) assert.ok(p.allowedMentions && !(p.allowedMentions.parse ?? []).some((k) => k === 'everyone' || k === 'roles'), 'sem @everyone, @here nem cargo');
 });
-await test('canal de servidor com a DM fechada: o canal diz que não conseguiu, sem a letra', async () => {
-  const m = await falar('yui, me manda a letra de Banda Teste - Faixa de Teste', { guildId: '700000000000000002', dmFechada: true });
-  assert.equal(finais(m).length, 1);
-  assert.match(finais(m)[0], /Não consegui te mandar a letra na DM/);
-  assert.ok(!m.outs.map(textoDe).join('\n').includes('linha um'));
+await test('canal de servidor com YUI_LETRAS_SERVIDOR=dm: a letra NÃO aparece no canal; chega na DM e o canal diz "Te mandei a letra na DM."', async () => {
+  process.env.YUI_LETRAS_SERVIDOR = 'dm';
+  try {
+    const m = await falar('yui, me manda a letra de Banda Teste - Faixa de Teste', { guildId: '700000000000000002' });
+    assert.deepEqual(finais(m), ['Te mandei a letra na DM.']);
+    assert.ok(!m.outs.map(textoDe).join('\n').includes('linha um'));
+    assert.ok(m.dms.length >= 1);
+    assert.ok(m.dms.map(textoDe).join('\n').includes('linha um da letra de teste'));
+  } finally { delete process.env.YUI_LETRAS_SERVIDOR; }
+});
+await test('canal de servidor com YUI_LETRAS_SERVIDOR=dm e a DM fechada: o canal diz que não conseguiu, sem a letra', async () => {
+  process.env.YUI_LETRAS_SERVIDOR = 'dm';
+  try {
+    const m = await falar('yui, me manda a letra de Banda Teste - Faixa de Teste', { guildId: '700000000000000002', dmFechada: true });
+    assert.equal(finais(m).length, 1);
+    assert.match(finais(m)[0], /Não consegui te mandar a letra na DM/);
+    assert.ok(!m.outs.map(textoDe).join('\n').includes('linha um'));
+  } finally { delete process.env.YUI_LETRAS_SERVIDOR; }
 });
 await test('"toca a música X", "coloca X no rádio" e "qual música está tocando" NÃO vão ao LRCLIB (seguem para onde iam)', async () => {
   for (const frase of ['yui toca a música Faixa de Teste', 'yui coloca Faixa de Teste no rádio', 'yui qual música está tocando']) {
@@ -1037,13 +1079,13 @@ await test('com o Genius: o LRCLIB sem a letra vira o link da página do Genius 
   }
 });
 
-await test('Discord: a pergunta e o link ficam no canal do servidor (não são a letra); a resposta traz a letra pela DM; a auditoria leva "pergunta" e a via "escolha", sem nomes', async () => {
+await test('Discord: a pergunta e o link ficam no canal do servidor (não são a letra); a resposta traz a letra (pela DM com YUI_LETRAS_SERVIDOR=dm); a auditoria leva "pergunta" e a via "escolha", sem nomes', async () => {
   SV.esquecerSeguimentos();
   const regs = [];
   const dms = [];
   const f = lrclibPor(DUAS_BANDAS);
   const base = { direct: true, guildId: '808080808080808080', author: null, ctx: { userId: '565656565656565656', role: 'MEMBER', platform: 'discord' } };
-  const deps = { fetchImpl: f.fetchImpl, audit: (evento, ctx, dados) => regs.push({ evento, dados }), dm: async (t) => { dms.push(t); return true; } };
+  const deps = { env: { YUI_LETRAS_SERVIDOR: 'dm' }, fetchImpl: f.fetchImpl, audit: (evento, ctx, dados) => regs.push({ evento, dados }), dm: async (t) => { dms.push(t); return true; } };
   const q = await rotearLetraDoDiscord({ ...base, text: 'letra de Faixa de Teste' }, deps);
   assert.deepEqual([q.handled, q.tipo, q.entrega], [true, 'pergunta', 'canal']);
   assert.ok(q.text.includes('1. Banda Teste') && q.text.includes('2. Outra Banda'));
@@ -1087,7 +1129,7 @@ await test('a chave do Genius no catálogo do painel (Desktop > Administração 
   assert.ok(!/GENIUS_ACCESS_TOKEN/.test(fonte('src/core/letras/servico.js').replace(/^\s*\/\/.*$/gm, '')), 'só o genius.js lê o token');
 });
 
-await test('pela fila do Discord: no servidor, a pergunta aparece no canal e o "2" manda a letra na DM', async () => {
+await test('pela fila do Discord: no servidor, a pergunta aparece no canal e o "2" traz a letra no canal (ou na DM, com YUI_LETRAS_SERVIDOR=dm)', async () => {
   SV.esquecerSeguimentos();
   const U = '434343434343434343';
   const GUILD = '909090909090909090';
@@ -1096,9 +1138,20 @@ await test('pela fila do Discord: no servidor, a pergunta aparece no canal e o "
   const t1 = finais(m1).join('\n');
   assert.ok(t1.includes('Qual você quer?') && t1.includes('2. Outra Banda'), t1.slice(0, 200));
   assert.equal(m1.dms.length, 0);
+  // a escolha traz a letra no próprio canal (padrão)
   const m2 = await falar('2', { userId: U, guildId: GUILD });
-  assert.ok(finais(m2).join('\n').includes(SV.TEXTO_DM_ENVIADA), finais(m2).join('\n').slice(0, 200));
-  assert.ok(m2.dms.map(textoDe).join('\n').includes('verso um da outra letra inventada'));
+  assert.ok(finais(m2).join('\n').includes('verso um da outra letra inventada'), finais(m2).join('\n').slice(0, 200));
+  assert.equal(m2.dms.length, 0);
+  // com YUI_LETRAS_SERVIDOR=dm, o jeito de 30/11: a escolha manda a letra na DM
+  process.env.YUI_LETRAS_SERVIDOR = 'dm';
+  try {
+    SV.esquecerSeguimentos();
+    const m3 = await falar('me manda a letra de Faixa de Teste', { userId: U, guildId: GUILD });
+    assert.ok(finais(m3).join('\n').includes('2. Outra Banda'), finais(m3).join('\n').slice(0, 200));
+    const m4 = await falar('2', { userId: U, guildId: GUILD });
+    assert.ok(finais(m4).join('\n').includes(SV.TEXTO_DM_ENVIADA), finais(m4).join('\n').slice(0, 200));
+    assert.ok(m4.dms.map(textoDe).join('\n').includes('verso um da outra letra inventada'));
+  } finally { delete process.env.YUI_LETRAS_SERVIDOR; }
   // o dono na DM (o caminho com mais portas antes da de letras: listas, lembretes, Desktop): a pergunta e a escolha chegam do mesmo jeito
   const d1 = await falar('me manda a letra de Faixa de Teste', { userId: DONO });
   assert.ok(finais(d1).join('\n').includes('2. Outra Banda'), finais(d1).join('\n').slice(0, 200));
@@ -1264,7 +1317,7 @@ await test('letraEmVezDaMusica: pedido de letra vira a letra; pedido de música 
   const outra = await letraEmVezDaMusica({ ...base, ctx: { userId: '333', role: 'MEMBER' }, text: 'Faixa de Teste', busca: 'x y' }, com([ITEM_TESTE]));
   assert.equal(outra.handled, false, 'o "não achei" de uma pessoa não vale para outra');
 });
-await test('letraEmVezDaMusica: sem a música pergunta qual é; no servidor a letra vai na DM; voz, rádio e YUI_LETRAS=off seguem para o download', async () => {
+await test('letraEmVezDaMusica: sem a música pergunta qual é; no servidor a letra vai no canal (padrão) ou na DM (YUI_LETRAS_SERVIDOR=dm); voz, rádio e YUI_LETRAS=off seguem para o download', async () => {
   SV.esquecerSeguimentos();
   const f = lrclibFalso({ resultados: [ITEM_TESTE] });
   const base = { guildId: null, ctx: { userId: DONO, role: 'OWNER' }, direct: true, text: 'me vê a letra dessa música', busca: 'Banda Teste - Faixa de Teste' };
@@ -1272,9 +1325,12 @@ await test('letraEmVezDaMusica: sem a música pergunta qual é; no servidor a le
   assert.equal(sem.text, SV.TEXTO_QUAL_MUSICA);
   assert.equal(f.chamadas.length, 0);
   const dm = [];
-  const serv = await letraEmVezDaMusica({ ...base, guildId: '700000000000000002' }, { fetchImpl: f.fetchImpl, audit: () => {}, dm: async (x) => { dm.push(x); return true; } });
+  const serv = await letraEmVezDaMusica({ ...base, guildId: '700000000000000002' }, { env: { YUI_LETRAS_SERVIDOR: 'dm' }, fetchImpl: f.fetchImpl, audit: () => {}, dm: async (x) => { dm.push(x); return true; } });
   assert.equal(serv.text, SV.TEXTO_DM_ENVIADA);
   assert.ok(dm[0].includes('linha um da letra de teste'));
+  const noCanal = await letraEmVezDaMusica({ ...base, guildId: '700000000000000002' }, { fetchImpl: f.fetchImpl, audit: () => {}, dm: async () => { throw new Error('no canal não manda DM'); } });
+  assert.equal(noCanal.entrega, 'canal');
+  assert.ok(noCanal.text.includes('linha um da letra de teste') && noCanal.text.trimEnd().endsWith('Letra: LRCLIB'));
   for (const extra of [{ voice: true }, { radioMode: true }, { direct: false }]) assert.equal((await letraEmVezDaMusica({ ...base, ...extra }, { fetchImpl: f.fetchImpl, audit: () => {} })).handled, false);
   assert.equal((await letraEmVezDaMusica(base, { env: { YUI_LETRAS: 'off' }, fetchImpl: f.fetchImpl, audit: () => {} })).handled, false);
 });
