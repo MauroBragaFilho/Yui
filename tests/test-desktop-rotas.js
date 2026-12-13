@@ -759,6 +759,87 @@ await test('yui-programador (sem diferenciar maiúsculas) sem tools = 400 claro,
   assert.equal(ia.chamadas.length, 0);
 });
 
+console.log('Interpretador observando o chat do app');
+
+/** Observador falso: guarda o que `iniciar` recebeu, as marcas e quantas vezes o turno foi fechado. */
+function observadorFalso({ quebrar = false } = {}) {
+  const inicios = []; const marcas = []; let fechados = 0;
+  return {
+    inicios, marcas, fechados: () => fechados,
+    iniciar(p) {
+      if (quebrar) throw new Error('observador quebrado');
+      inicios.push(p);
+      return { modo: 'observar', marcar: (n) => marcas.push(n), acao: () => {}, fechar: () => { fechados += 1; } };
+    },
+  };
+}
+const chatDoDono = (texto, cabecalhos = {}) => fetch(`${base}/v1/desktop/chat/completions`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', ...cabecalhos }, body: JSON.stringify({ messages: [{ role: 'user', content: texto }] }),
+}).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+
+await test('a mensagem nova do dono no chat do app é observada (canal desktop, só o dono, conversa pessoal) e o turno fecha uma vez', async () => {
+  const ia = iaFalsa(); const obs = observadorFalso();
+  usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {}, observador: obs });
+  const r = await chatDoDono('o que eu tenho amanhã?');
+  assert.equal(r.status, 200); assert.equal(r.json.choices[0].message.content, 'Oi, dono.');
+  assert.equal(obs.inicios.length, 1);
+  const p = obs.inicios[0];
+  assert.equal(p.texto, 'o que eu tenho amanhã?'); assert.equal(p.canal, 'desktop'); assert.equal(p.userId, DONO);
+  assert.equal(p.role, 'OWNER'); assert.equal(p.memoryScope, 'personal'); assert.equal(p.principal, true);
+  assert.equal(p.voz, false); assert.equal(p.terceiros, false); assert.equal(p.servidor, false);
+  assert.equal(obs.fechados(), 1); assert.deepEqual(obs.marcas, []);
+  assert.equal(ia.chamadas.length, 1);
+  for (const k of ['leitura', 'interpretacao', 'observador']) assert.ok(!(k in ia.chamadas[0]), `o turno da IA não recebe ${k}: observar não muda a resposta`);
+});
+
+await test('o atalho por código que responde fica marcado (canal do YouTube) e o turno fecha', async () => {
+  const ia = iaFalsa(); const obs = observadorFalso();
+  usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {}, observador: obs, canal: { rotearNoApp: () => 'Seu canal tem 10 inscritos.' } });
+  const r = await chatDoDono('como tá meu canal?');
+  assert.equal(r.status, 200); assert.equal(r.json.choices[0].message.content, 'Seu canal tem 10 inscritos.');
+  assert.equal(ia.chamadas.length, 0); assert.equal(obs.inicios.length, 1); assert.deepEqual(obs.marcas, ['canal']); assert.equal(obs.fechados(), 1);
+});
+
+await test('a origem "programa" nunca é observada; o turno segue igual', async () => {
+  const ia = iaFalsa(); const obs = observadorFalso();
+  usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {}, observador: obs });
+  const r = await chatDoDono('explica esse código', { 'X-Yui-Origem': 'programa', 'X-Yui-Programa': 'VS Code' });
+  assert.equal(r.status, 200); assert.equal(ia.chamadas.length, 1); assert.equal(obs.inicios.length, 0);
+});
+
+await test('observador quebrado ou que falha ao fechar nunca derruba nem muda o chat', async () => {
+  for (const obs of [observadorFalso({ quebrar: true }), { iniciar: () => ({ marcar: () => { throw new Error('x'); }, fechar: () => { throw new Error('y'); } }) }]) {
+    const ia = iaFalsa();
+    usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {}, observador: obs, canal: { rotearNoApp: () => null } });
+    const r = await chatDoDono('bom dia');
+    assert.equal(r.status, 200); assert.equal(r.json.choices[0].message.content, 'Oi, dono.'); assert.equal(ia.chamadas.length, 1);
+  }
+});
+
+await test('com o observador de verdade: em "observar" grava a linha do canal desktop só com o hash; em off nada roda', async () => {
+  const { criarObservador, hashDoTexto } = await import('../src/core/inteligencia/observador.js');
+  const texto = 'me lembra de pagar a conta de luz';
+  for (const modo of ['observar', '']) {
+    const linhas = []; let chamadasDoInterpretador = 0;
+    const obs = criarObservador({
+      env: { YUI_INTERPRETADOR: modo },
+      interpretar: async () => { chamadasDoInterpretador += 1; return { resultado: { intencao: 'lembrete', confianca: 0.9, entidades: {} }, meta: { latenciaMs: 5 } }; },
+      escrever: (l) => { linhas.push(l); },
+    });
+    const ia = iaFalsa();
+    usar({ ai: ia, fio: criarFioDoDesktop(), montarMemoria: () => '', capturar: () => {}, observador: obs });
+    const r = await chatDoDono(texto);
+    assert.equal(r.status, 200); assert.equal(r.json.choices[0].message.content, 'Oi, dono.');
+    for (let i = 0; i < 50 && linhas.length === 0 && modo; i += 1) await new Promise((ok) => setTimeout(ok, 10));
+    if (!modo) { assert.equal(chamadasDoInterpretador, 0); assert.equal(linhas.length, 0); continue; }
+    assert.equal(chamadasDoInterpretador, 1); assert.equal(linhas.length, 1);
+    const l = linhas[0];
+    assert.equal(l.canal, 'desktop'); assert.equal(l.modo, 'observar'); assert.equal(l.acao, 'fluxo-atual'); assert.equal(l.preRota, 'nenhuma');
+    assert.equal(l.hash, hashDoTexto(texto)); assert.equal(l.interpretacao.intencao, 'lembrete');
+    assert.ok(!JSON.stringify(l).includes('conta de luz'), 'o texto nunca vai à linha');
+  }
+});
+
 srv.close(); apiSrv.close();
 console.log(`\n${passed} testes OK`);
 process.exit(0);

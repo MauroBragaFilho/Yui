@@ -26,6 +26,9 @@ import { processandoStore, conversaDe as processandoConversaDe } from '../discor
 import { comecarADigitar } from '../discord/digitando.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
 import { getGateway, gatewayInChain } from '../gateway/index.js';
+// Gateway único (fase 1): em modo separado (YUI_CEREBRO_EXTERNO) o bot não usa a cadeia antiga; o texto vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo.
+import { cerebroExterno } from '../discord/modoSeparado.js';
+import * as aiManager from '../core/ai/manager.js';
 import fs from 'fs';
 import { gravarJsonSeguro, lerJsonComCopia } from '../utils/jsonSeguro.js';
 import path from 'path';
@@ -1976,12 +1979,158 @@ function soltarProcessando() {
     turn.processando = null;
     try { return store.remover(key); } catch (_) { return false; }
 }
+// O prompt de sistema da conversa (com e sem a memória): UMA fonte só para a cadeia antiga e para o caminho do Gateway (modo separado).
+function buildConversationPrompts(channelId, guildId, options, searchHiddenHere) {
+    // O TEXTO do prompt de sistema tem UMA fonte só (etapa 6, pedido da Liz): core/ai/promptConversa.js, o mesmo módulo que o cérebro usa no
+    // chat.turn. Aqui ficam só os DADOS do Discord: o prompt do servidor, a persona (o dono em DM/canal privado e o app têm override; o Discord
+    // público segue a original), o ambiente, o rádio tocando, a regra "toda resposta é FINAL" (sem citar ferramenta quando elas estão fechadas),
+    // a persona e o humor do canal, a memória (só no prompt "com memória": provedor anônimo nunca a recebe) e o bloco de voz, que é o ÚLTIMO
+    // (voiceSpeak=false: pedido de voz cuja resposta fica só no texto; ele não ganha a persona curta de fala).
+    let radioBlock = '';
+    if (guildId) {
+        try { radioBlock = radioPromptBlock(getSession(guildId)); } catch (_) { radioBlock = ''; }
+    }
+    return buildConversationSystemPrompt({
+        serverPrompt: getServerPrompt(guildId),
+        persona: options.persona,
+        guildName: options.guildName,
+        channelName: options.channelName,
+        radioBlock,
+        noToolRule: Boolean(options.disableTools || searchHiddenHere),
+        channelSettings: channelId ? channelSettings[channelId] : null,
+        memoryBlock: options.memoryBlock,
+        voice: options.voice === true && options.voiceSpeak !== false,
+        // conhecimento de jogos (só a chamada principal da conversa o calcula: ver processQueueItem); vai antes da memória e da voz
+        conhecimento: [options.conhecimento, options.contextoDoTurno].filter((s) => typeof s === 'string' && s).join('\n\n'),
+    });
+}
+// search_web fora da oferta (e fora das regras de prompt que mandam chamá-la): desligada no servidor, ou conversa privada que o YUI_PRIVATE_SEARCH não liberou.
+function searchHiddenForPrompt(guildId, sensitive, options) {
+    return isToolDisabled(guildId, 'search_web') || !searchOfferedFor({ sensitive: sensitive || options.privateChat === true, userId: options.userId, chatter: options.chatter === true });
+}
+// O controlador do rádio (Modo Alexa): só escolhe a ferramenta MCP; o mesmo texto na cadeia antiga e no caminho do Gateway.
+const RADIO_CONTROLLER_PROMPT = "Você é o controlador automático do player de rádio de música (Modo Alexa).\n" +
+    "Sua ÚNICA função é selecionar a ferramenta MCP correta para controlar a música.\n" +
+    "É ESTRITAMENTE PROIBIDO responder com saudações, conversas casuais ou frases como 'E aí, blz?', 'oi', 'oque você precisa'.\n" +
+    "Você DEVE SEMPRE chamar uma ferramenta MCP em formato JSON.\n\n" +
+    "MAPEAMENTO DE COMANDOS:\n" +
+    "- 'para', 'pare', 'parar', 'pause', 'pausa', 'desliga', 'stop', 'silêncio' -> radio_pause_resume\n" +
+    "- 'toca X', 'coloca X', 'play X', 'música X', 'som' -> radio_play_music\n" +
+    "- 'pula', 'passa', 'próxima', 'next' -> radio_next_track\n" +
+    "- 'volta', 'anterior' -> radio_prev_track\n" +
+    "- 'sai', 'tchau', 'vaza', 'desconecta' -> radio_leave_call\n" +
+    "- 'fila', 'lista' -> radio_show_queue\n" +
+    "- 'embaralha', 'aleatório', 'shuffle' -> radio_toggle_shuffle\n" +
+    "- Qualquer outro assunto, conversa casual ou fala não-musical -> radio_unknown_command\n\n" +
+    "RETORNE APENAS A CHAMADA DE FERRAMENTA MCP EM JSON. NUNCA GERE TEXTO CONVERSACIONAL.";
+
+// ── Gateway único (fase 1) ───────────────────────────────────────────────────────────────────────────────────────────
+// Em modo separado (YUI_CEREBRO_EXTERNO=true) a conversa é do cérebro (generateThroughCerebro). O que sobra no bot (rádio, análise e tradução semanal
+// do GTA, /sauce, a síntese da pesquisa com o cérebro fora) NÃO entra mais na cadeia antiga de provedores: usa o Gateway que existe em CADA processo.
+//  - texto: AI Manager, backend "gateway" pedido pelo nome (o backend ativo do bot segue "legacy-chain"): privacidade, prazo e continuação ficam no Manager;
+//  - rádio: Gateway em processo, com as ferramentas MCP do rádio como ferramentas nativas (o despachante também lê o JSON escrito como texto).
+// Nunca lança: a falha vira o mesmo texto fixo da cadeia antiga (LIMITS_REACHED_TEXT, EMPTY_REPLY_TEXT, pedido grande demais).
+let avisouCadeiaAntigaSeparado = false;
+function avisarCadeiaAntigaEmModoSeparado(origem) {
+    if (avisouCadeiaAntigaSeparado) return;
+    avisouCadeiaAntigaSeparado = true;
+    logger.warn(`[IA] cadeia antiga alcançada em modo separado: origem=${origem} (esperado: nenhuma; o Gateway atende o bot)`);
+}
+// A chamada de ferramenta que o Gateway devolveu, no mesmo texto que a cadeia antiga devolvia (generate_reply vira o texto; as demais, o JSON do despachante).
+function textFromGatewayToolCall(toolCall, finishReason) {
+    const fn = toolCall?.function ?? {};
+    const asReply = replyFromToolCall(fn.name, fn.arguments, finishReason, 'Gateway');
+    if (asReply) return asReply.text;
+    let args = {};
+    try {
+        args = JSON.parse(fn.arguments);
+    } catch (e) {
+        logger.warn(`[Gateway MCP] Argumentos da ferramenta com JSON inválido (${fn.name}, finish=${finishReason ?? 'n/d'})`);
+    }
+    return JSON.stringify({ thought: 'Action triggered by Gateway MCP', tool: fn.name, args });
+}
+async function generateViaGateway(prompt, channelId = null, options = {}) {
+    const sensitive = options.sensitive === true;
+    const guildId = options.guildId || options.guild?.id || null;
+    const searchHiddenHere = searchHiddenForPrompt(guildId, sensitive, options);
+    // Texto de anexo ou memória no prompt: nada disso vai para provedor anônimo (a cadeia antiga mandava o prompt SEM memória aos anônimos; o Gateway não diz qual provedor atende).
+    const noAnonymous = (typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0) || (typeof options.memoryBlock === 'string' && options.memoryBlock.length > 0);
+    const gatewaySensitive = sensitive || noAnonymous;
+    const researchDeadline = Number.isFinite(options.deadlineAt) ? Number(options.deadlineAt) : null;
+    let approxTokens = 0;
+    try {
+        if (researchDeadline !== null && Date.now() >= researchDeadline) {
+            logger.warn('[IA] Prazo da pesquisa esgotado: o Gateway nem foi chamado.');
+            return LIMITS_REACHED_TEXT;
+        }
+        const radio = options.radioMode === true && options.disableTools !== true;
+        // Sem ferramentas no texto: o Gateway do bot só devolve texto; a regra "sem ferramenta" entra no prompt como na cadeia antiga com disableTools.
+        const { withMemory } = buildConversationPrompts(channelId, guildId, radio ? options : { ...options, disableTools: true }, searchHiddenHere);
+        const sentHistory = options.noHistory === true ? [] : getHistory(channelId, { sensitive });
+        const system = radio ? RADIO_CONTROLLER_PROMPT : withMemory;
+        approxTokens = estimateTokens(system.length + String(prompt ?? '').length + sentHistory.reduce((n, h) => n + String(h?.content ?? '').length, 0));
+        let raw;
+        let nativeTools = false;
+        if (radio) {
+            const rawTools = options.radioMCPTools || buildToolsPayload(guildId, options.userId || null, { sensitive: sensitive || options.privateChat === true, chatter: options.chatter === true });
+            const tools = sanitizeToolsForApi(rawTools);
+            const result = await getGateway().chat({
+                model: 'auto',
+                messages: [{ role: 'system', content: system }, ...sentHistory, { role: 'user', content: prompt }],
+                max_tokens: maxTokensDe('gateway', options),
+                temperature: providerSettings.gateway.temperature,
+                ...(tools ? { tools, tool_choice: 'auto' } : {}),
+            }, { sensitive: gatewaySensitive });
+            const choice = result?.choices?.[0];
+            const toolCalls = choice?.message?.tool_calls;
+            nativeTools = Boolean(tools);
+            raw = Array.isArray(toolCalls) && toolCalls.length > 0 ? textFromGatewayToolCall(toolCalls[0], choice.finish_reason) : choice?.message?.content;
+        } else {
+            raw = await aiManager.chat({
+                prompt, system, history: sentHistory, sensitive: gatewaySensitive, tokensPorProvedor: true,
+                ...(researchDeadline !== null ? { deadlineAt: researchDeadline } : {}), backendName: 'gateway',
+            });
+        }
+        if (!raw || !String(raw).trim()) throw new Error('Resposta vazia');
+        // Mesma limpeza da cadeia antiga: a chamada escrita como texto vira o JSON da ferramenta ANTES do stripThinking; sem texto sobrando, tenta resgatar do raciocínio.
+        const writtenCall = options.disableTools ? null : writtenToolCallToJson(String(raw));
+        let out = writtenCall || stripThinking(String(raw));
+        if (!out && raw) {
+            const recovered = extractThinkingFallback(String(raw));
+            if (recovered && /[\p{L}\p{N}]/u.test(recovered.replace(/<\/?think>/gi, ''))) {
+                logger.warn('[Parser] Resposta resgatada do bloco de raciocínio (thinking)');
+                out = recovered;
+            }
+        }
+        if (!out || !String(out).trim()) throw new Error('Resposta vazia após remoção de thinking block');
+        logger.info('[IA] Sucesso! Provedor: Gateway (modo separado)');
+        if (typeof options.onMeta === 'function') {
+            try { options.onMeta({ provider: 'gateway', model: 'Gateway', finishReason: 'n/d', continuations: 0, nativeTools, truncated: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }); } catch (_) { /* só telemetria */ }
+        }
+        return String(out).trim();
+    } catch (error) {
+        if (error instanceof ErroRotaLocalFechada) {
+            logger.info(`[IA] Rota privada local fechada (${error.motivo}): a conversa privada não foi enviada a nenhum provedor.`);
+            return error.mensagemCurta;
+        }
+        const detail = scrubLogText(error?.response?.data?.error?.message || error?.message, 300);
+        logger.warn(`[IA] Falha no Gateway (modo separado). Motivo: ${detail.substring(0, 100)}...`);
+        if (/^Resposta vazia/i.test(String(error?.message ?? ''))) return EMPTY_REPLY_TEXT;
+        const tooLarge = typeof error?.tooLarge === 'boolean' ? error.tooLarge : isTooLargeError(error, approxTokens);
+        if (tooLarge) return sizeErrorText(approxTokens);
+        // Quando foi o PRAZO da pesquisa que cortou, não é queda do Gateway: sem alerta ao dono.
+        if (!(researchDeadline !== null && Date.now() >= researchDeadline)) alertOwner('ai-down', 'Todos os provedores de IA falharam', detail || 'sem detalhes', { level: 'error', cooldownMinutes: 15 });
+        return LIMITS_REACHED_TEXT;
+    }
+}
 async function generateResponse(prompt, channelId = null, options = {}) {
     // Voz sem ferramentas liberadas (YUI_VOICE_TOOLS != true): a OFERTA fecha aqui também, para quem chamar generateResponse direto.
     if (shouldBlockToolForVoice(options)) options = { ...options, disableTools: true };
     // Cérebro separado (etapa 5): dentro de um turno da fila (ou do /yui), a conversa com a IA é do CÉREBRO (chat.turn). O rádio fica aqui.
     const remoteTurn = currentContext();
     if (isRemoteTurn(remoteTurn) && options.radioMode !== true) return generateThroughCerebro(remoteTurn, prompt, channelId, options);
+    // Gateway único (fase 1): em modo separado o que sobra no bot (rádio, GTA semanal, /sauce, a síntese da pesquisa) fala com o Gateway e NUNCA entra na cadeia antiga.
+    if (cerebroExterno()) return generateViaGateway(prompt, channelId, options);
     // Conversa sensível (DM do dono / canal privado): provedores anônimos (Pollinations, Horde e o
     // Hugging Face sem token) ficam de fora da cadeia e nunca recebem a memória pessoal.
     const sensitive = options.sensitive === true;
@@ -2021,29 +2170,10 @@ async function generateResponse(prompt, channelId = null, options = {}) {
     const providers = usarLocalPrivada ? (fallbackLocalPrivada() === 'fechar' ? [localPrivadaProvider] : [localPrivadaProvider, ...chainProviders]) : chainProviders;
     const guildId = options.guildId || options.guild?.id || null;
     // search_web fora da oferta (e fora das regras de prompt que mandam chamá-la): desligada no servidor, ou conversa privada que o YUI_PRIVATE_SEARCH não liberou.
-    const searchHiddenHere = isToolDisabled(guildId, 'search_web') || !searchOfferedFor({ sensitive: sensitive || options.privateChat === true, userId: options.userId, chatter: options.chatter === true });
-    // O TEXTO do prompt de sistema tem UMA fonte só (etapa 6, pedido da Liz): core/ai/promptConversa.js, o mesmo módulo que o cérebro usa no
-    // chat.turn. Aqui ficam só os DADOS do Discord: o prompt do servidor, a persona (o dono em DM/canal privado e o app têm override; o Discord
-    // público segue a original), o ambiente, o rádio tocando, a regra "toda resposta é FINAL" (sem citar ferramenta quando elas estão fechadas),
-    // a persona e o humor do canal, a memória (só no prompt "com memória": provedor anônimo nunca a recebe) e o bloco de voz, que é o ÚLTIMO
-    // (voiceSpeak=false: pedido de voz cuja resposta fica só no texto; ele não ganha a persona curta de fala).
-    let radioBlock = '';
-    if (guildId) {
-        try { radioBlock = radioPromptBlock(getSession(guildId)); } catch (_) { radioBlock = ''; }
-    }
-    const { withMemory: baseSystemPrompt, withoutMemory: systemPromptNoMemory } = buildConversationSystemPrompt({
-        serverPrompt: getServerPrompt(guildId),
-        persona: options.persona,
-        guildName: options.guildName,
-        channelName: options.channelName,
-        radioBlock,
-        noToolRule: Boolean(options.disableTools || searchHiddenHere),
-        channelSettings: channelId ? channelSettings[channelId] : null,
-        memoryBlock: options.memoryBlock,
-        voice: options.voice === true && options.voiceSpeak !== false,
-        // conhecimento de jogos (só a chamada principal da conversa o calcula: ver processQueueItem); vai antes da memória e da voz
-        conhecimento: [options.conhecimento, options.contextoDoTurno].filter((s) => typeof s === 'string' && s).join('\n\n'),
-    });
+    const searchHiddenHere = searchHiddenForPrompt(guildId, sensitive, options);
+    const { withMemory: baseSystemPrompt, withoutMemory: systemPromptNoMemory } = buildConversationPrompts(channelId, guildId, options, searchHiddenHere);
+    // Rede de segurança (Gateway único): o desvio no começo da função torna esta linha inalcançável em modo separado; se algum dia for alcançada, avisa UMA vez por processo e segue (não lança).
+    if (cerebroExterno()) avisarCadeiaAntigaEmModoSeparado(options.radioMode === true ? 'radio' : 'texto');
     let lastError = null;
     let webContextCache = null; // contexto da web já obtido nesta chamada (vale para os provedores seguintes)
     // O resultado da busca desta chamada (inclusive o negativo) vale para TODOS os provedores seguintes, mesmo os que não "decidem" pesquisar: se o
@@ -2106,20 +2236,7 @@ async function generateResponse(prompt, channelId = null, options = {}) {
             let effectiveSystemPrompt = promptForProvider;
             if (!options.disableTools) {
                 if (options.radioMode) {
-                    effectiveSystemPrompt = "Você é o controlador automático do player de rádio de música (Modo Alexa).\n" +
-                        "Sua ÚNICA função é selecionar a ferramenta MCP correta para controlar a música.\n" +
-                        "É ESTRITAMENTE PROIBIDO responder com saudações, conversas casuais ou frases como 'E aí, blz?', 'oi', 'oque você precisa'.\n" +
-                        "Você DEVE SEMPRE chamar uma ferramenta MCP em formato JSON.\n\n" +
-                        "MAPEAMENTO DE COMANDOS:\n" +
-                        "- 'para', 'pare', 'parar', 'pause', 'pausa', 'desliga', 'stop', 'silêncio' -> radio_pause_resume\n" +
-                        "- 'toca X', 'coloca X', 'play X', 'música X', 'som' -> radio_play_music\n" +
-                        "- 'pula', 'passa', 'próxima', 'next' -> radio_next_track\n" +
-                        "- 'volta', 'anterior' -> radio_prev_track\n" +
-                        "- 'sai', 'tchau', 'vaza', 'desconecta' -> radio_leave_call\n" +
-                        "- 'fila', 'lista' -> radio_show_queue\n" +
-                        "- 'embaralha', 'aleatório', 'shuffle' -> radio_toggle_shuffle\n" +
-                        "- Qualquer outro assunto, conversa casual ou fala não-musical -> radio_unknown_command\n\n" +
-                        "RETORNE APENAS A CHAMADA DE FERRAMENTA MCP EM JSON. NUNCA GERE TEXTO CONVERSACIONAL.";
+                    effectiveSystemPrompt = RADIO_CONTROLLER_PROMPT;
                 } else if (provider.func === tryLocal && config.lmStudioApiKey) {
                     // A linha de pesquisa manda chamar search_web NA HORA (anunciar "vou pesquisar" com generate_reply não pesquisa nada) e só entra com a ferramenta ligada.
                     effectiveSystemPrompt += "\n[SYSTEM NOTICE]: You operate in STRICT TOOL MODE. You MUST ALWAYS call a tool.\n- If the user wants an action (search, download, help), use the specific tool.\n" + (searchHiddenHere ? '' : STRICT_MODE_SEARCH_LINE + "\n") + STRICT_MODE_REPLY_LINE + "\n- DO NOT output plain text. ALWAYS output a tool call.";

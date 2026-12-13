@@ -55,6 +55,7 @@ import { letraParaOChat, letraParaOComentario } from './letraDoOuvindo.js';
 import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDoMarkdown } from '../letras/servico.js';
 import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
+import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
 import {
@@ -179,6 +180,14 @@ aoEsquecerTudo((userId) => { if (userId && userId === String(process.env.YUI_OWN
 
 // ───────────────────────── dependências (injetáveis) ─────────────────────────
 
+// O observador do interpretador: em produção é o do processo (lê o process.env a cada mensagem); com um env próprio (teste), um só por env.
+const observadoresPorEnv = new WeakMap();
+function observadorDoEnv(env) {
+  let o = observadoresPorEnv.get(env);
+  if (!o) { o = criarObservador({ env }); observadoresPorEnv.set(env, o); }
+  return o;
+}
+
 function carregarDeps(deps = {}) {
   const env = deps.env ?? process.env;
   return {
@@ -190,6 +199,7 @@ function carregarDeps(deps = {}) {
     montarMemoria: deps.montarMemoria ?? buildMemoryBlock,
     capturar: deps.capturar ?? captureFromUserText,
     selecionarPerfil: deps.selecionarPerfil ?? null,
+    observador: deps.observador ?? (deps.env ? observadorDoEnv(deps.env) : observadorPadrao()), // YUI_INTERPRETADOR off (padrão): `iniciar` devolve null, nada roda
     fio: deps.fio ?? fioPadrao,
     limiteDeIA: deps.limiteDeIA ?? null, // (ctx) => true quando passou do limite de IA (o mesmo balde `ai` da API)
     admin: deps.admin ?? null, // as leituras do painel (overview, diagnostico, gateway, planos)
@@ -575,7 +585,30 @@ function ponteDoTurno(ctx, d, { programa = null, subagente = null, retomada = fa
   return d.ponte && ponteLigada(d.env) && ctx?.role === 'OWNER' && !programa && !subagente && !retomada ? d.ponte : null;
 }
 
+/**
+ * O interpretador OBSERVA o chat do app como observa a DM (Fase B, docs/inteligencia/06): a mensagem nova do dono dispara a interpretação sem esperar e,
+ * quando o turno acaba, a comparação vai a logs/interpretacao.jsonl (canal `desktop` ou `desktop-agente`, só o hash do texto). Nunca muda, atrasa nem
+ * derruba a resposta: no app ele só anota, mesmo com YUI_INTERPRETADOR=ativo (as leituras ativas ficam no turno do cérebro).
+ */
+function observarFala(ctx, d, { fala, agente }) {
+  try {
+    return d.observador?.iniciar({
+      texto: fala, canal: agente ? 'desktop-agente' : 'desktop', userId: ctx?.userId, role: ctx?.role, memoryScope: ctx?.memoryScope,
+      voz: false, terceiros: false, principal: true, servidor: false,
+    }) ?? null;
+  } catch { return null; }
+}
+
 async function conversar(ctx, req, res, d) {
+  const observacao = { obs: null };
+  try {
+    return await conversarNoTurno(ctx, req, res, d, observacao);
+  } finally {
+    try { observacao.obs?.fechar(); } catch { /* observar nunca derruba o chat */ }
+  }
+}
+
+async function conversarNoTurno(ctx, req, res, d, observacao) {
   const origem = lerOrigemDoPedido(req.headers); // 400 antes de ler o corpo
   const tarefa = lerTarefaDoPedido(req.headers);
   if (tarefa && origem) throw entradaInvalida('X-Yui-Tarefa não vale na origem "programa".');
@@ -624,15 +657,17 @@ async function conversar(ctx, req, res, d) {
     auditar('desktop.chat', ctx, { chars: fala.length, stream, ...(agente ? { modo: 'agente' } : {}), ...(programa ? { origem: 'programa', programa: programa.nome } : {}), resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
   }
+  // o interpretador observa só a mensagem NOVA do dono: nunca a continuação do agente, o subagente, a origem "programa" nem a retomada depois de compactar
+  if (!programa && !continuacao && !subagente && !retomada && fala) observacao.obs = observarFala(ctx, d, { fala, agente });
   // ouvir e assistir junto: o que está tocando (cabeçalho X-Yui-Ouvindo, validado; sem ele ou inválido, nada muda) e o liga/desliga por conversa ("para de comentar o que eu ouço")
   const ouvindo = programa ? null : lerOuvindoDoCabecalho(req.headers);
   if (!programa && !continuacao && !subagente) {
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
-    if (pre.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente });
+    if (pre.handled) { observacao.obs?.marcar('midia'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente }); }
     // Aprendizado pelo chat (YUI_APRENDIZADO, Fase 2): "corrige: meu X é Y" e "lembra que meu X é Y"; a mesma memória da DM. Só mensagem nova (não retomada).
     if (!retomada) {
       const apr = await rotearAprendizado({ text: fala, ctx, interfaceId: 'desktop', memory: d.memoria, enabled: d.memoriaLigada(), semProposta: urlsDeImagem.length > 0, env: d.env });
-      if (apr.handled) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: apr.text, conversaId, sessao, agente, via: 'memoria' });
+      if (apr.handled) { observacao.obs?.marcar('aprendizado'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: apr.text, conversaId, sessao, agente, via: 'memoria' }); }
     }
     // letra de música por CÓDIGO, como no Discord e no app (04/12/2026): "letra de X" passa pelo Genius e pela pergunta "qual artista?", e "2" escolhe.
     // No teste do Braga, a IA do chat mandava a busca já com o artista que ELA escolhia e a pergunta nunca aparecia. Fala vaga ("a letra dessa música")
@@ -644,6 +679,7 @@ async function conversar(ctx, req, res, d) {
         { ...(d.letras ? { cliente: d.letras } : {}), ...(d.genius ? { genius: d.genius } : {}), agora: () => d.agora().getTime() },
       );
       if (letra.handled) {
+        observacao.obs?.marcar('letra');
         auditarPedidoDeLetra(ctx, { resultado: letra.tipo, canal: 'desktop', chars: letra.chars, via: letra.via });
         return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasDoMarkdown(letra.texto), conversaId, sessao, agente, via: 'letra' });
       }
@@ -653,7 +689,7 @@ async function conversar(ctx, req, res, d) {
     if (!retomada && !urlsDeImagem.length) {
       const porta = d.canal ?? (canalLigado(d.env) ? portaDoCanal(d.env) : null);
       const doCanal = porta ? await Promise.resolve().then(() => porta.rotearNoApp({ ctx, texto: fala })).catch(() => null) : null;
-      if (typeof doCanal === 'string' && doCanal) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: doCanal, conversaId, sessao, agente, via: 'canal' });
+      if (typeof doCanal === 'string' && doCanal) { observacao.obs?.marcar('canal'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: doCanal, conversaId, sessao, agente, via: 'canal' }); }
     }
   }
   // A fala efetiva (texto + descrição das imagens) vai ao modelo e ao histórico; `falaDoUsuario` é só o que a pessoa escreveu (memória, letra, perfil e pré-rotas olham esta).

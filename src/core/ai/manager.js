@@ -139,8 +139,8 @@ function montarLogBackend(backendName, meta, ms, extra = '') {
 /** O fim da linha de log quando a resposta veio cortada pelo limite de tokens (só números; nada quando ela veio inteira). */
 const corteNoLog = (r) => (r?.cortada === true ? ` cortada=sim continuacoes=${Number(r.continuacoes) || 0} final=${r.incompleta === true ? 'incompleta' : 'completa'}` : '');
 
-export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = true }) {
-  const backend = activeBackendFor(ctx);
+export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = true, backendName = null }) {
+  const backend = activeBackendFor(ctx, backendName);
 
   // Personalidade decidida pelo backend a partir do contexto (papel + canal).
   const persona = system || buildPersonaPrompt(ctx);
@@ -206,8 +206,9 @@ function lerPedidoDeLimite(tokensPorProvedor) {
 }
 
 /** O backend ativo, se ele pode receber este contexto (AI_PRIVATE_LOCAL_ONLY: memória pessoal só vai a backend local). Lança se não. */
-function activeBackendFor(ctx) {
-  const backend = backends.get(activeName);
+function activeBackendFor(ctx, backendName = null) {
+  // `backendName` (opcional): pede UM backend registrado em vez do ativo (o bot em modo separado pede o "gateway" sem trocar o ativo, que segue "legacy-chain").
+  const backend = backends.get(backendName || activeName);
   if (!backend) throw new Error('Nenhum backend de IA registrado.');
   if (
     String(process.env.AI_PRIVATE_LOCAL_ONLY || 'false').toLowerCase() === 'true' &&
@@ -224,8 +225,8 @@ function activeBackendFor(ctx) {
  * (pergunta + evidência cercada como dado não confiável) e o `system`. `sensitive: true` = nunca provedor anônimo. Não conta no gráfico
  * de interações (quem conta é a resposta entregue do turno, como na síntese do bot). AI_PRIVATE_LOCAL_ONLY vale como no chat().
  */
-export async function isolatedChat({ prompt, system = '', ctx = null, sensitive = false, deadlineAt = null, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = false } = {}) {
-  const backend = activeBackendFor(ctx);
+export async function isolatedChat({ prompt, system = '', ctx = null, sensitive = false, deadlineAt = null, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = false, backendName = null } = {}) {
+  const backend = activeBackendFor(ctx, backendName);
   const started = Date.now();
   const local = await tentarRotaLocalPrivada({ backend, sensitive, ctx, localPrivada, persona: system || buildPersonaPrompt(ctx), memoryBlock: '', history: [], prompt, deadlineAt });
   if (local !== null) {
