@@ -42,7 +42,7 @@ O arquivo de cada conversa é `<pasta de dados>/desktop-conversas/<id>.json`, co
 - `mensagens`: lista de `{ role, content, em, origem, tool_calls?, tool_call_id? }`.
   - A fala do usuário entra inteira (até o limite de 4000 da fala).
   - A resposta final entra inteira.
-  - A trilha de ferramentas do turno também entra: as chamadas e os resultados da cauda do app e das `yui_*`. Cada resultado é cortado em 8 KB com o marcador `[cortado]`, para ela lembrar o que leu.
+  - A trilha de ferramentas do turno também entra: as chamadas e os resultados da cauda do app e das `yui_*`. Cada resultado é cortado em 8 KB com o marcador `[cortado]`, para ela lembrar o que leu. No prompt do modo agente, só os resultados mais recentes vão inteiros (até 32 mil caracteres, o último sempre inteiro); os mais antigos vão com os 300 primeiros caracteres e um aviso para chamar a ferramenta de novo. O arquivo gravado continua completo.
   - Turno não terminado (resposta com `tool_calls` do app) não grava nada; grava só no texto final, uma vez, como hoje.
   - O erro amigável nunca entra.
 

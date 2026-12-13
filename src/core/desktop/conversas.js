@@ -1,7 +1,8 @@
 // Yui Desktop e app do celular: as CONVERSAS no servidor, uma por conversa, com compactação automática (contrato: docs/fases/CONVERSAS_E_MOVEL.md, seções 1, 2 e 5).
 //
 // Cada conversa é um arquivo JSON em <DATABASE_DIR>/desktop-conversas/<id>.json (gravação atômica: tmp + rename). Guarda o texto INTEIRO das falas e das respostas e a trilha
-// de ferramentas do turno (cada resultado cortado em 8 KB), para ela lembrar o que leu. Quando o histórico passa de 30% do orçamento (YUI_DESKTOP_CONTEXTO_TOKENS; ver FRACAO_DE_ALERTA), o servidor
+// de ferramentas do turno (cada resultado cortado em 8 KB), para ela lembrar o que leu. No prompt, só as leituras mais recentes vão inteiras (RESULTADOS_INTEIROS_NO_PROMPT);
+// as antigas vão só com o começo e um aviso para ler de novo. O arquivo gravado continua completo. Quando o histórico passa de 30% do orçamento (YUI_DESKTOP_CONTEXTO_TOKENS; ver FRACAO_DE_ALERTA), o servidor
 // resume a parte antiga (o modelo, pela mesma rota do chat do dono) e mantém o trecho recente inteiro; sem modelo, ou se ele falhar, o corte de reserva descarta a parte antiga.
 //
 // Este módulo é PURO em relação ao resto do servidor: não chama IA nem auditoria sozinho (`resumir` é injetado) e tudo é injetável para teste (pasta, relógio, resumir).
@@ -31,6 +32,11 @@ export const MAX_RESUMO_CHARS = 20_000;
 export const MARCADOR_CORTADO = '\n[cortado]';
 export const LINHA_PARTE_ANTIGA_CORTADA = '[parte antiga cortada]';
 export const TEXTO_NADA_PARA_COMPACTAR = 'Nada para resumir ainda: o pedido original continua valendo; comece por ele.';
+// As leituras ANTIGAS no prompt do modo agente (resultados de ferramenta guardados na conversa): as mais recentes vão inteiras até este total; daí para trás,
+// só o começo e o aviso. 13/12 18:27: 27 leituras (~135 mil caracteres) iam inteiras a cada pedido, e nenhum modelo gratuito respondeu a tempo.
+export const RESULTADOS_INTEIROS_NO_PROMPT = 32_000; // caracteres
+export const INICIO_DO_RESULTADO_ANTIGO = 300; // caracteres
+export const AVISO_DO_RESULTADO_ANTIGO = '[leitura antiga encurtada para caber no modelo; se precisar do conteúdo inteiro, chame a ferramenta de novo]';
 const DIA_MS = 86_400_000;
 const ENTRADA_DO_RESUMIDOR_MAX_BYTES = 600 * 1024; // o que vai ao modelo de uma vez (o resto mais antigo é omitido com aviso)
 const RESULTADO_PARA_O_RESUMIDOR_BYTES = 3 * 1024;
@@ -46,6 +52,14 @@ export function cortarTexto(texto, max) {
   let fim = Math.max(0, max - bytes(MARCADOR_CORTADO));
   while (fim > 0 && (b[fim] & 0xc0) === 0x80) fim -= 1;
   return `${b.subarray(0, fim).toString('utf8')}${MARCADOR_CORTADO}`;
+}
+
+/** Um resultado antigo no prompt: o começo (sem partir emoji) e o aviso; o que já é curto fica igual. */
+export function encurtarResultadoAntigo(texto) {
+  if (typeof texto !== 'string' || texto.length <= INICIO_DO_RESULTADO_ANTIGO + AVISO_DO_RESULTADO_ANTIGO.length) return texto;
+  let inicio = texto.slice(0, INICIO_DO_RESULTADO_ANTIGO);
+  if (/[\uD800-\uDBFF]$/.test(inicio)) inicio = inicio.slice(0, -1);
+  return `${inicio}…\n${AVISO_DO_RESULTADO_ANTIGO}`;
 }
 
 /** YUI_DESKTOP_CONTEXTO_TOKENS: 16000 a 2000000 (padrão 128000); inválido volta ao padrão. */
@@ -353,14 +367,27 @@ export function criarConversas({ pasta = null, env = process.env, agora = () => 
     return { resultado, antes, depois: estimarTokensDaConversa(fresca), resumo: resumoNovo };
   }
 
-  /** As mensagens que vão ao modelo (modo agente): o resumo como `system` curto e depois as mensagens, com a trilha de ferramentas. */
-  function mensagensParaOPrompt(c) {
+  /**
+   * As mensagens que vão ao modelo (modo agente): o resumo como `system` curto e depois as mensagens, com a trilha de ferramentas. Os resultados mais recentes vão
+   * inteiros até `inteiros` caracteres (o último sempre inteiro); os mais antigos, encurtados (encurtarResultadoAntigo). A conversa gravada não muda.
+   */
+  function mensagensParaOPrompt(c, { inteiros = RESULTADOS_INTEIROS_NO_PROMPT } = {}) {
     if (!c) return [];
+    // também na leitura: conversa gravada antes dos segredos ocultos pode ter resultado com segredo
+    const resultados = c.mensagens.map((m) => (m.role === 'tool' ? ocultarSegredos(m.content).texto : null));
+    let primeiroInteiro = 0;
+    let total = 0;
+    let algum = false;
+    for (let i = resultados.length - 1; i >= 0; i -= 1) {
+      if (c.mensagens[i].role !== 'tool') continue;
+      total += typeof resultados[i] === 'string' ? resultados[i].length : 0;
+      if (algum && total > inteiros) { primeiroInteiro = i + 1; break; }
+      algum = true;
+    }
     const out = [];
     if (c.resumo) out.push({ role: 'system', content: `Resumo do início desta conversa (compactado): ${c.resumo}` });
-    for (const m of c.mensagens) {
-      // também na leitura: conversa gravada antes dos segredos ocultos pode ter resultado com segredo
-      if (m.role === 'tool') out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: ocultarSegredos(m.content).texto });
+    for (const [i, m] of c.mensagens.entries()) {
+      if (m.role === 'tool') out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: i < primeiroInteiro ? encurtarResultadoAntigo(resultados[i]) : resultados[i] });
       else if (m.role === 'assistant' && m.tool_calls?.length) out.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls });
       else out.push({ role: m.role, content: m.content });
     }
