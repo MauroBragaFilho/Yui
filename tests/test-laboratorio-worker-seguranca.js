@@ -109,6 +109,39 @@ section('[7] ACL das pastas da fila');
     } finally { try { ic(dir, '/grant', `*${sidDoUsuarioAtual()}:(OI)(CI)F`); } catch { /* inofensivo */ } fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(salvos, { recursive: true, force: true }); }
   });
 
+  await test('[7] o cliente confere a ACL da fila com a pasta temporária DELE, nunca com o tmp do worker (no Neon a conta da Yui não escreve em C:\\YuiLab\\tmp e o laboratório ficava sempre indisponível)', async () => {
+    if (!temIcacls) { pular('[7] cliente com a pasta temporária dele', 'icacls.exe não existe nesta máquina (não é Windows)'); return; }
+    const amb = novoAmbiente();
+    const eu = sidDoUsuarioAtual();
+    const salvos = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-acl-cliente-'));
+    try {
+      // a fila com a ACL REAL dentro da política (protegida, só "eu" no papel do SISTEMA e do worker) e o tmp do worker numa pasta que não existe: o cliente não grava lá
+      for (const p of [amb.pedidos, amb.respostas]) { ic(p, '/inheritance:r'); ic(p, '/grant:r', `*${eu}:(OI)(CI)F`); }
+      const base = configDe(amb);
+      const config = { ...base, tmp: path.join(amb.tmp, 'tmp-do-worker-sem-acesso'), sids: { ...base.sids, sistema: eu, worker: eu } };
+      const logs = [];
+      const cli = C.criarClienteWorker({ env: { DATABASE_DIR: amb.db }, config, agora: agoraReal, prazoMs: 300, intervaloMs: 20, tmpDoCliente: salvos, log: (n, e, d) => logs.push({ n, e, ...d }) });
+      await rejeitaIndisponivel(cli.listar()); // sem worker: passa da ACL, grava o pedido e não tem resposta
+      assert.equal(logs.some((l) => l.e === 'laboratorio-indisponivel'), false, `a conferência da ACL não podia falhar: ${JSON.stringify(logs)}`);
+      assert.ok(logs.some((l) => l.e === 'sem-resposta' && l.op === 'listar'), JSON.stringify(logs));
+      assert.equal(fs.existsSync(config.tmp), false, 'nada foi criado no tmp do worker');
+      assert.deepEqual(fs.readdirSync(salvos), [], 'o arquivo do icacls foi apagado da pasta do cliente');
+    } finally { fs.rmSync(salvos, { recursive: true, force: true }); }
+  });
+
+  await test('[7] o log do cliente do laboratório: "[Laboratório] evento (motivos)", só o que o código monta, sem controle, com corte e segredo oculto; e as ferramentas passam o log ao cliente', () => {
+    assert.equal(FT.linhaDoLogDoLab('laboratorio-indisponivel', { motivos: ['pedidos: não consegui ler a ACL (x)', 'respostas: a DACL herda permissões (não está protegida)'] }),
+      '[Laboratório] laboratorio-indisponivel (motivos: pedidos: não consegui ler a ACL (x) | respostas: a DACL herda permissões (não está protegida))');
+    assert.equal(FT.linhaDoLogDoLab('sem-resposta', { id: 'abc', op: 'listar' }), '[Laboratório] sem-resposta (id: abc; op: listar)');
+    assert.equal(FT.linhaDoLogDoLab('pedido-nao-gravado'), '[Laboratório] pedido-nao-gravado');
+    assert.equal(FT.linhaDoLogDoLab('evento\nfalso', { erro: 'linha1\nlinha2\u0007' }), '[Laboratório] eventofalso (erro: linha1 linha2 )');
+    assert.ok(FT.linhaDoLogDoLab('x', { erro: 'a'.repeat(2000) }).length <= '[Laboratório] x ()'.length + 600);
+    const comChave = FT.linhaDoLogDoLab('worker-sem-configuracao', { erro: 'token=ghp_0123456789abcdefghijABCDEFGHIJ0123456789' });
+    assert.ok(!comChave.includes('ghp_0123456789abcdefghijABCDEFGHIJ0123456789'), comChave);
+    const fonte = fs.readFileSync(path.join(repoRoot, 'src', 'core', 'laboratorio', 'ferramentas.js'), 'utf8');
+    assert.match(fonte, /criarClienteWorker\(\{ env, log: logDoClienteDoLab \}\)/, 'laboratorioDoProcesso passa o log ao cliente');
+  });
+
   await test('[7] política com SDDL falso: o certo passa; SID estranho com escrita, herança ligada e worker com escrita em pedidos NÃO passam; só leitura para o worker em pedidos passa', () => {
     assert.deepEqual(pol(OK_PED, 'pedidos'), { ok: true, motivos: [] });
     assert.deepEqual(pol(OK_RESP, 'respostas'), { ok: true, motivos: [] });

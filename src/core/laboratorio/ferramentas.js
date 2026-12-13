@@ -5,6 +5,8 @@
 // Antes de qualquer pedido ao serviço ou à fila, o SERVIDOR confere projeto e caminho (caminhoSeguro.js, só sintaxe; o worker confere de novo, com realpath): a recusa volta ao modelo e NÃO cria pedido.
 // Cada uso de editar e de proposta fica na auditoria (projeto e caminho; nunca o conteúdo).
 import { audit } from '../audit.js';
+import { logger } from '../../utils/logger.js';
+import { ocultarSegredos } from '../desktop/segredos.js';
 import { criarLaboratorio, labDisponivel, chaveDoLab, pastaDasPropostas } from './servico.js';
 import { criarClienteWorker, MENSAGEM_INDISPONIVEL, modoDoLab } from './clienteWorker.js';
 import { conferirCaminho, conferirPadrao, conferirProjeto } from './caminhoSeguro.js';
@@ -15,13 +17,28 @@ const falha = (m) => Object.assign(new Error(m), { expor: true });
 /** A instrução que acompanha toda falha, negação ou indisponibilidade de uma yui_lab_* (ferramentasServidor.js a junta à mensagem que volta ao modelo). */
 export const AVISO_LAB_SEM_FERRAMENTAS_DO_PC = 'Não use as ferramentas do computador (Read, Edit, Write, Glob, Grep, Bash e as outras do app) para chegar ao projeto: diga ao dono o que falhou e pare. Editar e propor nas cópias do laboratório não precisam de autorização do dono.';
 
+/**
+ * A linha de log de um evento do cliente do worker ("[Laboratório] evento (chave: valor; ...)"). Só o nome do evento e o que o próprio código monta: os motivos da
+ * conferência da fila (pasta e regra da ACL), o código do erro, a operação e o id do pedido. Nunca o pedido, a resposta, o conteúdo de arquivo nem o segredo da fila
+ * (e ainda passa por ocultarSegredos). Sem controle, no máximo 600 caracteres de detalhe.
+ */
+export function linhaDoLogDoLab(evento, dados = {}) {
+  const partes = Object.entries(dados && typeof dados === 'object' ? dados : {}).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(' | ') : String(v ?? '')}`);
+  const detalhe = ocultarSegredos(partes.join('; ')).texto.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 600);
+  return `[Laboratório] ${String(evento ?? '').replace(/[^a-z0-9-]/gi, '').slice(0, 60)}${detalhe ? ` (${detalhe})` : ''}`;
+}
+/** O log do cliente do worker: até 12/12/2026 ninguém o passava, e o laboratório ficava "indisponível" sem dizer por quê. 'erro' vai para o log de erros; o resto, aviso. */
+function logDoClienteDoLab(nivel, evento, dados) {
+  try { const linha = linhaDoLogDoLab(evento, dados); if (nivel === 'erro') logger.error(linha); else logger.warn(linha); } catch { /* o log nunca muda a resposta */ }
+}
+
 /** Um serviço por processo e por pasta (a fila que serializa editar e proposta precisa ser a mesma entre os pedidos). */
 const servicos = new Map();
 export function laboratorioDoProcesso(env = process.env) {
   // fail-closed: `worker` (o padrão, sem YUI_LAB_MODO) = tudo pela fila do worker (conta YuiLab); `local` SÓ com YUI_LAB_MODO=local explícito (testes e PC); valor desconhecido = indisponível
   const modo = modoDoLab(env);
   const chave = `${chaveDoLab(env)}|${pastaDasPropostas(env)}`;
-  if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env }) : modo === 'local' ? criarLaboratorio({ env }) : laboratorioIndisponivel());
+  if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env, log: logDoClienteDoLab }) : modo === 'local' ? criarLaboratorio({ env }) : laboratorioIndisponivel());
   return servicos.get(chave);
 }
 
