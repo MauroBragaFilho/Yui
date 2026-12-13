@@ -606,7 +606,7 @@ await test('ferramenta inexistente (nenhuma): tenta de novo UMA vez, com outro m
 const respTexto = (c, usage = null) => ({ message: { role: 'assistant', content: c }, usage, modelo: 'm1' });
 const respCall = (texto, usage = null) => ({ message: { role: 'assistant', content: texto, tool_calls: [{ id: 'c7', type: 'function', function: { name: 'Write', arguments: '{"path":"a.js","content":"x"}' } }] }, usage, modelo: 'm1' });
 
-await test('cutucada: texto anunciado, 2ª chamada com aviso e ferramenta; vai ao app com o texto juntado, mesmo modelo (sem evitar) e tokens somados', async () => {
+await test('cutucada: texto anunciado, 2ª chamada com aviso e ferramenta; vai ao app com o texto juntado, mesmo modelo (sem evitar) e o uso da última chamada (não a soma)', async () => {
   const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
   const chamadas = [];
   const chamar = async (msgs, ferr, opcoes) => { chamadas.push({ msgs, opcoes }); return chamadas.length === 1 ? respTexto('Agora vou atualizar o preload.js.', { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }) : respCall('', { prompt_tokens: 20, completion_tokens: 3, total_tokens: 23 }); };
@@ -617,7 +617,7 @@ await test('cutucada: texto anunciado, 2ª chamada com aviso e ferramenta; vai a
   assert.match(S.AVISO_DE_ACAO_ANUNCIADA, /ENCERRA a sua vez/);
   assert.equal(r.norm.tipo, 'tool_calls'); assert.equal(r.norm.texto, 'Agora vou atualizar o preload.js.');
   assert.equal(r.norm.calls[0].function.name, 'Write');
-  assert.deepEqual(r.usageReal, { prompt_tokens: 30, completion_tokens: 5, total_tokens: 35 });
+  assert.deepEqual(r.usageReal, { prompt_tokens: 20, completion_tokens: 3, total_tokens: 23 }, 'o tamanho da conversa na última chamada, não a soma (30/5/35)');
   assert.equal(r.diagnostico.cutucada, true); assert.equal(r.diagnostico.cutucadaFuncionou, true);
 });
 
@@ -741,7 +741,7 @@ await test('falha da IA no meio (laço): o andamento fica no `parcial` (voltas, 
   const chamar = async () => { chamadas += 1; if (chamadas === 3) throw Object.assign(new Error('nenhum modelo respondeu'), { name: 'GatewayError' }); return pedeLer(); };
   const executar = async () => { executou += 1; return { conteudo: 'conteúdo de a.js', decisao: 'allow', executou: true }; };
   await assert.rejects(S.executarLaco({ ...base, chamar, executar, parcial }), (e) => e.name === 'GatewayError', 'o laço continua lançando: quem decide guardar a trilha é a rota');
-  assert.equal(parcial.voltas, 2); assert.equal(executou, 2); assert.equal(parcial.execucoes.length, 2); assert.equal(parcial.novos.length, 4); assert.equal(parcial.usage.total_tokens, 24);
+  assert.equal(parcial.voltas, 2); assert.equal(executou, 2); assert.equal(parcial.execucoes.length, 2); assert.equal(parcial.novos.length, 4); assert.equal(parcial.usage.total_tokens, 12, 'o uso da última chamada que respondeu, não a soma (24)');
   const textoFixo = S.TEXTO_DA_FALHA_NO_MEIO({ execucoes: parcial.execucoes });
   assert.match(textoFixo, /yui_lab_ler \(2x\)/); assert.match(textoFixo, /continua/); assert.ok(!textoFixo.includes('ARG-SECRETO-5'));
   // a rota já respondeu (encerrado): o laço em segundo plano não executa mais nenhuma yui_*
@@ -791,6 +791,33 @@ await test('falha da IA no meio pela rota: depois de ferramentas da Yui, 200 com
   usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: async () => { throw Object.assign(new Error('x'), { name: 'GatewayError' }); }, servidor: novoServidor() });
   const r3 = await chat({ messages: [U('oi')], tools: FERR });
   assert.equal(r3.status, 503);
+});
+
+await test('uso informado ao app: o da última chamada (o tamanho da conversa), nunca a soma das voltas; somado, o app achava que a janela de 128 mil estourou, compactava e reenviava o pedido (13/12)', async () => {
+  const usoDaVolta = (k) => ({ prompt_tokens: 40000 + k * 1000, completion_tokens: 50, total_tokens: 40050 + k * 1000 });
+  let n = 0;
+  const modelo = async () => {
+    n += 1;
+    if (n <= 4) return { message: comChamadas(chamada('yui_lembretes_listar', {}, `call_${n}`)), usage: usoDaVolta(n) };
+    return { message: texto('Seus lembretes estão em dia.'), usage: usoDaVolta(n) };
+  };
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('confere meus lembretes')], tools: FERR });
+  assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300));
+  assert.equal(n, 5);
+  assert.deepEqual(r.json.usage, usoDaVolta(5), 'o uso da última chamada');
+  assert.ok(r.json.usage.prompt_tokens < 128000, 'somadas, as 5 chamadas passariam de 200 mil');
+  // a IA falha no meio: o uso é o da última chamada que respondeu
+  let m = 0;
+  const falha = async () => {
+    m += 1;
+    if (m <= 3) return { message: comChamadas(chamada('yui_lembretes_listar', {}, `call_${m}`)), usage: usoDaVolta(m) };
+    throw Object.assign(new Error('nenhum modelo do agente respondeu'), { name: 'GatewayError' });
+  };
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: falha, servidor: novoServidor() });
+  const r2 = await chat({ messages: [U('confere meus lembretes')], tools: FERR });
+  assert.equal(r2.status, 200, JSON.stringify(r2.json).slice(0, 300));
+  assert.deepEqual(r2.json.usage, usoDaVolta(3));
 });
 
 await test('falha no meio pelo prazo do chat (o último modelo passa do prazo): 200 com o texto fixo e falhaDaIa TEMPO_ESGOTADO; nenhuma yui_* roda depois', async () => {
