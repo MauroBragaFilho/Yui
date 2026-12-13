@@ -526,6 +526,7 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {object|null} [p.parcial]  (rota do Desktop) recebe o andamento (execucoes, novos, ocultos, voltas, usage, diagnostico) para a rota guardar a trilha se a IA
  *   falhar no meio; a rota marca `encerrado` quando já respondeu, e o laço não roda mais nenhuma yui_* em segundo plano
  * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null, cutucada?: boolean, cutucadaFuncionou?: boolean } }>}
+ *   `usageReal`: o uso da última chamada que trouxe uso (o tamanho da conversa), não a soma das voltas.
  */
 export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR, reservaFinalMs = null, agora = () => Date.now(), parcial = null }) {
   const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
@@ -534,13 +535,16 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
   const execucoes = [];
   const novos = [];
   const ocultos = []; // segredos escondidos dos resultados das yui_* (tipo e contagem; nunca o valor)
-  let soma = null;
-  const somar = (u) => {
+  // O uso informado ao app é o TAMANHO da conversa (o da última chamada que trouxe uso), nunca a soma das voltas. O app (pi) lê o uso
+  // como o contexto da conversa: se a entrada passa da janela (128 mil), ele acha que estourou, compacta e REENVIA o pedido sozinho.
+  // Incidente de 13/12 17:20: 11 chamadas somadas passaram da janela, e o mesmo pedido rodou duas vezes.
+  let ultimo = null;
+  const anotarUso = (u) => {
     if (!u) return;
-    soma ??= { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
     const n = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.round(Number(x)) : 0);
-    soma.prompt_tokens += n(u.prompt_tokens); soma.completion_tokens += n(u.completion_tokens); soma.total_tokens += n(u.total_tokens) || n(u.prompt_tokens) + n(u.completion_tokens);
-    if (parcial) parcial.usage = soma;
+    const p = n(u.prompt_tokens); const c = n(u.completion_tokens);
+    ultimo = { prompt_tokens: p, completion_tokens: c, total_tokens: n(u.total_tokens) || p + c };
+    if (parcial) parcial.usage = ultimo;
   };
   const diagnostico = { falha: null, nomes: [], modelo: null, recuperouCom: null }; // SEM conteúdo: tipo da falha, nomes tentados e modelos
   if (parcial) Object.assign(parcial, { execucoes, novos, ocultos, diagnostico, voltas: 0, usage: null });
@@ -569,12 +573,12 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     const aviso = porVoltas ? AVISO_DE_LIMITE_DE_VOLTAS(voltas) : AVISO_DE_TEMPO_NO_FIM;
     const atuaisDaRodada = () => (limite ? [...atuais(), { role: 'user', content: aviso }] : atuais());
     let r = await chamar(atuaisDaRodada(), ferramentas);
-    somar(r?.usage);
+    anotarUso(r?.usage);
     let n = normalizar(r?.message, aceitas);
     // Na rodada do limite (voltas ou tempo) o modelo insistiu em ferramentas da Yui (não oferecidas): texto fixo e útil, sem "ferramenta inexistente" e sem nova tentativa com outro modelo.
     if (limite && n.tipo === 'nenhuma' && (n.nomes ?? []).some((nome) => String(nome).startsWith(PREFIXO_DO_SERVIDOR))) {
       const texto = porVoltas ? TEXTO_DO_LIMITE_DE_VOLTAS({ limite: voltas, execucoes }) : TEXTO_DO_TEMPO_NO_FIM({ execucoes });
-      return { norm: { tipo: 'texto', texto }, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
+      return { norm: { tipo: 'texto', texto }, usageReal: ultimo, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     }
     // Falha do pedido de ferramenta: UMA nova tentativa, com OUTRO modelo (evitar o que errou) e com o MOTIVO no aviso. Só os nomes entram no diagnóstico, nunca os argumentos.
     // - JSON inválido (quase sempre um arquivo grande cortado no limite de saída): o aviso manda dividir em partes, senão o modelo repete o mesmo corte
@@ -587,7 +591,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       diagnostico.modelo ??= modeloQueErrou;
       const aviso = n.tipo === 'invalido' ? AVISO_DE_FERRAMENTA_INVALIDA : AVISO_DE_FERRAMENTA_INEXISTENTE({ inventados: n.nomes, oferecidas: ferramentas.map((t) => t?.function?.name) });
       r = await chamar([...atuaisDaRodada(), { role: 'user', content: aviso }], ferramentas, { evitar: modeloQueErrou });
-      somar(r?.usage);
+      anotarUso(r?.usage);
       n = normalizar(r?.message, aceitas);
       if (n.tipo !== 'invalido' && n.tipo !== 'nenhuma') diagnostico.recuperouCom = (typeof r?.modelo === 'string' && r.modelo) || 'desconhecido';
     }
@@ -598,7 +602,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       diagnostico.cutucada = true;
       const anunciado = n.texto;
       r = await chamar([...atuaisDaRodada(), { role: 'assistant', content: anunciado }, { role: 'user', content: AVISO_DE_ACAO_ANUNCIADA }], ferramentas);
-      somar(r?.usage);
+      anotarUso(r?.usage);
       const n2 = normalizar(r?.message, aceitas);
       if (n2.tipo === 'tool_calls') {
         diagnostico.cutucadaFuncionou = true;
@@ -609,9 +613,9 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       }
       try { logger.info(`[Desktop] agente: cutucada por ação anunciada sem ferramenta (funcionou: ${diagnostico.cutucadaFuncionou})`); } catch { /* o log nunca muda o fluxo */ }
     }
-    if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
+    if (n.tipo !== 'tool_calls') return { norm: n, usageReal: ultimo, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));
-    if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
+    if (!doServidor.length) return { norm: n, usageReal: ultimo, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     if (deadlineAt && agora() > deadlineAt - 3000) throw Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' });
     pararSeEncerrado();
     voltas += 1;
