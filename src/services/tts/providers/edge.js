@@ -65,13 +65,15 @@ export function safeVoice(value, fallback) {
  * @param {function} [o.spawn]      injetável (testes): spawn(file, args, opts)
  * @param {() => (string|Promise<string>)} [o.getFfmpeg]  caminho do ffmpeg (injetável)
  */
-export function createEdgeProvider({ config = {}, logger = null, now = Date.now, loadClient = null, spawn = nodeSpawn, getFfmpeg = null } = {}) {
+export function createEdgeProvider({ config = {}, logger = null, now = Date.now, loadClient = null, spawn = nodeSpawn, getFfmpeg = null, usage: usoDeFora = null } = {}) {
   const log = (level, msg) => { try { logger?.[level]?.(msg); } catch { /* log nunca derruba */ } };
   const voice = safeVoice(config.edgeVoice, 'pt-BR-FranciscaNeural');
   const rate = safeProsody(config.edgeRate, '-4%');
   const pitch = safeProsody(config.edgePitch, '+0Hz');
   const maxPerDay = Number.isFinite(config.edgeMaxCharsPerDay) ? config.edgeMaxCharsPerDay : 100_000;
-  let usage = { day: '', chars: 0 };
+  // O contador do dia pode vir de fora (`usage`): o serviço de voz o guarda quando religa os provedores (recarga sem reinício), e o teto não zera.
+  const usage = usoDeFora && typeof usoDeFora === 'object' ? usoDeFora : { day: '', chars: 0 };
+  if (typeof usage.day !== 'string' || !Number.isFinite(usage.chars)) { usage.day = ''; usage.chars = 0; }
 
   const loadLib = loadClient || (async () => {
     const raw = await import('msedge-tts');
@@ -87,7 +89,7 @@ export function createEdgeProvider({ config = {}, logger = null, now = Date.now,
 
   function takeQuota(chars) {
     const day = new Date(now()).toISOString().slice(0, 10);
-    if (usage.day !== day) usage = { day, chars: 0 };
+    if (usage.day !== day) { usage.day = day; usage.chars = 0; }
     if (usage.chars + chars > maxPerDay) throw failure('EDGE_QUOTA', 'teto diário de caracteres da voz na nuvem');
     usage.chars += chars;
   }

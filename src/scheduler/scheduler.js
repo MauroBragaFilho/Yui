@@ -1,4 +1,4 @@
-import cron from 'node-cron';
+import nodeCron from 'node-cron';
 import { alertOwner } from '../core/alerts.js';
 import { newswireEngine } from '../engines/newswire/index.js';
 import { gtaoEngine } from '../engines/gtao/index.js';
@@ -17,9 +17,7 @@ import { guildRepository } from '../database/repositories/guildRepo.js';
 import { publicationRepository } from '../database/repositories/publicationRepo.js';
 import { gtaoRepository } from '../database/repositories/gtaoRepo.js';
 import { youtubeRepository } from '../database/repositories/youtubeRepo.js';
-
-// Toda tarefa agendada passa pelo motor de políticas (jobGuard): em observe só registra, em enforce só roda se permitido.
-const schedule = (name, expr, fn, options) => cron.schedule(expr, guardedJob(name, fn), options);
+import { registrarRecarga } from '../core/recargaAoVivo.js';
 
 /** Converte "a cada N minutos" em cron válido (o passo de minutos só vai até 59). */
 export function minutesToCron(minutes) {
@@ -81,21 +79,47 @@ export async function publicarEventosDoYoutube(client, events, { publicar = (c, 
   }
 }
 
+/** As chaves do painel que o agendador do bot sabe religar sem reiniciar (recarga, etapa 2): cada uma religa só a própria tarefa. */
+export const CHAVES_DO_AGENDADOR = Object.freeze({
+  newswire: ['NEWSWIRE_ENABLED'],
+  semanal: ['GTA_WEEKLY_ENABLED'],
+  youtube: ['YOUTUBE_INTERVAL_MINUTES'],
+  twitch: ['TWITCH_INTERVAL_MINUTES'],
+});
+
 /**
  * @param {import('discord.js').Client} client
- * @param {{ reminders?: boolean, memoryPurge?: boolean }} [options] com o cérebro separado (YUI_CEREBRO_EXTERNO=true) os
- *   lembretes, o relatório matinal e a limpeza da memória rodam NO CÉREBRO (dono do lembretes.json e dos bancos de memória):
- *   o bot passa `false` nos dois. O padrão (processo único) é tudo aqui, como sempre.
+ * @param {{ reminders?: boolean, memoryPurge?: boolean, cron?: { schedule: Function }, timers?: { setTimeout: Function, clearTimeout: Function } }} [options] com o cérebro
+ *   separado (YUI_CEREBRO_EXTERNO=true) os lembretes, o relatório matinal e a limpeza da memória rodam NO CÉREBRO (dono do lembretes.json e dos bancos de memória):
+ *   o bot passa `false` nos dois. O padrão (processo único) é tudo aqui, como sempre. `cron` e `timers` só são trocados nos testes.
+ * @returns {{ parar: () => void }} para tudo o que foi agendado aqui e tira os registros de recarga (testes e encerramento)
  */
-export function startScheduler(client, { reminders = true, memoryPurge = true } = {}) {
+export function startScheduler(client, { reminders = true, memoryPurge = true, cron = nodeCron, timers = { setTimeout, clearTimeout } } = {}) {
   logger.info('[Scheduler] Inicializando agendador central de tarefas em UTC...');
+  // Toda tarefa agendada passa pelo motor de políticas (jobGuard): em observe só registra, em enforce só roda se permitido.
+  const schedule = (name, expr, fn, options) => cron.schedule(expr, guardedJob(name, fn), options);
+  // Um temporizador de espera que nunca segura o processo e que a recarga consegue cancelar.
+  const esperar = (fn, ms) => {
+    const h = timers.setTimeout(fn, ms);
+    h?.unref?.();
+    return { stop: () => timers.clearTimeout(h) };
+  };
+  // As tarefas de cada parte que o painel pode mudar (recarga, etapa 2): parar uma parte não mexe nas outras.
+  const tarefas = { newswire: [], semanal: [], youtube: [], twitch: [] };
+  const pararParte = (parte) => { for (const t of tarefas[parte].splice(0)) { try { t?.stop?.(); } catch { /* já parada */ } } };
+  const fixas = [];
 
   // 1-2. Newswire automático (notícias + checagem periódica)
-  //      Desativado por padrão (NEWSWIRE_ENABLED=false). Ative no .env se
+  //      Desativado por padrão (NEWSWIRE_ENABLED=false). Ative no .env (ou no painel) se
   //      quiser que o bot publique notícias do Newswire automaticamente.
-  if (config.newswire.enabled) {
-    // 1. Verificação suave inicial do Newswire (Catch-up com delay de 2 minutos após o bot subir)
-    setTimeout(async () => {
+  const agendarNewswire = () => {
+    if (!config.newswire.enabled) {
+      logger.info('[Scheduler] Newswire automático desativado (NEWSWIRE_ENABLED=false). Disponível via /gta-semanal fonte:newswire.');
+      logger.info('[Scheduler] Newswire semanal desativado. Fonte primária: Reddit (task 4.5).');
+      return;
+    }
+    // 1. Verificação suave inicial do Newswire (Catch-up com delay de 2 minutos após o bot subir ou o painel ligar)
+    tarefas.newswire.push(esperar(async () => {
       try {
         logger.info('[Scheduler] ⏳ Executando primeira checagem de sincronização do Newswire (delay inicial)...');
         const unpostedNews = await newswireEngine.checkLatestNews();
@@ -106,11 +130,11 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
       } catch (err) {
         logger.warn(`[Scheduler] Falha na sincronização inicial do Newswire: ${err.message}`);
       }
-    }, 2 * 60 * 1000);
+    }, 2 * 60 * 1000));
 
     // 2. Verificação periódica do Rockstar Newswire (Default: a cada 30 minutos)
     const newswireCronExpr = minutesToCron(config.newswire.intervalMinutes);
-    schedule('scheduler.newswire', newswireCronExpr, async () => {
+    tarefas.newswire.push(schedule('scheduler.newswire', newswireCronExpr, async () => {
       try {
         logger.info('[Scheduler] Disparando checagem agendada do Newswire...');
         const newArticles = await newswireEngine.checkLatestNews();
@@ -120,54 +144,13 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
       } catch (err) {
         logger.error(`[Scheduler] Erro na tarefa do Newswire: ${err.message}`);
       }
-    });
+    }));
     logger.info(`[Scheduler] Agendamento do Newswire configurado para rodar a cada ${config.newswire.intervalMinutes} minutos.`);
-  } else {
-    logger.info('[Scheduler] Newswire automático desativado (NEWSWIRE_ENABLED=false). Disponível via /gta-semanal fonte:newswire.');
-  }
 
-  // 2.5 Limpeza diária da memória temporária expirada (Yui Core). Com o cérebro separado ela roda no cérebro.
-  if (memoryPurge) {
-    schedule('scheduler.memory_purge', '30 5 * * *', () => {
-      try {
-        const removed = memory.purgeExpired();
-        logger.info(`[Scheduler] Memória temporária: ${removed} lembrança(s) expirada(s) removida(s).`);
-      } catch (err) {
-        logger.error(`[Scheduler] Erro ao limpar memória expirada: ${err.message}`);
-        alertOwner('memory-purge', 'Falha ao limpar a memória temporária', err.message, { cooldownMinutes: 360 });
-      }
-    }, { timezone: 'UTC' });
-  } else {
-    logger.info('[Scheduler] Limpeza da memória: roda no cérebro (dono dos bancos de memória).');
-  }
-
-  // 3. Reset Diário do GTA Online às 06:00 UTC pontualmente
-  schedule('scheduler.daily', '0 6 * * *', async () => {
-    try {
-      logger.info('[Scheduler] ⏰ Disparando tarefa do Reset Diário do GTA Online (06:00 UTC)...');
-      const dailyData = await gtaoEngine.collectDaily();
-      if (dailyData) {
-        await discordPublisher.publishDaily(client, dailyData);
-      }
-    } catch (err) {
-      logger.error(`[Scheduler] Erro na tarefa de Reset Diário: ${err.message}`);
-    }
-  }, {
-    timezone: 'UTC',
-  });
-  logger.info('[Scheduler] Reset Diário do GTA Online agendado para 06:00 UTC.');
-  // se o bot estava fora às 06:00 UTC, publica o do dia na subida (uma vez); sem o delay o Discord ainda nem conectou
-  setTimeout(() => {
-    guardedJob('scheduler.daily', async () => {
-      try { await recuperarDiarioAtrasado({ client }); } catch (err) { logger.warn(`[Scheduler] Reset Diário atrasado falhou: ${err.message}`); }
-    })();
-  }, 90 * 1000).unref?.();
-
-  // 4. Verificação de Atualização Semanal via Newswire (quarta e quinta, a cada hora entre 09:00 e 20:00 UTC)
-  //    DESATIVADO por padrão. O Reddit (task 4.5) é a fonte primária agora.
-  //    Ative com NEWSWIRE_ENABLED=true se quiser manter o Newswire como fallback automático.
-  if (config.newswire.enabled) {
-    schedule('scheduler.weekly_newswire', '0 9-20 * * 3,4', async () => {
+    // 4. Verificação de Atualização Semanal via Newswire (quarta e quinta, a cada hora entre 09:00 e 20:00 UTC)
+    //    DESATIVADO por padrão. O Reddit (task 4.5) é a fonte primária agora.
+    //    Ative com NEWSWIRE_ENABLED=true se quiser manter o Newswire como fallback automático.
+    tarefas.newswire.push(schedule('scheduler.weekly_newswire', '0 9-20 * * 3,4', async () => {
       try {
         logger.info('[Scheduler] Disparando checagem semanal via Newswire (quarta/quinta)...');
         const weeklyData = await gtaoEngine.collectWeekly({ source: 'newswire' });
@@ -180,16 +163,52 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
       }
     }, {
       timezone: 'UTC',
-    });
+    }));
     logger.info('[Scheduler] Monitoramento semanal via Newswire (quartas e quintas) ativo.');
+  };
+  agendarNewswire();
+
+  // 2.5 Limpeza diária da memória temporária expirada (Yui Core). Com o cérebro separado ela roda no cérebro.
+  if (memoryPurge) {
+    fixas.push(schedule('scheduler.memory_purge', '30 5 * * *', () => {
+      try {
+        const removed = memory.purgeExpired();
+        logger.info(`[Scheduler] Memória temporária: ${removed} lembrança(s) expirada(s) removida(s).`);
+      } catch (err) {
+        logger.error(`[Scheduler] Erro ao limpar memória expirada: ${err.message}`);
+        alertOwner('memory-purge', 'Falha ao limpar a memória temporária', err.message, { cooldownMinutes: 360 });
+      }
+    }, { timezone: 'UTC' }));
   } else {
-    logger.info('[Scheduler] Newswire semanal desativado. Fonte primária: Reddit (task 4.5).');
+    logger.info('[Scheduler] Limpeza da memória: roda no cérebro (dono dos bancos de memória).');
   }
+
+  // 3. Reset Diário do GTA Online às 06:00 UTC pontualmente
+  fixas.push(schedule('scheduler.daily', '0 6 * * *', async () => {
+    try {
+      logger.info('[Scheduler] ⏰ Disparando tarefa do Reset Diário do GTA Online (06:00 UTC)...');
+      const dailyData = await gtaoEngine.collectDaily();
+      if (dailyData) {
+        await discordPublisher.publishDaily(client, dailyData);
+      }
+    } catch (err) {
+      logger.error(`[Scheduler] Erro na tarefa de Reset Diário: ${err.message}`);
+    }
+  }, {
+    timezone: 'UTC',
+  }));
+  logger.info('[Scheduler] Reset Diário do GTA Online agendado para 06:00 UTC.');
+  // se o bot estava fora às 06:00 UTC, publica o do dia na subida (uma vez); sem o delay o Discord ainda nem conectou
+  fixas.push(esperar(() => {
+    guardedJob('scheduler.daily', async () => {
+      try { await recuperarDiarioAtrasado({ client }); } catch (err) { logger.warn(`[Scheduler] Reset Diário atrasado falhou: ${err.message}`); }
+    })();
+  }, 90 * 1000));
 
   // 4.5 Weekly do r/gtaonline (fonte Reddit) — polling configurável.
   //     Usa o scheduler central (node-cron) existente; NÃO cria um sistema
   //     paralelo de timers. Uma flag evita execuções simultâneas do mesmo
-  //     ciclo (rate limit / processos duplicados).
+  //     ciclo (rate limit / processos duplicados). A flag e a reserva ficam fora da parte religável: uma recarga no meio de um ciclo não abre outro.
   let weeklyRunning = false;
   let lastFallbackTry = 0; // a reserva (GTABase, site de terceiros) é consultada no máximo a cada 55 min
   const runWeeklyCheck = async () => {
@@ -223,83 +242,113 @@ export function startScheduler(client, { reminders = true, memoryPurge = true } 
     }
   };
 
-  if (config.weekly.enabled && config.weekly.intervalMinutes > 0) {
-    // Sincronização inicial com delay, para não competir com o Newswire no boot.
-    setTimeout(() => {
-      runWeeklyCheck().catch(() => null);
-    }, 3 * 60 * 1000);
+  const agendarSemanal = () => {
+    if (config.weekly.enabled && config.weekly.intervalMinutes > 0) {
+      // Sincronização inicial com delay, para não competir com o Newswire no boot.
+      tarefas.semanal.push(esperar(() => {
+        runWeeklyCheck().catch(() => null);
+      }, 3 * 60 * 1000));
 
-    const weeklyCronExpr = minutesToCron(config.weekly.intervalMinutes);
-    schedule('scheduler.weekly', weeklyCronExpr, runWeeklyCheck);
-    logger.info(
-      `[Scheduler] Weekly Reddit configurado para rodar a cada ${config.weekly.intervalMinutes} minutos.`
-    );
-  } else {
-    logger.warn(
-      `[Scheduler] Weekly Reddit desativado (GTA_WEEKLY_ENABLED=false ou GTA_WEEKLY_INTERVAL_MINUTES=0).`
-    );
-  }
-
-
+      const weeklyCronExpr = minutesToCron(config.weekly.intervalMinutes);
+      tarefas.semanal.push(schedule('scheduler.weekly', weeklyCronExpr, runWeeklyCheck));
+      logger.info(
+        `[Scheduler] Weekly Reddit configurado para rodar a cada ${config.weekly.intervalMinutes} minutos.`
+      );
+    } else {
+      logger.warn(
+        `[Scheduler] Weekly Reddit desativado (GTA_WEEKLY_ENABLED=false ou GTA_WEEKLY_INTERVAL_MINUTES=0).`
+      );
+    }
+  };
+  agendarSemanal();
 
   // 5. Verificação periódica do YouTube (Default: a cada 5 minutos)
-  if (config.youtube.intervalMinutes > 0) {
-    let ultimoCicloRelatado = 0;
-    const youtubeCronExpr = minutesToCron(config.youtube.intervalMinutes);
-    schedule('scheduler.youtube', youtubeCronExpr, async () => {
-      try {
-        logger.info('[Scheduler] Disparando checagem agendada do YouTube...');
-        const events = await youtubeEngine.checkYoutubeChannels();
-        // E3.1: o gasto de cota do ciclo vai para o orçamento da live dos amigos (só um número; só com YUI_LIVE_AMIGOS ligado). Nunca atrapalha os avisos.
+  let ultimoCicloRelatado = 0;
+  const agendarYoutube = () => {
+    if (config.youtube.intervalMinutes > 0) {
+      const youtubeCronExpr = minutesToCron(config.youtube.intervalMinutes);
+      tarefas.youtube.push(schedule('scheduler.youtube', youtubeCronExpr, async () => {
         try {
-          const med = youtubeEngine.medicao?.();
-          if (med && med.seq !== ultimoCicloRelatado) { ultimoCicloRelatado = med.seq; void relatarGastoDoAvisador(med.unidades); }
-        } catch { /* o relato nunca derruba o ciclo */ }
-        if (events.length > 0) logger.info(`[Scheduler] Publicando ${events.length} evento(s) do YouTube...`);
-        for (const event of events) {
-          // E3.2: o canal de um amigo da live (só na memória do avisador) não tem aviso em servidor; a live dele vai para o cérebro só como evento mínimo (nada de título ou nome).
-          // (também o do canal do dono, com YUI_LIVE_DONO_AUTO: quem filtra é o relato, que não faz nada para os outros)
-          if (event.amigo === true || event.type === 'live_started' || event.type === 'live_ended') void relatarLiveEvento(event);
+          logger.info('[Scheduler] Disparando checagem agendada do YouTube...');
+          const events = await youtubeEngine.checkYoutubeChannels();
+          // E3.1: o gasto de cota do ciclo vai para o orçamento da live dos amigos (só um número; só com YUI_LIVE_AMIGOS ligado). Nunca atrapalha os avisos.
+          try {
+            const med = youtubeEngine.medicao?.();
+            if (med && med.seq !== ultimoCicloRelatado) { ultimoCicloRelatado = med.seq; void relatarGastoDoAvisador(med.unidades); }
+          } catch { /* o relato nunca derruba o ciclo */ }
+          if (events.length > 0) logger.info(`[Scheduler] Publicando ${events.length} evento(s) do YouTube...`);
+          for (const event of events) {
+            // E3.2: o canal de um amigo da live (só na memória do avisador) não tem aviso em servidor; a live dele vai para o cérebro só como evento mínimo (nada de título ou nome).
+            // (também o do canal do dono, com YUI_LIVE_DONO_AUTO: quem filtra é o relato, que não faz nada para os outros)
+            if (event.amigo === true || event.type === 'live_started' || event.type === 'live_ended') void relatarLiveEvento(event);
+          }
+          // publica os novos e tenta de novo os que falharam antes (fila em memória, no máximo 3 tentativas cada)
+          await publicarEventosDoYoutube(client, events.filter((event) => event.soInterno !== true));
+        } catch (err) {
+          logger.error(`[Scheduler] Erro na tarefa do YouTube: ${err.message}`);
+          alertOwner('youtube', 'Falha nos avisos do YouTube', err.message, { cooldownMinutes: 120 });
         }
-        // publica os novos e tenta de novo os que falharam antes (fila em memória, no máximo 3 tentativas cada)
-        await publicarEventosDoYoutube(client, events.filter((event) => event.soInterno !== true));
-      } catch (err) {
-        logger.error(`[Scheduler] Erro na tarefa do YouTube: ${err.message}`);
-        alertOwner('youtube', 'Falha nos avisos do YouTube', err.message, { cooldownMinutes: 120 });
-      }
-    });
-    logger.info(`[Scheduler] Monitoramento do YouTube configurado para rodar a cada ${config.youtube.intervalMinutes} minutos.`);
-  } else {
-    logger.warn('[Scheduler] YouTube monitoramento desativado (YOUTUBE_INTERVAL_MINUTES = 0).');
-  }
+      }));
+      logger.info(`[Scheduler] Monitoramento do YouTube configurado para rodar a cada ${config.youtube.intervalMinutes} minutos.`);
+    } else {
+      logger.warn('[Scheduler] YouTube monitoramento desativado (YOUTUBE_INTERVAL_MINUTES = 0).');
+    }
+  };
+  agendarYoutube();
 
   // 6. Verificação periódica da Twitch (Default: a cada 2 minutos)
-  if (config.twitch.intervalMinutes > 0) {
-    const twitchCronExpr = minutesToCron(config.twitch.intervalMinutes);
-    schedule('scheduler.twitch', twitchCronExpr, async () => {
-      try {
-        logger.info('[Scheduler] Disparando checagem agendada da Twitch...');
-        const events = await twitchEngine.checkTwitchStreamers();
-        if (events.length > 0) {
-          logger.info(`[Scheduler] Publicando ${events.length} evento(s) da Twitch...`);
-          for (const event of events) {
-            await discordPublisher.publishTwitchEvent(client, event);
+  const agendarTwitch = () => {
+    if (config.twitch.intervalMinutes > 0) {
+      const twitchCronExpr = minutesToCron(config.twitch.intervalMinutes);
+      tarefas.twitch.push(schedule('scheduler.twitch', twitchCronExpr, async () => {
+        try {
+          logger.info('[Scheduler] Disparando checagem agendada da Twitch...');
+          const events = await twitchEngine.checkTwitchStreamers();
+          if (events.length > 0) {
+            logger.info(`[Scheduler] Publicando ${events.length} evento(s) da Twitch...`);
+            for (const event of events) {
+              await discordPublisher.publishTwitchEvent(client, event);
+            }
           }
+        } catch (err) {
+          logger.error(`[Scheduler] Erro na tarefa da Twitch: ${err.message}`);
+          alertOwner('twitch', 'Falha nos avisos da Twitch', err.message, { cooldownMinutes: 120 });
         }
-      } catch (err) {
-        logger.error(`[Scheduler] Erro na tarefa da Twitch: ${err.message}`);
-        alertOwner('twitch', 'Falha nos avisos da Twitch', err.message, { cooldownMinutes: 120 });
-      }
-    });
-    logger.info(`[Scheduler] Monitoramento da Twitch configurado para rodar a cada ${config.twitch.intervalMinutes} minutos.`);
-  } else {
-    logger.warn('[Scheduler] Twitch monitoramento desativado (TWITCH_INTERVAL_MINUTES = 0).');
-  }
+      }));
+      logger.info(`[Scheduler] Monitoramento da Twitch configurado para rodar a cada ${config.twitch.intervalMinutes} minutos.`);
+    } else {
+      logger.warn('[Scheduler] Twitch monitoramento desativado (TWITCH_INTERVAL_MINUTES = 0).');
+    }
+  };
+  agendarTwitch();
+
+  // Recarga sem reinício (etapa 2): o painel mudou uma destas chaves e o bot recebeu o valor (recarregarAoVivo). Para só a tarefa daquela parte e agenda de
+  // novo com o valor novo; as outras partes, o reset diário e os lembretes seguem como estavam.
+  const religar = (parte, agendar) => () => {
+    pararParte(parte);
+    logger.info(`[Scheduler] Ajuste do painel mudou: religando só a parte "${parte}" do agendador.`);
+    agendar();
+  };
+  const desregistrar = [
+    registrarRecarga('agendador.newswire', CHAVES_DO_AGENDADOR.newswire, religar('newswire', agendarNewswire)),
+    registrarRecarga('agendador.semanal', CHAVES_DO_AGENDADOR.semanal, religar('semanal', agendarSemanal)),
+    registrarRecarga('agendador.youtube', CHAVES_DO_AGENDADOR.youtube, religar('youtube', agendarYoutube)),
+    registrarRecarga('agendador.twitch', CHAVES_DO_AGENDADOR.twitch, religar('twitch', agendarTwitch)),
+  ];
 
   // 7. Lembretes (a cada minuto) e relatório matinal do dono (08:00; inclui a saúde da Yui). YUI_MORNING_REPORT=false volta ao relatório de saúde sozinho.
   //    Com o cérebro separado, o serviço de lembretes é do cérebro (o aviso chega ao bot pelo canal: discord.dm.send).
-  if (reminders) startReminderService({ cron, client, logger });
-  else logger.info('[Scheduler] Lembretes e relatório matinal: rodam no cérebro (o aviso chega pelo canal).');
+  const lembretes = reminders ? startReminderService({ cron, client, logger }) : null;
+  if (!reminders) logger.info('[Scheduler] Lembretes e relatório matinal: rodam no cérebro (o aviso chega pelo canal).');
+
+  return {
+    parar() {
+      for (const d of desregistrar) d();
+      for (const parte of Object.keys(tarefas)) pararParte(parte);
+      for (const t of fixas.splice(0)) { try { t?.stop?.(); } catch { /* já parada */ } }
+      try { lembretes?.parar?.(); } catch { /* */ }
+    },
+  };
 }
 
 export default { startScheduler };

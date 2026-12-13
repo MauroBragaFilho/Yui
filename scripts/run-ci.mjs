@@ -201,6 +201,8 @@ export const SUITES = [
   'test:recusageral',
   'test:painelconfig',
   'test:recarga',
+  // Recarga sem reinício, etapa 2 (12/12/2026): cada parte que só lia um ajuste ao ligar é religada sozinha quando o painel muda a chave dela (dublês, num processo só).
+  'test:recargamodulos',
   'test:areaslivres',
   'test:painelservidor',
   // Etapa 15 (Google, SOMENTE LEITURA, desligado, só com um Google FALSO em loopback): a unidade (os endereços só em um arquivo, o arquivo da autorização restrito e atômico, o

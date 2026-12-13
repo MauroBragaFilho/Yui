@@ -118,16 +118,17 @@ async function pagina(n) {
 }
 
 // Os itens novos do item 6: chave -> [grupo, tipo, padrão (o do código), reinício, confirmação]
+// (os 5 modelos pediam reinício até 12/12/2026; com a recarga sem reinício, etapa 2, valem na hora)
 const ITEM6 = {
   YUI_IA_MOSTRAR_MODELO: ['Inteligência', 'bool', 'false', false, undefined],
   YUI_IA_MOSTRAR_MODELO_PENSANDO: ['Inteligência', 'bool', 'false', false, undefined],
   YUI_IA_RETENTATIVAS: ['Inteligência', 'int', '0', false, undefined],
   YUI_IA_CONTEXTO_DO_SERVIDOR: ['Inteligência', 'bool', 'true', false, undefined],
-  GEMINI_MODEL: ['Inteligência', 'texto', 'gemini-flash-lite-latest', true, undefined],
-  GEMINI_MODEL_FALLBACK: ['Inteligência', 'texto', 'gemini-flash-latest', true, undefined],
-  GROQ_MODEL: ['Inteligência', 'texto', 'openai/gpt-oss-120b', true, undefined],
-  HF_MODEL: ['Inteligência', 'texto', 'Qwen/Qwen2.5-72B-Instruct', true, undefined],
-  LOCAL_LLM_MODEL: ['Inteligência', 'texto', 'local-model', true, undefined],
+  GEMINI_MODEL: ['Inteligência', 'texto', 'gemini-flash-lite-latest', false, undefined],
+  GEMINI_MODEL_FALLBACK: ['Inteligência', 'texto', 'gemini-flash-latest', false, undefined],
+  GROQ_MODEL: ['Inteligência', 'texto', 'openai/gpt-oss-120b', false, undefined],
+  HF_MODEL: ['Inteligência', 'texto', 'Qwen/Qwen2.5-72B-Instruct', false, undefined],
+  LOCAL_LLM_MODEL: ['Inteligência', 'texto', 'local-model', false, undefined],
   YUI_IA_LMSTUDIO_TEMPERATURA: ['Inteligência', 'decimal', '0.7', false, undefined],
   YUI_IA_LMSTUDIO_TIMEOUT_MS: ['Inteligência', 'int', '60000', false, undefined],
   YUI_IA_LMSTUDIO_MAX_TOKENS: ['Inteligência', 'int', '1024', false, undefined],
@@ -233,7 +234,8 @@ try {
       const onde = [...texto].filter(([, t]) => semComentario(t).includes(v)).map(([f]) => f).sort();
       assert.deepEqual(onde, ['src/config/index.js', 'src/core/ajustesPeloDiscord.js', 'src/core/painelConfig.js', 'src/handlers/configPanelHandler.js'], v);
     }
-    // 3. Os modelos: lidos na SUBIDA (src/config) e pelo Gateway dos dois processos; por isso pedem reinício. Leitor novo obriga a rever.
+    // 3. Os modelos: lidos pelo src/config (getters, lidos a cada uso) e pelo Gateway dos dois processos (refeito pela recarga sem reinício, etapa 2,
+    //    12/12/2026: src/gateway/index.js registra 'gateway-ia'); por isso valem sem reiniciar. Leitor novo obriga a rever.
     const leitores = {
       GEMINI_MODEL: ['src/config/index.js', 'src/gateway/providers.js'],
       GEMINI_MODEL_FALLBACK: ['src/config/index.js', 'src/gateway/providers.js', 'src/services/sttService.js'],
@@ -245,15 +247,15 @@ try {
       const re = new RegExp(`\\benv\\??\\.${k}\\b|env\\[['"]${k}['"]\\]`);
       const achados = [...texto].filter(([, t]) => t.split('\n').some((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && re.test(l))).map(([f]) => f).sort();
       assert.deepEqual(achados, esperado, k);
-      assert.equal(item(k).reinicio, true, k);
+      assert.equal(item(k).reinicio, false, k);
     }
-    // 4. O bot relê só o que vale na hora: os 23 itens "ao vivo" do item 6 mudam no bot sem reiniciar, os 5 modelos não.
+    // 4. O bot relê o que vale na hora: os 23 itens "ao vivo" do item 6 e, desde a recarga sem reinício (12/12/2026), também os 5 modelos.
     limpar();
     const valores = { YUI_IA_GEMINI_TEMPERATURA: '1.1', YUI_IA_RETENTATIVAS: '2', YUI_AUTOMOD_MODO_PADRAO: 'mcp', GEMINI_MODEL: 'gemini-flash-latest', GROQ_MODEL: 'openai/gpt-oss-20b' };
     const cerebro = {};
     for (const [k, v] of Object.entries(valores)) cfg.definir(k, v, cerebro);
     const bot = {};
-    assert.deepEqual([...cfg.recarregarAoVivo(bot)].sort(), ['YUI_AUTOMOD_MODO_PADRAO', 'YUI_IA_GEMINI_TEMPERATURA', 'YUI_IA_RETENTATIVAS']);
+    assert.deepEqual([...cfg.recarregarAoVivo(bot)].sort(), ['GEMINI_MODEL', 'GROQ_MODEL', 'YUI_AUTOMOD_MODO_PADRAO', 'YUI_IA_GEMINI_TEMPERATURA', 'YUI_IA_RETENTATIVAS']);
     assert.equal(ajustesIa.lerAjusteIa('YUI_IA_GEMINI_TEMPERATURA', bot), 1.1, 'e o leitor do bot já enxerga');
     limpar();
   });
@@ -320,7 +322,7 @@ try {
     assert.equal(campoDe(embedDe(await pagina(idxDe('YUI_IA_MOSTRAR_MODELO') + 1)), '📊'), '✅ **Ativado**');
     const modelo = embedDe(await pagina(idxDe('GEMINI_MODEL') + 1));
     assert.equal(campoDe(modelo, '📊'), '`gemini-flash-latest`');
-    assert.match(campoDe(modelo, '💽'), /vale depois de reiniciar a Yui/);
+    assert.match(campoDe(modelo, '💽'), /Mudança vale na hora\./);
     assert.equal(llm.getShowModel(), true, 'e o bot já mostra o modelo (lido a cada uso)');
     assert.equal(llm.getProviderSettings().gemini.timeout, 90000);
     const cmd = interacao(null, { opcoes: {} });
@@ -414,7 +416,7 @@ try {
     assert.equal(salvoNoCofre().REQUIRE_TOS, undefined, 'nada gravado antes de confirmar');
     const conf = interacao(`cfgpanel_confirm_${idx}_false`);
     await painel.handleConfigButton(conf);
-    assert.match(campoDe(embedDe(ultimo(conf)[1]), '✅'), /Relido do cofre: ❌ \*\*Desativado\*\*\. Vale depois de reiniciar a Yui\./);
+    assert.match(campoDe(embedDe(ultimo(conf)[1]), '✅'), /Relido do cofre: ❌ \*\*Desativado\*\*\. Já vale\./);
     assert.equal(salvoNoCofre().REQUIRE_TOS, 'false');
     // tirar do cofre também pede confirmação (poderia voltar a um .env mais frouxo)
     const tirar = interacao(`cfgpanel_reset_${idx}`);

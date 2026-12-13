@@ -4,6 +4,19 @@ import path from 'path';
 
 dotenv.config();
 
+/**
+ * Campos lidos do ambiente A CADA USO (recarga sem reinício, etapa 2, 12/12/2026): o painel muda a chave e quem lê o campo já vê o valor novo,
+ * sem reiniciar. Atribuir um valor (só os testes fazem isso) fixa esse valor neste processo, como nos getters do export padrão.
+ */
+function lidoNaHora(alvo, campos) {
+  for (const [nome, ler] of Object.entries(campos)) {
+    let fixado = false;
+    let valor;
+    Object.defineProperty(alvo, nome, { enumerable: true, configurable: true, get: () => (fixado ? valor : ler()), set: (v) => { fixado = true; valor = v; } });
+  }
+  return alvo;
+}
+
 export const config = {
   discord: {
     token: process.env.DISCORD_TOKEN || '',
@@ -21,13 +34,13 @@ export const config = {
     dir: process.env.DATABASE_DIR || './database',
   },
   environment: process.env.NODE_ENV || 'development',
-  newswire: {
-    // Habilita/desabilita a verificação automática do Rockstar Newswire
-    // no scheduler. Padrão: false (desativado). O motor continua disponível
-    // para uso manual via /gta-semanal fonte:newswire.
-    enabled: process.env.NEWSWIRE_ENABLED === 'true',
-    intervalMinutes: parseInt(process.env.NEWSWIRE_INTERVAL_MINUTES || '30', 10),
-  },
+  // Habilita/desabilita a verificação automática do Rockstar Newswire
+  // no scheduler. Padrão: false (desativado). O motor continua disponível
+  // para uso manual via /gta-semanal fonte:newswire. Lido na hora: o agendador religa só essa parte quando o painel muda.
+  newswire: lidoNaHora({}, {
+    enabled: () => process.env.NEWSWIRE_ENABLED === 'true',
+    intervalMinutes: () => parseInt(process.env.NEWSWIRE_INTERVAL_MINUTES || '30', 10),
+  }),
   ai: {
     // Compatível com qualquer endpoint no formato OpenAI /chat/completions:
     // LM Studio local (ex: http://localhost:1234/v1), OpenAI, OpenRouter, etc.
@@ -44,20 +57,19 @@ export const config = {
     // buffs/debuffs, etc. A Yui lê tudo automaticamente antes de responder.
     knowledgeDir: process.env.AI_KNOWLEDGE_DIR || './knowledge',
   },
-  youtube: {
-    apiKey: process.env.YOUTUBE_API_KEY || '',
-    // Polling interval em minutos para checagem de canais cadastrados
-    intervalMinutes: parseInt(process.env.YOUTUBE_INTERVAL_MINUTES || '5', 10),
-  },
-  twitch: {
-    clientId: process.env.TWITCH_CLIENT_ID || '',
-    clientSecret: process.env.TWITCH_CLIENT_SECRET || '',
-    // Polling interval em minutos para checagem de streamers (1-2 min recomendado)
-    intervalMinutes: parseInt(process.env.TWITCH_INTERVAL_MINUTES || '2', 10),
-  },
-  weekly: {
-    // Habilita/desabilita a busca semanal do r/gtaonline via Reddit.
-    enabled: process.env.GTA_WEEKLY_ENABLED !== 'false',
+  // A chave e o intervalo são lidos na hora (o painel muda sem reiniciar; o agendador religa só a tarefa do YouTube).
+  // Polling interval em minutos para checagem de canais cadastrados
+  youtube: lidoNaHora({}, {
+    apiKey: () => process.env.YOUTUBE_API_KEY || '',
+    intervalMinutes: () => parseInt(process.env.YOUTUBE_INTERVAL_MINUTES || '5', 10),
+  }),
+  // O segredo e o intervalo são lidos na hora (o token é pedido de novo quando o segredo muda: src/handlers/twitchApiHandler.js).
+  // Polling interval em minutos para checagem de streamers (1-2 min recomendado)
+  twitch: lidoNaHora({ clientId: process.env.TWITCH_CLIENT_ID || '' }, {
+    clientSecret: () => process.env.TWITCH_CLIENT_SECRET || '',
+    intervalMinutes: () => parseInt(process.env.TWITCH_INTERVAL_MINUTES || '2', 10),
+  }),
+  weekly: lidoNaHora({
     // Reserva do ciclo agendado: quando o Reddit não responde, publica o semanal do GTABase (GTA_WEEKLY_GTABASE=false desliga).
     gtabaseFallback: process.env.GTA_WEEKLY_GTABASE !== 'false',
     // Frequência de verificação em minutos (default: 30).
@@ -66,7 +78,10 @@ export const config = {
     userAgent:
       process.env.REDDIT_USER_AGENT ||
       'nodejs:yui-gta-bot:1.0 (by /u/your_reddit_username)',
-  },
+  }, {
+    // Habilita/desabilita a busca semanal do r/gtaonline via Reddit (lido na hora: o agendador religa só o semanal).
+    enabled: () => process.env.GTA_WEEKLY_ENABLED !== 'false',
+  }),
 };
 
 // Ligado/desligado lido na hora (item 6 das lacunas do painel): só 'true' e 'false' contam; outro valor vale o padrão.
@@ -91,7 +106,10 @@ export default {
   botName: config.ai.botName,
   ownerId: process.env.OWNER_ID || '',
   ownerIds: (process.env.OWNER_IDS || '').split(',').map((id) => id.trim()).filter(Boolean),
-  requireTos: process.env.REQUIRE_TOS !== 'false',
+  // Recarga sem reinício, etapa 2 (12/12/2026): os Termos de Uso, os modelos e a chave do AI Horde passam a ser lidos a cada uso (o painel muda sem reiniciar;
+  // o Gateway de IA é refeito à parte, em src/gateway/index.js). Atribuir fixa o valor neste processo (só os testes fazem isso).
+  get requireTos() { return fixadoOu('requireTos', () => process.env.REQUIRE_TOS !== 'false'); },
+  set requireTos(v) { fixados.set('requireTos', v); },
   // Lacunas do painel, item 6 (26/11/2026): estes eram fixos aqui e o painel do Discord só os mudava na memória (e no JSON antigo desta pasta, que nada lê).
   // Agora vêm do COFRE do painel (src/core/painelConfig.js; o Discord e o painel web gravam lá) e são lidos A CADA USO (getters). Sem a variável, o
   // padrão de sempre. Nomes YUI_* novos: os antigos (SAVE_HISTORY, DEFAULT_AUTOMOD...) nunca foram lidos e não voltam a valer de surpresa.
@@ -109,21 +127,27 @@ export default {
   get appealChannelId() { return fixadoOu('appealChannelId', () => { const id = String(process.env.YUI_CANAL_APELACOES ?? '').trim(); return /^\d{17,20}$/.test(id) ? id : ''; }); },
   set appealChannelId(v) { fixados.set('appealChannelId', v); },
   localLlmUrl: process.env.LOCAL_LLM_URL || process.env.AI_BASE_URL || 'http://localhost:1234/v1/chat/completions',
-  localLlmModel: process.env.LOCAL_LLM_MODEL || process.env.AI_MODEL || 'local-model',
+  get localLlmModel() { return fixadoOu('localLlmModel', () => process.env.LOCAL_LLM_MODEL || process.env.AI_MODEL || 'local-model'); },
+  set localLlmModel(v) { fixados.set('localLlmModel', v); },
   lmStudioApiKey: process.env.LM_STUDIO_API_KEY || process.env.AI_API_KEY || '',
   geminiUrl: process.env.GEMINI_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-  geminiModel: currentGeminiModel(process.env.GEMINI_MODEL, GEMINI_FAST),
-  geminiModelFallback: currentGeminiModel(process.env.GEMINI_MODEL_FALLBACK, GEMINI_SMART),
+  get geminiModel() { return fixadoOu('geminiModel', () => currentGeminiModel(process.env.GEMINI_MODEL, GEMINI_FAST)); },
+  set geminiModel(v) { fixados.set('geminiModel', v); },
+  get geminiModelFallback() { return fixadoOu('geminiModelFallback', () => currentGeminiModel(process.env.GEMINI_MODEL_FALLBACK, GEMINI_SMART)); },
+  set geminiModelFallback(v) { fixados.set('geminiModelFallback', v); },
   // Aceita GEMINI_API_KEYS (várias, para rotação) e GEMINI_API_KEY (uma ou várias), como na documentação.
   get geminiApiKeys() { return keyList('GEMINI_API_KEYS', 'GEMINI_API_KEY'); },
   hfApiUrl: process.env.HF_API_URL || 'https://router.huggingface.co/v1/chat/completions',
-  hfModel: process.env.HF_MODEL || 'Qwen/Qwen2.5-72B-Instruct',
+  get hfModel() { return fixadoOu('hfModel', () => process.env.HF_MODEL || 'Qwen/Qwen2.5-72B-Instruct'); },
+  set hfModel(v) { fixados.set('hfModel', v); },
   get hfToken() { return process.env.HF_TOKEN || ''; },
   get groqApiKeys() { return keyList('GROQ_API_KEY'); },
   groqApiUrl: process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions',
-  groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+  get groqModel() { return fixadoOu('groqModel', () => process.env.GROQ_MODEL || 'openai/gpt-oss-120b'); },
+  set groqModel(v) { fixados.set('groqModel', v); },
   hordeUrl: process.env.HORDE_URL || 'https://stablehorde.net/api/v2/generate/text/async',
-  hordeApiKey: process.env.HORDE_API_KEY || '0000000000',
+  get hordeApiKey() { return fixadoOu('hordeApiKey', () => process.env.HORDE_API_KEY || '0000000000'); },
+  set hordeApiKey(v) { fixados.set('hordeApiKey', v); },
   braveApiKey: process.env.BRAVE_API_KEY || '',
   get togetherApiKey() { return process.env.TOGETHER_API_KEY || ''; },
   // Aceita STABILITY_API_KEYS (várias) e STABILITY_API_KEY (uma ou várias).

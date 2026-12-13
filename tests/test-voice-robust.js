@@ -1144,7 +1144,8 @@ await test('index.js: usa a chave por causa-raiz e registra o resultado do Opus 
   assert.match(src, /crashAlertKey\(error\)/);
   assert.ok(!src.includes("'crash:rejection:'") && !src.includes("'crash:exception:'"));
   assert.match(src, /opus=\$\{sim\(mediaStatus\.opusOk\)\}/);
-  assert.match(src, /startYtdlpAutoUpdate\(\)/);
+  // desde 12/12/2026 a subida liga o yt-dlp por ligarAtualizacaoDoYtdlp (o startYtdlpAutoUpdate com a recarga sem reinício do painel)
+  assert.match(src, /ligarAtualizacaoDoYtdlp\(\)/);
 });
 
 // ───────────────────────────────────────────────────────────────────

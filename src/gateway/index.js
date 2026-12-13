@@ -2,6 +2,7 @@ import { logger } from '../utils/logger.js';
 import { loadProviders, loadCombos } from './providers.js';
 import { createRouter } from './router.js';
 import { createGatewayServer, parseGatewayKeys } from './server.js';
+import { registrarRecarga } from '../core/recargaAoVivo.js';
 
 /**
  * Yui Gateway — servidor de IA próprio (estilo OmniRoute).
@@ -48,6 +49,10 @@ export function getGateway(env = process.env) {
 export function resetGateway() {
   singleton = null;
 }
+
+/** As chaves do painel que mudam os provedores do Gateway. Ao mudar (recarga sem reinício), o roteador é refeito no próximo uso com o valor novo. */
+export const CHAVES_DO_GATEWAY = Object.freeze(['GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'NVIDIA_API_KEY']);
+registrarRecarga('gateway-ia', CHAVES_DO_GATEWAY, () => { resetGateway(); });
 
 /** A cadeia de IA da Yui deve usar o gateway? */
 export function gatewayInChain(env = process.env) {

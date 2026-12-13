@@ -118,6 +118,9 @@ export async function composeMorningReport({ now = new Date(), reminderStore, li
 
 // ── Uma vez por dia, também depois de uma queda ──
 
+/** As chaves que religam a agenda do dia sem reiniciar (recarga, etapa 2): no cérebro (src/cerebro/lembretes.js) e no processo único (src/reminders/service.js). */
+export const CHAVES_DA_AGENDA_DO_DIA = Object.freeze(['YUI_MORNING_REPORT', 'YUI_MORNING_REPORT_HOUR', 'YUI_HEALTH_REPORT', 'YUI_FUSO']);
+
 export function morningSchedule(env = process.env) {
   if (String(env.YUI_MORNING_REPORT ?? 'true').toLowerCase() === 'false') return null;
   const h = Number(env.YUI_MORNING_REPORT_HOUR ?? env.YUI_HEALTH_REPORT_HOUR);

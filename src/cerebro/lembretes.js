@@ -24,11 +24,12 @@ import { healthReportSchedule, sendHealthReport } from '../core/healthReport.js'
 import { getReminderStore } from '../reminders/assistant.js';
 import { entregarLembretesDevidos, resumoIncertos } from './entregaLembretes.js';
 import { createMorningComposer } from '../reminders/service.js';
-import { morningSchedule, sendMorningReport, shouldCatchUp } from '../reminders/morning.js';
+import { morningSchedule, sendMorningReport, shouldCatchUp, CHAVES_DA_AGENDA_DO_DIA } from '../reminders/morning.js';
 import { leituraAutomatica } from '../integrations/youtube/index.js';
 import { horarioDoResumoDoDesktop, enviarResumoDoDia } from '../core/desktop/resumoDoDia.js';
 import { desktopLigado } from '../core/orquestracao/desktopAutorizar.js';
 import { agendarLaboratorio } from '../core/laboratorio/agenda.js';
+import { registrarRecarga } from '../core/recargaAoVivo.js';
 
 export const DEFAULT_TICK_MS = 60_000;
 const MIN_TICK_MS = 200;
@@ -139,74 +140,87 @@ export function startCerebroReminders({
   timer.unref?.();
   logger.info?.(`[Lembretes] No cérebro: conferência a cada ${tickMs >= 1000 ? `${Math.round(tickMs / 1000)} s` : `${tickMs} ms`}; aviso pelo bot (canal).`);
 
-  // Relatório matinal (ou só o de saúde, se o matinal estiver desligado): a mensagem ao dono também vai pelo bot.
+  // A AGENDA DO DIA (recarga sem reinício, etapa 2): as tarefas diárias com hora marcada no fuso do dono. Ficam numa lista própria para o painel
+  // poder religá-las (YUI_MORNING_REPORT, YUI_MORNING_REPORT_HOUR, YUI_HEALTH_REPORT, YUI_FUSO) sem mexer na passada dos lembretes nem na limpeza das 05:30 UTC.
   const healthClient = { isReady: () => botDiscordOnline === true };
-  const morning = morningSchedule(env);
-  if (morning) {
-    const compose = createMorningComposer({ client: healthClient, env });
-    const idemDoDia = () => `matinal:${new Date().toISOString().slice(0, 10)}`;
-    // Avisos na hora certa (modo ligar): o filtro guarda a retomada do resumo, compõe na hora de enviar e repete se não sair.
-    avisos?.definirResumo(async (secao) => {
-      if (!channel.isConnected('bot') || !(await readBotDiscord())) return { ok: false };
-      let resposta = null;
-      const r = await sendMorningReport({
-        compose,
-        send: async (text) => {
-          try { resposta = await pedirDm(ownerId, `${text}${secao}`, { idem: idemDoDia(), motivo: 'relatorio' }); } catch { return false; }
-          return resposta?.sent === true || resposta?.repetido === true;
-        },
+  const diarias = [];
+  function montarAgendaDoDia() {
+    // Relatório matinal (ou só o de saúde, se o matinal estiver desligado): a mensagem ao dono também vai pelo bot.
+    const morning = morningSchedule(env);
+    if (morning) {
+      const compose = createMorningComposer({ client: healthClient, env });
+      const idemDoDia = () => `matinal:${new Date().toISOString().slice(0, 10)}`;
+      // Avisos na hora certa (modo ligar): o filtro guarda a retomada do resumo, compõe na hora de enviar e repete se não sair.
+      avisos?.definirResumo(async (secao) => {
+        if (!channel.isConnected('bot') || !(await readBotDiscord())) return { ok: false };
+        let resposta = null;
+        const r = await sendMorningReport({
+          compose,
+          send: async (text) => {
+            try { resposta = await pedirDm(ownerId, `${text}${secao}`, { idem: idemDoDia(), motivo: 'relatorio' }); } catch { return false; }
+            return resposta?.sent === true || resposta?.repetido === true;
+          },
+        });
+        if (resposta?.incerto) {
+          counters.incertos += 1;
+          relatorioIncerto = { motivo: 'relatorio', em: new Date().toISOString(), detalhe: String(resposta.motivo ?? '').slice(0, 120) };
+          logger.warn?.('[Matinal] entrega INCERTA do resumo da manhã: não reenvio às cegas.');
+          return { ok: false, incerto: true };
+        }
+        return { ok: r.ok, secaoConfirmada: r.ok && !resposta?.repetido && !resposta?.reconciliado };
       });
-      if (resposta?.incerto) {
-        counters.incertos += 1;
-        relatorioIncerto = { motivo: 'relatorio', em: new Date().toISOString(), detalhe: String(resposta.motivo ?? '').slice(0, 120) };
-        logger.warn?.('[Matinal] entrega INCERTA do resumo da manhã: não reenvio às cegas.');
-        return { ok: false, incerto: true };
+      const run = () => (avisos?.agendarResumo() ? avisos.passada() : sendMorningReport({
+        send: (text) => sendDm(ownerId, text, { idem: idemDoDia(), motivo: 'relatorio' }),
+        compose,
+      }).then((r) => {
+        if (!r.ok) logger.warn?.('[Matinal] A DM do relatório não saiu (bot ou Discord fora?).');
+        else observarAviso({ chave: 'matinal', env });
+      })
+        .catch((err) => logger.warn?.(`[Matinal] Falha: ${err.message}`)));
+      diarias.push(schedule(morning.cron, guardedJob('reminders.morning', run), { timezone: morning.timezone }));
+      const catchUp = setTimeout(() => { if (shouldCatchUp(new Date(), morning)) run(); }, 3 * 60 * 1000);
+      catchUp.unref?.();
+      diarias.push({ stop: () => clearTimeout(catchUp) });
+    } else {
+      const health = healthReportSchedule(env);
+      if (health) {
+        diarias.push(schedule(health.cron, guardedJob('reminders.health', () => {
+          sendHealthReport({ client: healthClient }).catch((err) => logger.warn?.(`[Saúde] Relatório falhou: ${err.message}`));
+        }), { timezone: health.timezone }));
       }
-      return { ok: r.ok, secaoConfirmada: r.ok && !resposta?.repetido && !resposta?.reconciliado };
-    });
-    const run = () => (avisos?.agendarResumo() ? avisos.passada() : sendMorningReport({
-      send: (text) => sendDm(ownerId, text, { idem: idemDoDia(), motivo: 'relatorio' }),
-      compose,
-    }).then((r) => {
-      if (!r.ok) logger.warn?.('[Matinal] A DM do relatório não saiu (bot ou Discord fora?).');
-      else observarAviso({ chave: 'matinal', env });
-    })
-      .catch((err) => logger.warn?.(`[Matinal] Falha: ${err.message}`)));
-    tasks.push(schedule(morning.cron, guardedJob('reminders.morning', run), { timezone: morning.timezone }));
-    const catchUp = setTimeout(() => { if (shouldCatchUp(new Date(), morning)) run(); }, 3 * 60 * 1000);
-    catchUp.unref?.();
-    tasks.push({ stop: () => clearTimeout(catchUp) });
-  } else {
-    const health = healthReportSchedule(env);
-    if (health) {
-      tasks.push(schedule(health.cron, guardedJob('reminders.health', () => {
-        sendHealthReport({ client: healthClient }).catch((err) => logger.warn?.(`[Saúde] Relatório falhou: ${err.message}`));
-      }), { timezone: health.timezone }));
     }
-  }
 
-  // O canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo): a leitura dos números, para medir o crescimento (não manda nada).
-  const canal = leituraAutomatica(env);
-  if (canal) {
-    tasks.push(schedule(canal.cron, guardedJob('canal.leitura', () => canal.rodar()), { timezone: canal.timezone }));
-    logger.info?.(`[Lembretes] Canal do YouTube: leitura às ${canal.horas.join('h e ')}h (${canal.timezone}).`);
-  }
+    // O canal do YouTube do dono (YUI_CANAL_YOUTUBE=ativo): a leitura dos números, para medir o crescimento (não manda nada).
+    const canal = leituraAutomatica(env);
+    if (canal) {
+      diarias.push(schedule(canal.cron, guardedJob('canal.leitura', () => canal.rodar()), { timezone: canal.timezone }));
+      logger.info?.(`[Lembretes] Canal do YouTube: leitura às ${canal.horas.join('h e ')}h (${canal.timezone}).`);
+    }
 
-  // Resumo do dia do Desktop (YUI_DESKTOP=ativo; 21:00 por padrão): o mesmo do reminders/service.js, que o bot separado não agenda. Dia sem atividade não manda nada.
-  const resumoDesktop = desktopLigado(env) ? horarioDoResumoDoDesktop(env) : null;
-  if (resumoDesktop) {
-    tasks.push(schedule(resumoDesktop.cron, guardedJob('desktop.resumo', () => enviarResumoDoDia({
-      env,
-      enviar: (text) => sendDm(ownerId, text, { idem: `desktop-resumo:${new Date().toISOString().slice(0, 10)}`, motivo: 'relatorio' }),
-    })
-      .then((r) => { if (r.motivo === 'dm-nao-saiu') logger.warn?.('[Desktop] A DM do resumo do dia não saiu (bot ou Discord fora?).'); })
-      .catch((err) => logger.warn?.(`[Desktop] Resumo do dia falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`))), { timezone: resumoDesktop.timezone }));
-    logger.info?.(`[Lembretes] Resumo do dia do Desktop às ${String(resumoDesktop.hour).padStart(2, '0')}:${String(resumoDesktop.minute).padStart(2, '0')} (${resumoDesktop.timezone}).`);
-  }
+    // Resumo do dia do Desktop (YUI_DESKTOP=ativo; 21:00 por padrão): o mesmo do reminders/service.js, que o bot separado não agenda. Dia sem atividade não manda nada.
+    const resumoDesktop = desktopLigado(env) ? horarioDoResumoDoDesktop(env) : null;
+    if (resumoDesktop) {
+      diarias.push(schedule(resumoDesktop.cron, guardedJob('desktop.resumo', () => enviarResumoDoDia({
+        env,
+        enviar: (text) => sendDm(ownerId, text, { idem: `desktop-resumo:${new Date().toISOString().slice(0, 10)}`, motivo: 'relatorio' }),
+      })
+        .then((r) => { if (r.motivo === 'dm-nao-saiu') logger.warn?.('[Desktop] A DM do resumo do dia não saiu (bot ou Discord fora?).'); })
+        .catch((err) => logger.warn?.(`[Desktop] Resumo do dia falhou: ${String(err?.code ?? err?.name ?? 'erro').slice(0, 60)}`))), { timezone: resumoDesktop.timezone }));
+      logger.info?.(`[Lembretes] Resumo do dia do Desktop às ${String(resumoDesktop.hour).padStart(2, '0')}:${String(resumoDesktop.minute).padStart(2, '0')} (${resumoDesktop.timezone}).`);
+    }
 
-  // Laboratório da Yui (YUI_LAB=ativo): o ciclo de análise, o resumo da manhã e o aviso de cópia nova. Com o cérebro separado o bot não agenda nada disso (reminders/service.js só roda no processo único):
-  // o ciclo precisa da IA, da fila do worker e do estado, que são daqui, e a DM sai pelo bot (alerts, discord.dm.send).
-  agendarLaboratorio({ env, logger, agendar: (nome, expr, fn, opcoes) => tasks.push(schedule(expr, guardedJob(nome, fn), opcoes)) });
+    // Laboratório da Yui (YUI_LAB=ativo): o ciclo de análise, o resumo da manhã e o aviso de cópia nova. Com o cérebro separado o bot não agenda nada disso (reminders/service.js só roda no processo único):
+    // o ciclo precisa da IA, da fila do worker e do estado, que são daqui, e a DM sai pelo bot (alerts, discord.dm.send).
+    agendarLaboratorio({ env, logger, agendar: (nome, expr, fn, opcoes) => diarias.push(schedule(expr, guardedJob(nome, fn), opcoes)) });
+    if (!morning) avisos?.definirResumo?.(null); // sem o resumo da manhã, o filtro não guarda nem manda um (como na subida com ele desligado)
+  }
+  montarAgendaDoDia();
+  const pararAgendaDoDia = () => { for (const t of diarias.splice(0)) { try { t?.stop?.(); } catch { /* */ } } };
+  const tirarRecarga = registrarRecarga('agenda-do-dia', CHAVES_DA_AGENDA_DO_DIA, () => {
+    pararAgendaDoDia();
+    logger.info?.('[Lembretes] Ajuste do painel mudou: religando a agenda do dia (resumo da manhã ou de saúde, fuso e horários).');
+    montarAgendaDoDia();
+  });
 
   // Limpeza diária da memória temporária expirada: roda no dono dos bancos de memória (o bot separado não a agenda).
   tasks.push(schedule('30 5 * * *', guardedJob('scheduler.memory_purge', () => {
@@ -227,6 +241,8 @@ export function startCerebroReminders({
     },
     stop() {
       clearInterval(timer);
+      tirarRecarga();
+      pararAgendaDoDia();
       for (const t of tasks) { try { t?.stop?.(); } catch { /* */ } }
     },
   };

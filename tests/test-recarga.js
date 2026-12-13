@@ -34,6 +34,18 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
   const IA = ['YUI_IA_CONTEXTO_DO_SERVIDOR', 'YUI_IA_GEMINI_MAX_TOKENS', 'YUI_IA_GEMINI_TEMPERATURA', 'YUI_IA_GEMINI_TIMEOUT_MS', 'YUI_IA_HF_MAX_TOKENS', 'YUI_IA_HF_TEMPERATURA', 'YUI_IA_HF_TIMEOUT_MS',
     'YUI_IA_HORDE_MAX_TOKENS', 'YUI_IA_HORDE_TEMPERATURA', 'YUI_IA_HORDE_TIMEOUT_MS', 'YUI_IA_LMSTUDIO_MAX_TOKENS', 'YUI_IA_LMSTUDIO_TEMPERATURA', 'YUI_IA_LMSTUDIO_TIMEOUT_MS', 'YUI_IA_MOSTRAR_MODELO',
     'YUI_IA_MOSTRAR_MODELO_PENSANDO', 'YUI_IA_POLLINATIONS_MAX_TOKENS', 'YUI_IA_POLLINATIONS_TIMEOUT_MS', 'YUI_IA_RETENTATIVAS'];
+  // recarga sem reinício, etapa 2 (12/12/2026): 5 já eram lidas a cada uso (grupo a) e 54 são religadas só na parte que as usa (grupo b, src/core/recargaAoVivo.js);
+  // cada parte é conferida em tests/test-recarga-modulos.js
+  const ETAPA2 = [
+    'BRAVE_API_KEY', 'TAVILY_API_KEY', 'YUI_FACHADA', 'YUI_APRENDIZADO', 'YUI_LACO_DM', 'YOUTUBE_INTERVAL_MINUTES', 'TWITCH_INTERVAL_MINUTES', 'GTA_WEEKLY_ENABLED',
+    'NEWSWIRE_ENABLED', 'YUI_MORNING_REPORT', 'YUI_MORNING_REPORT_HOUR', 'YUI_HEALTH_REPORT', 'YUI_FUSO', 'YTDLP_AUTO_UPDATE', 'YTDLP_UPDATE_HOUR', 'YUI_TTS_ENABLED',
+    'YUI_TTS_OMNIROUTE', 'YUI_TTS_CLOUD', 'YUI_TTS_OMNIROUTE_KEEPALIVE_MINUTES', 'YUI_TTS_ESPERA_429_S', 'YUI_TTS_OMNIROUTE_ESTILO', 'YUI_TTS_OMNIROUTE_MODELO', 'YUI_TTS_OMNIROUTE_VOZ', 'YUI_TTS_OMNIROUTE_TETO_DIA',
+    'YUI_TTS_OMNIROUTE_TIMEOUT_MS', 'YUI_TTS_AZURE_VOICE', 'YUI_TTS_EDGE_VOICE', 'YUI_TTS_SAPI_RATE', 'YUI_TTS_MAX_CHARS', 'YUI_TTS_MAX_SENTENCES', 'YUI_TTS_MAX_SENTENCE_CHARS', 'YUI_TTS_MAX_SECONDS',
+    'YUI_TTS_USER_GAP_SECONDS', 'YUI_TTS_USER_PER_MIN', 'YUI_TTS_GUILD_PER_MIN', 'YUI_TTS_GLOBAL_PER_MIN', 'YUI_TTS_BARGE_IN', 'YUI_TTS_BARGE_IN_MS', 'AZURE_SPEECH_KEY', 'AZURE_SPEECH_REGION',
+    'YUI_ALERTS_COOLDOWN_MINUTES', 'YUI_ALERTAS_EVENTOS', 'YUI_ALERTAS_EVENTOS_MS', 'YUI_ALERTA_DISCO_GB', 'YUI_ALERTA_RAM_MB', 'YUI_ALERTA_RAM_MIN', 'YUI_ALERTA_INTERNET_ALVO', 'YUI_MONITORES_MS',
+    'GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'LOCAL_LLM_MODEL', 'HORDE_API_KEY', 'NVIDIA_API_KEY', 'YOUTUBE_API_KEY',
+    'TWITCH_CLIENT_SECRET', 'REQUIRE_TOS', 'YUI_CONTEXT_ENABLED',
+  ];
   assert.deepEqual(vivas, [...['REDDIT_FETCH_MODE', 'YUI_ALERTS', 'YUI_AUTOMOD_AI_BAN', 'YUI_AVISOS_FILTRO', 'YUI_AVISOS_POR_DIA', 'YUI_CLIMA', 'YUI_CLIMA_CIDADE_PADRAO', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS',
     'YUI_CONTEXT_TTL_HOURS', 'YUI_CONTINUIDADE', 'YUI_DL_MAX_CONCURRENT', 'YUI_DL_MAX_FILESIZE_MB', 'YUI_DL_MAX_MINUTES', 'YUI_DL_TIMEOUT_SECONDS', 'YUI_FASE_D', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR', 'YUI_GOOGLE_APP_PUBLICADO', 'YUI_GOOGLE', 'YUI_HISTORICO_COMPARTILHADO', 'YUI_HISTORICO_DIAS', 'YUI_DESKTOP_AREAS_LIVRES',
     // pasta segura do Yui Desktop (12/12/2026): YUI_DESKTOP_AREAS_LIVRES é lida a cada pedido do app (areasLivres em desktopAutorizar.js); conferida em tests/test-areas-livres.js
@@ -61,30 +73,31 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'GENIUS_ACCESS_TOKEN',
     // letras num canal de servidor (12/12/2026): YUI_LETRAS_SERVIDOR é lida a cada pedido de letra pela porta do Discord (bot); conferida em tests/test-letras.js
     'YUI_LETRAS_SERVIDOR'], ...IA,
-    'YUI_AUTOMOD_MODO_PADRAO', 'YUI_AUTOMOD_PADRAO', 'YUI_CANAL_APELACOES', 'YUI_MUSICA_MANTER_CARTAO', 'YUI_SALVAR_HISTORICO'].sort());
+    'YUI_AUTOMOD_MODO_PADRAO', 'YUI_AUTOMOD_PADRAO', 'YUI_CANAL_APELACOES', 'YUI_MUSICA_MANTER_CARTAO', 'YUI_SALVAR_HISTORICO', ...ETAPA2].sort());
   assert.ok(cfg.CATALOGO.filter((c) => c.chave.startsWith('YUI_VOZ_') && c.chave !== 'YUI_VOZ_REENTRAR').every((c) => c.reinicio));
   for (const chave of ['YUI_CONTEXT_TTL_HOURS', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS']) assert.match(cfg.CATALOGO.find((c) => c.chave === chave).descricao, /apaga de vez/);
 });
 
+// (até 12/12/2026 o exemplo de chave que pede reinício era YUI_FUSO; com a recarga sem reinício, etapa 2, ele vale na hora e o exemplo passou a YUI_VOZ_PRAZO_S)
 await test('o bot atualiza só as chaves ao vivo; remover devolve o original do .env', () => {
-  const env = { YUI_CLIMA_CIDADE_PADRAO: 'do-env', YUI_FUSO: 'America/Cuiaba' };
+  const env = { YUI_CLIMA_CIDADE_PADRAO: 'do-env', YUI_VOZ_PRAZO_S: '20' };
   gravar({ YUI_CLIMA_CIDADE_PADRAO: 'na-subida' });
   cfg.aplicarPainelConfig(env);
-  gravar({ YUI_CLIMA_CIDADE_PADRAO: 'nova', YUI_FUSO: 'UTC', YUI_VOZ_UNIFICADA: 'true', YUI_APP_COMANDOS: 'true', YUI_ALERTS: 'false' });
+  gravar({ YUI_CLIMA_CIDADE_PADRAO: 'nova', YUI_VOZ_PRAZO_S: '45', YUI_VOZ_UNIFICADA: 'true', YUI_APP_COMANDOS: 'true', YUI_ALERTS: 'false' });
   assert.deepEqual(cfg.recarregarAoVivo(env).sort(), ['YUI_ALERTS', 'YUI_CLIMA_CIDADE_PADRAO']);
-  assert.deepEqual(env, { YUI_CLIMA_CIDADE_PADRAO: 'nova', YUI_FUSO: 'America/Cuiaba', YUI_ALERTS: 'false' });
+  assert.deepEqual(env, { YUI_CLIMA_CIDADE_PADRAO: 'nova', YUI_VOZ_PRAZO_S: '20', YUI_ALERTS: 'false' });
   gravar({});
   cfg.recarregarAoVivo(env);
-  assert.deepEqual(env, { YUI_CLIMA_CIDADE_PADRAO: 'do-env', YUI_FUSO: 'America/Cuiaba' });
+  assert.deepEqual(env, { YUI_CLIMA_CIDADE_PADRAO: 'do-env', YUI_VOZ_PRAZO_S: '20' });
 });
 
 await test('chave que pede reinício, removida do painel, continua no bot até reiniciar', () => {
-  const env = { YUI_FUSO: 'do-env' };
-  gravar({ YUI_FUSO: 'UTC' });
+  const env = { YUI_VOZ_PRAZO_S: '20' };
+  gravar({ YUI_VOZ_PRAZO_S: '45' });
   cfg.aplicarPainelConfig(env);
   gravar({});
   assert.deepEqual(cfg.recarregarAoVivo(env), []);
-  assert.equal(env.YUI_FUSO, 'UTC');
+  assert.equal(env.YUI_VOZ_PRAZO_S, '45');
 });
 
 await test('cofre ilegível: não mexe em nada', () => {
@@ -178,7 +191,7 @@ await test('o cérebro avisa sem valores depois de salvar e remover; botConectad
   let conectado = 1;
   const channel = { request: async () => ({}), isConnected: () => conectado > 0, emit: (...a) => { emitidos.push(a); return conectado; } };
   const base = {
-    configSet: async (_c, chave) => ({ ok: true, chave, reinicio: chave === 'YUI_FUSO' }),
+    configSet: async (_c, chave) => ({ ok: true, chave, reinicio: chave === 'YUI_VOZ_PRAZO_S' }),
     configRemove: async () => { throw new Error('recusado'); },
   };
   const admin = createCerebroAdmin({ channel, base });
@@ -186,7 +199,7 @@ await test('o cérebro avisa sem valores depois de salvar e remover; botConectad
   assert.deepEqual(emitidos, [['painel.settingsChanged', {}, { role: 'bot' }]]);
   conectado = 0;
   assert.equal((await admin.configSet({}, 'YUI_CLIMA', 'false')).botConectado, false);
-  assert.equal('botConectado' in (await admin.configSet({}, 'YUI_FUSO', 'UTC')), false);
+  assert.equal('botConectado' in (await admin.configSet({}, 'YUI_VOZ_PRAZO_S', '45')), false);
   const antes = emitidos.length;
   await assert.rejects(admin.configRemove({}, 'YUI_CLIMA'));
   assert.equal(emitidos.length, antes);

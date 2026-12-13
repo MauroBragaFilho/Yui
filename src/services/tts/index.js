@@ -46,6 +46,7 @@ import { createAzureProvider } from './providers/azure.js';
 import { createOmnirouteProvider } from './providers/omniroute.js';
 import { checkSpeakableText, createLimiter, decideSpeak, findPii, isBlockedSpeech } from './policy.js';
 import { createSpeakerManager } from './output.js';
+import { registrarRecarga } from '../../core/recargaAoVivo.js';
 
 // Helpers puros que o voiceHandler/llmHandler usam mesmo com o TTS desligado.
 export {
@@ -229,6 +230,23 @@ export function createPcmCache(maxBytes = FIXED_CACHE_MAX_BYTES) {
 let tts = null;
 let lastInit = { enabled: false, reason: 'not-initialized' };
 
+// ── Recarga sem reinício (etapa 2, 12/12/2026) ──────────────────────
+// As chaves do painel que a voz lê ao ligar. Mudou uma delas: a voz espera nenhuma call estar falando (nem com fala na fila) e religa com as MESMAS dependências
+// da subida (`initTts`); a Yui continua na call (a conexão é do voiceHandler; a voz só solta o player dela). Os contadores dos tetos (falas do dia no OmniRoute,
+// caracteres do mês no Azure e do dia no Edge) passam para a voz nova: mudar um ajuste não zera o teto.
+export const CHAVES_DA_VOZ = Object.freeze([
+  'YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_CLOUD', 'YUI_TTS_OMNIROUTE_KEEPALIVE_MINUTES', 'YUI_TTS_ESPERA_429_S', 'YUI_TTS_OMNIROUTE_ESTILO',
+  'YUI_TTS_OMNIROUTE_MODELO', 'YUI_TTS_OMNIROUTE_VOZ', 'YUI_TTS_OMNIROUTE_TETO_DIA', 'YUI_TTS_OMNIROUTE_TIMEOUT_MS', 'YUI_TTS_AZURE_VOICE', 'YUI_TTS_EDGE_VOICE',
+  'YUI_TTS_SAPI_RATE', 'YUI_TTS_MAX_CHARS', 'YUI_TTS_MAX_SENTENCES', 'YUI_TTS_MAX_SENTENCE_CHARS', 'YUI_TTS_MAX_SECONDS', 'YUI_TTS_USER_GAP_SECONDS',
+  'YUI_TTS_USER_PER_MIN', 'YUI_TTS_GUILD_PER_MIN', 'YUI_TTS_GLOBAL_PER_MIN', 'YUI_TTS_BARGE_IN', 'YUI_TTS_BARGE_IN_MS', 'AZURE_SPEECH_KEY', 'AZURE_SPEECH_REGION',
+]);
+/** As opções da última `initTts` (o cliente e as dependências da subida), para a recarga ligar a voz do mesmo jeito. */
+let ultimasOpcoes = null;
+/** Os contadores que a próxima `initTts` herda (só a recarga preenche; uma subida normal começa do zero, como sempre). */
+let usosHerdados = null;
+let tirarRecargaDaVoz = null;
+const novosUsos = () => ({ azure: { month: '', chars: 0 }, edge: { day: '', chars: 0 }, omniroute: { day: '', used: 0 } });
+
 function newCounters() {
   // Mapas sem protótipo: a chave vem de uma razão de texto, e "__proto__" não pode ter efeito.
   return {
@@ -268,7 +286,7 @@ function withBootProbe(provider, env) {
   };
 }
 
-function buildProviders(cfg, overrides, log, now) {
+function buildProviders(cfg, overrides, log, now, usos = novosUsos()) {
   if (Array.isArray(overrides.providers)) {
     // Injetados (testes): a cadeia segue a ordem deles, salvo configuração explícita.
     if (!overrides.config?.providers) {
@@ -285,14 +303,14 @@ function buildProviders(cfg, overrides, log, now) {
       const sapi = createSapiProvider({ spawn: overrides.spawn, config: cfg, logger: log, now });
       out.push(withBootProbe(sapi, process.env));
     } else if (name === 'azure') {
-      out.push(createAzureProvider({ config: cfg, env: process.env, logger: log, now }));
+      out.push(createAzureProvider({ config: cfg, env: process.env, logger: log, now, usage: usos.azure }));
     } else if (name === 'omniroute') {
       // Nuvem pelo OmniRoute: a chave própria (YUI_TTS_OMNIROUTE) e o texto sensível (YUI_TTS_OMNIROUTE_SENSIVEL) são decididos pela porta do próprio
       // provedor (engine.js); o endereço e a chave são os do provedor "omniroute" da IA, lidos do ambiente a cada fala.
-      out.push(createOmnirouteProvider({ config: cfg, env: overrides.env ?? process.env, logger: log, now }));
+      out.push(createOmnirouteProvider({ config: cfg, env: overrides.env ?? process.env, logger: log, now, usage: usos.omniroute }));
     } else if (name === 'edge') {
       // Nuvem: o motor só a usa com YUI_TTS_CLOUD=true e texto não sensível (porta de privacidade do engine.js).
-      out.push(createEdgeProvider({ config: cfg, logger: log, now }));
+      out.push(createEdgeProvider({ config: cfg, logger: log, now, usage: usos.edge }));
     }
   }
   return out;
@@ -322,6 +340,11 @@ export async function initTts(options) {
       log.info('[TTS] initTts chamado de novo: a instância ativa foi mantida.');
       return { enabled: true, reason: 'already-initialized' };
     }
+    // Recarga sem reinício: guarda como a voz foi ligada e se registra (uma vez) para religar quando o painel mudar uma das CHAVES_DA_VOZ.
+    ultimasOpcoes = opts;
+    tirarRecargaDaVoz ??= registrarRecarga('voz', CHAVES_DA_VOZ, () => recarregarTts());
+    const usos = usosHerdados ?? novosUsos();
+    usosHerdados = null;
     const cfg = { ...getTtsConfig(ov.env ?? process.env), ...(ov.config || {}) };
     if (!cfg.enabled) {
       log.info('[TTS] Desligado (YUI_TTS_ENABLED=false): nenhum processo será iniciado.');
@@ -349,7 +372,7 @@ export async function initTts(options) {
     }
 
     const now = typeof ov.now === 'function' ? ov.now : () => Date.now();
-    const providers = buildProviders(cfg, ov, log, now);
+    const providers = buildProviders(cfg, ov, log, now, usos);
     const engine = createEngine({ providers, config: cfg, logger: log, now, timers: ov.timers, env: ov.env ?? process.env });
     if (engine.getStatus().chain.length === 0) {
       log.warn('[TTS] Desligado: nenhum provedor de voz implementado na configuração (YUI_TTS_PROVIDERS).');
@@ -380,6 +403,7 @@ export async function initTts(options) {
       now,
       engine,
       manager,
+      usos, // os contadores dos tetos dos provedores de nuvem (passam para a voz nova na recarga)
       // Relógio monotônico em produção (mexer na hora do PC não pode travar os limites); testes injetam o deles.
       limiter: createLimiter({ config: cfg, now: typeof ov.now === 'function' ? ov.now : undefined }),
       cache: createPcmCache(),
@@ -518,6 +542,88 @@ export async function shutdownTts() {
   try { await t.engine.disposeAll(); } catch { /* ignora */ }
   t.cache.clear();
   return true;
+}
+
+/** Alguma call está falando ou com fala na fila? Na dúvida (gerenciador sem o método ou com erro), true: a troca espera. */
+function falaEmCurso(t) {
+  try {
+    if (typeof t.manager.algumaFalaEmCurso === 'function') return Boolean(t.manager.algumaFalaEmCurso());
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+let recarga = null; // a recarga em andamento (uma só por vez)
+let faseDaRecarga = null; // 'esperando' (a fala acabar) | 'religando'
+let recarregarDeNovo = false; // chegou outra mudança enquanto religava
+
+/**
+ * Religa a voz com os ajustes atuais do ambiente (recarga sem reinício, etapa 2). Espera nenhuma call estar falando nem ter fala na fila: a fala em
+ * andamento nunca é cortada pela troca. Mudanças seguidas viram uma recarga só. Nunca rejeita.
+ * @param {{ intervaloMs?: number, avisoAposMs?: number, esperar?: (ms: number) => Promise<void> }} [o]  (testes) o passo da espera e o relógio
+ * @returns {Promise<{ religada: boolean, motivo?: string, enabled?: boolean }>}
+ */
+export function recarregarTts({ intervaloMs = 250, avisoAposMs = 60_000, esperar = (ms) => new Promise((r) => { const h = setTimeout(r, ms); h.unref?.(); }) } = {}) {
+  if (recarga) {
+    // Esperando a fala acabar: a recarga que vem já lê o ambiente novo. Religando: pode ter lido antes da mudança, então religa mais uma vez no fim.
+    if (faseDaRecarga === 'religando') recarregarDeNovo = true;
+    return recarga;
+  }
+  recarga = (async () => {
+    // O corpo só começa depois de `recarga` ser guardada: um caminho sem nenhuma espera (a voz nunca ligada) terminaria antes e deixaria a promessa
+    // velha presa em `recarga`, e toda recarga seguinte devolveria esse resultado sem religar nada.
+    await null;
+    let r = { religada: false, motivo: 'nunca-ligada' };
+    try {
+      do {
+        recarregarDeNovo = false;
+        faseDaRecarga = 'esperando';
+        let esperou = 0;
+        let avisou = false;
+        let avisouDeNovo = false;
+        while (tts && falaEmCurso(tts)) {
+          if (!avisou) { avisou = true; tts.log.info('[TTS] Ajuste da voz mudou no painel: a troca fica para quando a fala atual acabar.'); }
+          if (esperou >= avisoAposMs && !avisouDeNovo) { avisouDeNovo = true; tts.log.info('[TTS] A call segue falando; a troca da voz continua esperando a fala acabar.'); }
+          await esperar(intervaloMs);
+          esperou += intervaloMs;
+        }
+        faseDaRecarga = 'religando';
+        // Nunca ligada neste processo (sem Discord pronto, ou desligada antes da subida terminar): nada a religar; a subida lê o ambiente novo.
+        if (!ultimasOpcoes) { r = { religada: false, motivo: 'nunca-ligada' }; continue; }
+        const anterior = tts;
+        const calls = anterior ? [...anterior.keepWarm.guilds] : [];
+        usosHerdados = anterior?.usos ?? usosHerdados;
+        if (anterior) await shutdownTts();
+        const res = await initTts(ultimasOpcoes);
+        usosHerdados = null;
+        const nova = tts;
+        if (nova) for (const g of calls) startKeepWarm(nova, g); // o toque no OmniRoute continua nas calls em que a Yui já estava
+        (nova ?? anterior)?.log?.info?.(`[TTS] Voz religada com os ajustes novos do painel (${res?.enabled ? 'ligada' : `desligada: ${res?.reason ?? 'sem motivo'}`}).`);
+        r = { religada: true, enabled: res?.enabled === true, ...(res?.enabled ? {} : { motivo: res?.reason }) };
+      } while (recarregarDeNovo);
+    } catch {
+      r = { religada: false, motivo: 'erro' };
+    } finally {
+      faseDaRecarga = null;
+      recarga = null;
+    }
+    return r;
+  })();
+  return recarga;
+}
+
+/** Só para teste: os contadores dos tetos da voz ligada agora (a recarga passa os mesmos para a voz nova). */
+export function usosDaVozParaTeste() {
+  return tts?.usos ?? null;
+}
+
+/** Só para teste: esquece as opções da subida e a recarga registrada (a próxima initTts registra de novo). */
+export function esquecerRecargaDaVozParaTeste() {
+  ultimasOpcoes = null;
+  usosHerdados = null;
+  try { tirarRecargaDaVoz?.(); } catch { /* */ }
+  tirarRecargaDaVoz = null;
 }
 
 // ── Fala ──────────────────────────────────────────────────────────────

@@ -78,16 +78,17 @@ await test('o padrão de cada item passa na própria validação; os tetos de m�
 // ── Item 2 das lacunas do painel (26/11/2026): as 10 chaves que só existiam no .env ────────────────────────────────────────────────
 const ITEM2 = {
   // chave: [grupo, tipo, padrão (o do código), reinício, confirmação]
-  GTA_WEEKLY_ENABLED: ['Geral', 'bool', 'true', true, undefined],
-  NEWSWIRE_ENABLED: ['Geral', 'bool', 'false', true, undefined],
-  REQUIRE_TOS: ['Moderação', 'bool', 'true', true, ['false']],
+  // (recarga sem reinício, etapa 2, 12/12/2026: GTA_WEEKLY_ENABLED, NEWSWIRE_ENABLED, REQUIRE_TOS e YUI_HEALTH_REPORT passaram a valer sem reiniciar)
+  GTA_WEEKLY_ENABLED: ['Geral', 'bool', 'true', false, undefined],
+  NEWSWIRE_ENABLED: ['Geral', 'bool', 'false', false, undefined],
+  REQUIRE_TOS: ['Moderação', 'bool', 'true', false, ['false']],
   YUI_RESEARCH_ENABLED: ['Conversa', 'bool', 'true', false, undefined],
   YUI_MEMORY_ENABLED: ['Conversa', 'bool', 'false', false, ['false']],
   YUI_LISTS_ENABLED: ['Conversa', 'bool', 'true', false, undefined],
   YUI_REMINDERS_ENABLED: ['Conversa', 'bool', 'true', false, undefined],
   YUI_VISION: ['Inteligência', 'bool', 'true', false, undefined],
   YUI_AUTOMOD_AI_BAN: ['Moderação', 'enum', 'review', false, ['auto']],
-  YUI_HEALTH_REPORT: ['Relatório', 'bool', 'true', true, undefined],
+  YUI_HEALTH_REPORT: ['Relatório', 'bool', 'true', false, undefined],
 };
 const AO_VIVO = Object.keys(ITEM2).filter((k) => ITEM2[k][3] === false);
 const NA_SUBIDA = Object.keys(ITEM2).filter((k) => ITEM2[k][3] === true);
@@ -179,7 +180,7 @@ await test('item 2: "vale na hora" só onde TODO consumidor lê a cada uso; os 4
   } finally { delete process.env.YUI_MEMORY_ENABLED; }
   assert.equal((await routeLists({ text: 'mostra a lista de compras', userId: '123456789012345678' }, { env: { YUI_LISTS_ENABLED: 'false' } })).handled, false);
   assert.equal((await routeReminders({ text: 'meus lembretes', userId: '123456789012345678' }, { env: { YUI_REMINDERS_ENABLED: 'false' } })).handled, false);
-  // O bot, ao receber o aviso do cérebro, aplica só as 6 lidas a cada uso; as 4 da subida esperam o reinício.
+  // O bot, ao receber o aviso do cérebro, aplica as 10: 6 lidas a cada uso e 4 que a recarga sem reinício religa (etapa 2, 12/12/2026).
   limpar();
   const valores = { YUI_VISION: 'false', YUI_RESEARCH_ENABLED: 'false', YUI_MEMORY_ENABLED: 'true', YUI_LISTS_ENABLED: 'false', YUI_REMINDERS_ENABLED: 'false', YUI_AUTOMOD_AI_BAN: 'auto', GTA_WEEKLY_ENABLED: 'false', NEWSWIRE_ENABLED: 'true', REQUIRE_TOS: 'false', YUI_HEALTH_REPORT: 'false' };
   const cerebro = {};
@@ -371,7 +372,8 @@ await test('ajuste comum mostra o valor em vigor e a origem (painel, .env ou pad
   assert.deepEqual(depois.opcoes, ['browser', 'cookies', 'off']);
   const vivo = cfg.descrever(env).itens.find((i) => i.chave === 'YUI_IA_REFAZER_RECUSA');
   assert.deepEqual([vivo.definido, vivo.origem, vivo.reinicio], [false, 'padrao', false]);
-  assert.equal(cfg.descrever(env).itens.find((i) => i.chave === 'AZURE_SPEECH_KEY').reinicio, true, 'o que o bot lê pede reinício');
+  assert.equal(cfg.descrever(env).itens.find((i) => i.chave === 'YUI_VOZ_UNIFICADA').reinicio, true, 'a privacidade da voz pede reinício de propósito');
+  assert.equal(cfg.descrever(env).itens.find((i) => i.chave === 'AZURE_SPEECH_KEY').reinicio, false, 'a voz é religada sozinha (recarga sem reinício)');
 });
 
 section('D2. A subida dos processos');
@@ -426,12 +428,12 @@ try {
     limpar();
     const put = await call('PUT', '/v1/admin/config/AZURE_SPEECH_KEY', { token: OWNER, body: { valor: SEGREDO } });
     assert.equal(put.status, 200);
-    assert.deepEqual([put.json.ok, put.json.chave, put.json.reinicio], [true, 'AZURE_SPEECH_KEY', true], 'a voz roda no bot: pede reinício');
+    assert.deepEqual([put.json.ok, put.json.chave, put.json.reinicio], [true, 'AZURE_SPEECH_KEY', false], 'a voz roda no bot e é religada sozinha (recarga sem reinício)');
     assert.ok(!put.texto.includes(SEGREDO), 'a resposta do PUT não devolve o segredo');
     const lista = await call('GET', '/v1/admin/config', { token: OWNER });
     assert.ok(!lista.texto.includes(SEGREDO), 'a listagem não devolve o segredo');
     assert.equal(lista.json.itens.find((i) => i.chave === 'AZURE_SPEECH_KEY').ultimos4, SEGREDO.slice(-4));
-    assert.equal((await call('PUT', '/v1/admin/config/YUI_FUSO', { token: OWNER, body: { valor: 'America/Cuiaba' } })).json.reinicio, true);
+    assert.equal((await call('PUT', '/v1/admin/config/YUI_FUSO', { token: OWNER, body: { valor: 'America/Cuiaba' } })).json.reinicio, false);
     assert.ok(auditoria().includes('admin.config.set') && auditoria().includes('AZURE_SPEECH_KEY'), 'a auditoria leva o NOME do ajuste');
     assert.ok(!auditoria().includes(SEGREDO) && !auditoria().includes('America/Cuiaba'), 'a auditoria nunca leva o valor');
     const del = await call('DELETE', '/v1/admin/config/AZURE_SPEECH_KEY', { token: OWNER });

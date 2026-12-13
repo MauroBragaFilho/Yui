@@ -17,6 +17,8 @@
 // 30 min (o intervalo geral do alertOwner). O intervalo vale no próprio verificador e vai também ao alertOwner (`cooldownMinutes`); recomeça se o cérebro reinicia.
 // O aviso do supervisor não tem intervalo próprio: ele já é um fato novo a cada religada (a diferença das contagens), e o alertOwner o limita em 1 a cada 30 min.
 // Chave: YUI_ALERTAS_EVENTOS_MS (padrão 5 min) = de quanto em quanto tempo olha. Tudo injetável para teste.
+// Recarga sem reinício (etapa 2): os limites (disco, RAM, minutos e o alvo da internet) são lidos a cada passada; ligar, desligar e o intervalo
+// religam só este laço (`eventosComRecarga`, avisado pelo core/recargaAoVivo.js quando o painel muda a chave).
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -26,6 +28,7 @@ import { alertOwner } from '../core/alerts.js';
 import { jobAllowed } from '../core/security/jobGuard.js';
 import { flag } from './monitores/config.js';
 import { limitesDoComputador, numeroDoLimite, pastaDoDisco } from '../core/limitesDoComputador.js';
+import { registrarRecarga } from '../core/recargaAoVivo.js';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GB = 1024 ** 3;
@@ -136,9 +139,20 @@ export function criarVerificador({
   env = process.env, now = () => Date.now(), alertar = alertOwner, lerDisco = () => discoLivreGB(env), lerRam = ramLivreMB,
   sondar = null, lerSupervisor = () => lerEstadoDoSupervisor(), logger = null, pid = process.pid,
 } = {}) {
-  const cfg = configDosEventos(env);
+  // Lida de novo a cada passada: o painel muda um limite e a próxima conferência já usa o valor novo, sem reiniciar.
+  let cfg = configDosEventos(env);
   const sonda = sondar ?? ((alvo) => sondaTcp(alvo, { env }));
   const estado = { ramBaixaDesde: null, internetFalhas: 0, internetForaDesde: null, internetAvisou: false, supervisorVisto: null, supervisorIdent: null, internetAlvoInvalido: false };
+  const lerConfig = () => {
+    const nova = configDosEventos(env);
+    if (nova.internetAlvo !== cfg.internetAlvo) {
+      // Alvo novo: as falhas contadas eram do alvo velho; recomeça a contagem (e o aviso de alvo inválido pode sair de novo).
+      Object.assign(estado, { internetFalhas: 0, internetForaDesde: null, internetAvisou: false, internetAlvoInvalido: false });
+      ultimo.internetFalhasSeguidas = 0;
+      ultimo.internetOk = null;
+    }
+    cfg = nova;
+  };
   const ultimoPedido = new Map(); // chave do evento -> quando foi pedido o último aviso (o intervalo de repetição por tipo)
   const contadores = { passadas: 0, alertasPedidos: 0, alertasSuprimidos: 0, discoBaixo: 0, ramBaixa: 0, internetFora: 0, internetVoltou: 0, religadasVistas: 0, sondasBloqueadas: 0, erros: 0 };
   const ultimo = { discoLivreGB: null, ramLivreMB: null, internetFalhasSeguidas: 0, internetOk: null };
@@ -240,6 +254,7 @@ export function criarVerificador({
     async passada() {
       const saida = { alertas: [] };
       contadores.passadas += 1;
+      try { lerConfig(); } catch { /* fica a configuração anterior */ }
       const t = now();
       for (const verificar of [() => disco(saida), () => ram(saida, t), () => internet(saida, t), () => supervisor(saida, t)]) {
         try { await verificar(); } catch (err) { contadores.erros += 1; logger?.warn?.(`[Eventos] uma verificação falhou (${String(err?.code ?? err?.message ?? 'erro').slice(0, 60)}).`); }
@@ -257,7 +272,7 @@ export function criarVerificador({
 export function iniciarEventos({ env = process.env, logger = null, permitido = jobAllowed, ...deps } = {}) {
   if (!alertasPorEventoLigados(env)) return null;
   const verificador = criarVerificador({ env, logger, ...deps });
-  const tickMs = configDosEventos(env).tickMs;
+  let tickMs = configDosEventos(env).tickMs;
   let ocupado = false;
   const rodar = async () => {
     if (ocupado || !permitido('eventos.tick')) return { pulou: true };
@@ -266,12 +281,49 @@ export function iniciarEventos({ env = process.env, logger = null, permitido = j
   };
   const primeira = setTimeout(() => { rodar(); }, Math.min(tickMs, 30_000));
   primeira.unref?.();
-  const timer = setInterval(() => { rodar(); }, tickMs);
+  let timer = setInterval(() => { rodar(); }, tickMs);
   timer.unref?.();
   logger?.info?.(`[Eventos] Alertas por evento ligados: conferência a cada ${tickMs >= 1000 ? `${Math.round(tickMs / 1000)} s` : `${tickMs} ms`} (disco, memória${configDosEventos(env).internetAlvo ? ', internet' : ''} e religadas do supervisor); o aviso vai ao dono pelo alertOwner.`);
   return {
     passada: rodar,
     status: () => ({ ligado: true, tickMs, ...verificador.status() }),
+    /** O intervalo mudou no painel: troca só o temporizador (o verificador e o que ele já viu ficam). Devolve true se trocou. */
+    reagendar() {
+      const novo = configDosEventos(env).tickMs;
+      if (novo === tickMs) return false;
+      clearInterval(timer);
+      tickMs = novo;
+      timer = setInterval(() => { rodar(); }, tickMs);
+      timer.unref?.();
+      logger?.info?.(`[Eventos] Intervalo dos alertas por evento trocado pelo painel: agora a cada ${tickMs >= 1000 ? `${Math.round(tickMs / 1000)} s` : `${tickMs} ms`} (sem reiniciar).`);
+      return true;
+    },
     parar() { clearTimeout(primeira); clearInterval(timer); },
+  };
+}
+
+/** As chaves que religam o laço dos alertas por evento. Os limites (YUI_ALERTA_*) não precisam: são lidos a cada passada. */
+export const CHAVES_DO_LACO_DOS_EVENTOS = Object.freeze(['YUI_ALERTAS_EVENTOS', 'YUI_ALERTAS_EVENTOS_MS']);
+
+/**
+ * Liga os alertas por evento (como `iniciarEventos`) e deixa o laço religável pelo painel, sem reiniciar a Yui: desligar para o laço, ligar cria um,
+ * e trocar o intervalo só troca o temporizador. `atual()` devolve o laço de agora (ou null, desligado).
+ * @param {Parameters<typeof iniciarEventos>[0]} opcoes
+ */
+export function eventosComRecarga(opcoes = {}) {
+  const env = opcoes.env ?? process.env;
+  const logger = opcoes.logger ?? null;
+  let eventos = iniciarEventos(opcoes);
+  const tirarRecarga = registrarRecarga('alertas-por-evento', CHAVES_DO_LACO_DOS_EVENTOS, () => {
+    if (!alertasPorEventoLigados(env)) {
+      if (eventos) { eventos.parar(); eventos = null; logger?.info?.('[Eventos] Alertas por evento desligados pelo painel (sem reiniciar).'); }
+      return;
+    }
+    if (eventos) { eventos.reagendar(); return; }
+    eventos = iniciarEventos(opcoes);
+  });
+  return {
+    atual: () => eventos,
+    parar() { tirarRecarga(); eventos?.parar(); eventos = null; },
   };
 }

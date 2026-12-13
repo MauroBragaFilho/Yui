@@ -1219,6 +1219,18 @@ export function createSpeakerManager(options = {}) {
       }
     },
 
+    /** Alguma call está falando ou tem fala na fila? A recarga da voz (src/services/tts/index.js) espera isto ficar falso. Na dúvida, true. */
+    algumaFalaEmCurso() {
+      try {
+        for (const speaker of ctx.speakers.values()) {
+          if (!speaker.disposed && (speaker.current || speaker.queue.length > 0)) return true;
+        }
+        return false;
+      } catch {
+        return true;
+      }
+    },
+
     overlapsSpeech(guildId, startMs, endMs) {
       try {
         return ctx.speakers.get(idOf(guildId))?.overlapsSpeech(startMs, endMs) ?? false;

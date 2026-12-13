@@ -51,22 +51,32 @@ const MOTIVO_POR_CODIGO = {
 const semFfmpeg = () => { throw new Error('a fala do app só aceita WAV'); };
 
 let instancia = null; // { env, provedor, encodeWav, ligada }
+// O contador do teto diário da fala do app: fica de fora do provedor para não zerar quando ele é refeito pela recarga sem reinício.
+let usoDaFala = { day: '', used: 0 };
 
 async function provedorDaFala(env, logger) {
   if (instancia && instancia.env === env) return instancia;
   const { createOmnirouteProvider, encodeWav, getTtsConfig } = await falaDeps.carregar();
+  // A recarga sem reinício se registra aqui, ao montar o provedor, e não no topo: este arquivo fica sem import estático (a subida da API não
+  // carrega nada a mais). Registrar de novo com o mesmo nome só troca o registro.
+  const { registrarRecarga } = await import('../recargaAoVivo.js');
+  registrarRecarga('fala-do-app', CHAVES_DA_FALA_DO_APP, () => { instancia = null; });
   const config = getTtsConfig(env);
   instancia = {
     env,
     encodeWav,
     ligada: config.omniroute === true,
-    provedor: createOmnirouteProvider({ config, env, logger, fetchImpl: falaDeps.fetch, getFfmpeg: semFfmpeg }),
+    provedor: createOmnirouteProvider({ config, env, logger, fetchImpl: falaDeps.fetch, getFfmpeg: semFfmpeg, usage: usoDaFala }),
   };
   return instancia;
 }
 
 /** Só para os testes: esquece o provedor criado (o teto diário e o estado "quente" recomeçam). */
-export function esquecerProvedorDaFala() { instancia = null; }
+export function esquecerProvedorDaFala() { instancia = null; usoDaFala = { day: '', used: 0 }; }
+
+/** As chaves da voz que a fala do app usa. Ao mudar pelo painel (recarga sem reinício), o provedor é refeito no próximo pedido, com o mesmo teto diário. */
+export const CHAVES_DA_FALA_DO_APP = Object.freeze(['YUI_TTS_OMNIROUTE', 'YUI_TTS_OMNIROUTE_MODELO', 'YUI_TTS_OMNIROUTE_VOZ', 'YUI_TTS_OMNIROUTE_ESTILO',
+  'YUI_TTS_OMNIROUTE_TETO_DIA', 'YUI_TTS_OMNIROUTE_TIMEOUT_MS']);
 
 /**
  * @param {string} texto  a resposta da Yui como apareceu no chat (Markdown incluído: o provedor limpa)
