@@ -676,6 +676,60 @@ await test('limite de voltas pela rota: a auditoria do chat traz limiteDeVoltas 
   assert.ok(!JSON.stringify(linha).includes('ARG-SECRETO-2'));
 });
 
+await test('tempo no fim: quando não cabe outra rodada antes do prazo, a última recebe o aviso (só as ferramentas do app), responde texto e a trilha volta inteira; insistindo em yui_*, texto fixo; sem reservaFinalMs nada muda', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const toolsServ = [{ type: 'function', function: { name: 'yui_lab_ler', parameters: { type: 'object' } } }];
+  const pedeLer = () => ({ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'yui_lab_ler', arguments: '{"projeto":"x","caminho":"a.js","segredo":"ARG-SECRETO-3"}' } }] }, usage: null, modelo: 'm1' });
+  const rodar = async ({ responderNoFim, reservaFinalMs }) => {
+    let relogio = 0;
+    const chamadas = [];
+    // cada chamada ao modelo "leva" 8 s e cada ferramenta 0,5 s: uma rodada = 8,5 s; prazo 110 s; reserva 25 s
+    const chamar = async (msgs, ferr, opcoes) => { chamadas.push({ msgs, ferr, opcoes }); relogio += 8000; return msgs.at(-1).content === S.AVISO_DE_TEMPO_NO_FIM ? responderNoFim() : pedeLer(); };
+    const executar = async () => { relogio += 500; return { conteudo: 'conteúdo de a.js', decisao: 'allow', executou: true }; };
+    const r = await S.executarLaco({ chamar, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: toolsServ, executar, deadlineAt: 110_000, ...(reservaFinalMs ? { reservaFinalMs } : {}), agora: () => relogio });
+    return { r, chamadas };
+  };
+  const { r, chamadas } = await rodar({ responderNoFim: () => respTexto('Li a.js dez vezes; o próximo passo é editar. Diga continua.'), reservaFinalMs: 25_000 });
+  // a 11ª chamada começa aos 85 s: sobram 25 s, menos que 25 s de reserva + 8,5 s da rodada anterior
+  assert.equal(chamadas.length, 11);
+  assert.equal(chamadas[10].msgs.at(-1).content, S.AVISO_DE_TEMPO_NO_FIM);
+  assert.notEqual(chamadas[9].msgs.at(-1).content, S.AVISO_DE_TEMPO_NO_FIM);
+  assert.deepEqual(chamadas[10].ferr.map((t) => t.function.name), ['Write', 'Read'], 'na rodada do tempo só as ferramentas do app');
+  assert.deepEqual(chamadas[9].ferr.map((t) => t.function.name), ['Write', 'Read', 'yui_lab_ler']);
+  assert.equal(r.norm.tipo, 'texto'); assert.match(r.norm.texto, /próximo passo/);
+  assert.equal(r.diagnostico.cutucada, undefined, 'o próximo passo em texto é o que o aviso pediu: sem cutucada');
+  assert.equal(r.diagnostico.limiteDeTempo, true); assert.equal(r.diagnostico.limiteDeVoltas, undefined);
+  assert.equal(r.voltas, 10); assert.equal(r.execucoes.length, 10);
+  assert.equal(r.novos.length, 20, 'a trilha das 10 leituras (pedido e resultado) volta para ser guardada na conversa');
+  assert.match(S.AVISO_DE_TEMPO_NO_FIM, /continua/);
+  // o modelo insiste em yui_* na rodada do tempo: texto fixo, sem 2ª tentativa e sem argumento
+  const insiste = await rodar({ responderNoFim: pedeLer, reservaFinalMs: 25_000 });
+  assert.equal(insiste.chamadas.length, 11);
+  assert.match(insiste.r.norm.texto, /O tempo deste pedido acabou antes de eu terminar/); assert.match(insiste.r.norm.texto, /yui_lab_ler \(10x\)/); assert.match(insiste.r.norm.texto, /continua/);
+  assert.ok(!insiste.r.norm.texto.includes('ARG-SECRETO-3'));
+  // sem reservaFinalMs (o laço da DM, por exemplo): como antes, o prazo estoura com TEMPO_ESGOTADO
+  await assert.rejects(rodar({ responderNoFim: pedeLer }), (e) => e.code === 'TEMPO_ESGOTADO');
+});
+
+await test('tempo no fim pela rota: com o modelo lento, o pedido termina com a resposta do que achou (200, não 504) e a auditoria traz limiteDeTempo', async () => {
+  const chamadas = [];
+  const modelo = async (a) => {
+    chamadas.push({ ...a, messages: structuredClone(a.messages) });
+    await new Promise((r) => setTimeout(r, 300));
+    const fim = a.messages.at(-1)?.content === S.AVISO_DE_TEMPO_NO_FIM;
+    return { message: fim ? texto('Vi os lembretes até aqui; o próximo passo é conferir os de amanhã. Diga continua.') : comChamadas(chamada('yui_lembretes_listar', { segredo: 'ARG-SECRETO-4' })), usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } };
+  };
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor(), prazoDoChatMs: 8000, reservaFinalMs: 4000 });
+  const r = await chat({ messages: [U('confere meus lembretes devagar')], tools: FERR });
+  assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300));
+  assert.match(r.json.choices[0].message.content, /o próximo passo é conferir os de amanhã/);
+  assert.ok(chamadas.length > 2 && chamadas.length < 21, `chamadas: ${chamadas.length}`);
+  assert.equal(chamadas.at(-1).messages.at(-1).content, S.AVISO_DE_TEMPO_NO_FIM);
+  const linha = linhasDaAuditoria().filter((l) => JSON.stringify(l).includes('desktop.chat') && JSON.stringify(l).includes('limiteDeTempo')).at(-1);
+  assert.ok(linha, 'a auditoria do chat tem limiteDeTempo');
+  assert.ok(!JSON.stringify(linha).includes('ARG-SECRETO-4'));
+});
+
 // ── retomada depois de compactar (o resumo do app como última mensagem user) ──
 const CHECKPOINT = (resumo) => `This harness-generated checkpoint is newer than the original request above. Continue from the first unchecked step below; do not restart.\n\n<summary>\n${resumo}\n</summary>`;
 const COMPACTADA = (resumo) => `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${resumo}\n</summary>`;

@@ -38,10 +38,25 @@ export const MAX_VOLTAS_DO_SERVIDOR = 20;
 export const AVISO_DE_LIMITE_DE_VOLTAS = (n) => `[Aviso do sistema da Yui] Você já usou ${n} ferramentas da Yui neste pedido; agora responda só com texto: o que encontrou até aqui e o próximo passo. O dono pode pedir "continua".`;
 /** O texto fixo quando, na rodada do limite, o modelo insiste em pedir só ferramentas da Yui (que nessa rodada não são oferecidas). */
 export function TEXTO_DO_LIMITE_DE_VOLTAS({ limite, execucoes = [] } = {}) {
+  return `Cheguei ao limite de ${limite} passos de ferramentas neste pedido. Até aqui usei: ${listaDasExecucoes(execucoes)}. Diga “continua” que eu sigo de onde parei.`;
+}
+/** "yui_lab_ler (2x), yui_lab_listar": os nomes usados no pedido, com a contagem (até 12; nunca argumentos). */
+function listaDasExecucoes(execucoes = []) {
   const contagem = new Map();
   for (const e of execucoes) contagem.set(e.nome, (contagem.get(e.nome) ?? 0) + 1);
-  const lista = [...contagem].slice(0, 12).map(([nome, q]) => (q > 1 ? `${nome} (${q}x)` : nome)).join(', ');
-  return `Cheguei ao limite de ${limite} passos de ferramentas neste pedido. Até aqui usei: ${lista || 'nenhuma'}. Diga “continua” que eu sigo de onde parei.`;
+  return [...contagem].slice(0, 12).map(([nome, q]) => (q > 1 ? `${nome} (${q}x)` : nome)).join(', ') || 'nenhuma';
+}
+/**
+ * O tempo no fim (13/12/2026): o laço que ainda tem ferramentas da Yui e vê que não cabe mais uma rodada inteira antes do prazo do pedido (sobra menos que esta reserva MAIS a duração
+ * da rodada anterior) faz a última rodada como a do limite de voltas: só texto, com o que achou e o próximo passo, e a trilha fica guardada na conversa (o dono diz "continua").
+ * Antes, o prazo estourava no meio (o agente lendo um projeto inteiro do laboratório, 31 leituras em 110 s), a resposta era "demorou demais" e todo o trabalho se perdia.
+ * Só vale para quem passa `reservaFinalMs` (a rota do Desktop); sem ele, o laço segue como antes.
+ */
+export const RESERVA_DA_ULTIMA_RODADA_MS = 25_000;
+export const AVISO_DE_TEMPO_NO_FIM = '[Aviso do sistema da Yui] O tempo deste pedido está acabando; agora responda só com texto: o que encontrou até aqui e o próximo passo. O dono pode pedir "continua", e você segue de onde parou sem refazer o que já leu.';
+/** O texto fixo quando, na rodada do tempo no fim, o modelo insiste em pedir só ferramentas da Yui. */
+export function TEXTO_DO_TEMPO_NO_FIM({ execucoes = [] } = {}) {
+  return `O tempo deste pedido acabou antes de eu terminar. Até aqui usei: ${listaDasExecucoes(execucoes)}. Diga “continua” que eu sigo de onde parei.`;
 }
 export const MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA = 8;
 export const PRAZO_DA_FERRAMENTA_MS = 30_000;
@@ -485,9 +500,11 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {(ctx, nome, argumentos, oferecidas) => Promise<object>} p.executar
  * @param {(msgs: object[]) => object[]} [p.ajustar]
  * @param {number} [p.deadlineAt]
+ * @param {number|null} [p.reservaFinalMs]  liga o tempo no fim (RESERVA_DA_ULTIMA_RODADA_MS na rota do Desktop); null = desligado
+ * @param {() => number} [p.agora]  (testes) o relógio do prazo
  * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null, cutucada?: boolean, cutucadaFuncionou?: boolean } }>}
  */
-export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR }) {
+export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR, reservaFinalMs = null, agora = () => Date.now() }) {
   const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
   const ofertadas = { has: (n) => nomesApp.has(n) || (typeof n === 'string' && n.startsWith(PREFIXO_DO_SERVIDOR)) };
   const soApp = { has: (n) => nomesApp.has(n) };
@@ -506,19 +523,31 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
   const atuais = () => ajustar([...mensagens, ...novos]);
   let voltas = 0;
   let cutucou = false; // UMA cutucada por pedido: resposta só com texto que anuncia uma ação sem fazê-la
+  let inicioDaRodada = null;
+  let ultimaRodadaMs = 0;
   for (;;) {
-    const limite = Boolean(toolsServidor.length) && voltas >= maxVoltas; // a última rodada por ter ATINGIDO o limite (e não por falta de ferramentas do servidor)
+    const t = agora();
+    if (inicioDaRodada !== null) ultimaRodadaMs = Math.max(0, t - inicioDaRodada);
+    inicioDaRodada = t;
+    const porVoltas = Boolean(toolsServidor.length) && voltas >= maxVoltas; // ATINGIU o limite de voltas (e não falta de ferramentas do servidor)
+    // o tempo no fim: já houve rodada com ferramentas da Yui e não cabe outra inteira antes do prazo (reserva + a duração da anterior)
+    const porTempo = !porVoltas && Boolean(toolsServidor.length) && Number.isFinite(reservaFinalMs) && reservaFinalMs > 0 && voltas > 0
+      && Number.isFinite(deadlineAt) && deadlineAt - t < reservaFinalMs + ultimaRodadaMs;
+    const limite = porVoltas || porTempo;
     const ultima = limite || !toolsServidor.length;
     const ferramentas = ultima ? toolsApp : todas;
     const aceitas = ultima ? soApp : ofertadas;
-    if (limite) diagnostico.limiteDeVoltas = true;
-    const atuaisDaRodada = () => (limite ? [...atuais(), { role: 'user', content: AVISO_DE_LIMITE_DE_VOLTAS(voltas) }] : atuais());
+    if (porVoltas) diagnostico.limiteDeVoltas = true;
+    if (porTempo) diagnostico.limiteDeTempo = true;
+    const aviso = porVoltas ? AVISO_DE_LIMITE_DE_VOLTAS(voltas) : AVISO_DE_TEMPO_NO_FIM;
+    const atuaisDaRodada = () => (limite ? [...atuais(), { role: 'user', content: aviso }] : atuais());
     let r = await chamar(atuaisDaRodada(), ferramentas);
     somar(r?.usage);
     let n = normalizar(r?.message, aceitas);
-    // Na rodada do limite o modelo insistiu em ferramentas da Yui (não oferecidas): texto fixo e útil, sem "ferramenta inexistente" e sem nova tentativa com outro modelo.
+    // Na rodada do limite (voltas ou tempo) o modelo insistiu em ferramentas da Yui (não oferecidas): texto fixo e útil, sem "ferramenta inexistente" e sem nova tentativa com outro modelo.
     if (limite && n.tipo === 'nenhuma' && (n.nomes ?? []).some((nome) => String(nome).startsWith(PREFIXO_DO_SERVIDOR))) {
-      return { norm: { tipo: 'texto', texto: TEXTO_DO_LIMITE_DE_VOLTAS({ limite: voltas, execucoes }) }, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
+      const texto = porVoltas ? TEXTO_DO_LIMITE_DE_VOLTAS({ limite: voltas, execucoes }) : TEXTO_DO_TEMPO_NO_FIM({ execucoes });
+      return { norm: { tipo: 'texto', texto }, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     }
     // Falha do pedido de ferramenta: UMA nova tentativa, com OUTRO modelo (evitar o que errou) e com o MOTIVO no aviso. Só os nomes entram no diagnóstico, nunca os argumentos.
     // - JSON inválido (quase sempre um arquivo grande cortado no limite de saída): o aviso manda dividir em partes, senão o modelo repete o mesmo corte
@@ -536,7 +565,8 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       if (n.tipo !== 'invalido' && n.tipo !== 'nenhuma') diagnostico.recuperouCom = (typeof r?.modelo === 'string' && r.modelo) || 'desconhecido';
     }
     // Resposta só com texto que ANUNCIA o próximo passo ("agora vou atualizar X"): no app isso encerra a vez. UMA nova chamada, mesmo modelo, com o aviso; nunca em laço.
-    if (n.tipo === 'texto' && !cutucou && toolsApp.length && anunciaAcaoSemFazer(n.texto)) {
+    // Na rodada do limite (voltas ou tempo) NÃO: o aviso pediu justamente o próximo passo em texto, e a cutucada mandaria o modelo agir (com as ferramentas do app).
+    if (n.tipo === 'texto' && !cutucou && !limite && toolsApp.length && anunciaAcaoSemFazer(n.texto)) {
       cutucou = true;
       diagnostico.cutucada = true;
       const anunciado = n.texto;
@@ -555,7 +585,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     if (n.tipo !== 'tool_calls') return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));
     if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
-    if (deadlineAt && Date.now() > deadlineAt - 3000) throw Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' });
+    if (deadlineAt && agora() > deadlineAt - 3000) throw Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' });
     voltas += 1;
     const chamadas = doServidor.slice(0, MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));
     const extras = doServidor.slice(MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));
