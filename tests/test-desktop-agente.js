@@ -406,6 +406,37 @@ await test('cada modelo da lista que falha deixa um aviso no log (modelo, ms, c�
   } finally { logger.warn = original; }
 });
 
+await test('o aviso de falha traz o MOTIVO em palavras fixas (código HTTP e tipo de cada tentativa do gateway), nunca a mensagem do provedor (13/12)', async () => {
+  const { logger } = await import('../src/utils/logger.js');
+  const avisos = []; const original = logger.warn;
+  logger.warn = (m) => { avisos.push(String(m)); };
+  try {
+    const gwErro = (extra) => Object.assign(new Error('TEXTO-DO-PROVEDOR sk-CHAVE999'), { name: 'GatewayError', ...extra });
+    const tentativa = (status, kind) => ({ provider: 'groq', model: 'm', status, kind, message: 'TEXTO-DO-PROVEDOR sk-CHAVE999' });
+    const erros = {
+      'groq/a/um': gwErro({ status: 413, attempts: [tentativa(413, 'client')] }),
+      'omniroute/b/dois': gwErro({ status: 502, attempts: [tentativa(null, 'transient'), tentativa(429, 'rate'), tentativa(503, 'transient')] }),
+      'omniroute/c/tres': gwErro({ status: 503, attempts: [] }),
+    };
+    const env = { YUI_DESKTOP_AGENTE_MODELO: Object.keys(erros).join(',') };
+    const gw = { hasTargets: () => true, chat: async (req) => { throw erros[req.model]; } };
+    await assert.rejects(A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'oi' }], tools: A.validarFerramentas(FERR).tools, ctx: CTX, env, gateway: gw }));
+    assert.equal(avisos.length, 3);
+    assert.match(avisos[0], /^\[Desktop\] agente: modelo groq\/a\/um falhou em \d+ ms \(GatewayError: 413 pedido recusado\)$/);
+    assert.match(avisos[1], /\(GatewayError: sem resposta \(rede ou tempo\), 429 limite de uso, 503 falha do provedor\)$/);
+    assert.match(avisos[2], /\(GatewayError: nenhum provedor disponível \(em descanso\)\)$/);
+    for (const a of avisos) assert.ok(!/TEXTO-DO-PROVEDOR|CHAVE999/.test(a), 'sem texto do provedor: ' + a);
+  } finally { logger.warn = original; }
+  // a função pura: até 4 tentativas, tipo fora da lista = "outro", status fora de 100-599 ignorado, nome só com letras e números
+  const cinco = Array.from({ length: 6 }, () => ({ status: 500, kind: 'transient' }));
+  assert.equal(A.motivoDaFalha({ name: 'GatewayError', attempts: cinco }), 'GatewayError: 500 falha do provedor, 500 falha do provedor, 500 falha do provedor, 500 falha do provedor e mais 2');
+  assert.equal(A.motivoDaFalha({ name: 'GatewayError', attempts: [{ status: 9999, kind: 'inventado' }, { status: 401, kind: 'auth' }, { kind: 'empty' }, { status: 504, kind: 'lento' }] }), 'GatewayError: outro, 401 chave recusada, resposta vazia, 504 prazo curto');
+  assert.equal(A.motivoDaFalha({ name: 'GatewayError', status: 503 }), 'GatewayError: 503');
+  assert.equal(A.motivoDaFalha({ code: 'TEMPO_ESGOTADO' }), 'TEMPO_ESGOTADO');
+  assert.equal(A.motivoDaFalha({ code: 'X <b> sk-1' }), 'Xbsk-1');
+  assert.equal(A.motivoDaFalha(null), 'erro');
+});
+
 await test('lista de modelos com reserva (YUI_DESKTOP_AGENTE_MODELO separado por vírgula): o primeiro tenta até 30 s; erro ou resposta vazia passa ao próximo com o resto do prazo', async () => {
   assert.deepEqual(A.modelosDoAgente({ YUI_DESKTOP_AGENTE_MODELO: ' omniroute/agnes/agnes-2.5-flash , omniroute/auto/best-chat ,, ' }), ['omniroute/agnes/agnes-2.5-flash', 'omniroute/auto/best-chat']);
   assert.deepEqual(A.modelosDoAgente({}), ['auto']);

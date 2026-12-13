@@ -415,6 +415,29 @@ export function prazosDoAgente(deadlineAt, agora = Date.now()) {
   return { attemptTimeoutMs: ms, deadlineMs: ms };
 }
 
+/**
+ * O motivo de uma falha do modelo para o log, SÓ com palavras fixas: o código HTTP e o tipo de cada tentativa do gateway (até 4), nunca a mensagem do provedor,
+ * o prompt nem a chave. Sem tentativas, o nome/código do erro (e o status, se houver). 13/12: o log dizia só "GatewayError" e não dava para saber se era
+ * limite de uso, pedido grande demais, provedor fora ou tempo.
+ */
+const MOTIVO_DO_TIPO = { rate: 'limite de uso', auth: 'chave recusada', credit: 'sem crédito', model: 'modelo inexistente', client: 'pedido recusado', empty: 'resposta vazia', lento: 'prazo curto', transient: 'falha do provedor' };
+export function motivoDaFalha(err) {
+  const nome = String(err?.code || err?.name || 'erro').replace(/[^\w.-]/g, '').slice(0, 60) || 'erro';
+  const status = (s) => (Number.isInteger(s) && s >= 100 && s <= 599 ? String(s) : null);
+  const umaTentativa = (a) => {
+    const tipo = Object.hasOwn(MOTIVO_DO_TIPO, a?.kind) ? a.kind : null;
+    const s = status(a?.status);
+    if (!tipo) return s ?? 'outro';
+    if (tipo === 'transient' && !s) return 'sem resposta (rede ou tempo)';
+    return s ? `${s} ${MOTIVO_DO_TIPO[tipo]}` : MOTIVO_DO_TIPO[tipo];
+  };
+  const tentativas = Array.isArray(err?.attempts) ? err.attempts : null;
+  if (tentativas?.length) return `${nome}: ${tentativas.slice(0, 4).map(umaTentativa).join(', ')}${tentativas.length > 4 ? ` e mais ${tentativas.length - 4}` : ''}`;
+  if (tentativas && status(err?.status) === '503') return `${nome}: nenhum provedor disponível (em descanso)`;
+  const s = status(err?.status);
+  return s ? `${nome}: ${s}` : nome;
+}
+
 /** Quanto um modelo que NÃO é o último da lista pode demorar (o resto do prazo fica para a reserva). */
 export const TENTATIVA_DA_LISTA_MS = 30_000;
 /** O mínimo que sobra para o último da lista quando o primeiro desiste. */
@@ -512,8 +535,8 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
       ultimoErro = err;
       const soPrazoCurto = Array.isArray(err?.attempts) && err.attempts.length > 0 && err.attempts.every((a) => a?.kind === 'lento');
       if (soPrazoCurto) lentosNestaChamada.add(provedorDoModelo(modelos[i]));
-      // diagnóstico SEM conteúdo: só o modelo, o tempo e o código/nome do erro (nunca prompt, mensagens, argumentos nem chave)
-      try { logger.warn(`[Desktop] agente: modelo ${String(modelos[i]).slice(0, 120)} falhou em ${Date.now() - inicioDaTentativa} ms (${String(err?.code || err?.name || 'erro').slice(0, 120)}${soPrazoCurto ? ', prazo curto: sem descanso' : ''})`); } catch { /* o log nunca muda o fluxo */ }
+      // diagnóstico SEM conteúdo: só o modelo, o tempo e o motivo em palavras fixas (motivoDaFalha; nunca prompt, mensagens, argumentos, chave nem texto do provedor)
+      try { logger.warn(`[Desktop] agente: modelo ${String(modelos[i]).slice(0, 120)} falhou em ${Date.now() - inicioDaTentativa} ms (${motivoDaFalha(err)}${soPrazoCurto ? ', prazo curto: sem descanso' : ''})`); } catch { /* o log nunca muda o fluxo */ }
     }
   }
   throw ultimoErro ?? new Error('nenhum modelo do agente respondeu');
