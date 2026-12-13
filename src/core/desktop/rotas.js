@@ -56,7 +56,7 @@ import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDo
 import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
-import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno } from './ferramentasServidor.js';
+import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
 import {
   visaoDaConfiguracao as visaoDoGithub, lerConfiguracao as lerGithub, gravarConfiguracao as gravarGithub, apagarConfiguracao as apagarGithub, conferirRepositorios, conferirMapa,
@@ -210,6 +210,7 @@ function carregarDeps(deps = {}) {
     versao: deps.versao ?? null,
     agora: deps.agora ?? (() => new Date()),
     prazoDoChatMs: deps.prazoDoChatMs ?? PRAZO_DO_CHAT_MS,
+    reservaFinalMs: deps.reservaFinalMs ?? RESERVA_DA_ULTIMA_RODADA_MS,
     // modo agente (ferramentas do app): a chamada do modelo, o limite próprio das continuações (240 por 10 min) e a persona
     modeloAgente: deps.modeloAgente ?? null,
     limiteDeContinuacao: deps.limiteDeContinuacao ?? limiteDeContinuacaoPadrao,
@@ -826,6 +827,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
       executar: (nome, argumentos, oferecidas) => d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho }),
       ajustar: (m) => ajustarJanela(m, limiteDaJanela), deadlineAt,
+      // perto do prazo do chat, a última rodada responde o que achou e guarda a trilha (o dono diz "continua"), em vez de estourar o prazo e perder tudo
+      reservaFinalMs: d.reservaFinalMs,
     }));
     ({ norm, usageReal } = laco);
   } catch (err) {
@@ -848,6 +851,10 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     try { logger.warn(`[Desktop] agente: ${diag.falha} (ferramentas: ${nomesTentados.join(', ') || '-'}; modelo: ${diag.modelo || '?'}; ${diag.recuperouCom ? `recuperou com ${diag.recuperouCom}` : 'sem recuperação'})`); } catch { /* o log nunca muda o fluxo */ }
   }
   if (diag?.cutucada) Object.assign(base, { cutucada: true, cutucadaFuncionou: diag.cutucadaFuncionou === true });
+  if (diag?.limiteDeTempo) {
+    base.limiteDeTempo = true; // só o fato e a contagem de voltas (já em yuiVoltas); nunca argumentos
+    try { logger.warn(`[Desktop] agente: o prazo do pedido estava no fim depois de ${laco.voltas} voltas de ferramentas da Yui; respondeu o que tinha (ferramentas: ${[...new Set(laco.execucoes.map((e) => e.nome))].slice(0, 16).join(', ') || '-'})`); } catch { /* o log nunca muda a resposta */ }
+  }
   if (diag?.limiteDeVoltas) {
     base.limiteDeVoltas = true; // só o fato e a contagem de voltas (já em yuiVoltas); nunca argumentos
     try { logger.warn(`[Desktop] agente: limite de ${laco.voltas} voltas de ferramentas da Yui atingido (ferramentas: ${[...new Set(laco.execucoes.map((e) => e.nome))].slice(0, 16).join(', ') || '-'})`); } catch { /* o log nunca muda o fluxo */ }
