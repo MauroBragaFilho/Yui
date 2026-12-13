@@ -4,12 +4,15 @@
 // - A proposta continua sendo registrada pelo YuiBot (database, criarPropostas): o cliente chama `prepararProposta`, REGISTRA e só então chama `voltarABase`. Ela só é registrada com a
 //   resposta completa e válida do worker. `anotar` (pendências) também fica aqui.
 // - A ACL das pastas da fila é conferida antes de cada pedido (cache de 5 s): se divergir, o laboratório fica INDISPONÍVEL (log claro; ninguém corrige permissão sozinho).
+//   O `icacls /save` dessa conferência grava na pasta temporária DO CLIENTE (a da conta que roda a Yui), nunca no `tmp` do config.json: aquele é do worker (só a YuiLab e
+//   Administradores escrevem lá; no Neon a conta YuiServico nem cria arquivo nele, e a conferência falhava sempre) e um SDDL lido de onde o worker escreve poderia ser trocado por ele.
 // - Worker fora (sem resposta no prazo): "O laboratório está indisponível no momento." (leitura). Operação de ESCRITA sem resposta é registrada como "interrompida" e NUNCA é repetida sozinha:
 //   "Resultado incerto: ...".
 // - O YuiBot apaga o PRÓPRIO pedido depois de receber a resposta, ou depois de vencida a validade mais 30 s; nunca um que o worker ainda possa ler dentro da validade.
 // A configuração (pasta da fila, segredo, SIDs) vem do mesmo config.json do worker: YUI_LAB_WORKER_CONFIG.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ocultarSegredos } from '../desktop/segredos.js';
 import { criarVerificadorDeAcl } from './acl.js';
@@ -41,8 +44,9 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {number} [o.prazoMs]  prazo de resposta (padrão 60 s)
  * @param {number} [o.intervaloMs]  de quanto em quanto tempo olha as respostas
  * @param {(nivel: string, evento: string, dados?: object) => void} [o.log]
+ * @param {string} [o.tmpDoCliente]  onde o `icacls /save` da conferência da ACL grava (padrão: a pasta temporária da conta que roda a Yui; nunca o `tmp` do worker)
  */
-export function criarClienteWorker({ env = process.env, config = null, propostas = null, agora = () => new Date(), lerSddl = null, prazoMs = PRAZO_PADRAO_MS, intervaloMs = 40, log = null } = {}) {
+export function criarClienteWorker({ env = process.env, config = null, propostas = null, agora = () => new Date(), lerSddl = null, prazoMs = PRAZO_PADRAO_MS, intervaloMs = 40, log = null, tmpDoCliente = os.tmpdir() } = {}) {
   const lojaDePropostas = propostas ?? criarPropostas({ env, agora });
   const pendencias = criarPendencias({ env, agora });
   const arquivoDeInterrompidas = path.join(env?.DATABASE_DIR || path.join(process.cwd(), 'database'), 'lab-interrompidas.json');
@@ -73,7 +77,7 @@ export function criarClienteWorker({ env = process.env, config = null, propostas
     }
     if (!verificador) {
       const p = pastasDaFila(cfg);
-      verificador = criarVerificadorDeAcl({ pastas: { pedidos: p.pedidos, respostas: p.respostas }, sids: cfg.sids, lerSddl, agora: () => agora().getTime(), tmp: cfg.tmp });
+      verificador = criarVerificadorDeAcl({ pastas: { pedidos: p.pedidos, respostas: p.respostas }, sids: cfg.sids, lerSddl, agora: () => agora().getTime(), tmp: tmpDoCliente });
     }
     return pastasDaFila(cfg);
   }
