@@ -5,6 +5,10 @@
 // as antigas vão só com o começo e um aviso para ler de novo. O arquivo gravado continua completo. Quando o histórico passa de 30% do orçamento (YUI_DESKTOP_CONTEXTO_TOKENS; ver FRACAO_DE_ALERTA), o servidor
 // resume a parte antiga (o modelo, pela mesma rota do chat do dono) e mantém o trecho recente inteiro; sem modelo, ou se ele falhar, o corte de reserva descarta a parte antiga.
 //
+// Organização (13/12): cada conversa pode ser renomeada, fixada, arquivada ou marcada como de projeto (campos opcionais `titulo`, `fixada`, `arquivada`, `tipo`, `projeto`; ausente = padrão),
+// e a lista aceita busca. Fixada e de projeto são PROTEGIDAS: não vencem por falta de uso, o corte dos 200 nunca as apaga, e há no máximo MAX_PROTEGIDAS (50).
+//   GET /v1/desktop/conversas?limite=&arquivadas=1&q=     GET/PUT/DELETE /v1/desktop/conversas/<id>   (PUT: titulo, fixada, arquivada, tipo, projeto)
+//
 // Este módulo é PURO em relação ao resto do servidor: não chama IA nem auditoria sozinho (`resumir` é injetado) e tudo é injetável para teste (pasta, relógio, resumir).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +22,13 @@ export const MAX_ARQUIVO_BYTES = 4 * 1024 * 1024;
 export const MAX_RESULTADO_BYTES = 8 * 1024; // cada resultado de ferramenta guardado na conversa
 export const MAX_FALA = 32_000; // a maior fala aceita pela rota (modo agente); o chat sem ferramentas aceita 16 mil
 export const TITULO_MAX = 60;
+export const MAX_PROTEGIDAS = 50; // fixadas + de projeto, no total
+export const BUSCA_MIN = 2;
+export const BUSCA_MAX = 100;
+export const PASTA_MAX = 260;
+const CAMPOS_ALTERAVEIS = ['titulo', 'fixada', 'arquivada', 'tipo', 'projeto'];
+const PC_VALIDO = /^[\p{L}\p{N} ._-]{1,64}$/u;
+const TEM_CONTROLE = /[\u0000-\u001f\u007f]/;
 export const ORCAMENTO_PADRAO = 128_000; // YUI_DESKTOP_CONTEXTO_TOKENS (tokens)
 export const DIAS_PADRAO = 30; // YUI_DESKTOP_CONVERSAS_DIAS
 // O orçamento (128k tokens) é o do MODELO INTEIRO, e o histórico é só uma parte dele: o system (persona, memória, contexto do app), as definições de ferramentas e o
@@ -40,6 +51,67 @@ export const AVISO_DO_RESULTADO_ANTIGO = '[leitura antiga encurtada para caber n
 const DIA_MS = 86_400_000;
 const ENTRADA_DO_RESUMIDOR_MAX_BYTES = 600 * 1024; // o que vai ao modelo de uma vez (o resto mais antigo é omitido com aviso)
 const RESULTADO_PARA_O_RESUMIDOR_BYTES = 3 * 1024;
+
+/** Erro tipado do armazenamento: `code` = 'entrada-invalida' (400), 'nao-encontrada' (404) ou 'limite-de-fixadas' (409). A rota troca pelo status. */
+export class ErroDeConversa extends Error {
+  constructor(code, message) { super(message); this.name = 'ErroDeConversa'; this.code = code; }
+}
+const entradaRuim = (message) => new ErroDeConversa('entrada-invalida', message);
+
+/** Sem acento e sem maiúsculas (para a busca). */
+const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Protegida = fixada ou de projeto: não vence por falta de uso e o corte dos 200 não a apaga. */
+export const ehProtegida = (c) => c?.fixada === true || c?.tipo === 'projeto';
+
+/** Os campos de organização de uma conversa com os padrões de quem não os tem (arquivo antigo). */
+export function organizacaoDe(c) {
+  const projeto = c?.tipo === 'projeto' && c.projeto && typeof c.projeto === 'object' ? { pasta: String(c.projeto.pasta ?? ''), pc: String(c.projeto.pc ?? '') } : null;
+  return { fixada: c?.fixada === true, arquivada: c?.arquivada === true, tipo: c?.tipo === 'projeto' ? 'projeto' : 'geral', projeto };
+}
+
+/** A busca da lista: de 2 a 100 caracteres depois do trim; devolve o texto já aparado (ou lança entrada-invalida). */
+export function validarBusca(q) {
+  const t = typeof q === 'string' ? q.trim() : '';
+  if (t.length < BUSCA_MIN || t.length > BUSCA_MAX) throw entradaRuim(`"q" precisa ter de ${BUSCA_MIN} a ${BUSCA_MAX} caracteres.`);
+  return t;
+}
+
+/**
+ * Confere o corpo de uma alteração (PUT) e devolve só os campos válidos e normalizados. Chave desconhecida, nenhuma chave conhecida ou valor fora do formato = entrada-invalida.
+ * As regras que dependem da conversa gravada (tipo projeto sem projeto) ficam em `alterar`.
+ */
+export function validarAlteracao(corpo) {
+  if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) throw entradaRuim('O corpo precisa ser um objeto JSON.');
+  const chaves = Object.keys(corpo);
+  const desconhecida = chaves.find((k) => !CAMPOS_ALTERAVEIS.includes(k));
+  if (desconhecida) throw entradaRuim('Campo desconhecido no pedido. Use titulo, fixada, arquivada, tipo ou projeto.');
+  if (!chaves.length) throw entradaRuim('Mande ao menos um campo: titulo, fixada, arquivada, tipo ou projeto.');
+  const campos = {};
+  if ('titulo' in corpo) {
+    const t = typeof corpo.titulo === 'string' ? corpo.titulo.replace(/\s+/g, ' ').trim() : '';
+    if (!t || t.length > TITULO_MAX) throw entradaRuim(`"titulo" precisa ser um texto de 1 a ${TITULO_MAX} caracteres.`);
+    campos.titulo = t;
+  }
+  for (const k of ['fixada', 'arquivada']) {
+    if (k in corpo) {
+      if (typeof corpo[k] !== 'boolean') throw entradaRuim(`"${k}" precisa ser verdadeiro ou falso.`);
+      campos[k] = corpo[k];
+    }
+  }
+  if ('tipo' in corpo) {
+    if (corpo.tipo !== 'geral' && corpo.tipo !== 'projeto') throw entradaRuim('"tipo" precisa ser "geral" ou "projeto".');
+    campos.tipo = corpo.tipo;
+  }
+  if ('projeto' in corpo) {
+    const p = corpo.projeto;
+    if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).some((k) => k !== 'pasta' && k !== 'pc')) throw entradaRuim('"projeto" precisa ser { pasta, pc }.');
+    if (typeof p.pasta !== 'string' || !p.pasta || p.pasta.length > PASTA_MAX || TEM_CONTROLE.test(p.pasta)) throw entradaRuim(`"projeto.pasta" precisa ser um texto de 1 a ${PASTA_MAX} caracteres, sem caracteres de controle.`);
+    if (typeof p.pc !== 'string' || !PC_VALIDO.test(p.pc)) throw entradaRuim('"projeto.pc" precisa ter de 1 a 64 caracteres: letras, números, espaço, ponto, sublinhado ou hífen.');
+    campos.projeto = { pasta: p.pasta, pc: p.pc };
+  }
+  return campos;
+}
 
 const dataIso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 const bytes = (s) => Buffer.byteLength(String(s ?? ''), 'utf8');
@@ -180,7 +252,7 @@ export function criarConversas({ pasta = null, env = process.env, agora = () => 
   const arquivo = (id) => path.join(dir(), `${id}.json`);
   const chaveVoo = (id) => `${path.resolve(dir())}|${id}`;
   const retencaoMs = () => diasDeRetencao(env) * DIA_MS;
-  const expirada = (c) => agora() - (Number(c.atualizadaEm) || 0) > retencaoMs();
+  const expirada = (c) => !ehProtegida(c) && agora() - (Number(c.atualizadaEm) || 0) > retencaoMs();
 
   function lerArquivo(id) {
     if (!ID_CONVERSA_RE.test(String(id))) return null;
@@ -220,11 +292,11 @@ export function criarConversas({ pasta = null, env = process.env, agora = () => 
     return n;
   }
 
-  /** Mantém no máximo MAX_CONVERSAS: apaga a de `atualizadaEm` mais antiga (nunca a `poupar`). */
+  /** Mantém no máximo MAX_CONVERSAS: apaga a de `atualizadaEm` mais antiga (nunca a `poupar` nem uma protegida: fixada ou de projeto). */
   function aparar(poupar) {
     const todos = ids();
     if (todos.length <= MAX_CONVERSAS) return;
-    const itens = todos.map((id) => ({ id, em: lerArquivo(id)?.atualizadaEm ?? 0 })).filter((x) => x.id !== poupar).sort((a, b) => a.em - b.em);
+    const itens = todos.map((id) => { const c = lerArquivo(id); return { id, em: c?.atualizadaEm ?? 0, protegida: ehProtegida(c) }; }).filter((x) => x.id !== poupar && !x.protegida).sort((a, b) => a.em - b.em);
     for (const x of itens.slice(0, todos.length - MAX_CONVERSAS)) removerArquivo(x.id);
   }
 
@@ -292,19 +364,67 @@ export function criarConversas({ pasta = null, env = process.env, agora = () => 
     return n;
   }
 
-  /** A lista para as telas: mais nova primeiro (já sem as vencidas). */
-  function listar({ limite = 50 } = {}) {
+  /** Quantas conversas protegidas (fixadas ou de projeto) existem, sem contar `exceto`. */
+  function contarProtegidas(exceto) {
+    let n = 0;
+    for (const id of ids()) {
+      if (id === exceto) continue;
+      const c = lerArquivo(id);
+      if (c && !expirada(c) && ehProtegida(c)) n += 1;
+    }
+    return n;
+  }
+
+  /**
+   * A lista para as telas (já sem as vencidas): as fixadas primeiro, e dentro de cada grupo a mais nova primeiro. Sem `arquivadas` só as não arquivadas; com ele, SÓ as arquivadas.
+   * `q` (2 a 100 caracteres): sem acento nem maiúsculas, no título e no texto das falas e respostas (não nos resultados nem nas chamadas de ferramenta).
+   */
+  function listar({ limite = 50, arquivadas = false, q = null } = {}) {
+    const busca = q === null || q === undefined ? null : semAcento(validarBusca(q));
     limpar();
     const max = Math.min(Math.max(Number.parseInt(limite, 10) || 50, 1), MAX_CONVERSAS);
     const itens = [];
     for (const id of ids()) {
       const c = lerArquivo(id);
-      if (c) itens.push(c);
+      if (!c || (c.arquivada === true) !== Boolean(arquivadas)) continue;
+      if (busca && !bateComBusca(c, busca)) continue;
+      itens.push(c);
     }
-    return itens.sort((a, b) => b.atualizadaEm - a.atualizadaEm).slice(0, max).map((c) => ({
-      id: c.id, titulo: c.titulo, origem: c.origem, criadaEm: dataIso(c.criadaEm), atualizadaEm: dataIso(c.atualizadaEm),
-      mensagens: contarFalas(c), compactada: (c.compactacoes ?? 0) > 0 || Boolean(c.resumo),
-    }));
+    itens.sort((a, b) => (b.fixada === true) - (a.fixada === true) || b.atualizadaEm - a.atualizadaEm);
+    return itens.slice(0, max).map(itemDaLista);
+  }
+
+  /**
+   * Muda a organização de UMA conversa (`campos` já passou por validarAlteracao). Não mexe em `atualizadaEm`, exceto quando ela PERDE a proteção (solta e não é de projeto, ou
+   * vira geral): aí ganha 30 dias novos, para não sumir de uma vez. Passar de MAX_PROTEGIDAS = ErroDeConversa 'limite-de-fixadas'; inexistente = 'nao-encontrada'.
+   * @returns {{ conversa: object, alterados: string[] }}  `alterados`: os nomes dos campos que mudaram de verdade
+   */
+  function alterar(id, campos) {
+    const c = obter(id);
+    if (!c) throw new ErroDeConversa('nao-encontrada', 'Conversa não encontrada.');
+    const antes = organizacaoDe(c);
+    const f = campos ?? {};
+    const tipoNovo = f.tipo ?? antes.tipo;
+    if (f.projeto && tipoNovo === 'geral') throw entradaRuim('"projeto" só vale numa conversa do tipo "projeto".');
+    const projetoNovo = tipoNovo === 'projeto' ? (f.projeto ?? antes.projeto) : null;
+    if (tipoNovo === 'projeto' && !projetoNovo) throw entradaRuim('Uma conversa de projeto precisa de "projeto": { pasta, pc }.');
+    const depois = { fixada: f.fixada ?? antes.fixada, arquivada: f.arquivada ?? antes.arquivada, tipo: tipoNovo, projeto: projetoNovo };
+    const protegeuAntes = antes.fixada || antes.tipo === 'projeto';
+    const protegeDepois = depois.fixada || depois.tipo === 'projeto';
+    if (protegeDepois && !protegeuAntes && contarProtegidas(id) >= MAX_PROTEGIDAS) {
+      throw new ErroDeConversa('limite-de-fixadas', `Já existem ${MAX_PROTEGIDAS} conversas fixadas ou de projeto. Solte ou mude uma delas antes.`);
+    }
+    const alterados = [];
+    if (f.titulo !== undefined && f.titulo !== c.titulo) { c.titulo = f.titulo; alterados.push('titulo'); }
+    if (depois.fixada !== antes.fixada) alterados.push('fixada');
+    if (depois.arquivada !== antes.arquivada) alterados.push('arquivada');
+    if (depois.tipo !== antes.tipo) alterados.push('tipo');
+    if (JSON.stringify(depois.projeto) !== JSON.stringify(antes.projeto)) alterados.push('projeto');
+    if (!alterados.length) return { conversa: c, alterados };
+    c.fixada = depois.fixada; c.arquivada = depois.arquivada; c.tipo = depois.tipo; c.projeto = depois.projeto;
+    if (protegeuAntes && !protegeDepois) c.atualizadaEm = agora();
+    gravarArquivo(c);
+    return { conversa: c, alterados };
   }
 
   const aguardar = (id) => emVoo.get(chaveVoo(id)) ?? Promise.resolve(null);
@@ -408,7 +528,7 @@ export function criarConversas({ pasta = null, env = process.env, agora = () => 
   }
 
   return {
-    obter, anexarTurno, apagar, apagarTodas, listar, limpar, compactar, aguardar,
+    obter, anexarTurno, apagar, apagarTodas, listar, alterar, limpar, compactar, aguardar,
     mensagensParaOPrompt, historicoDeTexto, blocoDoResumo, ultimaTrocaEm,
     tokens: estimarTokensDaConversa, orcamento: () => orcamentoDeContexto(env), pasta: dir,
   };
@@ -419,11 +539,25 @@ export function contarFalas(c) {
   return (c?.mensagens ?? []).filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.tool_calls?.length && typeof m.content === 'string' && m.content).length;
 }
 
+/** A conversa casa com a busca (já sem acento e minúscula)? Título e texto das falas e respostas; a trilha de ferramentas não conta. */
+function bateComBusca(c, busca) {
+  if (semAcento(c.titulo).includes(busca)) return true;
+  return (c.mensagens ?? []).some((m) => (m.role === 'user' || m.role === 'assistant') && !m.tool_calls?.length && typeof m.content === 'string' && semAcento(m.content).includes(busca));
+}
+
+/** Um item da lista para as telas. */
+export function itemDaLista(c) {
+  return {
+    id: c.id, titulo: c.titulo, origem: c.origem, criadaEm: dataIso(c.criadaEm), atualizadaEm: dataIso(c.atualizadaEm),
+    mensagens: contarFalas(c), compactada: (c.compactacoes ?? 0) > 0 || Boolean(c.resumo), ...organizacaoDe(c),
+  };
+}
+
 /** O que a rota de leitura devolve: só falas e respostas com texto; a trilha de ferramentas não sai. */
 export function visaoDaConversa(c) {
   const iso = dataIso;
   return {
-    id: c.id, titulo: c.titulo, origem: c.origem, criadaEm: iso(c.criadaEm), atualizadaEm: iso(c.atualizadaEm), resumo: c.resumo ?? null,
+    id: c.id, titulo: c.titulo, origem: c.origem, criadaEm: iso(c.criadaEm), atualizadaEm: iso(c.atualizadaEm), resumo: c.resumo ?? null, ...organizacaoDe(c),
     mensagens: c.mensagens.filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.tool_calls?.length && typeof m.content === 'string' && m.content)
       .map((m) => ({ role: m.role, texto: m.content, em: iso(m.em), origem: m.origem ?? c.origem })),
   };

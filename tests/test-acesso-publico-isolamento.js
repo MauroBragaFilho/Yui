@@ -783,6 +783,7 @@ const CONHECIDAS = [
   { m: 'GET', c: '/v1/desktop/conversas', pub: true },
   { m: 'GET', c: '/v1/desktop/conversas/' + CONVERSA, pub: true },
   { m: 'DELETE', c: '/v1/desktop/conversas/' + CONVERSA, pub: true },
+  { m: 'PUT', c: '/v1/desktop/conversas/' + CONVERSA, pub: true }, // renomear, fixar, arquivar, projeto (13/12)
   // fora de propósito: guarda, dono, painel, o que não existe e o que ainda vai existir
   { m: 'GET', c: '/v1/desktop/lab/propostas', pub: false }, // laboratório da Yui: só pelo app, fora da lista do Funnel nesta fase
   { m: 'POST', c: '/v1/desktop/audio/transcricao', pub: false }, // transcrição de áudio do app (03/12): só pelo Tailscale por enquanto
@@ -809,7 +810,7 @@ await test('tabela pública: o conteúdo exato (método + padrão); fora do que 
     'GET /v1/desktop/aprovacoes', 'POST /v1/desktop/aprovacoes/:id/recusar',
     'GET /v1/desktop/lembretes', 'POST /v1/desktop/lembretes', 'DELETE /v1/desktop/lembretes/:id', 'POST /v1/desktop/lembretes/:id/adiar',
     'GET /v1/desktop/memoria', 'DELETE /v1/desktop/memoria/:id',
-    'GET /v1/desktop/conversas', 'GET /v1/desktop/conversas/:id', 'DELETE /v1/desktop/conversas/:id',
+    'GET /v1/desktop/conversas', 'GET /v1/desktop/conversas/:id', 'DELETE /v1/desktop/conversas/:id', 'PUT /v1/desktop/conversas/:id',
   ]);
   assert.ok(Object.isFrozen(AP.ROTAS_PUBLICAS));
   assert.ok(!lista.some((l) => /painel|autoriza|aparelhos|eco/.test(l)));

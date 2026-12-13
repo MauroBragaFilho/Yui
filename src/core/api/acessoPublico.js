@@ -331,6 +331,7 @@ export const ROTAS_PUBLICAS = Object.freeze([
   RP('GET', '/v1/desktop/conversas', '/v1/desktop/conversas'),
   RP('GET', `/v1/desktop/conversas/${ID_CONVERSA}`, '/v1/desktop/conversas/:id'),
   RP('DELETE', `/v1/desktop/conversas/${ID_CONVERSA}`, '/v1/desktop/conversas/:id'),
+  RP('PUT', `/v1/desktop/conversas/${ID_CONVERSA}`, '/v1/desktop/conversas/:id'),
 ]);
 /**
  * O método e o caminho cru estão na tabela? (`rawUrl` já passou por caminhoPermitido; a busca depois do ? não conta.) Método ou caminho fora = false, e a porta

@@ -518,7 +518,8 @@ await test('listar, abrir, apagar e 404; validações de limite e de id; rota de
   let r = await pedir('GET', '/v1/desktop/conversas?limite=50');
   assert.equal(r.status, 200);
   assert.deepEqual(r.json.conversas.map((c) => c.id), [ID_B, ID_A], 'a mais nova primeiro');
-  assert.deepEqual(Object.keys(r.json.conversas[0]).sort(), ['atualizadaEm', 'compactada', 'criadaEm', 'id', 'mensagens', 'origem', 'titulo']);
+  assert.deepEqual(Object.keys(r.json.conversas[0]).sort(), ['arquivada', 'atualizadaEm', 'compactada', 'criadaEm', 'fixada', 'id', 'mensagens', 'origem', 'projeto', 'tipo', 'titulo']);
+  assert.equal(r.json.conversas[0].fixada, false); assert.equal(r.json.conversas[0].arquivada, false); assert.equal(r.json.conversas[0].tipo, 'geral'); assert.equal(r.json.conversas[0].projeto, null);
   assert.equal(r.json.conversas[0].mensagens, 4); assert.equal(r.json.conversas[0].compactada, false); assert.equal(r.json.conversas[0].origem, 'desktop');
   assert.equal(r.json.conversas[0].titulo, 'segunda conversa');
   assert.equal(r.json.conversas[0].atualizadaEm, new Date(rel.t).toISOString());
@@ -528,7 +529,7 @@ await test('listar, abrir, apagar e 404; validações de limite e de id; rota de
   // abrir
   r = await pedir('GET', `/v1/desktop/conversas/${ID_B}`);
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.json).sort(), ['atualizadaEm', 'criadaEm', 'id', 'mensagens', 'origem', 'resumo', 'titulo']);
+  assert.deepEqual(Object.keys(r.json).sort(), ['arquivada', 'atualizadaEm', 'criadaEm', 'fixada', 'id', 'mensagens', 'origem', 'projeto', 'resumo', 'tipo', 'titulo']);
   assert.deepEqual(r.json.mensagens.map((m) => [m.role, m.texto]), [['user', 'segunda conversa'], ['assistant', 'resposta'], ['user', 'segunda de novo'], ['assistant', 'resposta']]);
   assert.equal(r.json.resumo, null);
   // 404 e id inválido
@@ -542,7 +543,7 @@ await test('listar, abrir, apagar e 404; validações de limite e de id; rota de
   assert.equal((await pedir('GET', `/v1/desktop/conversas/${ID_A}`)).status, 404);
   assert.ok(!fs.existsSync(path.join(pastaConv, `${ID_A}.json`)));
   assert.equal((await pedir('POST', '/v1/desktop/conversas')).status, 404, 'POST não existe');
-  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${ID_B}`)).status, 404);
+  assert.equal((await pedir('PATCH', `/v1/desktop/conversas/${ID_B}`, { body: { titulo: 'x' } })).status, 404, 'PATCH não existe');
   // auditoria: criar, abrir, apagar, sem conteúdo
   const todas = JSON.stringify(auditoria('desktop.conversa'));
   assert.match(todas, /"acao":"criar"/); assert.match(todas, /"acao":"apagar"/); assert.match(todas, /"acao":"abrir"/);
@@ -557,16 +558,315 @@ await test('listar, abrir, apagar e 404; validações de limite e de id; rota de
   assert.equal(ehRotaDesktopS2('/v1/desktop/conversas'), true); assert.equal(ehRotaDesktopS2('/v1/desktop/conversas/abc'), true);
 });
 
-await test('políticas: cada rota mapeia para uma ação da matriz (listar e abrir = leitura; apagar = como a memória)', () => {
+await test('políticas: cada rota mapeia para uma ação da matriz (listar e abrir = leitura; apagar e alterar = como a memória)', () => {
   assert.equal(actionForRoute('GET', '/v1/desktop/conversas'), 'desktop.conversas.listar');
   assert.equal(actionForRoute('GET', `/v1/desktop/conversas/${ID_A}`), 'desktop.conversas.listar');
   assert.equal(actionForRoute('DELETE', `/v1/desktop/conversas/${ID_A}`), 'desktop.conversas.apagar');
-  for (const a of ['desktop.conversas.listar', 'desktop.conversas.apagar']) {
+  assert.equal(actionForRoute('PUT', `/v1/desktop/conversas/${ID_A}`), 'desktop.conversas.alterar');
+  assert.equal(actionForRoute('PATCH', `/v1/desktop/conversas/${ID_A}`), null, 'PATCH sem ação');
+  assert.equal(actionForRoute('PUT', '/v1/desktop/conversas'), null);
+  for (const a of ['desktop.conversas.listar', 'desktop.conversas.apagar', 'desktop.conversas.alterar']) {
     const l = MATRIX.get(a);
     assert.ok(l, a); assert.equal(l.modifies, false); assert.equal(l.decisions.OWNER_REMOTE, 'AUTO'); assert.equal(l.decisions.MEMBER, 'DENY');
   }
   assert.deepEqual(MATRIX.get('desktop.conversas.apagar').decisions, MATRIX.get('desktop.memoria.apagar').decisions);
+  assert.deepEqual(MATRIX.get('desktop.conversas.alterar').decisions, MATRIX.get('desktop.conversas.apagar').decisions);
   assert.deepEqual(MATRIX.get('desktop.conversas.listar').decisions, MATRIX.get('desktop.memoria.listar').decisions);
+});
+
+console.log('Organizar as conversas (renomear, fixar, arquivar, projeto, busca)');
+
+const DIA = 86_400_000;
+const ID_D = 'd1b2c3d4e5f6a1b2c3d4e5f6';
+const outraPasta = (nome, extra = {}) => K.criarConversas({ pasta: path.join(tmp, nome), agora: () => rel.t, ...extra });
+const pasta = { pasta: 'D:/Projetos/Yui', pc: 'PC-do-Braga' };
+const lerJson = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'));
+
+await test('arquivo antigo sem os campos novos: ganha os padrões na lista, na abertura e no PUT', async () => {
+  limpar();
+  semear(ID_A, 1);
+  const bruto = lerJson(pastaConv, ID_A);
+  for (const k of ['fixada', 'arquivada', 'tipo', 'projeto']) assert.ok(!(k in bruto), `${k} não é gravado sozinho`);
+  const item = store.listar()[0];
+  assert.deepEqual([item.fixada, item.arquivada, item.tipo, item.projeto], [false, false, 'geral', null]);
+  const v = K.visaoDaConversa(store.obter(ID_A));
+  assert.deepEqual([v.fixada, v.arquivada, v.tipo, v.projeto], [false, false, 'geral', null]);
+  assert.equal(K.ehProtegida(store.obter(ID_A)), false);
+  // valores soltos no arquivo (lixo) também caem no padrão
+  assert.deepEqual(K.organizacaoDe({ fixada: 'sim', arquivada: 1, tipo: 'outro', projeto: { pasta: 'x', pc: 'y' } }), { fixada: false, arquivada: false, tipo: 'geral', projeto: null });
+  const r = await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { fixada: true } });
+  assert.equal(r.status, 200); assert.equal(r.json.fixada, true); assert.equal(r.json.tipo, 'geral'); assert.equal(r.json.projeto, null);
+});
+
+await test('renomear: o título manual sobrevive a turnos novos, não mexe em atualizadaEm e é normalizado (espaços); o automático só nasce com o título vazio', async () => {
+  limpar();
+  semear(ID_A, 1);
+  const antes = store.obter(ID_A).atualizadaEm;
+  rel.t += 5000;
+  let r = await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { titulo: '  Meu   plano \n de estudo  ' } });
+  assert.equal(r.status, 200); assert.equal(r.json.titulo, 'Meu plano de estudo');
+  assert.equal(store.obter(ID_A).atualizadaEm, antes, 'renomear não renova');
+  rel.t += 1000; store.anexarTurno(ID_A, { fala: 'outra fala qualquer', resposta: 'r' });
+  assert.equal(store.obter(ID_A).titulo, 'Meu plano de estudo');
+  // compactação também não mexe no título
+  semear(ID_A, 6, { de: 30 });
+  assert.equal((await store.compactar(ID_A, { orcamento: 42667, resumir: async () => 'R' })).resultado, 'ok');
+  assert.equal(store.obter(ID_A).titulo, 'Meu plano de estudo');
+  // título com 60 caracteres vale
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { titulo: 'ç'.repeat(60) } })).status, 200);
+});
+
+await test('protegidas (fixada e de projeto) passam 40 dias parada; a normal vence; arquivada normal vence, arquivada fixada não', () => {
+  const dir = path.join(tmp, 'prot'); fs.rmSync(dir, { recursive: true, force: true });
+  const s = K.criarConversas({ pasta: dir, agora: () => rel.t });
+  for (const id of [idN(1), idN(2), idN(3), idN(4), idN(5)]) s.anexarTurno(id, { fala: id, resposta: 'r' });
+  s.alterar(idN(2), { fixada: true });
+  s.alterar(idN(3), { tipo: 'projeto', projeto: pasta });
+  s.alterar(idN(4), { arquivada: true });
+  s.alterar(idN(5), { arquivada: true, fixada: true });
+  rel.t += 40 * DIA;
+  assert.equal(s.obter(idN(1)), null, 'a normal venceu');
+  assert.ok(s.obter(idN(2))); assert.ok(s.obter(idN(3))); assert.ok(s.obter(idN(5)));
+  assert.equal(s.obter(idN(4)), null, 'arquivada sem proteção vence normalmente');
+  assert.equal(s.limpar(), 0);
+  assert.deepEqual(s.listar().map((c) => c.id).sort(), [idN(2), idN(3)]);
+});
+
+await test('soltar a fixada ou voltar o projeto a geral dá 30 dias novos (atualizadaEm = agora); fixar, arquivar e renomear não mexem', () => {
+  const s = outraPasta('perde');
+  rel.t += 1000; s.anexarTurno(idN(1), { fala: 'a', resposta: 'r' });
+  rel.t += 1000; s.anexarTurno(idN(2), { fala: 'b', resposta: 'r' });
+  const t0 = s.obter(idN(1)).atualizadaEm;
+  rel.t += 2 * DIA;
+  s.alterar(idN(1), { fixada: true }); s.alterar(idN(1), { arquivada: true }); s.alterar(idN(1), { titulo: 'novo' });
+  assert.equal(s.obter(idN(1)).atualizadaEm, t0);
+  s.alterar(idN(2), { tipo: 'projeto', projeto: pasta });
+  assert.equal(s.obter(idN(2)).atualizadaEm, t0 + 1000);
+  rel.t += 60 * DIA; // 62 dias sem uso
+  assert.ok(s.obter(idN(1)) && s.obter(idN(2)));
+  s.alterar(idN(1), { fixada: false });
+  assert.equal(s.obter(idN(1)).atualizadaEm, rel.t, 'soltou: 30 dias novos');
+  s.alterar(idN(2), { tipo: 'geral' });
+  const g = s.obter(idN(2)); assert.equal(g.atualizadaEm, rel.t); assert.equal(g.projeto, null); assert.equal(g.tipo, 'geral');
+  rel.t += 29 * DIA; assert.ok(s.obter(idN(1)) && s.obter(idN(2)));
+  rel.t += 2 * DIA; assert.equal(s.obter(idN(1)), null); assert.equal(s.obter(idN(2)), null);
+  // soltar uma fixada que também é de projeto NÃO tira a proteção (continua projeto)
+  const s2 = outraPasta('perde2');
+  s2.anexarTurno(idN(7), { fala: 'a', resposta: 'r' });
+  s2.alterar(idN(7), { fixada: true, tipo: 'projeto', projeto: pasta });
+  const t1 = s2.obter(idN(7)).atualizadaEm; rel.t += 5 * DIA;
+  s2.alterar(idN(7), { fixada: false });
+  assert.equal(s2.obter(idN(7)).atualizadaEm, t1, 'ainda protegida: nada de renovar');
+});
+
+await test('aparar (limite de 200) nunca apaga fixada nem de projeto: sai a normal mais antiga', () => {
+  const dir = path.join(tmp, 'apara'); fs.rmSync(dir, { recursive: true, force: true });
+  let u = Date.parse('2026-12-01T12:00:00Z');
+  const s = K.criarConversas({ pasta: dir, agora: () => u });
+  for (let i = 1; i <= 200; i += 1) { u += 1000; s.anexarTurno(idN(i), { fala: `c${i}`, resposta: 'r' }); }
+  s.alterar(idN(1), { fixada: true }); s.alterar(idN(2), { tipo: 'projeto', projeto: pasta });
+  u += 1000; s.anexarTurno(idN(201), { fala: 'nova', resposta: 'r' });
+  const ids = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
+  assert.equal(ids.length, K.MAX_CONVERSAS);
+  assert.ok(ids.includes(`${idN(1)}.json`) && ids.includes(`${idN(2)}.json`), 'as protegidas ficam');
+  assert.ok(!ids.includes(`${idN(3)}.json`), 'saiu a normal mais antiga');
+  assert.ok(ids.includes(`${idN(201)}.json`));
+});
+
+await test('MAX_PROTEGIDAS = 50: a 51ª (fixar ou projeto) é 409 limite-de-fixadas; trocar de fixada para projeto não conta duas vezes; soltar abre vaga', async () => {
+  limpar();
+  assert.equal(K.MAX_PROTEGIDAS, 50);
+  for (let i = 1; i <= 52; i += 1) { rel.t += 10; store.anexarTurno(idN(i), { fala: `c${i}`, resposta: 'r' }); }
+  for (let i = 1; i <= 25; i += 1) store.alterar(idN(i), { fixada: true });
+  for (let i = 26; i <= 50; i += 1) store.alterar(idN(i), { tipo: 'projeto', projeto: pasta });
+  let r = await pedir('PUT', `/v1/desktop/conversas/${idN(51)}`, { body: { fixada: true } });
+  assert.equal(r.status, 409); assert.equal(r.json.error.code, 'limite-de-fixadas'); assert.match(r.json.error.message, /50/);
+  r = await pedir('PUT', `/v1/desktop/conversas/${idN(51)}`, { body: { tipo: 'projeto', projeto: pasta } });
+  assert.equal(r.status, 409);
+  assert.equal(store.obter(idN(51)).fixada, undefined, 'nada gravado');
+  assert.throws(() => store.alterar(idN(51), { fixada: true }), (e) => e instanceof K.ErroDeConversa && e.code === 'limite-de-fixadas');
+  // quem já é protegida pode mudar de forma (fixada -> projeto) e ser editada sem bater no limite
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${idN(1)}`, { body: { tipo: 'projeto', projeto: pasta } })).status, 200);
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${idN(2)}`, { body: { titulo: 'ok' } })).status, 200);
+  // soltar uma abre vaga
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${idN(3)}`, { body: { fixada: false } })).status, 200);
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${idN(51)}`, { body: { fixada: true } })).status, 200);
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${idN(52)}`, { body: { fixada: true } })).status, 409);
+});
+
+await test('arquivadas: fora da lista padrão; ?arquivadas=1 lista SÓ as arquivadas; valor inválido = 400; desarquivar volta', async () => {
+  limpar();
+  for (const [id, f] of [[ID_A, 'a'], [ID_B, 'b'], [ID_C, 'c']]) { rel.t += 1000; store.anexarTurno(id, { fala: f, resposta: 'r' }); }
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${ID_B}`, { body: { arquivada: true } })).json.arquivada, true);
+  assert.deepEqual((await pedir('GET', '/v1/desktop/conversas')).json.conversas.map((c) => c.id), [ID_C, ID_A]);
+  assert.deepEqual((await pedir('GET', '/v1/desktop/conversas?arquivadas=1')).json.conversas.map((c) => c.id), [ID_B]);
+  assert.deepEqual((await pedir('GET', '/v1/desktop/conversas?arquivadas=0')).json.conversas.map((c) => c.id), [ID_C, ID_A]);
+  for (const ruim of ['2', 'sim', 'true', '']) assert.equal((await pedir('GET', `/v1/desktop/conversas?arquivadas=${ruim}`)).status, 400, ruim);
+  assert.equal((await pedir('GET', `/v1/desktop/conversas/${ID_B}`)).status, 200, 'abrir uma arquivada continua valendo');
+  await pedir('PUT', `/v1/desktop/conversas/${ID_B}`, { body: { arquivada: false } });
+  assert.deepEqual((await pedir('GET', '/v1/desktop/conversas?arquivadas=1')).json.conversas, []);
+  assert.equal((await pedir('GET', '/v1/desktop/conversas')).json.conversas.length, 3);
+});
+
+await test('ordem: fixadas primeiro (a mais nova antes), depois as outras mais novas primeiro; limite continua valendo', async () => {
+  limpar();
+  for (let i = 1; i <= 5; i += 1) { rel.t += 1000; store.anexarTurno(idN(i), { fala: `c${i}`, resposta: 'r' }); }
+  await pedir('PUT', `/v1/desktop/conversas/${idN(1)}`, { body: { fixada: true } });
+  await pedir('PUT', `/v1/desktop/conversas/${idN(3)}`, { body: { fixada: true } });
+  assert.deepEqual((await pedir('GET', '/v1/desktop/conversas')).json.conversas.map((c) => c.id), [idN(3), idN(1), idN(5), idN(4), idN(2)]);
+  assert.deepEqual((await pedir('GET', '/v1/desktop/conversas?limite=3')).json.conversas.map((c) => c.id), [idN(3), idN(1), idN(5)]);
+  // projeto não sobe na lista (só a fixada sobe)
+  await pedir('PUT', `/v1/desktop/conversas/${idN(2)}`, { body: { tipo: 'projeto', projeto: pasta } });
+  assert.deepEqual((await pedir('GET', '/v1/desktop/conversas')).json.conversas.map((c) => c.id), [idN(3), idN(1), idN(5), idN(4), idN(2)]);
+});
+
+await test('busca: título e texto de falas e respostas, sem acento nem maiúsculas; não acha resultado nem chamada de ferramenta; combina com arquivadas e limite; 2 a 100 caracteres', async () => {
+  limpar();
+  rel.t += 1000; store.anexarTurno(ID_A, { fala: 'Receita de PÃO caseiro', resposta: 'Use farinha e fermento.' });
+  rel.t += 1000; store.anexarTurno(ID_B, { fala: 'oi', resposta: 'A reunião de AMANHÃ é às nove.' });
+  rel.t += 1000; store.anexarTurno(ID_C, {
+    fala: 'abra o arquivo', resposta: 'pronto',
+    trilha: [{ role: 'assistant', content: null, tool_calls: [{ id: 't1', type: 'function', function: { name: 'Read', arguments: '{"path":"zzcaminhosecreto"}' } }] }, { role: 'tool', tool_call_id: 't1', content: 'zzconteudolido' }],
+  });
+  const ids = async (q, extra = '') => (await pedir('GET', `/v1/desktop/conversas?q=${encodeURIComponent(q)}${extra}`)).json.conversas.map((c) => c.id);
+  assert.deepEqual(await ids('pao'), [ID_A], 'sem acento, no título');
+  assert.deepEqual(await ids('FARINHA'), [ID_A], 'sem maiúsculas, na resposta');
+  assert.deepEqual(await ids('reuniao de amanha'), [ID_B]);
+  assert.deepEqual(await ids('reunião'), [ID_B], 'com acento na busca');
+  assert.deepEqual(await ids('  fermento  '), [ID_A], 'o trim vale');
+  assert.deepEqual(await ids('zzconteudolido'), [], 'resultado de ferramenta não conta');
+  assert.deepEqual(await ids('zzcaminhosecreto'), [], 'chamada de ferramenta não conta');
+  assert.deepEqual(await ids('pronto'), [ID_C]);
+  // combina com limite e arquivadas
+  assert.deepEqual(await ids('re'), [ID_B, ID_A]);
+  assert.deepEqual(await ids('re', '&limite=1'), [ID_B]);
+  await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { arquivada: true } });
+  assert.deepEqual(await ids('pao'), []);
+  assert.deepEqual(await ids('pao', '&arquivadas=1'), [ID_A]);
+  assert.deepEqual(await ids('re'), [ID_B], 'a arquivada fica de fora da busca padrão');
+  // tamanhos
+  for (const ruim of ['a', ' a ', '', '   ', 'x'.repeat(101)]) assert.equal((await pedir('GET', `/v1/desktop/conversas?q=${encodeURIComponent(ruim)}`)).status, 400, JSON.stringify(ruim));
+  assert.equal((await pedir('GET', `/v1/desktop/conversas?q=${'x'.repeat(100)}`)).status, 200);
+  assert.equal((await pedir('GET', '/v1/desktop/conversas?q=ab')).status, 200);
+});
+
+await test('PUT: validações (chave desconhecida, corpo vazio, título vazio ou de 61, tipos errados, projeto incompleto ou com geral), id inválido e 404', async () => {
+  limpar();
+  semear(ID_A, 1);
+  const put = (body, id = ID_A) => pedir('PUT', `/v1/desktop/conversas/${id}`, { body });
+  const ruim = async (body, rotulo) => { const r = await put(body); assert.equal(r.status, 400, `${rotulo}: ${JSON.stringify(r.json)}`); assert.equal(r.json.error.code, 'entrada-invalida'); };
+  await ruim({ titulo: 'x', desconhecido: 1 }, 'chave desconhecida');
+  await ruim({ origem: 'celular' }, 'só desconhecida');
+  await ruim({ id: ID_B }, 'id no corpo');
+  await ruim({}, 'corpo vazio');
+  await ruim({ titulo: '' }, 'título vazio');
+  await ruim({ titulo: '   \t ' }, 'título só espaços');
+  await ruim({ titulo: 'a'.repeat(61) }, 'título de 61');
+  await ruim({ titulo: 12 }, 'título número');
+  await ruim({ fixada: 'sim' }, 'fixada texto');
+  await ruim({ fixada: 1 }, 'fixada número');
+  await ruim({ arquivada: null }, 'arquivada nula');
+  await ruim({ tipo: 'outro' }, 'tipo inválido');
+  await ruim({ tipo: 'projeto' }, 'projeto sem projeto');
+  await ruim({ tipo: 'projeto', projeto: { pc: 'PC' } }, 'sem pasta');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'D:/x' } }, 'sem pc');
+  await ruim({ tipo: 'projeto', projeto: { pasta: '', pc: 'PC' } }, 'pasta vazia');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'a'.repeat(261), pc: 'PC' } }, 'pasta de 261');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'D:/a\u0000b', pc: 'PC' } }, 'pasta com controle');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'D:/a\nb', pc: 'PC' } }, 'pasta com quebra de linha');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'D:/x', pc: 'a'.repeat(65) } }, 'pc de 65');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'D:/x', pc: 'PC/ruim' } }, 'pc com barra');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'D:/x', pc: '' } }, 'pc vazio');
+  await ruim({ tipo: 'projeto', projeto: { pasta: 'D:/x', pc: 'PC', extra: 1 } }, 'chave a mais no projeto');
+  await ruim({ tipo: 'projeto', projeto: 'D:/x' }, 'projeto texto');
+  await ruim({ tipo: 'projeto', projeto: null }, 'projeto nulo');
+  await ruim({ projeto: pasta }, 'projeto numa conversa geral gravada');
+  await ruim({ tipo: 'geral', projeto: pasta }, 'projeto com tipo geral enviado');
+  assert.equal(JSON.stringify(Object.keys(lerJson(pastaConv, ID_A))).includes('projeto'), false, 'nada foi gravado');
+  const corpoRuim = await fetch(`${base}/v1/desktop/conversas/${ID_A}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{nao e json' });
+  assert.equal(corpoRuim.status, 400);
+  assert.equal((await put({ titulo: 'x' }, 'XYZ')).status, 400, 'id inválido');
+  const nao = await put({ titulo: 'x' }, ID_C);
+  assert.equal(nao.status, 404); assert.equal(nao.json.error.code, 'nao-encontrada');
+  // projeto válido, depois só trocar a pasta (tipo já gravado), depois projeto + geral do projeto gravado = 400
+  let r = await put({ tipo: 'projeto', projeto: { pasta: 'D:\\Projetos\\Yui Novo', pc: 'PC do Braga 2.0_a-b' } });
+  assert.equal(r.status, 200); assert.equal(r.json.tipo, 'projeto'); assert.deepEqual(r.json.projeto, { pasta: 'D:\\Projetos\\Yui Novo', pc: 'PC do Braga 2.0_a-b' });
+  r = await put({ projeto: { pasta: 'E:/outra', pc: 'Neon' } });
+  assert.equal(r.status, 200); assert.deepEqual(r.json.projeto, { pasta: 'E:/outra', pc: 'Neon' });
+  await ruim({ tipo: 'geral', projeto: pasta }, 'geral com projeto de novo');
+  r = await put({ tipo: 'geral' });
+  assert.equal(r.status, 200); assert.equal(r.json.projeto, null); assert.equal(r.json.tipo, 'geral');
+  assert.equal(lerJson(pastaConv, ID_A).projeto, null);
+  // a resposta é o item da lista e abrir mostra os mesmos campos
+  r = await put({ fixada: true, arquivada: true, titulo: 'Tudo junto' });
+  assert.deepEqual(Object.keys(r.json).sort(), ['arquivada', 'atualizadaEm', 'compactada', 'criadaEm', 'fixada', 'id', 'mensagens', 'origem', 'projeto', 'tipo', 'titulo']);
+  const aberta = (await pedir('GET', `/v1/desktop/conversas/${ID_A}`)).json;
+  assert.deepEqual([aberta.titulo, aberta.fixada, aberta.arquivada, aberta.tipo, aberta.projeto], ['Tudo junto', true, true, 'geral', null]);
+  // corpo grande demais
+  assert.equal((await put({ titulo: 'x'.repeat(9000) })).status, 413);
+});
+
+await test('compactação preserva os campos novos, inclusive uma mudança feita DURANTE o resumo', async () => {
+  limpar();
+  semear(ID_A, 6);
+  store.alterar(ID_A, { fixada: true, titulo: 'Meu projeto', tipo: 'projeto', projeto: pasta });
+  let liberar; const portao = new Promise((r) => { liberar = r; });
+  const p = store.compactar(ID_A, { orcamento: 42667, resumir: async () => { await portao; return 'R'; } });
+  await esperar(5);
+  store.alterar(ID_A, { arquivada: true, titulo: 'Renomeada no meio', fixada: false });
+  liberar();
+  assert.equal((await p).resultado, 'ok');
+  const c = store.obter(ID_A);
+  assert.equal(c.resumo, 'R'); assert.ok(c.compactacoes >= 1);
+  assert.deepEqual([c.titulo, c.fixada, c.arquivada, c.tipo, c.projeto], ['Renomeada no meio', false, true, 'projeto', pasta]);
+  // compactação sem mudança no meio
+  limpar(); semear(ID_B, 6);
+  store.alterar(ID_B, { fixada: true, arquivada: true });
+  assert.equal((await store.compactar(ID_B, { orcamento: 42667, resumir: async () => 'R2' })).resultado, 'ok');
+  const b = store.obter(ID_B); assert.deepEqual([b.fixada, b.arquivada, b.tipo], [true, true, 'geral']);
+});
+
+await test('auditoria do PUT e da busca: só o id, os NOMES dos campos que mudaram e o tamanho da busca; nunca o título, a pasta nem o texto buscado', async () => {
+  limpar();
+  fs.rmSync(process.env.YUI_AUDIT_FILE, { force: true });
+  semear(ID_A, 1);
+  const segredoTitulo = 'TituloSecretoXyz'; const segredoPasta = 'C:/PastaSecretaXyz'; const segredoBusca = 'buscasecretaxyz';
+  await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { titulo: segredoTitulo, fixada: true, tipo: 'projeto', projeto: { pasta: segredoPasta, pc: 'PcSecretoXyz' } } });
+  await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { titulo: segredoTitulo } }); // sem mudança: campos vazios
+  await pedir('GET', `/v1/desktop/conversas?q=${segredoBusca}`);
+  await pedir('GET', `/v1/desktop/conversas?q=${segredoTitulo.toLowerCase()}&arquivadas=1`);
+  await pedir('GET', '/v1/desktop/conversas');
+  const linhas = auditoria('desktop.conversa');
+  const alt = linhas.filter((l) => l.acao === 'alterar');
+  assert.equal(alt.length, 2);
+  assert.equal(alt[0].id, ID_A); assert.deepEqual([...alt[0].campos].sort(), ['fixada', 'projeto', 'tipo', 'titulo']); assert.deepEqual(alt[1].campos, []);
+  const busca = linhas.filter((l) => l.acao === 'buscar');
+  assert.equal(busca.length, 2); assert.equal(busca[0].itens, 0); assert.equal(busca[0].tamanho, segredoBusca.length);
+  assert.equal(busca[1].itens, 0); assert.equal(busca[1].tamanho, segredoTitulo.length);
+  assert.equal(linhas.filter((l) => l.acao === 'listar').length, 1);
+  const bruto = fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8');
+  for (const s of [segredoTitulo, segredoTitulo.toLowerCase(), segredoPasta, 'PastaSecretaXyz', 'PcSecretoXyz', segredoBusca]) assert.ok(!bruto.includes(s), s);
+});
+
+await test('segurança do PUT: guarda, matriz e porta pública (PUT entra na lista positiva; PATCH e rotas parecidas não)', async () => {
+  const AP = await import('../src/core/api/acessoPublico.js');
+  assert.equal(AP.rotaPublica('PUT', `/v1/desktop/conversas/${ID_A}`), true);
+  for (const [m, c] of [['PATCH', `/v1/desktop/conversas/${ID_A}`], ['PUT', '/v1/desktop/conversas'], ['PUT', '/v1/desktop/conversas/XYZ'], ['PUT', `/v1/desktop/conversas/${ID_A}/x`], ['POST', `/v1/desktop/conversas/${ID_A}`]]) assert.equal(AP.rotaPublica(m, c), false, `${m} ${c}`);
+  assert.ok(AP.ROTAS_PUBLICAS.some((r) => r.metodo === 'PUT' && r.padrao === '/v1/desktop/conversas/:id'));
+  assert.ok(!AP.ROTAS_PUBLICAS.some((r) => r.metodo === 'PATCH'));
+  assert.equal(actionForRoute('PUT', `/v1/desktop/conversas/${ID_A}`), 'desktop.conversas.alterar');
+  assert.ok(MATRIX.get('desktop.conversas.alterar'));
+});
+
+await test('o dono não-dono e o desligado também valem no PUT', async () => {
+  limpar(); semear(ID_A, 1);
+  cfg.deps = { ...cfg.deps, ligado: () => false };
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { fixada: true } })).json.error.code, 'desktop-desligado');
+  cfg.deps = { ...cfg.deps, ligado: () => true };
+  cfg.ctx = { ...buildContext({ platform: 'api', userId: '222222222222222222', isDM: true }), principal: { tipo: 'aparelho', aparelhoId: 'ap-x', userId: '222222222222222222' } };
+  assert.equal((await pedir('PUT', `/v1/desktop/conversas/${ID_A}`, { body: { fixada: true } })).status, 403);
+  cfg.ctx = CTX;
+  assert.equal(store.obter(ID_A).fixada, undefined);
 });
 
 console.log('Armazenamento');
@@ -753,6 +1053,14 @@ await test('de ponta a ponta pelo servidor real: o celular pareado (android) con
     assert.equal(r.status, 200); assert.equal(lista.conversas.length, 1); assert.equal(lista.conversas[0].id, ID_A); assert.equal(lista.conversas[0].origem, 'celular');
     r = await fetch(`${b}/v1/desktop/conversas/${ID_A}`, { headers: auth });
     assert.equal((await r.json()).mensagens.length, 2);
+    // organizar pelo servidor real: PUT chega à rota (CORS libera PUT, não PATCH) e a busca funciona
+    r = await fetch(`${b}/v1/desktop/conversas/${ID_A}`, { method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ titulo: 'Curiosidades do mar', fixada: true }) });
+    const alterada = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(alterada)); assert.equal(alterada.titulo, 'Curiosidades do mar'); assert.equal(alterada.fixada, true);
+    r = await fetch(`${b}/v1/desktop/conversas?q=CURIOSIDADES`, { headers: auth });
+    assert.equal((await r.json()).conversas.length, 1);
+    r = await fetch(`${b}/v1/desktop/conversas/${ID_A}`, { method: 'PATCH', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ titulo: 'x' }) });
+    assert.ok(r.status >= 400 && r.status < 500, `PATCH: ${r.status}`);
     r = await fetch(`${b}/v1/desktop/conversas/${ID_A}`, { method: 'DELETE', headers: auth });
     assert.equal(r.status, 200);
     r = await fetch(`${b}/v1/desktop/chat/completions`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json', 'X-Yui-Conversa': 'INVALIDO' }, body: JSON.stringify({ messages: [U('oi')] }) });
