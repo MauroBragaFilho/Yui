@@ -7,6 +7,8 @@
 // único: o cérebro), executor.js (a passada: busca pela porta central com a reserva de cota própria, assinatura, aviso), entrega.js (a DM ao dono
 // com estados e reconciliação, como os lembretes) e assinatura.js (o hash dos resultados e a limpeza dos textos da web).
 // O laço é do CÉREBRO (YUI_MONITORES_MS, padrão 10 min): sem o cérebro separado (processo único) não há monitores.
+// Recarga sem reinício (etapa 2): trocar YUI_MONITORES_MS no painel troca só o temporizador (core/recargaAoVivo.js). Ligar e desligar os
+// monitores (YUI_MONITORES) ainda pede reinício: a conversa e a administração recebem os monitores na subida.
 import { audit as auditoria } from '../../core/audit.js';
 import { jobAllowed } from '../../core/security/jobGuard.js';
 import { ESTADOS, MonitorError, criarStoreDeMonitores } from './store.js';
@@ -16,6 +18,10 @@ import { criarExecutor } from './executor.js';
 import { criarRoteador } from './rota.js';
 import { ativarBuscaFalsaDosMonitores } from './buscaFalsa.js';
 import { pesquisaPrivadaLiberada } from './privada.js';
+import { registrarRecarga } from '../../core/recargaAoVivo.js';
+
+/** A chave que troca o intervalo dos monitores sem reiniciar. */
+export const CHAVES_DO_LACO_DOS_MONITORES = Object.freeze(['YUI_MONITORES_MS']);
 
 function dmTimeoutMs(env) {
   const n = Number(String(env.YUI_CEREBRO_DM_TIMEOUT_MS ?? '').trim());
@@ -76,8 +82,19 @@ export function iniciarMonitores({
   const rodar = (motivo) => executor.passada(motivo).catch(() => ({ erro: true }));
   const primeira = setTimeout(() => { rodar('subida'); }, Math.min(tickMs, 15_000));
   primeira.unref?.();
-  const timer = setInterval(() => { rodar('agenda'); }, tickMs);
+  let timer = setInterval(() => { rodar('agenda'); }, tickMs);
   timer.unref?.();
+  /** O intervalo mudou no painel: troca só o temporizador (o estado, o executor e a conversa ficam). Devolve true se trocou. */
+  const reagendar = (novo = tickDosMonitoresMs(env)) => {
+    if (!(novo > 0) || novo === tickMs) return false;
+    clearInterval(timer);
+    tickMs = novo;
+    timer = setInterval(() => { rodar('agenda'); }, tickMs);
+    timer.unref?.();
+    logger?.info?.(`[Monitores] Intervalo trocado pelo painel: passada a cada ${tickMs >= 1000 ? `${Math.round(tickMs / 1000)} s` : `${tickMs} ms`} (sem reiniciar).`);
+    return true;
+  };
+  const tirarRecarga = registrarRecarga('monitores', CHAVES_DO_LACO_DOS_MONITORES, () => { reagendar(); });
   logger?.info?.(`[Monitores] Ligados: passada a cada ${tickMs >= 1000 ? `${Math.round(tickMs / 1000)} s` : `${tickMs} ms`}, reserva de ${reservaDosMonitores(env)}% da cota de busca para a conversa; aviso ao dono pelo bot (canal).`);
   if (!aLiberada()) logger?.warn?.('[Monitores] a pesquisa privada não está liberada ao dono (YUI_PRIVATE_SEARCH): nenhum monitor é criado nem busca enquanto isso (a chave é relida a cada busca).');
 
@@ -101,7 +118,9 @@ export function iniciarMonitores({
       return r.ok === true;
     },
     status: () => ({ ligado: true, tickMs, reservaPercentual: reservaDosMonitores(env), ...estado.resumo(), ...executor.status() }),
+    reagendar,
     parar() {
+      tirarRecarga();
       clearTimeout(primeira);
       clearInterval(timer);
     },

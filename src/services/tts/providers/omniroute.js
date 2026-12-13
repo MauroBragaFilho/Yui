@@ -181,7 +181,7 @@ function peakOf(pcm) {
  * @param {function} [o.spawn]      injetável (testes): spawn(file, args, opts), só para MP3
  * @param {() => (string|Promise<string>)} [o.getFfmpeg]  caminho do ffmpeg (injetável)
  */
-export function createOmnirouteProvider({ config = {}, env = process.env, logger = null, now = Date.now, fetchImpl = null, spawn = nodeSpawn, getFfmpeg = null } = {}) {
+export function createOmnirouteProvider({ config = {}, env = process.env, logger = null, now = Date.now, fetchImpl = null, spawn = nodeSpawn, getFfmpeg = null, usage: usoDeFora = null } = {}) {
   const log = (level, msg) => { try { logger?.[level]?.(msg); } catch { /* o log nunca derruba a fala */ } };
   const doFetch = fetchImpl || ((...a) => fetch(...a));
   const model = safeOmnirouteModel(config.omnirouteModel, DEFAULT_OMNIROUTE_MODEL);
@@ -207,12 +207,14 @@ export function createOmnirouteProvider({ config = {}, env = process.env, logger
   const allowSensitive = () => config.omnirouteSensitive === true;
 
   // ── teto diário (por dia do relógio da máquina; contador só em memória) ─────────────────────────
-  let usage = { day: '', used: 0 };
+  // O contador pode vir de fora (`usage`): o serviço de voz o guarda quando religa os provedores (recarga sem reinício), e o teto não zera.
+  const usage = usoDeFora && typeof usoDeFora === 'object' ? usoDeFora : { day: '', used: 0 };
+  if (typeof usage.day !== 'string' || !Number.isFinite(usage.used)) { usage.day = ''; usage.used = 0; }
   const stats = { ok: 0, fail: 0, hits: 0, misses: 0, latencies: [], sensitiveSent: 0, secretBlocked: 0 };
   function rollDay() {
     const d = new Date(now());
     const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (usage.day !== day) usage = { day, used: 0 };
+    if (usage.day !== day) { usage.day = day; usage.used = 0; }
   }
   const capReached = () => { rollDay(); return usage.used >= cap; };
   function takeQuota() {

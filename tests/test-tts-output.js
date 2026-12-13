@@ -375,6 +375,24 @@ await test('toca as frases em ordem e encadeia no Idle; onFinish traz os número
   assert.strictEqual(w.clock.pending(), 0, 'nenhum timer sobrou');
 });
 
+await test('algumaFalaEmCurso (recarga da voz sem reinício): verdadeiro com fala tocando ou na fila, falso quando acaba; descartar não derruba a call', async () => {
+  const w = makeWorld();
+  assert.strictEqual(w.mgr.algumaFalaEmCurso(), false, 'sem call, nada a esperar');
+  w.addConn('g1');
+  const job = w.job({ count: 2 });
+  w.mgr.enqueue('g1', job);
+  assert.strictEqual(w.mgr.algumaFalaEmCurso(), true, 'fala na fila');
+  await flush();
+  await w.endSentence();
+  assert.strictEqual(w.mgr.algumaFalaEmCurso(), true, 'ainda falta uma frase');
+  await w.endSentence();
+  assert.deepStrictEqual(reasons(job), ['done']);
+  assert.strictEqual(w.mgr.algumaFalaEmCurso(), false, 'acabou: a recarga pode religar');
+  w.mgr.disposeAll('shutdown');
+  assert.strictEqual(w.mgr.algumaFalaEmCurso(), false);
+  assert.strictEqual(w.conns.get('g1').state.status, 'ready', 'a conexão da call continua de pé');
+});
+
 await test('prefetch: sintetiza até 2 frases à frente e o recurso só nasce na hora de tocar', async () => {
   const w = makeWorld();
   w.addConn('g1');

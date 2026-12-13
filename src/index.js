@@ -13,7 +13,7 @@ import { downloadTunables } from './utils/tunables.js';
 import { downloadVehicleData } from './utils/vehicleData.js';
 import { downloadWeaponData } from './utils/weaponData.js';
 import { atualizarNaSubida as atualizarCarrosNaSubida } from './services/gta/vehicles/gtacars/service.js';
-import { validateMediaTools, startYtdlpAutoUpdate } from './utils/binaries.js';
+import { validateMediaTools, ligarAtualizacaoDoYtdlp } from './utils/binaries.js';
 import { initMemory } from './core/index.js';
 import { startApi } from './core/api/server.js';
 import { initInteractionStats } from './core/interactionStats.js';
@@ -232,9 +232,9 @@ async function bootstrap() {
   }
 
   // 1.3.1 O yt-dlp fica defasado com facilidade (os sites mudam): atualiza em segundo plano na
-  // inicialização e uma vez por dia em horário de pouco uso. Não bloqueia o boot; falha vira só aviso no log.
+  // inicialização e uma vez por dia em horário de pouco uso. Não bloqueia o boot; falha vira só aviso no log. O painel liga, desliga e muda a hora sem reiniciar.
   try {
-    startYtdlpAutoUpdate();
+    ligarAtualizacaoDoYtdlp();
   } catch (err) {
     logger.warn(`[Bootstrap] Atualização automática do yt-dlp não agendada: ${err.message}`);
   }

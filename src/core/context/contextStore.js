@@ -33,6 +33,7 @@ import { config } from '../../config/index.js';
 import { isOwnerId } from '../permissions.js';
 import { logger as defaultLogger } from '../../utils/logger.js';
 import { jobAllowed } from '../security/jobGuard.js';
+import { registrarRecarga } from '../recargaAoVivo.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -830,6 +831,13 @@ export function initContextStore() {
   }
   return initPromise;
 }
+
+// Recarga sem reinício (etapa 2): ligar YUI_CONTEXT_ENABLED pelo painel abre os arquivos e liga a limpeza horária na hora, como a subida faz
+// (sem isso o primeiro uso abriria do mesmo jeito; aqui só adianta). Desligar não precisa de nada: a chave é lida a cada uso.
+export const CHAVES_DO_CONTEXTO = Object.freeze(['YUI_CONTEXT_ENABLED']);
+registrarRecarga('contexto', CHAVES_DO_CONTEXTO, ({ env } = {}) => {
+  if (contextEnabled(env ?? process.env)) initContextStore().catch(() => { /* nunca lança; na dúvida, fica só em RAM */ });
+});
 
 /** Histórico do alvo para o campo `history`. Contexto pessoal só sai em chamada sensível. */
 export function readContextTurns(target, { sensitive = false } = {}) {

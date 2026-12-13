@@ -131,7 +131,8 @@ const ICON = { info: 'ℹ️', warn: '⚠️', error: '🚨' };
 export function createAlerter({ notify = null, ownerId = null, env = process.env, now = () => Date.now(), maxPerHour = 10, filtro = null, agrupador = null } = {}) {
   const last = new Map(); // chave -> quando foi avisado
   let sent = []; // horários dos avisos da última hora
-  const defaultCooldown = Math.max(1, Number(env.YUI_ALERTS_COOLDOWN_MINUTES) || 30) * 60 * 1000;
+  // Lido a cada aviso (recarga sem reinício, etapa 2): o painel muda YUI_ALERTS_COOLDOWN_MINUTES e vale no próximo aviso, nos dois processos.
+  const defaultCooldown = () => Math.max(1, Number(env.YUI_ALERTS_COOLDOWN_MINUTES) || 30) * 60 * 1000;
 
   const enabled = () => String(env.YUI_ALERTS ?? 'true').toLowerCase() !== 'false' && Boolean(notify && ownerId);
 
@@ -142,7 +143,7 @@ export function createAlerter({ notify = null, ownerId = null, env = process.env
     if (!enabled()) return false;
     if (!jobAllowed('alerts.send')) return false; // motor de políticas (jobGuard)
     const t = now();
-    const wait = cooldownMinutes ? cooldownMinutes * 60 * 1000 : defaultCooldown;
+    const wait = cooldownMinutes ? cooldownMinutes * 60 * 1000 : defaultCooldown();
     if (t - (last.get(key) ?? -Infinity) < wait) return false;
     sent = sent.filter((x) => t - x < HOUR);
     if (sent.length >= maxPerHour) return false;

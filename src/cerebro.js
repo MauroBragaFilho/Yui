@@ -62,7 +62,7 @@ import { isOwnerId } from './core/permissions.js';
 import { registrarLiveAmigos } from './cerebro/liveAmigos.js';
 import { iniciarRetencaoDaAuditoria } from './core/auditRetencao.js';
 import { iniciarMonitores } from './cerebro/monitores/index.js';
-import { iniciarEventos } from './cerebro/eventos.js';
+import { eventosComRecarga } from './cerebro/eventos.js';
 import { activateFakeAi } from './cerebro/iaFalsa.js';
 import { ligarAoSupervisor } from './operacao/filho.js';
 // Etapa 9: o motor do agente (só a interface: o Mastra não está implementado) e os perfis de IA (a rota privada precisa de uma verificação prévia).
@@ -83,7 +83,7 @@ let retomada = null;
 let comentarios = null;
 let cotaHora = null;
 let monitores = null; // etapa 16 (proatividade, YUI_MONITORES): os monitores "me avisa quando..." do dono (null = desligados)
-let eventos = null; // etapa 16 (YUI_ALERTAS_EVENTOS): os alertas por evento (disco, memória, internet, religadas do supervisor)
+let eventos = null; // etapa 16 (YUI_ALERTAS_EVENTOS): os alertas por evento (disco, memória, internet, religadas do supervisor); religáveis pelo painel: eventos.atual()
 let descarga = null; // a descarga da fila dos avisos (YUI_AVISOS_FILTRO=ligar)
 let planos = null; // planos com aprovação (YUI_PLANOS; null = desligados)
 let tarefas = null; // Fase E, tarefas persistentes (YUI_TAREFAS; null = desligadas)
@@ -154,7 +154,7 @@ function cerebroHealth() {
     ...(diagnosticoLocalPrivada().estado !== 'desligada' ? { iaLocalPrivada: diagnosticoLocalPrivada() } : {}),
     // Etapa 16 (proatividade): só aparecem com a chave ligada (sem ela a saúde é idêntica à de antes). Só números.
     ...(monitores ? { monitores: monitores.status() } : {}),
-    ...(eventos ? { alertasPorEvento: eventos.status() } : {}),
+    ...(eventos?.atual() ? { alertasPorEvento: eventos.atual().status() } : {}),
     travas: databaseOwnerStats(),
     bancos: databaseStats().map((b) => ({ name: b.name, engine: b.engine, open: b.open, owner: b.owner ?? null, ownerLock: b.ownerLock ?? null, openFailures: b.openFailures })),
   };
@@ -383,7 +383,7 @@ async function bootstrap() {
   // Retenção da auditoria (prazo máximo, YUI_AUDIT_RETENCAO_DIAS): na subida e a cada 6 horas, mesmo sem gravação nova; só o arquivo DESTE processo.
   try { iniciarRetencaoDaAuditoria({ logger }); } catch { /* a retenção nunca derruba a subida */ }
   // 5b. Alertas por evento (etapa 16; YUI_ALERTAS_EVENTOS, padrão desligado = null): disco, memória, internet e religadas do supervisor, pelo alertOwner.
-  try { eventos = iniciarEventos({ logger }); } catch (err) { eventos = null; logger.error(`[Cérebro] os alertas por evento não subiram (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem eles.`); }
+  try { eventos = eventosComRecarga({ logger }); } catch (err) { eventos = null; logger.error(`[Cérebro] os alertas por evento não subiram (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem eles.`); }
 
   // 6. Yui API sem o cliente do Discord: as telas do Discord viram pedidos ao bot; o aviso por DM vai pelo bot.
   // A imagem do Chat do app (lacunas do painel, item 11; YUI_APP_IMAGEM) também: o gerador mora no bot e a entrega volta pela pasta temporária (core/imagemDoApp.js).

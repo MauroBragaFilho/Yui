@@ -53,7 +53,7 @@ export function buildSsml({ text, voice, style = '', rate = '+0%', pitch = '+0Hz
  * @param {object} [o.env]     de onde vem AZURE_SPEECH_KEY (padrão process.env)
  * @param {function} [o.fetchImpl]  injetável (testes)
  */
-export function createAzureProvider({ config = {}, env = process.env, logger = null, now = Date.now, fetchImpl = null } = {}) {
+export function createAzureProvider({ config = {}, env = process.env, logger = null, now = Date.now, fetchImpl = null, usage: usoDeFora = null } = {}) {
   const log = (level, msg) => { try { logger?.[level]?.(msg); } catch { /* ok */ } };
   const doFetch = fetchImpl || ((...a) => fetch(...a));
   const key = () => String(env?.AZURE_SPEECH_KEY ?? '').trim();
@@ -63,11 +63,13 @@ export function createAzureProvider({ config = {}, env = process.env, logger = n
   const rate = safeProsody(config.azureRate, '+0%');
   const pitch = safeProsody(config.azurePitch, '+0Hz');
   const maxPerMonth = Number.isFinite(config.azureMaxCharsPerMonth) ? config.azureMaxCharsPerMonth : 450_000;
-  let usage = { month: '', chars: 0 };
+  // O contador do mês pode vir de fora (`usage`): o serviço de voz o guarda quando religa os provedores (recarga sem reinício), e o teto não zera.
+  const usage = usoDeFora && typeof usoDeFora === 'object' ? usoDeFora : { month: '', chars: 0 };
+  if (typeof usage.month !== 'string' || !Number.isFinite(usage.chars)) { usage.month = ''; usage.chars = 0; }
 
   function takeQuota(chars) {
     const month = new Date(now()).toISOString().slice(0, 7);
-    if (usage.month !== month) usage = { month, chars: 0 };
+    if (usage.month !== month) { usage.month = month; usage.chars = 0; }
     if (usage.chars + chars > maxPerMonth) throw failure('AZURE_QUOTA', 'teto mensal de caracteres do Azure');
     usage.chars += chars;
   }

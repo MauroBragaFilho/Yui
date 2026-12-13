@@ -7,6 +7,8 @@ const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix';
 
 let cachedToken = null;
 let cachedTokenExpiresAt = 0;
+// De qual par (id e segredo) é o token guardado: trocar o segredo no painel pede um token novo na próxima checagem, sem reiniciar.
+let cachedTokenDe = '';
 
 /**
  * Corpo de uma resposta de erro em uma linha e com no máximo 200 caracteres. O corpo cru entrava
@@ -35,7 +37,8 @@ async function getAppAccessToken() {
   }
 
   // Token válido obedece a margem de segurança de 60s
-  if (cachedToken && Date.now() < (cachedTokenExpiresAt - 60 * 1000)) {
+  const credenciais = `${clientId}\n${clientSecret}`;
+  if (cachedToken && cachedTokenDe === credenciais && Date.now() < (cachedTokenExpiresAt - 60 * 1000)) {
     return cachedToken;
   }
 
@@ -58,6 +61,7 @@ async function getAppAccessToken() {
   const data = await response.json();
   cachedToken = data.access_token;
   cachedTokenExpiresAt = Date.now() + (data.expires_in || 3600) * 1000;
+  cachedTokenDe = credenciais;
   return cachedToken;
 }
 

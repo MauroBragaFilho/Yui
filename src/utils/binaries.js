@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { logger } from './logger.js';
 import { jobAllowed } from '../core/security/jobGuard.js';
+import { registrarRecarga } from '../core/recargaAoVivo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -335,7 +336,7 @@ let ytdlpAutoUpdate = null;
  * YTDLP_UPDATE_HOUR (padrão 04h, horário de pouco uso). Os temporizadores usam
  * `unref()` e qualquer falha vira só `logger.warn`.
  *
- * Env: YTDLP_AUTO_UPDATE=false desliga; YTDLP_UPDATE_HOUR=0-23.
+ * Env: YTDLP_AUTO_UPDATE=false desliga; YTDLP_UPDATE_HOUR=0-23 (lida a cada conferência: o painel muda a hora sem reiniciar).
  * @returns {{ stop: function }}
  */
 export function startYtdlpAutoUpdate({
@@ -355,8 +356,11 @@ export function startYtdlpAutoUpdate({
     return { stop() {} };
   }
 
-  const parsedHour = Number.parseInt(env.YTDLP_UPDATE_HOUR ?? '', 10);
-  const hour = Number.isInteger(parsedHour) && parsedHour >= 0 && parsedHour <= 23 ? parsedHour : 4;
+  // A hora é lida a cada conferência (recarga sem reinício, etapa 2): mudar YTDLP_UPDATE_HOUR no painel vale na próxima meia hora.
+  const hourNow = () => {
+    const parsedHour = Number.parseInt(env.YTDLP_UPDATE_HOUR ?? '', 10);
+    return Number.isInteger(parsedHour) && parsedHour >= 0 && parsedHour <= 23 ? parsedHour : 4;
+  };
   const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
   let lastDay = null;
   let running = false;
@@ -383,21 +387,43 @@ export function startYtdlpAutoUpdate({
 
   const dailyTimer = setIntervalImpl(() => {
     const d = now();
-    if (d.getHours() >= hour && lastDay !== dayKey(d)) {
+    if (d.getHours() >= hourNow() && lastDay !== dayKey(d)) {
       lastDay = dayKey(d);
       run('diária');
     }
   }, checkEveryMs);
   dailyTimer?.unref?.();
 
-  ytdlpAutoUpdate = {
+  const handle = {
     stop() {
       clearTimeoutImpl(startupTimer);
       clearIntervalImpl(dailyTimer);
-      ytdlpAutoUpdate = null;
+      if (ytdlpAutoUpdate === handle) ytdlpAutoUpdate = null; // um handle antigo nunca solta o que está rodando agora
     },
   };
+  ytdlpAutoUpdate = handle;
   return ytdlpAutoUpdate;
+}
+
+/**
+ * Liga a atualização automática do yt-dlp (a subida do bot chama esta) e deixa o painel ligar e desligar sem reiniciar (recarga, etapa 2):
+ * YTDLP_AUTO_UPDATE desligada para os temporizadores; ligada de novo, atualiza meio minuto depois e volta ao horário de cada dia.
+ * A hora (YTDLP_UPDATE_HOUR) não precisa disto: é lida a cada conferência.
+ * @param {Parameters<typeof startYtdlpAutoUpdate>[0]} [opcoes]
+ * @returns {{ stop: function, tirarRecarga: function }}
+ */
+export function ligarAtualizacaoDoYtdlp(opcoes = {}) {
+  const env = opcoes.env ?? process.env;
+  startYtdlpAutoUpdate(opcoes);
+  const tirarRecarga = registrarRecarga('yt-dlp', ['YTDLP_AUTO_UPDATE'], () => {
+    if (String(env.YTDLP_AUTO_UPDATE ?? 'true').toLowerCase() === 'false') {
+      if (ytdlpAutoUpdate) { ytdlpAutoUpdate.stop(); logger.info('[MediaTools] Atualização automática do yt-dlp desligada pelo painel.'); }
+    } else if (!ytdlpAutoUpdate) {
+      startYtdlpAutoUpdate(opcoes);
+      logger.info('[MediaTools] Atualização automática do yt-dlp ligada pelo painel.');
+    }
+  });
+  return { stop: () => { tirarRecarga(); ytdlpAutoUpdate?.stop(); }, tirarRecarga };
 }
 
 // ── Voz: Opus e criptografia ──────────────────────────────────────────
