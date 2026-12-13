@@ -500,10 +500,10 @@ const LIDAS_A_CADA_USO = ['YTDLP_UPDATE_HOUR', 'YUI_ALERTS_COOLDOWN_MINUTES', 'Y
   'LOCAL_LLM_MODEL', 'HORDE_API_KEY', 'YOUTUBE_API_KEY', 'TWITCH_CLIENT_SECRET', 'REQUIRE_TOS'];
 const RELIGADAS = [...Object.values(CHAVES_DO_AGENDADOR).flat(), ...CHAVES_DA_AGENDA_DO_DIA, 'YTDLP_AUTO_UPDATE', ...tts.CHAVES_DA_VOZ, ...eventos.CHAVES_DO_LACO_DOS_EVENTOS,
   ...CHAVES_DO_LACO_DOS_MONITORES, ...CHAVES_DO_GATEWAY, ...contexto.CHAVES_DO_CONTEXTO, ...fala.CHAVES_DA_FALA_DO_APP];
-// As que continuam pedindo reinício de propósito (a rede de casa é de outra sessão; a privacidade da voz, uma decisão; as outras mudam quem existe na subida).
-const PEDEM_REINICIO = ['YUI_REDE_DE_CASA', 'YUI_VOZ_UNIFICADA', 'YUI_VOZ_GOOGLE', 'YUI_VOZ_PRAZO_S', 'YUI_APP_COMANDOS', 'YUI_PLANOS', 'YUI_PLANOS_AUTO', 'YUI_YOUTUBE_LIVE',
+// As que continuam pedindo reinício de propósito (a privacidade da voz, uma decisão; as outras mudam quem existe na subida). A rede de casa vale na hora desde o PR 33 (vigia de 15 s).
+const PEDEM_REINICIO = ['YUI_VOZ_UNIFICADA', 'YUI_VOZ_GOOGLE', 'YUI_VOZ_PRAZO_S', 'YUI_APP_COMANDOS', 'YUI_PLANOS', 'YUI_PLANOS_AUTO', 'YUI_YOUTUBE_LIVE',
   'YUI_TAREFAS', 'YUI_AUTOMELHORIA', 'YUI_MONITORES'];
-await test('toda chave religada por uma parte vale sem reiniciar no catálogo, e as que ainda pedem reinício são só as 11 de propósito', () => {
+await test('toda chave religada por uma parte vale sem reiniciar no catálogo, e as que ainda pedem reinício são só as 10 de propósito', () => {
   const item = (k) => cfg.CATALOGO.find((c) => c.chave === k);
   for (const k of new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS])) {
     assert.ok(item(k), `${k} está no catálogo`);
