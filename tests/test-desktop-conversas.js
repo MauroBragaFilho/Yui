@@ -207,6 +207,37 @@ await test('modo agente: a trilha de ferramentas (cauda do app + pares yui_*) é
   assert.ok(args.length < 3000); assert.doesNotThrow(() => JSON.parse(args));
 });
 
+await test('leituras antigas no prompt: as recentes inteiras até RESULTADOS_INTEIROS_NO_PROMPT (a última sempre), as antigas com o começo e o aviso; curtas ficam iguais; o arquivo gravado não muda (13/12)', () => {
+  const id = 'c0ffee000000aa01';
+  const conteudo = (k) => `ARQUIVO-${k} `.padEnd(8000, String(k % 10));
+  const lote = (k, content) => [{ role: 'assistant', content: null, tool_calls: [{ id: `lab_${k}`, type: 'function', function: { name: 'yui_lab_ler', arguments: JSON.stringify({ caminho: `f${k}.js` }) } }] }, { role: 'tool', tool_call_id: `lab_${k}`, content }];
+  const trilha = [...lote(0, 'curto')];
+  for (let k = 1; k <= 10; k += 1) trilha.push(...lote(k, conteudo(k)));
+  store.anexarTurno(id, { fala: 'analisa o projeto', trilha, resposta: 'análise pronta' });
+  const m = store.mensagensParaOPrompt(store.obter(id));
+  const resultados = m.filter((x) => x.role === 'tool');
+  assert.equal(resultados.length, 11);
+  assert.deepEqual(resultados.map((x) => x.tool_call_id), Array.from({ length: 11 }, (_, k) => `lab_${k}`), 'cada resultado com o id da sua chamada');
+  assert.equal(m.filter((x) => x.role === 'assistant' && x.tool_calls?.length).length, 11, 'as chamadas (o que ela leu) vão todas');
+  assert.equal(resultados[0].content, 'curto', 'o curto fica igual');
+  for (let k = 1; k <= 6; k += 1) assert.equal(resultados[k].content, `${conteudo(k).slice(0, K.INICIO_DO_RESULTADO_ANTIGO)}…\n${K.AVISO_DO_RESULTADO_ANTIGO}`, `o ${k} (antigo) vai encurtado`);
+  for (let k = 7; k <= 10; k += 1) assert.equal(resultados[k].content, conteudo(k), `o ${k} (recente) vai inteiro`);
+  assert.equal(K.RESULTADOS_INTEIROS_NO_PROMPT, 32_000);
+  assert.ok(resultados.reduce((n, x) => n + x.content.length, 0) < 36_000, 'antes iam ~80 mil caracteres');
+  assert.equal(m.find((x) => x.role === 'user').content, 'analisa o projeto'); assert.equal(m.at(-1).content, 'análise pronta');
+  // o arquivo gravado continua completo
+  const salva = JSON.parse(fs.readFileSync(path.join(pastaConv, `${id}.json`), 'utf8'));
+  assert.deepEqual(salva.mensagens.filter((x) => x.role === 'tool').map((x) => x.content.length), [5, ...Array(10).fill(8000)]);
+  // orçamento zero: só a última vai inteira
+  const zero = store.mensagensParaOPrompt(store.obter(id), { inteiros: 0 }).filter((x) => x.role === 'tool');
+  assert.equal(zero.at(-1).content, conteudo(10)); assert.ok(zero[9].content.endsWith(K.AVISO_DO_RESULTADO_ANTIGO)); assert.equal(zero[0].content, 'curto');
+  // o corte não parte emoji; o que não é texto fica igual
+  const comEmoji = K.encurtarResultadoAntigo(`${'a'.repeat(K.INICIO_DO_RESULTADO_ANTIGO - 1)}😀${'x'.repeat(1000)}`);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(comEmoji)); assert.ok(comEmoji.endsWith(K.AVISO_DO_RESULTADO_ANTIGO));
+  assert.equal(K.encurtarResultadoAntigo(null), null);
+  store.apagar(id);
+});
+
 await test('turno NÃO terminado (resposta com tool_calls do app) não grava nada; o texto final grava uma vez; erro amigável nunca entra', async () => {
   limpar();
   let n = 0;
