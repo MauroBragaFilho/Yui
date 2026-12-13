@@ -730,6 +730,88 @@ await test('tempo no fim pela rota: com o modelo lento, o pedido termina com a r
   assert.ok(!JSON.stringify(linha).includes('ARG-SECRETO-4'));
 });
 
+await test('falha da IA no meio (laço): o andamento fica no `parcial` (voltas, execuções, trilha, uso); encerrado, nenhuma yui_* roda mais; trilhaCompleta corta o lote incompleto', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const toolsServ = [{ type: 'function', function: { name: 'yui_lab_ler', parameters: { type: 'object' } } }];
+  const pedeLer = () => ({ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'yui_lab_ler', arguments: '{"caminho":"a.js","segredo":"ARG-SECRETO-5"}' } }] }, usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }, modelo: 'm1' });
+  const base = { normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: toolsServ };
+  let chamadas = 0;
+  let executou = 0;
+  const parcial = {};
+  const chamar = async () => { chamadas += 1; if (chamadas === 3) throw Object.assign(new Error('nenhum modelo respondeu'), { name: 'GatewayError' }); return pedeLer(); };
+  const executar = async () => { executou += 1; return { conteudo: 'conteúdo de a.js', decisao: 'allow', executou: true }; };
+  await assert.rejects(S.executarLaco({ ...base, chamar, executar, parcial }), (e) => e.name === 'GatewayError', 'o laço continua lançando: quem decide guardar a trilha é a rota');
+  assert.equal(parcial.voltas, 2); assert.equal(executou, 2); assert.equal(parcial.execucoes.length, 2); assert.equal(parcial.novos.length, 4); assert.equal(parcial.usage.total_tokens, 24);
+  const textoFixo = S.TEXTO_DA_FALHA_NO_MEIO({ execucoes: parcial.execucoes });
+  assert.match(textoFixo, /yui_lab_ler \(2x\)/); assert.match(textoFixo, /continua/); assert.ok(!textoFixo.includes('ARG-SECRETO-5'));
+  // a rota já respondeu (encerrado): o laço em segundo plano não executa mais nenhuma yui_*
+  const p2 = {};
+  let executou2 = 0;
+  await assert.rejects(S.executarLaco({ ...base, chamar: async () => { p2.encerrado = true; return pedeLer(); }, executar: async () => { executou2 += 1; return { conteudo: 'x', decisao: 'allow', executou: true }; }, parcial: p2 }), (e) => e.code === 'PEDIDO_ENCERRADO');
+  assert.equal(executou2, 0); assert.equal(p2.voltas, 0);
+  // sem `parcial` (o laço da DM): como antes
+  await assert.rejects(S.executarLaco({ ...base, chamar: async () => { throw Object.assign(new Error('x'), { name: 'GatewayError' }); }, executar }), (e) => e.name === 'GatewayError');
+  // trilhaCompleta: um lote sem todos os resultados sai do fim (o provedor recusaria no próximo pedido)
+  const a = (ids) => ({ role: 'assistant', content: null, tool_calls: ids.map((id) => ({ id, type: 'function', function: { name: 'yui_lab_ler', arguments: '{}' } })) });
+  const t = (id) => ({ role: 'tool', tool_call_id: id, content: 'ok' });
+  assert.deepEqual(S.trilhaCompleta([a(['x']), t('x'), a(['y', 'z']), t('y')]), [a(['x']), t('x')]);
+  assert.deepEqual(S.trilhaCompleta([a(['x']), t('x'), a(['y', 'z']), t('y'), t('z')]).length, 5);
+  assert.deepEqual(S.trilhaCompleta([a(['x'])]), []);
+  assert.deepEqual(S.trilhaCompleta([]), []);
+});
+
+await test('falha da IA no meio pela rota: depois de ferramentas da Yui, 200 com o texto fixo, auditoria com falhaDaIa e a trilha na conversa; o "continua" leva a leitura ao modelo; sem ferramenta da Yui antes, 503 como sempre', async () => {
+  const conversa = 'fa1da0e1a0123456';
+  const usoFalso = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 };
+  let n = 0;
+  const modelo = async () => {
+    n += 1;
+    if (n <= 2) return { message: comChamadas(chamada('yui_lembretes_listar', { segredo: 'ARG-SECRETO-6' }, `call_${n}`)), usage: usoFalso };
+    throw Object.assign(new Error('nenhum modelo do agente respondeu'), { name: 'GatewayError' });
+  };
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor() });
+  const r = await chat({ messages: [U('confere meus lembretes')], tools: FERR }, { 'X-Yui-Conversa': conversa });
+  assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300));
+  const esperado = S.TEXTO_DA_FALHA_NO_MEIO({ execucoes: [{ nome: 'yui_lembretes_listar' }, { nome: 'yui_lembretes_listar' }] });
+  assert.equal(r.json.choices[0].message.content, esperado);
+  const linha = linhasDaAuditoria().filter((l) => l.event === 'desktop.chat').at(-1);
+  assert.equal(linha.falhaDaIa, 'GatewayError'); assert.equal(linha.resultado, 'ok'); assert.equal(linha.yuiVoltas, 2);
+  assert.ok(!JSON.stringify(linha).includes('ARG-SECRETO-6'));
+  const salva = JSON.parse(fs.readFileSync(path.join(tmp, 'desktop-conversas', `${conversa}.json`), 'utf8'));
+  assert.equal(salva.mensagens.filter((m) => m.role === 'tool').length, 2, 'os 2 resultados ficaram na conversa');
+  assert.equal(salva.mensagens.at(-1).content, esperado);
+  // o "continua": a leitura guardada chega ao modelo (sem chamar o laboratório de novo)
+  const vistos = [];
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: async (a) => { vistos.push(structuredClone(a.messages)); return { message: texto('Seus lembretes estão em dia.'), usage: usoFalso }; }, servidor: novoServidor() });
+  const r2 = await chat({ messages: [U('confere meus lembretes'), { role: 'assistant', content: esperado }, U('continua')], tools: FERR }, { 'X-Yui-Conversa': conversa });
+  assert.equal(r2.status, 200, JSON.stringify(r2.json).slice(0, 300));
+  assert.equal(vistos.length, 1);
+  assert.ok(vistos[0].filter((m) => m.role === 'tool').length >= 2, 'os resultados guardados vão ao modelo no "continua"');
+  // a IA falha antes de qualquer ferramenta da Yui: nada a guardar, 503 como sempre
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: async () => { throw Object.assign(new Error('x'), { name: 'GatewayError' }); }, servidor: novoServidor() });
+  const r3 = await chat({ messages: [U('oi')], tools: FERR });
+  assert.equal(r3.status, 503);
+});
+
+await test('falha no meio pelo prazo do chat (o último modelo passa do prazo): 200 com o texto fixo e falhaDaIa TEMPO_ESGOTADO; nenhuma yui_* roda depois', async () => {
+  let n = 0;
+  let execs = 0;
+  const serv = novoServidor();
+  const contado = { ...serv, executar: async (p) => { execs += 1; return serv.executar(p); } };
+  const modelo = async () => {
+    n += 1;
+    if (n <= 2) return { message: comChamadas(chamada('yui_lembretes_listar', {}, `call_${n}`)), usage: null };
+    return new Promise(() => {}); // o modelo não responde mais: quem encerra é o prazo do chat
+  };
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: contado, prazoDoChatMs: 3600, reservaFinalMs: 0 });
+  const r = await chat({ messages: [U('confere meus lembretes')], tools: FERR });
+  assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300));
+  assert.match(r.json.choices[0].message.content, /A IA não respondeu a tempo desta vez/);
+  const linha = linhasDaAuditoria().filter((l) => l.event === 'desktop.chat').at(-1);
+  assert.equal(linha.falhaDaIa, 'TEMPO_ESGOTADO'); assert.equal(linha.yuiVoltas, 2);
+  assert.equal(execs, 2);
+});
+
 // ── retomada depois de compactar (o resumo do app como última mensagem user) ──
 const CHECKPOINT = (resumo) => `This harness-generated checkpoint is newer than the original request above. Continue from the first unchecked step below; do not restart.\n\n<summary>\n${resumo}\n</summary>`;
 const COMPACTADA = (resumo) => `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${resumo}\n</summary>`;
