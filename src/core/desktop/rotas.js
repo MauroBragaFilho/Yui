@@ -56,7 +56,7 @@ import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDo
 import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
-import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS } from './ferramentasServidor.js';
+import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
 import {
   visaoDaConfiguracao as visaoDoGithub, lerConfiguracao as lerGithub, gravarConfiguracao as gravarGithub, apagarConfiguracao as apagarGithub, conferirRepositorios, conferirMapa,
@@ -820,6 +820,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   let usageReal = null;
   let fechado = null;
   let laco = { execucoes: [], novos: [], voltas: 0, diagnostico: null };
+  // o andamento do laço (execuções, trilha, voltas): se a IA falhar no meio, depois de ferramentas da Yui, a trilha não se perde
+  const parcial = {};
   try {
     laco = await comPrazoDoChat(d, (deadlineAt) => executarLaco({
       chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
@@ -829,11 +831,22 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
       ajustar: (m) => ajustarJanela(m, limiteDaJanela), deadlineAt,
       // perto do prazo do chat, a última rodada responde o que achou e guarda a trilha (o dono diz "continua"), em vez de estourar o prazo e perder tudo
       reservaFinalMs: d.reservaFinalMs,
+      parcial,
     }));
     ({ norm, usageReal } = laco);
   } catch (err) {
+    parcial.encerrado = true; // já vamos responder: o laço (se ainda roda em segundo plano, depois do prazo do chat) não executa mais nenhuma yui_*
     if (err?.code === 'PERFIL_FECHADO') {
       fechado = String(err.mensagemCurta ?? '');
+    } else if (parcial.voltas > 0) {
+      // A IA falhou (todos os modelos, ou o prazo do chat) DEPOIS de rodadas com ferramentas da Yui: responde o texto fixo e guarda a trilha completa na conversa,
+      // como no limite de voltas, para o "continua" seguir sem ler tudo de novo (13/12: 26 leituras no laboratório perdidas num 503). Só o código do erro, nunca conteúdo.
+      laco = {
+        norm: { tipo: 'texto', texto: TEXTO_DA_FALHA_NO_MEIO({ execucoes: parcial.execucoes }) }, usageReal: parcial.usage ?? null,
+        execucoes: [...parcial.execucoes], novos: trilhaCompleta(parcial.novos), voltas: parcial.voltas, ocultos: somarOcultos(parcial.ocultos ?? []),
+        diagnostico: { ...(parcial.diagnostico ?? {}), falhaDaIa: String(err?.code || err?.name || 'erro').slice(0, 60) },
+      };
+      ({ norm, usageReal } = laco);
     } else {
       const esgotou = ehTempoEsgotado(err);
       avisarFalhaDaIA('agente', esgotou, err);
@@ -854,6 +867,10 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   if (diag?.limiteDeTempo) {
     base.limiteDeTempo = true; // só o fato e a contagem de voltas (já em yuiVoltas); nunca argumentos
     try { logger.warn(`[Desktop] agente: o prazo do pedido estava no fim depois de ${laco.voltas} voltas de ferramentas da Yui; respondeu o que tinha (ferramentas: ${[...new Set(laco.execucoes.map((e) => e.nome))].slice(0, 16).join(', ') || '-'})`); } catch { /* o log nunca muda a resposta */ }
+  }
+  if (diag?.falhaDaIa) {
+    base.falhaDaIa = diag.falhaDaIa; // só o código do erro; a contagem de voltas já vai em yuiVoltas
+    try { logger.warn(`[Desktop] agente: a IA falhou (${diag.falhaDaIa}) depois de ${laco.voltas} voltas de ferramentas da Yui; respondeu o texto fixo e guardou a trilha para o "continua" (ferramentas: ${[...new Set(laco.execucoes.map((e) => e.nome))].slice(0, 16).join(', ') || '-'})`); } catch { /* o log nunca muda o fluxo */ }
   }
   if (diag?.limiteDeVoltas) {
     base.limiteDeVoltas = true; // só o fato e a contagem de voltas (já em yuiVoltas); nunca argumentos

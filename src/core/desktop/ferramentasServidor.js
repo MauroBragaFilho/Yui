@@ -58,6 +58,27 @@ export const AVISO_DE_TEMPO_NO_FIM = '[Aviso do sistema da Yui] O tempo deste pe
 export function TEXTO_DO_TEMPO_NO_FIM({ execucoes = [] } = {}) {
   return `O tempo deste pedido acabou antes de eu terminar. Até aqui usei: ${listaDasExecucoes(execucoes)}. Diga “continua” que eu sigo de onde parei.`;
 }
+// A IA falhou (todos os modelos da lista, ou o prazo do chat estourou) DEPOIS de rodadas com ferramentas da Yui. Em 13/12 (15:53), depois de 5 listar, 17 ler e 4 buscar
+// no laboratório, o agnes teve só 15 s na rodada seguinte (os outros 25 s ficam para o último da lista), estourou, e o pedido virou 503: a leitura toda se perdeu.
+// Agora a rota do Desktop responde este texto e guarda a trilha na conversa (como no limite de voltas): o "continua" segue sem ler tudo de novo.
+/** O texto fixo quando a IA falha no meio do pedido, depois de já ter usado ferramentas da Yui. Só nomes e contagens, nunca argumentos. */
+export function TEXTO_DA_FALHA_NO_MEIO({ execucoes = [] } = {}) {
+  return `A IA não respondeu a tempo desta vez, antes de eu terminar. Até aqui usei: ${listaDasExecucoes(execucoes)}. O que li ficou guardado: diga “continua” que eu sigo de onde parei.`;
+}
+/**
+ * A trilha que pode ser guardada: corta do fim um lote incompleto (assistant com tool_calls sem todos os resultados), que o provedor recusaria no próximo pedido.
+ * Acontece quando o prazo do chat estoura no meio da execução de um lote.
+ */
+export function trilhaCompleta(novos = []) {
+  const m = [...novos];
+  for (let i = m.length - 1; i >= 0; i -= 1) {
+    if (m[i]?.role !== 'assistant') continue;
+    const ids = new Set((m[i].tool_calls ?? []).map((c) => c.id));
+    const respondidos = m.slice(i + 1).filter((x) => x?.role === 'tool' && ids.has(x.tool_call_id)).length;
+    return respondidos >= ids.size ? m : m.slice(0, i);
+  }
+  return m;
+}
 export const MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA = 8;
 export const PRAZO_DA_FERRAMENTA_MS = 30_000;
 export const TTL_DO_CACHE_MS = 30 * 60_000;
@@ -502,9 +523,11 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {number} [p.deadlineAt]
  * @param {number|null} [p.reservaFinalMs]  liga o tempo no fim (RESERVA_DA_ULTIMA_RODADA_MS na rota do Desktop); null = desligado
  * @param {() => number} [p.agora]  (testes) o relógio do prazo
+ * @param {object|null} [p.parcial]  (rota do Desktop) recebe o andamento (execucoes, novos, ocultos, voltas, usage, diagnostico) para a rota guardar a trilha se a IA
+ *   falhar no meio; a rota marca `encerrado` quando já respondeu, e o laço não roda mais nenhuma yui_* em segundo plano
  * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null, cutucada?: boolean, cutucadaFuncionou?: boolean } }>}
  */
-export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR, reservaFinalMs = null, agora = () => Date.now() }) {
+export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR, reservaFinalMs = null, agora = () => Date.now(), parcial = null }) {
   const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
   const ofertadas = { has: (n) => nomesApp.has(n) || (typeof n === 'string' && n.startsWith(PREFIXO_DO_SERVIDOR)) };
   const soApp = { has: (n) => nomesApp.has(n) };
@@ -517,8 +540,12 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     soma ??= { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
     const n = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.round(Number(x)) : 0);
     soma.prompt_tokens += n(u.prompt_tokens); soma.completion_tokens += n(u.completion_tokens); soma.total_tokens += n(u.total_tokens) || n(u.prompt_tokens) + n(u.completion_tokens);
+    if (parcial) parcial.usage = soma;
   };
   const diagnostico = { falha: null, nomes: [], modelo: null, recuperouCom: null }; // SEM conteúdo: tipo da falha, nomes tentados e modelos
+  if (parcial) Object.assign(parcial, { execucoes, novos, ocultos, diagnostico, voltas: 0, usage: null });
+  // a rota já respondeu (falha da IA ou prazo do chat): nenhuma yui_* roda depois disso
+  const pararSeEncerrado = () => { if (parcial?.encerrado) throw Object.assign(new Error('pedido já respondido'), { code: 'PEDIDO_ENCERRADO' }); };
   const todas = [...toolsApp, ...toolsServidor];
   const atuais = () => ajustar([...mensagens, ...novos]);
   let voltas = 0;
@@ -586,11 +613,14 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));
     if (!doServidor.length) return { norm: n, usageReal: soma, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     if (deadlineAt && agora() > deadlineAt - 3000) throw Object.assign(new Error('prazo do chat'), { code: 'TEMPO_ESGOTADO' });
+    pararSeEncerrado();
     voltas += 1;
+    if (parcial) parcial.voltas = voltas;
     const chamadas = doServidor.slice(0, MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));
     const extras = doServidor.slice(MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA).map((c) => ({ ...c, id: reid() }));
     novos.push({ role: 'assistant', content: n.texto || null, tool_calls: [...chamadas, ...extras].map((c) => ({ id: c.id, type: 'function', function: c.function })) });
     for (const c of chamadas) {
+      pararSeEncerrado();
       const inicio = Date.now();
       const res = await executar(c.function.name, c.function.arguments, nomesServidor);
       execucoes.push({ nome: c.function.name, decisao: res.decisao, executou: res.executou, ms: Date.now() - inicio });
