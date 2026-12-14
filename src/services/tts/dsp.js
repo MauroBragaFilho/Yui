@@ -13,10 +13,15 @@ import { spawn as spawnPadrao } from 'node:child_process';
 /** Os valores aceitos de YUI_VOZ_DSP. */
 export const VALORES_DSP = Object.freeze(['desligado', 'claro', 'suave']);
 
-/** Os filtros do FFmpeg de cada perfil (texto exato aprovado pelo dono). */
+/**
+ * Os filtros do FFmpeg de cada perfil: o texto aprovado pelo dono, com a compensação de volume pedida em 13/12/2026.
+ * Sem ela o compressor deixava a fala ~4 dB mais baixa que o áudio cru (RMS -15,5 -> -19,5 dBFS nas falas da Leda). makeup=5dB devolve o volume
+ * (RMS -16,0/-15,6 contra -15,5/-15,8 do cru) e level=disabled faz o limitador segurar o pico em -1,5 dBFS (com o auto-nível padrão ele
+ * reescala a saída para 0 dBFS, e o pico encostava no máximo).
+ */
 export const PERFIS_DSP = Object.freeze({
-  claro: 'highpass=f=85,equalizer=f=2800:t=q:w=1.2:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120,alimiter=limit=-1.5dB',
-  suave: 'highpass=f=85,lowpass=f=9500,acompressor=threshold=-20dB:ratio=2.0:attack=12:release=150,alimiter=limit=-1.5dB',
+  claro: 'highpass=f=85,equalizer=f=2800:t=q:w=1.2:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120:makeup=5dB,alimiter=limit=-1.5dB:level=disabled',
+  suave: 'highpass=f=85,lowpass=f=9500,acompressor=threshold=-20dB:ratio=2.0:attack=12:release=150:makeup=5dB,alimiter=limit=-1.5dB:level=disabled',
 });
 
 /** Prazo do processo do FFmpeg por trecho de fala (uma frase da call leva bem menos que isso). */

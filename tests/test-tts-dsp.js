@@ -108,8 +108,8 @@ await test('perfilDsp: valor desconhecido ou com cara de filtro vira desligado',
 });
 
 await test('PERFIS_DSP e VALORES_DSP: textos exatos do dono e objetos congelados', () => {
-  assert.equal(PERFIS_DSP.claro, 'highpass=f=85,equalizer=f=2800:t=q:w=1.2:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120,alimiter=limit=-1.5dB');
-  assert.equal(PERFIS_DSP.suave, 'highpass=f=85,lowpass=f=9500,acompressor=threshold=-20dB:ratio=2.0:attack=12:release=150,alimiter=limit=-1.5dB');
+  assert.equal(PERFIS_DSP.claro, 'highpass=f=85,equalizer=f=2800:t=q:w=1.2:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120:makeup=5dB,alimiter=limit=-1.5dB:level=disabled');
+  assert.equal(PERFIS_DSP.suave, 'highpass=f=85,lowpass=f=9500,acompressor=threshold=-20dB:ratio=2.0:attack=12:release=150:makeup=5dB,alimiter=limit=-1.5dB:level=disabled');
   assert.deepEqual(Object.keys(PERFIS_DSP), ['claro', 'suave']);
   assert.deepEqual([...VALORES_DSP], ['desligado', 'claro', 'suave']);
   assert.ok(Object.isFrozen(VALORES_DSP) && Object.isFrozen(PERFIS_DSP));
@@ -563,10 +563,11 @@ await test('FFmpeg de verdade (opcional): os dois perfis mantêm o tamanho, muda
     assert.ok(Math.abs(r.audio.pcm.length - pcm.length) / pcm.length <= 0.05, `${perfil}: tamanho`);
     assert.ok(!r.audio.pcm.equals(pcm), `${perfil}: o áudio mudou`);
     const picoOut = pico(r.audio.pcm);
-    // Medido em 13/12/2026 (FFmpeg local do Windows, senoide de 440 Hz a 0,9 do fundo de escala, pico de entrada 29.490): claro 20.903 e suave 20.336, em ~70 ms cada.
-    // O compressor (limiar -18/-20 dB, razão 2,5/2) baixa o pico bem antes do limitador (-1,5 dB = 27.570), por isso a faixa é estreita em volta do medido.
+    // Medido em 13/12/2026 (FFmpeg 9.0.2 do Windows, senoide de 440 Hz a 0,9 do fundo de escala, pico de entrada 29.490): claro e suave 27.571, em ~70 ms cada.
+    // Com a compensação (makeup=5dB) o sinal passa do teto e o limitador sem auto-nível (level=disabled) segura o pico em -1,5 dBFS (27.570): a faixa
+    // pega esse teto com uma folga pequena (um limitador com auto-nível iria a 0 dBFS, 32.767, e falharia aqui).
     assert.ok(picoOut < picoIn, `${perfil}: pico ${picoOut} deveria ser menor que ${picoIn}`);
-    assert.ok(picoOut >= 17000 && picoOut <= 24500, `${perfil}: pico ${picoOut} fora da faixa medida`);
+    assert.ok(picoOut >= 26000 && picoOut <= 28000, `${perfil}: pico ${picoOut} fora da faixa medida`);
     console.log(`      ${perfil}: pico ${picoIn} -> ${picoOut}, ${ms} ms`);
   }
 });
