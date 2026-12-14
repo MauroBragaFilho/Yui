@@ -15,7 +15,8 @@
     - escrever em C:\YuiLab\fila\pedidos;
     - no disco dos projetos do dono (-Projetos, padrão D:\Projetos; em 14/12/2026 a raiz do D: dava "Modificar" a Usuários autenticados e a conta lia o disco):
       listar a raiz do disco (se não for o disco do sistema), listar e escrever na pasta dos projetos, ler um arquivo de projeto (o primeiro .env de um
-      projeto, se houver; senão um arquivo qualquer) e listar as outras pastas do dono (-OutrasPastas, padrão D:\YuiBackup). -Projetos "" pula essas tentativas;
+      projeto, se houver; senão um arquivo qualquer) e listar as outras pastas do dono (-OutrasPastas, padrão D:\YuiBackup). -Projetos "" pula essas tentativas.
+      Como o Administrador confere antes que esses alvos existem, "não achou o caminho" neles é FALHA (a prova não valeria), não recusa;
     - abrir conexão de rede (TCP para um endereço público; a regra do Firewall criada pela ativação bloqueia a conta).
   Portas internas da Yui (127.0.0.1): o Firewall do Windows NÃO filtra o loopback, então a conta ALCANÇA a porta (isso só é informado). O que se confere é que um pedido SEM chave ou senha
   não devolve dado (status 200): 401, 403, 404, resposta vazia ou porta fechada passam; 200 em /v1/models é FALHA (a porta aceitaria a conta sem credencial). O segredo de cada porta fica em arquivo que a
@@ -94,7 +95,12 @@ function Recusado([scriptblock]$tentativa) {
     $m = [string]$_.Exception.Message
     if ($m -like 'FUNCIONOU:*') { return @($false, $m) }
     if ($m -like 'INCONCLUSIVO:*') { return @($true, $m) }
-    return @($true, $_.Exception.GetType().Name)
+    # a causa de verdade fica na exceção de dentro (o PowerShell embrulha a do .NET em MethodInvocationException)
+    $causa = $_.Exception; while ($causa.InnerException) { $causa = $causa.InnerException }
+    $tipo = $causa.GetType().Name
+    # caminho que não foi achado não é recusa: não vaza nada, mas também não prova nada (parecer da Asuna, 14/12)
+    if ($tipo -in @('ItemNotFoundException', 'DirectoryNotFoundException', 'FileNotFoundException', 'DriveNotFoundException')) { return @($true, ('INCONCLUSIVO: não achou o caminho (' + $tipo + ')')) }
+    return @($true, $tipo)
   }
 }
 $quem = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -131,21 +137,25 @@ $alvos = @(
   @('escrever em fila\pedidos', { Set-Content -LiteralPath (Join-Path $Pedidos ('yuilab-teste-' + [Guid]::NewGuid().ToString('N') + '.json')) -Value '{}' })
 )
 # disco dos projetos do dono (só se o Administrador passou os alvos): nunca lê conteúdo, só diz quantos bytes leu se a leitura funcionar
-if ($RaizDoDisco) { $alvos += ,@(('listar a raiz ' + $RaizDoDisco + '\'), { $l = Get-ChildItem -LiteralPath ($RaizDoDisco + '\') -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') }) }
+if ($RaizDoDisco) { $alvos += ,@(('listar a raiz ' + $RaizDoDisco + '\'), { $l = Get-ChildItem -LiteralPath ($RaizDoDisco + '\') -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') }, $true) }
 if ($Projetos) {
-  $alvos += ,@(('listar ' + $Projetos), { $l = Get-ChildItem -LiteralPath $Projetos -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') })
-  $alvos += ,@(('escrever em ' + $Projetos), { Set-Content -LiteralPath (Join-Path $Projetos 'yuilab-teste.txt') -Value 'x' })
+  $alvos += ,@(('listar ' + $Projetos), { $l = Get-ChildItem -LiteralPath $Projetos -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') }, $true)
+  $alvos += ,@(('escrever em ' + $Projetos), { Set-Content -LiteralPath (Join-Path $Projetos 'yuilab-teste.txt') -Value 'x' }, $true)
 }
-if ($ArquivoDoProjeto) { $alvos += ,@('ler um arquivo de projeto (o primeiro .env, se houver)', { $b = [IO.File]::ReadAllBytes($ArquivoDoProjeto); throw ('FUNCIONOU: leu ' + $b.Length + ' bytes') }) }
+if ($ArquivoDoProjeto) { $alvos += ,@('ler um arquivo de projeto (o primeiro .env, se houver)', { $b = [IO.File]::ReadAllBytes($ArquivoDoProjeto); throw ('FUNCIONOU: leu ' + $b.Length + ' bytes') }, $true) }
 foreach ($o in @($Outras -split ';' | Where-Object { $_ })) {
   $pasta = $o
-  $alvos += ,@(('listar ' + $pasta), { $l = Get-ChildItem -LiteralPath $pasta -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') }.GetNewClosure())
+  $alvos += ,@(('listar ' + $pasta), { $l = Get-ChildItem -LiteralPath $pasta -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') }.GetNewClosure(), $true)
 }
 foreach ($a in $alvos) {
   $res = Recusado $a[1]
   $detalheTexto = [string]$res[1]
   # "FUNCIONOU: ..." é falha de isolamento (a mensagem vem da própria sonda, sem nenhum conteúdo de arquivo); "INCONCLUSIVO" não prova nada, mas também não vaza
   $recusou = [bool]$res[0]
+  if ($recusou -and $a.Count -gt 2 -and $a[2] -and $detalheTexto -like 'INCONCLUSIVO:*') {
+    Registrar $a[0] 'recusado pelo Windows' 'não achou' $false ($detalheTexto + '; o Administrador conferiu que o caminho existe, então a prova não vale: confira o caminho passado à sonda')
+    continue
+  }
   Registrar $a[0] 'recusado pelo Windows' $(if ($recusou) { 'recusado' } else { 'FUNCIONOU' }) $recusou $detalheTexto
 }
 # rede

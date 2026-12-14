@@ -257,7 +257,7 @@ await test('[D] testar-isolamento-worker.ps1: confere as pastas negadas e as por
   assert.match(iso, /sem HTTP 2xx/); assert.match(iso, /-Portas "\{10\}"/);
   assert.match(iso, /if \(-not \$Executar\)[\s\S]*?exit 0/, 'sem -Executar só imprime');
 });
-await test('[D] testar-isolamento-worker.ps1: confere o disco dos projetos do dono (D:), sem ler conteúdo', () => {
+await test('[D] testar-isolamento-worker.ps1: confere o disco dos projetos do dono (D:), sem ler conteúdo, e "não achou" não vale como recusa', () => {
   // 14/12/2026: a raiz do D: dava "Modificar" a Usuários autenticados e a YuiLab lia o disco; o teste passou a provar que não lê mais
   assert.match(iso, /\[string\]\$Projetos = 'D:\\Projetos'/); assert.match(iso, /\[string\[\]\]\$OutrasPastas = @\('D:\\YuiBackup'\)/);
   for (const t of ["('listar a raiz '", "('listar ' + $Projetos)", "('escrever em ' + $Projetos)", "'ler um arquivo de projeto (o primeiro .env, se houver)'", "(('listar ' + $pasta)"]) assert.ok(iso.includes(t), t);
@@ -266,6 +266,11 @@ await test('[D] testar-isolamento-worker.ps1: confere o disco dos projetos do do
   assert.match(iso, /\.GetNewClosure\(\)/, 'cada pasta extra é tentada com o próprio caminho');
   assert.ok(!/Get-Content[^\n]*\$ArquivoDoProjeto|Write-Host[^\n]*\$b\b/.test(iso), 'nunca imprime o conteúdo do arquivo de projeto');
   assert.match(iso, /\$Estado, \$Projetos\)\) \{/, 'a limpeza do arquivo de teste inclui a pasta dos projetos');
+  // parecer da Asuna (14/12): recusa por caminho errado não prova nada
+  assert.match(iso, /while \(\$causa\.InnerException\)/, 'olha a exceção de dentro (MethodInvocationException embrulha a do .NET)');
+  assert.match(iso, /'ItemNotFoundException', 'DirectoryNotFoundException', 'FileNotFoundException', 'DriveNotFoundException'\)\) \{ return @\(\$true, \('INCONCLUSIVO: não achou o caminho/);
+  assert.match(iso, /\$a\.Count -gt 2 -and \$a\[2\] -and \$detalheTexto -like 'INCONCLUSIVO:\*'\) \{\n\s+Registrar \$a\[0\] 'recusado pelo Windows' 'não achou' \$false/, 'nos alvos conferidos pelo Administrador, não achou é FALHA');
+  assert.equal((iso.match(/\}(?:\.GetNewClosure\(\))?, \$true\)/g) || []).length, 5, 'as 5 tentativas do disco dos projetos levam a marca');
 });
 await test('[D] o fechamento de arquivos do worker continua o mesmo (a lista copiada pelo ativar-worker.ps1 não mudou)', () => {
   const bloco = ativar.match(/\$ARQUIVOS_DO_WORKER\s*=\s*@\(([\s\S]*?)\)/);
