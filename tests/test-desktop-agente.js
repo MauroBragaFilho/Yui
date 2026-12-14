@@ -708,6 +708,21 @@ await test('subagente yui-programador: prompt próprio curto, lista de modelos p
   assert.ok(!A.montarSistemaDoAgente({ ctx: CTX, persona: 'P' }).includes(A.REGRA_DE_DELEGAR));
   assert.ok(A.REGRA_DE_DELEGAR.includes('Depois confira o resultado lendo os arquivos antes de dizer ao dono que terminou. Ajustes pequenos você mesma faz.'));
 });
+await test('subagente e NVIDIA: YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo libera SÓ a nvidia (padrão: nada); chamarModeloComFerramentas repassa a liberação ao Gateway só quando pedida, sempre sensível', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  for (const v of [undefined, '', 'desligado', 'true', '1', 'sim']) assert.deepEqual(A.provedoresLiberadosDoSubagente(v === undefined ? {} : { YUI_DESKTOP_SUBAGENTE_NVIDIA: v }), [], `"${v}" não liga`);
+  assert.deepEqual(A.provedoresLiberadosDoSubagente({ YUI_DESKTOP_SUBAGENTE_NVIDIA: ' Ativo ' }), ['nvidia']);
+  const pedidos = [];
+  const gateway = { hasTargets: () => true, chat: async (req, opts) => { pedidos.push(opts); return { choices: [{ message: { role: 'assistant', content: 'oi' } }], x_gateway: { provider: 'nvidia' } }; } };
+  const base = { messages: [{ role: 'user', content: 'x' }], tools: A.validarFerramentas(FERR).tools, ctx: CTX, env: { YUI_DESKTOP_AGENTE_MODELO: 'nvidia/nvidia/m' }, gateway };
+  await A.chamarModeloComFerramentas(base);
+  await A.chamarModeloComFerramentas({ ...base, liberarSemPrivado: [] });
+  const liberar = ['nvidia'];
+  await A.chamarModeloComFerramentas({ ...base, liberarSemPrivado: liberar });
+  assert.ok(pedidos.every((o) => o.sensitive === true), 'sempre sensível');
+  assert.equal('liberarSemPrivado' in pedidos[0], false); assert.equal('liberarSemPrivado' in pedidos[1], false);
+  assert.deepEqual(pedidos[2].liberarSemPrivado, ['nvidia']); assert.notEqual(pedidos[2].liberarSemPrivado, liberar, 'uma cópia');
+});
 
 srv.close();
 console.log(`\n${passed} testes OK`);

@@ -970,6 +970,21 @@ await test('yui-programador: usa YUI_DESKTOP_SUBAGENTE_MODELO (até 4); sem ela,
   assert.deepEqual(A.modelosDoSubagente({ YUI_DESKTOP_AGENTE_MODELO: 'z' }), ['z']);
 });
 
+await test('yui-programador: YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo libera a NVIDIA SÓ no subagente; desligada (padrão) nada; o "yui" nunca recebe a liberação', async () => {
+  const m1 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m1, servidor: null, env: { ...process.env, YUI_DESKTOP_SUBAGENTE_NVIDIA: 'ativo' }, ...duplesProibidos() });
+  await chat(PEDIDO_PROG());
+  assert.deepEqual(m1.chamadas[0].liberarSemPrivado, ['nvidia']);
+  const m2 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: null, env: { ...process.env, YUI_DESKTOP_SUBAGENTE_NVIDIA: '' }, ...duplesProibidos() });
+  await chat(PEDIDO_PROG());
+  assert.equal(m2.chamadas[0].liberarSemPrivado, undefined, 'desligada: nada liberado');
+  const m3 = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m3, servidor: null, env: { ...process.env, YUI_DESKTOP_SUBAGENTE_NVIDIA: 'ativo' } });
+  await chat({ model: 'yui', messages: [U('oi')], tools: FERR });
+  assert.equal(m3.chamadas[0].liberarSemPrivado, undefined, 'o "yui" (persona e memória) nunca usa a NVIDIA');
+});
+
 await test('yui-programador: sem tools (ausente ou vazio), na origem "programa" ou em tarefa = 400 com mensagem clara', async () => {
   usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso(() => texto('ok')), servidor: null, ...duplesProibidos() });
   for (const extra of [{ tools: undefined }, { tools: [] }]) {

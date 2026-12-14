@@ -425,6 +425,24 @@ await test('conversa SENSÍVEL nunca vai a provedor semPrivado (NVIDIA), mesmo p
   assert.equal(c.calls.length, 0);
   assert.equal(c.router.status().providers.find((p) => p.id === 'nvidia').semPrivado, true);
 });
+await test('liberarSemPrivado: conversa sensível só alcança o provedor semPrivado LIBERADO pelo id (subagente com a NVIDIA); outro id ou lixo não abre; o anônimo nunca', async () => {
+  const providers = [...mkProviders().slice(0, 1), { id: 'nvidia', label: 'NVIDIA', priority: 85, semPrivado: true, endpoint: 'https://nvidia.test/v1/chat/completions', keys: ['nvapi-0001-eeeeeeee'], headers: {}, models: [{ id: 'nvidia/m', tier: 'smart' }] }];
+  const mk = (handlers) => { const f = makeFetch(handlers); return { calls: f.calls, router: createRouter({ providers, fetchImpl: f.fetchImpl, combos: {}, maxAttempts: 10 }) }; };
+  const a = mk({ alfa: () => err(500), nvidia: () => okJson('da nvidia') });
+  const reserva = await a.router.chat(REQ, { sensitive: true, liberarSemPrivado: ['nvidia'] });
+  assert.equal(reserva.x_gateway.provider, 'nvidia', 'liberada, a NVIDIA atende quando o privado falha');
+  const b = mk({ nvidia: () => okJson('x') });
+  const porNome = await b.router.chat({ model: 'nvidia/nvidia/m', messages: REQ.messages }, { sensitive: true, liberarSemPrivado: ['nvidia'] });
+  assert.equal(porNome.x_gateway.provider, 'nvidia');
+  const c = mk({ nvidia: () => okJson('x') });
+  for (const liberar of [['groq'], 'nvidia', [], null, [{ id: 'nvidia' }]]) {
+    await rejects(c.router.chat({ model: 'nvidia/nvidia/m', messages: REQ.messages }, { sensitive: true, liberarSemPrivado: liberar }), (e) => assert.equal(e.status, 503), `não abre com ${JSON.stringify(liberar)}`);
+  }
+  assert.equal(c.calls.length, 0);
+  const d = newRouter({ anon: () => okJson('x') });
+  await rejects(d.router.chat({ model: 'anon', messages: REQ.messages }, { sensitive: true, liberarSemPrivado: ['anon'] }), (e) => assert.equal(e.status, 503));
+  assert.equal(d.calls.length, 0, 'o anônimo nunca recebe conversa sensível, nem liberado');
+});
 await test('payload: repassa parâmetros úteis, troca o modelo, limita max_tokens e respeita dropParams', async () => {
   const provs = mkProviders();
   provs[0].dropParams = ['seed'];

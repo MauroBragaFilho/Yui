@@ -41,7 +41,7 @@ import { gravadorEmArquivo, hashCurto } from '../orquestracao/fachada.js';
 import { aoEsquecerTudo } from './gancho.js';
 import { ponte as ponteDeConversa, ponteLigada } from '../ponteDeConversa.js';
 import {
-  MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, montarSistemaDoSubagente, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
+  MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
@@ -820,6 +820,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify([...tools, ...toolsServidor]).length;
   const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: falaDoUsuario, history: historico });
   const envDoModelo = subagente ? envDoSubagente(d.env) : d.env; // subagente: YUI_DESKTOP_SUBAGENTE_MODELO (ou a lista do agente)
+  const liberarSemPrivado = subagente ? provedoresLiberadosDoSubagente(d.env) : []; // YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo: a NVIDIA pode atender o subagente (o "yui" nunca)
   const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
   let norm;
   let usageReal = null;
@@ -829,7 +830,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const parcial = {};
   try {
     laco = await comPrazoDoChat(d, (deadlineAt) => executarLaco({
-      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
+      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
       executar: (nome, argumentos, oferecidas) => d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho }),
