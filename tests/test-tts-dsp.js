@@ -7,7 +7,6 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 const dsp = await import(new URL('../src/services/tts/dsp.js', import.meta.url));
 const { VALORES_DSP, PERFIS_DSP, PRAZO_DSP_MS, perfilDsp, aplicarDsp, criarAvisoDoDsp, criarAvisoDeValorInvalido } = dsp;
@@ -533,22 +532,22 @@ await test('script de amostras: importar não executa nada (guarda de módulo pr
   assert.equal(typeof amostra.pastaPadrao, 'function');
 });
 
-// ── FFmpeg de verdade (opcional) ──────────────────────────────────────
+// ── FFmpeg de verdade (opcional, só a pedido) ─────────────────────────
 
+// Só roda com YUI_TESTE_FFMPEG_REAL=1 E FFMPEG_PATH apontando para um arquivo que existe: nunca procura o ffmpeg no PATH nem abre processo sem o pedido.
+// No CI cada suíte roda sob o bloqueio de integração externa (tests/helpers/bloqueioExterno.mjs), que barra QUALQUER processo e reprova a suíte
+// pela tentativa (foi o que aconteceu com a procura no PATH na primeira versão). Para rodar na máquina:
+//   $env:YUI_TESTE_FFMPEG_REAL='1'; $env:FFMPEG_PATH='C:\...\ffmpeg.exe'; node tests/test-tts-dsp.js
 function acharFfmpeg() {
-  const candidatos = [];
-  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) candidatos.push(process.env.FFMPEG_PATH);
-  candidatos.push('ffmpeg');
-  for (const c of candidatos) {
-    try { if (spawnSync(c, ['-version'], { windowsHide: true, timeout: 5000, stdio: 'ignore' }).status === 0) return c; } catch { /* próximo */ }
-  }
-  return null;
+  if (String(process.env.YUI_TESTE_FFMPEG_REAL ?? '').trim() !== '1') return null;
+  const caminho = String(process.env.FFMPEG_PATH ?? '').trim();
+  return caminho && fs.existsSync(caminho) ? caminho : null;
 }
 const pico = (pcm) => { let p = 0; for (let i = 0; i + 1 < pcm.length; i += 2) p = Math.max(p, Math.abs(pcm.readInt16LE(i))); return p; };
 
 await test('FFmpeg de verdade (opcional): os dois perfis mantêm o tamanho, mudam o áudio e baixam o pico', async () => {
   const ffmpeg = acharFfmpeg();
-  if (!ffmpeg) { console.log('      pulado: sem FFMPEG_PATH nem ffmpeg no PATH'); return; }
+  if (!ffmpeg) { console.log('      pulado: só roda com YUI_TESTE_FFMPEG_REAL=1 e FFMPEG_PATH de um arquivo que existe'); return; }
   const taxa = 24000;
   const n = taxa; // 1 s
   const pcm = Buffer.alloc(n * 2);

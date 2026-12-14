@@ -220,7 +220,7 @@ npm run test:tts-output   # TTS: saída de áudio na call, fila, interrupção e
 npm run test:tts-pipeline # TTS: ponta a ponta com provedor falso [EXTERNO, opt-in: só com YUI_TESTES_EXTERNOS=true; fora da CI]
 npm run test:tts-integration # TTS: ligação ao bot (voz, inicialização, rádio, painel de ferramentas), sem Discord [EXTERNO, opt-in: só com YUI_TESTES_EXTERNOS=true; fora da CI]
 npm run test:tts-ia       # TTS: lado da IA (ferramentas barradas por voz, persona de voz, fila real, chave do STT; leva ~40 s)
-npm run test:tts-dsp      # TTS: acabamento da voz (YUI_VOZ_DSP): perfis, fallbacks com FFmpeg falso, a call, o Yui Desktop e o script de amostras (offline; o teste com FFmpeg de verdade só roda se ele existir)
+npm run test:tts-dsp      # TTS: acabamento da voz (YUI_VOZ_DSP): perfis, fallbacks com FFmpeg falso, a call, o Yui Desktop e o script de amostras (offline; o teste com FFmpeg de verdade só roda a pedido, com YUI_TESTE_FFMPEG_REAL=1 e FFMPEG_PATH)
 npm run test:tts-e2e      # TTS ponta a ponta com a voz real do Windows e o receptor de voz real do Discord (rápido: ~2 min; -- --full: ~15 min) [EXTERNO, opt-in: só com YUI_TESTES_EXTERNOS=true; fora da CI]
 npm run test:tts          # TTS: as 3 suítes normais (motor, saída e lado da IA) em sequência; as 4 de TTS que abrem programas locais e o e2e estão em test:externos:tts
 npm run test:pendencias   # integração das correções de outubro: /baixar_video, plano B do Deezer na música, rádio, deemix, auditoria dos testes
