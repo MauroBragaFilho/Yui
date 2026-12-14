@@ -202,7 +202,7 @@ await test('corpo inválido: 400 entrada-invalida (título faltando, grande, tip
   assert.equal((await chamar('POST', COMENTARIO, { body: { titulo: 'T'.repeat(200), tipo: 'video' } })).status, 200);
 });
 
-await test('200 { texto }: a IA falsa devolve texto curto; a chamada é só texto (sem ferramentas), saída curta (~120 tokens), persona da Yui e o prompt do comentário com o título cercado', async () => {
+await test('200 { texto }: a IA falsa devolve texto curto; a chamada é só texto (sem ferramentas), teto de saída com folga para o raciocínio (SAIDA_DO_COMENTARIO_TOKENS = 1024; com 120 os modelos que pensam voltavam vazios, 13/12), persona da Yui e o prompt do comentário com o título cercado', async () => {
   limparEstado();
   const modelo = modeloFalso('Clássico demais! Você é do time que canta o solo de ópera ou do que só espera a guitarra entrar? 🎸');
   usar({ modeloAgente: modelo });
@@ -212,7 +212,7 @@ await test('200 { texto }: a IA falsa devolve texto curto; a chamada é só text
   assert.match(r.json.texto, /^Clássico demais!/);
   assert.ok(r.json.texto.length <= 260);
   const c = modelo.chamadas[0];
-  assert.deepEqual(c.tools, []); assert.equal(c.toolChoice, 'none'); assert.equal(c.saidaMax, 120);
+  assert.deepEqual(c.tools, []); assert.equal(c.toolChoice, 'none'); assert.equal(c.saidaMax, M.SAIDA_DO_COMENTARIO_TOKENS); assert.equal(M.SAIDA_DO_COMENTARIO_TOKENS, 1024);
   assert.equal(c.messages[0].role, 'system'); assert.equal(c.messages[1].role, 'user');
   assert.match(c.messages[0].content, /Yui/, 'a persona vem primeiro');
   assert.match(c.messages[0].content, /UM comentário espontâneo, natural e curto \(1 ou 2 frases, no máximo cerca de 220 caracteres\)/);
@@ -296,13 +296,16 @@ await test('resposta vazia, só espaços, cortada no meio, com JSON ou tom de fe
     'Essa música sempre me lembra,', 'Que clássico, você já ouviu a versão ao', ];
   for (const texto of casos) {
     limparEstado();
-    const modelo = modeloFalso(texto === 'Que clássico, você já ouviu a versão ao' ? { message: { role: 'assistant', content: texto }, usage: { completion_tokens: 120 } } : texto);
+    const modelo = modeloFalso(texto === 'Que clássico, você já ouviu a versão ao' ? { message: { role: 'assistant', content: texto }, usage: { completion_tokens: M.SAIDA_DO_COMENTARIO_TOKENS } } : texto);
     usar({ modeloAgente: modelo });
     const r = await chamar('POST', COMENTARIO, { body: CORPO });
     assert.equal(r.status, 204, JSON.stringify(texto)); assert.equal(r.texto, '');
   }
   limparEstado();
   usar({ modeloAgente: modeloFalso({ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Read', arguments: '{}' } }] }, usage: null }) });
+  // 13/12: o raciocínio conta nos tokens; uma fala inteira de um modelo que pensou (300 tokens) não é "cortada" (com o teto antigo de 120, era descartada)
+  assert.equal(M.limparComentario('Que clássico, essa versão ao vivo é demais', { completionTokens: 300 }), 'Que clássico, essa versão ao vivo é demais');
+  assert.equal(M.limparComentario('Que clássico, essa versão ao vivo é demais', { completionTokens: M.SAIDA_DO_COMENTARIO_TOKENS - 1 }), null);
   assert.equal((await chamar('POST', COMENTARIO, { body: CORPO })).status, 204, 'tool_calls sem texto');
   limparEstado();
   usar({ modeloAgente: modeloFalso(`Primeira frase boa. Segunda frase também. ${'blá '.repeat(120)}`) });
