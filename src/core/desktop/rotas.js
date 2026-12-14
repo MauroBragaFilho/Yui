@@ -8,6 +8,7 @@
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
 //   GET/PUT/DELETE /v1/desktop/lab/github        (o GitHub só de leitura do laboratório: GET { configurado, repositorios, mapa }, PUT { token?, repositorios, mapa? }; o token nunca volta)
 //   GET  /v1/desktop/lab/propostas                GET /v1/desktop/lab/propostas/<id> (com o diff, a origem e o hash)   POST /v1/desktop/lab/propostas/<id>/descartar   POST .../<id>/aplicada { ramo, hash }   (laboratório da Yui: src/core/laboratorio/)
+//   GET  /v1/desktop/estado                       (o estado ao vivo do cérebro por SSE: enum fechado + rótulo fixo; chave YUI_DESKTOP_ESTADO_VIVO, nasce off; src/core/desktop/estadoVivo.js; só pelo Tailscale)
 //   GET  /v1/desktop/conversas?limite=&arquivadas=1&q=   GET/PUT/DELETE /v1/desktop/conversas/<id>   (PUT: renomear, fixar, arquivar, projeto; as conversas por conversa e a compactação: src/core/desktop/conversas.js)
 //
 // Regras que valem para TODAS (e que os testes de tests/test-desktop-rotas.js seguram):
@@ -56,6 +57,7 @@ import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDo
 import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
+import { comEstado, estadoVivoLigado, estadoVivoDoProcesso, fluxoDeEstadoDoProcesso } from './estadoVivo.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta } from './ferramentasServidor.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
 import {
@@ -95,7 +97,7 @@ const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo:
 // "escreve a letra de X num arquivo / na área de trabalho": tarefa das ferramentas do modo agente, não a letra no chat (a fala já sem acento e minúscula)
 const LETRA_COM_ARQUIVO = /\b(?:arquivos?|pastas?|documentos?|planilhas?|txt|docx?|pdf|bloco de notas|area de trabalho)\b/;
 
-const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab)(\/|$)/;
+const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab|estado)(\/|$)/;
 /** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
 export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
 
@@ -225,6 +227,9 @@ function carregarDeps(deps = {}) {
     limiteDeFala: deps.limiteDeFala ?? limiteDeFalaPadrao,
     limiteDePrograma: deps.limiteDePrograma ?? limiteDeProgramaPadrao, // (chave, agoraMs, max) => true quando passou (origem programa: 30 por 10 min por aparelho)
     persona: deps.persona ?? undefined,
+    // o estado ao vivo (YUI_DESKTOP_ESTADO_VIVO): o rastreador do processo e o servidor do fluxo SSE (um só por processo: o limite de fluxos é do processo); os testes passam os próprios
+    estado: deps.estado ?? estadoVivoDoProcesso(),
+    fluxoDeEstado: deps.fluxoDeEstado ?? fluxoDeEstadoDoProcesso(),
     ponte: deps.ponte ?? ponteDeConversa, // a ponte de conversa DM <-> Desktop (YUI_PONTE_DE_CONVERSA; só RAM)
     cache: deps.cache ?? cacheDasLeituras,
     // modo agente: as ferramentas da PRÓPRIA Yui no servidor (yui_*), oferecidas junto das do app. `servidor: null` desliga; sem a chave, vale o padrão (ligadas), exceto com
@@ -233,7 +238,7 @@ function carregarDeps(deps = {}) {
       env,
       deps: {
         lembretes: deps.lembretes ?? null, memoria: deps.memoria ?? memoriaPadrao, memoriaLigada: deps.memoriaLigada ?? isMemoryEnabled, agora: deps.agora ?? (() => new Date()),
-        imagens: deps.imagens ?? undefined, aprovacoes: () => servicoDeAprovacoes({ aprovacoes: deps.aprovacoes ?? null }),
+        imagens: deps.imagens ?? undefined, aprovacoes: () => servicoDeAprovacoes({ aprovacoes: deps.aprovacoes ?? null }), estado: deps.estado ?? undefined,
       },
     }) : null,
     memoriaDoTurno: deps.memoriaDoTurno ?? memoriaDoTurnoPadrao,
@@ -603,7 +608,7 @@ function observarFala(ctx, d, { fala, agente }) {
 async function conversar(ctx, req, res, d) {
   const observacao = { obs: null };
   try {
-    return await conversarNoTurno(ctx, req, res, d, observacao);
+    return await comEstado(d.estado, 'thinking', 'thinking', () => conversarNoTurno(ctx, req, res, d, observacao)); // o turno inteiro: pensando (a ferramenta e a aprovação mostram o seu próprio estado por cima)
   } finally {
     try { observacao.obs?.fechar(); } catch { /* observar nunca derruba o chat */ }
   }
@@ -1040,7 +1045,7 @@ async function transcricaoDeAudio(ctx, req, res, d) {
   }
   const buffer = Buffer.from(b64, 'base64');
   if (!buffer.length) throw invalida('"audio" está vazio.');
-  const r = await comPrazo(Promise.resolve().then(() => d.transcrever(buffer, { formato })), d.prazoDoChatMs, { ok: false, reason: 'falhou' });
+  const r = await comEstado(d.estado, 'listening', 'listening', () => comPrazo(Promise.resolve().then(() => d.transcrever(buffer, { formato })), d.prazoDoChatMs, { ok: false, reason: 'falhou' }));
   if (r?.ok && typeof r.texto === 'string' && r.texto.trim()) {
     const texto = r.texto.trim();
     auditar('desktop.audio', ctx, { ...base, bytes: buffer.length, chars: texto.length, provedor: String(r.provedor ?? 'desconhecido').slice(0, 60), resultado: 'ok' });
@@ -1083,7 +1088,7 @@ async function falaDoApp(ctx, req, res, d) {
     auditar('desktop.fala', ctx, { chars: texto.length, resultado: 'entrada-invalida' });
     throw entradaInvalida(`"texto" precisa ter de 1 a ${MAX_TEXTO_DA_FALA} caracteres.`);
   }
-  const r = await comPrazo(Promise.resolve().then(() => d.falar(texto)), d.prazoDoChatMs, { ok: false, reason: 'falhou' });
+  const r = await comEstado(d.estado, 'speaking', 'speaking', () => comPrazo(Promise.resolve().then(() => d.falar(texto)), d.prazoDoChatMs, { ok: false, reason: 'falhou' }));
   if (r?.ok && Buffer.isBuffer(r.wav) && r.wav.length) {
     auditar('desktop.fala', ctx, { chars: texto.length, bytes: r.wav.length, segundos: r.segundos ?? null, provedor: String(r.provedor ?? 'desconhecido').slice(0, 60), resultado: 'ok' });
     return enviarJson(res, 200, { audio: r.wav.toString('base64'), formato: 'wav', segundos: r.segundos ?? null, provedor: String(r.provedor ?? 'desconhecido') });
@@ -1095,6 +1100,24 @@ async function falaDoApp(ctx, req, res, d) {
   }
   auditar('desktop.fala', ctx, { chars: texto.length, resultado: 'indisponivel', motivo });
   return enviarErro(res, 503, 'fala-indisponivel', 'A voz não está disponível agora.');
+}
+
+// ───────────────────────── estado ao vivo ─────────────────────────
+
+/**
+ * GET /v1/desktop/estado: o fluxo SSE do que o cérebro está fazendo (src/core/desktop/estadoVivo.js). Só com YUI_DESKTOP_ESTADO_VIVO=ativo (lida a cada pedido; outro valor = desligada):
+ * senão 404 `estado-vivo-desligado`. Primeiro `event: estado` com o estado de agora, depois um a cada mudança e `event: ping` a cada 15 s; no máximo 4 fluxos (o 5º leva 429
+ * `muitos-fluxos`); cada fluxo se fecha sozinho em 30 min (`event: fim`) e, com a chave desligada, na batida seguinte. Só { estado, detalhe, desde, seq } sai: nunca conteúdo.
+ */
+function estadoAoVivo(ctx, req, res, d) {
+  if (!estadoVivoLigado(d.env)) return enviarErro(res, 404, 'estado-vivo-desligado', 'O estado ao vivo está desligado neste servidor.');
+  const r = d.fluxoDeEstado.abrir(req, res, { ligado: () => estadoVivoLigado(d.env) });
+  if (!r.ok) {
+    auditar('desktop.estado', ctx, { resultado: 'muitos-fluxos' });
+    return enviarErro(res, 429, 'muitos-fluxos', 'Já há fluxos de estado demais abertos. Feche um e tente de novo.');
+  }
+  auditar('desktop.estado', ctx, { resultado: 'aberto' });
+  return undefined;
 }
 
 // ───────────────────────── resumo ─────────────────────────
@@ -1483,6 +1506,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       enviarJson(res, 200, { object: 'list', data: [{ id: MODELO_DESKTOP, object: 'model', owned_by: 'yui' }, { id: MODELO_SUBAGENTE, object: 'model', owned_by: 'yui' }] });
     } else if (route === 'POST /v1/desktop/chat/completions') {
       await conversar(ctx, req, res, d);
+    } else if (route === 'GET /v1/desktop/estado') {
+      estadoAoVivo(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/resumo') {
       await resumo(ctx, res, d);
     } else if (route === 'POST /v1/desktop/midia/comentario') {
