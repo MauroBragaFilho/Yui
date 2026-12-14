@@ -712,6 +712,7 @@ await test('subagente e NVIDIA: YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo libera SÓ a 
   const A = await import('../src/core/desktop/agente.js');
   for (const v of [undefined, '', 'desligado', 'true', '1', 'sim']) assert.deepEqual(A.provedoresLiberadosDoSubagente(v === undefined ? {} : { YUI_DESKTOP_SUBAGENTE_NVIDIA: v }), [], `"${v}" não liga`);
   assert.deepEqual(A.provedoresLiberadosDoSubagente({ YUI_DESKTOP_SUBAGENTE_NVIDIA: ' Ativo ' }), ['nvidia']);
+  assert.ok(A.REGRA_DE_DELEGAR.includes('No pedido, mande só o que o código precisa: nada da memória, das conversas nem de dado pessoal do dono.'), 'a Yui não põe dado pessoal no pedido ao programador');
   const pedidos = [];
   const gateway = { hasTargets: () => true, chat: async (req, opts) => { pedidos.push(opts); return { choices: [{ message: { role: 'assistant', content: 'oi' } }], x_gateway: { provider: 'nvidia' } }; } };
   const base = { messages: [{ role: 'user', content: 'x' }], tools: A.validarFerramentas(FERR).tools, ctx: CTX, env: { YUI_DESKTOP_AGENTE_MODELO: 'nvidia/nvidia/m' }, gateway };

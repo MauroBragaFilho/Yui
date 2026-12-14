@@ -36,7 +36,7 @@ import { transcreverAudio, audioSettings, FORMATOS_DE_ENTRADA } from '../audio/t
 import { falarTexto } from '../audio/falarTexto.js';
 import { imagensDaUltimaFala, temParteDeImagem, criarCacheDaVisao, resolverVisao, SEM_TEXTO } from './imagensDoChat.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
-import { somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
+import { ocultarSegredos, somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
 import { gravadorEmArquivo, hashCurto } from '../orquestracao/fachada.js';
 import { aoEsquecerTudo } from './gancho.js';
 import { ponte as ponteDeConversa, ponteLigada } from '../ponteDeConversa.js';
@@ -808,11 +808,20 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const guardados = continuacao && !subagente ? d.memoriaDoTurno.ler(chaveDoCache) : [];
   if (!continuacao && !subagente) d.memoriaDoTurno.apagar(chaveDoCache);
   const servidorNoPrompt = toolsServidor.length ? { nomes: toolsServidor.map((t) => t.function.name), agoraTexto: agoraNoFuso(d) } : null;
+  // subagente: o texto do pedido (escrito pela Yui principal, que tem a memória do dono) e o histórico dele também passam pelo filtro de segredos antes da IA,
+  // como os resultados de ferramenta; a contagem entra no mesmo registro. A fala do dono à Yui (o "yui") continua sem filtro (decisão de 30/11).
+  const ocultosDoPedido = [];
+  const semSegredo = (t) => {
+    if (!subagente || typeof t !== 'string') return t;
+    const o = ocultarSegredos(t);
+    if (o.ocultos.length) ocultosDoPedido.push(...o.ocultos);
+    return o.texto;
+  };
   const mensagens = [
     { role: 'system', content: subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
     // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
-    ...(conversaId ? d.conversas.mensagensParaOPrompt(conversa) : historico.map((m) => ({ role: m.role, content: m.content }))),
-    { role: 'user', content: fala },
+    ...(conversaId ? d.conversas.mensagensParaOPrompt(conversa) : historico.map((m) => ({ role: m.role, content: semSegredo(m.content) }))),
+    { role: 'user', content: semSegredo(fala) },
     ...guardados,
     ...cauda,
   ];
@@ -882,7 +891,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     base.limiteDeVoltas = true; // só o fato e a contagem de voltas (já em yuiVoltas); nunca argumentos
     try { logger.warn(`[Desktop] agente: limite de ${laco.voltas} voltas de ferramentas da Yui atingido (ferramentas: ${[...new Set(laco.execucoes.map((e) => e.nome))].slice(0, 16).join(', ') || '-'})`); } catch { /* o log nunca muda o fluxo */ }
   }
-  registrarSegredosOcultos(ctx, d, { ocultos: somarOcultos(cauda.ocultos, laco.ocultos), sessao: conversaId ?? sessao });
+  registrarSegredosOcultos(ctx, d, { ocultos: somarOcultos(cauda.ocultos, laco.ocultos, ocultosDoPedido), sessao: conversaId ?? sessao });
   // auditoria SEM conteúdo e sem argumentos: só o nome e a decisão de cada yui_* executada (ou recusada) neste pedido
   for (const e of laco.execucoes) auditar('desktop.ferramenta_servidor', ctx, { ferramenta: e.nome, decisao: e.decisao, executou: e.executou, ms: e.ms });
   if (toolsServidor.length) Object.assign(base, { servidor: toolsServidor.length, yuiVoltas: laco.voltas, ...(laco.execucoes.length ? { yui: laco.execucoes.map((e) => e.nome).slice(0, 16), yuiDecisoes: laco.execucoes.map((e) => e.decisao).slice(0, 16) } : {}) });

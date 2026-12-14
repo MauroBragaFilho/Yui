@@ -208,7 +208,7 @@ export const REGRAS_DO_AGENTE = [
 ].join('\n');
 
 /** A regra de delegar programação ao subagente (ferramenta Task do app, modelo "yui-programador"). Só entra no prompt quando a Task está entre as ferramentas do app. */
-export const REGRA_DE_DELEGAR = '- Para implementar algo com vários arquivos, arquivos grandes ou muitas etapas, planeje e delegue ao subagente "programador" (ferramenta Task) com um pedido completo: objetivo, arquivos envolvidos, o que mudar, como testar e o que NÃO mexer. Depois confira o resultado lendo os arquivos antes de dizer ao dono que terminou. Ajustes pequenos você mesma faz.';
+export const REGRA_DE_DELEGAR = '- Para implementar algo com vários arquivos, arquivos grandes ou muitas etapas, planeje e delegue ao subagente "programador" (ferramenta Task) com um pedido completo: objetivo, arquivos envolvidos, o que mudar, como testar e o que NÃO mexer. No pedido, mande só o que o código precisa: nada da memória, das conversas nem de dado pessoal do dono. Depois confira o resultado lendo os arquivos antes de dizer ao dono que terminou. Ajustes pequenos você mesma faz.';
 /** O nome da ferramenta de subagente do app (PI-Desktop). */
 export const FERRAMENTA_DE_SUBAGENTE = 'Task';
 const temTask = (nomesApp) => Boolean(nomesApp) && typeof nomesApp[Symbol.iterator] === 'function' && [...nomesApp].some((n) => String(n).toLowerCase() === FERRAMENTA_DE_SUBAGENTE.toLowerCase());

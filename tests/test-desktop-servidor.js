@@ -985,6 +985,43 @@ await test('yui-programador: YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo libera a NVIDIA 
   assert.equal(m3.chamadas[0].liberarSemPrivado, undefined, 'o "yui" (persona e memória) nunca usa a NVIDIA');
 });
 
+await test('yui-programador com a NVIDIA ligada: a liberação vai em TODAS as chamadas do turno (cutucada e nova tentativa) e na continuação com o resultado das ferramentas', async () => {
+  const env = { ...process.env, YUI_DESKTOP_SUBAGENTE_NVIDIA: 'ativo' };
+  const c = modeloFalso((a, n) => (n === 1 ? texto('Agora vou atualizar o a.js.') : comChamadas(chamada('Read', { path: 'a.js' }))));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: c, servidor: null, env, ...duplesProibidos() });
+  await chat(PEDIDO_PROG());
+  assert.equal(c.chamadas.length, 2, 'cutucada: duas chamadas');
+  const j = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('Read', '{quebrado')) : comChamadas(chamada('Read', { path: 'b.js' }))));
+  const viaModelo = async (a) => ({ ...(await j(a)), modelo: 'modelo-1' });
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: viaModelo, servidor: null, env, ...duplesProibidos() });
+  await chat(PEDIDO_PROG());
+  assert.equal(j.chamadas.length, 2, 'nova tentativa: duas chamadas'); assert.equal(j.chamadas[1].evitar, 'modelo-1');
+  const k = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: k, servidor: null, env, registrarSegredos: () => {}, ...duplesProibidos() });
+  await chat({ ...PEDIDO_PROG(), messages: [...PEDIDO_PROG().messages, comChamadas(chamada('Read', { path: 'a.js' }, 'call_r1')), { role: 'tool', tool_call_id: 'call_r1', content: 'conteudo do a.js' }] });
+  assert.equal(k.chamadas.length, 1);
+  for (const ch of [...c.chamadas, ...j.chamadas, ...k.chamadas]) assert.deepEqual(ch.liberarSemPrivado, ['nvidia']);
+});
+
+await test('yui-programador: o texto do pedido e o histórico dele passam pelo filtro de segredos (contados no registro); a fala do dono à Yui continua sem filtro', async () => {
+  const SEGREDO = `ghp_${'b'.repeat(36)}`;
+  const linhas = [];
+  const m = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, registrarSegredos: (l) => linhas.push(l), ...duplesProibidos() });
+  const pedido = PEDIDO_PROG();
+  pedido.messages = [pedido.messages[0], U(`pedido antigo com ${SEGREDO}`), pedido.messages[2], U(`use o token ${SEGREDO} no teste`)];
+  const r = await chat(pedido);
+  assert.equal(r.status, 200, r.texto);
+  const visto = JSON.stringify(m.chamadas[0].messages);
+  assert.ok(!visto.includes(SEGREDO), 'nada do segredo vai à IA');
+  assert.equal(visto.split('[segredo oculto: github]').length - 1, 2, 'o pedido e o histórico');
+  assert.equal(linhas.length, 1); assert.equal(linhas[0].total, 2); assert.deepEqual(linhas[0].tipos, { github: 2 });
+  const y = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: y, servidor: null, registrarSegredos: () => {} });
+  await chat({ model: 'yui', messages: [U(`guarda ${SEGREDO}`)], tools: FERR });
+  assert.ok(JSON.stringify(y.chamadas[0].messages).includes(SEGREDO), 'o "yui" segue a decisão de 30/11: a fala do dono não passa pelo filtro');
+});
+
 await test('yui-programador: sem tools (ausente ou vazio), na origem "programa" ou em tarefa = 400 com mensagem clara', async () => {
   usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso(() => texto('ok')), servidor: null, ...duplesProibidos() });
   for (const extra of [{ tools: undefined }, { tools: [] }]) {
