@@ -70,6 +70,8 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_PONTE_DE_CONVERSA',
     // porta da rede de casa (12/12/2026): YUI_REDE_DE_CASA é lida a cada 15 s pelo vigia de src/core/api/redeDeCasa.js (cérebro, onde a API roda); conferida em tests/test-rede-de-casa.js
     'YUI_REDE_DE_CASA',
+    // estado ao vivo no Yui Desktop (13/12/2026): YUI_DESKTOP_ESTADO_VIVO é lida a cada pedido de GET /v1/desktop/estado, a cada batida do fluxo e a cada atividade rastreada (só o cérebro); conferida em tests/test-desktop-estado-vivo.js
+    'YUI_DESKTOP_ESTADO_VIVO',
     // acabamento da voz (13/12/2026): YUI_VOZ_DSP é lida a cada fala (bot, no pcmFor de src/services/tts/index.js, e núcleo, em core/audio/falarTexto.js); conferida em tests/test-tts-dsp.js
     'YUI_VOZ_DSP',
     'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_VOZ_REENTRAR', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',

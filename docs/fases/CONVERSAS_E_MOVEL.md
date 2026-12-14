@@ -114,6 +114,16 @@ Regras:
 - **Auditoria** (`desktop.conversa`): `alterar` com o id e os NOMES dos campos que mudaram; `buscar` com a quantidade de resultados e o TAMANHO da busca. Nunca o título, a pasta nem o texto buscado.
 - **Fora desta lista:** a DM do Discord não faz parte dela (decisão de 13/12). As telas do Desktop e do Android que usam isso vêm depois; esta etapa é só o servidor.
 
+### 2.7 Estado ao vivo: o que o cérebro está fazendo (13/12/2026)
+
+`GET /v1/desktop/estado`, só do dono pelo aparelho, só com `YUI_DESKTOP_ESTADO_VIVO=ativo` (padrão `off`; lida a cada pedido, vale na hora). Desligada, responde `404` com o código `estado-vivo-desligado`. É um fluxo SSE (`text/event-stream`) para o indicador leve do Yui Desktop. A rota fica fora da lista pública do Funnel de propósito (a conexão dura até 30 minutos e a porta pública só atende 8 pedidos ao mesmo tempo, com prazo de 125 s): só pelo Tailscale e pela rede de casa.
+
+- **Eventos.** `event: estado` com `{ "estado", "detalhe", "desde", "seq" }`: o primeiro chega assim que a conexão abre (o estado de agora), os seguintes a cada mudança (rajadas curtas são juntadas em cerca de 150 ms, para não piscar). `event: ping` com `{ "agora": "<ISO>" }` a cada 15 s: o cliente deve tratar uns 45 s sem nenhum evento como conexão perdida e voltar para `idle`. `event: fim` com `{ "motivo": "tempo" | "desligado" }` antes de a Yui fechar (30 minutos de vida; ou a chave desligada, percebido na batida seguinte): o cliente reconecta.
+- **`estado`** é um enum fechado: `idle`, `listening`, `thinking`, `searching`, `tool_running`, `waiting_dm`, `speaking`. Com várias atividades juntas, vence: `waiting_dm` > `tool_running` > `searching` > `speaking` > `listening` > `thinking` > `idle`.
+- **`detalhe`** é `null` ou uma frase curta FIXA escolhida pelo servidor numa tabela (`DETALHES` em `src/core/desktop/estadoVivo.js`, até 40 caracteres), como "Lendo a agenda" ou "Aguardando aprovação na DM". Nunca texto do modelo, do dono, de arquivos, caminhos, URLs, argumentos de ferramenta nem ids; uma ferramenta que a tabela não conhece vira a frase genérica.
+- **De onde vem cada estado (só no processo do cérebro).** `thinking`: o turno do chat do Desktop inteiro. `tool_running` e `searching` (pesquisa na web): a execução de cada ferramenta `yui_*` do servidor. `listening`: `POST /v1/desktop/audio/transcricao`. `speaking`: `POST /v1/desktop/audio/fala`. `waiting_dm`: do pedido de aprovação aberto na DM até ser aprovado, negado, recusado no app, substituído ou vencer (o "Aguardando aprovação na DM" do app). O bot do Discord e a call são outros processos e não aparecem aqui. Cada atividade vence sozinha depois de um tempo (5 min; 15 min na espera da DM), então um fim perdido nunca prende o indicador.
+- **Limites.** No máximo 4 fluxos abertos ao mesmo tempo (o 5º leva `429` com o código `muitos-fluxos`). A auditoria (`desktop.estado`) guarda só o resultado da abertura. A rota entra no guarda de rotas (`desktop.estado`, leitura do dono) como as outras telas.
+
 ## 3. Desktop (fork, ramo `yui`)
 
 - **Pedido de resumo da compactação** (botão e automática do PI) para o provedor da Yui: leva `X-Yui-Tarefa: compactar` e a mesma `prompt_cache_key` da sessão. O resumo que volta é guardado como o checkpoint do PI, como já é hoje.

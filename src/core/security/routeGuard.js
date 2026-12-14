@@ -98,6 +98,8 @@ const ROUTES = [
   ['GET', /^\/v1\/desktop\/conversas(\/[\w-]{1,64})?$/, 'desktop.conversas.listar'],
   ['DELETE', /^\/v1\/desktop\/conversas\/[\w-]{1,64}$/, 'desktop.conversas.apagar'],
   ['PUT', /^\/v1\/desktop\/conversas\/[\w-]{1,64}$/, 'desktop.conversas.alterar'], // renomear, fixar, arquivar, projeto
+  // o estado ao vivo do cérebro (src/core/desktop/estadoVivo.js; SSE): leitura do dono pelo aparelho, só com YUI_DESKTOP_ESTADO_VIVO=ativo; fora da lista pública (conexão longa)
+  ['GET', /^\/v1\/desktop\/estado$/, 'desktop.estado'],
   // laboratório da Yui (src/core/laboratorio/): as propostas, só o dono pelo aparelho; fora da lista pública do Funnel nesta fase
   ['GET', /^\/v1\/desktop\/lab\/propostas(\/[0-9a-f]{12})?$/, 'desktop.lab.propostas.listar'],
   ['POST', /^\/v1\/desktop\/lab\/propostas\/[0-9a-f]{12}\/descartar$/, 'desktop.lab.propostas.descartar'],

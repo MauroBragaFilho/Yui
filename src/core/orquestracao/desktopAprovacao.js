@@ -11,6 +11,7 @@ import { getApprovalManager, LEVELS, STATUS, hashParams } from '../security/appr
 import { ROLES } from '../permissions.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { randomInt } from 'node:crypto';
+import { estadoVivoDoProcesso } from '../desktop/estadoVivo.js';
 
 export const TTL_APROVACAO_DESKTOP_MS = 10 * 60 * 1000;
 export const CANAL_DA_APROVACAO = 'discord_dm';
@@ -55,7 +56,7 @@ export function resumoDaOperacao({ toolId, ferramenta, alvo, motivo = null, quem
 /**
  * @param {object} deps  aprovacoes (approvalManager), avisar(texto) -> Promise (DM do dono), env, agora
  */
-export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env = process.env, agora = () => Date.now(), gerarCodigo = novoCodigo } = {}) {
+export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env = process.env, agora = () => Date.now(), gerarCodigo = novoCodigo, estadoVivo = null } = {}) {
   const am = () => aprovacoes ?? getApprovalManager();
   let aviso = avisar;
   let aguardando = null; // { ticketId, canal, codigo }: a ÚNICA que uma resposta COM o código responde
@@ -64,7 +65,12 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
   const contar = (dados) => { let dele = false; for (const fn of decisoes) { try { if (fn(dados) === true) dele = true; } catch { /* um gancho com defeito nunca muda a decisão */ } } return dele; };
   const respostas = new Set(); // ganchos que também respondem na DM do dono (core/desktop/aparelhos.js: "sim 123456" do pareamento e "meus aparelhos do desktop")
 
-  const recusar = (id, motivo = null) => { try { am().decide(id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: motivo }); } catch { /* já decidida ou expirada */ } };
+  // o estado ao vivo (YUI_DESKTOP_ESTADO_VIVO): `waiting_dm` do pedido aberto até ele ser decidido (aprovado, negado, recusado no app, substituído) ou vencer; sem a chave ligada não rastreia nada
+  const aguardandoNaDm = new Map(); // id da autorização -> encerrar()
+  const marcarEspera = (id, ttlMs) => { try { aguardandoNaDm.get(id)?.(); aguardandoNaDm.set(id, (estadoVivo ?? estadoVivoDoProcesso()).iniciar('waiting_dm', { detalheChave: 'waiting_dm', ttlMs })); if (aguardandoNaDm.size > 50) { const [k, f] = aguardandoNaDm.entries().next().value; aguardandoNaDm.delete(k); f(); } } catch { /* o indicador nunca muda a aprovação */ } };
+  const fimDaEspera = (id) => { try { const f = aguardandoNaDm.get(id); aguardandoNaDm.delete(id); f?.(); } catch { /* */ } };
+
+  const recusar = (id, motivo = null) => { fimDaEspera(id); try { am().decide(id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: motivo }); } catch { /* já decidida ou expirada */ } };
 
   /** Abre a autorização vinculada e avisa o dono. Uma nova substitui (e recusa) a anterior ainda pendente. */
   function abrir({ ctx, toolId, riskClass, toolVersion, ferramenta, parametros, cwd, sessao, alvo, motivo = null, quem = 'Desktop' }) {
@@ -82,6 +88,7 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     let codigo = String(gerarCodigo()).toUpperCase();
     for (let i = 0; i < 5 && (trocados.includes(codigo) || codigo === aguardando?.codigo); i += 1) codigo = String(gerarCodigo()).toUpperCase();
     aguardando = { ticketId: t.id, canal: CANAL_DA_APROVACAO, codigo };
+    marcarEspera(t.id, ttlDaAprovacao(env));
     const texto = `${summary} — aprovar? Responda "sim ${codigo}" ou "não ${codigo}" (vale ${Math.round(ttlDaAprovacao(env) / 60000)} min, uma vez só; sem o código não vale).`;
     let avisado = false;
     if (typeof aviso === 'function') {
@@ -139,6 +146,7 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     const { ticketId } = aguardando;
     aguardando = null;
     const e = estado(ticketId);
+    fimDaEspera(ticketId);
     if (!e || e.estado !== 'pendente') return { handled: true, decisao: 'negada', text: `O pedido ${codigo} já não vale (expirou ou foi decidido). Nada foi aprovado.` };
     if (RE_APROVA.test(palavra)) {
       try {

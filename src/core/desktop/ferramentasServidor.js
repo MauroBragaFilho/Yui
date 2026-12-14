@@ -31,6 +31,7 @@ import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } fr
 import { ocultarSegredos, somarOcultos } from './segredos.js';
 import { definicoesDoLaboratorio, AVISO_LAB_SEM_FERRAMENTAS_DO_PC } from '../laboratorio/ferramentas.js';
 import { definicoesDoGithub } from '../laboratorio/github.js';
+import { comEstado, estadoVivoDoProcesso, tipoDaFerramenta } from './estadoVivo.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
 export const MAX_VOLTAS_DO_SERVIDOR = 20;
@@ -398,7 +399,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     return { decisao: 'deny', motivo: g.verdict?.reason ?? 'a política de segurança da Yui não permite isso aqui' };
   }
 
-  return {
+  const api = {
     nomes: () => [...porNome.keys()],
     /** A ferramenta muda alguma coisa (cria, altera, apaga)? Só leitura ou desconhecida = false. */
     escreve: (nome) => porNome.get(nome)?.escreve === true,
@@ -424,7 +425,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
      * `aprovacao` (só em 'confirm'): { id, codigo } do pedido aberto na DM.
      * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean, repetivel?: boolean, aprovacao?: { id: string, codigo: string } }>}
      */
-    async executar({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined }) {
+    async executarSemEstado({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined }) {
       // toda yui_lab_* que NÃO deu certo (negada, erro, argumentos, indisponível, aguardando) leva a instrução: não procurar o projeto com as ferramentas do computador
       const ehLab = String(nome ?? '').startsWith('yui_lab_');
       const out = (conteudo, decisao, executou = false, extra = {}) => ({ ...extra, conteudo: cortarEmBytes(ehLab && decisao !== 'allow' ? `${conteudo} ${AVISO_LAB_SEM_FERRAMENTAS_DO_PC}` : conteudo, MAX_RESULTADO_BYTES), decisao, executou });
@@ -475,6 +476,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       }
     },
   };
+  // o estado ao vivo (YUI_DESKTOP_ESTADO_VIVO): a execução marca tool_running (ou searching, na pesquisa na web) com a frase FIXA da ferramenta; o nome só serve de chave da tabela
+  api.executar = (p) => comEstado(deps.estado ?? estadoVivoDoProcesso(), tipoDaFerramenta(p?.nome), p?.nome, () => api.executarSemEstado(p));
+  return api;
 }
 
 // ───────────────────────── a memória do turno (pares chamada/resultado das yui_*) ─────────────────────────

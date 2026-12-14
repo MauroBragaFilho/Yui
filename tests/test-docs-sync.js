@@ -92,6 +92,8 @@ const NEW_VARS = [
   // o Yui Desktop pela rede de casa antes do Tailscale (11/12; desligado por padrão)
   ['YUI_REDE_DE_CASA', 'off'],
   ['YUI_REDE_DE_CASA_PORTA', '3943'],
+  // o estado ao vivo no Yui Desktop (13/12; desligado por padrão)
+  ['YUI_DESKTOP_ESTADO_VIVO', 'off'],
   // Fase 2 da Yui (memória unificada, 11/12): a correção pelo chat; só vale com YUI_MEMORIA_V2=ativo
   ['YUI_APRENDIZADO', 'off'],
 ];
