@@ -257,6 +257,16 @@ await test('[D] testar-isolamento-worker.ps1: confere as pastas negadas e as por
   assert.match(iso, /sem HTTP 2xx/); assert.match(iso, /-Portas "\{10\}"/);
   assert.match(iso, /if \(-not \$Executar\)[\s\S]*?exit 0/, 'sem -Executar só imprime');
 });
+await test('[D] testar-isolamento-worker.ps1: confere o disco dos projetos do dono (D:), sem ler conteúdo', () => {
+  // 14/12/2026: a raiz do D: dava "Modificar" a Usuários autenticados e a YuiLab lia o disco; o teste passou a provar que não lê mais
+  assert.match(iso, /\[string\]\$Projetos = 'D:\\Projetos'/); assert.match(iso, /\[string\[\]\]\$OutrasPastas = @\('D:\\YuiBackup'\)/);
+  for (const t of ["('listar a raiz '", "('listar ' + $Projetos)", "('escrever em ' + $Projetos)", "'ler um arquivo de projeto (o primeiro .env, se houver)'", "(('listar ' + $pasta)"]) assert.ok(iso.includes(t), t);
+  assert.match(iso, /-Projetos "\{11\}" -RaizDoDisco "\{12\}" -ArquivoDoProjeto "\{13\}" -Outras "\{14\}"/);
+  assert.match(iso, /\$unidade -ne \$env:SystemDrive/, 'a raiz do disco do sistema fica fora (Usuários leem o C:)');
+  assert.match(iso, /\.GetNewClosure\(\)/, 'cada pasta extra é tentada com o próprio caminho');
+  assert.ok(!/Get-Content[^\n]*\$ArquivoDoProjeto|Write-Host[^\n]*\$b\b/.test(iso), 'nunca imprime o conteúdo do arquivo de projeto');
+  assert.match(iso, /\$Estado, \$Projetos\)\) \{/, 'a limpeza do arquivo de teste inclui a pasta dos projetos');
+});
 await test('[D] o fechamento de arquivos do worker continua o mesmo (a lista copiada pelo ativar-worker.ps1 não mudou)', () => {
   const bloco = ativar.match(/\$ARQUIVOS_DO_WORKER\s*=\s*@\(([\s\S]*?)\)/);
   assert.equal([...bloco[1].matchAll(/'([^']+)'/g)].length, 10);

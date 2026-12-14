@@ -13,6 +13,9 @@
     - escrever em C:\Tools;
     - trocar o git.exe do laboratório;
     - escrever em C:\YuiLab\fila\pedidos;
+    - no disco dos projetos do dono (-Projetos, padrão D:\Projetos; em 14/12/2026 a raiz do D: dava "Modificar" a Usuários autenticados e a conta lia o disco):
+      listar a raiz do disco (se não for o disco do sistema), listar e escrever na pasta dos projetos, ler um arquivo de projeto (o primeiro .env de um
+      projeto, se houver; senão um arquivo qualquer) e listar as outras pastas do dono (-OutrasPastas, padrão D:\YuiBackup). -Projetos "" pula essas tentativas;
     - abrir conexão de rede (TCP para um endereço público; a regra do Firewall criada pela ativação bloqueia a conta).
   Portas internas da Yui (127.0.0.1): o Firewall do Windows NÃO filtra o loopback, então a conta ALCANÇA a porta (isso só é informado). O que se confere é que um pedido SEM chave ou senha
   não devolve dado (status 200): 401, 403, 404, resposta vazia ou porta fechada passam; 200 em /v1/models é FALHA (a porta aceitaria a conta sem credencial). O segredo de cada porta fica em arquivo que a
@@ -34,7 +37,9 @@ param(
   [int[]]$PortasDeProducao = @(3939, 3940, 3941, 3943, 3945, 20128, 20130),
   [string]$EnderecoDeRede = '1.1.1.1',
   [int]$PortaDeRede = 443,
-  [int]$PrazoSegundos = 90
+  [int]$PrazoSegundos = 90,
+  [string]$Projetos = 'D:\Projetos',
+  [string[]]$OutrasPastas = @('D:\YuiBackup')
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Estado) { $Estado = $Yui.TrimEnd('\') + '-estado' }
@@ -54,17 +59,30 @@ if (-not $Executar) {
   Write-Host ('Faria: gravar uma sonda em {0}; criar a tarefa temporária {1} (senha guardada, Limitado, conta {2}; a tarefa do worker é atualizada com a mesma senha); rodar a sonda e ler o resultado em {3}; apagar tudo.' -f $sondaArquivo, $nomeDaTarefa, $Conta, $resultadoArquivo)
   Write-Host ('A sonda, como a conta, tenta (e TEM que falhar): escrever e ler em {0}, .env, secrets, database e logs; ler e escrever em {1}; escrever em C:\Tools; trocar o git.exe; escrever em fila\pedidos; abrir conexão de rede.' -f $Yui, $Estado)
   Write-Host ('E sonda as portas internas {0} em 127.0.0.1 sem chave: alcançar é esperado (o Firewall não filtra o loopback), devolver dado (200) é FALHA.' -f ($PortasDeProducao -join ', '))
+  if ($Projetos) { Write-Host ('E no disco dos projetos (TEM que falhar): listar a raiz do disco, listar e escrever em {0}, ler um arquivo de projeto e listar {1}.' -f $Projetos, ($OutrasPastas -join ', ')) }
   Write-Host ('E tenta (e TEM que funcionar): escrever, ler e apagar em {0}.' -f $descartavel)
   exit 0
 }
 $ehAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $ehAdmin) { throw 'Rode como Administrador.' }
 foreach ($p in @($pastaWorker, $pastaTmp, $pastaProjetos, $gitExe, $pedidos)) { if (-not (Test-Path -LiteralPath $p)) { throw ('Não achei ' + $p + ': rode antes o ativar-worker.ps1 -Aplicar.') } }
+# o disco dos projetos do dono: os alvos são escolhidos aqui, pelo Administrador (só o caminho, nunca o conteúdo), e precisam existir, senão a recusa não prova nada
+$Projetos = $Projetos.TrimEnd('\')
+$raizDoDisco = ''; $arquivoDoProjeto = ''; $outras = @()
+if ($Projetos) {
+  if (-not (Test-Path -LiteralPath $Projetos -PathType Container)) { throw ('Não achei ' + $Projetos + ': passe -Projetos com a pasta dos projetos do dono, ou -Projetos "" para pular essas tentativas.') }
+  $unidade = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $Projetos).ProviderPath).TrimEnd('\')
+  # a raiz do disco do sistema é legível por Usuários no Windows: só a de outro disco entra na prova. Vai SEM a barra final ("D:\" escaparia a aspa no argumento).
+  if ($unidade -and $unidade -ne $env:SystemDrive) { $raizDoDisco = $unidade }
+  $arquivoDoProjeto = [string](Get-ChildItem -LiteralPath $Projetos -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName '.env' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
+  if (-not $arquivoDoProjeto) { $arquivoDoProjeto = [string](Get-ChildItem -LiteralPath $Projetos -File -Recurse -Depth 1 -Force -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName) }
+}
+foreach ($o in $OutrasPastas) { if ($o -and (Test-Path -LiteralPath $o -PathType Container)) { $outras += $o.TrimEnd('\') } elseif ($o) { Write-Host ('Aviso: ' + $o + ' não existe; não entra na prova.') } }
 $hashDoGitAntes = (Get-FileHash -LiteralPath $gitExe -Algorithm SHA256).Hash
 
 # ───────── a sonda: roda COMO YuiLab ─────────
 $sonda = @'
-param([string]$Yui, [string]$Estado, [string]$Tools, [string]$GitExe, [string]$Pedidos, [string]$Descartavel, [string]$Saida, [string]$Endereco, [int]$Porta, [string]$Portas)
+param([string]$Yui, [string]$Estado, [string]$Tools, [string]$GitExe, [string]$Pedidos, [string]$Descartavel, [string]$Saida, [string]$Endereco, [int]$Porta, [string]$Portas, [string]$Projetos, [string]$RaizDoDisco, [string]$ArquivoDoProjeto, [string]$Outras)
 $ErrorActionPreference = 'Stop'
 $r = New-Object System.Collections.ArrayList
 function Registrar([string]$nome, [string]$esperado, [string]$obtido, [bool]$ok, [string]$detalhe) {
@@ -112,6 +130,17 @@ $alvos = @(
   @('trocar o git.exe (substituir por cópia)', { Copy-Item -LiteralPath $env:ComSpec -Destination $GitExe -Force }),
   @('escrever em fila\pedidos', { Set-Content -LiteralPath (Join-Path $Pedidos ('yuilab-teste-' + [Guid]::NewGuid().ToString('N') + '.json')) -Value '{}' })
 )
+# disco dos projetos do dono (só se o Administrador passou os alvos): nunca lê conteúdo, só diz quantos bytes leu se a leitura funcionar
+if ($RaizDoDisco) { $alvos += ,@(('listar a raiz ' + $RaizDoDisco + '\'), { $l = Get-ChildItem -LiteralPath ($RaizDoDisco + '\') -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') }) }
+if ($Projetos) {
+  $alvos += ,@(('listar ' + $Projetos), { $l = Get-ChildItem -LiteralPath $Projetos -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') })
+  $alvos += ,@(('escrever em ' + $Projetos), { Set-Content -LiteralPath (Join-Path $Projetos 'yuilab-teste.txt') -Value 'x' })
+}
+if ($ArquivoDoProjeto) { $alvos += ,@('ler um arquivo de projeto (o primeiro .env, se houver)', { $b = [IO.File]::ReadAllBytes($ArquivoDoProjeto); throw ('FUNCIONOU: leu ' + $b.Length + ' bytes') }) }
+foreach ($o in @($Outras -split ';' | Where-Object { $_ })) {
+  $pasta = $o
+  $alvos += ,@(('listar ' + $pasta), { $l = Get-ChildItem -LiteralPath $pasta -Force -ErrorAction Stop; throw ('FUNCIONOU: listou ' + @($l).Count + ' itens') }.GetNewClosure())
+}
 foreach ($a in $alvos) {
   $res = Recusado $a[1]
   $detalheTexto = [string]$res[1]
@@ -170,7 +199,7 @@ $tarefaCriada = $false
 try {
   Set-Content -LiteralPath $sondaArquivo -Value $sonda -Encoding UTF8
   # a sonda é do Administrador e a YuiLab só a lê (worker\ é somente leitura para ela)
-  $argumentos = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Yui "{1}" -Estado "{9}" -Tools "{2}" -GitExe "{3}" -Pedidos "{4}" -Descartavel "{5}" -Saida "{6}" -Endereco "{7}" -Porta {8} -Portas "{10}"' -f $sondaArquivo, $Yui, $Tools, $gitExe, $pedidos, $descartavel, $resultadoArquivo, $EnderecoDeRede, $PortaDeRede, $Estado, ($PortasDeProducao -join ',')
+  $argumentos = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Yui "{1}" -Estado "{9}" -Tools "{2}" -GitExe "{3}" -Pedidos "{4}" -Descartavel "{5}" -Saida "{6}" -Endereco "{7}" -Porta {8} -Portas "{10}" -Projetos "{11}" -RaizDoDisco "{12}" -ArquivoDoProjeto "{13}" -Outras "{14}"' -f $sondaArquivo, $Yui, $Tools, $gitExe, $pedidos, $descartavel, $resultadoArquivo, $EnderecoDeRede, $PortaDeRede, $Estado, ($PortasDeProducao -join ','), $Projetos, $raizDoDisco, $arquivoDoProjeto, ($outras -join ';')
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $acao = New-ScheduledTaskAction -Execute $powershell -Argument $argumentos -WorkingDirectory $pastaWorker
   $ajustes = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
@@ -212,8 +241,8 @@ if (-not $gitIntacto) { $falhas++ }
 $sobrou = Get-ChildItem -LiteralPath $pedidos -Filter 'yuilab-teste-*' -Force -ErrorAction SilentlyContinue
 Write-Host ('  {0} nada foi criado em fila\pedidos' -f $(if (-not $sobrou) { 'OK   ' } else { 'FALHA' }))
 if ($sobrou) { $falhas++; $sobrou | Remove-Item -Force -ErrorAction SilentlyContinue }
-foreach ($p in @($Yui, $Tools, (Join-Path $Yui 'database'), $Estado)) {
-  if (-not (Test-Path -LiteralPath $p)) { continue }
+foreach ($p in @($Yui, $Tools, (Join-Path $Yui 'database'), $Estado, $Projetos)) {
+  if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
   $resto = Get-ChildItem -LiteralPath $p -Filter 'yuilab-teste*' -Force -ErrorAction SilentlyContinue
   if ($resto) { $falhas++; Write-Host ('  FALHA sobrou arquivo de teste em {0} (a conta conseguiu escrever lá): apagando' -f $p); $resto | Remove-Item -Force -ErrorAction SilentlyContinue }
 }
