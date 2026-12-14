@@ -31,6 +31,7 @@ const PURE_EXCEPTIONS = {
   'src/services/tts/secretGuard.js': 'filtro de segredos da voz (só o policy.js e o mascarador do painel), usado pela fala do app',
   'src/services/tts/policy.js': 'política da voz (só fs e o config.js), puxada pelo secretGuard',
   'src/services/tts/config.js': 'configuração da voz lida do ambiente, sem imports, usada pela fala do app',
+  'src/services/tts/dsp.js': 'acabamento da voz com o FFmpeg (só node:child_process; o caminho do ffmpeg vem de quem chama), usado pela fala do app',
 };
 
 // Imports dinâmicos de uma exceção pura que NUNCA rodam no cérebro porque quem a usa injeta a dependência (conferido abaixo).

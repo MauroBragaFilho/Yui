@@ -247,6 +247,7 @@
     "test:tts-pipeline": "node scripts/run-externos.mjs test:tts-pipeline",
     "test:tts-integration": "node scripts/run-externos.mjs test:tts-integration",
     "test:tts-ia": "node tests/test-tts-ia.js",
+    "test:tts-dsp": "node tests/test-tts-dsp.js",
     "test:tts-e2e": "node scripts/run-externos.mjs test:tts-e2e",
     "test:pendencias": "node tests/test-integration-pendencias.js",
     "test:spotdl": "node scripts/run-externos.mjs test:spotdl",

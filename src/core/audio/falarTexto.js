@@ -26,14 +26,20 @@ export const PRAZO_DA_FALA_MS = 40_000;
 /** Pontos de troca para os testes: o carregamento dos módulos da voz e o fetch do provedor. */
 export const falaDeps = {
   carregar: async () => {
-    const [provedor, audio, config] = await Promise.all([
+    const [provedor, audio, config, dsp] = await Promise.all([
       import('../../services/tts/providers/omniroute.js'),
       import('../../services/tts/audio.js'),
       import('../../services/tts/config.js'),
+      import('../../services/tts/dsp.js'),
     ]);
-    return { createOmnirouteProvider: provedor.createOmnirouteProvider, encodeWav: audio.encodeWav, getTtsConfig: config.getTtsConfig };
+    return {
+      createOmnirouteProvider: provedor.createOmnirouteProvider, encodeWav: audio.encodeWav, getTtsConfig: config.getTtsConfig,
+      perfilDsp: dsp.perfilDsp, aplicarDsp: dsp.aplicarDsp, criarAvisoDoDsp: dsp.criarAvisoDoDsp,
+    };
   },
   fetch: null,
+  /** O `spawn` do acabamento da voz (só os testes trocam; null = o padrão do Node). */
+  spawn: null,
 };
 
 const MOTIVO_POR_CODIGO = {
@@ -56,7 +62,7 @@ let usoDaFala = { day: '', used: 0 };
 
 async function provedorDaFala(env, logger) {
   if (instancia && instancia.env === env) return instancia;
-  const { createOmnirouteProvider, encodeWav, getTtsConfig } = await falaDeps.carregar();
+  const { createOmnirouteProvider, encodeWav, getTtsConfig, perfilDsp, aplicarDsp, criarAvisoDoDsp } = await falaDeps.carregar();
   // A recarga sem reinício se registra aqui, ao montar o provedor, e não no topo: este arquivo fica sem import estático (a subida da API não
   // carrega nada a mais). Registrar de novo com o mesmo nome só troca o registro.
   const { registrarRecarga } = await import('../recargaAoVivo.js');
@@ -65,6 +71,9 @@ async function provedorDaFala(env, logger) {
   instancia = {
     env,
     encodeWav,
+    perfilDsp,
+    aplicarDsp,
+    avisarDsp: criarAvisoDoDsp?.({ logger }),
     ligada: config.omniroute === true,
     provedor: createOmnirouteProvider({ config, env, logger, fetchImpl: falaDeps.fetch, getFfmpeg: semFfmpeg, usage: usoDaFala }),
   };
@@ -79,6 +88,25 @@ export const CHAVES_DA_FALA_DO_APP = Object.freeze(['YUI_TTS_OMNIROUTE', 'YUI_TT
   'YUI_TTS_OMNIROUTE_TETO_DIA', 'YUI_TTS_OMNIROUTE_TIMEOUT_MS']);
 
 /**
+ * Acabamento da voz (YUI_VOZ_DSP, desligado por padrão): lido do ambiente a cada fala. O núcleo não carrega src/utils/binaries.js, então o FFmpeg vem só de
+ * FFMPEG_PATH; sem ele, ou com qualquer falha, vale o áudio cru (com um aviso limitado). Nunca lança.
+ */
+async function acabamento(f, audio, env) {
+  let perfil = 'desligado';
+  try {
+    perfil = f.perfilDsp?.(env) ?? 'desligado';
+    if (perfil === 'desligado') return audio;
+    const ffmpegPath = typeof env?.FFMPEG_PATH === 'string' ? env.FFMPEG_PATH.trim() : '';
+    const r = await f.aplicarDsp(audio, { perfil, ffmpegPath: ffmpegPath || null, spawn: falaDeps.spawn ?? undefined });
+    if (r?.aplicado === true && r.audio && Buffer.isBuffer(r.audio.pcm)) return r.audio;
+    if (r?.motivo) f.avisarDsp?.(perfil, r.motivo);
+  } catch {
+    if (perfil !== 'desligado') f.avisarDsp?.(perfil, 'falhou');
+  }
+  return audio;
+}
+
+/**
  * @param {string} texto  a resposta da Yui como apareceu no chat (Markdown incluído: o provedor limpa)
  * @param {{ env?: object, logger?: object|null }} [opcoes]
  */
@@ -87,7 +115,8 @@ export async function falarTexto(texto, { env = process.env, logger = null } = {
     if (typeof texto !== 'string' || !texto.trim()) return { ok: false, reason: 'vazio' };
     const f = await provedorDaFala(env, logger);
     if (!f.ligada) return { ok: false, reason: 'desligada' };
-    const audio = await f.provedor.synth(texto, { sensitive: true, timeoutMs: PRAZO_DA_FALA_MS });
+    let audio = await f.provedor.synth(texto, { sensitive: true, timeoutMs: PRAZO_DA_FALA_MS });
+    audio = await acabamento(f, audio, env);
     const wav = f.encodeWav(audio);
     const segundos = audio.pcm.length / (audio.sampleRate * audio.channels * 2);
     return { ok: true, wav, segundos: Math.round(segundos * 10) / 10, provedor: 'OmniRoute (Leda)' };

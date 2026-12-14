@@ -40,6 +40,7 @@ import { normalizeForSpeech } from './normalize.js';
 import { FIXED_PHRASES, prepareSpeech } from './segment.js';
 import { pcmDurationMs, toDiscordPcm } from './audio.js';
 import { createEngine } from './engine.js';
+import { aplicarDsp, criarAvisoDeValorInvalido, criarAvisoDoDsp, perfilDsp } from './dsp.js';
 import { createSapiProvider, getPowerShellPath } from './providers/sapi.js';
 import { createEdgeProvider } from './providers/edge.js';
 import { createAzureProvider } from './providers/azure.js';
@@ -407,6 +408,16 @@ export async function initTts(options) {
       // Relógio monotônico em produção (mexer na hora do PC não pode travar os limites); testes injetam o deles.
       limiter: createLimiter({ config: cfg, now: typeof ov.now === 'function' ? ov.now : undefined }),
       cache: createPcmCache(),
+      // Acabamento da voz (YUI_VOZ_DSP, desligado por padrão): o perfil é lido do ambiente a CADA fala (vale sem reiniciar). Os testes trocam o aplicador,
+      // o caminho do FFmpeg e o spawn por `overrides` (dspAplicar, ffmpegPath, spawn).
+      env: ov.env ?? process.env,
+      dsp: {
+        aplicar: typeof ov.dspAplicar === 'function' ? ov.dspAplicar : aplicarDsp,
+        ffmpegPath: typeof ov.ffmpegPath === 'string' ? ov.ffmpegPath : null,
+        spawn: typeof ov.spawn === 'function' ? ov.spawn : undefined,
+        avisar: criarAvisoDoDsp({ logger: log, now }),
+        avisarValor: criarAvisoDeValorInvalido({ logger: log }),
+      },
       omniroute: providers.find((p) => p?.name === 'omniroute' && typeof p.getUsage === 'function') ?? null,
       counters: newCounters(),
       quietLogAt: new Map(),
@@ -643,6 +654,31 @@ function skip(t, reason, guildId, userId) {
   return { ok: false, reason: r };
 }
 
+/** O FFmpeg do acabamento: o injetado, FFMPEG_PATH ou o do projeto (src/utils/binaries.js, carregado só aqui e só quando o acabamento está ligado). */
+async function ffmpegDoDsp(t) {
+  if (t.dsp.ffmpegPath) return t.dsp.ffmpegPath;
+  const doEnv = typeof t.env?.FFMPEG_PATH === 'string' ? t.env.FFMPEG_PATH.trim() : '';
+  if (doEnv) return doEnv;
+  try {
+    return (await import('../../utils/binaries.js')).getFfmpegPath();
+  } catch {
+    return null;
+  }
+}
+
+/** Aplica o acabamento ao áudio do provedor (na taxa nativa, antes do PCM do Discord). Falha = o áudio original, com um aviso limitado. Só o cancelamento rejeita. */
+async function acabamentoDaVoz(t, res, perfil, signal) {
+  try {
+    const r = await t.dsp.aplicar(res, { perfil, ffmpegPath: await ffmpegDoDsp(t), spawn: t.dsp.spawn, signal });
+    if (r?.aplicado === true && r.audio && Buffer.isBuffer(r.audio.pcm)) return r.audio;
+    if (r?.motivo) t.dsp.avisar(perfil, r.motivo);
+  } catch (err) {
+    if (err?.name === 'AbortError' || err?.code === 'ABORTED' || signal?.aborted) throw err;
+    t.dsp.avisar(perfil, 'falhou');
+  }
+  return res;
+}
+
 /**
  * Monta a execução de UMA resposta: sintetiza frase a frase (a ordem importa para o corte por
  * duração e para o provedor "sticky"), usa o cache nas frases fixas e mede os tempos.
@@ -655,9 +691,12 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
 
   /** PCM Discord da frase, do cache (só fixas) ou do engine. null = não deu para falar. */
   async function pcmFor(text, fixed, signal) {
+    const perfil = perfilDsp(t.env);
+    t.dsp.avisarValor(t.env);
     const primary = sticky.provider || engine.selectChain({ sensitive })[0]?.name;
     if (fixed && primary) {
-      const hit = cache.get(`${primary}|${text}`);
+      // O perfil entra na chave: trocar o acabamento nunca toca de novo o áudio do perfil antigo.
+      const hit = cache.get(`${primary}|${perfil}|${text}`);
       if (hit) {
         sticky.provider ||= primary;
         st.provider = primary;
@@ -665,8 +704,9 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
       }
     }
     const t0 = t.now();
-    const res = await engine.synthesize(text, { sensitive, signal, sticky });
+    let res = await engine.synthesize(text, { sensitive, signal, sticky });
     if (!res) return null;
+    if (perfil !== 'desligado') res = await acabamentoDaVoz(t, res, perfil, signal);
     let pcm;
     try {
       pcm = toDiscordPcm(res);
@@ -677,7 +717,7 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
     if (!pcm.length) return null; // só silêncio: conta como "o provedor não falou"
     st.synthMs += t.now() - t0;
     st.provider = res.provider;
-    if (fixed) cache.set(`${res.provider}|${text}`, pcm);
+    if (fixed) cache.set(`${res.provider}|${perfil}|${text}`, pcm);
     return pcm;
   }
 
