@@ -429,6 +429,9 @@ await test('o aviso de falha traz o MOTIVO em palavras fixas (código HTTP e tip
   } finally { logger.warn = original; }
   // a função pura: até 4 tentativas, tipo fora da lista = "outro", status fora de 100-599 ignorado, nome só com letras e números
   const cinco = Array.from({ length: 6 }, () => ({ status: 500, kind: 'transient' }));
+  // a frase FIXA do gateway para o teto de tokens vira "limite de tokens"; qualquer outra mensagem (do provedor) nunca aparece
+  assert.equal(A.motivoDaFalha({ name: 'GatewayError', attempts: [{ status: 502, kind: 'empty', message: 'resposta vazia (limite de tokens atingido)' }, { status: 502, kind: 'empty', message: 'resposta vazia' }] }), 'GatewayError: 502 resposta vazia (limite de tokens), 502 resposta vazia');
+  assert.equal(A.motivoDaFalha({ name: 'GatewayError', attempts: [{ status: 502, kind: 'empty', message: 'resposta vazia (limite de tokens atingido) sk-SEGREDO' }] }), 'GatewayError: 502 resposta vazia');
   assert.equal(A.motivoDaFalha({ name: 'GatewayError', attempts: cinco }), 'GatewayError: 500 falha do provedor, 500 falha do provedor, 500 falha do provedor, 500 falha do provedor e mais 2');
   assert.equal(A.motivoDaFalha({ name: 'GatewayError', attempts: [{ status: 9999, kind: 'inventado' }, { status: 401, kind: 'auth' }, { kind: 'empty' }, { status: 504, kind: 'lento' }] }), 'GatewayError: outro, 401 chave recusada, resposta vazia, 504 prazo curto');
   assert.equal(A.motivoDaFalha({ name: 'GatewayError', status: 503 }), 'GatewayError: 503');

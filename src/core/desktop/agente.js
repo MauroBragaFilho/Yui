@@ -421,6 +421,7 @@ export function prazosDoAgente(deadlineAt, agora = Date.now()) {
  * limite de uso, pedido grande demais, provedor fora ou tempo.
  */
 const MOTIVO_DO_TIPO = { rate: 'limite de uso', auth: 'chave recusada', credit: 'sem crédito', model: 'modelo inexistente', client: 'pedido recusado', empty: 'resposta vazia', lento: 'prazo curto', transient: 'falha do provedor' };
+const VAZIA_POR_LIMITE = 'resposta vazia (limite de tokens atingido)'; // src/gateway/router.js (UpstreamError kind 'empty')
 export function motivoDaFalha(err) {
   const nome = String(err?.code || err?.name || 'erro').replace(/[^\w.-]/g, '').slice(0, 60) || 'erro';
   const status = (s) => (Number.isInteger(s) && s >= 100 && s <= 599 ? String(s) : null);
@@ -429,6 +430,8 @@ export function motivoDaFalha(err) {
     const s = status(a?.status);
     if (!tipo) return s ?? 'outro';
     if (tipo === 'transient' && !s) return 'sem resposta (rede ou tempo)';
+    // o gateway escreve esta frase FIXA quando o provedor parou no teto de tokens (finish_reason "length"): só a igualdade exata conta, nunca o texto do provedor
+    if (tipo === 'empty' && a?.message === VAZIA_POR_LIMITE) return `${s ? `${s} ` : ''}resposta vazia (limite de tokens)`;
     return s ? `${s} ${MOTIVO_DO_TIPO[tipo]}` : MOTIVO_DO_TIPO[tipo];
   };
   const tentativas = Array.isArray(err?.attempts) ? err.attempts : null;

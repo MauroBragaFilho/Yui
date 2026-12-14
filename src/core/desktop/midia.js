@@ -14,7 +14,10 @@ export const MAX_ARTISTA = 120;
 export const MAX_APP = 60;
 export const INTERVALO_MS = 8 * 60_000;
 export const MAX_POR_DIA = 20;
-export const SAIDA_DO_COMENTARIO_TOKENS = 120;
+// O teto de saída do comentário: com folga para o RACIOCÍNIO dos modelos que pensam antes de falar (o pensamento conta nos tokens). Com 120 (até 13/12),
+// o agnes e o gpt-oss-120b gastavam tudo pensando e voltavam vazios em ~1 s, e uma fala boa parecia "cortada" (completion_tokens perto do teto).
+// A fala continua curta: o prompt pede 1 ou 2 frases e limparComentario corta em MAX_COMENTARIO.
+export const SAIDA_DO_COMENTARIO_TOKENS = 1024;
 export const MAX_COMENTARIO = 260;
 
 // ───────────────────────── a leitura do que está tocando ─────────────────────────
