@@ -70,13 +70,15 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_PONTE_DE_CONVERSA',
     // porta da rede de casa (12/12/2026): YUI_REDE_DE_CASA é lida a cada 15 s pelo vigia de src/core/api/redeDeCasa.js (cérebro, onde a API roda); conferida em tests/test-rede-de-casa.js
     'YUI_REDE_DE_CASA',
+    // acabamento da voz (13/12/2026): YUI_VOZ_DSP é lida a cada fala (bot, no pcmFor de src/services/tts/index.js, e núcleo, em core/audio/falarTexto.js); conferida em tests/test-tts-dsp.js
+    'YUI_VOZ_DSP',
     'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_VOZ_REENTRAR', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',
     // letras (04/12/2026): GENIUS_ACCESS_TOKEN é lida a cada pedido de letra pelo src/core/letras/genius.js (bot e cérebro); conferida em tests/test-letras.js
     'GENIUS_ACCESS_TOKEN',
     // letras num canal de servidor (12/12/2026): YUI_LETRAS_SERVIDOR é lida a cada pedido de letra pela porta do Discord (bot); conferida em tests/test-letras.js
     'YUI_LETRAS_SERVIDOR'], ...IA,
     'YUI_AUTOMOD_MODO_PADRAO', 'YUI_AUTOMOD_PADRAO', 'YUI_CANAL_APELACOES', 'YUI_MUSICA_MANTER_CARTAO', 'YUI_SALVAR_HISTORICO', ...ETAPA2].sort());
-  assert.ok(cfg.CATALOGO.filter((c) => c.chave.startsWith('YUI_VOZ_') && c.chave !== 'YUI_VOZ_REENTRAR').every((c) => c.reinicio));
+  assert.ok(cfg.CATALOGO.filter((c) => c.chave.startsWith('YUI_VOZ_') && c.chave !== 'YUI_VOZ_REENTRAR' && c.chave !== 'YUI_VOZ_DSP').every((c) => c.reinicio));
   for (const chave of ['YUI_CONTEXT_TTL_HOURS', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS']) assert.match(cfg.CATALOGO.find((c) => c.chave === chave).descricao, /apaga de vez/);
 });
 

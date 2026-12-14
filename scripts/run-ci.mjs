@@ -311,7 +311,7 @@ export const SUITES = [
   'test:searchlimits', 'test:llmlimits', 'test:embedlimits', 'test:uploadlimit', 'test:inputlimits', 'test:longreplylimits', 'test:interactionlimits', 'test:textinputs', 'test:interacaovencida', 'test:http413',
   'test:embedpanels', 'test:embedpublish', 'test:audiofit', 'test:longreply', 'test:lists', 'test:dbatomic', 'test:docssync',
   // TTS: motor, saída, provedores (Azure e Edge com dublês) e o lado da IA (test:tts-ia). Os que abrem a voz do Windows, o ffprobe ou processos filhos de TTS ficam nos externos.
-  'test:tts-engine', 'test:tts-output', 'test:tts-azure', 'test:tts-edge', 'test:tts-ia',
+  'test:tts-engine', 'test:tts-output', 'test:tts-azure', 'test:tts-edge', 'test:tts-ia', 'test:tts-dsp',
   // GTA Online, rádio, vídeo e mídia: leitores, notícias, tradução e o semanal do Reddit com a resposta gravada (RSS e navegador falsos). Sem rede.
   'test:vision', 'test:gtachat', 'test:gtabase', 'test:gtacars', 'test:ask-gtacars', 'test:conhecimento', 'test:letraconversa', 'test:veiculosconversa', 'test:radiochat', 'test:translate', 'test:newswirepick', 'test:social',
   'test:weekly-reddit', 'test:voicerobust', 'test:vozreentrar', 'test:youtubeengine', 'test:youtubelive', 'test:binaries-spotdl',
