@@ -82,8 +82,9 @@ Limites e regras:
 
 | Método e caminho | Resposta |
 |---|---|
-| `GET /v1/desktop/conversas?limite=50` (1 a 200) | `{ conversas: [{ id, titulo, origem, criadaEm, atualizadaEm, mensagens, compactada }] }` (ISO nas datas, mais nova primeiro; `mensagens` = quantas `user`+`assistant` com texto) |
-| `GET /v1/desktop/conversas/<id>` | `{ id, titulo, origem, criadaEm, atualizadaEm, resumo, mensagens: [{ role: 'user'\|'assistant', texto, em, origem }] }`: só falas e respostas com texto (a trilha de ferramentas não sai); 404 `nao-encontrada` |
+| `GET /v1/desktop/conversas?limite=50&arquivadas=1&q=texto` (limite de 1 a 200) | `{ conversas: [{ id, titulo, origem, criadaEm, atualizadaEm, mensagens, compactada, fixada, arquivada, tipo, projeto }] }` (ISO nas datas; fixadas primeiro, depois a mais nova primeiro; `mensagens` = quantas `user`+`assistant` com texto). Sem `arquivadas`, só as não arquivadas; com `arquivadas=1`, SÓ as arquivadas. `q`: ver 2.6 |
+| `GET /v1/desktop/conversas/<id>` | `{ id, titulo, origem, criadaEm, atualizadaEm, resumo, fixada, arquivada, tipo, projeto, mensagens: [{ role: 'user'\|'assistant', texto, em, origem }] }`: só falas e respostas com texto (a trilha de ferramentas não sai); 404 `nao-encontrada` |
+| `PUT /v1/desktop/conversas/<id>` | corpo JSON com qualquer destes: `titulo`, `fixada`, `arquivada`, `tipo`, `projeto`; responde 200 com o item da lista (ver 2.6); 400 `entrada-invalida`, 404 `nao-encontrada`, 409 `limite-de-fixadas` |
 | `DELETE /v1/desktop/conversas/<id>` | `{ ok: true }`; 404 se não existe |
 
 `ehRotaDesktopS2` passa a aceitar `conversas`. O cumprimento passa a ser por conversa: abre com saudação se a conversa está vazia ou se a última troca dela foi há `YUI_CUMPRIMENTO_HORAS` ou mais.
@@ -96,6 +97,22 @@ Limites e regras:
 - "meus aparelhos" mostra os dois tipos.
 
 Aprovar ação ou plano continua SÓ pela DM. O celular só recusa, como o Desktop.
+
+### 2.6 Organizar as conversas: renomear, fixar, arquivar, projeto e busca (13/12/2026)
+
+Campos novos e OPCIONAIS no arquivo da conversa (ausente = padrão, então os arquivos antigos continuam valendo): `fixada` (boolean, padrão `false`), `arquivada` (boolean, padrão `false`), `tipo` (`geral` ou `projeto`, padrão `geral`) e `projeto` (`{ pasta, pc }` ou `null`; só existe quando o tipo é `projeto`). Nas respostas eles sempre aparecem, com `projeto: null` na conversa geral.
+
+Regras:
+- **Renomear:** `titulo` do PUT (espaços repetidos viram um, depois do trim: de 1 a 60 caracteres). O título escolhido a mão sobrevive a turnos novos (o servidor só dá o título automático quando ele está vazio).
+- **Protegida** = fixada ou de projeto. Não vence por falta de uso, e o corte dos 200 nunca a apaga (sai a não protegida mais antiga). No máximo `MAX_PROTEGIDAS` = 50: o PUT que criaria a 51ª responde 409 `limite-de-fixadas`.
+- **Perdeu a proteção** (soltou e não é de projeto, ou virou `geral`): `atualizadaEm` vira agora, para ela ter 30 dias novos em vez de sumir de uma vez. Fixar, arquivar e renomear NÃO mexem em `atualizadaEm`.
+- **Arquivada:** fora da lista padrão; `?arquivadas=1` lista só as arquivadas. Continua vencendo normalmente, a menos que seja protegida.
+- **Projeto:** `tipo: 'projeto'` exige `projeto` (no mesmo corpo ou já gravado): `pasta` de 1 a 260 caracteres sem caracteres de controle e `pc` de 1 a 64 caracteres (letras, números, espaço, ponto, sublinhado e hífen). `projeto` numa conversa `geral` (enviado ou gravado) = 400; voltar a `geral` apaga o `projeto`.
+- **PUT:** chave desconhecida = 400; nenhuma chave conhecida = 400; id inválido = 400. Usa PUT (e não PATCH) porque o CORS do servidor só libera GET, POST, PUT, DELETE e OPTIONS.
+- **Busca** (`?q=`): de 2 a 100 caracteres depois do trim (senão 400). Sem diferença de maiúsculas e acentos, no título e no texto das falas e respostas (não nos resultados nem nas chamadas de ferramenta). Combina com `arquivadas` e `limite`.
+- **Compactação** preserva os campos novos (ela regrava sobre a versão mais nova do arquivo, então uma mudança feita durante o resumo também fica).
+- **Auditoria** (`desktop.conversa`): `alterar` com o id e os NOMES dos campos que mudaram; `buscar` com a quantidade de resultados e o TAMANHO da busca. Nunca o título, a pasta nem o texto buscado.
+- **Fora desta lista:** a DM do Discord não faz parte dela (decisão de 13/12). As telas do Desktop e do Android que usam isso vêm depois; esta etapa é só o servidor.
 
 ## 3. Desktop (fork, ramo `yui`)
 

@@ -97,6 +97,7 @@ const ROUTES = [
   // as conversas por conversa (src/core/desktop/conversas.js): listar e abrir são leituras do dono; apagar é o dono mexendo nos próprios dados
   ['GET', /^\/v1\/desktop\/conversas(\/[\w-]{1,64})?$/, 'desktop.conversas.listar'],
   ['DELETE', /^\/v1\/desktop\/conversas\/[\w-]{1,64}$/, 'desktop.conversas.apagar'],
+  ['PUT', /^\/v1\/desktop\/conversas\/[\w-]{1,64}$/, 'desktop.conversas.alterar'], // renomear, fixar, arquivar, projeto
   // laboratório da Yui (src/core/laboratorio/): as propostas, só o dono pelo aparelho; fora da lista pública do Funnel nesta fase
   ['GET', /^\/v1\/desktop\/lab\/propostas(\/[0-9a-f]{12})?$/, 'desktop.lab.propostas.listar'],
   ['POST', /^\/v1\/desktop\/lab\/propostas\/[0-9a-f]{12}\/descartar$/, 'desktop.lab.propostas.descartar'],

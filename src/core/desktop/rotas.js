@@ -8,7 +8,7 @@
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
 //   GET/PUT/DELETE /v1/desktop/lab/github        (o GitHub só de leitura do laboratório: GET { configurado, repositorios, mapa }, PUT { token?, repositorios, mapa? }; o token nunca volta)
 //   GET  /v1/desktop/lab/propostas                GET /v1/desktop/lab/propostas/<id> (com o diff, a origem e o hash)   POST /v1/desktop/lab/propostas/<id>/descartar   POST .../<id>/aplicada { ramo, hash }   (laboratório da Yui: src/core/laboratorio/)
-//   GET  /v1/desktop/conversas?limite=            GET/DELETE /v1/desktop/conversas/<id>   (as conversas por conversa e a compactação: src/core/desktop/conversas.js)
+//   GET  /v1/desktop/conversas?limite=&arquivadas=1&q=   GET/PUT/DELETE /v1/desktop/conversas/<id>   (PUT: renomear, fixar, arquivar, projeto; as conversas por conversa e a compactação: src/core/desktop/conversas.js)
 //
 // Regras que valem para TODAS (e que os testes de tests/test-desktop-rotas.js seguram):
 //  - o servidor (server.js) já AUTENTICOU o pedido (S1: token de aparelho) e o ctx traz o dono; aqui só se confere o papel (OWNER) e, qualquer falha, nega;
@@ -45,7 +45,7 @@ import {
 } from './agente.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
 import {
-  criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa,
+  criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa, itemDaLista, validarAlteracao, ErroDeConversa,
 } from './conversas.js';
 import {
   lerOuvindoDoCabecalho, linhaDoOuvindo, limparOuvindo, midiaLigada, reservarVaga, devolverVaga, promptDoComentario, limparComentario, rotearComentariosDeMidia, SAIDA_DO_COMENTARIO_TOKENS,
@@ -1323,9 +1323,13 @@ async function memoria(ctx, res, d, metodo, id, url) {
   return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
 }
 
-// ───────────────────────── conversas (listar, abrir, apagar) ─────────────────────────
+// ───────────────────────── conversas (listar, abrir, alterar, apagar) ─────────────────────────
 
-async function conversasRota(ctx, res, d, metodo, id, url) {
+const STATUS_DA_CONVERSA = { 'entrada-invalida': 400, 'nao-encontrada': 404, 'limite-de-fixadas': 409 };
+/** Um erro tipado do armazenamento vira a resposta da rota; qualquer outro segue como está (erro interno). */
+const erroDeRotaDaConversa = (err) => (err instanceof ErroDeConversa ? new ErroDeRota(STATUS_DA_CONVERSA[err.code] ?? 400, err.code, err.message) : err);
+
+async function conversasRota(ctx, req, res, d, metodo, id, url) {
   if (!id && metodo === 'GET') {
     const bruto = url.searchParams.get('limite');
     let limite = 50;
@@ -1333,9 +1337,23 @@ async function conversasRota(ctx, res, d, metodo, id, url) {
       limite = /^\d{1,4}$/.test(bruto) ? Number(bruto) : 0;
       if (limite < 1 || limite > 200) throw entradaInvalida('"limite" precisa ser um número de 1 a 200.');
     }
-    const conversas = d.conversas.listar({ limite });
-    auditar('desktop.conversa', ctx, { acao: 'listar', itens: conversas.length });
+    const brutoArquivadas = url.searchParams.get('arquivadas');
+    if (brutoArquivadas !== null && brutoArquivadas !== '0' && brutoArquivadas !== '1') throw entradaInvalida('"arquivadas" precisa ser 0 ou 1.');
+    const arquivadas = brutoArquivadas === '1';
+    const q = url.searchParams.get('q');
+    let conversas;
+    try { conversas = d.conversas.listar({ limite, arquivadas, q }); } catch (err) { throw erroDeRotaDaConversa(err); }
+    if (q !== null) auditar('desktop.conversa', ctx, { acao: 'buscar', itens: conversas.length, tamanho: q.trim().length, ...(arquivadas ? { arquivadas: true } : {}) }); // nunca o texto da busca
+    else auditar('desktop.conversa', ctx, { acao: 'listar', itens: conversas.length, ...(arquivadas ? { arquivadas: true } : {}) });
     return enviarJson(res, 200, { conversas });
+  }
+  if (id && metodo === 'PUT') {
+    if (!ID_CONVERSA_RE.test(id)) throw entradaInvalida('Id de conversa inválido.');
+    const corpo = await lerCorpo(req, 8 * 1024);
+    let r;
+    try { r = d.conversas.alterar(id, validarAlteracao(corpo)); } catch (err) { throw erroDeRotaDaConversa(err); }
+    auditar('desktop.conversa', ctx, { acao: 'alterar', id, campos: r.alterados }); // nunca o título nem a pasta
+    return enviarJson(res, 200, itemDaLista(r.conversa));
   }
   if (id && (metodo === 'GET' || metodo === 'DELETE')) {
     if (!ID_CONVERSA_RE.test(id)) throw entradaInvalida('Id de conversa inválido.');
@@ -1484,7 +1502,7 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       if (m[1] !== undefined && !ID_NUMERICO.test(m[1])) throw entradaInvalida('Identificador de item inválido.');
       await memoria(ctx, res, d, metodo, m[1] ?? null, url);
     } else if ((m = /^\/v1\/desktop\/conversas(?:\/([^/]{1,64}))?$/.exec(caminho))) {
-      await conversasRota(ctx, res, d, metodo, m[1] ?? null, url);
+      await conversasRota(ctx, req, res, d, metodo, m[1] ?? null, url);
     } else if (caminho === '/v1/desktop/lab/github') {
       await labGithubRota(ctx, req, res, d, metodo);
     } else if ((m = /^\/v1\/desktop\/lab\/propostas(?:\/([^/]{1,64})(?:\/(descartar|aplicada))?)?$/.exec(caminho))) {

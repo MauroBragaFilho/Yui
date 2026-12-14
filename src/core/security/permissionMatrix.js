@@ -184,6 +184,7 @@ const ROWS = [
   // as conversas por conversa (listar e abrir = leituras do dono; apagar = o dono apagando o que é dele, como a memória)
   ['desktop.conversas.listar', false, 'AAADD', true],
   ['desktop.conversas.apagar', false, 'AADDD', true],
+  ['desktop.conversas.alterar', false, 'AADDD', true], // renomear, fixar, arquivar e marcar projeto: o dono organizando o que é dele (mesma classe de apagar)
   // Laboratório da Yui (30/11/2026; docs/fases/PLANO_LABORATORIO_YUI_2026-11-30.md): as yui_lab_* (ferramentas do servidor sobre a CÓPIA dos projetos, só o dono) e as rotas das propostas.
   // Ler, listar e buscar só leem; editar e propor gravam, mas SÓ na cópia (AUTO para o dono, com auditoria). Nenhuma toca o projeto real.
   ['lab.leitura', false, 'AAADD', true],
