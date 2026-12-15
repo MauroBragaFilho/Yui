@@ -1,6 +1,7 @@
 import { twitchRepository } from '../../database/repositories/twitchRepo.js';
 import { getStreamStatus } from '../../handlers/twitchApiHandler.js';
 import { logger } from '../../utils/logger.js';
+import { loginsExtras, aoChecar } from '../../core/presencaViva/twitchGancho.js';
 
 let isCheckingTwitch = false;
 
@@ -29,21 +30,25 @@ export const twitchEngine = {
     const events = [];
 
     try {
+      // Presença viva (YUI_PRESENCA_VIVA): os logins da lista do status entram na MESMA chamada da Helix; com a chave desligada a lista vem vazia e nada muda aqui.
+      const extras = loginsExtras();
       const subscriptions = twitchRepository.getAllSubscriptions();
-      if (subscriptions.length === 0) {
+      if (subscriptions.length === 0 && extras.length === 0) {
         return [];
       }
 
       const logins = twitchRepository.getAllTrackedLogins();
-      if (logins.length === 0) {
+      if (logins.length === 0 && extras.length === 0) {
         return [];
       }
+      const consulta = [...new Set([...logins, ...extras])];
 
       logger.info(`[TwitchEngine] Checando ${logins.length} streamer(s)...`);
 
       let resultsMap;
       try {
-        resultsMap = await getStreamStatus(logins);
+        resultsMap = await getStreamStatus(consulta);
+        aoChecar(resultsMap); // só a presença viva usa; nunca lança
       } catch (err) {
         logger.error(`[TwitchEngine] Erro na Helix API: ${err.message}`);
         return [];

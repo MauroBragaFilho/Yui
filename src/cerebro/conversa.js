@@ -71,6 +71,7 @@ import { localPrivadaLigada } from '../core/ai/localPrivada.js';
 import { preRotaGoogle, lerGooglePorPedido } from '../integrations/google/index.js';
 import { preRotaDoCanal } from '../integrations/youtube/index.js';
 import { preRotaDoLabNoCerebro } from '../core/laboratorio/discord.js';
+import { preRotaDaPresencaNoCerebro } from '../core/presencaViva/index.js';
 // Etapa 11: o clima como ferramenta própria e a pesquisa por intenção.
 import { createClimaService, climaConfig, detectarPedidoDeClima, interpretarContinuacaoDeClima, interpretarRespostaDeCidade, montarPromptDeClima, textoDeFalhaDoClima } from '../core/tools/clima.js';
 import { avaliarPesquisaPorIntencao } from './intencaoBusca.js';
@@ -275,6 +276,8 @@ export function createChatBrain(deps = {}) {
   const rotearCanal = deps.canalYoutube ?? ((a) => preRotaDoCanal({ ...a, env }));
   // O laboratório da Yui (YUI_LAB=ativo): "propostas do laboratório" e "analisa o laboratório" pela DM do dono, por código. No cérebro separado o bot não chega às pré-rotas do llmHandler; injetável para teste.
   const rotearLab = deps.laboratorio ?? ((a) => preRotaDoLabNoCerebro(a, { env }));
+  // A lista de canais do status da Yui (YUI_PRESENCA_VIVA=ativo): "coloca o canal do Fulano no seu status", "tira o Fulano do seu status", "quem está no seu status?". Só o dono, por código; injetável para teste.
+  const rotearPresenca = deps.presencaViva ?? ((a) => preRotaDaPresencaNoCerebro(a, { env }));
   // O observador da Fase B (injetável para teste). Com YUI_INTERPRETADOR off (padrão) `iniciar` devolve null na hora: nada roda.
   const observador = deps.observador ?? criarObservador({ env });
   // O laço da DM do dono (YUI_LACO_DM, padrão off: nem é criado). Executa o pedido, confere o resultado e só então responde.
@@ -821,6 +824,13 @@ export function createChatBrain(deps = {}) {
       obs?.marcar('laboratorio');
       marcarPesquisado(f.turnId);
       return { text: labResposta.resposta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
+    }
+    // A lista de canais do status (presença viva): resposta do código; a IA não vê e não finge que salvou. Frase de outro assunto: segue o fluxo.
+    const presencaResposta = leituraGoogle ? null : await Promise.resolve(rotearPresenca({ ctx, call, texto: f.ownText || '' })).catch(() => null);
+    if (presencaResposta?.resposta) {
+      obs?.marcar('presenca-viva');
+      marcarPesquisado(f.turnId);
+      return { text: presencaResposta.resposta, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 };
     }
     const googlePendente = leituraGoogle ? null : rotearGoogle({ ctx, call: chamadaDoGoogle, texto: f.ownText || o.searchPrompt || '', prompt });
     let google = leituraGoogle ?? (googlePendente ? await googlePendente : null); // desligado: null na hora, sem esperar nada

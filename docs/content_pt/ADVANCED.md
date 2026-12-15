@@ -148,6 +148,10 @@ Cada usuário cuja presença será monitorada precisa ter:
 3. Se encontrar um evento (streaming, jogando, ouvindo), `resolveEventPresence()` aplica o template de `presenceEvents.json` no status do bot.
 4. Se nenhum evento for detectado por 3 ciclos consecutivos, o bot retoma o ciclo normal de `presence.json`.
 
+### Presença viva (opcional, `YUI_PRESENCA_VIVA=ativo`)
+
+Com a chave ligada, o status também acompanha o que acontece de verdade: vídeo novo e live dos canais que o dono põe na lista pelo chat ("Yui, coloca o canal do Fulano no seu status <link>", "tira o Fulano do seu status", "quem está no seu status?"), mais o canal do dono e as lives da Twitch pelo monitor que já existe. A frase de cada acontecimento é escrita pela IA e validada por código (modelo fixo de reserva), e quando nada acontece a IA escreve frases a cada 3 h a partir de fatos públicos. Prioridade: live, pessoa acompanhada, rádio, vídeo novo (90 min), frases pensadas, `presence.json`. Desligada (padrão), nada disso roda. Detalhes em `ENVIRONMENT.md` (`YUI_PRESENCA_VIVA`, `YUI_PRESENCA_VIVA_MIN`).
+
 ---
 
 ## 💡 Dicas de Desenvolvimento
