@@ -22,10 +22,9 @@ export function buildVoiceKey(guildId, userId) {
   return `voice:${guildId}:${userId}`;
 }
 
-/** YUI_VOICE_TOOLS=true devolve o comportamento antigo (ferramentas ligadas na voz). */
-export function voiceToolsAllowed(env = process.env) {
-  return String(env?.YUI_VOICE_TOOLS ?? '').trim().toLowerCase() === 'true';
-}
+/** YUI_VOICE_TOOLS=true devolve o comportamento antigo (ferramentas ligadas na voz). A regra pura mora no core (o cérebro também a lê). */
+import { voiceToolsAllowed } from '../../core/politicaAudiencia.js';
+export { voiceToolsAllowed };
 
 /**
  * Deve a chamada de ferramenta devolvida pela IA ser DESCARTADA? Sim, quando o

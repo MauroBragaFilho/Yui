@@ -16,7 +16,7 @@ Um módulo novo `src/core/politicaAudiencia.js` (puro, testável) recebe fatos e
 |---|---|---|---|---|---|---|
 | Texto, DM do dono | sim | sim | sim | sim | conforme toggles | sim |
 | Texto, canal público | não | só por pessoa (já existe) | não | não | conforme toggles | sim |
-| Voz, dono **sozinho** com a Yui na call | sim (novo) | sim, lendo o fio da DM (novo) | sim | só com `YUI_VOZ_GOOGLE=true`, só leitura, resposta curta | só leitura (lista fechada), `YUI_VOZ_TOOLS` | sim, se dirigida |
+| Voz, dono **sozinho** com a Yui na call | sim (novo) | sim, lendo o fio da DM (novo) | sim | só com `YUI_VOZ_GOOGLE=true`, só leitura, resposta curta | lista fechada (leitura + lembrete + mídia, ver nota de 15/12), `YUI_VOZ_TOOLS` | sim, se dirigida |
 | Voz, dono com outras pessoas | não | não | não | não | não | só clima, se dirigida |
 | Voz, não-dono | não | não | não | não | não | só clima, se dirigida |
 
@@ -90,6 +90,7 @@ Ajustes a incorporar na implementação:
 2. **Quatro regras extras:** contagem falhou → público; falante não confirmado → público; alguém entrou durante o turno → invalida o contexto privado do turno (não só tira mensagens); alguém saiu → só promove a privado no turno seguinte, após nova avaliação completa.
 3. **Revalidar a audiência antes de cada passo sensível:** enviar contexto ao provedor, executar ferramenta, incorporar resultado externo, entregar a resposta.
 4. **Ferramentas por voz privada:** deny by default no código que executa (ferramenta autorizada para a audiência, operação realmente só leitura, argumentos válidos, identidade/contexto ainda válidos, política ainda permite). Sem isso, `YUI_VOZ_TOOLS` não liga.
+   - **Nota de 15/12/2026:** o dono ampliou a lista da voz privada para leitura + lembrete + mídia (antes era só leitura). Lista final: `gta_online`, `convert_currency`, `check_game_info`, `check_steam`, `search_game`, `check_pc_compatibility`; `listar_lembretes`, `criar_lembrete`, `get_current_music`; `search_and_download_music`, `download_audio`, `download_video`, `generate_image`. Segue de fora: `search_web`, `ia_automod`, `join_voice_call`, `leave_voice_call`, `radio_voice_stt`, `voice_tts`, `show_bot_menu`. A lista mora em `src/core/politicaAudiencia.js` (`ferramentasDaVoz`); exige também `YUI_VOICE_TOOLS=true`; o resultado vai por DM (arquivo com o teto de envio da DM) e não é falado.
 5. **Auditoria `politica.audiencia`:** `turn_id`, `timestamp`, `interface`, `audience_level`, `speaker_verified`, `owner_present`, `human_count`, `directed`, `policy_version`, `downgrade_reason`, `resources_allowed`; sem nomes de convidados nem texto. Evento separado `politica.audiencia.bloqueio` para acesso negado. Gerado pelo código de autorização, nunca pela IA.
 6. **Prazo de 8 s:** resposta que chega depois da frase fixa **não** é publicada. Medir separado: STT, espera na fila, montagem de contexto, provedor, ferramentas, TTS, entrega.
 7. **SSRC:** testes para SSRC não associado, mudança de SSRC, reconexão, usuário entrando durante a fala, falha de identificação; qualquer inconsistência → público.

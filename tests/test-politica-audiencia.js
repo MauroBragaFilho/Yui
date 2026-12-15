@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   decidirAudiencia, revalidar, ferramentaPermitida, eventoAuditoria, NIVEL, MOTIVO, INTERFACE, POLICY_VERSION,
+  ferramentasDaVoz, FERRAMENTAS_VOZ_LEITURA, FERRAMENTAS_VOZ_PESSOAIS, FERRAMENTAS_VOZ_MIDIA, FERRAMENTAS_VOZ_FORA, voiceToolsAllowed,
 } from '../src/core/politicaAudiencia.js';
 
 const voz = (o = {}) => ({
@@ -32,7 +33,7 @@ assert.deepEqual(
 );
 d = decidirAudiencia(voz({ googleVoz: true, ferramentasVoz: true }));
 assert.equal(d.recursos.google, true);
-assert.equal(d.recursos.ferramentas, 'leitura');
+assert.equal(d.recursos.ferramentas, 'lista_voz', 'YUI_VOZ_TOOLS abre a lista da voz (leitura + lembrete + mídia), não só leitura');
 d = decidirAudiencia(voz({ dirigida: false }));
 assert.equal(d.nivel, NIVEL.PRIVADO);
 assert.equal(d.recursos.climaPesquisa, 'nenhum', 'sem ser chamada, nem clima nem pesquisa');
@@ -122,7 +123,7 @@ assert.equal(r.decisao.nivel, NIVEL.PUBLICO, 'sair alguém não torna o turno p�
 const lista = ['listar_lembretes', 'clima'];
 const priv = decidirAudiencia(voz({ ferramentasVoz: true }));
 assert.equal(ferramentaPermitida(priv, { nome: 'listar_lembretes', somenteLeitura: true, permitidas: lista }), true);
-assert.equal(ferramentaPermitida(priv, { nome: 'listar_lembretes', somenteLeitura: false, permitidas: lista }), false, 'não é só leitura');
+assert.equal(ferramentaPermitida(priv, { nome: 'listar_lembretes', somenteLeitura: false, permitidas: lista }), true, 'lista_voz libera quem está na lista passada (mídia não é só leitura)');
 assert.equal(ferramentaPermitida(priv, { nome: 'criar_lembrete', somenteLeitura: true, permitidas: lista }), false, 'fora da lista fechada');
 assert.equal(ferramentaPermitida(priv, { nome: 'listar_lembretes', somenteLeitura: true }), false, 'sem lista, nada');
 assert.equal(ferramentaPermitida(decidirAudiencia(voz()), { nome: 'listar_lembretes', somenteLeitura: true, permitidas: lista }), false, 'chave de ferramentas desligada');
@@ -130,6 +131,35 @@ assert.equal(ferramentaPermitida(decidirAudiencia(voz({ humanosNaCall: 2, ferram
 assert.equal(ferramentaPermitida(null, { nome: 'x', somenteLeitura: true, permitidas: ['x'] }), false);
 assert.equal(ferramentaPermitida(priv, { somenteLeitura: true, permitidas: lista }), false);
 assert.equal(ferramentaPermitida(decidirAudiencia({ interface: INTERFACE.DM, ehDono: true }), { nome: 'qualquer' }), true, 'texto: as travas de sempre seguem');
+
+// 8b) A lista fechada da voz (fonte única): só o privado com o modo lista_voz tem lista; o resto devolve vazio.
+{
+  const lv = ferramentasDaVoz(priv);
+  assert.deepEqual([...lv], [...FERRAMENTAS_VOZ_LEITURA, ...FERRAMENTAS_VOZ_PESSOAIS, ...FERRAMENTAS_VOZ_MIDIA]);
+  assert.deepEqual([...FERRAMENTAS_VOZ_LEITURA], ['gta_online', 'convert_currency', 'check_game_info', 'check_steam', 'search_game', 'check_pc_compatibility']);
+  assert.deepEqual([...FERRAMENTAS_VOZ_PESSOAIS], ['listar_lembretes', 'criar_lembrete', 'get_current_music']);
+  assert.deepEqual([...FERRAMENTAS_VOZ_MIDIA], ['search_and_download_music', 'download_audio', 'download_video', 'generate_image']);
+  for (const fora of FERRAMENTAS_VOZ_FORA) assert.ok(!lv.includes(fora), `${fora} nunca entra na lista da voz`);
+  assert.deepEqual([...FERRAMENTAS_VOZ_FORA].sort(), ['ia_automod', 'join_voice_call', 'leave_voice_call', 'radio_voice_stt', 'search_web', 'show_bot_menu', 'voice_tts']);
+  assert.ok(Object.isFrozen(lv) && Object.isFrozen(FERRAMENTAS_VOZ_MIDIA), 'constantes congeladas');
+  for (const nome of lv) assert.equal(ferramentaPermitida(priv, { nome, permitidas: lv }), true, `${nome} liberada no privado com a lista`);
+  for (const nome of ['search_web', 'ia_automod', 'join_voice_call', 'leave_voice_call', 'voice_tts', 'radio_voice_stt', 'show_bot_menu']) assert.equal(ferramentaPermitida(priv, { nome, permitidas: lv }), false, `${nome} fica de fora`);
+  assert.deepEqual([...ferramentasDaVoz(decidirAudiencia(voz()))], [], 'sem YUI_VOZ_TOOLS: lista vazia');
+  assert.deepEqual([...ferramentasDaVoz(decidirAudiencia(voz({ humanosNaCall: 2, ferramentasVoz: true })))], [], 'outra pessoa na call: vazia');
+  assert.deepEqual([...ferramentasDaVoz(decidirAudiencia(voz({ falanteVerificado: false, ferramentasVoz: true })))], [], 'falante não verificado: vazia');
+  assert.deepEqual([...ferramentasDaVoz(decidirAudiencia(voz({ humanosNaCall: null, ferramentasVoz: true })))], [], 'contagem falhou: vazia');
+  assert.deepEqual([...ferramentasDaVoz(decidirAudiencia({ interface: INTERFACE.DM, ehDono: true }))], [], 'texto não usa esta lista');
+  assert.deepEqual([...ferramentasDaVoz(null)], []);
+  // lista da decisão pública forjada: o modo lista_voz num nível público nunca libera
+  assert.equal(ferramentaPermitida({ nivel: NIVEL.PUBLICO, recursos: { ferramentas: 'lista_voz' } }, { nome: 'gta_online', permitidas: ['gta_online'] }), false);
+  // sem memória pessoal na decisão (forjada) as pessoais saem da lista
+  const semPessoal = { nivel: NIVEL.PRIVADO, interface: INTERFACE.VOZ, recursos: { ...priv.recursos, memoriaPessoal: false } };
+  assert.ok(!ferramentasDaVoz(semPessoal).includes('listar_lembretes') && ferramentasDaVoz(semPessoal).includes('download_audio'));
+  // as chaves: YUI_VOICE_TOOLS é lida junto, tudo nasce desligado
+  assert.equal(voiceToolsAllowed({ YUI_VOICE_TOOLS: ' TRUE ' }), true);
+  assert.equal(voiceToolsAllowed({ YUI_VOICE_TOOLS: '1' }), false);
+  assert.equal(voiceToolsAllowed({}), false);
+}
 
 // 9) Auditoria: campos da Liz, sem texto, sem nome, sem id.
 const ev = eventoAuditoria(decidirAudiencia(voz({ googleVoz: true })), { turnId: 'turno-1', timestamp: 1700000000000 });
@@ -152,7 +182,8 @@ assert.throws(() => { 'use strict'; priv.recursos.memoriaPessoal = false; }, Typ
 
 // 10) Chaves: tudo desligado por padrão; só o texto exato "true" liga; prazo com limites.
 const { lerChavesVoz, fatosDaVoz, MEDICAO_MAX_IDADE_MS } = await import('../src/core/politicaAudiencia.js');
-assert.deepEqual(lerChavesVoz({}), { unificada: false, google: false, ferramentas: false, prazoMs: 8000 });
+assert.deepEqual(lerChavesVoz({}), { unificada: false, google: false, ferramentas: false, voiceTools: false, prazoMs: 8000 });
+assert.equal(lerChavesVoz({ YUI_VOICE_TOOLS: 'true' }).voiceTools, true);
 assert.equal(lerChavesVoz({ YUI_VOZ_UNIFICADA: ' TRUE ' }).unificada, true);
 for (const v of ['1', 'yes', 'on', 'sim', '', 'truee']) assert.equal(lerChavesVoz({ YUI_VOZ_UNIFICADA: v }).unificada, false, v);
 assert.equal(lerChavesVoz({ YUI_VOZ_PRAZO_S: '1' }).prazoMs, 3000);
