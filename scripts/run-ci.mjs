@@ -324,6 +324,8 @@ export const SUITES = [
   'test:bdsproxy', 'test:backupoffsite', 'test:importarmemoria', 'test:pendencias', 'test:discordreconnect', 'test:cleanbootstrap',
   // Scripts do PowerShell (Windows): as decisões do supervisor, a troca atômica do painel e o atualizador no modo dois processos (código em pasta temporária, token falso).
   'test:supervisor', 'test:atualizarpainel', 'test:atualizador',
+  // Presença viva (YUI_PRESENCA_VIVA, desligada): o status do Discord com o que acontece de verdade. Chave desligada idêntica a hoje, lista de canais pelo chat só do dono (domínios oficiais, @handle resolvido antes de gravar), feed do YouTube sem anunciar o passado, live com prioridade e saída ao acabar ou em 6 h, frase da IA validada por código com modelo de reserva, título hostil, teto diário, frases pensadas e a prioridade em activity.js. Dublês, sem rede.
+  'test:presenca-viva',
 ];
 
 function argvOf(command) {

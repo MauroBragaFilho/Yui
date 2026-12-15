@@ -3,6 +3,7 @@ import { alertOwner } from '../core/alerts.js';
 import { newswireEngine } from '../engines/newswire/index.js';
 import { gtaoEngine } from '../engines/gtao/index.js';
 import { youtubeEngine } from '../engines/youtube/index.js';
+import { aoEventosDoYoutube } from '../core/presencaViva/youtubeGancho.js';
 import { relatarGastoDoAvisador, relatarLiveEvento } from '../core/liveAmigos/porta.js';
 import { twitchEngine } from '../engines/twitch/index.js';
 import { discordPublisher } from '../discord/publisher.js';
@@ -271,6 +272,8 @@ export function startScheduler(client, { reminders = true, memoryPurge = true, c
         try {
           logger.info('[Scheduler] Disparando checagem agendada do YouTube...');
           const events = await youtubeEngine.checkYoutubeChannels();
+          // Presença viva (YUI_PRESENCA_VIVA): os eventos dos canais de servidor também alimentam o status do Discord, sem leitura nova. Chave desligada: não faz nada. Nunca atrapalha os avisos.
+          try { aoEventosDoYoutube(events); } catch { /* a presença nunca derruba o ciclo */ }
           // E3.1: o gasto de cota do ciclo vai para o orçamento da live dos amigos (só um número; só com YUI_LIVE_AMIGOS ligado). Nunca atrapalha os avisos.
           try {
             const med = youtubeEngine.medicao?.();

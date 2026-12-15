@@ -2181,6 +2181,15 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return;
             }
         }
+        // Lista de canais do status da Yui (YUI_PRESENCA_VIVA): "coloca o canal do Fulano no seu status <link>", "tira o Fulano do seu status", "quem está no seu status?". Só o dono, em qualquer lugar (DM ou servidor),
+        // por CÓDIGO e antes da IA. Chave desligada: a Yui diz que está desligada e nada é salvo. Outra frase: segue para o modelo. (Com o cérebro separado esta pré-rota roda no cérebro: src/cerebro/conversa.js.)
+        if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && ownQuestion && isOwnerId(userId)) {
+            const presencaRouted = await import('../core/presencaViva/index.js').then((m) => m.rotearPresencaViva({ text: ownQuestion, isOwner: true })).catch(() => ({ handled: false }));
+            if (presencaRouted.handled) {
+                await unifiedReply(presencaRouted.text);
+                return;
+            }
+        }
         // Porta de letras (YUI_LETRAS, padrão ativo): "oi, pode pesquisar a letra da música X e me enviar aqui", "qual a letra de X". O CÓDIGO reconhece a frase (só a fala do próprio autor)
         // e busca no LRCLIB, ANTES de a pré-rota de pesquisa barrar tudo que fala de música e sem depender de o modelo escolher uma ferramenta. DM: a letra inteira.
         // Servidor: no próprio canal (padrão) ou, com YUI_LETRAS_SERVIDOR=dm, na DM de quem pediu (o canal só avisa). "Toca a música X" e o rádio não passam por aqui (não têm a palavra "letra").

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkWatchedUsers, checkActiveRadio, resolveEventPresence } from './watchedPresence.js';
+import { presencaVivaLigada } from '../core/presencaViva/chave.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRESENCE_PATH = path.join(__dirname, '../data/presence.json');
@@ -66,6 +67,54 @@ let currentPresenceSource = 'cycle'; // 'watched' | 'radio' | 'cycle'
 let consecutiveNullChecks = 0;  // debounce antes de voltar ao ciclo
 let lastPresenceUpdate = 0;     // cooldown do rate limit
 
+// ──────────────────────────────────────────────────────────────
+// Presença viva (YUI_PRESENCA_VIVA=ativo; padrão off = nada daqui roda e o status fica idêntico ao de antes)
+// Prioridade: live > pessoa acompanhada > rádio > vídeo novo (90 min) > frases pensadas > presence.json.
+// ──────────────────────────────────────────────────────────────
+
+let pvMotor = null;
+
+/** A IA que o bot já usa para textos curtos fora de conversa (o mesmo caminho do rádio e do semanal do GTA). `sensitive: false`: o status é público em todos os servidores. */
+async function iaDaPresenca(prompt) {
+    const { generateResponse } = await import('../handlers/llmHandler.js');
+    return generateResponse(prompt, null, { allowSearch: false, disableTools: true, noHistory: true, sensitive: false, isInternalComment: true });
+}
+
+/** O bônus da semana do GTA (só leitura), se o semanal já estiver no banco; senão null. Dado público. */
+async function gtaDaPresenca() {
+    try {
+        const { weeklyRepository } = await import('../database/repositories/weeklyRepo.js');
+        const { limparDeTerceiros } = await import('../core/presencaViva/texto.js');
+        const w = weeklyRepository.getLatestValidWeekly();
+        const bonus = Array.isArray(w?.data?.bonus) ? w.data.bonus.slice(0, 2) : [];
+        const linhas = bonus.map((x) => {
+            const ativ = (Array.isArray(x?.atividades) ? x.atividades : []).slice(0, 3).map((a) => limparDeTerceiros(a, 40)).filter(Boolean).join(', ');
+            return ativ ? `Bônus da semana no GTA Online: ${limparDeTerceiros(x?.multiplicador, 8)}x em ${ativ}` : null;
+        }).filter(Boolean);
+        return linhas.length ? linhas : null;
+    } catch { return null; }
+}
+
+async function motorDaPresenca() {
+    if (!presencaVivaLigada()) return null;
+    if (!pvMotor) {
+        const m = await import('../core/presencaViva/motor.js');
+        pvMotor = m.motorDoBot({ log: (l) => console.warn(l), ia: iaDaPresenca, gta: gtaDaPresenca });
+    }
+    return pvMotor;
+}
+
+/** Espera a promessa até `ms` (o timer não segura o processo); depois segue sem ela. Nunca lança. */
+function esperarNoMaximo(promessa, ms) {
+    let timer = null;
+    const prazo = new Promise((r) => { timer = setTimeout(r, ms); timer.unref?.(); });
+    return Promise.race([Promise.resolve(promessa).catch(() => {}), prazo]).finally(() => clearTimeout(timer));
+}
+
+function applyTexto(clientInstance, texto, status) {
+    return applyPresence(clientInstance, { type: ActivityType.Custom, name: 'custom', state: texto }, status || 'online');
+}
+
 
 // ──────────────────────────────────────────────────────────────
 // Aplicação de presence (com cooldown de rate limit)
@@ -95,6 +144,15 @@ function applyCycleStatus(clientInstance) {
     if (!clientInstance || !clientInstance.user) return;
 
     const config = loadPresenceConfig();
+
+    // Frases "pensadas" pela IA substituem o ciclo enquanto valem; o presence.json é a reserva.
+    const pensada = pvMotor && presencaVivaLigada() ? pvMotor.proximaPensada() : null;
+    if (pensada) {
+        if (applyTexto(clientInstance, pensada, 'online')) console.log(`[Activity][Pensada] "${pensada}"`);
+        scheduleCycle(clientInstance, {}, config.defaultIntervalHours);
+        return;
+    }
+
     const list = config.statuses;
     if (currentIndex >= list.length) currentIndex = 0;
 
@@ -136,9 +194,24 @@ function scheduleCycle(clientInstance, entry, defaultIntervalHours) {
 // Aplicação de evento (Fontes 1 e 2)
 // ──────────────────────────────────────────────────────────────
 
-function applyEvent(clientInstance, event) {
+async function applyEvent(clientInstance, event, pv = null) {
     const resolved = resolveEventPresence(event);
     if (!resolved) return;
+    if (pv) {
+        // Com a presença viva, o texto pode vir da IA (validado por código); o modelo de presenceEvents.json é a reserva.
+        const rotulo = event.eventType === 'radio_track' ? event.extra?.track : event.label;
+        const fato = event.eventType === 'radio_track' || event.eventType === 'listening_music'
+            ? `${event.extra?.track ?? ''} de ${event.extra?.artist ?? ''}` : (event.extra?.game ?? '');
+        let texto = null;
+        try {
+            texto = await pv.fraseParaDiscord({ chave: `${event.eventType}:${event.userId ?? ''}:${rotulo}:${fato}`.slice(0, 200), tipo: event.eventType, rotulo, fato });
+        } catch { texto = null; }
+        if (texto && applyTexto(clientInstance, texto, resolved.status)) {
+            console.log(`[Activity][${event.eventType}] ${event.label || ''} → "${texto}" (IA)`);
+            return;
+        }
+        if (texto) return;
+    }
 
     const applied = applyPresence(clientInstance, resolved.activityPayload, resolved.status);
     if (applied) {
@@ -156,32 +229,51 @@ async function runEventCheck() {
     let watchedEvent = null;
     let radioEvent = null;
 
-    try {
-        watchedEvent = await checkWatchedUsers(clientRef);
-    } catch {
-        watchedEvent = null;
-    }
+    // Presença viva (null com a chave desligada: nada muda abaixo). A live vence tudo; o vídeo novo só entra se nada acima dele estiver acontecendo.
+    let pv = null;
+    try { pv = await motorDaPresenca(); } catch { pv = null; }
+    // A leitura (feeds, IA) segue sozinha em segundo plano (tick() é uma por vez); a checagem de 30 s espera no máximo 3 s por ela, para não atrasar pessoa acompanhada e rádio.
+    if (pv) await esperarNoMaximo(pv.tick(), 3_000);
+    const pvLive = pv ? pv.eventoDeLive() : null;
 
-    if (!watchedEvent) {
+    if (!pvLive) {
         try {
-            const radio = checkActiveRadio();
-            if (radio) {
-                radioEvent = { eventType: 'radio_track', extra: radio };
-            }
+            watchedEvent = await checkWatchedUsers(clientRef);
         } catch {
-            radioEvent = null;
+            watchedEvent = null;
+        }
+
+        if (!watchedEvent) {
+            try {
+                const radio = checkActiveRadio();
+                if (radio) {
+                    radioEvent = { eventType: 'radio_track', extra: radio };
+                    if (pv) pv.anotarFaixa({ track: radio.track, artist: radio.artist });
+                }
+            } catch {
+                radioEvent = null;
+            }
         }
     }
 
     const activeEvent = watchedEvent || radioEvent;
+    const pvVideo = pv && !pvLive && !activeEvent ? pv.eventoDeVideo() : null;
 
-    if (activeEvent) {
+    if (pvLive || pvVideo) {
+        const alvo = pvLive || pvVideo;
+        consecutiveNullChecks = 0;
+        if (currentPresenceSource !== 'viva') {
+            currentPresenceSource = 'viva';
+            console.log(`[Activity] Controle assumido por: presença viva (${alvo.tipo})`);
+        }
+        if (applyTexto(clientRef, alvo.texto, 'online')) console.log(`[Activity][${alvo.tipo}] ${alvo.rotulo} → "${alvo.texto}"`);
+    } else if (activeEvent) {
         consecutiveNullChecks = 0;
         if (currentPresenceSource !== (watchedEvent ? 'watched' : 'radio')) {
             currentPresenceSource = watchedEvent ? 'watched' : 'radio';
             console.log(`[Activity] Controle assumido por: ${currentPresenceSource}`);
         }
-        applyEvent(clientRef, activeEvent);
+        applyEvent(clientRef, activeEvent, pv).catch(() => {});
     } else {
         consecutiveNullChecks++;
         if (currentPresenceSource !== 'cycle' && consecutiveNullChecks >= EVENT_DEBOUNCE_CHECKS) {
@@ -218,6 +310,8 @@ function startActivityUpdater(client) {
     currentPresenceSource = 'cycle';
     consecutiveNullChecks = 0;
 
+    if (presencaVivaLigada()) motorDaPresenca().catch(() => {}); // prepara o motor (o primeiro ciclo ainda sai pelo presence.json)
+
     if (clientRef && clientRef.user) {
         applyCycleStatus(clientRef);
     }
@@ -233,6 +327,6 @@ function updateBotActivity(clientInstance, queueLength) {
     }
 }
 
-export { updateBotActivity, startActivityUpdater };
+export { updateBotActivity, startActivityUpdater, runEventCheck as _checarEventosParaTeste };
 export default { updateBotActivity, startActivityUpdater };
 

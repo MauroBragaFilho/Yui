@@ -305,6 +305,7 @@
     "test:imagemapp": "node tests/test-imagem-app.js",
     "test:library": "node tests/test-library-intent.js",
     "test:letras": "node tests/test-letras.js",
+    "test:presenca-viva": "node tests/test-presenca-viva.js",
     "test:chatintents": "node tests/test-chat-intents.js",
     "test:dmowner": "node --test-force-exit tests/test-dm-owner.js",
     "test:cleanbootstrap": "node tests/test-clean-bootstrap.js",

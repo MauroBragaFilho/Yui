@@ -21,6 +21,7 @@ import { youtubeLigado } from '../../adaptadores/youtube/adaptador.js';
 import { pedidoDeLive } from '../../adaptadores/youtube/pedido.js';
 import { portaDaLive } from '../../adaptadores/youtube/porta.js';
 import { reconhecerFraseDeCanal } from '../liveAmigos/canaisFrases.js';
+import { rotearPresencaViva } from '../presencaViva/index.js';
 import { servicoDaLiveAmigos } from '../liveAmigos/porta.js';
 import { detectImageRequest, imagePreRouteEnabled, pickCreativePrompt } from '../../handlers/imageIntent.js';
 import { preRouteDecision } from '../ai/searchIntent.js';
@@ -83,6 +84,9 @@ export async function preRotaDoApp({ ctx, message, histories }, {
   if (apr.handled) {
     return { kind: `aprendizado.${apr.kind}`, reply: apr.text };
   }
+  // Lista de canais do status da Yui (YUI_PRESENCA_VIVA): as MESMAS frases da DM, só o dono. Erro nunca cai na IA (o próprio módulo responde).
+  const presenca = await rotearPresencaViva({ text: message, isOwner: true }, { env }).catch(() => ({ handled: false }));
+  if (presenca.handled) return { kind: presenca.kind, reply: presenca.text };
   // Registro de canais autorizados da live (entrada automática por moderação, plano §13): as MESMAS frases da DM, só o dono. Erro nunca cai na IA (ela poderia fingir que registrou ou apagou).
   if (reconhecerFraseDeCanal(message)) {
     try {
