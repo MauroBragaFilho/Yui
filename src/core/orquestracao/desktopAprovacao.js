@@ -15,6 +15,11 @@ import { estadoVivoDoProcesso } from '../desktop/estadoVivo.js';
 
 export const TTL_APROVACAO_DESKTOP_MS = 10 * 60 * 1000;
 export const CANAL_DA_APROVACAO = 'discord_dm';
+/** Quantos pedidos podem ficar abertos ao mesmo tempo. Com 20 pendentes, o pedido NOVO é recusado na hora; os antigos seguem abertos. */
+export const MAX_PEDIDOS_ABERTOS = 20;
+
+/** YUI_APROVACAO_LEVE (off | ativo, padrão off): corta o "sim CÓDIGO" em casos de baixo risco. Lida a cada uso. */
+export const aprovacaoLeveLigada = (env = process.env) => String(env?.YUI_APROVACAO_LEVE ?? 'off').trim().toLowerCase() === 'ativo';
 
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 /** Aprovação inequívoca. "ok", "beleza", "pode", "uhum" NÃO aprovam. */
@@ -59,7 +64,7 @@ export function resumoDaOperacao({ toolId, ferramenta, alvo, motivo = null, quem
 export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env = process.env, agora = () => Date.now(), gerarCodigo = novoCodigo, estadoVivo = null } = {}) {
   const am = () => aprovacoes ?? getApprovalManager();
   let aviso = avisar;
-  let aguardando = null; // { ticketId, canal, codigo }: a ÚNICA que uma resposta COM o código responde
+  const abertos = new Map(); // código -> { ticketId, canal, codigo }: cada código responde SÓ o pedido dele (vários pedidos podem ficar abertos juntos)
   const trocados = []; // códigos de pedidos substituídos (recusados): responder com eles não aprova nada
   const decisoes = new Set(); // quem pediu a aprovação e quer saber da resposta (a conversa da DM, src/cerebro/lacoDaDm.js): ({ id, codigo, aprovada }) => true se o pedido é dele
   const contar = (dados) => { let dele = false; for (const fn of decisoes) { try { if (fn(dados) === true) dele = true; } catch { /* um gancho com defeito nunca muda a decisão */ } } return dele; };
@@ -72,24 +77,28 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
 
   const recusar = (id, motivo = null) => { fimDaEspera(id); try { am().decide(id, { approve: false, approverId: 'dono', approverRole: ROLES.OWNER, approverOrigin: motivo }); } catch { /* já decidida ou expirada */ } };
 
-  /** Abre a autorização vinculada e avisa o dono. Uma nova substitui (e recusa) a anterior ainda pendente. */
+  const esquecer = (codigo) => { abertos.delete(codigo); };
+  const aposentar = (codigo) => { esquecer(codigo); trocados.push(codigo); if (trocados.length > 50) trocados.shift(); };
+  const codigoDoTicket = (id) => { for (const [k, v] of abertos) if (v.ticketId === id) return k; return null; };
+
+  /** Abre a autorização vinculada e avisa o dono. Vários pedidos ficam abertos ao mesmo tempo (cada código aprova só o dele); com 20 pendentes (MAX_PEDIDOS_ABERTOS), o NOVO é recusado na hora (devolve { recusado: true, motivo }) e os antigos seguem abertos. Cada pedido tem a sua validade. */
   function abrir({ ctx, toolId, riskClass, toolVersion, ferramenta, parametros, cwd, sessao, alvo, motivo = null, quem = 'Desktop' }) {
     const summary = resumoDaOperacao({ toolId, ferramenta, alvo, motivo, quem });
+    // os que já foram decididos ou venceram saem da conta; se ainda restarem 20 pendentes, o NOVO pedido é recusado e nada antigo é mexido
+    if (abertos.size >= MAX_PEDIDOS_ABERTOS) for (const [k, v] of [...abertos]) if (estado(v.ticketId)?.estado !== 'pendente') abertos.delete(k);
+    if (abertos.size >= MAX_PEDIDOS_ABERTOS) return { id: null, recusado: true, avisado: false, resumo: summary, codigo: null, motivo: `já há ${MAX_PEDIDOS_ABERTOS} pedidos esperando a resposta do dono; este foi recusado (nada foi feito). Avise o dono para responder os pedidos abertos e peça de novo depois.` };
     const t = am().request({
       action: acaoDoDesktop(toolId), params: vinculoDaChamada({ ferramenta, parametros, cwd, sessao }), level: LEVELS.ASK, riskClass, toolVersion, maxUses: 1,
       ttlMs: ttlDaAprovacao(env), requester: { userId: String(ctx?.userId ?? ''), role: ROLES.OWNER }, origin: ORIGINS.REMOTE,
       sessionId: `desktop:${String(sessao).slice(0, 120)}`, canonicalTarget: String(alvo ?? ''), summary,
     });
-    if (aguardando && aguardando.ticketId !== t.id) {
-      recusar(aguardando.ticketId);
-      trocados.push(aguardando.codigo);
-      if (trocados.length > 50) trocados.shift();
-    }
     let codigo = String(gerarCodigo()).toUpperCase();
-    for (let i = 0; i < 5 && (trocados.includes(codigo) || codigo === aguardando?.codigo); i += 1) codigo = String(gerarCodigo()).toUpperCase();
-    aguardando = { ticketId: t.id, canal: CANAL_DA_APROVACAO, codigo };
+    for (let i = 0; i < 20 && (trocados.includes(codigo) || abertos.has(codigo)); i += 1) codigo = String(gerarCodigo()).toUpperCase();
+    abertos.set(codigo, { ticketId: t.id, canal: CANAL_DA_APROVACAO, codigo });
     marcarEspera(t.id, ttlDaAprovacao(env));
-    const texto = `${summary} — aprovar? Responda "sim ${codigo}" ou "não ${codigo}" (vale ${Math.round(ttlDaAprovacao(env) / 60000)} min, uma vez só; sem o código não vale).`;
+    const emAberto = [...abertos.values()].filter((v) => estado(v.ticketId)?.estado === 'pendente').length;
+    const varios = emAberto > 1 ? ` Há ${emAberto} pedidos abertos: cada código aprova só o pedido dele.` : '';
+    const texto = `${summary} — aprovar? Responda "sim ${codigo}" ou "não ${codigo}" (vale ${Math.round(ttlDaAprovacao(env) / 60000)} min, uma vez só; sem o código não vale).${varios}`;
     let avisado = false;
     if (typeof aviso === 'function') {
       avisado = true;
@@ -140,11 +149,12 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     if (trocados.includes(codigo) && ehResposta) {
       return { handled: true, decisao: 'negada', text: `O pedido ${codigo} foi substituído por outro e já está NEGADO. Nada foi aprovado; confira o aviso mais recente.` };
     }
-    if (!aguardando || codigo !== aguardando.codigo) {
+    const aberto = abertos.get(codigo);
+    if (!aberto) {
       return { handled: false }; // código desconhecido ("sim isso"): não é resposta ao Desktop, segue a conversa normal
     }
-    const { ticketId } = aguardando;
-    aguardando = null;
+    const { ticketId } = aberto;
+    esquecer(codigo);
     const e = estado(ticketId);
     fimDaEspera(ticketId);
     if (!e || e.estado !== 'pendente') return { handled: true, decisao: 'negada', text: `O pedido ${codigo} já não vale (expirou ou foi decidido). Nada foi aprovado.` };
@@ -185,15 +195,12 @@ export function criarAprovacoesDoDesktop({ aprovacoes = null, avisar = null, env
     if (!e) return { ok: false, motivo: 'inexistente' };
     if (e.estado !== 'pendente') return { ok: false, motivo: e.estado };
     recusar(e.id, ORIGINS.REMOTE);
-    if (aguardando && aguardando.ticketId === e.id) {
-      trocados.push(aguardando.codigo);
-      if (trocados.length > 50) trocados.shift();
-      aguardando = null;
-    }
+    const cod = codigoDoTicket(e.id);
+    if (cod) aposentar(cod);
     return { ok: true };
   }
 
-  return { abrir, estado, conferir, responder, pendentes, recusarPedido, avisarDono, registrarResposta: (fn) => { if (typeof fn === 'function') respostas.add(fn); }, registrarDecisao: (fn) => { if (typeof fn === 'function') decisoes.add(fn); }, definirAviso: (fn) => { aviso = fn; }, pendente: () => (aguardando ? estado(aguardando.ticketId) : null) };
+  return { abrir, estado, conferir, responder, pendentes, recusarPedido, avisarDono, registrarResposta: (fn) => { if (typeof fn === 'function') respostas.add(fn); }, registrarDecisao: (fn) => { if (typeof fn === 'function') decisoes.add(fn); }, definirAviso: (fn) => { aviso = fn; }, pendente: () => { const u = [...abertos.values()].pop(); return u ? estado(u.ticketId) : null; } };
 }
 
 let compartilhado = null;

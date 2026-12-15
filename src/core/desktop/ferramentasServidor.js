@@ -24,7 +24,7 @@ import { escritaLigada, alterarLigado, googleLigado, fusoDoGoogle } from '../../
 import { temEscopoDeEscrita } from '../../integrations/google/endpoints.js';
 import { executorDoGoogle, procurarTarefa, TEXTO_SEM_ESCOPO } from '../../integrations/google/escrita.js';
 import { googleDoProcesso } from '../../integrations/google/index.js';
-import { vinculoDaChamada } from '../orquestracao/desktopAprovacao.js';
+import { vinculoDaChamada, aprovacaoLeveLigada } from '../orquestracao/desktopAprovacao.js';
 import { imagensDoApp } from '../imagemDoApp.js';
 import { letrasLigado, buscarLetraParaFerramenta, auditarPedidoDeLetra } from '../letras/servico.js';
 import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } from './agente.js';
@@ -153,6 +153,9 @@ export function lerArgumentos(props, required, brutos) {
   }
   return out;
 }
+
+/** As escritas do Google que, com YUI_APROVACAO_LEVE=ativo e pedido direto do dono, dispensam o "sim CÓDIGO". */
+const GOOGLE_SEM_CODIGO = new Set(['google_agenda_criar', 'google_tarefas_criar', 'google_tarefas_concluir']);
 
 const DESC = 'Roda na Yui (no servidor), NÃO no PC do dono. ';
 
@@ -425,7 +428,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
      * `aprovacao` (só em 'confirm'): { id, codigo } do pedido aberto na DM.
      * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean, repetivel?: boolean, aprovacao?: { id: string, codigo: string } }>}
      */
-    async executarSemEstado({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined }) {
+    async executarSemEstado({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined, pedidoDireto = false }) {
       // toda yui_lab_* que NÃO deu certo (negada, erro, argumentos, indisponível, aguardando) leva a instrução: não procurar o projeto com as ferramentas do computador
       const ehLab = String(nome ?? '').startsWith('yui_lab_');
       const out = (conteudo, decisao, executou = false, extra = {}) => ({ ...extra, conteudo: cortarEmBytes(ehLab && decisao !== 'allow' ? `${conteudo} ${AVISO_LAB_SEM_FERRAMENTAS_DO_PC}` : conteudo, MAX_RESULTADO_BYTES), decisao, executou });
@@ -443,7 +446,10 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       try {
         const prep = def.preparar ? await comPrazo(def.preparar(args, ctx)) : { params: args, alvo: nome };
         const rodar = async () => String((await comPrazo(def.toolId ? rodarGoogle(def, prep.params) : def.executar(args, ctx))) ?? 'Pronto.');
-        if (d.decisao === 'allow') return out(await rodar(), 'allow', true);
+        // YUI_APROVACAO_LEVE=ativo: criar evento, criar tarefa e concluir tarefa NÃO pedem "sim CÓDIGO" quando o próprio dono pediu agora, na conversa ativa (DM ou chat do Desktop).
+        // `pedidoDireto` só vem desses dois caminhos, sem tarefa de fundo, plano, automação, subagente nem dado de fora (resultado de ferramenta, web). Cancelar e apagar seguem com código.
+        const semCodigo = d.decisao === 'confirm' && pedidoDireto === true && GOOGLE_SEM_CODIGO.has(def.id) && aprovacaoLeveLigada(env);
+        if (d.decisao === 'allow' || semCodigo) return out(await rodar(), 'allow', true);
         // ASK: a aprovação do Desktop (DM, "sim CÓDIGO", uso único, vinculada a esta chamada)
         const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
         const toolId = `yui.${def.toolId ?? def.id}`;
@@ -464,6 +470,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
           pendentes.delete(chave); // expirada ou já usada: pede de novo abaixo
         }
         const ab = serv.abrir({ ctx, toolId, riskClass: def.riscoClasse ?? 3, toolVersion: VERSAO_DA_FERRAMENTA, ferramenta: nome, parametros: prep.params, cwd: null, sessao: aparelho, alvo: prep.alvo, ...(quem ? { quem } : {}) });
+        if (ab.recusado) return out(`Recusado: ${ab.motivo}`, 'deny');
         pendentes.set(chave, { ticketId: ab.id, codigo: ab.codigo, toolId });
         if (pendentes.size > 50) pendentes.delete(pendentes.keys().next().value);
         return out(ab.avisado
