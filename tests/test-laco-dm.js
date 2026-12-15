@@ -366,6 +366,40 @@ await test('o prompt do laço manda contar só o que a ferramenta devolveu e nun
   assert.ok(sistema.includes('nunca chute a causa'));
 });
 
+// ── YUI_APROVACAO_LEVE: o pedido direto só vale ANTES de qualquer leitura no mesmo pedido ──
+const LEVE_ATIVO = { ...ENV_G, YUI_APROVACAO_LEVE: 'ativo' };
+const EVENTO = { titulo: 'Dentista', inicio: '2026-12-11 10:00' };
+await test('APROVAÇÃO LEVE (ativo): criar no Google como PRIMEIRA ferramenta roda sem código, confere e responde; sem pedido de aprovação', async () => {
+  const m = montar({ env: LEVE_ATIVO, passos: [usa(chamada('yui_google_agenda_criar', EVENTO)), texto('Pronto, marquei na agenda!')] });
+  const r = await m.pedir('põe dentista na agenda amanhã às 10h');
+  assert.equal(m.noGoogle.length, 1, 'rodou sem o "sim"');
+  assert.equal(m.avisos.length, 0, 'nenhum aviso de aprovação na DM');
+  assert.doesNotMatch(r.texto, /sim Q\d+/);
+  assert.equal(r.registros[0].ok, true);
+});
+await test('APROVAÇÃO LEVE (ativo): ler a agenda e DEPOIS criar no mesmo pedido volta a pedir o código (a leitura pode trazer texto de fora)', async () => {
+  const m = montar({ env: LEVE_ATIVO, passos: [usa(chamada('yui_agenda_ler', { periodo: 'semana' })), usa(chamada('yui_google_agenda_criar', EVENTO)), texto('Pronto, marquei na agenda!')] });
+  const r = await m.pedir('olha minha agenda e põe dentista amanhã às 10h');
+  assert.equal(m.noGoogle.length, 0, 'nada foi criado antes do sim');
+  assert.match(r.texto, /Preciso da sua aprovação: responda "sim Q001"/);
+  assert.ok(await ate(() => m.avisos.length === 1));
+});
+await test('APROVAÇÃO LEVE (ativo): criar primeiro e ler depois não muda o que já foi feito; um segundo Google depois da leitura pede o código', async () => {
+  const m = montar({ env: LEVE_ATIVO, passos: [usa(chamada('yui_google_tarefas_criar', { titulo: 'Pagar boleto' })), usa(chamada('yui_agenda_ler', { periodo: 'hoje' })), usa(chamada('yui_google_agenda_criar', EVENTO)), texto('ok')] });
+  await m.pedir('cria a tarefa, vê a agenda e marca o dentista');
+  assert.equal(m.noGoogle.length, 1, 'só a primeira (antes da leitura) rodou');
+  assert.equal(m.noGoogle[0].id, 'google.tarefas.criar');
+  assert.ok(await ate(() => m.avisos.length === 1));
+});
+await test('APROVAÇÃO LEVE (off, ausente ou valor estranho): SEMPRE pede o código, até como primeira ferramenta', async () => {
+  for (const env of [ENV_G, { ...ENV_G, YUI_APROVACAO_LEVE: 'off' }, { ...ENV_G, YUI_APROVACAO_LEVE: 'sim' }]) {
+    const m = montar({ env, passos: [usa(chamada('yui_google_agenda_criar', EVENTO)), texto('Pronto, marquei na agenda!')] });
+    const r = await m.pedir('põe dentista na agenda amanhã às 10h');
+    assert.equal(m.noGoogle.length, 0);
+    assert.match(r.texto, /responda "sim Q001"/);
+  }
+});
+
 console.log('C. No cérebro');
 let seq = 900000000000000000n;
 const turno = ({ user = DONO, guild = null, texto: t, call = {}, options = {} }) => ({

@@ -64,6 +64,8 @@ import {
   visaoDaConfiguracao as visaoDoGithub, lerConfiguracao as lerGithub, gravarConfiguracao as gravarGithub, apagarConfiguracao as apagarGithub, conferirRepositorios, conferirMapa,
   validarToken as validarTokenDoGithub, TOKEN_VALIDO as TOKEN_GITHUB_VALIDO,
 } from '../laboratorio/github.js';
+/** YUI_APROVACAO_LEVE: as únicas ferramentas que não encerram o "pedido direto" do turno (criar ou concluir no Google). Qualquer outra (leitura, web, letra...) encerra. */
+const GOOGLE_ESCRITA_DIRETA = new Set(['yui_google_agenda_criar', 'yui_google_tarefas_criar', 'yui_google_tarefas_concluir']);
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
 export const CANAL_DESKTOP = 'desktop:owner';
@@ -835,6 +837,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   let usageReal = null;
   let fechado = null;
   let laco = { execucoes: [], novos: [], voltas: 0, diagnostico: null };
+  let consultouFora = false;
   // o andamento do laço (execuções, trilha, voltas): se a IA falhar no meio, depois de ferramentas da Yui, a trilha não se perde
   const parcial = {};
   try {
@@ -842,7 +845,12 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
       chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
-      executar: (nome, argumentos, oferecidas) => d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho }),
+      // pedidoDireto (YUI_APROVACAO_LEVE): o dono pediu agora, no chat; nunca subagente, continuação (resultado de ferramenta) nem depois de pesquisa na web neste turno
+      executar: (nome, argumentos, oferecidas) => {
+        const direto = !subagente && !continuacao && !consultouFora;
+        if (!GOOGLE_ESCRITA_DIRETA.has(nome)) consultouFora = true; // depois de QUALQUER outra ferramenta neste turno (web, Google, letra, memória...), volta o código
+        return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto });
+      },
       ajustar: (m) => ajustarJanela(m, limiteDaJanela), deadlineAt,
       // perto do prazo do chat, a última rodada responde o que achou e guarda a trilha (o dono diz "continua"), em vez de estourar o prazo e perder tudo
       reservaFinalMs: d.reservaFinalMs,

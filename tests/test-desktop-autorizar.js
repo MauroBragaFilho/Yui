@@ -374,27 +374,116 @@ await test('aprovação: resposta ambígua ("ok", "beleza", "pode") NÃO aprova 
   assert.equal(a.consultarAutorizacao(donoD, r.aprovacaoId).estado, 'negada');
 });
 
-await test('revisão de segurança (ALTA): pedido trocado antes da resposta; "sim" com o código do pedido antigo NÃO aprova o novo', async () => {
+await test('revisão de segurança (ALTA): dois pedidos abertos juntos; o código antigo aprova SÓ o pedido antigo, nunca o novo', async () => {
   const { a, ap, avisos } = montarAprovacao();
   const cA = chamada('Edit', { file_path: `${FORA}/x.js`, old_string: 'a', new_string: 'b' });
   const cB = chamada('Write', { file_path: `${FORA}/outro.js`, content: 'mal' });
   const rA = a.autorizar(donoD, cA);
   await espera();
   assert.match(avisos[0], /"sim K7QD"/);
-  const rB = a.autorizar(donoD, cB); // o agente troca o pedido antes do dono responder
-  assert.equal(a.consultarAutorizacao(donoD, rA.aprovacaoId).estado, 'negada');
+  assert.doesNotMatch(avisos[0], /pedidos abertos/);
+  const rB = a.autorizar(donoD, cB); // o agente pede outra coisa antes do dono responder: o pedido A NÃO é recusado
+  await espera();
+  assert.match(avisos[1], /"sim M3PX"/);
+  assert.match(avisos[1], /2 pedidos abertos: cada código aprova só o pedido dele/);
+  assert.equal(a.consultarAutorizacao(donoD, rA.aprovacaoId).estado, 'pendente');
+  assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'pendente');
   const resp = ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }); // o dono aprova o que LEU (A)
-  assert.equal(resp.handled, true);
-  assert.equal(resp.decisao, 'negada');
+  assert.equal(resp.decisao, 'aprovada');
   assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'pendente'); // B NÃO foi aprovado
   assert.equal(a.autorizar(donoD, { ...cB, aprovacaoId: rB.aprovacaoId }).decisao, 'ask');
-  assert.equal(a.autorizar(donoD, { ...cA, aprovacaoId: rA.aprovacaoId }).decisao, 'deny');
-  // código inventado também não aprova
+  assert.equal(a.autorizar(donoD, { ...cB, aprovacaoId: rA.aprovacaoId }).decisao, 'deny'); // a aprovação de A não serve para a chamada de B
+  assert.equal(a.autorizar(donoD, { ...cA, aprovacaoId: rA.aprovacaoId }).decisao, 'deny'); // e essa tentativa invalida a aprovação de A (violação registrada)
+});
+
+await test('revisão de segurança (ALTA): código inventado não aprova; só o código de B aprova B', async () => {
+  const { a, ap } = montarAprovacao();
+  const cB = chamada('Write', { file_path: `${FORA}/outro.js`, content: 'mal' });
+  a.autorizar(donoD, chamada('Edit', { file_path: `${FORA}/x.js`, old_string: 'a', new_string: 'b' }));
+  const rB = a.autorizar(donoD, cB);
   assert.deepEqual(ap.responder({ texto: 'sim ZZZZ', canal: 'discord_dm', ehDono: true }), { handled: false });
   assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'pendente');
-  // só o código de B (o aviso que o dono leu por último) aprova B
   assert.equal(ap.responder({ texto: 'sim M3PX', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
   assert.equal(a.autorizar(donoD, { ...cB, aprovacaoId: rB.aprovacaoId }).decisao, 'allow');
+});
+
+await test('vários pedidos abertos: 3 de uma vez, aprovados em qualquer ordem; cada código aprova só o seu', () => {
+  const { a, ap } = montarAprovacao();
+  const cs = ['a', 'b', 'c'].map((n) => chamada('Write', { file_path: `${FORA}/${n}.txt`, content: n }));
+  const rs = cs.map((c) => a.autorizar(donoD, c)); // códigos K7QD, M3PX, R8TW
+  assert.equal(new Set(rs.map((r) => r.aprovacaoId)).size, 3);
+  assert.equal(ap.pendentes().length, 3);
+  const estados = () => rs.map((r) => a.consultarAutorizacao(donoD, r.aprovacaoId).estado);
+  assert.deepEqual(estados(), ['pendente', 'pendente', 'pendente']);
+  assert.equal(ap.responder({ texto: 'sim R8TW', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada'); // o ÚLTIMO primeiro
+  assert.deepEqual(estados(), ['pendente', 'pendente', 'aprovada']);
+  assert.equal(ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada'); // depois o primeiro
+  assert.deepEqual(estados(), ['aprovada', 'pendente', 'aprovada']);
+  assert.equal(ap.responder({ texto: 'sim M3PX', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+  for (const i of [1, 0, 2]) assert.equal(a.autorizar(donoD, { ...cs[i], aprovacaoId: rs[i].aprovacaoId }).decisao, 'allow');
+  for (const i of [0, 1, 2]) assert.equal(a.autorizar(donoD, { ...cs[i], aprovacaoId: rs[i].aprovacaoId }).decisao, 'deny', 'uso único'); // já usadas
+  // um código usado não responde de novo
+  assert.deepEqual(ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }), { handled: false });
+});
+
+await test('vários pedidos abertos: o código de A nunca aprova B (nem pela chamada, nem pela resposta)', () => {
+  const { a, ap } = montarAprovacao();
+  const cA = chamada('Write', { file_path: `${FORA}/a.txt`, content: 'a' });
+  const cB = chamada('Write', { file_path: `${FORA}/b.txt`, content: 'b' });
+  const rA = a.autorizar(donoD, cA);
+  const rB = a.autorizar(donoD, cB);
+  ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true });
+  assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'pendente');
+  assert.equal(a.autorizar(donoD, { ...cB, aprovacaoId: rA.aprovacaoId }).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, { ...cB, aprovacaoId: rB.aprovacaoId }).decisao, 'ask'); // B segue esperando o código dele
+  // "sim" sem código nunca aprova um dos vários
+  assert.deepEqual(ap.responder({ texto: 'sim', canal: 'discord_dm', ehDono: true }), { handled: false });
+  assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'pendente');
+});
+
+await test('vários pedidos abertos: recusar um (pelo app ou "não CÓDIGO") deixa os outros abertos', () => {
+  const { a, ap } = montarAprovacao();
+  const cs = ['a', 'b', 'c'].map((n) => chamada('Write', { file_path: `${FORA}/${n}.txt`, content: n }));
+  const rs = cs.map((c) => a.autorizar(donoD, c));
+  assert.equal(ap.recusarPedido(rs[0].aprovacaoId).ok, true);
+  assert.equal(ap.responder({ texto: 'não M3PX', canal: 'discord_dm', ehDono: true }).decisao, 'negada');
+  assert.deepEqual(rs.map((r) => a.consultarAutorizacao(donoD, r.aprovacaoId).estado), ['negada', 'negada', 'pendente']);
+  assert.equal(ap.pendentes().length, 1);
+  assert.equal(ap.pendente().id, rs[2].aprovacaoId);
+  // o "sim" tardio do pedido recusado pelo app diz que já está NEGADO
+  assert.match(ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }).text, /NEGADO/);
+  assert.equal(ap.responder({ texto: 'sim R8TW', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+});
+
+await test('vários pedidos abertos: o teto é 20; o 21º é recusado na hora e NENHUM dos antigos é mexido', () => {
+  let n = 0;
+  const am = createApprovalManager({ auditFn: () => {}, now: () => 1_000_000, persistFile: null });
+  const ap = dka.criarAprovacoesDoDesktop({ aprovacoes: am, avisar: async () => {}, agora: () => 1_000_000, gerarCodigo: () => `C${String(n++).padStart(3, '0').replace(/0/g, 'A').replace(/1/g, 'B')}` });
+  const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: ap });
+  const rs = [];
+  for (let i = 0; i < 21; i += 1) rs.push(a.autorizar(donoD, chamada('Write', { file_path: `${FORA}/f${i}.txt`, content: String(i) })));
+  const estados = rs.slice(0, 20).map((r) => a.consultarAutorizacao(donoD, r.aprovacaoId).estado);
+  assert.equal(rs[20].decisao, 'deny', 'o 21º foi recusado');
+  assert.match(rs[20].motivo, /20 pedidos esperando/);
+  assert.equal(rs[20].aprovacaoId, undefined);
+  assert.ok(estados.every((e) => e === 'pendente'), 'os 20 antigos seguem abertos');
+  assert.equal(ap.pendentes().length, 20);
+  // decidindo um, abre vaga para o próximo
+  assert.equal(ap.recusarPedido(rs[0].aprovacaoId).ok, true);
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: `${FORA}/novo.txt`, content: 'n' })).decisao, 'ask');
+  assert.equal(dka.MAX_PEDIDOS_ABERTOS, 20);
+});
+
+await test('vários pedidos abertos: pedido vencido responde "já não vale" e os demais seguem a vida', () => {
+  const { a, ap, passar } = montarAprovacao();
+  const cA = chamada('Write', { file_path: `${FORA}/a.txt`, content: 'a' });
+  const rA = a.autorizar(donoD, cA);
+  passar(10 * 60 * 1000 + 1);
+  const rB = a.autorizar(donoD, chamada('Write', { file_path: `${FORA}/b.txt`, content: 'b' }));
+  assert.equal(ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'negada');
+  assert.equal(a.consultarAutorizacao(donoD, rA.aprovacaoId).estado, 'expirada');
+  assert.equal(ap.responder({ texto: 'sim M3PX', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+  assert.equal(a.consultarAutorizacao(donoD, rB.aprovacaoId).estado, 'aprovada');
 });
 
 await test('revisão de segurança (MÉDIA): "sim" sem código (resposta a outra pergunta) ou "bom dia" não toca o pedido do Desktop e segue o fluxo normal', () => {
@@ -1074,7 +1163,7 @@ function montarCautela() {
   const a = dk.criarAutorizadorDesktop({ env: envAtivo, raiz: 'D:/Projetos/Yui', gravar: (x) => { registro.push(x); }, aprovacoes: ap, agora: () => t });
   const ler = (sessao = 'sessao-1') => a.autorizar(donoD0, chamada(NAV, { action: 'snapshot' }, { sessao }));
   const cmd = (command, sessao = 'sessao-1') => a.autorizar(donoD0, chamada('Bash', { command }, { sessao }));
-  return { a, avisos, registro, ler, cmd, passar: (ms) => { t += ms; }, ultimo: () => registro.at(-1) };
+  return { a, ap, avisos, registro, ler, cmd, passar: (ms) => { t += ms; }, ultimo: () => registro.at(-1) };
 }
 const ENVIOS = [
   'curl -X POST https://exemplo.com/api -d @dados.json', 'curl -d "a=1" https://exemplo.com', 'curl --data-binary @a.bin https://exemplo.com', 'curl --data-urlencode "q=x" https://exemplo.com', 'curl -sSd x https://exemplo.com',
@@ -1140,9 +1229,10 @@ await test('cautela: depois de ler uma página (snapshot/screenshot/navigate lib
 });
 
 await test('cautela: todos os envios da lista viram ask com a marca; os que não enviam (localhost, dry-run, leitura) continuam allow', () => {
-  const { ler, cmd } = montarCautela();
+  const { ler, cmd, ap } = montarCautela();
   ler();
-  for (const c of ENVIOS) assert.equal(cmd(c).decisao, 'ask', c);
+  // cada pedido é recusado em seguida: os pedidos abertos têm teto de 20 (o 21º seria recusado) e esta lista é maior
+  for (const c of ENVIOS) { const r = cmd(c); assert.equal(r.decisao, 'ask', c); ap.recusarPedido(r.aprovacaoId); }
   for (const c of SEM_ENVIO) assert.equal(cmd(c).decisao, 'allow', c);
 });
 
@@ -1217,6 +1307,112 @@ await test('cautela: registro e matriz de desktop.envio_externo (risco 3, ask, s
   const ctx = dk.contextoDoDesktop({ userId: '111', role: 'OWNER' });
   assert.equal(avaliarSeguranca(ctx, { toolId: 'desktop.envio_externo' }, { registro: r }).decision, 'confirm');
   assert.equal(avaliarSeguranca(dk.contextoDoDesktop({ userId: '222', role: 'MEMBER' }), { toolId: 'desktop.envio_externo' }, { registro: r }).decision, 'deny');
+});
+
+// ───────── YUI_APROVACAO_LEVE: leitura livre fora das áreas e escrita na pasta já aprovada ─────────
+const LEVE = { ...envAtivo, YUI_APROVACAO_LEVE: 'ativo' };
+function montarLeve(env = LEVE) {
+  let t = 5_000_000;
+  let ultimo = null;
+  const fila = ['K7QD', 'M3PX', 'R8TW', 'Z2HN', 'B5JC', 'D4FG', 'H6JK', 'N7PQ', 'S9TV', 'W2XY'];
+  let n = 0;
+  const am = createApprovalManager({ auditFn: () => {}, now: () => t, persistFile: null });
+  const ap = dka.criarAprovacoesDoDesktop({ aprovacoes: am, avisar: async () => {}, agora: () => t, gerarCodigo: () => (ultimo = fila[n++ % fila.length]) });
+  const a = dk.criarAutorizadorDesktop({ env, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: ap, agora: () => t });
+  const aprovar = (c) => { const r = a.autorizar(donoD, c); assert.equal(r.decisao, 'ask', JSON.stringify(r)); assert.equal(ap.responder({ texto: `sim ${ultimo}`, canal: 'discord_dm', ehDono: true }).decisao, 'aprovada'); return a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }); };
+  return { a, ap, aprovar, codigo: () => ultimo, passar: (ms) => { t += ms; } };
+}
+const resumoDeDecisao = (r) => ({ decisao: r.decisao, motivo: r.motivo });
+
+await test('YUI_APROVACAO_LEVE OFF: sem a chave, com "off" ou com valor estranho, as decisões são IDÊNTICAS às de antes (leitura fora = ask, escrita aprovada não vira concessão, terminal igual)', () => {
+  const bateria = (m) => {
+    const out = [];
+    const rodar = (c) => out.push(resumoDeDecisao(m.a.autorizar(donoD, c)));
+    rodar(chamada('Read', { file_path: `${FORA}/ler.txt` }));
+    rodar(chamada('Read', { file_path: 'D:/Projetos/Teste PoC/dentro.txt' }));
+    rodar(chamada('Read', { file_path: `${FORA}/.env` }));
+    rodar(chamada('Read', { file_path: `${FORA}/../x.txt` }));
+    rodar(chamada('Grep', { pattern: 'x', path: FORA }));
+    rodar(chamada('Bash', { command: `type ${FORA}/a.txt` }));
+    rodar(chamada('Bash', { command: 'npm install' }));
+    const c = chamada('Write', { file_path: `${FORA}/dir/a.txt`, content: 'x' });
+    const r1 = m.a.autorizar(donoD, c); out.push(resumoDeDecisao(r1));
+    m.ap.responder({ texto: `sim ${m.codigo()}`, canal: 'discord_dm', ehDono: true });
+    out.push(resumoDeDecisao(m.a.autorizar(donoD, { ...c, aprovacaoId: r1.aprovacaoId })));
+    rodar(chamada('Write', { file_path: `${FORA}/dir/b.txt`, content: 'y' })); // com a chave off, a MESMA pasta pede de novo
+    rodar(chamada('Edit', { file_path: 'D:/Projetos/Yui/src/x.js', old_string: 'a', new_string: 'b' }));
+    return out;
+  };
+  const base = bateria(montarLeve({ ...envAtivo }));
+  for (const v of ['off', 'OFF', '', 'talvez', '0']) assert.deepEqual(bateria(montarLeve({ ...envAtivo, YUI_APROVACAO_LEVE: v })), base, `valor "${v}"`);
+  const por = (i) => base[i].decisao;
+  assert.equal(por(0), 'ask'); assert.equal(por(1), 'allow'); assert.equal(por(2), 'deny'); assert.equal(por(3), 'ask'); assert.equal(por(5), 'ask');
+  assert.equal(por(7), 'ask'); assert.equal(por(8), 'allow'); assert.equal(por(9), 'ask', 'sem a chave, a pasta aprovada NÃO vira concessão');
+  assert.equal(por(10), 'deny');
+});
+
+await test('YUI_APROVACAO_LEVE ativo: ler arquivo comum fora das áreas passa; segredo, pasta da Yui e ".." seguem como antes', () => {
+  const { a } = montarLeve();
+  const ler = (p, extra = {}) => a.autorizar(donoD, chamada('Read', { file_path: p }, extra));
+  assert.equal(ler(`${FORA}/ler.txt`).decisao, 'allow');
+  assert.equal(a.autorizar(donoD, chamada('Grep', { pattern: 'x', path: FORA })).decisao, 'allow');
+  assert.equal(ler(`${FORA}/.env`).decisao, 'deny');
+  assert.equal(ler(`${FORA}/secrets/chave.txt`).decisao, 'deny');
+  assert.equal(ler('D:/Projetos/Yui/package.json').decisao, 'deny');
+  assert.equal(ler('C:/Windows/system.ini').decisao, 'deny');
+  assert.equal(ler(`${FORA}/../x.txt`).decisao, 'ask', '".." volta para a regra de antes');
+  assert.equal(ler('C:/Users/fulano/AppData/Roaming/YuiDesktop/config.json').decisao, 'deny');
+  // não vale para o que não é leitura de arquivo: terminal e escrita seguem pedindo código
+  assert.equal(a.autorizar(donoD, chamada('Bash', { command: `type ${FORA}/a.txt` })).decisao, 'ask');
+  assert.equal(a.autorizar(donoD, chamada('Write', { file_path: `${FORA}/n.txt`, content: 'x' })).decisao, 'ask');
+});
+
+await test('YUI_APROVACAO_LEVE ativo: a escrita aprovada UMA vez vale só para aquela pasta (e as de dentro), só naquela sessão, só Write/Edit; terminal sempre pede', () => {
+  const m = montarLeve();
+  const { a } = m;
+  const w = (p, extra = {}) => chamada('Write', { file_path: p, content: 'x' }, extra);
+  assert.equal(m.aprovar(w(`${FORA}/dir/a.txt`)).decisao, 'allow');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir/b.txt`)).decisao, 'allow', 'mesma pasta');
+  assert.equal(a.autorizar(donoD, chamada('Edit', { file_path: `${FORA}/dir/sub/fundo/c.txt`, old_string: 'a', new_string: 'b' })).decisao, 'allow', 'subpasta');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/outra/d.txt`)).decisao, 'ask', 'outra pasta');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir2/d.txt`)).decisao, 'ask', 'prefixo parecido não vale');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir/b.txt`, { sessao: 'sessao-2' })).decisao, 'ask', 'outra sessão');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir/../outra/e.txt`)).decisao, 'ask', '".." não escapa nem reaproveita');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir/../dir/e.txt`)).decisao, 'ask', '".." sempre volta à regra de antes');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir/.env`)).decisao, 'deny', 'protegido nunca é concedido');
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir/secrets/x.txt`)).decisao, 'deny');
+  assert.equal(a.autorizar(donoD, chamada('Bash', { command: `echo oi > ${FORA}/dir/e.txt` })).decisao, 'ask', 'terminal NUNCA entra na concessão');
+  assert.equal(a.autorizar(donoD, chamada('Bash', { command: `del ${FORA}/dir/a.txt` })).decisao, 'ask');
+  // expira em 8 h
+  m.passar(8 * 60 * 60 * 1000 + 1);
+  assert.equal(a.autorizar(donoD, w(`${FORA}/dir/b.txt`)).decisao, 'ask', 'concessão vencida');
+});
+
+await test('YUI_APROVACAO_LEVE ativo: pasta ampla (raiz da unidade, pessoal) nunca vira concessão', () => {
+  const m = montarLeve();
+  assert.equal(m.aprovar(chamada('Write', { file_path: 'E:/solto.txt', content: 'x' })).decisao, 'allow');
+  assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: 'E:/outro.txt', content: 'x' })).decisao, 'ask');
+  assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: 'E:/qualquer/pasta/x.txt', content: 'x' })).decisao, 'ask');
+});
+
+await test('YUI_APROVACAO_LEVE ativo: o caminho REAL é conferido em toda chamada (junção para a pasta da Yui nega a leitura e a escrita concedida)', () => {
+  if (process.platform !== 'win32') return; // junção do Windows
+  const base = fs.mkdtempSync('D:/yui-teste-leve-');
+  try {
+    fs.mkdirSync(path.join(base, 'dir'));
+    fs.writeFileSync(path.join(base, 'dir', 'ok.txt'), 'oi');
+    fs.symlinkSync('D:/Projetos/Yui', path.join(base, 'dir', 'atalho'), 'junction');
+    fs.symlinkSync('D:/Projetos/Yui', path.join(base, 'atalho-solto'), 'junction');
+    const b = base.replace(/\\/g, '/');
+    const m = montarLeve();
+    // leitura
+    assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/dir/ok.txt` })).decisao, 'allow');
+    assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/atalho-solto/package.json` })).decisao, 'deny', 'junção para a Yui');
+    // escrita concedida
+    assert.equal(m.aprovar(chamada('Write', { file_path: `${b}/dir/novo.txt`, content: 'x' })).decisao, 'allow');
+    assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/dir/outro.txt`, content: 'x' })).decisao, 'allow');
+    assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/dir/atalho/src/x.js`, content: 'x' })).decisao, 'deny', 'a junção dentro da pasta concedida escapa para a Yui');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
 await sn.fechar();

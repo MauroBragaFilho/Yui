@@ -19,12 +19,13 @@
 // A classificação mora no registro (desktop.projeto_* = AUTO, desktop.fora_* e desktop.destrutivo = ASK na matriz); o motor de políticas e a aprovação vinculada seguem valendo.
 // Chave YUI_DESKTOP: off (PADRÃO; a rota responde 404) | ativo. Auditoria em logs/desktop.jsonl (YUI_DESKTOP_LOG troca o caminho), sem conteúdo: hashes.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { avaliarSeguranca, gravadorEmArquivo, hashCurto, hashDosParametros } from './fachada.js';
 import { registroPadrao } from '../runtime/registro.js';
 import { conferirAreas } from './areasLivres.js';
-import { aprovacoesDoDesktop, vinculoDaChamada } from './desktopAprovacao.js';
+import { aprovacoesDoDesktop, vinculoDaChamada, aprovacaoLeveLigada } from './desktopAprovacao.js';
 
 export const POLITICA_DO_DESKTOP = 'desktop-projeto-v2';
 
@@ -858,6 +859,44 @@ export function tamanhoDaConsulta(url) {
   try { const u = new URL(String(url).trim()); return u.search.replace(/^\?/, '').length + u.hash.replace(/^#/, '').length; } catch { return 0; }
 }
 
+// ───────── YUI_APROVACAO_LEVE (off | ativo, padrão off): menos "sim CÓDIGO" onde o risco é baixo ─────────
+// Só com a chave ativa: (1) LER arquivo comum fora das áreas livres/do projeto passa sem código; (2) depois de UMA aprovação de Write/Edit numa pasta fora das áreas,
+// aquela pasta (e as de dentro) vale para ESCREVER durante a sessão, por até 8 h. Comando de terminal NUNCA entra na concessão. Protegido segue negado e o caminho REAL
+// (path.resolve + realpath) é conferido em TODA chamada: '..', junção e link que escapam viram a regra de antes (ask ou deny).
+export const VALIDADE_DA_CONCESSAO_MS = 8 * 60 * 60 * 1000;
+const MAX_SESSOES_COM_CONCESSAO = 200;
+const MAX_CONCESSOES_POR_SESSAO = 20;
+const temPontoPonto = (p) => String(p ?? '').replace(/\\/g, '/').split('/').includes('..');
+
+/** O caminho de verdade no disco (links e junções resolvidos), normalizado. Parte que ainda não existe: resolve o ancestral que existe e junta o resto. Nada existe: o próprio caminho. */
+export function caminhoReal(alvo) {
+  try {
+    if (process.platform !== 'win32' && /^[a-z]:/i.test(String(alvo))) return normalizarCaminho(String(alvo)); // letra de unidade fora do Windows: só dá para conferir o texto
+    let atual = path.resolve(String(alvo));
+    const resto = [];
+    for (;;) {
+      try { return normalizarCaminho(path.join(fs.realpathSync.native(atual), ...resto)); } catch { /* sobe um nível */ }
+      const pai = path.dirname(atual);
+      if (pai === atual) return normalizarCaminho(path.resolve(String(alvo)));
+      resto.unshift(path.basename(atual));
+      atual = pai;
+    }
+  } catch { return null; }
+}
+
+/** Leitura livre fora do projeto: cada alvo precisa continuar permitido NO CAMINHO REAL. { ok } ou { deny: motivo }. */
+function leituraForaLiberada(alvos, { env, raiz }) {
+  for (const a of alvos) {
+    const real = caminhoReal(a);
+    if (!real) return { ok: false };
+    const r = conferirCaminho(real, { env, raiz });
+    if (!r.ok) return { deny: `${r.motivo} (o caminho real, depois de seguir links e junções)` };
+    const prot = protecaoDoAlvo({ caminhos: [real], ehLeitura: true });
+    if (prot) return { deny: prot };
+  }
+  return { ok: true };
+}
+
 const PLATAFORMAS_DO_GUARDA = ['api', 'desktop'];
 const FAMILIA_PARA_TOOL = {
   leitura: { dentro: 'desktop.read', fora: 'desktop.fora_leitura' },
@@ -885,6 +924,37 @@ export function camposDoNavegador(c) {
 export function criarAutorizadorDesktop({ env = process.env, registro = null, raiz = process.cwd(), gravar = null, agora = () => Date.now(), aprovacoes = null, marcas = null } = {}) {
   const aprov = () => aprovacoes ?? aprovacoesDoDesktop();
   const conteudoDeFora = marcas ?? criarMarcasDeConteudoDeFora({ agora });
+  const concessoes = new Map(); // sessão -> [{ pasta (real), expira }]: pastas de escrita aprovadas UMA vez (só com YUI_APROVACAO_LEVE=ativo)
+  const concessoesVivas = (sessao) => { const t = agora(); const l = (concessoes.get(sessao) ?? []).filter((x) => x.expira > t); if (l.length) concessoes.set(sessao, l); else concessoes.delete(sessao); return l; };
+  const guardarConcessao = (sessao, pastaReal) => {
+    const l = concessoesVivas(sessao);
+    if (!l.some((x) => x.pasta === pastaReal)) l.push({ pasta: pastaReal, expira: agora() + VALIDADE_DA_CONCESSAO_MS });
+    concessoes.set(sessao, l.slice(-MAX_CONCESSOES_POR_SESSAO));
+    if (concessoes.size > MAX_SESSOES_COM_CONCESSAO) concessoes.delete(concessoes.keys().next().value);
+  };
+  /** A pasta de uma escrita aprovada vira concessão? (nunca amplo, protegido nem dentro do projeto). Devolve a pasta real ou null. */
+  const pastaParaConceder = (alvo, projeto, { env, raiz }) => {
+    const pasta = path.posix.dirname(alvo);
+    if (!pasta || pasta === alvo || motivoDeCwdAmplo(pasta, { env, raiz }) || projeto.emProjeto(pasta)) return null;
+    const real = caminhoReal(pasta);
+    if (!real || motivoDeCwdAmplo(real, { env, raiz }) || !conferirCaminho(real, { env, raiz }).ok) return null;
+    return real;
+  };
+  /** Todos os alvos de escrita estão numa pasta concedida a esta sessão (confere o caminho REAL de cada um e o da pasta)? { ok } ou { deny } */
+  const escritaConcedida = (sessao, alvos, { env, raiz }) => {
+    const vivas = concessoesVivas(sessao);
+    if (!vivas.length) return { ok: false };
+    for (const a of alvos) {
+      const real = caminhoReal(a);
+      if (!real) return { ok: false };
+      const r = conferirCaminho(real, { env, raiz });
+      if (!r.ok) return { deny: `${r.motivo} (o caminho real, depois de seguir links e junções)` };
+      const prot = protecaoDoAlvo({ caminhos: [real] });
+      if (prot) return { deny: prot };
+      if (!vivas.some((g) => dentro(real, g.pasta) && caminhoReal(g.pasta) === g.pasta)) return { ok: false };
+    }
+    return { ok: true };
+  };
   let gravador = gravar;
   const registrar = (linha) => {
     try {
@@ -942,6 +1012,9 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     if (pastasDaYui(env, raiz).some((p) => dentro(cwdN, p))) return { decisao: 'deny', motivo: 'cwd: pasta da Yui (o app nunca mexe na Yui)' };
     const projeto = projetoDaSessao(cwd, { env, raiz });
     const foraDe = []; // por que esta chamada saiu da autonomia (motivo em português)
+    const alvosFora = []; // só os caminhos concretos (para a aprovação leve); qualquer outro motivo de "fora" marca foraSoPorCaminho = false
+    let foraSoPorCaminho = true;
+    if (projeto.amplo && !projeto.emProjeto(cwdN)) foraSoPorCaminho = false;
     if (projeto.amplo && !projeto.emProjeto(cwdN)) foraDe.push(`o projeto aberto (${cwdN}) é amplo ou sensível demais para autonomia: ${projeto.amplo}`);
 
     // Caminhos: segredo, sistema e pasta da Yui = deny; fora do projeto = ask.
@@ -953,7 +1026,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       }
       const r = conferirCaminho(p, { cwd, env, raiz });
       if (!r.ok) return { decisao: 'deny', motivo: r.motivo };
-      if (!projeto.emProjeto(r.alvo)) foraDe.push(`${r.alvo} está fora do projeto aberto`);
+      if (!projeto.emProjeto(r.alvo)) { foraDe.push(`${r.alvo} está fora do projeto aberto`); alvosFora.push(r.alvo); }
     }
     // Padrões do Grep/Glob: segredo = deny; o que sai do projeto (absoluto, ':' ou '..' num glob) = ask.
     const ehGlob = c.ferramenta.trim().toLowerCase() === 'glob';
@@ -970,7 +1043,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
           if (!r.ok) return { decisao: 'deny', motivo: r.motivo };
           if (projeto.emProjeto(alvo)) continue;
         }
-        foraDe.push(`o padrão de busca (${v.slice(0, 80)}) sai do projeto aberto`);
+        foraDe.push(`o padrão de busca (${v.slice(0, 80)}) sai do projeto aberto`); foraSoPorCaminho = false;
       }
     }
 
@@ -982,8 +1055,18 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       if (SEGURANCA_DA_YUI.test(comandoTexto)) return { decisao: 'deny', motivo: 'o agente nunca mexe na API de segurança da Yui (desktop, admin, auth): a Yui não amplia as próprias permissões' };
       const a = analisarCaminhosDoComando(comandoTexto, { cwd, projeto, env, raiz });
       if (a.negado) return { decisao: 'deny', motivo: a.negado };
-      if (a.fora) foraDe.push(a.fora);
+      if (a.fora) { foraDe.push(a.fora); foraSoPorCaminho = false; }
       destrutivo = comandoDestrutivo(comandoTexto, { cwd, projeto });
+    }
+
+    // APROVAÇÃO LEVE (YUI_APROVACAO_LEVE=ativo): leitura livre fora do projeto e escrita em pasta já aprovada na sessão. Terminal, MCP e navegador ficam como estavam.
+    const leve = aprovacaoLeveLigada(env);
+    const caminhosCrus = caminhosDaChamada(parametros);
+    const leveAplicavel = leve && foraSoPorCaminho && foraDe.length > 0 && alvosFora.length === foraDe.length && !caminhosCrus.some(temPontoPonto) && !mcp && !nav;
+    if (leveAplicavel && (familia === 'leitura' || familia === 'escrita')) {
+      const lib = familia === 'leitura' ? leituraForaLiberada(alvosFora, { env, raiz }) : escritaConcedida(c.sessao, alvosFora, { env, raiz });
+      if (lib.deny) return { decisao: 'deny', motivo: lib.deny };
+      if (lib.ok) foraDe.length = 0;
     }
 
     // MCP: a confiança vem do app; caminho fora do projeto não pergunta (o protegido já foi negado acima).
@@ -1023,7 +1106,13 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       const vinculo = vinculoDaChamada({ ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao });
       if (c.aprovacaoId !== undefined && c.aprovacaoId !== null) {
         const r = aprov().conferir({ id: String(c.aprovacaoId).slice(0, 64), toolId, toolVersion, vinculo });
-        if (r.ok) return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: r.motivo, aprovacaoId: String(c.aprovacaoId).slice(0, 64), aprovada: true };
+        if (r.ok) {
+          // aprovou UMA escrita fora das áreas: a pasta dela vale para escrever nesta sessão (só com a chave leve, só Write/Edit, nunca terminal)
+          if (leveAplicavel && familia === 'escrita' && toolId === 'desktop.fora_escrita') {
+            for (const al of alvosFora) { const pr = pastaParaConceder(al, projeto, { env, raiz }); if (pr) guardarConcessao(c.sessao, pr); }
+          }
+          return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: r.motivo, aprovacaoId: String(c.aprovacaoId).slice(0, 64), aprovada: true };
+        }
         if (r.estado === 'pendente') return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: 'aguardando a resposta do dono', aprovacaoId: String(c.aprovacaoId).slice(0, 64) };
         return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: r.motivo };
       }
@@ -1031,6 +1120,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       const alvo = cautela && nav ? `navegador do app: ${cautela.resumo}` : nav && nav.toolId === 'desktop.navegador_agir' ? `navegador do app: ${nav.acao} no elemento ${String(parametros.uid ?? '?').slice(0, 40)}${typeof parametros.text === 'string' ? ` com o texto "${parametros.text.slice(0, 80)}"` : ''}` : familia === 'comando' ? `${comandoTexto.trim().replace(/\s+/g, ' ').slice(0, 200)} (em ${cwdN})` : alvoCaminho;
       const motivo = explicacao ?? dec.reason ?? 'exige aprovação';
       const a = aprov().abrir({ ctx, toolId, riskClass: dec.riskClass, toolVersion, ferramenta: c.ferramenta.trim(), parametros, cwd, sessao: c.sessao, alvo, motivo });
+      if (a.recusado) return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: a.motivo };
       return { decisao: 'ask', toolId, riskClass: dec.riskClass, motivo: `${motivo}; aprovação pedida ao dono${a.avisado ? ' pela DM' : ' (sem canal de aviso: aprove pelo painel)'}`, aprovacaoId: a.id };
     }
     return { decisao: 'deny', toolId, riskClass: dec.riskClass ?? null, motivo: dec.reason };

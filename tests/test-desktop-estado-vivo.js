@@ -670,7 +670,7 @@ function servidorPlanoQuebrado() {
   ];
 }
 
-await test('aprovação na DM: waiting_dm do pedido até a decisão (sim, não, recusa no app, substituição e vencimento) e idle depois', async () => {
+await test('aprovação na DM: waiting_dm do pedido até a decisão (sim, não, recusa no app, dois pedidos juntos e vencimento) e idle depois', async () => {
   const r = relogio();
   const tracker = EV.criarEstadoVivo({ now: r.now, setTimer: r.setTimer, clearTimer: r.clearTimer });
   let t = 1_000_000;
@@ -694,13 +694,16 @@ await test('aprovação na DM: waiting_dm do pedido até a decisão (sim, não, 
   assert.equal(ap.recusarPedido(p.id).ok, true);
   assert.equal(tracker.atual().estado, 'idle', 'recusado no app');
   const p1 = abrir('E:/fora/d.js');
-  const p2 = abrir('E:/fora/e.js'); // substitui (e recusa) o anterior
+  const p2 = abrir('E:/fora/e.js'); // o anterior continua aberto: cada pedido espera por conta própria
   assert.equal(tracker.atual().estado, 'waiting_dm');
-  assert.equal(tracker.ativas(), 1, 'o pedido substituído deixou de esperar');
+  assert.equal(tracker.ativas(), 2, 'os dois pedidos esperam ao mesmo tempo');
   assert.notEqual(p1.id, p2.id);
   assert.equal(dm('sim ZZZZ').handled, false, 'código desconhecido não mexe no estado');
-  assert.equal(tracker.atual().estado, 'waiting_dm');
+  assert.equal(tracker.ativas(), 2);
   assert.equal(dm(`não ${p2.codigo}`).decisao, 'negada');
+  assert.equal(tracker.atual().estado, 'waiting_dm', 'o outro pedido ainda espera');
+  assert.equal(tracker.ativas(), 1);
+  assert.equal(dm(`não ${p1.codigo}`).decisao, 'negada');
   assert.equal(tracker.atual().estado, 'idle');
   assert.equal(tracker.ativas(), 0);
   // ninguém responde: vence sozinho (o tempo do próprio pedido, 10 min)

@@ -1087,5 +1087,78 @@ await test('o modelo "yui" continua igual (persona, regras, yui_*); a regra de d
   assert.match(A.REGRA_DE_DELEGAR, /delegue ao subagente "programador" \(ferramenta Task\)/);
 });
 
+await test('YUI_APROVACAO_LEVE: com a chave OFF (ou ausente) criar evento/tarefa e concluir tarefa SEMPRE pedem código, mesmo com pedido direto', async () => {
+  for (const env of [ENV_G, { ...ENV_G, YUI_APROVACAO_LEVE: 'off' }, { ...ENV_G, YUI_APROVACAO_LEVE: 'talvez' }]) {
+    execGoogle.length = 0;
+    const sv = novoServidor({}, env);
+    const of = new Set(sv.nomes());
+    for (const [nome, argumentos] of [['yui_google_agenda_criar', { titulo: 'Leve off', inicio: '2026-12-05 10:00' }], ['yui_google_tarefas_criar', { titulo: 'Leve off' }], ['yui_google_tarefas_concluir', { titulo: 'boleto' }]]) {
+      const r = await sv.executar({ ctx: CTX, nome, argumentos, oferecidas: of, pedidoDireto: true });
+      assert.equal(r.decisao, 'confirm', nome); assert.equal(r.executou, false, nome);
+    }
+    assert.equal(execGoogle.length, 0);
+  }
+});
+
+await test('YUI_APROVACAO_LEVE=ativo: pedido DIRETO do dono cria evento, cria tarefa e conclui tarefa sem código; sem pedido direto (tarefa de fundo, plano, automação, dado de fora) continua pedindo código', async () => {
+  execGoogle.length = 0;
+  const sv = novoServidor({}, { ...ENV_G, YUI_APROVACAO_LEVE: 'ativo' });
+  const of = new Set(sv.nomes());
+  const casos = [['yui_google_agenda_criar', { titulo: 'Dentista leve', inicio: '2026-12-05 10:00' }], ['yui_google_tarefas_criar', { titulo: 'Comprar pão' }], ['yui_google_tarefas_concluir', { titulo: 'boleto' }]];
+  // a FRONTEIRA: sem a marca pedidoDireto (o que o laboratório, planos e automações mandam) ou com valor que não seja true, pede código
+  for (const [nome, argumentos] of casos) {
+    for (const marca of [{}, { pedidoDireto: false }, { pedidoDireto: 'true' }, { pedidoDireto: 1 }]) {
+      const r = await sv.executar({ ctx: CTX, nome, argumentos, oferecidas: of, ...marca });
+      assert.equal(r.decisao, 'confirm', `${nome} ${JSON.stringify(marca)}`); assert.equal(r.executou, false);
+    }
+  }
+  assert.equal(execGoogle.length, 0);
+  // não-dono nunca passa, nem com a marca
+  const naoDono = await sv.executar({ ctx: { ...CTX, role: 'MEMBER', memoryScope: 'public' }, nome: 'yui_google_agenda_criar', argumentos: casos[0][1], oferecidas: of, pedidoDireto: true });
+  assert.equal(naoDono.decisao, 'deny'); assert.equal(execGoogle.length, 0);
+  // com a marca, roda direto
+  for (const [nome, argumentos] of casos) {
+    const r = await sv.executar({ ctx: CTX, nome, argumentos, oferecidas: of, pedidoDireto: true });
+    assert.equal(r.decisao, 'allow', nome); assert.equal(r.executou, true, nome);
+  }
+  assert.equal(execGoogle.length, 3);
+});
+
+await test('YUI_APROVACAO_LEVE no chat do Desktop: pedido direto cria o evento sem código; depois de pesquisa na web no mesmo turno, ou numa continuação, o código volta', async () => {
+  execGoogle.length = 0;
+  const leve = { ...ENV_G, YUI_APROVACAO_LEVE: 'ativo' };
+  const evento = { titulo: 'Leve no chat', inicio: '2026-12-06 15:00', duracao_min: 30 };
+  // 1) o dono pediu agora: roda direto
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_google_agenda_criar', evento)) : texto('Criei.'))), servidor: novoServidor({}, leve) });
+  await chat({ messages: [U('marca leve no chat às 15h')], tools: FERR });
+  assert.equal(execGoogle.length, 1, 'pedido direto: sem código');
+  // 2) leu a web antes, no mesmo turno: pede o código
+  execGoogle.length = 0;
+  const m2 = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_pesquisa_web', { consulta: 'agenda do evento' }, 'c1')) : n === 2 ? comChamadas(chamada('yui_google_agenda_criar', evento, 'c2')) : texto('Pedi aprovação.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: novoServidor({ plano: { pesquisaGrande: false } }, leve) });
+  await chat({ messages: [U('pesquisa e marca')], tools: FERR });
+  assert.equal(execGoogle.length, 0, 'depois de dado de fora: segue pedindo código');
+  assert.match(resultadosDeFerramenta(m2.chamadas[2].messages).join('\n'), /Aguardando a aprovação do dono/);
+});
+
+await test('YUI_APROVACAO_LEVE no chat do Desktop: depois de QUALQUER outra ferramenta no turno (memória, agenda, BDS), criar no Google pede o código; Google antes da leitura roda direto', async () => {
+  const leve = { ...ENV_G, YUI_APROVACAO_LEVE: 'ativo' };
+  const evento = { titulo: 'Leve depois da leitura', inicio: '2026-12-06 15:00', duracao_min: 30 };
+  for (const leitura of [['yui_memoria_buscar', { busca: 'café' }], ['yui_agenda_ler', { periodo: 'semana' }], ['yui_bds_status', {}]]) {
+    execGoogle.length = 0;
+    const m = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada(leitura[0], leitura[1], 'c1')) : n === 2 ? comChamadas(chamada('yui_google_agenda_criar', evento, 'c2')) : texto('Pedi aprovação.')));
+    usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: novoServidor({}, leve) });
+    await chat({ messages: [U('lê e marca')], tools: FERR });
+    assert.equal(execGoogle.length, 0, `depois de ${leitura[0]}`);
+    assert.match(resultadosDeFerramenta(m.chamadas[2].messages).join('\n'), /Aguardando a aprovação do dono/, leitura[0]);
+  }
+  // Google primeiro, leitura depois: o criar já tinha rodado direto
+  execGoogle.length = 0;
+  const m2 = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada('yui_google_agenda_criar', evento, 'c1')) : n === 2 ? comChamadas(chamada('yui_memoria_buscar', { busca: 'café' }, 'c2')) : texto('Feito.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: novoServidor({}, leve) });
+  await chat({ messages: [U('marca e lê')], tools: FERR });
+  assert.equal(execGoogle.length, 1);
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);

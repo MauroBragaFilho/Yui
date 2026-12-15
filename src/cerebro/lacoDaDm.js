@@ -179,13 +179,13 @@ export function criarLacoDaDm(deps = {}) {
   }
 
   /** Executa, e tenta de novo UMA vez só quando a ferramenta diz que repetir é seguro. */
-  async function executarUma(sv, ctx, nome, argumentos, oferecidas) {
+  async function executarUma(sv, ctx, nome, argumentos, oferecidas, direto = false) {
     const inicio = agora();
-    let r = await sv.executar({ ctx, nome, argumentos, oferecidas, quem: 'Yui' });
+    let r = await sv.executar({ ctx, nome, argumentos, oferecidas, quem: 'Yui', pedidoDireto: direto === true });
     let tentativas = 1;
     if (r.decisao === 'erro' && r.repetivel === true) {
       await esperar(PAUSA_ANTES_DE_REPETIR_MS);
-      r = await sv.executar({ ctx, nome, argumentos, oferecidas, quem: 'Yui' });
+      r = await sv.executar({ ctx, nome, argumentos, oferecidas, quem: 'Yui', pedidoDireto: direto === true });
       tentativas = 2;
       contadores.repetidas += 1;
     }
@@ -276,11 +276,16 @@ export function criarLacoDaDm(deps = {}) {
       const doBot = new Set(ferramentasDoBot);
       const feitas = new Map();
       const esgotadas = new Set();
+      // YUI_APROVACAO_LEVE: o "pedido direto" (criar ou concluir no Google sem código) só vale ANTES de qualquer leitura neste pedido.
+      // Agenda, tarefas, listas, memória e BDS podem trazer texto de fora (um convite de terceiro, um nome de arquivo); depois deles, volta o código.
+      let leuDados = false;
       const executar = async (nome, argumentos, oferecidas) => {
         const chave = `${nome}|${canonico(argumentos)}`;
         if (feitas.has(chave)) return { conteudo: `Isso JÁ foi feito neste pedido; não repeti. ${feitas.get(chave)}`, decisao: 'allow', executou: false };
         if (esgotadas.has(chave)) return { conteudo: 'Essa mesma chamada já falhou neste pedido. Não repita: diga ao dono que não deu e por quê.', decisao: 'erro', executou: false };
-        const { r, registro } = await executarUma(sv, ctx, nome, argumentos, oferecidas);
+        const direto = !leuDados;
+        if (!PEDEM_APROVACAO.has(nome)) leuDados = true;
+        const { r, registro } = await executarUma(sv, ctx, nome, argumentos, oferecidas, direto);
         registros.push(registro);
         if (registro.ok && registro.escreve) feitas.set(chave, registro.conteudo);
         if (r.decisao === 'erro' || r.decisao === 'deny') esgotadas.add(chave);
