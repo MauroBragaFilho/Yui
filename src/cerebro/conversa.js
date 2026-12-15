@@ -72,6 +72,8 @@ import { preRotaGoogle, lerGooglePorPedido } from '../integrations/google/index.
 import { preRotaDoCanal } from '../integrations/youtube/index.js';
 import { preRotaDoLabNoCerebro } from '../core/laboratorio/discord.js';
 import { preRotaDaPresencaNoCerebro } from '../core/presencaViva/index.js';
+import { rotearDmAssunto } from './dmAssunto.js';
+import { notarAtividadeDoDono } from '../core/atividadeDoDono.js';
 // Etapa 11: o clima como ferramenta própria e a pesquisa por intenção.
 import { createClimaService, climaConfig, detectarPedidoDeClima, interpretarContinuacaoDeClima, interpretarRespostaDeCidade, montarPromptDeClima, textoDeFalhaDoClima } from '../core/tools/clima.js';
 import { avaliarPesquisaPorIntencao } from './intencaoBusca.js';
@@ -259,6 +261,8 @@ export function createChatBrain(deps = {}) {
   const retomada = deps.retomada ?? null;
   // Etapa 16 (proatividade): os monitores do dono ("me avisa quando..."), pré-rota por código em src/cerebro/monitores (null = desligados: nada muda).
   const monitores = deps.monitores ?? null;
+  // O assunto na DM (YUI_DM_ASSUNTO): "para de puxar assunto" / "pode puxar assunto de novo", só do dono, por código; injetável para teste. Chave desligada: a frase diz que está desligada.
+  const rotearAssunto = deps.dmAssunto ?? ((a) => rotearDmAssunto(a, { env }));
   // Busca automática: os buscadores e o leitor de páginas de verdade, ou os dublês do teste (src/cerebro/buscaFalsa.js).
   const busca = deps.busca ?? {};
   const keywords = Array.isArray(deps.forbiddenKeywords) ? deps.forbiddenKeywords : FORBIDDEN_KEYWORDS;
@@ -1172,6 +1176,8 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       const prompt = str(p.prompt, 200_000);
       if (!prompt.trim()) throw bad('Texto do turno vazio.');
       f.step = stepNo;
+      // O dono falou (DM, canal ou voz): o assunto na DM espera ele ficar quieto (só um número em RAM).
+      if (f.ctx?.role === 'OWNER' && f.ownText && !f.call?.chatter && !f.call?.thirdParty) notarAtividadeDoDono(now());
       audienciaDoTurno(f, p, meta, stepNo); // voz com a chave ligada: f.audiencia (e, se privado, f.ctx remontado como a DM do dono); senão nada muda
       if (f.audiencia?.invalidada) return Promise.resolve(comAudiencia(f, { text: '', model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }));
       f.decision = decide(f);
@@ -1196,6 +1202,11 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         if (monitores && stepNo === 1 && o.main) {
           const mon = await monitores.rotear({ ctx: f.ctx, call: f.call, texto: f.ownText });
           if (mon?.handled) { try { diario?.descartar(); } catch { /* */ } marcarPesquisado(f.turnId); return comAudiencia(f, { text: mon.text, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }); }
+        }
+        // O assunto na DM (pausar e retomar): só o dono, só mensagem dirigida à Yui, sem IA; a troca não entra no contexto por horas.
+        if (stepNo === 1 && o.main) {
+          const as = rotearAssunto({ ctx: f.ctx, call: f.call, texto: f.ownText });
+          if (as?.handled) { try { diario?.descartar(); } catch { /* */ } marcarPesquisado(f.turnId); return comAudiencia(f, { text: as.text, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }); }
         }
         // Passo com a busca automática numa conversa PRIVADA interrompido por um reinício: sem o conteúdo (nunca em disco), a Yui não busca de
         // novo sozinha e pede para mandar de novo (segunda revisão da Liz, §12).

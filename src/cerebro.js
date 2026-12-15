@@ -62,6 +62,7 @@ import { isOwnerId } from './core/permissions.js';
 import { registrarLiveAmigos } from './cerebro/liveAmigos.js';
 import { iniciarRetencaoDaAuditoria } from './core/auditRetencao.js';
 import { iniciarMonitores } from './cerebro/monitores/index.js';
+import { iniciarDmAssunto, dmAssuntoLigado, definirServicoDoAssunto } from './cerebro/dmAssunto.js';
 import { eventosComRecarga } from './cerebro/eventos.js';
 import { activateFakeAi } from './cerebro/iaFalsa.js';
 import { ligarAoSupervisor } from './operacao/filho.js';
@@ -82,6 +83,7 @@ let pesquisa = null;
 let retomada = null;
 let comentarios = null;
 let cotaHora = null;
+let dmAssunto = null; // o assunto na DM do dono (YUI_DM_ASSUNTO; null = desligado: nenhum timer, nenhum arquivo)
 let monitores = null; // etapa 16 (proatividade, YUI_MONITORES): os monitores "me avisa quando..." do dono (null = desligados)
 let eventos = null; // etapa 16 (YUI_ALERTAS_EVENTOS): os alertas por evento (disco, memória, internet, religadas do supervisor); religáveis pelo painel: eventos.atual()
 let descarga = null; // a descarga da fila dos avisos (YUI_AVISOS_FILTRO=ligar)
@@ -304,6 +306,14 @@ async function bootstrap() {
 
   // 5. Lembretes e relatório matinal (o cérebro é o dono do lembretes.json).
   reminders = startCerebroReminders({ channel, logger, ownerId, avisos });
+  // O assunto na DM (YUI_DM_ASSUNTO, padrão desligado = null): a Yui puxa conversa com o dono a partir de acontecimentos reais; a DM sai pelo bot, como a dos monitores.
+  try {
+    if (dmAssuntoLigado(process.env)) {
+      const { ligacoesDoAssunto } = await import('./cerebro/dmAssuntoLigacoes.js');
+      dmAssunto = iniciarDmAssunto({ channel, logger, ownerId, ...ligacoesDoAssunto({ ownerId }) });
+      definirServicoDoAssunto(dmAssunto);
+    }
+  } catch (err) { dmAssunto = null; logger.error(`[Cérebro] o assunto na DM não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ele.`); }
   descarga = iniciarDescarga(avisos, {
     podeAlertas: () => jobAllowed('alerts.send'),
     podeResumo: () => jobAllowed('reminders.morning'),
@@ -440,6 +450,7 @@ async function shutdown(reason) {
   try { await tarefas?.parar(); } catch { /* */ }
   try { await live?.parar(); } catch { /* */ }
   try { monitores?.parar(); } catch { /* */ }
+  try { dmAssunto?.parar(); } catch { /* */ }
   try { eventos?.parar(); } catch { /* */ }
   try { cotaHora?.parar(); } catch { /* */ }
   try { await channel?.close(); } catch (err) { logger.warn(`[Cérebro] canal: ${err.message}`); }

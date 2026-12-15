@@ -110,10 +110,16 @@ Verificações leves e periódicas, a cada `YUI_ALERTAS_EVENTOS_MS` (padrão 5 m
 
 Em teste (`NODE_ENV=test`) um alvo de internet fora do próprio computador não é sondado.
 
-## 3. Chaves
+## 3. Assunto na DM: a Yui puxa conversa
+
+Com `YUI_DM_ASSUNTO=ativo` (padrão `off`, só com o cérebro separado), a Yui chama o **dono** no privado, de vez em quando, com algo que aconteceu de verdade: uma live ou um vídeo novo de um canal da lista da presença viva, ou o bônus da semana do GTA quando a semana muda. É conversa, não alerta: uma ou duas frases curtas no jeito dela, deixando espaço para ele responder. A DM sai pelo mesmo caminho dos monitores e dos lembretes (a ação `discord.dm.send` do bot, com chave de idempotência e reconciliação), e a fala dela entra no contexto por horas da DM do dono (com `YUI_CONTEXT_ENABLED` ligado) para a resposta dele ter contexto. O texto vem da IA do cérebro e é validado por código (até 280 caracteres, sem @, sem link nem convite escrito pela IA); o endereço do acontecimento é acrescentado pelo código. IA falhou ou frase inválida: não manda nada.
+
+Limites: no máximo `YUI_DM_ASSUNTO_POR_DIA` por dia (padrão 2), 3 h entre dois (`YUI_DM_ASSUNTO_INTERVALO_MIN`), nunca no horário silencioso `YUI_SILENCIO`, nunca se o dono falou com a Yui (DM, canal, voz ou app) nos últimos 30 min (`YUI_DM_ASSUNTO_SOSSEGO_MIN`) e não insiste se o último assunto ficou sem resposta (espera ele responder ou o dia virar). Na primeira passada o que já existe é marcado como visto (nada do passado vira assunto) e o mesmo acontecimento nunca repete. O estado fica em `dm-assunto.json` (só ids, horários e contadores; escritor único: o cérebro). Pelo chat, só o dono: “para de puxar assunto” (ou “não precisa puxar assunto”) pausa, “pode puxar assunto de novo” retoma e “quantos assuntos você puxou hoje?” conta. Teste: `npm run test:dm-assunto`.
+
+## 4. Chaves
 
 Todas estão em [Variáveis de ambiente](ENVIRONMENT.md): `YUI_MONITORES`, `YUI_MONITORES_MS`, `YUI_MONITORES_RESERVA`, `YUI_ALERTAS_EVENTOS`, `YUI_ALERTAS_EVENTOS_MS`, `YUI_ALERTA_DISCO_GB`, `YUI_ALERTA_RAM_MB`, `YUI_ALERTA_RAM_MIN` e `YUI_ALERTA_INTERNET_ALVO`. Os monitores também dependem de `YUI_PRIVATE_SEARCH` (`owner` ou `all`, que libera a pesquisa privada ao dono).
 
-## 4. Testes
+## 5. Testes
 
 `npm run test:monitoresunidade` (o pedido, a assinatura e o conjunto de endereços, o estado, a pré-rota, a execução com o buscador e o relógio falsos, os alertas e a API) e `npm run test:monitores` (cérebro e bot de verdade, com Discord, IA e busca falsos). A descrição de cada suíte está no `README_TESTES.md`.
