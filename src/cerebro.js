@@ -101,8 +101,8 @@ export function ensureCerebroRole(env = process.env) {
 }
 
 /**
- * Backend de IA do cérebro, escolhido AQUI (sem mudar o AI_BACKEND global, que o bot continua lendo como "legacy-chain"):
- * YUI_CEREBRO_AI_BACKEND, ou o AI_BACKEND se não for o legacy-chain (que precisa da ponte do bot), ou "gateway".
+ * Backend de IA do cérebro, escolhido AQUI (sem mudar o AI_BACKEND global): YUI_CEREBRO_AI_BACKEND, ou o AI_BACKEND, ou "gateway" (o padrão).
+ * O "legacy-chain" foi aposentado (o AI Manager nem o registra mais) e nunca é escolhido.
  */
 export function chooseCerebroBackend(env = process.env, available = ai.listBackends().map((b) => b.name)) {
   const explicit = String(env.YUI_CEREBRO_AI_BACKEND ?? '').trim();

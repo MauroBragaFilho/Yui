@@ -1088,6 +1088,10 @@ axios.get = async () => { throw new Error('offline (teste)'); };
 const { default: appConfig } = await import(pathToFileURL(path.join(repoRoot, 'src/config/index.js')).href);
 appConfig.saveHistory = false;
 const llm = await import(pathToFileURL(path.join(repoRoot, 'src/handlers/llmHandler.js')).href);
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"); o dublê repassa o pedido ao axios.post falso (que registra em aiCalls).
+const aiManager = await import(pathToFileURL(path.join(repoRoot, 'src/core/ai/manager.js')).href);
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [appConfig.localLlmUrl], manager: aiManager });
 const { askCommand } = await import(pathToFileURL(path.join(repoRoot, 'src/discord/commands/ask.js')).href);
 const { handlePrefixCommand } = await import(pathToFileURL(path.join(repoRoot, 'src/discord/prefixRouter.js')).href);
 const { initMemory } = await import(pathToFileURL(path.join(repoRoot, 'src/core/index.js')).href);

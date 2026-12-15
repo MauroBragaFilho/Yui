@@ -8,9 +8,8 @@ import { registrarRecarga } from '../core/recargaAoVivo.js';
  * Yui Gateway — servidor de IA próprio (estilo OmniRoute).
  *
  * Dois usos, o mesmo roteador:
- *  1. EM PROCESSO: a cadeia de IA da Yui chama o gateway logo depois do LM Studio
- *     (sem HTTP, sem chave). Ativo sempre que houver ao menos um provedor
- *     configurado; desligue com YUI_GATEWAY_IN_CHAIN=false.
+ *  1. EM PROCESSO: o AI Manager (backend "gateway") e o rádio chamam o roteador direto
+ *     (sem HTTP, sem chave). É o caminho único de IA da Yui (a cadeia antiga foi aposentada).
  *  2. SERVIDOR HTTP compatível com OpenAI para outros apps (YUI_GATEWAY_ENABLED=true):
  *     escuta em 127.0.0.1:20130 e exige chave (YUI_GATEWAY_KEYS).
  */
@@ -54,9 +53,8 @@ export function resetGateway() {
 export const CHAVES_DO_GATEWAY = Object.freeze(['GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'NVIDIA_API_KEY']);
 registrarRecarga('gateway-ia', CHAVES_DO_GATEWAY, () => { resetGateway(); });
 
-/** A cadeia de IA da Yui deve usar o gateway? */
-export function gatewayInChain(env = process.env) {
-  if (String(env.YUI_GATEWAY_IN_CHAIN ?? 'true').toLowerCase() === 'false') return false;
+/** O gateway tem ao menos um provedor com chave? (os alertas de provedor parado e o painel usam). */
+export function gatewayHasTargets(env = process.env) {
   return getGateway(env).hasTargets();
 }
 

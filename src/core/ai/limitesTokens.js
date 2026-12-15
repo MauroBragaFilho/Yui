@@ -14,9 +14,8 @@
 //        - Discord pelo cérebro: o ajuste do PAINEL do Discord para o provedor equivalente da cadeia do bot (fato do canal que o bot manda)
 //          > YUI_CEREBRO_MAX_TOKENS (JSON por provedor, ex. {"groq":2048,"huggingface":512}, ou um número para todos)
 //          > YUI_REPLY_MAX_TOKENS (o mesmo ajuste que a cadeia do bot usa, para todos) > o PADRÃO da cadeia do bot para o mesmo provedor;
-//        - app: o AI_MAX_TOKENS (padrão 1500); pelo backend "legacy-chain" (a cadeia do bot, só no processo único), a configuração da
-//          própria cadeia (a mesma do Discord), como sempre;
-//     2. a CAPACIDADE de P: o teto de saída que a integração aceita (CAPACIDADE_PADRAO / CAPACIDADE_CADEIA, valores conservadores) ou o
+//        - app: o AI_MAX_TOKENS (padrão 1500);
+//     2. a CAPACIDADE de P: o teto de saída que a integração aceita (CAPACIDADE_PADRAO, valores conservadores) ou o
 //        `maxTokens` que o dono declarou para um provedor próprio no YUI_GATEWAY_CUSTOM;
 //     3. o TETO GLOBAL de segurança: YUI_MAX_TOKENS_TETO (padrão 4096; aceita de 256 a 8192). O roteador do Gateway ainda corta em 8192.
 // Nada aqui lê rede nem o bot; tudo é puro e testável (tests/test-pesquisa-cerebro-unidade.js e tests/test-retomada-pesquisa.js).
@@ -46,17 +45,8 @@ export const CAPACIDADE_PADRAO = Object.freeze({
 export const CAPACIDADE_DESCONHECIDA = 4096;
 
 /**
- * Capacidade de saída assumida para cada provedor da cadeia do BOT (o app pelo backend "legacy-chain"). Os mesmos números do Gateway para o
- * mesmo serviço; o LM Studio local e o Gateway em processo (que repassa a vários) ficam com CAPACIDADE_DESCONHECIDA; o Horde aceita pouco
- * (o max_length dele já fica em até 512 com o YUI_REPLY_MAX_TOKENS).
- */
-export const CAPACIDADE_CADEIA = Object.freeze({
-  local: CAPACIDADE_DESCONHECIDA, gemini: 8192, cloudflare: 2048, pollinations: 4096, hf: 4096, groq: 8192, gateway: CAPACIDADE_DESCONHECIDA, horde: 512,
-});
-
-/**
  * O provedor do gateway e o provedor equivalente da cadeia do bot (para o padrão e para o ajuste do painel). Os demais (OpenRouter, Together,
- * os próprios do YUI_GATEWAY_CUSTOM) usam o do "gateway" do bot. O "local" (LM Studio) e o "horde" da cadeia não têm equivalente no Gateway.
+ * os próprios do YUI_GATEWAY_CUSTOM) usam o do "gateway" do bot. O "local" (LM Studio) e o "horde" não têm equivalente no Gateway.
  */
 export const EQUIVALENTE_NA_CADEIA = Object.freeze({ groq: 'groq', gemini: 'gemini', huggingface: 'hf', cloudflare: 'cloudflare', pollinations: 'pollinations' });
 
@@ -273,17 +263,4 @@ export function limitePorProvedorNoApp(env = process.env) {
 /** O limite do backend "openai-compatible" para o APP: o AI_MAX_TOKENS abaixo do teto global (a capacidade de um endpoint próprio não é conhecida). */
 export function limiteAppOpenAiCompativel(env = process.env) {
   return Math.min(aiMaxTokens(env), tetoGlobal(env));
-}
-
-/**
- * O limite de um provedor da CADEIA DO BOT quando quem pede é o APP (backend "legacy-chain", só no processo único): o configurado é o da
- * própria cadeia (`configurado`: o providerSettings do bot, a mesma configuração do Discord, como sempre foi para o app por esse backend),
- * cortado pela capacidade (CAPACIDADE_CADEIA) e pelo teto global. Com os padrões (todos de 256 a 2048), nada muda. Valor que não é um
- * número positivo volta como veio.
- */
-export function limiteDaCadeiaNoApp(provedorDaCadeia, configurado, env = process.env) {
-  const n = Number(configurado);
-  if (!Number.isFinite(n) || n <= 0) return configurado;
-  const capacidade = Object.hasOwn(CAPACIDADE_CADEIA, provedorDaCadeia) ? CAPACIDADE_CADEIA[provedorDaCadeia] : CAPACIDADE_DESCONHECIDA;
-  return Math.min(n, capacidade, tetoGlobal(env));
 }

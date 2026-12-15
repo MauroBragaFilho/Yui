@@ -752,10 +752,6 @@ try {
     assert.equal(limites.aiMaxTokens({ AI_MAX_TOKENS: '50' }), 1500, 'abaixo de 64: inválido, o padrão (antes o app usava 50 e o Discord 1500)');
     assert.equal(limites.limiteAppOpenAiCompativel({}), 1500);
     assert.equal(limites.limiteAppOpenAiCompativel({ AI_MAX_TOKENS: '6000' }), 4096, 'openai-compatible: muda só acima do teto');
-    assert.equal(limites.limiteDaCadeiaNoApp('groq', 1024, {}), 1024, 'cadeia do bot no app: o padrão não muda');
-    assert.equal(limites.limiteDaCadeiaNoApp('cloudflare', 6000, {}), 2048);
-    assert.equal(limites.limiteDaCadeiaNoApp('groq', 6000, {}), 4096);
-    assert.equal(limites.limiteDaCadeiaNoApp('horde', 900, {}), 512);
   });
   await test('o app pelo AI Manager + Gateway de verdade (fetch falso): padrão igual a antes; AI_MAX_TOKENS=6000 vira 4096 (teto); o Cloudflare fica em 2048', async () => {
     const seen = [];
@@ -812,35 +808,6 @@ try {
       manager.initAiManager();
     }
   });
-  await test('o app pela cadeia do bot (legacy-chain, processo único): capacidade e teto cortam a configuração da cadeia; o Discord no processo único NÃO muda', async () => {
-    const bodies = [];
-    axiosHook = async (url, body) => {
-      if (String(url) === config.groqApiUrl) { bodies.push(body.max_tokens); return { data: { choices: [{ message: { content: 'resposta do groq' }, finish_reason: 'stop' }] } }; }
-      throw new Error('offline (teste)');
-    };
-    const antes = llm.getProviderSettings().groq.max_tokens;
-    try {
-      manager.setLegacyBridge(async () => llm);
-      manager.initAiManager();
-      manager.setActiveBackend('legacy-chain');
-      const ctx = { userId: MEMBER, platform: 'api', memoryScope: 'public' };
-      await manager.chat({ prompt: 'oi', ctx });
-      assert.deepEqual(bodies, [1024], 'padrão: o app recebe o mesmo de antes');
-      llm.getProviderSettings().groq.max_tokens = 6000; // como o YUI_REPLY_MAX_TOKENS=6000 deixaria (sem passar pelo painel)
-      bodies.length = 0;
-      await manager.chat({ prompt: 'oi', ctx });
-      assert.deepEqual(bodies, [4096], 'o app: cortado pelo teto global');
-      bodies.length = 0;
-      await llm.generateResponse('oi', CHAN, { guildId: GUILD, userId: MEMBER });
-      assert.deepEqual(bodies, [6000], 'o Discord no processo único: o de sempre (o teto não entra)');
-    } finally {
-      llm.getProviderSettings().groq.max_tokens = antes;
-      axiosHook = null;
-      manager.setLegacyBridge(null);
-      manager.initAiManager();
-    }
-  });
-
   // ═════════════════════════════════════════════════════════════════════════════════════════════
   section('D. O ajuste do painel do Discord chegando ao cérebro');
   // ═════════════════════════════════════════════════════════════════════════════════════════════

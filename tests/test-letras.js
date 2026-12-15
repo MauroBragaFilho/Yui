@@ -512,6 +512,10 @@ config.saveHistory = false;
 const { logger } = await import('../src/utils/logger.js');
 for (const nivel of ['info', 'warn', 'error', 'debug']) logger[nivel] = () => {};
 const llm = await import('../src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 const { esquecerClienteDoProcesso } = await import('../src/core/letras/lrclib.js');
 console.log = console.warn = console.error = () => {}; // o llmHandler é falante: o resultado sai por say()
 

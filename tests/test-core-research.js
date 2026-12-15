@@ -158,17 +158,14 @@ await test('a síntese não leva histórico nem memória: o turno tem os dois; a
   assert.ok(!synth.prompt.includes('Vou pesquisar isso'), 'a promessa do modelo não vai à síntese no modo privado');
 });
 
-await test('a síntese que falha (ou o legacy-chain sem a ponte) vira resumo com os links: nunca exceção, nunca texto vazio', async () => {
+await test('a síntese que falha vira resumo com os links: nunca exceção, nunca texto vazio', async () => {
   const { io } = doubles();
   fakeBackend('cerebro-quebrado', () => new Error('provedor fora do ar'));
   const out = await ai.appResearchRoute({ ctx: ownerCtx, text: ASK_WEB }, { config: cfgOf(), research: io });
   assert.equal(out.handled, true);
   assert.equal(out.kind, 'summary', out.text);
   assert.ok(out.text.includes('loja.exemplo.test'), out.text);
-  ai.setActiveBackend('legacy-chain'); // o padrão sem AI_BACKEND; sem a ponte ele lança
-  const again = await ai.appResearchRoute({ ctx: ownerCtx, text: ASK_WEB }, { config: cfgOf(), research: doubles().io });
-  assert.equal(again.kind, 'summary', again.text);
-  assert.ok(again.text.trim().length > 20);
+  assert.ok(out.text.trim().length > 20);
 });
 
 await test('buscador de verdade do Core (searchForAgent do searchManager movido) com o searchWeb dublê: sensitive:false, cota de quem pediu e teto global', async () => {

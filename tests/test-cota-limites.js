@@ -130,34 +130,6 @@ try {
     assert.equal(lim('gemini', { groq: 3000 }), 2048, 'o ajuste de OUTRO provedor não vale para este');
   });
 
-  await test('processo único: o painel muda o Discord; o APP pela cadeia do bot (legacy-chain) continua com a configuração dele, sem o ajuste do painel', async () => {
-    const bodies = [];
-    axiosHook = async (url, body) => {
-      if (String(url) === config.groqApiUrl) { bodies.push(body.max_tokens); return { data: { choices: [{ message: { content: 'resposta do groq' }, finish_reason: 'stop' }] } }; }
-      throw new Error('offline (teste)');
-    };
-    const antes = llm.getProviderSettings().groq.max_tokens;
-    try {
-      manager.setLegacyBridge(async () => llm);
-      manager.initAiManager();
-      manager.setActiveBackend('legacy-chain');
-      const ctx = { userId: MEMBER, platform: 'api', memoryScope: 'public' };
-      llm.updateProviderSetting('groq', 'max_tokens', 3000); // o dono ajusta pelo painel do Discord
-      await llm.generateResponse('oi', CHAN, { guildId: GUILD, userId: MEMBER });
-      await manager.chat({ prompt: 'oi', ctx });
-      assert.deepEqual(bodies, [3000, antes], `o Discord recebe o painel (3000); o app, a configuração dele (${antes})`);
-      llm.updateProviderSetting('groq', 'max_tokens', 6000);
-      bodies.length = 0;
-      await manager.chat({ prompt: 'oi', ctx });
-      assert.deepEqual(bodies, [antes], 'o app nunca herda o painel (nem acima do teto)');
-    } finally {
-      llm.updateProviderSetting('groq', 'max_tokens', antes);
-      axiosHook = null;
-      manager.setLegacyBridge(null);
-      manager.initAiManager();
-    }
-  });
-
   await test('cérebro: o Discord (com o fato do painel) recebe o painel; o app (sem o pedido do canal) recebe o AI_MAX_TOKENS, mesmo depois do Discord', async () => {
     const seen = [];
     fetchHook = async (url, init) => { seen.push(JSON.parse(init.body).max_tokens); return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }) }; };

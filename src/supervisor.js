@@ -50,7 +50,12 @@ function log(nivel, msg) {
   } catch { /* log em disco é melhor esforço */ }
 }
 
-const modo = String(env.YUI_CEREBRO_EXTERNO ?? '').trim().toLowerCase() === 'true' ? 'dois' : 'unico';
+// Fase 2 do Gateway: o modo de um processo só foi aposentado no supervisor. Ele sempre sobe os DOIS processos (cérebro + bot); o bot recebe
+// YUI_CEREBRO_EXTERNO=true do próprio supervisor (operacao/supervisor.js), então a chave no .env deixou de ser necessária.
+const modo = 'dois';
+if (String(env.YUI_CEREBRO_EXTERNO ?? '').trim().toLowerCase() !== 'true') {
+  log('aviso', 'O modo de um processo só foi aposentado: YUI_CEREBRO_EXTERNO não está "true" no .env, mas o supervisor sobe os dois processos (cérebro + bot) do mesmo jeito.');
+}
 const teste = String(env.NODE_ENV ?? '').trim().toLowerCase() === 'test';
 
 // Um supervisor por pasta.

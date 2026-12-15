@@ -75,6 +75,11 @@ const say = (s) => realConsole.log(s);
 console.log = console.warn = console.error = () => {};
 
 const llm = await imp('src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await imp('src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+const reinstalarGatewayFalso = () => instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
+reinstalarGatewayFalso();
 const conversa = await imp('src/cerebro/conversa.js');
 const pesquisa = await imp('src/cerebro/pesquisa.js');
 const turno = await imp('src/discord/turnoCerebro.js');
@@ -316,6 +321,7 @@ try {
       Object.assign(process.env, saved);
       gatewayIndex.resetGateway();
       manager.initAiManager();
+      reinstalarGatewayFalso();
     }
   });
   await test('resposta cortada: na conversa por texto a chamada é a de sempre; na voz o cérebro pede para NÃO continuar (o aviso escrito seria lido em voz alta)', async () => {

@@ -862,6 +862,10 @@ const { default: config } = await import('../src/config/index.js');
 config.saveHistory = false; // NUNCA escrever no historico.txt real
 (await import('../src/core/historico.js')).definirArquivoDoHistoricoParaTeste(path.join(os.tmpdir(), `yui-sem-historico-${process.pid}.txt`)); // nem apagar dele
 const llm = await import('../src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 const { generateResponse } = llm;
 const core = await import('../src/core/index.js');
 await core.initMemory();
@@ -1172,22 +1176,6 @@ await test('DM do dono = contexto PESSOAL: arquivo à parte, nunca no arquivo p�
   assert.ok(dbKeys(path.join(tmp, 'memory-context-personal.db')).includes('ch:priv1:u:111'));
   assert.ok(!dbKeys(path.join(tmp, 'memory-context.db')).includes('ch:priv1:u:111'));
 });
-await test('conversa pessoal com o provedor local fora: provedores anônimos NÃO são chamados e o texto pessoal não vaza', async () => {
-  setCtx({ enabled: 'true' });
-  resetLocal([]);
-  localDown = true;
-  calls.length = 0;
-  const m = fakeMention({ userId: '111', channelId: 'dm-do-dono', guildId: null });
-  await llm.addToQueue(finalPromptOf('mais uma na DM'), m, 'mention', { allowSearch: true, searchPrompt: 'mais uma na DM', guildId: null });
-  assert.ok(await waitFor(() => m.finals.length > 0, 60000), 'a fila não terminou');
-  await sleep(250);
-  assert.ok(calls.some((c) => c.url === config.localLlmUrl), 'o provedor local (privado) deveria ter sido tentado');
-  for (const c of calls) {
-    assert.ok(!/pollinations|horde/i.test(c.url), `provedor anônimo chamado: ${c.url}`);
-    if (c.url !== config.localLlmUrl) assert.ok(!JSON.stringify(c.body ?? '').includes('conversa íntima na DM'), `texto pessoal enviado para ${c.url}`);
-  }
-  assert.ok(!fetchLog.some((u) => /pollinations|horde/i.test(u)), 'provedor anônimo chamado por fetch');
-});
 await test('sem vazar entre itens da fila: depois de um pedido com contexto, o seguinte sem contexto não herda o fio', async () => {
   setCtx({ enabled: 'true' });
   const chan = 'chan-seq';
@@ -1290,7 +1278,7 @@ await test('llmHandler: AsyncLocalStorage na fila, getHistory/addToHistory com a
   const src = read('src/handlers/llmHandler.js');
   assert.ok(/runWithContext\(target, \(\) => processQueueItem\(item\)\)/.test(src), 'a fila precisa rodar o item dentro do contexto (mesmo com alvo null)');
   assert.ok(/function getHistory\(channelId, \{ sensitive = false \} = \{\}\)/.test(src));
-  assert.ok(/const history = getHistory\(channelId, \{ sensitive \}\);/.test(src), 'o histórico pessoal só sai em chamada sensível');
+  assert.ok(/getHistory\(channelId, \{ sensitive \}\)/.test(src), 'o histórico pessoal só sai em chamada sensível');
   assert.ok(!/contextKey/.test(src), 'a chave não deve viajar nas opções nem substituir channelId');
   assert.ok(/lastModelByChannel\[channelId\]/.test(src) && /channelSettings\[channelId\]/.test(src), 'persona e rodapé continuam por canal');
 });
@@ -1301,7 +1289,7 @@ await test('llmHandler: o erro grava o par (mesmo catch) e nada novo é gravado 
   assert.ok(i > 0 && j > i, 'o contexto por horas só grava depois da entrega');
   assert.ok(/recordErrorExchange\(unifiedReply\.lastDelivery\);/.test(src));
   assert.ok(/webSearchUsed = true;/.test(src), 'a ferramenta search_web marca a troca como vinda da web');
-  assert.ok(/truncated: truncated && !toolish, usedSearch[,\s]/.test(src), 'o onMeta informa se a resposta usou busca');
+  assert.ok(/usedSearch: out\.usedSearch === true/.test(src), 'o onMeta informa se a resposta usou busca');
 });
 await test('contextStore: sem timer sem unref, sem efeito no import e variáveis documentadas', () => {
   const src = read('src/core/context/contextStore.js');

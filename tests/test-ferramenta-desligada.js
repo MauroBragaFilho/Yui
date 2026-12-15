@@ -116,6 +116,10 @@ const { logger } = await import(pathToFileURL(path.join(repoRoot, 'src/utils/log
 const logLines = [];
 for (const level of ['info', 'warn', 'error', 'debug']) logger[level] = (...args) => { logLines.push(`${level}: ${args.map(String).join(' ')}`); };
 const llm = await import(pathToFileURL(path.join(repoRoot, LLM_REL)).href);
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 console.log = console.warn = console.error = () => {}; // o llmHandler é falante; o resultado sai por say()
 
 const TOOLS = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src/data/mcp_tools.json'), 'utf8'));

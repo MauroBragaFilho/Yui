@@ -34,12 +34,13 @@ import { planosLigados } from './core/planos/pedido.js';
 import { cerebroExterno, prepareSeparatedBot } from './discord/modoSeparado.js';
 
 // Ponte do Core para a cadeia de IA legada do bot (llmHandler): o Core não importa o bot, quem roda o bot instala.
-// Sem ela o app (POST /v1/chat e /v1/agent) ficaria sem o backend "legacy-chain" e sem a pesquisa que depende dele.
+// Ela serve às ferramentas de pesquisa do bot (runResearchFor, isToolDisabled); a conversa da IA é sempre do backend "gateway" (a cadeia antiga foi aposentada).
 setLegacyBridge(() => import('./handlers/llmHandler.js'));
 
 // Cérebro separado (etapa 3, YUI_CEREBRO_EXTERNO=true): este processo é só o adaptador do Discord. A memória, os lembretes, a
 // API e o Gateway ficam no cérebro (node src/cerebro.js); o bot conversa com ele pelo canal local. Sem a chave: tudo aqui, como sempre.
 const SEPARADO = cerebroExterno();
+if (!SEPARADO) logger.warn('[Bootstrap] Modo de um processo só (sem YUI_CEREBRO_EXTERNO): serve só para testes e desenvolvimento. Em uso normal suba pelo supervisor (cérebro + bot).');
 let discordClient = null;
 
 // ── Só com o cérebro separado (etapa 4: operação dos dois processos). No processo único nada disto é ligado. ──────────
@@ -378,8 +379,8 @@ async function bootstrap() {
   client.on('shardResume', () => logger.info('[Discord] Conexão retomada.'));
   setInterval(async () => {
     try {
-      const { getGateway, gatewayInChain } = await import('./gateway/index.js');
-      if (!gatewayInChain()) return;
+      const { getGateway, gatewayHasTargets } = await import('./gateway/index.js');
+      if (!gatewayHasTargets()) return;
       for (const p of getGateway().status().providers) {
         // Descanso longo = erro que não passa sozinho (sem crédito, chave inválida, modelo removido).
         if (p.cooldownSeconds > 600) {

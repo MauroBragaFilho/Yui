@@ -232,7 +232,7 @@ await test('nenhum import estático alcança Discord, voz, rádio, motores ou ha
   const r = walk(CORE_ENTRIES, { followDynamic: false });
   assert.deepEqual(r.violations, [], `\n    ${show(r.violations)}`);
 });
-await test('nem os imports dinâmicos (na hora do uso): legacy-chain só pela ponte; a pesquisa sem a ponte usa o adaptador do Core', () => {
+await test('nem os imports dinâmicos (na hora do uso): a pesquisa sem a ponte usa o adaptador do Core', () => {
   const r = walk(CORE_ENTRIES, { followDynamic: true });
   assert.deepEqual(r.violations, [], `\n    ${show(r.violations)}`);
   assert.ok(r.files.length > 40, `poucos arquivos percorridos (${r.files.length}): o leitor de imports quebrou?`);
@@ -241,7 +241,7 @@ await test('nenhum import() com alvo não literal nem require() no núcleo (não
   const r = walk(CORE_ENTRIES, { followDynamic: true, stopAt: (to) => to.startsWith('src/core/api/') });
   assert.deepEqual(r.opaque, []);
 });
-await test('o manager não cita mais o llmHandler (a cadeia legada vem da ponte)', () => {
+await test('o manager não cita mais o llmHandler (as ferramentas de pesquisa do bot vêm da ponte)', () => {
   const src = stripComments(fs.readFileSync(path.join(root, 'src/core/ai/manager.js'), 'utf8'));
   assert.doesNotMatch(src, /handlers\/llmHandler/);
 });
@@ -378,13 +378,12 @@ const ai = await import('../src/core/ai/manager.js');
 const researchCfg = () => ({ enabled: true, guard: 'on', preRoute: true, privateSearch: 'owner', totalDeadlineMs: 5000 });
 const ownerCtx = { userId: 'dono', role: 'OWNER', memoryScope: 'personal', platform: 'api' };
 const ASK_WEB = 'pesquise na internet o preço da placa de vídeo RTX 5090';
-await test('sem a ponte: os mesmos backends de sempre aparecem (o /v1/health não muda) e o legacy-chain avisa que está indisponível', async () => {
+await test('sem a ponte: o backend "gateway" é o padrão e o legacy-chain não existe mais (a cadeia antiga foi aposentada)', async () => {
   assert.equal(ai.hasLegacyBridge(), false);
   const names = ai.listBackends().map((b) => b.name);
-  assert.ok(names.includes('legacy-chain') && names.includes('gateway'), `backends: ${names.join(', ')}`);
-  if (!String(process.env.AI_BACKEND || '').trim()) assert.equal(ai.listBackends().find((b) => b.active)?.name, 'legacy-chain', 'o padrão continua legacy-chain');
-  ai.setActiveBackend('legacy-chain');
-  await assert.rejects(ai.chat({ prompt: 'oi', ctx: ownerCtx }), /ponte do bot/);
+  assert.ok(names.includes('gateway') && !names.includes('legacy-chain'), `backends: ${names.join(', ')}`);
+  if (!String(process.env.AI_BACKEND || '').trim()) assert.equal(ai.listBackends().find((b) => b.active)?.name, 'gateway', 'o padrão é o gateway');
+  assert.throws(() => ai.setActiveBackend('legacy-chain'), /desconhecido/);
 });
 await test('sem a ponte: a pesquisa explícita do app vai ao adaptador do Core (síntese pelo backend do cérebro) e o turno segue pelo cérebro', async () => {
   // Sem rede: buscador e leitor de páginas são dublês injetados no adaptador do Core (deps.research).
@@ -411,22 +410,19 @@ await test('sem a ponte: a pesquisa explícita do app vai ao adaptador do Core (
   assert.equal(out.text, 'Resposta do cérebro.');
   assert.equal(searched.length, 1, 'conversa sem pedido de pesquisa não pesquisa');
 });
-await test('com a ponte: legacy-chain e pesquisa do app chegam à cadeia do bot com as mesmas opções de antes', async () => {
+await test('com a ponte: a pesquisa do app chega ao runResearchFor do bot com as mesmas opções de antes (a conversa não passa mais pela ponte)', async () => {
   const calls = [];
   ai.setLegacyBridge(async () => ({
-    generateResponse: async (prompt, channel, o) => { calls.push({ channel, allowSearch: o.allowSearch, disableTools: o.disableTools, guildId: o.guildId, sensitive: o.sensitive }); return 'resposta da cadeia legada'; },
+    generateResponse: async () => { throw new Error('a conversa não passa mais pela ponte'); },
     runResearchFor: async (o) => { calls.push({ pesquisa: o.question, sensitive: o.sensitive, isOwner: o.isOwner }); return { kind: 'answer', text: 'achei na web', private: true, historyLine: 'pesquisa feita' }; },
     isToolDisabled: () => false,
   }));
   try {
     assert.equal(ai.hasLegacyBridge(), true);
-    ai.setActiveBackend('legacy-chain');
-    assert.equal(await ai.chat({ prompt: 'oi', ctx: ownerCtx }), 'resposta da cadeia legada');
-    assert.deepEqual(calls[0], { channel: 'api:dono', allowSearch: false, disableTools: true, guildId: null, sensitive: true });
     const routed = await ai.appResearchRoute({ ctx: ownerCtx, text: ASK_WEB }, { config: researchCfg });
     assert.equal(routed.handled, true);
     assert.equal(routed.text, 'achei na web');
-    assert.deepEqual(calls[1], { pesquisa: ASK_WEB, sensitive: true, isOwner: true });
+    assert.deepEqual(calls[0], { pesquisa: ASK_WEB, sensitive: true, isOwner: true });
   } finally {
     ai.setLegacyBridge(null);
   }

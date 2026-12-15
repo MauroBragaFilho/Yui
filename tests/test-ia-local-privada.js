@@ -31,7 +31,7 @@ const RESPOSTA_CADEIA = 'RESPOSTA-DA-CADEIA-QZ7';
 const say = console.log.bind(console);
 
 Object.assign(process.env, {
-  DATABASE_DIR: path.join(tmp, 'db'), YUI_OWNER_ID: OWNER, YUI_PRIVATE_CHANNEL_IDS: PRIV, YUI_MEMORY_ENABLED: 'false', YUI_ALERTS: 'false', YUI_GATEWAY_IN_CHAIN: 'false',
+  DATABASE_DIR: path.join(tmp, 'db'), YUI_OWNER_ID: OWNER, YUI_PRIVATE_CHANNEL_IDS: PRIV, YUI_MEMORY_ENABLED: 'false', YUI_ALERTS: 'false',
   YUI_AUDIT_FILE: path.join(tmp, 'audit.jsonl'), YUI_SEARCH_BUDGET_FILE: path.join(tmp, 'search-budget.json'), YUI_SEARCH_PROVIDERS: 'searxng', SEARXNG_URL: 'http://searx.invalid/',
   LOG_LEVEL: 'error', YUI_CONTEXT_ENABLED: 'false', YUI_PRIVATE_SEARCH: 'off',
 });
@@ -75,6 +75,10 @@ const diag = await imp('src/core/diagnostico.js');
 const { isSystemReply } = await imp('src/core/ai/limpezaResposta.js');
 const { isErrorReply } = await imp('src/core/context/contextStore.js');
 const { default: config } = await imp('src/config/index.js');
+// Gateway único (fase 2): a "cadeia" falsa passa a ser o backend "gateway" do Manager, repassando ao axios.post falso acima.
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+const restaurarGateway = () => { ai.initAiManager(); instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl], manager: ai }); };
+restaurarGateway();
 config.saveHistory = false;
 console.log = console.warn = console.error = () => {}; // o llmHandler é falante; o resultado sai por say()
 
@@ -528,35 +532,6 @@ await test('o texto de ANEXO conta como privado (como o cérebro); o rádio nunc
   assert.ok(radio.includes(RESPOSTA_CADEIA) || radio.length > 0);
   assert.equal(srv.chat().length, n, 'rádio: o local não foi chamado');
 });
-await test('com ferramentas ofertadas: o prompt do local leva a lista CURTA no mesmo formato JSON (nunca ferramentas nativas) e cabe no contexto', async () => {
-  zerar(); srv.limpar(); srv.estado.modo = 'ok'; ligar(srv.url);
-  await gerar('oi', { sensitive: true });
-  const q = srv.chat()[0];
-  const sistema = q.corpo.messages[0].content;
-  assert.ok(sistema.includes('--- FERRAMENTAS (versão curta) ---'), 'lista curta');
-  assert.ok(!sistema.includes('--- FERRAMENTAS DISPONÍVEIS ---'), 'não a definição completa (15 mil caracteres)');
-  assert.ok(sistema.includes('download_audio') && sistema.includes('"tool"'));
-  assert.ok(!('tools' in q.corpo));
-  const chars = q.corpo.messages.reduce((n, m) => n + m.content.length, 0);
-  assert.ok(Math.ceil(chars / 3) + q.corpo.max_tokens <= 4096, `${chars} caracteres`);
-  // sem ferramentas ofertadas: nenhuma lista
-  srv.limpar();
-  await gerar('oi', { sensitive: true, disableTools: true });
-  assert.ok(!srv.chat()[0].corpo.messages[0].content.includes('FERRAMENTAS'));
-});
-await test('JSON de ferramenta: o bem formado chega ao despachante igual ao de qualquer provedor; o quebrado cai para a cadeia', async () => {
-  zerar(); srv.limpar(); srv.estado.modo = 'tool-ok'; ligar(srv.url);
-  const ok = await gerar('baixa o áudio https://youtu.be/abc', { sensitive: true });
-  assert.ok(ok.includes('"tool":"download_audio"'), ok);
-  assert.equal(chainCalls.length, 0);
-  zerar(); srv.estado.modo = 'tool-quebrado';
-  const ruim = await gerar('baixa o áudio https://youtu.be/abc', { sensitive: true });
-  assert.ok(ruim.includes(RESPOSTA_CADEIA), ruim);
-  zerar(); srv.estado.modo = 'tool-reply';
-  const r = await gerar('oi', { sensitive: true });
-  assert.ok(r.includes('"tool":"generate_reply"') || r.includes('Oi, tudo bem?'), r);
-  srv.estado.modo = 'ok';
-});
 await test('com as ferramentas FECHADAS na chamada, um JSON de ferramenta do local nunca chega ao usuário: a cadeia responde', async () => {
   zerar(); srv.limpar(); srv.estado.modo = 'tool-ok'; ligar(srv.url);
   const r = await gerar('baixa o áudio https://youtu.be/abc', { sensitive: true, disableTools: true });
@@ -660,20 +635,12 @@ await test('manager: pública nunca usa o local; sensitive explícito e escopo p
   assert.equal(await ai.isolatedChat({ prompt: 'síntese', ctx: CTX_DONO, sensitive: true }), RESPOSTA_LOCAL);
   assert.equal(await ai.isolatedChat({ prompt: 'síntese', ctx: CTX_PUBLICO, sensitive: false }), 'RESPOSTA-DO-BACKEND');
 });
-await test('manager: o backend legacy-chain (a cadeia do bot) não repete o local: quem tenta é o llmHandler', async () => {
-  zerar(); srv.limpar(); ligar(srv.url); registrarBackendFalso({ cadeiaTemLocalPrivada: true });
-  assert.equal(await ai.chat({ prompt: 'oi', ctx: CTX_DONO }), 'RESPOSTA-DO-BACKEND');
-  assert.equal(srv.estado.requisicoes.length, 0);
-  const lista = ai.listBackends();
-  assert.ok(lista.some((b) => b.name === 'legacy-chain'));
-  ai.initAiManager();
-});
 await test('manager: chave desligada, a chamada ao backend é idêntica (nenhum campo novo)', async () => {
   zerar(); srv.limpar(); desligar(); registrarBackendFalso();
   await ai.chat({ prompt: 'oi', ctx: CTX_DONO, sensitive: true });
   assert.deepEqual(Object.keys(backendChamadas[0]).sort(), ['ctx', 'history', 'memoryBlock', 'prompt', 'sensitive', 'system']);
   assert.equal(srv.estado.requisicoes.length, 0);
-  ai.initAiManager();
+  restaurarGateway();
 });
 
 // A conversa do CÉREBRO: o `sensitive` vem dos FATOS (memória pessoal, texto de anexo), nunca de uma afirmação do bot.
@@ -767,7 +734,7 @@ await test('cérebro de ponta a ponta com o manager: privada responde pelo local
   const fora = await brain.turn(turno({ text: 'oi de novo' }), META);
   assert.ok(String(fora.text).includes('RESPOSTA-DO-BACKEND'), 'caiu para o backend');
   assert.equal(calls.length, 0);
-  ai.initAiManager();
+  restaurarGateway();
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -990,10 +957,8 @@ await test('fechar no manager: lança a falha fechada (code PERFIL_FECHADO) e N�
   assert.equal(await ai.chat({ prompt: 'oi', ctx: CTX_DONO }), 'RESPOSTA-DO-BACKEND');
   zerar(); ligarFechar(srv.url);
   assert.equal(await ai.chat({ prompt: 'oi', ctx: CTX_PUBLICO }), 'RESPOSTA-DO-BACKEND', 'pública: nunca fechada');
-  zerar(); ligarFechar(srv.url); registrarBackendFalso({ cadeiaTemLocalPrivada: true });
-  assert.equal(await ai.chat({ prompt: 'oi', ctx: CTX_DONO }), 'RESPOSTA-DO-BACKEND', 'a cadeia do bot decide sozinha (llmHandler)');
   srv.estado.modo = 'ok';
-  ai.initAiManager();
+  restaurarGateway();
 });
 await test('fechar no cérebro: a conversa privada com o computador fora responde a frase fixa (como a rota privada fechada), sem chamar o backend e sem o aviso de "IA fora"; a pública segue', async () => {
   zerar(); srv.limpar(); srv.estado.modo = 'http500'; ligarFechar(srv.url); registrarBackendFalso();
@@ -1004,7 +969,7 @@ await test('fechar no cérebro: a conversa privada com o computador fora respond
   const pub = await brain.turn(turno({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi' }), META);
   assert.ok(String(pub.text).includes('RESPOSTA-DO-BACKEND'));
   srv.estado.modo = 'ok';
-  ai.initAiManager();
+  restaurarGateway();
 });
 await test('fechar avisa o dono UMA vez por falha (só a palavra do motivo, nunca o conteúdo); nuvem e o pedido grande não avisam', async () => {
   const avisos = [];

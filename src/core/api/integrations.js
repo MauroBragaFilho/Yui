@@ -91,8 +91,9 @@ export async function loadIntegrationData() {
     lastDaily: await safe(async () => (await import('../../database/repositories/dailyRepo.js')).dailyRepository.getLatestDaily()?.reset_date ?? null),
     lastWeekly: await safe(async () => (await import('../../database/repositories/weeklyRepo.js')).weeklyRepository.getLatestWeekly()?.event_week ?? null),
     gateway: await safe(async () => {
-      const { gatewayInChain } = await import('../../gateway/index.js');
-      return { inChain: gatewayInChain() };
+      // `inChain` fica por compatibilidade com os clientes (o Gateway é o caminho único de IA; vale se há provedor com chave).
+      const { gatewayHasTargets } = await import('../../gateway/index.js');
+      return { inChain: gatewayHasTargets() };
     }),
   };
 }
@@ -129,14 +130,13 @@ export function buildIntegrations({ env = process.env, client = null, data = {},
       title: 'Inteligência artificial',
       items: [
         item('lmstudio', 'LM Studio / modelo local', env.LOCAL_LLM_URL || env.AI_BASE_URL ? 'ok' : 'off', env.LOCAL_LLM_URL || env.AI_BASE_URL ? 'endereço configurado' : 'sem LOCAL_LLM_URL (usa o padrão localhost:1234)'),
-        item('gateway', 'Yui Gateway (cadeia interna)', data.gateway?.inChain ? 'ok' : 'off', data.gateway?.inChain ? 'ativo após o LM Studio' : 'desativado ou sem provedores'),
+        item('gateway', 'Yui Gateway (caminho de IA)', data.gateway?.inChain ? 'ok' : 'off', data.gateway?.inChain ? 'ativo' : 'sem provedores com chave'),
         item('gateway-server', 'Yui Gateway (servidor OpenAI)', gwServer ? 'ok' : 'off', gwServer ? `${env.YUI_GATEWAY_HOST || '127.0.0.1'}:${env.YUI_GATEWAY_PORT || 20130}` : 'desligado'),
         item('gemini', 'Google Gemini', gem ? 'ok' : 'missing', gem ? count(gem) : 'sem chave'),
         item('groq', 'Groq', groq ? 'ok' : 'missing', groq ? count(groq) : 'sem chave'),
         item('hf', 'Hugging Face', env.HF_TOKEN ? 'ok' : 'missing', env.HF_TOKEN ? 'token configurado' : 'sem token'),
         item('cloudflare', 'Cloudflare Workers AI', env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID ? 'ok' : 'missing', env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID ? 'configurado' : 'falta token ou ID da conta'),
         item('together', 'Together AI', env.TOGETHER_API_KEY ? 'ok' : 'missing', env.TOGETHER_API_KEY ? 'chave configurada' : 'sem chave'),
-        item('horde', 'AI Horde (texto)', 'ok', env.HORDE_API_KEY && env.HORDE_API_KEY !== '0000000000' ? 'com chave' : 'anônimo'),
       ],
     },
     {

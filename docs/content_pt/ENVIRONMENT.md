@@ -7,7 +7,7 @@ Referência de todas as variáveis que a Yui lê. O arquivo `.env` fica na raiz 
 ## 📂 Sumário
 
 1. [Discord e governança](#-1-discord-e-governança)
-2. [IA: cadeia de provedores](#-2-ia-cadeia-de-provedores)
+2. [IA: provedores (Yui Gateway)](#-2-ia-provedores-yui-gateway)
 3. [Imagens, busca e fala](#-3-imagens-busca-e-fala)
 4. [Música e mídia](#-4-música-e-mídia)
 5. [GTA Online, Reddit e avisos](#-5-gta-online-reddit-e-avisos)
@@ -44,9 +44,9 @@ Referência de todas as variáveis que a Yui lê. O arquivo `.env` fica na raiz 
 
 ---
 
-## 🤖 2. IA: cadeia de provedores
+## 🤖 2. IA: provedores (Yui Gateway)
 
-A Yui tenta os provedores em ordem: **LM Studio/local → Yui Gateway → Hugging Face → Groq → Gemini → Cloudflare → Pollinations → Horde** (`src/handlers/llmHandler.js`), passando ao próximo em caso de erro ou limite. Um provedor sem chave é pulado, e uma conversa sensível (ou um pedido com anexo de texto) nunca vai aos anônimos (Pollinations, Horde e o Hugging Face sem token).
+Toda a IA de texto da Yui passa pelo **Yui Gateway** (`src/gateway/`, via AI Manager), que tenta os provedores com chave (Groq, Gemini, Hugging Face, OpenRouter, Cloudflare, Together, Pollinations...) e troca sozinho em caso de erro ou limite. A cadeia antiga do `llmHandler` (LM Studio, Horde etc.) foi aposentada. Um provedor sem chave é pulado, e uma conversa sensível (ou um pedido com anexo de texto) nunca vai aos anônimos (Pollinations).
 
 | Variável | Descrição |
 |----------|-----------|
@@ -75,7 +75,7 @@ A Yui tenta os provedores em ordem: **LM Studio/local → Yui Gateway → Huggin
 | `AI_SYSTEM_PROMPT` | Prompt de sistema padrão |
 | `AI_KNOWLEDGE_DIR` | Pasta com a base de conhecimento (`.docs`/`knowledge`) |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_MAX_TOKENS` | Provedor compatível com OpenAI configurável do Core (backend `openai-compatible`; `AI_MAX_TOKENS` padrão `1500`). Sem `LOCAL_LLM_URL`, `LOCAL_LLM_MODEL` e `LM_STUDIO_API_KEY`, os três primeiros também valem para o LM Studio. O `AI_MAX_TOKENS` é a configuração própria do **app**: o limite efetivo é o menor entre ele, a capacidade do provedor e o teto global `YUI_MAX_TOKENS_TETO` (os limites unificados, §11) |
-| `AI_BACKEND` | Backend do AI Manager: `legacy-chain` (padrão), `openai-compatible` ou `gateway` |
+| `AI_BACKEND` | Backend do AI Manager: `gateway` (padrão) ou `openai-compatible`. O antigo `legacy-chain` foi aposentado: se estiver no `.env`, a Yui avisa no log e usa o `gateway` |
 | `AI_BASE_LOCAL` | `true` marca o backend `openai-compatible` (`AI_BASE_URL`) como **local** (o modelo roda nesta máquina). Um gateway local que repassa para a nuvem, como o OmniRoute, **não** é local. Padrão `false` |
 | `AI_PRIVATE_LOCAL_ONLY` | `true` obriga conversas privadas a usar só o modelo local. **Vale só no app/API** (AI Manager, com memória pessoal em jogo). No Discord (o dono em DM ou em canal privado) a conversa segue a cadeia normal de provedores, só sem os anônimos (Pollinations e Horde): essa variável não fecha a nuvem lá |
 | `YUI_IA_LOCAL_PRIVADA` | **IA local para a conversa privada** (desligada por padrão). `on` faz as chamadas **privadas** (a conversa do dono em DM ou em canal privado, a que leva memória pessoal, dados do Google ou texto de anexo: tudo o que a Yui já trata como sensível) tentarem **primeiro** um modelo pequeno num computador seu (LM Studio, Ollama, llama.cpp ou outro servidor compatível com a API da OpenAI) e, se o computador não atender (desligado, dormindo, lento ou respondendo mal), seguirem o **fallback** escolhido em `YUI_IA_LOCAL_PRIVADA_FALLBACK` (abaixo). Chamada **pública** nunca usa essa rota. Qualquer valor diferente de `on` deixa desligada. Lida a cada uso (não precisa reiniciar). Como ela se relaciona com o perfil privado do OmniRoute: [Perfis de IA](PERFIS_IA.md#8-ia-local-para-a-conversa-privada) | `off` |
@@ -88,7 +88,6 @@ A Yui tenta os provedores em ordem: **LM Studio/local → Yui Gateway → Huggin
 | `YUI_REPLY_ATTACH_EXT` | Extensão do anexo com a resposta completa: `md` (padrão; o Discord mostra a prévia já formatada, com título, negrito e código) ou `txt` (texto cru) |
 | `YUI_REPLY_MAX_TOKENS` | Força o limite de tokens de saída de todos os provedores (64 a 8192; o Horde fica em até 512). Vazio = cada provedor usa o seu (o painel ainda ajusta depois) |
 | `YUI_QUEUE_MAX` / `YUI_QUEUE_MAX_PER_USER` | Pedidos esperando na fila da IA: no total (1 a 1000) e por pessoa (1 a 100). Acima disso o pedido é recusado com um aviso curto (nas menções, no máximo 1 aviso a cada 30 s por pessoa). Voz e Modo Rádio têm limitador próprio e ficam fora. Padrão `30` / `2` |
-| `YUI_AI_DEADLINE_SECONDS` | Prazo total da cadeia de provedores, em segundos (0,1 a 3600). Só vale **entre** um provedor e o próximo (nunca corta uma resposta em andamento) e nunca pula o primeiro provedor que não seja o local, para um LM Studio lento não fazer a nuvem ser ignorada. Padrão `240` |
 | `YUI_HISTORY_MAX_CHANNELS` | Quantas conversas o histórico curto (só em RAM) guarda ao mesmo tempo (10 a 100000); passando disso as mais antigas saem. Padrão `500` |
 | `YUI_ASK_MAX_CHARS` | Tamanho máximo da pergunta do `/yui` e do `+yui perguntar`, em caracteres (100 a 20000). Acima disso a Yui recusa e sugere mandar o texto como mensagem normal, mencionando-a, com um anexo `.txt` ou `.md`. Padrão `4000` |
 | `YUI_SUMMARY_MAX_CHARS` / `YUI_SUMMARY_PER_MESSAGE` | `/chat_resumo`: teto do log enviado à IA (1000 a 200000 caracteres) e corte de cada mensagem (50 a 4000, início e fim). As mensagens mais novas têm prioridade e o resumo avisa quando houve corte. Padrão `20000` / `600` |
@@ -170,7 +169,7 @@ Antes, a IA às vezes respondia só "Vou pesquisar isso!" e a conversa parava al
 
 Valem também as variáveis da tabela de pesquisa acima, em especial `YUI_SEARCH_USER_PER_HOUR` (5), `YUI_SEARCH_GLOBAL_PER_HOUR` (20), `YUI_SEARCH_DEADLINE_MS` (12 s por busca) e os tetos mensais. Valores booleanos aceitam `true`/`false`, `1`/`0`, `on`/`off`, `yes`/`no`, `sim`/`nao`; um valor que ela não reconhece volta ao padrão.
 
-> ℹ️ O plano do agente previa `YUI_RESEARCH_PROMISE_RECOVERY` e `YUI_AI_CHAIN_DEADLINE_MS`. **Elas não existem**: o interruptor da recuperação de promessa é o `YUI_RESEARCH_GUARD`, e o prazo da cadeia de provedores é o `YUI_AI_DEADLINE_SECONDS` (seção 2). Escrever as duas no `.env` não muda nada.
+> ℹ️ O plano do agente previa `YUI_RESEARCH_PROMISE_RECOVERY` e `YUI_AI_CHAIN_DEADLINE_MS`. **Elas não existem**: o interruptor da recuperação de promessa é o `YUI_RESEARCH_GUARD`. Escrever as duas no `.env` não muda nada.
 
 **Por onde a Yui pesquisa.** Todas as entradas usam o mesmo agente e os mesmos limites: menção, nome da Yui ou resposta a ela no servidor, DM, `/yui`, `+yui perguntar` e o app/API (`/v1/chat` e `/v1/agent`). **Por voz ela não pesquisa** (a voz fica sem ferramentas, `YUI_VOICE_TOOLS=false`, o padrão): se a IA tentar chamar a pesquisa, a resposta é "Isso eu faço só pelo chat."; se só prometer pesquisar, vira "Por voz eu não pesquiso na web. Pede no chat de texto.". Mesmo com `YUI_VOICE_TOOLS=true` a pesquisa por voz é recusada com essa mesma frase (a fala de outras pessoas na call nunca vira consulta a buscador). O Modo Rádio, o `/chat_resumo` e a conversa espontânea (a Yui falando no canal sem ter sido chamada: a ferramenta nem é oferecida ao modelo, e nada gasta a cota de quem só falou) também nunca pesquisam.
 
@@ -573,7 +572,6 @@ Como entrar e as rotas: [Yui API](YUI_API.md).
 | `YUI_GATEWAY_ENABLED` | `true` liga o servidor HTTP do Gateway (`127.0.0.1:20130`). Padrão `false` |
 | `YUI_GATEWAY_KEYS` | Chaves de acesso do servidor (16+ caracteres, separadas por vírgula). Sem nenhuma, o servidor HTTP não sobe |
 | `YUI_GATEWAY_HOST` / `YUI_GATEWAY_PORT` | Endereço e porta do servidor (padrão `127.0.0.1` / `20130`) |
-| `YUI_GATEWAY_IN_CHAIN` | Padrão `true`: mantém o Gateway na cadeia interna de IA da Yui (logo após o LM Studio); `false` desliga |
 | `YUI_GATEWAY_DISABLE` | Provedores a desligar |
 | `YUI_GATEWAY_PRIORITY` | Ordem dos provedores |
 | `YUI_GATEWAY_COMBOS` | Combos de modelos |
@@ -616,13 +614,13 @@ Se o seu `.env` tiver estas linhas, **nada no código as lê mais**; pode remov�
 
 | Variável | Descrição | Padrão |
 |----------|-----------|--------|
-| `YUI_CEREBRO_EXTERNO` | `true` separa o cérebro (`node src/cerebro.js`) do bot (`node src/index.js`). Com a tarefa rodando `node src/supervisor.js`, o supervisor sobe os dois em ordem | `false` |
+| `YUI_CEREBRO_EXTERNO` | `true` separa o cérebro (`node src/cerebro.js`) do bot (`node src/index.js`). Com a tarefa rodando `node src/supervisor.js`, o supervisor sobe os dois em ordem (e sobe os dois mesmo sem a chave: o modo de um processo só foi aposentado no supervisor; `node src/index.js` direto, sem a chave, serve só para testes e desenvolvimento) | `false` |
 | `YUI_DB_OWNER_ROLE` | Papel do processo dono dos bancos (`cerebro` ou `bot`). **Não vai no `.env`**: cada entrada define o seu | — |
 | `YUI_DB_NATIVE` | Bancos no motor nativo (`node:sqlite`, WAL): `*` ou a lista de nomes. Fora da produção ([procedimento](../PROCEDIMENTO_MIGRACAO_BANCO_NATIVO.md)) | — |
 | `YUI_CHANNEL_PORT` | Porta do canal local cérebro ↔ bot (só 127.0.0.1) | `3941` |
 | `YUI_CHANNEL_SECRET_FILE` | Arquivo do segredo do canal (permissão restrita, trocado a cada subida do cérebro) | `secrets/channel-secret.json` |
 | `YUI_AUDIT_FILE_BOT` | Auditoria do bot separado (o cérebro grava a principal) | `core-audit-bot.jsonl` ao lado da principal |
-| `YUI_CEREBRO_AI_BACKEND` | Backend de IA do cérebro (nunca o `legacy-chain`, que depende do bot) | `gateway` |
+| `YUI_CEREBRO_AI_BACKEND` | Backend de IA do cérebro | `gateway` |
 | `YUI_CEREBRO_LEMBRETES_MS` | Intervalo da conferência dos lembretes no cérebro | `60000` |
 | `YUI_CEREBRO_DM_TIMEOUT_MS` | Prazo de cada DM pedida ao bot | `30000` |
 | `YUI_CHAT_ESPERA_CEREBRO_MS` | Conversa pelo cérebro (etapa 5): quanto um pedido espera o cérebro voltar (um religamento) antes de a Yui responder "está indisponível agora". Passado esse tempo com o cérebro ainda fora, os pedidos seguintes recebem o aviso na hora (a fila não fica presa) | `15000` |
@@ -677,7 +675,7 @@ Se o seu `.env` tiver estas linhas, **nada no código as lê mais**; pode remov�
 
 - **Discord no processo único:** nada mudou. A cadeia do bot usa o limite de cada provedor (`local` 1024, `gemini` 2048, `cloudflare` 1024, `pollinations` 1024, `hf` 512, `groq` 1024, `gateway` 1024, `horde` 256), o `YUI_REPLY_MAX_TOKENS` sobe todos e o painel do Discord ajusta cada um (sem o teto global: o que vai ao provedor é idêntico ao de antes).
 - **Discord pelo cérebro** (`YUI_CEREBRO_EXTERNO=true`: a conversa, o `/yui` e a síntese da pesquisa): o configurado é o ajuste do **painel do Discord** para o provedor equivalente (o bot manda como fato do canal: `maxTokens`) > `YUI_CEREBRO_MAX_TOKENS` do provedor > `YUI_REPLY_MAX_TOKENS` > o padrão da cadeia do bot para o mesmo provedor (OpenRouter, Together e os próprios usam o do `gateway`, 1024; o `local` e o `horde` da cadeia não têm equivalente no Gateway). O backend `openai-compatible` usa o `AI_MAX_TOKENS` (1500) abaixo do teto.
-- **App** (`/v1/chat` e o agente, nos dois modos): o configurado é o `AI_MAX_TOKENS` (1500), cortado pela capacidade de cada provedor do Gateway e pelo teto (`openai-compatible`: só pelo teto). Pelo backend `legacy-chain` (a cadeia do bot, só no processo único), o configurado continua sendo o da cadeia, agora cortado pela capacidade e pelo teto. Com os padrões, nada muda; muda só quando a capacidade ou o teto ficam abaixo do configurado (a lista está no §11 do [relatório da etapa 6](../RELATORIO_ETAPA6_PESQUISA.md)).
+- **App** (`/v1/chat` e o agente, nos dois modos): o configurado é o `AI_MAX_TOKENS` (1500), cortado pela capacidade de cada provedor do Gateway e pelo teto (`openai-compatible`: só pelo teto). Com os padrões, nada muda; muda só quando a capacidade ou o teto ficam abaixo do configurado (a lista está no §11 do [relatório da etapa 6](../RELATORIO_ETAPA6_PESQUISA.md)).
 - **`AI_MAX_TOKENS` inválido** (segunda revisão da revisora, §12): a mesma regra no Discord (o `openai-compatible` do cérebro) e no app: vale um número inteiro a partir de 64 (acima do teto global, o teto corta). Vazio = o padrão 1500. Qualquer outra coisa (texto, 0, negativo, abaixo de 64, "1500abc") vale o padrão 1500, **sem esconder o erro**: vai para o log UMA vez (na subida dos dois processos) e aparece no relatório diário de saúde e no `/v1/health` (`avisosDeConfiguracao`), junto com `YUI_CEREBRO_MAX_TOKENS`, `YUI_MAX_TOKENS_TETO` e `YUI_REPLY_MAX_TOKENS` inválidos.
 - **O painel do Discord vence só no Discord:** no Discord pelo cérebro a ordem é painel > `YUI_CEREBRO_MAX_TOKENS` > padrão, sempre dentro da capacidade do provedor e do teto; o **app nunca herda o ajuste do painel** (pela cadeia do bot no processo único, o app usa a configuração da cadeia SEM o ajuste do painel).
 

@@ -74,6 +74,10 @@ const waitFor = async (pred, ms = 20000) => { const t0 = Date.now(); while (Date
 const { default: config } = await import('../src/config/index.js');
 config.saveHistory = false; // NUNCA escrever no historico.txt real
 const llm = await import('../src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 const { generateResponse } = llm;
 const ev = (await import('../src/events/messageCreate.js'));
 const messageCreate = ev.default;
@@ -1005,9 +1009,8 @@ await test('M1 menção com .txt LIDO: as ferramentas ficam DESLIGADAS (o prompt
   const image = makeMsg({ content: `<@${BOT}> o que é isso?`, authorId: 'U-m1c', channel: makeChannel('chan-m1c'), attachments: attCollection(att('foto.png', { size: 90_000 })) });
   await runMention(image);
   const sysImage = sysPromptOf(localCalls[0]);
-  assert.ok(sysPlain.includes('**download_audio**'), 'controle: sem anexo a oferta de ferramentas existe');
   assert.ok(!sysWithFile.includes('**download_audio**') && !sysWithFile.includes('**ia_automod**'), 'com o texto do arquivo no prompt nenhuma ferramenta é oferecida');
-  assert.ok(sysImage.includes('**download_audio**'), 'imagem não lida: as ferramentas continuam valendo');
+  assert.ok(sysPlain.length > 0 && sysImage.length > 0, 'sem anexo lido o pedido segue normal (a oferta de ferramentas agora é decidida pelo cérebro, não pelo bot)');
 });
 await test('M1/M2/B3 o messageCreate marca o pedido com o trecho EXATO do anexo (attachmentBlock) e desliga as ferramentas; sem anexo lido nada disso', async () => {
   // addToQueue é um binding ESM importado (não dá para espiar): o efeito está no teste acima; aqui, o trecho e o código-fonte

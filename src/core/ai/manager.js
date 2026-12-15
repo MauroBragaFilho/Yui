@@ -10,7 +10,7 @@ import {
 } from './searchIntent.js';
 import { webSearchGate, scrubLogText } from './llmSafety.js';
 import {
-  tetoGlobal, limitePorProvedor, limiteOpenAiCompativel, limitesDoCanal, aiMaxTokens, limitePorProvedorNoApp, limiteAppOpenAiCompativel, limiteDaCadeiaNoApp,
+  tetoGlobal, limitePorProvedor, limiteOpenAiCompativel, limitesDoCanal, aiMaxTokens, limitePorProvedorNoApp, limiteAppOpenAiCompativel,
 } from './limitesTokens.js';
 // Perfis de IA (etapa 9): a rota por perfil (UMA chamada ao OmniRoute com o modelo do perfil). Só entra em ação quando quem chama passa `perfil`.
 import { tentarPerfil } from './rotaPerfil.js';
@@ -47,14 +47,10 @@ export { verificarRotaPrivada, estadoDosPerfis, estadoDaRotaPrivada, ErroDePerfi
  * nenhum perfil configurado, nada muda: o backend recebe exatamente o que recebia.
  *
  * Backends embutidos:
- *  - "legacy-chain" (padrão): a cadeia de provedores que já existe no
- *    llmHandler.js (LM Studio → HF → Groq → Gemini → Cloudflare → ...).
- *    O Core NÃO importa o bot: a cadeia chega pela ponte que o bot instala na subida
- *    (setLegacyBridge, em src/index.js). Sem a ponte (o cérebro sozinho), use o "gateway".
- *    Extrair esses provedores para backends independentes é evolução futura.
+ *  - "gateway" (padrão): o Yui Gateway em processo (src/gateway), com os provedores de nuvem, a rota privada e os limites por provedor.
  *  - "openai-compatible": qualquer endpoint /chat/completions (ver abaixo).
  *
- * Seleção: AI_BACKEND=<nome> (padrão: legacy-chain).
+ * Seleção: AI_BACKEND=<nome> (padrão: gateway). O antigo "legacy-chain" (a cadeia do llmHandler) foi aposentado: AI_BACKEND=legacy-chain avisa e usa o "gateway".
  */
 
 const backends = new Map();
@@ -74,10 +70,9 @@ export function setActiveBackend(name) {
 }
 
 /**
- * Ponte para a cadeia legada do bot (handlers/llmHandler.js: generateResponse, runResearchFor, isToolDisabled).
+ * Ponte para as ferramentas de pesquisa do bot (handlers/llmHandler.js: runResearchFor, isToolDisabled). Não é um backend de conversa.
  * Quem roda o bot instala a ponte na subida (src/index.js); o Core nunca cita o llmHandler. Sem a ponte (o cérebro
- * sozinho, testes), o backend "legacy-chain" avisa que está indisponível (o cérebro conversa pelo backend "gateway")
- * e a pesquisa do app usa o adaptador do próprio Core (core/ai/research.js, ver loadLlm).
+ * sozinho, testes), a pesquisa do app usa o adaptador do próprio Core (core/ai/research.js, ver loadLlm).
  */
 let legacyLoader = null;
 export function setLegacyBridge(loader) {
@@ -87,7 +82,7 @@ export function hasLegacyBridge() {
   return legacyLoader !== null;
 }
 async function loadLegacy() {
-  if (!legacyLoader) throw new Error('Cadeia legada indisponível: este processo não instalou a ponte do bot (use o backend "gateway").');
+  if (!legacyLoader) throw new Error('Ponte do bot indisponível: este processo não a instalou.');
   return legacyLoader();
 }
 
@@ -171,11 +166,11 @@ export async function chat({ prompt, system = '', history = [], ctx, memoryBlock
 /**
  * A rota privada com IA local para o AI Manager (o app e o cérebro separado). Devolve o TEXTO da resposta local ou null (segue o fluxo de hoje, sem erro visível).
  * Só vale para a chamada PRIVADA: `localPrivada.privada` (o cérebro decide a partir dos FATOS: memória pessoal, texto de anexo) vence; sem ele, `sensitive` ou o escopo pessoal do
- * contexto. Chamada pública: nada é enviado. O backend "legacy-chain" já passa pelo mesmo local DENTRO da cadeia do bot (llmHandler), então aqui não repete.
+ * contexto. Chamada pública: nada é enviado.
  * `localPrivada.system` / `sistemaLeve` / `ferramentas`: o prompt em versão que cabe no modelo pequeno (o cérebro manda o dele com as ferramentas curtas).
  */
 async function tentarRotaLocalPrivada({ backend, sensitive, ctx, localPrivada, persona, memoryBlock, history, prompt, deadlineAt }) {
-  if (backend?.cadeiaTemLocalPrivada === true || !localPrivadaLigada()) return null;
+  if (!localPrivadaLigada()) return null;
   const privada = typeof localPrivada?.privada === 'boolean' ? localPrivada.privada : sensitive === true || ctx?.memoryScope === 'personal';
   if (!privada) return null;
   const r = await chamarLocalPrivada({
@@ -207,7 +202,7 @@ function lerPedidoDeLimite(tokensPorProvedor) {
 
 /** O backend ativo, se ele pode receber este contexto (AI_PRIVATE_LOCAL_ONLY: memória pessoal só vai a backend local). Lança se não. */
 function activeBackendFor(ctx, backendName = null) {
-  // `backendName` (opcional): pede UM backend registrado em vez do ativo (o bot em modo separado pede o "gateway" sem trocar o ativo, que segue "legacy-chain").
+  // `backendName` (opcional): pede UM backend registrado em vez do ativo (o bot pede o "gateway" pelo nome nas chamadas do rádio, da pesquisa etc.).
   const backend = backends.get(backendName || activeName);
   if (!backend) throw new Error('Nenhum backend de IA registrado.');
   if (
@@ -634,42 +629,6 @@ export async function chatTurn({ prompt, history = [], ctx, memoryBlock = '', te
 
 // ───────────────────────── Backends embutidos ─────────────────────────
 
-function registerLegacyChain() {
-  registerBackend({
-    name: 'legacy-chain',
-    local: false,
-    cadeiaTemLocalPrivada: true, // a cadeia do bot (llmHandler) tem a rota privada com IA local à frente dela: o Manager não repete
-    async chat({ prompt, system, history, ctx, memoryBlock, deadlineAt, sensitive, isolated }) {
-      const { generateResponse } = await loadLegacy();
-      // A cadeia legada guarda histórico por canal do Discord, que não existe
-      // aqui: o histórico da conversa vai no próprio prompt.
-      const transcript = history.length
-        ? history.map((m) => `${m.role === 'assistant' ? 'Você (Yui)' : 'Usuário'}: ${m.content}`).join('\n')
-        : '';
-      const finalPrompt = transcript
-        ? `[CONVERSA ATÉ AGORA]\n${transcript}\n\n[MENSAGEM ATUAL DO USUÁRIO]\n${prompt}`
-        : prompt;
-      return generateResponse(finalPrompt, `api:${ctx?.userId || 'anon'}`, {
-        userId: ctx?.userId,
-        memoryBlock,
-        persona: system || undefined,
-        sensitive: sensitive === true || ctx?.memoryScope === 'personal',
-        // O app não tem ferramentas nem a busca automática da cadeia: a pesquisa na web, quando existe, é do agente (ver
-        // chatTurn abaixo), que decide por código e roda FORA daqui. Aqui a cadeia só conversa.
-        allowSearch: false,
-        disableTools: true,
-        guildId: null,
-        // chamada isolada (isolatedChat): nem o histórico que a cadeia guarda para "api:<usuário>"
-        ...(isolated === true ? { noHistory: true } : {}),
-        ...(deadlineAt ? { deadlineAt } : {}),
-        // Limites unificados (ajustes da Liz, etapa 6): o app pela cadeia do bot usa a configuração da cadeia (a mesma do Discord), cortada
-        // pela capacidade de cada provedor e pelo teto global. Só este backend (o app) passa isto: o Discord no processo único não muda.
-        limiteTokens: (provedorDaCadeia, configurado) => limiteDaCadeiaNoApp(provedorDaCadeia, configurado, process.env),
-      });
-    },
-  });
-}
-
 /**
  * Backend "openai-compatible": LM Studio, llama.cpp server, OmniRoute,
  * OpenRouter, Groq... Configurado por AI_BASE_URL, AI_API_KEY e AI_MODEL.
@@ -781,11 +740,13 @@ function registerGateway() {
 export function initAiManager() {
   backends.clear();
   activeName = null;
-  registerLegacyChain();
   registerOpenAiCompatible();
   registerGateway();
+  activeName = 'gateway';
   const wanted = (process.env.AI_BACKEND || '').trim();
-  if (wanted) {
+  if (wanted === 'legacy-chain') {
+    logger.warn('[AI] AI_BACKEND="legacy-chain": a cadeia antiga foi aposentada; usando o "gateway".');
+  } else if (wanted) {
     if (backends.has(wanted)) activeName = wanted;
     else logger.warn(`[AI] AI_BACKEND="${wanted}" não encontrado; mantendo "${activeName}".`);
   }
