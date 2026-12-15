@@ -165,6 +165,13 @@ const contextRows = async (token) => {
   return out;
 };
 
+/** Da pesquisa entra no contexto SÓ a pergunta da pessoa (a resposta traz a marca também: se ela entrasse, apareceria aqui). Espera o fim do turno gravar. */
+const soAPergunta = async (token) => {
+  let linhas = [];
+  for (let i = 0; i < 40 && !linhas.length; i += 1) { linhas = await contextRows(token); if (!linhas.length) await sleep(250); }
+  return linhas.map((r) => r.role).join(',');
+};
+
 // ── RAM e CPU (pelo IPC de saúde de cada processo; nada de varredura de processos) ───────────────────
 let saudeSeq = 0;
 function pedirSaude(proc, timeoutMs = 3000, completa = false) {
@@ -338,7 +345,7 @@ try {
     assert.ok(novas.some((b) => b.tipo === 'pagina'), 'as páginas foram lidas no cérebro');
     assert.deepEqual(progressFor(id).filter((c) => !/na fila/.test(c)), [], 'menção sem mensagem provisória: o progresso não vira mensagem (só renova o "digitando")');
     assert.ok(readCanal().some((e) => e.paraMensagem === id && e.tipo === 'digitando'), 'o "digitando" apareceu para esta mensagem');
-    assert.equal((await contextRows('tok-M1')).length, 0, 'resposta com pesquisa não entra no contexto por horas');
+    assert.equal(await soAPergunta('tok-M1'), 'user', 'a resposta da pesquisa não entra no contexto por horas: só a pergunta');
   });
 
   await test('o Braga em DM (pesquisa privada liberada) e um membro no servidor AO MESMO TEMPO: cada um só a própria evidência; a privada só com o texto literal', async () => {
@@ -357,7 +364,8 @@ try {
     assert.ok(!/Fulana|presente|tok-MODELO/.test(dono[0].consulta), 'só o pedido literal: nem a justificativa pessoal nem a consulta do modelo');
     assert.ok(!progressFor(ida).some((p) => /tok-DONO|PS5/.test(p)), 'o progresso da privada não mostra a consulta');
     assert.match(ta, /sensivel=sim/, 'a síntese privada nunca vai a provedor anônimo');
-    assert.equal((await contextRows('tok-DONO')).length + (await contextRows('tok-OUTRO')).length, 0);
+    assert.equal(await soAPergunta('tok-DONO'), 'user');
+    assert.equal(await soAPergunta('tok-OUTRO'), 'user');
   });
 
   await test('a pesquisa pela guarda (pedido explícito, sem a ferramenta): o bot pede, o cérebro pesquisa', async () => {

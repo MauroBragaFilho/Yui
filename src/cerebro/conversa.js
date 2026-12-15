@@ -59,6 +59,7 @@ import { searchWeb } from '../search/providers.js';
 import { limitesDoCanal } from '../core/ai/limitesTokens.js';
 import { webSearchGate, buildWebContextPrompt } from '../core/ai/llmSafety.js';
 import { searchFailureNote } from '../core/ai/searchIntent.js';
+import { NOTA_DA_PESQUISA } from '../core/ai/assuntoDaPesquisa.js';
 import { forbiddenKeywords as FORBIDDEN_KEYWORDS } from '../core/forbiddenKeywords.js';
 import { alertOwner } from '../core/alerts.js';
 import { logger as defaultLogger } from '../utils/logger.js';
@@ -328,13 +329,18 @@ export function createChatBrain(deps = {}) {
   const counters = { recusasRefeitas: 0, steps: 0, commits: 0, repeatedCommits: 0, duplicatesBlocked: 0, aiFailures: 0, regenerated: 0, contextRecorded: 0, historyRecorded: 0, autoSearches: 0, autoSearchUsed: 0, researchedContextBlocked: 0,
     // etapa 11 (só números): a pesquisa por intenção (decidida, sem cota para uma busca que ninguém pediu) e o clima (pedidos, respondidos, falhas)
     intencaoBusca: 0, intencaoSemCota: 0, intencaoErro: 0, climaPedidos: 0, climaRespondidos: 0, climaFalhas: 0, climaPerguntouCidade: 0, climaContinuacoes: 0, climaVariosLocais: 0 };
-  /** Turnos que pesquisaram (por id): a troca deles nunca entra no contexto por horas. */
+  /**
+   * Turnos cuja resposta veio de fora (por id): a RESPOSTA deles nunca entra no contexto por horas. `outraFonte`: usou agenda, lista, skill, monitor ou
+   * ferramenta (a troca inteira fica fora). Só pesquisa na web: entra a fala da pessoa com a `nota`, um texto fixo do código (assuntoDaPesquisa.js).
+   */
   const researched = new Map();
   /** A web achada pela busca automática de cada turno (só em RAM, por WEB_TTL_MS): a nova resposta "com a mesma web" não pesquisa de novo. */
   const webByTurn = new Map();
-  function marcarPesquisado(turnId) {
+  function marcarPesquisado(turnId, { web = false, nota = null } = {}) {
     if (!turnId) return;
-    researched.set(String(turnId), now());
+    const id = String(turnId);
+    const antes = researched.get(id);
+    researched.set(id, { at: now(), outraFonte: !web || antes?.outraFonte === true, nota: nota ?? antes?.nota ?? null });
   }
   function guardarWeb(turnId, context) {
     webByTurn.delete(turnId);
@@ -513,7 +519,7 @@ export function createChatBrain(deps = {}) {
     const t = now();
     for (const [id, at] of committed) { if (t - at <= COMMITTED_TTL_MS && committed.size <= COMMITTED_MAX) break; committed.delete(id); }
     for (const [id, o] of open) if (t - o.at > OPEN_TTL_MS) open.delete(id);
-    for (const [id, at] of researched) { if (t - at <= RESEARCHED_TTL_MS && researched.size <= COMMITTED_MAX) break; researched.delete(id); }
+    for (const [id, r] of researched) { if (t - r.at <= RESEARCHED_TTL_MS && researched.size <= COMMITTED_MAX) break; researched.delete(id); }
     for (const [id, w] of webByTurn) { if (t - w.at <= WEB_TTL_MS) break; webByTurn.delete(id); }
     for (const [id, a] of audiencias) { if (t - a.at <= AUDIENCIA_TTL_MS) break; audiencias.delete(id); }
   }
@@ -989,7 +995,7 @@ export function createChatBrain(deps = {}) {
         if (note) { finalPrompt = `${prompt}\n\n${note}`; searchFailure = String(out.reason ?? ''); searchRetryAfterMs = Number(out.retryAfterMs) || 0; }
       }
     }
-    if (usedSearch) marcarPesquisado(f.turnId);
+    if (usedSearch) marcarPesquisado(f.turnId, { web: true, nota: NOTA_DA_PESQUISA });
     let system = withMemory;
     if (skill?.bloco) system += skill.bloco;
     // Cumprimento só no começo (pedido do dono, 30/11): só na DM do dono (persona dele). Abertura = fio vazio ou última troca há YUI_CUMPRIMENTO_HORAS (3) ou mais; senão a Yui continua direto.
@@ -1118,11 +1124,13 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     counters.commits += 1;
     open.delete(f.turnId);
     if (committed.has(f.turnId)) { counters.repeatedCommits += 1; return { ok: true, repeated: true }; }
-    // Resposta com pesquisa na web não entra no contexto por horas (texto derivado da web seria uma injeção persistida), como hoje.
-    if (contextLine && researched.has(f.turnId)) {
+    // Resposta com pesquisa na web não entra no contexto por horas (texto derivado da web seria uma injeção persistida). Se foi SÓ pesquisa, a fala da pessoa entra,
+    // com uma nota fixa no lugar da resposta: sem ela, "quero a ficha técnica dele" chegava sem ninguém saber do que se falava. Nada do que o bot mandou é usado.
+    const pesquisa = contextLine ? researched.get(f.turnId) : null;
+    if (pesquisa) {
       counters.researchedContextBlocked += 1;
-      logger.info?.('[Conversa] este turno pesquisou na web: a troca não entra no contexto por horas.');
-      contextLine = null;
+      contextLine = pesquisa.outraFonte || isErrorReply(contextLine) ? null : pesquisa.nota;
+      logger.info?.(`[Conversa] resposta com dados de fora: ela não entra no contexto por horas${contextLine ? ' (a pergunta entra, com uma nota fixa)' : ''}.`);
     }
     let { target } = f.decision;
     const { ramKey } = f.decision;
@@ -1135,7 +1143,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     if (f.call.voiceItem && f.audiencia && f.audiencia.decisao.nivel !== NIVEL.PRIVADO) target = null;
     // A ponte de conversa: a troca da DM do dono (a fala dele e a resposta que ele recebeu) fica na RAM para o Yui Desktop. Só a conversa comum: o que pesquisou na web ou usou
     // ferramenta já veio sem `contextLine` acima. Nunca voz, servidor nem outra pessoa.
-    if (contextLine && f.ownText && f.call.record !== false && ponteLigada(env) && ehConversaPrivadaDoDono({ ctx: f.ctx, call: f.call }) && !isUnsafeForContext(contextLine) && !isErrorReply(contextLine)) {
+    if (contextLine && !pesquisa && f.ownText && f.call.record !== false && ponteLigada(env) && ehConversaPrivadaDoDono({ ctx: f.ctx, call: f.call }) && !isUnsafeForContext(contextLine) && !isErrorReply(contextLine)) {
       try { registrarNaPonte({ origem: 'dm', pergunta: f.ownText, resposta: contextLine, agora: now() }); } catch { /* a ponte nunca derruba o commit */ }
     }
     let recorded = { context: false, history: 0, duplicate: false };
@@ -1274,6 +1282,14 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       return inOrder(f.decision.lockKey, () => step(g, channel, opts, String(prompt ?? ''), extra));
     },
     marcarPesquisado,
+    /** O fio DESTA pessoa nesta conversa, com a regra de leitura do passo: a pesquisa tira dele o assunto que a mensagem não diz. O buffer do canal de um servidor
+     *  mistura pessoas: não serve (o pedido vago de uma não puxa o que outra disse). */
+    async historico(f) {
+      const { target, ramKey } = f.decision;
+      if (!target && f.ctx.guildId) return [];
+      if (target) { try { await context.init(); } catch { /* o contexto fica só em RAM */ } }
+      return readHistory(target, ramKey, f.ctx.memoryScope === 'personal');
+    },
     foiPesquisado: (turnId) => researched.has(String(turnId)),
   };
 }

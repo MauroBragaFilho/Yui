@@ -577,7 +577,9 @@ try {
       assert.equal(conversaAi(ai)[0].sensitive, true);
       assert.equal(chat.foiPesquisado(f.turn.id), true);
       const c = await chat.commit({ ...f, history: [], contextLine: 'texto vindo da web' }, META);
-      assert.equal(c.context, false, 'a conversa privada pesquisada não entra no contexto por horas');
+      assert.equal(c.context, true, 'a pergunta entra no contexto por horas, com a nota fixa');
+      const fio = JSON.stringify(await chat.historico(chat.preparar(f, META).f));
+      assert.ok(fio.includes('nota interna') && !fio.includes('texto vindo da web'), `nada da web no contexto: ${fio}`);
     });
   });
 

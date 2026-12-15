@@ -1011,6 +1011,102 @@ await test('textos de falha: cada motivo tem a sua mensagem, sem repetir a consu
   assert.equal(seen.size, 15, 'duas falhas com a mesma mensagem');
 });
 
+// ═════════════════════════════════════════════════════════════════════════════════════
+console.log('O assunto da conversa e a ficha técnica (assuntoDaPesquisa.js)');
+// ═════════════════════════════════════════════════════════════════════════════════════
+const S = await import('../src/core/ai/assuntoDaPesquisa.js');
+const GALANT = [{ role: 'user', content: 'me passa as informações do Mitsubishi Galant' }, { role: 'assistant', content: S.NOTA_DA_PESQUISA }];
+await test('assuntoProprio: acha o nome na frase e não confunde pedido, pronome, ano ou item da ficha com assunto', () => {
+  const casos = {
+    'me passa as informações do Mitsubishi Galant': 'Mitsubishi Galant', 'ficha técnica do Mitsubishi Galant 1998 VR-4': 'Mitsubishi Galant 1998 VR-4',
+    'ficha técnica do HB20 1.0': 'HB20 1.0', 'ficha técnica do 208': '208', 'qual a ficha técnica do iPhone 15 Pro': 'iPhone 15 Pro',
+    'quero a ficha técnica': '', 'quero a ficha técnica dele': '', 'quero a ficha técnica desse carro': '', 'e o consumo dele?': '', 'ficha técnica do ano 1998': '', '': '',
+  };
+  for (const [frase, esperado] of Object.entries(casos)) assert.equal(S.assuntoProprio(frase), esperado, frase);
+  for (const f of ['quero a ficha técnica', 'FICHA TECNICA do Gol', 'as especificações do PS5']) assert.equal(S.pedeFichaTecnica(f), true, f);
+  for (const f of ['me fala do Gol', 'ficha de inscrição', 'visita técnica']) assert.equal(S.pedeFichaTecnica(f), false, f);
+});
+await test('pedidoComAssunto: "quero a ficha técnica (dele)" pega o assunto da pesquisa anterior; com assunto próprio, nada muda', () => {
+  for (const q of ['quero a ficha técnica', 'quero a ficha técnica dele', 'pesquise a ficha técnica desse carro']) {
+    assert.deepEqual(A.pedidoComAssunto({ question: q, privateChat: true, turnos: GALANT }), { question: q, assunto: 'Mitsubishi Galant', falta: false }, q);
+  }
+  // o próprio pedido sem assunto também vira troca guardada: a busca continua para trás, até a que tem nome
+  const depois = [...GALANT, { role: 'user', content: 'quero a ficha técnica dele' }, { role: 'assistant', content: S.NOTA_DA_PESQUISA }];
+  assert.equal(A.pedidoComAssunto({ question: 'a ficha técnica completa', privateChat: true, turnos: depois }).assunto, 'Mitsubishi Galant');
+  assert.equal(A.pedidoComAssunto({ question: 'ficha técnica do Gol 1994', privateChat: true, turnos: GALANT }).assunto, '');
+});
+await test('pedidoComAssunto: só vale o que uma PESQUISA já mandou ao buscador; conversa comum e justificativa pessoal nunca viram consulta', () => {
+  const comum = [{ role: 'user', content: 'ontem a Fulana bateu o Galant' }, { role: 'assistant', content: 'nossa, que susto' }];
+  assert.deepEqual(A.pedidoComAssunto({ question: 'quero a ficha técnica dele', privateChat: true, turnos: comum }), { question: 'quero a ficha técnica dele', assunto: '', falta: true });
+  const pessoal = [{ role: 'user', content: 'pesquise o Mitsubishi Galant porque é pro divórcio da Fulana' }, { role: 'assistant', content: S.NOTA_DA_PESQUISA }];
+  const { assunto } = A.pedidoComAssunto({ question: 'quero a ficha técnica dele', privateChat: true, turnos: pessoal });
+  assert.match(assunto, /Galant/);
+  assert.ok(!/divórcio|Fulana/.test(assunto), assunto);
+  // fora da conversa privada, a consulta que o modelo escreveu já pode dizer de quê
+  assert.equal(A.pedidoComAssunto({ question: 'quero a ficha técnica dele', query: 'ficha técnica Galant', privateChat: false }).falta, false);
+  assert.equal(A.pedidoComAssunto({ question: 'quero a ficha técnica dele', query: 'ficha técnica Galant', privateChat: true }).falta, true, 'na privada a consulta do modelo é ignorada');
+});
+await test('pedidoComAssunto: a pessoa mudou de assunto sem pesquisar => não volta ao carro antigo, pergunta; comentário solto não atrapalha', () => {
+  const fala = (content) => [{ role: 'user', content }, { role: 'assistant', content: 'boa!' }];
+  const pede = (...meio) => A.pedidoComAssunto({ question: 'quero a ficha técnica', privateChat: true, turnos: [...GALANT, ...meio.flatMap(fala)] });
+  for (const f of ['agora tô olhando um Civic G10', 'e o civic?']) assert.deepEqual(pede(f), { question: 'quero a ficha técnica', assunto: '', falta: true }, f);
+  for (const f of ['kkkk valeu', 'nossa, que carro lindo', 'gostei dele']) assert.equal(pede(f).assunto, 'Mitsubishi Galant', f);
+  assert.equal(pede('e o civic?', 'ok').assunto, '', 'continua valendo a mudança');
+});
+await test('"Ficha técnica de qual modelo?": a resposta só com o nome vira o pedido inteiro', () => {
+  const turnos = [{ role: 'user', content: 'quero a ficha técnica' }, { role: 'assistant', content: S.PERGUNTA_DO_ASSUNTO }];
+  assert.equal(A.pedidoComAssunto({ question: 'do Mitsubishi Galant 98', privateChat: true, turnos }).question, 'ficha técnica do Mitsubishi Galant 98');
+  assert.equal(S.notaDoResultado({ ok: false, kind: 'ask' }), S.PERGUNTA_DO_ASSUNTO);
+  assert.equal(S.notaDoResultado({ ok: true, kind: 'answer', text: 'texto da web' }), S.NOTA_DA_PESQUISA, 'a nota é sempre texto fixo');
+  assert.equal(S.notaDoResultado({ ok: false, kind: 'failed' }), null);
+});
+const TABELA = 'Motor 2.5 V6 24V. Potência 163 cv a 5.750 rpm. Torque 22,7 kgfm. Câmbio automático de 4 marchas. Consumo 7,5 km/l. Peso 1.395 kg. Comprimento 4,63 m. Porta-malas 470 litros. ';
+const PAGINA_FICHA = `${'História do modelo e da marca no Brasil, com fotos e curiosidades da época. '.repeat(60)}${TABELA}${'Comentários de leitores e outras notícias do site. '.repeat(60)}`;
+await test('ficha técnica na conversa privada: a consulta leva o assunto, lê 3 páginas maiores e a síntese recebe a TABELA e responde em lista', async () => {
+  const { deps, log } = makeDeps({ readPage: async (url, o) => { log.read.push({ url, ...o }); return PAGINA_FICHA; } });
+  const res = await run({ ...DIRETA, question: 'quero a ficha técnica dele', assunto: 'Mitsubishi Galant', query: 'consulta do modelo com o divórcio' }, deps);
+  assert.equal(res.kind, 'answer');
+  assert.equal(log.search[0].q, 'ficha técnica Mitsubishi Galant');
+  assert.equal(log.read.length, 3);
+  assert.ok(log.read.every((r) => r.maxChars === S.FICHA.pageChars && r.private === true));
+  const { prompt } = log.synth[0];
+  assert.match(prompt, /\[DE QUE A CONVERSA FALAVA\]:\nMitsubishi Galant/);
+  assert.match(prompt, /163 cv a 5\.750 rpm/, 'a tabela do meio da página chegou à síntese');
+  assert.match(prompt, /FICHA TÉCNICA/);
+  assert.ok(!/até uns 8 linhas/.test(prompt));
+  assert.ok(!prompt.includes('divórcio'));
+  assert.equal(res.query, '', 'na privada a consulta não aparece no resultado');
+});
+await test('ficha técnica: assunto com dado pessoal ou palavra proibida não sai; leitura de páginas desligada continua desligada; pergunta comum não muda', async () => {
+  for (const assunto of ['joao@exemplo.com', 'hentai']) {
+    const { deps, log } = makeDeps();
+    const res = await run({ ...DIRETA, question: 'quero a ficha técnica dele', assunto }, deps);
+    assert.ok(!log.search.some((b) => b.q.includes(assunto)), `${assunto} saiu: ${JSON.stringify(log.search)}`);
+    assert.ok(res.text.length > 0);
+  }
+  const semPagina = makeDeps();
+  await run({ question: 'pesquise a ficha técnica do carro popular no Rio', config: { ...FAST, maxPages: 0 } }, semPagina.deps);
+  assert.equal(semPagina.log.read.length, 0);
+  const comum = makeDeps();
+  await run({}, comum.deps);
+  assert.equal(comum.log.read.length, RESEARCH_DEFAULTS.maxPages);
+  assert.ok(comum.log.read.every((r) => r.maxChars === RESEARCH_DEFAULTS.pageChars));
+  assert.match(comum.log.synth[0].prompt, /até uns 8 linhas/);
+});
+await test('recorteDaFicha: pega o trecho com os números, cabe no limite e é rápido com página degenerada; a nota imitada pelo modelo não chega à pessoa', async () => {
+  const r = S.recorteDaFicha(PAGINA_FICHA, 900);
+  assert.ok(r.length <= 900 && r.includes('163 cv') && r.includes('1.395 kg'), r);
+  assert.equal(S.recorteDaFicha('curta', 900), 'curta');
+  assert.equal(S.recorteDaFicha('sem numero nenhum aqui '.repeat(100), 200).length, 200);
+  assert.ok(S.recorteDaFicha(`${'a\u0301rea '.repeat(400)}${TABELA}`, 500).length <= 500, 'acento decomposto');
+  const t0 = Date.now();
+  S.recorteDaFicha('motor 1 cv '.repeat(20_000), 2600);
+  assert.ok(Date.now() - t0 < 1000, 'lento demais');
+  const { stripThinking } = await import('../src/core/ai/limpezaResposta.js');
+  assert.equal(stripThinking(`${S.NOTA_DA_PESQUISA} O Galant é um sedã.`), 'O Galant é um sedã.');
+  assert.equal(stripThinking(S.NOTA_DA_PESQUISA), '');
+});
+
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* pasta temporária: se não sair, o sistema limpa depois */ }
 console.log(`\n${failures.length ? 'FALHOU' : 'OK'}: ${passed} passaram, ${failures.length} falharam`);
 if (failures.length) { console.log(failures.map((f) => ` - ${f}`).join('\n')); process.exit(1); }
