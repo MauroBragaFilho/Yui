@@ -26,6 +26,7 @@ const { lerFeedXml } = await import('../src/core/presencaViva/youtube.js');
 const M = await import('../src/core/presencaViva/motor.js');
 const G = await import('../src/core/presencaViva/twitchGancho.js');
 const P = await import('../src/core/presencaViva/index.js');
+const Y = await import('../src/core/presencaViva/youtubeGancho.js');
 
 let passed = 0;
 const say = (t) => process.stdout.write(`${t}\n`);
@@ -542,6 +543,106 @@ await test('live da Twitch da lista vira acontecimento enquanto o monitor a vê;
   assert.equal(s.motor.eventoDeLive(), null, 'ficou offline');
   G._zerarGancho();
 });
+
+say('7b. YouTube pelo avisador que já existe (sem leitura nova)');
+{
+  const UC_SERV = 'UCssssssssssssssssssssss';
+  const ev = (s, tipo, i, extra = {}) => ({ type: tipo, videoId: vid(i), channelId: UC_SERV, channelName: 'Canal Servidor', title: `Titulo ${i}`, publishedAt: new Date(s.relogio.v - MIN).toISOString(), ...extra });
+  const entregar = (eventos) => Y.aoEventosDoYoutube(eventos, { env: ON });
+  await test('chave desligada: o gancho não faz nada e nada fica guardado', async () => {
+    Y._zerarGanchoYoutube();
+    const s = montar();
+    Y.aoEventosDoYoutube([ev(s, 'live_started', 1)], { env: {} });
+    assert.deepEqual(Y.drenarEventosDoYoutube(), []);
+    Y.aoEventosDoYoutube('lixo', { env: ON });
+    Y.aoEventosDoYoutube(null, { env: ON });
+  });
+  await test('evento de canal interno (soInterno, os amigos) NUNCA vira status', async () => {
+    Y._zerarGanchoYoutube();
+    const s = montar({ canais: [] });
+    entregar([ev(s, 'live_started', 1, { soInterno: true, amigo: true }), ev(s, 'video', 2, { soInterno: true })]);
+    assert.deepEqual(Y.drenarEventosDoYoutube(), []);
+    entregar([ev(s, 'live_started', 1, { soInterno: true, amigo: true })]);
+    await s.ler();
+    assert.equal(s.motor.eventoDeLive(), null);
+    assert.equal(s.motor.eventoDeVideo(), null);
+    assert.equal(s.chamadas.ia.length, 0);
+  });
+  await test('live_started vira live e live_ended tira na hora; os outros tipos são ignorados', async () => {
+    Y._zerarGanchoYoutube();
+    const s = montar({ canais: [] });
+    entregar([ev(s, 'short', 1), ev(s, 'live_scheduled', 2), ev(s, 'vod', 3), ev(s, 'ended_vod', 4)]);
+    await s.ler(MIN);
+    assert.equal(s.motor.eventoDeLive(), null);
+    assert.equal(s.motor.eventoDeVideo(), null);
+    entregar([ev(s, 'live_started', 5)]);
+    await s.ler(MIN);
+    assert.equal(s.motor.eventoDeLive().texto, '🔴 Canal Servidor tá em live, vem assistir junto');
+    entregar([ev(s, 'live_ended', 5)]);
+    await s.ler(MIN);
+    assert.equal(s.motor.eventoDeLive(), null, 'saiu na hora, sem esperar as 6 h');
+  });
+  await test('live que o avisador só viu agora, mas começou há mais de 6 h (volta de queda, canal novo), não entra', async () => {
+    Y._zerarGanchoYoutube();
+    const s = montar({ canais: [] });
+    entregar([ev(s, 'live_started', 1, { actualStart: new Date(s.relogio.v - 7 * HORA).toISOString() }), ev(s, 'live_started', 1, { actualStart: new Date(s.relogio.v - 7 * HORA).toISOString() })]);
+    await s.ler(MIN);
+    assert.equal(s.motor.eventoDeLive(), null);
+    entregar([ev(s, 'live_started', 2, { actualStart: new Date(s.relogio.v - 20 * MIN).toISOString() })]);
+    await s.ler(MIN);
+    assert.ok(s.motor.eventoDeLive());
+  });
+  await test('vídeo de canal de servidor vira "vídeo novo" uma vez só (e o antigo, de mais de 3 h, não)', async () => {
+    Y._zerarGanchoYoutube();
+    const s = montar({ canais: [], ia: async () => '🎬 Canal Servidor postou, vem ver' });
+    entregar([ev(s, 'video', 1, { publishedAt: new Date(s.relogio.v - 4 * HORA).toISOString() })]);
+    await s.ler(MIN);
+    assert.equal(s.motor.eventoDeVideo(), null);
+    entregar([ev(s, 'video', 2)]);
+    await s.ler(MIN);
+    assert.equal(s.motor.eventoDeVideo().texto, '🎬 Canal Servidor postou, vem ver');
+    entregar([ev(s, 'video', 2), ev(s, 'video', 2)]);
+    await s.ler(MIN);
+    assert.equal(s.chamadas.ia.length, 1, 'uma frase só');
+    assert.equal(Object.keys(s.motor._estado().videos).length, 1);
+  });
+  await test('o mesmo videoId vindo do avisador e do feed vira UM acontecimento, em qualquer ordem', async () => {
+    for (const avisadorPrimeiro of [true, false]) {
+      Y._zerarGanchoYoutube();
+      const s = montar({ ia: async () => 'Fulano postou vídeo novo, bora ver' });
+      s.feeds[UC_A] = [];
+      await s.ler();
+      s.estados[vid(1)] = 'none';
+      const doFeed = async () => { s.feeds[UC_A] = [s.entrada(1)]; await s.ler(); };
+      const doAvisador = async () => { entregar([ev(s, 'video', 1, { channelId: UC_A, channelName: 'Nome do Canal' })]); await s.ler(MIN); };
+      if (avisadorPrimeiro) { await doAvisador(); await doFeed(); } else { await doFeed(); await doAvisador(); }
+      assert.equal(s.chamadas.ia.length, 1, `uma chamada (avisadorPrimeiro=${avisadorPrimeiro})`);
+      assert.equal(Object.keys(s.motor._estado().videos).length, 1);
+      assert.equal(s.motor.eventoDeVideo().rotulo, 'Fulano', 'o rótulo da lista do chat vence o nome do canal');
+    }
+    // live: avisador e feed, um acontecimento só
+    Y._zerarGanchoYoutube();
+    const s = montar({ ia: async () => 'Fulano tá em live, vem!' });
+    s.feeds[UC_A] = [];
+    await s.ler();
+    s.estados[vid(2)] = 'live';
+    entregar([ev(s, 'live_started', 2, { channelId: UC_A })]);
+    await s.ler(MIN);
+    s.feeds[UC_A] = [s.entrada(2)];
+    await s.ler();
+    assert.equal(s.chamadas.ia.length, 1);
+    assert.equal(Object.keys(s.motor._estado().lives).length, 1);
+  });
+  await test('o nome do canal é texto de terceiros: limpo e validado; nome impossível não vira status', async () => {
+    Y._zerarGanchoYoutube();
+    const s = montar({ canais: [] });
+    entregar([ev(s, 'video', 1, { channelName: 'Canal https://x.com @todos' }), ev(s, 'video', 2, { channelName: 'https://so.link @x' })]);
+    await s.ler(MIN);
+    const e = s.motor.eventoDeVideo();
+    assert.ok(e && !/https?:|@|\.com/.test(e.texto), e?.texto);
+    assert.equal(Object.keys(s.motor._estado().videos).length, 1, 'o nome impossível não gerou nada');
+  });
+}
 
 say('8. activity.js: chave desligada idêntica a hoje; prioridades com a chave ligada');
 {

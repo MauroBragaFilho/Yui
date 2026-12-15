@@ -19,6 +19,7 @@ import { criarListaDeCanais, RE_CANAL_YOUTUBE } from './canais.js';
 import { intervaloDeLeituraMs } from './chave.js';
 import { lerFeedDoCanal, criarClienteDeDados } from './youtube.js';
 import * as twitchGanchoPadrao from './twitchGancho.js';
+import { drenarEventosDoYoutube } from './youtubeGancho.js';
 import {
   modeloDeReserva, validarFrase, pedidoDoAcontecimento, pedidoDoDiscord, pedidoDasPensadas, frasesDaResposta, limparDeTerceiros, rotuloValido,
 } from './texto.js';
@@ -72,7 +73,7 @@ const semGta = async () => null;
  */
 export function criarMotor({
   env = process.env, fetchImpl = globalThis.fetch, cliente, ia = semIa, agora = Date.now, arquivo = arquivoDoEstado(env),
-  lista = null, gta = semGta, twitch = twitchGanchoPadrao, log = () => {}, feed = null, prazoDaIaMs = PRAZO_DA_IA_MS,
+  lista = null, gta = semGta, twitch = twitchGanchoPadrao, avisador = drenarEventosDoYoutube, log = () => {}, feed = null, prazoDaIaMs = PRAZO_DA_IA_MS,
 } = {}) {
   const canais = lista ?? criarListaDeCanais();
   const api = cliente === undefined ? criarClienteDeDados({ env, fetchImpl, agora }) : cliente;
@@ -215,6 +216,31 @@ export function criarMotor({
     anotarRecente('video', rotulo);
   }
 
+  // ── YouTube pelo avisador que já existe (canais que os servidores seguem; sem leitura nova). Junta por videoId com o feed público: um acontecimento só ──
+  async function lerAvisador() {
+    let eventos = [];
+    try { eventos = avisador() ?? []; } catch { eventos = []; }
+    const daLista = new Map(canais.listar().filter((c) => c.plataforma === 'youtube').map((c) => [c.id, c.rotulo]));
+    for (const e of eventos) {
+      const idLive = `yt:${e.videoId}`;
+      if (e.tipo === 'live_ended') { delete estado.lives[idLive]; delete estado.agendados[e.videoId]; continue; }
+      const rotulo = (e.canalId && daLista.get(e.canalId)) || rotuloValido(limparDeTerceiros(e.canal, 40));
+      if (!rotulo) continue;
+      if (e.tipo === 'live_started') {
+        if (e.inicio && agora() - e.inicio >= DURACAO_MAXIMA_DA_LIVE_MS) continue; // live antiga que o avisador só viu agora (volta de uma queda, canal recém-cadastrado)
+        if (!estado.vistos.includes(e.videoId)) estado.vistos.push(e.videoId);
+        delete estado.agendados[e.videoId];
+        await iniciarLive({ videoId: e.videoId, rotulo, titulo: e.titulo, canalId: e.canalId });
+      } else if (e.tipo === 'video') {
+        if (estado.vistos.includes(e.videoId) || estado.videos[e.videoId] || estado.lives[idLive]) continue; // o feed (ou outra leitura) já achou
+        estado.vistos.push(e.videoId);
+        if (!e.publicadoEm || agora() - e.publicadoEm > JANELA_DO_VIDEO_NOVO_MS) continue;
+        await iniciarVideo({ videoId: e.videoId, rotulo, titulo: e.titulo });
+      }
+    }
+    estado.vistos = estado.vistos.slice(-VISTOS_MAX);
+  }
+
   // ── Twitch (alimentada pelo monitor que já existe; desligado = nada acontece, sem log) ──
   async function lerTwitch() {
     const t = twitch.livesDaTwitch?.() ?? [];
@@ -275,6 +301,7 @@ export function criarMotor({
   async function lerTudo() {
     const t = agora();
     for (const k of Object.keys(estado.lives)) if (t - estado.lives[k].desde > 12 * 3_600_000) delete estado.lives[k]; // sem o videos.list nunca acabaria sozinha
+    try { await lerAvisador(); } catch (err) { log(`[PresencaViva] avisador: ${String(err?.message).slice(0, 60)}`); }
     try { await lerTwitch(); } catch (err) { log(`[PresencaViva] Twitch: ${String(err?.message).slice(0, 60)}`); }
     if (t - ultimaLeitura >= intervalo) {
       ultimaLeitura = t;
