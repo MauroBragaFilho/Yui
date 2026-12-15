@@ -128,6 +128,19 @@ function idsDoEstadoDaPresenca(arquivo) {
   } catch { return []; }
 }
 
+/**
+ * O bônus da semana do GTA a partir do estado da presença viva (o bot grava a semana e as linhas curtas; o cérebro não abre o banco do semanal,
+ * cujo dono é o bot). Só leitura, tolerante: arquivo ausente ou estragado = null. { id: 'gta:<semana>', linhas } ou null.
+ */
+export function semanalDoEstadoDaPresenca(arquivo) {
+  let e = null;
+  try { e = JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { return null; }
+  const semana = typeof e?.gta?.semana === 'string' ? e.gta.semana.trim() : '';
+  if (!semana) return null;
+  const linhas = (Array.isArray(e.gta.linhas) ? e.gta.linhas : []).slice(0, 2).map((l) => limparDeTerceiros(l, 120)).filter(Boolean);
+  return { id: `gta:${semana.slice(0, 40)}`, linhas };
+}
+
 /** O fato como a IA vai receber. */
 function fatoDoAcontecimento(a) {
   return { texto: a.tipo === 'live' ? `${a.rotulo} abriu uma live agora.` : `${a.rotulo} postou um vídeo novo.`, titulo: a.titulo, link: a.link };
@@ -147,7 +160,8 @@ export function semanalParaAssunto(linha) {
 }
 
 // ───────────────────────────── o serviço ─────────────────────────────
-const estadoVazio = () => ({ versao: 1, base: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0 });
+// gtaBase: a primeira semana do GTA vista já foi marcada? (se a semana não era conhecida na linha de base, a primeira que aparecer só é marcada, nunca enviada)
+const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0 });
 
 function reidratar(b) {
   const e = estadoVazio();
@@ -155,7 +169,7 @@ function reidratar(b) {
   const n = (v) => (Number.isFinite(v) ? v : 0);
   return {
     ...e,
-    base: b.base === true, pausado: b.pausado === true, dia: String(b.dia ?? ''), hoje: n(b.hoje), ultimoEm: n(b.ultimoEm), atividadeEm: n(b.atividadeEm), total: n(b.total),
+    base: b.base === true, gtaBase: b.gtaBase === true, pausado: b.pausado === true, dia: String(b.dia ?? ''), hoje: n(b.hoje), ultimoEm: n(b.ultimoEm), atividadeEm: n(b.atividadeEm), total: n(b.total),
     aguardando: b.aguardando && Number.isFinite(b.aguardando.em) ? { em: b.aguardando.em, dia: String(b.aguardando.dia ?? '') } : null,
     usados: Array.isArray(b.usados) ? b.usados.map(String).slice(-USADOS_MAX) : [],
     envio: b.envio && typeof b.envio.chave === 'string' ? { chave: b.envio.chave.slice(0, 120), desde: String(b.envio.desde ?? '') } : null,
@@ -167,7 +181,7 @@ function reidratar(b) {
  *   atividade() (a última fala do dono, em ms), arquivo, arquivoPresenca, audit, logger
  */
 export function criarDmAssunto({
-  env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, ia = null, lerSemanal = async () => null, registrarNoHistorico = () => false,
+  env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, ia = null, lerSemanal = null, registrarNoHistorico = () => false,
   atividade = ultimaAtividadeDoDono, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
 } = {}) {
   let estado = (() => { try { return reidratar(JSON.parse(fs.readFileSync(arquivo, 'utf8'))); } catch { return estadoVazio(); } })();
@@ -199,14 +213,14 @@ export function criarDmAssunto({
   }
 
   async function semanal() {
-    try { return semanalParaAssunto(await lerSemanal()); } catch { return null; }
+    try { return lerSemanal ? semanalParaAssunto(await lerSemanal()) : semanalDoEstadoDaPresenca(arquivoPresenca); } catch { return null; }
   }
 
   /** A PRIMEIRA passada: o que já existe vira "visto" e nada do passado é assunto. */
   async function linhaDeBase() {
     for (const id of idsDoEstadoDaPresenca(arquivoPresenca)) marcarUsado(id);
     const s = await semanal();
-    if (s) marcarUsado(s.id);
+    if (s) { marcarUsado(s.id); estado.gtaBase = true; }
     estado.base = true;
     estado.dia = hoje();
     salvar();
@@ -290,7 +304,8 @@ export function criarDmAssunto({
       }
       if (!escolhido) {
         const s = await semanal();
-        if (s && !estado.usados.includes(s.id)) {
+        if (s && !estado.gtaBase) { marcarUsado(s.id); estado.gtaBase = true; salvar(); } // a primeira semana vista é linha de base, nunca "mudou"
+        else if (s && !estado.usados.includes(s.id)) {
           if (s.linhas.length) escolhido = { id: s.id, fato: { texto: `O bônus da semana no GTA Online mudou: ${s.linhas.join('; ')}.`, titulo: '', link: null }, link: null };
           else { marcarUsado(s.id); salvar(); } // semana sem bônus estruturado: não vira assunto
         }
@@ -393,7 +408,7 @@ export function iniciarDmAssunto({ channel, logger = null, ownerId = null, env =
     if (!channel?.isConnected?.('bot')) return Promise.reject(Object.assign(new Error('O bot não está conectado.'), { code: 'DISCORD_OFFLINE' }));
     return channel.request('bot', 'discord.dm.send', { userId: String(ownerId), text: String(texto ?? ''), motivo: 'lembrete', ...(reconciliar ? { reconciliar: true, desde } : {}) }, { idem: chave, timeoutMs: timeoutDm });
   };
-  const servico = criarDmAssunto({ env, agora, ownerId, enviar, ia, lerSemanal: lerSemanal ?? (async () => null), registrarNoHistorico: registrarNoHistorico ?? (() => false), logger, ...resto });
+  const servico = criarDmAssunto({ env, agora, ownerId, enviar, ia, lerSemanal: lerSemanal ?? null, registrarNoHistorico: registrarNoHistorico ?? (() => false), logger, ...resto });
   const rodar = (motivo) => servico.passada(motivo).catch(() => ({ resultado: 'erro' }));
   const tick = lacoMs(env);
   const primeira = setTimeout(() => { rodar('subida'); }, Math.min(tick, 30_000));

@@ -502,6 +502,24 @@ await test('frases pensadas: esperam o atraso da subida, usam só o contexto pú
   await s.ler(1 * HORA + 6 * MIN);
   assert.equal(pedidos.length, 2, 'passaram 3 h');
 });
+await test('semanal do GTA: o motor grava a semana e as linhas curtas no estado (o assunto na DM, no cérebro, lê de lá) e relê a cada 30 min', async () => {
+  let chamadas = 0;
+  let semana = '2026-12-11';
+  const s = montar({ comPensadas: true, gta: async () => { chamadas += 1; return { semana, linhas: ['4x em Junk Energy Skydives', 'https://x.com/ruim'] }; }, ia: async () => 'Tarde boa para uma corrida' });
+  s.feeds[UC_A] = [];
+  await s.ler(MIN);
+  assert.equal(chamadas, 1);
+  assert.deepEqual({ semana: s.motor._estado().gta.semana, linhas: s.motor._estado().gta.linhas }, { semana: '2026-12-11', linhas: ['4x em Junk Energy Skydives'] }, 'linha com endereço fica de fora');
+  semana = '2026-12-18';
+  await s.ler(10 * MIN);
+  assert.equal(s.motor._estado().gta.semana, '2026-12-11', 'antes de 30 min a semana gravada não muda');
+  await s.ler(21 * MIN);
+  assert.ok(chamadas >= 2);
+  assert.equal(s.motor._estado().gta.semana, '2026-12-18');
+  const ctx = s.chamadas.ia.at(-1) ?? '';
+  assert.match(ctx, /Bônus da semana no GTA Online: 4x em Junk Energy Skydives/, 'nas pensadas a linha curta volta com o prefixo');
+});
+
 await test('pensadas: frase com hora ou minuto é descartada (fica horas no ar) e o pedido proíbe horário', () => {
   const r = T.frasesDaResposta('Terça-feira, 13:04, perfeito para uma pausa.\nLive às 20h com a galera\nO reset é 7h30 em ponto\nBônus de 4x nos saltos do GTA Online\nTarde boa para uma corrida');
   assert.deepEqual(r, ['Bônus de 4x nos saltos do GTA Online', 'Tarde boa para uma corrida']);

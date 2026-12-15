@@ -39,10 +39,22 @@ const RECENTES_MAX = 10;
 const AGENDADOS_MAX = 20;
 const ESPERA_APOS_FALHA_DA_IA_MS = 10 * 60_000;
 const TWITCH_VELHA_MS = 30 * 60_000;
+export const LEITURA_DO_GTA_MS = 30 * 60_000;     // de quanto em quanto tempo relê o semanal do GTA (banco local, sem rede)
+
+/** O retorno de `gta()`: lista de linhas prontas (forma antiga) ou { semana, linhas } com as linhas curtas ("4x em ..."). */
+function normalizarGta(g) {
+  if (Array.isArray(g)) return { semana: null, contexto: g.map(String), curtas: [] };
+  if (g && typeof g === 'object' && Array.isArray(g.linhas)) {
+    const curtas = g.linhas.map((l) => limparDeTerceiros(l, 120)).filter(Boolean).slice(0, 2);
+    const semana = limparDeTerceiros(g.semana, 40) || null;
+    return { semana, contexto: curtas.map((l) => `Bônus da semana no GTA Online: ${l}`), curtas };
+  }
+  return null;
+}
 
 export const arquivoDoEstado = (env = process.env) => path.join(env?.DATABASE_DIR || path.join(process.cwd(), 'database'), 'presenca-viva-estado.json');
 
-const estadoVazio = () => ({ versao: 1, canaisLidos: {}, vistos: [], agendados: {}, lives: {}, videos: {}, frases: {}, ia: { dia: '', n: 0 }, ultimaFaixa: null, recentes: [], pensadas: { frases: [], geradoEm: 0, tentouEm: 0, indice: 0 } });
+const estadoVazio = () => ({ versao: 1, canaisLidos: {}, vistos: [], agendados: {}, lives: {}, videos: {}, frases: {}, ia: { dia: '', n: 0 }, ultimaFaixa: null, recentes: [], pensadas: { frases: [], geradoEm: 0, tentouEm: 0, indice: 0 }, gta: null });
 
 function reidratar(bruto) {
   const e = estadoVazio();
@@ -56,6 +68,9 @@ function reidratar(bruto) {
     ultimaFaixa: bruto.ultimaFaixa && typeof bruto.ultimaFaixa === 'object' ? bruto.ultimaFaixa : null,
     recentes: Array.isArray(bruto.recentes) ? bruto.recentes.slice(-RECENTES_MAX) : [],
     pensadas: { ...e.pensadas, ...obj(bruto.pensadas), frases: Array.isArray(bruto.pensadas?.frases) ? bruto.pensadas.frases.map(String) : [] },
+    gta: bruto.gta && typeof bruto.gta.semana === 'string' && bruto.gta.semana
+      ? { semana: bruto.gta.semana.slice(0, 40), linhas: Array.isArray(bruto.gta.linhas) ? bruto.gta.linhas.map(String).slice(0, 2) : [], em: Number.isFinite(bruto.gta.em) ? bruto.gta.em : 0 }
+      : null,
   };
 }
 
@@ -279,12 +294,22 @@ export function criarMotor({
     } catch { /* sem relógio bonito */ }
     const f = estado.ultimaFaixa;
     if (f?.titulo && agora() - f.em < 24 * 3_600_000) linhas.push(`A última música que a rádio da Yui tocou: ${limparDeTerceiros(f.titulo, 60)}${f.artista ? ` de ${limparDeTerceiros(f.artista, 40)}` : ''}.`);
-    try { const g = await gta(); for (const l of g ?? []) linhas.push(String(l)); } catch { /* sem o semanal */ }
+    try { const g = normalizarGta(await gta()); for (const l of g?.contexto ?? []) linhas.push(l); } catch { /* sem o semanal */ }
     for (const r of estado.recentes.filter((x) => agora() - x.em < 6 * 3_600_000).slice(-4)) {
       linhas.push(`${r.rotulo} ${r.tipo === 'live' ? 'abriu uma live' : 'postou um vídeo novo'} há ${Math.max(1, Math.round((agora() - r.em) / 3_600_000))} h.`);
     }
     return linhas;
   };
+
+  // A semana do GTA no estado (só a semana e as linhas curtas, dados públicos): quem lê é o assunto na DM, no cérebro, que não abre o banco do semanal.
+  let gtaLidoEm = 0;
+  async function atualizarGta() {
+    const t = agora();
+    if (gtaLidoEm && t - gtaLidoEm < LEITURA_DO_GTA_MS) return;
+    gtaLidoEm = t;
+    const g = normalizarGta(await gta());
+    if (g?.semana && g.curtas.length) estado.gta = { semana: g.semana, linhas: g.curtas, em: t };
+  }
 
   async function atualizarPensadas() {
     const p = estado.pensadas;
@@ -309,6 +334,7 @@ export function criarMotor({
       ultimaLeitura = t;
       try { await lerYoutube(); } catch (err) { log(`[PresencaViva] YouTube: ${String(err?.message).slice(0, 60)}`); }
     }
+    try { await atualizarGta(); } catch { /* sem o semanal: o assunto na DM só não terá o GTA */ }
     try { await atualizarPensadas(); } catch (err) { log(`[PresencaViva] pensadas: ${String(err?.message).slice(0, 60)}`); }
     salvar();
   }

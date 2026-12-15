@@ -52,7 +52,7 @@ function montar({ env = {}, arquivo = null, arquivoPresenca = null, ctl: ctlIn =
     env: { YUI_DM_ASSUNTO: 'ativo', YUI_FUSO: 'America/Sao_Paulo', DATABASE_DIR: path.join(tmp, 'database'), ...env }, agora: () => rel.v, ownerId: DONO,
     enviar: async (texto, o) => { enviados.push({ texto, ...o }); return ctl.entrega(texto, o); },
     ia: async (p) => { prompts.push(p); return ctl.ia(p); },
-    lerSemanal: async () => ctl.semanal, registrarNoHistorico: (t) => { historico.push(t); return true; }, atividade: () => ctl.fala,
+    lerSemanal: ctl.usarEstado ? undefined : async () => ctl.semanal, registrarNoHistorico: (t) => { historico.push(t); return true; }, atividade: () => ctl.fala,
     arquivo: arq, arquivoPresenca: arqP, audit: () => {},
   });
   const avancar = (ms) => { rel.v += ms; };
@@ -349,6 +349,33 @@ await test('D7 o GTA: o bônus da semana vira assunto UMA vez quando a semana mu
   assert.equal(m.enviados.length, 1);
 });
 
+await test('D8 o GTA pelo estado da presença (o cérebro não abre o banco do semanal): a primeira semana vista depois da base só é marcada; a seguinte vira assunto', async () => {
+  const m = montar({ ctl: { usarEstado: true } });
+  assert.equal((await m.servico.passada()).resultado, 'base', 'linha de base sem a semana no estado (como na produção antes desta correção)');
+  const comGta = (semana, linhas) => fs.writeFileSync(m.arqP, JSON.stringify({ versao: 1, lives: {}, videos: {}, gta: { semana, linhas, em: m.rel.v } }));
+  comGta('2026-12-11', ['4x em Junk Energy Skydives']);
+  assert.equal((await m.servico.passada()).resultado, 'nada', 'a primeira semana vista é linha de base');
+  assert.equal(m.enviados.length, 0);
+  assert.equal(JSON.parse(fs.readFileSync(m.arq, 'utf8')).gtaBase, true, 'gravado: sobrevive a reinício');
+  assert.equal((await m.servico.passada()).resultado, 'nada', 'a mesma semana nunca vira assunto');
+  m.ctl.ia = async () => 'O bônus do GTA mudou, bora jogar hoje?';
+  comGta('2026-12-18', ['3x em Project Overthrow']);
+  assert.equal((await m.servico.passada()).resultado, 'enviado');
+  assert.match(m.prompts[0], /mudou: 3x em Project Overthrow/);
+  assert.equal(m.enviados[0].chave, 'assunto:gta:2026-12-18');
+});
+
+await test('D9 semanalDoEstadoDaPresenca: lê a semana e as linhas; arquivo ausente, estragado ou sem a semana = null', () => {
+  const arq = novoArquivo('presenca-gta');
+  assert.equal(A.semanalDoEstadoDaPresenca(arq), null, 'ausente');
+  fs.writeFileSync(arq, '{ estragado');
+  assert.equal(A.semanalDoEstadoDaPresenca(arq), null, 'estragado');
+  fs.writeFileSync(arq, JSON.stringify({ versao: 1, lives: {} }));
+  assert.equal(A.semanalDoEstadoDaPresenca(arq), null, 'sem gta');
+  fs.writeFileSync(arq, JSON.stringify({ gta: { semana: '2026-12-11', linhas: ['4x em Saltos', '2x em Corridas', '3x em Outra'] } }));
+  assert.deepEqual(A.semanalDoEstadoDaPresenca(arq), { id: 'gta:2026-12-11', linhas: ['4x em Saltos', '2x em Corridas'] });
+});
+
 // ───────────────────────────── E. a entrega ─────────────────────────────
 await test('E1 o Discord recusou (nada saiu): desfaz a contagem e tenta de novo depois; depois de 3 recusas o acontecimento é dado como usado', async () => {
   const m = await ligado({ ctl: { entrega: async () => { throw Object.assign(new Error('x'), { code: 'DM_NAO_SAIU' }); } } });
@@ -398,7 +425,7 @@ await test('E4 o estado em disco guarda só ids, horários e contadores: nunca o
   assert.equal((await m.servico.passada()).resultado, 'enviado');
   const bruto = fs.readFileSync(m.arq, 'utf8');
   assert.ok(!bruto.includes(TEXTO_BOM) && !bruto.includes('TituloSecretoXYZ') && !bruto.includes('Fulano') && !bruto.includes('youtube.com'));
-  assert.deepEqual(Object.keys(JSON.parse(bruto)).sort(), ['aguardando', 'atividadeEm', 'base', 'dia', 'envio', 'hoje', 'pausado', 'total', 'ultimoEm', 'usados', 'versao'].sort());
+  assert.deepEqual(Object.keys(JSON.parse(bruto)).sort(), ['aguardando', 'atividadeEm', 'base', 'dia', 'envio', 'gtaBase', 'hoje', 'pausado', 'total', 'ultimoEm', 'usados', 'versao'].sort());
   assert.deepEqual(fs.readdirSync(tmp).filter((f) => f.endsWith('.tmp')), [], 'escrita atômica: nenhum temporário sobra');
 });
 
