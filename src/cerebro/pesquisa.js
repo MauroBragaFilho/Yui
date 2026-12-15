@@ -45,7 +45,8 @@
 import * as defaultAi from '../core/ai/manager.js';
 import { routeExplicitResearch, reviewResearchReply } from '../core/ai/manager.js';
 import { createCoreResearch } from '../core/ai/research.js';
-import { readResearchConfig, createUserGuard } from '../core/ai/researchAgent.js';
+import { readResearchConfig, createUserGuard, pedidoComAssunto } from '../core/ai/researchAgent.js';
+import { PERGUNTA_DO_ASSUNTO, notaDoResultado } from '../core/ai/assuntoDaPesquisa.js';
 import { buildConversationSystemPrompt } from '../core/ai/promptConversa.js';
 import { acabamentoSemFerramentas, isSystemReply, stripThinking } from '../core/ai/limpezaResposta.js';
 import { buildSearchToolPrompt, webSearchGate, describeSearchOutcome } from '../core/ai/llmSafety.js';
@@ -136,7 +137,7 @@ export function createResearchBrain(deps = {}) {
   // Uma pesquisa por pessoa por vez, POR CÉREBRO (no processo é o mesmo que a trava do adaptador; nos testes, dois "processos" não dividem a trava).
   const userGuard = createUserGuard();
   // `indisponiveis`: quantas respostas foram o aviso de pesquisa temporariamente indisponível (a busca não saiu: sem o dono da cota ou sem o registro em disco).
-  const counters = { pesquisas: 0, yui: 0, antigas: 0, recusadas: 0, progresso: 0, retomadas: 0, respostasReaproveitadas: 0, interrompidas: 0, privadasReenviar: 0, indisponiveis: 0, yuiDecisoes: { pesquisar: 0, sem_fonte: 0, cota: 0, privada: 0, desligada: 0, clima: 0 } };
+  const counters = { pesquisas: 0, yui: 0, antigas: 0, recusadas: 0, progresso: 0, retomadas: 0, respostasReaproveitadas: 0, interrompidas: 0, privadasReenviar: 0, indisponiveis: 0, assuntoDaConversa: 0, semAssunto: 0, yuiDecisoes: { pesquisar: 0, sem_fonte: 0, cota: 0, privada: 0, desligada: 0, clima: 0 } };
   /** O pedido de limite por provedor da IA, com os ajustes do painel do Discord que o bot mandou como fato do canal. */
   const limiteDoCanal = (channel) => {
     const canal = limitesDoCanal(channel?.maxTokens);
@@ -255,7 +256,7 @@ export function createResearchBrain(deps = {}) {
       const outcome = describeSearchOutcome(found ?? { results: [] }, { hasContext: false });
       return { ok: false, kind: 'failed', text: outcome.message || `❌ Não encontrei nada relevante sobre "${pedido.query}" na busca rápida.`, private: false, historyLine: null, usedSearch: false, sources: [] };
     }
-    chat.marcarPesquisado(f.turnId);
+    chat.marcarPesquisado(f.turnId, { web: true });
     const contextPrompt = buildSearchToolPrompt({ results: context, userPrompt: pedido.prompt || pedido.question });
     const r = await chat.passo(f, channel, { noTools: true, voicePersona: pedido.voz }, contextPrompt);
     const text = `${r.failed ? r.text : acabamentoSemFerramentas(r.text)}\n-# 🔎 Search`;
@@ -269,16 +270,25 @@ export function createResearchBrain(deps = {}) {
     // (pedido sem pergunta nem consulta: o agente responde "não entendi o que pesquisar", como no processo único)
     const chave = meta.idem ?? `research.turn:${f.turnId}`;
     counters.pesquisas += 1;
-    // A resposta deste turno é derivada da web (ou da recusa da pesquisa): não entra no contexto por horas, como no processo único.
-    chat.marcarPesquisado(f.turnId);
+    // A resposta deste turno é derivada da web (ou da recusa da pesquisa): não entra no contexto por horas, como no processo único. Se a pesquisa deu certo, a
+    // fala da pessoa entra com uma nota fixa (`anotar`), para o próximo "e a ficha técnica dele?" saber do que se falava.
+    chat.marcarPesquisado(f.turnId, { web: true });
+    const anotar = (r) => { chat.marcarPesquisado(f.turnId, { web: true, nota: notaDoResultado(r) }); return r; };
     // Defesa em profundidade (o bot já filtra): voz nunca pesquisa; conversa espontânea também não.
     if (f.call.voice || f.call.voiceItem) { counters.recusadas += 1; return shape({ ok: false, kind: 'refused', text: VOICE_REFUSAL, usedSearch: false }); }
     if (f.call.chatter) { counters.recusadas += 1; return shape({ ok: false, kind: 'refused', text: SPONTANEOUS_NO_SEARCH_TEXT, usedSearch: false }); }
     const conv = conversaDe(f);
+    // A mensagem não diz de quê ("quero a ficha técnica dele")? O assunto vem da pesquisa anterior desta conversa; sem ela, a Yui pergunta de qual modelo é.
+    const fala = pedido.question || pedido.query;
+    const completo = pedido.antigo || channel.toolsDisabled.includes('search_web')
+      ? { question: fala, assunto: '', falta: false }
+      : pedidoComAssunto({ question: fala, query: pedido.query, privateChat: conv.privateChat, turnos: await chat.historico(f) });
+    if (completo.falta) { counters.semAssunto += 1; return anotar(shape({ ok: false, kind: 'ask', text: PERGUNTA_DO_ASSUNTO, private: conv.privateChat, usedSearch: false })); }
+    if (completo.assunto) { counters.assuntoDaConversa += 1; logger.info?.('[Pesquisa] a mensagem não diz de quê: o assunto veio da pesquisa anterior desta conversa'); }
     // Retomada: a mesma chave depois de um reinício continua de onde parou (ou devolve a resposta que já estava pronta).
     const diario = abrirDiario(chave, f, conv, 'research.turn');
     const pronta = diario?.concluida();
-    if (pronta) { counters.respostasReaproveitadas += 1; return pronta; }
+    if (pronta) { counters.respostasReaproveitadas += 1; return anotar(pronta); }
     // Pesquisa PRIVADA interrompida por um reinício (o conteúdo dela nunca fica em disco): a Yui pede para mandar de novo, sem pesquisar sozinha.
     if (diario?.reenviar) { counters.privadasReenviar += 1; return shape({ ok: false, kind: 'failed', text: TEXTO_PRIVADA_REENVIAR, private: true, usedSearch: false }); }
     let resultado;
@@ -286,7 +296,7 @@ export function createResearchBrain(deps = {}) {
       resultado = await antiga(f, channel, pedido, conv, diario);
     } else {
       const out = await runnerFor(f, channel, diario).runResearchFor({
-        question: pedido.question || pedido.query, query: pedido.query, intent: pedido.intent, userId: f.ctx.userId,
+        question: completo.question, query: pedido.query, intent: pedido.intent, assunto: completo.assunto, userId: f.ctx.userId,
         sensitive: conv.privateChat, isOwner: conv.isOwner, channelId: f.realChannelId, guildId: f.ctx.guildId,
         progress: progressFor(chave), direta: true, // o turno da fila: a pesquisa direta (YUI_PRIVATE_SEARCH_DIRETA) só vale aqui; o adaptador confere a chave e quem pede
       });
@@ -296,7 +306,7 @@ export function createResearchBrain(deps = {}) {
     if (diario?.desistiu) { counters.interrompidas += 1; resultado = shape({ ok: false, kind: 'failed', text: diario.textoDaDesistencia, private: conv.privateChat, usedSearch: false }); }
     if (resultado.text === TEXTO_PESQUISA_INDISPONIVEL) counters.indisponiveis += 1;
     concluirDiario(diario, resultado);
-    return resultado;
+    return anotar(resultado);
   }
 
   /** chat.yui: o /yui inteiro (depois das pré-rotas do bot), na mesma sequência do discord/commands/ask.js do processo único. */

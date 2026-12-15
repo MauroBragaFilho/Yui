@@ -77,6 +77,9 @@ export function extractThinkingFallback(raw) {
 export const THINK_LABEL_SCAN_MAX = 12000;
 export function stripThinking(text, { isKnownToolName = isKnownToolNameDefault } = {}) {
     if (!text) return text;
+    // a nota fixa que o contexto guarda no lugar de uma resposta da web (assuntoDaPesquisa.js): se o modelo a imitar, ela não chega à pessoa
+    text = text.replace(/^\s*\(nota interna:[^)]{0,400}\)\s*/i, '');
+    if (!text) return text;
     const isToolCallText = (fullMatch, name) => isKnownToolName(name) || /tool_code|default_api\./i.test(String(fullMatch ?? ''));
     text = removeThinkBlocks(text);
     text = text.replace(/<ctrl\d+>[\s\S]*?(?=\n\n|$)/gi, '');

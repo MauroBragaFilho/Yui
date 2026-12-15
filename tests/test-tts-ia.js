@@ -941,7 +941,7 @@ const src = read('src/handlers/llmHandler.js').replace(/\r\n/g, '\n');
 await test('fontes: o gancho [TTS-HOOK] vem DEPOIS da entrega e ANTES do histórico; campos exatos; sem await; só para item de voz', () => {
   const deliver = src.indexOf('await unifiedReply(processedResponse);');
   const hook = src.indexOf('// [TTS-HOOK]');
-  const history = src.indexOf('recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta });');
+  const history = src.indexOf('recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta, notaDaWeb });');
   assert.ok(deliver > 0 && hook > deliver && history > hook, 'ordem entrega -> gancho -> histórico');
   const block = src.slice(hook, history);
   assert.ok(/if \(voiceSpeak && delivery\.ok && sentMessage\)/.test(block), 'o gancho precisa da entrega confirmada e de item de voz FALADO');

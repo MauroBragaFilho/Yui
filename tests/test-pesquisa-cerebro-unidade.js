@@ -147,6 +147,7 @@ function fakeAi({ reply = null, delayMs = 0 } = {}) {
   };
 }
 const ctxStore = await imp('src/core/context/contextStore.js');
+const assunto = await imp('src/core/ai/assuntoDaPesquisa.js');
 const channelFacts = (guild, channel, user) => llm.channelFactsForCerebro({ guildId: guild, channelId: channel, userId: user });
 function facts({ id = nextId(), user, guild = null, channel, text, call = {}, entry = 'fila' } = {}) {
   return {
@@ -361,7 +362,10 @@ try {
     assert.ok(events.length >= 1 && events.every((e) => e.ev === 'research.progress' && e.chave === 'research.turn:x:1'), 'progresso só com a chave do pedido');
     assert.equal(chat.foiPesquisado(f.turn.id), true, 'o turno ficou marcado como pesquisado');
     const c = await chat.commit({ ...f, history: [{ role: 'user', content: 'pesquise' }, { role: 'assistant', content: 'Pesquisei na web e respondi.' }], contextLine: 'texto vindo da web' }, META);
-    assert.equal(c.context, false, 'resposta com pesquisa NÃO entra no contexto por horas, mesmo se o bot mandar a linha');
+    assert.equal(c.context, true, 'a pergunta da pessoa entra no contexto por horas');
+    const fio = await chat.historico(chat.preparar({ ...f, pedido: {} }, META).f);
+    assert.equal(fio.at(-1).content, assunto.NOTA_DA_PESQUISA, 'no lugar da resposta, a nota fixa do código');
+    assert.ok(!JSON.stringify(fio).includes('texto vindo da web'), 'o texto da web NÃO entra no contexto, mesmo se o bot mandar a linha');
   });
   await test('conversa privada: sem YUI_PRIVATE_SEARCH a pesquisa é recusada SEM chegar ao buscador (o Braga em DM e um membro em DM)', async () => {
     limparRegistro();
@@ -517,6 +521,52 @@ try {
     assert.equal(chat.foiPesquisado(f.turn.id), true);
     const c = await chat.commit({ ...f, history: [], contextLine: out.text }, META);
     assert.equal(c.context, false, 'o /yui com pesquisa não entra no contexto');
+  });
+  await test('a conversa do Galant (15/12): a pergunta fica no contexto com a nota fixa, e "quero a ficha técnica dele" pesquisa o carro', async () => {
+    limparRegistro();
+    process.env.YUI_PRIVATE_SEARCH = 'all';
+    process.env.YUI_PRIVATE_SEARCH_DIRETA = 'all';
+    const canal = '777777777777777701';
+    try {
+      const { chat, research } = brains();
+      const turnoDe = async (text, contextLine = 'texto vindo da web que não pode ser guardado') => {
+        const f = facts({ user: OWNER, channel: canal, text });
+        const r = await research.turn({ ...f, pedido: { question: text, query: 'consulta inventada pelo modelo' } }, { ...META, idem: `research.turn:${f.turn.id}` });
+        const c = await chat.commit({ ...f, history: [], contextLine }, META);
+        return { r, c, f };
+      };
+      const fio = async (f) => chat.historico(chat.preparar({ ...f, pedido: {} }, META).f);
+      // sem pesquisa anterior ninguém sabe de que carro: pergunta, sem gastar busca
+      const a = await turnoDe('quero a ficha técnica');
+      assert.equal(a.r.text, assunto.PERGUNTA_DO_ASSUNTO);
+      assert.equal(registro().length, 0, 'não gastou busca');
+      const b = await turnoDe('me passa as informações do Mitsubishi Galant');
+      assert.equal(b.r.ok, true, b.r.text);
+      assert.equal(b.c.context, true, 'a pergunta entrou no contexto');
+      const guardado = await fio(b.f);
+      assert.deepEqual(guardado.slice(-2), [{ role: 'user', content: 'me passa as informações do Mitsubishi Galant' }, { role: 'assistant', content: assunto.NOTA_DA_PESQUISA }]);
+      assert.ok(!JSON.stringify(guardado).includes('texto vindo da web'), 'nada da web no contexto');
+      limparRegistro();
+      const c = await turnoDe('quero a ficha técnica dele');
+      assert.equal(c.r.ok, true, c.r.text);
+      const consultas = registro().filter((x) => x.tipo === 'agente').map((x) => x.consulta);
+      assert.deepEqual(consultas, ['ficha técnica Mitsubishi Galant']);
+      assert.equal(research.stats().assuntoDaConversa, 1);
+      // outra pessoa, na DM dela, não herda o assunto do Braga
+      limparRegistro();
+      const g = facts({ user: MEMBER, channel: '777777777777777702', text: 'quero a ficha técnica dele' });
+      const rg = await research.turn({ ...g, pedido: { question: 'quero a ficha técnica dele', query: 'x' } }, { ...META, idem: `research.turn:${g.turn.id}` });
+      assert.equal(rg.text, assunto.PERGUNTA_DO_ASSUNTO);
+      assert.equal(registro().length, 0);
+      // a pesquisa que também usou outra fonte (agenda, lista, skill) continua inteira fora do contexto
+      const h = facts({ user: OWNER, channel: canal, text: 'pesquise o preço do PS5' });
+      chat.marcarPesquisado(h.turn.id, { web: true, nota: assunto.NOTA_DA_PESQUISA });
+      chat.marcarPesquisado(h.turn.id);
+      assert.equal((await chat.commit({ ...h, history: [], contextLine: 'x' }, META)).context, false);
+    } finally {
+      process.env.YUI_PRIVATE_SEARCH = 'off';
+      delete process.env.YUI_PRIVATE_SEARCH_DIRETA;
+    }
   });
   await test('/yui: promessa vazia do modelo vira pesquisa de verdade (Porta C) no cérebro; a privada do Braga só com pedido explícito', async () => {
     limparRegistro();

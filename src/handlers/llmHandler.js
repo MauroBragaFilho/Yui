@@ -36,7 +36,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import { searchForAgent, fetchPageContent, isBlacklisted, buildSearchContext as buildSearchContextCore } from './searchManager.js';
 import { searchWeb } from '../search/providers.js';
 // Agente de pesquisa: detectores puros (searchIntent) e laço limitado com resposta final garantida (researchAgent). Nenhum dos dois importa este arquivo (sem ciclo).
-import { runResearch, readResearchConfig, createUserGuard, privateSearchAllowed, privateDirectAllowed, failureMessage as researchFailureMessage } from './researchAgent.js';
+import { runResearch, readResearchConfig, createUserGuard, privateSearchAllowed, privateDirectAllowed, pedidoComAssunto, failureMessage as researchFailureMessage } from './researchAgent.js';
+import { NOTA_DA_PESQUISA, PERGUNTA_DO_ASSUNTO, notaDoResultado } from '../core/ai/assuntoDaPesquisa.js';
 import { preRouteDecision, privateDirectDecision, recoveryPlan, inspectFinalGuard, finalGuard, finalGuardDetailed, userNeedsAnswer, buildNoPromiseRetryPrompt, buildSearchQuery, isRawToolLeak, NEED_TOPIC_REPLY, VOICE_REFUSAL, searchFailureNote } from './searchIntent.js';
 import { isOwnerId } from '../core/permissions.js';
 // Lista de mods (Minecraft): o CÓDIGO procura cada nome no Modrinth e monta a lista com os links (Porta M, antes da Porta A).
@@ -622,14 +623,16 @@ function recordContextTurn(fallbackLine) {
     return commitContext(target, target.line || fallbackLine);
 }
 // Troca principal: só depois da ENTREGA confirmada (envio falhou => nada entra). Erro da IA grava o PAR (fala + "erro da ia").
-// Resposta com busca na web e texto com marcador de ferramenta não são guardados (seriam uma injeção persistida).
-function recordMainExchange(processedResponse, delivery, { webSearchUsed = false, genMeta = {} } = {}) {
+// Resposta com busca na web e texto com marcador de ferramenta não são guardados (seriam uma injeção persistida). Na busca, a fala da pessoa entra com uma NOTA
+// FIXA no lugar da resposta (`notaDaWeb`, assuntoDaPesquisa.js), para o próximo "quero a ficha técnica dele" ter do que falar; pesquisa que falhou não entra.
+function recordMainExchange(processedResponse, delivery, { webSearchUsed = false, genMeta = {}, notaDaWeb = null } = {}) {
     const target = currentContext();
     if (!target?.active || target.committed || !target.record) return false;
     if (!delivery?.ok) return false;
     const text = String(processedResponse ?? '');
     if (isErrorReply(text)) return commitContext(target, ERROR_MARKER);
-    if (webSearchUsed || genMeta?.usedSearch === true || /^-# .*🔎/m.test(text)) return false;
+    if (webSearchUsed) return notaDaWeb ? commitContext(target, notaDaWeb) : false;
+    if (genMeta?.usedSearch === true || /^-# .*🔎/m.test(text)) return commitContext(target, NOTA_DA_PESQUISA);
     if (isUnsafeForContext(text)) return false;
     return commitContext(target, historyCopy(text, { parts: delivery.parts, maxChars: 1500 }));
 }
@@ -1046,7 +1049,7 @@ const SPONTANEOUS_NO_SEARCH_TEXT = 'Eu só pesquiso na web quando alguém me cha
  *  - a síntese roda SEM ferramentas, SEM busca, SEM histórico e SEM memória: recebe só a pergunta e a evidência cercada como dado não confiável.
  * Devolve { kind: 'answer'|'summary'|'refused'|'failed', text, private, historyLine, usedSearch, sources, stats, ... } (ver runResearch).
  */
-async function runResearchFor({ question = '', query = '', intent = '', userId = null, sensitive = false, isOwner, channelId = null, guildId = null, disabled, progress = null, deadlineMs, direta = false, userGuard = researchUserGuard } = {}) {
+async function runResearchFor({ question = '', query = '', intent = '', assunto = '', userId = null, sensitive = false, isOwner, channelId = null, guildId = null, disabled, progress = null, deadlineMs, direta = false, userGuard = researchUserGuard } = {}) {
     const cfg = researchConfigNow();
     const owner = isOwner === undefined ? isOwnerId(userId) : isOwner === true;
     const privateMode = sensitive === true && privateSearchAllowed(cfg.privateSearch, { isOwner: owner });
@@ -1055,7 +1058,7 @@ async function runResearchFor({ question = '', query = '', intent = '', userId =
     try {
         return await runResearch(
             {
-                question, query, intent, userId,
+                question, query, intent, assunto, userId,
                 sensitive: sensitive === true,
                 privateSearch: privateMode,
                 privateDirect,
@@ -1289,7 +1292,11 @@ function researchForQueue(params) {
         noteProcessando('pesquisando');
         return turn.research({ question: params.question, query: params.query ?? '', intent: params.intent ?? '' }, { progress: params.progress });
     }
-    return runResearchFor({ ...params, direta: true }); // o turno da fila: a pesquisa direta (YUI_PRIVATE_SEARCH_DIRETA) só vale aqui
+    // A mensagem não diz de quê ("quero a ficha técnica dele")? O assunto vem da pesquisa anterior desta conversa (o cérebro separado faz o mesmo no research.turn).
+    const privado = params.sensitive === true;
+    const { question, assunto, falta } = pedidoComAssunto({ question: params.question, query: params.query ?? '', privateChat: privado, turnos: getHistory(params.channelId, { sensitive: privado }) });
+    if (falta) return { ok: false, kind: 'ask', text: PERGUNTA_DO_ASSUNTO, sources: [], usedSearch: false, private: privado, historyLine: null };
+    return runResearchFor({ ...params, question, assunto, direta: true }); // o turno da fila: a pesquisa direta (YUI_PRIVATE_SEARCH_DIRETA) só vale aqui
 }
 // Cérebro separado (etapa 6): o "Processando..." GUARDADO (discord/processandoGuardado.js). Enquanto o turno da fila está aberto, o bot guarda o
 // id da mensagem original e o do "Processando...", o canal, a conversa, o estado e a hora; no fim do turno o registro sai. Se o bot cair no
@@ -1940,6 +1947,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const researchCfg = researchConfigNow();  // YUI_RESEARCH_*: lidas uma vez por pedido (nunca no import)
         let researchHandled = false;              // o agente já respondeu (vale para o anti-eco, o anti-repetição e as guardas de promessa)
         let searchSkipped = false;                // o modelo chamou search_web mas a pesquisa foi pulada (conversa espontânea): a guarda final ainda vale para o texto
+        let notaDaWeb = null;                     // o que entra no contexto por horas no lugar da resposta da web (texto fixo; null = a troca não entra)
         let researchHistoryLine = null;           // linha curta para o histórico em RAM (nunca a promessa nem o texto derivado da web)
         let researchPrivate = false;              // a pesquisa foi em conversa PRIVADA: o resultado não vai ao historico.txt (só a linha neutra)
         const directToYui = isDirectToYui(interaction, type, options); // menção, o nome da Yui, resposta a ela, DM, comando ou app; conversa espontânea nunca
@@ -3189,6 +3197,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                         researchHandled = true;
                         webSearchUsed = true;
                         researchHistoryLine = found.historyLine;
+                        notaDaWeb = notaDoResultado(found);
                         researchPrivate = found.private === true;
                     }
                 } else if (toolData.tool === 'search_web') {
@@ -3211,12 +3220,14 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                             noteProcessando('pesquisando');
                             const found = await remoteResearch.research({ antigo: true, query: String(query ?? ''), prompt, question: ownQuestion, voz: voiceSpeak });
                             webSearchUsed = found.usedSearch === true;
+                            notaDaWeb = notaDoResultado(found);
                             processedResponse = found.text;
                         } else {
                         const search = await performWebSearch(query, { userId, sensitive: sensitiveChat });
                         if (search.context) {
                             // O resultado da web é dado não confiável: entra cercado pela marca e a chamada não tem ferramentas.
                             webSearchUsed = true;
+                            notaDaWeb = NOTA_DA_PESQUISA;
                             const contextPrompt = buildSearchToolPrompt({ results: search.context, userPrompt: prompt });
                             processedResponse = await generateResponse(contextPrompt, channelId, { allowSearch: false, disableTools: true, guildId, userId, sensitive: sensitiveChat, voice: voiceSpeak });
                             processedResponse += `\n-# 🔎 Search`;
@@ -3889,6 +3900,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                         researchHandled = true;
                         webSearchUsed = true;
                         researchHistoryLine = found.historyLine;
+                        notaDaWeb = notaDoResultado(found);
                         researchPrivate = found.private === true;
                     } else if (rPlan.action === 'route') {
                         processedResponse = await currencyAnswerText(rPlan.args);
@@ -4011,7 +4023,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 // Pesquisa: no histórico entra só a linha curta do agente (nunca a promessa nem o texto derivado da web; no privado, uma linha neutra).
                 // (a guarda final trocou a promessa pelo aviso: no histórico isso vale "erro da ia", nunca a fala do aviso)
                 addToHistory(channelId, 'assistant', delivery.ok ? historyCopy((guardReplaced || toolJsonReplaced) ? ERROR_MARKER : (researchHistoryLine ?? processedResponse), { parts: delivery.parts }) : 'erro da ia');
-                recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta });
+                recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta, notaDaWeb });
                 // A ponte de conversa (processo único; com o cérebro separado quem grava é ele, no chat.commit): só a conversa comum entregue, em texto, na DM do dono.
                 if (delivery.ok && !isRemoteTurn(currentContext()) && !guildId && !isVoice && !toolRan && !webSearchUsed && genMeta?.usedSearch !== true && !guardReplaced && !toolJsonReplaced
                     && !isErrorReply(processedResponse) && !isUnsafeForContext(processedResponse) && ponteLigada()

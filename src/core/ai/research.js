@@ -123,7 +123,7 @@ export function createCoreResearch(io = {}) {
    *    ferramenta search_web está desligada (quando `disabled` não vem pronto).
    * Devolve { kind: 'answer'|'summary'|'refused'|'failed', text, private, historyLine, usedSearch, sources, stats, ... } (ver runResearch).
    */
-  async function runResearchFor({ question = '', query = '', intent = '', userId = null, sensitive = false, isOwner, channelId = null, guildId = null, disabled, progress = null, deadlineMs, direta = false, userGuard = defaultGuard } = {}) {
+  async function runResearchFor({ question = '', query = '', intent = '', assunto = '', userId = null, sensitive = false, isOwner, channelId = null, guildId = null, disabled, progress = null, deadlineMs, direta = false, userGuard = defaultGuard } = {}) {
     const cfg = readConfig();
     const owner = isOwner === undefined ? ownerCheck(userId) : isOwner === true;
     const privateMode = sensitive === true && privateSearchAllowed(cfg.privateSearch, { isOwner: owner });
@@ -134,7 +134,7 @@ export function createCoreResearch(io = {}) {
       for (const k of configKeys) if (cfg[k] !== undefined) config[k] = cfg[k];
       return await runResearch(
         {
-          question, query, intent, userId,
+          question, query, intent, assunto, userId,
           sensitive: sensitive === true,
           privateSearch: privateMode,
           privateDirect,

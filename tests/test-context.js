@@ -1089,7 +1089,7 @@ await test('VOZ: sem o parâmetro de opt-in (contextRecord) nada é lido nem gra
   assert.deepEqual(peek(keyFor('222', chan)).map((x) => x.split(':')[0]), ['user', 'assistant']);
   assert.ok(peek(keyFor('222', chan))[0].includes('fala transcrita com opt-in'));
 });
-await test('resposta gerada com BUSCA NA WEB não é guardada (o texto da web nunca vira fala da Yui no contexto)', async () => {
+await test('resposta gerada com BUSCA NA WEB: entra só a pergunta com a nota fixa (o texto da web nunca vira fala da Yui no contexto)', async () => {
   setCtx({ enabled: 'true', scope: 'all' });
   const chan = 'chan-web';
   fetchLog.length = 0;
@@ -1101,7 +1101,11 @@ await test('resposta gerada com BUSCA NA WEB não é guardada (o texto da web nu
   const m = await ask('pesquise sobre pesquisa teste', fakeMention({ userId: '222', channelId: chan }), { script: [{ text: toolJson, finish: 'stop' }, { text: 'Resposta com dados da web.', finish: 'stop' }], until: (x) => x.finals.some((p) => /Search/.test(p.content ?? '')) });
   assert.ok(fetchLog.some((u) => u.startsWith('http://searx.invalid/search')), 'a busca deveria ter rodado (senão o teste não prova nada)');
   assert.ok(m.finals.some((p) => /Search/.test(p.content ?? '')), 'a resposta deveria ter o rodapé da busca');
-  assert.deepEqual(peek(keyFor('222', chan)), []);
+  const { NOTA_DA_PESQUISA } = await import('../src/core/ai/assuntoDaPesquisa.js');
+  const guardado = peek(keyFor('222', chan));
+  assert.equal(guardado.length, 2, JSON.stringify(guardado));
+  assert.ok(guardado[0].startsWith('user:') && guardado[0].includes('pesquise sobre pesquisa teste'));
+  assert.equal(guardado[1], `assistant:${NOTA_DA_PESQUISA}`);
   fetchImpl = async () => { throw new Error('offline (teste)'); };
 });
 await test('envio FALHOU: nada entra no contexto (o usuário não recebeu a resposta)', async () => {
@@ -1285,7 +1289,7 @@ await test('llmHandler: AsyncLocalStorage na fila, getHistory/addToHistory com a
 await test('llmHandler: o erro grava o par (mesmo catch) e nada novo é gravado antes da entrega', () => {
   const src = read('src/handlers/llmHandler.js');
   const i = src.indexOf('await unifiedReply(processedResponse);');
-  const j = src.indexOf('recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta });');
+  const j = src.indexOf('recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta, notaDaWeb });');
   assert.ok(i > 0 && j > i, 'o contexto por horas só grava depois da entrega');
   assert.ok(/recordErrorExchange\(unifiedReply\.lastDelivery\);/.test(src));
   assert.ok(/webSearchUsed = true;/.test(src), 'a ferramenta search_web marca a troca como vinda da web');

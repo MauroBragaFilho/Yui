@@ -144,6 +144,7 @@ const llm = await import(pathToFileURL(path.resolve(repoRoot, process.env.YUI_TE
 const { resetCooldowns } = await import('../src/search/providers.js');
 const { readResearchConfig } = await import('../src/handlers/researchAgent.js');
 const intent = await import('../src/handlers/searchIntent.js');
+const { NOTA_DA_PESQUISA } = await import('../src/core/ai/assuntoDaPesquisa.js');
 const { getDefaultBudget } = await import('../src/search/budget.js');
 console.log = console.warn = console.error = () => {}; // o llmHandler é falante; o resultado sai por say()
 
@@ -935,7 +936,7 @@ await test('Q33 histórico em RAM: a pesquisa grava SÓ uma linha curta (nunca a
   const after = await ask({ text: 'e então?', channelId: ch2, userId: 'u-hist2', script: () => 'Prevê os inputs.' });
   assert.ok(after.modelCalls[0].body.messages.slice(1, -1).some((m) => m.role === 'assistant' && m.content === 'erro da ia'), JSON.stringify(after.modelCalls[0].body.messages.slice(1, -1)));
 });
-await test('Q33 contexto por horas: a troca da pesquisa (pública e privada) NÃO é gravada; a troca comum é (controle)', () => withEnv({ YUI_CONTEXT_ENABLED: 'true', YUI_CONTEXT_SCOPE: 'all', YUI_PRIVATE_SEARCH: 'all' }, async () => {
+await test('Q33 contexto por horas: da pesquisa (pública e privada) entra SÓ a pergunta, com a nota fixa; nada da web; a troca comum entra inteira (controle)', () => withEnv({ YUI_CONTEXT_ENABLED: 'true', YUI_CONTEXT_SCOPE: 'all', YUI_PRIVATE_SEARCH: 'all' }, async () => {
   const u = 'u-ctx';
   const ch = 'ch-ctx';
   await ask({ type: 'mention', userId: u, channelId: ch, text: 'oi yui, tudo bem?', script: () => 'Tudo ótimo por aqui!' });
@@ -948,7 +949,9 @@ await test('Q33 contexto por horas: a troca da pesquisa (pública e privada) NÃ
   const c = await ask({ type: 'mention', userId: u, channelId: ch, text: 'e então?', script: () => 'Então é isso.' });
   const hist = JSON.stringify(c.modelCalls[0].body.messages.slice(1, -1));
   assert.ok(hist.includes('Tudo ótimo por aqui!'), `controle: a troca comum foi gravada: ${hist}`);
-  assert.ok(!/Hytale|Vou pesquisar|Fontes|R\$ 900/.test(hist), `a troca da pesquisa foi gravada: ${hist}`);
+  assert.ok(hist.includes(NOTA_DA_PESQUISA), `a nota fixa no lugar da resposta: ${hist}`);
+  assert.ok(hist.includes(SEARCH_ASK), `a pergunta da pessoa ficou: ${hist}`);
+  assert.ok(!/Vou pesquisar|Fontes|R\$ 900|exemplo\.test/.test(hist), `texto da web ou promessa gravados: ${hist}`);
   // o dono em DM (conversa privada): idem
   const p = await ask({ type: 'mention', userId: OWNER, guildId: null, channelId: 'dm-ctx', text: 'oi yui, tudo bem?', script: () => 'Oi, dono!' });
   assert.match(finalText(p.it), /Oi, dono/);
@@ -960,7 +963,8 @@ await test('Q33 contexto por horas: a troca da pesquisa (pública e privada) NÃ
   const r = await ask({ type: 'mention', userId: OWNER, guildId: null, channelId: 'dm-ctx', text: 'e então?', script: () => 'Então é isso.' });
   const histP = JSON.stringify(r.modelCalls[0].body.messages.slice(1, -1));
   assert.ok(histP.includes('Oi, dono!'), `controle privado: ${histP}`);
-  assert.ok(!/ps5|Fontes|R\$ 900|exemplo\.test/i.test(histP), `a pesquisa privada foi gravada: ${histP}`);
+  assert.ok(histP.includes('pesquise o preço do ps5 hoje') && histP.includes(NOTA_DA_PESQUISA), `a pergunta e a nota: ${histP}`);
+  assert.ok(!/Fontes|R\$ 900|exemplo\.test/i.test(histP), `texto da web gravado na privada: ${histP}`);
 }));
 await test('a síntese da pesquisa pública NÃO vê o histórico do canal: só o prompt de sistema e a pergunta com a evidência cercada (a pergunta principal vê)', async () => {
   const ch = 'chan-nohist';
