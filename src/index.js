@@ -348,6 +348,7 @@ async function bootstrap() {
         if (!client.isReady?.() || !alertOwnerId) return;
         await (await client.users.fetch(alertOwnerId)).send({ content: texto, allowedMentions: { parse: [] } });
       });
+      try { const { modosLigado, modosDoDesktop } = await import('./core/modos/servico.js'); if (modosLigado(process.env)) modosDoDesktop(); } catch { /* sem os modos: o resto segue */ } // Modos de trabalho (YUI_MODOS_TRABALHO): o gancho da DM
       definirPortaDoDesktop({ responder: async ({ userId, texto, canal }) => ap.responder({ texto, canal, ehDono: isOwnerId(String(userId)) || String(userId) === String(alertOwnerId) }) });
     } catch (err) {
       logger.warn(`[Bootstrap] Aprovação do Desktop indisponível (${String(err?.code ?? 'erro').slice(0, 40)}).`);

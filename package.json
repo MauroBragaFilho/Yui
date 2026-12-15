@@ -51,6 +51,7 @@
     "test:desktoprotas": "node tests/test-desktop-rotas.js",
     "test:desktopagente": "node tests/test-desktop-agente.js",
     "test:desktopservidor": "node tests/test-desktop-servidor.js",
+    "test:modostrabalho": "node tests/test-modos-trabalho.js",
     "test:acessopublico": "node tests/test-acesso-publico.js",
     "test:acessopublico-isolamento": "node tests/test-acesso-publico-isolamento.js",
     "test:rededecasa": "node tests/test-rede-de-casa.js",

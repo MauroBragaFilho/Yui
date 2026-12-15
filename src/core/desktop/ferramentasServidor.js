@@ -31,6 +31,7 @@ import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } fr
 import { ocultarSegredos, somarOcultos } from './segredos.js';
 import { definicoesDoLaboratorio, AVISO_LAB_SEM_FERRAMENTAS_DO_PC } from '../laboratorio/ferramentas.js';
 import { definicoesDoGithub } from '../laboratorio/github.js';
+import { definicoesDoModos } from '../modos/ferramenta.js';
 import { comEstado, estadoVivoDoProcesso, tipoDaFerramenta } from './estadoVivo.js';
 
 export const PREFIXO_DO_SERVIDOR = 'yui_';
@@ -385,6 +386,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
   defs.push(...definicoesDoLaboratorio({ env, deps: deps.laboratorioDeps ?? {}, avisarDono: deps.avisarDono ?? (async (texto) => (await aprovacoes()).avisarDono(texto)) }));
   // o GitHub só de leitura do laboratório (yui_lab_github_issues, _prs e _pr): só o dono, só com YUI_LAB=ativo e o token configurado no app
   defs.push(...definicoesDoGithub({ env, deps: deps.githubDeps ?? {} }));
+  // os modos de trabalho (YUI_MODOS_TRABALHO=ativo): yui_modo_trabalho, só com ids já declarados pelo dono (enum)
+  defs.push(...definicoesDoModos({ env, deps: deps.modosDeps ?? {} }));
   const porNome = new Map(defs.map((d) => [`${PREFIXO_DO_SERVIDOR}${d.id}`, d]));
   const ctxDoMotor = (ctx) => ({ ...ctx, role: 'OWNER' });
 
@@ -412,7 +415,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         try { ok = d.disponivel(ctx) === true; } catch { ok = false; }
         if (!ok) continue;
         // `raw` e `permitirVazio` são marcas internas da leitura dos argumentos: o esquema que vai ao modelo não as leva
-        const props = Object.fromEntries(Object.entries(d.props).map(([k, { raw, permitirVazio, ...resto }]) => [k, resto]));
+        const propsDoModelo = d.propsDinamicas ? (() => { try { return { ...d.props, ...d.propsDinamicas(ctx) }; } catch { return d.props; } })() : d.props;
+        const props = Object.fromEntries(Object.entries(propsDoModelo).map(([k, { raw, permitirVazio, ...resto }]) => [k, resto]));
         out.push({ type: 'function', function: { name: nome, description: d.descricao, parameters: { type: 'object', properties: props,...(d.required.length ? { required: d.required } : {}), additionalProperties: false } } });
       }
       return out;
