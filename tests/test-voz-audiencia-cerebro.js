@@ -586,6 +586,82 @@ try {
     assert.equal(r.audiencia.nivel, 'privado');
     assert.ok(r.text.length > 0);
   });
+
+  // ═══ I. A lista fechada da voz (YUI_VOZ_TOOLS): a OFERTA do cérebro ══════════════════════════════════════════════════
+  section('I. Oferta da lista da voz: só com o pedido do bot, item de voz, dono sozinho, e as DUAS chaves no ambiente do cérebro');
+  const { NEVER_PROMISE_RULE_NO_TOOLS } = await imp('src/core/ai/promptConversa.js');
+  const { ferramentasDaVoz, FERRAMENTAS_VOZ_FORA } = await imp('src/core/politicaAudiencia.js');
+  const todasAsFerramentas = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src/data/mcp_tools.json'), 'utf8').replace(/^\uFEFF/, '')).map((t) => t.function.name);
+  const CANAL_COMPLETO = { ...CANAL, toolsActive: todasAsFerramentas, toolsDisabled: [] };
+  const COM = { YUI_VOZ_TOOLS: 'true', YUI_VOICE_TOOLS: 'true' };
+  const sistemaDe = async ({ envExtra = COM, options = { ofertaVoz: true }, aud = bloco(), canal = CANAL_COMPLETO, mexe = null, chave = true } = {}) => {
+    const { brain, ai } = novoCerebro({ envExtra, chave });
+    const p = vozParams({ text: 'tok-LISTAVOZ oi', aud, options });
+    p.channel = canal;
+    if (mexe) mexe(p);
+    const r = await brain.turn(p, META);
+    return { system: String(ai.calls[0]?.system ?? ''), r };
+  };
+  const listadas = (system) => todasAsFerramentas.filter((n) => system.includes(`**${n}**`));
+  const permitidasVoz = [...ferramentasDaVoz({ nivel: 'privado', interface: 'voz', recursos: { memoriaPessoal: true, contextoPessoal: true, ferramentas: 'lista_voz' } })];
+  await test('dono sozinho + ofertaVoz + as duas chaves: a oferta abre SÓ com a lista (nada de search_web, join/leave_voice_call, show_bot_menu, voice_tts) e a regra "sem ferramentas" sai', async () => {
+    const { system, r } = await sistemaDe();
+    assert.equal(r.audiencia.nivel, 'privado');
+    const vistas = listadas(system);
+    assert.ok(vistas.length >= 10, `a lista aparece: ${vistas}`);
+    for (const n of vistas) assert.ok(permitidasVoz.includes(n), `${n} está na lista`);
+    for (const n of ['gta_online', 'convert_currency', 'check_steam', 'search_game', 'check_pc_compatibility', 'listar_lembretes', 'criar_lembrete', 'get_current_music', 'search_and_download_music', 'download_audio', 'download_video', 'generate_image']) {
+      assert.ok(vistas.includes(n), `${n} é oferecida`);
+    }
+    for (const n of FERRAMENTAS_VOZ_FORA) assert.ok(!system.includes(`**${n}**`), `${n} nunca é oferecida`);
+    assert.ok(!system.includes('**ia_automod**'));
+    assert.ok(!system.includes(NEVER_PROMISE_RULE_NO_TOOLS), 'a regra "sem ferramentas" não entra com a lista');
+  });
+  await test('os desligados do canal continuam valendo (toolsDisabled tira da lista); o que o canal não ativa não aparece', async () => {
+    const { system } = await sistemaDe({ canal: { ...CANAL_COMPLETO, toolsDisabled: ['download_video'], toolsActive: todasAsFerramentas.filter((n) => n !== 'generate_image') } });
+    assert.ok(!system.includes('**download_video**') && !system.includes('**generate_image**'));
+    assert.ok(system.includes('**download_audio**'));
+  });
+  await test('chave desligada = idêntico: sem YUI_VOZ_TOOLS, ou sem YUI_VOICE_TOOLS no ambiente do cérebro, o prompt é o mesmo de um pedido SEM ofertaVoz (oferta fechada)', async () => {
+    const base = await sistemaDe({ envExtra: {}, options: {} });
+    assert.equal(listadas(base.system).length, 0);
+    assert.ok(base.system.includes(NEVER_PROMISE_RULE_NO_TOOLS));
+    for (const envExtra of [{}, { YUI_VOZ_TOOLS: 'true' }, { YUI_VOICE_TOOLS: 'true' }]) {
+      const comSinal = await sistemaDe({ envExtra, options: { ofertaVoz: true } });
+      assert.equal(comSinal.system, (await sistemaDe({ envExtra, options: {} })).system, `ofertaVoz ignorada com ${Object.keys(envExtra) || 'nenhuma'}`);
+      assert.equal(listadas(comSinal.system).length, 0);
+    }
+    const semUnificada = await sistemaDe({ chave: false });
+    assert.equal(listadas(semUnificada.system).length, 0, 'sem YUI_VOZ_UNIFICADA nada abre');
+  });
+  await test('outra pessoa na call, falante não verificado, contagem velha: nenhuma ferramenta (público)', async () => {
+    for (const aud of [bloco({ humanosNaCall: 2 }), bloco({ falanteVerificado: false }), bloco({ medidoEm: Date.now() - 60_000 }), bloco({ donoPresente: false }), null]) {
+      const { system, r } = await sistemaDe({ aud });
+      assert.equal(r.audiencia.nivel, 'publico');
+      assert.equal(listadas(system).length, 0);
+    }
+  });
+  await test('ofertaVoz em item que NÃO é de voz (voiceItem falso), no passo de pesquisa (main falso, noTools) e com anexo: ignorada, sem ferramentas', async () => {
+    const naoVoz = await sistemaDe({ mexe: (p) => { p.call = { ...p.call, voiceItem: false, voice: false, voiceInteraction: false }; } });
+    assert.equal(listadas(naoVoz.system).length, 0);
+    const pesquisa = await sistemaDe({ options: { main: false, noTools: true } });
+    assert.equal(listadas(pesquisa.system).length, 0, 'os passos da pesquisa mandam noTools sem o sinal');
+    const pesquisaComSinal = await sistemaDe({ options: { main: false, noTools: true, ofertaVoz: true } });
+    assert.equal(listadas(pesquisaComSinal.system).length, 0, 'só o passo principal recebe a lista');
+    const anexo = await sistemaDe({ options: { ofertaVoz: true, attachment: true } });
+    assert.equal(listadas(anexo.system).length, 0, 'anexo (dado de terceiros): sem ferramentas');
+  });
+  await test('o turno invalidado no meio (convidado entra antes do passo seguinte) não oferece nada e devolve vazio', async () => {
+    const { brain, ai } = novoCerebro({ envExtra: COM });
+    const p1 = vozParams({ text: 'tok-INVAL oi', options: { ofertaVoz: true } });
+    p1.channel = CANAL_COMPLETO;
+    await brain.turn(p1, META);
+    const p2 = { ...vozParams({ text: 'tok-INVAL oi', aud: bloco({ humanosNaCall: 2 }), options: { ofertaVoz: true }, step: 2, id: p1.turn.id }), channel: CANAL_COMPLETO };
+    const antes = ai.calls.length;
+    const r = await brain.turn(p2, META);
+    assert.equal(r.text, '');
+    assert.equal(ai.calls.length, antes, 'nem chamou a IA');
+  });
 } finally {
   await srv.fechar();
   console.log = realConsole.log;
