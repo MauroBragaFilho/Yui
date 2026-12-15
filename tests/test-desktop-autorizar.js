@@ -985,6 +985,12 @@ await test('navegador: outro plugin_* continua negado; BrowserPreview = leitura 
   assert.equal((await sn.pedir(chamada('BrowserPreview', { path: 'D:/Projetos/Yui/src/a.html' }))).json.decisao, 'deny');
   assert.equal((await sn.pedir(chamada('BrowserPreview', { path: 'a.html', file_path: 'b.html' }))).json.decisao, 'deny', 'caminhos diferentes = ambíguo');
   assert.equal((await sn.pedir(chamada('browserpreview', { path: '.env' }))).json.decisao, 'deny');
+  // yui_lab_trazer (laboratório na hora, PR B do Desktop): mesma regra do Read para a pasta do projeto que vai ao laboratório
+  assert.equal(dk.ferramentaDoRegistro('yui_lab_trazer'), 'leitura');
+  assert.equal((await sn.pedir(chamada('yui_lab_trazer', { path: 'src' }))).json.decisao, 'allow');
+  assert.equal((await sn.pedir(chamada('yui_lab_trazer', { path: `${FORA}/outro` }))).json.decisao, 'ask');
+  assert.equal((await sn.pedir(chamada('yui_lab_trazer', { path: 'D:/Projetos/Yui/src' }))).json.decisao, 'deny');
+  assert.equal((await sn.pedir(chamada('yui_lab_trazer', { path: '.env' }))).json.decisao, 'deny');
 });
 
 await test('navegador: Discord e qualquer origem fora do guarda são negados (também o navegador e o BrowserPreview)', () => {
