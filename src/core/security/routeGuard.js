@@ -104,6 +104,10 @@ const ROUTES = [
   ['GET', /^\/v1\/desktop\/lab\/propostas(\/[0-9a-f]{12})?$/, 'desktop.lab.propostas.listar'],
   ['POST', /^\/v1\/desktop\/lab\/propostas\/[0-9a-f]{12}\/descartar$/, 'desktop.lab.propostas.descartar'],
   ['POST', /^\/v1\/desktop\/lab\/propostas\/[0-9a-f]{12}\/aplicada$/, 'desktop.lab.propostas.aplicada'],
+  // laboratório da Yui, cópia na hora (src/core/laboratorio/copias.js): o Desktop envia a cópia filtrada em partes e tira a cópia do laboratório; só o dono pelo aparelho, só com YUI_LAB_COPIA_NA_HORA=true
+  ['GET', /^\/v1\/desktop\/lab\/copias$/, 'desktop.lab.copias.listar'],
+  ['POST', /^\/v1\/desktop\/lab\/copias\/[a-z0-9][a-z0-9_-]{0,40}\/(abrir|parte|fechar)$/, 'desktop.lab.copias.enviar'],
+  ['DELETE', /^\/v1\/desktop\/lab\/copias\/[a-z0-9][a-z0-9_-]{0,40}$/, 'desktop.lab.copias.remover'],
   // GitHub só de leitura do laboratório (o token é digitado pelo dono no app e nunca volta): ler a configuração; gravar e apagar são o dono mexendo no próprio segredo (nunca pela DM)
   ['GET', /^\/v1\/desktop\/lab\/github$/, 'desktop.lab.github.ler'],
   ['PUT', /^\/v1\/desktop\/lab\/github$/, 'desktop.lab.github.alterar'],

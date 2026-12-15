@@ -121,6 +121,8 @@ export const SUITES = [
   'test:laboratorionegativos',
   // Laboratório da Yui no PC de produção (12/12): o agendamento do ciclo nos dois modos (processo único e cérebro separado), a pré-rota "propostas/analisa o laboratório" no cérebro, a prioridade baixa e o prazo rígido do worker, e o texto dos scripts de ativação e de isolamento (simulação, conta de serviço, pastas e portas negadas). Dublês, nenhuma conta nem ACL de verdade.
   'test:laboratorioneon',
+  // Laboratório da Yui, cópia na hora (PR A de 14/12): receberCopia e removerCopia no worker e na fila (caminho estrito, SHA-256 das partes e dos arquivos, segunda passada do detector, troca por rename com diário, nada fora da raiz, junção nunca seguida), o gestor (fixa ou temporária, limites), a limpeza automática, as rotas /v1/desktop/lab/copias (desligadas = 404) e a política. Pastas temporárias, git de verdade, sem rede.
+  'test:laboratoriocopianahora',
   // Etapa 4 (depois da revisão da Liz): entrega dos lembretes com estados e reconciliação, sem DM em dobro.
   'test:entregalembretes',
   // Etapa 5: a conversa do Discord pelo cérebro (chat.turn e chat.commit) e o contexto por horas no cérebro. A unidade roda num processo

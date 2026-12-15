@@ -10,6 +10,7 @@ import { ocultarSegredos } from '../desktop/segredos.js';
 import { criarLaboratorio, labDisponivel, chaveDoLab, pastaDasPropostas } from './servico.js';
 import { criarClienteWorker, MENSAGEM_INDISPONIVEL, modoDoLab } from './clienteWorker.js';
 import { conferirCaminho, conferirPadrao, conferirProjeto } from './caminhoSeguro.js';
+import { criarCopiasLocais } from './copiaNaHora.js';
 
 const DESC_LAB = 'Roda na Yui (no servidor), na CÓPIA dos projetos do dono (o laboratório): editar aqui NUNCA muda o projeto real. ';
 const falha = (m) => Object.assign(new Error(m), { expor: true });
@@ -38,7 +39,7 @@ export function laboratorioDoProcesso(env = process.env) {
   // fail-closed: `worker` (o padrão, sem YUI_LAB_MODO) = tudo pela fila do worker (conta YuiLab); `local` SÓ com YUI_LAB_MODO=local explícito (testes e PC); valor desconhecido = indisponível
   const modo = modoDoLab(env);
   const chave = `${chaveDoLab(env)}|${pastaDasPropostas(env)}`;
-  if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env, log: logDoClienteDoLab }) : modo === 'local' ? criarLaboratorio({ env }) : laboratorioIndisponivel());
+  if (!servicos.has(chave)) servicos.set(chave, modo === 'worker' ? criarClienteWorker({ env, log: logDoClienteDoLab }) : modo === 'local' ? { ...criarLaboratorio({ env }), ...criarCopiasLocais({ env }) } : laboratorioIndisponivel());
   return servicos.get(chave);
 }
 
@@ -47,7 +48,7 @@ export function laboratorioIndisponivel() {
   const recusa = async () => { throw Object.assign(new Error(MENSAGEM_INDISPONIVEL), { expor: true, indisponivel: true }); };
   return {
     listar: recusa, ler: recusa, buscar: recusa, editar: recusa, proposta: recusa, prepararProposta: recusa, voltarABase: recusa, restaurarSeSuja: recusa, anotar: recusa,
-    projetos: recusa, copias: recusa, estado: recusa, pendencias: { paraOPrompt: () => [], anotar: recusa }, propostas: { abertas: () => [], listar: () => [], obter: () => null }, modo: 'indisponivel',
+    projetos: recusa, copias: recusa, receberCopia: recusa, removerCopia: recusa, estado: recusa, pendencias: { paraOPrompt: () => [], anotar: recusa }, propostas: { abertas: () => [], listar: () => [], obter: () => null }, modo: 'indisponivel',
   };
 }
 /** Só para teste. */

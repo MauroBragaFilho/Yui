@@ -2,7 +2,7 @@
 //
 // O worker NÃO lê o `.env` da Yui, a database nem os segredos: tudo vem de um arquivo de configuração (config.json) e do arquivo do segredo da fila.
 // Executa uma LISTA FECHADA de operações, com o mesmo núcleo do servico.js (caminho estrito, realpath, links nunca seguidos, exclusões):
-//   projetos, listar, ler, buscar, editar, prepararProposta (add -A, diff, base, reset -q), voltarABase (reset --hard + clean) e estado.
+//   projetos, listar, ler, buscar, editar, prepararProposta (add -A, diff, base, reset -q), voltarABase (reset --hard + clean), receberCopia, removerCopia (cópia na hora: copiaNaHora.js) e estado.
 // Nenhuma operação executa comando arbitrário; o único programa executado é o git portátil, pela função travada (gitTravado.js), com:
 //  - cwd = a pasta `vazio` (conferida VAZIA antes de cada operação) e ambiente montado do zero (SystemRoot, PATH só com System32, TEMP/TMP = tmp, HOME neutro, GIT_* travados);
 //  - --git-dir e --work-tree explícitos, da cópia validada (nunca um caminho que veio do pedido);
@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { criarVerificadorDeAcl } from './acl.js';
 import * as F from './fila.js';
+import { criarReceptorDeCopias } from './copiaNaHora.js';
 import { gitDoLaboratorio } from './gitTravado.js';
 import { lerConfiguracao, normalizarConfiguracao, pastasDaFila, PRAZO_PADRAO_MS } from './workerConfig.js';
 import { baseDoProjeto, copiasDoLaboratorio, criarLaboratorio, NOME_DE_PROJETO, projetosDoLaboratorio, SUFIXO_TEMPORARIO } from './servico.js';
@@ -208,6 +209,29 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
     const m = d.ok ? diretorioDoGitConfere(d.saida, gitDir) : 'o git não conseguiu resolver o diretório do .git';
     if (m) throw indisponivel(`${m} (${quando} do comando)`);
   }
+  /** `git init` na pasta de estágio de uma cópia recebida (ainda sem .git): mesma conferência do git do worker, com o prazo do pedido. */
+  async function iniciarGitDoEstagio(dir) {
+    const m = conferirInstalacaoDoGit(config.git) ?? conferirPastaVazia(config.vazio);
+    if (m) throw indisponivel(m);
+    let raizReal;
+    try { raizReal = fs.realpathSync.native(config.raiz); } catch { throw indisponivel('a raiz do laboratório não existe'); }
+    if (!mesmoCaminho(path.dirname(dir), raizReal)) throw indisponivel('a pasta do envio não está diretamente na raiz do laboratório');
+    if (fs.existsSync(path.join(dir, '.git'))) throw falha('A pasta do envio já tinha um .git.');
+    let timeoutMs = 60_000;
+    if (prazoAte !== null) {
+      const resta = prazoAte - Date.now();
+      if (resta <= 200) throw falha(MENSAGEM_PRAZO);
+      timeoutMs = Math.min(timeoutMs, resta);
+    }
+    const r = await gitDoLaboratorio(['init', '-q', '--template='], { cwd: config.vazio, gitDir: path.join(dir, '.git'), workTree: dir, programa: config.git.exe, isolado: { tmp: config.tmp, home: gitHome }, timeoutMs });
+    if (r.naoEncontrado) throw indisponivel('git não encontrado');
+    return r;
+  }
+  let idDoPedido = null;
+  const receptor = criarReceptorDeCopias({
+    env: envDoLab, estadoDir: config.estado, git, iniciarGit: iniciarGitDoEstagio, agora, registrar,
+    diario: { abrir: (projeto, dados) => { fs.writeFileSync(arquivoDoDiario(projeto), JSON.stringify({ ...dados, id: idDoPedido, inicio: agora().toISOString() })); }, fechar: (projeto) => fecharDiario(projeto) },
+  });
   const lab = criarLaboratorio({
     env: envDoLab, git,
     propostas: { abertas: () => [], criar() { throw new Error('o worker não registra propostas'); } },
@@ -257,6 +281,7 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
 
   // ── as operações ──
   async function executar(op, args, id) {
+    idDoPedido = id;
     switch (op) {
       case 'projetos': return { nomes: projetosDoLaboratorio(envDoLab), copias: copiasDoLaboratorio(envDoLab) };
       case 'listar': return { texto: await lab.listar(args.projeto, args.caminho ?? '') };
@@ -271,6 +296,8 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
         const r = await lab.voltarABase(args.projeto, { sempre: true });
         return { suja: r.suja, restaurada: r.restaurada };
       });
+      case 'receberCopia': return receptor.receber(args);
+      case 'removerCopia': return receptor.remover(args.projeto);
       case 'estado': return estado();
       default: throw new Error('operação desconhecida');
     }
@@ -396,6 +423,8 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
   function limpezaPeriodica() {
     F.apagarAntigos(respostas, { idadeMs: F.VALIDADE_DAS_RESPOSTAS_MS, casa: (n) => n.endsWith('.json') || n.endsWith('.tmp'), agora: () => agora().getTime() });
     F.apagarAntigos(reivindicados, { idadeMs: IDADE_DOS_REIVINDICADOS_MS, agora: () => agora().getTime() });
+    // os envios de cópia incompletos (2 horas sem parte nova) saem; a cópia antiga continua valendo
+    try { const n = receptor.limparEstagios(); if (n) registrar('info', 'estagios-apagados', { quantos: n }); } catch { /* tenta na próxima */ }
   }
 
   /** Apaga os `.yui-tmp-*` que sobraram (uma edição interrompida), sem seguir link. Devolve quantos. */
@@ -428,6 +457,7 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
     const temporarios = limparTemporarios();
     if (temporarios) registrar('info', 'temporarios-apagados', { quantos: temporarios });
     const recuperadas = await recuperarDiarios();
+    try { for (const f of await receptor.varrerLixo()) registrar('aviso', 'lixo-de-copia-recuperado', { detalhe: f.slice(0, 200) }); } catch { /* inofensivo */ }
     limpezaPeriodica();
     return { ambiente, temporarios, recuperadas };
   }
@@ -443,6 +473,15 @@ export function criarWorker({ config, lerSddl = null, agora = () => new Date(), 
       try { d = JSON.parse(fs.readFileSync(path.join(diarioDir, arq), 'utf8')); } catch { d = null; }
       const item = { projeto, op: String(d?.op ?? '?').slice(0, 40), id: String(d?.id ?? '?').slice(0, 60), inicio: String(d?.inicio ?? '?').slice(0, 40), acao: '' };
       try {
+        // a cópia na hora tem a própria recuperação (a pasta do projeto pode nem existir mais): copiaNaHora.js
+        if (d?.op === 'receberCopia' || d?.op === 'removerCopia') {
+          item.acao = await receptor.recuperarProjeto(projeto, d.op);
+          fs.rmSync(path.join(diarioDir, arq), { force: true });
+          registrar('aviso', 'operacao-interrompida', item);
+          anotarInterrompida({ ...item, recuperadaEm: agora().toISOString() });
+          feitas.push(item);
+          continue;
+        }
         const base = baseDoProjeto(envDoLab, projeto);
         if (d?.op === 'prepararProposta') { const r = await git(base, ['reset', '-q']); item.acao = r.ok ? 'reset -q (as edições foram mantidas)' : 'reset -q falhou'; if (!r.ok) throw new Error('reset -q falhou'); } else if (d?.op === 'voltarABase') {
           const r = await lab.voltarABase(projeto, { sempre: true });

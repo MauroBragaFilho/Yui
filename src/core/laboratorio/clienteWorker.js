@@ -216,6 +216,26 @@ export function criarClienteWorker({ env = process.env, config = null, propostas
     if (!r.nomes.includes(projeto)) throw falha('Projeto não encontrado no laboratório.');
     return pendencias.anotar({ projeto, titulo, detalhe });
   }
+  /** Esse projeto tem proposta aberta? Na dúvida (erro ao ler) diz que sim: a cópia nunca é trocada nem removida por engano. */
+  const temPropostaAberta = (projeto) => { try { return lojaDePropostas.abertas().some((p) => p.projeto === projeto); } catch { return true; } };
+  /**
+   * Cópia na hora (copiaNaHora.js, PR A): UM passo do envio ({ fase: 'abrir' | 'parte' | 'fechar', projeto, ... }). Abrir um envio para um projeto com proposta aberta é recusado aqui,
+   * antes de pôr o pedido na fila. Uma operação de escrita sem resposta nunca é repetida sozinha (as partes são idempotentes: o Desktop pode mandar de novo a mesma).
+   */
+  function receberCopia(args = {}) {
+    return serializar(async () => {
+      if (args.fase === 'abrir' && typeof args.projeto === 'string' && temPropostaAberta(args.projeto)) throw falha('Esse projeto tem proposta aberta: decida a proposta antes de trocar a cópia.');
+      return chamar('receberCopia', semUndefined(args), { projeto: typeof args.projeto === 'string' ? args.projeto : '' });
+    });
+  }
+  /** Remove a cópia inteira de um projeto do laboratório (nunca com proposta aberta). */
+  function removerCopia(projeto) {
+    return serializar(async () => {
+      if (typeof projeto !== 'string' || !NOME_DE_PROJETO.test(projeto)) throw falha('Projeto inválido.');
+      if (temPropostaAberta(projeto)) throw falha('Essa cópia tem proposta aberta: decida a proposta antes de remover a cópia.');
+      return chamar('removerCopia', { projeto }, { projeto });
+    });
+  }
   /** Os nomes dos projetos do laboratório, lidos PELO WORKER (o YuiBot não lê a raiz). */
   async function projetos() { return (await chamar('projetos', {})).nomes; }
   /** As cópias (nome, hash da lista, data, arquivos copiados e o que ficou de fora), lidas pelo worker. */
@@ -226,7 +246,7 @@ export function criarClienteWorker({ env = process.env, config = null, propostas
     return { ...r, interrompidasNoYuiBot: interrompidas() };
   }
 
-  return { listar, ler, buscar, editar, proposta, restaurarSeSuja, anotar, projetos, copias, estado, interrompidas, pendencias, propostas: lojaDePropostas, modo: 'worker' };
+  return { listar, ler, buscar, editar, proposta, restaurarSeSuja, anotar, projetos, copias, receberCopia, removerCopia, estado, interrompidas, pendencias, propostas: lojaDePropostas, modo: 'worker' };
 }
 
 /** Só para o teste: um segredo de 32 bytes em hexadecimal. */

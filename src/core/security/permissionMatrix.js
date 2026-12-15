@@ -199,6 +199,10 @@ const ROWS = [
   ['desktop.lab.propostas.aplicada', false, 'AAADD', true], // o dono avisando que aplicou a proposta (ramo e data); só marca o estado, não toca o projeto
   ['desktop.lab.github.ler', false, 'AAADD', true], // GET /v1/desktop/lab/github: só { configurado, repositorios, mapa }; o token nunca volta
   ['desktop.lab.github.alterar', false, 'AADDD', true], // PUT e DELETE: o dono guardando ou apagando o token de leitura e a lista de repositórios; só pelo aparelho (nunca pela DM)
+  // cópia na hora (PR A de 14/12/2026): só o dono pelo aparelho (nunca pela DM). Gravam SÓ no laboratório isolado (a pasta C:\YuiLab\projetos, pelo worker sem privilégio), nunca no PC nem na produção
+  ['desktop.lab.copias.listar', false, 'AAADD', true], // GET /v1/desktop/lab/copias: nome, modo, contagens e datas; nenhum caminho de arquivo
+  ['desktop.lab.copias.enviar', false, 'AADDD', true], // POST .../abrir, parte e fechar: o Desktop levando a cópia filtrada (só com YUI_LAB_COPIA_NA_HORA=true)
+  ['desktop.lab.copias.remover', false, 'AADDD', true], // DELETE .../<projeto>: tirar a cópia do laboratório (nunca com proposta aberta)
   ['desktop.lab.propostas.descartar', false, 'AAADD', true], // o dono descartando uma proposta (dado dele); sem `modifies`, como apagar uma conversa
 ];
 

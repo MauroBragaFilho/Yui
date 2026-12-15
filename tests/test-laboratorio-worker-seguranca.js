@@ -677,7 +677,7 @@ section('[2c] modo worker: TODA leitura da raiz passa pelo worker (o YuiBot não
       }
     };
     andar(path.join(repoRoot, 'src'));
-    assert.deepEqual(achados.sort(), ['src/core/laboratorio/servico.js', 'src/core/laboratorio/worker.js'], 'quem toca a raiz');
+    assert.deepEqual(achados.sort(), ['src/core/laboratorio/copiaNaHora.js', 'src/core/laboratorio/servico.js', 'src/core/laboratorio/worker.js'], 'quem toca a raiz');
     // o ciclo só fala com `lab.projetos()` e `lab.copias()`
     const ciclo = fs.readFileSync(path.join(repoRoot, 'src', 'core', 'laboratorio', 'ciclo.js'), 'utf8');
     assert.match(ciclo, /lab\.projetos\(\)/); assert.match(ciclo, /lab\.copias\(\)/);
@@ -803,7 +803,7 @@ section('[E] o processo de verdade (src/laboratorio-worker.js), com ACL real do 
     visitar(path.join(repoRoot, 'src', 'laboratorio-worker.js'));
     const arquivos = [...vistos].map((a) => path.relative(repoRoot, a).split(path.sep).join('/')).sort();
     assert.deepEqual(arquivos, [
-      'src/core/desktop/segredos.js', 'src/core/laboratorio/acl.js', 'src/core/laboratorio/exclusoes.js', 'src/core/laboratorio/fila.js', 'src/core/laboratorio/gitTravado.js',
+      'src/core/desktop/segredos.js', 'src/core/laboratorio/acl.js', 'src/core/laboratorio/caminhoSeguro.js', 'src/core/laboratorio/copiaNaHora.js', 'src/core/laboratorio/detectorCopia.js', 'src/core/laboratorio/exclusoes.js', 'src/core/laboratorio/fila.js', 'src/core/laboratorio/gitTravado.js',
       'src/core/laboratorio/modo.js', 'src/core/laboratorio/servico.js', 'src/core/laboratorio/worker.js', 'src/core/laboratorio/workerConfig.js', 'src/laboratorio-worker.js',
     ], 'só o que o worker precisa');
     assert.ok(!importacoes.some((i) => /dotenv|config\.js|database|audit|logger|clienteWorker|ferramentas/.test(i)), importacoes.join('\n'));

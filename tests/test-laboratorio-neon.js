@@ -274,7 +274,7 @@ await test('[D] testar-isolamento-worker.ps1: confere o disco dos projetos do do
 });
 await test('[D] o fechamento de arquivos do worker continua o mesmo (a lista copiada pelo ativar-worker.ps1 não mudou)', () => {
   const bloco = ativar.match(/\$ARQUIVOS_DO_WORKER\s*=\s*@\(([\s\S]*?)\)/);
-  assert.equal([...bloco[1].matchAll(/'([^']+)'/g)].length, 10);
+  assert.equal([...bloco[1].matchAll(/'([^']+)'/g)].length, 13); // 10 + caminhoSeguro, copiaNaHora e detectorCopia (cópia na hora, 14/12)
 });
 
 console.log(`\n${passed} passaram, ${failures.length} falharam${pulados ? `, ${pulados} pulado(s)` : ''}.`);
