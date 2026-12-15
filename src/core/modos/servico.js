@@ -106,7 +106,7 @@ export function criarModos({
         const vinculo = vinculoDaOrdem(p);
         let c = { ok: false };
         try { c = am().conferir({ id: ticket, toolId: TOOL_ID, toolVersion: VERSAO_DA_FERRAMENTA, vinculo }); } catch { /* */ }
-        if (c.ok) { const o = emitir(p.aparelho, p.modoId, p.origem); auditar('desktop.modos', { acao: 'aprovada', aparelho: p.aparelho, modo: p.modoId, ordem: o.id }); } else auditar('desktop.modos', { acao: 'aprovacao_invalida', aparelho: p.aparelho, modo: p.modoId, motivo: String(c.estado ?? 'negada').slice(0, 20) });
+        if (c.ok) { const o = emitir(p.aparelho, p.modoId, p.origem, p.aprovadaEm ?? t);  auditar('desktop.modos', { acao: 'aprovada', aparelho: p.aparelho, modo: p.modoId, ordem: o.id }); } else auditar('desktop.modos', { acao: 'aprovacao_invalida', aparelho: p.aparelho, modo: p.modoId, motivo: String(c.estado ?? 'negada').slice(0, 20) });
       } else if (e && e.estado !== 'pendente') {
         aguardando.delete(ticket);
         auditar('desktop.modos', { acao: 'aprovacao_encerrada', aparelho: p.aparelho, modo: p.modoId, estado: e.estado });
@@ -126,8 +126,8 @@ export function criarModos({
   }
   const vinculoDaOrdem = (p) => ({ ferramenta: 'ativar o modo de trabalho', parametros: { aparelho: p.aparelho, modo: p.modoId }, cwd: null, sessao: p.aparelho });
 
-  function emitir(aparelho, modoId, origem) {
-    const t = agora();
+  function emitir(aparelho, modoId, origem, nascidaEm = null) {
+    const t = nascidaEm ?? agora();
     const o = { id: novoId(), aparelho, modoId, criadoEm: t, expiraEm: t + ORDEM_MS, estado: 'emitida', origem };
     ordens.set(o.id, o);
     return o;
@@ -219,6 +219,15 @@ export function criarModos({
   const maquinaDe = (id) => dados.aparelhos[id]?.maquina ?? nomeDe(id);
   const nomesDosPCs = (ids) => ids.map((id) => `**${semMarkdown(maquinaDe(id))}**`).join(', ');
 
+  // o aprovador avisa a hora exata do "sim CÓDIGO" (devolve false: não toma a resposta para si); a ordem nasce nesse instante
+  let ouvindo = null;
+  function ouvirAprovacoes() {
+    const servico = am();
+    if (ouvindo === servico) return;
+    ouvindo = servico;
+    try { servico.registrarDecisao?.(({ id, aprovada }) => { const p = aguardando.get(id); if (p && aprovada === true) p.aprovadaEm = agora(); return false; }); } catch { /* sem o aviso, a ordem nasce quando o polling resolver */ }
+  }
+
   /** Emite a ordem (ou pede o "sim CÓDIGO"). `direto`: quem pediu é o próprio Desktop (o chat dele), que recebe a ordem na resposta. */
   function pedirParaAparelho({ aparelhoId, modoId, origem, direto = false }) {
     varrer();
@@ -236,6 +245,7 @@ export function criarModos({
       const aberta = [...aguardando.values()].find((p) => p.aparelho === aparelhoId && p.modoId === modoId);
       if (aberta) return { handled: true, text: `Ainda aguardo o seu OK na DM para o modo **${rot}** no PC ${pc}.` };
       let ab;
+      ouvirAprovacoes();
       try {
         ab = am().abrir({ ctx: { userId: donoId() }, toolId: TOOL_ID, riskClass: 3, toolVersion: VERSAO_DA_FERRAMENTA, ferramenta: 'ativar o modo de trabalho', parametros: { aparelho: aparelhoId, modo: modoId }, cwd: null, sessao: aparelhoId, alvo: `"${rot}" no PC ${pc}`, quem: 'A Yui' });
       } catch { return { handled: true, text: 'Não consegui pedir a sua confirmação agora, então não ativei o modo.' }; }

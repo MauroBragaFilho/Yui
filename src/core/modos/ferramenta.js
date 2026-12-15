@@ -10,7 +10,7 @@ export function definicoesDoModos({ env = process.env, deps = {} } = {}) {
     descricao: 'Ativa um MODO DE TRABALHO já cadastrado pelo dono (um conjunto de apps, sites e volume que o Yui Desktop do PC dele abre). Só escolha o "modo" da lista; nunca invente modo, caminho nem comando. Use só quando o dono pedir para entrar ou ativar um modo. Se o modo pedir confirmação, avise que a aprovação vem pela DM ("sim CÓDIGO").',
     props: { modo: { type: 'string', maxLength: 32, description: 'o id do modo' }, maquina: { type: 'string', maxLength: 32, description: 'nome do PC, só se o dono disse qual' } },
     required: ['modo'],
-    acao: 'desktop.resumo', legado: 'allow', escreve: true,
+    acao: 'desktop.modos', legado: 'allow', escreve: true,
     disponivel: () => { try { return modosLigado(env) && servico().idsDeclarados().length > 0; } catch { return false; } },
     /** O esquema que vai ao modelo: "modo" vira um enum com os ids declarados agora (e "maquina", com os nomes dos PCs). */
     propsDinamicas: () => {

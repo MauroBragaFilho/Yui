@@ -17,9 +17,12 @@ const { criarModos, alvoDoPedido, ORDEM_MS, ONLINE_MS } = await import('../src/c
 const { definicoesDoModos } = await import('../src/core/modos/ferramenta.js');
 const { criarFerramentasDoServidor } = await import('../src/core/desktop/ferramentasServidor.js');
 const { despacharRotaDesktop } = await import('../src/core/desktop/rotas.js');
-const { buildContext } = await import('../src/core/permissions.js');
+const { buildContext, POLICY_STATES } = await import('../src/core/permissions.js');
 const { createApprovalManager } = await import('../src/core/security/approvalManager.js');
 const { criarAprovacoesDoDesktop } = await import('../src/core/orquestracao/desktopAprovacao.js');
+const { createPolicyEngine } = await import('../src/core/security/policyEngine.js');
+const { ORIGINS, MATRIX } = await import('../src/core/security/permissionMatrix.js');
+const { actionForRoute } = await import('../src/core/security/routeGuard.js');
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed += 1; console.log(`  ok   ${name}`); };
@@ -285,6 +288,30 @@ await test('sem como avisar a DM, a confirmação não vira ordem', () => {
   assert.match(r.text, /não ativei/); assert.equal(s._ordens().length, 0);
 });
 
+await test('a ordem nasce na APROVAÇÃO: aprovada 1 min 50 s depois do pedido, vale 2 minutos a partir dali (e não do pedido nem do polling)', async () => {
+  const s = novo('nasce');
+  s.declarar({ aparelhoId: 'ap-orion', corpo: preset('orion') });
+  s.rotearNoChat({ ctx: ctxApp('ap-orion'), texto: 'modo edição' });
+  const cod = /Q\d{3}/.exec(await ult())[0];
+  t += 110_000; s.buscarOrdens({ aparelhoId: 'ap-orion' }); // 1 min 50 s depois: ainda sem aprovar, nada nasceu
+  assert.equal(s._ordens().length, 0);
+  const aprovadaEm = t;
+  assert.equal(aprov.responder({ texto: `sim ${cod}`, canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+  t += 15_000; // o Desktop só busca 15 s depois do "sim"
+  const o = s.buscarOrdens({ aparelhoId: 'ap-orion' }).body.ordens[0];
+  assert.equal(Date.parse(o.criadoEm), aprovadaEm); // nasceu no "sim", não no pedido (110 s antes) nem no polling (15 s depois)
+  assert.equal(Date.parse(o.expiraEm), aprovadaEm + ORDEM_MS);
+  t = aprovadaEm + ORDEM_MS - 1_000; // 1 s antes do fim: ainda vale, e o resultado é aceito
+  assert.equal(s.resultado({ aparelhoId: 'ap-orion', corpo: { ordemId: o.id, ok: true, executadas: 1 } }).status, 200);
+  // aprovada e NÃO buscada: vence 2 min depois da aprovação, com a expiração na auditoria
+  t += 5_000;
+  s.rotearNoChat({ ctx: ctxApp('ap-orion'), texto: 'modo edição' });
+  const cod2 = /Q\d{3}/.exec(await ult())[0];
+  const aprovada2 = t; aprov.responder({ texto: `sim ${cod2}`, canal: 'discord_dm', ehDono: true });
+  t = aprovada2 + ORDEM_MS + 1_000;
+  assert.deepEqual(s.buscarOrdens({ aparelhoId: 'ap-orion' }).body.ordens, []);
+  assert.equal(s._ordens().filter((x) => x.estado === 'expirada').length >= 1, true);
+});
 await test('a ordem expira em 2 minutos sem ser buscada: some do polling e a expiração vai para a auditoria', () => {
   const s = novo('exp');
   s.declarar({ aparelhoId: 'ap-orion', corpo: preset('orion') });
@@ -324,6 +351,30 @@ await test('a auditoria de tudo isto não tem caminho, URL, token nem texto de e
   assert.ok(bruto.length > 200);
   for (const proibido of ['Segredo', 'exemplo-secreto', 'ABC123', 'Premiere', 'obs64', 'C:\\\\', 'https://', 'Braga']) assert.ok(!bruto.includes(proibido), proibido);
   assert.ok(linhasDaAuditoria().some((l) => l.acao === 'resultado' && l.erro === 'app-nao-achado'));
+});
+
+console.log('Política desktop.modos');
+await test('desktop.modos: o dono na DM e o Desktop pareado passam; servidor, terceiros e contexto desconhecido são negados (falha fechada)', () => {
+  const e = createPolicyEngine({ env: {}, readOnly: () => false, auditFn: () => {} });
+  const d = (role, origin, guildAdmin = false) => e.evaluate({ action: 'desktop.modos', role, origin, guildAdmin }).decision;
+  assert.equal(d('OWNER', ORIGINS.DISCORD_DM), POLICY_STATES.AUTO);
+  assert.equal(d('OWNER', ORIGINS.REMOTE), POLICY_STATES.AUTO); // o Desktop pareado chega como remoto
+  assert.equal(d('OWNER', ORIGINS.LOCAL_PC), POLICY_STATES.AUTO);
+  assert.equal(d('OWNER', ORIGINS.DISCORD_GUILD, true), POLICY_STATES.DENY); // canal de servidor, mesmo dono administrador
+  assert.equal(d('OWNER', ORIGINS.DISCORD_GUILD, false), POLICY_STATES.DENY);
+  for (const role of ['MEMBER', 'TRUSTED', 'GUEST', 'BLOCKED', 'qualquer', undefined, null]) for (const origin of [ORIGINS.DISCORD_DM, ORIGINS.REMOTE, ORIGINS.LOCAL_PC, ORIGINS.DISCORD_GUILD]) assert.equal(d(role, origin), 'DENY', `${role}/${origin}`);
+  assert.equal(d('OWNER', 'origem-desconhecida'), POLICY_STATES.DENY);
+  assert.equal(d('OWNER', undefined), POLICY_STATES.DENY);
+  assert.equal(e.evaluate({ action: 'desktop.modo_inventado', role: 'OWNER', origin: ORIGINS.DISCORD_DM }).decision, POLICY_STATES.DENY);
+  assert.equal(MATRIX.get('desktop.modos').modifies, true);
+  assert.equal(createPolicyEngine({ env: {}, readOnly: () => true, auditFn: () => {} }).evaluate({ action: 'desktop.modos', role: 'OWNER', origin: ORIGINS.DISCORD_DM }).decision, POLICY_STATES.DENY); // somente leitura
+});
+await test('as rotas /v1/desktop/modos* usam a ação desktop.modos (o guarda de rotas as avalia por ela)', () => {
+  for (const [m, p] of [['GET', '/v1/desktop/modos'], ['GET', '/v1/desktop/modos/ordens'], ['POST', '/v1/desktop/modos/declarar'], ['POST', '/v1/desktop/modos/resultado']]) assert.equal(actionForRoute(m, p), 'desktop.modos', `${m} ${p}`);
+  assert.equal(actionForRoute('DELETE', '/v1/desktop/modos'), null);
+});
+await test('a ferramenta da IA usa a ação desktop.modos', () => {
+  assert.equal(definicoesDoModos({ env: ON, deps: { modos: novo('acao') } })[0].acao, 'desktop.modos');
 });
 
 console.log('Rotas HTTP e ferramenta da IA');
