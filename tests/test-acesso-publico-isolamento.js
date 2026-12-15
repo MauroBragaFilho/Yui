@@ -795,6 +795,7 @@ const CONHECIDAS = [
   { m: 'DELETE', c: '/v1/desktop/aparelhos/abc123', pub: false },
   { m: 'GET', c: '/v1/desktop/painel/health', pub: false },
   { m: 'GET', c: '/v1/desktop/painel/admin/overview', pub: false },
+  { m: 'GET', c: '/v1/desktop/painel/admin/limites', pub: false },
   { m: 'POST', c: '/v1/desktop/painel/admin/guilds/123/automod', pub: false },
   { m: 'DELETE', c: '/v1/desktop/painel/memory', pub: false },
   { m: 'POST', c: '/v1/desktop/aprovacoes/abc123/aprovar', pub: false },

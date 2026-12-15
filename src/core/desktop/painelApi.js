@@ -26,7 +26,7 @@ export const LISTA_DO_PAINEL = Object.freeze([
   L('DELETE', '/memory', '/memory'),
   L('DELETE', `/memory/${ID}`, '/memory/:id'),
   // leituras do Admin
-  ...['overview', 'guilds', 'bans', 'memory/users', 'audit', 'tools', 'gateway', 'diagnostico', 'integrations', 'tos', 'radio', 'logs', 'live', 'google', 'planos', 'tarefas',
+  ...['overview', 'limites', 'guilds', 'bans', 'memory/users', 'audit', 'tools', 'gateway', 'diagnostico', 'integrations', 'tos', 'radio', 'logs', 'live', 'google', 'planos', 'tarefas',
     'avisos', 'gta', 'listas', 'skills', 'continuidade', 'morning', 'config', 'ai', 'monitores', 'reminders', 'live/canais', 'canal'].map((r) => L('GET', `/admin/${r}`, `/admin/${r}`)),
   L('GET', `/admin/${G}`, '/admin/guilds/:guildId'),
   L('GET', `/admin/${G}/mcp-tools`, '/admin/guilds/:guildId/mcp-tools'),

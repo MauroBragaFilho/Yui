@@ -42,10 +42,13 @@ import { emSombra } from '../orquestracao/fachada.js';
 import { doPedidoDaApi } from '../orquestracao/adaptadores.js';
 import { modoSyncOffline } from '../sync/syncOffline.js';
 
-// Limite de mensagens ao Discord pedidas pelo painel; o app lê estes valores em /v1/admin/overview (limits), nada de número fixo na tela.
+// Limite de mensagens ao Discord pedidas pelo painel; nada de número fixo na tela.
+// O app deve ler estes valores em GET /v1/admin/limites (leve). O campo limits do /v1/admin/overview continua igual, só para apps antigos.
 // Tentativas de Bearer inválido por origem antes de travar (adivinhação de token).
 const AUTH_FAIL = { max: 20, windowMs: 10 * 60 * 1000 };
 const DM_LIMIT = { max: 5, windowMs: 10 * 60 * 1000 };
+/** Os números de limite que o app mostra. Uma fonte só, usada no /v1/admin/limites e no limits do /v1/admin/overview. */
+const limitesDoApp = () => ({ dmMax: DM_LIMIT.max, dmWindowMinutes: DM_LIMIT.windowMs / 60000, fileLinkMinutes: Math.round(LINK_TTL_MS / 60000) });
 
 /**
  * Yui API — interface HTTP do Yui Core para apps (mobile/desktop).
@@ -349,7 +352,9 @@ export function createApiServer({
     const m = req.method;
     let r;
 
-    if (m === 'GET' && p === '/v1/admin/overview') return { ...(await admin.overview(ctx)), limits: { dmMax: DM_LIMIT.max, dmWindowMinutes: DM_LIMIT.windowMs / 60000, fileLinkMinutes: Math.round(LINK_TTL_MS / 60000) } };
+    if (m === 'GET' && p === '/v1/admin/overview') return { ...(await admin.overview(ctx)), limits: limitesDoApp() };
+    // Leve: só os limites, sem montar o resumo pesado do overview (o cartão "Testar Discord" só precisa disto).
+    if (m === 'GET' && p === '/v1/admin/limites') { admin.exigirDono(ctx); return { limits: limitesDoApp() }; }
     if (m === 'GET' && p === '/v1/admin/guilds') return { guilds: await admin.guilds(ctx) };
     if (m === 'GET' && p === '/v1/admin/bans') return admin.bans(ctx);
     if (m === 'GET' && p === '/v1/admin/memory/users') return admin.memoryUsers(ctx);
