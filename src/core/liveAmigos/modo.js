@@ -48,3 +48,16 @@ export function prazoDaVerificacaoMs(env = process.env) {
   const n = Number(String(env?.YUI_LIVE_ENTRADA_AUTO_PRAZO_MS ?? '').trim());
   return Number.isInteger(n) && n >= 60_000 && n <= 1_800_000 ? n : PRAZO_DA_VERIFICACAO_PADRAO_MS;
 }
+
+// PUXAR ASSUNTO NAS LIVES DOS AMIGOS (docs/fases/PLANO_TECNICO_LIVE_AMIGOS_ETAPA3.md, seção 16): YUI_LIVE_AMIGOS_PUXAR_ASSUNTO = off (padrão) | ligado. Só tem efeito dentro do respondedor (que já exige
+// YUI_LIVE_ENTRADA_AUTO=ligado e a moderação confirmada) e ainda depende do perfil do canal (`puxarAssunto` pouco ou padrao, `soChamado` falso). Valor desconhecido vale off (falha fechada). Lida a cada uso.
+export const MODOS_DO_PUXAR_ASSUNTO = Object.freeze(['off', 'ligado']);
+
+/** O modo pedido na chave, já validado: 'ligado' ou 'off' para qualquer outra coisa. */
+export function modoDoPuxarAssunto(env = process.env) {
+  const v = String(env?.YUI_LIVE_AMIGOS_PUXAR_ASSUNTO ?? 'off').trim().toLowerCase();
+  return MODOS_DO_PUXAR_ASSUNTO.includes(v) ? v : 'off';
+}
+
+/** O puxar assunto das lives dos amigos está ligado? */
+export const puxarAssuntoLigado = (env = process.env) => modoDoPuxarAssunto(env) === 'ligado';

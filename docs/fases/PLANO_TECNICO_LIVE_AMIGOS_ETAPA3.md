@@ -673,9 +673,9 @@ O Braga segurou o "sistema de live dos amigos" (vínculo pessoa do Discord ↔ c
 
 ### 14.3 O que ficou de fora
 
-- Puxar assunto nas lives de canais autorizados (o respondedor só responde a quem chama pelo nome; o perfil `puxarAssunto` ainda não é usado).
-- O título da live como contexto da IA (o evento do avisador não o traz; evitaria uma consulta a mais).
-- Medição do atraso de resposta: a leitura do respondedor segue o intervalo do leitor em fluxo (cerca de 1 s com dado na fila), mas a pausa entre conexões continua a de 20 s da verificação.
+- ~~Puxar assunto nas lives de canais autorizados (o respondedor só responde a quem chama pelo nome; o perfil `puxarAssunto` ainda não é usado).~~ Feito na seção 16 (desligado por padrão).
+- ~~O título da live como contexto da IA (o evento do avisador não o traz; evitaria uma consulta a mais).~~ Feito na seção 16 (uma consulta por sessão, só com o puxar assunto ligado).
+- ~~Medição do atraso de resposta~~ (feita na seção 16, em números na auditoria): a leitura do respondedor segue o intervalo do leitor em fluxo (cerca de 1 s com dado na fila), mas a pausa entre conexões continua a de 20 s da verificação.
 - Teste com a Groq e o YouTube de verdade: só com a ordem de ativação da seção 13.4.
 
 ## 15. Condições da Liz (01/12/2026): o que mudou nas lives dos amigos (tudo DESLIGADO por padrão)
@@ -725,3 +725,13 @@ O Braga reverteu a D3 (aviso de IA na entrada e lembrete a cada 60 minutos), que
 - não há lembrete periódico; a batida de coração sob demanda usa "Opa, tô aqui! Já respondo.";
 - ela só diz que é IA se alguém perguntar de forma explícita (persona `youtube_live_amigo`); nunca afirma ser humana;
 - a transparência fica na política de privacidade (link no perfil do canal da Yui e, se o amigo quiser, na descrição da live). A política v1.1 e a avaliação de legítimo interesse foram ajustadas; a Liz foi avisada e pode pedir outra salvaguarda no lugar do aviso no chat.
+
+## 16. Puxar assunto, título da live e atraso de resposta (15/12/2026): o que este PR fez (tudo DESLIGADO por padrão)
+
+Fecha três itens da seção 14.3. Chave nova `YUI_LIVE_AMIGOS_PUXAR_ASSUNTO` (`off` padrão | `ligado`; outro valor vale `off`; helper `modoDoPuxarAssunto` em `modo.js`; fora do catálogo do painel). Com `off` nada muda: nenhuma chamada nova à Groq, ao YouTube nem à cota.
+
+- **Puxar assunto** (`respondedorDeAmigo.js`): a cada rodada (mesmo com lote vazio), depois de enfileirar, e só com a fila vazia (quem chamou a Yui vem antes), ela tenta quando valem: chave ligada; perfil `pouco` ou `padrao` (sem perfil, o `PERFIL_PADRAO`) e `soChamado` falso; confirmação vigente (vencida não puxa e nunca dispara a batida de coração); `pode(g)`; intervalo mínimo entre tentativas de **20 min (`pouco`) e 10 min (`padrao`)**, valores que o plano não fixava (constantes `INTERVALO_DE_PUXAR_ASSUNTO_MS`), com a primeira tentativa só depois de um intervalo inteiro de sessão; `guarda.avaliar({ tipo: 'espontanea' })` (chat ativo, nunca duas espontâneas seguidas, corte em `atencao`/`critico`) e cota para `liveChatMessages.insert`. Passa pelos mesmos filtros de saída da resposta e a fala é registrada na guarda como `espontanea`. A seção 5.3 já permite até 5 falas curtas sem nome na Groq no puxar assunto: ficam em memória (as últimas 5 de outros, minimizadas) e somem no `pausar` e no `parar`.
+- **Título** (`entradaAuto.js`, `buscarTitulo` com `buscarLive(info.videoId)`): o respondedor chama **uma vez por sessão**, na primeira tentativa de puxar assunto, só se o orçamento do canal deixar gastar 1 unidade de `videos.list` (a unidade é anotada mesmo se a busca falhar). Falhou ou sem cota: segue sem título e não tenta de novo. O título vai só ao `puxarAssunto` do `groq.js` (que o cerca e filtra), fica só em memória e some no `pausar`/`parar` (depois de uma reconexão a sessão não busca outro: segue sem título).
+- **Atraso**: a resposta enviada com sucesso soma `agora() - hora em que a mensagem entrou na fila`; `retrato()` e a auditoria `live_amigos.resposta_fim` (mesmo evento) levam `atrasoMedioMs` e `atrasoMaxMs` (inteiros; 0 sem respostas) e os contadores `puxadas`, `puxarPuladas`, `puxarDescartadas`, `tituloBuscas`, `tituloObtido`. Só números; nunca título, fala, nome ou ID.
+- **Testes**: `test:liveentradaresponder` foi de 36 a 50.
+- **Ativação**: segue a ordem da 13.4 e da 15.5, e só com o OK do Braga; esta chave é a última da fila, depois de o respondedor já estar ligado e testado com o amigo de confiança.
