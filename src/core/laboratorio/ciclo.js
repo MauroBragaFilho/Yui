@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { audit } from '../audit.js';
+import { copiaNaHoraLigada, gestorDeCopiasDoProcesso } from './copias.js';
 import { fusoDoDono } from '../fuso.js';
 import {
   labLigado, labDisponivel, chaveDoLab, MAX_DIFF_DO_CICLO_BYTES, AVISO_DE_SEGURANCA, NOME_DE_PROJETO,
@@ -195,6 +196,14 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
   const auditar = (evento, dados) => { try { (deps.auditar ?? audit)(evento, CTX_DO_CICLO, dados); } catch { /* a auditoria nunca muda o fluxo */ } };
   const enviar = deps.enviar ?? (async (texto) => (await import('../alerts.js')).sendOwnerMessage(texto));
   let rodando = null; // { projeto, origem, desde }
+  /** O gestor das cópias na hora (só com YUI_LAB_COPIA_NA_HORA ligada): registra a atividade e avisa que há análise em andamento. Desligada = null, e nada muda. */
+  let gestorDeCopias;
+  const gestorDoCiclo = () => {
+    if (gestorDeCopias !== undefined) return gestorDeCopias;
+    gestorDeCopias = null;
+    if (copiaNaHoraLigada(env)) { try { gestorDeCopias = deps.gestorDeCopias ?? gestorDeCopiasDoProcesso(env); } catch { gestorDeCopias = null; } }
+    return gestorDeCopias;
+  };
   let planejando = false;
   /** O serviço do laboratório (modo worker: o cliente da fila; modo local: o serviço local). É a ÚNICA porta do ciclo para a raiz. */
   const labDoCiclo = async () => deps.laboratorio ?? (await import('./ferramentas.js')).laboratorioDoProcesso(env);
@@ -231,7 +240,11 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
 
   /** Roda UM ciclo agora e devolve o resultado (nunca lança; a trava de "um por vez" sempre é solta). */
   async function rodar(opcoes = {}) {
-    try { return await rodarProtegido(opcoes); } catch (err) { return { ok: false, motivo: 'erro', erro: String(err?.code ?? err?.name ?? 'erro').slice(0, 60), projeto: rodando?.projeto ?? null }; } finally { rodando = null; }
+    try { return await rodarProtegido(opcoes); } catch (err) { return { ok: false, motivo: 'erro', erro: String(err?.code ?? err?.name ?? 'erro').slice(0, 60), projeto: rodando?.projeto ?? null }; } finally {
+      // a cópia temporária só pode sair depois da análise (cópia na hora, PR A)
+      try { if (rodando?.projeto) gestorDoCiclo()?.fimDaAnalise(rodando.projeto); } catch { /* nunca muda o resultado */ }
+      rodando = null;
+    }
   }
   async function rodarProtegido({ origem = 'madrugada', pedido = null, plano = null, somenteAnalise = false } = {}) {
     somenteAnalise = somenteAnalise === true;
@@ -239,6 +252,7 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
     if (!p.ok) return { ok: false, motivo: p.motivo, projeto: p.projeto ?? null };
     const projeto = p.projeto;
     rodando = { projeto, origem, desde: Date.now() };
+    try { gestorDoCiclo()?.tocar(projeto); gestorDoCiclo()?.marcarAnalise(projeto); } catch { /* nunca muda o ciclo */ }
     const limites = limitesDoCiclo(env);
     const inicio = agoraMs();
     const prazoEm = inicio + limites.prazoMin * 60_000;

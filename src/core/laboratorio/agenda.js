@@ -3,6 +3,7 @@
 // Antes (10/12, auditoria) só o processo único agendava: com dois processos o bot não chama o serviço de lembretes e o cérebro não sabia do laboratório, então nada rodava de madrugada.
 import { labLigado } from './servico.js';
 import { cicloDoProcesso, horarioDoCiclo, horarioDoResumoDoCiclo } from './ciclo.js';
+import { gestorDeCopiasDoProcesso, limpezaLigada } from './copias.js';
 
 const hhmm = (h) => `${String(h.hour).padStart(2, '0')}:${String(h.minute).padStart(2, '0')}`;
 const erroCurto = (err) => String(err?.code ?? err?.name ?? 'erro').slice(0, 60);
@@ -14,9 +15,10 @@ const erroCurto = (err) => String(err?.code ?? err?.name ?? 'erro').slice(0, 60)
  * @param {{ info?: Function, warn?: Function }} o.logger
  * @param {(nome: string, expr: string, fn: Function, opcoes?: { timezone?: string }) => unknown} o.agendar  quem põe a tarefa no cron (já com a execução protegida)
  * @param {() => object} [o.ciclo]  (testes) o ciclo; padrão: o do processo
+ * @param {() => object} [o.copias]  (testes) o gestor das cópias na hora; padrão: o do processo
  * @returns {boolean} true se agendou
  */
-export function agendarLaboratorio({ env = process.env, logger, agendar, ciclo = () => cicloDoProcesso(env) }) {
+export function agendarLaboratorio({ env = process.env, logger, agendar, ciclo = () => cicloDoProcesso(env), copias = () => gestorDeCopiasDoProcesso(env) }) {
   if (!labLigado(env)) return false;
   const cicloLab = horarioDoCiclo(env);
   if (cicloLab) {
@@ -34,5 +36,12 @@ export function agendarLaboratorio({ env = process.env, logger, agendar, ciclo =
   }
   agendar('laboratorio.copias', '*/10 * * * *', () => ciclo().avisarCopiasNovas()
     .catch((err) => logger.warn?.(`[Laboratório] Aviso de cópia nova falhou: ${erroCurto(err)}`)));
+  // a limpeza das cópias temporárias (cópia na hora): só com YUI_LAB_LIMPEZA=true (padrão false); de hora em hora, nunca com proposta aberta
+  if (limpezaLigada(env)) {
+    agendar('laboratorio.limpeza', '17 * * * *', () => copias().limpar()
+      .then((r) => { if (r.removidas?.length) logger.info?.(`[Laboratório] limpeza: ${r.removidas.length} cópia(s) temporária(s) removida(s) por inatividade.`); })
+      .catch((err) => logger.warn?.(`[Laboratório] Limpeza das cópias falhou: ${erroCurto(err)}`)));
+    logger.info?.('[Scheduler] Laboratório: limpeza das cópias temporárias de hora em hora.');
+  }
   return true;
 }

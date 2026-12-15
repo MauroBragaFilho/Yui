@@ -30,6 +30,8 @@ const RE_NOME_DE_PROJETO = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const TXT = (max, req = false) => ({ t: 's', max, req });
 const INT = (min, max, req = false) => ({ t: 'i', min, max, req });
 const TEXTO_GRANDE = 600_000; // o `editar` leva conteúdo (o serviço ainda aplica o teto dele, de 512 KB em bytes)
+const LISTA = { t: 'j' }; // uma lista JSON: quem confere o conteúdo é o serviço (copiaNaHora.js); aqui só vale ser uma lista de objetos simples e curtos
+const PARTE_BASE64 = 4_400_000; // o texto mais longo de um item de lote (partes de até 3 MB em base64 = 4 194 304 caracteres); o pedido todo continua com o teto de 6 MB
 
 /** As operações (LISTA FECHADA) e o esquema dos argumentos de cada uma. */
 export const ESQUEMA_DOS_ARGUMENTOS = Object.freeze({
@@ -40,11 +42,17 @@ export const ESQUEMA_DOS_ARGUMENTOS = Object.freeze({
   editar: { projeto: TXT(41, true), caminho: TXT(300, true), old_string: TXT(TEXTO_GRANDE), new_string: TXT(TEXTO_GRANDE), conteudo: TXT(TEXTO_GRANDE) },
   prepararProposta: { projeto: TXT(41, true), maxDiffBytes: INT(1024, 300 * 1024) },
   voltarABase: { projeto: TXT(41, true) },
+  // cópia na hora (PR A do plano de 14/12/2026): receber em partes uma cópia filtrada e remover uma cópia inteira. Quem confere o caminho, o SHA-256 e os limites é o copiaNaHora.js (o worker)
+  receberCopia: {
+    fase: TXT(10, true), projeto: TXT(41, true), origemCommit: TXT(40), titulo: TXT(120), foraTotal: INT(0, 1_000_000_000), maxBytes: INT(1024 * 1024, 500 * 1024 * 1024),
+    arquivos: { ...LISTA, max: 5000 }, lote: { t: 'j', max: 200, texto: PARTE_BASE64 },
+  },
+  removerCopia: { projeto: TXT(41, true) },
   estado: {},
 });
 export const OPERACOES = Object.freeze(Object.keys(ESQUEMA_DOS_ARGUMENTOS));
 /** As que gravam (nunca são repetidas sozinhas). */
-export const OPERACOES_DE_ESCRITA = Object.freeze(['editar', 'prepararProposta', 'voltarABase']);
+export const OPERACOES_DE_ESCRITA = Object.freeze(['editar', 'prepararProposta', 'voltarABase', 'receberCopia', 'removerCopia']);
 
 const ehObjetoSimples = (o) => o !== null && typeof o === 'object' && !Array.isArray(o) && Object.getPrototypeOf(o) === Object.prototype;
 
@@ -58,7 +66,11 @@ export function conferirEsquema(obj, esquema) {
     if (e.t === 's') { if (typeof v !== 'string') return `${k} precisa ser texto`; if (v.length > e.max) return `${k} longo demais`; } else if (e.t === 'i') {
       if (!Number.isInteger(v)) return `${k} precisa ser inteiro`;
       if (v < e.min || v > e.max) return `${k} fora do limite`;
-    } else if (e.t === 'b') { if (typeof v !== 'boolean') return `${k} precisa ser verdadeiro ou falso`; }
+    } else if (e.t === 'b') { if (typeof v !== 'boolean') return `${k} precisa ser verdadeiro ou falso`; } else if (e.t === 'j') {
+      if (!Array.isArray(v)) return `${k} precisa ser uma lista`;
+      if (v.length > e.max) return `${k} longa demais`;
+      if (!v.every((x) => ehObjetoSimples(x) && Object.keys(x).length <= 5 && Object.values(x).every((y) => typeof y === 'string' ? y.length <= (e.texto ?? 400) : Number.isInteger(y)))) return `${k} tem item inválido`;
+    }
   }
   return null;
 }
@@ -100,6 +112,15 @@ export function conferirResultado(op, r) {
       if (!ehCommit(r.origem)) return 'origem inválida';
       return typeof r.sensivel === 'boolean' ? null : 'sensivel inválido';
     }
+    case 'receberCopia': {
+      const c = chaves(['fase', 'arquivos', 'bytes', 'recebidas', 'foraPorSegredo', 'hashDaLista']);
+      if (c) return c;
+      const inteiro = (v) => Number.isInteger(v) && v >= 0 && v <= 2_000_000_000;
+      if (!['abrir', 'parte', 'fechar'].includes(r.fase) || !inteiro(r.arquivos) || !inteiro(r.bytes) || !inteiro(r.recebidas) || !ehHash(r.hashDaLista)) return 'resultado do receberCopia inválido';
+      return Array.isArray(r.foraPorSegredo) && r.foraPorSegredo.length <= 50 && r.foraPorSegredo.every((x) => ehObjetoSimples(x) && ehTexto(x.arquivo, 300) && Array.isArray(x.tipos) && x.tipos.length <= 10 && x.tipos.every((t) => ehTexto(t, 60))) ? null : 'foraPorSegredo inválido';
+    }
+    case 'removerCopia':
+      return chaves(['removida']) ?? (r.removida === true ? null : 'resultado do removerCopia inválido');
     case 'voltarABase':
       return chaves(['suja', 'restaurada']) ?? (typeof r.suja === 'boolean' && typeof r.restaurada === 'boolean' ? null : 'resultado inválido');
     case 'estado': {

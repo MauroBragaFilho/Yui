@@ -78,7 +78,7 @@ $GIT_ESPERADO = @{
 }
 $ARQUIVOS_DO_WORKER = @(
   'src\laboratorio-worker.js',
-  'src\core\laboratorio\acl.js', 'src\core\laboratorio\exclusoes.js', 'src\core\laboratorio\fila.js', 'src\core\laboratorio\gitTravado.js',
+  'src\core\laboratorio\acl.js', 'src\core\laboratorio\caminhoSeguro.js', 'src\core\laboratorio\copiaNaHora.js', 'src\core\laboratorio\detectorCopia.js', 'src\core\laboratorio\exclusoes.js', 'src\core\laboratorio\fila.js', 'src\core\laboratorio\gitTravado.js',
   'src\core\laboratorio\modo.js', 'src\core\laboratorio\servico.js', 'src\core\laboratorio\worker.js', 'src\core\laboratorio\workerConfig.js',
   'src\core\desktop\segredos.js'
 )

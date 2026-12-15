@@ -8,6 +8,7 @@
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
 //   GET/PUT/DELETE /v1/desktop/lab/github        (o GitHub só de leitura do laboratório: GET { configurado, repositorios, mapa }, PUT { token?, repositorios, mapa? }; o token nunca volta)
 //   GET  /v1/desktop/lab/propostas                GET /v1/desktop/lab/propostas/<id> (com o diff, a origem e o hash)   POST /v1/desktop/lab/propostas/<id>/descartar   POST .../<id>/aplicada { ramo, hash }   (laboratório da Yui: src/core/laboratorio/)
+//   GET  /v1/desktop/lab/copias                   POST /v1/desktop/lab/copias/<projeto>/(abrir|parte|fechar)   DELETE /v1/desktop/lab/copias/<projeto>   (cópia na hora: o Desktop envia a cópia filtrada em partes e tira a cópia do laboratório; só com YUI_LAB_COPIA_NA_HORA=true, senão 404)
 //   GET  /v1/desktop/estado                       (o estado ao vivo do cérebro por SSE: enum fechado + rótulo fixo; chave YUI_DESKTOP_ESTADO_VIVO, nasce off; src/core/desktop/estadoVivo.js; só pelo Tailscale)
 //   GET  /v1/desktop/conversas?limite=&arquivadas=1&q=   GET/PUT/DELETE /v1/desktop/conversas/<id>   (PUT: renomear, fixar, arquivar, projeto; as conversas por conversa e a compactação: src/core/desktop/conversas.js)
 //
@@ -60,7 +61,9 @@ import { modosLigado, modosDoDesktop } from '../modos/servico.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
 import { comEstado, estadoVivoLigado, estadoVivoDoProcesso, fluxoDeEstadoDoProcesso } from './estadoVivo.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta } from './ferramentasServidor.js';
-import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO } from '../laboratorio/servico.js';
+import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO, NOME_DE_PROJETO } from '../laboratorio/servico.js';
+import { copiaNaHoraLigada, ErroDeCopia, gestorDeCopiasDoProcesso } from '../laboratorio/copias.js';
+import { MENSAGEM_INCERTA, MENSAGEM_INDISPONIVEL } from '../laboratorio/clienteWorker.js';
 import {
   visaoDaConfiguracao as visaoDoGithub, lerConfiguracao as lerGithub, gravarConfiguracao as gravarGithub, apagarConfiguracao as apagarGithub, conferirRepositorios, conferirMapa,
   validarToken as validarTokenDoGithub, TOKEN_VALIDO as TOKEN_GITHUB_VALIDO,
@@ -252,6 +255,9 @@ function carregarDeps(deps = {}) {
     resumir: deps.resumir ?? null,
     // o laboratório da Yui: o armazenamento das propostas (<DATABASE_DIR>/lab-propostas)
     propostasLab: deps.propostasLab ?? criarPropostas({ env }),
+    // a cópia na hora (laboratorio/copias.js): o gestor das cópias (modo, limites, limpeza); null = o do processo (os testes passam um próprio)
+    copias: deps.copias ?? null,
+    aoLimpar: deps.aoLimpar ?? null, // (testes) recebe a promessa da limpeza em segundo plano
     // o GitHub só de leitura do laboratório: o fetch (conferir o token com GET /user) e a restrição de permissão do arquivo do token (testes trocam)
     githubFetch: deps.githubFetch ?? globalThis.fetch,
     githubRestringir: deps.githubRestringir ?? null,
@@ -1440,6 +1446,7 @@ async function labRota(ctx, req, res, d, metodo, id, acao) {
   if (id && acao === 'descartar' && metodo === 'POST') {
     const r = d.propostasLab.descartar(id);
     auditar('desktop.lab', ctx, { acao: 'descartar', id, resultado: r.ok ? 'descartada' : r.motivo });
+    if (r.ok) limparDepoisDaDecisao(d, r.proposta?.projeto);
     if (!r.ok) return r.motivo === 'inexistente' ? enviarErro(res, 404, 'nao-encontrada', 'Proposta não encontrada.') : enviarErro(res, 409, 'ja-decidida', 'Essa proposta já foi decidida.');
     return enviarJson(res, 200, { ok: true, estado: 'descartada' });
   }
@@ -1449,6 +1456,7 @@ async function labRota(ctx, req, res, d, metodo, id, acao) {
     if (typeof b.hash !== 'string' || !/^[0-9a-f]{64}$/.test(b.hash)) throw entradaInvalida('"hash" precisa ser o hash da proposta (64 caracteres hexadecimais), como veio no detalhe.');
     const r = d.propostasLab.aplicar(id, b.ramo, b.hash);
     auditar('desktop.lab', ctx, { acao: 'aplicada', id, resultado: r.ok ? 'aplicada' : r.motivo });
+    if (r.ok) limparDepoisDaDecisao(d, r.proposta?.projeto);
     if (!r.ok) {
       if (r.motivo === 'inexistente') return enviarErro(res, 404, 'nao-encontrada', 'Proposta não encontrada.');
       if (r.motivo === 'mudou') return enviarErro(res, 409, 'proposta-mudou', 'A proposta mudou desde que você a leu: abra de novo e confira antes de aplicar.');
@@ -1457,6 +1465,70 @@ async function labRota(ctx, req, res, d, metodo, id, acao) {
     return enviarJson(res, 200, { ok: true, estado: 'aplicada', ramo: b.ramo, aplicadaEm: r.proposta.aplicadaEm });
   }
   return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
+}
+
+/** Depois de decidir uma proposta: se era a última aberta de uma cópia temporária, a cópia sai (só com YUI_LAB_LIMPEZA=true). Em segundo plano; nunca muda a resposta. */
+function limparDepoisDaDecisao(d, projeto) {
+  if (!copiaNaHoraLigada(d.env) || typeof projeto !== 'string' || !NOME_DE_PROJETO.test(projeto)) return;
+  try {
+    const g = d.copias ?? gestorDeCopiasDoProcesso(d.env);
+    const p = Promise.resolve(g.aposDecisao(projeto));
+    d.aoLimpar?.(p);
+    p.catch(() => {});
+  } catch { /* a decisão da proposta nunca falha por causa da limpeza */ }
+}
+
+// ───────────────────────── laboratório: cópia na hora (o Desktop envia a cópia filtrada em partes e tira a cópia do laboratório) ─────────────────────────
+
+const MAX_CORPO_DO_LOTE = 4_800_000; // o lote de partes (base64) de um pedido: cabe no teto de 6 MB da fila
+
+/** O erro do gestor ou do laboratório vira a resposta certa: o que o código montou (ErroDeCopia) e as mensagens seguras do laboratório; nada de detalhe interno. */
+function erroDaCopia(err) {
+  if (err instanceof ErroDeRota) return err;
+  if (err instanceof ErroDeCopia) return new ErroDeRota(err.status, err.codigo, err.message);
+  if (err?.expor === true) {
+    const m = String(err.message ?? '').slice(0, 400);
+    if (m === MENSAGEM_INDISPONIVEL) return new ErroDeRota(503, 'lab-indisponivel', m);
+    if (m === MENSAGEM_INCERTA) return new ErroDeRota(502, 'resultado-incerto', m);
+    return new ErroDeRota(422, 'copia-recusada', m);
+  }
+  return new ErroDeRota(500, 'erro-interno', 'Algo deu errado aqui. Tente de novo.');
+}
+
+/**
+ * GET lista as cópias (modo, tamanho, atividade, quando saem); POST <projeto>/abrir { arquivos: [{ caminho, tamanho, sha256 }], origemCommit?, titulo?, foraTotal?, modo? };
+ * POST <projeto>/parte { partes: [{ caminho, indice, sha256, dados (base64) }] }; POST <projeto>/fechar; DELETE <projeto> tira a cópia do laboratório (nunca com proposta aberta).
+ * Só o dono pelo aparelho (o despachante já confere). YUI_LAB_COPIA_NA_HORA != true = 404 (a rota não existe). A auditoria leva só o projeto, contagens e o resultado, nunca caminhos nem conteúdo.
+ */
+async function labCopiasRota(ctx, req, res, d, metodo, projeto, fase) {
+  if (!labLigado(d.env)) return enviarErro(res, 404, 'lab-desligado', 'O laboratório da Yui está desligado neste servidor.');
+  if (!copiaNaHoraLigada(d.env)) return enviarErro(res, 404, 'copia-na-hora-desligada', 'A cópia na hora do laboratório está desligada neste servidor.');
+  const g = d.copias ?? gestorDeCopiasDoProcesso(d.env);
+  try {
+    if (!projeto && metodo === 'GET') {
+      const r = await g.listar();
+      auditar('desktop.lab.copias', ctx, { acao: 'listar', itens: r.copias.length });
+      return enviarJson(res, 200, r);
+    }
+    if (projeto && !fase && metodo === 'DELETE') {
+      let r;
+      try { r = await g.remover(projeto); } catch (err) { auditar('desktop.lab.copias', ctx, { acao: 'remover', projeto, resultado: String(err?.codigo ?? 'recusada') }); throw err; }
+      auditar('desktop.lab.copias', ctx, { acao: 'remover', projeto, resultado: 'removida' });
+      return enviarJson(res, 200, { ok: true, removida: r.removida === true });
+    }
+    if (projeto && fase && metodo === 'POST') {
+      const b = await lerCorpo(req, fase === 'parte' ? MAX_CORPO_DO_LOTE : 2 * 1024 * 1024);
+      let r;
+      try {
+        if (fase === 'abrir') r = await g.abrir(projeto, b);
+        else if (fase === 'parte') r = await g.parte(projeto, b);
+        else r = await g.fechar(projeto);
+      } catch (err) { auditar('desktop.lab.copias', ctx, { acao: fase, projeto, resultado: String(err?.codigo ?? (err?.expor ? 'recusada' : 'erro')) }); throw err; }
+      auditar('desktop.lab.copias', ctx, { acao: fase, projeto, resultado: 'ok', arquivos: r.arquivos, bytes: r.bytes, ...(fase === 'fechar' ? { foraPorSegredo: r.foraPorSegredo.length, modo: r.modo } : {}) });
+      return enviarJson(res, 200, { ok: true, ...r });
+    }
+  } catch (err) { throw erroDaCopia(err); }
+  return enviarErro(res, 405, 'metodo-nao-permitido', 'Esse método não vale para essa rota.');
 }
 
 // ───────────────────────── laboratório: GitHub só de leitura (o token é do dono e nunca volta) ─────────────────────────
@@ -1579,6 +1651,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await modosRota(ctx, req, res, d, metodo, m[1] ?? null);
     } else if (caminho === '/v1/desktop/lab/github') {
       await labGithubRota(ctx, req, res, d, metodo);
+    } else if ((m = /^\/v1\/desktop\/lab\/copias(?:\/([a-z0-9][a-z0-9_-]{0,40})(?:\/(abrir|parte|fechar))?)?$/.exec(caminho))) {
+      await labCopiasRota(ctx, req, res, d, metodo, m[1] ?? null, m[2] ?? null);
     } else if ((m = /^\/v1\/desktop\/lab\/propostas(?:\/([^/]{1,64})(?:\/(descartar|aplicada))?)?$/.exec(caminho))) {
       await labRota(ctx, req, res, d, metodo, m[1] ?? null, m[2] ?? null);
     } else {
