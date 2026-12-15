@@ -1311,14 +1311,14 @@ await test('cautela: registro e matriz de desktop.envio_externo (risco 3, ask, s
 
 // ───────── YUI_APROVACAO_LEVE: leitura livre fora das áreas e escrita na pasta já aprovada ─────────
 const LEVE = { ...envAtivo, YUI_APROVACAO_LEVE: 'ativo' };
-function montarLeve(env = LEVE) {
+function montarLeve(env = LEVE, raiz = 'D:/Projetos/Yui') {
   let t = 5_000_000;
   let ultimo = null;
   const fila = ['K7QD', 'M3PX', 'R8TW', 'Z2HN', 'B5JC', 'D4FG', 'H6JK', 'N7PQ', 'S9TV', 'W2XY'];
   let n = 0;
   const am = createApprovalManager({ auditFn: () => {}, now: () => t, persistFile: null });
   const ap = dka.criarAprovacoesDoDesktop({ aprovacoes: am, avisar: async () => {}, agora: () => t, gerarCodigo: () => (ultimo = fila[n++ % fila.length]) });
-  const a = dk.criarAutorizadorDesktop({ env, raiz: 'D:/Projetos/Yui', gravar: () => {}, aprovacoes: ap, agora: () => t });
+  const a = dk.criarAutorizadorDesktop({ env, raiz, gravar: () => {}, aprovacoes: ap, agora: () => t });
   const aprovar = (c) => { const r = a.autorizar(donoD, c); assert.equal(r.decisao, 'ask', JSON.stringify(r)); assert.equal(ap.responder({ texto: `sim ${ultimo}`, canal: 'discord_dm', ehDono: true }).decisao, 'aprovada'); return a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }); };
   return { a, ap, aprovar, codigo: () => ultimo, passar: (ms) => { t += ms; } };
 }
@@ -1401,10 +1401,14 @@ await test('YUI_APROVACAO_LEVE ativo: o caminho REAL é conferido em toda chamad
   try {
     fs.mkdirSync(path.join(base, 'dir'));
     fs.writeFileSync(path.join(base, 'dir', 'ok.txt'), 'oi');
-    fs.symlinkSync('D:/Projetos/Yui', path.join(base, 'dir', 'atalho'), 'junction');
-    fs.symlinkSync('D:/Projetos/Yui', path.join(base, 'atalho-solto'), 'junction');
+    // a "pasta da Yui" do teste existe de verdade (no CI não há D:/Projetos/Yui): a junção precisa de um alvo real para o caminho real apontar para ela
+    const yui = path.join(base, 'yui');
+    fs.mkdirSync(path.join(yui, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(yui, 'package.json'), '{}');
+    fs.symlinkSync(yui, path.join(base, 'dir', 'atalho'), 'junction');
+    fs.symlinkSync(yui, path.join(base, 'atalho-solto'), 'junction');
     const b = base.replace(/\\/g, '/');
-    const m = montarLeve();
+    const m = montarLeve(LEVE, yui.replace(/\\/g, '/'));
     // leitura
     assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/dir/ok.txt` })).decisao, 'allow');
     assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/atalho-solto/package.json` })).decisao, 'deny', 'junção para a Yui');
