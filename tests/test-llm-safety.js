@@ -533,7 +533,12 @@ await test('llmHandler: todo generateResponse da fila leva `sensitive` e a ferra
   // (etapa 6: a fila chama researchForQueue, que no processo único repassa os MESMOS parâmetros ao runResearchFor; com o cérebro separado a
   // pesquisa vai ao cérebro, que remonta a conversa privada a partir dos fatos)
   assert.ok(/researchForQueue\(\{[^}]*?sensitive: privateChat/.test(body), 'o ramo search_web do agente precisa passar sensitive (privateChat)');
-  assert.ok(/function researchForQueue\(params\) \{[\s\S]{0,400}?return runResearchFor\(\{ \.\.\.params, direta: true \}\);/.test(llmSrc), 'no processo único, o researchForQueue repassa tudo ao runResearchFor');
+  // (o assunto da conversa completa a pergunta; fora question/assunto/direta nada é trocado no caminho: `sensitive`, `isOwner` e `disabled` chegam como a fila mandou)
+  const filaSrc = llmSrc.slice(llmSrc.indexOf('function researchForQueue(params) {')).split(/\n\}/)[0];
+  const repasses = [...filaSrc.matchAll(/runResearchFor\(([^)]*)\)/g)].map((x) => x[1]);
+  assert.deepEqual(repasses, ['{ ...params, question, assunto, direta: true }'], 'no processo único, o researchForQueue repassa tudo ao runResearchFor');
+  assert.ok(/const privado = params\.sensitive === true;/.test(filaSrc) && /pedidoComAssunto\(\{[^\n]*privateChat: privado/.test(filaSrc), 'o assunto respeita a conversa privada');
+  assert.ok(!/params\.\w+\s*=[^=]/.test(filaSrc), 'o researchForQueue não altera os parâmetros da fila');
   assert.ok(/webSearchGate\(\{ sensitive: privateChat, privateMode: researchCfg\.privateSearch, isOwner: isOwnerId\(userId\), explicit: explicitReq\.explicit \|\| directAsk\?\.direct === true \}\)/.test(body));
   assert.equal((body.match(/researchForQueue\(\{/g) || []).length, 2, 'só a Porta B (search_web) e a Porta C (promessa) chamam o agente na fila');
   assert.equal((body.match(/runResearchFor\(\{/g) || []).length, 0, 'a fila chama o agente só pelo researchForQueue');
