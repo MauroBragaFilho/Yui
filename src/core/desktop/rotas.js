@@ -19,6 +19,7 @@
 //  - auditoria SEM conteúdo (só tamanho, resultado e o aparelho);
 //  - NÃO existe rota de APROVAR: aprovar ação ou plano é só pela DM ("sim CÓDIGO"), de propósito (o agente com o controle do computador não aprova a si mesmo).
 import crypto from 'node:crypto';
+import { notarAtividadeDoDono } from '../atividadeDoDono.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as aiPadrao from '../ai/manager.js';
@@ -639,6 +640,7 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   // o botão "Compactar": o corpo traz o pedido de resumo do app (ignorado, e sem o limite de 4000 da fala): quem resume é o servidor, com a conversa DELE
   if (tarefa) return compactarManual(ctx, res, d, { id: conversaId, stream: corpo.stream === true });
   let fala = ultimaFalaDoUsuario(corpo.messages);
+  if (fala && !origem && !ehSubagente) notarAtividadeDoDono(); // o dono falou pelo app: o assunto na DM espera (só um número em RAM)
   const retomada = fala ? retomadaDoApp(corpo.messages) : null; // última `user` = resumo do app: o pedido real vem de antes, e nunca é conversa nova
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
   // VISÃO: só as data URLs da última mensagem `user` do chat do app (nunca link, origem "programa", subagente nem retomada). Visão desligada: o comportamento de sempre.

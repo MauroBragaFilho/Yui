@@ -326,6 +326,8 @@ export const SUITES = [
   'test:supervisor', 'test:atualizarpainel', 'test:atualizador',
   // Presença viva (YUI_PRESENCA_VIVA, desligada): o status do Discord com o que acontece de verdade. Chave desligada idêntica a hoje, lista de canais pelo chat só do dono (domínios oficiais, @handle resolvido antes de gravar), feed do YouTube sem anunciar o passado, live com prioridade e saída ao acabar ou em 6 h, frase da IA validada por código com modelo de reserva, título hostil, teto diário, frases pensadas e a prioridade em activity.js. Dublês, sem rede.
   'test:presenca-viva',
+  // Assunto na DM (YUI_DM_ASSUNTO, desligada): a Yui puxa conversa com o dono a partir de acontecimentos reais. Chave desligada idêntica a hoje, linha de base, uma DM por acontecimento, teto por dia, intervalo, silêncio, dono ativo, sem resposta, IA falha, frase inválida, link posto pelo código, título hostil, bônus do GTA, pausa pelo chat, entrega com estados e o histórico da DM. Dublês, sem rede.
+  'test:dm-assunto',
 ];
 
 function argvOf(command) {
