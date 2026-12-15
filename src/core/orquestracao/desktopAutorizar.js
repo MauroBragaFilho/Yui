@@ -260,7 +260,7 @@ export function protecaoDoAlvo({ caminhos = [], comando = null, cwd = null, ehLe
   }
   return null;
 }
-const FERRAMENTAS_DE_LEITURA = ['read', 'glob', 'grep', 'ls', 'list', 'notebookread', 'browserpreview']; // BrowserPreview: mostra um HTML do projeto no painel (path), mesma regra do Read
+const FERRAMENTAS_DE_LEITURA = ['read', 'glob', 'grep', 'ls', 'list', 'notebookread', 'browserpreview', 'yui_lab_trazer']; // BrowserPreview: mostra um HTML do projeto no painel (path), mesma regra do Read. yui_lab_trazer (laboratório na hora, PR B do Desktop): leva a cópia FILTRADA de um projeto (path) ao laboratório; o Desktop tira segredos antes de enviar e o servidor confere de novo; mesma regra do Read (projeto allow, fora ask, segredo deny)
 
 // ───────── Navegador integrado do app (plugin pi.browser, ferramenta Browser; regras do dono, 30/11/2026) ─────────
 // navigate/snapshot/screenshot/console = allow (desktop.navegador_ler); click/fill = ask (desktop.navegador_agir); evaluate/cdp = deny; ação ausente ou desconhecida = deny.
