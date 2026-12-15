@@ -782,7 +782,7 @@ await test('formatDeliveryLog: uma linha com os metadados e SEM conteúdo', () =
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
-console.log('E. llmHandler de verdade (provedores falsos): continuação por limite de tokens, fila e filtros');
+console.log('E. llmHandler de verdade (Gateway falso): fila e filtros');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 const { default: config } = await import('../src/config/index.js');
 config.saveHistory = false; // NUNCA escrever no historico.txt real
@@ -817,83 +817,9 @@ postHook = (url, body) => {
 const resetLocal = (script = []) => { localScript = script.slice(); localCalls = []; };
 const userMsgs = (body) => (body?.messages ?? []).filter((m) => m.role === 'user').map((m) => m.content);
 
-await test('resposta CORTADA (finish_reason length) pede continuação ao mesmo provedor com o rascunho e emenda sem duplicar', async () => {
-  const A = 'A lista tem muitos itens e a resposta foi cortada no meio do raciocínio';
-  const B = 'no meio do raciocínio e agora termina aqui.';
-  resetLocal([{ text: A, finish: 'length' }, { text: B, finish: 'stop' }]);
-  let meta = null;
-  const out = await generateResponse('pergunta longa', 'chan-c1', { allowSearch: false, disableTools: false, onMeta: (m) => { meta = m; } });
-  assert.equal(out, 'A lista tem muitos itens e a resposta foi cortada no meio do raciocínio e agora termina aqui.');
-  assert.equal(localCalls.length, 2);
-  const second = localCalls[1].messages;
-  assert.equal(second.at(-1).role, 'user');
-  assert.equal(second.at(-1).content, CONTINUE_INSTRUCTION);
-  assert.equal(second.at(-2).role, 'assistant');
-  assert.equal(second.at(-2).content, A, 'o rascunho precisa ir como turno do assistente');
-  assert.ok(second.some((m) => m.role === 'user' && m.content === 'pergunta longa'), 'a pergunta original precisa ir junto');
-  assert.ok(localCalls[0].messages[0].content.includes('FERRAMENTAS DISPONÍVEIS'));
-  assert.ok(!second[0].content.includes('FERRAMENTAS DISPONÍVEIS'), 'a continuação não leva o bloco de ferramentas');
-  assert.deepEqual([meta.provider, meta.continuations, meta.truncated, meta.finishReason], ['local', 1, false, 'stop']);
-});
-await test('no máximo 2 continuações; se ainda cortada, termina com o aviso honesto', async () => {
-  resetLocal([1, 2, 3, 4].map((i) => ({ text: `parte numero ${i} do texto que nunca acaba `, finish: 'length' })));
-  let meta = null;
-  const out = await generateResponse('pergunta', 'chan-c2', { allowSearch: false, disableTools: true, onMeta: (m) => { meta = m; } });
-  assert.equal(localCalls.length, 3, '1 chamada + 2 continuações');
-  assert.ok(out.endsWith(`\n\n${TRUNCATION_NOTICE}`));
-  assert.equal(TRUNCATION_NOTICE, '(resposta cortada pelo limite do modelo; peça para continuar)');
-  assert.ok(out.includes('parte numero 1') && out.includes('parte numero 3') && !out.includes('parte numero 4'));
-  assert.deepEqual([meta.continuations, meta.truncated, meta.finishReason], [2, true, 'length']);
-});
-await test('resposta completa (finish_reason stop) NÃO continua e não leva aviso', async () => {
-  resetLocal([{ text: 'Resposta inteira.', finish: 'stop' }]);
-  let meta = null;
-  const out = await generateResponse('oi', 'chan-c3', { allowSearch: false, disableTools: true, onMeta: (m) => { meta = m; } });
-  assert.equal(out, 'Resposta inteira.');
-  assert.equal(localCalls.length, 1);
-  assert.deepEqual([meta.continuations, meta.truncated, meta.finishReason], [0, false, 'stop']);
-});
-await test('teto de 8000 caracteres: rascunho já grande não pede continuação; falha da continuação mantém o rascunho com o aviso', async () => {
-  resetLocal([{ text: 'palavra '.repeat(1100), finish: 'length' }]);
-  const out = await generateResponse('pergunta', 'chan-c4', { allowSearch: false, disableTools: true });
-  assert.equal(localCalls.length, 1);
-  assert.ok(out.endsWith(TRUNCATION_NOTICE));
-  // a continuação falha (erro do provedor): o rascunho segue com o aviso
-  let n = 0;
-  const old = postHook;
-  postHook = (url, body) => { if (url === config.localLlmUrl) { n++; if (n === 2) throw new Error('queda no meio (teste)'); } return old(url, body); };
-  resetLocal([{ text: 'texto parcial do começo', finish: 'length' }]);
-  const out2 = await generateResponse('pergunta', 'chan-c4b', { allowSearch: false, disableTools: true });
-  postHook = old;
-  assert.ok(out2.startsWith('texto parcial do começo') && out2.endsWith(TRUNCATION_NOTICE), out2);
-});
-await test('provedor que não informa o corte (Pollinations) nunca continua; JSON de ferramenta cortado também não', async () => {
-  const old = postHook;
-  let pol = 0;
-  try {
-    // o local falha (offline) e só a Pollinations responde: ela não informa o corte, então nunca há continuação
-    postHook = (url) => (/pollinations/i.test(url) ? (pol++, { data: 'Resposta da Pollinations.' }) : undefined);
-    const out = await generateResponse('oi', 'chan-c5', { allowSearch: false, disableTools: true });
-    assert.equal(out, 'Resposta da Pollinations.');
-    assert.equal(pol, 1);
-  } finally {
-    postHook = old;
-  }
-  resetLocal([{ text: '{"thought":"x","tool":"search_web","args":{"query":"abc', finish: 'length' }]);
-  const out2 = await generateResponse('pesquise', 'chan-c5b', { allowSearch: false, disableTools: false });
-  assert.equal(localCalls.length, 1, 'JSON de ferramenta cortado não é continuado');
-  assert.ok(!out2.includes(TRUNCATION_NOTICE));
-});
-// ── modo de FERRAMENTAS (LM_STUDIO_API_KEY definida, como em produção): generate_reply via tool_call ──
-function sseToolCall(name, argsText, finish = 'tool_calls', model = 'modelo-falso') {
-  const chunks = [];
-  chunks.push(`data: ${JSON.stringify({ model, choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name, arguments: '' } }] }, finish_reason: null }] })}\n\n`);
-  const n = Math.max(1, Math.ceil(argsText.length / 4));
-  for (let i = 0; i < argsText.length; i += n) chunks.push(`data: ${JSON.stringify({ model, choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: argsText.slice(i, i + n) } }] }, finish_reason: null }] })}\n\n`);
-  chunks.push(`data: ${JSON.stringify({ model, choices: [{ delta: {}, finish_reason: finish }] })}\n\n`);
-  chunks.push('data: [DONE]\n\n');
-  return Readable.from(chunks);
-}
+// Gateway único (fase 2): a continuação da resposta cortada pelo limite de tokens (finish_reason length, emenda sem duplicar, no máximo 2,
+// aviso honesto) saiu daqui junto com a cadeia antiga. Ela fica no AI Manager, backend "gateway" (src/core/ai/respostaCortada.js), testada em
+// test:respostacortada com o Gateway de verdade e provedor falso. Aqui ficam as regras puras (recoverReplyContent) e a fila.
 await test('recoverReplyContent: JSON válido, cortado no meio do texto, no meio de um escape, após o texto e sem content', () => {
   const full = JSON.stringify({ content: 'Olá, "mundo"\nlinha 2 😀' });
   assert.deepEqual(lr.recoverReplyContent(full), { content: 'Olá, "mundo"\nlinha 2 😀', parsed: true, complete: true });
@@ -910,157 +836,7 @@ await test('recoverReplyContent: JSON válido, cortado no meio do texto, no meio
   assert.deepEqual(lr.recoverReplyContent('lixo sem json'), { content: '', parsed: false, complete: false });
   assert.deepEqual(lr.recoverReplyContent(undefined), { content: '', parsed: false, complete: false });
 });
-await test('MODO DE FERRAMENTAS (LM_STUDIO_API_KEY definida): tool_call generate_reply CORTADO por limite de tokens continua e termina sem o JSON', async () => {
-  const oldKey = config.lmStudioApiKey;
-  config.lmStudioApiKey = 'chave-falsa-so-para-o-teste';
-  const old = postHook;
-  try {
-    const cutArgs = '{"content":"Lista dos itens:\\n1. primeiro item da lista\\n2. segundo item da li';
-    const seen = [];
-    let n = 0;
-    postHook = (url, body) => {
-      if (url !== config.localLlmUrl) return undefined;
-      seen.push(body);
-      n++;
-      if (n === 1) return { data: sseToolCall('generate_reply', cutArgs, 'length') };
-      return { data: sse('segundo item da lista\n3. terceiro item.', 'stop') };
-    };
-    let meta = null;
-    const out = await generateResponse('liste os itens', 'chan-tool1', { allowSearch: false, disableTools: false, onMeta: (m) => { meta = m; } });
-    assert.ok(!out.includes('Action triggered') && !out.includes('"tool"') && !out.startsWith('{'), `não pode devolver o JSON da ferramenta: ${out}`);
-    assert.equal(out, 'Lista dos itens:\n1. primeiro item da lista\n2. segundo item da lista\n3. terceiro item.');
-    assert.equal(seen.length, 2, 'pediu a continuação');
-    assert.ok(Array.isArray(seen[0].tools) && seen[0].tools.length > 0, 'a 1ª chamada leva as ferramentas');
-    assert.ok(!seen[1].tools, 'a continuação não leva ferramentas');
-    assert.equal(seen[1].messages.at(-2).role, 'assistant');
-    assert.ok(seen[1].messages.at(-2).content.endsWith('2. segundo item da li'), 'o rascunho parcial recuperado vai como turno do assistente');
-    assert.deepEqual([meta.continuations, meta.truncated], [1, false]);
-
-    // sempre cortada: termina com o aviso honesto (nunca com o JSON)
-    n = 0;
-    seen.length = 0;
-    postHook = (url, body) => {
-      if (url !== config.localLlmUrl) return undefined;
-      seen.push(body);
-      n++;
-      return { data: n === 1 ? sseToolCall('generate_reply', '{"content":"parte um sem fim ', 'length') : sse(`mais parte ${n} sem fim `, 'length') };
-    };
-    const out2 = await generateResponse('liste', 'chan-tool2', { allowSearch: false, disableTools: false });
-    assert.ok(out2.startsWith('parte um sem fim') && out2.endsWith(TRUNCATION_NOTICE), out2);
-    assert.equal(seen.length, 3, '1 chamada + 2 continuações');
-
-    // resposta completa em tool_call: devolve o texto, sem continuar e sem aviso
-    seen.length = 0;
-    postHook = (url, body) => { if (url !== config.localLlmUrl) return undefined; seen.push(body); return { data: sseToolCall('generate_reply', JSON.stringify({ content: 'Resposta inteira via ferramenta.' }), 'tool_calls') }; };
-    const out3 = await generateResponse('oi', 'chan-tool3', { allowSearch: false, disableTools: false });
-    assert.equal(out3, 'Resposta inteira via ferramenta.');
-    assert.equal(seen.length, 1);
-
-    // texto completo e só as chaves do JSON cortadas: a resposta está inteira (sem continuação, sem aviso)
-    seen.length = 0;
-    postHook = (url, body) => { if (url !== config.localLlmUrl) return undefined; seen.push(body); return { data: sseToolCall('generate_reply', '{"content":"Texto completo","thought":"abc', 'length') }; };
-    const out4 = await generateResponse('oi', 'chan-tool4', { allowSearch: false, disableTools: false });
-    assert.equal(out4, 'Texto completo');
-    assert.equal(seen.length, 1);
-
-    // outra ferramenta continua saindo como JSON de ferramenta (o fluxo normal executa)
-    postHook = (url) => (url === config.localLlmUrl ? { data: sseToolCall('search_web', JSON.stringify({ query: 'abc' })) } : undefined);
-    const out5 = await generateResponse('pesquise abc', 'chan-tool5', { allowSearch: false, disableTools: false });
-    assert.equal(JSON.parse(out5.match(/\{[\s\S]*\}/)[0]).tool, 'search_web');
-  } finally {
-    config.lmStudioApiKey = oldKey;
-    postHook = old;
-  }
-});
-await test('Gemini com tool_call generate_reply cortado (finish_reason length): recupera o texto parcial e continua', async () => {
-  const old = postHook;
-  process.env.GEMINI_API_KEY = 'AIzaFAKEKEYFAKEKEYFAKEKEY123456';
-  try {
-    const seen = [];
-    postHook = (url, body) => {
-      if (url !== config.geminiUrl) return undefined;
-      seen.push(body);
-      if (seen.length === 1) return { data: { choices: [{ message: { content: null, tool_calls: [{ function: { name: 'generate_reply', arguments: '{"content":"começo do texto da ferra' } }] }, finish_reason: 'length' }] } };
-      return { data: { choices: [{ message: { content: 'texto da ferramenta e o fim.' }, finish_reason: 'stop' }] } };
-    };
-    const out = await generateResponse('pergunta', 'chan-gtool', { allowSearch: false, disableTools: false });
-    assert.equal(seen.length, 2);
-    assert.ok(out.includes('começo do texto da ferra') && out.includes('e o fim.') && !out.includes('"tool"') && !out.includes(TRUNCATION_NOTICE), out);
-  } finally {
-    delete process.env.GEMINI_API_KEY;
-    postHook = old;
-  }
-});
-await test('Gemini (endpoint OpenAI-compatível), Groq e Hugging Face: lê choices[0].finish_reason e continua', async () => {
-  const old = postHook;
-  const table = [
-    ['gemini', () => config.geminiUrl, { GEMINI_API_KEY: 'AIzaFAKEKEYFAKEKEYFAKEKEY123456' }],
-    ['groq', () => config.groqApiUrl, { GROQ_API_KEY: 'gsk_chave_falsa_so_para_o_teste_1234567890' }],
-    ['hf', () => config.hfApiUrl, {}],
-  ];
-  try {
-    for (const [name, urlOf, env] of table) {
-      Object.assign(process.env, env);
-      const seen = [];
-      postHook = (url, body) => {
-        if (url !== urlOf()) return undefined;
-        seen.push(body);
-        const first = seen.length === 1;
-        return { data: { choices: [{ message: { content: first ? 'começo do texto do provedor' : 'texto do provedor e o fim.' }, finish_reason: first ? 'length' : 'stop' }] } };
-      };
-      let out;
-      try {
-        out = await generateResponse('pergunta', `chan-${name}`, { allowSearch: false, disableTools: true });
-      } finally {
-        for (const k of Object.keys(env)) delete process.env[k];
-      }
-      assert.equal(seen.length, 2, `${name}: deveria ter pedido a continuação`);
-      // a emenda tira a sobreposição ("texto do provedor") que o modelo repetiu
-      assert.equal(out, 'começo do texto do provedor e o fim.', name);
-      assert.equal(seen[1].messages.at(-2).content, 'começo do texto do provedor');
-    }
-  } finally {
-    postHook = old;
-  }
-});
-await test('Gateway em processo: o finish_reason do roteador chega à cadeia e dispara a continuação (e o x_gateway avisa só quando cortou)', async () => {
-  const gw = await import('../src/gateway/index.js');
-  const { createRouter } = await import('../src/gateway/router.js');
-  const mk = (finish) => ({ status: 200, text: async () => JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'oi' }, finish_reason: finish }] }), headers: { get: () => null }, ok: true });
-  const router = createRouter({ providers: [{ id: 'p', label: 'P', priority: 1, endpoint: 'https://p.test/v1/chat/completions', keys: ['chave-falsa-0000001'], headers: {}, models: [{ id: 'm', tier: 'smart' }] }], fetchImpl: async () => mk('length') });
-  const cut = await router.chat({ model: 'auto', messages: [{ role: 'user', content: 'x' }] });
-  assert.equal(cut.x_gateway.truncated, true);
-  const router2 = createRouter({ providers: [{ id: 'p', label: 'P', priority: 1, endpoint: 'https://p.test/v1/chat/completions', keys: ['chave-falsa-0000001'], headers: {}, models: [{ id: 'm', tier: 'smart' }] }], fetchImpl: async () => mk('stop') });
-  const ok = await router2.chat({ model: 'auto', messages: [{ role: 'user', content: 'x' }] });
-  assert.ok(!('truncated' in ok.x_gateway) && !('finish_reason' in ok.x_gateway), 'sem o campo extra quando não cortou');
-  // cadeia real: LM Studio falha, o gateway (Groq falso via fetch) responde cortado e depois completa
-  const savedHook = postHook;
-  postHook = null; // o LM Studio (local) fica fora do ar: quem responde é o gateway
-  process.env.YUI_GATEWAY_IN_CHAIN = 'true';
-  process.env.GROQ_API_KEY = 'gsk_chave_falsa_so_para_o_teste_1234567890';
-  process.env.YUI_GATEWAY_DISABLE = 'pollinations';
-  gw.resetGateway();
-  const bodies = [];
-  fetchImpl = async (url, init) => {
-    bodies.push(JSON.parse(init.body));
-    const first = bodies.length === 1;
-    return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: first ? 'início pelo gateway' : 'fim pelo gateway.' }, finish_reason: first ? 'length' : 'stop' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
-  };
-  try {
-    const out = await generateResponse('pergunta', 'chan-gw', { allowSearch: false, disableTools: true });
-    assert.equal(out, 'início pelo gateway fim pelo gateway.');
-    assert.equal(bodies.length, 2);
-    assert.equal(bodies[1].messages.at(-2).content, 'início pelo gateway');
-  } finally {
-    postHook = savedHook;
-    process.env.YUI_GATEWAY_IN_CHAIN = 'false';
-    delete process.env.GROQ_API_KEY;
-    delete process.env.YUI_GATEWAY_DISABLE;
-    gw.resetGateway();
-    fetchImpl = async () => { throw new Error('offline (teste)'); };
-  }
-});
-await test('YUI_REPLY_MAX_TOKENS: override opcional do max_tokens (Horde limitado a 512); sem a variável nada muda', async () => {
+await test('YUI_REPLY_MAX_TOKENS: override opcional do max_tokens por provedor (Horde limitado a 512); sem a variável nada muda', async () => {
   const settings = llm.getProviderSettings();
   const snapshot = JSON.parse(JSON.stringify(settings));
   assert.equal(llm.applyReplyMaxTokensEnv({}), false);
@@ -1069,9 +845,6 @@ await test('YUI_REPLY_MAX_TOKENS: override opcional do max_tokens (Horde limitad
   try {
     assert.equal(llm.applyReplyMaxTokensEnv({ YUI_REPLY_MAX_TOKENS: '3000' }), true);
     for (const [name, s] of Object.entries(settings)) assert.equal(s.max_tokens, name === 'horde' ? 512 : 3000, name);
-    resetLocal([{ text: 'ok', finish: 'stop' }]);
-    await generateResponse('oi', 'chan-mt', { allowSearch: false, disableTools: true });
-    assert.equal(localCalls[0].max_tokens, 3000);
   } finally {
     for (const [name, s] of Object.entries(snapshot)) Object.assign(settings[name], s);
   }
