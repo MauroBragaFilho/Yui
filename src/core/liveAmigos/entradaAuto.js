@@ -73,6 +73,16 @@ export function criarEntradaAutoPadrao({
     obterTokenCache ??= criarObterToken({ arquivo: arquivoDaCredencial(env), tokenUrl: hostsDoGoogle().token, fetchImpl });
     return criarClienteYoutube({ ligado: youtubeLigado(env), obterToken: obterTokenCache, baseUrl: baseUrlDoYoutube, fetchImpl }).enviarMensagem({ liveChatId: chatId, texto });
   };
+  /** O título da live (só ele), para o puxar assunto: 1 unidade de videos.list; o respondedor chama no máximo UMA vez por sessão e só com YUI_LIVE_AMIGOS_PUXAR_ASSUNTO=ligado. Nunca vai a log nem a auditoria. */
+  const buscarTituloDaLive = async (videoId) => {
+    const { youtubeLigado } = await import('../../adaptadores/youtube/adaptador.js');
+    const { arquivoDaCredencial, criarObterToken } = await import('../live/credencial.js');
+    const { hostsDoGoogle } = await import('../../integrations/google/endpoints.js');
+    const { criarClienteYoutube } = await import('../../adaptadores/youtube/api.js');
+    obterTokenCache ??= criarObterToken({ arquivo: arquivoDaCredencial(env), tokenUrl: hostsDoGoogle().token, fetchImpl });
+    const live = await criarClienteYoutube({ ligado: youtubeLigado(env), obterToken: obterTokenCache, baseUrl: baseUrlDoYoutube, fetchImpl }).buscarLive(videoId);
+    return typeof live?.titulo === 'string' ? live.titulo : null;
+  };
   // A FRASE FIXA DE ENTRADA (decisão da Liz, 01/12/2026): nos modos `observar` e `ligado` a Yui escreve UMA vez a frase fixa (sem IA) e a confirmação de moderadora vem dela voltando COM a marca.
   // Como a Yui passa a escrever, exige o mesmo que o respondedor: política publicada e orçamento. Sem isso NÃO há frase e a verificação segue só passiva (como antes).
   const enviarFrase = ({ chatId, texto }) => enviarNoChat({ chatId, texto });
@@ -91,6 +101,7 @@ export function criarEntradaAutoPadrao({
       groq: groqCache, cota: orcamento.cotaDoAmigo(info.codigo), enviar: ({ texto }) => enviarNoChat({ chatId: info.chatId, texto }),
       portao: () => info.portao() && politicaConferida(), portaoDeBatida: () => info.portaoDeBatida() && politicaConferida(),
       vigente: info.vigente, validadeMs: info.validadeMs, aoBater: info.aoBater, jaApresentada: info.apresentada === true, perder: info.perder, sair: info.sair,
+      env, buscarTitulo: () => buscarTituloDaLive(info.videoId),
     });
   };
   return criarVerificadorDeModeracao({
