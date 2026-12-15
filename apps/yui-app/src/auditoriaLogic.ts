@@ -214,6 +214,7 @@ const EXATOS: Record<string, Vista> = {
   'desktop.estado': v('Indicador de estado ao vivo aberto no Yui Desktop', 'computer'),
   'desktop.lab': v('Propostas do laboratório vistas ou decididas no Yui Desktop', 'build'),
   'desktop.lab.github': v('Acesso do laboratório ao GitHub configurado no Yui Desktop', 'lock'),
+  'desktop.lab.copias': v('Cópia de projeto enviada, vista ou removida do laboratório pelo Yui Desktop', 'build'),
   'lab.ciclo': v('Ciclo do laboratório de código (início, recusa ou fim)', 'build'),
   'lab.recusado': v('Ferramenta do laboratório recusada', 'lock', 'bad'),
   'lab.listar': v('Laboratório listou arquivos de um projeto', 'build'),
