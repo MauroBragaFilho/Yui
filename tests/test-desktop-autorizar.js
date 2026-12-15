@@ -1419,6 +1419,27 @@ await test('YUI_APROVACAO_LEVE ativo: o caminho REAL é conferido em toda chamad
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+await test('YUI_APROVACAO_LEVE ativo: junção QUEBRADA (existe no disco, o caminho real não resolve) nunca ganha a passagem livre; volta à regra de antes', () => {
+  if (process.platform !== 'win32') return; // junção do Windows
+  const base = fs.mkdtempSync('D:/yui-teste-leve-');
+  try {
+    const alvo = path.join(base, 'alvo');
+    fs.mkdirSync(path.join(base, 'dir'));
+    fs.mkdirSync(alvo);
+    fs.symlinkSync(alvo, path.join(base, 'quebrada'), 'junction');
+    fs.symlinkSync(alvo, path.join(base, 'dir', 'quebrada'), 'junction');
+    fs.rmdirSync(alvo); // a junção fica sem alvo
+    const b = base.replace(/\\/g, '/');
+    assert.equal(dk.caminhoReal(`${b}/quebrada/x.txt`), null, 'existe e não resolve = null');
+    assert.notEqual(dk.caminhoReal(`${b}/dir/novo.txt`), null, 'arquivo novo numa pasta que existe resolve normalmente');
+    const m = montarLeve();
+    assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/quebrada/x.txt` })).decisao, 'ask', 'leitura pela junção quebrada volta a pedir código');
+    assert.equal(m.aprovar(chamada('Write', { file_path: `${b}/dir/novo.txt`, content: 'x' })).decisao, 'allow');
+    assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/dir/outro.txt`, content: 'x' })).decisao, 'allow', 'a concessão vale para arquivo novo');
+    assert.notEqual(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/dir/quebrada/x.js`, content: 'x' })).decisao, 'allow', 'a junção quebrada dentro da pasta concedida não passa');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
 await sn.fechar();
 
 console.log(`\n${passed} testes passaram.`);

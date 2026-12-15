@@ -868,14 +868,18 @@ const MAX_SESSOES_COM_CONCESSAO = 200;
 const MAX_CONCESSOES_POR_SESSAO = 20;
 const temPontoPonto = (p) => String(p ?? '').replace(/\\/g, '/').split('/').includes('..');
 
-/** O caminho de verdade no disco (links e junções resolvidos), normalizado. Parte que ainda não existe: resolve o ancestral que existe e junta o resto. Nada existe: o próprio caminho. */
+/**
+ * O caminho de verdade no disco (links e junções resolvidos), normalizado. Parte que ainda não existe: resolve o ancestral que existe e junta o resto. Nada existe: o próprio caminho.
+ * Algo que EXISTE no disco mas não resolve (link ou junção quebrada, laço, sem permissão): null, e quem chama volta à regra de antes (fecha, nunca libera).
+ */
 export function caminhoReal(alvo) {
   try {
     if (process.platform !== 'win32' && /^[a-z]:/i.test(String(alvo))) return normalizarCaminho(String(alvo)); // letra de unidade fora do Windows: só dá para conferir o texto
     let atual = path.resolve(String(alvo));
     const resto = [];
     for (;;) {
-      try { return normalizarCaminho(path.join(fs.realpathSync.native(atual), ...resto)); } catch { /* sobe um nível */ }
+      try { return normalizarCaminho(path.join(fs.realpathSync.native(atual), ...resto)); } catch { /* vê abaixo */ }
+      try { fs.lstatSync(atual); return null; } catch (err) { if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') return null; } // existe e não resolve = não confia; só o que não existe sobe um nível
       const pai = path.dirname(atual);
       if (pai === atual) return normalizarCaminho(path.resolve(String(alvo)));
       resto.unshift(path.basename(atual));
