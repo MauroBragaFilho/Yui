@@ -560,6 +560,8 @@ export function createApiServer({
 
   // ── Yui Desktop v1: aparelho e token (contrato DESKTOP_API_V1.md, seção 1) ──
   const apl = () => { aparelhos ??= aparelhosDoDesktop(); return aparelhos; };
+  // C2 opção (c): YUI_DESKTOP_APARELHO_GUARDA (off | ativo; padrão off). Lida do ambiente a cada pedido; como a chave fica sempre no .env (nunca no cofre do painel), muda só ao reiniciar a Yui.
+  const guardaPorAparelhoLigado = () => String(process.env.YUI_DESKTOP_APARELHO_GUARDA ?? 'off').trim().toLowerCase() === 'ativo';
   const erroDoDesktop = (res, status, code, extra = {}) => send(res, status, { error: { code, message: MENSAGENS_DESKTOP[code] ?? code }, ...extra });
 
   /**
@@ -803,7 +805,10 @@ export function createApiServer({
         // Porta pública: o guarda (autorizar, autorizacao) e o dono (aparelhos) usam o token da API e NÃO existem por ela.
         if (ehPedidoPublico(req) && (ehDoGuarda || ehDoDono || !ehDoDesktop)) return send(res, 404, { error: { code: 'rota-inexistente' } });
         if (ehDoDesktop && !desktop.ligado()) return ehDoGuarda ? send(res, 404, { error: 'rota não encontrada' }) : erroDoDesktop(res, 404, 'desktop-desligado');
-        if (bearerBruto?.startsWith(PREFIXO_ACESSO) && (!ehDoDesktop || ehDoGuarda || ehDoDono)) {
+        // C2 opção (c): com YUI_DESKTOP_APARELHO_GUARDA=ativo, o token de ACESSO do aparelho (ydk_a_) vale também nas duas rotas do guarda (autorizar e autorizacao/<id>).
+        // Desligada (padrão), nada muda: o token de aparelho no guarda segue 403 escopo-negado. Só o de acesso entra aqui (o de renovação, ydk_r_, cai na autenticação comum e dá 401).
+        const guardaPorAparelho = ehDoGuarda && bearerBruto?.startsWith(PREFIXO_ACESSO) && guardaPorAparelhoLigado();
+        if (bearerBruto?.startsWith(PREFIXO_ACESSO) && (!ehDoDesktop || ehDoDono || (ehDoGuarda && !guardaPorAparelho))) {
           auditarNegadaComFreio({ userId: 'desktop-aparelho' }, 'desktop.escopo', 403);
           return erroDoDesktop(res, 403, 'escopo-negado');
         }
@@ -815,14 +820,29 @@ export function createApiServer({
         // Freio contra adivinhação de token: muitas tentativas inválidas da mesma origem travam a origem por um tempo.
         const failKey = authFailKey(req);
         if (authBlocked(failKey)) return send(res, 429, { error: 'muitas tentativas inválidas; aguarde alguns minutos' });
-        session = authenticate(req, tokens, sessions);
-        if (!session) { recordAuthFail(failKey); return send(res, 401, { error: 'não autorizado' }); }
-        if (rateLimited(session.userId, AI_ROUTES.has(route) ? 'ai' : 'other')) return send(res, 429, { error: 'muitas requisições' });
+        if (guardaPorAparelho) {
+          // O mesmo caminho do aparelho (autenticarAparelho): token inválido, vencido ou de aparelho revogado = 401 e conta no freio; principal que não é o dono = 401.
+          const auth = apl().autenticarAparelho(req);
+          if (!auth.ok) { recordAuthFail(failKey); return send(res, 401, { error: 'não autorizado' }); }
+          const dono = buildContext({ platform: 'desktop', userId: auth.principal.userId, isDM: true });
+          if (dono.role !== 'OWNER') { recordAuthFail(failKey); return send(res, 401, { error: 'não autorizado' }); }
+          // O ctx montado como no rotaDoAparelho: quem é a pessoa, o aparelho e o canal vêm do servidor (nada do corpo decide).
+          ctx = Object.freeze({ ...dono, principal: Object.freeze({ ...auth.principal }), canal: 'desktop:owner', plataformaDoAparelho: String(auth.aparelho?.plataforma ?? '').slice(0, 20) });
+          session = { userId: ctx.userId, via: 'aparelho' };
+          // Limite por aparelho, num balde só do guarda (a consulta do "ask" é repetida e não pode roubar a cota do chat do app).
+          if (rateLimited(`desktop-guarda:${auth.principal.aparelhoId}`, 'other')) return send(res, 429, { error: 'muitas requisições' });
+          // A sessão é o APARELHO (o token de acesso gira a cada 15 min; o aparelhoId é o mesmo).
+          marcarSessao(ctx, `desktop-aparelho:${auth.principal.aparelhoId}`);
+        } else {
+          session = authenticate(req, tokens, sessions);
+          if (!session) { recordAuthFail(failKey); return send(res, 401, { error: 'não autorizado' }); }
+          if (rateLimited(session.userId, AI_ROUTES.has(route) ? 'ai' : 'other')) return send(res, 429, { error: 'muitas requisições' });
 
-        ctx = buildContext({ platform: 'api', userId: session.userId, isDM: true });
-        if (ctx.role === 'BLOCKED') return send(res, 403, { error: 'acesso negado' });
-        // Correção C2: a sessão deste pedido (só um resumo do Bearer), para a chave de confirmação pela DM valer só na sessão que a pediu.
-        marcarSessao(ctx, bearerOf(req));
+          ctx = buildContext({ platform: 'api', userId: session.userId, isDM: true });
+          if (ctx.role === 'BLOCKED') return send(res, 403, { error: 'acesso negado' });
+          // Correção C2: a sessão deste pedido (só um resumo do Bearer), para a chave de confirmação pela DM valer só na sessão que a pediu.
+          marcarSessao(ctx, bearerOf(req));
+        }
       }
 
       // Motor de políticas nas rotas que mudam estado: em observe só registra; em enforce nega/exige aprovação local.

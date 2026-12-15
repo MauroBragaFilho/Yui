@@ -3,6 +3,7 @@
 import assert from 'assert';
 import crypto from 'crypto';
 import fs from 'fs';
+import nodeHttp from 'http';
 import os from 'os';
 import path from 'path';
 
@@ -36,12 +37,16 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 let T = Date.parse('2026-11-29T12:00:00Z');
 const MIN = 60_000;
 
-async function abrir({ ligado = true, hook = null, nomeArquivo = `ap-${crypto.randomBytes(3).toString('hex')}.json` } = {}) {
+async function abrir({ ligado = true, hook = null, nomeArquivo = `ap-${crypto.randomBytes(3).toString('hex')}.json`, guarda = false } = {}) {
   const dms = [];
   const arquivo = path.join(tmp, nomeArquivo);
   const aprov = createApprovalManager({ now: () => T, auditFn: () => {}, persistFile: null });
   const apl = criarAparelhos({ arquivo, agora: () => T, avisar: async (t) => { dms.push(t); }, aprovacoes: () => aprov, dono: () => '111' });
-  const desktop = dk.criarAutorizadorDesktop({ env: ligado ? { YUI_DESKTOP: 'ativo' } : {}, raiz: 'D:/Projetos/Yui', gravar: () => {} });
+  // guarda: o autorizador com aprovações próprias (DM de mentira, código fixo) e a auditoria capturada em `linhas` (testes do guarda por aparelho)
+  const linhas = [];
+  const avisos = [];
+  const ap = guarda ? criarAprovacoesDoDesktop({ aprovacoes: aprov, avisar: async (t) => { avisos.push(t); }, agora: () => T, gerarCodigo: () => 'K7QD' }) : null;
+  const desktop = dk.criarAutorizadorDesktop({ env: ligado ? { YUI_DESKTOP: 'ativo' } : {}, raiz: 'D:/Projetos/Yui', gravar: (l) => { linhas.push(l); }, ...(ap ? { aprovacoes: ap } : {}) });
   const server = createApiServer({ tokens: parseTokens(`${DONO}=111,${MEMBRO}=222`), desktop, aparelhos: apl, rotasDoDesktop: hook, ownerId: '111' });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -65,7 +70,7 @@ async function abrir({ ligado = true, hook = null, nomeArquivo = `ap-${crypto.ra
     assert.equal(g.status, 200, JSON.stringify(g.json));
     return { segredo, pedidoId: r.json.pedidoId, codigo, tokens: g.json };
   };
-  return { http, apl, dms, arquivo, parear, aprov, fechar: () => new Promise((r) => server.close(r)) };
+  return { http, apl, dms, arquivo, parear, aprov, server, base, linhas, avisos, ap, fechar: () => new Promise((r) => server.close(r)) };
 }
 
 console.log('Yui Desktop v1: aparelho e token');
@@ -699,6 +704,169 @@ await test('YUI_DESKTOP_RENOVACAO_TOLERANCIA_S=0 desliga a tolerância; valor pr
   assert.equal((await a5.renovar({ renovacao: t5.renovacao })).status, 200, 'dentro de 5 s');
   T += 6000;
   assert.equal((await a5.renovar({ renovacao: t5.renovacao })).status, 401, 'fora de 5 s');
+});
+
+// ═══ C2 opção (c): o guarda do Yui Desktop com o token do aparelho (YUI_DESKTOP_APARELHO_GUARDA) ═══
+console.log('Yui Desktop: guarda com o token do aparelho');
+const { marcarPedidoPublico } = await import('../src/core/api/acessoPublico.js');
+const CHAVE_GUARDA = 'YUI_DESKTOP_APARELHO_GUARDA';
+const comGuarda = async (valor, fn) => {
+  const antes = process.env[CHAVE_GUARDA];
+  if (valor === undefined) delete process.env[CHAVE_GUARDA]; else process.env[CHAVE_GUARDA] = valor;
+  try { await fn(); } finally { if (antes === undefined) delete process.env[CHAVE_GUARDA]; else process.env[CHAVE_GUARDA] = antes; }
+};
+const PROJ = 'D:\\Projetos\\Teste PoC';
+const pedidoLeitura = { sessao: 'sessao-guarda', ferramenta: 'Read', parametros: { file_path: 'a.txt' }, cwd: PROJ, origem: 'pi' };
+const pedidoFora = { sessao: 'sessao-guarda', ferramenta: 'Write', parametros: { file_path: 'E:/fora/novo.txt', content: 'oi' }, cwd: PROJ, origem: 'pi' };
+const consultar = (x, token, id) => x.http('GET', `/v1/desktop/autorizacao/${id}`, { token });
+const renovar = async (x, renovacao) => { const r = await x.http('POST', '/v1/desktop/token', { corpo: { renovacao } }); assert.equal(r.status, 200, JSON.stringify(r.json)); return r.json; };
+
+await test('guarda por aparelho DESLIGADA (ausente, off ou valor estranho): o token de aparelho no guarda segue 403 escopo-negado; o do dono segue valendo', async () => {
+  for (const valor of [undefined, 'off', 'sim', '']) {
+    await comGuarda(valor, async () => {
+      const x = await abrir({ guarda: true });
+      const p = (await x.parear()).tokens;
+      const a = await x.http('POST', '/v1/desktop/autorizar', { token: p.acesso, corpo: pedidoLeitura });
+      assert.equal(a.status, 403, String(valor));
+      assert.equal(a.json.error.code, 'escopo-negado');
+      const c = await consultar(x, p.acesso, crypto.randomUUID());
+      assert.equal(c.status, 403);
+      assert.equal(c.json.error.code, 'escopo-negado');
+      const d = await x.http('POST', '/v1/desktop/autorizar', { token: DONO, corpo: pedidoLeitura });
+      assert.equal(d.status, 200);
+      assert.equal(d.json.decisao, 'allow');
+      assert.equal(x.linhas.length, 1, 'só o pedido do dono foi decidido');
+      assert.equal(x.linhas[0].via, undefined);
+      await x.fechar();
+    });
+  }
+});
+
+await test('guarda por aparelho LIGADA: autorizar e consultar o "ask" com o token do aparelho; o token gira e a mesma autorização segue legível; a auditoria diz que veio pelo aparelho', async () => {
+  await comGuarda('ativo', async () => {
+    const x = await abrir({ guarda: true });
+    const par = await x.parear();
+    const p = par.tokens;
+    const ler = await x.http('POST', '/v1/desktop/autorizar', { token: p.acesso, corpo: pedidoLeitura });
+    assert.equal(ler.status, 200);
+    assert.equal(ler.json.decisao, 'allow');
+    const ask = await x.http('POST', '/v1/desktop/autorizar', { token: p.acesso, corpo: pedidoFora });
+    assert.equal(ask.status, 200);
+    assert.equal(ask.json.decisao, 'ask');
+    assert.match(ask.json.aprovacaoId, /^[0-9a-f-]{36}$/);
+    const id = ask.json.aprovacaoId;
+    assert.equal((await consultar(x, p.acesso, id)).json.estado, 'pendente');
+    // o dono aprova pela DM; o app renova o token (ele gira a cada 15 min) e o aparelho é o mesmo
+    assert.equal(x.ap.responder({ texto: 'sim K7QD', canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+    T += 5 * MIN;
+    const novo = await renovar(x, p.renovacao);
+    assert.notEqual(novo.acesso, p.acesso);
+    const c = await consultar(x, novo.acesso, id);
+    assert.equal(c.status, 200);
+    assert.equal(c.json.estado, 'aprovada');
+    // o mesmo pedido, com a aprovação, vira allow UMA vez (o fluxo de sempre; sem atalho)
+    const ok = await x.http('POST', '/v1/desktop/autorizar', { token: novo.acesso, corpo: { ...pedidoFora, aprovacaoId: id } });
+    assert.equal(ok.json.decisao, 'allow');
+    assert.equal((await consultar(x, novo.acesso, id)).json.estado, 'usada');
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: novo.acesso, corpo: { ...pedidoFora, aprovacaoId: id } })).json.decisao, 'deny', 'reuso');
+    // a política do guarda continua a mesma: o dono é quem decide
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: novo.acesso, corpo: { origem: 'pi' } })).json.decisao, 'deny');
+    // auditoria do guarda: via aparelho + id do aparelho, nunca o token
+    const doAparelho = x.linhas.filter((l) => l.via === 'aparelho');
+    assert.ok(doAparelho.length >= 5, String(doAparelho.length));
+    assert.ok(doAparelho.every((l) => l.aparelhoId === p.aparelhoId));
+    const texto = JSON.stringify(x.linhas);
+    assert.ok(!texto.includes(p.acesso) && !texto.includes(novo.acesso) && !texto.includes(p.renovacao));
+    // o ctx vem do servidor: o corpo não muda quem é a pessoa nem o canal
+    assert.equal(x.linhas.every((l) => l.papel === 'OWNER'), true);
+    await x.fechar();
+  });
+});
+
+await test('guarda por aparelho LIGADA: o pedido do ask e a consulta funcionam também com o token do dono (a reserva), sem a marca de aparelho', async () => {
+  await comGuarda('ativo', async () => {
+    const x = await abrir({ guarda: true });
+    const ask = await x.http('POST', '/v1/desktop/autorizar', { token: DONO, corpo: pedidoFora });
+    assert.equal(ask.json.decisao, 'ask');
+    assert.equal((await consultar(x, DONO, ask.json.aprovacaoId)).json.estado, 'pendente');
+    assert.equal(x.linhas.at(-1).via, undefined);
+    // membro: o mesmo "só o dono" de sempre
+    const m = await x.http('POST', '/v1/desktop/autorizar', { token: MEMBRO, corpo: pedidoLeitura });
+    assert.equal(m.status, 403);
+    await x.fechar();
+  });
+});
+
+await test('guarda por aparelho LIGADA: aparelho revogado, token vencido, token inventado e ydk_r_ (renovação) = 401; sem token = 401', async () => {
+  await comGuarda('ativo', async () => {
+    const x = await abrir({ guarda: true });
+    const par = await x.parear('Aparelho A');
+    const p = par.tokens;
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: p.renovacao, corpo: pedidoLeitura })).status, 401, 'ydk_r_ nunca vale');
+    assert.equal((await consultar(x, p.renovacao, crypto.randomUUID())).status, 401);
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: `ydk_a_${'A'.repeat(43)}`, corpo: pedidoLeitura })).status, 401);
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { corpo: pedidoLeitura })).status, 401);
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: p.acesso, corpo: pedidoLeitura })).status, 200);
+    // revogado pelo dono: o mesmo token passa a dar 401 nas duas rotas
+    x.apl.revogar(p.aparelhoId, 'dono');
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: p.acesso, corpo: pedidoLeitura })).status, 401);
+    assert.equal((await consultar(x, p.acesso, crypto.randomUUID())).status, 401);
+    // vencido (15 min)
+    const par2 = await x.parear('Aparelho B');
+    T += 16 * MIN;
+    assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: par2.tokens.acesso, corpo: pedidoLeitura })).status, 401);
+    await x.fechar();
+  });
+});
+
+await test('guarda por aparelho LIGADA: a rota do dono (/v1/desktop/aparelhos) segue recusando o token de aparelho; a porta pública segue 404 nas rotas do guarda', async () => {
+  await comGuarda('ativo', async () => {
+    const x = await abrir({ guarda: true });
+    const p = (await x.parear()).tokens;
+    for (const [m, rota] of [['GET', '/v1/desktop/aparelhos'], ['DELETE', `/v1/desktop/aparelhos/${p.aparelhoId}`]]) {
+      const r = await x.http(m, rota, { token: p.acesso });
+      assert.equal(r.status, 403, `${m} ${rota}`);
+      assert.equal(r.json.error.code, 'escopo-negado');
+    }
+    assert.equal(x.apl.listar().find((a) => a.id === p.aparelhoId)?.revogado, false, 'nada foi revogado');
+    assert.equal((await x.http('GET', '/v1/desktop/aparelhos', { token: DONO })).status, 200, 'o dono continua listando');
+    // fora do desktop o token de aparelho continua 403
+    assert.equal((await x.http('GET', '/v1/me', { token: p.acesso })).status, 403);
+    // porta pública: o mesmo servidor, com o pedido marcado como público pelo módulo da porta pública
+    const pub = nodeHttp.createServer((req, res) => { marcarPedidoPublico(req, { ip: '203.0.113.7' }); x.server.emit('request', req, res); });
+    await new Promise((r) => pub.listen(0, '127.0.0.1', r));
+    const urlPub = `http://127.0.0.1:${pub.address().port}`;
+    for (const [m, rota, corpo] of [['POST', '/v1/desktop/autorizar', pedidoLeitura], ['GET', `/v1/desktop/autorizacao/${crypto.randomUUID()}`, undefined]]) {
+      for (const token of [p.acesso, DONO]) {
+        const r = await fetch(`${urlPub}${rota}`, { method: m, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
+        assert.equal(r.status, 404, `${m} ${rota}`);
+      }
+    }
+    pub.closeAllConnections?.();
+    await new Promise((r) => pub.close(r));
+    await x.fechar();
+  });
+});
+
+await test('guarda por aparelho LIGADA: freio de tentativas inválidas (20 em 10 min travam a origem, como no token do dono) e limite de pedidos por aparelho', async () => {
+  await comGuarda('ativo', async () => {
+    const x = await abrir({ guarda: true });
+    const p = (await x.parear('Freio')).tokens;
+    for (let i = 0; i < 20; i++) assert.equal((await x.http('POST', '/v1/desktop/autorizar', { token: `ydk_a_${String(i).padStart(43, 'B')}`, corpo: pedidoLeitura })).status, 401);
+    const travado = await x.http('POST', '/v1/desktop/autorizar', { token: p.acesso, corpo: pedidoLeitura });
+    assert.equal(travado.status, 429, 'o freio vale até para o token certo');
+    await x.fechar();
+    // limite por aparelho: 240 por minuto, num balde só do guarda; o outro aparelho não é afetado
+    const y = await abrir({ guarda: true });
+    const a = (await y.parear('Aparelho A')).tokens;
+    const b = (await y.parear('Aparelho B')).tokens;
+    let ultimo = 0;
+    for (let i = 0; i < 240; i++) ultimo = (await consultar(y, a.acesso, crypto.randomUUID())).status;
+    assert.equal(ultimo, 404, 'até 240 passam (consulta de id que não existe = 404 do contrato)');
+    assert.equal((await consultar(y, a.acesso, crypto.randomUUID())).status, 429);
+    assert.equal((await consultar(y, b.acesso, crypto.randomUUID())).status, 404, 'o outro aparelho tem a própria cota');
+    await y.fechar();
+  });
 });
 
 await s.fechar();

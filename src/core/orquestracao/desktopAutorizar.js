@@ -1065,6 +1065,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       sessaoHash: hashCurto(c.sessao), ferramenta: String(c.ferramenta ?? '').slice(0, 80), toolId: r.toolId ?? null, riskClass: r.riskClass ?? null,
       mcpServidor: servidorMcpDoCorpo(c), paramsHash: c.parametros ? hashDosParametros(c.parametros) : null, cwdHash: hashCurto(c.cwd), decisao: r.decisao, motivo: r.motivo,
       aprovacaoId: r.aprovacaoId ?? null, ...(r.erro ? { erro: r.erro } : {}), ...camposDoNavegador(c), ms: agora() - inicio,
+      ...(ctx?.principal?.tipo === 'aparelho' ? { via: 'aparelho', aparelhoId: String(ctx.principal.aparelhoId ?? '').slice(0, 64) } : {}), // C2 (c): o pedido veio pelo token do aparelho pareado (sem token na linha)
     });
     return { decisao: r.decisao, motivo: r.motivo, ...(r.aprovacaoId ? { aprovacaoId: r.aprovacaoId } : {}), politica: POLITICA_DO_DESKTOP };
   }
