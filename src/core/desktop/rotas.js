@@ -56,6 +56,7 @@ import { letraParaOChat, letraParaOComentario } from './letraDoOuvindo.js';
 import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDoMarkdown } from '../letras/servico.js';
 import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
+import { modosLigado, modosDoDesktop } from '../modos/servico.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
 import { comEstado, estadoVivoLigado, estadoVivoDoProcesso, fluxoDeEstadoDoProcesso } from './estadoVivo.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta } from './ferramentasServidor.js';
@@ -99,7 +100,7 @@ const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo:
 // "escreve a letra de X num arquivo / na área de trabalho": tarefa das ferramentas do modo agente, não a letra no chat (a fala já sem acento e minúscula)
 const LETRA_COM_ARQUIVO = /\b(?:arquivos?|pastas?|documentos?|planilhas?|txt|docx?|pdf|bloco de notas|area de trabalho)\b/;
 
-const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab|estado)(\/|$)/;
+const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab|estado|modos)(\/|$)/;
 /** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
 export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
 
@@ -232,6 +233,7 @@ function carregarDeps(deps = {}) {
     // o estado ao vivo (YUI_DESKTOP_ESTADO_VIVO): o rastreador do processo e o servidor do fluxo SSE (um só por processo: o limite de fluxos é do processo); os testes passam os próprios
     estado: deps.estado ?? estadoVivoDoProcesso(),
     fluxoDeEstado: deps.fluxoDeEstado ?? fluxoDeEstadoDoProcesso(),
+    modos: deps.modos ?? null, // os modos de trabalho (Frente 3): o serviço de src/core/modos/servico.js; sem ele, o do processo
     ponte: deps.ponte ?? ponteDeConversa, // a ponte de conversa DM <-> Desktop (YUI_PONTE_DE_CONVERSA; só RAM)
     cache: deps.cache ?? cacheDasLeituras,
     // modo agente: as ferramentas da PRÓPRIA Yui no servidor (yui_*), oferecidas junto das do app. `servidor: null` desliga; sem a chave, vale o padrão (ligadas), exceto com
@@ -367,7 +369,7 @@ function usoDoTurno(real, charsDoPedido, charsDaResposta) {
 }
 
 /** O corpo da resposta de chat (texto) e a saída SSE, iguais nos dois modos. */
-function responderTexto(res, d, { resposta, stream, usage, modelo = MODELO_DESKTOP }) {
+function responderTexto(res, d, { resposta, stream, usage, modelo = MODELO_DESKTOP, extra = {} }) {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
   const criado = Math.floor(d.agora().getTime() / 1000);
   if (!stream) {
@@ -375,13 +377,14 @@ function responderTexto(res, d, { resposta, stream, usage, modelo = MODELO_DESKT
       id, object: 'chat.completion', created: criado, model: modelo,
       choices: [{ index: 0, message: { role: 'assistant', content: resposta }, finish_reason: 'stop' }],
       usage,
+      ...extra,
     });
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
   const pedacos = pedacosDoTexto(resposta);
   const chunk = (delta, fim, extra = {}) => `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: criado, model: modelo, choices: [{ index: 0, delta, finish_reason: fim }], ...extra })}\n\n`;
   pedacos.forEach((p, i) => res.write(chunk(i === 0 ? { role: 'assistant', content: p } : { content: p }, null)));
-  res.write(chunk({}, 'stop', { usage }));
+  res.write(chunk({}, 'stop', { usage, ...extra }));
   res.write('data: [DONE]\n\n');
   return res.end();
 }
@@ -672,6 +675,12 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   if (!programa && !continuacao && !subagente) {
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) { observacao.obs?.marcar('midia'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente }); }
+    // Modos de trabalho (YUI_MODOS_TRABALHO, Frente 3): "modo live", "ativa o modo edição". O alvo é o PRÓPRIO aparelho que pediu; a ordem volta na resposta (`yui_modo`).
+    // Chave off: nada reconhece. Um defeito aqui segue para a conversa normal.
+    if (!retomada && !urlsDeImagem.length && modosLigado(d.env)) {
+      const modo = await Promise.resolve().then(() => (d.modos ?? modosDoDesktop()).rotearNoChat({ ctx, texto: fala })).catch(() => ({ handled: false }));
+      if (modo.handled) { observacao.obs?.marcar('modo'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: modo.text, conversaId, sessao, agente, via: 'modo', ...(modo.ordem ? { extra: { yui_modo: { ordem: modo.ordem } } } : {}) }); }
+    }
     // Aprendizado pelo chat (YUI_APRENDIZADO, Fase 2): "corrige: meu X é Y" e "lembra que meu X é Y"; a mesma memória da DM. Só mensagem nova (não retomada).
     if (!retomada) {
       const apr = await rotearAprendizado({ text: fala, ctx, interfaceId: 'desktop', memory: d.memoria, enabled: d.memoriaLigada(), semProposta: urlsDeImagem.length > 0, env: d.env });
@@ -947,11 +956,11 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
  * As pré-rotas do chat do app ("para de comentar o que eu ouço" / "pode comentar as músicas" e o pedido de letra): respondem pelo código, sem IA, e gravam
  * a troca como as outras. `via`: 'midia' ou 'letra' (só na auditoria).
  */
-function responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta, conversaId, sessao, agente, via = 'midia' }) {
+function responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta, conversaId, sessao, agente, via = 'midia', extra = {} }) {
   if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta });
   else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
   auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...(agente ? { modo: 'agente' } : {}), resultado: 'ok', via });
-  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, fala.length, resposta.length) });
+  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, fala.length, resposta.length), extra });
 }
 
 const semConteudo = (res) => { res.writeHead(204, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(); };
@@ -1495,6 +1504,26 @@ async function labGithubRota(ctx, req, res, d, metodo) {
   return enviarJson(res, 200, { ok: true, configurado: true, repositorios, mapa });
 }
 
+// ───────────────────────── modos de trabalho (Frente 3) ─────────────────────────
+
+/**
+ * GET /modos (os modos declarados por este aparelho), POST /modos/declarar (o arquivo de presets; o servidor guarda só id, rótulo, confirmação e tipos),
+ * GET /modos/ordens (as ordens do aparelho; cada uma sai UMA vez) e POST /modos/resultado. YUI_MODOS_TRABALHO != ativo: 404. A auditoria leva só ids e números.
+ */
+async function modosRota(ctx, req, res, d, metodo, parte) {
+  if (!modosLigado(d.env)) return enviarErro(res, 404, 'modos-desligados', 'Os modos de trabalho estão desligados neste servidor.');
+  const aparelhoId = String(ctx?.principal?.aparelhoId ?? '');
+  if (!aparelhoId) throw new ErroDeRota(403, 'escopo-negado', 'Só um aparelho pareado usa os modos de trabalho.');
+  const servico = d.modos ?? modosDoDesktop();
+  const certo = (esperado) => { if (metodo !== esperado) throw new ErroDeRota(405, 'metodo-nao-permitido', `Use ${esperado}.`); };
+  let r;
+  if (parte === null) { certo('GET'); r = servico.listar({ aparelhoId }); }
+  else if (parte === 'ordens') { certo('GET'); r = servico.buscarOrdens({ aparelhoId }); }
+  else if (parte === 'declarar') { certo('POST'); r = servico.declarar({ aparelhoId, corpo: await lerCorpo(req, 80 * 1024) }); }
+  else { certo('POST'); r = servico.resultado({ aparelhoId, corpo: await lerCorpo(req, 4 * 1024) }); }
+  return enviarJson(res, r.status, r.body);
+}
+
 // ───────────────────────── o despachante ─────────────────────────
 
 /**
@@ -1546,6 +1575,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await memoria(ctx, res, d, metodo, m[1] ?? null, url);
     } else if ((m = /^\/v1\/desktop\/conversas(?:\/([^/]{1,64}))?$/.exec(caminho))) {
       await conversasRota(ctx, req, res, d, metodo, m[1] ?? null, url);
+    } else if ((m = /^\/v1\/desktop\/modos(?:\/(ordens|declarar|resultado))?$/.exec(caminho))) {
+      await modosRota(ctx, req, res, d, metodo, m[1] ?? null);
     } else if (caminho === '/v1/desktop/lab/github') {
       await labGithubRota(ctx, req, res, d, metodo);
     } else if ((m = /^\/v1\/desktop\/lab\/propostas(?:\/([^/]{1,64})(?:\/(descartar|aplicada))?)?$/.exec(caminho))) {
