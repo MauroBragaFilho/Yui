@@ -29,6 +29,7 @@ Decisão do Braga (30/11/2026): tudo o que o painel web faz passa a ser feito pe
 | DELETE | `/memory` | `DELETE /v1/memory` |  |
 | DELETE | `/memory/:id` | `DELETE /v1/memory/:id` |  |
 | GET | `/admin/overview` | `GET /v1/admin/overview` |  |
+| GET | `/admin/limites` | `GET /v1/admin/limites` | Leve: só `{ limits: { dmMax, dmWindowMinutes, fileLinkMinutes } }`. O app lê daqui; se vier 404 (servidor antigo), cai no `limits` do overview. |
 | GET | `/admin/guilds` | `GET /v1/admin/guilds` |  |
 | GET | `/admin/bans` | `GET /v1/admin/bans` |  |
 | GET | `/admin/memory/users` | `GET /v1/admin/memory/users` |  |

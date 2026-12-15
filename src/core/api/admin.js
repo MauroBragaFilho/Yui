@@ -562,6 +562,11 @@ export function createAdmin({
   }
 
   const metodos = {
+    /** Só confere que quem pede é o dono (403 se não for), sem montar nada. Usado pela rota leve /v1/admin/limites. */
+    exigirDono(ctx) {
+      requireOwner(ctx);
+    },
+
     /** Visão geral: estado da Yui e das proteções. */
     async overview(ctx) {
       requireOwner(ctx);

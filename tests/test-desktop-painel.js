@@ -90,6 +90,9 @@ const dms = [];
 const decisoes = [];
 const servicoDosPlanos = { decidir: async (p) => { decisoes.push(p); return { ok: true, final: true, text: p.aprovar ? 'Aprovado.' : 'Plano recusado.' }; } };
 const admin = createAdmin({ client: null, planos: servicoDosPlanos, enviarDmAoDono: async (t) => { dms.push(t); return true; }, deps: { integrationData: async () => ({}), getBans: () => ({ users: {}, guilds: {}, channels: {} }) } });
+let chamadasDoOverview = 0; // conta quantas vezes o overview pesado foi montado
+const overviewOriginal = admin.overview.bind(admin);
+admin.overview = (...a) => { chamadasDoOverview += 1; return overviewOriginal(...a); };
 const aprov = createApprovalManager({ now: () => T, auditFn: () => {}, persistFile: null });
 const avisosDoPareamento = [];
 const apl = criarAparelhos({ arquivo: path.join(tmp, 'aparelhos.json'), agora: () => T, avisar: async (t) => { avisosDoPareamento.push(t); }, aprovacoes: () => aprov, dono: () => OWNER });
@@ -202,6 +205,34 @@ try {
     const resumo = await chamar('GET', `${P}/painel/resumo`, { token: A1 });
     assert.equal(resumo.status, 200, resumo.texto);
     assert.ok(resumo.json.versao);
+  });
+  await test('GET admin/limites: leve, só os 3 números iguais ao limits do overview, sem montar o overview; mesma porta e mesma autenticação do overview; não é pública', async () => {
+    const original = await chamar('GET', '/v1/admin/overview', { token: T_OWNER });
+    assert.equal(original.status, 200);
+    const antes = chamadasDoOverview;
+    const leve = await chamar('GET', '/v1/admin/limites', { token: T_OWNER });
+    const porta = await chamar('GET', `${P}/admin/limites`, { token: A1 });
+    for (const r of [leve, porta]) {
+      assert.equal(r.status, 200, r.texto);
+      assert.deepEqual(Object.keys(r.json), ['limits']);
+      assert.deepEqual(Object.keys(r.json.limits).sort(), ['dmMax', 'dmWindowMinutes', 'fileLinkMinutes']);
+      assert.deepEqual(r.json.limits, original.json.limits);
+      assert.ok(Object.values(r.json.limits).every((n) => Number.isFinite(n) && n > 0));
+    }
+    assert.equal(chamadasDoOverview, antes, 'o admin.overview não pode ser chamado pela rota leve');
+    // a mesma recusa do overview: sem token 401, membro 403, token do painel na porta do app 403
+    assert.equal((await chamar('GET', '/v1/admin/limites')).status, 401);
+    assert.equal((await chamar('GET', '/v1/admin/limites', { token: T_MEMBER })).status, 403);
+    const sem = await chamar('GET', `${P}/admin/limites`);
+    assert.deepEqual([sem.status, sem.json.error.code], [401, 'aparelho-nao-autorizado']);
+    const painel = await chamar('GET', `${P}/admin/limites`, { token: T_OWNER });
+    assert.deepEqual([painel.status, painel.json.error.code], [403, 'escopo-negado']);
+    assert.deepEqual([(await chamar('GET', '/v1/admin/limites', { token: A1 })).status], [403]);
+    // só leitura: outros métodos não passam pela porta; e a política (routeGuard) trata como o overview, sem ação própria
+    assert.equal((await chamar('POST', `${P}/admin/limites`, { token: A1, corpo: {} })).status, 404);
+    assert.equal(resolverRotaDoPainel('GET', `${P}/admin/limites`).padrao, '/admin/limites');
+    const { actionForRoute } = await imp('src/core/security/routeGuard.js');
+    assert.equal(actionForRoute('GET', '/v1/admin/limites'), actionForRoute('GET', '/v1/admin/overview'));
   });
   await test('sem token = 401; token ydk_a_ inválido = 401; sessão/token do painel e token de renovação = 403 escopo-negado (como em toda /v1/desktop/*)', async () => {
     const sem = await chamar('GET', `${P}/admin/overview`);
