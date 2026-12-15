@@ -272,8 +272,10 @@ export function criarMotor({
       const d = new Date(agora());
       const fuso = fusoDoDono(env);
       const dia = new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, weekday: 'long' }).format(d);
-      const hora = new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit' }).format(d);
-      linhas.push(`Agora é ${dia}, ${hora}.`);
+      // Só o período do dia, nunca hora e minuto: as frases pensadas valem 4 h e um "13:04" fica velho no status (visto na produção em 15/12).
+      const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: fuso, hour: 'numeric', hourCycle: 'h23' }).format(d));
+      const periodo = h < 5 ? 'de madrugada' : h < 12 ? 'de manhã' : h < 18 ? 'à tarde' : 'à noite';
+      linhas.push(`Hoje é ${dia}, ${periodo}.`);
     } catch { /* sem relógio bonito */ }
     const f = estado.ultimaFaixa;
     if (f?.titulo && agora() - f.em < 24 * 3_600_000) linhas.push(`A última música que a rádio da Yui tocou: ${limparDeTerceiros(f.titulo, 60)}${f.artista ? ` de ${limparDeTerceiros(f.artista, 40)}` : ''}.`);

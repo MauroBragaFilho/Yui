@@ -492,7 +492,8 @@ await test('frases pensadas: esperam o atraso da subida, usam só o contexto pú
   await s.ler(2 * MIN);
   assert.equal(pedidos.length, 1);
   const ctx = pedidos[0];
-  assert.ok(ctx.includes('Faixa de Teste') && ctx.includes('Banda Teste') && ctx.includes('Corrida de Teste') && /Agora é /.test(ctx));
+  assert.ok(ctx.includes('Faixa de Teste') && ctx.includes('Banda Teste') && ctx.includes('Corrida de Teste') && /Hoje é .+, (de madrugada|de manhã|à tarde|à noite)\./.test(ctx));
+  assert.ok(!/\d{1,2}:\d{2}/.test(ctx.split('<dados>')[1]), 'o contexto não leva hora e minuto');
   assert.ok(!/memória|histórico|DM|moderação|conversa/i.test(ctx.split('<dados>')[1]), 'nada pessoal no contexto');
   const vistas = [s.motor.proximaPensada(), s.motor.proximaPensada(), s.motor.proximaPensada(), s.motor.proximaPensada()];
   assert.deepEqual(vistas, ['Terça de música boa na rádio', 'Sexta-feira de GTA em dobro', 'Bora jogar uma partida hoje', 'Terça de música boa na rádio']);
@@ -501,6 +502,12 @@ await test('frases pensadas: esperam o atraso da subida, usam só o contexto pú
   await s.ler(1 * HORA + 6 * MIN);
   assert.equal(pedidos.length, 2, 'passaram 3 h');
 });
+await test('pensadas: frase com hora ou minuto é descartada (fica horas no ar) e o pedido proíbe horário', () => {
+  const r = T.frasesDaResposta('Terça-feira, 13:04, perfeito para uma pausa.\nLive às 20h com a galera\nO reset é 7h30 em ponto\nBônus de 4x nos saltos do GTA Online\nTarde boa para uma corrida');
+  assert.deepEqual(r, ['Bônus de 4x nos saltos do GTA Online', 'Tarde boa para uma corrida']);
+  assert.ok(/sem horário/.test(T.pedidoDasPensadas(['Hoje é terça-feira, à tarde.'])));
+});
+
 await test('pensadas: IA fora ou sem nenhuma frase válida = null (vale o presence.json); depois da validade também', async () => {
   const s = montar({ comPensadas: true, ia: async () => 'https://so.link\n@marca' });
   s.feeds[UC_A] = [];
