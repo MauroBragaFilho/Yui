@@ -10,7 +10,8 @@ import { MARCADOR_NO_HISTORICO } from './dmAssunto.js';
 
 /**
  * @param {{ ownerId: string, env?: object, ai?: object, agora?: () => number }} o
- * @returns {{ ia: (prompt: string) => Promise<string>, lerSemanal: () => Promise<object|null>, registrarNoHistorico: (texto: string) => boolean }}
+ * @returns {{ ia: (prompt: string) => Promise<string>, registrarNoHistorico: (texto: string) => boolean }}
+ * (O semanal do GTA NÃO vem daqui: o banco gta-semanal é do bot e o cérebro não o abre; o assunto lê a semana do estado da presença viva, que o bot grava.)
  */
 export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, agora = () => Date.now() }) {
   // O contexto do dono em DM, remontado como a conversa remonta (papel e escopo pessoal vêm daqui, nunca de quem afirma).
@@ -25,12 +26,6 @@ export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, 
     return stripThinking(String(bruto ?? '')).trim();
   };
 
-  /** O bônus da semana (só leitura do banco do semanal). Falha = sem assunto. */
-  const lerSemanal = async () => {
-    const { weeklyRepository } = await import('../database/repositories/weeklyRepo.js');
-    return weeklyRepository.getLatestValidWeekly();
-  };
-
   /** A fala da Yui entra no contexto por horas da DM do dono (a mesma porta da conversa). Sem o contexto ligado, a resposta dele chega sem esta fala. */
   const registrarNoHistorico = (texto) => {
     const alvo = resolveContextTarget({ userId: String(ownerId), channelId: null, guildId: null, personal: true, record: true, userText: MARCADOR_NO_HISTORICO, env });
@@ -40,5 +35,5 @@ export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, 
     return recordContextExchange(alvo, { userText: MARCADOR_NO_HISTORICO, assistantText: texto, userAt: t, assistantAt: t, source: 'assunto' }) === true;
   };
 
-  return { ia, lerSemanal, registrarNoHistorico };
+  return { ia, registrarNoHistorico };
 }

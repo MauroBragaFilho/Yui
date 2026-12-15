@@ -89,9 +89,11 @@ async function gtaDaPresenca() {
         const bonus = Array.isArray(w?.data?.bonus) ? w.data.bonus.slice(0, 2) : [];
         const linhas = bonus.map((x) => {
             const ativ = (Array.isArray(x?.atividades) ? x.atividades : []).slice(0, 3).map((a) => limparDeTerceiros(a, 40)).filter(Boolean).join(', ');
-            return ativ ? `Bônus da semana no GTA Online: ${limparDeTerceiros(x?.multiplicador, 8)}x em ${ativ}` : null;
+            const mult = limparDeTerceiros(x?.multiplicador, 8);
+            return ativ && mult ? `${mult}x em ${ativ}` : null;
         }).filter(Boolean);
-        return linhas.length ? linhas : null;
+        // A semana vai junto: o motor a grava no estado da presença e o cérebro (que não abre o banco do semanal, dono = bot) a lê de lá para o assunto na DM.
+        return linhas.length ? { semana: String(w?.event_week ?? ''), linhas } : null;
     } catch { return null; }
 }
 
