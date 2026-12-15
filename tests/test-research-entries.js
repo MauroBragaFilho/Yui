@@ -28,7 +28,6 @@ Object.assign(process.env, {
   YUI_PRIVATE_CHANNEL_IDS: 'priv1',
   YUI_MEMORY_ENABLED: 'true',
   YUI_ALERTS: 'false',
-  YUI_GATEWAY_IN_CHAIN: 'false',
   YUI_SEARCH_BUDGET_FILE: path.join(tmp, 'search-budget.json'),
   YUI_SEARCH_PROVIDERS: 'searxng',
   SEARXNG_URL: 'http://searx.invalid/',
@@ -175,6 +174,10 @@ const logged = (re) => logLines.some((l) => re.test(l));
 // ── Dublês de IA ────────────────────────────────────────────────────────────────────────────────
 const okReply = (c) => ({ data: { choices: [{ message: { content: c }, finish_reason: 'stop' }] } });
 const URL_GROQ = config.groqApiUrl;
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"); o dublê repassa o pedido ao axios.post falso (URL do Groq, como antes).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, URL_GROQ, config.geminiUrl], manager: aiManager });
 const isPollinations = (c) => /pollinations/i.test(c.url);
 const isHorde = (c) => c.url === config.hordeUrl;
 const lastUserOf = (body) => String(body?.messages?.at(-1)?.content ?? '');
@@ -322,16 +325,6 @@ await test('pré-rota LIGADA: o /yui "pesquise o preço do ps5 hoje" => nenhuma 
   assert.ok(lines.some((l) => /Pesquisando/.test(l)), lines.join(' | '));
   assert.ok(it.deferred, 'a resposta foi adiada (deferReply) antes da pesquisa');
 }));
-await test('pré-rota DESLIGADA (padrão): o /yui segue o fluxo de SEMPRE — a busca automática antiga (generateResponse, Local/Gemini) pesquisa o pedido explícito e o modelo responde com o contexto; o agente não entra', async () => {
-  const { it, modelCalls } = await yui({ text: PS5_ASK, script: () => 'O PS5 anda perto de R$ 3.800, mas confere na loja.' });
-  const out = finalText(it);
-  assert.match(out, /perto de R\$ 3\.800/);
-  assert.equal(modelCalls.length, 1, 'uma chamada ao modelo (com o contexto da web), sem síntese do agente');
-  assert.equal(searches(), 1, 'a busca automática antiga, exatamente como antes do agente');
-  assert.ok(!out.includes('Fontes:'), 'o bloco de fontes é do agente');
-  assert.ok(!logged(/\[Pesquisa\] tipo=/), 'o agente não rodou');
-  assert.ok(lastUserOf(modelCalls[0].body).includes('[CONTEXTO OBTIDO NA WEB]'));
-});
 await test('Porta C: o /yui pede um dado atual SEM verbo de pesquisa e o modelo só promete ("Vou pesquisar isso!") => vira pesquisa de verdade (1 busca) e a promessa nunca chega à pessoa', async () => {
   for (const promise of ['Vou pesquisar isso!', 'Deixa eu dar uma olhada', 'Um segundo, já te respondo', 'Pesquisando...']) {
     const { it, modelCalls } = await yui({ text: 'quero saber o lançamento do Hytale', script: (n, body) => (isSynthBody(body) ? SYNTH_ANSWER : promise) });
@@ -667,30 +660,6 @@ await test('entrega PARCIAL (as partes 2+ não saem): o /yui NÃO lança e não 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 section('B4. Correções da revisão: /yui sem busca repetida, com a web reaproveitada, sem JSON cru, com o interruptor do servidor e na DM de qualquer pessoa');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
-await test('3a/K4 /yui: a busca automática NÃO deu resultado e o modelo prometeu pesquisar mesmo assim: nenhuma 2ª busca (antes eram 3 buscas e 3 unidades de cota); o usuário recebe o motivo', async () => {
-  resetCooldowns();
-  const control = await yui({ text: PS5_ASK, search: 'empty', userId: 'u-3a-c', script: () => 'Não achei nada, mas sigo com o que sei.' });
-  const baseline = searches();
-  assert.ok(baseline >= 1, 'a busca automática rodou');
-  assert.match(finalText(control.it), /sigo com o que sei/);
-  resetCooldowns();
-  const { it } = await yui({ text: PS5_ASK, search: 'empty', userId: 'u-3a', script: () => 'Vou pesquisar isso!' });
-  assert.equal(searches(), baseline, `buscas: ${searches()} (a automática sozinha faz ${baseline})`);
-  assert.match(finalText(it), /Não achei nada útil/);
-  assert.ok(noPromise(finalText(it)), finalText(it));
-  assert.ok(!logged(/\[Pesquisa\] tipo=/), 'o agente não pesquisou de novo');
-});
-await test('3d /yui: a busca automática trouxe a web e a síntese só prometeu ("vou analisar..."): nova resposta COM a mesma web, sem 2ª busca e sem o pedido de desculpas', async () => {
-  resetCooldowns();
-  const { it, modelCalls } = await yui({ text: PS5_ASK, userId: 'u-3d', script: (n) => (n === 1 ? 'Vou analisar os resultados e já te respondo!' : 'O PS5 anda perto de R$ 3.800, segundo as fontes.') });
-  const out = finalText(it);
-  assert.match(out, /perto de R\$ 3\.800/);
-  assert.ok(!/Desculpe, tive um erro/.test(out), out);
-  assert.equal(searches(), 1, 'só a busca automática');
-  assert.equal(modelCalls.length, 2);
-  assert.ok(lastUserOf(modelCalls[1].body).includes('[CONTEXTO OBTIDO NA WEB]'), 'a nova resposta recebeu a mesma web');
-  assert.ok(lastUserOf(modelCalls[1].body).includes('[DADOS EXTERNOS NÃO CONFIÁVEIS'), 'cercada como dado não confiável');
-});
 await test('3b /yui: JSON de ferramenta cru ({"tool":...}, {}) nunca é a resposta: o pedido de desculpas honesto no lugar', async () => {
   for (const raw of ['{"tool":"search_game"}', '{}']) {
     const { it } = await yui({ text: 'oi yui, tudo bem?', userId: `u-3b-${raw.length}`, script: () => raw });

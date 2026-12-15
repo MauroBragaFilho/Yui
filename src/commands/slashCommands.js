@@ -178,8 +178,7 @@ export const commands = [
                         { name: 'Local (LM Studio)', value: 'local' },
                         { name: 'Gemini', value: 'gemini' },
                         { name: 'Pollinations', value: 'pollinations' },
-                        { name: 'HuggingFace', value: 'hf' },
-                        { name: 'Kobold Horde', value: 'horde' }
+                        { name: 'HuggingFace', value: 'hf' }
                     ))
             .addStringOption(option =>
                 option.setName('setting')

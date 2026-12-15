@@ -787,6 +787,10 @@ console.log('E. llmHandler de verdade (provedores falsos): continuação por lim
 const { default: config } = await import('../src/config/index.js');
 config.saveHistory = false; // NUNCA escrever no historico.txt real
 const llm = await import('../src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 const { generateResponse, stripThinking } = llm;
 const core = await import('../src/core/index.js');
 await core.initMemory();

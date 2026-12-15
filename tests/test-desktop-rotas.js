@@ -265,36 +265,6 @@ async function api(method, rota, { token = ACESSO, body } = {}) {
   return { status: res.status, json, texto };
 }
 
-await test('pelo servidor real: a cadeia do bot recebe disableTools:true e allowSearch:false (um dublê que FALHARIA se pedissem ferramenta); a conversa da DM/app e a do desktop não se misturam', async () => {
-  const chamadas = [];
-  ai.setLegacyBridge(async () => ({
-    generateResponse: async (prompt, canal, o) => {
-      if (o.disableTools !== true || o.allowSearch !== false) throw new Error('FERRAMENTA PEDIDA NO DESKTOP');
-      chamadas.push({ prompt, canal, ...o });
-      return `eco: ${String(prompt).split('\n').pop()}`;
-    },
-    runResearchFor: async () => { throw new Error('pesquisa nunca é chamada aqui'); },
-    isToolDisabled: () => false,
-  }));
-  try {
-    ai.setActiveBackend('legacy-chain');
-    const d1 = await api('POST', '/v1/desktop/chat/completions', { body: { model: 'yui', messages: [{ role: 'user', content: 'meu segredo do desktop: banana' }], tool_choice: 'required', tools: [] } });
-    assert.equal(d1.status, 200, d1.texto);
-    assert.equal(d1.json.choices[0].message.content, 'eco: meu segredo do desktop: banana');
-    assert.ok(!d1.texto.includes('tool_calls'));
-    assert.equal(chamadas.length, 1); assert.equal(chamadas[0].disableTools, true); assert.equal(chamadas[0].allowSearch, false);
-    // a conversa normal do app (DM) não enxerga o fio do desktop
-    const dm = await api('POST', '/v1/chat', { token: TOKEN, body: { message: 'e agora na DM, o que eu disse antes?' } });
-    assert.equal(dm.status, 200, dm.texto);
-    assert.ok(!chamadas.at(-1).prompt.includes('banana'), 'a DM não vê o fio do desktop');
-    // e o desktop não enxerga a DM, mas vê o próprio fio
-    const d2 = await api('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content: 'e depois?' }] } });
-    assert.equal(d2.status, 200, d2.texto);
-    const p = chamadas.at(-1).prompt;
-    assert.ok(p.includes('banana') && !p.includes('na DM'), p);
-  } finally { ai.setLegacyBridge(null); }
-});
-
 await test('pelo servidor real, com um backend falso: nada de tool_calls e o fio do desktop é o do servidor', async () => {
   const vistos = [];
   ai.registerBackend({ name: 'falso-desktop', local: false, async chat(a) { vistos.push(a); return 'Resposta do backend falso.'; } }, { activate: true });

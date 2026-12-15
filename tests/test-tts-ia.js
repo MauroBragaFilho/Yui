@@ -108,6 +108,10 @@ const waitFor = async (pred, ms = 20000) => { const t0 = Date.now(); while (Date
 const { default: config } = await import('../src/config/index.js');
 config.saveHistory = false; // só os testes de moderação ligam (e a escrita é interceptada acima)
 const llm = await import('../src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 const persona = await import('../src/core/persona.js');
 const guards = await import('../src/services/tts/voiceGuards.js');
 const tts = await import('../src/services/tts/index.js');
@@ -539,32 +543,6 @@ await test('voz: o bloco [MODO VOZ] é o ÚLTIMO do prompt de sistema, depois da
   await llm.generateResponse('oi', 'canal-d1', { memoryBlock, allowSearch: false, guildId: GUILD, userId: '222', disableTools: true });
   assert.ok(!systemOf(lastMessages()).includes('[MODO VOZ]'), 'texto não pode receber o bloco de voz');
 });
-await test('voz: provedores anônimos também recebem o bloco de voz (e continuam sem a memória)', async () => {
-  resetLocal([]);
-  localDown = true;
-  await llm.generateResponse('oi', 'canal-d2', { voice: true, memoryBlock: '\n[MEMÓRIA]\nMARCA-MEM-QZ2\n', allowSearch: false, guildId: GUILD, userId: '222' });
-  const polli = calls.find((c) => c.method === 'post' && /pollinations/i.test(c.url));
-  assert.ok(polli, 'o Pollinations deveria ter sido tentado');
-  const sys = polli.body.messages[0].content;
-  assert.ok(sys.endsWith(persona.voicePersonaText()), 'o bloco de voz deveria estar no prompt anônimo');
-  assert.ok(!sys.includes('MARCA-MEM-QZ2'), 'a memória vazou para o provedor anônimo');
-  localDown = false;
-});
-await test('voz: generateResponse fecha a OFERTA de ferramentas sozinho (YUI_VOICE_TOOLS != true) e a reabre com YUI_VOICE_TOOLS=true', async () => {
-  const hasToolsText = (sys) => sys.includes('search_web') && sys.includes('Gatilhos');
-  resetLocal([{ text: 'ok' }]);
-  await llm.generateResponse('pesquise algo', 'canal-d3', { voice: true, allowSearch: false, guildId: GUILD, userId: '222' });
-  assert.ok(!hasToolsText(systemOf(lastMessages())), 'a lista de ferramentas foi oferecida na voz');
-  process.env.YUI_VOICE_TOOLS = 'true';
-  try {
-    resetLocal([{ text: 'ok' }]);
-    await llm.generateResponse('pesquise algo', 'canal-d3', { voice: true, allowSearch: false, guildId: GUILD, userId: '222' });
-    assert.ok(hasToolsText(systemOf(lastMessages())), 'com YUI_VOICE_TOOLS=true a oferta deveria voltar');
-  } finally {
-    delete process.env.YUI_VOICE_TOOLS;
-  }
-});
-
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 section('E. Guardas puras (voiceToolBlocked, gameInfoErrorText, musicDeliveryText)');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════

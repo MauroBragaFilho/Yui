@@ -1,7 +1,7 @@
 // Testes dos limites de texto grande no llmHandler (Pacote 3 da rodada final): envio de vídeo pelo limite de upload único (TG-02),
 // falha de ferramenta que não é mais engolida (TG-05/C8), pedido grande demais sem alerta falso ao dono (TG-08/C2), fila com teto e
-// prazo (TG-10/C4/C10), leitura do stream SSE do LM Studio em pedaços (TG-11), comentário da IA cortado e sem @everyone (TG-16), conteúdo
-// de generate_reply que não é texto (TG-29), Pollinations/Horde fora de pedido grande (TG-30/D8), histórico com teto de chaves (TG-36),
+// prazo (TG-10/C4/C10), comentário da IA cortado e sem @everyone (TG-16), conteúdo
+// de generate_reply que não é texto (TG-29), histórico com teto de chaves (TG-36),
 // cortes que não partem emoji (TG-37), rodapé neutro, log sem o motivo da IA e clamp do motivo de ban.
 // Rodam SEM rede, SEM Discord real e SEM os bancos reais: o diretório de trabalho e os bancos ficam numa pasta temporária; axios, fetch,
 // DNS e sockets viram dublês, e as escritas em arquivos reais do projeto (server_tools, bans, cache de moedas, historico.txt) são desviadas.
@@ -30,7 +30,6 @@ Object.assign(process.env, {
   YUI_PRIVATE_CHANNEL_IDS: 'priv1',
   YUI_MEMORY_ENABLED: 'true',
   YUI_ALERTS: 'false',
-  YUI_GATEWAY_IN_CHAIN: 'false',
   YUI_SEARCH_BUDGET_FILE: path.join(tmp, 'search-budget.json'),
   YUI_SEARCH_PROVIDERS: 'searxng',
   SEARXNG_URL: 'http://searx.invalid/',
@@ -122,6 +121,10 @@ for (const level of ['info', 'warn', 'error']) logger[level] = (...args) => { lo
 const logged = (re) => logLines.some((l) => re.test(l));
 
 const URL_LOCAL = config.localLlmUrl;
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso de URL_LOCAL (o "provedor" dos testes).
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, url: URL_LOCAL, manager: aiManager });
 const URL_HF = config.hfApiUrl;
 const URL_POLL = 'https://text.pollinations.ai/';
 const URL_HORDE = config.hordeUrl;
@@ -302,28 +305,6 @@ await test('TG-37 gameInfoErrorText: o nome do jogo no aviso não é cortado no 
   assert.ok(out.includes('a'.repeat(59)) && !out.includes('a'.repeat(60)), out);
 });
 
-await test('C4 aiDeadlineMs: padrão 240 s, lido do ambiente a cada chamada, limites 0,1 a 3600 s', () => {
-  assert.equal(llm.aiDeadlineMs({}), 240_000);
-  assert.equal(llm.aiDeadlineMs({ YUI_AI_DEADLINE_SECONDS: '120' }), 120_000);
-  assert.equal(llm.aiDeadlineMs({ YUI_AI_DEADLINE_SECONDS: '0,5' }), 500);
-  assert.equal(llm.aiDeadlineMs({ YUI_AI_DEADLINE_SECONDS: '0.01' }), 100);
-  assert.equal(llm.aiDeadlineMs({ YUI_AI_DEADLINE_SECONDS: '999999' }), 3_600_000);
-  for (const bad of ['', 'abc', '-5', '0', 'NaN']) assert.equal(llm.aiDeadlineMs({ YUI_AI_DEADLINE_SECONDS: bad }), 240_000, bad);
-  process.env.YUI_AI_DEADLINE_SECONDS = '7';
-  assert.equal(llm.aiDeadlineMs(), 7000);
-  delete process.env.YUI_AI_DEADLINE_SECONDS;
-  assert.equal(llm.aiDeadlineMs(), 240_000);
-});
-
-await test('D8 anonymousTextTooBig: conta texto do usuário + histórico (nunca o prompt de sistema); limite em 6000', () => {
-  assert.equal(llm.anonymousTextTooBig('x'.repeat(6000), []), false);
-  assert.equal(llm.anonymousTextTooBig('x'.repeat(6001), []), true);
-  assert.equal(llm.anonymousTextTooBig('x'.repeat(3000), [{ content: 'h'.repeat(3001) }]), true);
-  assert.equal(llm.anonymousTextTooBig('x'.repeat(3000), [{ content: 'h'.repeat(2999) }]), false);
-  assert.equal(llm.anonymousTextTooBig('oi', undefined), false);
-  assert.equal(llm.anonymousTextTooBig(undefined, [{ content: null }, null]), false);
-});
-
 await test('TG-02 uploadLimitLabel e videoUploadVerdict: 10 MB sem boost, 50 e 100 nos tiers 2 e 3, texto coerente', () => {
   const MIB = 1024 * 1024;
   const v0 = llm.videoUploadVerdict(null, 12 * MIB);
@@ -410,74 +391,6 @@ await test('TG-21 musicLabel e musicDeliveryText: título e artista cortados e s
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
-section('B. TG-11: stream SSE do LM Studio em pedaços de rede');
-// ═════════════════════════════════════════════════════════════════════════════════════════════════
-const SSE_TEXT = 'Olá! ação é coração 😀 fim.';
-async function localReplyFrom(chunks, { onMeta } = {}) {
-  postHook = async (url) => (url === URL_LOCAL ? { data: Readable.from(chunks) } : undefined);
-  return llm.generateResponse('oi', 'chan-sse', { allowSearch: false, disableTools: true, onMeta });
-}
-await test('o texto e o finish_reason saem idênticos com o fluxo cortado em CADA posição de byte (multibyte e emoji inclusos)', async () => {
-  resetLocal();
-  const bytes = sseBytes(SSE_TEXT, 'stop');
-  let metas = 0;
-  for (let cut = 1; cut < bytes.length; cut++) {
-    let meta = null;
-    const out = await localReplyFrom([bytes.subarray(0, cut), bytes.subarray(cut)], { onMeta: (m) => { meta = m; } });
-    if (out !== SSE_TEXT) assert.fail(`corte em ${cut}/${bytes.length}: "${out}"`);
-    if (meta?.finishReason !== 'stop') assert.fail(`corte em ${cut}: finish_reason ${meta?.finishReason}`);
-    metas++;
-  }
-  assert.equal(metas, bytes.length - 1);
-});
-
-await test('um byte por vez e pedaços de vários tamanhos reconstroem o mesmo texto; CRLF também', async () => {
-  resetLocal();
-  const bytes = sseBytes(SSE_TEXT, 'stop');
-  const oneByOne = Array.from(bytes, (b) => Buffer.from([b]));
-  assert.equal(await localReplyFrom(oneByOne), SSE_TEXT);
-  for (const size of [2, 3, 5, 7, 13, 64, 300]) {
-    const chunks = [];
-    for (let i = 0; i < bytes.length; i += size) chunks.push(bytes.subarray(i, i + size));
-    assert.equal(await localReplyFrom(chunks), SSE_TEXT, `pedaços de ${size} bytes`);
-  }
-  const crlf = sseBytes(SSE_TEXT, 'stop', { eol: '\r\n' });
-  const half = Math.floor(crlf.length / 2);
-  assert.equal(await localReplyFrom([crlf.subarray(0, half), crlf.subarray(half)]), SSE_TEXT, 'CRLF');
-  const parts = Array.from(crlf, (b) => Buffer.from([b]));
-  assert.equal(await localReplyFrom(parts), SSE_TEXT, 'CRLF um byte por vez (\\r\\n partido entre pedaços)');
-});
-
-await test('a última linha sem quebra no fim do fluxo (flush) não se perde', async () => {
-  resetLocal();
-  const body = Buffer.from([
-    `data: ${JSON.stringify({ choices: [{ delta: { content: 'começo ' }, finish_reason: null }] })}`,
-    '',
-    `data: ${JSON.stringify({ choices: [{ delta: { content: 'e fim' }, finish_reason: 'stop' }] })}`, // sem \n depois
-  ].join('\n'), 'utf8');
-  let meta = null;
-  const out = await localReplyFrom([body.subarray(0, 30), body.subarray(30)], { onMeta: (m) => { meta = m; } });
-  assert.equal(out, 'começo e fim');
-  assert.equal(meta?.finishReason, 'stop');
-});
-
-await test('comentário, keep-alive e linha que não é JSON são ignorados; a linha ilegível é contada no log, sem o conteúdo', async () => {
-  resetLocal();
-  logLines.length = 0;
-  const body = Buffer.from([
-    ': keep-alive',
-    'event: ping',
-    'data: isto-nao-e-json SEGREDO-DO-USUARIO',
-    `data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] })}`,
-    'data: [DONE]',
-    '',
-  ].join('\n'), 'utf8');
-  assert.equal(await localReplyFrom([body]), 'ok');
-  assert.ok(logged(/1 linha\(s\) do stream não eram JSON válido/), logLines.join(' | '));
-  assert.ok(!logLines.some((l) => l.includes('SEGREDO-DO-USUARIO')), 'o conteúdo da linha não vai para o log');
-});
-
-// ═════════════════════════════════════════════════════════════════════════════════════════════════
 section('C. TG-08/C2: pedido grande demais não vira cota falsa nem alerta ao dono');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 const BIG = 'palavra '.repeat(7000); // cerca de 56 mil caracteres: passa de 12 mil tokens e do limite dos provedores anônimos
@@ -489,7 +402,6 @@ await test('413 e 400 de contexto em todos os provedores tentados: frase de tama
   const localBody = new PassThrough(); // C2: o LM Studio é lido como stream; o corpo do erro é um IncomingMessage/stream
   postHook = async (url) => {
     if (url === URL_LOCAL) throw httpError(400, 'Request failed with status code 400', localBody);
-    if (url === URL_HF) throw httpError(400, 'Request failed with status code 400', { error: { message: "This model's maximum context length is 8192 tokens" } });
     return undefined;
   };
   const out = await llm.generateResponse(BIG, 'chan-big', SMALL_OPTS);
@@ -497,40 +409,24 @@ await test('413 e 400 de contexto em todos os provedores tentados: frase de tama
   assert.ok(out.includes('erro ao processar seu pedido'), out);
   assert.ok(!OLD_QUOTA_TEXT.test(out));
   assert.equal(alertsSent.length, 0, 'sem alerta falso ao dono');
-  assert.equal(hits(URL_POLL) + hits(URL_HORDE), 0, 'D8: pedido grande não vai para Pollinations nem Horde');
-  assert.ok(logged(/Pedido grande demais para 2 provedor/));
 });
 
 await test('413 em tudo (pedido pequeno): também é tamanho; sem alerta', async () => {
   resetLocal(); freshAlerts();
   postHook = async (url) => {
-    if ([URL_LOCAL, URL_HF, URL_POLL, URL_HORDE].includes(url)) throw httpError(413, 'Request failed with status code 413');
+    if (url === URL_LOCAL) throw httpError(413, 'Request failed with status code 413');
     return undefined;
   };
   const out = await llm.generateResponse('oi', 'chan-413', SMALL_OPTS);
   await sleep(40);
   assert.ok(out.includes('erro ao processar seu pedido'), out);
   assert.equal(alertsSent.length, 0);
-  assert.equal(hits(URL_POLL), 1, 'pedido pequeno ainda chega aos provedores anônimos');
-});
-
-await test('provedor de OUTRO tipo no meio (500) mantém o texto de cota e o alerta ao dono', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_LOCAL) throw httpError(413, 'Request failed with status code 413');
-    if (url === URL_HF) throw httpError(500, 'Request failed with status code 500', { error: { message: 'internal' } });
-    return undefined;
-  };
-  const out = await llm.generateResponse(BIG, 'chan-mix', SMALL_OPTS);
-  await sleep(40);
-  assert.match(out, OLD_QUOTA_TEXT);
-  assert.equal(alertsSent.length, 1, 'o alerta continua valendo quando há falha que não é de tamanho');
 });
 
 await test('429 (cota) em todos: texto e alerta de sempre', async () => {
   resetLocal(); freshAlerts();
   postHook = async (url) => {
-    if ([URL_LOCAL, URL_HF, URL_POLL, URL_HORDE].includes(url)) throw httpError(429, 'Request failed with status code 429');
+    if (url === URL_LOCAL) throw httpError(429, 'Request failed with status code 429');
     return undefined;
   };
   const out = await llm.generateResponse('oi', 'chan-429', SMALL_OPTS);
@@ -546,176 +442,6 @@ await test('rede fora do ar (sem status) em tudo: texto e alerta de sempre', asy
   await sleep(40);
   assert.match(out, OLD_QUOTA_TEXT);
   assert.equal(alertsSent.length, 1);
-});
-
-await test('Gemini com duas chaves: as duas por tamanho => tamanho; uma por cota e outra por tamanho => cota (alerta)', async () => {
-  resetLocal(); freshAlerts();
-  process.env.GEMINI_API_KEYS = 'chaveA1,chaveB1';
-  try {
-    postHook = async (url) => {
-      if ([URL_LOCAL, URL_HF, URL_GEMINI].includes(url)) throw httpError(413, 'Request failed with status code 413', { error: { message: 'Request too large' } });
-      return undefined;
-    };
-    let out = await llm.generateResponse(BIG, 'chan-gem1', SMALL_OPTS);
-    await sleep(40);
-    assert.ok(out.includes('erro ao processar seu pedido'), out);
-    assert.equal(alertsSent.length, 0);
-    assert.ok(hits(URL_GEMINI) >= 2, `as duas chaves foram tentadas (${hits(URL_GEMINI)} chamadas)`);
-
-    resetLocal(); freshAlerts();
-    process.env.GEMINI_API_KEYS = 'chaveA2,chaveB2';
-    postHook = async (url, body, cfg) => {
-      if (url === URL_GEMINI) {
-        if (String(cfg?.headers?.Authorization).includes('chaveA2')) throw httpError(429, 'Request failed with status code 429', { error: { message: 'quota' } });
-        throw httpError(413, 'Request failed with status code 413', { error: { message: 'Request too large' } });
-      }
-      if ([URL_LOCAL, URL_HF].includes(url)) throw httpError(413, 'Request failed with status code 413');
-      return undefined;
-    };
-    out = await llm.generateResponse(BIG, 'chan-gem2', SMALL_OPTS);
-    await sleep(40);
-    assert.match(out, OLD_QUOTA_TEXT, 'com cota esgotada no meio o problema não é só o tamanho');
-    assert.equal(alertsSent.length, 1);
-  } finally {
-    delete process.env.GEMINI_API_KEYS;
-  }
-});
-
-await test('Gemini aceita o pedido grande: nenhuma frase de tamanho, a resposta chega', async () => {
-  resetLocal(); freshAlerts();
-  process.env.GEMINI_API_KEYS = 'chaveA3';
-  try {
-    postHook = async (url) => {
-      if (url === URL_LOCAL) throw httpError(413, 'Request failed with status code 413');
-      if (url === URL_HF) throw httpError(413, 'Request failed with status code 413');
-      if (url === URL_GEMINI) return chatCompletion('Resposta do Gemini ao pedido grande.');
-      return undefined;
-    };
-    const out = await llm.generateResponse(BIG, 'chan-gem3', SMALL_OPTS);
-    assert.equal(out, 'Resposta do Gemini ao pedido grande.');
-    assert.equal(alertsSent.length, 0);
-  } finally {
-    delete process.env.GEMINI_API_KEYS;
-  }
-});
-
-// ═════════════════════════════════════════════════════════════════════════════════════════════════
-section('D. TG-10/C4: prazo total da cadeia nunca pula o primeiro provedor que não seja o local');
-// ═════════════════════════════════════════════════════════════════════════════════════════════════
-await test('C4: local lento que FALHA depois do prazo => o primeiro provedor de nuvem ainda responde, sem alerta', async () => {
-  resetLocal(); freshAlerts();
-  process.env.YUI_AI_DEADLINE_SECONDS = '0.1';
-  try {
-    postHook = async (url) => {
-      if (url === URL_LOCAL) { await sleep(350); throw httpError(500, 'Request failed with status code 500'); }
-      if (url === URL_HF) return chatCompletion('Resposta da nuvem.');
-      return undefined;
-    };
-    const t0 = Date.now();
-    const out = await llm.generateResponse('oi', 'chan-c4a', SMALL_OPTS);
-    await sleep(40);
-    assert.ok(Date.now() - t0 >= 300, 'o local realmente passou do prazo');
-    assert.equal(out, 'Resposta da nuvem.');
-    assert.equal(hits(URL_HF), 1);
-    assert.equal(alertsSent.length, 0);
-  } finally {
-    delete process.env.YUI_AI_DEADLINE_SECONDS;
-  }
-});
-
-await test('C4: passado o prazo, depois de UM provedor de nuvem que falha a cadeia para (texto e alerta de sempre, motivo "prazo")', async () => {
-  resetLocal(); freshAlerts();
-  process.env.YUI_AI_DEADLINE_SECONDS = '0.1';
-  try {
-    postHook = async (url) => {
-      if (url === URL_LOCAL) { await sleep(350); throw httpError(500, 'Request failed with status code 500'); }
-      if (url === URL_HF) throw httpError(500, 'Request failed with status code 500');
-      return chatCompletion('Não deveria ser chamado.');
-    };
-    const out = await llm.generateResponse('oi', 'chan-c4b', SMALL_OPTS);
-    await sleep(40);
-    assert.match(out, OLD_QUOTA_TEXT);
-    assert.equal(hits(URL_POLL), 0, 'o prazo cortou a cadeia antes do Pollinations');
-    assert.equal(hits(URL_HORDE), 0);
-    assert.equal(alertsSent.length, 1);
-    assert.ok(alertsSent[0].includes('prazo total esgotado'), alertsSent[0]);
-    assert.ok(logged(/Prazo total de 0s esgotado/) || logged(/Prazo total de \d+s esgotado/));
-  } finally {
-    delete process.env.YUI_AI_DEADLINE_SECONDS;
-  }
-});
-
-await test('C4: com o prazo padrão (240 s) a cadeia segue até o fim', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_LOCAL) { await sleep(150); throw httpError(500, 'Request failed with status code 500'); }
-    if (url === URL_HF) throw httpError(500, 'Request failed with status code 500');
-    if (url === URL_POLL) return { data: 'Resposta do Pollinations.' };
-    return undefined;
-  };
-  const out = await llm.generateResponse('oi', 'chan-c4c', SMALL_OPTS);
-  assert.equal(out, 'Resposta do Pollinations.');
-  assert.equal(hits(URL_POLL), 1);
-});
-
-await test('um provedor SEM chave/desativado não conta como "primeiro provedor tentado" (Gemini sem chave não consome a vaga)', async () => {
-  resetLocal(); freshAlerts();
-  process.env.YUI_AI_DEADLINE_SECONDS = '0.1';
-  try {
-    postHook = async (url) => {
-      if (url === URL_LOCAL) { await sleep(250); throw httpError(500, 'Request failed with status code 500'); }
-      if (url === URL_HF) return chatCompletion('HF respondeu.');
-      return undefined;
-    };
-    // gateway, groq, gemini e cloudflare estão sem configuração neste ambiente: o HF é o primeiro de fato tentado
-    assert.equal(await llm.generateResponse('oi', 'chan-c4d', SMALL_OPTS), 'HF respondeu.');
-  } finally {
-    delete process.env.YUI_AI_DEADLINE_SECONDS;
-  }
-});
-
-// ═════════════════════════════════════════════════════════════════════════════════════════════════
-section('E. TG-30/D8: Pollinations sem GET e fora de pedido grande');
-// ═════════════════════════════════════════════════════════════════════════════════════════════════
-await test('falha do POST da Pollinations NÃO tenta o GET com o prompt na URL', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_POLL) throw httpError(500, 'Request failed with status code 500');
-    return undefined;
-  };
-  const out = await llm.generateResponse('oi', 'chan-poll', SMALL_OPTS);
-  assert.match(out, OLD_QUOTA_TEXT);
-  assert.equal(hits(URL_POLL), 1);
-  assert.equal(getHits('pollinations'), 0, 'nenhum GET para text.pollinations.ai');
-});
-
-await test('texto do usuário + histórico acima de ~6000 caracteres pula Pollinations e Horde; o prompt de sistema NÃO conta', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if ([URL_POLL, URL_HORDE].includes(url)) return chatCompletion('anônimo');
-    throw httpError(500, 'Request failed with status code 500');
-  };
-  let out = await llm.generateResponse('x'.repeat(6500), 'chan-anon1', SMALL_OPTS);
-  assert.match(out, OLD_QUOTA_TEXT, 'sem o anônimo, as outras falhas viram o texto de sempre');
-  assert.equal(hits(URL_POLL) + hits(URL_HORDE), 0);
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_POLL) return { data: 'Pollinations respondeu.' };
-    throw httpError(500, 'Request failed with status code 500');
-  };
-  out = await llm.generateResponse('x'.repeat(5000), 'chan-anon2', SMALL_OPTS);
-  assert.equal(out, 'Pollinations respondeu.', 'o prompt de sistema (cerca de 14 mil caracteres) não conta para o limite');
-});
-
-await test('conversa sensível continua sem provedores anônimos (regra anterior preservada)', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_POLL) return { data: 'não pode' };
-    throw httpError(500, 'Request failed with status code 500');
-  };
-  const out = await llm.generateResponse('oi', 'chan-sens', { ...SMALL_OPTS, sensitive: true });
-  assert.match(out, OLD_QUOTA_TEXT);
-  assert.equal(hits(URL_POLL), 0);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1056,16 +782,12 @@ await test('fim de linha CRLF preservado (nenhum LF solto) e sem BOM', () => {
   assert.equal((raw.match(/(?<!\r)\n/g) || []).length, 0, 'LF solto no llmHandler.js');
   assert.ok(!raw.startsWith('﻿'));
 });
-await test('preservados: gancho de fala, contexto por horas, guarda de voz e a ordem local → gateway → resto', () => {
+await test('preservados: gancho de fala, contexto por horas e guarda de voz', () => {
   assert.ok(src.includes('// [TTS-HOOK]') && src.includes('speakVoiceReply({ guildId, userId, text: processedResponse'));
   assert.ok(src.includes('const voiceSpeak = isVoice && options.voiceSpeak !== false;'));
   assert.ok(src.includes('voiceToolBlocked(toolData.tool, options)'));
   assert.ok(src.includes('stopSpeechOfSwitchedOffGuild(guildId);'));
   assert.ok(src.includes('runWithContext(target, () => processQueueItem(item))'));
-  const local = src.indexOf('{ func: tryLocal, supportsSearch: true }');
-  const gateway = src.indexOf('{ func: tryGateway, supportsSearch: false }');
-  const hf = src.indexOf('{ func: tryHuggingFace, supportsSearch: false }');
-  assert.ok(local > 0 && gateway > local && hf > gateway);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1103,17 +825,6 @@ await test('F1 fila: resposta do modelo de uma palavra só (60 mil caracteres) �
   assert.ok(maxLag < 1500, `o laço de eventos parou ${maxLag} ms`);
 });
 
-await test('F1 fontes: nome de ferramenta limitado a 64 caracteres nas 3 regex que varriam o texto inteiro', () => {
-  // a única sobra sem limite é a do Gemini, ANCORADA no começo do texto (^): custo linear, não varre cada posição
-  // (a limpeza do texto da IA saiu do llmHandler para src/core/ai/limpezaResposta.js: as regex contam nos dois arquivos)
-  const srcRegex = `${src}\n${readSrc('src/core/ai/limpezaResposta.js').replace(/\r\n/g, '\n')}`;
-  assert.equal(srcRegex.split('(\\w+)\\(').length - 1, 1, 'sobrou o nome de ferramenta sem limite fora do ramo ancorado do Gemini');
-  assert.equal(srcRegex.split('(\\w{1,64})\\(').length - 1, 3, 'toolCodeGeneric, o replace de chamadas e a conversão da chamada escrita (writtenToolCallToJson)');
-  // O replace global de chamadas (F1) agora só varre até o ÚLTIMO ")" (mais a cerca que pode fechá-lo); a conversão da chamada escrita limita a entrada a TOOLCALL_SCAN_MAX.
-  assert.ok(srcRegex.includes("const lastParen = text.lastIndexOf(')');") && srcRegex.includes('if (lastParen !== -1) {'), 'o replace de chamadas só varre até o último ")"');
-  assert.ok(src.includes('!raw || raw.length > TOOLCALL_SCAN_MAX) return null'), 'a conversão da chamada escrita limita a entrada');
-});
-
 await test('drainErrorBody: lê o corpo de erro em stream (JSON vira objeto, texto fica texto), com limite e prazo; nunca lança nem pendura', async () => {
   const mk = (data) => ({ response: { status: 400, data } });
   let err = mk(Readable.from([Buffer.from(JSON.stringify({ error: { message: 'context length exceeded' } }))]));
@@ -1144,117 +855,6 @@ await test('drainErrorBody: lê o corpo de erro em stream (JSON vira objeto, tex
   assert.equal(await drainErrorBody(null), false);
   assert.equal(await drainErrorBody(undefined), false);
   assert.equal(await drainErrorBody({}), false);
-});
-
-await test('F2 LM Studio DESLIGADO (ECONNREFUSED) + nuvem recusando por tamanho => frase de tamanho, sem alerta (antes: cota falsa e alerta)', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_LOCAL) throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1234'), { code: 'ECONNREFUSED' });
-    if (url === URL_HF) throw httpError(413, 'Request failed with status code 413');
-    return undefined;
-  };
-  const out = await llm.generateResponse(BIG, 'chan-f2a', SMALL_OPTS);
-  await sleep(40);
-  assert.ok(out.includes('erro ao processar seu pedido'), out);
-  assert.ok(!OLD_QUOTA_TEXT.test(out));
-  assert.equal(alertsSent.length, 0, 'sem alerta falso ao dono');
-});
-
-await test('F2 LM Studio desligado + outro provedor com 500 (falha de verdade): cota e alerta de sempre; tudo fora do ar também', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_LOCAL) throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
-    if (url === URL_HF) throw httpError(500, 'Request failed with status code 500');
-    return undefined;
-  };
-  let out = await llm.generateResponse(BIG, 'chan-f2b', SMALL_OPTS);
-  await sleep(40);
-  assert.match(out, OLD_QUOTA_TEXT);
-  assert.equal(alertsSent.length, 1);
-  resetLocal(); freshAlerts();
-  postHook = async () => { throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }); };
-  out = await llm.generateResponse('oi', 'chan-f2b2', SMALL_OPTS);
-  await sleep(40);
-  assert.match(out, OLD_QUOTA_TEXT, 'ninguém respondeu: não há como dizer que foi tamanho');
-  assert.equal(alertsSent.length, 1);
-});
-
-await test('F2 LM Studio sem Ack no prazo (unreachable) também não conta como cota', async () => {
-  resetLocal(); freshAlerts();
-  const original = llm.getProviderSettings().local.timeout;
-  llm.updateProviderSetting('local', 'timeout', 50);
-  try {
-    postHook = async (url) => {
-      if (url === URL_LOCAL) { await sleep(400); return undefined; }
-      if (url === URL_HF) throw httpError(413, 'Request failed with status code 413');
-      return undefined;
-    };
-    const out = await llm.generateResponse(BIG, 'chan-f2ack', SMALL_OPTS);
-    await sleep(40);
-    assert.ok(out.includes('erro ao processar seu pedido'), out);
-    assert.equal(alertsSent.length, 0);
-  } finally {
-    llm.updateProviderSetting('local', 'timeout', original);
-  }
-});
-
-await test('F2 LM Studio: 400 com corpo em stream que fala de contexto estourado vira frase de tamanho MESMO com pedido pequeno', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_LOCAL) {
-      const body = Readable.from([Buffer.from(JSON.stringify({ error: { message: 'Trying to keep the first 4096 tokens when context overflows. The context length is too small.' } }))]);
-      throw httpError(400, 'Request failed with status code 400', body);
-    }
-    if (url === URL_HF) throw httpError(413, 'Request failed with status code 413');
-    return undefined;
-  };
-  // ~8000 caracteres (2300 tokens estimados, bem abaixo dos 12000 que valem como "grande" por si): passa dos 6000 dos provedores anônimos
-  // (que ficam de fora) e só o CORPO do 400 do LM Studio diz que foi o contexto.
-  const MEDIUM = 'palavra '.repeat(1000);
-  const out = await llm.generateResponse(MEDIUM, 'chan-f2lm', SMALL_OPTS);
-  await sleep(40);
-  assert.ok(out.includes('erro ao processar seu pedido'), out);
-  assert.equal(alertsSent.length, 0);
-  // um 400 de OUTRO assunto no mesmo stream continua sendo "outra falha"
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if (url === URL_LOCAL) throw httpError(400, 'Request failed with status code 400', Readable.from([Buffer.from('{"error":{"message":"model not loaded"}}')]));
-    if (url === URL_HF) throw httpError(413, 'Request failed with status code 413');
-    return undefined;
-  };
-  const out2 = await llm.generateResponse(MEDIUM, 'chan-f2lm2', SMALL_OPTS);
-  await sleep(40);
-  assert.match(out2, OLD_QUOTA_TEXT);
-  assert.equal(alertsSent.length, 1);
-});
-
-await test('F2 chaves Gemini TODAS em cooldown não foram tentadas: não viram "outra falha" (nenhuma chamada ao Gemini; frase de tamanho)', async () => {
-  resetLocal(); freshAlerts();
-  process.env.GEMINI_API_KEYS = 'chaveCD1';
-  try {
-    // 1) a chave leva 429 (nos dois modelos, se houver fallback) e entra em cooldown de 2 minutos
-    postHook = async (url) => {
-      if (url === URL_GEMINI) throw httpError(429, 'Request failed with status code 429', { error: { message: 'quota' } });
-      if ([URL_LOCAL, URL_HF].includes(url)) throw httpError(500, 'Request failed with status code 500');
-      return undefined;
-    };
-    const first = await llm.generateResponse('oi', 'chan-f2cd1', SMALL_OPTS);
-    assert.match(first, OLD_QUOTA_TEXT);
-    // 2) em cooldown: o Gemini nem é chamado, e quem respondeu recusou por tamanho
-    resetLocal(); freshAlerts();
-    postHook = async (url) => {
-      if (url === URL_GEMINI) return chatCompletion('NÃO deveria ser chamado.');
-      if ([URL_LOCAL, URL_HF].includes(url)) throw httpError(413, 'Request failed with status code 413');
-      return undefined;
-    };
-    const out = await llm.generateResponse(BIG, 'chan-f2cd2', SMALL_OPTS);
-    await sleep(40);
-    assert.equal(hits(URL_GEMINI), 0, 'a chave em cooldown não foi tentada');
-    assert.ok(out.includes('erro ao processar seu pedido'), out);
-    assert.equal(alertsSent.length, 0);
-  } finally {
-    delete process.env.GEMINI_API_KEYS;
-  }
 });
 
 await test('F6 resposta em JSON com objeto, lista ou número no lugar do texto vira texto (antes: "text.replace is not a function" e "tive um erro")', async () => {
@@ -1443,26 +1043,17 @@ await test('M2 promptForDiskHistory: troca o trecho do anexo; trecho não achado
   assert.equal(safety.promptForDiskHistory(undefined, { attachmentBlock: 'x' }), '[prompt com anexo de texto omitido]');
 });
 
-await test('B3 pedido com texto de anexo NÃO vai para Pollinations nem Horde, mesmo pequeno; sem anexo vai (controle)', async () => {
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if ([URL_LOCAL, URL_HF].includes(url)) throw httpError(500, 'Request failed with status code 500');
-    if (url === URL_POLL) return { data: 'Resposta do Pollinations.' };
-    return undefined;
-  };
-  const withFile = await llm.generateResponse('oi com anexo', 'chan-b3a', { ...SMALL_OPTS, attachmentBlock: 'Conteúdo de x.log:\nchave=SEGREDO' });
-  await sleep(40);
-  assert.equal(hits(URL_POLL) + hits(URL_HORDE), 0, 'o texto do arquivo não sai para provedor anônimo');
-  assert.match(withFile, OLD_QUOTA_TEXT);
-  assert.ok(logged(/Pedido com anexo de texto: \d+ provedor\(es\) anônimo\(s\) fora da cadeia/));
-  resetLocal(); freshAlerts();
-  postHook = async (url) => {
-    if ([URL_LOCAL, URL_HF].includes(url)) throw httpError(500, 'Request failed with status code 500');
-    if (url === URL_POLL) return { data: 'Resposta do Pollinations.' };
-    return undefined;
-  };
-  assert.equal(await llm.generateResponse('oi sem anexo', 'chan-b3b', SMALL_OPTS), 'Resposta do Pollinations.');
-  assert.equal(hits(URL_POLL), 1);
+await test('B3 pedido com texto de anexo ou memória: o backend "gateway" recebe sensitive=true (nunca provedor anônimo); sem anexo, não', async () => {
+  const vistos = [];
+  aiManager.registerBackend({ name: 'gateway', local: false, async chat(args) { vistos.push(args); return 'ok'; } });
+  try {
+    await llm.generateResponse('oi com anexo', 'chan-b3a', { ...SMALL_OPTS, attachmentBlock: 'Conteúdo de x.log:\nchave=SEGREDO' });
+    assert.equal(vistos.at(-1).sensitive, true);
+    await llm.generateResponse('oi com memória', 'chan-b3m', { ...SMALL_OPTS, memoryBlock: '\n[MEMÓRIA] gosta de café' });
+    assert.equal(vistos.at(-1).sensitive, true);
+    await llm.generateResponse('oi sem anexo', 'chan-b3b', SMALL_OPTS);
+    assert.ok(!vistos.at(-1).sensitive);
+  } finally { instalarGatewayFalsoViaAxios({ axios, url: URL_LOCAL, manager: aiManager }); }
 });
 
 await test('requisitos nas fontes (rodada final): ferramentas desligadas com anexo, gravação por promptForDiskHistory, defer reconferido e chatter sem aviso', () => {
@@ -1470,9 +1061,8 @@ await test('requisitos nas fontes (rodada final): ferramentas desligadas com ane
   assert.ok(src.includes('promptForDiskHistory(promptToSave, { attachmentBlock: options.attachmentBlock })'));
   assert.ok(src.includes('const again = queueRefusalFor(userId, options);'));
   assert.ok(src.includes('if (options?.chatter === true) return;'));
-  assert.ok(src.includes('providersAllowed(allProviders, { sensitive, noAnonymous })'));
-  assert.equal((src.match(/otherFails\+\+; \/\/ cooldown vem de cota/g) || []).length, 0, 'chave em cooldown não conta como falha');
-  assert.ok(src.includes('await drainErrorBody(error);'));
+  // o texto de anexo ou a memória no prompt nunca vai a provedor anônimo: a chamada ao Gateway sai como sensível
+  assert.ok(src.includes('const gatewaySensitive = sensitive || noAnonymous;'));
 });
 
 // ── Resultado ───────────────────────────────────────────────────────────────────────────────────

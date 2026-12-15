@@ -4,13 +4,13 @@ Um servidor de IA **compatível com a API OpenAI**, no estilo do OmniRoute, que 
 
 Ele tem **dois usos**, com o mesmo roteador:
 
-1. **Dentro da Yui** (sempre que houver provedor configurado): a cadeia de IA chama o gateway **logo depois do LM Studio**, sem HTTP e sem chave.
+1. **Dentro da Yui** (sempre que houver provedor configurado): o AI Manager e o rádio chamam o gateway direto, sem HTTP e sem chave. É o **caminho único** de IA de texto da Yui.
 2. **Como servidor HTTP** (`YUI_GATEWAY_ENABLED=true`): qualquer app (o seu `omniroute_client.py`, scripts, ferramentas de IA) usa `http://127.0.0.1:20130/v1` como se fosse a OpenAI.
 
 ```
-Pergunta → LM Studio (local) ─falhou→ YUI GATEWAY ─falhou→ HF → Groq → Gemini → ... (cadeia antiga)
-                                        │
-                     Groq → Gemini → Hugging Face → OpenRouter → Cloudflare → Together → Pollinations
+Pergunta → YUI GATEWAY
+                │
+                Groq → Gemini → Hugging Face → OpenRouter → Cloudflare → Together → Pollinations
                      (por prioridade; cada um com failover, rodízio de chaves e descanso)
 ```
 
@@ -39,7 +39,6 @@ YUI_GATEWAY_DISABLE=pollinations,together        # desliga provedores
 YUI_GATEWAY_PRIORITY=gemini,groq                 # ordem de preferência (os demais vêm depois)
 YUI_GATEWAY_COMBOS={"rapido":["groq/openai/gpt-oss-20b","gemini/gemini-flash-lite-latest"]}
 YUI_GATEWAY_CUSTOM=[{"id":"meu","baseUrl":"https://x.com/v1","apiKeyEnv":"MEU_KEY","models":["m1"],"priority":15}]
-YUI_GATEWAY_IN_CHAIN=true                        # false tira o gateway da cadeia da Yui
 ```
 
 Em `YUI_GATEWAY_CUSTOM` a chave **nunca** vai no JSON: só o nome da variável (`apiKeyEnv`) que a contém.
@@ -131,5 +130,5 @@ Os testes usam provedores falsos (inclusive um servidor HTTP de verdade) e **nã
 
 - As estatísticas ficam em memória e zeram ao reiniciar a Yui.
 - Não há controle de custo/cota por provedor, só reação a erros (429/402).
-- O AI Horde não está incluído (protocolo próprio) e continua apenas na cadeia antiga.
-- Chamadas de ferramentas (`tools`) são repassadas ao provedor, mas a Yui continua usando o formato em texto da cadeia atual.
+- O AI Horde (texto) foi aposentado junto com a cadeia antiga. A geração de imagens (`HORDE_IMAGE_API_KEY`) não mudou.
+- Chamadas de ferramentas (`tools`) são repassadas ao provedor, mas a Yui continua usando o formato em texto.

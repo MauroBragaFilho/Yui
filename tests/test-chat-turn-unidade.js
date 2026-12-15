@@ -78,6 +78,10 @@ const say = (s) => realConsole.log(s);
 console.log = console.warn = console.error = () => {};
 
 const llm = await imp('src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await imp('src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 const radio = await imp('src/music/radioDatabase.js');
 const persona = await imp('src/core/persona.js');
 const perms = await imp('src/core/permissions.js');
@@ -169,12 +173,13 @@ try {
   for (const c of cases) {
     await test(`mesmo prompt: ${c.name}`, async () => {
       captured = [];
-      await llm.generateResponse(...c.bot);
+      // O texto do bot nunca oferece ferramentas (Gateway único, fase 2): a paridade vale para persona, memória, voz e ambiente, com o cérebro também sem ferramentas.
+      await llm.generateResponse(c.bot[0], c.bot[1], { ...c.bot[2], disableTools: true });
       assert.equal(captured.length, 1, 'o processo único chamou o provedor');
       const ai = captureAi('ok');
       const brain = conversa.createChatBrain({ ai, logger: quiet, persona: () => c.personaText ?? '', memoryBlock: () => c.mem ?? '', context: { enabled: () => false } });
       const ch = llm.channelFactsForCerebro({ guildId: c.guild, channelId: c.chKey ?? c.channel, userId: c.user });
-      await brain.turn(turnParams({ user: c.user, guild: c.guild, channel: c.channel, text: 'oi', options: { main: false, ...c.options }, call: c.call ?? {}, ch }), META);
+      await brain.turn(turnParams({ user: c.user, guild: c.guild, channel: c.channel, text: 'oi', options: { main: false, ...c.options, noTools: true }, call: c.call ?? {}, ch }), META);
       assert.equal(ai.calls.length, 1);
       assert.equal(ai.calls[0].system, captured[0].system, 'o texto do prompt de sistema diverge');
     });

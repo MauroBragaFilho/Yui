@@ -1,7 +1,7 @@
-// Gateway único, fase 1: em modo separado (YUI_CEREBRO_EXTERNO=true) o bot NUNCA entra na cadeia antiga de provedores. O texto (GTA semanal, /sauce, a síntese da
-// pesquisa) vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo, com as ferramentas MCP do rádio como ferramentas nativas.
+// Gateway único, fases 1 e 2: o bot NUNCA usa a cadeia antiga de provedores (ela foi apagada), em QUALQUER modo (processo único ou separado). O texto (GTA semanal,
+// /sauce, a síntese da pesquisa) vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo, com as ferramentas MCP do rádio como ferramentas nativas.
 // Roda SEM rede, SEM Discord e SEM os bancos reais: axios, fetch, DNS e sockets viram dublês; o Gateway de verdade fala com um fetch falso (uma chave de mentira).
-// Qualquer chamada a um provedor da cadeia antiga (axios) derruba o teste. Execução: npm run test:gatewayunicobot
+// Qualquer chamada de axios a um provedor derruba o teste. Execução: npm run test:gatewayunicobot
 import assert from 'assert';
 import fs from 'fs';
 import os from 'os';
@@ -16,22 +16,19 @@ Object.assign(process.env, {
   YUI_OWNER_ID: '111',
   YUI_MEMORY_ENABLED: 'true',
   YUI_ALERTS: 'false',
-  YUI_GATEWAY_IN_CHAIN: 'true',
   GROQ_API_KEY: 'gsk_chave_de_mentira_0001',
   LOG_LEVEL: 'error',
 });
 for (const k of ['GEMINI_API_KEY', 'GEMINI_API_KEYS', 'GROQ_API_KEYS', 'HF_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'OPENROUTER_API_KEY',
-  'LM_STUDIO_API_KEY', 'AI_API_KEY', 'AI_BASE_URL', 'AI_BACKEND', 'AI_MODEL', 'LOCAL_LLM_URL', 'YUI_REPLY_MAX_TOKENS', 'YUI_AI_DEADLINE_SECONDS', 'YUI_GATEWAY_DISABLE',
+  'LM_STUDIO_API_KEY', 'AI_API_KEY', 'AI_BASE_URL', 'AI_BACKEND', 'AI_MODEL', 'LOCAL_LLM_URL', 'YUI_REPLY_MAX_TOKENS', 'YUI_GATEWAY_DISABLE',
   'YUI_IA_LOCAL_PRIVADA', 'YUI_CEREBRO_EXTERNO']) delete process.env[k];
 process.chdir(tmp);
 
 // Nada sai da máquina; e toda chamada de axios (a cadeia antiga) é registrada.
 const { default: axios } = await import('axios');
 const axiosCalls = [];
-let legacyAnswer = null; // cenário e: quem responde na cadeia antiga
-axios.post = async (url, body) => {
+axios.post = async (url) => {
   axiosCalls.push(String(url));
-  if (legacyAnswer && String(url) === legacyAnswer.url) return legacyAnswer.reply;
   throw new Error('offline (teste)');
 };
 axios.get = async (url) => { axiosCalls.push(String(url)); throw new Error('offline (teste)'); };
@@ -68,10 +65,10 @@ const { LIMITS_REACHED_TEXT } = await import('../src/core/ai/promptConversa.js')
 console.log = console.warn = console.error = () => {};
 const logLines = [];
 for (const level of ['info', 'warn', 'error']) logger[level] = (...args) => { logLines.push(`${level}: ${args.map(String).join(' ')}`); };
-const warned = () => logLines.some((l) => /cadeia antiga alcançada em modo separado/.test(l));
+const warned = () => logLines.some((l) => /cadeia antiga/.test(l));
 
 const ok = (message) => ({ status: 200, json: { id: 'x', object: 'chat.completion', model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: null, ...message }, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
-const reset = () => { gwBodies.length = 0; axiosCalls.length = 0; logLines.length = 0; legacyAnswer = null; resetGateway(); };
+const reset = () => { gwBodies.length = 0; axiosCalls.length = 0; logLines.length = 0; resetGateway(); };
 const RADIO_TOOLS = [{ type: 'function', function: { name: 'radio_play_music', description: 'toca', parameters: { type: 'object', properties: { query: { type: 'string' } } } } },
   { type: 'function', function: { name: 'radio_unknown_command', description: 'outro', parameters: { type: 'object', properties: {} } } }];
 const RADIO_OPTS = { radioMode: true, radioMCPTools: RADIO_TOOLS, guildId: 'g-radio' };
@@ -157,18 +154,60 @@ await test('d2) pesquisa com o cérebro fora: a síntese falha limpa pelo Gatewa
   assert.equal(gwBodies.length, before);
 });
 
-say('\nProcesso único (sem YUI_CEREBRO_EXTERNO)');
+say('\nProcesso único (sem YUI_CEREBRO_EXTERNO): o mesmo caminho');
 delete process.env.YUI_CEREBRO_EXTERNO;
 
-await test('e) a cadeia antiga continua em uso: um provedor (HF) responde e o aviso não sai', async () => {
+await test('e) o processo único também fala com o Gateway (texto e rádio); nenhuma chamada de axios', async () => {
   reset();
-  process.env.YUI_GATEWAY_IN_CHAIN = 'false';
-  legacyAnswer = { url: config.hfApiUrl, reply: { data: { choices: [{ message: { content: 'Resposta da cadeia antiga.' }, finish_reason: 'stop' }] } } };
+  gwReply = () => ok({ content: 'Resposta do Gateway no processo único.' });
   const out = await llm.generateResponse('Traduza: hello', null, { allowSearch: false, disableTools: true });
-  assert.match(out, /Resposta da cadeia antiga\./);
-  assert.ok(axiosCalls.includes(config.hfApiUrl));
-  assert.equal(gwBodies.length, 0, 'o Gateway em processo não foi usado');
+  assert.equal(out, 'Resposta do Gateway no processo único.');
+  assert.equal(gwBodies.length, 1, 'o Gateway em processo foi usado');
+  assert.equal(axiosCalls.length, 0, `axios chamado: ${axiosCalls}`);
+  gwReply = () => ok({ tool_calls: [{ id: 'c1', type: 'function', function: { name: 'radio_play_music', arguments: '{"query":"jazz"}' } }] });
+  assert.equal(JSON.parse(await llm.generateResponse('toca jazz', null, RADIO_OPTS)).tool, 'radio_play_music');
   assert.ok(!warned());
+});
+
+await test('f) o AI Manager: o padrão é o "gateway"; AI_BACKEND=legacy-chain avisa e usa o "gateway"; o backend legacy-chain não existe', async () => {
+  const ai = await import('../src/core/ai/manager.js');
+  ai.initAiManager();
+  assert.equal(ai.listBackends().find((b) => b.active)?.name, 'gateway');
+  assert.ok(!ai.listBackends().some((b) => b.name === 'legacy-chain'));
+  process.env.AI_BACKEND = 'legacy-chain';
+  logLines.length = 0;
+  ai.initAiManager();
+  assert.equal(ai.listBackends().find((b) => b.active)?.name, 'gateway');
+  assert.ok(logLines.some((l) => /legacy-chain.*aposentada/.test(l)), 'o aviso saiu');
+  delete process.env.AI_BACKEND;
+  ai.initAiManager();
+});
+
+await test('h) generateResponse em QUALQUER modo vai ao backend "gateway" do Manager e repassa a sensibilidade (conversa privada)', async () => {
+  const ai = await import('../src/core/ai/manager.js');
+  const vistos = [];
+  ai.registerBackend({ name: 'gateway', local: false, async chat(args) { vistos.push(args); return 'resposta do gateway falso'; } });
+  try {
+    for (const separado of [false, true]) {
+      if (separado) process.env.YUI_CEREBRO_EXTERNO = 'true'; else delete process.env.YUI_CEREBRO_EXTERNO;
+      vistos.length = 0;
+      assert.equal(await llm.generateResponse('oi', null, { allowSearch: false, disableTools: true, noHistory: true, sensitive: true }), 'resposta do gateway falso');
+      assert.equal(vistos.length, 1);
+      assert.equal(vistos[0].sensitive, true, 'sensível chega ao backend');
+      vistos.length = 0;
+      await llm.generateResponse('oi', null, { allowSearch: false, disableTools: true, noHistory: true });
+      assert.ok(!vistos[0].sensitive, 'chamada pública não é sensível');
+    }
+  } finally { delete process.env.YUI_CEREBRO_EXTERNO; ai.initAiManager(); }
+});
+
+await test('g) não sobrou nenhuma função da cadeia antiga no llmHandler nem a chave YUI_GATEWAY_IN_CHAIN no código', async () => {
+  const src = fs.readFileSync(new URL('../src/handlers/llmHandler.js', import.meta.url), 'utf8');
+  for (const nome of ['tryLocal', 'tryGemini', 'tryGroq', 'tryHuggingFace', 'tryCloudflare', 'tryPollinations', 'tryKoboldHorde', 'tryGateway', 'avisarCadeiaAntigaEmModoSeparado']) {
+    assert.ok(!new RegExp(`\\b${nome}\\b`).test(src), `${nome} ainda existe`);
+  }
+  const gw = fs.readFileSync(new URL('../src/gateway/index.js', import.meta.url), 'utf8');
+  assert.ok(!/YUI_GATEWAY_IN_CHAIN/.test(gw));
 });
 
 say(`\n${passed} passaram, ${failures.length} falharam`);

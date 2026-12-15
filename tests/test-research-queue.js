@@ -26,7 +26,6 @@ Object.assign(process.env, {
   YUI_PRIVATE_CHANNEL_IDS: 'priv1',
   YUI_MEMORY_ENABLED: 'true',
   YUI_ALERTS: 'false',
-  YUI_GATEWAY_IN_CHAIN: 'false',
   YUI_SEARCH_BUDGET_FILE: path.join(tmp, 'search-budget.json'),
   YUI_SEARCH_PROVIDERS: 'searxng',
   SEARXNG_URL: 'http://searx.invalid/',
@@ -160,6 +159,11 @@ const URL_GROQ = config.groqApiUrl;
 const URL_GEMINI = config.geminiUrl;
 const URL_LOCAL = config.localLlmUrl;
 const URL_HORDE = config.hordeUrl;
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso, tentando local, Groq e Gemini em ordem
+// (o "modelo" de cada teste responde numa dessas URLs; as demais falham como "offline").
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [URL_LOCAL, URL_GROQ, URL_GEMINI], manager: aiManager });
 const isPollinations = (c) => /pollinations/i.test(c.url);
 const isHorde = (c) => c.url === URL_HORDE;
 const lastUserOf = (body) => String(body?.messages?.at(-1)?.content ?? '');
@@ -390,12 +394,6 @@ await test('Q07 pré-rota LIGADA: "pesquise o preço do ps5 hoje" => 0 chamadas 
   assert.match(queryOf(0), /ps5/i);
   assert.ok(progressLines(it).length <= 3);
 }));
-await test('Q08 pré-rota DESLIGADA (padrão): o modelo é consultado e decide (aqui responde direto, com ferramentas nativas): nenhuma busca', async () => {
-  const { it, modelCalls } = await ask({ which: 'gemini', text: 'pesquise o preço do ps5 hoje', script: () => ({ tool: 'generate_reply', args: { content: 'O PS5 anda perto de R$ 3.800, mas confere na loja.' } }) });
-  assert.match(finalText(it), /perto de R\$ 3\.800/);
-  assert.equal(modelCalls.length, 1, 'o modelo foi consultado');
-  assert.equal(searches(), 0);
-});
 await test('provedor SEM ferramentas (Groq) + pedido explícito + resposta "de cabeça": o código pesquisa mesmo com a pré-rota desligada (nunca o chute)', async () => {
   const { it, modelCalls } = await ask({ text: 'pesquise o preço do ps5 hoje', script: (n, body) => (isSynthBody(body) ? SYNTH_ANSWER : 'O PS5 custa uns R$ 3.800.') });
   assert.ok(isResearchAnswer(finalText(it)), finalText(it));
@@ -574,13 +572,6 @@ await test('Q44 teto GLOBAL por hora (YUI_SEARCH_GLOBAL_PER_HOUR): esgotado, a p
     getDefaultBudget().reset();
   }
 });
-await test('o allowSearch:true do messageCreate NÃO liga o otimizador antigo na fila: sem pré-rota nem promessa a conversa não pesquisa (a pré-busca é por código, na Porta A)', async () => {
-  const { it, modelCalls } = await ask({ which: 'gemini', text: 'procura pra mim o patch notes do Hytale', script: () => ({ tool: 'generate_reply', args: { content: 'Não tenho o patch notes aqui.' } }) });
-  assert.match(finalText(it), /Não tenho o patch notes/);
-  assert.equal(modelCalls.length, 1, 'nenhuma chamada extra ao otimizador de busca');
-  assert.equal(searches(), 0);
-});
-
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 section('E. Pesquisa em conversa PRIVADA (YUI_PRIVATE_SEARCH): off | owner | all, com as proteções obrigatórias');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -867,12 +858,6 @@ await test('Q25 (F4) a chamada escrita como TEXTO (print(default_api.search_web(
     assert.ok(!/Limites de Processamento|nenhuma das IAs que eu uso/.test(out));
   }
 });
-await test('Gemini escrevendo OUTRA ferramenta como texto (download) continua sendo formato inválido: o provedor falha e nada é executado (só a pesquisa escrita é aproveitada)', async () => {
-  const { it } = await ask({ which: 'gemini', text: 'baixa isso pra mim', script: () => 'print(default_api.download_audio(url="https://exemplo.test/musica"))', until: (x) => /Limites de Processamento|nenhuma das IAs que eu uso/.test(finalText(x)) });
-  assert.match(finalText(it), /Limites de Processamento|nenhuma das IAs que eu uso/);
-  assert.ok(!embedTitles(it).length, `nenhuma ferramenta executou: ${JSON.stringify(embedTitles(it))}`);
-  assert.equal(searches(), 0);
-});
 await test('uma resposta normal que EXPLICA código ("Exemplo: print(soma(1,2))") NÃO vira uma ferramenta inventada: é entregue como texto', async () => {
   const text = 'Exemplo: print(soma(1,2)) mostra 3 na tela.';
   const { it } = await ask({ text: 'como somo dois numeros em python?', script: () => text });
@@ -928,39 +913,6 @@ await test('Q45 chave mestra YUI_RESEARCH_ENABLED=false: o ramo ANTIGO de search
   assert.equal(searches(), 0, 'sem a Porta C a promessa não vira pesquisa');
   assert.match(finalText(promise.it), /Desculpe, tive um erro ao fechar essa resposta/, 'a Porta D (guarda final) segue valendo');
 }));
-await test('Q46 zumbi: o prazo da pesquisa CANCELA a geração do provedor local (requisição cortada, stream destruído); a cadeia para e o dono NÃO recebe o alerta falso "ai-down"', async () => {
-  const { PassThrough } = await import('node:stream');
-  const alertsMod = await import('../src/core/alerts.js');
-  const sent = [];
-  alertsMod.configureAlerts({ notify: async (id, text) => { sent.push(String(text)); }, ownerId: '111', env: { YUI_ALERTS: 'true' } });
-  const hang = new PassThrough(); // o LM Studio "pensando para sempre": o stream nunca termina
-  calls.length = 0;
-  postHook = async (url) => (url === URL_LOCAL ? { data: hang } : undefined);
-  const t0 = Date.now();
-  const out = await llm.generateResponse('oi', 'c-zumbi', { allowSearch: false, disableTools: true, deadlineAt: Date.now() + 500 });
-  const ms = Date.now() - t0;
-  await sleep(50);
-  assert.ok(ms < 3000, `a cadeia levou ${ms} ms`);
-  assert.equal(hang.destroyed, true, 'o stream do provedor local foi destruído pelo prazo');
-  assert.match(out, /Limites de Processamento|nenhuma das IAs que eu uso/);
-  assert.equal(sent.length, 0, 'prazo da pesquisa não é queda dos provedores: sem alerta ao dono');
-  postHook = null;
-});
-await test('Horde: o GET do status tem timeout de 15 s (antes não tinha nenhum e um servidor pendurado segurava a fila inteira)', async () => {
-  calls.length = 0; getCalls.length = 0;
-  postHook = async (url) => (url === URL_HORDE ? { data: { id: 'job-1' } } : undefined);
-  getHook = async (url) => (url.includes('/generate/text/status/') ? { data: { done: true, generations: [{ text: 'Resposta do Horde.' }] } } : undefined);
-  try {
-    const out = await llm.generateResponse('oi', 'c-horde', { allowSearch: false, disableTools: true });
-    assert.ok(out.includes('Resposta do Horde.'), out);
-    const status = getCalls.filter((c) => c.url.includes('/generate/text/status/'));
-    assert.ok(status.length >= 1);
-    assert.equal(status[0].config.timeout, 15000);
-  } finally {
-    postHook = null; getHook = null;
-  }
-});
-
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 section('H. Histórico e contexto por horas: a promessa e o texto da web não entram');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1196,18 +1148,6 @@ await test('F1 na fila: uma saída de 60 mil caracteres só de ")a(" e outra de 
 section('L. Fontes: textos de prompt, V-1 (sem "Plataforma") e o código antigo preservado');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 const llmSrc = readSrc('src/handlers/llmHandler.js');
-await test('o prompt de sistema: a regra "toda resposta é FINAL" cita search_web só quando a ferramenta existe (voz, /yui e a síntese não a oferecem)', async () => {
-  const sys = async (options, guildId = 'g1') => { const bodies = []; await ask({ text: 'oi yui', guildId, options, script: (n, body) => { bodies.push(body); return 'oi!'; } }); return systemOf(bodies[0]); };
-  const withTools = await sys({});
-  assert.ok(/search_web existe, chame-a/.test(withTools), 'com a ferramenta: a regra completa');
-  const noTools = await sys({ disableTools: true });
-  assert.ok(noTools.includes('Toda resposta tem de ser FINAL') && !/search_web|download_audio|search_and_download_music/.test(noTools), 'sem ferramentas: a regra não cita nenhuma');
-  llm.setServerToolEnabled('g-off2', 'search_web', false);
-  try {
-    const off = await sys({}, 'g-off2');
-    assert.ok(off.includes('Toda resposta tem de ser FINAL') && !/search_web existe/.test(off) && !off.includes('**search_web**'));
-  } finally { llm.setServerToolEnabled('g-off2', 'search_web', true); }
-});
 await test('V-1: o cartão que acompanha o MP3 de "qual música eu tô ouvindo" / get_current_music NÃO traz o campo "Plataforma" (a origem não aparece na entrega)', () => {
   const blocks = [...llmSrc.matchAll(/const finalEmbed = EmbedBuilder\.from\(infoEmbed\)\.spliceFields\(0, 25\);([\s\S]*?)(?=const deliveredText)/g)];
   assert.equal(blocks.length, 2, 'a ferramenta e o atalho determinístico têm o mesmo cartão final');
@@ -1240,38 +1180,6 @@ const yuiCall = async (text, over = {}, hook) => {
     return { out: await llm.generateResponse(`Pergunta do usuário: ${text}`, over.channelId ?? 'chan-yui', { allowSearch: true, searchPrompt: text, disableTools: true, sensitive: false, ...over }), seen };
   } finally { postHook = null; }
 };
-await test('Q26 /yui com o LM Studio fora e o Groq respondendo: a busca feita vale para o Groq (antes a cota era gasta e o contexto, perdido); só UMA busca', async () => {
-  resetCooldowns();
-  const { out, seen } = await yuiCall('pesquise sobre o lançamento do Hytale', { userId: 'u-yui1' });
-  assert.equal(out, 'Resposta do Groq.\n-# 🔎 Search', 'a resposta leva o rodapé da lupa (mantém a troca fora do contexto por horas)');
-  assert.equal(searches(), 1);
-  assert.ok(seen.length >= 1 && lastUserOf(seen[0]).includes('[CONTEXTO OBTIDO NA WEB]'), 'o Groq não recebeu o contexto da web');
-  assert.ok(lastUserOf(seen[0]).includes('[DADOS EXTERNOS NÃO CONFIÁVEIS'), 'e ele vem cercado como dado não confiável');
-  assert.equal(seen[0].tools, undefined, 'com o contexto da web as ferramentas ficam desligadas');
-});
-await test('Q27 /yui: a busca tentada e que NÃO deu certo (sem resultado, limite do usuário) é AVISADA ao modelo, que não promete pesquisar (D1, D2)', async () => {
-  resetCooldowns();
-  searchMode = 'empty';
-  // sem resultado
-  calls.length = 0; fetchLog.length = 0;
-  const seen = [];
-  postHook = async (url, body) => { if (url !== URL_GROQ) return undefined; seen.push(body); return okReply('Não achei nada, mas sigo com o que sei.'); };
-  searchMode = 'empty';
-  await llm.generateResponse('Pergunta do usuário: pesquise sobre o lançamento do Hytale', 'chan-yui3', { allowSearch: true, searchPrompt: 'pesquise sobre o lançamento do Hytale', disableTools: true, userId: 'u-yui3', sensitive: false });
-  assert.ok(seen.length >= 1 && /AVISO DO SISTEMA: a pesquisa na web foi tentada agora e NÃO deu certo \(não achou nada\)/.test(lastUserOf(seen[0])), lastUserOf(seen[0]).slice(-300));
-  assert.match(lastUserOf(seen[0]), /Não diga que vai pesquisar/);
-  // limite do usuário
-  searchMode = 'hit';
-  const budget = getDefaultBudget();
-  for (let i = 0; i < 5; i++) budget.takeUser('u-yui4');
-  seen.length = 0; fetchLog.length = 0;
-  await llm.generateResponse('Pergunta do usuário: pesquise sobre o lançamento do Hytale', 'chan-yui4', { allowSearch: true, searchPrompt: 'pesquise sobre o lançamento do Hytale', disableTools: true, userId: 'u-yui4', sensitive: false });
-  assert.equal(searches(), 0, 'o limite barrou antes do buscador');
-  assert.ok(/limite de pesquisas por hora deste usuário/.test(lastUserOf(seen[0])), lastUserOf(seen[0]).slice(-300));
-  postHook = null;
-  getDefaultBudget().reset();
-  resetCooldowns();
-});
 await test('/yui em conversa sensível não pesquisa pela busca automática (sem consulta, sem aviso de falha: só a conversa)', async () => {
   const { out, seen } = await yuiCall('pesquise sobre o lançamento do Hytale', { userId: OWNER, sensitive: true, channelId: 'priv-yui' });
   assert.equal(out, 'Resposta do Groq.');

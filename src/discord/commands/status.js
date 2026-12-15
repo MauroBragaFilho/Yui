@@ -15,7 +15,6 @@ const PROVIDER_NAMES = {
   cloudflare: '☁️ Cloudflare',
   pollinations: '🎨 Pollinations',
   hf: '🤗 HuggingFace',
-  horde: '🌐 AI Horde',
 };
 
 function getRadioActiveSessions() {

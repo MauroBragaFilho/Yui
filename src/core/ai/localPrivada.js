@@ -8,8 +8,8 @@
 // import). Este módulo é independente do perfil `privado` do OmniRoute (core/ai/rotaPerfil.js) e do perfil `local` reservado (core/ai/perfis.js): não os liga nem os desliga.
 //
 // Desenho:
-//  - UM ponto de encaixe por modo de execução, sempre ANTES da cadeia: o llmHandler (processo único: um provedor "local-privada" à frente da lista, só em chamada
-//    sensitive) e o AI Manager (app e cérebro separado: antes do perfil e do backend). O backend "legacy-chain" já passa pelo llmHandler, então o Manager não repete;
+//  - UM ponto de encaixe, sempre ANTES do backend: o AI Manager (app, cérebro e as chamadas do bot pelo Gateway: antes do perfil e do backend). A cadeia antiga do
+//    llmHandler, que tinha um encaixe próprio, foi aposentada;
 //  - a decisão de "privada" vem de quem monta a chamada a partir dos FATOS (o cérebro: memoryScope pessoal, texto de anexo), nunca de uma afirmação do bot;
 //  - o endereço é validado na leitura da chave: só http(s) para IP privado, loopback, CGNAT do Tailscale, nome `.ts.net` ou `.local`, sem usuário, senha, parâmetros nem
 //    redirecionamento. O conteúdo privado NUNCA vai a outro endereço;

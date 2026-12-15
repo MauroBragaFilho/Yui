@@ -30,7 +30,6 @@ Object.assign(process.env, {
   YUI_PRIVATE_CHANNEL_IDS: 'priv1',
   YUI_MEMORY_ENABLED: 'true',
   YUI_ALERTS: 'false',
-  YUI_GATEWAY_IN_CHAIN: 'false',
   YUI_SEARCH_BUDGET_FILE: path.join(tmp, 'search-budget.json'),
   YUI_SEARCH_PROVIDERS: 'searxng',
   SEARXNG_URL: 'http://searx.invalid/',
@@ -164,6 +163,11 @@ const URL_GROQ = config.groqApiUrl;
 const URL_GEMINI = config.geminiUrl;
 const URL_LOCAL = config.localLlmUrl;
 const URL_HORDE = config.hordeUrl;
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso, tentando local, Groq e Gemini em ordem
+// (o "modelo" de cada teste responde numa dessas URLs; as demais falham como "offline").
+const aiManager = await import('../src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [URL_LOCAL, URL_GROQ, URL_GEMINI], manager: aiManager });
 const isPollinations = (c) => /pollinations/i.test(c.url);
 const isHorde = (c) => c.url === URL_HORDE;
 const lastUserOf = (body) => String(body?.messages?.at(-1)?.content ?? '');
@@ -342,17 +346,6 @@ await test('K6 voz: "Um segundo, já te respondo" a uma pergunta qualquer NÃO v
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 section('C. A DM de QUALQUER pessoa é privada para a pesquisa (P1): YUI_PRIVATE_SEARCH decide e valem as proteções');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
-await test('P1 DM de um membro com YUI_PRIVATE_SEARCH=off: recusa, 0 buscas, e a ferramenta nem é oferecida; no servidor (controle) a ferramenta é oferecida e pesquisa', async () => {
-  const a = await askDm('bob1', { text: 'pesquise o preço do ps5 hoje', script: () => SEARCH_JSON('ps5') });
-  assert.equal(finalText(a.it), REFUSAL);
-  assert.equal(searches(), 0);
-  assert.ok(!systemOf(a.modelCalls[0].body).includes('**search_web**'), 'DM privada: sem a ferramenta na oferta');
-  const b = await askDm('bob1', { text: 'pesquise o preço do ps5 hoje', script: () => 'Vou pesquisar isso!' });
-  assert.equal(finalText(b.it), REFUSAL, 'promessa também recebe a recusa honesta');
-  const c = await ask({ userId: 'bob1', text: 'pesquise o preço do ps5 hoje', script: (n, body) => (isSynthBody(body) ? SYNTH_ANSWER : SEARCH_JSON('ps5 preço')) });
-  assert.ok(isResearchAnswer(finalText(c.it)), finalText(c.it));
-  assert.ok(systemOf(c.modelCalls[0].body).includes('**search_web**'), 'servidor: a ferramenta é oferecida');
-});
 await test('P1 DM de um membro com YUI_PRIVATE_SEARCH=owner: continua recusada (só o dono)', () => withEnv({ YUI_PRIVATE_SEARCH: 'owner' }, async () => {
   const a = await askDm('bob2', { text: 'pesquise o preço do ps5 hoje', script: () => SEARCH_JSON('ps5') });
   assert.equal(finalText(a.it), REFUSAL);
@@ -481,44 +474,6 @@ const yuiCall = async (text, { search, ...over } = {}, hook) => {
     return { out: await llm.generateResponse(`Pergunta do usuário: ${text}`, over.channelId ?? 'chan-yui', { allowSearch: true, searchPrompt: text, disableTools: true, sensitive: false, ...over }), seen };
   } finally { postHook = null; }
 };
-await test('P6/C3c search_web DESLIGADA no servidor: a busca automática do /yui e do +yui não roda (antes pesquisava mesmo assim); ligada (controle) pesquisa', async () => {
-  resetCooldowns();
-  llm.setServerToolEnabled('g-off-yui', 'search_web', false);
-  try {
-    const off = await yuiCall('pesquise sobre o lançamento do Hytale', { userId: 'u-yoff', guildId: 'g-off-yui' });
-    assert.equal(searches(), 0, 'o interruptor do servidor vale');
-    assert.ok(!off.out.includes('🔎 Search'));
-    assert.ok(!lastUserOf(off.seen[0]).includes('CONTEXTO OBTIDO NA WEB'));
-  } finally {
-    llm.setServerToolEnabled('g-off-yui', 'search_web', true);
-  }
-  const on = await yuiCall('pesquise sobre o lançamento do Hytale', { userId: 'u-yon', guildId: 'g-off-yui' });
-  assert.equal(searches(), 1);
-  assert.ok(on.out.includes('🔎 Search'));
-});
-await test('onMeta informa searchFailure (busca tentada e sem resultado/limite) e webContext (busca que deu certo)', async () => {
-  resetCooldowns();
-  let meta = {};
-  await yuiCall('pesquise sobre o lançamento do Hytale', { userId: 'u-meta1', search: 'empty', onMeta: (m) => { meta = m; } });
-  assert.equal(meta.usedSearch, false);
-  assert.equal(meta.searchFailure, 'no_results');
-  assert.equal(meta.webContext, undefined);
-  const budget = getDefaultBudget();
-  for (let i = 0; i < 5; i++) budget.takeUser('u-meta2');
-  await yuiCall('pesquise sobre o lançamento do Hytale', { userId: 'u-meta2', onMeta: (m) => { meta = m; } });
-  assert.equal(meta.searchFailure, 'user_limited');
-  assert.ok(meta.searchRetryAfterMs > 0, 'o limite por usuário informa daqui a quanto tempo tentar');
-  resetCooldowns();
-  getDefaultBudget().reset();
-  await yuiCall('pesquise sobre o lançamento do Hytale', { userId: 'u-meta3', onMeta: (m) => { meta = m; } });
-  assert.equal(meta.usedSearch, true);
-  assert.equal(meta.searchFailure, '');
-  assert.ok(typeof meta.webContext === 'string' && meta.webContext.length > 50 && meta.webContext.includes('exemplo.test'), 'o contexto da web vem junto para o /yui reaproveitar');
-  await yuiCall('oi, tudo bem?', { userId: 'u-meta4', onMeta: (m) => { meta = m; } });
-  assert.equal(meta.searchFailure, '');
-  assert.equal(meta.usedSearch, false);
-});
-
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 section('H. Log sem o raciocínio do modelo, fila sem consumidor paralelo, entrega e fontes');
 // ═════════════════════════════════════════════════════════════════════════════════════════════════

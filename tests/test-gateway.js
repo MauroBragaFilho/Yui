@@ -633,17 +633,14 @@ await test('ponta a ponta: provedor customizado do .env → roteador em processo
   };
   gw.resetGateway();
   const router = gw.getGateway(env);
-  assert.equal(gw.gatewayInChain(env), true);
+  assert.equal(gw.gatewayHasTargets(env), true);
   const r = await router.chat({ model: 'auto', messages: [{ role: 'user', content: 'oi' }] }, { sensitive: true });
   assert.equal(r.choices[0].message.content, 'resposta do provedor real-fake');
   assert.equal(seen[0].url, '/v1/chat/completions');
   assert.equal(seen[0].auth, 'Bearer fake-http-key-0123456789');
   assert.equal(seen[0].body.model, 'modelo-x');
-  assert.equal(gw.gatewayInChain({ ...env, YUI_GATEWAY_IN_CHAIN: 'false' }), false, 'YUI_GATEWAY_IN_CHAIN=false tira o gateway da cadeia');
   gw.resetGateway();
-  assert.equal(gw.gatewayInChain({ YUI_GATEWAY_IN_CHAIN: 'false' }), false);
-  gw.resetGateway();
-  assert.equal(gw.gatewayInChain({ YUI_GATEWAY_DISABLE: 'pollinations' }), false, 'sem provedores o gateway fica fora da cadeia');
+  assert.equal(gw.gatewayHasTargets({ YUI_GATEWAY_DISABLE: 'pollinations' }), false, 'sem provedores o gateway não tem alvos');
   gw.resetGateway();
   upstream.close();
 });
@@ -654,14 +651,11 @@ await test('servidor HTTP só sobe com YUI_GATEWAY_ENABLED=true E chave', () => 
   assert.equal(gw.startGatewayServer({ YUI_GATEWAY_ENABLED: 'true', YUI_GATEWAY_KEYS: GKEY, YUI_GATEWAY_DISABLE: 'pollinations' }), null, 'sem provedores não abre');
   gw.resetGateway();
 });
-await test('a cadeia da Yui chama o gateway LOGO DEPOIS do LM Studio e informa se a conversa é sensível', () => {
-  const src = fs.readFileSync(path.join(here, '..', 'src', 'handlers', 'llmHandler.js'), 'utf8');
-  const local = src.indexOf('{ func: tryLocal, supportsSearch: true }');
-  const gateway = src.indexOf('{ func: tryGateway, supportsSearch: false }');
-  const hf = src.indexOf('{ func: tryHuggingFace, supportsSearch: false }');
-  assert.ok(local > 0 && gateway > local && hf > gateway, 'ordem: tryLocal → tryGateway → o resto');
-  assert.ok(src.includes("sensitive: coreCtx.memoryScope === 'personal'"), 'conversa pessoal é marcada como sensível');
-  assert.ok(src.includes('sensitive: Boolean(options.sensitive)'), 'tryGateway repassa a sensibilidade');
+await test('o Gateway é o backend padrão do AI Manager e o legacy-chain não existe mais', async () => {
+  const ai = await import('../src/core/ai/manager.js');
+  ai.initAiManager();
+  assert.equal(ai.listBackends().find((b) => b.active)?.name, 'gateway');
+  assert.ok(!ai.listBackends().some((b) => b.name === 'legacy-chain'));
 });
 await test('AI Manager tem o backend "gateway" e marca contexto pessoal como sensível', async () => {
   const ai = await import('../src/core/ai/manager.js');

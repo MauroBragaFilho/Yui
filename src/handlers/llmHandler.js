@@ -17,7 +17,7 @@ import { restoreMentionIds } from '../utils/mentions.js';
 import { alertOwner } from '../core/alerts.js';
 import { buildPersonaPrompt } from '../core/persona.js';
 import { toolsDefinitionText, toolsCompactText, radioPromptBlock, buildConversationSystemPrompt, searchOfferedFor, LIMITS_REACHED_TEXT } from '../core/ai/promptConversa.js';
-import { localPrivadaLigada, chamarLocalPrivada, fallbackLocalPrivada, ErroRotaLocalFechada } from '../core/ai/localPrivada.js';
+import { ErroRotaLocalFechada } from '../core/ai/localPrivada.js';
 import { LIMITES_PADRAO_CADEIA } from '../core/ai/limitesTokens.js';
 import { ligarAjustesDaCadeia, lerAjusteIa, maxTokensDoPainel, VARIAVEIS_GERAIS } from '../core/ai/ajustesIa.js';
 import { stripThinking as stripThinkingCore, extractThinkingFallback, isSystemReply, EMPTY_REPLY_TEXT, corrigirAfirmacaoSemAcao } from '../core/ai/limpezaResposta.js';
@@ -25,16 +25,15 @@ import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CER
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
 import { comecarADigitar } from '../discord/digitando.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
-import { getGateway, gatewayInChain } from '../gateway/index.js';
-// Gateway único (fase 1): em modo separado (YUI_CEREBRO_EXTERNO) o bot não usa a cadeia antiga; o texto vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo.
-import { cerebroExterno } from '../discord/modoSeparado.js';
+import { getGateway } from '../gateway/index.js';
+// Gateway único (fase 2): o texto vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo.
 import * as aiManager from '../core/ai/manager.js';
 import fs from 'fs';
 import { gravarJsonSeguro, lerJsonComCopia } from '../utils/jsonSeguro.js';
 import path from 'path';
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-import { smartSearchDetailed, createWebContextMemo, searchForAgent, fetchPageContent, isBlacklisted, buildSearchContext as buildSearchContextCore } from './searchManager.js';
+import { searchForAgent, fetchPageContent, isBlacklisted, buildSearchContext as buildSearchContextCore } from './searchManager.js';
 import { searchWeb } from '../search/providers.js';
 // Agente de pesquisa: detectores puros (searchIntent) e laço limitado com resposta final garantida (researchAgent). Nenhum dos dois importa este arquivo (sem ciclo).
 import { runResearch, readResearchConfig, createUserGuard, privateSearchAllowed, privateDirectAllowed, failureMessage as researchFailureMessage } from './researchAgent.js';
@@ -57,8 +56,7 @@ import { getMediaUserMessage, formatDeezerDelivery, codeSafe, isUploadTooLargeEr
 // Textos grandes: corte que não parte emoji, limite de upload, orçamento de prompt e leitor de linhas do stream SSE (TG-02, 05, 08, 11, 16, 37).
 import { clampText } from '../discord/embedLimits.js';
 import { getUploadLimitBytes, limitLabelMB, formatUploadLimit, formatMB } from '../utils/uploadLimit.js';
-import { estimateTokens, isTooLargeError, sizeErrorText, drainErrorBody, buildChatLog } from '../utils/promptBudget.js';
-import { createLineSplitter, sseDataOf } from '../utils/sseLines.js';
+import { estimateTokens, isTooLargeError, sizeErrorText, buildChatLog } from '../utils/promptBudget.js';
 // Fala (TTS) da Yui na call: o gancho e as regras puras de voz. O serviço recebe tudo por `deps` e não importa este arquivo (sem ciclo).
 import { interruptSpeech, speakVoiceReply } from '../services/tts/index.js';
 import { getTtsConfig } from '../services/tts/config.js';
@@ -71,10 +69,7 @@ import {
     clipForChat
 } from '../services/tts/voiceGuards.js';
 import {
-    buildWebContextPrompt,
     buildSearchToolPrompt,
-    providersAllowed,
-    isAnonymousProvider,
     webSearchGate,
     describeSearchOutcome,
     memoryCaptureText,
@@ -82,13 +77,10 @@ import {
     promptForDiskHistory,
     downloadPlaylistNote,
     scrubLogText,
-    GEMINI_SEARCH_RULE,
     SENSITIVE_SEARCH_REFUSAL,
     extractFirstJsonObject,
     canonicalToolName,
     normalizeToolCall,
-    STRICT_MODE_SEARCH_LINE,
-    STRICT_MODE_REPLY_LINE,
     TOOLS_INTRO_LINE,
     TOOLS_SEARCH_DECISION,
     SEARCH_WEB_EXTRA_EXAMPLES
@@ -100,15 +92,10 @@ import {
     isTruncatedFinish,
     looksLikeToolJson,
     recoverReplyContent,
-    mergeContinuation,
     applyPromiseNotice,
     antiEchoExempt,
     historyCopy,
     formatDeliveryLog,
-    CONTINUE_INSTRUCTION,
-    TRUNCATION_NOTICE,
-    MAX_CONTINUATIONS,
-    MAX_CONTINUED_CHARS
 } from '../discord/longReply.js';
 import { AttachmentBuilder, EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, WebhookClient, ButtonBuilder, ButtonStyle } from 'discord.js';
 import {
@@ -158,7 +145,6 @@ import {
     isUnsafeForContext
 } from '../core/context/contextStore.js';
 import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
-const geminiCooldowns = {};
 // A regra "toda resposta é FINAL" sem citar ferramenta (NEVER_PROMISE_RULE_NO_TOOLS) e o resto do texto do prompt de sistema moram em
 // core/ai/promptConversa.js (uma fonte só para o bot e o cérebro).
 /**
@@ -436,24 +422,9 @@ function applyReplyMaxTokensEnv(env = process.env) {
     return true;
 }
 applyReplyMaxTokensEnv();
-/**
- * max_tokens de um provedor da cadeia NESTA chamada. Sem `options.limiteTokens`, o de sempre (providerSettings): é o caso do Discord, que
- * não muda. Só o app pela cadeia (o backend "legacy-chain" do AI Manager) passa `limiteTokens`: os limites unificados da etapa 6 (ajustes da
- * Liz) cortam a configuração da cadeia pela capacidade do provedor e pelo teto global (core/ai/limitesTokens.js, limiteDaCadeiaNoApp).
- */
-function maxTokensDe(provider, options) {
-    const configurado = providerSettings[provider].max_tokens;
-    if (typeof options?.limiteTokens !== 'function') return configurado;
-    // Segunda revisão da Liz (§12): o ajuste do PAINEL do Discord vale só no Discord. O app (o único que passa limiteTokens) recebe a
-    // configuração da cadeia SEM o ajuste do painel (o padrão e o YUI_REPLY_MAX_TOKENS), cortada pela capacidade e pelo teto. Item 6: o ajuste do
-    // painel agora mora no cofre; a base (ajustesDaCadeia.base) é o valor sem ele.
-    const semPainel = Object.prototype.hasOwnProperty.call(maxTokensAntesDoPainel, provider) ? maxTokensAntesDoPainel[provider] : ajustesDaCadeia.base(provider, 'max_tokens');
-    try {
-        const n = options.limiteTokens(provider, semPainel);
-        return Number.isFinite(n) && n > 0 ? n : semPainel;
-    } catch (_) {
-        return semPainel;
-    }
+/** max_tokens de um provedor NESTA chamada: o configurado em providerSettings (o padrão, o YUI_REPLY_MAX_TOKENS e o ajuste do cofre do painel). */
+function maxTokensDe(provider, _options) {
+    return providerSettings[provider].max_tokens;
 }
 /**
  * Os ajustes de max_tokens feitos pelo PAINEL do Discord (configPanelHandler e /yui-config_ia, só o dono) nesta execução do bot. Com o cérebro
@@ -461,9 +432,6 @@ function maxTokensDe(provider, options) {
  * equivalente, ainda cortado pela capacidade e pelo teto global (etapa 6, ajustes da Liz). No processo único eles valem direto na cadeia.
  */
 const painelMaxTokens = {};
-// O max_tokens de cada provedor ANTES do primeiro ajuste do painel (o padrão da cadeia e o YUI_REPLY_MAX_TOKENS): é o que o APP usa pela
-// cadeia do bot (o app nunca herda o ajuste do painel do Discord; segunda revisão da Liz, §12).
-const maxTokensAntesDoPainel = {};
 /**
  * Lacunas do painel, item 6 (26/11/2026): os ajustes de max_tokens do painel. Desde o item 6 o painel do Discord (e o painel web) gravam no COFRE
  * (YUI_IA_<PROVEDOR>_MAX_TOKENS, lido a cada chamada); `painelMaxTokens` em memória sobrou só para quem chama updateProviderSetting (os testes e os
@@ -676,24 +644,6 @@ function envInt(value, fallback, min, max) {
     return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : fallback;
 }
 
-// Erro de provedor com o STATUS HTTP preservado. Os provedores que juntam várias chaves ou embrulham o erro perdiam o status, e sem ele
-// não dá para separar "pedido grande demais" de cota esgotada (TG-08).
-function providerError(message, cause = null, extra = {}) {
-    const err = new Error(message);
-    const status = Number(cause?.response?.status ?? cause?.status);
-    if (Number.isFinite(status) && status > 0) err.status = status;
-    return Object.assign(err, extra);
-}
-// Provedor que nem chegou a ser tentado (sem chave, desativado): não diz nada sobre tamanho nem sobre cota, e não conta como "tentado" no prazo.
-const notConfigured = (message) => providerError(message, null, { notTried: true });
-// O provedor LOCAL (LM Studio) nem respondeu (desligado, fora da rede ou sem Ack)? Isso também não diz nada sobre tamanho nem sobre cota:
-// com o LM Studio fora do ar, o pedido grande demais para todas as nuvens ainda deve receber a frase de tamanho, e não a de cota (F2).
-const UNREACHABLE_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED']);
-function localUnreachable(provider, error) {
-    if (provider?.func !== tryLocal || error?.response) return false;
-    return error?.unreachable === true || UNREACHABLE_CODES.has(String(error?.code ?? ''));
-}
-
 /**
  * Marcadores de "isto é uma resposta de erro/aviso do SISTEMA", nunca um comentário da Yui (TG-16/C13). Inclui a frase de pedido grande
  * demais (sizeErrorText), senão ela viraria o comentário de Steam, jogo ou imagem.
@@ -823,23 +773,6 @@ async function explainFailedUpload(unifiedReply, sendError) {
     try { await unifiedReply(text); } catch (_) { /* sem plano C */ }
     unifiedReply.lastDelivery = failed;
     return true;
-}
-
-// Prazo total da cadeia de provedores (YUI_AI_DEADLINE_SECONDS; padrão 240 s; aceita de 0,1 a 3600). Só vale ENTRE um provedor e o próximo,
-// nunca no meio de uma geração, e nunca pula o primeiro provedor que não seja o local (C4). Lido a cada chamada.
-function aiDeadlineMs(env = process.env) {
-    const secs = Number(String(env?.YUI_AI_DEADLINE_SECONDS ?? '').trim().replace(',', '.'));
-    if (!Number.isFinite(secs) || secs <= 0) return 240_000;
-    return Math.round(Math.min(Math.max(secs, 0.1), 3600) * 1000);
-}
-
-// Provedores anônimos de texto (Pollinations, Horde) não recebem pedido grande: acima de cerca de 6000 caracteres de texto do usuário
-// MAIS histórico (SEM o prompt de sistema, que sozinho tem cerca de 14,5 mil) o Horde corta o início (a persona) e o conteúdo iria a um
-// terceiro anônimo (D8).
-const ANON_MAX_CHARS = 6000;
-function anonymousTextTooBig(prompt, history) {
-    const historyChars = (Array.isArray(history) ? history : []).reduce((n, h) => n + String(h?.content ?? '').length, 0);
-    return String(prompt ?? '').length + historyChars > ANON_MAX_CHARS;
 }
 
 function addToHistory(channelId, role, content) {
@@ -1274,593 +1207,6 @@ function replyFromToolCall(name, argumentsText, finishReason, modelName) {
     const cut = isTruncatedFinish(finishReason);
     return { text: rec.content, modelName, truncated: rec.parsed ? cut : cut && !rec.complete, finishReason: finishReason ?? null };
 }
-// A ROTA PRIVADA COM IA LOCAL (core/ai/localPrivada.js; DESLIGADA por padrão: YUI_IA_LOCAL_PRIVADA): um provedor que só entra para a chamada privada (sensitive ou texto de anexo),
-// ANTES da cadeia. Responde pelo modelo local do dono e, em qualquer falha (computador fora, prazo, resposta vazia, só raciocínio, JSON de ferramenta quebrado, pedido grande demais, disjuntor
-// aberto), lança um erro `notTried`: o laço segue para a cadeia de sempre na MESMA chamada, sem contar como falha de provedor nem repetir nada ao usuário. Nada aqui vai ao log além do motivo.
-async function tryLocalPrivada(prompt, systemPrompt, options = {}) {
-    const r = await chamarLocalPrivada({
-        system: systemPrompt, sistemaLeve: options.sistemaLeve ?? null, history: options.history || [], prompt,
-        ferramentas: options.disableTools !== true, deadlineAt: options.deadlineAt,
-    });
-    if (!r.ok) {
-        // fallback `fechar` (o padrão): o laço NÃO segue para a cadeia; a frase fixa é a resposta. `nuvem`: segue para a cadeia na mesma chamada.
-        if (r.fechar === true) throw Object.assign(new ErroRotaLocalFechada(r.motivo), { notTried: true });
-        throw Object.assign(new Error(`local-privada: ${r.motivo}`), { notTried: true, localPrivada: true, motivo: r.motivo });
-    }
-    return { text: r.texto, modelName: `${r.modelo} (local)`, truncated: r.finishReason === 'length', finishReason: r.finishReason };
-}
-async function tryLocal(prompt, systemPrompt, options = {}) {
-    const useMcp = !!config.lmStudioApiKey;
-    const connectionTimeout = providerSettings.local.timeout;
-    const processingTimeout = 180000;
-    console.log(`[IA] 1/5 Tentando Local (LM Studio) [Streamed | MCP: ${useMcp}]...`);
-    const headers = { 'Content-Type': 'application/json' };
-    if (useMcp) {
-        headers['Authorization'] = `Bearer ${config.lmStudioApiKey}`;
-    }
-    const payload = {
-        model: config.localLlmModel,
-        messages: [
-            { role: 'system', content: systemPrompt },
-            ...options.history || [],
-            { role: 'user', content: prompt }
-        ],
-        temperature: providerSettings.local.temperature,
-        max_tokens: maxTokensDe('local', options),
-        stream: true
-    };
-    if (useMcp && !options.disableTools) {
-        const rawTools = options.radioMCPTools || buildToolsPayload(options.guildId || null, options.userId || null, { sensitive: options.sensitive === true || options.privateChat === true, chatter: options.chatter === true });
-        payload.tools = sanitizeToolsForApi(rawTools);
-    }
-    const cancelSource = axios.CancelToken.source();
-    let activeTimer = null;
-    let streamRef = null; // o stream aberto: o prazo da pesquisa (options.deadlineAt) precisa conseguir cortá-lo (P9)
-    const generation = new Promise(async (resolve, reject) => {
-        activeTimer = setTimeout(() => {
-            cancelSource.cancel('Timeout de Conexão/Ack');
-            reject(Object.assign(new Error(`LM Studio não respondeu o Ack em ${connectionTimeout}ms`), { unreachable: true }));
-        }, connectionTimeout);
-        try {
-            const response = await axios.post(config.localLlmUrl, payload, {
-                headers,
-                responseType: 'stream',
-                cancelToken: cancelSource.token,
-                timeout: 0
-            });
-            const stream = response.data;
-            streamRef = stream;
-            let collectedContent = '';
-            let collectedToolCalls = {};
-            let finalModelName = config.localLlmModel;
-            let finishReason = null;
-            let ackReceived = false;
-            // As linhas do SSE ("data: {...}") chegam em pedaços de rede que podem terminar no meio de uma linha ou de um caractere de
-            // 2 bytes (ç, ã, emoji). Os bytes passam por um decodificador UTF-8 e a sobra sem quebra espera o pedaço seguinte; no fim do
-            // fluxo flush() entrega a última linha que ficou sem quebra (TG-11). Antes o pedaço partido sumia em silêncio.
-            const splitter = createLineSplitter();
-            let unreadableLines = 0;
-            const handleLine = (line) => {
-                const trimmed = line.trim();
-                if (!trimmed) return;
-                const dataText = sseDataOf(trimmed);
-                if (dataText === '[DONE]') return;
-                if (!ackReceived) {
-                    ackReceived = true;
-                    if (activeTimer) clearTimeout(activeTimer);
-                    logger.info('[LM Studio] Ack recebido: timeout estendido para 180s.');
-                    activeTimer = setTimeout(() => {
-                        cancelSource.cancel('Timeout de Geração');
-                        stream.destroy();
-                        reject(new Error('LM Studio estourou o limite de 3 minutos na geração.'));
-                    }, processingTimeout);
-                }
-                if (dataText === null) return; // comentário, keep-alive ou outro campo do SSE
-                try {
-                    const data = JSON.parse(dataText);
-                    if (data.model) finalModelName = data.model;
-                    if (data.choices && data.choices.length > 0) {
-                        // O chunk final traz o finish_reason ('length' = cortada pelo limite de tokens).
-                        if (data.choices[0].finish_reason) finishReason = data.choices[0].finish_reason;
-                        const delta = data.choices[0].delta || {};
-                        if (delta.content) {
-                            collectedContent += delta.content;
-                        }
-                        if (delta.tool_calls) {
-                            delta.tool_calls.forEach(tc => {
-                                if (!collectedToolCalls[tc.index]) {
-                                    collectedToolCalls[tc.index] = {
-                                        name: '', arguments: '', id: tc.id, type: tc.type
-                                    };
-                                }
-                                if (tc.function) {
-                                    if (tc.function.name) collectedToolCalls[tc.index].name += tc.function.name;
-                                    if (tc.function.arguments) collectedToolCalls[tc.index].arguments += tc.function.arguments;
-                                }
-                                if (tc.id) collectedToolCalls[tc.index].id = tc.id;
-                            });
-                        }
-                    }
-                } catch (e) {
-                    unreadableLines++; // linha que não é JSON: contada e avisada no fim, sem o conteúdo
-                }
-            };
-            stream.on('data', (chunk) => {
-                for (const line of splitter.push(chunk)) handleLine(line);
-            });
-            stream.on('end', () => {
-                for (const line of splitter.flush()) handleLine(line); // a última linha, se o fluxo terminou sem quebra
-                if (activeTimer) clearTimeout(activeTimer);
-                if (unreadableLines > 0) logger.warn(`[LM Studio] ${unreadableLines} linha(s) do stream não eram JSON válido (ignoradas).`);
-                const toolKeys = Object.keys(collectedToolCalls);
-                if (useMcp && toolKeys.length > 0) {
-                    const firstTool = collectedToolCalls[toolKeys[0]];
-                    console.log(`[MCP 2.0] Tool Finalizada (Stream): ${firstTool.name}`);
-                    const asReply = replyFromToolCall(firstTool.name, firstTool.arguments, finishReason, `Modelo: ${finalModelName} (Stream)`);
-                    if (asReply) {
-                        resolve(asReply);
-                        return;
-                    }
-                    let args = {};
-                    try {
-                        args = JSON.parse(firstTool.arguments);
-                    } catch (e) {
-                        logger.warn(`[MCP] Argumentos da ferramenta com JSON inválido (${firstTool.name}, finish=${finishReason ?? 'n/d'})`);
-                    }
-                    const formattedResponse = JSON.stringify({
-                        thought: "Action triggered by LM Studio MCP 2.0 (Stream)",
-                        tool: firstTool.name,
-                        args: args
-                    });
-                    resolve({
-                        text: formattedResponse,
-                        modelName: `Modelo: ${finalModelName} (Stream)`
-                    });
-                } else if (collectedContent.trim().length > 0) {
-                    resolve({
-                        text: collectedContent,
-                        modelName: `Modelo: ${finalModelName} (Stream)`,
-                        truncated: isTruncatedFinish(finishReason),
-                        finishReason
-                    });
-                } else {
-                    reject(new Error('Stream finalizou sem conteúdo.'));
-                }
-            });
-            stream.on('error', (err) => {
-                if (activeTimer) clearTimeout(activeTimer);
-                reject(err);
-            });
-        } catch (error) {
-            if (activeTimer) clearTimeout(activeTimer);
-            if (axios.isCancel(error)) {
-                reject(new Error(error.message));
-            } else {
-                // Resposta de erro HTTP pedida como stream: lê a mensagem ("context length exceeded"...) para o pedido grande demais não
-                // virar cota esgotada (F2). Com prazo curto; nunca lança.
-                await drainErrorBody(error);
-                reject(error);
-            }
-        }
-    });
-    // Prazo da pesquisa (P9): sem isto o Promise.race do agente abandonava a síntese, mas o LM Studio seguia gerando por até 180 s e disputava a
-    // placa com o item seguinte da fila. Com `options.deadlineAt` o prazo cancela a requisição e destrói o stream.
-    const limit = Number(options.deadlineAt);
-    if (!Number.isFinite(limit)) return generation;
-    let deadlineTimer = null;
-    const deadline = new Promise((_, reject) => {
-        deadlineTimer = setTimeout(() => {
-            if (activeTimer) clearTimeout(activeTimer);
-            cancelSource.cancel('Prazo da pesquisa');
-            try { streamRef?.destroy(); } catch (_) { /* já fechado */ }
-            reject(Object.assign(new Error('Prazo da pesquisa esgotado no provedor local.'), { code: 'TIMEOUT', deadline: true }));
-        }, Math.max(1, limit - Date.now()));
-    });
-    return Promise.race([generation, deadline]).finally(() => clearTimeout(deadlineTimer));
-}
-async function tryGemini(prompt, systemPrompt, options = {}) {
-    console.log(`[IA] 2/5 Tentando Google Gemini...`);
-    const apiKeys = config.geminiApiKeys;
-    if (apiKeys.length === 0) throw notConfigured('Nenhuma chave Gemini configurada.');
-    const modelsToTry = [config.geminiModel];
-    if (config.geminiModelFallback && config.geminiModelFallback !== config.geminiModel) {
-        modelsToTry.push(config.geminiModelFallback);
-    }
-    let lastError = null;
-    let lastStatus = null; // status HTTP da última falha com resposta
-    let sizeFails = 0;     // falhas por tamanho do pedido (413, ou 400 de contexto)
-    let otherFails = 0;    // todas as outras (cota, rede, formato)
-    for (const modelName of modelsToTry) {
-        for (let i = 0; i < apiKeys.length; i++) {
-            const currentKey = apiKeys[i];
-            if (geminiCooldowns[currentKey] && geminiCooldowns[currentKey][modelName] && Date.now() < geminiCooldowns[currentKey][modelName]) {
-                console.log(`[Gemini] Ignorando chave ${i + 1}/${apiKeys.length} para o modelo ${modelName} (cooldown ativo).`);
-                continue; // chave em cooldown não foi tentada: não diz nada sobre o tamanho do pedido (F2)
-            }
-            try {
-                if (options.onProviderAttempt) {
-                    try {
-                        await options.onProviderAttempt(`gemini ${i + 1}/${apiKeys.length}`);
-                    } catch (e) {
-                    }
-                }
-                if (apiKeys.length > 1) {
-                    console.log(`[Gemini] Usando chave ${i + 1}/${apiKeys.length} com modelo ${modelName}...`);
-                }
-                const payload = {
-                    model: modelName,
-                    messages: [
-                        { role: 'system', content: systemPrompt },
-                        ...options.history || [],
-                        { role: 'user', content: prompt }
-                    ],
-                    temperature: providerSettings.gemini.temperature,
-                    max_tokens: maxTokensDe('gemini', options),
-                };
-                if (!options.disableTools) {
-                    const rawTools = options.radioMCPTools || buildToolsPayload(options.guildId || null, options.userId || null, { sensitive: options.sensitive === true || options.privateChat === true, chatter: options.chatter === true });
-                    payload.tools = sanitizeToolsForApi(rawTools);
-                }
-                const response = await axios.post(config.geminiUrl, payload, {
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${currentKey}`
-                    },
-                    timeout: providerSettings.gemini.timeout
-                });
-                const choice = response.data?.choices?.[0];
-                if (choice) {
-                    const msg = choice.message;
-                    if (msg.tool_calls && msg.tool_calls.length > 0) {
-                        const firstTool = msg.tool_calls[0].function;
-                        const asReply = replyFromToolCall(firstTool.name, firstTool.arguments, choice.finish_reason, 'Gemini');
-                        if (asReply) return asReply;
-                        let args = {};
-                        try {
-                            args = JSON.parse(firstTool.arguments);
-                        } catch (e) {
-                            logger.warn(`[Gemini MCP] Argumentos da ferramenta com JSON inválido (${firstTool.name}, finish=${choice.finish_reason ?? 'n/d'})`);
-                        }
-                        const formattedResponse = JSON.stringify({
-                            thought: "Action triggered by Gemini MCP 2.0",
-                            tool: firstTool.name,
-                            args: args
-                        });
-                        return {
-                            text: formattedResponse,
-                            modelName: 'Gemini'
-                        };
-                    } else if (msg.content) {
-                        let content = msg.content;
-                        let cleanVal = content.trim();
-                        const genReplyMatch = cleanVal.match(/(?:tool_code[\s\n]*)?(?:```(?:python)?[\s\n]*)?(?:print\()?\(?(?:default_api\.)?generate_reply(?:\(|\s+)+(?:content=)?(['"]{1,3})([\s\S]*?)\1/i);
-                        if (genReplyMatch) {
-                            content = genReplyMatch[2].trim();
-                        } else {
-                            const prefixRegex = /^(?:tool_code[\s\n]*)?(?:```(?:python)?[\s\n]*)?(?:print\()?\(?(?:default_api\.)?generate_reply(?:\(|\s+)+(?:content=)?(['"]{1,3})/i;
-                            const prefixMatch = cleanVal.match(prefixRegex);
-                            if (prefixMatch) {
-                                const quoteChar = prefixMatch[1];
-                                cleanVal = cleanVal.replace(prefixRegex, '');
-                                const escapedQuote = quoteChar.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-                                const suffixRegex = new RegExp(escapedQuote + '\\)?\\)?(?:\\s*```)?$', 'i');
-                                cleanVal = cleanVal.replace(suffixRegex, '');
-                                content = cleanVal.trim();
-                            } else if (/^(?:tool_code[\s\n]*)?(?:```(?:python)?[\s\n]*)?(?:print\()?\(?(?:default_api\.)?(\w+)\(/i.test(cleanVal) || /tool_code[\s\n]*(?:```)?/i.test(content)) {
-                                // A chamada escrita é a de uma PESQUISA (search_web ou apelido: web_search, google_search...)? Não é lixo: o generateResponse a converte no JSON da
-                                // ferramenta (F4) e o despachante executa. Qualquer outra chamada escrita como texto segue sendo formato inválido (o próximo provedor responde).
-                                const writtenSearch = options.disableTools ? null : writtenToolCallToJson(content);
-                                let isSearchCall = false;
-                                try { isSearchCall = Boolean(writtenSearch) && canonicalToolName(JSON.parse(writtenSearch).tool) === 'search_web'; } catch (_) { isSearchCall = false; }
-                                if (!isSearchCall) {
-                                    const cleanedText = stripThinking(content).trim();
-                                    if (cleanedText && !/^(?:tool_code|default_api\.|print\()/i.test(cleanedText)) {
-                                        content = cleanedText;
-                                    } else {
-                                        throw new Error('Gemini retornou tool_code como texto (formato inválido)');
-                                    }
-                                }
-                            }
-                        }
-                        return {
-                            text: content,
-                            modelName: 'Gemini',
-                            truncated: isTruncatedFinish(choice.finish_reason),
-                            finishReason: choice.finish_reason ?? null
-                        };
-                    }
-                }
-                otherFails++; // resposta sem texto nem ferramenta aproveitável: falha que não é de tamanho
-            } catch (error) {
-                const status = error.response ? error.response.status : 'Unknown';
-                const msg = error.response?.data?.error?.message || error.message;
-                if (error.response) lastStatus = error.response.status;
-                if (isTooLargeError(error, options.approxTokens || 0)) sizeFails++; else otherFails++;
-                logger.warn(`[Gemini] Falha na chave ${i + 1} com o modelo ${modelName} (Status: ${status}): ${scrubLogText(msg, 200)}`);
-                if (status === 429) {
-                    if (!geminiCooldowns[currentKey]) {
-                        geminiCooldowns[currentKey] = {};
-                    }
-                    geminiCooldowns[currentKey][modelName] = Date.now() + 120000;
-                    console.log(`[Gemini] Chave ${i + 1} em cooldown de 2 minutos para o modelo ${modelName}.`);
-                }
-                lastError = new Error(`Chave ${i + 1} (${modelName}): ${msg}`);
-            }
-        }
-    }
-    throw providerError(`Todas as chaves Gemini falharam em todos os modelos. Último erro: ${lastError ? lastError.message : 'Nenhuma chave válida'}`, null, {
-        ...(lastStatus ? { status: lastStatus } : {}),
-        // Todas as chaves em cooldown: nada foi tentado (notTried). Senão, vale só o que as chaves tentadas responderam.
-        ...(sizeFails + otherFails === 0 ? { notTried: true } : { tooLarge: sizeFails > 0 && otherFails === 0 })
-    });
-}
-
-async function tryCloudflare(prompt, systemPrompt, options = {}) {
-    const accountId = config.cloudflareAccountId || process.env.CLOUDFLARE_ACCOUNT_ID;
-    const apiToken = config.cloudflareApiToken || process.env.CLOUDFLARE_API_TOKEN;
-    const model = config.cloudflareModel || process.env.CLOUDFLARE_MODEL || '@cf/meta/llama-3.1-8b-instruct-fast';
-
-    if (!accountId || !apiToken) {
-        throw notConfigured('Cloudflare Workers AI não configurado (falta CLOUDFLARE_ACCOUNT_ID ou CLOUDFLARE_API_TOKEN)');
-    }
-
-    console.log(`[IA] Tentando Cloudflare Workers AI (${model})...`);
-
-    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
-    const headers = {
-        'Authorization': `Bearer ${apiToken}`,
-        'Content-Type': 'application/json'
-    };
-
-    const messages = [
-        { role: 'system', content: systemPrompt },
-        ...(options.history || []),
-        { role: 'user', content: prompt }
-    ];
-
-    try {
-        const response = await axios.post(url, {
-            messages,
-            max_tokens: maxTokensDe('cloudflare', options),
-            temperature: providerSettings.cloudflare.temperature
-        }, {
-            headers,
-            timeout: providerSettings.cloudflare.timeout
-        });
-
-        const result = response.data?.result;
-        const text = result?.response || response.data?.response;
-
-        if (text) {
-            return {
-                text: text.trim(),
-                modelName: `Cloudflare (${model.split('/').pop()})`
-            };
-        }
-
-        throw new Error('Cloudflare retornou resposta vazia');
-    } catch (error) {
-        const msg = error.response?.data?.errors?.[0]?.message || error.response?.data?.error || error.message;
-        throw providerError(`Cloudflare AI Error: ${msg}`, error);
-    }
-}
-
-async function tryPollinations(prompt, systemPrompt) {
-    logger.info('[IA] Tentando Pollinations...');
-    // Só POST. O GET de reserva colocava o prompt de sistema inteiro (cerca de 14 mil caracteres) na URL, que nunca cabia (TG-30/D8).
-    const response = await axios.post('https://text.pollinations.ai/', {
-        messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: prompt }
-        ],
-        model: 'openai',
-        seed: Math.floor(Math.random() * 1000),
-        jsonMode: false
-    }, {
-        headers: { 'Content-Type': 'application/json' },
-        timeout: providerSettings.pollinations.timeout
-    });
-    if (response.data) {
-        const text = typeof response.data === 'string' ? response.data :
-            (response.data.choices?.[0]?.message?.content || response.data.response);
-        if (text) {
-            return { text: text, modelName: 'Pollinations (OpenAI-Mirror)' };
-        }
-    }
-    throw new Error('Pollinations devolveu resposta vazia');
-}
-/**
- * Yui Gateway (servidor de IA próprio): tenta, com failover automático, todos os
- * provedores configurados (Groq, Gemini, Hugging Face, OpenRouter, Cloudflare...).
- * Fica logo depois do LM Studio na cadeia. Conversas sensíveis (contexto pessoal)
- * nunca vão para provedores anônimos.
- */
-async function tryGateway(prompt, systemPrompt, options = {}) {
-    console.log(`[IA] Tentando Yui Gateway...`);
-    if (!gatewayInChain()) {
-        throw notConfigured('Yui Gateway desativado ou sem provedores configurados');
-    }
-    const result = await getGateway().chat({
-        model: 'auto',
-        messages: [
-            { role: 'system', content: systemPrompt },
-            ...(options.history || []),
-            { role: 'user', content: prompt }
-        ],
-        max_tokens: maxTokensDe('gateway', options),
-        temperature: providerSettings.gateway.temperature
-    }, { sensitive: Boolean(options.sensitive) });
-    const text = result?.choices?.[0]?.message?.content;
-    if (!text) {
-        throw new Error('Gateway devolveu resposta vazia');
-    }
-    const via = result.x_gateway || {};
-    const finishReason = result?.choices?.[0]?.finish_reason ?? null;
-    return { text, modelName: `Gateway → ${via.provider || '?'} (${via.model || '?'})`, truncated: isTruncatedFinish(finishReason), finishReason };
-}
-async function tryHuggingFace(prompt, systemPrompt, options = {}) {
-    console.log(`[IA] Tentando HuggingFace Public (Router)...`);
-
-    const headers = { 'Content-Type': 'application/json' };
-    if (config.hfToken && config.hfToken.length > 5) {
-        headers['Authorization'] = `Bearer ${config.hfToken}`;
-    }
-    try {
-        const modelName = config.hfModel || "Qwen/Qwen2.5-72B-Instruct";
-        const response = await axios.post(config.hfApiUrl, {
-            model: modelName,
-            messages: [
-                { role: 'system', content: systemPrompt },
-                ...options.history || [],
-                { role: 'user', content: prompt }
-            ],
-            max_tokens: maxTokensDe('hf', options),
-            temperature: providerSettings.hf.temperature,
-            stream: false
-        }, { headers, timeout: providerSettings.hf.timeout });
-        if (response.data?.choices?.[0]?.message?.content) {
-            const finishReason = response.data.choices[0].finish_reason ?? null;
-            return {
-                text: response.data.choices[0].message.content,
-                modelName: `HuggingFace (${modelName.split('/').pop()} via Router)`,
-                truncated: isTruncatedFinish(finishReason),
-                finishReason
-            };
-        }
-    } catch (error) {
-        const status = error.response ? error.response.status : null;
-        if (status === 402 || status === 429) {
-            geminiCooldowns['hf_router'] = Date.now() + (status === 402 ? 30 * 60 * 1000 : 2 * 60 * 1000);
-            logger.warn(`[HuggingFace] Router retornou ${status} (créditos/cota). Cooldown ativado.`);
-        }
-        const msg = error.response?.data?.error?.message || error.message;
-        throw providerError(`HF Router Error: ${msg}`, error);
-    }
-    throw new Error('HF retornou formato inválido');
-}
-async function tryGroq(prompt, systemPrompt, options = {}) {
-    console.log(`[IA] Tentando GROQ...`);
-    const apiKeys = config.groqApiKeys;
-    if (apiKeys.length === 0) {
-        throw notConfigured('Nenhuma chave GROQ configurada (GROQ_API_KEY)');
-    }
-    const modelName = config.groqModel || 'openai/gpt-oss-120b';
-    let lastError = null;
-    let lastStatus = null; // status HTTP da última falha com resposta
-    let sizeFails = 0;     // falhas por tamanho do pedido (413, ou 400 de contexto)
-    let otherFails = 0;    // todas as outras (cota, rede, formato)
-    for (let i = 0; i < apiKeys.length; i++) {
-        const currentKey = apiKeys[i];
-        if (geminiCooldowns[`groq_${currentKey}`] && Date.now() < geminiCooldowns[`groq_${currentKey}`]) {
-            console.log(`[GROQ] Ignorando chave ${i + 1}/${apiKeys.length} (cooldown ativo).`);
-            continue; // chave em cooldown não foi tentada: não diz nada sobre o tamanho do pedido (F2)
-        }
-        try {
-            if (apiKeys.length > 1) {
-                console.log(`[GROQ] Usando chave ${i + 1}/${apiKeys.length} com modelo ${modelName}...`);
-            }
-            const response = await axios.post(config.groqApiUrl, {
-                model: modelName,
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    ...options.history || [],
-                    { role: 'user', content: prompt }
-                ],
-                max_tokens: maxTokensDe('groq', options),
-                temperature: providerSettings.groq.temperature,
-                stream: false
-            }, {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${currentKey}`
-                },
-                timeout: providerSettings.groq.timeout
-            });
-            if (response.data?.choices?.[0]?.message?.content) {
-                if (apiKeys.length > 1) {
-                    console.log(`[GROQ] Resposta recebida via chave ${i + 1}/${apiKeys.length}.`);
-                }
-                const finishReason = response.data.choices[0].finish_reason ?? null;
-                return {
-                    text: response.data.choices[0].message.content,
-                    modelName: `GROQ (${modelName})`,
-                    truncated: isTruncatedFinish(finishReason),
-                    finishReason
-                };
-            }
-            otherFails++; // resposta sem texto aproveitável: falha que não é de tamanho
-        } catch (error) {
-            const status = error.response ? error.response.status : 'Unknown';
-            const msg = error.response?.data?.error?.message || error.message;
-            if (error.response) lastStatus = error.response.status;
-            if (isTooLargeError(error, options.approxTokens || 0)) sizeFails++; else otherFails++;
-            logger.warn(`[GROQ] Falha na chave ${i + 1} (Status: ${status}): ${scrubLogText(msg, 200)}`);
-            if (status === 429) {
-                geminiCooldowns[`groq_${currentKey}`] = Date.now() + 120000;
-                console.log(`[GROQ] Chave ${i + 1} em cooldown de 2 minutos.`);
-            }
-            lastError = new Error(`Chave ${i + 1}: ${msg}`);
-        }
-    }
-    throw providerError(`Todas as chaves GROQ falharam. Último erro: ${lastError ? lastError.message : 'Nenhuma chave válida'}`, null, {
-        ...(lastStatus ? { status: lastStatus } : {}),
-        // Todas as chaves em cooldown: nada foi tentado (notTried). Senão, vale só o que as chaves tentadas responderam.
-        ...(sizeFails + otherFails === 0 ? { notTried: true } : { tooLarge: sizeFails > 0 && otherFails === 0 })
-    });
-}
-// O GET do status do Horde tinha timeout NENHUM: um servidor pendurado segurava a fila inteira (o pedido seguinte virava "Posição: 1" e nada rodava). Agora
-// cada consulta tem 15 s, o conjunto tem teto de espera e o prazo da pesquisa (options.deadlineAt) também corta a espera.
-const HORDE_STATUS_TIMEOUT_MS = 15_000;
-const HORDE_MAX_WAIT_MS = 240_000;
-async function tryKoboldHorde(prompt, systemPrompt, options = {}) {
-    console.log(`[IA] Tentando Kobold Horde...`);
-    const hordeHeaders = {
-        'Content-Type': 'application/json',
-        'Client-Agent': 'YuiBot:2.1:Maint'
-    };
-    if (config.hordeApiKey && config.hordeApiKey !== '0000000000') {
-        hordeHeaders['apikey'] = config.hordeApiKey;
-    } else {
-        hordeHeaders['apikey'] = '0000000000';
-    }
-    const response = await axios.post(config.hordeUrl, {
-        prompt: `### System:\n${systemPrompt}\n\n### User:\n${prompt}\n\n### Response:\n`,
-        params: {
-            n: 1,
-            max_length: maxTokensDe('horde', options),
-            temperature: providerSettings.horde.temperature,
-            rep_pen: 1.1
-        },
-        models: ["Mistral", "Llama 3", "Qwen", "Alpaca", "Gemma"],
-        nsfw: true,
-        censor_nsfw: false,
-        shared: true,
-    }, {
-        headers: hordeHeaders,
-        timeout: providerSettings.horde.timeout + 20000
-    });
-    const jobId = response.data.id;
-    if (!jobId) throw new Error('Horde não aceitou o job (Sem ID)');
-    let attempts = 0;
-    const hordeStartedAt = Date.now();
-    while (attempts < 60) {
-        if (Number.isFinite(options?.deadlineAt) && Date.now() >= options.deadlineAt) throw new Error('Horde: prazo da pesquisa esgotado');
-        if (Date.now() - hordeStartedAt > HORDE_MAX_WAIT_MS) throw new Error('Kobold Horde Timeout (espera máxima)');
-        await new Promise(r => setTimeout(r, 3000));
-        const statusCheck = await axios.get(`https://stablehorde.net/api/v2/generate/text/status/${jobId}`, {
-            headers: hordeHeaders,
-            timeout: HORDE_STATUS_TIMEOUT_MS
-        });
-        if (statusCheck.data.done) {
-            return { text: statusCheck.data.generations[0].text, modelName: 'Kobold Horde (Cluster)' };
-        }
-        if (!statusCheck.data.is_possible) {
-            throw new Error('Horde diz que este request é impossível (sem workers compatíveis)');
-        }
-        attempts++;
-    }
-    throw new Error('Kobold Horde Timeout (Fila muito longa)');
-}
 // Cérebro separado (etapa 5): um PASSO do turno vai ao cérebro (chat.turn). O cérebro monta o prompt (persona, memória, histórico e a oferta
 // das ferramentas, com as regras dele) e chama a IA; aqui fica só o acabamento que o generateResponse sempre fez com a resposta (raciocínio,
 // chamada de ferramenta escrita como texto, rodapé do modelo). Cérebro fora: lança o erro CEREBRO_INDISPONIVEL (a fila responde o aviso).
@@ -2024,19 +1370,13 @@ const RADIO_CONTROLLER_PROMPT = "Você é o controlador automático do player de
     "- Qualquer outro assunto, conversa casual ou fala não-musical -> radio_unknown_command\n\n" +
     "RETORNE APENAS A CHAMADA DE FERRAMENTA MCP EM JSON. NUNCA GERE TEXTO CONVERSACIONAL.";
 
-// ── Gateway único (fase 1) ───────────────────────────────────────────────────────────────────────────────────────────
-// Em modo separado (YUI_CEREBRO_EXTERNO=true) a conversa é do cérebro (generateThroughCerebro). O que sobra no bot (rádio, análise e tradução semanal
-// do GTA, /sauce, a síntese da pesquisa com o cérebro fora) NÃO entra mais na cadeia antiga de provedores: usa o Gateway que existe em CADA processo.
-//  - texto: AI Manager, backend "gateway" pedido pelo nome (o backend ativo do bot segue "legacy-chain"): privacidade, prazo e continuação ficam no Manager;
+// ── Gateway único (fase 2) ───────────────────────────────────────────────────────────────────────────────────────────
+// A conversa com a IA é do cérebro (generateThroughCerebro) quando há turno remoto. O que sobra no bot (rádio, análise e tradução semanal do GTA,
+// /sauce, a síntese da pesquisa e o modo de um processo só) usa o Gateway que existe em CADA processo (a cadeia antiga de provedores foi aposentada):
+//  - texto: AI Manager, backend "gateway": privacidade, rota privada local, prazo e continuação ficam no Manager;
 //  - rádio: Gateway em processo, com as ferramentas MCP do rádio como ferramentas nativas (o despachante também lê o JSON escrito como texto).
-// Nunca lança: a falha vira o mesmo texto fixo da cadeia antiga (LIMITS_REACHED_TEXT, EMPTY_REPLY_TEXT, pedido grande demais).
-let avisouCadeiaAntigaSeparado = false;
-function avisarCadeiaAntigaEmModoSeparado(origem) {
-    if (avisouCadeiaAntigaSeparado) return;
-    avisouCadeiaAntigaSeparado = true;
-    logger.warn(`[IA] cadeia antiga alcançada em modo separado: origem=${origem} (esperado: nenhuma; o Gateway atende o bot)`);
-}
-// A chamada de ferramenta que o Gateway devolveu, no mesmo texto que a cadeia antiga devolvia (generate_reply vira o texto; as demais, o JSON do despachante).
+// Nunca lança: a falha vira um texto fixo (LIMITS_REACHED_TEXT, EMPTY_REPLY_TEXT, pedido grande demais).
+// A chamada de ferramenta que o Gateway devolveu, em texto (generate_reply vira o texto; as demais, o JSON do despachante).
 function textFromGatewayToolCall(toolCall, finishReason) {
     const fn = toolCall?.function ?? {};
     const asReply = replyFromToolCall(fn.name, fn.arguments, finishReason, 'Gateway');
@@ -2065,7 +1405,7 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
         }
         const radio = options.radioMode === true && options.disableTools !== true;
         // Sem ferramentas no texto: o Gateway do bot só devolve texto; a regra "sem ferramenta" entra no prompt como na cadeia antiga com disableTools.
-        const { withMemory } = buildConversationPrompts(channelId, guildId, radio ? options : { ...options, disableTools: true }, searchHiddenHere);
+        const { withMemory, withoutMemory } = buildConversationPrompts(channelId, guildId, radio ? options : { ...options, disableTools: true }, searchHiddenHere);
         const sentHistory = options.noHistory === true ? [] : getHistory(channelId, { sensitive });
         const system = radio ? RADIO_CONTROLLER_PROMPT : withMemory;
         approxTokens = estimateTokens(system.length + String(prompt ?? '').length + sentHistory.reduce((n, h) => n + String(h?.content ?? '').length, 0));
@@ -2088,6 +1428,9 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
         } else {
             raw = await aiManager.chat({
                 prompt, system, history: sentHistory, sensitive: gatewaySensitive, tokensPorProvedor: true,
+                // O texto do bot nunca oferece ferramentas: um JSON de ferramenta vindo do modelo local privado não vale como resposta;
+                // com memória no prompt, o modelo local pequeno recebe a versão SEM a memória quando ela não cabe.
+                localPrivada: { ferramentas: false, ...(options.memoryBlock ? { sistemaLeve: withoutMemory } : {}) },
                 ...(researchDeadline !== null ? { deadlineAt: researchDeadline } : {}), backendName: 'gateway',
             });
         }
@@ -2103,7 +1446,7 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
             }
         }
         if (!out || !String(out).trim()) throw new Error('Resposta vazia após remoção de thinking block');
-        logger.info('[IA] Sucesso! Provedor: Gateway (modo separado)');
+        logger.info('[IA] Sucesso! Provedor: Gateway');
         if (typeof options.onMeta === 'function') {
             try { options.onMeta({ provider: 'gateway', model: 'Gateway', finishReason: 'n/d', continuations: 0, nativeTools, truncated: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }); } catch (_) { /* só telemetria */ }
         }
@@ -2114,7 +1457,7 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
             return error.mensagemCurta;
         }
         const detail = scrubLogText(error?.response?.data?.error?.message || error?.message, 300);
-        logger.warn(`[IA] Falha no Gateway (modo separado). Motivo: ${detail.substring(0, 100)}...`);
+        logger.warn(`[IA] Falha no Gateway. Motivo: ${detail.substring(0, 100)}...`);
         if (/^Resposta vazia/i.test(String(error?.message ?? ''))) return EMPTY_REPLY_TEXT;
         const tooLarge = typeof error?.tooLarge === 'boolean' ? error.tooLarge : isTooLargeError(error, approxTokens);
         if (tooLarge) return sizeErrorText(approxTokens);
@@ -2129,279 +1472,9 @@ async function generateResponse(prompt, channelId = null, options = {}) {
     // Cérebro separado (etapa 5): dentro de um turno da fila (ou do /yui), a conversa com a IA é do CÉREBRO (chat.turn). O rádio fica aqui.
     const remoteTurn = currentContext();
     if (isRemoteTurn(remoteTurn) && options.radioMode !== true) return generateThroughCerebro(remoteTurn, prompt, channelId, options);
-    // Gateway único (fase 1): em modo separado o que sobra no bot (rádio, GTA semanal, /sauce, a síntese da pesquisa) fala com o Gateway e NUNCA entra na cadeia antiga.
-    if (cerebroExterno()) return generateViaGateway(prompt, channelId, options);
-    // Conversa sensível (DM do dono / canal privado): provedores anônimos (Pollinations, Horde e o
-    // Hugging Face sem token) ficam de fora da cadeia e nunca recebem a memória pessoal.
-    const sensitive = options.sensitive === true;
-    const hfAnonymous = !(config.hfToken && config.hfToken.length > 5);
-    const providerMeta = new Map([
-        [tryLocal, { id: 'local' }],
-        [tryGateway, { id: 'gateway' }],
-        [tryHuggingFace, { id: 'hf', anonymous: hfAnonymous }],
-        [tryGroq, { id: 'groq' }],
-        [tryGemini, { id: 'gemini' }],
-        [tryCloudflare, { id: 'cloudflare' }],
-        [tryPollinations, { id: 'pollinations', anonymous: true }],
-        [tryKoboldHorde, { id: 'horde', anonymous: true }]
-    ]);
-    const allProviders = [
-        { func: tryLocal, supportsSearch: true },
-        { func: tryGateway, supportsSearch: false },
-        { func: tryHuggingFace, supportsSearch: false },
-        { func: tryGroq, supportsSearch: false },
-        { func: tryGemini, supportsSearch: true },
-        { func: tryCloudflare, supportsSearch: false },
-        { func: tryPollinations, supportsSearch: false },
-        { func: tryKoboldHorde, supportsSearch: false }
-    ].map(p => ({ ...p, ...providerMeta.get(p.func) }));
-    // O pedido leva o texto de um ANEXO lido (messageCreate): um .log pode ter chave e dado de terceiros; como na conversa sensível, nada
-    // disso vai para provedor anônimo (Pollinations, Horde), qualquer que seja o tamanho do pedido.
-    const noAnonymous = typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0;
-    const chainProviders = providersAllowed(allProviders, { sensitive, noAnonymous });
-    if (chainProviders.length < allProviders.length) {
-        logger.info(`[IA] ${sensitive ? 'Conversa sensível' : 'Pedido com anexo de texto'}: ${allProviders.length - chainProviders.length} provedor(es) anônimo(s) fora da cadeia.`);
-    }
-    // A rota privada com IA local (desligada por padrão): só a chamada PRIVADA (sensitive, que vem do cérebro/da conversa a partir dos fatos, ou texto de anexo) e nunca o rádio.
-    // Chamada pública: a lista é exatamente a de antes.
-    const usarLocalPrivada = (sensitive || noAnonymous) && options.radioMode !== true && localPrivadaLigada();
-    const localPrivadaProvider = { func: tryLocalPrivada, supportsSearch: false, id: 'local-privada' };
-    // `fechar` (padrão): a chamada privada tem SÓ o local na lista (nenhum provedor da cadeia a recebe); `nuvem`: o local vai à frente da cadeia de sempre.
-    const providers = usarLocalPrivada ? (fallbackLocalPrivada() === 'fechar' ? [localPrivadaProvider] : [localPrivadaProvider, ...chainProviders]) : chainProviders;
-    const guildId = options.guildId || options.guild?.id || null;
-    // search_web fora da oferta (e fora das regras de prompt que mandam chamá-la): desligada no servidor, ou conversa privada que o YUI_PRIVATE_SEARCH não liberou.
-    const searchHiddenHere = searchHiddenForPrompt(guildId, sensitive, options);
-    const { withMemory: baseSystemPrompt, withoutMemory: systemPromptNoMemory } = buildConversationPrompts(channelId, guildId, options, searchHiddenHere);
-    // Rede de segurança (Gateway único): o desvio no começo da função torna esta linha inalcançável em modo separado; se algum dia for alcançada, avisa UMA vez por processo e segue (não lança).
-    if (cerebroExterno()) avisarCadeiaAntigaEmModoSeparado(options.radioMode === true ? 'radio' : 'texto');
-    let lastError = null;
-    let webContextCache = null; // contexto da web já obtido nesta chamada (vale para os provedores seguintes)
-    // O resultado da busca desta chamada (inclusive o negativo) vale para TODOS os provedores seguintes, mesmo os que não "decidem" pesquisar: se o
-    // Local pesquisou e caiu na geração, Groq, HF, Cloudflare e Pollinations recebem o contexto em vez de prometer pesquisar (D5), sem gastar a cota duas vezes.
-    const webMemo = createWebContextMemo();
-    // Prazo da pesquisa (options.deadlineAt, em ms desde 1970): depois dele nenhum outro provedor é aberto e o alerta falso "ai-down" ao dono não sai.
-    const researchDeadline = Number.isFinite(options.deadlineAt) ? Number(options.deadlineAt) : null;
-    let researchDeadlineHit = false;
-    // Prazo total da cadeia (C4): só é conferido ENTRE um provedor e o próximo e nunca pula o primeiro provedor que não seja o local
-    // (um LM Studio lento que falha não pode deixar Gemini e Groq, saudáveis, sem nem serem tentados).
-    const deadlineAt = Date.now() + aiDeadlineMs();
-    let nonLocalTried = 0; // provedores que não são o local e foram de fato tentados
-    let sizeErrors = 0;    // provedores que recusaram o pedido por TAMANHO (TG-08)
-    let otherErrors = 0;   // falhas de qualquer outro tipo (cota, rede, formato, prazo)
-    let emptyReplies = 0;  // provedores que RESPONDERAM, mas só com raciocínio/lixo (nada aproveitável depois de limpar)
-    let maxEstTokens = 0;  // maior estimativa de tokens do pedido entre as tentativas
-    for (const provider of providers) {
-        if (options.skipLocal && provider.func === tryLocal) {
-            logger.info('[IA] Pulando provedor Local conforme solicitado.');
-            continue;
-        }
-        if (researchDeadline !== null && Date.now() >= researchDeadline) {
-            researchDeadlineHit = true;
-            lastError = 'prazo da pesquisa esgotado';
-            otherErrors++;
-            logger.warn('[IA] Prazo da pesquisa esgotado: a cadeia de provedores parou.');
-            break;
-        }
-        if (Date.now() > deadlineAt && nonLocalTried > 0) {
-            lastError = 'prazo total esgotado';
-            otherErrors++;
-            logger.warn(`[IA] Prazo total de ${Math.round(aiDeadlineMs() / 1000)}s esgotado: a cadeia de provedores parou.`);
-            break;
-        }
-        // Pollinations e Horde são anônimos: pedido grande (texto do usuário + histórico, sem o prompt de sistema) não vai para eles (D8).
-        if ((provider.func === tryPollinations || provider.func === tryKoboldHorde) && anonymousTextTooBig(prompt, options.noHistory === true ? [] : getHistory(channelId, { sensitive }))) {
-            logger.info(`[IA] Pulando ${provider.id}: texto grande demais para um provedor anônimo.`);
-            continue;
-        }
-        let attemptTokens = 0;
-        try {
-            const providerKey = provider.func === tryLocalPrivada ? 'local privado' :
-                                provider.func === tryLocal ? 'local' :
-                                provider.func === tryGateway ? 'gateway' :
-                                provider.func === tryHuggingFace ? 'hf' :
-                                provider.func === tryGroq ? `groq 1/${config.groqApiKeys.length || 1}` :
-                                provider.func === tryGemini ? `gemini 1/${config.geminiApiKeys.length || 1}` :
-                                provider.func === tryCloudflare ? 'cloudflare' :
-                                provider.func === tryPollinations ? 'pollinations' :
-                                provider.func === tryKoboldHorde ? 'horde' : 'unknown';
-            if (options.onProviderAttempt) {
-                try {
-                    await options.onProviderAttempt(providerKey);
-                } catch (e) {
-                    console.warn(`Erro ao atualizar mensagem de processamento para ${providerKey}:`, e.message);
-                }
-            }
-            const useNativeMCP = (provider.func === tryLocal && config.lmStudioApiKey) || (provider.func === tryGemini);
-            const promptForProvider = isAnonymousProvider(provider) ? systemPromptNoMemory : baseSystemPrompt;
-            let effectiveSystemPrompt = promptForProvider;
-            if (!options.disableTools) {
-                if (options.radioMode) {
-                    effectiveSystemPrompt = RADIO_CONTROLLER_PROMPT;
-                } else if (provider.func === tryLocal && config.lmStudioApiKey) {
-                    // A linha de pesquisa manda chamar search_web NA HORA (anunciar "vou pesquisar" com generate_reply não pesquisa nada) e só entra com a ferramenta ligada.
-                    effectiveSystemPrompt += "\n[SYSTEM NOTICE]: You operate in STRICT TOOL MODE. You MUST ALWAYS call a tool.\n- If the user wants an action (search, download, help), use the specific tool.\n" + (searchHiddenHere ? '' : STRICT_MODE_SEARCH_LINE + "\n") + STRICT_MODE_REPLY_LINE + "\n- DO NOT output plain text. ALWAYS output a tool call.";
-                } else if (provider.func === tryLocalPrivada) {
-                    // modelo pequeno (contexto de 4096 tokens): as ferramentas vão em versão curta, no mesmo formato JSON em texto (o despachante da fila lê igual)
-                    effectiveSystemPrompt += buildToolsDefinition(guildId, options.userId || null, { sensitive: sensitive || options.privateChat === true, chatter: options.chatter === true, compact: true });
-                } else if (provider.func === tryGemini) {
-                    effectiveSystemPrompt += "\n[REGRAS DE FERRAMENTAS (TOOLS)]:\nVocê possui ferramentas poderosas. REGRA CRÍTICA DE OURO: Se o usuário pedir uma AÇÃO que pode ser feita por uma ferramenta, você DEVE chamar a ferramenta imediatamente. NUNCA responda com texto prometendo fazer a ação (ex: PROIBIDO dizer 'blz vou baixar', 'vou procurar', 'ok, buscando' quando houver uma ferramenta aplicável — isso é falso atendimento. Aja ou recuse, nunca prometa).\n- Pediu para BAIXAR MÚSICA POR NOME/ARTISTA (sem URL)? → OBRIGATÓRIO chamar search_and_download_music com o nome. NUNCA diga que vai baixar sem chamar.\n- Pediu para GERAR/CRIAR/DESENHAR uma imagem? → OBRIGATÓRIO chamar generate_image. Crie um prompt detalhado e criativo mesmo se o pedido for vago.\n- Pediu para BAIXAR áudio/vídeo e deu um link URL? → Chame download_audio ou download_video.\n- Pediu para entrar na call, canal de voz ou conversar por voz? → OBRIGATÓRIO chamar join_voice_call.\n- Pediu para sair da call, canal de voz ou desconectar da voz? → OBRIGATÓRIO chamar leave_voice_call.\n" + (searchHiddenHere ? '' : GEMINI_SEARCH_RULE + "\n") + "- Pediu jogo/torrent ou para baixar/crackear qualquer jogo de PC? → Chame search_game obrigatoriamente.\n- Pediu preço na Steam? → Chame check_steam.\n- Pediu conversão de moeda/cotação? → Chame convert_currency.\n- Conversa casual sem ação (oi, piada, pergunta simples, pergunta sobre você)? → Responda com texto puro direto, NUNCA chame ferramenta.\n\n[ANTI-LOOP DE CONTEXTO]: O histórico da conversa pode conter chamadas de ferramenta anteriores (como downloads de música). Isso NÃO significa que você deve chamar essas ferramentas novamente. Analise APENAS a mensagem mais recente do usuário para decidir qual ação tomar.\n\n[FORMATO DA RESPOSTA]:\n- Para texto: escreva APENAS a fala final pro usuário. Sem análise interna, sem mencionar ferramentas.\n- NUNCA escreva 'tool_code', 'print()', 'default_api.' ou código na resposta.\n- NUNCA encapsule em JSON como {\"response\": \"...\"}. Texto puro sempre.\n- NUNCA exponha qual ferramenta vai usar ou seu raciocínio de decisão.\n- NUNCA repita literalmente o que o usuário acabou de dizer nem o que você disse na mensagem anterior.";
-                } else {
-                    effectiveSystemPrompt += buildToolsDefinition(guildId, options.userId || null, { sensitive: sensitive || options.privateChat === true, chatter: options.chatter === true });
-                }
-            }
-            let finalPrompt = prompt;
-            let searchContext = "";
-            let usedSearch = false;
-            let searchFailure = '';   // motivo da busca automática que foi tentada e NÃO deu certo (onMeta: quem chama não repete a pesquisa)
-            let searchRetryAfterMs = 0; // quando o motivo é o limite por usuário/global: daqui a quanto tempo tentar de novo
-            let webContextUsed = '';  // o contexto da web desta chamada (onMeta: o /yui o reaproveita se a síntese só prometer)
-            // Busca na web: nunca em conversa sensível; userId e sensitive seguem até o limite por usuário. Só o Local e o Gemini DECIDEM pesquisar
-            // (supportsSearch), mas o resultado da busca desta chamada (webMemo) vale também para os provedores seguintes: nenhum deles perde a busca
-            // já feita nem a refaz. A consulta passa pelo filtro de palavras do banHandler (forbiddenKeywords).
-            // search_web desligada no servidor vale também para a busca automática (o /yui e o +yui chegam aqui com allowSearch: true).
-            if ((provider.supportsSearch || webMemo.done) && webSearchGate({ sensitive, allowSearch: options.allowSearch }).allowed && !isToolDisabled(guildId, 'search_web')) {
-                const textForSearch = options.searchPrompt || prompt;
-                let webOutcome = null;
-                try {
-                    webOutcome = await smartSearchDetailed(textForSearch, provider.func, { userId: options.userId ?? null, sensitive, forbiddenKeywords, memo: webMemo });
-                } catch (searchError) {
-                    logger.warn(`[IA] Busca na web falhou, seguindo sem contexto: ${scrubLogText(searchError?.message)}`);
-                }
-                searchContext = webOutcome?.context ?? null;
-                if (searchContext) webContextCache = searchContext;
-                if (searchContext) {
-                    usedSearch = true;
-                    webContextUsed = searchContext;
-                    // O texto da web é dado não confiável (vem cercado pela marca) e, com ele no prompt, as ferramentas ficam desligadas.
-                    finalPrompt = buildWebContextPrompt({ context: searchContext, userPrompt: prompt });
-                    effectiveSystemPrompt = promptForProvider;
-                    logger.info('[IA] Contexto SmartSearch injetado (ferramentas desligadas nesta chamada).');
-                } else {
-                    // A pesquisa foi tentada e não deu certo (limite, cota, erro, nada achado): o modelo é avisado e não promete pesquisar (D1, D2).
-                    const note = searchFailureNote(webOutcome?.reason);
-                    if (note) {
-                        finalPrompt = `${prompt}\n\n${note}`;
-                        searchFailure = String(webOutcome?.reason ?? '');
-                        searchRetryAfterMs = Number(webOutcome?.retryAfterMs) || 0;
-                    }
-                }
-            }
-            // noHistory: a síntese da pesquisa vê SÓ a pergunta e a evidência cercada (nunca o histórico do canal nem o contexto por horas): o que foi lido aqui
-            // NÃO segue para o provedor (sentHistory fica vazio e é o que vai nas requisições, na estimativa de tokens e na continuação).
-            const history = getHistory(channelId, { sensitive });
-            const sentHistory = options.noHistory === true ? [] : history;
-            attemptTokens = estimateTokens(effectiveSystemPrompt.length + finalPrompt.length + sentHistory.reduce((n, h) => n + String(h?.content ?? '').length, 0));
-            maxEstTokens = Math.max(maxEstTokens, attemptTokens);
-            // o prompt SEM a memória (mesmas ferramentas): a rota privada local cabe em 4096 tokens e usa isto quando a memória não cabe
-            const leveLocal = provider.func === tryLocalPrivada && effectiveSystemPrompt.startsWith(promptForProvider) ? { sistemaLeve: systemPromptNoMemory + effectiveSystemPrompt.slice(promptForProvider.length) } : {};
-            const historyOptions = { ...options, sensitive, history: sentHistory, approxTokens: attemptTokens, ...leveLocal, ...(usedSearch ? { disableTools: true } : {}) };
-            const result = await provider.func(finalPrompt, effectiveSystemPrompt, historyOptions);
-            if (!result || !result.text || result.text.trim().length === 0) throw new Error('Resposta vazia');
-            logger.info(`[IA] Sucesso! Provedor: ${result.modelName}`);
-            // F4: o modelo escreveu a CHAMADA da ferramenta como texto (print(default_api.search_web(query="x")), com ou sem cerca de código). A conversão para o
-            // JSON da ferramenta vem ANTES do stripThinking: ele apagava a chamada (ou deixava só a cerca ```), o provedor era dado como falho e a cadeia seguia até
-            // "Limites de Processamento". Com as ferramentas ligadas o JSON vai ao despachante da fila, que executa. A entrada é limitada (TOOLCALL_SCAN_MAX).
-            const writtenCall = options.disableTools ? null : writtenToolCallToJson(result.text);
-            let strippedText = writtenCall || stripThinking(result.text);
-            if (!strippedText && result.text) {
-                const recovered = extractThinkingFallback(result.text);
-                // Saída degenerada ("<think>" repetido, só pontuação): o que sobra depois de tirar as marcas não tem nenhuma letra nem número, então não é
-                // resposta. Sem isto o texto "resgatado" virava lixo que a limpeza final apagava e o usuário ficava só com o "Processando...".
-                if (recovered && /[\p{L}\p{N}]/u.test(recovered.replace(/<\/?think>/gi, ''))) {
-                    logger.warn('[Parser] Resposta resgatada do bloco de raciocínio (thinking)');
-                    strippedText = recovered;
-                }
-            }
-            result.text = strippedText;
-            if (!result.text) throw new Error('Resposta vazia após remoção de thinking block');
-            let finalOutput = result.text.trim();
-            // Resposta cortada pelo limite de tokens (finish_reason 'length'): pede a continuação AO MESMO provedor,
-            // no máximo 2 vezes e com teto de 8000 caracteres; se ainda assim ficar cortada, avisa com honestidade.
-            let truncated = result.truncated === true;
-            let lastFinish = result.finishReason ?? (truncated ? 'length' : null);
-            let continuations = 0;
-            const toolish = looksLikeToolJson(finalOutput);
-            while (truncated && !toolish && continuations < MAX_CONTINUATIONS && finalOutput.length < MAX_CONTINUED_CHARS) {
-                continuations++;
-                try {
-                    const more = await provider.func(CONTINUE_INSTRUCTION, promptForProvider, {
-                        ...historyOptions,
-                        onProviderAttempt: undefined,
-                        disableTools: true,
-                        history: [...sentHistory, { role: 'user', content: finalPrompt }, { role: 'assistant', content: finalOutput }]
-                    });
-                    const extraText = more?.text ? stripThinking(more.text) : '';
-                    if (!extraText || !extraText.trim()) break;
-                    finalOutput = mergeContinuation(finalOutput, extraText).trim();
-                    truncated = more.truncated === true;
-                    lastFinish = more.finishReason ?? lastFinish;
-                } catch (contError) {
-                    logger.warn(`[IA] Continuação ${continuations} falhou no provedor ${provider.id}: ${scrubLogText(contError?.message, 100)}`);
-                    break;
-                }
-            }
-            if (truncated && !toolish) {
-                finalOutput += `\n\n${TRUNCATION_NOTICE}`;
-            }
-            if (typeof options.onMeta === 'function') {
-                try { options.onMeta({ provider: provider.id, model: result.modelName, finishReason: lastFinish ?? 'n/d', continuations, nativeTools: Boolean(useNativeMCP) && !options.disableTools, truncated: truncated && !toolish, usedSearch, searchFailure, searchRetryAfterMs, ...(usedSearch ? { webContext: webContextUsed } : {}) }); } catch (_) { /* só telemetria */ }
-            }
-            const cleanModelName = result.modelName.replace(/\(Stream\)$/, '').trim();
-            let showModelFooter = true;
-            if (channelId) {
-                if (lastModelByChannel[channelId] === cleanModelName) {
-                    showModelFooter = false;
-                } else {
-                    lastModelByChannel[channelId] = cleanModelName;
-                }
-            }
-            let footerElements = [];
-            if (showModelFooter && getShowModel()) {
-                footerElements.push(result.modelName);
-            }
-            if (usedSearch) {
-                footerElements.push("🔎 Search");
-            }
-            if (footerElements.length > 0) {
-                finalOutput += `\n-# ${footerElements.join(' | ')}`;
-            }
-            return finalOutput;
-        } catch (error) {
-            // A rota privada local fechada (fallback `fechar`): nada foi (nem será) enviado a um provedor da cadeia; a resposta é a frase fixa (só o motivo em palavra fixa no log).
-            if (error instanceof ErroRotaLocalFechada) {
-                logger.info(`[IA] Rota privada local fechada (${error.motivo}): a conversa privada não foi enviada a nenhum provedor da cadeia.`);
-                return error.mensagemCurta;
-            }
-            let errorDetails = error.response?.data?.error?.message || error.response?.data?.error || error.message;
-            if (typeof errorDetails === 'object') errorDetails = JSON.stringify(errorDetails);
-            errorDetails = scrubLogText(errorDetails, 300);
-            logger.warn(`[IA] Falha no provedor ${provider.id}. Motivo: ${errorDetails.substring(0, 100)}...`);
-            lastError = errorDetails;
-            if (/^Resposta vazia/i.test(String(error?.message ?? ''))) emptyReplies++;
-            if (error?.notTried !== true) {
-                if (provider.func !== tryLocal) nonLocalTried++;
-                // O provedor com várias chaves diz se TODAS as tentativas foram por tamanho; os demais são julgados pelo próprio erro.
-                const tooLarge = typeof error?.tooLarge === 'boolean' ? error.tooLarge : isTooLargeError(error, attemptTokens);
-                // LM Studio desligado ou sem Ack nem respondeu: não conta como "outra falha" (F2). Quem respondeu é que decide.
-                if (tooLarge) sizeErrors++; else if (!localUnreachable(provider, error)) otherErrors++;
-            }
-        }
-    }
-    // TG-08: se TODOS os provedores tentados recusaram o pedido por tamanho, o problema é o pedido (e não cota nem queda): frase própria e
-    // nenhum alerta ao dono. Qualquer outra falha misturada mantém o aviso e o texto de antes.
-    if (sizeErrors > 0 && otherErrors === 0) {
-        logger.warn(`[IA] Pedido grande demais para ${sizeErrors} provedor(es) (cerca de ${maxEstTokens} tokens): sem alerta ao dono.`);
-        return sizeErrorText(maxEstTokens);
-    }
-    logger.error(`[IA] ERRO CRÍTICO: Todos os ${providers.length} provedores falharam.`);
-    if (emptyReplies > 0) {
-        // Algum provedor respondeu, mas sem nada aproveitável (só raciocínio repetido): o problema não é cota nem queda, então a frase não culpa o limite.
-        logger.warn(`[IA] ${emptyReplies} provedor(es) devolveram resposta vazia (só raciocínio ou lixo).`);
-        return EMPTY_REPLY_TEXT;
-    }
-    // Quando foi o PRAZO da pesquisa que cortou a cadeia, não é queda dos provedores: sem alerta ao dono.
-    if (!researchDeadlineHit) alertOwner('ai-down', 'Todos os provedores de IA falharam', String(lastError ?? 'sem detalhes'), { level: 'error', cooldownMinutes: 15 });
-    return LIMITS_REACHED_TEXT;
+    // Gateway único (fase 2): a cadeia antiga de provedores foi aposentada. Todo o resto (rádio, GTA semanal, /sauce, a síntese da pesquisa e o
+    // modo de um processo só) fala com o Gateway, em qualquer modo.
+    return generateViaGateway(prompt, channelId, options);
 }
 // ── Voz (TTS): regras puras, exportadas para teste ───────────────────────────────────────────────────────────────────
 
@@ -5128,7 +4201,6 @@ function getErrorRetries() {
 // Muda a BASE em memória de um campo (o cofre, quando tem ajuste, continua vencendo na leitura). Só os testes e os provedores sem item no cofre usam.
 function updateProviderSetting(provider, key, value) {
     if (providerSettings[provider] && providerSettings[provider][key] !== undefined) {
-        if (key === 'max_tokens' && !Object.prototype.hasOwnProperty.call(maxTokensAntesDoPainel, provider)) maxTokensAntesDoPainel[provider] = ajustesDaCadeia.base(provider, 'max_tokens');
         providerSettings[provider][key] = value;
         if (key === 'max_tokens') {
             const n = Number(value);
@@ -5155,7 +4227,7 @@ export {
     setServerUpdateChannel, setServerLastChannel, applyReplyMaxTokensEnv,
     buildToolsPayload, buildToolsDefinition, voiceToolBlocked, voiceToolBlockedPorAudiencia, clearVoiceHistory,
     gameInfoErrorText, musicDeliveryText,
-    coerceReplyContent, clampToolData, commentText, isSystemReply, aiDeadlineMs, anonymousTextTooBig,
+    coerceReplyContent, clampToolData, commentText, isSystemReply,
     queueRefusalFor, refuseQueueRequest, uploadLimitLabel, videoUploadVerdict, explainFailedUpload, musicLabel,
     addToHistory, getHistory,
     // Cérebro separado (etapa 5): o /yui também conversa pelo cérebro; os fatos do canal vão no chat.turn.

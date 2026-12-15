@@ -37,7 +37,6 @@ const NEW_VARS = [
   ['YUI_SEARCH_PARSE_TIMEOUT_MS', '1500'],
   ['YUI_SEARCH_MAX_HTML_TAGS', '20000'],
   ['YUI_SEARCH_MAX_HTML_CHARS', '300000'],
-  ['YUI_AI_DEADLINE_SECONDS', '240'],
   ['YUI_SPOTDL_BITRATE', '192k'],
   ['YUI_SPOTDL_LOG_LEVEL', 'WARNING'],
   ['YUI_SPOTDL_MAX_PARALLEL', '2'],
@@ -270,7 +269,6 @@ await test('os padrões que ficam em módulos pesados batem com o texto dos docs
   must('src/utils/promptBudget.js', /'YUI_SUMMARY_PER_MESSAGE', 600, 50, 4000/, 'YUI_SUMMARY_PER_MESSAGE');
   must('src/handlers/llmHandler.js', /YUI_QUEUE_MAX, 30, 1, 1000/, 'YUI_QUEUE_MAX 30 (1 a 1000)');
   must('src/handlers/llmHandler.js', /YUI_QUEUE_MAX_PER_USER, 2, 1, 100/, 'YUI_QUEUE_MAX_PER_USER 2 (1 a 100)');
-  must('src/handlers/llmHandler.js', /return 240_000/, 'YUI_AI_DEADLINE_SECONDS padrão 240');
   must('src/handlers/llmHandler.js', /DEFAULT_MAX_HISTORY_KEYS = 500/, 'YUI_HISTORY_MAX_CHANNELS padrão 500');
   must('src/search/safeFetch.js', /DEFAULT_PARSE_TIMEOUT_MS = 1500/, 'YUI_SEARCH_PARSE_TIMEOUT_MS padrão 1500');
   must('src/search/parseWorker.js', /DEFAULT_MAX_HTML_TAGS = 20000/, 'YUI_SEARCH_MAX_HTML_TAGS padrão 20000');

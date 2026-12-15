@@ -190,7 +190,7 @@ export function createCerebroAdmin({ channel, timeoutMs = 20_000, base = null, d
   };
 
   // Provedores de IA: o painel grava no cérebro (secrets/ai-providers.json e o ambiente DESTE processo). O bot tem a cadeia de
-  // IA dele (legacy-chain + Gateway em processo): avisa por evento para ele reler as chaves (ou zerar os descansos). Bot fora:
+  // IA dele (o Gateway em processo): avisa por evento para ele reler as chaves (ou zerar os descansos). Bot fora:
   // ele relê ao reconectar (o cérebro manda o mesmo evento a cada conexão do bot) e ao subir.
   const notifyBot = (tipo) => { try { channel.emit?.('ai.settingsChanged', { tipo }, { role: 'bot' }); } catch { /* o aviso nunca derruba o painel */ } };
   for (const name of AI_SETTINGS_METHODS) {

@@ -71,6 +71,10 @@ const { startChannelServer } = await imp('src/core/channel/server.js');
 const { connectChannel } = await imp('src/core/channel/client.js');
 const interactionCreate = (await imp('src/events/interactionCreate.js')).default;
 const llm = await imp('src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await imp('src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 
 let passed = 0;
 const failures = [];

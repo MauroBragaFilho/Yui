@@ -67,6 +67,10 @@ const pelo = await imp('src/core/ajustesPeloDiscord.js');
 const remoto = await imp('src/discord/cofreRemoto.js');
 const painel = await imp('src/handlers/configPanelHandler.js');
 const llm = await imp('src/handlers/llmHandler.js');
+// Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso do teste (o provedor local e, em ordem, os da nuvem).
+const aiManager = await imp('src/core/ai/manager.js');
+const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
+instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, config.hfApiUrl, config.groqApiUrl, config.geminiUrl], manager: aiManager });
 const { LIMITES_PADRAO_CADEIA } = await imp('src/core/ai/limitesTokens.js');
 const { buildContext } = await imp('src/core/permissions.js');
 const { createAdmin } = await imp('src/core/api/admin.js');
@@ -275,7 +279,7 @@ try {
   });
 
   section('B. Processo único: o painel do Discord grava no cofre');
-  await test('o botão "+" grava no cofre e a página mostra o valor RELIDO; o painel web mostra o mesmo; a cadeia usa na PRÓXIMA chamada, sem reiniciar', async () => {
+  await test('o botão "+" grava no cofre e a página mostra o valor RELIDO; o painel web mostra o mesmo; o ajuste vale na PRÓXIMA leitura, sem reiniciar', async () => {
     limpar();
     const idx = idxDe('YUI_IA_LMSTUDIO_TEMPERATURA');
     const it = interacao(`cfgpanel_inc_${idx}`);
@@ -289,27 +293,15 @@ try {
     assert.deepEqual(salvoNoCofre(), { YUI_IA_LMSTUDIO_TEMPERATURA: '0.8' });
     const web = (await admin.config(ownerCtx)).itens.find((i) => i.chave === 'YUI_IA_LMSTUDIO_TEMPERATURA');
     assert.deepEqual([web.valor, web.origem, web.reinicio], ['0.8', 'painel', false]);
-    // a cadeia do bot (LM Studio é o primeiro): o corpo do pedido já leva 0.8 e o tamanho do cofre
+    // o tamanho do cofre também vale na hora
     const modal = interacao(`cfgmodal_${idxDe('YUI_IA_LMSTUDIO_MAX_TOKENS')}`, { campo: '777' });
     await painel.handleConfigModal(modal);
     assert.match(campoDe(embedDe(ultimo(modal)[1]), '✅'), /Relido do cofre: `777`/);
-    const corpos = [];
-    postHook = async (url, body) => { if (url === config.localLlmUrl) corpos.push(body); throw Object.assign(new Error('offline (teste)'), { code: 'ECONNREFUSED' }); };
-    await llm.generateResponse('oi', 'canal-item6-a', { allowSearch: false, disableTools: true });
-    postHook = null;
-    assert.equal(corpos.length, 1, 'o LM Studio foi tentado uma vez');
-    assert.deepEqual([corpos[0].temperature, corpos[0].max_tokens], [0.8, 777]);
+    assert.deepEqual([llm.getProviderSettings().local.temperature, llm.getProviderSettings().local.max_tokens], [0.8, 777], 'o ajuste já vale na próxima leitura, sem reiniciar');
   });
 
-  await test('o tamanho do painel vai ao cérebro no fato do canal e o APP não herda (limiteTokens recebe o valor sem o painel)', async () => {
+  await test('o tamanho do painel vai ao cérebro no fato do canal', async () => {
     assert.equal(llm.channelFactsForCerebro({ guildId: null, channelId: null, userId: OWNER }).maxTokens?.local, 777);
-    const corpos = [];
-    const vistos = [];
-    postHook = async (url, body) => { if (url === config.localLlmUrl) corpos.push(body); throw Object.assign(new Error('offline (teste)'), { code: 'ECONNREFUSED' }); };
-    await llm.generateResponse('oi', 'canal-item6-app', { allowSearch: false, disableTools: true, limiteTokens: (prov, semPainel) => { vistos.push([prov, semPainel]); return semPainel; } });
-    postHook = null;
-    assert.deepEqual(vistos.find(([p]) => p === 'local'), ['local', LIMITES_PADRAO_CADEIA.local]);
-    assert.equal(corpos[0].max_tokens, LIMITES_PADRAO_CADEIA.local);
   });
 
   await test('o painel web grava e a página do Discord mostra o MESMO valor (e o /yui-config_ia sem provedor também)', async () => {
