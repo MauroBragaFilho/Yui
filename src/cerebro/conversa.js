@@ -1282,9 +1282,11 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       return inOrder(f.decision.lockKey, () => step(g, channel, opts, String(prompt ?? ''), extra));
     },
     marcarPesquisado,
-    /** O fio desta conversa, com a regra de leitura do passo: a pesquisa tira dele o assunto que a mensagem não diz. */
+    /** O fio DESTA pessoa nesta conversa, com a regra de leitura do passo: a pesquisa tira dele o assunto que a mensagem não diz. O buffer do canal de um servidor
+     *  mistura pessoas: não serve (o pedido vago de uma não puxa o que outra disse). */
     async historico(f) {
       const { target, ramKey } = f.decision;
+      if (!target && f.ctx.guildId) return [];
       if (target) { try { await context.init(); } catch { /* o contexto fica só em RAM */ } }
       return readHistory(target, ramKey, f.ctx.memoryScope === 'personal');
     },

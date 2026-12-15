@@ -1294,7 +1294,7 @@ function researchForQueue(params) {
     }
     // A mensagem não diz de quê ("quero a ficha técnica dele")? O assunto vem da pesquisa anterior desta conversa (o cérebro separado faz o mesmo no research.turn).
     const privado = params.sensitive === true;
-    const { question, assunto, falta } = pedidoComAssunto({ question: params.question, query: params.query ?? '', privateChat: privado, turnos: getHistory(params.channelId, { sensitive: privado }) });
+    const { question, assunto, falta } = pedidoComAssunto({ question: params.question, query: params.query ?? '', privateChat: privado, turnos: privado || contextActive() ? getHistory(params.channelId, { sensitive: privado }) : [] }); // o buffer do canal de um servidor mistura pessoas: não serve
     if (falta) return { ok: false, kind: 'ask', text: PERGUNTA_DO_ASSUNTO, sources: [], usedSearch: false, private: privado, historyLine: null };
     return runResearchFor({ ...params, question, assunto, direta: true }); // o turno da fila: a pesquisa direta (YUI_PRIVATE_SEARCH_DIRETA) só vale aqui
 }

@@ -1046,6 +1046,13 @@ await test('pedidoComAssunto: só vale o que uma PESQUISA já mandou ao buscador
   assert.equal(A.pedidoComAssunto({ question: 'quero a ficha técnica dele', query: 'ficha técnica Galant', privateChat: false }).falta, false);
   assert.equal(A.pedidoComAssunto({ question: 'quero a ficha técnica dele', query: 'ficha técnica Galant', privateChat: true }).falta, true, 'na privada a consulta do modelo é ignorada');
 });
+await test('pedidoComAssunto: a pessoa mudou de assunto sem pesquisar => não volta ao carro antigo, pergunta; comentário solto não atrapalha', () => {
+  const fala = (content) => [{ role: 'user', content }, { role: 'assistant', content: 'boa!' }];
+  const pede = (...meio) => A.pedidoComAssunto({ question: 'quero a ficha técnica', privateChat: true, turnos: [...GALANT, ...meio.flatMap(fala)] });
+  for (const f of ['agora tô olhando um Civic G10', 'e o civic?']) assert.deepEqual(pede(f), { question: 'quero a ficha técnica', assunto: '', falta: true }, f);
+  for (const f of ['kkkk valeu', 'nossa, que carro lindo', 'gostei dele']) assert.equal(pede(f).assunto, 'Mitsubishi Galant', f);
+  assert.equal(pede('e o civic?', 'ok').assunto, '', 'continua valendo a mudança');
+});
 await test('"Ficha técnica de qual modelo?": a resposta só com o nome vira o pedido inteiro', () => {
   const turnos = [{ role: 'user', content: 'quero a ficha técnica' }, { role: 'assistant', content: S.PERGUNTA_DO_ASSUNTO }];
   assert.equal(A.pedidoComAssunto({ question: 'do Mitsubishi Galant 98', privateChat: true, turnos }).question, 'ficha técnica do Mitsubishi Galant 98');

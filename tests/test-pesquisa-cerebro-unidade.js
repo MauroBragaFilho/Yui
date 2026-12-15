@@ -558,6 +558,12 @@ try {
       const rg = await research.turn({ ...g, pedido: { question: 'quero a ficha técnica dele', query: 'x' } }, { ...META, idem: `research.turn:${g.turn.id}` });
       assert.equal(rg.text, assunto.PERGUNTA_DO_ASSUNTO);
       assert.equal(registro().length, 0);
+      // no servidor sem o contexto por pessoa, o buffer do canal mistura pessoas: não serve de assunto
+      const s = brains({ env: { ...process.env, YUI_CONTEXT_ENABLED: 'false' } });
+      const m1 = facts({ user: OWNER, guild: GUILD, channel: CHAN, text: 'quero a ficha técnica' });
+      await s.chat.commit({ ...m1, history: [{ role: 'user', content: 'quero a ficha técnica' }, { role: 'assistant', content: assunto.PERGUNTA_DO_ASSUNTO }], contextLine: null }, META);
+      const m2 = facts({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'do Civic G10' });
+      assert.deepEqual(await s.chat.historico(s.chat.preparar({ ...m2, pedido: {} }, META).f), []);
       // a pesquisa que também usou outra fonte (agenda, lista, skill) continua inteira fora do contexto
       const h = facts({ user: OWNER, channel: canal, text: 'pesquise o preço do PS5' });
       chat.marcarPesquisado(h.turn.id, { web: true, nota: assunto.NOTA_DA_PESQUISA });

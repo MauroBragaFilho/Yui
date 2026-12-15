@@ -43,10 +43,12 @@ const SEM_ASSUNTO = new Set((
   + 'ficha fichas tecnica tecnicas tecnico tecnicos especificacao especificacoes spec specs dados dado informacao informacoes info infos detalhe detalhes completa completo completas completos toda todo todas todos tudo geral '
   + 'lista tabela resumo carro carros moto motos veiculo veiculos automovel modelo modelos versao versoes geracao ano anos celular aparelho produto coisa '
   + 'motor potencia torque cambio cavalos cv hp consumo medidas medida dimensoes peso altura largura comprimento porta malas tanque velocidade maxima aceleracao preco valor tracao suspensao freio freios pneu pneus '
-  + 'cidade estrada gasolina etanol alcool diesel flex litros litro km'
+  + 'cidade estrada gasolina etanol alcool diesel flex litros litro km '
+  + 'ok okay certo legal top massa show nossa uau ah hmm entendi verdade bacana lindo linda bonito bonita gosto gostei adoro adorei amo amei curti acho parece'
 ).split(' '));
 
 // Número que não é nome: ano (1998, 2024), cilindrada (2.0, 1,6), válvulas e potência (16v, 150cv), ano curto com apóstrofo.
+const RISADA = /^(?:k{2,}|(?:ha){2,}h?|(?:rs)+)$/;
 const NUMERO_SEM_NOME = /^(?:(?:19|20)\d{2}|\d{1,2}[.,]\d|\d{1,4}(?:v|cv|hp|l|km|kg|cc))$/;
 
 const palavras = (texto) => [...umaLinha(texto).matchAll(/[\p{L}\p{N}](?:[\p{L}\p{N}.,/-]*[\p{L}\p{N}])?/gu)].map((m) => m[0]);
@@ -62,7 +64,7 @@ export function assuntoProprio(texto) {
   const marcadas = lista.map((p) => {
     const d = dobrar(p);
     if (NUMERO_SEM_NOME.test(d)) return { p, tipo: 'numero' };
-    return { p, tipo: SEM_ASSUNTO.has(d) || (d.length < 2 && !/\d/.test(d)) ? 'vazia' : 'nome' };
+    return { p, tipo: SEM_ASSUNTO.has(d) || RISADA.test(d) || (d.length < 2 && !/\d/.test(d)) ? 'vazia' : 'nome' };
   });
   // "iPhone 15 Pro": no fim do nome, "pro" é o modelo; no meio da frase ("pro meu amigo") é só "para o"
   marcadas.forEach((x, i) => { if (dobrar(x.p) === 'pro' && i > 0 && marcadas[i - 1].tipo !== 'vazia' && (!marcadas[i + 1] || dobrar(marcadas[i + 1].p) === 'max')) x.tipo = 'numero'; });
@@ -76,7 +78,8 @@ export function assuntoProprio(texto) {
  *  - `texto`: a fala da pessoa; `turnos`: o contexto por horas ([{role, content}], do mais velho ao mais novo);
  *  - `consultaDe(fala)`: a consulta que AQUELA fala mandou ao buscador (a mesma regra da pesquisa: só o pedido, sem a justificativa pessoal).
  * Devolve { pergunta, assunto, falta }: `pergunta` é o texto a pesquisar; `assunto`, o que completa a consulta ('' = a mensagem já diz); `falta`, a ficha
- * técnica foi pedida e ninguém disse de quê.
+ * técnica foi pedida e ninguém disse de quê. Se depois da pesquisa a pessoa falou de outra coisa sem pesquisar ("agora tô olhando um Civic"), o assunto pode
+ * ter mudado: não completa com o antigo.
  */
 export function completarPedido({ texto = '', turnos = [], consultaDe = (t) => t } = {}) {
   const pergunta = umaLinha(texto);
@@ -89,10 +92,13 @@ export function completarPedido({ texto = '', turnos = [], consultaDe = (t) => t
     const respondendo = ultima?.role === 'assistant' && ultima.content === PERGUNTA_DO_ASSUNTO;
     return respondendo && !pedeFichaTecnica(pergunta) ? { ...nada, pergunta: `ficha técnica ${pergunta}` } : nada;
   }
-  for (let i = lista.length - 1; i >= 1; i -= 1) {
-    if (lista[i]?.role !== 'assistant' || lista[i].content !== NOTA_DA_PESQUISA || lista[i - 1]?.role !== 'user') continue;
-    const assunto = assuntoProprio(consultaDe(lista[i - 1].content) ?? '');
-    if (assunto) return { ...nada, assunto };
+  for (let i = lista.length - 1; i >= 0; i -= 1) {
+    if (lista[i]?.role !== 'user') continue;
+    const pesquisou = lista[i + 1]?.role === 'assistant' && lista[i + 1].content === NOTA_DA_PESQUISA;
+    const assunto = assuntoProprio(pesquisou ? consultaDe(lista[i].content) ?? '' : lista[i].content);
+    if (!assunto) continue;
+    if (pesquisou) return { ...nada, assunto };
+    break;
   }
   return { ...nada, falta: pedeFichaTecnica(pergunta) };
 }
