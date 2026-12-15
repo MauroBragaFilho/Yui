@@ -168,7 +168,7 @@ export function createRouter({
     return [];
   }
 
-  function resolve(name, { sensitive = false } = {}) {
+  function resolve(name, { sensitive = false, liberarSemPrivado = null } = {}) {
     const requested = String(name ?? '').trim() || 'auto';
     const lower = requested.toLowerCase();
     let list;
@@ -186,8 +186,11 @@ export function createRouter({
     list = list.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
     if (!list.length) throw new GatewayError(404, `Modelo "${requested}" desconhecido. Use auto, smart, fast, um combo ou provedor/modelo.`);
     if (sensitive) {
-      // anônimo (Pollinations...) e `semPrivado` (NVIDIA: retenção não confirmável) nunca recebem conversa sensível
-      const privateOnly = list.filter((t) => !t.provider.anonymous && !t.provider.semPrivado);
+      // anônimo (Pollinations...) nunca recebe conversa sensível. `semPrivado` (NVIDIA: retenção não confirmável) também não, SALVO quando quem chama libera
+      // aquele provedor pelo id (`liberarSemPrivado`): hoje só o subagente programador do Desktop, com YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo. O servidor HTTP do
+      // Gateway monta as opções dele mesmo (sensitive:false), então quem chama de fora nunca passa esta liberação.
+      const liberados = new Set((Array.isArray(liberarSemPrivado) ? liberarSemPrivado : []).map((id) => String(id)));
+      const privateOnly = list.filter((t) => !t.provider.anonymous && (!t.provider.semPrivado || liberados.has(t.provider.id)));
       if (!privateOnly.length) throw new GatewayError(503, 'Conversa sensível: nenhum provedor privado disponível para este modelo.', { retryAfter: 60 });
       list = privateOnly;
     }
