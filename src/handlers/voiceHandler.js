@@ -24,6 +24,7 @@ import {
     temGatilhoForte,
     vozUnificadaOn
 } from './audienciaVoz.js';
+import { lerChavesVoz } from '../core/politicaAudiencia.js';
 import { addToQueue } from './llmHandler.js';
 import { checkBan } from './banHandler.js';
 import { logger } from '../utils/logger.js';
@@ -127,6 +128,13 @@ export function buildVoiceOptions({ speakable, prompt, now = Date.now(), env = p
         voiceRequestedAt: now
     };
     if (!speakable) options.voiceSpeak = false;
+    // Voz unificada + YUI_VOZ_TOOLS + YUI_VOICE_TOOLS: o bot sinaliza ao cérebro que este item PODE receber a lista fechada da voz. É só um pedido:
+    // quem decide é a política no cérebro (dono sozinho, falante verificado) e o executor do bot confere de novo. disableTools segue true (protege
+    // qualquer caminho fora do cérebro). Com a chave desligada o campo nem existe (o fio bot->cérebro fica idêntico ao de antes).
+    if (vozUnificadaOn(env)) {
+        const chaves = lerChavesVoz(env);
+        if (chaves.ferramentas === true && chaves.voiceTools === true) options.ofertaVoz = true;
+    }
     return options;
 }
 

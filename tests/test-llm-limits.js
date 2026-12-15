@@ -750,7 +750,8 @@ await test('limite de upload: sem os 25 MB fixos; o vídeo usa o veredito do upl
   assert.ok(!/premiumTier/.test(src), 'a conta de tier fica no uploadLimit.js');
   assert.ok(/videoUploadVerdict\(guild, videoData\.fileSize\)/.test(src));
   assert.ok(/from '\.\.\/utils\/uploadLimit\.js'/.test(src));
-  assert.ok(/downloadAudio\(toolData\.args\.url, \{[^}]*guild: interaction\.guild/.test(src), 'o áudio precisa levar a guild (servidor nível 2/3 não recomprime à toa)');
+  assert.ok(/downloadAudio\(toolData\.args\.url, \{[^}]*guild: guildDoEnvio\(\)/.test(src), 'o áudio precisa levar a guild (servidor nível 2/3 não recomprime à toa); no turno privado de voz guildDoEnvio() é null (teto da DM)');
+  assert.ok(/const guildDoEnvio = \(\) => \(audCtl\?\.nivel\(\) === 'privado' \? null : interaction\.guild\);/.test(src), 'fora do privado de voz a guild é a de sempre');
   assert.equal((src.match(/await unifiedReply\(busyMessage\(userId\)\);/g) || []).length, 5,'as cinco travas de download dizem se o motivo é o teto global');
   assert.equal((src.match(/await explainTooLargeUpload\(\);/g) || []).length, 5, 'os cinco envios de arquivo explicam o erro de tamanho');
 });

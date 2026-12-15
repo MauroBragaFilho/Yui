@@ -1234,6 +1234,9 @@ async function generateThroughCerebro(turn, prompt, channelId, options = {}) {
         // a letra da música do turno (core/letras/contexto.js), montada aqui no bot (o status do Spotify só existe neste processo): o cérebro põe no prompt como dado
         // laço da DM do dono (YUI_LACO_DM, no cérebro): o bot só confirma que a mensagem foi digitada por ele na DM, sem encaminhar nem anexar
         pedidoDireto: options.pedidoDireto === true,
+        // Voz unificada + YUI_VOZ_TOOLS: o pedido de oferta da lista fechada da voz (só item de voz; sem o campo quando falso: o fio fica idêntico ao de antes).
+        // Quem decide é o cérebro (política: dono sozinho, falante verificado); o executor daqui confere de novo.
+        ...(options.ofertaVoz === true && options.voice === true ? { ofertaVoz: true } : {}),
         contextoDoBot: typeof options.contextoDoTurno === 'string' && options.contextoDoTurno ? options.contextoDoTurno.slice(0, 8000) : null,
     });
     // Voz unificada (contrato B): o nível que o CÉREBRO decidiu para este passo. Invalidado = o texto devolvido não vale e nada sai.
@@ -1740,6 +1743,16 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
     });
     // Mention sem mensagem provisória: a primeira resposta cria o reply; as seguintes editam a que existe. Lança se falhar (quem chama conta com isso).
     const entregarPayload = async (payload) => {
+        if (audCtl) {
+            // Voz unificada: NUNCA edita a mensagem do canal do servidor. Passa pela última porta (call/prazo) e pelo unifiedReply envolvido, que no turno
+            // PRIVADO manda texto, embeds, botões e arquivos por DM (o canal só recebe frases fixas). Turno vencido ou invalidado: nada sai.
+            if (await portaDeEntregaVoz()) return;
+            const enviada = await unifiedReply(payload.content, payload.files ?? [], payload.components ?? [], payload.embeds ?? []);
+            if (audCtl.nivel() === 'privado') {
+                try { await unifiedReplyBase(enviada ? AVISO_DM_PRIVADA : AVISO_DM_FALHOU); } catch (_) { /* só um aviso fixo */ }
+            }
+            return;
+        }
         if (type === 'mention') {
             if (replyMessage) await replyMessage.edit(payload);
             else replyMessage = await interaction.reply({ ...payload, failIfNotExists: false });
@@ -1780,6 +1793,9 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
     };
     // Se o envio de um ARQUIVO falhou por tamanho (erro 40005 / HTTP 413), diz isso em vez de deixar a mensagem em "Executando Ação".
     const explainTooLargeUpload = () => explainFailedUpload(unifiedReply, lastSendError);
+    // Teto de envio: o arquivo do turno PRIVADO de voz vai por DM, onde NÃO vale o limite maior do servidor com boost. Sem guild o uploadLimit.js
+    // usa a base (10 MiB, YUI_UPLOAD_LIMIT_MB) e o caminho de sempre para arquivo grande (botão de compressão, aviso) segue valendo.
+    const guildDoEnvio = () => (audCtl?.nivel() === 'privado' ? null : interaction.guild);
     // Contexto por horas: os ramos de ferramenta só gravam se o ÚLTIMO envio deu certo (lastDelivery nulo = ainda nada enviado).
     const ctxTarget = currentContext();
     if (ctxTarget?.active) ctxTarget.deliveredOk = () => unifiedReply.lastDelivery?.ok !== false;
@@ -2548,7 +2564,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 // falado: a resposta vira o texto fixo VOICE_TOOL_REFUSAL. Roda antes da checagem de disableTools para a recusa ser a da voz.
                 let voiceToolDropped = false;
                 if (voiceToolBlocked(toolData.tool, options) || voiceToolBlockedPorAudiencia(toolData.tool, options, process.env, {
-                    args: toolData.args,
+                    args: toolData.args ?? {},
                     guard: () => guardToolCall({ tool: toolData.tool, userId, guildId, channelId: interaction?.channelId ?? null, isDM: !guildId }),
                     desligada: () => isToolDisabled(options?.guildId || guildId, toolData.tool)
                 })) {
@@ -2560,7 +2576,10 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 // Pedido com as ferramentas desligadas (ex.: /chat_resumo, cujo prompt é o log de outras pessoas): um JSON de
                 // ferramenta na resposta é só texto e NUNCA executa (texto de terceiros poderia induzir o modelo a pedir uma ação).
                 let toolIgnored = false;
-                if (options.disableTools === true && toolData.tool && toolData.tool !== 'generate_reply') {
+                // Voz com a lista fechada (ofertaVoz): a OFERTA ficou fechada no bot (disableTools), mas a ferramenta que chegou até aqui já passou pelo
+                // executor da política (voiceToolBlockedPorAudiencia acima zera qualquer uma não autorizada), então esta ignorada não vale para ela.
+                const ofertaVozAutorizada = isVoice && options.ofertaVoz === true && vozUnificadaOn();
+                if (options.disableTools === true && toolData.tool && toolData.tool !== 'generate_reply' && !ofertaVozAutorizada) {
                     logger.warn(`[MCP TOOL] Ferramenta '${scrubLogText(String(toolData.tool), 40)}' ignorada: pedido com ferramentas desligadas.`);
                     toolData.tool = null;
                     keys.tool = null;
@@ -2651,7 +2670,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                 .setDescription(`A Yui está baixando o áudio solicitado.\n\n🧠 **Pensamento da IA:**\n> *${toolData.thought || 'Detectado link de música'}*`)
                                 .setFooter({ text: 'Yui Media • Tool Use: download_audio' });
                             await unifiedReply(null, [], [], [audioEmbed]);
-                            audioData = await downloadAudio(toolData.args.url, { source: 'MCP', userId, userTag, guildName: interaction.guild?.name || 'DM', guild: interaction.guild });
+                            audioData = await downloadAudio(toolData.args.url, { source: 'MCP', userId, userTag, guildName: guildDoEnvio()?.name || 'DM', guild: guildDoEnvio() });
                             if (audioData && audioData.filePath) {
                                 const { filePath, metadata } = audioData;
                                 const displayFileName = sanitizeFilenameForDiscord(metadata.title || 'audio');
@@ -2730,7 +2749,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                             const musicResult = await handleMusicSearchAndDownload(
                                 musicInfo.searchQuery,
                                 null,
-                                { user: interaction.user, userId, userTag, guild: interaction.guild, infoEmbed: keepEmbed ? infoEmbed : null, forceDownload: true }
+                                { user: interaction.user, userId, userTag, guild: guildDoEnvio(), infoEmbed: keepEmbed ? infoEmbed : null, forceDownload: true }
                             );
                             if (musicResult.error) {
                                 await unifiedReply(`❌ ${musicResult.error}`);
@@ -2788,7 +2807,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                             const musicResult = await handleMusicSearchAndDownload(
                                 toolData.args.query,
                                 toolData.args.selected_index,
-                                { user: interaction.user, userId, userTag, guild: interaction.guild }
+                                { user: interaction.user, userId, userTag, guild: guildDoEnvio() }
                             );
 
                             if (musicResult.error) {
@@ -2834,8 +2853,8 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                 .setDescription(`A Yui está baixando o vídeo solicitado.\n\n🧠 **Pensamento da IA:**\n> *${toolData.thought || 'Detectado link de vídeo'}*`)
                                 .setFooter({ text: 'Yui Media • Tool Use: download_video' });
                             await unifiedReply(null, [], [], [videoEmbed]);
-                            videoData = await downloadVideo(toolData.args.url, { source: 'MCP', userId, userTag, guildName: interaction.guild?.name || 'DM' });
-                            const guild = interaction.guild || interaction?.guild;
+                            videoData = await downloadVideo(toolData.args.url, { source: 'MCP', userId, userTag, guildName: guildDoEnvio()?.name || 'DM' });
+                            const guild = guildDoEnvio();
                             // Limite de envio pelo helper único (10 MB sem boost, com folga de 5%), no lugar dos 25 MB fixos que o Discord recusava (TG-02).
                             const verdict = videoUploadVerdict(guild, videoData.fileSize);
                             if (verdict.fits) {
@@ -3795,7 +3814,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 const musicResult = await handleMusicSearchAndDownload(
                     musicInfo.searchQuery,
                     null,
-                    { user: interaction.user, userId, userTag, guild: interaction.guild, infoEmbed: keepEmbed ? infoEmbed : null, forceDownload: true }
+                    { user: interaction.user, userId, userTag, guild: guildDoEnvio(), infoEmbed: keepEmbed ? infoEmbed : null, forceDownload: true }
                 );
                 if (musicResult.error) {
                     await unifiedReply(`❌ ${musicResult.error}`);

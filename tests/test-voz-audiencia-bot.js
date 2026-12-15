@@ -434,15 +434,14 @@ const livre = { guard: () => false, desligada: () => false };
 await test('lista fechada: toda ferramenta existe em mcp_tools.json, nenhuma é de escrita, e só as leituras combinadas estão nela', () => {
   const tools = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src/data/mcp_tools.json'), 'utf8').replace(/^﻿/, ''));
   const por = new Map(tools.map((t) => [t.function.name, t]));
-  assert.deepEqual([...aud.FERRAMENTAS_LEITURA_VOZ], ['gta_online', 'convert_currency', 'check_game_info', 'check_steam']);
-  assert.deepEqual([...aud.FERRAMENTAS_PESSOAIS_VOZ], ['listar_lembretes']);
-  for (const n of [...aud.FERRAMENTAS_LEITURA_VOZ, ...aud.FERRAMENTAS_PESSOAIS_VOZ]) {
-    assert.ok(por.has(n), `${n} existe`);
-    assert.notEqual(por.get(n).meta?.risk, 'write-self', `${n} não escreve`);
-  }
-  for (const n of ['search_and_download_music', 'download_audio', 'download_video', 'search_game', 'search_web', 'show_bot_menu', 'generate_image', 'ia_automod', 'join_voice_call',
-    'leave_voice_call', 'radio_voice_stt', 'voice_tts', 'get_current_music', 'check_pc_compatibility', 'criar_lembrete']) {
-    assert.ok(!aud.FERRAMENTAS_LEITURA_VOZ.includes(n) && !aud.FERRAMENTAS_PESSOAIS_VOZ.includes(n), `${n} fica de fora`);
+  assert.deepEqual([...aud.FERRAMENTAS_LEITURA_VOZ], ['gta_online', 'convert_currency', 'check_game_info', 'check_steam', 'search_game', 'check_pc_compatibility']);
+  assert.deepEqual([...aud.FERRAMENTAS_PESSOAIS_VOZ], ['listar_lembretes', 'criar_lembrete', 'get_current_music']);
+  assert.deepEqual([...aud.FERRAMENTAS_MIDIA_VOZ], ['search_and_download_music', 'download_audio', 'download_video', 'generate_image']);
+  assert.equal(aud.FERRAMENTAS_LEITURA_VOZ, pol.FERRAMENTAS_VOZ_LEITURA, 'a fonte única é a política (o bot só reexporta)');
+  for (const n of [...aud.FERRAMENTAS_LEITURA_VOZ, ...aud.FERRAMENTAS_PESSOAIS_VOZ, ...aud.FERRAMENTAS_MIDIA_VOZ]) assert.ok(por.has(n), `${n} existe`);
+  for (const n of pol.FERRAMENTAS_VOZ_FORA) {
+    const todas = [...aud.FERRAMENTAS_LEITURA_VOZ, ...aud.FERRAMENTAS_PESSOAIS_VOZ, ...aud.FERRAMENTAS_MIDIA_VOZ];
+    assert.ok(!todas.includes(n), `${n} fica de fora`);
   }
 });
 await comChave('true', async () => {
@@ -455,13 +454,56 @@ await comChave('true', async () => {
     assert.equal(ok('check_steam', { game: 'Hades' }), true);
     assert.equal(ok('listar_lembretes', {}), true, 'dado pessoal só na voz privada');
   });
+  await test('executor: cada grupo da lista (leitura, pessoais, mídia) passa com argumentos válidos e as seis leituras novas também', () => {
+    const e = execCtl();
+    const ok = (nome, args) => llm.voiceToolBlockedPorAudiencia(nome, e.options, process.env, { args, ...livre }) === false;
+    for (const [nome, args] of [
+      ['search_game', { game_name: 'Hades' }], ['check_pc_compatibility', { game: 'Hades', cpu: 'i5', gpu: 'GTX 1650', ram: '16 GB' }],
+      ['criar_lembrete', { quando: 'amanhã às 9h', texto: 'pagar a conta' }], ['get_current_music', {}], ['get_current_music', { download: false }],
+      ['search_and_download_music', { query: 'Daft Punk' }], ['search_and_download_music', { query: 'x', selected_index: 2 }],
+      ['download_audio', { url: 'https://exemplo.invalid/a' }], ['download_video', { url: 'https://exemplo.invalid/v', include_description: false }],
+      ['generate_image', { prompt: 'um gato', negative_prompt: '' }], ['generate_image', { prompt: 'um gato', negative_prompt: 'x', width: 512, height: 512 }],
+    ]) assert.equal(ok(nome, args), true, nome);
+    assert.ok(!e.ctl.invalidada);
+  });
+  await test('executor: argumento inválido nas ferramentas novas (url número, chave extra, obrigatório faltando, tipo errado) = bloqueia', () => {
+    const e = execCtl();
+    const bloqueia = (nome, args) => llm.voiceToolBlockedPorAudiencia(nome, e.options, process.env, { args, ...livre }) === true;
+    assert.ok(bloqueia('download_audio', { url: 123 }));
+    assert.ok(bloqueia('download_audio', {}), 'url obrigatória');
+    assert.ok(bloqueia('download_video', { url: 'https://x.invalid', formato: 'mp4' }), 'chave que a definição não tem');
+    assert.ok(bloqueia('generate_image', { prompt: 'x' }), 'negative_prompt obrigatório');
+    assert.ok(bloqueia('generate_image', { prompt: 'x', negative_prompt: '', width: '512' }), 'inteiro como texto');
+    assert.ok(bloqueia('criar_lembrete', { texto: 'x' }), 'quando obrigatório');
+    assert.ok(bloqueia('search_game', { game_name: 'Hades', provider: 'pirata' }), 'enum fora');
+    assert.ok(bloqueia('search_and_download_music', { query: 'x', selected_index: '2' }));
+  });
+  await test('executor: outra pessoa na call desde o início = nenhuma ferramenta da lista (nem leitura, nem pessoal, nem mídia)', () => {
+    const e = execCtl({ extraWorld: mundo([member(OWNER), member(GUEST)]) });
+    for (const [nome, args] of [['gta_online', { tipo: 'semanal' }], ['listar_lembretes', {}], ['get_current_music', {}], ['generate_image', { prompt: 'x', negative_prompt: '' }], ['download_audio', { url: 'https://x.invalid' }]]) {
+      assert.equal(llm.voiceToolBlockedPorAudiencia(nome, e.options, process.env, { args, ...livre }), true, nome);
+    }
+  });
+  await test('executor: falante não verificado e contagem falhando = nenhuma ferramenta', () => {
+    const naoVerificado = ctlDe(mundo([member(OWNER)]), { falanteDoReceiver: false, env: { ...process.env, YUI_VOZ_UNIFICADA: 'true', YUI_VOZ_TOOLS: 'true' } });
+    naoVerificado.ctl.registrarResultado({ ...priv, turnoId: naoVerificado.ctl.turnoId });
+    assert.equal(llm.voiceToolBlockedPorAudiencia('download_audio', { voice: true, audienciaCtl: naoVerificado.ctl }, process.env, { args: { url: 'https://x.invalid' }, ...livre }), true);
+    const semContagem = ctlDe(mundo([member(OWNER)], { noCache: true }), { env: { ...process.env, YUI_VOZ_UNIFICADA: 'true', YUI_VOZ_TOOLS: 'true' } });
+    semContagem.ctl.registrarResultado({ ...priv, turnoId: semContagem.ctl.turnoId });
+    assert.equal(llm.voiceToolBlockedPorAudiencia('download_audio', { voice: true, audienciaCtl: semContagem.ctl }, process.env, { args: { url: 'https://x.invalid' }, ...livre }), true);
+  });
+  await test('executor: auditoria do bloqueio da ferramenta de mídia leva só o nome da ferramenta (sem url, sem id)', () => {
+    const e = execCtl({ extraWorld: mundo([member(OWNER), member(GUEST)]) });
+    llm.voiceToolBlockedPorAudiencia('download_video', e.options, process.env, { args: { url: 'https://segredo.invalid/v' }, ...livre });
+    assert.ok(e.regs.some((r) => r.bloqueio === 'download_video'));
+    assert.ok(!JSON.stringify(e.regs).includes('segredo.invalid') && !JSON.stringify(e.regs).includes(OWNER));
+  });
   await test('executor: fora da lista, escrita e ferramentas perigosas são barradas (e auditadas sem texto)', () => {
     const e = execCtl();
-    for (const nome of ['download_audio', 'download_video', 'search_and_download_music', 'generate_image', 'ia_automod', 'join_voice_call', 'leave_voice_call', 'criar_lembrete',
-      'search_web', 'show_bot_menu', 'voice_tts', 'radio_voice_stt', 'get_current_music', 'check_pc_compatibility', 'search_game', 'inexistente']) {
+    for (const nome of ['ia_automod', 'join_voice_call', 'leave_voice_call', 'search_web', 'show_bot_menu', 'voice_tts', 'radio_voice_stt', 'get_help', 'inexistente']) {
       assert.equal(llm.voiceToolBlockedPorAudiencia(nome, e.options, process.env, { args: {}, ...livre }), true, nome);
     }
-    assert.ok(e.regs.some((r) => r.bloqueio === 'download_audio'), 'o bloqueio é auditado');
+    assert.ok(e.regs.some((r) => r.bloqueio === 'search_web'), 'o bloqueio é auditado');
     assert.ok(e.regs.some((r) => r.bloqueio === 'desconhecida' || r.bloqueio === 'inexistente'));
     assert.ok(!JSON.stringify(e.regs).includes(OWNER));
     assert.equal(llm.voiceToolBlockedPorAudiencia('generate_reply', e.options, process.env, { args: {} }), false, 'generate_reply é só o texto');
@@ -534,9 +576,113 @@ await test('chave desligada: a trava nova não existe (false) e a antiga segue i
 });
 await test('listar_lembretes só quando a decisão tem memória e contexto pessoais (a lista pessoal nunca vale no público)', () => {
   const d = pol.decidirAudiencia({ interface: 'voz', chaveLigada: true, falanteVerificado: true, falanteEhDono: true, donoPresente: true, humanosNaCall: 1, dirigida: true, ferramentasVoz: true });
-  assert.equal(pol.ferramentaPermitida(d, { nome: 'listar_lembretes', somenteLeitura: true, permitidas: [...aud.FERRAMENTAS_LEITURA_VOZ, ...aud.FERRAMENTAS_PESSOAIS_VOZ] }), true);
+  assert.equal(pol.ferramentaPermitida(d, { nome: 'listar_lembretes', somenteLeitura: true, permitidas: [...pol.ferramentasDaVoz(d)] }), true);
   const pub = pol.decidirAudiencia({ interface: 'voz', chaveLigada: true, falanteVerificado: true, falanteEhDono: true, donoPresente: true, humanosNaCall: 2, ferramentasVoz: true });
   assert.equal(pol.ferramentaPermitida(pub, { nome: 'listar_lembretes', somenteLeitura: true, permitidas: ['listar_lembretes'] }), false);
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+section('F2. Lista da voz: oferta (sinal bot->cérebro), prazo, entrega e teto de envio');
+await test('buildVoiceOptions: chave DESLIGADA = idêntico ao de hoje (nenhum campo novo); só com unificada + YUI_VOZ_TOOLS + YUI_VOICE_TOOLS vai ofertaVoz (e disableTools segue true)', () => {
+  const base = { speakable: true, prompt: 'x', now: 1000 };
+  const chaves = (o) => Object.keys(o).sort();
+  assert.deepEqual(chaves(voice.buildVoiceOptions({ ...base, env: {} })), ['disableTools', 'voice', 'voiceRequestedAt', 'voiceTranscript']);
+  assert.equal(voice.buildVoiceOptions({ ...base, env: {} }).disableTools, true, 'sem YUI_VOICE_TOOLS: fechado como hoje');
+  assert.equal(voice.buildVoiceOptions({ ...base, env: { YUI_VOICE_TOOLS: 'true' } }).disableTools, false, 'legado: a trava antiga aberta (fora da voz unificada)');
+  const so = voice.buildVoiceOptions({ ...base, env: { YUI_VOZ_UNIFICADA: 'true' } });
+  assert.deepEqual(chaves(so), ['disableTools', 'voice', 'voiceRequestedAt', 'voiceTranscript']);
+  assert.equal(so.disableTools, true);
+  for (const env of [{ YUI_VOZ_UNIFICADA: 'true', YUI_VOZ_TOOLS: 'true' }, { YUI_VOZ_UNIFICADA: 'true', YUI_VOICE_TOOLS: 'true' }, { YUI_VOZ_TOOLS: 'true', YUI_VOICE_TOOLS: 'true' }]) {
+    assert.ok(!('ofertaVoz' in voice.buildVoiceOptions({ ...base, env })), `sem as três chaves não há sinal: ${Object.keys(env)}`);
+  }
+  const lig = voice.buildVoiceOptions({ ...base, env: { YUI_VOZ_UNIFICADA: 'true', YUI_VOZ_TOOLS: 'true', YUI_VOICE_TOOLS: 'true' } });
+  assert.equal(lig.ofertaVoz, true);
+  assert.equal(lig.disableTools, true, 'a oferta do bot segue fechada: protege qualquer caminho fora do cérebro');
+  assert.deepEqual(chaves(lig), ['disableTools', 'ofertaVoz', 'voice', 'voiceRequestedAt', 'voiceTranscript']);
+});
+await test('PRAZO: ferramenta AUTORIZADA dentro do prazo = o temporizador não descarta o resultado (a entrega por DM segue, revalidada)', async () => {
+  const w = mundo([member(OWNER)]);
+  const rel = relogioFalso(Date.now());
+  const opcoes = {};
+  const { ctl } = ctlDe(w, { relogio: rel.agora, setTimer: rel.setTimer, clearTimer: rel.clearTimer, env: { ...process.env, YUI_VOZ_UNIFICADA: 'true', YUI_VOZ_TOOLS: 'true' } });
+  ctl.ligarOpcoes(opcoes);
+  ctl.registrarResultado({ ...priv, turnoId: ctl.turnoId });
+  ctl.iniciarPrazo(rel.t);
+  const t = rel.timers[0];
+  assert.equal(ctl.autorizarFerramenta('download_audio', { url: 'https://x.invalid/a' }, livre), true);
+  assert.equal(ctl.ferramentaAutorizada, true);
+  assert.ok(t.cancelado, 'o temporizador do prazo parou na autorização');
+  rel.t += 60_000; // o download demora bem mais que 8 s
+  rel.dispara(t);
+  await sleep(5);
+  assert.equal(opcoes.avisoEnviado, undefined, 'o prazo não foi marcado como estourado');
+  assert.ok(!w.textoDoCanal().includes(aud.FRASE_PRAZO), 'nenhuma frase de prazo');
+  const base = async () => ({ id: 'canal' });
+  const reply = ctl.envolverReply(base);
+  const msg = await reply('✅ Áudio pronto', ['arquivo']);
+  assert.ok(msg, 'entregue');
+  assert.equal(w.canal.dms.length, 1);
+  assert.equal(w.canal.dms[0].content, '✅ Áudio pronto');
+  ctl.finalizar();
+});
+await test('PRAZO: se a IA demorou mais que o prazo (frase fixa já saiu), a ferramenta NÃO é autorizada e nada mais sai', async () => {
+  const w = mundo([member(OWNER)]);
+  const rel = relogioFalso(Date.now());
+  const { ctl } = ctlDe(w, { relogio: rel.agora, setTimer: rel.setTimer, clearTimer: rel.clearTimer, env: { ...process.env, YUI_VOZ_UNIFICADA: 'true', YUI_VOZ_TOOLS: 'true' } });
+  ctl.registrarResultado({ ...priv, turnoId: ctl.turnoId });
+  ctl.iniciarPrazo(rel.t);
+  rel.t += 9000;
+  rel.dispara(rel.timers[0]);
+  await sleep(5);
+  assert.equal(ctl.avisoEnviado, true);
+  assert.equal(ctl.autorizarFerramenta('download_audio', { url: 'https://x.invalid/a' }, livre), false);
+  assert.equal(ctl.ferramentaAutorizada, false);
+  assert.equal(await ctl.envolverReply(async () => ({ id: 'c' }))('texto'), null);
+  assert.equal(w.canal.dms.length, 0);
+  ctl.finalizar();
+});
+await test('ENTREGA: alguém entra DURANTE a ferramenta (depois de autorizada) = nada vai por DM, só a frase fixa (uma vez); o dono sair também (dono ausente = não é mais privado)', async () => {
+  for (const [nome, mexe] of [['convidado entra', (w) => w.map.set(GUEST, member(GUEST, { selfMute: true }))], ['dono sai', (w) => w.map.delete(OWNER)]]) {
+    const w = mundo([member(OWNER)]);
+    const { ctl } = ctlDe(w, { env: { ...process.env, YUI_VOZ_UNIFICADA: 'true', YUI_VOZ_TOOLS: 'true' } });
+    ctl.registrarResultado({ ...priv, turnoId: ctl.turnoId });
+    assert.equal(ctl.autorizarFerramenta('generate_image', { prompt: 'x', negative_prompt: '' }, livre), true, nome);
+    mexe(w); // durante a geração da imagem
+    const enviadosPeloBase = [];
+    const reply = ctl.envolverReply(async (c) => { enviadosPeloBase.push(c); return { id: 'canal' }; });
+    assert.equal(await reply('resultado privado', ['img']), null, nome);
+    assert.equal(await reply('outro pedaço'), null, nome);
+    assert.equal(w.canal.dms.length, 0, `${nome}: nada por DM`);
+    assert.deepEqual(enviadosPeloBase, [aud.FRASE_MUDOU_CALL], `${nome}: só a frase fixa, uma vez`);
+    assert.equal(ctl.invalidada, true);
+    assert.equal(ctl.audienciaOk(), false, `${nome}: a fala também para`);
+    ctl.finalizar();
+  }
+});
+await test('TETO DE ENVIO: o veredito do vídeo usa o limite da DM (sem guild) no privado; com boost o servidor teria folga', () => {
+  const MIB = 1024 * 1024;
+  const comBoost = { premiumTier: 3 };
+  assert.equal(llm.videoUploadVerdict(comBoost, 60 * MIB).fits, true, 'o servidor com boost aceitaria');
+  assert.equal(llm.videoUploadVerdict(null, 60 * MIB).fits, false, 'a DM não: cai no caminho de arquivo grande (botão de compressão)');
+  const src = source('src/handlers/llmHandler.js');
+  const ramoMidia = src.slice(src.indexOf("if (toolData.tool === 'download_audio')"), src.indexOf("if (toolData.tool === 'search_game')"));
+  assert.ok(ramoMidia.includes('guildDoEnvio()'), 'os ramos de mídia usam o teto do envio');
+  assert.ok(!/guild:\s*interaction\.guild\b/.test(ramoMidia) && !/const guild = interaction\.guild/.test(ramoMidia), 'nenhum ramo de mídia usa o limite do servidor');
+  assert.ok(src.includes("audCtl?.nivel() === 'privado' ? null : interaction.guild"));
+});
+await test('ENTREGA: nenhum ramo da lista edita a mensagem do canal direto (replyMessage/interaction.editReply); entregarPayload passa pelo reply envolvido e pela porta', () => {
+  const src = source('src/handlers/llmHandler.js');
+  const ini = src.indexOf("if (toolData.tool === 'download_audio')");
+  const fim = src.indexOf("if (toolData.tool === 'ia_automod')");
+  const ramos = src.slice(ini, fim);
+  assert.ok(!/replyMessage\.(edit|reply|delete)|interaction\.(editReply|reply|followUp)|\.channel\.send\(|textChannel\.send\(/.test(ramos.replace(/join_voice_call[\s\S]*?leave_voice_call[\s\S]*?\}\s*\}/, '')), 'sem envio direto ao canal');
+  const decl = src.slice(src.indexOf('const entregarPayload = async'), src.indexOf('const unifiedReply = audCtl'));
+  assert.ok(decl.includes('if (audCtl)') && decl.includes('portaDeEntregaVoz()') && decl.includes('unifiedReply('), 'entregarPayload com controle de audiência: porta + reply envolvido');
+});
+await test('HISTÓRICO: o ramo das ferramentas grava só a linha fixa e o resumo omite a resposta no turno privado (savePromptToHistory); voz nunca usa o historico.txt', () => {
+  const src = source('src/handlers/llmHandler.js');
+  assert.ok(src.includes("audCtl?.nivel() === 'privado' && rest.length >= 3 ? [rest[0], rest[1], '[resposta privada omitida]'"));
+  assert.ok(src.includes('const savePromptToHistoryBase = isVoice ? moderateVoiceExchange : savePromptToHistoryOnDisk'));
 });
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1116,6 +1262,102 @@ await test('turno PRIVADO: a resposta da IA vai mascarada ao webhook de avisos (
   } finally { axios.post = antesPost; config.avisosWebhookUrl = antesUrl; }
   assert.ok(posts.length > 0, 'o alerta de palavra proibida no prompt/resposta ainda sai');
   assert.ok(!JSON.stringify(posts).includes('SEGREDO-PRIVADO'), 'a resposta privada não vai ao webhook');
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+section('H2. Lista da voz ponta a ponta (YUI_VOZ_TOOLS + YUI_VOICE_TOOLS, cérebro dublê devolvendo a chamada da ferramenta)');
+const chamada = (tool, args = {}) => JSON.stringify({ thought: 'teste', tool, args });
+const COM_FERRAMENTAS = { YUI_VOZ_TOOLS: 'true', YUI_VOICE_TOOLS: 'true' };
+await comChave('true', async () => {
+  await test('ferramenta da lista (listar_lembretes), dono sozinho: o fio leva ofertaVoz, o resultado vai por DM, nada no canal, nada falado, uma auditoria sem texto', async () => {
+    await limpar();
+    cerebro = falaCerebro(chamada('listar_lembretes'), privadoDe);
+    const w = mundo([member(OWNER)]);
+    const r = await ponta(w, { texto: 'Yui, o que você acha disso?' });
+    const t = turnos()[0].params;
+    assert.equal(t.options.ofertaVoz, true, 'o pedido de oferta vai ao cérebro');
+    assert.equal(t.options.noTools, true, 'disableTools continua true no bot');
+    assert.equal(w.canal.dms.length, 1, 'o resultado por DM');
+    assert.notEqual(w.canal.dms[0].content, 'Isso eu faço só pelo chat.', 'a ferramenta executou');
+    const doDM = w.canal.dms[0].content;
+    assert.ok(!w.textoDoCanal().includes(doDM), 'o resultado nunca vai ao canal do servidor');
+    assert.equal(r.falado, 0, 'o resultado da ferramenta não é falado na call (só vai por DM)');
+    assert.ok(!r.regs.some((x) => x.bloqueio), 'nada bloqueado');
+  });
+  await test('ferramenta que entrega por entregarPayload (check_pc_compatibility, sem rede): o resultado vai por DM e nunca ao canal', async () => {
+    await limpar();
+    cerebro = falaCerebro(chamada('check_pc_compatibility', { game: 'Hades' }), privadoDe);
+    const w = mundo([member(OWNER)]);
+    await ponta(w, { texto: 'Yui, será que roda aqui?' });
+    assert.ok(w.canal.dms.length >= 1, 'chegou por DM');
+    assert.ok(w.canal.dms.some((d) => /specs|requisitos/i.test(d.content)), 'o resultado da ferramenta por DM');
+    assert.ok(!/specs|requisitos/i.test(w.textoDoCanal()), 'nada do resultado no canal');
+  });
+  await test('convidado entra DURANTE a ferramenta (a rede do check_pc_compatibility demora): o resultado NÃO sai por DM nem pelo canal; só a frase fixa', async () => {
+    await limpar();
+    cerebro = falaCerebro(chamada('check_pc_compatibility', { game: 'Hades' }), privadoDe);
+    const w = mundo([member(OWNER)]);
+    const get = axios.get;
+    axios.get = async (url) => { netCalls.push(String(url)); w.map.set(GUEST, member(GUEST, { selfMute: true })); throw new Error('offline (teste)'); };
+    try { await ponta(w, { texto: 'Yui, será que roda aqui?' }); } finally { axios.get = get; }
+    assert.ok(!w.canal.dms.some((d) => /Não sei se seu PC|Não achei requisitos/.test(d.content)), 'o resultado não foi por DM');
+    assert.ok(!/Não sei se seu PC|Não achei requisitos/.test(w.textoDoCanal()), 'nem no canal');
+    assert.ok(w.canal.log.some((l) => String(l.content).includes(aud.FRASE_MUDOU_CALL)), 'a frase fixa');
+  });
+  await test('dono SAI da call durante a geração da IA (antes da ferramenta): dono ausente = não é mais privado, nada executa, nada sai', async () => {
+    await limpar();
+    const w = mundo([member(OWNER)]);
+    cerebro = async (method, params) => {
+      if (method !== 'chat.turn') return { ok: true };
+      w.map.delete(OWNER);
+      return { text: chamada('listar_lembretes'), model: 'm', failed: false, audiencia: privadoDe(params) };
+    };
+    const r = await ponta(w, { texto: 'Yui, o que você acha disso?' });
+    assert.equal(w.canal.dms.length, 0);
+    assert.ok(w.canal.log.some((l) => String(l.content).includes(aud.FRASE_MUDOU_CALL)));
+    assert.equal(r.falado, 0);
+    await sleep(150);
+    assert.equal(commits().length, 0);
+  });
+  await test('fora da lista (search_web, join_voice_call, ia_automod) e argumento inválido: nada executa, recusa fixa por DM, bloqueio auditado', async () => {
+    for (const [tool, args] of [['search_web', { query: 'x' }], ['join_voice_call', {}], ['ia_automod', { action: 'ban' }], ['download_audio', { url: 42 }]]) {
+      await limpar();
+      cerebro = falaCerebro(chamada(tool, args), privadoDe);
+      const w = mundo([member(OWNER)]);
+      const antesNet = netCalls.length;
+      const r = await ponta(w, { texto: 'Yui, o que você acha disso?' });
+      assert.equal(w.canal.dms.length, 1, tool);
+      assert.equal(w.canal.dms[0].content, 'Isso eu faço só pelo chat.', tool);
+      assert.equal(netCalls.length, antesNet, `${tool}: sem rede`);
+      assert.ok(r.regs.some((x) => x.bloqueio === tool), `${tool}: auditado`);
+    }
+  });
+  await test('outra pessoa na call desde o início: a ferramenta da lista NÃO executa (público), recusa fixa no canal, nada por DM', async () => {
+    await limpar();
+    cerebro = falaCerebro(chamada('listar_lembretes'), { nivel: 'publico', invalidada: false, motivo: null, turnoId: null });
+    const w = mundo([member(OWNER), member(GUEST)]);
+    const r = await ponta(w, { texto: 'Yui, o que você acha disso?' });
+    assert.equal(w.canal.dms.length, 0);
+    assert.ok(r.regs.some((x) => x.bloqueio === 'listar_lembretes'));
+    assert.ok(w.textoDoCanal().includes('Isso eu faço só pelo chat.'));
+  });
+}, COM_FERRAMENTAS);
+await comChave('true', async () => {
+  await test('YUI_VOZ_TOOLS DESLIGADA (só YUI_VOICE_TOOLS): o fio bot->cérebro não leva ofertaVoz (idêntico ao de hoje) e a ferramenta continua barrada', async () => {
+    await limpar();
+    cerebro = falaCerebro(chamada('listar_lembretes'), privadoDe);
+    const w = mundo([member(OWNER)]);
+    const r = await ponta(w, { texto: 'Yui, o que você acha disso?' });
+    const opt = turnos()[0].params.options;
+    assert.ok(!('ofertaVoz' in opt) && !JSON.stringify(turnos()[0].params).includes('ofertaVoz'), 'nenhum campo novo no fio');
+    assert.equal(opt.noTools, true);
+    assert.equal(w.canal.dms[0].content, 'Isso eu faço só pelo chat.');
+    assert.ok(r.regs.some((x) => x.bloqueio === 'listar_lembretes'));
+  });
+}, { YUI_VOICE_TOOLS: 'true' });
+await test('ofertaVoz vindo de item que NÃO é de voz não vai ao cérebro (o llmHandler só repassa com options.voice)', () => {
+  const src = source('src/handlers/llmHandler.js');
+  assert.ok(src.includes('...(options.ofertaVoz === true && options.voice === true ? { ofertaVoz: true } : {})'));
 });
 
 turno.setChatRemote(null);

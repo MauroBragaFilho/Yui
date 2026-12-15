@@ -59,8 +59,8 @@ npm run test:gatewaychecagem # provedor proprio remoto fora (ex.: OmniRoute nout
 npm run test:fase2        # comandos no chat do app (YUI_APP_COMANDOS) e projetos/decisoes com confirmacao (YUI_CONTINUIDADE); desligado nada muda
 npm run test:histcomp     # chat do app do dono no mesmo fio da DM (YUI_HISTORICO_COMPARTILHADO): desligado nao le nem grava; outra pessoa nunca ve o fio
 npm run test:vozaudaux    # auditoria politica.audiencia (sem texto, hash encadeado) e linha de latencia da voz (so numeros)
-npm run test:vozaudcerebro # voz unificada no cerebro: privado valido, todo rebaixamento, invalidacao no meio do turno, fio dm com fonte=voz, chave desligada identica
-npm run test:vozaudbot    # voz unificada no bot: contagem de humanos, entrega por DM, prazo, fila com prioridade, gatilho, executor de ferramentas deny-by-default
+npm run test:vozaudcerebro # voz unificada no cerebro: privado valido, todo rebaixamento, invalidacao no meio do turno, fio dm com fonte=voz, chave desligada identica, oferta da lista de ferramentas da voz (YUI_VOZ_TOOLS)
+npm run test:vozaudbot    # voz unificada no bot: contagem de humanos, entrega por DM, prazo, fila com prioridade, gatilho, executor de ferramentas deny-by-default, lista da voz (leitura, lembrete, midia) ponta a ponta, prazo com ferramenta autorizada, teto de envio da DM
 npm run test:hybrid      # ferramentas híbridas (gta_online, listar_lembretes, criar_lembrete): definições, limpeza dos argumentos do modelo e escopo por pessoa
 npm run test:bdsproxy   # ponte do painel com o BDS Server (BDS de mentira): dono, Range, envio em fluxo de 3 MB, link curto, erros
 npm run test:atualizarpainel   # troca atômica do painel web pelo atualizador (só Windows)

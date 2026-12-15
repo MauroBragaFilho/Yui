@@ -84,7 +84,7 @@ import { isGtaTopic } from '../core/ai/temaGta.js';
 import { buscarConhecimento, tirarCodigos, notarAssunto } from '../utils/knowledgeBase.js';
 import { contextoDeVeiculoParaConversa } from '../services/gta/vehicles/contextoDeVeiculos.js';
 // Voz unificada (Fase 1, docs/fases/DESENHO_FASE1_YUI_PERSONAL_AI.md): a política de audiência é do CÓDIGO e vem antes da IA. Tudo atrás de YUI_VOZ_UNIFICADA (padrão desligado).
-import { decidirAudiencia, revalidar, fatosDaVoz, lerChavesVoz, NIVEL, MEDICAO_MAX_IDADE_MS } from '../core/politicaAudiencia.js';
+import { decidirAudiencia, revalidar, fatosDaVoz, lerChavesVoz, ferramentasDaVoz, voiceToolsAllowed, NIVEL, MEDICAO_MAX_IDADE_MS } from '../core/politicaAudiencia.js';
 import { registrarAudiencia } from '../core/auditoriaAudiencia.js';
 // Interpretador de intenção (Fase B, YUI_INTERPRETADOR=observar, padrão off): roda ao lado das pré-rotas e só REGISTRA a comparação; nunca decide nem atrasa a resposta.
 import { criarObservador } from '../core/inteligencia/observador.js';
@@ -219,7 +219,10 @@ function stepOptionsFromWire(o) {
   const x = o && typeof o === 'object' ? o : {};
   const deadlineAt = Number(x.deadlineAt);
   return {
-    noTools: bool(x.noTools), noHistory: bool(x.noHistory), persona: bool(x.persona), memory: bool(x.memory), thirdParty: bool(x.thirdParty),
+    noTools: bool(x.noTools),
+    // voz unificada + YUI_VOZ_TOOLS: PEDIDO do bot de abrir a lista fechada da voz neste passo. Só um pedido: quem decide é ofertaDaVoz() (política, item de voz, privado)
+    ofertaVoz: bool(x.ofertaVoz),
+    noHistory: bool(x.noHistory), persona: bool(x.persona), memory: bool(x.memory), thirdParty: bool(x.thirdParty),
     voicePersona: bool(x.voicePersona), attachment: bool(x.attachment), chatter: bool(x.chatter), main: bool(x.main),
     // etapa 6: a busca automática (só a fala do próprio autor vai ao buscador) e a nova resposta com a web já achada neste turno
     allowSearch: bool(x.allowSearch), searchPrompt: optStr(x.searchPrompt, 2000), reuseWeb: bool(x.reuseWeb),
@@ -474,6 +477,21 @@ export function createChatBrain(deps = {}) {
     if (!f.audiencia) return out;
     const base = f.audiencia.invalidada ? { ...out, text: '', failed: false, usedSearch: false } : out;
     return { ...base, audiencia: resumoDaAudiencia(f) };
+  };
+  /**
+   * A lista fechada de ferramentas da voz neste passo, ou null (nada muda). Só com TODAS as condições: o bot PEDIU (o.ofertaVoz), o item é de voz,
+   * a decisão do passo é PRIVADA com o modo 'lista_voz' (dono sozinho, falante verificado, YUI_VOZ_TOOLS lida AQUI no ambiente do cérebro), a audiência
+   * não foi invalidada, o ambiente do CÉREBRO também tem YUI_VOICE_TOOLS=true (o cérebro confere sozinho, nunca confia só no bot) e o passo é o principal,
+   * sem anexo, sem a web, o clima, o Google ou uma skill no prompt (esses passos seguem sem ferramentas). Os passos da pesquisa mandam noTools sem o sinal.
+   */
+  const ofertaDaVoz = (f, o, { google = null, skill = null, usedSearch = false, dadosDoClima = null, porIntencao = false } = {}) => {
+    if (o.ofertaVoz !== true || !f.call.voiceItem || o.main !== true || o.attachment === true) return null;
+    if (!lerChavesVoz(env).unificada || !voiceToolsAllowed(env)) return null;
+    const a = f.audiencia;
+    if (!a || a.invalidada || a.decisao.nivel !== NIVEL.PRIVADO) return null;
+    if (google?.prompt || skill?.bloco || usedSearch || dadosDoClima || porIntencao || o.allowSearch || o.reuseWeb) return null;
+    const lista = ferramentasDaVoz(a.decisao);
+    return lista.length ? lista : null;
   };
   const vozClimaPesquisa = (f) => (f.audiencia && f.call.voiceItem ? f.audiencia.decisao.recursos.climaPesquisa : 'nenhum');
   const vozPodeClima = (f) => ['clima', 'tudo'].includes(vozClimaPesquisa(f));
@@ -921,9 +939,11 @@ export function createChatBrain(deps = {}) {
     const privateChat = sensitive || (!ctx.guildId && !call.voiceItem);
     const offerSearch = searchOfferedFor({ sensitive: sensitive || privateChat, userId: ctx.userId, chatter: call.chatter || o.chatter });
     const searchHidden = channel.toolsDisabled.includes('search_web') || !offerSearch;
+    // (a mesma conta da oferta lá embaixo, com o que já se sabe aqui: a regra "sem ferramentas" não entra quando a lista da voz abre a oferta)
+    const listaCedo = ofertaDaVoz(f, o, { google, skill, dadosDoClima, porIntencao: !o.allowSearch && !(google?.prompt || skill?.bloco) && extra.intencao?.buscar === true });
     const { withMemory, withoutMemory } = buildConversationSystemPrompt({
       serverPrompt: channel.serverPrompt, persona, guildName: o.guildName, channelName: o.channelName, radioBlock: channel.radioBlock,
-      noToolRule: o.noTools || searchHidden, channelSettings: channel.channelSettings, memoryBlock, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
+      noToolRule: listaCedo === null && (o.noTools || searchHidden), channelSettings: channel.channelSettings, memoryBlock, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
     });
     // Busca automática (etapa 6) ou a web já achada neste turno: o texto da web vai CERCADO como dado não confiável e, com ele no
     // prompt, as ferramentas saem desta chamada (como no generateResponse do bot).
@@ -979,8 +999,14 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     }
     // Com a web ou o clima no prompt as ferramentas saem desta chamada: a resposta é o texto, nunca o JSON de uma ferramenta. Na pesquisa por intenção as
     // ferramentas saem também quando a busca NÃO deu certo: o modelo não pode chamar search_web depois (o bot recusaria na conversa privada).
-    const ofereceFerramentas = !o.noTools && !usedSearch && !dadosDoClima && !porIntencao;
-    if (ofereceFerramentas) system += toolsDefinitionFromNames({ allTools: allTools(), active: channel.toolsActive, disabled: channel.toolsDisabled, offerSearch });
+    // Voz privada com a lista fechada (YUI_VOZ_TOOLS): a oferta abre SÓ com a lista da política (que o bot também confere no executor). Sem lista, nada muda.
+    const listaDaVoz = ofertaDaVoz(f, o, { google, skill, usedSearch, dadosDoClima, porIntencao });
+    const ofereceFerramentas = (!o.noTools || listaDaVoz !== null) && !usedSearch && !dadosDoClima && !porIntencao;
+    // `active` = o que está ligado no canal ∩ a lista da voz (+ generate_reply, a resposta em texto); os desligados do canal continuam valendo.
+    // Vale para as duas ofertas abaixo (a completa e a curta da rota privada local): a lista da voz nunca é ultrapassada.
+    const ativasDaOferta = listaDaVoz ? channel.toolsActive.filter((n) => n === 'generate_reply' || listaDaVoz.includes(n)) : channel.toolsActive;
+    const buscaDaOferta = listaDaVoz ? false : offerSearch;
+    if (ofereceFerramentas) system += toolsDefinitionFromNames({ allTools: allTools(), active: ativasDaOferta, disabled: channel.toolsDisabled, offerSearch: buscaDaOferta });
     // Nunca provedor anônimo: conversa sensível, texto de anexo (dado de terceiros) e qualquer memória no prompt (como na cadeia do bot).
     const noAnonymous = sensitive || o.attachment || Boolean(memoryBlock);
     // A rota privada com IA local (YUI_IA_LOCAL_PRIVADA, desligada por padrão): o CÉREBRO decide se a chamada é privada, só pelos FATOS (memória pessoal ou texto de anexo), nunca por uma
@@ -992,7 +1018,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       localPrivada = { privada: privadaLocal };
       if (privadaLocal) {
         const base = (skill?.bloco ?? '');
-        const curtas = ofereceFerramentas ? toolsDefinitionFromNames({ allTools: allTools(), active: channel.toolsActive, disabled: channel.toolsDisabled, offerSearch, compact: true }) : '';
+        const curtas = ofereceFerramentas ? toolsDefinitionFromNames({ allTools: allTools(), active: ativasDaOferta, disabled: channel.toolsDisabled, offerSearch: buscaDaOferta, compact: true }) : '';
         localPrivada.system = withMemory + base + curtas;
         localPrivada.sistemaLeve = withoutMemory + base + curtas;
         localPrivada.ferramentas = ofereceFerramentas;

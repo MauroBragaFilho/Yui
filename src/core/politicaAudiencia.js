@@ -76,7 +76,7 @@ function recursosPublicos(dirigida) {
  * @param {boolean} [f.dirigida]            voz: a Yui foi chamada pelo nome
  * @param {boolean} [f.chaveLigada]         voz: YUI_VOZ_UNIFICADA
  * @param {boolean} [f.googleVoz]           voz: YUI_VOZ_GOOGLE
- * @param {boolean} [f.ferramentasVoz]      voz: YUI_VOZ_TOOLS (só vale com o bloqueio efetivo no executor)
+ * @param {boolean} [f.ferramentasVoz]      voz: YUI_VOZ_TOOLS (só vale com o bloqueio efetivo no executor e com YUI_VOICE_TOOLS=true)
  * @param {object} [opts]
  * @param {'privado'|'publico'|null} [opts.nivelInicialDoTurno] nível decidido no INÍCIO deste mesmo turno; público não é promovido dentro do turno
  */
@@ -121,7 +121,8 @@ export function decidirAudiencia(f = {}, opts = {}) {
   return decisao(NIVEL.PRIVADO, {
     memoriaPessoal: true, contextoPessoal: true, personaDono: true, fioDM: true,
     google: fatos.googleVoz === true,
-    ferramentas: fatos.ferramentasVoz === true ? 'leitura' : 'nenhuma',
+    // Com YUI_VOZ_TOOLS o modo é a LISTA da voz (leitura + lembrete + mídia, decisão do dono em 15/12): não é mais "só leitura".
+    ferramentas: fatos.ferramentasVoz === true ? 'lista_voz' : 'nenhuma',
     climaPesquisa: dirigida ? 'tudo' : 'nenhum',
   }, comum);
 }
@@ -148,9 +149,10 @@ export function revalidar(inicial, fatosAgora, opts = {}) {
  * As chaves da voz unificada, lidas num lugar só (bot e cérebro leem igual). Tudo nasce DESLIGADO: só o texto exato "true" liga.
  *  - YUI_VOZ_UNIFICADA: liga a política de audiência na voz;
  *  - YUI_VOZ_GOOGLE: dono sozinho pode consultar a agenda por voz (só leitura, resposta curta);
- *  - YUI_VOZ_TOOLS: dono sozinho pode usar a lista fechada de ferramentas só de leitura (exige o bloqueio do executor);
+ *  - YUI_VOZ_TOOLS: dono sozinho pode usar a lista fechada da voz (ferramentasDaVoz: leitura + lembrete + mídia). Só vale JUNTO com
+ *    YUI_VOICE_TOOLS=true (as duas travas se somam, no bot e no cérebro);
+ *  - YUI_VOICE_TOOLS: a trava antiga da voz (voiceToolsAllowed); o cérebro a lê sozinho para só abrir a oferta se ela também estiver ligada;
  *  - YUI_VOZ_PRAZO_S: prazo da resposta de voz em segundos (padrão 8, de 3 a 12: tem de ficar abaixo da idade máxima da medição da call, 15 s).
- *    YUI_VOZ_TOOLS: RESERVADA nesta fase (o executor deny-by-default existe, mas a oferta de ferramentas à voz continua fechada).
  */
 export function lerChavesVoz(env = process.env) {
   const ligada = (v) => String(v ?? '').trim().toLowerCase() === 'true';
@@ -160,8 +162,37 @@ export function lerChavesVoz(env = process.env) {
     unificada: ligada(env.YUI_VOZ_UNIFICADA),
     google: ligada(env.YUI_VOZ_GOOGLE),
     ferramentas: ligada(env.YUI_VOZ_TOOLS),
+    voiceTools: ligada(env.YUI_VOICE_TOOLS),
     prazoMs: prazoS * 1000,
   };
+}
+
+/** YUI_VOICE_TOOLS=true (a regra pura mora aqui para o cérebro poder lê-la: o src/services/tts/voiceGuards.js a reexporta). */
+export function voiceToolsAllowed(env = process.env) {
+  return String(env?.YUI_VOICE_TOOLS ?? '').trim().toLowerCase() === 'true';
+}
+
+/**
+ * A LISTA FECHADA de ferramentas da voz privada (YUI_VOZ_TOOLS). Constantes de código fonte única: o bot (executor) e o cérebro (oferta)
+ * leem daqui; nem o modelo nem a transcrição acrescentam nada. Fora dela, sempre: search_web (a pesquisa tem chave própria), ia_automod,
+ * join_voice_call, leave_voice_call (o atalho por código segue como está), radio_voice_stt, voice_tts e show_bot_menu.
+ */
+export const FERRAMENTAS_VOZ_LEITURA = Object.freeze(['gta_online', 'convert_currency', 'check_game_info', 'check_steam', 'search_game', 'check_pc_compatibility']);
+export const FERRAMENTAS_VOZ_PESSOAIS = Object.freeze(['listar_lembretes', 'criar_lembrete', 'get_current_music']);
+export const FERRAMENTAS_VOZ_MIDIA = Object.freeze(['search_and_download_music', 'download_audio', 'download_video', 'generate_image']);
+export const FERRAMENTAS_VOZ_FORA = Object.freeze(['search_web', 'ia_automod', 'join_voice_call', 'leave_voice_call', 'radio_voice_stt', 'voice_tts', 'show_bot_menu']);
+/** O modo de ferramentas da decisão de voz privada com YUI_VOZ_TOOLS ligada. */
+export const MODO_LISTA_VOZ = 'lista_voz';
+
+/**
+ * As ferramentas que ESTA decisão libera na voz. Só o PRIVADO com o modo 'lista_voz' tem lista; o resto devolve [] (deny by default).
+ * As pessoais exigem memória e contexto pessoais na decisão.
+ */
+export function ferramentasDaVoz(decisaoAtual) {
+  if (!decisaoAtual || decisaoAtual.nivel !== NIVEL.PRIVADO || decisaoAtual.interface !== INTERFACE.VOZ) return Object.freeze([]);
+  if (decisaoAtual.recursos?.ferramentas !== MODO_LISTA_VOZ) return Object.freeze([]);
+  const pessoal = decisaoAtual.recursos?.memoriaPessoal === true && decisaoAtual.recursos?.contextoPessoal === true;
+  return Object.freeze([...FERRAMENTAS_VOZ_LEITURA, ...(pessoal ? FERRAMENTAS_VOZ_PESSOAIS : []), ...FERRAMENTAS_VOZ_MIDIA]);
 }
 
 /** Idade máxima de uma medição da call (humanos, dono presente) para valer como "agora". Passou disso: contagem indisponível = público. */
@@ -199,6 +230,7 @@ export function ferramentaPermitida(decisaoAtual, { nome, somenteLeitura, permit
   if (!decisaoAtual || typeof nome !== 'string' || !nome) return false;
   const modo = decisaoAtual.recursos?.ferramentas;
   if (modo === 'conforme_permissoes') return true; // texto: as travas de sempre (guardToolCall, toggles) seguem valendo
+  if (modo === MODO_LISTA_VOZ) return decisaoAtual.nivel === NIVEL.PRIVADO && Array.isArray(permitidas) && permitidas.includes(nome); // a lista vem de ferramentasDaVoz(decisao)
   if (modo !== 'leitura') return false;
   return somenteLeitura === true && Array.isArray(permitidas) && permitidas.includes(nome);
 }

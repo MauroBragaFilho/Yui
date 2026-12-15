@@ -17,6 +17,10 @@ import {
     ferramentaPermitida,
     fatosDaVoz,
     lerChavesVoz,
+    ferramentasDaVoz,
+    FERRAMENTAS_VOZ_LEITURA,
+    FERRAMENTAS_VOZ_PESSOAIS,
+    FERRAMENTAS_VOZ_MIDIA,
     NIVEL
 } from '../core/politicaAudiencia.js';
 import { registrarAudiencia } from '../core/auditoriaAudiencia.js';
@@ -33,13 +37,20 @@ export const AVISO_DM_PRIVADA = 'Respondi por mensagem privada.';
 export const AVISO_DM_FALHOU = 'Não consegui te responder por mensagem privada.';
 
 /**
- * Lista FECHADA de ferramentas de leitura que a voz privada pode usar (YUI_VOZ_TOOLS). Constante de código: nem o modelo nem a
- * transcrição acrescentam nada. Fora dela (download, imagem, ban, entrar/sair da call, interruptores, escrita) nada roda por voz.
- *  - convert_currency/gta_online/check_game_info/check_steam: consulta pública, nada gravado e nada do usuário;
- *  - listar_lembretes: dado PESSOAL, só quando a decisão tem memória e contexto pessoais (voz privada).
+ * Lista FECHADA de ferramentas que a voz privada pode usar (YUI_VOZ_TOOLS + YUI_VOICE_TOOLS), decisão do dono em 15/12: leitura + lembrete +
+ * mídia. A fonte única mora em core/politicaAudiencia.js (ferramentasDaVoz); estes nomes são só reexportados. Constante de código: nem o
+ * modelo nem a transcrição acrescentam nada. Fora dela (pesquisa, ban, entrar/sair da call, interruptores, menu) nada roda por voz.
+ *  - leitura: consulta pública, nada gravado e nada do usuário (inclui search_game e check_pc_compatibility);
+ *  - pessoais: lembretes e a música do status, só quando a decisão tem memória e contexto pessoais (voz privada);
+ *  - mídia: baixar música, áudio e vídeo e gerar imagem (o arquivo vai por DM; o teto de envio é o da DM, não o do servidor).
+ *
+ * CONCORRÊNCIA: o executor das ferramentas roda DENTRO do item da fila da IA (processQueueItem do llmHandler), que tem UM consumidor só
+ * (isProcessing). Logo duas ferramentas de voz nunca rodam juntas, nem de pessoas diferentes; o pedido seguinte espera na fila (e, se passar
+ * do prazo, recebe a frase fixa de sempre). Por isso não há outro limite de "uma por pessoa" aqui.
  */
-export const FERRAMENTAS_LEITURA_VOZ = Object.freeze(['gta_online', 'convert_currency', 'check_game_info', 'check_steam']);
-export const FERRAMENTAS_PESSOAIS_VOZ = Object.freeze(['listar_lembretes']);
+export const FERRAMENTAS_LEITURA_VOZ = FERRAMENTAS_VOZ_LEITURA;
+export const FERRAMENTAS_PESSOAIS_VOZ = FERRAMENTAS_VOZ_PESSOAIS;
+export const FERRAMENTAS_MIDIA_VOZ = FERRAMENTAS_VOZ_MIDIA;
 
 /** Frase fixa da call de servidor: ali ninguém lê dado pessoal em voz alta, e nunca se diz que "não existe". */
 export const FRASE_LEMBRETE_NA_CALL = 'Aqui na call do servidor eu não leio seus lembretes, porque todo mundo ouve. Me pergunta na DM que eu mostro.';
@@ -337,6 +348,7 @@ export function criarControleAudiencia({
     const estado = {
         nivelCerebro: null, invalidada: false, motivo: null,
         avisoEnviado: false, entregando: false, finalizado: false, dmFalhou: false, dmAvisou: false,
+        ferramentaAutorizada: false, mudouAvisado: false,
         opcoes: null, timer: null,
     };
     const seguro = (fn) => { try { return fn(); } catch { return undefined; } };
@@ -382,6 +394,7 @@ export function criarControleAudiencia({
         get motivo() { return estado.motivo; },
         get avisoEnviado() { return estado.avisoEnviado; },
         get dmFalhou() { return estado.dmFalhou; },
+        get ferramentaAutorizada() { return estado.ferramentaAutorizada; },
         nivel,
 
         /** Liga as options do item da fila (o prazo marca `options.avisoEnviado`, como o contrato pede). */
@@ -471,6 +484,18 @@ export function criarControleAudiencia({
                     return null;
                 }
                 if (nivel() === NIVEL.PRIVADO) {
+                    // Reconta a call AGORA antes de cada envio por DM: um download ou uma imagem leva tempo e alguém pode ter entrado (ou o dono
+                    // saído) nesse intervalo. Mudou = nada sai e fica só a frase fixa do canal (uma vez).
+                    reavaliar();
+                    if (estado.invalidada) {
+                        ultimo = { ok: false, mode: 'discarded', parts: 1, sentParts: 0, durationMs: 0 };
+                        viaDM = true;
+                        if (!estado.mudouAvisado) {
+                            estado.mudouAvisado = true;
+                            try { await base(FRASE_MUDOU_CALL); } catch { /* a frase fixa nunca derruba a fila */ }
+                        }
+                        return null;
+                    }
                     const inicio = Number(relogio());
                     const [files, components, embeds] = resto;
                     const msg = await controle.enviarPrivado({ content, files, components, embeds });
@@ -502,12 +527,19 @@ export function criarControleAudiencia({
                 if (!r.mantem) {
                     invalidar(r.motivo);
                 } else {
-                    const pessoal = r.decisao.recursos?.memoriaPessoal === true && r.decisao.recursos?.contextoPessoal === true;
-                    const permitidas = pessoal ? [...FERRAMENTAS_LEITURA_VOZ, ...FERRAMENTAS_PESSOAIS_VOZ] : [...FERRAMENTAS_LEITURA_VOZ];
-                    permitido = ferramentaPermitida(r.decisao, { nome, somenteLeitura: permitidas.includes(nome), permitidas })
+                    // A lista vem da política (ferramentasDaVoz): só o privado com o modo 'lista_voz' tem lista; o resto devolve vazio.
+                    const permitidas = [...ferramentasDaVoz(r.decisao)];
+                    permitido = !estado.avisoEnviado // o prazo já estourou: a frase fixa saiu e nada mais sai
+                        && ferramentaPermitida(r.decisao, { nome, somenteLeitura: permitidas.includes(nome), permitidas })
                         && argumentosValidos(nome, args)
                         && (typeof guard === 'function' ? !guard() : false)
                         && (typeof desligada === 'function' ? desligada() === false : false);
+                    if (permitido) {
+                        // PRAZO: a IA respondeu dentro do prazo e a ferramenta foi AUTORIZADA. Daqui em diante o temporizador não descarta mais o
+                        // resultado (um download ou uma imagem passa fácil de 8 s). A revalidação antes de cada entrega continua valendo.
+                        estado.ferramentaAutorizada = true;
+                        if (estado.timer) { seguro(() => clearTimer(estado.timer)); estado.timer = null; }
+                    }
                 }
             } catch {
                 permitido = false;
@@ -525,7 +557,7 @@ export function criarControleAudiencia({
             const espera = Math.max(0, Number(desde) + chaves.prazoMs - Number(relogio()));
             const disparar = () => {
                 estado.timer = null;
-                if (estado.finalizado || estado.entregando || estado.avisoEnviado) return;
+                if (estado.finalizado || estado.entregando || estado.avisoEnviado || estado.ferramentaAutorizada) return;
                 estado.avisoEnviado = true;
                 if (estado.opcoes) estado.opcoes.avisoEnviado = true;
                 Promise.resolve(seguro(() => enviarAviso?.(FRASE_PRAZO))).catch(() => {});
