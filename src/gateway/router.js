@@ -10,6 +10,8 @@
  *  - Disjuntor por modelo: falhas seguidas aumentam o tempo de descanso
  *    (30 s, 1 min, 2 min... até 15 min); um sucesso zera.
  *  - Erros "do cliente" (400/422) não punem o provedor.
+ *  - Quem chama pode pedir `descansoPorModelo` (o modo agente, YUI_AGENTE_RESERVAS): passar do prazo descansa só AQUELE modelo, e os outros
+ *    do mesmo provedor (o OmniRoute tem vários por trás) seguem valendo. Dois modelos lentos ao mesmo tempo = o provedor inteiro descansa.
  *  - Modelos virtuais: `auto`, `smart`, `fast`, combos seus e `provedor/modelo`.
  *  - Conversas sensíveis (contexto pessoal) NUNCA vão a provedores anônimos.
  *  - Nada de prompt ou chave em log/erro: mensagens passam por `scrub`.
@@ -111,6 +113,7 @@ export function createRouter({
   const providerFailures = new Map(); // provedor.id -> falhas seguidas (rede/5xx) para o descanso progressivo
   const keyCooldown = new Map();      // `${provedor}#${i}` -> until
   const rotation = new Map();         // provedor.id -> próximo índice de chave
+  const modelosLentos = new Map();    // provedor.id -> Map(alvo.id -> até quando ele descansa por lentidão), só com opts.descansoPorModelo
   const totals = { requests: 0, ok: 0, failed: 0 };
   const checagens = new Map();        // provedor.id -> { vivo, ate, falhas, emVoo }
 
@@ -204,10 +207,18 @@ export function createRouter({
     providerCooldown.delete(t.provider.id);
     st.failures = 0;
     st.cooldownUntil = 0;
+    modelosLentos.get(t.provider.id)?.delete(t.id);
     st.ok += 1;
     st.lastOkAt = now();
     st.lastError = null;
     st.lastStatus = null;
+  }
+
+  /** O provedor inteiro descansa, com tempo crescente. */
+  function descansarProvedor(id) {
+    const n = (providerFailures.get(id) || 0) + 1;
+    providerFailures.set(id, n);
+    providerCooldown.set(id, now() + Math.min(COOLDOWN.transientMax, COOLDOWN.transientBase * 2 ** (n - 1)));
   }
 
   function penalize(t, keyIdx, err, kind) {
@@ -229,11 +240,20 @@ export function createRouter({
     } else if (kind === 'empty') {
       // Resposta vazia costuma ser falta de orçamento de tokens (modelos que "pensam"): descanso curto SÓ desse modelo.
       st.cooldownUntil = until(COOLDOWN.empty);
+    } else if (kind === 'modelo_lento') {
+      // Só ESTE modelo passou do prazo: ele descansa (30 s, 1 min, 2 min... até 15 min) e os outros do provedor continuam na lista. Se outro modelo do mesmo
+      // provedor já está descansando por lentidão, o problema é o provedor: ele descansa inteiro, como numa falha de rede.
+      const outros = modelosLentos.get(t.provider.id) ?? new Map();
+      const outroLento = [...outros].some(([id, ate]) => id !== t.id && ate > now());
+      st.failures += 1;
+      st.cooldownUntil = until(Math.min(COOLDOWN.transientMax, COOLDOWN.transientBase * 2 ** (st.failures - 1)));
+      for (const [id, ate] of outros) if (ate <= now()) outros.delete(id);
+      outros.set(t.id, st.cooldownUntil);
+      modelosLentos.set(t.provider.id, outros);
+      if (outroLento) descansarProvedor(t.provider.id);
     } else if (kind === 'transient') {
       // Falha de rede/servidor: o PROVEDOR inteiro descansa, com tempo crescente (30 s, 1 min, 2 min... até 15 min).
-      const n = (providerFailures.get(t.provider.id) || 0) + 1;
-      providerFailures.set(t.provider.id, n);
-      providerCooldown.set(t.provider.id, until(Math.min(COOLDOWN.transientMax, COOLDOWN.transientBase * 2 ** (n - 1))));
+      descansarProvedor(t.provider.id);
     }
     // 'client' e 'lento' (prazo curto de quem pediu): sem descanso
   }
@@ -403,12 +423,13 @@ export function createRouter({
           // `opts.prazoCurto`: quem pediu cortou a tentativa abaixo do normal (o comentário solto do Desktop dá 10 s ao primeiro modelo). Estourar ESSE prazo
           // não prova que o provedor caiu: ele não descansa (o próximo pedido, com prazo normal, ainda o tenta) e só sai deste pedido.
           if (kind === 'transient' && err.prazoEsgotado && opts?.prazoCurto) kind = 'lento';
+          else if (kind === 'transient' && err.prazoEsgotado && opts?.descansoPorModelo) kind = 'modelo_lento';
           penalize(target, keyIdx, err, kind);
           log.push({ provider: target.provider.id, model: target.model.id, status: err.status ?? null, kind, message: scrub(err.message) });
           lastKind = kind;
-          if (kind === 'transient' || kind === 'credit' || kind === 'lento') skipProviders.add(target.provider.id);
+          if (kind === 'transient' || kind === 'credit' || kind === 'lento' || kind === 'modelo_lento') skipProviders.add(target.provider.id);
           // o "vivo" guardado já não vale: vence o cache (sem apagar a contagem de falhas nem uma checagem em voo)
-          if (kind === 'transient') { const c = checagens.get(target.provider.id); if (c && !c.emVoo) c.ate = 0; }
+          if (kind === 'transient' || kind === 'modelo_lento') { const c = checagens.get(target.provider.id); if (c && !c.emVoo) c.ate = 0; }
           if (kind === 'rate' || kind === 'auth') continue; // tenta outra chave do mesmo provedor
           break; // próximo alvo
         }
@@ -484,6 +505,7 @@ export function createRouter({
   function reset() {
     health.clear();
     providerCooldown.clear();
+    modelosLentos.clear();
     providerFailures.clear();
     keyCooldown.clear();
     checagens.clear();

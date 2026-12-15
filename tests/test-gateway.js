@@ -261,6 +261,43 @@ await test('sem opts.prazoCurto, o tempo esgotado continua pondo o provedor em d
   await r2.chat(REQ, { prazoCurto: true });
   assert.equal(r2.status().providers.find((p) => p.id === 'alfa').cooldownSeconds, 30, 'erro do servidor (503) descansa mesmo com prazo curto: só o NOSSO relógio é perdoado');
 });
+await test('descanso por modelo (opts.descansoPorModelo): passar do prazo descansa só aquele modelo; o outro do mesmo provedor responde em seguida', async () => {
+  // 15/12: o Agnes passava de 30 s, o OmniRoute inteiro descansava e o best-chat (do mesmo OmniRoute) nem era tentado
+  const opts = { attemptTimeoutMs: 1000, deadlineMs: 1000, descansoPorModelo: true };
+  const pede = (router, model) => router.chat({ model, messages: REQ.messages }, opts);
+  const { router, calls, clock } = newRouter({ alfa: (b) => (b.model === 'a-big' ? new Promise(() => {}) : okJson('alfa')) });
+  const alfa = () => router.status().providers.find((p) => p.id === 'alfa');
+  await rejects(pede(router, 'alfa/a-big'), (e) => assert.deepEqual(e.attempts.map((a) => a.kind), ['modelo_lento']));
+  assert.equal(alfa().cooldownSeconds, 0, 'o provedor não descansa');
+  assert.deepEqual(alfa().targets.map((t) => t.cooldownSeconds), [30, 0], 'só o modelo lento descansa');
+  assert.equal((await pede(router, 'alfa/a-small')).x_gateway.provider, 'alfa', 'o outro modelo do mesmo provedor responde');
+  // o sucesso do outro não acorda o lento; passado o descanso ele volta, e lento de novo descansa o dobro
+  calls.length = 0;
+  await rejects(pede(router, 'alfa/a-big'), (e) => assert.equal(e.status, 503));
+  assert.equal(calls.length, 0, 'em descanso, nem chama');
+  clock.advance(31_000);
+  await pede(router, 'alfa/a-big').catch(() => {});
+  assert.deepEqual(alfa().targets.map((t) => t.cooldownSeconds), [60, 0]);
+});
+await test('descanso por modelo: dois modelos lentos ao mesmo tempo descansam o provedor inteiro; erro do servidor continua descansando o provedor', async () => {
+  const opts = { attemptTimeoutMs: 1000, deadlineMs: 1000, descansoPorModelo: true };
+  const { router, clock } = newRouter({ alfa: () => new Promise(() => {}) });
+  const cd = (r) => r.status().providers.find((p) => p.id === 'alfa').cooldownSeconds;
+  await router.chat({ model: 'alfa/a-big', messages: REQ.messages }, opts).catch(() => {});
+  assert.equal(cd(router), 0);
+  await router.chat({ model: 'alfa/a-small', messages: REQ.messages }, opts).catch(() => {});
+  assert.equal(cd(router), 30, 'o problema é o provedor');
+  // o descanso do primeiro já tinha vencido: o segundo lento não derruba o provedor
+  const { router: r2, clock: c2 } = newRouter({ alfa: () => new Promise(() => {}) });
+  await r2.chat({ model: 'alfa/a-big', messages: REQ.messages }, opts).catch(() => {});
+  c2.advance(31_000);
+  await r2.chat({ model: 'alfa/a-small', messages: REQ.messages }, opts).catch(() => {});
+  assert.equal(cd(r2), 0);
+  clock.advance(1);
+  const { router: r3 } = newRouter({ alfa: () => err(503) });
+  await r3.chat({ model: 'alfa/a-big', messages: REQ.messages }, opts).catch(() => {});
+  assert.equal(cd(r3), 30, '503 não é lentidão: só o NOSSO relógio muda de regra');
+});
 await test('resposta vazia, inválida ou sem choices também troca de provedor; só tool_calls é aceito', async () => {
   const handlers = {
     alfa: () => ({ status: 200, json: { choices: [{ message: { content: '   ' } }] } }),
