@@ -22,8 +22,10 @@ fs.mkdirSync(path.join(tmp, 'db'), { recursive: true });
 const imp = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
 const { abrirStoreDeTarefas, fecharStoreDeTarefas, ESTADOS: E, ErroDeTransicao, NOME_DO_BANCO } = await imp('src/core/tarefas/store.js');
 const { criarOrquestrador, prioridade, urgencia, textoDaEntrega, ENTREGA_MAX_CARACTERES } = await imp('src/core/tarefas/orquestrador.js');
-const { criarComandos, reconhecerComando } = await imp('src/core/tarefas/comandos.js');
-const { iniciarTarefas } = await imp('src/core/tarefas/servico.js');
+const { criarComandos, reconhecerComando, escolherPasso, jogoDoPedido } = await imp('src/core/tarefas/comandos.js');
+const { iniciarTarefas, executorDeLeitura } = await imp('src/core/tarefas/servico.js');
+const { precoNaSteam, escolherJogo } = await imp('src/core/tarefas/precoNaSteam.js');
+const { criarFerramentasDePlano } = await imp('src/core/planos/ferramentas.js');
 const { modoTarefas, limitesDeTarefas } = await imp('src/core/tarefas/modo.js');
 const { criarFachada } = await imp('src/core/orquestracao/fachada.js');
 const { criarRegistro, registroPadrao } = await imp('src/core/runtime/registro.js');
@@ -481,6 +483,88 @@ await test('textoDaEntrega: corta em ~1500 caracteres com reticências e tira "A
   assert.equal(corpo.length, ENTREGA_MAX_CARACTERES);
   assert.ok(corpo.endsWith('…'));
   assert.equal(textoDaEntrega({ id: 1, titulo: 'x' }, 'curto'), 'Objetivo 1 (x): novidade\ncurto');
+});
+
+section('Preço de jogo na Steam');
+const JOGOS = [{ id: 1, type: 'app', name: 'Hades II' }, { id: 2, type: 'app', name: 'Hades' }, { id: 3, type: 'app', name: 'Hades Original Soundtrack' }, { id: 4, type: 'bundle', name: 'Hades 1 + 2' }];
+/** Loja falsa: devolve a busca e a ficha; `pedidos` guarda os endereços. Nenhuma rede. */
+function lojaFalsa({ itens = JOGOS, ficha = {}, ok = true } = {}) {
+  const pedidos = [];
+  const buscar = async (url) => {
+    pedidos.push(String(url));
+    const u = new URL(url);
+    const corpo = u.pathname === '/api/storesearch/' ? { items: itens } : { [u.searchParams.get('appids')]: { success: true, data: ficha } };
+    return { ok, json: async () => corpo };
+  };
+  return { buscar, pedidos };
+}
+await test('o pedido: precisa dizer "jogo" ou "na Steam"; o resto continua sendo pesquisa', () => {
+  for (const t of ['fica de olho no preço do jogo Hades', 'acompanha a promoção do Hades na Steam', 'Yui, fica de olho no preço do Hades na Steam', 'me avisa quando o jogo Hades entrar em promoção', 'me avisa quando o Hades entrar em promoção na Steam', 'me avisa se o jogo Hades baixar de preço']) {
+    const c = reconhecerComando(t);
+    assert.equal(c?.tipo, 'criar', t);
+    assert.deepEqual(escolherPasso(c.assunto), { toolId: 'check_steam', params: { game: 'hades' } }, t);
+  }
+  assert.equal(jogoDoPedido('preço da gasolina'), null);
+  assert.equal(escolherPasso('preço da RTX 5060').toolId, 'pesquisa');
+  for (const t of ['me avisa quando a gasolina baixar de preço', 'me avisa quando der 18h', 'me avisa quando o jogo acabar', 'me avisa amanhã do jogo']) assert.equal(reconhecerComando(t), null, t);
+});
+await test('escolhe o jogo certo: nome igual ganha do primeiro da busca; "2" acha "II"; sem parecido não chuta', () => {
+  assert.equal(escolherJogo(JOGOS, 'hades').id, 2);
+  assert.equal(escolherJogo(JOGOS, 'hades 2').id, 1);
+  assert.equal(escolherJogo([{ id: 9, name: 'Baldur\u2019s Gate 3' }], "baldur's gate 3").id, 9);
+  assert.equal(escolherJogo([{ id: 8, name: 'The Witcher 3: Wild Hunt' }], 'witcher 3').id, 8);
+  assert.equal(escolherJogo([{ id: 7, name: 'Deadrock' }], 'hades'), null);
+  assert.equal(escolherJogo(undefined, 'hades'), null);
+});
+await test('o texto: preço, desconto, gratuito, sem preço e não achei; para fora só vai o nome do jogo, e só à loja', async () => {
+  const cheio = lojaFalsa({ ficha: { name: 'Hades', price_overview: { final_formatted: 'R$ 73,99', initial_formatted: '', discount_percent: 0 } } });
+  assert.equal(await precoNaSteam('hades', cheio), 'Hades na Steam: R$ 73,99, sem desconto.\nhttps://store.steampowered.com/app/2/');
+  assert.equal(cheio.pedidos.length, 2);
+  assert.ok(cheio.pedidos.every((u) => u.startsWith('https://store.steampowered.com/api/')));
+  const oferta = lojaFalsa({ ficha: { name: 'Hades', price_overview: { final_formatted: 'R$ 36,99', initial_formatted: 'R$ 73,99', discount_percent: 50 } } });
+  assert.match(await precoNaSteam('hades', oferta), /^Hades na Steam: R\$ 36,99, com 50% de desconto \(o preço cheio é R\$ 73,99\)\./);
+  assert.match(await precoNaSteam('hades', lojaFalsa({ ficha: { name: 'Hades', is_free: true } })), /: gratuito\./);
+  assert.match(await precoNaSteam('hades', lojaFalsa({ ficha: { name: 'Hades' } })), /: ainda sem preço na loja\./);
+  assert.match(await precoNaSteam('xyz', lojaFalsa()), /^Não achei um jogo chamado "xyz"/);
+  assert.doesNotMatch(await precoNaSteam('hades', lojaFalsa({ ficha: { name: '@everyone **Hades**', is_free: true } })), /@|\*/);
+});
+await test('loja fora do ar: código STEAM_FORA (vira "serviço fora", com nova tentativa)', async () => {
+  await assert.rejects(precoNaSteam('hades', lojaFalsa({ ok: false })), { code: 'STEAM_FORA' });
+  await assert.rejects(precoNaSteam('hades', { buscar: async () => { throw new TypeError('fetch failed'); } }), { code: 'STEAM_FORA' });
+});
+await test('a proposta mostra o escopo da Steam e diz como vai avisar (só com a entrega ligada); fora da DM não se cria', async () => {
+  const store = await abrirStoreDeTarefas({ agora });
+  const pedir = (c, canal = 'discord') => c.processar({ userId: DONO, texto: 'me avisa quando o jogo Hades entrar em promoção', ehDono: true, canal });
+  const com = await pedir(criarComandos({ store, registro: registroPadrao(), entrega: () => true }));
+  assert.match(com.text, /Acompanhar o preço de hades na Steam, a cada 6 h/);
+  assert.match(com.text, /check_steam/);
+  assert.match(com.text, /só volto a avisar quando ele mudar/);
+  assert.doesNotMatch((await pedir(criarComandos({ store, registro: registroPadrao() }))).text, /só volto a avisar/);
+  assert.match((await pedir(criarComandos({ store, registro: registroPadrao() }), 'android')).text, /só pela DM/);
+  limparBanco();
+});
+
+section('Executor de verdade (só o buscador e a loja são falsos)');
+await test('a pesquisa web recebe o dono do objetivo: criar, aprovar e o tique chegam ao buscador', async () => {
+  const perguntas = [];
+  const env = { ...process.env, YUI_TAREFAS: 'ativo', YUI_PRIVATE_SEARCH: 'all' };
+  const ferramentas = criarFerramentasDePlano({ env, deps: { pesquisa: async (o) => { perguntas.push(o); return { sources: [{ title: 'Um resultado', url: 'https://exemplo.com/a' }] }; } } });
+  const s = await iniciarTarefas({ env, agora, timer: false, ehDono: (id) => id === DONO, executar: executorDeLeitura({ env, ferramentas }), medir: () => recursos });
+  await s.comandos.processar({ userId: DONO, texto: 'fica de olho no preço da RTX 5060', ehDono: true });
+  await s.comandos.processar({ userId: DONO, texto: 'aprova objetivo 1', ehDono: true });
+  await s.tique();
+  assert.equal(perguntas.length, 1, 'o buscador foi chamado');
+  assert.equal(perguntas[0].userId, DONO);
+  assert.ok(s.store.evidencias(1, 50).some((e) => e.tipo === 'passo.verificado'));
+  await s.parar();
+  limparBanco();
+});
+await test('check_steam roda pelo executor das tarefas sem entrar na lista dos planos', async () => {
+  const env = { ...process.env };
+  assert.equal(criarFerramentasDePlano({ env }).has('check_steam'), false);
+  const antes = globalThis.fetch;
+  globalThis.fetch = lojaFalsa({ ficha: { name: 'Hades', is_free: true } }).buscar;
+  try { assert.match(await executorDeLeitura({ env })({ id: 'check_steam' }, { game: 'hades' }, { principal: { id: DONO } }), /^Hades na Steam/); } finally { globalThis.fetch = antes; }
 });
 
 fecharStoreDeTarefas();

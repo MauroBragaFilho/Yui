@@ -1,5 +1,6 @@
 // FASE E: comandos do DONO para os objetivos (DM, painel, app). Reconhecimento só por código (com a Fase C desligada não há IA aqui).
 //   "acompanha X" / "fica de olho em Y" [a cada N horas]  -> cria o objetivo com o escopo (ferramentas) mostrado; ele só roda depois de "aprova objetivo N"
+//   "fica de olho no preço do jogo X" / "me avisa quando o jogo X entrar em promoção" -> o preço na Steam (precisa dizer "jogo" ou "na Steam")
 //   "aprova objetivo N" | "meus objetivos" | "pausa/retoma/cancela objetivo|tarefa N" | "evidências do objetivo|da tarefa N"
 // Quem não é o dono nunca passa daqui (handled: false: segue o fluxo de sempre).
 import { ESTADOS as E, ROTULOS, TERMINAIS } from './store.js';
@@ -8,9 +9,17 @@ const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 export const INTERVALO_PADRAO_MS = 6 * 3_600_000;
 const INTERVALO_MIN_MS = 30 * 60_000;
 
+/** "preço do jogo X" / "promoção do X na Steam": o nome do jogo, ou null. Sem "jogo" nem "Steam" não é jogo ("preço da gasolina"). */
+export function jogoDoPedido(assunto) {
+  const m = norm(assunto).match(/^(?:precos?|promoc(?:ao|oes)|descontos?|ofertas?)\s+(?:d[oae]\s+)?(jogo\s+(?:d[oae]\s+)?)?(.{2,80}?)(\s+na\s+steam)?$/);
+  return m && (m[1] || m[3]) ? m[2] : null;
+}
+
 /** O passo (ferramenta do registro da B2, todas de leitura) que acompanha o assunto. */
 export function escolherPasso(assunto) {
   const a = norm(assunto);
+  const jogo = jogoDoPedido(a);
+  if (jogo) return { toolId: 'check_steam', params: { game: jogo } };
   if (/\b(biblioteca|filmes?|series?|bds|importac)/.test(a)) return { toolId: 'biblioteca_recentes', params: {} };
   if (/\b(agenda|compromissos?|reuni)/.test(a)) return { toolId: 'agenda', params: { periodo: 'semana' } };
   if (/\btarefas? do google\b|\bgoogle tasks\b/.test(a)) return { toolId: 'tarefas', params: { periodo: 'todas' } };
@@ -22,9 +31,11 @@ export function escolherPasso(assunto) {
 /** Reconhece um comando. @returns {null | { tipo, ... }} */
 export function reconhecerComando(texto) {
   const bruto = String(texto ?? '').trim();
-  const t = norm(bruto);
+  const t = norm(bruto).replace(/^(?:(?:ei|oi|ola),?\s+)?yui\s*[,:!]\s*/, ''); // "Yui, fica de olho..."
   if (!t || t.length > 300) return null;
-  let m = t.match(/^(?:acompanha|acompanhe|fica de olho|fique de olho|monitora|monitore)\s+(?:(?:em|no|na|nos|nas|o|a|os|as)\s+)?(.+?)(?:\s+a cada\s+(\d{1,3})\s*(h|hora|horas|min|minuto|minutos))?[.!]?$/);
+  let m = t.match(/^(?:me\s+avis[ae]|avis[ae]\s+me|avisa)\s+(?:quando|se|assim que)\s+(?:o\s+)?(jogo\s+)?(.{2,80}?)\s+(?:(?:entrar|estiver|ficar)\s+(?:em|na|com)\s+(?:promocao|desconto|oferta)|tiver\s+(?:desconto|promocao)|baixar(?:\s+de)?\s+(?:o\s+)?preco)(\s+na\s+steam)?[.!]?$/);
+  if (m && (m[1] || m[3])) return { tipo: 'criar', assunto: `preco do jogo ${m[2]}`, intervaloMs: INTERVALO_PADRAO_MS };
+  m = t.match(/^(?:acompanha|acompanhe|fica de olho|fique de olho|monitora|monitore)\s+(?:(?:em|no|na|nos|nas|o|a|os|as)\s+)?(.+?)(?:\s+a cada\s+(\d{1,3})\s*(h|hora|horas|min|minuto|minutos))?[.!]?$/);
   if (m) {
     const n = Number(m[2]);
     const ms = m[2] ? (m[3].startsWith('h') ? n * 3_600_000 : n * 60_000) : INTERVALO_PADRAO_MS;
@@ -54,7 +65,7 @@ const quando = (ms) => (ms >= 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : `$
  * Serviço de comandos. `registro` (B2) para mostrar a classe de cada ferramenta e recusar o que o canal não permite.
  * @returns {{ processar({ userId, texto, canal, tipoDeCanal, ehDono }): Promise<{handled: boolean, text?: string}>, acao(...) }}
  */
-export function criarComandos({ store, registro, modo = () => 'ativo' }) {
+export function criarComandos({ store, registro, modo = () => 'ativo', entrega = () => false }) {
   // YUI_TAREFAS=observar: nada roda, só fica anotado. A resposta diz isso, em vez de prometer que vai acompanhar.
   const soAnota = () => modo() === 'observar';
   const aviso = () => (soAnota() ? `\n${AVISO_SO_ANOTADO}` : '');
@@ -130,11 +141,13 @@ export function criarComandos({ store, registro, modo = () => 'ativo' }) {
       const def = registro.consultar(passo.toolId);
       if (!def) return { handled: true, text: 'Não tenho uma ferramenta segura para acompanhar isso.' };
       if (!def.allowedChannels.includes(canal)) return { handled: true, text: `Para acompanhar isso eu preciso pesquisar na web, e essa aprovação é só pela DM do Discord.` };
-      const titulo = `Acompanhar ${c.assunto}`.slice(0, 120);
+      const jogo = passo.toolId === 'check_steam' ? passo.params.game : null;
+      const titulo = (jogo ? `Acompanhar o preço de ${jogo} na Steam` : `Acompanhar ${c.assunto}`).slice(0, 120);
+      const comoAvisa = jogo && entrega() ? '\nDepois de aprovado, te mando o preço de hoje e só volto a avisar quando ele mudar.' : '';
       const { objetivoId } = store.criarObjetivo({ titulo, dono, escopo: [passo.toolId], canal, tipoCanal: tipoDeCanal, tarefas: [{ titulo, passos: [passo], intervaloMs: c.intervaloMs }] });
       const escopo = `Escopo (só isto, classe ${def.riskClass}): ${def.id} (${def.description}).`;
       if (soAnota()) return { handled: true, text: `Anotei o objetivo ${objetivoId}: ${titulo}, a cada ${quando(c.intervaloMs)}.${aviso()}\n${escopo}\nPara deixar aprovado desde já: aprova objetivo ${objetivoId}` };
-      return { handled: true, text: `Objetivo ${objetivoId} proposto: ${titulo}, a cada ${quando(c.intervaloMs)}.\n${escopo}\nPara começar, responda: aprova objetivo ${objetivoId}` };
+      return { handled: true, text: `Objetivo ${objetivoId} proposto: ${titulo}, a cada ${quando(c.intervaloMs)}.\n${escopo}${comoAvisa}\nPara começar, responda: aprova objetivo ${objetivoId}` };
     }
     if (c.tipo === 'listar') {
       const os = store.listarObjetivos({ dono, limite: 10 });
