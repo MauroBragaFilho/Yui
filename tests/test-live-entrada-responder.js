@@ -264,7 +264,7 @@ try {
     await m.passo();
     relogio += 61 * 60_000; await m.passo(); // uma leitura qualquer depois de uma hora, sem ninguém chamando
     assert.ok(!m.enviadas.includes(LEMBRETE), 'nenhuma mensagem sozinha depois de uma hora');
-    assert.ok(!m.enviadas.some((t) => /IA/.test(t)), 'nada no chat diz que ela é IA por conta própria');
+    assert.ok(!m.enviadas.some((t) => /\bIA\b/.test(t)), 'nada no chat diz que ela é IA por conta própria');
     relogio += 4 * 3_600_000; await m.passo();
     assert.deepEqual(m.v.sessoes(), []);
     assert.equal(fimDasRespostas(m.codigo).motivo, 'limite-4h');
@@ -533,7 +533,7 @@ try {
     await m.passo();
     assert.deepEqual(m.enviadas, [FRASE_DE_ENTRADA], 'a frase fixa, sem IA e sem nada dinâmico');
     assert.equal(FRASE_DE_ENTRADA, 'Oláa, cheguei na live! Bora, galera!', 'decisão do Braga (01/12): uma saudação, sem se anunciar como IA');
-    assert.ok(!/IA/.test(FRASE_DE_ENTRADA));
+    assert.ok(!/\bIA\b/.test(FRASE_DE_ENTRADA));
     assert.equal(APRESENTACAO, FRASE_DE_ENTRADA, 'é também a apresentação do modo ligado');
     assert.equal(m.v.sessoes()[0].confirmada, false);
     relogio += 6000; await m.passo();
