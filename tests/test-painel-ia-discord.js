@@ -144,9 +144,6 @@ const ITEM6 = {
   YUI_IA_HF_TEMPERATURA: ['Inteligência', 'decimal', '0.7', false, undefined],
   YUI_IA_HF_TIMEOUT_MS: ['Inteligência', 'int', '60000', false, undefined],
   YUI_IA_HF_MAX_TOKENS: ['Inteligência', 'int', '512', false, undefined],
-  YUI_IA_HORDE_TEMPERATURA: ['Inteligência', 'decimal', '0.7', false, undefined],
-  YUI_IA_HORDE_TIMEOUT_MS: ['Inteligência', 'int', '60000', false, undefined],
-  YUI_IA_HORDE_MAX_TOKENS: ['Inteligência', 'int', '256', false, undefined],
   YUI_AUTOMOD_PADRAO: ['Moderação', 'bool', 'true', false, ['false']],
   YUI_AUTOMOD_MODO_PADRAO: ['Moderação', 'enum', 'both', false, ['off']],
   YUI_CANAL_APELACOES: ['Moderação', 'texto', '', false, undefined],
@@ -157,8 +154,8 @@ const ITEM6 = {
 try {
   section('A. O catálogo e os leitores');
   limpar();
-  await test('os 28 itens novos estão no cofre com grupo, tipo, padrão, reinício e confirmação certos; nenhum é segredo', () => {
-    assert.equal(Object.keys(ITEM6).length, 28);
+  await test('os 25 itens novos estão no cofre com grupo, tipo, padrão, reinício e confirmação certos; nenhum é segredo', () => {
+    assert.equal(Object.keys(ITEM6).length, 25);
     for (const [chave, [grupo, tipo, padrao, reinicio, confirmar]] of Object.entries(ITEM6)) {
       const c = item(chave);
       assert.ok(c, chave);
@@ -191,7 +188,7 @@ try {
   });
 
   await test('fica de fora de propósito: endereços, prompt do sistema, prefixo, nome, top_p e a temperatura do Pollinations', () => {
-    for (const k of ['LOCAL_LLM_URL', 'GEMINI_URL', 'HF_API_URL', 'GROQ_API_URL', 'HORDE_URL', 'AI_SYSTEM_PROMPT', 'COMMAND_PREFIX', 'AI_BOT_NAME', 'AI_BASE_URL']) {
+    for (const k of ['LOCAL_LLM_URL', 'GEMINI_URL', 'HF_API_URL', 'GROQ_API_URL', 'AI_SYSTEM_PROMPT', 'COMMAND_PREFIX', 'AI_BOT_NAME', 'AI_BASE_URL']) {
       assert.ok(!item(k), `${k} não pode entrar no cofre`);
       assert.ok(!pelo.CHAVES_DO_DISCORD.includes(k), k);
     }
@@ -199,9 +196,9 @@ try {
     assert.equal(ajustesIa.VARIAVEIS_DA_CADEIA.pollinations.temperature, undefined);
     for (const p of ['local', 'gemini']) assert.equal(ajustesIa.VARIAVEIS_DA_CADEIA[p].top_p, undefined);
     const paginas = painel.CONFIG_PAGES;
-    assert.equal(paginas.length, 37, '40 páginas menos as 3 que não tinham efeito (top_p x2 e temperatura do Pollinations)');
+    assert.equal(paginas.length, 33, '40 páginas menos as 3 sem efeito (top_p x2 e temperatura do Pollinations) e as 4 do AI Horde de texto, aposentado');
     for (const key of ['prefix', 'botName', 'systemPrompt']) assert.equal(paginas.find((p) => p.key === key).persistence, 'memoria', key);
-    for (const key of ['localLlmUrl', 'geminiUrl', 'hfApiUrl', 'groqApiUrl', 'hordeUrl']) assert.equal(paginas.find((p) => p.key === key).persistence, 'env', key);
+    for (const key of ['localLlmUrl', 'geminiUrl', 'hfApiUrl', 'groqApiUrl']) assert.equal(paginas.find((p) => p.key === key).persistence, 'env', key);
     assert.ok(!paginas.some((p) => /top_p|pollinations\.temperature/.test(p.key)));
   });
 
@@ -341,7 +338,7 @@ try {
 
   await test('fora da faixa é RECUSADO (nada é cortado): formulário, botão forjado e /yui-config_ia; o cofre fica como estava', async () => {
     const antes = fs.readFileSync(COFRE, 'utf8');
-    for (const [chave, valor] of [['YUI_IA_LMSTUDIO_TEMPERATURA', '5'], ['YUI_IA_HORDE_TIMEOUT_MS', '9999'], ['YUI_IA_RETENTATIVAS', '1.5'], ['YUI_IA_HF_MAX_TOKENS', '99999']]) {
+    for (const [chave, valor] of [['YUI_IA_LMSTUDIO_TEMPERATURA', '5'], ['YUI_IA_GEMINI_TIMEOUT_MS', '4999'], ['YUI_IA_RETENTATIVAS', '1.5'], ['YUI_IA_HF_MAX_TOKENS', '99999']]) {
       const it = interacao(`cfgmodal_${idxDe(chave)}`, { campo: valor });
       await painel.handleConfigModal(it);
       const [tipo, p] = ultimo(it);
@@ -358,9 +355,9 @@ try {
     const forjado = interacao(`cfgpanel_sel_${idxDe('YUI_AUTOMOD_MODO_PADRAO')}_tudo`);
     await painel.handleConfigButton(forjado);
     assert.equal(ultimo(forjado)[0], 'update', 'opção fora da lista nem chega ao cofre');
-    const cmd = interacao(null, { opcoes: { provider: 'horde', setting: 'timeout', value: 999999 } });
+    const cmd = interacao(null, { opcoes: { provider: 'gemini', setting: 'timeout', value: 999999 } });
     await painel.handleConfigIaCommand(cmd);
-    assert.match(embedDe(ultimo(cmd)[1]).description, /Não gravei: .*use um número de 10000 a 300000/);
+    assert.match(embedDe(ultimo(cmd)[1]).description, /Não gravei: .*use um número de 5000 a 300000/);
     const semEfeito = interacao(null, { opcoes: { provider: 'pollinations', setting: 'temperature', value: 0.5 } });
     await painel.handleConfigIaCommand(semEfeito);
     assert.match(embedDe(ultimo(semEfeito)[1]).description, /não recebe temperatura/);

@@ -162,7 +162,7 @@ const toolReply = (name, args) => ({ data: { choices: [{ finish_reason: 'tool_ca
 const URL_GROQ = config.groqApiUrl;
 const URL_GEMINI = config.geminiUrl;
 const URL_LOCAL = config.localLlmUrl;
-const URL_HORDE = config.hordeUrl;
+const URL_HORDE = 'https://stablehorde.net/api/v2/generate/text/async';
 // Gateway único (fase 2): o texto sai pelo AI Manager (backend "gateway"). O dublê repassa o pedido ao axios.post falso, tentando local, Groq e Gemini em ordem
 // (o "modelo" de cada teste responde numa dessas URLs; as demais falham como "offline").
 const aiManager = await import('../src/core/ai/manager.js');

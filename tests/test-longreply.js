@@ -836,7 +836,7 @@ await test('recoverReplyContent: JSON válido, cortado no meio do texto, no meio
   assert.deepEqual(lr.recoverReplyContent('lixo sem json'), { content: '', parsed: false, complete: false });
   assert.deepEqual(lr.recoverReplyContent(undefined), { content: '', parsed: false, complete: false });
 });
-await test('YUI_REPLY_MAX_TOKENS: override opcional do max_tokens por provedor (Horde limitado a 512); sem a variável nada muda', async () => {
+await test('YUI_REPLY_MAX_TOKENS: override opcional do max_tokens por provedor; sem a variável nada muda', async () => {
   const settings = llm.getProviderSettings();
   const snapshot = JSON.parse(JSON.stringify(settings));
   assert.equal(llm.applyReplyMaxTokensEnv({}), false);
@@ -844,7 +844,7 @@ await test('YUI_REPLY_MAX_TOKENS: override opcional do max_tokens por provedor (
   assert.equal(llm.applyReplyMaxTokensEnv({ YUI_REPLY_MAX_TOKENS: 'abc' }), false);
   try {
     assert.equal(llm.applyReplyMaxTokensEnv({ YUI_REPLY_MAX_TOKENS: '3000' }), true);
-    for (const [name, s] of Object.entries(settings)) assert.equal(s.max_tokens, name === 'horde' ? 512 : 3000, name);
+    for (const [name, s] of Object.entries(settings)) assert.equal(s.max_tokens, 3000, name);
   } finally {
     for (const [name, s] of Object.entries(snapshot)) Object.assign(settings[name], s);
   }

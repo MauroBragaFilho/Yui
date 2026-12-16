@@ -179,7 +179,7 @@ const aiManager = await import('../src/core/ai/manager.js');
 const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoViaAxios.js');
 instalarGatewayFalsoViaAxios({ axios, urls: [config.localLlmUrl, URL_GROQ, config.geminiUrl], manager: aiManager });
 const isPollinations = (c) => /pollinations/i.test(c.url);
-const isHorde = (c) => c.url === config.hordeUrl;
+const isHorde = (c) => c.url === 'https://stablehorde.net/api/v2/generate/text/async';
 const lastUserOf = (body) => String(body?.messages?.at(-1)?.content ?? '');
 /** A chamada é a SÍNTESE da pesquisa (o prompt do agente) e não a pergunta principal? */
 const isSynthBody = (body) => lastUserOf(body).includes('[RESULTADOS DA PESQUISA NA WEB');

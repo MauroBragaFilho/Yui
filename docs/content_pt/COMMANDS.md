@@ -285,7 +285,7 @@ Exibe e registra o aceite dos Termos de Serviço da Yui para liberar e autorizar
 
 ### `/yui-config_ia` (Dono)
 
-Ajusta parâmetros técnicos de baixo nível dos modelos de IA (`Timeout`, `Temperatura`, `Max Tokens`) por provedor (`Local (LM Studio)`, `Gemini`, `Pollinations`, `HuggingFace`, `Kobold Horde`). Grava no cofre do painel (o mesmo do painel web, grupo Inteligência) e responde com o valor relido; fora da faixa é recusado. Sem provedor, mostra os valores atuais. O Pollinations não recebe temperatura.
+Ajusta parâmetros técnicos de baixo nível dos modelos de IA (`Timeout`, `Temperatura`, `Max Tokens`) por provedor (`Local (LM Studio)`, `Gemini`, `Pollinations`, `HuggingFace`). Grava no cofre do painel (o mesmo do painel web, grupo Inteligência) e responde com o valor relido; fora da faixa é recusado. Sem provedor, mostra os valores atuais. O Pollinations não recebe temperatura.
 
 ### `/ajuda`
 

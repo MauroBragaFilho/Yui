@@ -106,7 +106,7 @@ export default {
   botName: config.ai.botName,
   ownerId: process.env.OWNER_ID || '',
   ownerIds: (process.env.OWNER_IDS || '').split(',').map((id) => id.trim()).filter(Boolean),
-  // Recarga sem reinício, etapa 2 (12/12/2026): os Termos de Uso, os modelos e a chave do AI Horde passam a ser lidos a cada uso (o painel muda sem reiniciar;
+  // Recarga sem reinício, etapa 2 (12/12/2026): os Termos de Uso e os modelos passam a ser lidos a cada uso (o painel muda sem reiniciar;
   // o Gateway de IA é refeito à parte, em src/gateway/index.js). Atribuir fixa o valor neste processo (só os testes fazem isso).
   get requireTos() { return fixadoOu('requireTos', () => process.env.REQUIRE_TOS !== 'false'); },
   set requireTos(v) { fixados.set('requireTos', v); },
@@ -145,9 +145,6 @@ export default {
   groqApiUrl: process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions',
   get groqModel() { return fixadoOu('groqModel', () => process.env.GROQ_MODEL || 'openai/gpt-oss-120b'); },
   set groqModel(v) { fixados.set('groqModel', v); },
-  hordeUrl: process.env.HORDE_URL || 'https://stablehorde.net/api/v2/generate/text/async',
-  get hordeApiKey() { return fixadoOu('hordeApiKey', () => process.env.HORDE_API_KEY || '0000000000'); },
-  set hordeApiKey(v) { fixados.set('hordeApiKey', v); },
   braveApiKey: process.env.BRAVE_API_KEY || '',
   get togetherApiKey() { return process.env.TOGETHER_API_KEY || ''; },
   // Aceita STABILITY_API_KEYS (várias) e STABILITY_API_KEY (uma ou várias).
