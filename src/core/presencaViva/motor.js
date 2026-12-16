@@ -117,9 +117,10 @@ export function criarMotor({
   }
   /** A IA ainda pode ser chamada hoje? `parteDoTeto` < 1 reserva o resto do teto para os acontecimentos reais. */
   const podeChamarIa = (parteDoTeto = 1) => usoDaIa() < Math.floor(TETO_DE_CHAMADAS_POR_DIA * parteDoTeto);
-  async function perguntar(prompt) {
+  // `origem` = os dados do pedido, para quem não manda texto livre à IA (o cérebro separado remonta o pedido com eles)
+  async function perguntar(prompt, origem) {
     estado.ia.n += 1; // conta antes: uma chamada que estoura o prazo também gastou
-    return comPrazo(ia(prompt), prazoDaIaMs);
+    return comPrazo(ia(prompt, origem), prazoDaIaMs);
   }
 
   // ── a frase de cada acontecimento (cache por id: leituras seguintes reaproveitam) ──
@@ -130,7 +131,7 @@ export function criarMotor({
     if (!reserva) return null;
     let texto = null;
     if (podeChamarIa()) {
-      try { texto = validarFrase(await perguntar(pedidoDoAcontecimento({ tipo, rotulo: rotuloValido(rotulo), titulo })), { rotulo }); } catch { texto = null; }
+      try { texto = validarFrase(await perguntar(pedidoDoAcontecimento({ tipo, rotulo: rotuloValido(rotulo), titulo }), { pedido: 'acontecimento', tipo, rotulo: rotuloValido(rotulo), titulo }), { rotulo }); } catch { texto = null; }
     }
     texto ??= reserva;
     estado.frases[id] = { texto, em: agora() };
@@ -148,7 +149,7 @@ export function criarMotor({
     if (g && !g.texto && agora() - g.em < ESPERA_APOS_FALHA_DA_IA_MS) return null;
     if (!podeChamarIa(0.5)) return null;
     let texto = null;
-    try { texto = validarFrase(await perguntar(pedidoDoDiscord({ tipo, rotulo: r, fato })), { rotulo: r }); } catch { texto = null; }
+    try { texto = validarFrase(await perguntar(pedidoDoDiscord({ tipo, rotulo: r, fato }), { pedido: 'discord', tipo, rotulo: r, fato }), { rotulo: r }); } catch { texto = null; }
     estado.frases[id] = { texto, em: agora() };
     aparar(estado.frases, FRASES_MAX);
     return texto;
@@ -321,7 +322,10 @@ export function criarMotor({
     p.tentouEm = t;
     if (!podeChamarIa()) return;
     let frases = [];
-    try { frases = frasesDaResposta(await perguntar(pedidoDasPensadas(await linhasDeContexto())), { max: 6 }); } catch { frases = []; }
+    try {
+      const linhas = await linhasDeContexto();
+      frases = frasesDaResposta(await perguntar(pedidoDasPensadas(linhas), { pedido: 'pensadas', linhas }), { max: 6 });
+    } catch { frases = []; }
     if (frases.length) estado.pensadas = { frases, geradoEm: t, tentouEm: t, indice: 0 };
   }
 

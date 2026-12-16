@@ -25,6 +25,8 @@
 // O log nunca recebe o texto da conversa: só o método, o passo e códigos.
 import crypto from 'node:crypto';
 import { logger as defaultLogger } from '../utils/logger.js';
+import { prazoDaTarefaMs } from '../core/ai/promptTarefas.js';
+import { PRAZO_DO_RADIO_MS } from '../core/ai/radioIa.js';
 
 export const CEREBRO_UNAVAILABLE = 'CEREBRO_INDISPONIVEL';
 export const CEREBRO_UNAVAILABLE_TEXT = '⚠️ A Yui está indisponível agora: o cérebro dela não respondeu. Tenta de novo daqui a pouco.';
@@ -46,7 +48,7 @@ const pendingCommits = [];
 let flushing = null;
 /** Progresso da pesquisa: chave do pedido -> função de progresso do turno que fez o pedido (e de nenhum outro). */
 const progressRoutes = new Map();
-const counters = { turns: 0, steps: 0, commits: 0, pendingSent: 0, pendingDropped: 0, unavailable: 0, retries: 0, researches: 0, yui: 0, progress: 0, progressIgnored: 0, comentarios: 0, comentariosSemCerebro: 0, comentariosRepetidos: 0 };
+const counters = { turns: 0, steps: 0, commits: 0, pendingSent: 0, pendingDropped: 0, unavailable: 0, retries: 0, researches: 0, yui: 0, progress: 0, progressIgnored: 0, comentarios: 0, comentariosSemCerebro: 0, comentariosRepetidos: 0, tarefas: 0, tarefasSemCerebro: 0, radio: 0 };
 const PROGRESS_LINE_MAX = 200;
 
 function envMs(name, fallback, min, max, env = process.env) {
@@ -415,6 +417,38 @@ export function pedirComentario(facts, tipo, dados) {
   })();
   comentariosAbertos.set(turnId, { p, at: agora });
   return p;
+}
+
+// ── As tarefas de texto e o rádio por voz pelo cérebro (src/cerebro/tarefas.js) ─────────────────────────────────────────────────────────
+const FOLGA_DO_PEDIDO_MS = 10_000; // o cérebro corta antes (o prazo dele); o bot espera um pouco mais
+
+/**
+ * Uma tarefa de texto (chat.tarefa; core/ai/promptTarefas.js). `fatos`: { channel } e, quando a tarefa nasce de um comando, { turn, ctx, call }.
+ * Cada chamada é um pedido novo (a segunda tentativa do semanal é outra pergunta); a chave só serve à repetição depois de uma queda no meio.
+ * Devolve { text, failed }. Nunca lança.
+ */
+export async function pedirTarefa(tipo, dados, fatos = {}) {
+  counters.tarefas += 1;
+  const params = {
+    tipo, dados, channel: fatos.channel ?? null,
+    ...(fatos.turn ? { turn: { ...fatos.turn, id: normalizeTurnId(fatos.turn.id, [crypto.randomUUID()]) }, ctx: fatos.ctx, call: fatos.call, ownText: null, memoryQuery: '' } : {}),
+  };
+  try {
+    const out = await askCerebro('chat.tarefa', params, { idem: `chat.tarefa:${crypto.randomUUID()}`, timeoutMs: prazoDaTarefaMs(tipo) + FOLGA_DO_PEDIDO_MS });
+    return { text: String(out?.text ?? ''), failed: out?.failed === true, recusado: typeof out?.recusado === 'string' ? out.recusado : null };
+  } catch (err) {
+    if (isCerebroUnavailable(err)) counters.tarefasSemCerebro += 1;
+    logger.warn?.(`[Cérebro] chat.tarefa (${tipo}) sem resposta (${err?.code ?? 'erro'}).`);
+    return { text: '', failed: true, recusado: null };
+  }
+}
+
+/** O pedido falado ao rádio (chat.radio). Devolve a resposta na forma do Gateway ({ choices }). Lança CEREBRO_INDISPONIVEL se o cérebro não responder. */
+export async function pedirRadioAoCerebro({ pedido, historico = [], maxTokens, temperature, sensitive = false }) {
+  counters.radio += 1;
+  const params = { pedido: String(pedido ?? ''), historico: historico.slice(-10), maxTokens, temperature, sensitive: sensitive === true };
+  const out = await askCerebro('chat.radio', params, { idem: `chat.radio:${crypto.randomUUID()}`, timeoutMs: PRAZO_DO_RADIO_MS + FOLGA_DO_PEDIDO_MS });
+  return { choices: [out?.escolha ?? {}] };
 }
 
 /** Saída da voz de um servidor (o histórico em RAM da voz é do cérebro). Sem efeito fora do modo separado. Nunca lança. */

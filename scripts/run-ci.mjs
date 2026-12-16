@@ -151,6 +151,7 @@ export const SUITES = [
   // IA e Discord falsos (comandos de barra) e o bloqueio de integração externa (~60 s).
   'test:comentariosunidade',
   'test:comentarios',
+  'test:tarefascerebro',
   // Etapa 8 (antes do piloto no app, revisão da Liz): a cota de busca por hora em disco TAMBÉM no processo único, com o dono do arquivo e a trava (num
   // processo só e com processos de verdade, sob o bloqueio de integração externa); o endpoint do diagnóstico (só leitura, só o dono, sem nenhum
   // conteúdo privado); e o /steam_jogo de ponta a ponta com processos de verdade (reinício, falhas, prazo e conteúdo privado fora dos logs) (~55 s).
