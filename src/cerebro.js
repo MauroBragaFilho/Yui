@@ -42,6 +42,7 @@ import { registerCerebroMethods } from './cerebro/metodos.js';
 import { registerChatMethods } from './cerebro/conversa.js';
 import { registerResearchMethods, reservaDaCota } from './cerebro/pesquisa.js';
 import { registerCommentMethods } from './cerebro/comentario.js';
+import { registerTaskMethods } from './cerebro/tarefas.js';
 import { activateFakeSearch } from './cerebro/buscaFalsa.js';
 import { createRetomadaDePesquisa } from './cerebro/pesquisaRetomada.js';
 import { getDefaultBudget, userLimitPerHour } from './search/budget.js';
@@ -82,6 +83,7 @@ let chat = null;
 let pesquisa = null;
 let retomada = null;
 let comentarios = null;
+let textos = null; // o semanal do GTA, o /sauce, as frases do status e o rádio por voz (src/cerebro/tarefas.js)
 let cotaHora = null;
 let dmAssunto = null; // o assunto na DM do dono (YUI_DM_ASSUNTO; null = desligado: nenhum timer, nenhum arquivo)
 let monitores = null; // etapa 16 (proatividade, YUI_MONITORES): os monitores "me avisa quando..." do dono (null = desligados)
@@ -143,6 +145,7 @@ function cerebroHealth() {
     pesquisa: pesquisa?.stats() ?? null,
     // Os comentários fora da fila (etapa 7): só números (pedidos, respondidos, privados, recusados por ocupado ou bloqueado).
     comentarios: comentarios?.stats() ?? null,
+    textos: textos?.stats() ?? null,
     // A cota de busca por hora (só números, sem ids): a retomada da pesquisa devolve a ela as buscas já feitas por um processo anterior.
     cotaBusca: cotaParaSaude(),
     // Limites de tokens da resposta por provedor (etapa 6): só números, para conferir qual limite vale em cada um.
@@ -177,6 +180,7 @@ function cerebroParaDiagnostico() {
     pesquisa: f(() => pesquisa?.stats() ?? null),
     retomada: f(() => retomada?.stats() ?? null),
     comentarios: f(() => comentarios?.stats() ?? null),
+    textos: f(() => textos?.stats() ?? null),
     lembretes: f(() => reminders?.status() ?? null),
     travasPerdidas: f(() => databaseOwnerStats()?.lock?.lost ?? 0) ?? 0,
     reservaPercentual: f(() => reservaDaCota()),
@@ -286,9 +290,12 @@ async function bootstrap() {
   // isolada, sem histórico, sem memória e sem gravar nada).
   const comentario = registerCommentMethods(channel, {});
   comentarios = comentario.brain;
+  // As tarefas de texto (o semanal do GTA, o /sauce e as frases do status) e o rádio por voz: chat.tarefa e chat.radio. O bot separado não usa IA própria nelas.
+  const tarefasDeTexto = registerTaskMethods(channel, {});
+  textos = tarefasDeTexto.brain;
   // Erros de configuração dos limites de tokens (AI_MAX_TOKENS, YUI_CEREBRO_MAX_TOKENS, teto...): no log UMA vez e no diagnóstico (saúde).
   avisarConfigDosLimites(process.env, logger);
-  logger.info(`[Cérebro] Canal com ${methods.length + conversa.methods.length + pesquisas.methods.length + comentario.methods.length} método(s) para o bot (a conversa, a pesquisa e os comentários do Discord passam por aqui).`);
+  logger.info(`[Cérebro] Canal com ${methods.length + conversa.methods.length + pesquisas.methods.length + comentario.methods.length + tarefasDeTexto.methods.length} método(s) para o bot (a conversa, a pesquisa e os comentários do Discord passam por aqui).`);
 
   // 4. Avisos ao dono: saem pelo bot (discord.dm.send). Sem o bot conectado, o aviso falha e fica na auditoria (alert.fail).
   const ownerId = ownerUserId();

@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { EmbedBuilder } from 'discord.js';
-import { generateResponse } from './llmHandler.js';
+import { tarefaDaYui } from '../discord/tarefaCerebro.js';
 async function getAnimeSource(imageUrl) {
     try {
         const response = await axios.get(`https://api.trace.moe/search?anilistInfo&url=${encodeURIComponent(imageUrl)}`);
@@ -68,20 +68,8 @@ async function handleSauceCommand(interaction) {
         if (isLowConfidence) {
             const candidates = results.map(r => r.anilist.title.romaji || r.anilist.title.english || r.anilist.title.native || "Desconhecido");
             const uniqueCandidates = [...new Set(candidates)];
-            const prompt = `
-[CONTEXTO]
-O usuário mandou um screenshot de anime, mas a busca retornou baixa precisão (< 85%).
-Possíveis candidatos: ${uniqueCandidates.join(', ')}.
-[SUA MISSÃO]
-Aja como a Yui (Otaku/Gamer).
-- Diga que está difícil de ver ("tá meio pixelado", "não tenho certeza").
-- Cite que pode ser um dos animes da lista retornado pela API.
-- Escolha um deles (aleatoriamente ou o que você "preferir") e faça um comentário pessoal/engraçado sobre ele ("torça para ser X porque Y").
-- Não dê notas, apenas comente a dúvida.
-- Resposta curta e direta.
-`;
             let llmResponse = `Hmm, não tenho certeza. Pode ser **${uniqueCandidates[0]}** ou algum outro da lista...`;
-            try { llmResponse = await generateResponse(prompt, interaction.channelId, { allowSearch: false, disableTools: true, skipLocal: true }); } catch (ignored) { }
+            try { llmResponse = (await tarefaDaYui('sauce-duvida', { candidatos: uniqueCandidates }, { interaction })) || llmResponse; } catch (ignored) { }
             let msg = `${llmResponse}\n\n**Resultados Imprecisos (Possíveis Matches):**\n`;
             results.forEach(r => {
                 const name = r.anilist.title.romaji || r.anilist.title.english;
@@ -121,27 +109,9 @@ Aja como a Yui (Otaku/Gamer).
             content: '> 🔎 **Encontrei!** Analisando detalhes...',
             embeds: [embed]
         });
-        const prompt = `
-[CONTEXTO]
-O usuário enviou um screenshot e é do anime: "${animeName}".
-Episódio: ${episode}.
-Gêneros: ${genres}.
-Estúdio: ${studio}.
-Nota Anilist: ${score}.
-Sinopse: ${description}.
-Classificação +18: ${isHentai ? 'SIM' : 'NÃO'}.
-[SUA MISSÃO]
-Aja como a Yui (Analista de Animes).
-Faça um comentário TÉCNICO e DIRETO sobre a obra.
-- Evite gírias excessivas ou "papo fofo". Vá direto ao ponto.
-- Avalie se vale a pena assistir baseando-se no estúdio e nota.
-- Dê uma opinião curta e honesta.
-- Finalize com uma "Nota Pessoal" (0/10).
-MÁXIMO 2 LINHAS + A NOTA.
-`;
         try {
             console.log('[SAUCE] Iniciando geração de comentário background...');
-            const llmTask = generateResponse(prompt, interaction.channelId, { allowSearch: false, disableTools: true, skipLocal: true });
+            const llmTask = tarefaDaYui('sauce-comentario', { nome: animeName, episodio: episode, generos: genres, estudio: studio, nota: score, sinopse: description, adulto: Boolean(isHentai) }, { interaction });
             const timeoutTask = new Promise((resolve) => setTimeout(() => resolve(null), 60000));
             const comment = await Promise.race([llmTask, timeoutTask]);
             if (comment && typeof comment === 'string') {

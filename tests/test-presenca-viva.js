@@ -539,10 +539,11 @@ await test('pensadas: IA fora ou sem nenhuma frase válida = null (vale o presen
   assert.equal(t.motor.proximaPensada(), null);
 });
 await test('a chamada à IA do caminho padrão vai com sensitive:false e sem ferramentas', () => {
-  const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/utils/activity.js'), 'utf8');
-  assert.match(src, /sensitive: false/);
-  assert.match(src, /disableTools: true/);
-  assert.match(src, /noHistory: true/);
+  // desde 16/12/2026 o caminho é a tarefa `presenca` (src/discord/tarefaCerebro.js): as opções do processo único estão lá
+  assert.match(fs.readFileSync(path.resolve(import.meta.dirname, '../src/utils/activity.js'), 'utf8'), /tarefaDaYui\('presenca', dados\)/);
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/discord/tarefaCerebro.js'), 'utf8');
+  assert.match(src, /SEM_FERRAMENTAS = Object\.freeze\(\{ allowSearch: false, disableTools: true \}\)/);
+  assert.match(src, /presenca: Object\.freeze\(\{ \.\.\.SEM_FERRAMENTAS, noHistory: true, sensitive: false, isInternalComment: true \}\)/);
 });
 
 say('7. Twitch (pelo monitor que já existe)');

@@ -2,7 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { config } from '../../../../config/index.js';
-import { generateResponse } from '../../../../handlers/llmHandler.js';
+import { tarefaDaYui } from '../../../../discord/tarefaCerebro.js';
+import { isChatRemote } from '../../../../discord/turnoCerebro.js';
+import { buildTranslatePrompt } from '../../../../core/ai/promptSemanal.js';
 import { logger } from '../../../../utils/logger.js';
 import {
   translateText,
@@ -25,6 +27,9 @@ import {
  * de nomes próprios → fallback por campo/global para o glossário. Nunca
  * lança erro, para não travar a publicação automática.
  */
+
+// O texto do pedido mora no núcleo (o cérebro o monta quando está separado).
+export { buildTranslatePrompt };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE_FILE = path.join(__dirname, 'ai-translate-cache.json');
@@ -66,6 +71,7 @@ export function extractProtectedNames(weekly) {
 
 /** Indica se há algum provedor de IA de fato configurado para rodar. */
 export function isAiAvailable() {
+  if (isChatRemote()) return true; // com o cérebro separado a IA é a dele
   if (config.geminiApiKeys?.length) return true;
   if (config.ai?.baseUrl) return true;
   const local = config.localLlmUrl || '';
@@ -74,43 +80,6 @@ export function isAiAvailable() {
   return Boolean(local) && local !== 'http://localhost:1234/v1/chat/completions';
 }
 
-/**
- * Monta o prompt de tradução EN → PT-BR. Envia os campos traduzíveis em
- * JSON (título, bônus, descontos, Van de Armas, GTA+, desafios) e a lista
- * de nomes protegidos. Veículos (podium/prizeRide) não são enviados para
- * tradução — ficam sempre intactos.
- */
-export function buildTranslatePrompt(weekly, protectedNames = []) {
-  const payload = {
-    title: weekly?.title || '',
-    bonus: weekly?.bonus || [],
-    descontos: weekly?.descontos || [],
-    gunVan: weekly?.gunVan || [],
-    gtaPlus: weekly?.gtaPlus?.items || [],
-    desafios: weekly?.desafios || [],
-  };
-
-  return [
-    'Você é a tradutora oficial (EN → pt-BR) do resumo semanal de GTA Online do r/gtaonline.',
-    'Traduza o conteúdo abaixo para PORTUGUÊS DO BRASIL (pt-BR), de forma natural e direta.',
-    '',
-    'REGRAS OBRIGATÓRIAS:',
-    '1) NUNCA traduza, altere ou adapte NOMES PRÓPRIOS: nomes de veículos (ex: "Karin Woodlander", "Coil Cyclone II"), nomes de prédios/propriedades (ex: "Arcadius Business Center Executive Office"), nomes de lojas/catálogos (ex: "Benny\'s Original Motor Works", "Legendary Motorsport"), marcas e personagens (ex: "Madrazo"). Eles devem sair EXATAMENTE como estão no original, letra por letra.',
-    '2) A lista "protected_names" abaixo é obrigatória: todo nome listado que aparecer no texto-fonte TEM que continuar idêntico na tradução.',
-    '3) Traduza todo o restante naturalmente: modos de jogo, atividades, frases de contexto, descrições, "2x GTA$ & RP", "until September 10th", etc.',
-    '4) Mantenha números, percentuais, multiplicadores, valores em GTA$ e datas inalterados.',
-    '5) Nomes de armas genéricas (ex: "Precision Rifle", "Stun Gun") PODEM ser traduzidos para o nome oficial usado no Brasil quando fizer sentido.',
-    '6) Responda APENAS com um JSON válido — sem markdown/code fences (```), sem texto antes ou depois.',
-    '',
-    `protected_names: ${JSON.stringify(protectedNames)}`,
-    '',
-    'DADOS PARA TRADUZIR (JSON):',
-    JSON.stringify(payload, null, 2),
-    '',
-    'FORMATO DE RESPOSTA (JSON, exatamente estas chaves):',
-    '{ "titulo": string, "bonus": [{ "multiplicador": number, "atividades": string[] }], "descontos": string[], "gunVan": string[], "gtaPlus": string[], "desafios": string[] }',
-  ].join('\n');
-}
 // ── Normalização da resposta da IA ──────────────────────────────────────
 
 function normalizeBonus(parsedBonus, origBonus) {
@@ -323,7 +292,7 @@ export async function translateWeeklyForEmbed(weekly, options = {}) {
     const protectedNames = extractProtectedNames(weekly);
     const prompt = buildTranslatePrompt(weekly, protectedNames);
 
-    const doCall = aiCall || ((p) => generateResponse(p, null, { allowSearch: false, disableTools: true }));
+    const doCall = aiCall || (() => tarefaDaYui('semanal-traducao', { weekly, nomesProtegidos: protectedNames }));
 
     // Timeout de segurança; a chamada que "perder" o race é ignorada.
     const callPromise = Promise.resolve().then(() => doCall(prompt));

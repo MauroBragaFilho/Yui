@@ -108,6 +108,7 @@
     "test:weekly-browser-ao-vivo": "node scripts/run-externos.mjs test:weekly-browser-ao-vivo",
     "test:comentariosunidade": "node tests/test-comentarios-cerebro-unidade.js",
     "test:comentarios": "node tests/test-comentarios-cerebro.js",
+    "test:tarefascerebro": "node tests/test-tarefas-cerebro.js",
     "test:steamjogo": "node tests/test-steam-jogo-processos.js",
     "test:perfisiaunidade": "node tests/test-perfis-ia-unidade.js",
     "test:perfisiarota": "node tests/test-perfis-ia-rota.js",

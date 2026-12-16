@@ -74,10 +74,10 @@ let lastPresenceUpdate = 0;     // cooldown do rate limit
 
 let pvMotor = null;
 
-/** A IA que o bot já usa para textos curtos fora de conversa (o mesmo caminho do rádio e do semanal do GTA). `sensitive: false`: o status é público em todos os servidores. */
-async function iaDaPresenca(prompt) {
-    const { generateResponse } = await import('../handlers/llmHandler.js');
-    return generateResponse(prompt, null, { allowSearch: false, disableTools: true, noHistory: true, sensitive: false, isInternalComment: true });
+/** A IA das frases (tarefa `presenca`: do cérebro, quando ele está separado). O motor manda o pedido pronto e os dados dele; daqui só saem os dados. */
+async function iaDaPresenca(_prompt, dados) {
+    const { tarefaDaYui } = await import('../discord/tarefaCerebro.js');
+    return tarefaDaYui('presenca', dados);
 }
 
 /** O bônus da semana do GTA (só leitura), se o semanal já estiver no banco; senão null. Dado público. */

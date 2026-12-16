@@ -21,7 +21,8 @@ import { ErroRotaLocalFechada } from '../core/ai/localPrivada.js';
 import { LIMITES_PADRAO_CADEIA } from '../core/ai/limitesTokens.js';
 import { ligarAjustesDaCadeia, lerAjusteIa, maxTokensDoPainel, VARIAVEIS_GERAIS } from '../core/ai/ajustesIa.js';
 import { stripThinking as stripThinkingCore, extractThinkingFallback, isSystemReply, EMPTY_REPLY_TEXT, corrigirAfirmacaoSemAcao } from '../core/ai/limpezaResposta.js';
-import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CEREBRO_UNAVAILABLE_TEXT, forgetVoiceInCerebro } from '../discord/turnoCerebro.js';
+import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CEREBRO_UNAVAILABLE_TEXT, forgetVoiceInCerebro, pedirRadioAoCerebro } from '../discord/turnoCerebro.js';
+import { RADIO_CONTROLLER_PROMPT, pedirAoControlador } from '../core/ai/radioIa.js';
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
 import { comecarADigitar } from '../discord/digitando.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
@@ -302,18 +303,6 @@ function resetServerTools(guildId) {
 function stopSpeechOfSwitchedOffGuild(guildId) {
     try { interruptSpeech(guildId, 'switch-off'); } catch (_) { /* a fala nunca atrapalha a configuração */ }
 }
-function sanitizeToolsForApi(tools) {
-    if (!Array.isArray(tools) || tools.length === 0) return undefined;
-    return tools.map(t => ({
-        type: t.type || 'function',
-        function: {
-            name: t.function?.name || t.name,
-            description: t.function?.description || t.description,
-            parameters: t.function?.parameters || t.parameters
-        }
-    }));
-}
-
 // A pesquisa na web é OFERECIDA ao modelo nesta conversa? (searchOfferedFor, de core/ai/promptConversa.js: a mesma regra que o cérebro usa)
 // `sensitive`: conversa privada. Sem liberação do YUI_PRIVATE_SEARCH, search_web sai da oferta (o interruptor do servidor continua valendo à parte).
 function buildToolsPayload(guildId, userId = null, { sensitive = false, chatter = false } = {}) {
@@ -1364,25 +1353,10 @@ function buildConversationPrompts(channelId, guildId, options, searchHiddenHere)
 function searchHiddenForPrompt(guildId, sensitive, options) {
     return isToolDisabled(guildId, 'search_web') || !searchOfferedFor({ sensitive: sensitive || options.privateChat === true, userId: options.userId, chatter: options.chatter === true });
 }
-// O controlador do rádio (Modo Alexa): só escolhe a ferramenta MCP; o mesmo texto na cadeia antiga e no caminho do Gateway.
-const RADIO_CONTROLLER_PROMPT = "Você é o controlador automático do player de rádio de música (Modo Alexa).\n" +
-    "Sua ÚNICA função é selecionar a ferramenta MCP correta para controlar a música.\n" +
-    "É ESTRITAMENTE PROIBIDO responder com saudações, conversas casuais ou frases como 'E aí, blz?', 'oi', 'oque você precisa'.\n" +
-    "Você DEVE SEMPRE chamar uma ferramenta MCP em formato JSON.\n\n" +
-    "MAPEAMENTO DE COMANDOS:\n" +
-    "- 'para', 'pare', 'parar', 'pause', 'pausa', 'desliga', 'stop', 'silêncio' -> radio_pause_resume\n" +
-    "- 'toca X', 'coloca X', 'play X', 'música X', 'som' -> radio_play_music\n" +
-    "- 'pula', 'passa', 'próxima', 'next' -> radio_next_track\n" +
-    "- 'volta', 'anterior' -> radio_prev_track\n" +
-    "- 'sai', 'tchau', 'vaza', 'desconecta' -> radio_leave_call\n" +
-    "- 'fila', 'lista' -> radio_show_queue\n" +
-    "- 'embaralha', 'aleatório', 'shuffle' -> radio_toggle_shuffle\n" +
-    "- Qualquer outro assunto, conversa casual ou fala não-musical -> radio_unknown_command\n\n" +
-    "RETORNE APENAS A CHAMADA DE FERRAMENTA MCP EM JSON. NUNCA GERE TEXTO CONVERSACIONAL.";
-
 // ── Gateway único (fase 2) ───────────────────────────────────────────────────────────────────────────────────────────
-// A conversa com a IA é do cérebro (generateThroughCerebro) quando há turno remoto. O que sobra no bot (rádio, análise e tradução semanal do GTA,
-// /sauce, a síntese da pesquisa e o modo de um processo só) usa o Gateway que existe em CADA processo (a cadeia antiga de provedores foi aposentada):
+// A conversa com a IA é do cérebro (generateThroughCerebro) quando há turno remoto. Com o cérebro separado, o rádio (chat.radio) e as tarefas de texto
+// (chat.tarefa: o semanal do GTA, o /sauce e as frases do status, src/discord/tarefaCerebro.js) também são dele. O modo de um processo só usa o
+// Gateway deste processo (a cadeia antiga de provedores foi aposentada):
 //  - texto: AI Manager, backend "gateway": privacidade, rota privada local, prazo e continuação ficam no Manager;
 //  - rádio: Gateway em processo, com as ferramentas MCP do rádio como ferramentas nativas (o despachante também lê o JSON escrito como texto).
 // Nunca lança: a falha vira um texto fixo (LIMITS_REACHED_TEXT, EMPTY_REPLY_TEXT, pedido grande demais).
@@ -1423,17 +1397,12 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
         let nativeTools = false;
         if (radio) {
             const rawTools = options.radioMCPTools || buildToolsPayload(guildId, options.userId || null, { sensitive: sensitive || options.privateChat === true, chatter: options.chatter === true });
-            const tools = sanitizeToolsForApi(rawTools);
-            const result = await getGateway().chat({
-                model: 'auto',
-                messages: [{ role: 'system', content: system }, ...sentHistory, { role: 'user', content: prompt }],
-                max_tokens: maxTokensDe('gateway', options),
-                temperature: providerSettings.gateway.temperature,
-                ...(tools ? { tools, tool_choice: 'auto' } : {}),
-            }, { sensitive: gatewaySensitive });
+            const pedidoAoRadio = { pedido: prompt, historico: sentHistory, maxTokens: maxTokensDe('gateway', options), temperature: providerSettings.gateway.temperature, sensitive: gatewaySensitive };
+            // Com o cérebro separado, a IA do rádio também é a dele (chat.radio); o bot só executa a ferramenta escolhida.
+            const result = isChatRemote() ? await pedirRadioAoCerebro(pedidoAoRadio) : await pedirAoControlador(getGateway(), { ...pedidoAoRadio, tools: rawTools });
             const choice = result?.choices?.[0];
             const toolCalls = choice?.message?.tool_calls;
-            nativeTools = Boolean(tools);
+            nativeTools = rawTools.length > 0;
             raw = Array.isArray(toolCalls) && toolCalls.length > 0 ? textFromGatewayToolCall(toolCalls[0], choice.finish_reason) : choice?.message?.content;
         } else {
             raw = await aiManager.chat({
@@ -1466,6 +1435,7 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
             logger.info(`[IA] Rota privada local fechada (${error.motivo}): a conversa privada não foi enviada a nenhum provedor.`);
             return error.mensagemCurta;
         }
+        if (isCerebroUnavailable(error)) return CEREBRO_UNAVAILABLE_TEXT;
         const detail = scrubLogText(error?.response?.data?.error?.message || error?.message, 300);
         logger.warn(`[IA] Falha no Gateway. Motivo: ${detail.substring(0, 100)}...`);
         if (/^Resposta vazia/i.test(String(error?.message ?? ''))) return EMPTY_REPLY_TEXT;
@@ -1479,11 +1449,10 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
 async function generateResponse(prompt, channelId = null, options = {}) {
     // Voz sem ferramentas liberadas (YUI_VOICE_TOOLS != true): a OFERTA fecha aqui também, para quem chamar generateResponse direto.
     if (shouldBlockToolForVoice(options)) options = { ...options, disableTools: true };
-    // Cérebro separado (etapa 5): dentro de um turno da fila (ou do /yui), a conversa com a IA é do CÉREBRO (chat.turn). O rádio fica aqui.
+    // Cérebro separado (etapa 5): dentro de um turno da fila (ou do /yui), a conversa com a IA é do CÉREBRO (chat.turn). O rádio segue abaixo (chat.radio).
     const remoteTurn = currentContext();
     if (isRemoteTurn(remoteTurn) && options.radioMode !== true) return generateThroughCerebro(remoteTurn, prompt, channelId, options);
-    // Gateway único (fase 2): a cadeia antiga de provedores foi aposentada. Todo o resto (rádio, GTA semanal, /sauce, a síntese da pesquisa e o
-    // modo de um processo só) fala com o Gateway, em qualquer modo.
+    // Gateway único (fase 2): a cadeia antiga de provedores foi aposentada. O rádio e o modo de um processo só passam por aqui.
     return generateViaGateway(prompt, channelId, options);
 }
 // ── Voz (TTS): regras puras, exportadas para teste ───────────────────────────────────────────────────────────────────

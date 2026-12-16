@@ -271,6 +271,19 @@ Detalhes, testes e números em [RELATORIO_ETAPA7_COMENTARIOS.md](../relatorios/R
 
 **Garantias:** chamada isolada (sem histórico, sem memória, sem ferramentas, sem busca) que nunca grava nada (nem contexto por horas, nem histórico em RAM, nem memória); o contexto da pessoa remontado no cérebro (papel, escopo); conversa privada (o Braga em DM ou canal privado, e a DM de qualquer pessoa) sensível: nunca provedor anônimo; fora da fila da conversa (não espera a pesquisa de ninguém), com um teto de simultâneos (`YUI_CEREBRO_COMENTARIOS_MAX`); uma interação = um pedido (o bot junta o evento repetido e o canal devolve o guardado para a chave repetida); cérebro fora ou lento além do prazo (`YUI_COMENTARIO_PRAZO_MS`): o embed sai sozinho; queda do cérebro no meio: o bot espera a volta e repete com a mesma chave (uma entrega só); queda do bot: a interação adiada vence sozinha no Discord (nada fica guardado, como no `/yui`). Sem a chave, o comentário segue pelo `generateResponse` do bot, com o mesmo pedido (idêntico byte a byte). O `/chat_resumo` já era um turno da fila (`chat.turn`, com `thirdParty`) desde a etapa 5; os painéis (`srvcfg_`, `crtcfg_`, `help_`, `cfgpanel_`, `adm_`, `banlist_`, `memadm_`) não chamam a IA. O `sauceHandler` e o semanal do GTA continuam na cadeia de IA do bot.
 
+### 10.1 As tarefas de texto e o rádio por voz (16/12/2026)
+
+O que ainda usava a IA do próprio bot com o cérebro separado passou para o cérebro. Sem chave nova: vale sempre que `YUI_CEREBRO_EXTERNO=true`; no processo único nada muda (o mesmo pedido, pelo `generateResponse` do bot).
+
+| Método (cérebro ← bot, só o papel `bot`) | Chave de idempotência | Parâmetros | Resposta |
+|---|---|---|---|
+| `chat.tarefa` | `chat.tarefa:<uuid>` (cada chamada é um pedido novo; a chave só cobre a repetição depois de uma queda) | `tipo` (`semanal-analise`, `semanal-traducao`, `sauce-duvida`, `sauce-comentario`, `presenca`), `dados` (só os campos do tipo, com tamanho limitado; `src/core/ai/promptTarefas.js`), `channel` e, no `/sauce`, os fatos da interação. **Nenhum texto livre** para a IA | `{ text, model, failed, recusado? }` |
+| `chat.radio` | `chat.radio:<uuid>` | `{ pedido, historico, maxTokens, temperature, sensitive }` | `{ escolha }` (a primeira escolha do Gateway: a ferramenta do rádio e os argumentos) |
+
+- **No cérebro** (`src/cerebro/tarefas.js`): chamada isolada (sem histórico, memória, busca nem ferramentas), nada gravado, fora da fila da conversa, até 6 ao mesmo tempo, prazo de 120 s no semanal e 60 s no resto; no `/sauce`, pessoa bloqueada não chega à IA e a DM nunca vai a provedor anônimo.
+- **No bot** (`src/discord/tarefaCerebro.js`): cérebro fora, ocupado ou IA sem resposta = texto vazio, e vale o plano B que cada um já tinha (o glossário na tradução, o semanal sem análise, o embed do `/sauce` sozinho, a frase de reserva do status; o rádio responde que o cérebro está fora).
+- **O rádio:** a IA só **escolhe** a ferramenta (`src/core/ai/radioIa.js`); quem executa continua sendo o bot, com as guardas dele.
+
 ## 11. A cota por hora em disco nas duas configurações, o diagnóstico do app e a Steam falsa (etapa 8, 18/11/2026, local)
 
 Detalhes, testes e números em [RELATORIO_ETAPA8_PRE_PILOTO.md](../relatorios/RELATORIO_ETAPA8_PRE_PILOTO.md). Nada ligado na produção.
