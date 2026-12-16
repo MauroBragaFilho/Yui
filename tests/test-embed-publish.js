@@ -75,7 +75,7 @@ const stubSources = {
   '../../database/repositories/twitchRepo.js': 'export const twitchRepository = globalThis.__p6b.repos.twitch;',
   '../engines/gtao/index.js': 'export const gtaoEngine = { collectWeekly: async () => { globalThis.__p6b.collectCalls++; return globalThis.__p6b.collected; } };',
   '../engines/gtao/systems/weekly/aiTranslate.js': 'export const translateWeeklyForEmbed = async (w) => w;',
-  '../../handlers/llmHandler.js': 'export const generateResponse = async () => null;',
+  '../../discord/tarefaCerebro.js': "export const tarefaDaYui = async () => '';",
   './llmHandler.js': `const s = globalThis.__p6b.llm;
 export const updateShowModel = (v) => s.calls.push(['showModel', v]);
 export const getShowModel = () => true;
