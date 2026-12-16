@@ -583,10 +583,12 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
     const prazos = prazosDaTentativa(deadlineAt, { ultimo });
     // Tentativa com reserva cortada abaixo dos 30 s normais pelo prazo de quem pediu (o comentário solto tem 30 s no total, e o primeiro modelo fica com 10 s):
     // estourar esse prazo não põe o provedor em descanso. Antes (02/12, 22:33), o comentário do vídeo deixava o FreeLLMAPI 30 s fora e a conversa seguinte caía no OmniRoute.
-    const prazoCurto = !ultimo && prazos.attemptTimeoutMs < TENTATIVA_DA_LISTA_MS;
-    // O segundo modelo de um provedor que acabou de passar do prazo espera menos. Este corte NÃO é prazoCurto: se ele também estourar, são dois modelos lentos
-    // e o gateway descansa o provedor inteiro (o próximo pedido não perde tempo com um provedor parado).
-    if (reservas && !ultimo && passaramDoPrazo.has(provedorDoModelo(modelos[i]))) {
+    // O segundo modelo de um provedor que acabou de passar do prazo espera menos e NUNCA vai como prazoCurto: se ele também estourar, são dois modelos lentos e o
+    // gateway descansa o provedor inteiro (o próximo pedido não perde tempo com um provedor parado). Na DM (75 s no total) só sobram uns 18 s para ele, e sem esta
+    // exceção o corte contava como prazo curto: o provedor não descansava e o pedido seguinte esperava mais 30 s.
+    const repeteProvedor = reservas && !ultimo && passaramDoPrazo.has(provedorDoModelo(modelos[i]));
+    const prazoCurto = !ultimo && !repeteProvedor && prazos.attemptTimeoutMs < TENTATIVA_DA_LISTA_MS;
+    if (repeteProvedor) {
       prazos.attemptTimeoutMs = Math.min(prazos.attemptTimeoutMs, REPETE_PROVEDOR_MS);
       prazos.deadlineMs = prazos.attemptTimeoutMs;
     }
