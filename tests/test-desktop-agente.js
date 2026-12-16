@@ -547,6 +547,34 @@ await test('YUI_AGENTE_RESERVAS=ativo: o modelo que passou do prazo não tira o 
   assert.deepEqual(p.map((x) => x.model), ['omniroute/agnes', 'groq/openai/gpt-oss-120b']);
 });
 
+await test('YUI_AGENTE_RESERVAS=ativo na DM (75 s no total): o segundo modelo do provedor que passou do prazo não vai como prazoCurto, mesmo com pouco tempo sobrando', async () => {
+  // 15/12: com o OmniRoute todo parado, sobravam 18 s para o best-chat; isso contava como prazo curto, o provedor não descansava e o pedido seguinte esperava 30 s
+  const rodar = async (extra) => {
+    const real = Date.now; let passou = 0;
+    Date.now = () => real() + passou;
+    const pedidos = [];
+    const gateway = { hasTargets: () => true, chat: async (req, opts) => {
+      pedidos.push({ model: req.model, opts });
+      if (!req.model.startsWith('omniroute/')) return { choices: [{ message: { role: 'assistant', content: 'ok' } }] };
+      passou += opts.attemptTimeoutMs; // o modelo gastou o prazo inteiro
+      throw Object.assign(new Error('x'), { name: 'GatewayError', attempts: [{ kind: opts.prazoCurto ? 'lento' : opts.descansoPorModelo ? 'modelo_lento' : 'transient' }] });
+    } };
+    try {
+      await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'oi' }], tools: [], ctx: CTX, gateway, deadlineAt: Date.now() + 75_000,
+        env: { YUI_DESKTOP_AGENTE_MODELO: 'omniroute/agnes,omniroute/auto/best-chat,groq/openai/gpt-oss-120b,freellmapi/auto', ...extra } });
+    } finally { Date.now = real; }
+    return pedidos;
+  };
+  const p = await rodar({ YUI_AGENTE_RESERVAS: 'ativo' });
+  assert.deepEqual(p.map((x) => x.model), ['omniroute/agnes', 'omniroute/auto/best-chat', 'groq/openai/gpt-oss-120b']);
+  assert.equal(p[0].opts.attemptTimeoutMs, 30_000);
+  assert.equal(p[1].opts.attemptTimeoutMs, 15_000);
+  assert.equal('prazoCurto' in p[1].opts, false, 'estourar conta como lentidão, e dois lentos descansam o provedor');
+  assert.equal(p[2].opts.prazoCurto, true, 'outro provedor, com o tempo apertado, continua perdoado');
+  // desligada, o segundo do mesmo provedor continua indo como prazoCurto, como sempre
+  assert.equal((await rodar({}))[1].opts.prazoCurto, true);
+});
+
 await test('YUI_AGENTE_RESERVAS=ativo: a resposta pedida à Groq encolhe para caber no limite por minuto; texto grande demais pula a Groq na hora, menos quando ela é a última', async () => {
   const on = { YUI_AGENTE_RESERVAS: 'ativo' };
   const msg = (n) => [{ role: 'user', content: 'x'.repeat(n) }];
