@@ -18,7 +18,6 @@ export const VARIAVEIS_DA_CADEIA = Object.freeze({
   // O Pollinations da cadeia não manda temperatura (o campo nunca foi usado); o tamanho só vale com o cérebro separado (fato do canal).
   pollinations: Object.freeze({ timeout: 'YUI_IA_POLLINATIONS_TIMEOUT_MS', max_tokens: 'YUI_IA_POLLINATIONS_MAX_TOKENS' }),
   hf: Object.freeze({ temperature: 'YUI_IA_HF_TEMPERATURA', timeout: 'YUI_IA_HF_TIMEOUT_MS', max_tokens: 'YUI_IA_HF_MAX_TOKENS' }),
-  horde: Object.freeze({ temperature: 'YUI_IA_HORDE_TEMPERATURA', timeout: 'YUI_IA_HORDE_TIMEOUT_MS', max_tokens: 'YUI_IA_HORDE_MAX_TOKENS' }),
 });
 
 /** Os ajustes gerais da exibição e das novas tentativas. */

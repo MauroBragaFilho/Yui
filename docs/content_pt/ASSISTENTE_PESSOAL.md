@@ -99,7 +99,7 @@ src/core/
 ├── discordAdapter.js   ponte Discord → Core (contexto, bloco de memória, captura)
 ├── memory/             schemas.js, store.js (remember, recall, forget, purge, administração) e backup.js (backup cifrado)
 ├── context/            contextStore.js: contexto das conversas por horas (opcional, desligado por padrão)
-├── ai/manager.js       AI Manager: backends plugáveis (legacy-chain, openai-compatible, gateway)
+├── ai/manager.js       AI Manager: backends plugáveis (gateway, openai-compatible)
 ├── agent/              agent.js (laço de decisão) e tools.js (registro, allowlists, ponte MCP)
 ├── dev/                o que ficou do código (a aba Código saiu): regras do terminal e do workspace e as tarefas do Yui Dev (preparadas, desligadas)
 └── api/                server.js (rotas), auth.js (login, sessões, chave por DM), admin.js (painel), integrations.js, panelLogs.js e radioAdmin.js
@@ -228,8 +228,7 @@ O **AI Manager** (`src/core/ai/manager.js`) expõe `chat()` e delega a um backen
 
 | Backend | O que é |
 |---------|---------|
-| `legacy-chain` (padrão) | A cadeia do `llmHandler.js`: **LM Studio → Yui Gateway** → Hugging Face → Groq → Gemini → Cloudflare → Pollinations → Horde |
-| `gateway` | O Yui Gateway em processo |
+| `gateway` (padrão) | O Yui Gateway em processo (a cadeia antiga, `legacy-chain`, foi aposentada) |
 | `openai-compatible` | Qualquer endpoint `/chat/completions` (`AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`): LM Studio, llama.cpp, OmniRoute, OpenRouter... |
 
 - **Yui Gateway:** servidor de IA próprio com failover, rodízio de chaves e descanso progressivo. Veja [GATEWAY.md](GATEWAY.md).

@@ -13,7 +13,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-recarga-modulos-cofre-'))
 const ARQ = path.join(DIR, 'painel-config.json');
 // As chaves que os testes mexem em process.env: começam limpas e voltam ao fim.
 const MEXIDAS = ['YOUTUBE_INTERVAL_MINUTES', 'TWITCH_INTERVAL_MINUTES', 'NEWSWIRE_ENABLED', 'GTA_WEEKLY_ENABLED', 'TWITCH_CLIENT_SECRET', 'YOUTUBE_API_KEY',
-  'LOCAL_LLM_MODEL', 'AI_MODEL', 'HORDE_API_KEY', 'REQUIRE_TOS', 'GEMINI_MODEL', 'GROQ_MODEL', 'HF_MODEL', 'YUI_CONTEXT_ENABLED'];
+  'LOCAL_LLM_MODEL', 'AI_MODEL', 'REQUIRE_TOS', 'GEMINI_MODEL', 'GROQ_MODEL', 'HF_MODEL', 'YUI_CONTEXT_ENABLED'];
 const antes = Object.fromEntries(MEXIDAS.map((k) => [k, process.env[k]]));
 for (const k of MEXIDAS) delete process.env[k];
 Object.assign(process.env, {
@@ -407,8 +407,6 @@ await test('os modelos e as chaves do config são lidos na hora; o Gateway de IA
   assert.equal(configPadrao.groqModel, 'modelo/dois', 'getter: sem reiniciar');
   process.env.LOCAL_LLM_MODEL = 'local-um';
   assert.equal(configPadrao.localLlmModel, 'local-um');
-  process.env.HORDE_API_KEY = 'horde-teste';
-  assert.equal(configPadrao.hordeApiKey, 'horde-teste');
   process.env.REQUIRE_TOS = 'false';
   assert.equal(configPadrao.requireTos, false);
   process.env.YOUTUBE_API_KEY = 'yt-teste';
@@ -494,10 +492,10 @@ await test('a fala do app refaz o provedor quando a voz muda no painel, com o me
 });
 
 console.log('O catálogo diz a verdade');
-// As 59 chaves que deixaram de pedir reinício (12/12/2026). A: já eram lidas a cada uso. B: religadas por uma parte registrada ou lidas a cada uso (conferido acima).
+// As 58 chaves que deixaram de pedir reinício (12/12/2026; eram 59 com a do AI Horde de texto, aposentado). A: já eram lidas a cada uso. B: religadas por uma parte registrada ou lidas a cada uso (conferido acima).
 const GRUPO_A = ['BRAVE_API_KEY', 'TAVILY_API_KEY', 'YUI_FACHADA', 'YUI_APRENDIZADO', 'YUI_LACO_DM'];
 const LIDAS_A_CADA_USO = ['YTDLP_UPDATE_HOUR', 'YUI_ALERTS_COOLDOWN_MINUTES', 'YUI_ALERTA_DISCO_GB', 'YUI_ALERTA_RAM_MB', 'YUI_ALERTA_RAM_MIN', 'YUI_ALERTA_INTERNET_ALVO',
-  'LOCAL_LLM_MODEL', 'HORDE_API_KEY', 'YOUTUBE_API_KEY', 'TWITCH_CLIENT_SECRET', 'REQUIRE_TOS'];
+  'LOCAL_LLM_MODEL', 'YOUTUBE_API_KEY', 'TWITCH_CLIENT_SECRET', 'REQUIRE_TOS'];
 const RELIGADAS = [...Object.values(CHAVES_DO_AGENDADOR).flat(), ...CHAVES_DA_AGENDA_DO_DIA, 'YTDLP_AUTO_UPDATE', ...tts.CHAVES_DA_VOZ, ...eventos.CHAVES_DO_LACO_DOS_EVENTOS,
   ...CHAVES_DO_LACO_DOS_MONITORES, ...CHAVES_DO_GATEWAY, ...contexto.CHAVES_DO_CONTEXTO, ...fala.CHAVES_DA_FALA_DO_APP];
 // As que continuam pedindo reinício de propósito (a privacidade da voz, uma decisão; as outras mudam quem existe na subida). A rede de casa vale na hora desde o PR 33 (vigia de 15 s).
@@ -510,7 +508,7 @@ await test('toda chave religada por uma parte vale sem reiniciar no catálogo, e
     assert.equal(item(k).reinicio, false, `${k}: vale sem reiniciar`);
     assert.ok(!/depois de reiniciar/i.test(item(k).descricao), `${k}: a descrição não pode mandar reiniciar`);
   }
-  assert.equal(new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS]).size, 59);
+  assert.equal(new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS]).size, 58);
   assert.deepEqual(cfg.CATALOGO.filter((c) => c.reinicio).map((c) => c.chave).sort(), [...PEDEM_REINICIO].sort());
   for (const k of tts.CHAVES_DA_VOZ) assert.match(item(k).descricao, /fala em curso terminar/, `${k}: diz que a troca espera a fala`);
 });

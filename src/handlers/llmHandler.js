@@ -392,23 +392,20 @@ const providerSettings = {
     pollinations: { timeout: 60000, temperature: 0.7, max_tokens: LIMITES_PADRAO_CADEIA.pollinations },
     hf:           { timeout: 60000, temperature: 0.7, max_tokens: LIMITES_PADRAO_CADEIA.hf },
     groq:         { timeout: 30000, temperature: 0.7, max_tokens: LIMITES_PADRAO_CADEIA.groq },
-    gateway:      { timeout: 60000, temperature: 0.7, max_tokens: LIMITES_PADRAO_CADEIA.gateway },
-    horde:        { timeout: 60000, temperature: 0.7, max_tokens: LIMITES_PADRAO_CADEIA.horde }
+    gateway:      { timeout: 60000, temperature: 0.7, max_tokens: LIMITES_PADRAO_CADEIA.gateway }
 };
-// Lacunas do painel, item 6 (26/11/2026): temperatura, prazo e tamanho de LM Studio, Gemini, Pollinations, Hugging Face e Horde vêm do COFRE do painel
+// Lacunas do painel, item 6 (26/11/2026): temperatura, prazo e tamanho de LM Studio, Gemini, Pollinations e Hugging Face vêm do COFRE do painel
 // (o painel do Discord e o painel web gravam lá; core/ai/ajustesIa.js). Ler `providerSettings.x.y` devolve o ajuste do cofre, lido A CADA USO, ou o valor
 // acima (a base: o padrão, o YUI_REPLY_MAX_TOKENS e o que os testes atribuem). Sem ajuste no cofre, nada muda.
 const ajustesDaCadeia = ligarAjustesDaCadeia(providerSettings);
 /**
- * YUI_REPLY_MAX_TOKENS (opcional, 64 a 8192): sobe o max_tokens de saída de todos os provedores (o Horde fica em até 512).
+ * YUI_REPLY_MAX_TOKENS (opcional, 64 a 8192): sobe o max_tokens de saída de todos os provedores.
  * Sem a variável nada muda; o painel ainda pode ajustar cada provedor depois (updateProviderSetting).
  */
 function applyReplyMaxTokensEnv(env = process.env) {
     const override = parseReplyMaxTokens(env);
     if (override === null) return false;
-    for (const [name, settings] of Object.entries(providerSettings)) {
-        settings.max_tokens = name === 'horde' ? Math.min(override, 512) : override;
-    }
+    for (const settings of Object.values(providerSettings)) settings.max_tokens = override;
     return true;
 }
 applyReplyMaxTokensEnv();
@@ -3849,7 +3846,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 reply: processedResponse, userText: ownQuestion, sensitive: privateChat, privateSearch: privateOk, privateDirect: privateOk && privateDirectAllowed(researchCfg, { isOwner: isOwnerId(userId) }), searchAvailable, voice: isVoice,
                 direct: directToYui, radioMode: options.radioMode === true, disableTools: options.disableTools === true && !isVoice, thirdPartyPrompt: options.thirdPartyPrompt === true
             });
-            // Pesquisa por código para quem NÃO tem ferramentas nativas (Groq, HF, Cloudflare, Pollinations, Horde, Gateway ou o Local sem chave): num pedido
+            // Pesquisa por código para quem NÃO tem ferramentas nativas (Groq, HF, Cloudflare, Pollinations, Gateway ou o Local sem chave): num pedido
             // EXPLÍCITO e estrito ele quase nunca escreve o JSON de search_web e responde "de cabeça". O código pesquisa (no privado, só se o YUI_PRIVATE_SEARCH liberou).
             if (rPlan.action === 'none' && explicitReq.explicit && searchAvailable && genMeta.nativeTools === false && (!privateChat || privateOk)) {
                 rPlan = { action: 'search', query: explicitReq.query, private: privateChat, reason: 'pedido explícito (provedor sem ferramentas)' };

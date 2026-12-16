@@ -127,7 +127,7 @@ const { instalarGatewayFalsoViaAxios } = await import('./helpers/gatewayFalsoVia
 instalarGatewayFalsoViaAxios({ axios, url: URL_LOCAL, manager: aiManager });
 const URL_HF = config.hfApiUrl;
 const URL_POLL = 'https://text.pollinations.ai/';
-const URL_HORDE = config.hordeUrl;
+const URL_HORDE = 'https://stablehorde.net/api/v2/generate/text/async';
 const URL_GEMINI = config.geminiUrl;
 const hits = (url) => calls.filter((c) => c.method === 'post' && c.url === url).length;
 const getHits = (needle) => calls.filter((c) => c.method === 'get' && c.url.includes(needle)).length;

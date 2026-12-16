@@ -398,7 +398,7 @@ await test('o painel tem páginas do cofre, da memória e do .env (a conta não 
   assert.ok(pages.length >= 30, `${pages.length} páginas`);
   assert.ok(kinds.filter((k) => k === 'cofre').length >= 20);
   assert.equal(kinds.filter((k) => k === 'memoria').length, 3);
-  assert.equal(kinds.filter((k) => k === 'env').length, 5);
+  assert.equal(kinds.filter((k) => k === 'env').length, 4);
   assert.ok(!kinds.includes('?'));
 });
 await test('páginas do cofre: dizem que é o cofre do painel (o mesmo do painel web), se já está salvo e quando vale; nunca o config.json', () => {

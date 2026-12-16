@@ -181,42 +181,6 @@ const CONFIG_PAGES = [
         step: 128,
     },
     {
-        key: 'horde.temperature',
-        label: 'Temperatura — AI Horde',
-        category: '🌡️ Provider: Horde',
-        icon: '🌡️',
-        type: 'number',
-        persistence: 'cofre',
-        chave: 'YUI_IA_HORDE_TEMPERATURA',
-        summary: 'Criatividade do Horde.',
-        description: 'Aleatoriedade dos modelos distribuídos do Stable Horde. O Horde roda modelos variados em GPUs voluntárias, então a qualidade já é inconsistente — valores moderados (0.5-0.7) ajudam a estabilizar.',
-        step: 0.1,
-    },
-    {
-        key: 'horde.timeout',
-        label: 'Timeout — AI Horde',
-        category: '🌡️ Provider: Horde',
-        icon: '⏱️',
-        type: 'number',
-        persistence: 'cofre',
-        chave: 'YUI_IA_HORDE_TIMEOUT_MS',
-        summary: 'Tempo máximo de espera (ms).',
-        description: 'O Horde é assíncrono — o bot faz a requisição e depois polla o resultado. Este timeout cobre toda a operação (envio + espera + polling). O Horde pode levar 30-120s dependendo da fila. 60000ms é o mínimo, 120000ms é recomendado.',
-        step: 10000,
-    },
-    {
-        key: 'horde.max_tokens',
-        label: 'Max Tokens — AI Horde',
-        category: '🌡️ Provider: Horde',
-        icon: '📏',
-        type: 'number',
-        persistence: 'cofre',
-        chave: 'YUI_IA_HORDE_MAX_TOKENS',
-        summary: 'Limite de tokens do Horde.',
-        description: 'Limite de tokens gerados pelo AI Horde. O Horde tem limites implícitos por worker (geralmente 256-512 tokens). Definir acima de 512 pode não ter efeito prático dependendo do worker que pegar a requisição.',
-        step: 64,
-    },
-    {
         key: 'prefix',
         label: 'Prefixo de Comandos',
         category: '⚙️ Geral',
@@ -425,18 +389,6 @@ const CONFIG_PAGES = [
         envVar: 'GROQ_API_URL',
         summary: 'Endpoint da API do GROQ.',
         description: 'URL do endpoint de chat completions do GROQ. Padrão: "https://api.groq.com/openai/v1/chat/completions".',
-    },
-    {
-        key: 'hordeUrl',
-        label: 'URL da API Horde',
-        category: '🔗 Endpoints & Modelos',
-        icon: '🌐',
-        type: 'string',
-        persistence: 'env',
-        configKey: 'hordeUrl',
-        envVar: 'HORDE_URL',
-        summary: 'Endpoint da API do Stable Horde.',
-        description: 'URL da API do Stable Horde para geração de texto. Padrão: "https://stablehorde.net/api/v2/generate/text/async".',
     },
     {
         key: 'systemPrompt',
@@ -1044,7 +996,7 @@ async function handleConfigSelect(interaction) {
 }
 
 // ── /yui-config_ia (só o dono; conferido no interactionCreate): os mesmos ajustes da cadeia, no MESMO cofre ──
-const NOMES_DOS_PROVEDORES = { local: 'Local (LM Studio)', gemini: 'Gemini', pollinations: 'Pollinations', hf: 'HuggingFace', horde: 'Kobold Horde' };
+const NOMES_DOS_PROVEDORES = { local: 'Local (LM Studio)', gemini: 'Gemini', pollinations: 'Pollinations', hf: 'HuggingFace' };
 const NOMES_DOS_CAMPOS = { timeout: 'Timeout (ms)', temperature: 'Temperatura', max_tokens: 'Max Tokens' };
 
 /** O valor de um ajuste da cadeia, relido do cofre (o mesmo que o painel web e as páginas mostram). */

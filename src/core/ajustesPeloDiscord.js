@@ -21,7 +21,6 @@ export const CHAVES_DO_DISCORD = Object.freeze([
   'YUI_IA_GEMINI_TEMPERATURA', 'YUI_IA_GEMINI_TIMEOUT_MS', 'YUI_IA_GEMINI_MAX_TOKENS',
   'YUI_IA_POLLINATIONS_TIMEOUT_MS', 'YUI_IA_POLLINATIONS_MAX_TOKENS',
   'YUI_IA_HF_TEMPERATURA', 'YUI_IA_HF_TIMEOUT_MS', 'YUI_IA_HF_MAX_TOKENS',
-  'YUI_IA_HORDE_TEMPERATURA', 'YUI_IA_HORDE_TIMEOUT_MS', 'YUI_IA_HORDE_MAX_TOKENS',
   // Modelos (pedem reinício)
   'GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'LOCAL_LLM_MODEL',
   // Moderação, privacidade e mídia (getters de src/config/index.js) e os Termos de Uso (já estavam no cofre)

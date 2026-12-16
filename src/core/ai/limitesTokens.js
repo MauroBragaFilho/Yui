@@ -31,7 +31,7 @@ import { logger as defaultLogger } from '../../utils/logger.js';
 
 /** Padrão de saída de cada provedor da cadeia do BOT (llmHandler.providerSettings). A mesma tabela nos dois processos. */
 export const LIMITES_PADRAO_CADEIA = Object.freeze({
-  local: 1024, gemini: 2048, cloudflare: 1024, pollinations: 1024, hf: 512, groq: 1024, gateway: 1024, horde: 256,
+  local: 1024, gemini: 2048, cloudflare: 1024, pollinations: 1024, hf: 512, groq: 1024, gateway: 1024,
 });
 
 /**
@@ -46,7 +46,7 @@ export const CAPACIDADE_DESCONHECIDA = 4096;
 
 /**
  * O provedor do gateway e o provedor equivalente da cadeia do bot (para o padrão e para o ajuste do painel). Os demais (OpenRouter, Together,
- * os próprios do YUI_GATEWAY_CUSTOM) usam o do "gateway" do bot. O "local" (LM Studio) e o "horde" não têm equivalente no Gateway.
+ * os próprios do YUI_GATEWAY_CUSTOM) usam o do "gateway" do bot. O "local" (LM Studio) não tem equivalente no Gateway.
  */
 export const EQUIVALENTE_NA_CADEIA = Object.freeze({ groq: 'groq', gemini: 'gemini', huggingface: 'hf', cloudflare: 'cloudflare', pollinations: 'pollinations' });
 

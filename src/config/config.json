@@ -20,7 +20,6 @@
   "stabilityApiKeys": [],
   "geminiApiKeys": [],
   "hfToken": "",
-  "hordeApiKey": "0000000000",
   "hordeImageApiKey": "",
   "lmStudioApiKey": "",
   "braveApiKey": "",
@@ -35,7 +34,6 @@
   "groqApiKeys": [],
   "groqApiUrl": "https://api.groq.com/openai/v1/chat/completions",
   "groqModel": "openai/gpt-oss-120b",
-  "hordeUrl": "https://stablehorde.net/api/v2/generate/text/async",
   "ytdlpCookiesPath": "",
   "ytdlpExtraFlags": [
     "--ignore-config",
