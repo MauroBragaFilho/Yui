@@ -6,7 +6,8 @@
 //    (lista de ferramentas): ferramenta fora do escopo = bloqueio de permissão. Sem o dono por perto (é sempre o caso aqui: a tarefa roda no fundo),
 //    só classes 1 e 2; classe 3 a 7 para e pede decisão (RF-07, P17 = C). Bloqueio de permissão NUNCA é contornado (nem tentado de novo).
 //  - Impedimento (RF-09): diagnóstico (permissão, dado ausente, serviço fora, erro, limite de recurso, decisão do dono) e a alternativa permitida
-//    (serviço fora/erro: tentar de novo mais tarde, até 3 vezes; recurso: pausar e retomar sozinha).
+//    (serviço fora/erro: tentar de novo mais tarde, até 3 vezes; recurso: pausar e retomar sozinha). Acompanhamento que se repete não morre porque
+//    um serviço ficou fora: depois das 3 tentativas pula para a próxima rodada e avisa uma vez só, até voltar a funcionar.
 //  - Recursos (doc 02 §7): RAM livre < 400 MB, CPU > 85% ou a cota diária de IA de fundo esgotada pausam as tarefas de fundo.
 //  - Retomada após reinício: o que estava executando volta a "pronta" e continua do último passo verificado.
 //  - Verificação (RF-12): o passo só conta como feito com resultado conferido; o registro (RF-14) fica nas evidências (resumo + hash, sem texto bruto).
@@ -183,6 +184,16 @@ export function criarOrquestrador({ store, fachada, registro, env = process.env,
       if (n < MAX_TENTATIVAS) {
         store.definirProxima(t.id, agora() + ESPERA_RETENTATIVA_MS * n);
         store.mudarEstado(t.id, E.PRONTA, { motivo: `${tipo}: ${motivo}; nova tentativa (${n}/${MAX_TENTATIVAS}) mais tarde` });
+        return;
+      }
+      if (t.intervalo_ms && tipo === 'servico_fora') {
+        const jaAvisou = store.evidencias(t.id, 100).find((e) => e.tipo.startsWith('rodada.'))?.tipo === 'rodada.pulada';
+        store.contarTentativa(t.id, true);
+        store.reiniciarPassos(t.id);
+        store.definirProxima(t.id, agora() + Number(t.intervalo_ms));
+        store.mudarEstado(t.id, E.PRONTA, { motivo: `${tipo}: ${motivo}; pulei esta rodada e tento na próxima` });
+        store.registrar({ objetivoId: obj.id, tarefaId: t.id, tipo: 'rodada.pulada', resumo: `${tipo} (${n} tentativas)` });
+        if (!jaAvisou) await aviso(obj.dono, `A tarefa ${t.id} ("${t.titulo}") não conseguiu ler agora: serviço fora (${motivo}). Continuo tentando e aviso quando tiver novidade.`);
         return;
       }
       store.mudarEstado(t.id, E.FALHOU, { motivo: `${tipo}: ${motivo} (${n} tentativas)` });

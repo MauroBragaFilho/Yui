@@ -57,7 +57,7 @@ async function montar({ envTarefas = {}, envFiltro = {}, resposta = () => 'RTX 5
     if (estado.dmFalha) throw Object.assign(new Error('bot fora'), { code: 'BOT_FORA' });
     dms.push({ dono, texto, motivo });
   };
-  const { avisarTarefa, entregarTarefa } = criarAvisosDasTarefas({ avisos: filtro, dmThroughBot, observarAviso });
+  const { avisarTarefa, entregarTarefa } = criarAvisosDasTarefas({ avisos: filtro, dmThroughBot, observarAviso, env: { YUI_FUSO: FUSO, ...envFiltro }, agora });
   const iniciar = (extra = {}) => iniciarTarefas({
     env: { ...ENV_BASE, ...envTarefas, ...extra.env }, timer: false, agora, ehDono: (id) => id === DONO, avisar: avisarTarefa, entregar: entregarTarefa,
     medir: () => ({ ramLivreMB: 4000, cpuPct: 5 }),
@@ -282,6 +282,39 @@ await test('8. DM que lança: entrega.falhou, tarefa não trava, próxima rodada
   await x.s.tique();
   assert.equal(x.dms.length, 1);
   assert.equal(tipos(x, tarefaId).at(-1), 'entrega.semnovidade');
+  await x.s.parar();
+});
+
+section('Acompanhamento que dura dias');
+await test('9. de madrugada a novidade espera mesmo com o filtro de avisos só observando (como na produção)', async () => {
+  const x = await montar({ inicio: '2026-11-26T23:30:00', envFiltro: { YUI_AVISOS_FILTRO: 'observar' } });
+  const { tarefaId } = await acompanhar(x);
+  await x.s.tique();
+  assert.equal(x.dms.length, 0);
+  assert.deepEqual(tipos(x, tarefaId), ['entrega.adiada']);
+  relogio = em('2026-11-27T07:30:00');
+  await x.s.tique();
+  assert.equal(x.dms.length, 1);
+  await x.s.parar();
+});
+await test('10. serviço fora por horas: avisa uma vez, pula a rodada, continua vivo e volta a entregar; nova queda avisa de novo', async () => {
+  const fora = () => ({ ok: false, code: 'STEAM_FORA' });
+  const x = await montar({ inicio: '2026-11-26T08:00:00', resposta: fora });
+  const { tarefaId } = await acompanhar(x, 'o computador', '60 min');
+  const quedas = () => x.dms.filter((d) => /serviço fora/.test(d.texto));
+  for (let i = 0; i < 12; i += 1) { await x.s.tique(); relogio += 31 * MIN; }
+  assert.equal(x.s.store.obterTarefa(tarefaId).estado, E.PRONTA, 'não morreu');
+  assert.ok(tipos(x, tarefaId, 'rodada.').length >= 2, 'pulou mais de uma rodada');
+  assert.equal(quedas().length, 1, 'um aviso só');
+  x.estado.resposta = 'R$ 73,99';
+  relogio += 61 * MIN;
+  await x.s.tique();
+  assert.equal(x.novidades().length, 1);
+  assert.equal(tipos(x, tarefaId, 'rodada.').at(-1), 'rodada.concluida');
+  x.estado.resposta = fora;
+  for (let i = 0; i < 5; i += 1) { relogio += 61 * MIN; await x.s.tique(); }
+  assert.equal(quedas().length, 2, 'a queda nova avisa de novo, uma vez');
+  assert.equal(x.s.store.obterTarefa(tarefaId).estado, E.PRONTA);
   await x.s.parar();
 });
 
