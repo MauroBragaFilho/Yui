@@ -428,8 +428,17 @@ export function prazosDoAgente(deadlineAt, agora = Date.now()) {
  * o prompt nem a chave. Sem tentativas, o nome/código do erro (e o status, se houver). 13/12: o log dizia só "GatewayError" e não dava para saber se era
  * limite de uso, pedido grande demais, provedor fora ou tempo.
  */
-const MOTIVO_DO_TIPO = { rate: 'limite de uso', auth: 'chave recusada', credit: 'sem crédito', model: 'modelo inexistente', client: 'pedido recusado', empty: 'resposta vazia', lento: 'prazo curto', transient: 'falha do provedor' };
+const MOTIVO_DO_TIPO = { rate: 'limite de uso', auth: 'chave recusada', credit: 'sem crédito', model: 'modelo inexistente', client: 'pedido recusado', empty: 'resposta vazia', lento: 'prazo curto', modelo_lento: 'demorou demais (só este modelo descansa)', transient: 'falha do provedor' };
 const VAZIA_POR_LIMITE = 'resposta vazia (limite de tokens atingido)'; // src/gateway/router.js (UpstreamError kind 'empty')
+/**
+ * Os NÚMEROS do limite que o provedor escreveu na recusa ("Limit 8000, Requested 9421"): " (limite 8000, pedido 9421)", ou '' quando não há os dois.
+ * Só dígitos saem daqui; o resto da mensagem (que pode trazer o id da conta) nunca vai para o log.
+ */
+export function numerosDoLimite(mensagem) {
+  const numero = (palavra) => new RegExp(`\\b${palavra}:? ?(\\d{1,9})\\b`, 'i').exec(String(mensagem ?? '').slice(0, 2000))?.[1] ?? null;
+  const limite = numero('Limit'); const pedido = numero('Requested'); const usado = numero('Used');
+  return limite && pedido ? ` (limite ${limite}${usado ? `, usado ${usado}` : ''}, pedido ${pedido})` : '';
+}
 export function motivoDaFalha(err) {
   const nome = String(err?.code || err?.name || 'erro').replace(/[^\w.-]/g, '').slice(0, 60) || 'erro';
   const status = (s) => (Number.isInteger(s) && s >= 100 && s <= 599 ? String(s) : null);
@@ -440,7 +449,8 @@ export function motivoDaFalha(err) {
     if (tipo === 'transient' && !s) return 'sem resposta (rede ou tempo)';
     // o gateway escreve esta frase FIXA quando o provedor parou no teto de tokens (finish_reason "length"): só a igualdade exata conta, nunca o texto do provedor
     if (tipo === 'empty' && a?.message === VAZIA_POR_LIMITE) return `${s ? `${s} ` : ''}resposta vazia (limite de tokens)`;
-    return s ? `${s} ${MOTIVO_DO_TIPO[tipo]}` : MOTIVO_DO_TIPO[tipo];
+    const numeros = tipo === 'client' || tipo === 'rate' ? numerosDoLimite(a?.message) : '';
+    return `${s ? `${s} ` : ''}${MOTIVO_DO_TIPO[tipo]}${numeros}`;
   };
   const tentativas = Array.isArray(err?.attempts) ? err.attempts : null;
   if (tentativas?.length) return `${nome}: ${tentativas.slice(0, 4).map(umaTentativa).join(', ')}${tentativas.length > 4 ? ` e mais ${tentativas.length - 4}` : ''}`;
@@ -471,6 +481,40 @@ export function prazosDaTentativa(deadlineAt, { ultimo = true, agora = Date.now(
   const resta = Number.isFinite(deadlineAt) ? deadlineAt - agora - 2000 : 100_000;
   const ms = Math.max(10_000, Math.min(TENTATIVA_DA_LISTA_MS, Math.floor(resta - RESERVA_DO_ULTIMO_MS)));
   return { attemptTimeoutMs: ms, deadlineMs: ms };
+}
+
+// ── YUI_AGENTE_RESERVAS (padrão off): as reservas da lista funcionam de verdade ──
+// 15/12: quando o primeiro modelo passava de 30 s, o gateway punha o OmniRoute INTEIRO em descanso e o segundo da lista (do mesmo OmniRoute) nem era tentado; e a
+// Groq gratuita (8.000 tokens por minuto) recusava com 413 o pedido do agente, provavelmente porque ele reserva 8.192 só para a resposta (a documentação dela
+// não diz se a reserva conta; o aviso de falha agora traz o limite e o pedido, para confirmar). Com `ativo`:
+//  1. passar do prazo descansa só aquele modelo, e o próximo do MESMO provedor é tentado com um prazo menor (REPETE_PROVEDOR_MS);
+//  2. a resposta pedida a um provedor com limite por minuto encolhe para caber com o texto; se nem o mínimo cabe, ele é pulado na hora.
+export function reservasDoAgente(env = process.env) { return String(env?.YUI_AGENTE_RESERVAS ?? '').trim().toLowerCase() === 'ativo'; }
+/** Quanto espera o segundo modelo de um provedor que acabou de passar do prazo nesta mesma chamada. */
+export const REPETE_PROVEDOR_MS = 15_000;
+/** A menor resposta que vale pedir: abaixo disso os modelos que "pensam" gastam tudo antes de escrever. */
+export const SAIDA_MINIMA_DO_ENCAIXE = 1024;
+const TPM_GROQ_PADRAO = 8000;
+
+/** Tokens por minuto do provedor, ou null (sem limite conhecido). `YUI_AGENTE_TPM_GROQ`: padrão 8000 (conta gratuita); 0 = sem limite (conta paga). */
+export function limitePorMinuto(provedor, env = process.env) {
+  if (String(provedor ?? '') !== 'groq') return null;
+  const texto = String(env?.YUI_AGENTE_TPM_GROQ ?? '').trim();
+  const n = /^\d{1,9}$/.test(texto) ? Number(texto) : TPM_GROQ_PADRAO;
+  return n > 0 ? n : null;
+}
+
+/**
+ * O pedido cabe no limite por minuto? `saida` = quanto pedir de resposta (null = sem limite conhecido, fica como está). A conta do texto é por cima
+ * (3,3 letras por token; português com JSON fica perto de 3,6), para errar pulando em vez de levar outra recusa.
+ * @returns {{ cabe: boolean, saida: number|null, pedido: number, limite: number|null }}
+ */
+export function encaixeNoLimite({ provedor, messages, tools = null, env = process.env }) {
+  const limite = limitePorMinuto(provedor, env);
+  if (!limite) return { cabe: true, saida: null, pedido: 0, limite: null };
+  const pedido = Math.ceil((JSON.stringify(messages ?? []).length + (tools?.length ? JSON.stringify(tools).length : 0)) / 3.3);
+  const sobra = limite - pedido;
+  return { cabe: sobra >= SAIDA_MINIMA_DO_ENCAIXE, saida: Math.max(SAIDA_MINIMA_DO_ENCAIXE, sobra), pedido, limite };
 }
 
 /** O provedor de um modelo da lista ("freellmapi/auto" → "freellmapi"); um modelo sem provedor ("auto") é ele mesmo. */
@@ -517,11 +561,22 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
   let ultimoErro = null;
   // provedor que só estourou um prazo CURTO nesta chamada: os outros modelos dele na lista ficam de fora só desta chamada (ele não entra em descanso no gateway)
   const lentosNestaChamada = new Set();
+  const reservas = reservasDoAgente(env);
+  const passaramDoPrazo = new Set(); // YUI_AGENTE_RESERVAS: provedores com um modelo que passou do prazo NESTA chamada (o próximo modelo deles espera menos)
+  const medidas = new Map(); // provedor -> encaixeNoLimite (o pedido é o mesmo em toda a chamada)
+  const encaixe = (prov) => { if (!medidas.has(prov)) medidas.set(prov, encaixeNoLimite({ provedor: prov, messages, tools: ferramentas, env })); return medidas.get(prov); };
   for (let p = 0; p < ordem.length; p += 1) {
     const i = ordem[p];
     const ultimo = p === ordem.length - 1;
     if (p > 0 && Number.isFinite(deadlineAt) && deadlineAt - Date.now() < 5000) break; // sem tempo para a reserva: devolve o erro do anterior
     if (lentosNestaChamada.has(provedorDoModelo(modelos[i]))) continue;
+    if (reservas && !ultimo) { // o último da lista é sempre tentado: a conta é uma estimativa
+      const e = encaixe(provedorDoModelo(modelos[i]));
+      if (!e.cabe) {
+        try { logger.info(`[Desktop] agente: modelo ${String(modelos[i]).slice(0, 120)} pulado (o texto tem uns ${e.pedido} tokens e o limite por minuto é ${e.limite})`); } catch { /* o log nunca muda o fluxo */ }
+        continue;
+      }
+    }
     const inicioDaTentativa = Date.now();
     // o prompt do agente é grande (dezenas de ferramentas e o histórico da conversa): a tentativa espera até o prazo do chat (máx. 100 s), não os 25 s do chat comum,
     // que derrubavam o pedido quando o OmniRoute escolhia um provedor lento para começar (30/11: GLM-5.2 do Cloudflare Playground, > 24 s); com reserva, o primeiro só 30 s
@@ -529,6 +584,12 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
     // Tentativa com reserva cortada abaixo dos 30 s normais pelo prazo de quem pediu (o comentário solto tem 30 s no total, e o primeiro modelo fica com 10 s):
     // estourar esse prazo não põe o provedor em descanso. Antes (02/12, 22:33), o comentário do vídeo deixava o FreeLLMAPI 30 s fora e a conversa seguinte caía no OmniRoute.
     const prazoCurto = !ultimo && prazos.attemptTimeoutMs < TENTATIVA_DA_LISTA_MS;
+    // O segundo modelo de um provedor que acabou de passar do prazo espera menos. Este corte NÃO é prazoCurto: se ele também estourar, são dois modelos lentos
+    // e o gateway descansa o provedor inteiro (o próximo pedido não perde tempo com um provedor parado).
+    if (reservas && !ultimo && passaramDoPrazo.has(provedorDoModelo(modelos[i]))) {
+      prazos.attemptTimeoutMs = Math.min(prazos.attemptTimeoutMs, REPETE_PROVEDOR_MS);
+      prazos.deadlineMs = prazos.attemptTimeoutMs;
+    }
     try {
       const resultado = await gw.chat({
         model: modelos[i],
@@ -536,7 +597,12 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
         ...(ferramentas ? { tools: ferramentas, tool_choice: escolha } : {}),
         max_tokens: saidaPedida,
       }, {
-        sensitive: true, maxTokensFor: (prov) => limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null }).limite,
+        sensitive: true,
+        maxTokensFor: (prov) => {
+          const { limite } = limiteDoProvedor(prov?.id ?? prov, { env: envDaSaida, capacidadeDeclarada: prov?.maxTokens ?? null });
+          return reservas ? Math.min(limite, encaixe(prov?.id ?? prov).saida ?? limite) : limite;
+        },
+        ...(reservas ? { descansoPorModelo: true } : {}),
         ...prazos,
         ...(prazoCurto ? { prazoCurto: true } : {}),
         ...(Array.isArray(liberarSemPrivado) && liberarSemPrivado.length ? { liberarSemPrivado: [...liberarSemPrivado] } : {}),
@@ -548,6 +614,7 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
       ultimoErro = err;
       const soPrazoCurto = Array.isArray(err?.attempts) && err.attempts.length > 0 && err.attempts.every((a) => a?.kind === 'lento');
       if (soPrazoCurto) lentosNestaChamada.add(provedorDoModelo(modelos[i]));
+      if (reservas && Array.isArray(err?.attempts) && err.attempts.some((a) => a?.kind === 'modelo_lento')) passaramDoPrazo.add(provedorDoModelo(modelos[i]));
       // diagnóstico SEM conteúdo: só o modelo, o tempo e o motivo em palavras fixas (motivoDaFalha; nunca prompt, mensagens, argumentos, chave nem texto do provedor)
       try { logger.warn(`[Desktop] agente: modelo ${String(modelos[i]).slice(0, 120)} falhou em ${Date.now() - inicioDaTentativa} ms (${motivoDaFalha(err)}${soPrazoCurto ? ', prazo curto: sem descanso' : ''})`); } catch { /* o log nunca muda o fluxo */ }
     }

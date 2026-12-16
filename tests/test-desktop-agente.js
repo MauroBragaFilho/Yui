@@ -494,6 +494,92 @@ await test('prazo curto (o comentário solto: 30 s no total): a tentativa com re
   assert.deepEqual(pedidos.map((p) => p.model), ['freellmapi/nemotron', 'freellmapi/auto'], 'falha que não é de prazo curto: o próximo modelo do mesmo provedor ainda é tentado (o gateway decide o descanso)');
 });
 
+await test('o aviso de falha mostra só os NÚMEROS do limite (limite, usado e pedido), nunca o resto da mensagem nem o id da conta (15/12)', async () => {
+  const m413 = 'Request too large for model `openai/gpt-oss-120b` in organization `org_SEGREDO01` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 9421, please reduce your message size';
+  const m429 = 'Rate limit reached in organization `org_SEGREDO01` on tokens per minute (TPM): Limit 8000, Used 6100, Requested 3000. Please try again in 8.2s';
+  const motivo = (status, kind, message) => A.motivoDaFalha({ name: 'GatewayError', attempts: [{ status, kind, message }] });
+  assert.equal(motivo(413, 'client', m413), 'GatewayError: 413 pedido recusado (limite 8000, pedido 9421)');
+  assert.equal(motivo(429, 'rate', m429), 'GatewayError: 429 limite de uso (limite 8000, usado 6100, pedido 3000)');
+  assert.equal(motivo(413, 'client', 'Limit sk-SEGREDO, Requested muito'), 'GatewayError: 413 pedido recusado', 'sem os dois números, nada');
+  assert.equal(motivo(500, 'transient', m413), 'GatewayError: 500 falha do provedor', 'só nas recusas por limite');
+  assert.equal(motivo(null, 'modelo_lento', 'tempo esgotado'), 'GatewayError: demorou demais (só este modelo descansa)');
+});
+
+await test('YUI_AGENTE_RESERVAS desligada (padrão): a Groq recebe os 8192 de sempre e o gateway não recebe descansoPorModelo', async () => {
+  for (const extra of [{}, { YUI_AGENTE_RESERVAS: 'off' }, { YUI_AGENTE_RESERVAS: 'talvez' }]) {
+    const pedidos = [];
+    const gateway = { hasTargets: () => true, chat: async (req, opts) => { pedidos.push({ model: req.model, opts }); if (pedidos.length === 1) throw Object.assign(new Error('x'), { attempts: [{ kind: 'transient' }] }); return { choices: [{ message: { role: 'assistant', content: 'ok' } }] }; } };
+    const env = { YUI_DESKTOP_AGENTE_MODELO: 'omniroute/agnes,groq/openai/gpt-oss-120b,freellmapi/auto', ...extra };
+    await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'x'.repeat(40_000) }], tools: [], ctx: CTX, env, gateway, deadlineAt: Date.now() + 108_000 });
+    assert.deepEqual(pedidos.map((p) => p.model), ['omniroute/agnes', 'groq/openai/gpt-oss-120b'], 'nada é pulado');
+    assert.equal(pedidos[1].opts.maxTokensFor({ id: 'groq' }), 8192);
+    assert.equal('descansoPorModelo' in pedidos[0].opts, false);
+  }
+});
+
+await test('YUI_AGENTE_RESERVAS=ativo: o modelo que passou do prazo não tira o outro do mesmo provedor, que é tentado com um prazo menor', async () => {
+  const env = { YUI_AGENTE_RESERVAS: 'ativo', YUI_DESKTOP_AGENTE_MODELO: 'omniroute/agnes,omniroute/auto/best-chat,groq/openai/gpt-oss-120b,freellmapi/auto' };
+  const rodar = async (kinds, deadlineMs = 108_000) => {
+    const pedidos = [];
+    const gateway = { hasTargets: () => true, chat: async (req, opts) => {
+      pedidos.push({ model: req.model, opts });
+      const kind = kinds[pedidos.length - 1];
+      if (kind) throw Object.assign(new Error('x'), { name: 'GatewayError', attempts: [{ kind }] });
+      return { choices: [{ message: { role: 'assistant', content: 'ok' } }] };
+    } };
+    await A.chamarModeloComFerramentas({ messages: [{ role: 'user', content: 'oi' }], tools: [], ctx: CTX, env, gateway, deadlineAt: Date.now() + deadlineMs });
+    return pedidos;
+  };
+  let p = await rodar(['modelo_lento']);
+  assert.deepEqual(p.map((x) => x.model), ['omniroute/agnes', 'omniroute/auto/best-chat']);
+  assert.equal(p[0].opts.descansoPorModelo, true);
+  assert.equal(p[0].opts.attemptTimeoutMs, 30_000);
+  assert.deepEqual([p[1].opts.attemptTimeoutMs, p[1].opts.deadlineMs, p[1].opts.prazoCurto], [15_000, 15_000, undefined], 'espera menos; estourar também conta, e aí o gateway descansa o provedor');
+  // falha que não é de prazo: o próximo do mesmo provedor tem o prazo normal
+  p = await rodar(['empty']);
+  assert.equal(p[1].opts.attemptTimeoutMs, 30_000);
+  // o segundo também estourou: segue para o provedor seguinte, com o prazo normal
+  p = await rodar(['modelo_lento', 'modelo_lento']);
+  assert.equal(p[2].model, 'groq/openai/gpt-oss-120b');
+  assert.equal(p[2].opts.attemptTimeoutMs, 30_000);
+  // o prazo apertado (o comentário solto, 30 s) segue como antes: o primeiro estoura o prazo curto e o provedor sai só desta chamada
+  p = await rodar(['lento'], 30_000);
+  assert.deepEqual(p.map((x) => x.model), ['omniroute/agnes', 'groq/openai/gpt-oss-120b']);
+});
+
+await test('YUI_AGENTE_RESERVAS=ativo: a resposta pedida à Groq encolhe para caber no limite por minuto; texto grande demais pula a Groq na hora, menos quando ela é a última', async () => {
+  const on = { YUI_AGENTE_RESERVAS: 'ativo' };
+  const msg = (n) => [{ role: 'user', content: 'x'.repeat(n) }];
+  const rodar = async ({ n, modelo, extra = {}, saidaMax = null }) => {
+    const pedidos = [];
+    const gateway = { hasTargets: () => true, chat: async (req, opts) => { pedidos.push({ model: req.model, opts }); return { choices: [{ message: { role: 'assistant', content: 'ok' } }] }; } };
+    await A.chamarModeloComFerramentas({ messages: msg(n), tools: [], ctx: CTX, env: { ...on, YUI_DESKTOP_AGENTE_MODELO: modelo, ...extra }, gateway, saidaMax, deadlineAt: Date.now() + 108_000 });
+    return pedidos;
+  };
+  const lista = 'groq/openai/gpt-oss-120b,freellmapi/auto';
+  let p = await rodar({ n: 9_900, modelo: lista });
+  assert.equal(p[0].model, 'groq/openai/gpt-oss-120b');
+  const saida = p[0].opts.maxTokensFor({ id: 'groq' });
+  const { pedido } = A.encaixeNoLimite({ provedor: 'groq', messages: msg(9_900) });
+  assert.ok(saida >= 4_900 && saida < 5_000, `saída ${saida}`);
+  assert.equal(saida + pedido, 8000, 'texto e resposta somam o limite');
+  assert.equal(p[0].opts.maxTokensFor({ id: 'gemini' }), 8192, 'os outros provedores não mudam');
+  assert.equal((await rodar({ n: 9_900, modelo: lista, saidaMax: 400 }))[0].opts.maxTokensFor({ id: 'groq' }), 400, 'quem pede pouco continua com pouco');
+  p = await rodar({ n: 40_000, modelo: lista });
+  assert.deepEqual(p.map((x) => x.model), ['freellmapi/auto'], 'não cabe: nem chama a Groq');
+  p = await rodar({ n: 40_000, modelo: 'groq/openai/gpt-oss-120b' });
+  assert.equal(p.length, 1, 'a última (ou única) da lista é sempre tentada');
+  assert.equal(p[0].opts.maxTokensFor({ id: 'groq' }), A.SAIDA_MINIMA_DO_ENCAIXE);
+  // conta paga: outro limite, ou nenhum
+  assert.equal((await rodar({ n: 40_000, modelo: lista, extra: { YUI_AGENTE_TPM_GROQ: '250000' } }))[0].opts.maxTokensFor({ id: 'groq' }), 8192);
+  assert.equal((await rodar({ n: 40_000, modelo: lista, extra: { YUI_AGENTE_TPM_GROQ: '0' } }))[0].opts.maxTokensFor({ id: 'groq' }), 8192);
+  assert.equal(A.limitePorMinuto('groq', { YUI_AGENTE_TPM_GROQ: 'abc' }), 8000);
+  assert.equal(A.limitePorMinuto('omniroute', {}), null);
+  // as ferramentas contam no tamanho
+  const tools = A.validarFerramentas(FERR).tools;
+  assert.ok(A.encaixeNoLimite({ provedor: 'groq', messages: msg(10), tools }).pedido > A.encaixeNoLimite({ provedor: 'groq', messages: msg(10) }).pedido);
+});
+
 await test('rotaPerfil real com tools: o corpo leva tools/tool_choice, a mensagem só com tool_calls é aceita e volta com usage; sem tools nada muda (resposta vazia continua erro)', async () => {
   const { tentarPerfil, configurarRotaPerfilParaTeste, restaurarRotaPerfilParaTeste, corpoDoPedido } = await import('../src/core/ai/rotaPerfil.js');
   const { esquecerConfigDePerfisParaTeste } = await import('../src/core/ai/perfis.js');
