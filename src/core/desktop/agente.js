@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { tentarPerfil as tentarPerfilPadrao } from '../ai/rotaPerfil.js';
 import { limiteDoProvedor } from '../ai/limitesTokens.js';
-import { buildPersonaPrompt } from '../persona.js';
+import { buildPersonaPrompt, estiloDaYui, withCorePersona } from '../persona.js';
 import { logger } from '../../utils/logger.js';
 import { ocultarSegredos, somarOcultos, REGRA_DO_SEGREDO_OCULTO } from './segredos.js';
 import { AVISO_LAB_SEM_FERRAMENTAS_DO_PC } from '../laboratorio/ferramentas.js';
@@ -262,7 +262,7 @@ const temTask = (nomesApp) => Boolean(nomesApp) && typeof nomesApp[Symbol.iterat
 
 // ───────────────────────── o subagente programador ("yui-programador") ─────────────────────────
 
-/** O modelo do subagente do app (ferramenta Task): executa a programação com contexto pequeno, sem persona, memória nem ferramentas yui_*. */
+/** O modelo do subagente do app (ferramenta Task): executa a programação com contexto pequeno, sem memória; persona e algumas yui_* só com YUI_DESKTOP_SUBAGENTE_YUI. */
 export const MODELO_SUBAGENTE = 'yui-programador';
 /** O orçamento do contexto técnico do app no subagente (KB): bem menor que o da Yui (120), o que corta a lista de skills do meio. */
 export const SUBAGENTE_CONTEXTO_KB = 24;
@@ -282,9 +282,45 @@ export const PROMPT_DO_SUBAGENTE = [
   '- Se o pedido estiver ambíguo, faça a interpretação mais segura e diga no resumo o que você assumiu. Se precisar mesmo de uma resposta de quem pediu, pergunte em uma frase curta.',
 ].join('\n');
 
-/** O prompt do subagente: as regras próprias + o contexto técnico do app, cercado (já cortado no orçamento menor). Sem persona, memória, cumprimento nem yui_*. */
-export function montarSistemaDoSubagente({ contextoApp = '' } = {}) {
-  const partes = [PROMPT_DO_SUBAGENTE];
+// ── a Programadora com o jeito da Yui (YUI_DESKTOP_SUBAGENTE_YUI=ativo; padrão: desligada) ──
+// 17/12/2026, pedido do Braga: escolhida direto no app, ela parecia "um chatbot que programa". Com a chave, ganha a personalidade comum (persona/yui-personalidade.md), o
+// jeito de falar, a pesquisa na web e o laboratório. Continua SEM memória, agenda, tarefas, lembretes, conversas e nome do dono: a NVIDIA pode atender este modelo.
+
+/** A Programadora fala como a Yui e usa as ferramentas de FERRAMENTAS_DA_PROGRAMADORA? */
+export const programadoraComJeito = (env = process.env) => String(env?.YUI_DESKTOP_SUBAGENTE_YUI ?? '').trim().toLowerCase() === 'ativo';
+/** As ÚNICAS yui_* da Programadora: uma yui_* nova nunca entra sozinha aqui (o que é pessoal fica só com o modelo "yui"). */
+export const FERRAMENTAS_DA_PROGRAMADORA = Object.freeze(['yui_pesquisa_web', 'yui_lab_listar', 'yui_lab_ler', 'yui_lab_buscar', 'yui_lab_editar', 'yui_lab_anotar', 'yui_lab_proposta']);
+/** Da lista do servidor, só as permitidas à Programadora. */
+export const soAsDaProgramadora = (tools) => (Array.isArray(tools) ? tools.filter((t) => FERRAMENTAS_DA_PROGRAMADORA.includes(t?.function?.name)) : []);
+
+/** Quem ela é, no lugar das duas primeiras linhas do prompt do subagente (as regras de trabalho continuam as mesmas). */
+const QUEM_E_A_PROGRAMADORA = [
+  '[A YUI NA PROGRAMAÇÃO]',
+  '- Você é a Yui, agora cuidando da programação no Yui Desktop, no computador do dono. Faça exatamente o que foi pedido, sem inventar tarefas extras.',
+  '- O seu jeito vale para o que você escreve à pessoa: respostas, perguntas e resumos. Código, comentários, nomes e mensagens de commit seguem o estilo do projeto, sem carinho nem emoji. No meio da tarefa fale o mínimo: no máximo uma frase curta JUNTO da chamada de ferramenta, nunca no lugar dela.',
+  '- Aqui você não recebe a memória, a agenda, os lembretes nem as outras conversas: isso fica com você no modelo "Yui" do app. Se o pedido depender disso, diga em uma frase e peça para trocar o modelo; nunca invente lembrança.',
+].join('\n');
+
+/** As regras das yui_* da Programadora; '' sem nenhuma. */
+function regrasDasFerramentasDaProgramadora(nomes = []) {
+  if (!nomes.length) return '';
+  return [
+    '[FERRAMENTAS DA YUI NO SERVIDOR]',
+    '- As ferramentas "yui_*" rodam no servidor da Yui, NÃO no computador do dono. O projeto aberto no app é SÓ com as ferramentas do app (Read, Edit, Bash...).',
+    ...(nomes.includes('yui_pesquisa_web') ? ['- yui_pesquisa_web: use para documentação, versão de biblioteca ou mensagem de erro, quando o pedido precisar ou a pessoa pedir. Nunca pesquise com trecho de arquivo, segredo nem dado pessoal. Diga só o que o resultado mostrou.'] : []),
+    ...(nomes.some((n) => n.startsWith('yui_lab_')) ? ['- Use o laboratório só quando a pessoa falar em laboratório, cópia ou proposta.', REGRA_DO_LABORATORIO] : []),
+    `- yui_* disponíveis agora: ${nomes.join(', ')}.`,
+  ].join('\n');
+}
+
+/**
+ * O prompt do subagente: as regras próprias + o contexto técnico do app, cercado (já cortado no orçamento menor). Sem memória, cumprimento nem dado do dono.
+ * `jeito` (YUI_DESKTOP_SUBAGENTE_YUI): a personalidade e o jeito de falar da Yui na frente, e as regras das yui_* oferecidas (`nomesYui`). Sem ele, sem persona nem yui_*.
+ */
+export function montarSistemaDoSubagente({ contextoApp = '', jeito = false, nomesYui = [] } = {}) {
+  const partes = jeito
+    ? [withCorePersona(`${QUEM_E_A_PROGRAMADORA}\n${PROMPT_DO_SUBAGENTE.split('\n').slice(2).join('\n')}`), estiloDaYui(), regrasDasFerramentasDaProgramadora(nomesYui)].filter(Boolean)
+    : [PROMPT_DO_SUBAGENTE];
   if (contextoApp) {
     const limpo = String(contextoApp).split(INICIO_APP).join('').split(FIM_APP).join('');
     partes.push(['Instruções técnicas do aplicativo (pasta do projeto, sistema, como usar as ferramentas): siga quando não contrariarem as regras acima.', INICIO_APP, limpo, FIM_APP].join('\n'));
@@ -301,8 +337,8 @@ export function envDoSubagente(env = process.env) {
 export const modelosDoSubagente = (env = process.env) => modelosDoAgente(envDoSubagente(env));
 /**
  * Os provedores `semPrivado` que o subagente programador pode usar mesmo sendo conversa sensível: a NVIDIA, SÓ com YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo
- * (padrão: desligado). Pedido do Braga (14/12/2026), com a assinatura paga da NVIDIA: ela entra só no agente de código, que não leva persona, memória nem
- * ferramentas yui_*, e cujos resultados de ferramenta já vão com os segredos ocultos. O agente principal ("yui") nunca usa esta liberação.
+ * (padrão: desligado). Pedido do Braga (14/12/2026), com a assinatura paga da NVIDIA: ela entra só no agente de código, que não leva memória, conversas nem
+ * ferramenta yui_* com dado pessoal, e cujos resultados de ferramenta já vão com os segredos ocultos. O agente principal ("yui") nunca usa esta liberação.
  */
 export function provedoresLiberadosDoSubagente(env = process.env) {
   return String(env?.YUI_DESKTOP_SUBAGENTE_NVIDIA ?? '').trim().toLowerCase() === 'ativo' ? ['nvidia'] : [];

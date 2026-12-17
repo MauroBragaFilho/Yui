@@ -44,7 +44,7 @@ import { aoEsquecerTudo } from './gancho.js';
 import { ponte as ponteDeConversa, ponteLigada } from '../ponteDeConversa.js';
 import {
   contextoDoSubagente, charsDoModelo, tentativaParaOTamanho, historicoComFerramentas, caberNoModelo, CAUDA_DA_JANELA_PROPRIA,
-  separarAvisosDoApp, MARCADOR_MEIO_CORTADO, MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
+  separarAvisosDoApp, MARCADOR_MEIO_CORTADO, MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, programadoraComJeito, soAsDaProgramadora, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
@@ -898,7 +898,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const { tools, nomes, cauda, contextoApp, escolha, avisos = [], reenvio = false } = entrada;
   const continuacao = cauda.length > 0 || reenvio;
   const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
-  // subagente: nada da conversa do dono (nem o fio), memória, persona ou cumprimento; o histórico é o do próprio pedido
+  // subagente: nada da conversa do dono (nem o fio), memória ou cumprimento; o histórico é o do próprio pedido
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
   const letraDoMomento = subagente ? { bloco: '' } : await letraParaOChat({ ouvindo, fala: falaDoUsuario, env: d.env }, { cliente: d.letras });
@@ -909,12 +909,16 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const limiteDaJanela = janelaDoAgente(d.env);
   // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.
   let toolsServidor = [];
-  try { toolsServidor = d.servidor && escolha !== 'none' && !subagente ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
+  // O subagente só com YUI_DESKTOP_SUBAGENTE_YUI, e só a pesquisa e o laboratório (nada pessoal).
+  const jeito = Boolean(subagente) && programadoraComJeito(d.env);
+  try { toolsServidor = d.servidor && escolha !== 'none' && (!subagente || jeito) ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
+  if (subagente) toolsServidor = soAsDaProgramadora(toolsServidor);
+  const guardaTurno = !subagente || toolsServidor.length > 0; // o subagente sem yui_* não usa a memória do turno
   const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
-  const chaveDoCache = chaveDoTurno({ aparelho, sessao: conversaId ?? sessao, fala });
+  const chaveDoCache = chaveDoTurno({ aparelho: subagente ? `${aparelho}|programadora` : aparelho, sessao: conversaId ?? sessao, fala });
   // os pares chamada/resultado das yui_* que o servidor já executou neste turno (o app só manda as chamadas DELE): voltam antes da cauda; turno novo zera
-  const guardados = continuacao && !subagente ? d.memoriaDoTurno.ler(chaveDoCache) : [];
-  if (!continuacao && !subagente) d.memoriaDoTurno.apagar(chaveDoCache);
+  const guardados = continuacao && guardaTurno ? d.memoriaDoTurno.ler(chaveDoCache) : [];
+  if (!continuacao && guardaTurno) d.memoriaDoTurno.apagar(chaveDoCache);
   const servidorNoPrompt = toolsServidor.length ? { nomes: toolsServidor.map((t) => t.function.name), agoraTexto: agoraNoFuso(d) } : null;
   // subagente: o texto do pedido (escrito pela Yui principal, que tem a memória do dono) e o histórico dele também passam pelo filtro de segredos antes da IA,
   // como os resultados de ferramenta; a contagem entra no mesmo registro. A fala do dono à Yui (o "yui") continua sem filtro (decisão de 30/11).
@@ -927,7 +931,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   };
   const pedido = { role: 'user', content: semSegredo(fala) };
   const mensagens = [
-    { role: 'system', content: subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
+    { role: 'system', content: subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name) }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
     // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
     // subagente com a janela própria: o histórico inteiro do pedido, com as ferramentas (os resultados já vêm com os segredos ocultos)
     ...(conversaId ? d.conversas.mensagensParaOPrompt(conversa) : subagente?.completo ? subagente.completo.map((m) => (m.role === 'tool' ? m : { ...m, content: semSegredo(m.content) })) : historico.map((m) => ({ role: m.role, content: semSegredo(m.content) }))),
@@ -941,7 +945,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const naJanela = (m) => [...(contexto ? m : ajustarJanela(m, limiteDaJanela)), ...avisosDoApp]; // com a janela própria, o corte é por modelo (porModelo)
   const messages = naJanela(mensagens);
   const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify([...tools, ...toolsServidor]).length;
-  const charsDasFerramentas = contexto ? JSON.stringify(tools).length : 0;
+  const charsDasFerramentas = contexto ? JSON.stringify([...tools, ...toolsServidor]).length : 0;
   const porModelo = (nome, msgs) => {
     const cabem = caberNoModelo(msgs, charsDoModelo(nome, contexto) - charsDasFerramentas, pedido);
     const chars = cabem.reduce((n, m) => n + String(m.content ?? '').length, charsDasFerramentas);
@@ -1024,8 +1028,10 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   for (const e of laco.execucoes) auditar('desktop.ferramenta_servidor', ctx, { ferramenta: e.nome, decisao: e.decisao, executou: e.executou, ms: e.ms });
   if (toolsServidor.length) Object.assign(base, { servidor: toolsServidor.length, yuiVoltas: laco.voltas, ...(laco.execucoes.length ? { yui: laco.execucoes.map((e) => e.nome).slice(0, 16), yuiDecisoes: laco.execucoes.map((e) => e.decisao).slice(0, 16) } : {}) });
   // o turno continua (a resposta ao app traz chamadas DO APP): guarda os pares das yui_* para a continuação; texto final ou erro fecha o turno
-  if (subagente) { /* sem memória do turno: não há yui_* */ } else if (norm?.tipo === 'tool_calls' && (guardados.length || laco.novos.length)) d.memoriaDoTurno.gravar(chaveDoCache, [...guardados, ...laco.novos]);
-  else d.memoriaDoTurno.apagar(chaveDoCache);
+  if (guardaTurno) {
+    if (norm?.tipo === 'tool_calls' && (guardados.length || laco.novos.length)) d.memoriaDoTurno.gravar(chaveDoCache, [...guardados, ...laco.novos]);
+    else d.memoriaDoTurno.apagar(chaveDoCache);
+  }
   if (fechado !== null) {
     if (!fechado.trim()) { auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' }); return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.'); }
     auditar('desktop.chat', ctx, { ...base, respostaChars: fechado.length, toolCalls: 0, resultado: 'ok' });

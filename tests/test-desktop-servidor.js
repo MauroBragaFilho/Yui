@@ -1465,5 +1465,84 @@ await test('GET /v1/desktop/models: o tamanho do yui-programador só aparece com
   assert.ok((await ler()).every((m) => !('context_window' in m)));
 });
 
+// ── a Programadora com o jeito da Yui (YUI_DESKTOP_SUBAGENTE_YUI, 17/12/2026) ──
+const ENV_JEITO = (extra = {}) => ({ ...process.env, YUI_DESKTOP_SUBAGENTE_YUI: 'ativo', ...extra });
+const LAB = ['yui_lab_listar', 'yui_lab_ler', 'yui_lab_buscar', 'yui_lab_editar', 'yui_lab_anotar', 'yui_lab_proposta'];
+/** Um servidor falso com TUDO: as da Programadora, as pessoais e uma inventada (o futuro). Guarda o que mandaram executar. */
+function servidorComTudo(responder = () => 'resultado') {
+  const nomes = ['yui_memoria_buscar', 'yui_agenda_ler', 'yui_tarefas_ler', 'yui_lembretes_criar', 'yui_listas_ler', 'yui_google_agenda_criar', 'yui_imagem_gerar', 'yui_letra_buscar', 'yui_modo_trabalho', 'yui_lab_github_pr', 'yui_nova_qualquer', 'yui_pesquisa_web', ...LAB];
+  const executadas = [];
+  return {
+    executadas,
+    listar: (ctx, doApp) => nomes.filter((n) => !doApp.has(n)).map((name) => ({ type: 'function', function: { name, description: 'x', parameters: { type: 'object', properties: {} } } })),
+    executar: async (p) => { executadas.push(p); return p.oferecidas.has(p.nome) ? { conteudo: responder(p), decisao: 'allow', executou: true } : { conteudo: 'não disponível', decisao: 'desconhecida', executou: false }; },
+  };
+}
+
+await test('Programadora com o jeito: a personalidade e o jeito de falar da Yui entram, com a pesquisa e o laboratório; NADA de memória, agenda, conversas nem nome do dono', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const modelo = modeloFalso(() => texto('Pronto, arrumei o X em a.js.'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: servidorComTudo(), persona: () => 'PERSONA-DO-DONO-XYZ', env: ENV_JEITO({ YUI_OWNER_NAME: 'NOME-DO-DONO' }), ...duplesProibidos() });
+  const antes = process.env.YUI_OWNER_NAME;
+  process.env.YUI_OWNER_NAME = 'NOME-DO-DONO';
+  try { assert.equal((await chat(PEDIDO_PROG())).status, 200); } finally { if (antes === undefined) delete process.env.YUI_OWNER_NAME; else process.env.YUI_OWNER_NAME = antes; }
+  const c = modelo.chamadas[0];
+  const sistema = c.messages[0].content;
+  assert.match(sistema, /^PERSONALIDADE DA YUI/); assert.match(sistema, /JEITO DE FALAR/); assert.match(sistema, /\[A YUI NA PROGRAMAÇÃO\]/); assert.match(sistema, /CONTEXTO-TECNICO-DO-APP/);
+  assert.ok(!/NOME-DO-DONO|PERSONA-DO-DONO-XYZ|subagente programador|MODO AGENTE: YUI DESKTOP/.test(sistema));
+  // as regras de trabalho são as mesmas
+  for (const linha of A.PROMPT_DO_SUBAGENTE.split('\n').slice(2)) assert.ok(sistema.includes(linha), linha.slice(0, 60));
+  assert.deepEqual(yuiDe(c.tools), ['yui_pesquisa_web', ...LAB]); assert.deepEqual(yuiDe(c.tools).sort(), [...A.FERRAMENTAS_DA_PROGRAMADORA].sort());
+  assert.deepEqual(nomesDe(c.tools).filter((n) => !n.startsWith('yui_')), ['Read', 'Bash', 'Task']);
+  // com o servidor de verdade (sem laboratório): só a pesquisa
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor(), env: ENV_JEITO(), ...duplesProibidos() });
+  assert.equal((await chat(PEDIDO_PROG())).status, 200);
+  assert.deepEqual(yuiDe(modelo.chamadas[1].tools), ['yui_pesquisa_web']); assert.ok(!modelo.chamadas[1].messages[0].content.includes('yui_lab_'));
+});
+
+await test('Programadora sem a chave (ou com valor estranho): idêntica a antes, sem persona nem yui_*; a "yui" não muda com ela', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  for (const YUI_DESKTOP_SUBAGENTE_YUI of ['', 'off', 'sim', 'true']) {
+    const modelo = modeloFalso(() => texto('Feito: X em a.js.'));
+    usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: servidorComTudo(), env: ENV_JEITO({ YUI_DESKTOP_SUBAGENTE_YUI }), ...duplesProibidos() });
+    assert.equal((await chat(PEDIDO_PROG())).status, 200);
+    assert.ok(modelo.chamadas[0].messages[0].content.startsWith(A.PROMPT_DO_SUBAGENTE)); assert.deepEqual(yuiDe(modelo.chamadas[0].tools), []);
+  }
+  const vistos = [];
+  for (const env of [{ ...process.env }, ENV_JEITO()]) {
+    const y = modeloFalso(() => texto('oi'));
+    usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: y, servidor: servidorComTudo(), persona: () => 'P', env });
+    await chat({ messages: [U('oi')], tools: FERR });
+    vistos.push([y.chamadas[0].messages[0].content, nomesDe(y.chamadas[0].tools)]);
+  }
+  assert.deepEqual(vistos[0], vistos[1]);
+});
+
+await test('Programadora com o jeito: pesquisa no servidor, segue com a ferramenta do app e o resultado continua no turno; pedido direto nunca vale e uma yui_* pessoal inventada é recusada', async () => {
+  const servidor = servidorComTudo(({ nome }) => `ACHEI-${nome}`);
+  const modelo = modeloFalso((a, n) => {
+    if (n === 1) return comChamadas(chamada('yui_pesquisa_web', { consulta: 'erro ENOENT node' }), chamada('yui_memoria_buscar', { consulta: 'dono' }, 'call_m'));
+    if (n === 2) return comChamadas(chamada('Read', { path: 'a.js' }, 'call_r'));
+    return texto('Era o caminho; arrumei em a.js.');
+  });
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor, env: ENV_JEITO({ YUI_DESKTOP_SUBAGENTE_CONTEXTO: '400000' }), ...duplesProibidos() });
+  const corpo = { model: 'yui-programador', prompt_cache_key: 'sessao-jeito', messages: [U('conserte o erro')], tools: FERR };
+  const antes = linhasDaAuditoria().length;
+  const r = await chat(corpo);
+  assert.equal(r.json.choices[0].message.tool_calls[0].function.name, 'Read');
+  assert.deepEqual(servidor.executadas.map((p) => [p.nome, p.pedidoDireto]), [['yui_pesquisa_web', false], ['yui_memoria_buscar', false]]);
+  assert.deepEqual(resultadosDeFerramenta(modelo.chamadas[1].messages), ['ACHEI-yui_pesquisa_web', 'não disponível']);
+  const linha = linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat' || l.evento === 'desktop.chat').at(-1);
+  assert.equal(linha.papel, 'subagente'); assert.ok(!JSON.stringify(linha).includes('ENOENT'));
+  // a continuação com o resultado do app traz de volta o que ela pesquisou
+  const cauda = [comChamadas(chamada('Read', { path: 'a.js' }, 'call_r')), { role: 'tool', tool_call_id: 'call_r', content: 'CONTEUDO-DE-A' }];
+  const r2 = await chat({ ...corpo, messages: [...corpo.messages, ...cauda] });
+  assert.equal(r2.json.choices[0].message.content, 'Era o caminho; arrumei em a.js.');
+  assert.deepEqual(resultadosDeFerramenta(modelo.chamadas[2].messages), ['ACHEI-yui_pesquisa_web', 'não disponível', 'CONTEUDO-DE-A']);
+  // o turno acabou: um pedido novo igual começa limpo
+  await chat({ ...corpo, messages: [...corpo.messages, ...cauda] });
+  assert.deepEqual(resultadosDeFerramenta(modelo.chamadas[3].messages), ['CONTEUDO-DE-A']);
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
