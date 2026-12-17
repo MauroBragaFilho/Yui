@@ -162,11 +162,11 @@ export function separarAvisosDoApp(messages) {
  * cauda). Devolve a cauda LIMPA, no formato que vai ao modelo. Cada resultado de ferramenta é cortado em 64 KB.
  * @throws {ErroDeEntradaDoAgente}
  */
-export function lerCauda(messages) {
+export function lerCauda(messages, { maxMensagens = MAX_CAUDA_MENSAGENS, maxBytes = MAX_CAUDA_BYTES } = {}) {
   let i = messages.length - 1;
   while (i >= 0 && !(messages[i] && typeof messages[i] === 'object' && messages[i].role === 'user')) i -= 1;
   const bruta = messages.slice(i + 1);
-  if (bruta.length > MAX_CAUDA_MENSAGENS) throw invalida(`Mais de ${MAX_CAUDA_MENSAGENS} mensagens depois da última fala do usuário.`);
+  if (bruta.length > maxMensagens) throw invalida(`Mais de ${maxMensagens} mensagens depois da última fala do usuário.`);
   const ids = new Set();
   const cauda = [];
   let ocultos = []; // segredos escondidos dos resultados do ÚLTIMO lote de ferramentas (os novos desta requisição; os antigos já foram contados nas anteriores). Tipo e contagem; nunca o valor
@@ -197,7 +197,7 @@ export function lerCauda(messages) {
       throw invalida('Depois da fala do usuário só entram mensagens "assistant" com tool_calls e mensagens "tool".');
     }
     total += bytes(JSON.stringify(cauda[cauda.length - 1]));
-    if (total > MAX_CAUDA_BYTES) throw invalida('O turno passa de 1,5 MB de mensagens de ferramenta.');
+    if (total > maxBytes) throw invalida(`O turno passa de ${(maxBytes / 1048576).toLocaleString('pt-BR')} MB de mensagens de ferramenta.`);
   }
   // não enumerável: a rota lê `cauda.ocultos` para registrar a contagem, e quem compara ou copia a cauda não vê o campo
   Object.defineProperty(cauda, 'ocultos', { value: somarOcultos(ocultos), enumerable: false });
@@ -306,6 +306,105 @@ export const modelosDoSubagente = (env = process.env) => modelosDoAgente(envDoSu
  */
 export function provedoresLiberadosDoSubagente(env = process.env) {
   return String(env?.YUI_DESKTOP_SUBAGENTE_NVIDIA ?? '').trim().toLowerCase() === 'ativo' ? ['nvidia'] : [];
+}
+
+// ── a janela própria do yui-programador (YUI_DESKTOP_SUBAGENTE_CONTEXTO, em tokens; vazio = desligada) ──
+// 16/12/2026, pedido do Braga (400 mil). Sem a chave, ele vê o texto das últimas 30 mensagens (64 KB) e o turno de agora cortado em 300 mil caracteres. Com ela, o
+// histórico do app vai INTEIRO, com as ferramentas (o que ele já leu em mensagens anteriores), cada modelo da lista recebe só o que cabe nele, e o prazo cresce com o texto.
+export const CONTEXTO_DO_SUBAGENTE_MIN = 64_000;
+export const CONTEXTO_DO_SUBAGENTE_MAX = 700_000;
+/** Os tetos do turno com a janela própria: acima deles é 400, como antes. O corpo inteiro tem 8 MB. */
+export const CAUDA_DA_JANELA_PROPRIA = Object.freeze({ maxMensagens: 2000, maxBytes: 6 * 1024 * 1024 });
+const CHARS_POR_TOKEN = 4; // a conta do app; o Nemotron aceita 1 milhão de tokens, então errar por cima não dá recusa
+const JANELA_DE_MODELO_DESCONHECIDO_CHARS = 300_000; // a mesma de antes
+const JANELA_DO_AGNES_CHARS = 740_000; // 256 mil tokens, com a resposta de fora e 3 letras por token (por baixo, para nunca ser recusado)
+
+/** A janela do subagente em tokens, ou null (desligada: vazia, inválida ou abaixo do mínimo). Acima do máximo vale o máximo. */
+export function contextoDoSubagente(env = process.env) {
+  const t = String(env?.YUI_DESKTOP_SUBAGENTE_CONTEXTO ?? '').trim();
+  const n = /^\d{1,7}$/.test(t) ? Number(t) : 0;
+  return n >= CONTEXTO_DO_SUBAGENTE_MIN ? Math.min(n, CONTEXTO_DO_SUBAGENTE_MAX) : null;
+}
+
+/** Quantos caracteres mandar a UM modelo da lista: o Nemotron da NVIDIA leva a janela toda; as reservas, só o que cabe nelas. */
+export function charsDoModelo(modelo, tokens) {
+  const m = String(modelo ?? '').toLowerCase();
+  const pedido = tokens * CHARS_POR_TOKEN;
+  if (/^nvidia\/.*nemotron-3\.5-super/.test(m)) return pedido;
+  return Math.min(pedido, /agnes-2\.5-flash/.test(m) ? JANELA_DO_AGNES_CHARS : JANELA_DE_MODELO_DESCONHECIDO_CHARS);
+}
+
+/** Quanto o primeiro modelo pode demorar para um texto deste tamanho: os 30 s de sempre até 300 mil caracteres e mais 1 s a cada 15 mil, até 2 minutos. */
+export function tentativaParaOTamanho(chars) {
+  return Math.min(120_000, TENTATIVA_DA_LISTA_MS + Math.max(0, Math.ceil((chars - JANELA_DE_MODELO_DESCONHECIDO_CHARS) / 15)));
+}
+
+/**
+ * O histórico INTEIRO do pedido antes da última fala `user`, com as ferramentas: texto, chamadas e resultados (cada um até 64 KB, com os segredos ocultos). Tolerante:
+ * mensagem torta, resultado sem chamada e `system` ficam de fora; chamada sem resultado ganha um aviso, porque alguns provedores recusam o par incompleto.
+ */
+export function historicoComFerramentas(messages) {
+  if (!Array.isArray(messages)) return [];
+  const fim = messages.map((m) => m?.role).lastIndexOf('user');
+  const out = [];
+  let faltam = new Map(); // id -> posição reservada do resultado, do lote aberto
+  const fechar = () => { faltam = new Map(); };
+  for (const m of messages.slice(0, Math.max(0, fim))) {
+    if (!m || typeof m !== 'object') continue;
+    if (m.role === 'tool') {
+      const i = faltam.get(m.tool_call_id);
+      if (i === undefined) continue;
+      out[i] = { role: 'tool', tool_call_id: m.tool_call_id, content: cortarEmBytes(ocultarSegredos(textoDoConteudo(m.content)).texto, MAX_RESULTADO_BYTES) };
+      faltam.delete(m.tool_call_id);
+      continue;
+    }
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    fechar();
+    const texto = textoDoConteudo(m.content).trim();
+    const chamadas = m.role === 'assistant' && Array.isArray(m.tool_calls) ? m.tool_calls.flatMap((c) => {
+      const id = c?.id; const name = c?.function?.name; let args = c?.function?.arguments;
+      if (!textoCurto(id) || !textoCurto(name)) return [];
+      if (args && typeof args === 'object') { try { args = JSON.stringify(args); } catch { args = '{}'; } }
+      return [{ id, type: 'function', function: { name, arguments: typeof args === 'string' && args ? args : '{}' } }];
+    }) : [];
+    if (!chamadas.length) { if (texto) out.push({ role: m.role, content: texto }); continue; }
+    out.push({ role: 'assistant', content: texto || null, tool_calls: chamadas });
+    for (const c of chamadas) { faltam.set(c.id, out.length); out.push({ role: 'tool', tool_call_id: c.id, content: '[sem resultado guardado]' }); }
+  }
+  return out;
+}
+
+export const AVISO_DO_COMECO_CORTADO = '[o começo desta conversa foi cortado para caber no modelo; se precisar de um arquivo de antes, leia de novo]';
+/**
+ * Corta para caber em `maxChars`, do mais antigo para o mais novo e sem separar uma chamada do resultado dela. Nunca saem: o `system` (a primeira), o `pedido` (o objeto da
+ * fala atual), o último lote de ferramentas e os textos depois do pedido (avisos). Se ainda não couber, os resultados que sobraram ficam com 8 mil caracteres.
+ */
+export function caberNoModelo(messages, maxChars, pedido = null) {
+  const tam = (m) => String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
+  const tamanhos = messages.map(tam);
+  let total = tamanhos.reduce((a, b) => a + b, 0);
+  if (total <= maxChars) return messages;
+  const temChamadas = (m) => m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length > 0;
+  const iPedido = pedido ? messages.indexOf(pedido) : messages.map((m) => m.role).lastIndexOf('user');
+  let ultimoLote = messages.length;
+  for (let i = messages.length - 1; i > iPedido; i -= 1) if (temChamadas(messages[i])) { ultimoLote = i; break; }
+  const sai = new Set();
+  for (let i = 1; i < messages.length && total > maxChars;) {
+    let fim = i + 1;
+    const lote = temChamadas(messages[i]);
+    if (lote) while (fim < messages.length && messages[fim].role === 'tool') fim += 1;
+    const fixo = i === iPedido || i >= ultimoLote || (i > iPedido && !lote);
+    if (!fixo) for (let k = i; k < fim; k += 1) { sai.add(k); total -= tamanhos[k]; }
+    i = fim;
+  }
+  const curta = total > maxChars;
+  const ficam = [];
+  let marcou = false;
+  messages.forEach((m, i) => {
+    if (sai.has(i)) { if (!marcou) { ficam.push({ role: 'assistant', content: AVISO_DO_COMECO_CORTADO }); marcou = true; } return; }
+    ficam.push(curta && m.role === 'tool' && m.content.length > 8192 ? { ...m, content: `${m.content.slice(0, 8192)}${MARCADOR_CORTADO}` } : m);
+  });
+  return ficam;
 }
 
 /** A regra do laboratório (as yui_lab_*): uma cópia dos projetos do dono; a mudança vira proposta. */
@@ -521,12 +620,12 @@ export function modelosDoAgente(env = process.env) {
   return lista.length ? lista : ['auto'];
 }
 
-/** Os prazos de UMA tentativa da lista: o último usa o que resta (como prazosDoAgente); os outros, até 30 s, deixando ao menos 25 s para o último. */
-export function prazosDaTentativa(deadlineAt, { ultimo = true, agora = Date.now() } = {}) {
+/** Os prazos de UMA tentativa da lista: o último usa o que resta (como prazosDoAgente); os outros, até 30 s (`tentativaMs`: mais, para um texto grande), deixando ao menos 25 s para o último. */
+export function prazosDaTentativa(deadlineAt, { ultimo = true, agora = Date.now(), tentativaMs = TENTATIVA_DA_LISTA_MS } = {}) {
   const total = prazosDoAgente(deadlineAt, agora);
   if (ultimo) return total;
   const resta = Number.isFinite(deadlineAt) ? deadlineAt - agora - 2000 : 100_000;
-  const ms = Math.max(10_000, Math.min(TENTATIVA_DA_LISTA_MS, Math.floor(resta - RESERVA_DO_ULTIMO_MS)));
+  const ms = Math.max(10_000, Math.min(tentativaMs, Math.floor(resta - RESERVA_DO_ULTIMO_MS)));
   return { attemptTimeoutMs: ms, deadlineMs: ms };
 }
 
@@ -580,9 +679,10 @@ export class SemRotaDeIA extends Error { constructor() { super('sem rota de IA c
  * arquivos do projeto: SEMPRE `sensitive` (nunca provedor anônimo). A cadeia legada do bot não faz tool calling e não entra aqui.
  * `evitar`: o `modelo` de uma resposta anterior que errou; a chamada começa pelo seguinte da lista (se só há esse, ou todos foram evitados, usa o mesmo).
  * `liberarSemPrivado`: ids de provedores `semPrivado` que o Gateway pode usar mesmo com `sensitive` (só o subagente, ver provedoresLiberadosDoSubagente).
+ * `porModelo(modelo, messages)` → `{ messages, tentativaMs }`: o texto e o prazo de CADA modelo da lista (só o subagente com a janela própria); sem ele, o mesmo para todos.
  * @returns {Promise<{ message: object, usage: object|null, via: string, modelo: string }>}
  */
-export async function chamarModeloComFerramentas({ messages, tools, toolChoice = 'auto', ctx, perfil = null, deadlineAt = null, env = process.env, tentarPerfil = tentarPerfilPadrao, gateway = null, evitar = null, saidaMax = null, liberarSemPrivado = null }) {
+export async function chamarModeloComFerramentas({ messages, tools, toolChoice = 'auto', ctx, perfil = null, deadlineAt = null, env = process.env, tentarPerfil = tentarPerfilPadrao, gateway = null, evitar = null, saidaMax = null, liberarSemPrivado = null, porModelo = null }) {
   const privada = ctx?.memoryScope === 'personal';
   if (privada && String(env.AI_PRIVATE_LOCAL_ONLY || 'false').toLowerCase() === 'true') throw new SemRotaDeIA(); // a rota por ferramentas é nuvem
   const escolha = toolChoice === 'none' ? null : toolChoice;
@@ -627,7 +727,8 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
     const inicioDaTentativa = Date.now();
     // o prompt do agente é grande (dezenas de ferramentas e o histórico da conversa): a tentativa espera até o prazo do chat (máx. 100 s), não os 25 s do chat comum,
     // que derrubavam o pedido quando o OmniRoute escolhia um provedor lento para começar (30/11: GLM-5.2 do Cloudflare Playground, > 24 s); com reserva, o primeiro só 30 s
-    const prazos = prazosDaTentativa(deadlineAt, { ultimo });
+    const doModelo = porModelo ? porModelo(String(modelos[i]), messages) : { messages };
+    const prazos = prazosDaTentativa(deadlineAt, { ultimo, tentativaMs: doModelo.tentativaMs });
     // Tentativa com reserva cortada abaixo dos 30 s normais pelo prazo de quem pediu (o comentário solto tem 30 s no total, e o primeiro modelo fica com 10 s):
     // estourar esse prazo não põe o provedor em descanso. Antes (02/12, 22:33), o comentário do vídeo deixava o FreeLLMAPI 30 s fora e a conversa seguinte caía no OmniRoute.
     // O segundo modelo de um provedor que acabou de passar do prazo espera menos e NUNCA vai como prazoCurto: se ele também estourar, são dois modelos lentos e o
@@ -642,7 +743,7 @@ export async function chamarModeloComFerramentas({ messages, tools, toolChoice =
     try {
       const resultado = await gw.chat({
         model: modelos[i],
-        messages,
+        messages: doModelo.messages,
         ...(ferramentas ? { tools: ferramentas, tool_choice: escolha } : {}),
         max_tokens: saidaPedida,
       }, {
