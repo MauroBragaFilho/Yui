@@ -8,6 +8,7 @@ import { createWeeklyRedditEmbed, buildWeeklyDetailSections } from '../../discor
 import { makeEmbed, clampText, isHttpUrl } from '../../discord/embedLimits.js';
 
 // O texto do pedido mora no núcleo (o cérebro o monta quando está separado).
+import { PARTES_DA_ANALISE } from '../../core/ai/promptSemanal.js';
 export { buildWeeklyAnalysisPrompt } from '../../core/ai/promptSemanal.js';
 
 /**
@@ -53,12 +54,24 @@ export function repairJson(raw) {
   return out.replace(/,(\s*[}\]])/g, '$1');
 }
 
-const ANALYSIS_KEYS = ['titulo', 'destaques', 'itensGratuitos', 'veiculosDesconto', 'novidades', 'melhorFarm', 'avaliacao'];
+/**
+ * As partes que vieram INTEIRAS num JSON que parou no meio (a IA bateu no limite de tokens): { chave: texto }. A parte interrompida fica de fora: o texto
+ * só vale com as aspas fechadas e uma vírgula ou } depois.
+ */
+export function partesInteiras(text) {
+  const partes = {};
+  for (const chave of PARTES_DA_ANALISE) {
+    const achado = String(text ?? '').match(new RegExp(`"${chave}"\\s*:\\s*("(?:[^"\\\\]|\\\\[\\s\\S])*")\\s*[,}]`));
+    if (!achado) continue;
+    try { partes[chave] = JSON.parse(repairJson(achado[1])); } catch { /* parte malformada: conta como ausente */ }
+  }
+  return partes;
+}
 
 function normalizeAnalysis(parsed) {
   if (!parsed) return null;
   const result = {};
-  for (const key of ANALYSIS_KEYS) {
+  for (const key of PARTES_DA_ANALISE) {
     result[key] = typeof parsed[key] === 'string' && parsed[key].trim() ? parsed[key].trim() : null;
   }
   // Se nenhuma chave veio preenchida, tratamos como falha total.
@@ -71,16 +84,27 @@ function normalizeAnalysis(parsed) {
  * Retorna um objeto { destaques, itensGratuitos, veiculosDesconto,
  * novidades, melhorFarm, avaliacao } ou null em caso de falha total
  * (nunca lança erro, para não travar publicação/coleta automática).
+ *
+ * No máximo duas chamadas: se a primeira vier cortada ou incompleta, as
+ * partes inteiras ficam e a segunda pede só as que faltam (nunca emenda
+ * um JSON cortado). Parte que não vier em nenhuma das duas fica null.
  */
 export async function generateWeeklyAnalysis(weeklyData, dailyData, channelId = null, guildId = null) {
   try {
-    const ask = () => tarefaDaYui('semanal-analise', { weekly: weeklyData, daily: dailyData }, { channelId, guildId });
+    const ask = (faltam = []) => tarefaDaYui('semanal-analise', { weekly: weeklyData, daily: dailyData, ...(faltam.length ? { faltam } : {}) }, { channelId, guildId });
+    const ler = (texto) => normalizeAnalysis(extractJson(texto) ?? partesInteiras(texto));
+    const ausentes = (analise) => PARTES_DA_ANALISE.filter((chave) => !analise[chave]);
     let resposta = await ask();
-    let normalized = normalizeAnalysis(extractJson(resposta));
+    let normalized = ler(resposta);
     if (!normalized) {
       logger.warn('[WeeklyAnalysis] Primeira resposta sem JSON utilizável; tentando mais uma vez.');
       resposta = await ask();
-      normalized = normalizeAnalysis(extractJson(resposta));
+      normalized = ler(resposta);
+    } else if (ausentes(normalized).length) {
+      const faltam = ausentes(normalized);
+      logger.warn(`[WeeklyAnalysis] Resposta incompleta; pedindo só o que faltou: ${faltam.join(', ')}.`);
+      const resto = ler(await ask(faltam).catch(() => '')); // a segunda que falha não leva junto o que já veio
+      for (const chave of faltam) normalized[chave] = resto?.[chave] ?? null;
     }
 
     if (!normalized) {
@@ -88,11 +112,23 @@ export async function generateWeeklyAnalysis(weeklyData, dailyData, channelId = 
       return null;
     }
 
+    const semTexto = ausentes(normalized);
+    if (semTexto.length) logger.warn(`[WeeklyAnalysis] A análise vai sem: ${semTexto.join(', ')}.`);
     return normalized;
   } catch (error) {
     logger.warn(`[WeeklyAnalysis] Falha ao gerar análise da Yui: ${error.message}`);
     return null;
   }
+}
+
+/**
+ * A mesma publicação coletada de novo (o /gta-semanal refaz a análise): a parte que a IA não escreveu desta vez vem da análise já guardada,
+ * para uma falha da IA nunca apagar uma análise boa. Outra publicação (fonte, id ou link diferente): vale só a nova.
+ */
+export function manterAnaliseGuardada(analise, atual, guardado) {
+  const id = (w) => w?.id ?? w?.url ?? null;
+  if (!guardado?.analysis || !id(atual) || guardado.source !== atual.source || id(guardado) !== id(atual)) return analise;
+  return normalizeAnalysis(Object.fromEntries(PARTES_DA_ANALISE.map((chave) => [chave, analise?.[chave] ?? guardado.analysis[chave]])));
 }
 
 /**

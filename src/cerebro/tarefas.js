@@ -44,10 +44,12 @@ export function createTaskBrain(deps = {}) {
     }
     const sensitive = f !== null && (f.ctx.memoryScope === 'personal' || !f.ctx.guildId);
     const system = buildConversationSystemPrompt({ serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, channelSettings: channel.channelSettings, noToolRule: true }).withMemory;
+    const doCanal = pedidoDeLimiteDoCanal(channel);
+    const tokensPorProvedor = regra.saida ? { canal: doCanal.canal ?? {}, minimo: regra.saida } : doCanal;
     ativas += 1;
     try {
       const raw = await ai.isolatedChat({
-        prompt: promptDaTarefa(tipo, dados), system, ctx: f?.ctx ?? null, sensitive, tokensPorProvedor: pedidoDeLimiteDoCanal(channel),
+        prompt: promptDaTarefa(tipo, dados), system, ctx: f?.ctx ?? null, sensitive, tokensPorProvedor,
         deadlineAt: Date.now() + prazoDaTarefaMs(tipo), continuar: regra.continuar,
       });
       const text = stripThinking(String(raw ?? '')).trim();

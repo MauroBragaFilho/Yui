@@ -58,7 +58,7 @@ const radioIa = await imp('src/core/ai/radioIa.js');
 const { createTaskBrain, registerTaskMethods, TAREFAS_MAX } = await imp('src/cerebro/tarefas.js');
 const turno = await imp('src/discord/turnoCerebro.js');
 const { tarefaDaYui } = await imp('src/discord/tarefaCerebro.js');
-const { generateWeeklyAnalysis, buildWeeklyAnalysisPrompt } = await imp('src/engines/gtao/weeklyAnalysis.js');
+const { generateWeeklyAnalysis, buildWeeklyAnalysisPrompt, partesInteiras } = await imp('src/engines/gtao/weeklyAnalysis.js');
 const { translateWeeklyForEmbed, buildTranslatePrompt, extractProtectedNames } = await imp('src/engines/gtao/systems/weekly/aiTranslate.js');
 const { handleSauceCommand } = await imp('src/handlers/sauceHandler.js');
 const llm = await imp('src/handlers/llmHandler.js');
@@ -150,6 +150,22 @@ try {
       assert.throws(() => P.dadosDaTarefa(tipo, dados), (e) => e.code === 'BAD_PARAMS', `${tipo} ${JSON.stringify(dados)}`);
     }
   });
+  await test('só as partes que faltam: a mesma regra e o mesmo artigo, com as chaves conhecidas; chave inventada não entra', () => {
+    const faltam = ['avaliacao', 'prompt', 'melhorFarm', 'melhorFarm'];
+    const enxutos = P.dadosDaTarefa('semanal-analise', { weekly: ARTIGO, daily: DIA, faltam });
+    assert.deepEqual(enxutos.faltam, ['melhorFarm', 'avaliacao']);
+    const pedido = P.promptDaTarefa('semanal-analise', enxutos);
+    assert.match(pedido, /\{\n  "melhorFarm": "[^\n]+",\n  "avaliacao": "[^\n]+"\n\}/);
+    assert.doesNotMatch(pedido, /"(titulo|destaques|prompt)":/);
+    assert.ok(pedido.includes(ARTIGO.fullText) && pedido.includes('NÃO') === buildWeeklyAnalysisPrompt(ARTIGO, DIA).includes('NÃO'));
+    for (const ruim of [undefined, null, [], 'melhorFarm', ['x']]) assert.equal('faltam' in P.dadosDaTarefa('semanal-analise', { weekly: ARTIGO, faltam: ruim }), false);
+  });
+  await test('JSON cortado: valem só as partes inteiras, com quebra de linha de verdade e aspas escapadas; a interrompida e a malformada ficam de fora', () => {
+    const cortado = '```json\n{ "titulo": "**Evento de \\"Natal\\"**", "destaques": "• 2x em Corridas\n• 3x em Caça", "itensGratuitos": "o "Panetone" grátis", "veiculosDesconto": "• Vigero -40%\\n• Coil Cyc';
+    assert.deepEqual(partesInteiras(cortado), { titulo: '**Evento de "Natal"**', destaques: '• 2x em Corridas\n• 3x em Caça' });
+    assert.deepEqual(partesInteiras(ANALISE), JSON.parse(ANALISE));
+    for (const nada of [null, '', 'sem json', '{ "titulo": "Evento']) assert.deepEqual(partesInteiras(nada), {});
+  });
 
   section('B. chat.tarefa no cérebro');
   await test('sem pessoa (semanal): chamada isolada, não sensível, com prazo e continuação; a limpeza tira o raciocínio', async () => {
@@ -165,6 +181,16 @@ try {
     assert.match(c.system, /PROMPT DO SERVIDOR X/);
     assert.doesNotMatch(c.system, /--- FERRAMENTAS DISPONÍVEIS ---/);
     assert.deepEqual(b.stats().porTipo, { 'semanal-analise': 1 });
+  });
+  await test('o semanal pede uma resposta maior que a de uma conversa, e o ajuste do painel segue junto; as outras tarefas ficam como estavam', async () => {
+    const ai = iaFalsa();
+    const b = createTaskBrain({ ai, logger: quiet });
+    await b.tarefa({ tipo: 'semanal-analise', dados: { weekly: ARTIGO }, channel: CANAL }, META);
+    assert.deepEqual(ai.calls.at(-1).tokensPorProvedor, { canal: {}, minimo: 3000 });
+    await b.tarefa({ tipo: 'semanal-traducao', dados: { weekly: SEMANA }, channel: { ...CANAL, maxTokens: { groq: 600 } } }, META);
+    assert.deepEqual(ai.calls.at(-1).tokensPorProvedor, { canal: { groq: 600 }, minimo: 3000 });
+    await b.tarefa({ tipo: 'presenca', dados: { pedido: 'pensadas', linhas: ['a'] }, channel: CANAL }, META);
+    assert.equal(ai.calls.at(-1).tokensPorProvedor, true);
   });
   await test('com pessoa (/sauce): exige os fatos, a DM é sensível, e a pessoa bloqueada não chega à IA', async () => {
     const ai = iaFalsa();
@@ -257,6 +283,66 @@ try {
       assert.equal(n, 2);
       assert.equal(ai.calls.length, antes + 1);
     });
+    await test('análise cortada (16/12/2026): as partes inteiras ficam e a segunda chamada pede só o que faltou', async () => {
+      const inteira = JSON.parse(ANALISE);
+      const cortada = `{ "titulo": "Evento de Natal", "destaques": "2x em tudo", "itensGratuitos": "Panetone", "veiculosDesconto": "Vigero com 40`;
+      const resto = JSON.stringify({ veiculosDesconto: inteira.veiculosDesconto, novidades: inteira.novidades, melhorFarm: inteira.melhorFarm, avaliacao: inteira.avaliacao, titulo: 'OUTRO' });
+      const responder = ai.isolatedChat;
+      const rodar = async (...respostas) => {
+        const pedidos = [];
+        ai.isolatedChat = async (a) => { pedidos.push(a.prompt); const r = respostas[pedidos.length - 1]; if (r instanceof Error || r === undefined) throw r ?? new Error('chamada a mais'); return r; };
+        try { return { analise: await generateWeeklyAnalysis(ARTIGO, DIA), pedidos }; } finally { ai.isolatedChat = responder; }
+      };
+      const ok = await rodar(cortada, resto);
+      assert.deepEqual(ok.analise, { ...inteira, titulo: 'Evento de Natal', destaques: '2x em tudo', itensGratuitos: 'Panetone' });
+      assert.equal(ok.pedidos.length, 2);
+      assert.equal(ok.pedidos[1], buildWeeklyAnalysisPrompt(ARTIGO, DIA, ['veiculosDesconto', 'novidades', 'melhorFarm', 'avaliacao']));
+      const parcial = { titulo: 'Evento de Natal', destaques: '2x em tudo', itensGratuitos: 'Panetone', veiculosDesconto: null, novidades: null, melhorFarm: null, avaliacao: null };
+      for (const segunda of ['{ "veiculosDesconto": "cort', 'sem json', new Error('IA fora')]) {
+        const r = await rodar(cortada, segunda);
+        assert.deepEqual(r.analise, parcial, 'a segunda que falha não leva junto o que já veio');
+        assert.equal(r.pedidos.length, 2, 'nunca mais de duas chamadas');
+      }
+      assert.equal((await rodar('{ "titulo": "cort', '{ "destaques": "cort')).analise, null, 'nada inteiro nas duas: sem análise, como antes');
+      assert.equal((await rodar(ANALISE)).pedidos.length, 1, 'inteira: uma chamada só');
+    });
+    await test('coletar de novo a mesma publicação: a IA que falha ou vem pela metade não apaga a análise guardada; outra publicação não herda nada', async () => {
+      const { gtaoEngine } = await imp('src/engines/gtao/index.js');
+      const { gtaoRepository } = await imp('src/database/repositories/gtaoRepo.js');
+      const { gtabaseDeps } = await imp('src/engines/gtao/systems/weekly/gtabase.js');
+      const { getCurrentWeekKey } = await imp('src/utils/weekKey.js');
+      const { manterAnaliseGuardada } = await imp('src/engines/gtao/weeklyAnalysis.js');
+      const { initDatabase } = await imp('src/database/db.js');
+      const esquemas = await imp('src/database/schemas.js');
+      await initDatabase('gta-diario', esquemas.GTA_DAILY_SCHEMA);
+      await initDatabase('gta-semanal', esquemas.GTA_WEEKLY_SCHEMA);
+      gtaoRepository.saveDaily(new Date().toISOString().split('T')[0], DIA);
+      const pagina = '<h2 class="section-title"><span class="heading_text">Weekly Update</span></h2><ul><li class="field-entry gta5-bonuses"><ul><li class="gta-bonuses"><div class="item-info"><h3>Stunt Races</h3></div>'
+        + '<span class="bonus-multiplier rp">2x</span><span class="bonus-multiplier cash">2x</span></li></ul></li></ul>';
+      const original = gtabaseDeps.get;
+      const responder = ai.isolatedChat;
+      let respostas = [];
+      gtabaseDeps.get = async () => ({ data: pagina });
+      ai.isolatedChat = async () => { const r = respostas.shift(); if (r === undefined) throw new Error('IA fora'); return r; };
+      const guardada = () => gtaoRepository.getLatestWeekly().data;
+      try {
+        respostas = [ANALISE];
+        const primeira = await gtaoEngine.collectWeekly({ source: 'gtabase' });
+        assert.equal(primeira.source, 'gtabase');
+        assert.deepEqual(guardada().analysis, JSON.parse(ANALISE));
+        respostas = [];
+        assert.deepEqual((await gtaoEngine.collectWeekly({ source: 'gtabase' })).analysis, JSON.parse(ANALISE), 'IA fora: fica a guardada');
+        assert.deepEqual(guardada().analysis, JSON.parse(ANALISE));
+        respostas = ['{ "titulo": "Título novo", "destaques": "cort', 'sem json'];
+        await gtaoEngine.collectWeekly({ source: 'gtabase' });
+        assert.deepEqual(guardada().analysis, { ...JSON.parse(ANALISE), titulo: 'Título novo' }, 'a parte nova vale; o resto continua');
+        const outra = { ...guardada(), id: 'gtabase-2020-01-01' };
+        gtaoRepository.saveWeekly(getCurrentWeekKey(), outra);
+        respostas = [];
+        assert.equal((await gtaoEngine.collectWeekly({ source: 'gtabase' })).analysis, undefined, 'publicação diferente: nada herdado');
+        assert.equal(manterAnaliseGuardada(null, { source: 'reddit' }, { source: 'reddit', analysis: JSON.parse(ANALISE) }), null, 'sem id nem link não dá para saber se é a mesma');
+      } finally { gtabaseDeps.get = original; ai.isolatedChat = responder; }
+    });
     await test('o /sauce: a dúvida e o comentário vêm do cérebro', async () => {
       axiosGet = cena(0.5);
       const duvida = interacaoDoSauce();
@@ -311,6 +397,7 @@ try {
     for (const [tipo, dados] of [['semanal-analise', { weekly: ARTIGO, daily: DIA }], ['sauce-comentario', SAUCE], ['presenca', { pedido: 'pensadas', linhas: ['a'] }]]) {
       assert.equal(await tarefaDaYui(tipo, dados), 'texto da IA do bot');
       assert.equal(pedidosAoBot.at(-1).prompt, P.promptDaTarefa(tipo, dados), tipo);
+      assert.deepEqual(pedidosAoBot.at(-1).tokensPorProvedor, tipo === 'semanal-analise' ? { canal: {}, minimo: 3000 } : true, tipo);
     }
   });
   await test('os módulos do bot não chamam mais a IA por fora de tarefaDaYui', () => {

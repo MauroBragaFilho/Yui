@@ -193,6 +193,36 @@ await test('chamada isolada (comentário, live, otimizador): nada muda; só quem
     assert.equal(await manager.isolatedChat({ prompt: 'x', system: 'sys', ctx: CTX, continuar: true }), 'um dois três'); assert.equal(pedidos.length, 3);
   });
 });
+await test('resposta mínima pedida pela tarefa (o semanal do GTA): o limite sobe só nela, sem passar da capacidade do provedor nem do teto', async () => {
+  const limite = async (tokensPorProvedor, env = {}) => (await comGateway([ok('{"a":"b"}')], () => manager.isolatedChat({ prompt: 'x', system: 'sys', ctx: CTX, tokensPorProvedor }), env))[0].max_tokens;
+  assert.equal(await limite(true), 1024, 'sem o pedido: o limite da conversa, como sempre');
+  assert.equal(await limite({ canal: {}, minimo: 3000 }), 3000);
+  assert.equal(await limite({ canal: { groq: 512 }, minimo: 3000 }), 3000, 'o ajuste do painel para a conversa não corta o JSON da tarefa');
+  assert.equal(await limite({ canal: { groq: 3500 }, minimo: 3000 }), 3500, 'é um mínimo: o limite maior do painel continua');
+  assert.equal(await limite({ canal: {}, minimo: 3000 }, { YUI_MAX_TOKENS_TETO: '2048' }), 2048);
+  for (const ruim of ['3000x', 10, 99_999, null]) assert.equal(await limite({ canal: {}, minimo: ruim }), 1024, String(ruim));
+  const { limitePorProvedor } = await imp('src/core/ai/limitesTokens.js');
+  assert.deepEqual(['groq', 'cloudflare', { id: 'meu', maxTokens: 700 }].map(limitePorProvedor({}, { minimo: 3000 })), [3000, 2048, 700]);
+});
+await test('resposta grande: a tentativa tem mais tempo e respeita o prazo da tarefa; recusada por tamanho (413), outro provedor responde', async () => {
+  // o relógio que o roteador arma para a tentativa (o maior setTimeout da chamada)
+  const prazo = async (extra) => {
+    const original = globalThis.setTimeout;
+    const esperas = [];
+    globalThis.setTimeout = (fn, ms, ...r) => { esperas.push(Number(ms) || 0); return original(fn, ms, ...r); };
+    try { await comGateway([ok('{"a":"b"}')], () => manager.isolatedChat({ prompt: 'x', system: 'sys', ctx: CTX, ...extra })); } finally { globalThis.setTimeout = original; }
+    return Math.max(...esperas);
+  };
+  assert.equal(await prazo({ tokensPorProvedor: true, deadlineAt: Date.now() + 120_000 }), 25_000, 'a conversa: o prazo de sempre');
+  assert.equal(await prazo({ tokensPorProvedor: { minimo: 3000 }, deadlineAt: Date.now() + 120_000 }), 45_000);
+  const curto = await prazo({ tokensPorProvedor: { minimo: 3000 }, deadlineAt: Date.now() + 20_000 });
+  assert.ok(curto > 15_000 && curto <= 20_000, `nunca passa do prazo da tarefa (${curto})`);
+  const porHost = (url) => (/groq/.test(url) ? fora(413) : ok('{"a":"do outro"}'));
+  await comGateway([porHost, porHost, porHost, porHost], async (pedidos) => {
+    assert.equal(await manager.isolatedChat({ prompt: 'x', system: 'sys', ctx: CTX, tokensPorProvedor: { minimo: 3000 } }), '{"a":"do outro"}');
+    assert.match(pedidos[0].host, /groq/); assert.match(pedidos.at(-1).host, /googleapis/);
+  }, { GEMINI_API_KEY: 'AIzaChaveFalsaSoParaTeste1234567890' });
+});
 await test('chamada de ferramenta em JSON cortada: segue como antes (sem continuação e sem aviso no meio do JSON)', async () => {
   await comGateway([ok('{"tool":"search_web","args":{"query":"pre', 'length')], async (pedidos) => {
     assert.equal(await manager.chat({ prompt: 'x', system: 'sys', ctx: CTX }), '{"tool":"search_web","args":{"query":"pre'); assert.equal(pedidos.length, 1);

@@ -10,7 +10,7 @@ import {
 } from './searchIntent.js';
 import { webSearchGate, scrubLogText } from './llmSafety.js';
 import {
-  tetoGlobal, limitePorProvedor, limiteOpenAiCompativel, limitesDoCanal, aiMaxTokens, limitePorProvedorNoApp, limiteAppOpenAiCompativel,
+  tetoGlobal, limitePorProvedor, limiteOpenAiCompativel, limitesDoCanal, saidaMinima, aiMaxTokens, limitePorProvedorNoApp, limiteAppOpenAiCompativel,
 } from './limitesTokens.js';
 // Perfis de IA (etapa 9): a rota por perfil (UMA chamada ao OmniRoute com o modelo do perfil). Só entra em ação quando quem chama passa `perfil`.
 import { tentarPerfil } from './rotaPerfil.js';
@@ -185,19 +185,20 @@ async function tentarRotaLocalPrivada({ backend, sensitive, ctx, localPrivada, p
   return null;
 }
 
-/** O pedido de limite por provedor (o cérebro) que segue ao backend: `true` ou `{ canal }` (os ajustes do painel, conferidos). Sem pedido: nada. */
+/** O pedido de limite por provedor (o cérebro) que segue ao backend: `true` ou `{ canal, minimo }` (os ajustes do painel, conferidos, e a resposta mínima da tarefa). Sem pedido: nada. */
 function pedidoDeLimite(tokensPorProvedor) {
   if (tokensPorProvedor === true) return { tokensPorProvedor: true };
   if (tokensPorProvedor && typeof tokensPorProvedor === 'object' && !Array.isArray(tokensPorProvedor)) {
-    return { tokensPorProvedor: { canal: limitesDoCanal(tokensPorProvedor.canal) } };
+    const minimo = saidaMinima(tokensPorProvedor.minimo ?? null);
+    return { tokensPorProvedor: { canal: limitesDoCanal(tokensPorProvedor.canal), ...(minimo !== null ? { minimo } : {}) } };
   }
   return {};
 }
 /** O backend recebeu o pedido de limite por provedor (o cérebro)? E os ajustes do painel do Discord, se vieram. */
 function lerPedidoDeLimite(tokensPorProvedor) {
-  if (tokensPorProvedor === true) return { porProvedor: true, canal: null };
-  if (tokensPorProvedor && typeof tokensPorProvedor === 'object') return { porProvedor: true, canal: tokensPorProvedor.canal ?? null };
-  return { porProvedor: false, canal: null };
+  if (tokensPorProvedor === true) return { porProvedor: true, canal: null, minimo: null };
+  if (tokensPorProvedor && typeof tokensPorProvedor === 'object') return { porProvedor: true, canal: tokensPorProvedor.canal ?? null, minimo: tokensPorProvedor.minimo ?? null };
+  return { porProvedor: false, canal: null, minimo: null };
 }
 
 /** O backend ativo, se ele pode receber este contexto (AI_PRIVATE_LOCAL_ONLY: memória pessoal só vai a backend local). Lança se não. */
@@ -645,7 +646,7 @@ function registerOpenAiCompatible() {
     name: 'openai-compatible',
     local: String(process.env.AI_BASE_LOCAL || 'false').toLowerCase() === 'true',
     async chat({ prompt, system, history, memoryBlock, tokensPorProvedor, deadlineAt, isolated, continuar = isolated !== true }) {
-      const { porProvedor } = lerPedidoDeLimite(tokensPorProvedor);
+      const { porProvedor, minimo } = lerPedidoDeLimite(tokensPorProvedor);
       const persona = system || process.env.AI_SYSTEM_PROMPT ||
         'Você é a Yui, prestativa, direta e simpática. Não se apresente como assistente, IA ou bot. Responda em português do Brasil.';
       const messages = [
@@ -662,7 +663,7 @@ function registerOpenAiCompatible() {
           messages: mensagens,
           // O cérebro (tokensPorProvedor) usa o limite deste backend com o teto global; o app, o AI_MAX_TOKENS abaixo do teto global
           // (core/ai/limitesTokens.js: os limites unificados; com os padrões, os mesmos 1500 de sempre).
-          max_tokens: porProvedor ? limiteOpenAiCompativel(process.env) : limiteAppOpenAiCompativel(process.env),
+          max_tokens: porProvedor ? limiteOpenAiCompativel(process.env, minimo) : limiteAppOpenAiCompativel(process.env),
         },
         { headers, timeout }
       )).data?.choices?.[0];
@@ -682,6 +683,9 @@ function registerOpenAiCompatible() {
   });
 }
 
+/** Quanto UMA tentativa pode levar quando a chamada pede uma resposta grande (o JSON do semanal). */
+const RESPOSTA_GRANDE_MS = 45_000;
+
 /**
  * Backend "gateway": o Yui Gateway em processo (failover entre Groq, Gemini, HF...).
  * Conversas com contexto pessoal nunca vão a provedores anônimos.
@@ -695,7 +699,7 @@ function registerGateway() {
       // O cérebro (tokensPorProvedor, etapa 6): cada provedor recebe o limite DELE (a configuração do canal do Discord, com o ajuste do
       // painel; a capacidade; o teto global). O app (sem o pedido): o AI_MAX_TOKENS, cortado pela capacidade de cada provedor e pelo teto
       // global (os limites unificados). Nos dois casos o roteador troca o max_tokens pelo limite de cada alvo (maxTokensFor).
-      const { porProvedor, canal } = lerPedidoDeLimite(tokensPorProvedor);
+      const { porProvedor, canal, minimo } = lerPedidoDeLimite(tokensPorProvedor);
       const persona = system || process.env.AI_SYSTEM_PROMPT ||
         'Você é a Yui, prestativa, direta e simpática. Não se apresente como assistente, IA ou bot. Responda em português do Brasil.';
       const messages = [
@@ -707,8 +711,9 @@ function registerGateway() {
         model: process.env.AI_MODEL || 'auto',
         messages: mensagens,
         max_tokens: porProvedor ? tetoGlobal(process.env) : Math.min(aiMaxTokens(process.env), tetoGlobal(process.env)),
-      }, { sensitive: sensitive === true || ctx?.memoryScope === 'personal', maxTokensFor: porProvedor ? limitePorProvedor(process.env, { canal }) : limitePorProvedorNoApp(process.env), ...extra });
-      const result = await pedir(messages);
+      }, { sensitive: sensitive === true || ctx?.memoryScope === 'personal', maxTokensFor: porProvedor ? limitePorProvedor(process.env, { canal, minimo }) : limitePorProvedorNoApp(process.env), ...extra });
+      // Uma resposta grande (`minimo`) demora mais para ser escrita: sem isto, um provedor lento seria cortado aos 25 s e descansaria como se tivesse caído.
+      const result = await pedir(messages, minimo === null ? {} : { attemptTimeoutMs: RESPOSTA_GRANDE_MS, ...(deadlineAt ? { deadlineMs: deadlineAt - Date.now() } : {}) });
       if (meta && typeof meta === 'object') {
         const via = result?.x_gateway;
         meta.provider = via?.provider ?? null;

@@ -6,7 +6,7 @@
 import { generateResponse, channelFactsForCerebro } from '../handlers/llmHandler.js';
 import { isChatRemote, pedirTarefa } from './turnoCerebro.js';
 import { fatosDoComentario } from './comentarioCerebro.js';
-import { promptDaTarefa, dadosDaTarefa } from '../core/ai/promptTarefas.js';
+import { TAREFAS, promptDaTarefa, dadosDaTarefa } from '../core/ai/promptTarefas.js';
 import { logger } from '../utils/logger.js';
 
 const SEM_FERRAMENTAS = Object.freeze({ allowSearch: false, disableTools: true });
@@ -22,7 +22,7 @@ const OPCOES = Object.freeze({
  * @returns {Promise<string>} o texto da IA ('' quando não houver)
  */
 export async function tarefaDaYui(tipo, dados, { interaction = null, channelId = interaction?.channelId ?? null, guildId = null } = {}) {
-  if (!isChatRemote()) return generateResponse(promptDaTarefa(tipo, dados), channelId, { ...(OPCOES[tipo] ?? SEM_FERRAMENTAS), ...(guildId ? { guildId } : {}) });
+  if (!isChatRemote()) return generateResponse(promptDaTarefa(tipo, dados), channelId, { ...(OPCOES[tipo] ?? SEM_FERRAMENTAS), ...(TAREFAS[tipo]?.saida ? { saidaMinima: TAREFAS[tipo].saida } : {}), ...(guildId ? { guildId } : {}) });
   let enxutos;
   try { enxutos = dadosDaTarefa(tipo, dados); } catch (err) {
     logger.warn(`[Tarefa] ${tipo}: dados que não servem (${err?.message ?? 'erro'}); sai sem a IA.`);
