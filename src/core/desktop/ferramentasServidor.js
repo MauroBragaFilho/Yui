@@ -84,6 +84,8 @@ export function trilhaCompleta(novos = []) {
 export const MAX_CHAMADAS_DO_SERVIDOR_POR_VOLTA = 8;
 export const PRAZO_DA_FERRAMENTA_MS = 30_000;
 export const TTL_DO_CACHE_MS = 30 * 60_000;
+/** A segunda cutucada (com outro modelo) só começa se ainda sobrar este tempo antes do prazo do chat. */
+export const TEMPO_DA_SEGUNDA_CUTUCADA_MS = 20_000;
 /** A 2ª tentativa depois de um pedido de ferramenta com JSON inválido leva este aviso (sem ele o modelo repetia o mesmo arquivo grande cortado). */
 export const AVISO_DE_ACAO_ANUNCIADA = '[Aviso do sistema da Yui] Você escreveu que vai fazer algo, mas não chamou nenhuma ferramenta, e no app uma resposta só com texto ENCERRA a sua vez. Faça agora o passo que você anunciou, chamando a ferramenta necessária. Só responda só com texto quando tiver terminado tudo o que o dono pediu (com o resumo) ou se precisar perguntar algo a ele.';
 export const AVISO_DE_FERRAMENTA_INVALIDA = '[Aviso do sistema da Yui] O seu último pedido de ferramenta veio com os argumentos cortados ou com JSON inválido (o mais comum: um arquivo grande demais para uma resposta só). Refaça em partes menores: crie o arquivo com o Write só com o começo e acrescente o resto com o Edit no modo simples, uma ferramenta por vez.';
@@ -540,7 +542,7 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {() => number} [p.agora]  (testes) o relógio do prazo
  * @param {object|null} [p.parcial]  (rota do Desktop) recebe o andamento (execucoes, novos, ocultos, voltas, usage, diagnostico) para a rota guardar a trilha se a IA
  *   falhar no meio; a rota marca `encerrado` quando já respondeu, e o laço não roda mais nenhuma yui_* em segundo plano
- * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null, cutucada?: boolean, cutucadaFuncionou?: boolean } }>}
+ * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null, cutucada?: boolean, cutucadaFuncionou?: boolean, segundaCutucada?: boolean, cutucadaCom?: string } }>}
  *   `usageReal`: o uso da última chamada que trouxe uso (o tamanho da conversa), não a soma das voltas.
  */
 export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR, reservaFinalMs = null, agora = () => Date.now(), parcial = null }) {
@@ -568,7 +570,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
   const todas = [...toolsApp, ...toolsServidor];
   const atuais = () => ajustar([...mensagens, ...novos]);
   let voltas = 0;
-  let cutucou = false; // UMA cutucada por pedido: resposta só com texto que anuncia uma ação sem fazê-la
+  let cutucou = false; // UMA cutucada por pedido (com até duas chamadas, a 2ª em outro modelo): resposta só com texto que anuncia uma ação sem fazê-la
   let inicioDaRodada = null;
   let ultimaRodadaMs = 0;
   for (;;) {
@@ -610,15 +612,30 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
       n = normalizar(r?.message, aceitas);
       if (n.tipo !== 'invalido' && n.tipo !== 'nenhuma') diagnostico.recuperouCom = (typeof r?.modelo === 'string' && r.modelo) || 'desconhecido';
     }
-    // Resposta só com texto que ANUNCIA o próximo passo ("agora vou atualizar X"): no app isso encerra a vez. UMA nova chamada, mesmo modelo, com o aviso; nunca em laço.
+    // Resposta só com texto que ANUNCIA o próximo passo ("agora vou atualizar X"): no app isso encerra a vez. UMA nova chamada, mesmo modelo, com o aviso; se ele anunciar de
+    // novo (ou vier vazio), UMA última com OUTRO modelo da lista (16/12: com o Nemotron, só 1 de 4 cutucadas no mesmo modelo funcionou e a tarefa parava). Nunca em laço.
     // Na rodada do limite (voltas ou tempo) NÃO: o aviso pediu justamente o próximo passo em texto, e a cutucada mandaria o modelo agir (com as ferramentas do app).
     if (n.tipo === 'texto' && !cutucou && !limite && toolsApp.length && anunciaAcaoSemFazer(n.texto)) {
       cutucou = true;
       diagnostico.cutucada = true;
       const anunciado = n.texto;
-      r = await chamar([...atuaisDaRodada(), { role: 'assistant', content: anunciado }, { role: 'user', content: AVISO_DE_ACAO_ANUNCIADA }], ferramentas);
+      const modeloQueAnunciou = typeof r?.modelo === 'string' && r.modelo ? r.modelo : null;
+      const comAviso = () => [...atuaisDaRodada(), { role: 'assistant', content: anunciado }, { role: 'user', content: AVISO_DE_ACAO_ANUNCIADA }];
+      r = await chamar(comAviso(), ferramentas);
       anotarUso(r?.usage);
-      const n2 = normalizar(r?.message, aceitas);
+      let n2 = normalizar(r?.message, aceitas);
+      const semAcao = n2.tipo !== 'tool_calls' && (n2.tipo !== 'texto' || !n2.texto || anunciaAcaoSemFazer(n2.texto));
+      const temTempo = !Number.isFinite(deadlineAt) || deadlineAt - agora() > TEMPO_DA_SEGUNDA_CUTUCADA_MS;
+      if (semAcao && modeloQueAnunciou && temTempo) {
+        diagnostico.segundaCutucada = true;
+        try {
+          const r3 = await chamar(comAviso(), ferramentas, { evitar: modeloQueAnunciou });
+          anotarUso(r3?.usage);
+          const n3 = normalizar(r3?.message, aceitas);
+          if (n3.tipo === 'tool_calls') diagnostico.cutucadaCom = (typeof r3?.modelo === 'string' && r3.modelo) || 'desconhecido';
+          if (n3.tipo === 'tool_calls' || (n3.tipo === 'texto' && n3.texto)) n2 = n3;
+        } catch { /* o outro modelo falhou: fica o texto que já existe, em vez de derrubar o turno */ }
+      }
       if (n2.tipo === 'tool_calls') {
         diagnostico.cutucadaFuncionou = true;
         n = { ...n2, texto: [anunciado, n2.texto].filter(Boolean).join('\n\n') };
@@ -626,7 +643,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
         diagnostico.cutucadaFuncionou = false;
         if (n2.tipo === 'texto' && n2.texto) n = n2;
       }
-      try { logger.info(`[Desktop] agente: cutucada por ação anunciada sem ferramenta (funcionou: ${diagnostico.cutucadaFuncionou})`); } catch { /* o log nunca muda o fluxo */ }
+      try { logger.info(`[Desktop] agente: cutucada por ação anunciada sem ferramenta (funcionou: ${diagnostico.cutucadaFuncionou}${diagnostico.cutucadaCom ? ` com ${diagnostico.cutucadaCom}` : ''}${diagnostico.segundaCutucada ? ', na 2ª tentativa' : ''})`); } catch { /* o log nunca muda o fluxo */ }
     }
     if (n.tipo !== 'tool_calls') return { norm: n, usageReal: ultimo, execucoes, novos, voltas, ocultos: somarOcultos(ocultos), diagnostico };
     const doServidor = n.calls.filter((c) => !nomesApp.has(c.function.name));

@@ -696,7 +696,7 @@ await test('cutucada na rota: texto anunciado vira ferramenta na 2ª chamada e a
   k = 0; fs.rmSync(process.env.YUI_AUDIT_FILE, { force: true });
   usar({ fio: criarFioDoDesktop(), modeloAgente: async () => { k += 1; return { message: { role: 'assistant', content: 'Vou criar o arquivo.' }, usage: null, modelo: 'm1' }; } });
   r = await chat({ model: 'yui', messages: [U('pode fazer a Fase 1')], tools: FERR });
-  assert.equal(k, 2);
+  assert.equal(k, 3, 'a 2ª cutucada, com outro modelo');
   linha = linhasDaAuditoria().filter((l) => l.event === 'desktop.chat').at(-1);
   assert.equal(linha.cutucada, true); assert.equal(linha.cutucadaFuncionou, false);
   assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes('SEGREDO-TEXTO'));

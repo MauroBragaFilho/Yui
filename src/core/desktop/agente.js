@@ -108,6 +108,53 @@ export function lerEscolhaDeFerramenta(toolChoice, nomes) {
   return 'auto';
 }
 
+// ───────────────────────── os avisos automáticos do app ─────────────────────────
+
+/**
+ * O app põe avisos DELE no pedido como se fossem mensagens `user`: o contexto perto do fim (`context_budget`, só naquele pedido) e as retomadas automáticas de uma
+ * resposta vazia ou só com o anúncio do próximo passo (`no_output_recovery`, `progress_only_recovery`). Nenhum é fala do dono.
+ */
+const AVISO_DO_APP_RE = /^<(context_budget|no_output_recovery|progress_only_recovery)>[\s\S]*<\/\1>$/;
+const MAX_AVISO_DO_APP_CHARS = 4000;
+/** No lugar do texto do app ("Start closing out..."), que pode levar o modelo a encerrar a tarefa no meio: a conversa é resumida sozinha e o trabalho segue. */
+export const AVISO_DE_CONTEXTO_CHEIO = '[Aviso do sistema da Yui] O espaço desta conversa está perto do fim e ela vai ser resumida sozinha em seguida. Não pare por causa disso: siga com o próximo passo do pedido, com leituras pequenas e diretas.';
+
+/** O tipo do aviso do app numa mensagem, ou null. */
+function tipoDoAvisoDoApp(m) {
+  if (!m || typeof m !== 'object' || m.role !== 'user') return null;
+  const t = textoDoConteudo(m.content).trim();
+  return t.length <= MAX_AVISO_DO_APP_CHARS ? AVISO_DO_APP_RE.exec(t)?.[1] ?? null : null;
+}
+
+/**
+ * Tira os avisos do app do meio das mensagens: sem isso o aviso virava a "última fala do dono", e os resultados das ferramentas do turno (tudo que o modelo já tinha lido)
+ * sumiam daquele pedido (16/12/2026). Devolve as mensagens limpas e, só quando o pedido TERMINA em aviso, o que vai ao modelo depois de tudo (`avisos`).
+ * Na retomada automática, o texto do modelo que veio antes do aviso sai da cauda e entra em `avisos`; `reenvio` diz que não é mensagem nova do dono.
+ * Sem aviso nenhum, ou sem uma mensagem de verdade do usuário, devolve as mensagens como vieram.
+ * @returns {{ messages: object[], avisos: Array<{ role: 'user'|'assistant', content: string }>, reenvio: boolean }}
+ */
+export function separarAvisosDoApp(messages) {
+  const igual = { messages, avisos: [], reenvio: false };
+  if (!Array.isArray(messages) || !messages.some(tipoDoAvisoDoApp)) return igual;
+  const ficam = [];
+  let avisos = [];
+  let reenvio = false;
+  for (const m of messages) {
+    const tipo = tipoDoAvisoDoApp(m);
+    if (!tipo) { ficam.push(m); avisos = []; reenvio = false; continue; }
+    if (tipo === 'context_budget') { avisos.push({ role: 'user', content: AVISO_DE_CONTEXTO_CHEIO }); continue; }
+    const anterior = ficam[ficam.length - 1];
+    if (anterior?.role === 'assistant' && !(Array.isArray(anterior.tool_calls) && anterior.tool_calls.length)) {
+      ficam.pop();
+      const texto = textoDoConteudo(anterior.content).trim();
+      if (texto) avisos.push({ role: 'assistant', content: texto });
+    }
+    avisos.push({ role: 'user', content: textoDoConteudo(m.content).trim() });
+    reenvio = true;
+  }
+  return ficam.some((m) => m && typeof m === 'object' && m.role === 'user') ? { messages: ficam, avisos, reenvio } : igual;
+}
+
 // ───────────────────────── a cauda do turno ─────────────────────────
 
 /**
