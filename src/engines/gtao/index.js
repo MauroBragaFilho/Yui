@@ -5,7 +5,7 @@ import { fetchTimeTrials } from './systems/timeTrials.js';
 import { fetchWeeklyEvent } from './systems/weeklyEvents.js';
 import { weeklyService } from './systems/weekly/service.js';
 import { fetchGtabaseWeekly } from './systems/weekly/gtabase.js';
-import { generateWeeklyAnalysis } from './weeklyAnalysis.js';
+import { generateWeeklyAnalysis, manterAnaliseGuardada } from './weeklyAnalysis.js';
 import { gtaoRepository } from '../../database/repositories/gtaoRepo.js';
 import { logger } from '../../utils/logger.js';
 import { getCurrentWeekKey } from '../../utils/weekKey.js';
@@ -88,11 +88,13 @@ export const gtaoEngine = {
     }
 
     logger.info('[GTAOEngine] Gerando análise semanal via IA (destaques, gratuitos, descontos, farm, avaliação)...');
-    const analysis = await generateWeeklyAnalysis(weeklyData, dailyData);
+    const gerada = await generateWeeklyAnalysis(weeklyData, dailyData);
+    const guardado = gtaoRepository.getLatestWeekly();
+    const analysis = manterAnaliseGuardada(gerada, weeklyData, guardado?.event_week === weekKey ? guardado.data : null);
 
     if (analysis) {
       weeklyData.analysis = analysis;
-      logger.info('[GTAOEngine] Análise semanal da IA gerada e anexada com sucesso.');
+      logger.info(gerada ? '[GTAOEngine] Análise semanal da IA gerada e anexada com sucesso.' : '[GTAOEngine] Análise semanal da IA falhou agora — mantida a que já estava guardada desta publicação.');
     } else {
       logger.warn('[GTAOEngine] Análise semanal da IA falhou — salvando apenas os dados brutos da fonte.');
     }

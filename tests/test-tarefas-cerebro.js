@@ -306,6 +306,43 @@ try {
       assert.equal((await rodar('{ "titulo": "cort', '{ "destaques": "cort')).analise, null, 'nada inteiro nas duas: sem análise, como antes');
       assert.equal((await rodar(ANALISE)).pedidos.length, 1, 'inteira: uma chamada só');
     });
+    await test('coletar de novo a mesma publicação: a IA que falha ou vem pela metade não apaga a análise guardada; outra publicação não herda nada', async () => {
+      const { gtaoEngine } = await imp('src/engines/gtao/index.js');
+      const { gtaoRepository } = await imp('src/database/repositories/gtaoRepo.js');
+      const { gtabaseDeps } = await imp('src/engines/gtao/systems/weekly/gtabase.js');
+      const { getCurrentWeekKey } = await imp('src/utils/weekKey.js');
+      const { manterAnaliseGuardada } = await imp('src/engines/gtao/weeklyAnalysis.js');
+      const { initDatabase } = await imp('src/database/db.js');
+      const esquemas = await imp('src/database/schemas.js');
+      await initDatabase('gta-diario', esquemas.GTA_DAILY_SCHEMA);
+      await initDatabase('gta-semanal', esquemas.GTA_WEEKLY_SCHEMA);
+      gtaoRepository.saveDaily(new Date().toISOString().split('T')[0], DIA);
+      const pagina = '<h2 class="section-title"><span class="heading_text">Weekly Update</span></h2><ul><li class="field-entry gta5-bonuses"><ul><li class="gta-bonuses"><div class="item-info"><h3>Stunt Races</h3></div>'
+        + '<span class="bonus-multiplier rp">2x</span><span class="bonus-multiplier cash">2x</span></li></ul></li></ul>';
+      const original = gtabaseDeps.get;
+      const responder = ai.isolatedChat;
+      let respostas = [];
+      gtabaseDeps.get = async () => ({ data: pagina });
+      ai.isolatedChat = async () => { const r = respostas.shift(); if (r === undefined) throw new Error('IA fora'); return r; };
+      const guardada = () => gtaoRepository.getLatestWeekly().data;
+      try {
+        respostas = [ANALISE];
+        const primeira = await gtaoEngine.collectWeekly({ source: 'gtabase' });
+        assert.equal(primeira.source, 'gtabase');
+        assert.deepEqual(guardada().analysis, JSON.parse(ANALISE));
+        respostas = [];
+        assert.deepEqual((await gtaoEngine.collectWeekly({ source: 'gtabase' })).analysis, JSON.parse(ANALISE), 'IA fora: fica a guardada');
+        assert.deepEqual(guardada().analysis, JSON.parse(ANALISE));
+        respostas = ['{ "titulo": "Título novo", "destaques": "cort', 'sem json'];
+        await gtaoEngine.collectWeekly({ source: 'gtabase' });
+        assert.deepEqual(guardada().analysis, { ...JSON.parse(ANALISE), titulo: 'Título novo' }, 'a parte nova vale; o resto continua');
+        const outra = { ...guardada(), id: 'gtabase-2020-01-01' };
+        gtaoRepository.saveWeekly(getCurrentWeekKey(), outra);
+        respostas = [];
+        assert.equal((await gtaoEngine.collectWeekly({ source: 'gtabase' })).analysis, undefined, 'publicação diferente: nada herdado');
+        assert.equal(manterAnaliseGuardada(null, { source: 'reddit' }, { source: 'reddit', analysis: JSON.parse(ANALISE) }), null, 'sem id nem link não dá para saber se é a mesma');
+      } finally { gtabaseDeps.get = original; ai.isolatedChat = responder; }
+    });
     await test('o /sauce: a dúvida e o comentário vêm do cérebro', async () => {
       axiosGet = cena(0.5);
       const duvida = interacaoDoSauce();

@@ -122,6 +122,16 @@ export async function generateWeeklyAnalysis(weeklyData, dailyData, channelId = 
 }
 
 /**
+ * A mesma publicação coletada de novo (o /gta-semanal refaz a análise): a parte que a IA não escreveu desta vez vem da análise já guardada,
+ * para uma falha da IA nunca apagar uma análise boa. Outra publicação (fonte, id ou link diferente): vale só a nova.
+ */
+export function manterAnaliseGuardada(analise, atual, guardado) {
+  const id = (w) => w?.id ?? w?.url ?? null;
+  if (!guardado?.analysis || !id(atual) || guardado.source !== atual.source || id(guardado) !== id(atual)) return analise;
+  return normalizeAnalysis(Object.fromEntries(PARTES_DA_ANALISE.map((chave) => [chave, analise?.[chave] ?? guardado.analysis[chave]])));
+}
+
+/**
  * Extrai as armas com desconto ativo na Van de Armas do dia (dados
  * determinísticos do GTAO Engine, não vêm da Yui).
  */
