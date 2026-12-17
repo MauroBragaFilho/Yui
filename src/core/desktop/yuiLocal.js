@@ -192,9 +192,9 @@ export function chamadasNoTexto(texto, nomes) {
 // ── "lembrete criado" sem criar nada ──
 // Prova de 17/12/2026: pedido para lembrar de regar as plantas, o modelo do Orion respondeu "lembrete criado" sem chamar a ferramenta. Modelo pequeno faz isso mesmo com a
 // regra no prompt; então o servidor confere: disse que FEZ, sem nenhuma ferramenta neste turno = uma nova chamada com o aviso; se insistir, a frase honesta no lugar.
-const COISA = '(?:lembretes?|eventos?|compromissos?|tarefas?|arquivos?|listas?|notas?|pesquisa|agenda)';
-const FEITO = '(?:criad|salv|agendad|marcad|anotad|adicionad|atualizad|registrad|apagad|removid|editad|corrigid|alterad|concluid|cancelad|adiad|feit)[oa]s?';
-const AFIRMA_RE = new RegExp(`\\b(?:criei|anotei|agendei|marquei|salvei|registrei|adicionei|editei|alterei|apaguei|removi|corrigi|atualizei|cancelei|adiei|pesquisei|executei|rodei)\\b|\\b${COISA}\\b[^.!?\\n]{0,40}\\b${FEITO}\\b|\\b${FEITO}\\b[^.!?\\n]{0,15}\\b${COISA}\\b|\\b(?:ja esta|esta|ficou|ta) (?:anotad|agendad|marcad|salv|registrad)[oa]\\b`);
+const COISA = '(?:lembretes?|eventos?|compromissos?|tarefas?|arquivos?|listas?|notas?|pesquisa|agenda|memoria)';
+const FEITO = '(?:criad|salv|guardad|gravad|agendad|marcad|anotad|adicionad|atualizad|registrad|apagad|removid|editad|corrigid|alterad|concluid|cancelad|adiad|feit)[oa]s?';
+const AFIRMA_RE = new RegExp(`\\b(?:criei|anotei|guardei|gravei|agendei|marquei|salvei|registrei|adicionei|editei|alterei|apaguei|removi|corrigi|atualizei|cancelei|adiei|pesquisei|executei|rodei)\\b|\\b${COISA}\\b[^.!?\\n]{0,40}\\b${FEITO}\\b|\\b${FEITO}\\b[^.!?\\n]{0,15}\\b${COISA}\\b|\\b(?:ja esta|esta|ficou|ta) (?:anotad|agendad|marcad|salv|registrad)[oa]\\b`);
 const NEGA_RE = /\b(?:nao|nunca|nada|ainda nao|sem)\b[^.!?\n]{0,30}$/;
 /** O texto afirma que uma ação foi feita? (perguntas e negações não contam) */
 export function afirmaQueFez(texto) {

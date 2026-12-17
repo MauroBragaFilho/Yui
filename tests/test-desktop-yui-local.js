@@ -243,7 +243,10 @@ await test('"lembrete criado" sem criar: uma nova chamada com o aviso; se insist
   assert.equal((await chat(P)).fala, L.TEXTO_NAO_FIZ); assert.equal(lm.chats.length, 2);
   zerar({ responder: () => texto('No fim, o arquivo foi salvo pelo herói.') }); usar();
   assert.match((await chat(pedido({ messages: [U('conta uma história')] }))).fala, /herói/); assert.equal(lm.chats.length, 1);
-  for (const t of ['Pronto, anotei!', 'Criei o evento.', 'Já está agendado.', 'Lembrete adiado para as 10h']) assert.ok(L.afirmaQueFez(t), t);
+  // "anota que ..." é gravado pelo código no fim do turno: "anotei" é verdade e não ganha o aviso
+  zerar({ responder: () => texto('Anotei!') }); const guardadas = []; usar({ capturar: (_ctx, t) => { guardadas.push(t); } });
+  assert.equal((await chat(pedido({ messages: [U('anota que eu gosto de café')] }))).fala, 'Anotei!'); assert.equal(lm.chats.length, 1); assert.deepEqual(guardadas, ['anota que eu gosto de café']);
+  for (const t of ['Guardei na memória.', 'Tarefa concluída!', 'Evento marcado na agenda.', 'Pronto, anotei!', 'Criei o evento.', 'Já está agendado.', 'Lembrete adiado para as 10h']) assert.ok(L.afirmaQueFez(t), t);
   for (const t of ['Quer que eu crie um lembrete?', 'Não criei nada.', 'Ainda não há lembretes criados.', 'Vou criar o lembrete.', 'O projeto é horta.']) assert.ok(!L.afirmaQueFez(t), t);
   for (const t of ['me avisa às 10h', 'sim', 'pode criar', 'apaga isso']) assert.ok(L.pedeAcao(t), t);
   for (const t of ['quem é você?', 'conta uma história', 'como foi seu dia?']) assert.ok(!L.pedeAcao(t), t);
@@ -267,6 +270,13 @@ await test('imagem: frase clara, sem descrever na nuvem, sem gravar e sem chamar
     assert.equal(r.status, 200, r.texto); assert.match(r.fala, /não vejo imagens/); assert.equal(r.json.model, 'yui-local-32k');
   }
   assert.equal(vista, 0); assert.equal(lm.pedidos.length, 0); assert.equal(nuvem.usada, 0); assert.equal(conversas.obter('conversa-local-1'), null);
+});
+
+await test('o interpretador (que fala com a nuvem) não vê a mensagem da Yui local; no "yui" comum segue igual', async () => {
+  zerar(); const vistos = []; const observador = { iniciar: (x) => { vistos.push(x); return null; } };
+  usar({ observador, modeloAgente: async () => ({ message: { role: 'assistant', content: 'ok' }, usage: null }) });
+  await chat(pedido()); assert.equal(vistos.length, 0);
+  await chat(pedido({ model: 'yui', prompt_cache_key: 'outra-conversa' })); assert.equal(vistos.length, 1);
 });
 
 await test('continuação do turno repete o mesmo bloco de contexto (o PC não relê tudo), mesmo com a memória mudando no meio', async () => {

@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as aiPadrao from '../ai/manager.js';
 import * as memoriaPadrao from '../memory/store.js';
-import { buildMemoryBlock, captureFromUserText, isMemoryEnabled } from '../discordAdapter.js';
+import { buildMemoryBlock, captureFromUserText, pedeParaGuardar, isMemoryEnabled } from '../discordAdapter.js';
 import { rotearAprendizado } from '../memory/aprendizado.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
 import { audit } from '../audit.js';
@@ -789,7 +789,8 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
   }
   // o interpretador observa só a mensagem NOVA do dono: nunca a continuação do agente, o subagente, a origem "programa" nem a retomada depois de compactar
-  if (!programa && !continuacao && !subagente && !retomada && fala) observacao.obs = observarFala(ctx, d, { fala, agente });
+  // (e nunca a Yui local: ele manda a mensagem a um modelo da nuvem)
+  if (!programa && !continuacao && !subagente && !retomada && !local && fala) observacao.obs = observarFala(ctx, d, { fala, agente });
   // ouvir e assistir junto: o que está tocando (cabeçalho X-Yui-Ouvindo, validado; sem ele ou inválido, nada muda) e o liga/desliga por conversa ("para de comentar o que eu ouço")
   const ouvindo = programa ? null : lerOuvindoDoCabecalho(req.headers);
   if (!programa && !continuacao && !subagente) {
@@ -987,7 +988,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const envDoModelo = subagente ? envDoSubagente(d.env) : d.env; // subagente: YUI_DESKTOP_SUBAGENTE_MODELO (ou a lista do agente)
   const liberarSemPrivado = subagente ? provedoresLiberadosDoSubagente(d.env) : []; // YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo: a NVIDIA pode atender o subagente (o "yui" nunca)
   const modelo = local
-    ? (a) => (d.yuiLocal ?? yuiLocalDoProcesso()).conversar({ env: d.env, tamanho: local, messages: a.messages, tools: a.tools, toolChoice: a.toolChoice, deadlineAt: a.deadlineAt, pedido, fala: falaDoUsuario })
+    ? (a) => (d.yuiLocal ?? yuiLocalDoProcesso()).conversar({ env: d.env, tamanho: local, messages: a.messages, tools: a.tools, toolChoice: a.toolChoice, deadlineAt: a.deadlineAt, pedido, fala: pedeParaGuardar(falaDoUsuario) ? '' : falaDoUsuario }) // "anota que ..." é gravado pelo código no fim do turno: ali "anotei" é verdade
     : d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
   const doModelo = subagente ? { modelo: MODELO_SUBAGENTE } : local ? { modelo: local.id } : {};
   let norm;
