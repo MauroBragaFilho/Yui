@@ -1305,5 +1305,165 @@ await test('segunda cutucada: o mesmo modelo anuncia de novo, e OUTRO modelo ass
   assert.equal(e.vistas.length, 2); assert.equal(re.norm.texto, 'Vou criar agora.');
 });
 
+// ── a janela própria do yui-programador (YUI_DESKTOP_SUBAGENTE_CONTEXTO, 16/12/2026) ──
+const ENV_400K = (extra = {}) => ({ ...process.env, YUI_DESKTOP_SUBAGENTE_CONTEXTO: '400000', YUI_DESKTOP_SUBAGENTE_NVIDIA: 'ativo', YUI_DESKTOP_SUBAGENTE_MODELO: 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b,omniroute/agnes/agnes-2.5-flash,omniroute/auto/best-chat', ...extra });
+const NEMOTRON = 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b';
+const AGNES = 'omniroute/agnes/agnes-2.5-flash';
+
+await test('contexto do yui-programador: a chave em tokens (vazia, inválida ou pequena = desligada), o tamanho por modelo e o tempo pelo tamanho', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const c = (v) => A.contextoDoSubagente({ YUI_DESKTOP_SUBAGENTE_CONTEXTO: v });
+  for (const v of [undefined, '', '0', 'off', '400k', '-1', '63999', '4e5']) assert.equal(c(v), null, String(v));
+  assert.equal(c(' 400000 '), 400_000); assert.equal(c('64000'), 64_000); assert.equal(c('5000000'), A.CONTEXTO_DO_SUBAGENTE_MAX);
+  assert.equal(A.charsDoModelo(NEMOTRON, 400_000), 1_600_000);
+  assert.equal(A.charsDoModelo(AGNES, 400_000), 740_000);
+  for (const m of ['omniroute/auto/best-chat', 'groq/openai/gpt-oss-120b', 'omniroute/nemotron-3.5-super', '', null]) assert.equal(A.charsDoModelo(m, 400_000), 300_000, String(m));
+  assert.equal(A.charsDoModelo(AGNES, 64_000), 256_000, 'nunca mais que a janela pedida');
+  assert.equal(A.tentativaParaOTamanho(1000), 30_000); assert.equal(A.tentativaParaOTamanho(300_000), 30_000); assert.equal(A.tentativaParaOTamanho(1_600_000), 116_667); assert.equal(A.tentativaParaOTamanho(9e9), 120_000);
+  // o prazo maior nunca come a reserva do último modelo
+  assert.deepEqual(A.prazosDaTentativa(165_000, { ultimo: false, agora: 0, tentativaMs: 116_667 }), { attemptTimeoutMs: 116_667, deadlineMs: 116_667 });
+  assert.deepEqual(A.prazosDaTentativa(110_000, { ultimo: false, agora: 0, tentativaMs: 116_667 }), { attemptTimeoutMs: 83_000, deadlineMs: 83_000 });
+});
+
+await test('historicoComFerramentas: mantém chamadas e resultados de antes; par incompleto ganha aviso, torto e órfão saem, segredo é oculto e o resultado tem teto', async () => {
+  const { historicoComFerramentas, MAX_RESULTADO_BYTES, MARCADOR_CORTADO } = await import('../src/core/desktop/agente.js');
+  const SEGREDO = `ghp_${'d'.repeat(36)}`;
+  const h = historicoComFerramentas([
+    { role: 'system', content: 'do app' }, U('leia'),
+    { role: 'assistant', content: 'Vou ler.', tool_calls: [chamada('Read', { path: 'a.js' }, 'h1'), chamada('Read', { path: 'b.js' }, 'h2'), { id: '', function: { name: 'Read' } }] },
+    { role: 'tool', tool_call_id: 'h2', content: `token ${SEGREDO}` }, { role: 'tool', tool_call_id: 'nao-existe', content: 'órfão' },
+    texto('Li.'), { role: 'tool', tool_call_id: 'h1', content: 'atrasado' }, null, U(''), U('e agora?'),
+    comChamadas(chamada('Read', { path: 'g.js' }, 'h3')), { role: 'tool', tool_call_id: 'h3', content: 'g'.repeat(200_000) },
+    U('a fala de agora'), comChamadas(chamada('Read', {}, 'h4')),
+  ]);
+  assert.deepEqual(h.map((m) => m.role), ['user', 'assistant', 'tool', 'tool', 'assistant', 'user', 'assistant', 'tool']);
+  assert.deepEqual(h[1].tool_calls.map((c) => c.id), ['h1', 'h2']);
+  assert.deepEqual([h[2].tool_call_id, h[2].content], ['h1', '[sem resultado guardado]']);
+  assert.equal(h[3].tool_call_id, 'h2'); assert.ok(!h[3].content.includes(SEGREDO) && h[3].content.includes('[segredo oculto: github]'));
+  assert.ok(Buffer.byteLength(h[7].content) <= MAX_RESULTADO_BYTES + MARCADOR_CORTADO.length);
+  assert.ok(!JSON.stringify(h).includes('a fala de agora') && !JSON.stringify(h).includes('do app'));
+  assert.deepEqual(historicoComFerramentas(undefined), []); assert.deepEqual(historicoComFerramentas([texto('só eu')]), []);
+});
+
+await test('caberNoModelo: corta do mais antigo, com a chamada e o resultado juntos; nunca o system, o pedido, o último lote nem os avisos do fim', async () => {
+  const { caberNoModelo, AVISO_DO_COMECO_CORTADO } = await import('../src/core/desktop/agente.js');
+  const lote = (id, n) => [comChamadas(chamada('Read', {}, id)), { role: 'tool', tool_call_id: id, content: id.repeat(n) }];
+  const sys = { role: 'system', content: 'SISTEMA' }; const pedido = U('PEDIDO'); const aviso = U('AVISO-DO-FIM');
+  const msgs = [sys, U('antiga'), ...lote('a', 10_000), texto('meio'), ...lote('b', 10_000), pedido, ...lote('c', 10_000), ...lote('d', 10_000), aviso];
+  assert.equal(caberNoModelo(msgs, 1e6, pedido), msgs, 'cabendo, a mesma lista');
+  const ids = (r) => r.filter((m) => m.role === 'tool').map((m) => m.tool_call_id).join('');
+  const r1 = caberNoModelo(msgs, 35_000, pedido);
+  assert.equal(ids(r1), 'bcd'); assert.equal(r1[0], sys); assert.equal(r1[1].content, AVISO_DO_COMECO_CORTADO); assert.equal(r1.filter((m) => m.content === AVISO_DO_COMECO_CORTADO).length, 1);
+  const r2 = caberNoModelo(msgs, 15_000, pedido);
+  assert.equal(ids(r2), 'd'); assert.ok(r2.includes(pedido)); assert.equal(r2.at(-1), aviso);
+  assert.equal(r2.find((m) => m.role === 'tool').content.length, 10_000, 'coube: o resultado fica inteiro');
+  const r3 = caberNoModelo(msgs, 5_000, pedido);
+  assert.equal(ids(r3), 'd'); assert.ok(r3.find((m) => m.role === 'tool').content.length < 8_300 && r3.includes(pedido));
+  for (const r of [r1, r2, r3]) for (const [i, m] of r.entries()) if (m.role === 'tool') assert.ok(r[i - 1].tool_calls?.some((c) => c.id === m.tool_call_id), 'nenhum resultado sem a chamada');
+  assert.equal(msgs.length, 13, 'não muda a lista recebida');
+});
+
+const CONVERSA_COM_LEITURA = [{ role: 'system', content: 'CONTEXTO-TECNICO-DO-APP' }, U('leia os arquivos'), ...LEU(1), ...LEU(2), texto('Li os dois.'), U('agora corrija')];
+
+await test('janela própria ligada: o que foi lido em mensagens ANTERIORES chega ao modelo; desligada, tudo como antes', async () => {
+  for (const [ligada, env] of [[true, ENV_400K()], [false, ENV_400K({ YUI_DESKTOP_SUBAGENTE_CONTEXTO: '' })]]) {
+    const m = modeloFalso(() => texto('Feito, corrigi o login.'));
+    const antes = linhasDaAuditoria().length;
+    usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, env, ...duplesProibidos() });
+    const r = await chat({ model: 'yui-programador', messages: CONVERSA_COM_LEITURA, tools: FERR });
+    assert.equal(r.status, 200, r.texto);
+    const c = m.chamadas[0];
+    assert.deepEqual(c.messages.map((x) => x.role).join(' '), ligada ? 'system user assistant tool assistant tool assistant user' : 'system user assistant user');
+    assert.equal(JSON.stringify(c.messages).includes('CONTEUDO-DO-ARQUIVO-1'), ligada);
+    assert.equal(typeof c.porModelo, ligada ? 'function' : 'undefined');
+    const linha = linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat').at(-1);
+    assert.equal(linha.contextoChars > 0, ligada);
+  }
+  // a "yui" nunca muda com a chave
+  const y = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: y, servidor: null, env: ENV_400K() });
+  await chat({ model: 'yui', messages: CONVERSA_COM_LEITURA, tools: FERR });
+  assert.equal(y.chamadas[0].porModelo, undefined); assert.ok(!JSON.stringify(y.chamadas[0].messages).includes('CONTEUDO-DO-ARQUIVO-1'));
+});
+
+await test('janela própria: cada modelo da lista recebe só o que cabe nele, sempre com o pedido e o último arquivo', async () => {
+  const grande = Array.from({ length: 24 }, (_, i) => [comChamadas(chamada('Read', { path: `g${i}.js` }, `g${i}`)), { role: 'tool', tool_call_id: `g${i}`, content: `ARQ-${i}-`.padEnd(60_000, 'x') }]).flat();
+  const m = modeloFalso(() => comChamadas(chamada('Read', { path: 'z.js' })));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, env: ENV_400K(), ...duplesProibidos() });
+  const r = await chat({ model: 'yui-programador', messages: [U('leia tudo'), ...grande, texto('Li.'), U('PEDIDO-DE-AGORA'), ...LEU(7)], tools: FERR });
+  assert.equal(r.status, 200, r.texto);
+  const c = m.chamadas[0];
+  const tam = (l) => l.reduce((n, x) => n + String(x.content ?? '').length, 0);
+  assert.ok(tam(c.messages) > 1_400_000, 'o pedido leva tudo');
+  const limites = [[NEMOTRON, 1_600_000, 25], [AGNES, 740_000, 13], ['omniroute/auto/best-chat', 300_000, 5]];
+  for (const [nome, max, lotes] of limites) {
+    const p = c.porModelo(nome, c.messages);
+    assert.ok(tam(p.messages) <= max, nome); assert.ok(p.messages.some((x) => x.content === 'PEDIDO-DE-AGORA'), nome);
+    assert.equal(p.messages.at(-1).content, 'CONTEUDO-DO-ARQUIVO-7'); assert.equal(p.messages.filter((x) => x.role === 'tool').length, lotes, nome);
+  }
+  assert.ok(c.porModelo(NEMOTRON, c.messages).tentativaMs > 100_000); assert.ok(c.porModelo('outro', c.messages).tentativaMs <= 30_000);
+});
+
+await test('janela própria: um turno com mais de 200 mensagens ou 1,5 MB passa (a Yui segue com o teto de sempre)', async () => {
+  const turno = Array.from({ length: 130 }, (_, i) => [comChamadas(chamada('Read', {}, `t${i}`)), { role: 'tool', tool_call_id: `t${i}`, content: 'y'.repeat(14_000) }]).flat();
+  const m = modeloFalso(() => comChamadas(chamada('Read', { path: 'z.js' })));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, env: ENV_400K() });
+  assert.equal((await chat({ model: 'yui-programador', messages: [U('vai'), ...turno], tools: FERR })).status, 200);
+  const y = await chat({ model: 'yui', messages: [U('vai'), ...turno], tools: FERR });
+  assert.equal(y.status, 400); assert.match(y.texto, /Mais de 200 mensagens/);
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, env: ENV_400K({ YUI_DESKTOP_SUBAGENTE_CONTEXTO: '' }) });
+  assert.equal((await chat({ model: 'yui-programador', messages: [U('vai'), ...turno], tools: FERR })).status, 400);
+  const pesado = Array.from({ length: 30 }, (_, i) => [comChamadas(chamada('Read', {}, `p${i}`)), { role: 'tool', tool_call_id: `p${i}`, content: 'y'.repeat(60_000) }]).flat();
+  assert.match((await chat({ model: 'yui', messages: [U('vai'), ...pesado], tools: FERR })).texto, /passa de 1,5 MB/);
+});
+
+await test('janela própria: o resumo da conversa também é cortado por modelo, e o prazo segue a espera que o app avisou', async () => {
+  const { prazoPelaEspera } = await import('../src/core/desktop/rotas.js');
+  const p = (v) => prazoPelaEspera({ 'x-yui-espera': v }, 110_000);
+  for (const v of [undefined, '', 'abc', '1', '9999', '-5', '60']) assert.equal(p(v), 110_000, String(v));
+  assert.equal(p('175'), 165_000); assert.equal(p('900'), 170_000); assert.equal(prazoPelaEspera(undefined, 110_000), 110_000);
+  const m = modeloFalso(() => texto('resumo'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, env: ENV_400K(), ...duplesProibidos() });
+  const material = `COMECO ${'a'.repeat(1_200_000)} FORMATO-PEDIDO`;
+  const t0 = Date.now();
+  assert.equal((await chat({ model: 'yui-programador', messages: [U(material)] }, { 'X-Yui-Tarefa': 'compactar', 'X-Yui-Espera': '175' })).status, 200);
+  const c = m.chamadas[0];
+  assert.equal(c.messages[1].content.length, material.length);
+  assert.ok(c.deadlineAt - t0 >= 165_000 && c.deadlineAt - t0 < 175_000);
+  assert.equal(c.porModelo(NEMOTRON).messages[1].content.length, material.length);
+  const a = c.porModelo(AGNES).messages;
+  assert.ok(a[0].content.length + a[1].content.length <= 740_000 && a[1].content.startsWith('COMECO') && a[1].content.endsWith('FORMATO-PEDIDO'));
+  // no chat: com a chave o prazo cresce; sem a chave o cabeçalho não muda nada
+  for (const [env, min, max] of [[ENV_400K(), 165_000, 175_000], [ENV_400K({ YUI_DESKTOP_SUBAGENTE_CONTEXTO: '' }), 100_000, 115_000]]) {
+    const k = modeloFalso(() => texto('Feito.'));
+    usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: k, servidor: null, env, ...duplesProibidos() });
+    const t = Date.now();
+    await chat({ model: 'yui-programador', messages: [U('oi')], tools: FERR }, { 'X-Yui-Espera': '175' });
+    const prazo = k.chamadas[0].deadlineAt - t;
+    assert.ok(prazo >= min && prazo < max, String(prazo));
+  }
+});
+
+await test('chamarModeloComFerramentas com porModelo: cada tentativa da lista leva o texto e o prazo do modelo dela', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const vistas = [];
+  const gateway = { hasTargets: () => true, chat: async (pedido, opcoes) => { vistas.push([pedido.model, pedido.messages[0].content, opcoes.attemptTimeoutMs]); if (vistas.length < 2) throw new Error('lento'); return { choices: [{ message: texto('ok') }] }; } };
+  const r = await A.chamarModeloComFerramentas({
+    messages: [U('tudo')], tools: A.validarFerramentas(FERR).tools, ctx: CTX, gateway, deadlineAt: Date.now() + 165_000, env: A.envDoSubagente(ENV_400K()),
+    porModelo: (nome, msgs) => ({ messages: [U(`${msgs[0].content} para ${nome}`)], tentativaMs: nome === NEMOTRON ? 90_000 : 30_000 }),
+  });
+  assert.equal(r.modelo, AGNES);
+  assert.deepEqual(vistas.map((v) => v.slice(0, 2)), [[NEMOTRON, `tudo para ${NEMOTRON}`], [AGNES, `tudo para ${AGNES}`]]);
+  assert.equal(vistas[0][2], 90_000); assert.equal(vistas[1][2], 30_000);
+});
+
+await test('GET /v1/desktop/models: o tamanho do yui-programador só aparece com a janela própria ligada', async () => {
+  const ler = async () => (await (await fetch(`${base}/v1/desktop/models`)).json()).data;
+  usar({ env: ENV_400K() });
+  assert.deepEqual((await ler()).map((m) => [m.id, m.context_window]), [['yui', undefined], ['yui-programador', 400_000]]);
+  usar({ env: ENV_400K({ YUI_DESKTOP_SUBAGENTE_CONTEXTO: '' }) });
+  assert.ok((await ler()).every((m) => !('context_window' in m)));
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
