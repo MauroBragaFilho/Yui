@@ -213,9 +213,16 @@ export function pedeAcao(fala) {
 }
 const AVISO_DISSE_SEM_FAZER = '[Aviso do sistema da Yui] Você disse que fez, mas não chamou nenhuma ferramenta neste turno: nada foi feito. Chame AGORA a ferramenta certa. Se não houver ferramenta para isso, diga em uma frase que não dá para fazer por aqui.';
 export const TEXTO_NAO_FIZ = 'Eu ia dizer que fiz, mas não consegui usar a ferramenta certa, então nada foi feito. Pode pedir de novo, ou escolher o modelo "Yui" para isso.';
+// Resposta vazia (1 token) logo depois de a ferramenta agir: um erro comum ali faria a pessoa pedir de novo e duplicar o lembrete. Uma nova chamada; vazia de novo, a frase.
+const AVISO_VAZIA = '[Aviso do sistema da Yui] Sua resposta veio vazia. Escreva agora a resposta para a pessoa, em uma ou duas frases, com o que as ferramentas devolveram.';
+export const TEXTO_SEM_FALA = 'Usei a ferramenta, mas não consegui escrever a resposta. Confira se já foi feito antes de pedir de novo.';
+const vazia = (m) => !m.tool_calls?.length && !String(m.content ?? '').trim();
 /** Houve ferramenta (do app ou da Yui) neste turno, depois do pedido? */
 const usouFerramenta = (messages, pedido) => messages.slice(Math.max(0, messages.indexOf(pedido))).some((m) => m.role === 'tool');
 const LEMBRETE_DAS_FERRAMENTAS = 'Se a pessoa pedir para lembrar, anotar, agendar, pesquisar, abrir, ler ou mudar algo, CHAME a ferramenta antes de responder: sem a chamada, nada acontece.';
+
+/** Este modelo fechava TODA resposta com "se precisar de algo, é só chamar", mesmo com a regra na persona. Perto da fala ele obedece. */
+const SEM_OFERTA_NO_FIM = 'Sempre escreva uma resposta para a pessoa, inclusive depois de usar uma ferramenta, e termine na informação: sem oferecer mais ajuda no fim ("se precisar", "é só chamar", "algo mais?").';
 
 const HOJE_RE = /\n\n(Hoje é [^\n]+)$/;
 
@@ -231,7 +238,7 @@ export function montarPromptLocal({ ctx, tamanho: t, memoryBlock = '', contextoA
     ? montarSistemaDoAgente({ ctx, persona: quem, contextoApp, servidor: nomesYui.length ? { nomes: nomesYui, agoraTexto: '' } : null, nomesApp })
     : [quem, regrasDaConversa(nomesYui)].filter(Boolean).join('\n\n');
   const comFerramentas = nomesYui.length > 0 || (t.toolsApp > 0 && nomesApp && [...nomesApp].length > 0);
-  const partes = [hoje || (agoraTexto ? `Agora, no fuso do dono: ${agoraTexto}.` : ''), String(memoryBlock ?? '').trim(), String(cumprimento ?? '').trim(), comFerramentas ? LEMBRETE_DAS_FERRAMENTAS : ''].filter(Boolean);
+  const partes = [hoje || (agoraTexto ? `Agora, no fuso do dono: ${agoraTexto}.` : ''), String(memoryBlock ?? '').trim(), String(cumprimento ?? '').trim(), comFerramentas ? LEMBRETE_DAS_FERRAMENTAS : '', SEM_OFERTA_NO_FIM].filter(Boolean);
   return { sistema, agora: partes.length ? `[Contexto da Yui para esta resposta; não é fala da pessoa]\n${partes.join('\n\n')}\n[Fim do contexto]\n\n` : '' };
 }
 
@@ -364,7 +371,15 @@ export function criarYuiLocal({ buscar = (...a) => globalThis.fetch(...a), agora
         }
         throw erro('grande');
       };
-      const r = await falar(messages);
+      let r = await falar(messages);
+      if (vazia(r.message)) {
+        r = await falar([...messages, { role: 'user', content: AVISO_VAZIA }]);
+        logger.info(`[Desktop] Yui local: resposta vazia; depois do aviso, ${vazia(r.message) ? 'vazia de novo' : 'respondeu'}`);
+        if (vazia(r.message)) {
+          if (!usouFerramenta(messages, pedido)) throw erro('resposta');
+          return { ...r, message: { role: 'assistant', content: TEXTO_SEM_FALA } };
+        }
+      }
       const mentiu = (m) => !m.tool_calls?.length && afirmaQueFez(m.content);
       if (!pedeAcao(fala) || usouFerramenta(messages, pedido) || !mentiu(r.message)) return r;
       const r2 = comTools ? await falar([...messages, { role: 'assistant', content: r.message.content }, { role: 'user', content: AVISO_DISSE_SEM_FAZER }]) : r;

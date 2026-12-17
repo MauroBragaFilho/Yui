@@ -249,6 +249,17 @@ await test('"lembrete criado" sem criar: uma nova chamada com o aviso; se insist
   for (const t of ['quem é você?', 'conta uma história', 'como foi seu dia?']) assert.ok(!L.pedeAcao(t), t);
 });
 
+await test('resposta vazia depois da ferramenta: uma nova chamada com o aviso; vazia de novo, a frase que evita o pedido repetido; sem ferramenta, a frase de falha', async () => {
+  const P = pedido({ messages: [U('me lembra de regar as plantas amanhã às 9h')] });
+  zerar({ responder: (_c, n) => (n === 1 ? chamando('yui_lembretes_criar', { texto: 'regar' }) : texto(n === 2 ? ' ' : 'Lembrete criado.')) });
+  const servidor = servidorFalso(); usar({ servidor });
+  assert.equal((await chat(P)).fala, 'Lembrete criado.'); assert.equal(lm.chats.length, 3); assert.match(lm.chats[2].messages.at(-1).content, /veio vazia/); assert.equal(servidor.executadas.length, 1);
+  zerar({ responder: (_c, n) => (n === 1 ? chamando('yui_lembretes_criar', { texto: 'regar' }) : texto('')) }); usar();
+  const r = await chat(P); assert.equal(r.status, 200); assert.equal(r.fala, L.TEXTO_SEM_FALA); assert.equal(lm.chats.length, 3);
+  zerar({ responder: () => texto('') }); usar();
+  assert.match((await chat(P)).fala, /não consegui ler/); assert.equal(lm.chats.length, 2);
+});
+
 await test('continuação do turno repete o mesmo bloco de contexto (o PC não relê tudo), mesmo com a memória mudando no meio', async () => {
   zerar({ responder: (_c, n) => (n === 1 ? chamando('Read', { path: 'a.js' }) : texto('É o a.js.')) }); usar();
   const r = await chat(pedido());
