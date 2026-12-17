@@ -143,19 +143,30 @@ export function limiteDoProvedor(provedor, { env = process.env, capacidadeDeclar
  * Limite do backend "openai-compatible" (AI_BASE_URL: OmniRoute, LM Studio...): YUI_CEREBRO_MAX_TOKENS["openai-compatible"] (ou o número
  * para todos) > AI_MAX_TOKENS (o de sempre, padrão 1500), sempre abaixo do teto global. A capacidade de um endpoint próprio não é conhecida.
  */
-export function limiteOpenAiCompativel(env = process.env) {
+export function limiteOpenAiCompativel(env = process.env, minimo = null) {
   const cerebro = ajustesDoCerebro(env);
   // o AI_MAX_TOKENS pela MESMA regra do app (lerAiMaxTokens): inválido vale 1500, mas vai para o log e para o diagnóstico
   const configurado = cerebro.porProvedor['openai-compatible'] ?? cerebro.todos ?? aiMaxTokens(env);
-  return Math.max(LIMITE_MIN, Math.min(configurado, tetoGlobal(env)));
+  return Math.max(LIMITE_MIN, Math.min(Math.max(configurado, saidaMinima(minimo) ?? 0), tetoGlobal(env)));
 }
 
 /**
  * A função que o roteador do Gateway usa por alvo: (provedor) => limite. `provedor.maxTokens` é a capacidade declarada no YUI_GATEWAY_CUSTOM;
- * `canal` são os ajustes do painel do Discord (o fato do canal que o bot manda ao cérebro).
+ * `canal` são os ajustes do painel do Discord (o fato do canal que o bot manda ao cérebro). `minimo`: a chamada precisa de uma resposta maior que a de
+ * uma conversa (o JSON do semanal, promptTarefas.js): o limite sobe até ele, nunca acima da capacidade do provedor nem do teto global.
  */
-export function limitePorProvedor(env = process.env, { canal = null } = {}) {
-  return (provedor) => limiteDoProvedor(provedor?.id ?? provedor, { env, capacidadeDeclarada: provedor?.maxTokens ?? null, canal }).limite;
+export function limitePorProvedor(env = process.env, { canal = null, minimo = null } = {}) {
+  const pedido = saidaMinima(minimo);
+  return (provedor) => {
+    const r = limiteDoProvedor(provedor?.id ?? provedor, { env, capacidadeDeclarada: provedor?.maxTokens ?? null, canal });
+    return pedido === null ? r.limite : Math.max(r.limite, Math.min(pedido, r.capacidade, r.teto));
+  };
+}
+
+/** A resposta mínima pedida por uma chamada (inteiro de 64 a 8192), ou null. */
+export function saidaMinima(raw) {
+  const n = Number(raw);
+  return raw !== null && Number.isInteger(n) && n >= LIMITE_MIN && n <= TETO_MAX ? n : null;
 }
 
 /** Tabela para o relatório de saúde e para a documentação: um item por provedor ativo do gateway. */

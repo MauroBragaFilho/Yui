@@ -4,13 +4,18 @@
 //  - cérebro separado: o bot manda só o TIPO e os DADOS (chat.tarefa), e o cérebro monta o pedido aqui, só para os tipos conhecidos e com os dados
 //    conferidos. O bot nunca manda texto livre para a IA por este método.
 // Nada aqui lê rede, Discord ou banco; tudo é puro e testável.
-import { buildWeeklyAnalysisPrompt, buildTranslatePrompt } from './promptSemanal.js';
+import { buildWeeklyAnalysisPrompt, buildTranslatePrompt, PARTES_DA_ANALISE } from './promptSemanal.js';
 import { pedidoDoAcontecimento, pedidoDoDiscord, pedidoDasPensadas, rotuloValido } from '../presencaViva/texto.js';
 
-/** Os tipos de tarefa que existem (o cérebro recusa qualquer outro). `pessoa`: nasce de um comando de alguém (exige os fatos da interação). */
+/**
+ * Os tipos de tarefa que existem (o cérebro recusa qualquer outro). `pessoa`: nasce de um comando de alguém (exige os fatos da interação).
+ * `saida`: o mínimo de tokens que a resposta pode ter (limitesTokens.js: ainda cortado pela capacidade do provedor e pelo teto global). O semanal é um
+ * JSON grande e não cabe nos 1024 de uma conversa (16/12/2026: saiu sem a análise). 3000 porque o pedido tem de 3 a 5 mil tokens e a Groq gratuita recusa
+ * quando pedido mais resposta passam de 8000 por minuto.
+ */
 export const TAREFAS = Object.freeze({
-  'semanal-analise': Object.freeze({ pessoa: false, prazoMs: 120_000, continuar: true }),
-  'semanal-traducao': Object.freeze({ pessoa: false, prazoMs: 120_000, continuar: true }),
+  'semanal-analise': Object.freeze({ pessoa: false, prazoMs: 120_000, continuar: true, saida: 3000 }),
+  'semanal-traducao': Object.freeze({ pessoa: false, prazoMs: 120_000, continuar: true, saida: 3000 }),
   'sauce-duvida': Object.freeze({ pessoa: true, prazoMs: 60_000, continuar: false }),
   'sauce-comentario': Object.freeze({ pessoa: true, prazoMs: 60_000, continuar: false }),
   presenca: Object.freeze({ pessoa: false, prazoMs: 60_000, continuar: false }),
@@ -62,7 +67,7 @@ const PEDIDOS_DA_PRESENCA = Object.freeze({
 
 /** O pedido à IA de uma tarefa. Os valores entram como vieram; quem recebe do bot confere antes (dadosDaTarefa). */
 export function promptDaTarefa(tipo, dados = {}) {
-  if (tipo === 'semanal-analise') return buildWeeklyAnalysisPrompt(dados.weekly, dados.daily);
+  if (tipo === 'semanal-analise') return buildWeeklyAnalysisPrompt(dados.weekly, dados.daily, dados.faltam);
   if (tipo === 'semanal-traducao') return buildTranslatePrompt(dados.weekly, dados.nomesProtegidos);
   if (tipo === 'sauce-duvida') return promptDaDuvidaDoSauce(dados);
   if (tipo === 'sauce-comentario') return promptDoComentarioDoSauce(dados);
@@ -100,7 +105,8 @@ export function dadosDaTarefa(tipo, raw) {
     const w = objeto(x.weekly);
     const fullText = longo(w?.fullText || w?.summary, 100_000);
     if (!fullText.trim()) throw ruim('O artigo da semana veio vazio.');
-    return { weekly: { title: linha(w.title, 300), fullText }, daily: dadosDoDia(x.daily) };
+    const faltam = PARTES_DA_ANALISE.filter((chave) => lista(x.faltam, 20).includes(chave));
+    return { weekly: { title: linha(w.title, 300), fullText }, daily: dadosDoDia(x.daily), ...(faltam.length ? { faltam } : {}) };
   }
   if (tipo === 'semanal-traducao') {
     const w = objeto(x.weekly);

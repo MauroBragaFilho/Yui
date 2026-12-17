@@ -1,6 +1,19 @@
 // Os pedidos à IA do SEMANAL do GTA Online (a análise e a tradução). UMA fonte só para os dois modos: no processo único o bot monta o pedido aqui;
 // com o cérebro separado o bot manda só os dados e quem monta é o cérebro (promptTarefas.js). Nada aqui lê rede, Discord ou banco.
 
+/** As partes da análise, na ordem do pedido: [chave, o que a IA escreve nela]. */
+const PARTES = Object.freeze([
+  ['titulo', "Título do artigo traduzido para português (frase curta, ex: 'Recompensas Triplas em Corridas de Transformação')."],
+  ['destaques', 'Resumo dos principais eventos, modos e novidades da semana.'],
+  ['itensGratuitos', 'Lista de tudo disponível de graça esta semana (roupas, veículos, RP, GTA$, GTA+ etc). Se não houver nada gratuito confirmado, diga isso explicitamente.'],
+  ['veiculosDesconto', "Lista de veículos em desconto mencionados no artigo, com o percentual quando disponível (ex: '• Declasse Vigero ZX -40%'). Se o artigo não mencionar descontos de veículos, diga isso explicitamente — NUNCA invente."],
+  ['novidades', 'Novidades/conteúdos novos lançados nesta atualização (modos, veículos novos à venda, mapas, etc), separado dos itens gratuitos e descontos.'],
+  ['melhorFarm', 'Com base nos bônus ativos (2x, 3x, descontos) recomende as melhores atividades para ganhar GTA$/RP esta semana especificamente.'],
+  ['avaliacao', "Nota informal da semana (ex: 'Semana Boa 🟢', 'Semana Razoável 🟡', 'Semana Fraca 🔴') e uma explicação curta do porquê, comparando com uma semana comum do jogo."],
+]);
+/** As chaves do JSON da análise. */
+export const PARTES_DA_ANALISE = Object.freeze(PARTES.map(([chave]) => chave));
+
 /**
  * Monta o prompt de análise semanal para a IA. Diferente da versão
  * anterior (texto livre), agora exigimos JSON estrito para conseguir
@@ -10,23 +23,19 @@
  *   Gun Van        -> Van de Armas
  *   Street Dealers -> Comerciantes
  *   Time Trials    -> Desafios Contra o Relógio
+ *
+ * `faltam` (opcional): só estas partes (a resposta anterior veio cortada ou incompleta). Sem ele, a análise inteira.
  */
-export function buildWeeklyAnalysisPrompt(weeklyData, dailyData) {
+export function buildWeeklyAnalysisPrompt(weeklyData, dailyData, faltam = null) {
   const parts = [];
+  const pedidas = Array.isArray(faltam) ? PARTES.filter(([chave]) => faltam.includes(chave)) : PARTES;
 
   parts.push(
     `Você é a Yui, especialista em GTA Online. O artigo abaixo está em INGLÊS. ` +
     `Analise-o, extraia as informações E traduza tudo para português (Brasil) no resultado. ` +
     `Responda ESTRITAMENTE em formato JSON válido, sem markdown code fences, sem texto antes ou depois, ` +
     `contendo exatamente estas chaves (todas como string, usando formatação Discord: negrito, listas com "•", emojis):\n\n` +
-    `{\n` +
-    `  "titulo": "Título do artigo traduzido para português (frase curta, ex: 'Recompensas Triplas em Corridas de Transformação').",\n` +
-    `  "destaques": "Resumo dos principais eventos, modos e novidades da semana.",\n` +
-    `  "itensGratuitos": "Lista de tudo disponível de graça esta semana (roupas, veículos, RP, GTA$, GTA+ etc). Se não houver nada gratuito confirmado, diga isso explicitamente.",\n` +
-    `  "veiculosDesconto": "Lista de veículos em desconto mencionados no artigo, com o percentual quando disponível (ex: '• Declasse Vigero ZX -40%'). Se o artigo não mencionar descontos de veículos, diga isso explicitamente — NUNCA invente.",\n` +
-    `  "novidades": "Novidades/conteúdos novos lançados nesta atualização (modos, veículos novos à venda, mapas, etc), separado dos itens gratuitos e descontos.",\n` +
-    `  "melhorFarm": "Com base nos bônus ativos (2x, 3x, descontos) recomende as melhores atividades para ganhar GTA$/RP esta semana especificamente.",\n` +
-    `  "avaliacao": "Nota informal da semana (ex: 'Semana Boa 🟢', 'Semana Razoável 🟡', 'Semana Fraca 🔴') e uma explicação curta do porquê, comparando com uma semana comum do jogo."\n` +
+    `{\n${pedidas.map(([chave, texto]) => `  "${chave}": "${texto}"`).join(',\n')}\n` +
     `}\n\n` +
     `Regras: não invente valores que não estão no texto do artigo. Se não tiver certeza sobre algo, diga isso na própria string em vez de inventar. Seja direta e objetiva.`
   );

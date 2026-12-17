@@ -1403,7 +1403,7 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
             raw = Array.isArray(toolCalls) && toolCalls.length > 0 ? textFromGatewayToolCall(toolCalls[0], choice.finish_reason) : choice?.message?.content;
         } else {
             raw = await aiManager.chat({
-                prompt, system, history: sentHistory, sensitive: gatewaySensitive, tokensPorProvedor: true,
+                prompt, system, history: sentHistory, sensitive: gatewaySensitive, tokensPorProvedor: options.saidaMinima ? { minimo: options.saidaMinima } : true,
                 // O texto do bot nunca oferece ferramentas: um JSON de ferramenta vindo do modelo local privado não vale como resposta;
                 // com memória no prompt, o modelo local pequeno recebe a versão SEM a memória quando ela não cabe.
                 localPrivada: { ferramentas: false, ...(options.memoryBlock ? { sistemaLeve: withoutMemory } : {}) },
