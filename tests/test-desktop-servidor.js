@@ -621,15 +621,15 @@ await test('cutucada: texto anunciado, 2ª chamada com aviso e ferramenta; vai a
   assert.equal(r.diagnostico.cutucada, true); assert.equal(r.diagnostico.cutucadaFuncionou, true);
 });
 
-await test('cutucada: texto de novo devolve sem laço (uma cutucada só), preferindo o novo texto', async () => {
+await test('cutucada: texto de novo, também no outro modelo, devolve sem laço (no máximo três chamadas), preferindo o novo texto', async () => {
   const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
   let k = 0;
   const r = await S.executarLaco({ chamar: async () => { k += 1; return respTexto(k === 1 ? 'Vou criar o arquivo.' : 'Vou editar o arquivo agora.'); }, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
-  assert.equal(k, 2); assert.equal(r.norm.tipo, 'texto'); assert.equal(r.norm.texto, 'Vou editar o arquivo agora.');
+  assert.equal(k, 3); assert.equal(r.norm.tipo, 'texto'); assert.equal(r.norm.texto, 'Vou editar o arquivo agora.');
   assert.equal(r.diagnostico.cutucada, true); assert.equal(r.diagnostico.cutucadaFuncionou, false);
   k = 0;
   const r2 = await S.executarLaco({ chamar: async () => { k += 1; return respTexto(k === 1 ? 'Vou criar o arquivo.' : ''); }, normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) });
-  assert.equal(k, 2); assert.equal(r2.norm.texto, 'Vou criar o arquivo.');
+  assert.equal(k, 3); assert.equal(r2.norm.texto, 'Vou criar o arquivo.');
 });
 
 await test('cutucada: conclusão, pergunta e chat sem ferramentas do app não cutucam', async () => {
@@ -1022,14 +1022,13 @@ await test('yui-programador: o texto do pedido e o histórico dele passam pelo f
   assert.ok(JSON.stringify(y.chamadas[0].messages).includes(SEGREDO), 'o "yui" segue a decisão de 30/11: a fala do dono não passa pelo filtro');
 });
 
-await test('yui-programador: sem tools (ausente ou vazio), na origem "programa" ou em tarefa = 400 com mensagem clara', async () => {
+await test('yui-programador: sem tools (ausente ou vazio) ou na origem "programa" = 400 com mensagem clara', async () => {
   usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso(() => texto('ok')), servidor: null, ...duplesProibidos() });
   for (const extra of [{ tools: undefined }, { tools: [] }]) {
     const r = await chat({ ...PEDIDO_PROG(), ...extra });
     assert.equal(r.status, 400, r.texto); assert.match(r.json.error.message, /yui-programador.*modo agente.*tools/);
   }
   assert.equal((await chat(PEDIDO_PROG(), { 'X-Yui-Origem': 'programa' })).status, 400);
-  assert.equal((await chat(PEDIDO_PROG(), { 'X-Yui-Tarefa': 'compactar' })).status, 400);
 });
 
 await test('yui-programador: segredos ocultos nos resultados, cutucada do "anuncia e não faz" e nova tentativa com OUTRO modelo valem igual', async () => {
@@ -1158,6 +1157,152 @@ await test('YUI_APROVACAO_LEVE no chat do Desktop: depois de QUALQUER outra ferr
   usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m2, servidor: novoServidor({}, leve) });
   await chat({ messages: [U('marca e lê')], tools: FERR });
   assert.equal(execGoogle.length, 1);
+});
+
+// ── tarefa longa do yui-programador (16/12/2026): os avisos do app, o resumo e a segunda cutucada ──
+const AVISO_CHEIO = U('<context_budget>\nAbout 18,000 tokens of working context remain before this conversation is compacted.\nStart closing out: write anything durable to files.\n</context_budget>');
+const AVISO_SO_ANUNCIO = U('<progress_only_recovery>\nYour last message announced next steps but contained no tool call.\n</progress_only_recovery>');
+const LEU = (n) => [comChamadas(chamada('Read', { path: `a${n}.js` }, `call_l${n}`)), { role: 'tool', tool_call_id: `call_l${n}`, content: `CONTEUDO-DO-ARQUIVO-${n}` }];
+
+await test('separarAvisosDoApp: só os avisos conhecidos saem; o do contexto vira o texto da Yui; sem aviso (ou só com aviso) nada muda', async () => {
+  const { separarAvisosDoApp, AVISO_DE_CONTEXTO_CHEIO } = await import('../src/core/desktop/agente.js');
+  const limpo = [U('corrija'), ...LEU(1)];
+  assert.equal(separarAvisosDoApp(limpo).messages, limpo, 'a mesma lista, sem cópia');
+  const r = separarAvisosDoApp([...limpo, AVISO_CHEIO]);
+  assert.deepEqual(r.messages, limpo); assert.deepEqual(r.avisos, [{ role: 'user', content: AVISO_DE_CONTEXTO_CHEIO }]); assert.equal(r.reenvio, false);
+  assert.match(AVISO_DE_CONTEXTO_CHEIO, /Não pare por causa disso/);
+  // em partes de texto, como o app manda
+  assert.equal(separarAvisosDoApp([...limpo, { role: 'user', content: [{ type: 'text', text: AVISO_CHEIO.content }] }]).avisos.length, 1);
+  // a retomada automática: o anúncio sai da cauda e vai junto com o aviso
+  const s = separarAvisosDoApp([...limpo, texto('Vou editar o a1.js.'), AVISO_SO_ANUNCIO]);
+  assert.deepEqual(s.messages, limpo); assert.equal(s.reenvio, true);
+  assert.deepEqual(s.avisos, [{ role: 'assistant', content: 'Vou editar o a1.js.' }, AVISO_SO_ANUNCIO]);
+  // no meio do turno (o modelo já seguiu depois dele): some, e nada vai para o fim
+  const meio = separarAvisosDoApp([...limpo, texto('Vou editar.'), AVISO_SO_ANUNCIO, ...LEU(2)]);
+  assert.deepEqual(meio.messages, [...limpo, ...LEU(2)]); assert.deepEqual(meio.avisos, []); assert.equal(meio.reenvio, false);
+  // a pessoa falando da tag, ou um pedido que só tem o aviso: fica como veio
+  for (const msgs of [[U('o que é <context_budget> no app?')], [U('<context_budget>x</context_budget> e agora?')], [AVISO_CHEIO], [U('<outra_coisa>x</outra_coisa>')]]) assert.equal(separarAvisosDoApp(msgs).messages, msgs);
+  assert.equal(separarAvisosDoApp(undefined).messages, undefined);
+});
+
+await test('aviso de contexto do app no fim do turno: o pedido continua sendo o do dono e os arquivos lidos chegam ao modelo (yui-programador e yui)', async () => {
+  const { AVISO_DE_CONTEXTO_CHEIO } = await import('../src/core/desktop/agente.js');
+  for (const model of ['yui-programador', 'yui']) {
+    const m = modeloFalso(() => comChamadas(chamada('Read', { path: 'b.js' })));
+    const antes = linhasDaAuditoria().length;
+    usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null });
+    const r = await chat({ model, messages: [U('corrija o login'), ...LEU(1), ...LEU(2), AVISO_CHEIO], tools: FERR });
+    assert.equal(r.status, 200, r.texto);
+    const msgs = m.chamadas[0].messages;
+    assert.deepEqual(msgs.filter((x) => x.role === 'tool').map((x) => x.content), ['CONTEUDO-DO-ARQUIVO-1', 'CONTEUDO-DO-ARQUIVO-2'], model);
+    assert.deepEqual(msgs.filter((x) => x.role === 'user').map((x) => x.content), ['corrija o login', AVISO_DE_CONTEXTO_CHEIO]);
+    assert.equal(msgs.at(-1).content, AVISO_DE_CONTEXTO_CHEIO, 'o aviso é a última coisa que o modelo lê');
+    assert.ok(!JSON.stringify(msgs).includes('Start closing out'));
+    const linha = linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat').at(-1);
+    assert.equal(linha.chars, 'corrija o login'.length); assert.equal(linha.continuacao, true); assert.equal(linha.avisoDoApp, true);
+  }
+});
+
+await test('aviso de contexto logo depois de uma mensagem NOVA: continua sendo mensagem nova, e só a fala do dono é gravada', async () => {
+  const gravados = []; const capturados = [];
+  const fio = { ...criarFioDoDesktop(), gravar: (...a) => gravados.push(a), ler: () => [], meta: () => null };
+  const m = modeloFalso(() => texto('Pronto, terminei.'));
+  const antes = linhasDaAuditoria().length;
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, fio, capturar: (_c, t) => { capturados.push(t); } });
+  await chat({ model: 'yui', messages: [U('corrija o login'), AVISO_CHEIO], tools: FERR });
+  assert.equal(linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat').at(-1).continuacao, false);
+  assert.equal(gravados.length, 1); assert.equal(gravados[0][1], 'corrija o login'); assert.deepEqual(capturados, ['corrija o login']);
+});
+
+await test('retomada automática do app (anúncio sem ferramenta): não é mensagem nova, o modelo vê o próprio anúncio e o aviso, e o aviso antigo no meio do turno não dá 400', async () => {
+  const m = modeloFalso(() => comChamadas(chamada('Read', { path: 'b.js' })));
+  const antes = linhasDaAuditoria().length;
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, ...duplesProibidos() });
+  let r = await chat({ model: 'yui-programador', messages: [U('corrija o login'), texto('Vou ler o b.js.'), AVISO_SO_ANUNCIO], tools: FERR });
+  assert.equal(r.status, 200, r.texto);
+  assert.deepEqual(m.chamadas[0].messages.slice(1).map((x) => [x.role, x.content]), [['user', 'corrija o login'], ['assistant', 'Vou ler o b.js.'], ['user', AVISO_SO_ANUNCIO.content]]);
+  assert.equal(linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat').at(-1).continuacao, true);
+  r = await chat({ model: 'yui-programador', messages: [U('corrija o login'), ...LEU(1), texto('Vou ler o b.js.'), AVISO_SO_ANUNCIO, ...LEU(2)], tools: FERR });
+  assert.equal(r.status, 200, r.texto);
+  assert.deepEqual(m.chamadas[1].messages.slice(1).map((x) => x.role), ['user', 'assistant', 'tool', 'assistant', 'tool']);
+});
+
+await test('yui-programador: X-Yui-Tarefa compactar resume o texto do app com os modelos dele, sem ferramentas, com os segredos ocultos e sem gravar nada', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const SEGREDO = `ghp_${'c'.repeat(36)}`;
+  const linhas = [];
+  const m = modeloFalso(() => texto('## Goal\nCorrigir o login'));
+  const antes = linhasDaAuditoria().length;
+  const env = { ...process.env, YUI_DESKTOP_SUBAGENTE_MODELO: 'sub1,sub2', YUI_DESKTOP_SUBAGENTE_NVIDIA: 'ativo' };
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, env, registrarSegredos: (l) => linhas.push(l), ...duplesProibidos() });
+  const material = `<conversation>\n[User]: corrija o login com ${SEGREDO}\n</conversation>\n\nUse this EXACT format:\n## Goal`;
+  const pedido = { model: 'yui-programador', messages: [{ role: 'system', content: 'You are a context summarization assistant.' }, U(material)] };
+  const r = await chat(pedido, { 'X-Yui-Tarefa': 'compactar' });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.model, 'yui-programador'); assert.equal(r.json.choices[0].message.content, '## Goal\nCorrigir o login');
+  const c = m.chamadas[0];
+  assert.deepEqual(c.tools, []); assert.equal(c.toolChoice, 'none'); assert.deepEqual(c.liberarSemPrivado, ['nvidia']);
+  assert.deepEqual(A.modelosDoAgente(c.env), ['sub1', 'sub2']); assert.equal(c.env.YUI_DESKTOP_AGENTE_MAX_TOKENS, '4096');
+  assert.deepEqual(c.messages.map((x) => x.role), ['system', 'user']);
+  assert.match(c.messages[0].content, /nunca continue a conversa/);
+  assert.ok(!c.messages[1].content.includes(SEGREDO) && c.messages[1].content.includes('[segredo oculto: github]') && c.messages[1].content.includes('## Goal'));
+  assert.equal(linhas.length, 1);
+  const linha = linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat').at(-1);
+  assert.equal(linha.tarefa, 'compactar'); assert.equal(linha.papel, 'subagente'); assert.equal(linha.resultado, 'ok');
+  assert.ok(!JSON.stringify(linha).includes('login'), 'sem conteúdo na auditoria');
+  // em stream, como o app pede
+  const s = await chat({ ...pedido, stream: true }, { 'X-Yui-Tarefa': 'compactar' });
+  assert.equal(s.status, 200); assert.match(s.texto, /Corrigir o login/); assert.match(s.texto, /\[DONE\]/);
+});
+
+await test('yui-programador: resumo com texto maior que a janela corta o meio; falha da IA ou resposta vazia é 503 (o app usa o corte dele); sem texto é 400', async () => {
+  const m = modeloFalso(() => texto('resumo'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null, env: { ...process.env, YUI_DESKTOP_AGENTE_CONTEXTO_CHARS: '20000' }, ...duplesProibidos() });
+  const h = { 'X-Yui-Tarefa': 'compactar' };
+  await chat({ model: 'yui-programador', messages: [U(`COMECO ${'a'.repeat(40_000)} MEIO ${'b'.repeat(40_000)} FORMATO-PEDIDO`)] }, h);
+  const visto = m.chamadas[0].messages[1].content;
+  assert.ok(visto.length <= 20_000 && visto.startsWith('COMECO') && visto.endsWith('FORMATO-PEDIDO') && visto.includes('trecho do meio cortado') && !visto.includes('MEIO'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: async () => { throw new Error('caiu'); }, servidor: null, ...duplesProibidos() });
+  assert.equal((await chat({ model: 'yui-programador', messages: [U('x')] }, h)).status, 503);
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modeloFalso(() => texto('  ')), servidor: null, ...duplesProibidos() });
+  assert.equal((await chat({ model: 'yui-programador', messages: [U('x')] }, h)).status, 503);
+  assert.equal((await chat({ model: 'yui-programador', messages: [] }, h)).status, 400);
+});
+
+await test('yui-programador: a retomada depois do resumo leva até 16 mil caracteres dele; a Yui continua com 4 mil', async () => {
+  const resumo = `${'r'.repeat(12_000)}FIM-DO-RESUMO`;
+  for (const [model, inteiro] of [['yui-programador', true], ['yui', false]]) {
+    const m = modeloFalso(() => texto('ok'));
+    usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: m, servidor: null });
+    await chat({ model, messages: [U('corrija o login'), texto('Li tudo.'), U(COMPACTADA(resumo)), ...LEU(1)], tools: FERR });
+    const fala = m.chamadas[0].messages.filter((x) => x.role === 'user').at(-1).content;
+    assert.ok(fala.startsWith('corrija o login')); assert.equal(fala.includes('FIM-DO-RESUMO'), inteiro, model);
+  }
+});
+
+await test('segunda cutucada: o mesmo modelo anuncia de novo, e OUTRO modelo assume o passo; falha ou falta de tempo fica com o texto, sem derrubar', async () => {
+  const { normalizarMensagemDoModelo } = await import('../src/core/desktop/agente.js');
+  const base = { normalizar: normalizarMensagemDoModelo, mensagens: msgsW, toolsApp: toolsW, nomesApp: new Set(['Write', 'Read']), toolsServidor: [], executar: async () => ({}) };
+  const roteiro = (...passos) => { const vistas = []; return { vistas, chamar: async (_m, _f, opcoes) => { vistas.push(opcoes); const p = passos[vistas.length - 1]; if (p instanceof Error) throw p; return p; } }; };
+  const a = roteiro(respTexto('Vou criar o arquivo.'), respTexto('Agora vou criar o arquivo.'), { ...respCall(''), modelo: 'm2' });
+  const r = await S.executarLaco({ ...base, chamar: a.chamar });
+  assert.deepEqual(a.vistas, [undefined, undefined, { evitar: 'm1' }]);
+  assert.equal(r.norm.tipo, 'tool_calls'); assert.equal(r.norm.texto, 'Vou criar o arquivo.');
+  assert.equal(r.diagnostico.cutucadaFuncionou, true); assert.equal(r.diagnostico.segundaCutucada, true); assert.equal(r.diagnostico.cutucadaCom, 'm2');
+  // a 1ª cutucada trouxe um fim de verdade (conclusão ou pergunta): não insiste
+  for (const fim of ['Pronto, terminei o que você pediu.', 'Qual pasta você quer usar?']) {
+    const b = roteiro(respTexto('Vou criar o arquivo.'), respTexto(fim));
+    const rb = await S.executarLaco({ ...base, chamar: b.chamar });
+    assert.equal(b.vistas.length, 2, fim); assert.equal(rb.norm.texto, fim); assert.equal(rb.diagnostico.segundaCutucada, undefined);
+  }
+  // o outro modelo caiu: fica o texto que já havia
+  const c = roteiro(respTexto('Vou criar o arquivo.'), respTexto('Vou criar agora.'), new Error('503'));
+  const rc = await S.executarLaco({ ...base, chamar: c.chamar });
+  assert.equal(rc.norm.texto, 'Vou criar agora.'); assert.equal(rc.diagnostico.cutucadaFuncionou, false);
+  // sem tempo até o prazo do chat: só a primeira
+  const e = roteiro(respTexto('Vou criar o arquivo.'), respTexto('Vou criar agora.'));
+  const re = await S.executarLaco({ ...base, chamar: e.chamar, agora: () => 0, deadlineAt: S.TEMPO_DA_SEGUNDA_CUTUCADA_MS });
+  assert.equal(e.vistas.length, 2); assert.equal(re.norm.texto, 'Vou criar agora.');
 });
 
 srv.close();
