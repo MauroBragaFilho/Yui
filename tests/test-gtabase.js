@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import { parseGtabaseHtml, isCurrentPeriod, fetchGtabaseWeekly, gtabaseDeps, GTABASE_URL } from '../src/engines/gtao/systems/weekly/gtabase.js';
 import { buildWeeklyCombinedEmbeds } from '../src/engines/gtao/weeklyAnalysis.js';
 import { weeklyRepository } from '../src/database/repositories/weeklyRepo.js';
+import { extractPeriod } from '../src/engines/gtao/systems/weekly/parser.js';
+import { LEITURA_GTABASE, leituraAntiga } from '../src/utils/weekKey.js';
+import { buildWeeklyAnalysisPrompt } from '../src/core/ai/promptSemanal.js';
 
 const html = fs.readFileSync(new URL('./fixtures/gtabase-weekly-2026-11-12.html', import.meta.url), 'utf8');
 const w = parseGtabaseHtml(html);
@@ -26,7 +29,79 @@ assert.equal(w.gtaPlus.items.length, 2, 'itens da Van de Armas marcados GTA+');
 assert.ok(w.extras.some((e) => /Kortz/.test(e.titulo)) && w.extras.some((e) => /Salvage/.test(e.titulo)));
 assert.ok(w.fullText.includes('Castigator -30% ($1,650,000 -> $1,155,000)'), 'o texto para a IA traz os preços');
 assert.ok(!/Aegon|comment/i.test(JSON.stringify(w)), 'os comentários dos leitores ficam de fora');
+assert.deepEqual(w.evento, { inicio: '2026-11-12', fim: '2026-12-02' }, 'o evento inteiro vai à parte do período da semana');
+assert.deepEqual(w.recompensas, [], 'semana sem presentes anunciados');
 console.log('ok leitor do HTML');
+
+// ── evento de três semanas (Natal, página de 17/12/2026): "Weekly Challenges" no plural, presentes antes dele, "Other Bonuses" e itens com datas.
+// Com o título exato no singular, a Yui parava ali e o semanal saía sem presentes, desafios e Van de Armas.
+const htmlNatal = fs.readFileSync(new URL('./fixtures/gtabase-weekly-2026-12-17.html', import.meta.url), 'utf8');
+const em = (dia) => new Date(`${dia}T15:00:00Z`);
+const natal = parseGtabaseHtml(htmlNatal, { now: em('2026-12-17') });
+{
+  assert.deepEqual(natal.periodo, { inicio: '2026-12-17', fim: '2026-12-23' });
+  assert.deepEqual(natal.evento, { inicio: '2026-12-17', fim: '2027-01-06' }, 'o evento atravessa o ano');
+  assert.equal(natal.desafios.length, 3);
+  assert.equal(natal.desafios[0], '17/12 a 22/12: Win five Adversary Modes to get GTA$200,000', 'o desafio de agora vem primeiro, com os dias');
+  assert.equal(natal.desafios[2], '30/12 a 06/01: Complete 10 Pizza Deliveries to get GTA$200,000');
+  assert.ok(natal.recompensas.length === 3 && /Free MonstroCiti/.test(natal.recompensas[0]) && /Log in to receive/.test(natal.recompensas[1]), 'os presentes');
+  assert.deepEqual(natal.gunVan[1], 'Free: Candy Cane, Snowball Launcher & Firework Launcher');
+  assert.equal(natal.gtaPlus.items.length, 1);
+  const mult = Object.fromEntries(natal.bonus.map((b) => [b.multiplicador, b.atividades]));
+  assert.deepEqual(Object.keys(mult).sort(), ['2', '3', '5']);
+  assert.ok(mult['3'].includes('Entourage') && mult['3'].includes('Snowball Deathmatches'), 'o bônus escrito como texto entra no grupo dele');
+  assert.deepEqual(mult['2'], ['Cocaine Sell Missions', 'Street Dealers (só GTA$)']);
+  assert.ok(!natal.extras.some((e) => /Other Bonuses/.test(e.titulo)), 'e não aparece duas vezes');
+  assert.deepEqual(natal.extras.map((e) => e.titulo), ['Kortz Center Heist Primary Targets', 'Salvage Yard Robberies', 'Premium Race & Trials', 'GUN VAN Primary Discounts']);
+  for (const parte of ['Free MonstroCiti', 'Firework Rockets', 'Win five Adversary Modes', 'Snowball Launcher', 'Autarch', 'whole event runs until 2027-01-06', 'Tulip M-100 -30% ($894,800 -> $626,360)']) {
+    assert.ok(natal.fullText.includes(parte), `a IA recebe: ${parte}`);
+  }
+  assert.ok(!/You can visit our news|Remove Ads/i.test(natal.fullText), 'o rodapé da página fica de fora');
+
+  // semana seguinte, com a mesma página: o que passou sai
+  const depois = parseGtabaseHtml(htmlNatal, { now: em('2026-12-24') });
+  assert.deepEqual(depois.desafios.map((d) => d.slice(0, 13)), ['23/12 a 29/12', '30/12 a 06/01']);
+  assert.ok(!depois.fullText.includes('Adversary Modes') && !depois.fullText.includes('Until Death') && depois.fullText.includes('Hare Oneself Think'));
+  assert.equal(parseGtabaseHtml(htmlNatal, { now: new Date('2026-12-23T08:00:00Z') }).desafios.length, 3, 'na madrugada da troca o desafio do dia 22 ainda vale');
+  assert.deepEqual(parseGtabaseHtml(htmlNatal, { now: em('2027-01-02') }).desafios, ['30/12 a 06/01: Complete 10 Pizza Deliveries to get GTA$200,000'], 'em janeiro as datas continuam no ano certo');
+
+  // título que mude de novo: os desafios viram uma lista comum, sem sumir com o resto
+  const outroTitulo = parseGtabaseHtml(htmlNatal.replace('>Weekly Challenges</span></h3>', '>Event Tasks</span></h3>'), { now: em('2026-12-17') });
+  assert.ok(outroTitulo.extras.some((e) => e.titulo === 'Event Tasks' && e.itens.length === 3) && outroTitulo.gunVan.length === 3);
+
+  const texto = JSON.stringify(buildWeeklyCombinedEmbeds(natal, null).map((p) => p.toJSON()));
+  for (const parte of ['17/12/2026 — 23/12/2026 (o evento vai até 06/01/2027)', 'Vença cinco Adversary Modes para ganhar GTA$200,000', 'Candy Cane', 'Tulip M-100 — 30% de desconto', 'Snowball Deathmatches']) {
+    assert.ok(texto.includes(parte), `a mensagem mostra: ${parte}`);
+  }
+  const pedido = buildWeeklyAnalysisPrompt(natal, null);
+  assert.ok(pedido.includes('5x é 5x') && pedido.includes('não são lançamentos') && pedido.includes('Free MonstroCiti'), 'as regras e os presentes vão no pedido');
+  console.log('ok evento de várias semanas');
+}
+
+// ── a virada do ano ("December 31 to January 6, 2027" virava 31/12/2027 e a página era recusada)
+{
+  const jan = new Date('2027-01-01T12:00:00Z');
+  const virada = { inicio: '2026-12-31', fim: '2027-01-06' };
+  assert.deepEqual(extractPeriod('December 31 to January 6 2027', jan), virada);
+  assert.deepEqual(extractPeriod('December 31, 2026 to January 6', jan), virada);
+  assert.deepEqual(extractPeriod('December 31 to January 6', jan), virada, 'sem ano: o mais perto de hoje');
+  assert.deepEqual(extractPeriod('December 31 to January 6', em('2026-12-31')), virada);
+  assert.deepEqual(extractPeriod('December 17 to December 22', jan), { inicio: '2026-12-17', fim: '2026-12-22' }, 'sem ano, lido em janeiro: é o dezembro que passou');
+  assert.deepEqual(extractPeriod('January 7 to January 13', em('2026-12-31')), { inicio: '2027-01-07', fim: '2027-01-13' }, 'e em dezembro, o janeiro que vem');
+  assert.deepEqual(extractPeriod('November 12 to November 18 2026', jan), { inicio: '2026-11-12', fim: '2026-11-18' }, 'período normal não muda');
+  const pagina = htmlNatal.replace('from December 17 to December 23, 2026', 'from December 31 to January 6, 2027');
+  const w31 = parseGtabaseHtml(pagina, { now: jan });
+  assert.deepEqual(w31.periodo, virada, 'a página da semana do ano-novo');
+  assert.equal(isCurrentPeriod(w31.periodo, jan), true, 'e ela é aceita');
+  console.log('ok virada do ano');
+}
+
+// ── a cópia guardada por uma leitura mais velha é refeita na hora
+assert.equal(natal.leitura, LEITURA_GTABASE);
+assert.equal(leituraAntiga(natal), false);
+assert.equal(leituraAntiga({ source: 'gtabase' }), true, 'guardada antes desta marca');
+assert.equal(leituraAntiga({ source: 'reddit' }), false);
+assert.equal(leituraAntiga(null), false);
 
 // mesmo formato do Reddit: o /gta-semanal monta as páginas (resumo, bônus, descontos, Van de Armas)
 const pages = buildWeeklyCombinedEmbeds(w, null).map((p) => p.toJSON());

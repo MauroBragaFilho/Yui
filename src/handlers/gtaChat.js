@@ -40,7 +40,7 @@ async function realDeps() {
     ]);
     return {
         gtaoRepository, gtaoEngine, weeklyService, getCurrentWeekKey: weekUtils.getCurrentWeekKey, createDailyEmbed, newsRepository, newswireEngine, createNewswireEmbed,
-        weeklyRowAgeHours: weekUtils.weeklyRowAgeHours, NEWSWIRE_CACHE_HOURS: weekUtils.NEWSWIRE_CACHE_HOURS,
+        weeklyRowAgeHours: weekUtils.weeklyRowAgeHours, NEWSWIRE_CACHE_HOURS: weekUtils.NEWSWIRE_CACHE_HOURS, leituraAntiga: weekUtils.leituraAntiga,
         buildWeeklyCombinedEmbeds: weeklyAnalysis.buildWeeklyCombinedEmbeds,
     };
 }
@@ -68,7 +68,7 @@ export async function runGtaIntent(kind, { deps = null, logger = null } = {}) {
             const latest = d.gtaoRepository.getLatestWeekly();
             let data = latest?.data;
             const cachedNewswireOld = (data?.source === 'newswire' || data?.source === 'gtabase') && (d.weeklyRowAgeHours ?? (() => Infinity))(latest) > (d.NEWSWIRE_CACHE_HOURS ?? 6);
-            let needsCollect = !latest || latest.event_week !== weekKey || cachedNewswireOld;
+            let needsCollect = !latest || latest.event_week !== weekKey || cachedNewswireOld || Boolean(d.leituraAntiga?.(data));
             if (!needsCollect && data?.source === 'reddit' && data?.id) {
                 try {
                     const post = await d.weeklyService.getLatest();

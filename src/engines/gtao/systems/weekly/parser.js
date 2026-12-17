@@ -79,17 +79,36 @@ function parseNumericDate(text) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export function extractPeriod(text) {
+/**
+ * O ano de um período. "December 31 to January 6, 2027" saía com 2027 nas duas datas, e o fim ficava antes do início: o ano escrito numa das pontas decide.
+ * Sem ano nenhum no texto, vale o período mais perto de `now` (em janeiro, "December 17 to December 22" é do ano passado).
+ */
+function acertarAno(inicio, fim, { noInicio, noFim, semAno, now }) {
+  const mover = (p, a, b) => ({ inicio: `${Number(p.inicio.slice(0, 4)) + a}${p.inicio.slice(4)}`, fim: `${Number(p.fim.slice(0, 4)) + b}${p.fim.slice(4)}` });
+  const lido = { inicio, fim };
+  const opcoes = [];
+  if (fim >= inicio) opcoes.push(lido);
+  else if (noInicio && noFim) return lido;
+  else {
+    if (!noFim) opcoes.push(mover(lido, 0, 1));
+    if (!noInicio) opcoes.push(mover(lido, -1, 0));
+  }
+  if (semAno) opcoes.push(mover(opcoes[0], -1, -1), mover(opcoes[0], 1, 1));
+  const distancia = (p) => Math.max(0, Date.parse(p.inicio) - now.getTime(), now.getTime() - Date.parse(p.fim) - 86_400_000);
+  return opcoes.reduce((melhor, p) => (distancia(p) < distancia(melhor) ? p : melhor));
+}
+
+export function extractPeriod(text, now = new Date()) {
   if (!text) return { inicio: null, fim: null };
   const yearMatch = text.match(/\b(20\d{2})\b/);
-  const yearHint = yearMatch ? parseInt(yearMatch[1], 10) : new Date().getFullYear();
+  const yearHint = yearMatch ? parseInt(yearMatch[1], 10) : now.getFullYear();
 
   const rangePattern = /([A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?(?:[,]?\s+\d{4})?)\s+(?:to|through|until|-|\u2013|\u2014)\s+([A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?(?:[,]?\s+\d{4})?)/gi;
   const rangeMatch = rangePattern.exec(text);
   if (rangeMatch) {
     const inicio = parseMonthNameDate(rangeMatch[1], yearHint) || parseNumericDate(rangeMatch[1]);
     const fim = parseMonthNameDate(rangeMatch[2], yearHint) || parseNumericDate(rangeMatch[2]);
-    if (inicio && fim) return { inicio, fim };
+    if (inicio && fim) return acertarAno(inicio, fim, { noInicio: /\d{4}/.test(rangeMatch[1]), noFim: /\d{4}/.test(rangeMatch[2]), semAno: !yearMatch, now });
   }
 
   const datePattern = /([A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?(?:[,]?\s+\d{4})?|\d{1,2}[/-]\d{1,2}[/-]\d{4})/gi;

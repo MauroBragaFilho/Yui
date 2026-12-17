@@ -82,6 +82,15 @@ assert.ok(r.ok && r.text.includes('Semanal a'), 'fallback para o cache');
   r = await runGtaIntent('weekly', { deps: cacheDeps(30) });
   assert.deepEqual(calls3, ['reddit', 'gtabase', 'newswire'], 'cache do Newswire de 30 h: tenta de novo');
   assert.ok(r.data.includes('Artigo novo'), 'mostra o artigo novo');
+  // cópia recente do GTABase, mas de uma leitura mais velha da página (trazia menos coisa): refaz sem esperar as 6 h
+  calls3.length = 0;
+  const { leituraAntiga, LEITURA_GTABASE } = await import('../src/utils/weekKey.js');
+  const doGtabase = (leitura) => ({ ...cacheDeps(1), leituraAntiga, gtaoRepository: { getLatestWeekly: () => ({ event_week: '2026-W46', created_at: 'x', data: { ...nw, source: 'gtabase', leitura } }), getLatestDaily: () => null, getLatestValidWeekly: () => null, purgeInvalidWeekly: () => 0 } });
+  await runGtaIntent('weekly', { deps: doGtabase(undefined) });
+  assert.deepEqual(calls3, ['reddit', 'gtabase', 'newswire'], 'leitura antiga: coleta de novo');
+  calls3.length = 0;
+  await runGtaIntent('weekly', { deps: doGtabase(LEITURA_GTABASE) });
+  assert.deepEqual(calls3, [], 'leitura atual e recente: usa a cópia');
   // Newswire velho e as fontes falham: ainda usa a cópia guardada (melhor do que nada)
   calls3.length = 0;
   r = await runGtaIntent('weekly', { deps: deps({

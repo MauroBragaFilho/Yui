@@ -44,7 +44,9 @@ function buildPeriodLine(weekly) {
   const p = weekly.periodo || {};
   const inicio = formatDateBR(p.inicio);
   const fim = formatDateBR(p.fim);
-  if (inicio && fim) return `📅 ${inicio} — ${fim}`;
+  // Evento de várias semanas (GTABase): a semana e, ao lado, até quando vai o evento inteiro.
+  const fimDoEvento = weekly.evento?.fim > p.fim ? formatDateBR(weekly.evento.fim) : null;
+  if (inicio && fim) return `📅 ${inicio} — ${fim}${fimDoEvento ? ` (o evento vai até ${fimDoEvento})` : ''}`;
   if (inicio) return `📅 Início: ${inicio}`;
   return '📅 Período não informado no post';
 }

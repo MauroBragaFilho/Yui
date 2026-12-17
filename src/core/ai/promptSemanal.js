@@ -37,7 +37,10 @@ export function buildWeeklyAnalysisPrompt(weeklyData, dailyData, faltam = null) 
     `contendo exatamente estas chaves (todas como string, usando formatação Discord: negrito, listas com "•", emojis):\n\n` +
     `{\n${pedidas.map(([chave, texto]) => `  "${chave}": "${texto}"`).join(',\n')}\n` +
     `}\n\n` +
-    `Regras: não invente valores que não estão no texto do artigo. Se não tiver certeza sobre algo, diga isso na própria string em vez de inventar. Seja direta e objetiva.`
+    `Regras: não invente valores que não estão no texto do artigo. Se não tiver certeza sobre algo, diga isso na própria string em vez de inventar. ` +
+    `Escreva os multiplicadores como estão (5x é 5x, nunca "duplo" ou "triplo"). Só ligue uma atividade ao tema do evento se o artigo disser isso. ` +
+    `Veículos em exposição, test ride, pódio ou prêmio não são lançamentos: não os chame de novos. ` +
+    `Item com datas vale só naqueles dias: destaque o do período atual e diga a data dos próximos. Seja direta e objetiva.`
   );
 
   parts.push(

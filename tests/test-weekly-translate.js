@@ -66,6 +66,10 @@ const arcadius = translateDiscount('Arcadius Business Center Executive Office - 
 assert(arcadius === 'Arcadius Business Center Executive Office — Grátis', `"${arcadius}" mantém prédio`);
 const pickUp = translateDiscount('HVY Insurgent Pick-Up - 30% Off');
 assert(pickUp === 'HVY Insurgent Pick-Up — 30% de desconto', `"${pickUp}" mantém hífen do nome do veículo`);
+const tulip = translateDiscount('Tulip M-100 (30%)');
+assert(tulip === 'Tulip M-100 (30%)', `"${tulip}" hífen do nome não vira separador (formato do GTABase)`);
+const desafioPt = translateText('Win five Adversary Modes to get GTA$200,000');
+assert(desafioPt === 'Vença cinco Adversary Modes para ganhar GTA$200,000', `"${desafioPt}" desafio da semana em PT-BR`);
 
 console.log('\n5. Van de Armas:');
 assert(
