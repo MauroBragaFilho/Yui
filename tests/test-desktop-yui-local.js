@@ -260,6 +260,15 @@ await test('resposta vazia depois da ferramenta: uma nova chamada com o aviso; v
   assert.match((await chat(P)).fala, /não consegui ler/); assert.equal(lm.chats.length, 2);
 });
 
+await test('imagem: frase clara, sem descrever na nuvem, sem gravar e sem chamar o PC', async () => {
+  zerar(); let vista = 0; const conversas = usar({ visao: async () => { vista += 1; return { text: 'um gato' }; }, env: ENV({ YUI_VISION_ENABLED: 'true' }) });
+  for (const t of ['o que é isso?', '']) {
+    const r = await chat(pedido({ messages: [{ role: 'user', content: [{ type: 'text', text: t }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }] }] }));
+    assert.equal(r.status, 200, r.texto); assert.match(r.fala, /não vejo imagens/); assert.equal(r.json.model, 'yui-local-32k');
+  }
+  assert.equal(vista, 0); assert.equal(lm.pedidos.length, 0); assert.equal(nuvem.usada, 0); assert.equal(conversas.obter('conversa-local-1'), null);
+});
+
 await test('continuação do turno repete o mesmo bloco de contexto (o PC não relê tudo), mesmo com a memória mudando no meio', async () => {
   zerar({ responder: (_c, n) => (n === 1 ? chamando('Read', { path: 'a.js' }) : texto('É o a.js.')) }); usar();
   const r = await chat(pedido());

@@ -47,7 +47,7 @@ import {
   separarAvisosDoApp, MARCADOR_MEIO_CORTADO, MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, programadoraComJeito, soAsDaProgramadora, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
-import { ehModeloLocal, tamanhoLocal, modelosLocais, montarPromptLocal, enxugarFerramentas, yuiLocalDoProcesso } from './yuiLocal.js';
+import { ehModeloLocal, tamanhoLocal, modelosLocais, montarPromptLocal, enxugarFerramentas, yuiLocalDoProcesso, ErroDoPcLocal } from './yuiLocal.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
 import {
   criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa, itemDaLista, validarAlteracao, ErroDeConversa,
@@ -743,6 +743,12 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
   // VISÃO: só as data URLs da última mensagem `user` do chat do app (nunca link, origem "programa", subagente nem retomada). Visão desligada: o comportamento de sempre.
   const visaoCfg = visionSettings(d.env);
+  // a Yui local não vê imagem: descrever na IA de visão mandaria a imagem para a nuvem, e ela promete que nada sai de casa. Frase clara, sem gravar
+  if (local && imagensDaUltimaFala(corpo.messages).length) {
+    const aviso = new ErroDoPcLocal('imagem').mensagemCurta;
+    auditar('desktop.chat', ctx, { chars: fala.length, stream: corpo.stream === true, modo: 'agente', local: local.id, falhaDoLocal: 'imagem' });
+    return responderTexto(res, d, { resposta: aviso, stream: corpo.stream === true, usage: usoDoTurno(null, 0, aviso.length), modelo: local.id });
+  }
   const urlsDeImagem = !origem && !ehSubagente && !retomada && visaoCfg.enabled ? imagensDaUltimaFala(corpo.messages) : [];
   if (!fala && !urlsDeImagem.length) throw entradaInvalida(soImagem(corpo.messages) ? TEXTO_SO_IMAGEM : 'A mensagem do usuário está vazia.');
   const comFerramentas = !origem && Array.isArray(corpo.tools) && corpo.tools.length > 0;

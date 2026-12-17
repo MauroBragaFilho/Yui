@@ -82,6 +82,7 @@ const FRASES = Object.freeze({
   'carga': (n, t) => `O ${n} não conseguiu carregar o modelo com ${t} de contexto, provavelmente por falta de memória na placa. Feche o que estiver usando a placa ou escolha um contexto menor.`,
   'grande': (n, t) => `Essa conversa não coube nos ${t} de contexto do ${n}. Escolha um contexto maior, comece uma conversa nova ou use o modelo "Yui".`,
   'demorou': (n) => `O ${n} não terminou a resposta a tempo. Tente de novo, ou escolha um contexto menor.`,
+  'imagem': () => 'Neste modelo eu ainda não vejo imagens, e não mandei a sua para lugar nenhum. Para isso, escolha o modelo "Yui".',
   'resposta': (n) => `O ${n} respondeu algo que eu não consegui ler. Tente de novo.`,
 });
 export const MOTIVOS_DO_LOCAL = Object.freeze(Object.keys(FRASES));
