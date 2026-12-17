@@ -4,7 +4,7 @@ import { gtaoRepository } from '../../database/repositories/gtaoRepo.js';
 import { gtaoEngine } from '../../engines/gtao/index.js';
 import { weeklyService } from '../../engines/gtao/systems/weekly/service.js';
 import { buildWeeklyCombinedEmbeds, buildWeeklyPaginationRow } from '../../engines/gtao/weeklyAnalysis.js';
-import { getCurrentWeekKey, weeklyRowAgeHours, NEWSWIRE_CACHE_HOURS } from '../../utils/weekKey.js';
+import { getCurrentWeekKey, weeklyRowAgeHours, NEWSWIRE_CACHE_HOURS, leituraAntiga } from '../../utils/weekKey.js';
 import { logger } from '../../utils/logger.js';
 
 export const weeklyCommand = {
@@ -46,6 +46,9 @@ export const weeklyCommand = {
     } else if (weeklyData?.source !== source) {
       // Fonte diferente da solicitada → precisa coletar da nova fonte
       needsCollect = true;
+    } else if (leituraAntiga(weeklyData)) {
+      // Guardada por uma leitura mais velha da página do GTABase (trazia menos coisa) → refaz
+      needsCollect = true;
     } else if (source === 'reddit' && weeklyData?.id) {
       // Para Reddit: verifica se o post mudou desde o último cache.
       // Isso resolve o caso de publicação na quarta (Reddit) vs troca de
@@ -74,7 +77,7 @@ export const weeklyCommand = {
       // Se o cache desta semana JÁ é do Newswire e recente, não repete a coleta (cada uma gasta chamadas de IA).
       if (!weeklyData && source === 'reddit') {
         const cacheReservaFresco = latest?.event_week === currentWeekKey && ['gtabase', 'newswire'].includes(latest?.data?.source)
-          && weeklyRowAgeHours(latest) <= NEWSWIRE_CACHE_HOURS;
+          && weeklyRowAgeHours(latest) <= NEWSWIRE_CACHE_HOURS && !leituraAntiga(latest.data);
         if (!cacheReservaFresco) {
           // 1º o GTABase (dados estruturados, mesmo formato do Reddit); 2º o artigo do Newswire.
           for (const reserva of ['gtabase', 'newswire']) {

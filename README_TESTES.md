@@ -48,7 +48,7 @@ npm run test:lembretesdono   # lembrete do dono com o armazenamento real: o cria
 npm run test:vision      # visão: escolha das imagens, Gemini primeiro e Groq de reserva, limites e bloco cercado no prompt (sem rede)
 npm run test:translate    # tradução (MyMemory): pedaços de até 450 caracteres e mensagens de erro da API nunca viram texto (sem rede)
 npm run test:newswirepick  # semanal do Newswire: escolha do artigo por pontuação (nunca o brinde do GTA+), idade máxima e envelhecimento do cache (sem rede)
-npm run test:gtabase       # semanal pelo GTABase: leitor do HTML salvo (fixture), período da semana, páginas do /gta-semanal e erros de rede (sem rede)
+npm run test:gtabase       # semanal pelo GTABase: leitor do HTML salvo (fixtures), evento de várias semanas, virada do ano, páginas do /gta-semanal e erros de rede (sem rede)
 npm run test:guilddelete   # a Yui sai de um servidor: limpa só os dados do servidor, nunca em queda do Discord (dublês, sem rede)
 npm run test:radiochat     # rádio por conversa: travas (servidor, canal de voz, banido, terceiros) com dublês
 npm run test:gtachat     # GTA Online por conversa: detecção, todas as páginas para a IA, cache, último semanal válido com aviso (sem rede)

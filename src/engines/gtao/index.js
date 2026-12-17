@@ -8,7 +8,7 @@ import { fetchGtabaseWeekly } from './systems/weekly/gtabase.js';
 import { generateWeeklyAnalysis, manterAnaliseGuardada } from './weeklyAnalysis.js';
 import { gtaoRepository } from '../../database/repositories/gtaoRepo.js';
 import { logger } from '../../utils/logger.js';
-import { getCurrentWeekKey } from '../../utils/weekKey.js';
+import { getCurrentWeekKey, leituraAntiga } from '../../utils/weekKey.js';
 
 export const gtaoEngine = {
   /**
@@ -90,7 +90,8 @@ export const gtaoEngine = {
     logger.info('[GTAOEngine] Gerando análise semanal via IA (destaques, gratuitos, descontos, farm, avaliação)...');
     const gerada = await generateWeeklyAnalysis(weeklyData, dailyData);
     const guardado = gtaoRepository.getLatestWeekly();
-    const analysis = manterAnaliseGuardada(gerada, weeklyData, guardado?.event_week === weekKey ? guardado.data : null);
+    // A análise feita sobre uma leitura mais velha da página (com menos coisa) não serve: diria "nada de graça" ao lado dos presentes.
+    const analysis = manterAnaliseGuardada(gerada, weeklyData, guardado?.event_week === weekKey && !leituraAntiga(guardado.data) ? guardado.data : null);
 
     if (analysis) {
       weeklyData.analysis = analysis;

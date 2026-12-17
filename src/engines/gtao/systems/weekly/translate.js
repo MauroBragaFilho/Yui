@@ -11,10 +11,13 @@ import { logger } from '../../../../utils/logger.js';
 // ── Glossário de frases/expressões ──────────────────────────────────────
 // Ordem importa: as mais específicas primeiro (para não perder precisão).
 // Nomes de veículos e prédios NÃO entram aqui — eles são preservados.
+const NUMEROS_PT = { one: 'um', two: 'dois', three: 'três', four: 'quatro', five: 'cinco', six: 'seis', seven: 'sete', eight: 'oito', nine: 'nove', ten: 'dez' };
 const PHRASE_TRANSLATIONS = [
   // ══ Sentenças longas / desafios (devem vir ANTES das regras genéricas) ══
   [/\bearn\s+(gta\$\s*[\d.,]+)\s+from\s+selling\s+special\s+cargo\b/gi, (m, p1) => `Ganhe ${p1} vendendo Carga Especial`],
   [/\bcomplete\s+(?:at least\s+)?one\s+weekly\s+challenge\b/gi, () => 'Complete pelo menos um Desafio Semanal'],
+  [/\b(win|complete)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,3})\b/gi, (m, p1, p2) => `${/^win$/i.test(p1) ? 'Vença' : 'Complete'} ${NUMEROS_PT[p2.toLowerCase()] ?? p2}`],
+  [/\bto\s+(?:get|earn|receive)\s+(?=gta\$)/gi, () => 'para ganhar '],
   [/\bto\s+get\s+the\b/gi, () => 'para obter o'],
   [/\band\s+a\s+(\d+X)\s+reward\s+of\s+(gta\$\s*[\d.,]+)\b/gi, (m, p1, p2) => `e uma recompensa ${p1} de ${p2}`],
   [/\bget started down the executive path\b/gi, () => 'Comece o caminho Executivo'],
@@ -42,7 +45,7 @@ const PHRASE_TRANSLATIONS = [
 
   // ══ Atividades / modos recorrentes ══
   [/\bcommunity\s+mission\s*ser(?:ies|ie)\b/gi, () => 'Série de Missões da Comunidade'],
-  [/\bcommunity\s+series\b/gi, () => 'Série da Comunidade'],
+  [/\bcommunity\s+series(?:\s+jobs)?\b/gi, () => 'Série da Comunidade'],
   [/\brandom\s+transform\s+races?\b/gi, () => 'Corridas de Transformação Aleatórias'],
   [/\btransform\s+races?\b/gi, () => 'Corridas de Transformação'],
   [/\bdrift\s+races?\b/gi, () => 'Corridas de Drift'],
@@ -152,7 +155,8 @@ export function translateItems(items) {
 export function translateDiscount(discount) {
   if (!discount || typeof discount !== 'string') return discount;
 
-  const m = discount.match(/^(.+)\s*[-–—]\s*(.+)$/);
+  // O traço que separa o desconto: antes do percentual ou cercado de espaços. O do nome ("Tulip M-100 (30%)") não separa nada.
+  const m = discount.match(/^(.+?)\s*[-–—]\s*(\d{1,3}\s*%.*)$/) || discount.match(/^(.+)\s[-–—]\s+(.+)$/);
   if (m) {
     const name = m[1].trim();
     const pct = m[2].trim();

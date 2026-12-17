@@ -16,6 +16,11 @@ export function weeklyRowAgeHours(row, now = Date.now()) {
 /** O semanal do Newswire guardado vale por poucas horas: a Rockstar publica o artigo novo na quinta e a semana do banco vai de segunda a domingo. */
 export const NEWSWIRE_CACHE_HOURS = 6;
 
+/** Muda quando a leitura da página do GTABase (gtao/systems/weekly/gtabase.js) passa a trazer mais coisa. */
+export const LEITURA_GTABASE = 2;
+/** A cópia guardada veio de uma leitura mais velha do GTABase? Então é refeita na hora, sem esperar as horas acima. */
+export const leituraAntiga = (data) => data?.source === 'gtabase' && (Number(data.leitura) || 1) < LEITURA_GTABASE;
+
 export function getCurrentWeekKey(date = new Date()) {
   const year = date.getUTCFullYear();
   const onejan = new Date(year, 0, 1);
