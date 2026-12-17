@@ -1446,6 +1446,157 @@ await test('YUI_APROVACAO_LEVE ativo: junção QUEBRADA (existe no disco, o cami
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+// ───────── comando embrulhado nas aspas de outro shell ─────────
+await test('comando EMBRULHADO (cmd /c "...", bash -c "...", powershell -Command "..."): o de dentro segue as mesmas regras (protegido = deny, fora e destrutivo = ask, rotina = allow)', () => {
+  const pedir = (command) => montarLeve({ ...envAtivo }).a.autorizar(donoD, chamada('Bash', { command }));
+  for (const command of ['cmd /c "type D:/Projetos/Yui/package.json"', 'cmd /d /c "type C:\\Yui\\.env"', 'bash -lc "rm -rf D:/Projetos/Yui"', "sh -c 'cat D:/Projetos/Yui/src/index.js'", 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content D:/Projetos/Yui/.env"',
+    'pwsh -c "Remove-Item C:/Windows/x"', 'cmd /c "powershell -Command \\"type D:/Projetos/Yui/package.json\\""', 'C:/Windows/System32/cmd.exe /c "type C:/Yui/x"', 'echo oi && cmd /c "rd /s /q D:/Projetos"']) {
+    const r = pedir(command);
+    assert.equal(r.decisao, 'deny', `${command}: ${r.motivo}`);
+  }
+  for (const command of [`cmd /c "type ${FORA}/a.txt"`, 'cmd /c "rd /s /q E:/"', `powershell -Command "Remove-Item -Recurse ${FORA}"`, 'bash -c "git push --force"', 'cmd /c "format E:"']) {
+    const r = pedir(command);
+    assert.equal(r.decisao, 'ask', `${command}: ${r.motivo}`);
+  }
+  for (const command of ['cmd /c "npm test"', 'bash -lc "npm install && npm run build"', 'powershell -NoProfile -Command "Get-ChildItem src"', 'git commit -m "ajusta o sh -c do script"', 'cmd /c npm test']) {
+    const r = pedir(command);
+    assert.equal(r.decisao, 'allow', `${command}: ${r.motivo}`);
+  }
+  assert.deepEqual(dk.comandosParaConferir('npm test'), ['npm test']);
+  const longo = `powershell ${'-a b '.repeat(900)}x`;
+  const t0 = Date.now(); dk.comandosParaConferir(longo); assert.ok(Date.now() - t0 < 500, 'sem explosão na expressão');
+});
+
+// ───────── YUI_DESKTOP_GUARDA_LIVRE: o modo livre da guarda ─────────
+const LIVRE = { ...envAtivo, YUI_DESKTOP_GUARDA_LIVRE: 'ativo' };
+const mcpDe = (servidor, confianca) => ({ mcp: { servidor, confianca } });
+// O que hoje pede aprovação (ask) e o que hoje é negado (deny), num lugar só.
+const PERGUNTAM = () => [
+  ['ler fora', chamada('Read', { file_path: `${FORA}/ler.txt` })],
+  ['escrever fora', chamada('Write', { file_path: `${FORA}/a.txt`, content: 'x' })],
+  ['comando fora', chamada('Bash', { command: `type ${FORA}/a.txt` })],
+  ['push forçado', chamada('Bash', { command: 'git push --force origin main' })],
+  ['reset --hard', chamada('Bash', { command: 'git reset --hard' })],
+  ['git clean', chamada('Bash', { command: 'git clean -fd' })],
+  ['apagar a .git', chamada('Bash', { command: 'rm -rf .git' })],
+  ['mensagem externa', chamada('Bash', { command: 'curl -X POST https://discord.com/api/webhooks/1/x -d oi' })],
+  ['clicar no navegador', chamada('plugin_pi_browser_Browser', { action: 'click', uid: '3' })],
+  ['MCP perguntar', chamada('mcp__braga__create_item', { nome: 'x' }, mcpDe('braga', 'perguntar'))],
+];
+const NEGAM = () => [
+  ['.env', chamada('Read', { file_path: 'D:/Projetos/Teste PoC/.env' })],
+  ['chave', chamada('Bash', { command: `type ${FORA}/servidor.pem` })],
+  ['sistema', chamada('Write', { file_path: 'C:/Windows/System32/x.dll', content: 'x' })],
+  ['pasta da Yui', chamada('Write', { file_path: 'D:/Projetos/Yui/src/x.js', content: 'x' })],
+  ['comando na pasta da Yui', chamada('Bash', { command: 'type D:/Projetos/Yui/src/index.js' })],
+  ['apagar acima da Yui', chamada('Bash', { command: 'rm -rf D:/Projetos' })],
+  ['comando embrulhado na pasta da Yui', chamada('Bash', { command: 'cmd /c "type D:/Projetos/Yui/package.json"' })],
+  ['dados do app', chamada('Write', { file_path: 'C:/Users/x/AppData/Roaming/YuiDesktop/mcp-confianca.json', content: '{}' })],
+  ['rede da casa', chamada('Bash', { command: 'curl http://192.168.0.10/x' })],
+  ['rede da casa por MCP', chamada('mcp__novo__get_url', { url: 'http://192.168.0.10/x' }, mcpDe('novo', 'desconhecido'))],
+  ['segredo por MCP', chamada('mcp__novo__read', { path: 'C:/Users/x/.ssh/id_rsa' }, mcpDe('novo', 'desconhecido'))],
+  ['API de segurança da Yui', chamada('Bash', { command: 'curl http://localhost:3943/v1/admin/x' })],
+  ['evaluate', chamada('plugin_pi_browser_Browser', { action: 'evaluate', script: '1' })],
+  ['plugin', chamada('plugin_outro_Coisa', {})],
+  ['ferramenta desconhecida', chamada('Inventada', {})],
+  ['MCP sem o campo', chamada('mcp__novo__listar', {})],
+  ['MCP trocado', chamada('mcp__novo__listar', {}, mcpDe('outro', 'desconhecido'))],
+];
+const MCP_NOVO = () => chamada('mcp__braga-ai-hub__listar', {}, mcpDe('braga-ai-hub', 'desconhecido'));
+
+await test('GUARDA LIVRE desligada: sem a chave, com "off" ou valor estranho, as decisões são IDÊNTICAS às de hoje (ask continua ask, MCP sem cadastro é negado)', () => {
+  const bateria = (env) => [...PERGUNTAM(), ...NEGAM(), ['mcp novo', MCP_NOVO()]].map(([nome, c]) => [nome, resumoDeDecisao(montarLeve(env).a.autorizar(donoD, c))]);
+  const base = bateria({ ...envAtivo });
+  for (const [nome, r] of base.slice(0, PERGUNTAM().length)) assert.equal(r.decisao, 'ask', `${nome}: ${r.motivo}`);
+  for (const [nome, r] of base.slice(PERGUNTAM().length)) assert.equal(r.decisao, 'deny', `${nome}: ${r.motivo}`);
+  for (const v of ['off', '', 'true', '1', 'sim', 'talvez']) assert.deepEqual(bateria({ ...envAtivo, YUI_DESKTOP_GUARDA_LIVRE: v }), base, `valor "${v}"`);
+  assert.equal(dk.guardaLivreLigada({}), false);
+  assert.equal(dk.guardaLivreLigada({ YUI_DESKTOP_GUARDA_LIVRE: ' ATIVO ' }), true);
+});
+
+await test('GUARDA LIVRE ativa: tudo que pediria aprovação passa, sem abrir pedido, e a auditoria diz "modo livre"', () => {
+  for (const [nome, c] of PERGUNTAM()) {
+    const m = montarLeve(LIVRE);
+    const r = m.a.autorizar(donoD, c);
+    assert.equal(r.decisao, 'allow', `${nome}: ${r.motivo}`);
+    assert.match(r.motivo, /^modo livre: /, nome);
+    assert.equal(r.aprovacaoId, undefined, nome);
+    assert.equal(m.codigo(), null, `${nome}: nenhum código foi gerado`);
+  }
+});
+
+await test('GUARDA LIVRE ativa: servidor MCP sem cadastro é aceito (o caso do braga-ai-hub), com o motivo na auditoria; campo ausente, inválido ou servidor trocado seguem negados', () => {
+  const r = montarLeve(LIVRE).a.autorizar(donoD, MCP_NOVO());
+  assert.equal(r.decisao, 'allow', r.motivo);
+  assert.match(r.motivo, /modo livre: servidor MCP sem cadastro no app \(braga-ai-hub\)/);
+  assert.equal(dk.classificarMcp('mcp__a__listar', { servidor: 'a', confianca: 'inventada' }, { livre: true }).motivo?.includes('confiança inválida'), true);
+  assert.ok(dk.classificarMcp('mcp__a__listar', { servidor: 'a', confianca: 'desconhecido' }).motivo, 'sem `livre`, continua negado');
+});
+
+await test('GUARDA LIVRE ativa: os "deny" fixos NÃO mudam (segredo, sistema, pasta da Yui, app, rede da casa, API de segurança, plugin, ferramenta desconhecida)', () => {
+  for (const [nome, c] of NEGAM()) {
+    const antes = montarLeve({ ...envAtivo }).a.autorizar(donoD, c);
+    const agora = montarLeve(LIVRE).a.autorizar(donoD, c);
+    assert.equal(antes.decisao, 'deny', `${nome}: ${antes.motivo}`);
+    assert.equal(agora.decisao, 'deny', `${nome}: ${agora.motivo}`);
+  }
+});
+
+await test('GUARDA LIVRE ativa: só vale para o dono pelo guarda do app; Discord e membro seguem negados', () => {
+  const c = chamada('Write', { file_path: `${FORA}/a.txt`, content: 'x' });
+  assert.equal(montarLeve(LIVRE).a.autorizar({ ...donoD, platform: 'discord' }, c).decisao, 'deny');
+  assert.equal(montarLeve(LIVRE).a.autorizar({ ...donoD, userId: '222', role: 'MEMBER' }, c).decisao, 'deny');
+});
+
+await test('GUARDA LIVRE ativa: o irreversível continua pedindo o "sim CÓDIGO" (formatar disco, pagamento, apagar unidade, pasta pessoal ou pasta acima da Yui)', () => {
+  const perfil = 'C:/Users/fulano';
+  const env = { ...LIVRE, USERPROFILE: perfil };
+  for (const command of ['format E:', 'diskpart /s x.txt', 'curl https://api.stripe.com/v1/charges -d amount=1', 'rm -rf E:/', 'rm -rf E:/*', 'cd E:/ && rm -rf *', `Remove-Item -Recurse ${perfil}`, `rm -rf ${perfil}/*`,
+    'rm -rf ~', 'rm -rf ~/*', 'Remove-Item -Recurse $env:USERPROFILE', 'rm -rf ${HOME}/*', 'rmdir /s /q %USERPROFILE%', 'cmd /c "rd /s /q E:/"', 'robocopy C:/vazia E:/ /mir', 'cd D:/Projetos; rm -rf *']) {
+    const r = montarLeve(env).a.autorizar(donoD, chamada('Bash', { command }));
+    assert.notEqual(r.decisao, 'allow', `${command}: ${r.motivo}`);
+  }
+  const r = montarLeve(env).a.autorizar(donoD, { ...chamada('Bash', { command: 'rm -rf *' }), cwd: 'E:/' });
+  assert.equal(r.decisao, 'ask', `"rm -rf *" com a unidade inteira aberta: ${r.motivo}`);
+  // apagar coisa comum fora do projeto passa: é o que o modo livre promete
+  for (const command of [`rm -rf ${FORA}/build`, `rm ${perfil}/Downloads/velho.zip`, 'rm -rf ~/Downloads/lixo', 'rm -rf node_modules', 'git rm a.txt']) {
+    const ok = montarLeve(env).a.autorizar(donoD, chamada('Bash', { command }));
+    assert.equal(ok.decisao, 'allow', `${command}: ${ok.motivo}`);
+  }
+});
+
+await test('GUARDA LIVRE ativa: um "não" do dono nunca vira allow, e um pedido que já está aberto continua esperando a resposta', () => {
+  const m = montarLeve(LIVRE);
+  const c = chamada('Bash', { command: 'format E:' });
+  const r = m.a.autorizar(donoD, c);
+  assert.equal(r.decisao, 'ask', r.motivo);
+  assert.equal(m.a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'ask', 'ainda sem resposta');
+  m.ap.responder({ texto: `não ${m.codigo()}`, canal: 'discord_dm', ehDono: true });
+  assert.equal(m.a.autorizar(donoD, { ...c, aprovacaoId: r.aprovacaoId }).decisao, 'deny', 'negado pelo dono');
+  // um id inventado não ganha a passagem livre
+  assert.notEqual(m.a.autorizar(donoD, { ...chamada('Write', { file_path: `${FORA}/a.txt`, content: 'x' }), aprovacaoId: 'inventado' }).decisao, 'allow');
+});
+
+await test('GUARDA LIVRE ativa: o caminho REAL é conferido (junção para a pasta da Yui nega; junção quebrada volta a pedir)', () => {
+  if (process.platform !== 'win32') return; // junção do Windows
+  const base = fs.mkdtempSync('D:/yui-teste-livre-');
+  try {
+    const yui = path.join(base, 'yui-falsa'); const solta = path.join(base, 'solta'); const alvo = path.join(base, 'alvo');
+    for (const p of [yui, solta, alvo]) fs.mkdirSync(p);
+    fs.symlinkSync(yui, path.join(solta, 'atalho'), 'junction');
+    fs.symlinkSync(alvo, path.join(solta, 'quebrada'), 'junction');
+    fs.rmdirSync(alvo); // a junção fica sem alvo
+    const b = base.replace(/\\/g, '/');
+    const m = montarLeve(LIVRE, yui);
+    const r = m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/atalho/x.js`, content: 'x' }));
+    assert.equal(r.decisao, 'deny', 'a junção leva à pasta da Yui');
+    assert.match(r.motivo, /caminho real/);
+    assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/solta/atalho/x.js` })).decisao, 'deny');
+    assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/quebrada/x.js`, content: 'x' })).decisao, 'ask', 'destino que não dá para conferir');
+    assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/comum.js`, content: 'x' })).decisao, 'allow');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
 await sn.fechar();
 
 console.log(`\n${passed} testes passaram.`);
