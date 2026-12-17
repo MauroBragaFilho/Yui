@@ -74,6 +74,7 @@ export const SUITES = [
   'test:desktopagente',
   // Yui Desktop, modo agente: as ferramentas da PRÓPRIA Yui no servidor (yui_*) junto das do app: lista, laço, continuação, política (allow/confirm/deny), aprovação pela DM, auditoria sem conteúdo.
   'test:desktopservidor',
+  'test:desktoplocal',
   // Modos de Trabalho (Frente 3, servidor): validador de presets, declarar, ordens de 2 min entregues uma vez, DM (0, 1 e 2 PCs), confirmação, auditoria sem caminho.
   'test:modostrabalho',
   // Acesso fora do Tailscale pelo Funnel (porta pública, desligada por padrão): chave do app por hash, freio por IP, só /v1/desktop/, via publico, chave pela DM do dono.

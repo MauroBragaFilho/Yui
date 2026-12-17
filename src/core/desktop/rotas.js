@@ -47,6 +47,7 @@ import {
   separarAvisosDoApp, MARCADOR_MEIO_CORTADO, MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, programadoraComJeito, soAsDaProgramadora, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
+import { ehModeloLocal, tamanhoLocal, modelosLocais, montarPromptLocal, enxugarFerramentas, yuiLocalDoProcesso } from './yuiLocal.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
 import {
   criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa, itemDaLista, validarAlteracao, ErroDeConversa,
@@ -251,6 +252,9 @@ function carregarDeps(deps = {}) {
       },
     }) : null,
     memoriaDoTurno: deps.memoriaDoTurno ?? memoriaDoTurnoPadrao,
+    // a Yui num PC da casa (modelos yui-local-*, desktop/yuiLocal.js): null = o cliente do processo; os testes passam um falso
+    yuiLocal: deps.yuiLocal ?? null,
+    contextoLocal: deps.contextoLocal ?? contextoLocalPadrao,
     registrarSegredos: deps.registrarSegredos ?? null, // (linha) => void: onde vai a contagem de segredos ocultados (sem ele, logs/desktop.jsonl)
     // as conversas por conversa: o armazenamento (a pasta é <DATABASE_DIR>/desktop-conversas) e o resumidor (sem ele, o padrão chama o modelo pela rota do chat do dono)
     conversas: deps.conversas ?? (deps.env || deps.agora ? criarConversas({ env, agora: () => (deps.agora ? deps.agora().getTime() : Date.now()) }) : conversasPadrao),
@@ -274,6 +278,7 @@ function carregarDeps(deps = {}) {
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
 const servidorDoDesktopLigado = (env) => !['off', 'false', '0', 'nao', 'não'].includes(String(env?.YUI_DESKTOP_FERRAMENTAS_SERVIDOR ?? '').trim().toLowerCase());
 const memoriaDoTurnoPadrao = criarMemoriaDoTurno();
+const contextoLocalPadrao = criarMemoriaDoTurno(); // o bloco "agora" (hora e memória) de um turno da Yui local
 const cacheDasLeituras = { em: 0, valor: null };
 const limiteDeContinuacaoPadrao = criarLimitador();
 const limiteDeProgramaPadrao = criarLimitador({ max: PROGRAMA_LIMITE_PADRAO, janelaMs: PROGRAMA_JANELA_MS });
@@ -719,6 +724,10 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   // o modelo "yui-programador" (subagente do app, sem diferenciar maiúsculas): só no modo agente, sem conversa, fio, memória nem persona
   const ehSubagente = typeof corpo?.model === 'string' && corpo.model.trim().toLowerCase() === MODELO_SUBAGENTE;
   if (ehSubagente && origem) throw entradaInvalida(`O modelo "${MODELO_SUBAGENTE}" não vale na origem "programa".`);
+  // "Yui no Orion" (yui-local-*): a mesma Yui, com o modelo do LM Studio de outro PC. Com a chave desligada o pedido segue por aqui e responde a frase clara: nunca vira um "yui" comum.
+  const local = ehModeloLocal(corpo?.model) ? tamanhoLocal(corpo.model) : null;
+  if (ehModeloLocal(corpo?.model) && (!local || origem)) throw entradaInvalida(origem ? 'Os modelos "yui-local" não valem na origem "programa".' : 'Não conheço esse modelo "yui-local".');
+  if (local && (corpo.tools === undefined || corpo.tools === null)) corpo.tools = [];
   // a conversa escolhida: cabeçalho > prompt_cache_key > nenhuma (o fio antigo desktop:owner); a origem "programa" nunca grava em conversa
   const conversaId = origem || ehSubagente ? null : idDaConversa(idDoCabecalho, corpo);
   // o botão "Compactar": o corpo traz o pedido de resumo do app (ignorado, e sem o limite de 4000 da fala): quem resume é o servidor, com a conversa DELE
@@ -748,10 +757,17 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   const programa = origem ? { nome: origem.programa, historico: historicoDoPrograma(corpo.messages), contexto: contextoDoPrograma(corpo.messages, origem.programa) } : null;
   // MODO AGENTE: só com `tools` não vazio. Sem elas (ou vazio) vale o chat de sempre, idêntico. Campos desconhecidos do corpo (store, stream_options, prompt_cache_key...) são ignorados.
   // Na origem "programa" o modo agente NUNCA vale (tools, tool_choice e functions são ignorados mesmo se vierem).
-  const agente = !programa && corpo.tools !== undefined && corpo.tools !== null && !(Array.isArray(corpo.tools) && corpo.tools.length === 0);
+  // A Yui local passa sempre por aqui, mesmo sem ferramentas: o outro caminho fala com a nuvem.
+  const agente = !programa && (Boolean(local) || (corpo.tools !== undefined && corpo.tools !== null && !(Array.isArray(corpo.tools) && corpo.tools.length === 0)));
   if (ehSubagente && !agente) throw entradaInvalida(`O modelo "${MODELO_SUBAGENTE}" só funciona no modo agente: mande "tools" com as ferramentas do app.`);
   const contexto = ehSubagente ? contextoDoSubagente(d.env) : null; // a janela própria do yui-programador, em tokens (null = desligada: tudo como antes)
-  const entrada = agente ? { ...lerEntradaDoAgente(corpo, d.env, contexto ? CAUDA_DA_JANELA_PROPRIA : {}), avisos: doApp?.avisos ?? [], reenvio } : null;
+  const entrada = agente ? { ...lerEntradaDoAgente(corpo, local?.appKB ? { ...d.env, YUI_DESKTOP_AGENTE_SYSTEM_KB: String(local.appKB) } : d.env, contexto ? CAUDA_DA_JANELA_PROPRIA : {}), avisos: doApp?.avisos ?? [], reenvio } : null;
+  if (local) { // o modelo do PC tem contexto pequeno: só as ferramentas que cabem, com as descrições curtas
+    entrada.tools = enxugarFerramentas(entrada.tools, local.toolsApp);
+    entrada.nomes = new Set(entrada.tools.map((t) => t.function.name));
+    if (!local.appKB) entrada.contextoApp = '';
+    entrada.local = { ...local, prazoMs: prazoPelaEspera(req.headers, d.prazoDoChatMs) };
+  }
   // subagente: o histórico é o que o PEDIDO trouxe (o transcript dele); o contexto técnico do app vai cortado num orçamento menor (sem a lista de skills)
   const subagente = ehSubagente ? { historico: historicoDoPrograma(corpo.messages), contextoApp: contextoTecnicoDoApp(corpo.messages, { ...d.env, YUI_DESKTOP_AGENTE_SYSTEM_KB: String(SUBAGENTE_CONTEXTO_KB) }), contexto, ...(contexto ? { completo: historicoComFerramentas(corpo.messages), prazoMs: prazoPelaEspera(req.headers, d.prazoDoChatMs) } : {}) } : null;
   const continuacao = Boolean(entrada?.cauda.length) || reenvio; // o reenvio automático do app também não é mensagem nova
@@ -895,9 +911,9 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
 }
 
 async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false }) {
-  const { tools, nomes, cauda, contextoApp, escolha, avisos = [], reenvio = false } = entrada;
+  const { tools, nomes, cauda, contextoApp, escolha, avisos = [], reenvio = false, local = null } = entrada;
   const continuacao = cauda.length > 0 || reenvio;
-  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
+  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
   // subagente: nada da conversa do dono (nem o fio), memória ou cumprimento; o histórico é o do próprio pedido
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
@@ -913,6 +929,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const jeito = Boolean(subagente) && programadoraComJeito(d.env);
   try { toolsServidor = d.servidor && escolha !== 'none' && (!subagente || jeito) ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
   if (subagente) toolsServidor = soAsDaProgramadora(toolsServidor);
+  if (local) toolsServidor = enxugarFerramentas(toolsServidor, local.toolsYui);
   const guardaTurno = !subagente || toolsServidor.length > 0; // o subagente sem yui_* não usa a memória do turno
   const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
   const chaveDoCache = chaveDoTurno({ aparelho: subagente ? `${aparelho}|programadora` : aparelho, sessao: conversaId ?? sessao, fala });
@@ -929,9 +946,17 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     if (o.ocultos.length) ocultosDoPedido.push(...o.ocultos);
     return o.texto;
   };
-  const pedido = { role: 'user', content: semSegredo(fala) };
+  // a Yui local: o que muda a cada mensagem (hora, memória, cumprimento) vai junto da fala, e as continuações do turno repetem o MESMO bloco, para o PC não reler tudo
+  let promptLocal = null;
+  if (local) {
+    promptLocal = montarPromptLocal({ ctx, tamanho: local, memoryBlock, contextoApp, cumprimento, nomesYui: toolsServidor.map((t) => t.function.name), nomesApp: nomes, agoraTexto: agoraNoFuso(d), ...(d.persona ? { persona: d.persona } : {}) });
+    const antes = continuacao ? d.contextoLocal.ler(chaveDoCache)[0]?.content : null;
+    if (typeof antes === 'string') promptLocal.agora = antes;
+    else d.contextoLocal.gravar(chaveDoCache, [{ role: 'user', content: promptLocal.agora }]);
+  }
+  const pedido = { role: 'user', content: `${promptLocal?.agora ?? ''}${semSegredo(fala)}` };
   const mensagens = [
-    { role: 'system', content: subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name) }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
+    { role: 'system', content: promptLocal ? promptLocal.sistema : subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name) }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
     // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
     // subagente com a janela própria: o histórico inteiro do pedido, com as ferramentas (os resultados já vêm com os segredos ocultos)
     ...(conversaId ? d.conversas.mensagensParaOPrompt(conversa) : subagente?.completo ? subagente.completo.map((m) => (m.role === 'tool' ? m : { ...m, content: semSegredo(m.content) })) : historico.map((m) => ({ role: m.role, content: semSegredo(m.content) }))),
@@ -942,7 +967,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   // os avisos do app vão por último e fora do corte da janela (que se guia pela última `user`, a fala do dono)
   const avisosDoApp = avisos.map((m) => ({ role: m.role, content: semSegredo(m.content) }));
   const contexto = subagente?.contexto ?? null;
-  const naJanela = (m) => [...(contexto ? m : ajustarJanela(m, limiteDaJanela)), ...avisosDoApp]; // com a janela própria, o corte é por modelo (porModelo)
+  const naJanela = (m) => [...(contexto || local ? m : ajustarJanela(m, limiteDaJanela)), ...avisosDoApp]; // com a janela própria e na Yui local, o corte é por modelo
   const messages = naJanela(mensagens);
   const charsDoPedido = messages.reduce((n, m) => n + String(m.content ?? '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + JSON.stringify([...tools, ...toolsServidor]).length;
   const charsDasFerramentas = contexto ? JSON.stringify([...tools, ...toolsServidor]).length : 0;
@@ -952,10 +977,13 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     return { messages: cabem, tentativaMs: tentativaParaOTamanho(chars) };
   };
   if (contexto) base.contextoChars = charsDoPedido; // só o tamanho, para acompanhar quanto da janela é usado
-  const perfil = perfilDoApp(d.selecionarPerfil, { ctx, texto: falaDoUsuario, history: historico });
+  const perfil = local ? {} : perfilDoApp(d.selecionarPerfil, { ctx, texto: falaDoUsuario, history: historico });
   const envDoModelo = subagente ? envDoSubagente(d.env) : d.env; // subagente: YUI_DESKTOP_SUBAGENTE_MODELO (ou a lista do agente)
   const liberarSemPrivado = subagente ? provedoresLiberadosDoSubagente(d.env) : []; // YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo: a NVIDIA pode atender o subagente (o "yui" nunca)
-  const modelo = d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
+  const modelo = local
+    ? (a) => (d.yuiLocal ?? yuiLocalDoProcesso()).conversar({ env: d.env, tamanho: local, messages: a.messages, tools: a.tools, toolChoice: a.toolChoice, deadlineAt: a.deadlineAt, pedido, fala: falaDoUsuario })
+    : d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
+  const doModelo = subagente ? { modelo: MODELO_SUBAGENTE } : local ? { modelo: local.id } : {};
   let norm;
   let usageReal = null;
   let fechado = null;
@@ -964,7 +992,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   // o andamento do laço (execuções, trilha, voltas): se a IA falhar no meio, depois de ferramentas da Yui, a trilha não se perde
   const parcial = {};
   try {
-    laco = await comPrazoDoChat({ ...d, prazoDoChatMs: subagente?.prazoMs ?? d.prazoDoChatMs }, (deadlineAt) => executarLaco({
+    laco = await comPrazoDoChat({ ...d, prazoDoChatMs: subagente?.prazoMs ?? local?.prazoMs ?? d.prazoDoChatMs }, (deadlineAt) => executarLaco({
       chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(contexto ? { porModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
@@ -984,6 +1012,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     parcial.encerrado = true; // já vamos responder: o laço (se ainda roda em segundo plano, depois do prazo do chat) não executa mais nenhuma yui_*
     if (err?.code === 'PERFIL_FECHADO') {
       fechado = String(err.mensagemCurta ?? '');
+      if (local) base.falhaDoLocal = String(err.motivo ?? 'outro').slice(0, 40); // palavra fixa
     } else if (parcial.voltas > 0) {
       // A IA falhou (todos os modelos, ou o prazo do chat) DEPOIS de rodadas com ferramentas da Yui: responde o texto fixo e guarda a trilha completa na conversa,
       // como no limite de voltas, para o "continua" seguir sem ler tudo de novo (13/12: 26 leituras no laboratório perdidas num 503). Só o código do erro, nunca conteúdo.
@@ -1035,14 +1064,14 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   if (fechado !== null) {
     if (!fechado.trim()) { auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' }); return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.'); }
     auditar('desktop.chat', ctx, { ...base, respostaChars: fechado.length, toolCalls: 0, resultado: 'ok' });
-    return responderTexto(res, d, { resposta: fechado.trim(), stream, usage: usoDoTurno(null, 0, fechado.length), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
+    return responderTexto(res, d, { resposta: fechado.trim(), stream, usage: usoDoTurno(null, 0, fechado.length), ...doModelo });
   }
   if (norm.tipo === 'tool_calls') {
     let texto = norm.texto;
     if (texto && isRawToolLeak(texto)) texto = '';
     auditar('desktop.chat', ctx, { ...base, toolCalls: norm.calls.length, nomes: norm.calls.map((c) => c.function.name).slice(0, 16), respostaChars: texto.length, resultado: 'ok' });
     const dosArgumentos = norm.calls.reduce((n, c) => n + c.function.arguments.length + c.function.name.length, 0);
-    return responderToolCalls(res, d, { texto, calls: norm.calls, stream, usage: usoDoTurno(usageReal, charsDoPedido, texto.length + dosArgumentos), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
+    return responderToolCalls(res, d, { texto, calls: norm.calls, stream, usage: usoDoTurno(usageReal, charsDoPedido, texto.length + dosArgumentos), ...doModelo });
   }
   // texto final (ou o erro amigável: nunca entra no fio nem na memória)
   let resposta = norm.tipo === 'texto' ? norm.texto : '';
@@ -1062,7 +1091,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ }
   }
   auditar('desktop.chat', ctx, { ...base, toolCalls: 0, respostaChars: resposta.length, resultado: 'ok' });
-  const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
+  const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length), ...doModelo });
   if (gravar) compactarDepois(ctx, d, conversaId);
   return enviada;
 }
@@ -1735,7 +1764,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
     if (route === 'GET /v1/desktop/models') {
       // `context_window` (tokens) só com a janela própria ligada: o Yui Desktop lê daqui o tamanho do yui-programador
       const janela = contextoDoSubagente(d.env);
-      enviarJson(res, 200, { object: 'list', data: [{ id: MODELO_DESKTOP, object: 'model', owned_by: 'yui' }, { id: MODELO_SUBAGENTE, object: 'model', owned_by: 'yui', ...(janela ? { context_window: janela } : {}) }] });
+      // os yui-local-* só com YUI_DESKTOP_LOCAL=ativo; o nome do seletor vem daqui (`name`)
+      enviarJson(res, 200, { object: 'list', data: [{ id: MODELO_DESKTOP, object: 'model', owned_by: 'yui' }, { id: MODELO_SUBAGENTE, object: 'model', owned_by: 'yui', ...(janela ? { context_window: janela } : {}) }, ...modelosLocais(d.env)] });
     } else if (route === 'POST /v1/desktop/chat/completions') {
       await conversar(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/estado') {
