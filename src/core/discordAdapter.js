@@ -143,6 +143,9 @@ function captureItems(text) {
   return items;
 }
 
+/** A fala pede para guardar algo ("anota que ...", "lembra que ...")? É o que `captureFromUserText` grava ao fim do turno, sem ferramenta. */
+export const pedeParaGuardar = (text) => Boolean(text) && CAPTURE_RULES.some((r) => r.explicito && r.re.test(String(text).replace(/\s+/g, ' '))) && captureItems(text).length > 0;
+
 /**
  * Extrai fatos duráveis da fala do usuário e grava. Retorna a quantidade salva (uma promessa dela com o cérebro separado).
  * Um erro na gravação para a captura ali e devolve o que já foi salvo, como sempre.

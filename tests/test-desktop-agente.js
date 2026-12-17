@@ -638,12 +638,18 @@ await test('rotaPerfil real com tools: o corpo leva tools/tool_choice, a mensage
 
 await test('Discord nunca entra no modo agente: nada do bot, do cérebro nem do painel importa o agente do desktop, e o prompt do Discord segue mandando "isso só pelo Yui Desktop"', async () => {
   const usam = [];
+  const usamLocal = []; // a Yui num PC da casa (yuiLocal.js) também é só do Desktop
   const varrer = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== 'node_modules') varrer(p); } else if (/\.(js|mjs|ts)$/.test(e.name) && /from '(?:\.\/|[^']*\/)agente\.js'/.test(fs.readFileSync(p, 'utf8'))) usam.push(path.relative(raiz, p));
+    if (e.isDirectory()) { if (e.name !== 'node_modules') varrer(p); } else if (/\.(js|mjs|ts)$/.test(e.name)) {
+      const codigo = fs.readFileSync(p, 'utf8');
+      if (/from '(?:\.\/|[^']*\/)agente\.js'/.test(codigo)) usam.push(path.relative(raiz, p));
+      if (/from '(?:\.\/|[^']*\/)yuiLocal\.js'/.test(codigo)) usamLocal.push(path.relative(raiz, p));
+    }
   } };
   varrer(path.join(raiz, 'src'));
-  assert.deepEqual(usam.map((x) => x.replace(/\\/g, '/')).sort(), ['src/core/desktop/ferramentasServidor.js', 'src/core/desktop/rotas.js']);
+  assert.deepEqual(usam.map((x) => x.replace(/\\/g, '/')).sort(), ['src/core/desktop/ferramentasServidor.js', 'src/core/desktop/rotas.js', 'src/core/desktop/yuiLocal.js']);
+  assert.deepEqual(usamLocal.map((x) => x.replace(/\\/g, '/')), ['src/core/desktop/rotas.js']);
   const pc = fs.readFileSync(path.join(raiz, 'src/core/ai/promptConversa.js'), 'utf8');
   assert.match(pc, /Pelo Discord você NÃO mexe em arquivos/);
 });
