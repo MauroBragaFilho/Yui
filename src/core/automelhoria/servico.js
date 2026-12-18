@@ -21,16 +21,44 @@ export function lerFinal(arquivo, max = 256 * 1024, fsImpl = fs) {
   } catch { return ''; }
 }
 
-/** Os sinais padrão de produção (só leitura do final dos arquivos de log). */
-export function sinaisPadrao({ env = process.env, raiz = process.cwd() } = {}) {
+/** Quantos dias de log de erro entram na avaliação: o bastante para ver um erro que se repete, sem ressuscitar o que já foi corrigido há tempos. */
+export const DIAS_DE_ERRO = 7;
+const diaLocal = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** Os logs de erro dos últimos dias, do mais antigo para o mais novo. O nome é o de src/utils/logger.js: `error-AAAA-MM-DD.log` (com `.1`, `.2`... quando passa do tamanho). */
+export function arquivosDeErro(pasta, { agora = Date.now(), dias = DIAS_DE_ERRO, fsImpl = fs } = {}) {
+  const desde = diaLocal(agora - (dias - 1) * 24 * 60 * 60_000);
+  let nomes = [];
+  try { nomes = fsImpl.readdirSync(pasta); } catch { return []; }
+  return nomes
+    .map((nome) => ({ nome, m: /^error-(\d{4}-\d{2}-\d{2})\.log(?:\.(\d+))?$/.exec(nome) }))
+    .filter((x) => x.m && x.m[1] >= desde)
+    .sort((a, b) => a.m[1].localeCompare(b.m[1]) || Number(a.m[2] ?? 0) - Number(b.m[2] ?? 0))
+    .map((x) => path.join(pasta, x.nome));
+}
+
+/**
+ * Os arquivos de onde saem os sinais, com os nomes que a Yui grava de verdade: a auditoria do cérebro (src/core/audit.js) e a do bot separado, que fica na mesma pasta
+ * (src/discord/modoSeparado.js), e os logs de erro. YUI_AUTOMELHORIA_LOG troca os logs de erro por UM arquivo.
+ */
+export function arquivosDosSinais({ env = process.env, raiz = process.cwd(), agora = Date.now() } = {}) {
   const r = (p, padrao) => path.resolve(raiz, String(p || padrao));
-  return async () => ({
-    interpretacao: lerFinal(r(env.YUI_INTERPRETACAO_ARQUIVO, 'logs/interpretacao.jsonl')),
-    fachada: lerFinal(r(env.YUI_FACHADA_LOG, 'logs/fachada.jsonl')),
-    auditoria: lerFinal(r(env.YUI_AUDIT_FILE, 'logs/audit.jsonl')),
-    log: lerFinal(r(env.YUI_AUTOMELHORIA_LOG, 'logs/yui.log')),
-    testes: [],
-  });
+  const auditoria = r(env.YUI_AUDIT_FILE, 'logs/core-audit.jsonl');
+  return {
+    interpretacao: [r(env.YUI_INTERPRETACAO_ARQUIVO, 'logs/interpretacao.jsonl')],
+    fachada: [r(env.YUI_FACHADA_LOG, 'logs/fachada.jsonl')],
+    auditoria: [...new Set([auditoria, r(env.YUI_AUDIT_FILE_BOT, path.join(path.dirname(auditoria), 'core-audit-bot.jsonl'))])],
+    log: env.YUI_AUTOMELHORIA_LOG ? [r(env.YUI_AUTOMELHORIA_LOG)] : arquivosDeErro(path.resolve(raiz, 'logs'), { agora }),
+  };
+}
+
+/** Os sinais padrão de produção (só leitura do final dos arquivos de log). */
+export function sinaisPadrao({ env = process.env, raiz = process.cwd(), agora = Date.now } = {}) {
+  return async () => {
+    const arquivos = arquivosDosSinais({ env, raiz, agora: agora() }); // a cada avaliação: o log de erro muda de nome todo dia
+    const ler = (lista) => lista.map((a) => lerFinal(a)).join('\n');
+    return { interpretacao: ler(arquivos.interpretacao), fachada: ler(arquivos.fachada), auditoria: ler(arquivos.auditoria), log: ler(arquivos.log), testes: [] };
+  };
 }
 
 export function reconhecerComando(texto) {
@@ -52,7 +80,7 @@ export function criarAutomelhoria({
   if (modo === 'off') return null;
   if (pediuModoAtivoAposentado(env)) logger?.warn?.('[Automelhoria] YUI_AUTOMELHORIA=ativo não existe mais (o trabalho em área isolada foi retirado): seguindo no modo "propor", que só lista propostas.');
   const caminho = arquivo ?? path.join(path.resolve(env.DATABASE_DIR || 'data'), 'automelhoria.json');
-  const sinais = lerSinais ?? sinaisPadrao({ env, raiz: repo });
+  const sinais = lerSinais ?? sinaisPadrao({ env, raiz: repo, agora });
   let emAndamento = null;
 
   const carregar = () => {
