@@ -1342,6 +1342,7 @@ function buildConversationPrompts(channelId, guildId, options, searchHiddenHere)
         channelSettings: channelId ? channelSettings[channelId] : null,
         memoryBlock: options.memoryBlock,
         voice: options.voice === true && options.voiceSpeak !== false,
+        voiceTools: options.disableTools !== true,
         // conhecimento de jogos (só a chamada principal da conversa o calcula: ver processQueueItem); vai antes da memória e da voz
         conhecimento: [options.conhecimento, options.contextoDoTurno].filter((s) => typeof s === 'string' && s).join('\n\n'),
     });

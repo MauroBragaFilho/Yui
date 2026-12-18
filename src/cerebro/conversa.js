@@ -953,7 +953,7 @@ export function createChatBrain(deps = {}) {
     const listaCedo = ofertaDaVoz(f, o, { google, skill, dadosDoClima, porIntencao: !o.allowSearch && !(google?.prompt || skill?.bloco) && extra.intencao?.buscar === true });
     const { withMemory, withoutMemory } = buildConversationSystemPrompt({
       serverPrompt: channel.serverPrompt, persona, guildName: o.guildName, channelName: o.channelName, radioBlock: channel.radioBlock,
-      noToolRule: listaCedo === null && (o.noTools || searchHidden), channelSettings: channel.channelSettings, memoryBlock, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
+      noToolRule: listaCedo === null && (o.noTools || searchHidden), channelSettings: channel.channelSettings, memoryBlock, voice: o.voicePersona, voiceTools: listaCedo !== null || !o.noTools, conhecimento: blocoDoConhecimento,
     });
     // Busca automática (etapa 6) ou a web já achada neste turno: o texto da web vai CERCADO como dado não confiável e, com ele no
     // prompt, as ferramentas saem desta chamada (como no generateResponse do bot).
@@ -1084,7 +1084,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         portao('ia');
         try {
           const again = buildConversationSystemPrompt({
-            serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
+            serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, voiceTools: listaCedo === null ? false : null, conhecimento: blocoDoConhecimento,
           });
           const retry = String(await callAi({ prompt: `(responda de forma diferente, com outras palavras): ${f.ownText || prompt}`, system: again.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null, voz: o.voicePersona === true }) ?? '');
           if (retry.trim()) text = retry;
@@ -1100,7 +1100,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       portao('ia');
       try {
         const reforco = buildConversationSystemPrompt({
-          serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, conhecimento: blocoDoConhecimento,
+          serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, voiceTools: listaCedo === null ? false : null, conhecimento: blocoDoConhecimento,
         });
         const outra = String(await callAi({ prompt: pedidoReforcado(f.ownText || prompt), system: reforco.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null, voz: o.voicePersona === true }) ?? '');
         if (outra.trim() && !pareceRecusaGenerica(outra)) text = outra;
