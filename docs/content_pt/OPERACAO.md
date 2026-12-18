@@ -420,7 +420,7 @@ A Yui manda uma **mensagem privada** para o dono no Discord quando algo dá erra
 | 🚨 Login do painel / chaves por DM bloqueados | Várias tentativas erradas seguidas (possível invasão) |
 | ℹ️ Estou no ar | A Yui iniciou (ou reiniciou). Reconexões do Discord, que são normais, ficam só no log |
 
-Para não encher a sua caixa: cada tipo de aviso só se repete depois de 30 minutos (`YUI_ALERTS_COOLDOWN_MINUTES`) e há um teto de 10 por hora. O texto passa pelo filtro que mascara chaves e senhas. Desligue tudo com `YUI_ALERTS=false`. Se o Discord estiver fora do ar, o aviso naturalmente não chega; os logs continuam em **Admin → Logs**.
+Para não encher a sua caixa: cada tipo de aviso só se repete depois de 30 minutos (`YUI_ALERTS_COOLDOWN_MINUTES`) e há um teto de 10 por hora. O teto nunca esconde um aviso grave: falha de backup, de cofre, de auditoria e as travas do login ficam fora dele, e os erros graves do processo têm um teto de 10 só deles. O texto passa pelo filtro que mascara chaves e senhas. Desligue tudo com `YUI_ALERTS=false`. Se o Discord estiver fora do ar, o aviso naturalmente não chega; os logs continuam em **Admin → Logs**.
 
 ## 🩺 9. Problemas comuns
 

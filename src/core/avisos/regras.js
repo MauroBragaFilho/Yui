@@ -64,6 +64,15 @@ export function classeDaChave(chave) {
   return p ? PREFIXOS[p] : CRITICO;
 }
 
+/**
+ * O aviso é CRÍTICO e tem chave FIXA (uma linha da tabela, como a falha do backup)? Esse nunca entra no teto por hora do alerter: são poucas chaves e cada uma
+ * já tem o próprio intervalo. Os críticos de final variável ("crash:<causa>") e os de chave desconhecida podem vir em enxurrada, então seguem com teto.
+ */
+export function criticoDeChaveFixa(chave) {
+  const c = String(chave ?? '');
+  return Object.hasOwn(TABELA, c) && TABELA[c] === CRITICO;
+}
+
 /** O que pode ir para o log no lugar da chave: só o trecho antes de ":" de uma chave conhecida; o resto é "desconhecida". */
 export function rotuloDaChave(chave) {
   const c = String(chave ?? '');

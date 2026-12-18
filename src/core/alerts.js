@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { redact } from './api/panelLogs.js';
 import { audit } from './audit.js';
 import { modoDoFiltro, observarAviso } from './avisos/observar.js';
-import { CLASSES, classeDaChave } from './avisos/regras.js';
+import { CLASSES, classeDaChave, criticoDeChaveFixa } from './avisos/regras.js';
 import { jobAllowed } from './security/jobGuard.js';
 
 /**
@@ -12,8 +12,13 @@ import { jobAllowed } from './security/jobGuard.js';
  * login, Discord que caiu...).
  *
  * Proteções contra enxurrada: cada tipo de aviso tem um intervalo mínimo
- * (padrão 30 min) e há um teto global (10 por hora). O texto passa pelo filtro
+ * (padrão 30 min) e há um teto por hora (10). O texto passa pelo filtro
  * que mascara chaves e senhas. Falha ao avisar nunca derruba a Yui.
+ *
+ * O teto nunca esconde um aviso grave (18/12/2026). São três contas separadas:
+ *  - crítico de chave fixa (backup, cofre, auditoria, travas do login): sem teto, só o intervalo do próprio aviso;
+ *  - crítico de final variável ("crash:<causa>") ou desconhecido: teto próprio de 10 por hora;
+ *  - o resto (importante, informativo, resumo): teto de 10 por hora.
  *
  * Liga/desliga: YUI_ALERTS=false. Intervalo: YUI_ALERTS_COOLDOWN_MINUTES.
  *
@@ -130,7 +135,7 @@ const ICON = { info: 'ℹ️', warn: '⚠️', error: '🚨' };
 
 export function createAlerter({ notify = null, ownerId = null, env = process.env, now = () => Date.now(), maxPerHour = 10, filtro = null, agrupador = null } = {}) {
   const last = new Map(); // chave -> quando foi avisado
-  let sent = []; // horários dos avisos da última hora
+  const contas = { comum: [], grave: [] }; // horários dos avisos da última hora, por conta (o crítico de chave fixa não entra em nenhuma)
   // Lido a cada aviso (recarga sem reinício, etapa 2): o painel muda YUI_ALERTS_COOLDOWN_MINUTES e vale no próximo aviso, nos dois processos.
   const defaultCooldown = () => Math.max(1, Number(env.YUI_ALERTS_COOLDOWN_MINUTES) || 30) * 60 * 1000;
 
@@ -145,24 +150,28 @@ export function createAlerter({ notify = null, ownerId = null, env = process.env
     const t = now();
     const wait = cooldownMinutes ? cooldownMinutes * 60 * 1000 : defaultCooldown();
     if (t - (last.get(key) ?? -Infinity) < wait) return false;
-    sent = sent.filter((x) => t - x < HOUR);
-    if (sent.length >= maxPerHour) return false;
+    const critico = classeDaChave(key) === CLASSES.CRITICO;
+    const conta = criticoDeChaveFixa(key) ? null : critico ? 'grave' : 'comum';
+    if (conta) {
+      contas[conta] = contas[conta].filter((x) => t - x < HOUR);
+      if (contas[conta].length >= maxPerHour) return false;
+    }
     // Cooldown consumido antes do envio: uma DM que falha também "queima" o intervalo (proposital, veja o topo).
     last.set(key, t);
-    sent.push(t);
+    if (conta) contas[conta].push(t);
 
     const body = redact(String(detail ?? ''), env).replace(/\s+\n/g, '\n').trim().slice(0, 500);
     const text = [`${ICON[level] ?? ICON.warn} **Yui: ${title}**`, body ? `\n${body}` : '']
       .filter(Boolean)
       .join('\n');
     // Avisos na hora certa (modo ligar): o crítico não consulta ninguém; qualquer falha do filtro vale "enviar".
-    const filtrar = filtro && modoDoFiltro(env) === 'ligar' && classeDaChave(key) !== CLASSES.CRITICO;
+    const filtrar = filtro && modoDoFiltro(env) === 'ligar' && !critico;
     const consultar = async (extra) => {
       try { return (await filtro.filtrar({ chave: key, texto: text, confirmado, ocorrencia, ...extra }))?.acao; } catch { return 'enviar'; }
     };
     const guardado = () => {
-      const i = sent.indexOf(t);
-      if (i >= 0) sent.splice(i, 1); // o que ficou na fila não gasta o teto por hora
+      const i = conta ? contas[conta].indexOf(t) : -1;
+      if (i >= 0) contas[conta].splice(i, 1); // o que ficou na fila não gasta o teto por hora
       audit('alert.adiado', null, { key });
       return 'adiado';
     };

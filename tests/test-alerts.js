@@ -72,6 +72,27 @@ await test('teto global de 10 avisos por hora', async () => {
   assert.equal(await alerter.alert('novo', 'Novo'), true);
 });
 
+await test('uma onda de avisos comuns NÃO esconde falha de backup, e os graves de chave fixa não têm teto (18/12/2026)', async () => {
+  const { alerter, sent, advance } = make();
+  for (let i = 0; i < 15; i++) await alerter.alert(`provider:p${i}`, `Provedor ${i}`);
+  assert.equal(sent.length, 10, 'os comuns param no teto');
+  assert.equal(await alerter.alert('memory.backup.fail', 'Falha no backup da memória', 'disco cheio', { level: 'error' }), true, 'o grave passa com o teto cheio');
+  assert.equal(await alerter.alert('memory.backup.fail', 'Falha no backup da memória'), false, 'mas respeita o próprio intervalo');
+  for (const k of ['memory.backup.sumiu', 'audit.write.fail', 'lock-login', 'lock-key', 'lock-confirmacao', 'ia-rota-privada-bloqueada']) assert.equal(await alerter.alert(k, k), true, k);
+  assert.equal(sent.length, 17);
+  advance(31);
+  assert.equal(await alerter.alert('memory.backup.fail', 'Falha no backup da memória'), true);
+  assert.equal(await alerter.alert('provider:outro', 'Outro provedor'), false, 'os graves não gastaram nem abriram o teto dos comuns');
+});
+await test('uma onda de erros diferentes ("crash:") tem o teto dela: não gasta o dos comuns nem segura o backup', async () => {
+  const { alerter, sent } = make();
+  for (let i = 0; i < 25; i++) await alerter.alert(`crash:causa ${i}`, 'Erro grave na Yui');
+  assert.equal(sent.length, 10, 'a enxurrada de erros para em 10');
+  assert.equal(await alerter.alert('youtube', 'Falha nos avisos do YouTube'), true);
+  assert.equal(await alerter.alert('memory.backup.fail', 'Falha no backup da memória'), true);
+  assert.equal(sent.length, 12);
+});
+
 console.log('Desligado e falhas');
 await test('YUI_ALERTS=false desliga tudo', async () => {
   const { alerter, sent } = make({ env: { YUI_ALERTS: 'false' } });
