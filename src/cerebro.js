@@ -23,6 +23,7 @@ import { iniciarPodaDoHistorico } from './core/historico.js';
 import { initMemory } from './core/memory/store.js';
 import { initInteractionStats } from './core/interactionStats.js';
 import { isMemoryEnabled } from './core/discordAdapter.js';
+import { relatarCofreNaSubida } from './core/cofreNaSubida.js';
 import * as ai from './core/ai/manager.js';
 import { applyAiSettings } from './core/aiSettings.js';
 import { startApi } from './core/api/server.js';
@@ -302,6 +303,7 @@ async function bootstrap() {
   // Fase F: avisos agrupados (YUI_AVISOS_AGRUPAR, padrão off = o agrupador devolve sempre "enviar") e, com YUI_MEMORIA_V2=ativo, a pergunta dos conflitos da memória no resumo.
   const agrupador = criarAgrupador({ env: process.env, logger, extras: () => (ownerId ? perguntasDosConflitos({ userId: ownerId, role: PAPEIS_F.OWNER, memoryScope: ESCOPOS_F.PERSONAL }) : '') });
   configureAlerts({ ownerId, notify: (id, text) => dmThroughBot(id, text, 'alerta'), filtro: avisos, agrupador });
+  relatarCofreNaSubida({ papel: CEREBRO_ROLE, logger }); // o cofre de ajustes abriu? No log sempre; se não abriu, aviso ao dono até a DM sair (o bot ainda vai subir)
   iniciarResumoAgrupado(agrupador, { enviar: (texto) => (jobAllowed('alerts.send') ? sendOwnerMessage(texto) : false) });
 
   // 4b. Perfis de IA (etapa 9): se o dono declarou o perfil PRIVADO, a rota dele só liga depois de uma verificação prévia (uma sonda sem conteúdo privado,

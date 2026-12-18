@@ -93,6 +93,42 @@ await test('uma onda de erros diferentes ("crash:") tem o teto dela: não gasta 
   assert.equal(sent.length, 12);
 });
 
+console.log('Aviso que não pode se perder');
+await test('avisarAteEntregar: com o bot ainda fora a DM falha e é repetida até sair; depois para', async () => {
+  const { configureAlerts, avisarAteEntregar } = await import('../src/core/alerts.js');
+  const saiu = [];
+  const agendados = [];
+  let clock = 1_000_000;
+  let fora = true;
+  const agendar = (fn, ms) => { agendados.push({ fn, ms }); return { unref() {} }; };
+  const passo = async () => { const a = agendados.shift(); clock += a.ms; await a.fn(); return a.ms; };
+  const assentar = () => new Promise((r) => setImmediate(r));
+  configureAlerts({ ownerId: '1', env: {}, now: () => clock, notify: async (_id, texto) => { if (fora) throw Object.assign(new Error('bot fora'), { code: 'NOT_CONNECTED' }); saiu.push(texto); } });
+  try {
+    avisarAteEntregar('cofre-ajustes', 'Os ajustes do painel não abriram', 'detalhe', { level: 'error' }, { agendar, agora: () => clock });
+    await assentar();
+    assert.deepEqual([saiu.length, agendados.length], [0, 1]);
+    const esperas = [await passo(), await passo(), await passo(), await passo(), await passo()];
+    assert.deepEqual(esperas, [60_000, 120_000, 240_000, 480_000, 600_000], 'espera crescente, até 10 min');
+    fora = false;
+    await passo();
+    assert.equal(saiu.length, 1);
+    assert.equal(agendados.length, 0, 'saiu: não repete');
+    // desligado: não tenta
+    configureAlerts({ ownerId: '1', env: { YUI_ALERTS: 'false' }, now: () => clock, notify: async (_id, t) => saiu.push(t) });
+    avisarAteEntregar('cofre-ajustes', 'x', '', {}, { agendar, agora: () => clock });
+    await assentar();
+    assert.deepEqual([saiu.length, agendados.length], [1, 0]);
+    // desiste depois de 24 horas
+    configureAlerts({ ownerId: '1', env: {}, now: () => clock, notify: async () => { throw new Error('fora'); } });
+    avisarAteEntregar('cofre-ajustes', 'x', '', {}, { agendar, agora: () => clock });
+    await assentar();
+    let voltas = 0;
+    while (agendados.length) { await passo(); voltas += 1; assert.ok(voltas < 200, 'não pode repetir para sempre'); }
+    assert.ok(voltas > 100, `${voltas}`);
+  } finally { configureAlerts({}); }
+});
+
 console.log('Desligado e falhas');
 await test('YUI_ALERTS=false desliga tudo', async () => {
   const { alerter, sent } = make({ env: { YUI_ALERTS: 'false' } });

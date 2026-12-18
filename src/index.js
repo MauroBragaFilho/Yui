@@ -17,6 +17,7 @@ import { validateMediaTools, ligarAtualizacaoDoYtdlp } from './utils/binaries.js
 import { initMemory } from './core/index.js';
 import { startApi } from './core/api/server.js';
 import { initInteractionStats } from './core/interactionStats.js';
+import { relatarCofreNaSubida } from './core/cofreNaSubida.js';
 import path from 'node:path';
 import { startGatewayServer } from './gateway/index.js';
 import { applyAiSettings } from './core/aiSettings.js';
@@ -277,6 +278,7 @@ async function bootstrap() {
   // Fase F: avisos agrupados (YUI_AVISOS_AGRUPAR, padrão off). No processo único o agrupador é daqui; com o cérebro separado, os avisos do bot seguem como antes.
   const agrupador = SEPARADO ? null : criarAgrupador({ logger });
   configureAlerts({ ownerId: alertOwnerId, notify: async (id, text) => (await client.users.fetch(id)).send(text), filtro: avisos, agrupador });
+  relatarCofreNaSubida({ papel: SEPARADO ? 'bot' : 'unico', logger }); // o cofre de ajustes abriu? No log sempre; se não abriu, aviso ao dono até a DM sair
   if (agrupador) iniciarResumoAgrupado(agrupador, { enviar: (text) => (client.isReady?.() && jobAllowed('alerts.send') ? sendOwnerMessage(text) : false) });
   if (!SEPARADO) {
     definirFiltroDoProcesso(avisos);

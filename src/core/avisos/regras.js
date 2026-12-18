@@ -20,6 +20,7 @@ export const TABELA = Object.freeze({
   'audit.write.fail': CRITICO,
   'memory.backup.fail': CRITICO,
   'memory.backup.sumiu': CRITICO, // um banco que já estava nos backups não existe mais
+  'cofre-ajustes': CRITICO, // um processo subiu sem os ajustes do painel (src/core/cofreNaSubida.js)
   'memory.backup.parcial': IMPORTANTE,
   'ia-rota-privada-bloqueada': CRITICO,
   // Hora marcada

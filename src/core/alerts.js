@@ -272,3 +272,31 @@ export function alertOwnerConfirmado(key, title, detail = '', options = {}) {
 export function alertsEnabled() {
   return current.enabled();
 }
+
+/** Esperas entre as tentativas de avisarAteEntregar: 1, 2, 4, 8 e depois a cada 10 min, por até 24 horas. */
+const REPETIR_MIN_MS = 60_000;
+const REPETIR_MAX_MS = 10 * 60_000;
+const REPETIR_TOTAL_MS = 24 * HOUR;
+
+/**
+ * Para o aviso que não pode se perder numa DM que falhou (o cofre que não abriu na subida do cérebro, quando o bot ainda nem subiu; o banco que parou de gravar): repete até a
+ * mensagem sair, por até 24 horas. Com os avisos desligados não faz nada. Nunca lança e não segura o processo aberto.
+ * @returns {() => void} para de tentar
+ */
+export function avisarAteEntregar(key, title, detail = '', options = {}, { agendar = setTimeout, agora = Date.now } = {}) {
+  const inicio = agora();
+  let espera = REPETIR_MIN_MS;
+  let parado = false;
+  let timer = null;
+  const tentar = async () => {
+    if (parado || !alertsEnabled()) return;
+    // O intervalo do aviso é consumido mesmo quando a DM falha: aqui ele é menor que a espera entre as tentativas, senão a repetição seria barrada por ele.
+    const r = await alertOwnerConfirmado(key, title, detail, { ...options, cooldownMinutes: 0.5 });
+    if (parado || r === true || r === 'adiado' || agora() - inicio >= REPETIR_TOTAL_MS) return;
+    timer = agendar(tentar, espera);
+    timer?.unref?.();
+    espera = Math.min(REPETIR_MAX_MS, espera * 2);
+  };
+  tentar();
+  return () => { parado = true; if (timer) clearTimeout(timer); };
+}
