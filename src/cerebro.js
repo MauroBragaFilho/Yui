@@ -18,12 +18,14 @@ import path from 'node:path';
 import { config } from './config/index.js';
 import { logger } from './utils/logger.js';
 import { appComandosLigado } from './handlers/listAssistant.js';
-import { closeAllDatabases, databaseOwnerStats, databaseStats } from './database/db.js';
+import { closeAllDatabases, databaseOwnerStats, databaseProblems, databaseStats } from './database/db.js';
+import { iniciarVigiaDosBancos, saudeDosBancos } from './database/vigiaDosBancos.js';
 import { iniciarPodaDoHistorico } from './core/historico.js';
 import { initMemory } from './core/memory/store.js';
 import { initInteractionStats } from './core/interactionStats.js';
 import { isMemoryEnabled } from './core/discordAdapter.js';
 import { relatarCofreNaSubida } from './core/cofreNaSubida.js';
+import { estadoDoCofreNaSubida } from './core/painelConfig.js';
 import * as ai from './core/ai/manager.js';
 import { applyAiSettings } from './core/aiSettings.js';
 import { startApi } from './core/api/server.js';
@@ -131,8 +133,9 @@ function closeHttp(server) {
 /** Saúde do cérebro (método `health` do canal e parte do /v1/health). Só números e estados, nada de conteúdo. */
 function cerebroHealth() {
   const active = ai.listBackends().find((b) => b.active)?.name ?? null;
+  const problemas = databaseProblems();
   return {
-    ok: true,
+    ok: problemas.fechados.length === 0 && problemas.semGravar.length === 0,
     role: CEREBRO_ROLE,
     pid: process.pid,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
@@ -162,7 +165,7 @@ function cerebroHealth() {
     ...(monitores ? { monitores: monitores.status() } : {}),
     ...(eventos?.atual() ? { alertasPorEvento: eventos.atual().status() } : {}),
     travas: databaseOwnerStats(),
-    bancos: databaseStats().map((b) => ({ name: b.name, engine: b.engine, open: b.open, owner: b.owner ?? null, ownerLock: b.ownerLock ?? null, openFailures: b.openFailures })),
+    bancos: databaseStats().map((b) => ({ name: b.name, engine: b.engine, open: b.open, owner: b.owner ?? null, ownerLock: b.ownerLock ?? null, openFailures: b.openFailures, saveFailing: b.saveFailing })),
   };
 }
 
@@ -184,6 +187,8 @@ function cerebroParaDiagnostico() {
     textos: f(() => textos?.stats() ?? null),
     lembretes: f(() => reminders?.status() ?? null),
     travasPerdidas: f(() => databaseOwnerStats()?.lock?.lost ?? 0) ?? 0,
+    bancosSemGravar: f(() => databaseProblems().semGravar.length) ?? 0,
+    cofreFechado: f(() => estadoDoCofreNaSubida()?.situacao === 'ilegivel') ?? false,
     reservaPercentual: f(() => reservaDaCota()),
   };
 }
@@ -303,6 +308,7 @@ async function bootstrap() {
   // Fase F: avisos agrupados (YUI_AVISOS_AGRUPAR, padrão off = o agrupador devolve sempre "enviar") e, com YUI_MEMORIA_V2=ativo, a pergunta dos conflitos da memória no resumo.
   const agrupador = criarAgrupador({ env: process.env, logger, extras: () => (ownerId ? perguntasDosConflitos({ userId: ownerId, role: PAPEIS_F.OWNER, memoryScope: ESCOPOS_F.PERSONAL }) : '') });
   configureAlerts({ ownerId, notify: (id, text) => dmThroughBot(id, text, 'alerta'), filtro: avisos, agrupador });
+  iniciarVigiaDosBancos({ papel: CEREBRO_ROLE, logger }); // banco que fechou por perder a trava ou que parou de gravar: aviso ao dono (a saúde, abaixo, pede para religar o primeiro caso)
   relatarCofreNaSubida({ papel: CEREBRO_ROLE, logger }); // o cofre de ajustes abriu? No log sempre; se não abriu, aviso ao dono até a DM sair (o bot ainda vai subir)
   iniciarResumoAgrupado(agrupador, { enviar: (texto) => (jobAllowed('alerts.send') ? sendOwnerMessage(texto) : false) });
 
@@ -434,10 +440,11 @@ async function bootstrap() {
   supervisor.pronto();
 }
 
-/** Saúde curta para o supervisor (IPC): só números e estados. */
+/** Saúde curta para o supervisor (IPC): só números e estados. Com um banco fechado (a trava se perdeu) a resposta é `ok: false` e o supervisor religa o cérebro. */
 function saudeParaSupervisor() {
   const travas = databaseOwnerStats();
   return {
+    ...saudeDosBancos(),
     pronto: channel !== null && !shuttingDown,
     canal: channel ? { porta: channel.port, botConectado: channel.isConnected('bot') } : null,
     bot: { conectado: channel?.isConnected('bot') ?? false, discordOnline: reminders?.status().botDiscordOnline ?? null },

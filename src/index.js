@@ -3,6 +3,7 @@ import './core/painelConfigBoot.js'; // valores salvos no painel (secrets/painel
 import { config } from './config/index.js';
 import { logger } from './utils/logger.js';
 import { initDatabase, closeAllDatabases } from './database/db.js';
+import { iniciarVigiaDosBancos, saudeDosBancos } from './database/vigiaDosBancos.js';
 import { iniciarPodaDoHistorico } from './core/historico.js';
 import { CORE_SCHEMA, NEWSWIRE_SCHEMA, GTA_DAILY_SCHEMA, GTA_WEEKLY_SCHEMA, YOUTUBE_SCHEMA, TWITCH_SCHEMA } from './database/schemas.js';
 import { createDiscordClient } from './discord/client.js';
@@ -75,7 +76,7 @@ if (SEPARADO) {
   const { ligarAoSupervisor } = await import('./operacao/filho.js');
   supervisorLink = ligarAoSupervisor({
     papel: 'bot',
-    saude: () => ({ pronto: botPronto && !shuttingDown, canal: cerebroChannel?.connected ?? false, discord: Boolean(discordClient?.isReady?.()), discordFalso: Boolean(discordClient?.falso) }),
+    saude: () => ({ ...saudeDosBancos(), pronto: botPronto && !shuttingDown, canal: cerebroChannel?.connected ?? false, discord: Boolean(discordClient?.isReady?.()), discordFalso: Boolean(discordClient?.falso) }),
     desligar: (motivo) => { shutdownSeparado(motivo); },
   });
 }
@@ -278,6 +279,7 @@ async function bootstrap() {
   // Fase F: avisos agrupados (YUI_AVISOS_AGRUPAR, padrão off). No processo único o agrupador é daqui; com o cérebro separado, os avisos do bot seguem como antes.
   const agrupador = SEPARADO ? null : criarAgrupador({ logger });
   configureAlerts({ ownerId: alertOwnerId, notify: async (id, text) => (await client.users.fetch(id)).send(text), filtro: avisos, agrupador });
+  iniciarVigiaDosBancos({ papel: SEPARADO ? 'bot' : 'unico', logger }); // banco que fechou por perder a trava ou que parou de gravar: aviso ao dono
   relatarCofreNaSubida({ papel: SEPARADO ? 'bot' : 'unico', logger }); // o cofre de ajustes abriu? No log sempre; se não abriu, aviso ao dono até a DM sair
   if (agrupador) iniciarResumoAgrupado(agrupador, { enviar: (text) => (client.isReady?.() && jobAllowed('alerts.send') ? sendOwnerMessage(text) : false) });
   if (!SEPARADO) {

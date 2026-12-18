@@ -177,6 +177,7 @@ function databaseAlerts(b) {
   if (num(b.openFailures) > 0) out.push(`${plural(num(b.openFailures), 'falha', 'falhas')} ao abrir ou recuperar${num(b.errors) > 0 ? '' : detail}`);
   // Trava de dono (cérebro e bot separados): perdida = o banco foi fechado sem gravar; as recusas de dono já contam acima.
   if (num(b.ownerLost) > 0 || b.ownerLock?.held === false) out.push('trava de dono perdida (banco fechado)');
+  if (b.saveFailing === true) out.push('não está gravando em disco');
   const avgWrite = num(b.avgWriteMs); const maxWrite = num(b.maxWriteMs);
   if (avgWrite > SLOW_AVG_WRITE_MS || maxWrite > SLOW_MAX_WRITE_MS) out.push(`gravação lenta (média ${Math.round(avgWrite)} ms, máx. ${Math.round(maxWrite)} ms)`);
   if (num(b.avgReadMs) > SLOW_AVG_READ_MS) out.push(`consulta lenta (média ${Math.round(num(b.avgReadMs))} ms)`);

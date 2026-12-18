@@ -21,6 +21,8 @@ export const TABELA = Object.freeze({
   'memory.backup.fail': CRITICO,
   'memory.backup.sumiu': CRITICO, // um banco que já estava nos backups não existe mais
   'cofre-ajustes': CRITICO, // um processo subiu sem os ajustes do painel (src/core/cofreNaSubida.js)
+  'banco-fechado': CRITICO, // a trava de dono se perdeu e o banco fechou (src/database/vigiaDosBancos.js)
+  'banco-gravacao': CRITICO, // o banco não grava em disco: o que mudou está só na memória
   'memory.backup.parcial': IMPORTANTE,
   'ia-rota-privada-bloqueada': CRITICO,
   // Hora marcada
@@ -39,6 +41,7 @@ export const TABELA = Object.freeze({
   'weekly-publish': IMPORTANTE,
   // Informativo
   boot: INFORMATIVO,
+  'banco-gravacao-voltou': INFORMATIVO,
   youtube: INFORMATIVO,
   twitch: INFORMATIVO,
   weekly: INFORMATIVO,

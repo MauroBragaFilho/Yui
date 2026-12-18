@@ -651,6 +651,40 @@ try {
     await s.parar('fim');
   });
 
+  await test('o processo que responde "preciso ser religado" (banco fechado) é religado sozinho, mesmo com o outro mudo; palavra estranha não vale como pedido', async () => {
+    const pede = { v: null };
+    const mudo = { v: false };
+    const { spawnFilho, abertos } = fakeSpawner({ comportamento: { bot: { responde: () => !mudo.v } } });
+    // o cérebro falso responde à saúde com o que ele disser em `pede` (o primeiro processo; o religado volta bom)
+    const spawnQuePede = (spec) => {
+      const p = spawnFilho(spec);
+      if (spec.papel !== 'cerebro' || abertos.filter((x) => x.papel === 'cerebro').length > 1) return p;
+      const enviar = p.send;
+      p.send = (m) => { if (m.tipo === 'saude' && pede.v) { setTimeout(() => p.emit('message', { tipo: 'saude', id: m.id, ok: false, ...pede.v }), 2); return; } enviar(m); };
+      return p;
+    };
+    const s = mkSup({ spawnFilho: spawnQuePede });
+    s.iniciar();
+    await waitUntil(() => s.estado().processos.bot.estado === 'pronto' && s.estado().processos.cerebro.estado === 'pronto', 5_000, 'os dois prontos');
+    const logs0 = logs.length;
+    pede.v = { religar: 'banco-fechado' };
+    mudo.v = true; // o outro mudo na mesma rodada: sem o pedido, isto contaria como máquina lenta
+    await waitUntil(() => abertos.filter((p) => p.papel === 'cerebro').length === 2, 5_000, 'religar o cérebro');
+    mudo.v = false;
+    const novos = logs.slice(logs0);
+    assert.ok(novos.some((l) => /cerebro: respondeu que precisa ser religado \(banco-fechado; 1 de 3\)/.test(l)));
+    assert.ok(novos.some((l) => /RELIGANDO cerebro: o próprio processo pediu \(banco-fechado\)/.test(l)));
+    await s.parar('fim');
+
+    const outro = fakeSpawner();
+    const logs1 = logs.length;
+    const s2 = mkSup({ specs: especificacoes('dois').slice(0, 1), spawnFilho: (spec) => { const p = outro.spawnFilho(spec); const enviar = p.send; p.send = (m) => { if (m.tipo === 'saude' && p.pid === 5001) { setTimeout(() => p.emit('message', { tipo: 'saude', id: m.id, ok: false, religar: 'Texto Livre\n do filho' }), 2); return; } enviar(m); }; return p; } });
+    s2.iniciar();
+    await waitUntil(() => outro.abertos.length === 2, 5_000, 'sem pedido válido vale a regra de sempre');
+    assert.ok(!logs.slice(logs1).some((l) => /Texto Livre/.test(l)), 'texto do filho nunca vai para o log');
+    await s2.parar('fim');
+  });
+
   await test('máquina lenta: todos os processos prontos mudos juntos NÃO são religados; um mudo sozinho é', async () => {
     const mudo = { v: false };
     const { spawnFilho, abertos } = fakeSpawner({ comportamento: { cerebro: { responde: () => !mudo.v, ignoraDesligar: true }, bot: { responde: () => !mudo.v, ignoraDesligar: true } } });

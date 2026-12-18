@@ -8,7 +8,8 @@
 //    aquele processo. O bot também religa se o Discord ficar fora por `discordForaMs` ou se ficar sem o canal com o cérebro
 //    (com o cérebro pronto) por `canalForaMs`. Processo que não avisa "pronto" em `subidaMs` também é religado;
 //  - RELIGAR com espera crescente: esperaMinMs, o dobro a cada queda seguida, até esperaMaxMs; a contagem zera depois de o
-//    processo ficar `estavelMs` de pé. Antes de religar, espera as travas de dono do processo MORTO vencerem (um processo
+//    processo ficar `estavelMs` de pé. O processo também pode PEDIR para ser religado, respondendo à saúde { ok: false, religar: '<palavra>' } (um banco que
+//    fechou por perder a trava): vale depois das mesmas `falhasParaReligar` respostas seguidas, só para ele, e não se confunde com máquina lenta. Antes de religar, espera as travas de dono do processo MORTO vencerem (um processo
 //    derrubado à força deixa a trava no disco; o novo seria recusado até ela vencer): nunca mexe na trava de ninguém;
 //  - PARA em ordem: o bot primeiro, depois o cérebro, cada um pelo pedido limpo ({tipo:'desligar'}); quem não sair em
 //    `paradaMs` é encerrado PELO HANDLE que o supervisor guardou ao abri-lo.
@@ -478,6 +479,9 @@ export function createSupervisor({
     return { slot, r };
   }
 
+  /** O processo respondeu, mas pediu para ser religado? Devolve a palavra fixa do motivo (minúsculas e hífen; nunca texto livre do filho) ou null. */
+  const pedidoDeReligar = (r) => (r?.ok === false && typeof r.religar === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(r.religar) ? r.religar : null);
+
   let ultimoRetrato = null;
   /** Na hora da lentidão, anota no log a CPU, a RAM e os processos da Yui. Não segura a rodada de saúde e nunca lança. */
   function anotarRetrato(motivo) {
@@ -491,6 +495,13 @@ export function createSupervisor({
 
   async function aplicarSaude(slot, r, { maquinaLenta = false } = {}) {
     if (!r || r.ok !== true) {
+      const pedido = pedidoDeReligar(r);
+      if (pedido) {
+        slot.falhasSaude += 1;
+        log('aviso', `${slot.spec.papel}: respondeu que precisa ser religado (${pedido}; ${slot.falhasSaude} de ${t.falhasParaReligar}).`);
+        if (slot.estado === 'pronto' && slot.falhasSaude >= t.falhasParaReligar) await religar(slot, `o próprio processo pediu (${pedido})`);
+        return;
+      }
       if (maquinaLenta) {
         slot.falhasSaude = 0;
         log('aviso', `${slot.spec.papel}: sem resposta de saúde, mas a máquina inteira está lenta (não conta para religar).`);
@@ -503,7 +514,7 @@ export function createSupervisor({
       return;
     }
     slot.falhasSaude = 0;
-    slot.ultimaSaude = { em: new Date(agora()).toISOString(), uso: r.uso ?? null, pronto: r.pronto ?? null, canal: r.canal ?? null, discord: r.discord ?? null, bot: r.bot ?? null };
+    slot.ultimaSaude = { em: new Date(agora()).toISOString(), uso: r.uso ?? null, pronto: r.pronto ?? null, canal: r.canal ?? null, discord: r.discord ?? null, bot: r.bot ?? null, bancos: r.bancos ?? null };
     if (slot.spec.papel !== 'bot' || slot.estado !== 'pronto') return;
     // Discord fora (o falso dos testes nunca fica fora).
     if (r.discord === false) {
@@ -527,7 +538,7 @@ export function createSupervisor({
       const respostas = (await Promise.all([...slots.values()].map((s) => perguntarSlot(s).catch((err) => { log('aviso', `${s.spec.papel}: falha na verificação (${err?.message})`); return null; })))).filter(Boolean);
       // Máquina lenta: o relógio do supervisor atrasou (graça) ou todos os processos prontos ficaram mudos nesta rodada.
       const prontos = respostas.filter((x) => x.slot.estado === 'pronto');
-      const todosMudos = prontos.length >= 2 && prontos.every((x) => !x.r || x.r.ok !== true);
+      const todosMudos = prontos.length >= 2 && prontos.every((x) => (!x.r || x.r.ok !== true) && !pedidoDeReligar(x.r)); // quem respondeu (mesmo pedindo para religar) não está mudo
       lentasSeguidas = todosMudos ? lentasSeguidas + 1 : 0;
       const lenta = graca > 0 || (todosMudos && lentasSeguidas <= t.rodadasLentasMax);
       if (graca > 0) graca -= 1;

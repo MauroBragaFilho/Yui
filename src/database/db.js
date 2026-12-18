@@ -125,7 +125,7 @@ const opStats = new Map();
 function statsOf(name) {
   let st = opStats.get(name);
   if (!st) {
-    st = { reads: 0, writes: 0, readMs: 0, writeMs: 0, maxWriteMs: 0, busy: 0, errors: 0, lastError: null, openFailures: 0, openRetries: 0, ownerLost: 0 };
+    st = { reads: 0, writes: 0, readMs: 0, writeMs: 0, maxWriteMs: 0, busy: 0, errors: 0, lastError: null, openFailures: 0, openRetries: 0, ownerLost: 0, saveFailures: 0, saveFailing: false };
     opStats.set(name, st);
   }
   return st;
@@ -186,12 +186,35 @@ export function databaseStats() {
       lastError: st.lastError,
       openFailures: st.openFailures,
       openRetries: st.openRetries,
+      saveFailures: st.saveFailures,
+      saveFailing: st.saveFailing, // a última gravação em disco falhou: o que mudou está só na memória deste processo
       // Dono do banco (src/database/owners.js) e a trava deste processo (só com YUI_DB_OWNER_ROLE; null no processo único).
       owner: databaseOwner(name),
       ownerLock: entry.ownerLock ? { role: entry.ownerLock.record?.role ?? null, held: entry.ownerLock.held, takeover: entry.ownerLock.takeover } : null,
       ownerLost: st.ownerLost,
     };
   });
+}
+
+/**
+ * Os bancos com problema AGORA, para a saúde e os avisos (src/database/vigiaDosBancos.js). Só nomes:
+ *  - fechados: a trava de dono se perdeu e o banco foi fechado sem gravar. Só volta reiniciando o processo;
+ *  - semGravar: a última gravação em disco falhou. O banco segue aberto e certo na MEMÓRIA: reiniciar agora é que perderia dados.
+ */
+export function databaseProblems() {
+  const fechados = [];
+  const semGravar = [];
+  for (const [name, st] of opStats) {
+    if (st.ownerLost > 0 && !instances.has(name)) fechados.push(name);
+    else if (st.saveFailing && instances.has(name)) semGravar.push(name);
+  }
+  return { fechados, semGravar };
+}
+
+/** Tenta gravar de novo um banco cuja última gravação falhou (sem isto, ele só tentaria na próxima escrita). Nunca lança. */
+export function retryFailedSave(name) {
+  if (!opStats.get(name)?.saveFailing || !instances.has(name)) return true;
+  return saveDatabase(name);
 }
 
 // ── Dono de cada banco (etapa 3, docs/arquitetura/ETAPA3_DONOS_E_CONTRATO.md §3; mapa em src/database/owners.js) ──
@@ -545,9 +568,14 @@ export function saveDatabase(name, { fsImpl = fs, sleep = sleepSync } = {}) {
       fsImpl.writeFileSync(entry.path, buffer);
       removeQuietly(fsImpl, tmp);
     }
+    statsOf(name).saveFailing = false;
     return true;
   } catch (err) {
     removeQuietly(fsImpl, tmp);
+    const st = statsOf(name);
+    st.saveFailures += 1;
+    st.saveFailing = true;
+    st.lastError = { at: new Date().toISOString(), code: err?.code ?? 'gravacao', message: 'falha ao gravar o banco em disco' };
     logger.error(`[Database] "${name}" — falha ao persistir banco em disco: ${err.message}`);
     return false;
   }
