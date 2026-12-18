@@ -589,7 +589,7 @@ try {
 
   // ═══ I. A lista fechada da voz (YUI_VOZ_TOOLS): a OFERTA do cérebro ══════════════════════════════════════════════════
   section('I. Oferta da lista da voz: só com o pedido do bot, item de voz, dono sozinho, e as DUAS chaves no ambiente do cérebro');
-  const { NEVER_PROMISE_RULE_NO_TOOLS } = await imp('src/core/ai/promptConversa.js');
+  const { NEVER_PROMISE_RULE_NO_TOOLS, VOZ_COM_FERRAMENTAS, VOZ_SEM_FERRAMENTAS } = await imp('src/core/ai/promptConversa.js');
   const { ferramentasDaVoz, FERRAMENTAS_VOZ_FORA } = await imp('src/core/politicaAudiencia.js');
   const todasAsFerramentas = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src/data/mcp_tools.json'), 'utf8').replace(/^\uFEFF/, '')).map((t) => t.function.name);
   const CANAL_COMPLETO = { ...CANAL, toolsActive: todasAsFerramentas, toolsDisabled: [] };
@@ -616,6 +616,18 @@ try {
     for (const n of FERRAMENTAS_VOZ_FORA) assert.ok(!system.includes(`**${n}**`), `${n} nunca é oferecida`);
     assert.ok(!system.includes('**ia_automod**'));
     assert.ok(!system.includes(NEVER_PROMISE_RULE_NO_TOOLS), 'a regra "sem ferramentas" não entra com a lista');
+  });
+  await test('a regra falada acompanha a oferta: com a lista aberta ela PODE usar; com outra pessoa na call, ou com a chave desligada, diz que é só pelo chat de texto', async () => {
+    const opts = { ofertaVoz: true, noTools: true, voicePersona: true }; // como o bot pede de verdade (buildVoiceOptions)
+    const dono = (await sistemaDe({ options: opts })).system;
+    assert.ok(listadas(dono).length >= 10);
+    assert.ok(dono.includes(VOZ_COM_FERRAMENTAS) && !dono.includes(VOZ_SEM_FERRAMENTAS));
+    assert.ok(dono.includes('[MODO VOZ]') && !/Não use ferramentas/i.test(dono), 'nada no prompt manda não usar as ferramentas que ele oferece');
+    for (const [nome, o] of [['convidado na call', { aud: bloco({ humanosNaCall: 2 }) }], ['chave desligada', { envExtra: {} }]]) {
+      const { system } = await sistemaDe({ options: opts, ...o });
+      assert.equal(listadas(system).length, 0, nome);
+      assert.ok(system.includes(VOZ_SEM_FERRAMENTAS) && !system.includes(VOZ_COM_FERRAMENTAS), nome);
+    }
   });
   await test('os desligados do canal continuam valendo (toolsDisabled tira da lista); o que o canal não ativa não aparece', async () => {
     const { system } = await sistemaDe({ canal: { ...CANAL_COMPLETO, toolsDisabled: ['download_video'], toolsActive: todasAsFerramentas.filter((n) => n !== 'generate_image') } });

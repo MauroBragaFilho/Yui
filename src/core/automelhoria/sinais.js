@@ -25,7 +25,10 @@ function agrupar(itens, chave) {
 
 const falhouInterpretacao = (r) => r.erro || r.error || r.ok === false || r.fallback === true || (typeof r.confianca === 'number' && r.confianca < 0.5);
 const falhouFachada = (r) => r.ok === false || ['erro', 'falhou', 'error', 'bloqueado', 'deny', 'negado'].includes(String(r.resultado ?? r.decisao ?? r.status ?? '').toLowerCase());
-const normalizarErro = (l) => curto(l.replace(/^\S*\d{4}-\d\d-\d\d\S*\s*/, '').replace(/\b[0-9a-f]{8,}\b/gi, '#').replace(/\d+/g, 'N'), 160);
+// O log da Yui (src/utils/logger.js) escreve `[2026-12-18 18:15:00] [error] mensagem`; as palavras em maiúsculas cobrem outros formatos e a primeira linha de uma exceção.
+const LINHA_DE_ERRO = /^\[[^\]]*\]\s*\[(?:error|fatal)\]|\b(?:ERROR|ERRO|FATAL|Unhandled|TypeError|ReferenceError)\b/;
+const HORA_E_NIVEL = /^\[?\d{4}-\d\d-\d\d[^\s\]]*(?:\s[\d:.,]+)?\]?\s*(?:\[(?:error|fatal)\]\s*)?/;
+const normalizarErro = (l) => curto(l.replace(HORA_E_NIVEL, '').replace(/\b[0-9a-f]{8,}\b/gi, '#').replace(/\d+/g, 'N'), 160);
 
 /**
  * @param {{ interpretacao?: string, fachada?: string, auditoria?: string, log?: string, testes?: { suite: string, ok: boolean, saida?: string }[] }} sinais
@@ -70,7 +73,7 @@ export function gerarPropostas(sinais = {}, { limiar = LIMIAR_PADRAO } = {}) {
     });
   }
 
-  const erros = String(sinais.log ?? '').split(/\r?\n/).filter((l) => /\b(ERROR|ERRO|FATAL|Unhandled|TypeError|ReferenceError)\b/.test(l));
+  const erros = String(sinais.log ?? '').split(/\r?\n/).filter((l) => LINHA_DE_ERRO.test(l));
   for (const [assinatura, g] of agrupar(erros, normalizarErro)) {
     if (g.length < limiar) continue;
     propostas.push({

@@ -91,6 +91,15 @@ export function agendaGoogleRule(env = process.env) {
 }
 
 /**
+ * A regra de ferramentas de um pedido de VOZ. Não mora em persona/yui-voz.md porque muda a cada turno: com o dono sozinho na call a lista da voz abre (YUI_VOZ_TOOLS), e a
+ * persona mandando "não use ferramentas por voz" anulava a lista; com outra pessoa na call continua tudo fechado, e aí ela precisa dizer que isso é só pelo chat de texto.
+ */
+export const VOZ_COM_FERRAMENTAS = 'as ferramentas listadas mais abaixo VALEM por voz nesta conversa. Se pedirem algo que uma delas faz, chame a ferramenta no formato explicado lá, em vez de dizer que só faz pelo chat (as regras de fala do modo voz são para o que você diz, não para a chamada). Se pedirem algo que nenhuma delas faz, diga em uma frase que isso é só pelo chat de texto.';
+export const VOZ_SEM_FERRAMENTAS = 'não use ferramentas nem comandos nesta conversa por voz: se pedirem algo assim (baixar, buscar, gerar imagem, entrar ou sair da call), diga em uma frase que isso você faz só pelo chat de texto.';
+/** `abertas`: true = há ferramentas neste passo; false = nenhuma; null = não tocar no assunto (o passo que só refaz uma resposta). */
+export const regraDeFerramentasDaVoz = (abertas) => (abertas === null ? '' : `\n[FERRAMENTAS POR VOZ]: ${abertas === true ? VOZ_COM_FERRAMENTAS : VOZ_SEM_FERRAMENTAS}`);
+
+/**
  * O prompt de sistema da conversa, SEM a definição de ferramentas (que depende do provedor: ver toolsDefinitionText).
  * A ordem é a de sempre: base (prompt do servidor ou o padrão) + identidade pública + imagem + anti-repetição; a persona do contexto (troca só o
  * bloco de identidade); o ambiente; o rádio; as regras; o override do canal; o conhecimento de jogos (utils/knowledgeBase.js: público, vai nos dois
@@ -100,7 +109,7 @@ export function agendaGoogleRule(env = process.env) {
  */
 export function buildConversationSystemPrompt({
     serverPrompt = null, persona = undefined, guildName = null, channelName = null, radioBlock = '', noToolRule = false,
-    channelSettings = null, memoryBlock = '', voice = false, config = legacyConfig, conhecimento = '',
+    channelSettings = null, memoryBlock = '', voice = false, voiceTools = false, config = legacyConfig, conhecimento = '',
 } = {}) {
     let baseSystemPrompt = (serverPrompt || config.systemPrompt || config.ai?.systemPrompt || "") + "\n[IDENTIDADE — REGRA DE PRIORIDADE MÁXIMA]: " + publicPersonaText() + "\n[IMAGEM/VISÃO]: Você cria imagens novas com generate_image (pedido vago: invente um prompt criativo). Não enxerga nem edita imagens enviadas.\n[ANTI-REPETIÇÃO]: Não repita frases entre mensagens seguidas.";
     // Personalidade por contexto (Yui Core): só há override para o dono em DM/canal
@@ -118,6 +127,10 @@ export function buildConversationSystemPrompt({
     if (memoryBlock) {
         baseSystemPrompt += memoryBlock;
     }
+    // Voz: antes do bloco de fala, se as ferramentas valem ou não NESTE turno (a persona de voz não fala mais disso).
+    const regraDaVoz = voice === true ? regraDeFerramentasDaVoz(voiceTools) : '';
+    baseSystemPrompt += regraDaVoz;
+    withoutMemory += regraDaVoz;
     // Voz: o bloco [MODO VOZ] é o ÚLTIMO do prompt de sistema (depois do override do canal e da memória, que é texto de terceiros e
     // não pode diluir as regras de fala). Vale para os dois prompts: com e sem memória (provedores anônimos).
     if (voice === true) {

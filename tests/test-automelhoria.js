@@ -16,7 +16,7 @@ fs.mkdirSync(path.join(tmp, 'db'), { recursive: true });
 const imp = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
 const { modoAutomelhoria, pediuModoAtivoAposentado } = await imp('src/core/automelhoria/modo.js');
 const { gerarPropostas } = await imp('src/core/automelhoria/sinais.js');
-const { criarAutomelhoria, reconhecerComando } = await imp('src/core/automelhoria/servico.js');
+const { criarAutomelhoria, reconhecerComando, arquivosDosSinais, arquivosDeErro, sinaisPadrao } = await imp('src/core/automelhoria/servico.js');
 
 let passed = 0;
 const failures = [];
@@ -71,6 +71,48 @@ await test('propostas geradas a partir dos sinais (dublê), com todos os campos 
 await test('abaixo do limiar não gera; sinais vazios não geram', () => {
   assert.equal(gerarPropostas({ interpretacao: linhas(2, { intencao: 'x', confianca: 0.1 }) }).length, 0);
   assert.equal(gerarPropostas({}).length, 0);
+});
+
+section('os arquivos de verdade (18/12/2026: a automelhoria lia dois nomes que nunca existiram)');
+await test('os nomes padrão são os que a auditoria, o bot separado e o logger gravam', async () => {
+  const guardado = process.env.YUI_AUDIT_FILE;
+  delete process.env.YUI_AUDIT_FILE;
+  try {
+    const { auditFilePath } = await imp('src/core/audit.js');
+    const { botAuditFile } = await imp('src/discord/modoSeparado.js');
+    assert.deepEqual(arquivosDosSinais({ env: {} }).auditoria, [auditFilePath(), botAuditFile({})]);
+  } finally { process.env.YUI_AUDIT_FILE = guardado; }
+  const logger = fs.readFileSync(path.join(repoRoot, 'src/utils/logger.js'), 'utf8');
+  assert.match(logger, /filename: 'error-%DATE%\.log',\s+datePattern: 'YYYY-MM-DD'/, 'mudou o nome do log de erro: mude arquivosDeErro');
+  assert.match(logger, /`\[\$\{timestamp\}\] \[\$\{level\}\] /, 'mudou o formato da linha: mude LINHA_DE_ERRO');
+  assert.deepEqual(arquivosDosSinais({ env: { YUI_AUDIT_FILE: 'x/a.jsonl', YUI_AUDIT_FILE_BOT: 'y/b.jsonl', YUI_AUTOMELHORIA_LOG: 'z/c.log' }, raiz: tmp }).auditoria, [path.join(tmp, 'x', 'a.jsonl'), path.join(tmp, 'y', 'b.jsonl')]);
+  assert.deepEqual(arquivosDosSinais({ env: { YUI_AUTOMELHORIA_LOG: 'z/c.log' }, raiz: tmp }).log, [path.join(tmp, 'z', 'c.log')], 'a variável troca os logs de erro por um arquivo');
+});
+await test('logs de erro: só os dos últimos 7 dias, com os pedaços do mesmo dia em ordem; pasta que não existe = nada', () => {
+  const pasta = path.join(tmp, 'so-nomes');
+  fs.mkdirSync(pasta, { recursive: true });
+  for (const f of ['error-2026-12-18.log', 'error-2026-12-18.log.2', 'error-2026-12-18.log.1', 'error-2026-12-12.log', 'error-2026-12-11.log', 'app-2026-12-18.log', 'error-2026-12-18.log.gz', 'error.log']) fs.writeFileSync(path.join(pasta, f), '');
+  const agora = new Date(2026, 11, 18, 18, 0, 0).getTime();
+  assert.deepEqual(arquivosDeErro(pasta, { agora }).map((f) => path.basename(f)), ['error-2026-12-12.log', 'error-2026-12-18.log', 'error-2026-12-18.log.1', 'error-2026-12-18.log.2']);
+  assert.deepEqual(arquivosDeErro(path.join(tmp, 'nao-existe')), []);
+});
+await test('com os arquivos no lugar e no formato de produção, o erro que se repete e a ação negada viram proposta', async () => {
+  const raiz = path.join(tmp, 'producao');
+  const logs = path.join(raiz, 'logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const agora = new Date(2026, 11, 18, 18, 0, 0).getTime();
+  const linha = (dia, hora, texto) => `[2026-12-${dia} ${hora}] [error] ${texto}\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n`;
+  fs.writeFileSync(path.join(logs, 'error-2026-12-17.log'), linha(17, '09:00:01', '[Radio] faixa 123 não abriu token=abcdefghijklmnopqrstuvwxyz') + linha(17, '10:30:45', '[Radio] faixa 7 não abriu token=abcdefghijklmnopqrstuvwxyz'));
+  fs.writeFileSync(path.join(logs, 'error-2026-12-18.log'), linha(18, '11:12:13', '[Radio] faixa 99 não abriu token=abcdefghijklmnopqrstuvwxyz') + linha(18, '12:00:00', '[Outro] só uma vez'));
+  fs.writeFileSync(path.join(logs, 'app-2026-12-18.log'), '[2026-12-18 12:00:00] [info] nada de erro aqui\n'.repeat(5));
+  fs.writeFileSync(path.join(logs, 'core-audit.jsonl'), linhas(2, { event: 'ferramenta', action: 'desktop.apagar', decision: 'DENY' }) + '\n' + linhas(9, { event: 'ferramenta', action: 'clima.ler', decision: 'AUTO' }));
+  fs.writeFileSync(path.join(logs, 'core-audit-bot.jsonl'), linhas(1, { event: 'ferramenta', action: 'desktop.apagar', decision: 'DENY' }));
+  const p = gerarPropostas(await sinaisPadrao({ env: {}, raiz, agora: () => agora })());
+  assert.deepEqual(p.map((x) => x.origem).sort(), ['auditoria', 'log']);
+  const log = p.find((x) => x.origem === 'log').problema;
+  assert.match(log, /\(3 vezes\): \[Radio\] faixa N não abriu/, 'a hora e o nível não separam o mesmo erro');
+  assert.ok(!log.includes('abcdefghijklmnop'), 'o segredo continua mascarado');
+  assert.match(p.find((x) => x.origem === 'auditoria').problema, /"desktop\.apagar" foi negada 3 vezes/, 'soma o cérebro e o bot');
 });
 
 section('modo propor: só lista');

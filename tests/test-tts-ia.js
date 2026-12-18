@@ -452,6 +452,21 @@ await test('arquivo padrão persona/yui-voz.md: o bloco começa com [MODO VOZ] e
   assert.ok(/1 ou 2 frases curtas/.test(text) && /dados pessoais/.test(text) && /chat/.test(text));
   assert.ok(persona.VOICE_PERSONA_FALLBACK.startsWith('[MODO VOZ]'));
 });
+await test('a persona de voz não fala de ferramentas (nem o arquivo, nem a reserva): quem diz se valem é o código, a cada turno', async () => {
+  const { buildConversationSystemPrompt, VOZ_COM_FERRAMENTAS, VOZ_SEM_FERRAMENTAS } = await import('../src/core/ai/promptConversa.js');
+  for (const t of [persona.voicePersonaText(), persona.VOICE_PERSONA_FALLBACK]) assert.doesNotMatch(t, /ferramenta|comandos por voz|só pelo chat de texto/i);
+  const de = (o) => buildConversationSystemPrompt({ config: { systemPrompt: 'BASE' }, memoryBlock: '\nMARCA-MEM', voice: true, ...o });
+  for (const [voiceTools, tem, naoTem] of [[true, VOZ_COM_FERRAMENTAS, VOZ_SEM_FERRAMENTAS], [false, VOZ_SEM_FERRAMENTAS, VOZ_COM_FERRAMENTAS], [undefined, VOZ_SEM_FERRAMENTAS, VOZ_COM_FERRAMENTAS]]) {
+    const r = de({ voiceTools });
+    for (const s of [r.withMemory, r.withoutMemory]) {
+      assert.ok(s.includes(tem) && !s.includes(naoTem), `voiceTools=${voiceTools}`);
+      assert.ok(s.endsWith(persona.voicePersonaText()), 'o bloco de fala continua o último');
+    }
+    assert.ok(r.withMemory.indexOf('MARCA-MEM') < r.withMemory.indexOf(tem), 'depois da memória, que é texto de terceiros');
+  }
+  assert.doesNotMatch(de({ voiceTools: null }).withMemory, /FERRAMENTAS POR VOZ/, 'o passo que só refaz a resposta não toca no assunto');
+  assert.doesNotMatch(de({ voice: false, voiceTools: true }).withMemory, /FERRAMENTAS POR VOZ/, 'fora da voz nada muda');
+});
 await test('applyVoicePersona põe o bloco no FIM do prompt (e preserva o começo)', () => {
   const out = persona.applyVoicePersona('PROMPT-BASE\n[MEMÓRIA]\nMARCA-MEM\n');
   assert.ok(out.startsWith('PROMPT-BASE\n[MEMÓRIA]\nMARCA-MEM\n'));
