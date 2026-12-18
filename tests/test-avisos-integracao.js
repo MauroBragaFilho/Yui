@@ -76,10 +76,16 @@ await test('9. no meio da noite: crítico e lembrete saem na hora; ai-down fica 
   assert.ok(!JSON.stringify(g).includes('A IA não respondeu'), 'o importante não entra no resumo agrupado');
   // contadores: o teto do dia do filtro não gastou nada com o que ficou guardado
   assert.equal(f.uso.total, 0);
-  // o teto por hora do alerter (3) também não: o adiado devolve a vaga, então ainda cabem mais um crítico, e só então o teto vale
+  // o teto por hora do alerter (3) não vale para o crítico de chave fixa: estes são o 3º e o 4º envio de verdade na hora, e saem
   assert.equal(await m.alert('lock-login', 'Login errado', 'x'), true);
-  assert.equal(await m.alert('lock-confirmacao', 'Confirmação errada', 'x'), false, 'o 4º envio de verdade na hora bate no teto por hora');
-  assert.equal(m.diretos.length, 3);
+  assert.equal(await m.alert('lock-confirmacao', 'Confirmação errada', 'x'), true, 'o crítico não para no teto por hora');
+  assert.equal(m.diretos.length, 4);
+  // e vale para o resto: o adiado devolveu a vaga e o crítico não gastou nenhuma, então cabem mais dois lembretes (3 na hora), e só então o teto segura
+  for (const esperado of [true, true, false]) {
+    m.relogio.t += 2 * MIN;
+    assert.equal(await m.alert('lembrete', 'Lembrete', 'beber água'), esperado, 'o teto por hora conta só os avisos comuns');
+  }
+  assert.equal(m.diretos.length, 6);
   assert.equal(m.filtro.status().guardados, 1);
   assert.equal(m.agrupador.status().guardados, 2);
 });
