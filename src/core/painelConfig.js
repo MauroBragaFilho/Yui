@@ -313,16 +313,25 @@ function conferirVersao(estado, chave, versao) {
   if (n !== versaoDe(estado, chave)) throw new PainelConfigError(409, TEXTO_VERSAO_MUDOU);
 }
 
-/** Lê o arquivo: { estado, situacao: 'ok' | 'ausente' | 'ilegivel' }. 'ilegivel' = existe mas não abre (JSON quebrado, protegido por outra conta ou máquina): NUNCA se sobrescreve. */
+/**
+ * Lê o arquivo: { estado, situacao: 'ok' | 'ausente' | 'ilegivel' }. 'ilegivel' = existe mas não abre (JSON quebrado, protegido por outra conta ou máquina): NUNCA se sobrescreve.
+ * O ilegível traz o `motivo`: 'conteudo' (o arquivo está estragado: tentar de novo não adianta), 'protecao' (a DPAPI não abriu ou não respondeu no prazo) ou 'leitura' (o disco não deixou ler).
+ */
 export function lerCofre() {
   let texto;
-  try { texto = fs.readFileSync(arquivo(), 'utf8'); } catch (e) { return { estado: vazio(), situacao: e?.code === 'ENOENT' ? 'ausente' : 'ilegivel' }; }
+  try { texto = fs.readFileSync(arquivo(), 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { estado: vazio(), situacao: 'ausente' } : { estado: vazio(), situacao: 'ilegivel', motivo: 'leitura' }; }
+  let motivo = 'conteudo';
   try {
     let raw = JSON.parse(texto.replace(/^\uFEFF/, ''));
-    if (raw?.version === 2) raw = JSON.parse(protetor.abrir(String(raw.dados ?? '')));
+    if (raw?.version === 2) {
+      motivo = 'protecao';
+      const aberto = protetor.abrir(String(raw.dados ?? ''));
+      motivo = 'conteudo';
+      raw = JSON.parse(aberto);
+    }
     return { estado: limparEstado(raw), situacao: 'ok' };
   } catch {
-    return { estado: vazio(), situacao: 'ilegivel' };
+    return { estado: vazio(), situacao: 'ilegivel', motivo };
   }
 }
 
@@ -432,11 +441,12 @@ function aplicarValores(env, valores, itens) {
 /**
  * Coloca os valores do painel em process.env (o do painel vence o do .env); o que saiu do painel volta ao valor original. Idempotente; nunca lança.
  * `emExecucao`: a mudança veio com o processo já rodando; os itens `soNaSubida` ficam como estão até reiniciar.
+ * `leitura`: o cofre que quem chama acabou de ler (a subida), para não abrir de novo com a DPAPI.
  */
-export function aplicarPainelConfig(env = process.env, { emExecucao = false } = {}) {
+export function aplicarPainelConfig(env = process.env, { emExecucao = false, leitura = null } = {}) {
   try {
     const texto = textoDoCofre();
-    const { estado, situacao } = lerCofre();
+    const { estado, situacao } = leitura ?? lerCofre();
     if (situacao === 'ilegivel') return 0; // não aplica nada de um cofre que não abriu (e não derruba a subida)
     const { valores } = estado;
     const mudaram = aplicarValores(env, valores, emExecucao ? CATALOGO.filter((c) => !c.soNaSubida) : CATALOGO);
@@ -447,6 +457,36 @@ export function aplicarPainelConfig(env = process.env, { emExecucao = false } = 
   } catch {
     return 0;
   }
+}
+
+/**
+ * As esperas entre as tentativas da SUBIDA. Com o computador ainda ligando, o PowerShell da DPAPI pode passar do prazo (20 s): em 17/12/2026 o cérebro subiu assim, sem
+ * nenhum ajuste do painel, e ficou 22 horas sem que nada avisasse. São 3 tentativas: no pior caso (3 x 20 s + 11 s) ainda cabe nos 2 min que o bot espera pelo cérebro.
+ */
+export const ESPERAS_NA_SUBIDA_MS = Object.freeze([3_000, 8_000]);
+const dormirParado = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* sem espera síncrona: tenta de novo na hora */ } };
+/** O que aconteceu com o cofre ao subir este processo (null = ainda não passou por aqui). Só estados e números, nenhum valor. */
+let subida = null;
+export function estadoDoCofreNaSubida() { return subida; }
+
+/**
+ * A aplicação da SUBIDA (src/core/painelConfigBoot.js): insiste quando o cofre existe e não abriu por um motivo passageiro. É síncrona de propósito: a configuração é lida logo
+ * depois, nos imports. Arquivo estragado não melhora esperando: uma tentativa só. O resultado fica em estadoDoCofreNaSubida(); quem registra e avisa o dono é
+ * src/core/cofreNaSubida.js, quando o log e a DM já existem. Nunca lança.
+ */
+export function aplicarPainelConfigNaSubida(env = process.env, { esperas = ESPERAS_NA_SUBIDA_MS, dormir = dormirParado, agora = Date.now } = {}) {
+  const inicio = agora();
+  let tentativas = 0;
+  let leitura;
+  for (;;) {
+    tentativas += 1;
+    leitura = lerCofre();
+    if (leitura.situacao !== 'ilegivel' || leitura.motivo === 'conteudo' || tentativas > esperas.length) break;
+    dormir(esperas[tentativas - 1]);
+  }
+  const aplicados = aplicarPainelConfig(env, { leitura });
+  subida = Object.freeze({ situacao: leitura.situacao, motivo: leitura.motivo ?? null, tentativas, ms: Math.max(0, agora() - inicio), aplicados });
+  return aplicados;
 }
 
 /**

@@ -336,6 +336,8 @@ function secaoCerebro(fontes) {
     comentarios: soNumeros(c.comentarios),
     lembretes: soNumeros(c.lembretes),
     travasPerdidas: inteiro(c.travasPerdidas),
+    bancosSemGravar: inteiro(c.bancosSemGravar),
+    cofreFechado: booleano(c.cofreFechado),
   };
 }
 
@@ -343,6 +345,8 @@ function secaoCerebro(fontes) {
 const MOTIVOS = Object.freeze({
   'sem-provedor-de-ia': 'Nenhum provedor de IA está disponível agora.',
   'trava-perdida': 'Uma trava de dono foi perdida: o processo parou de gravar naquele arquivo.',
+  'banco-sem-gravar': 'Um banco não está gravando em disco: o que mudou está só na memória. Não reinicie a Yui antes de resolver (disco cheio ou antivírus).',
+  'cofre-fechado': 'Os ajustes do painel não abriram quando a Yui subiu: o cérebro está usando só o .env. Reinicie a Yui.',
   'bot-desconectado': 'O bot do Discord não está conectado ao cérebro.',
   'discord-fora': 'O Discord está desconectado.',
   'config-invalida': 'Há variáveis do .env com valor inválido (o padrão está valendo).',
@@ -366,6 +370,8 @@ export function avaliarEstado(d) {
   const atencoes = [];
   if (d.ia.gatewayConfigurado && d.ia.algumDisponivel === false) problemas.push('sem-provedor-de-ia');
   if ((d.cerebro?.travasPerdidas ?? 0) > 0 || d.cotas.hora.persistencia.perdeuATrava === true) problemas.push('trava-perdida');
+  if ((d.cerebro?.bancosSemGravar ?? 0) > 0) problemas.push('banco-sem-gravar');
+  if (d.cerebro?.cofreFechado === true) problemas.push('cofre-fechado');
   if (d.cerebro && d.cerebro.botConectado === false) atencoes.push('bot-desconectado');
   if (d.cerebro && d.cerebro.discordOnline === false) atencoes.push('discord-fora');
   if (d.avisosDeConfiguracao.length) atencoes.push('config-invalida');

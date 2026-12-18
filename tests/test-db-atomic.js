@@ -211,6 +211,85 @@ await test('rename E plano B falham: devolve false, não lança e o .db anterior
   assert.equal(db.saveDatabase('basico'), true); // volta a gravar quando o problema passa
 });
 
+await test('gravação que falha fica à vista (databaseProblems) até o banco voltar a gravar; a vigia grava de novo sozinha e avisa só se não conseguir', async () => {
+  const { iniciarVigiaDosBancos, saudeDosBancos } = await import('../src/database/vigiaDosBancos.js');
+  await db.initDatabase('cheio', SCHEMA);
+  const w = db.getDbWrapper('cheio');
+  w.prepare('INSERT INTO t (v) VALUES (?)').run('antes');
+  assert.deepEqual(db.databaseProblems(), { fechados: [], semGravar: [] });
+  const discoCheio = { ...fs, writeFileSync: () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); } };
+  const stat = () => db.databaseStats().find((b) => b.name === 'cheio');
+  assert.equal(db.saveDatabase('cheio', { fsImpl: discoCheio }), false);
+  assert.deepEqual(db.databaseProblems(), { fechados: [], semGravar: ['cheio'] });
+  assert.deepEqual([stat().saveFailing, stat().saveFailures, stat().lastError.code], [true, 1, 'ENOSPC']);
+  assert.deepEqual(saudeDosBancos(), { bancos: { fechados: 0, semGravar: 1 } }, 'reiniciar perderia o que está na memória: a saúde não pede para religar');
+
+  let t = 1_000_000;
+  let cheio = true;
+  const avisos = [];
+  const parados = [];
+  const tentativas = [];
+  const vigia = iniciarVigiaDosBancos({
+    papel: 'cerebro', intervaloMs: 3_600_000, agora: () => t, logger: { info() {}, warn() {}, error() {} },
+    alertar: (chave, titulo, detalhe) => { avisos.push({ chave, texto: `${titulo}. ${detalhe}` }); return () => parados.push(chave); },
+    regravar: (n) => { tentativas.push(t); return db.saveDatabase(n, cheio ? { fsImpl: discoCheio } : {}); },
+  });
+  try {
+    vigia.passada();
+    assert.deepEqual(avisos.map((a) => a.chave), ['banco-gravacao']);
+    assert.match(avisos[0].texto, /cheio/);
+    assert.match(avisos[0].texto, /não reinicie/i);
+    for (let i = 0; i < 60; i += 1) { t += 10_000; vigia.passada(); }
+    assert.equal(avisos.length, 1, 'um aviso só enquanto o problema é o mesmo');
+    assert.ok(tentativas.length >= 5 && tentativas.length <= 8, `espera crescente entre as tentativas: ${tentativas.length}`);
+    cheio = false;
+    t += 5 * 60_000;
+    vigia.passada();
+    assert.deepEqual(avisos.map((a) => a.chave), ['banco-gravacao', 'banco-gravacao-voltou']);
+    assert.deepEqual(parados, ['banco-gravacao'], 'a DM que ainda estivesse na fila é dispensada');
+    assert.deepEqual(db.databaseProblems(), { fechados: [], semGravar: [] });
+    assert.equal(countRows(dbFile('cheio')), 1);
+    // falha passageira, resolvida na primeira nova tentativa: nenhum aviso
+    assert.equal(db.saveDatabase('cheio', { fsImpl: discoCheio }), false);
+    vigia.passada();
+    assert.equal(avisos.length, 2);
+    assert.equal(stat().saveFailing, false);
+  } finally { vigia.parar(); db.closeDatabase('cheio'); }
+});
+
+await test('trava de dono perdida: o banco fecha, a saúde pede para religar e o dono é avisado uma vez, só com o nome do banco', async () => {
+  const { iniciarVigiaDosBancos, saudeDosBancos } = await import('../src/database/vigiaDosBancos.js');
+  const antes = { papel: process.env.YUI_DB_OWNER_ROLE, batimento: process.env.YUI_DB_OWNER_HEARTBEAT_MS, velha: process.env.YUI_DB_OWNER_STALE_MS };
+  Object.assign(process.env, { YUI_DB_OWNER_ROLE: 'cerebro', YUI_DB_OWNER_HEARTBEAT_MS: '200', YUI_DB_OWNER_STALE_MS: '1000' });
+  const avisos = [];
+  let vigia = null;
+  try {
+    await db.initDatabase('memory-personal', SCHEMA);
+    db.getDbWrapper('memory-personal').prepare('INSERT INTO t (v) VALUES (?)').run('lembrança');
+    assert.deepEqual(saudeDosBancos(), { bancos: { fechados: 0, semGravar: 0 } });
+    vigia = iniciarVigiaDosBancos({ papel: 'cerebro', intervaloMs: 3_600_000, logger: { info() {}, warn() {}, error() {} }, alertar: (chave, titulo, detalhe, opcoes) => { avisos.push({ chave, detalhe, opcoes }); return () => {}; } });
+    vigia.passada();
+    assert.equal(avisos.length, 0);
+    const trava = fs.readdirSync(tmp).find((f) => /^memory-personal\.db.*\.owner$/.test(f));
+    assert.ok(trava, 'a trava existe');
+    fs.unlinkSync(path.join(tmp, trava)); // alguém apagou a trava: o próximo batimento percebe
+    const fim = Date.now() + 10_000;
+    while (!db.databaseProblems().fechados.length && Date.now() < fim) await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(db.databaseProblems(), { fechados: ['memory-personal'], semGravar: [] });
+    assert.deepEqual(saudeDosBancos(), { bancos: { fechados: 1, semGravar: 0 }, ok: false, religar: 'banco-fechado' });
+    vigia.passada();
+    vigia.passada();
+    assert.equal(avisos.length, 1);
+    assert.deepEqual([avisos[0].chave, avisos[0].opcoes.level], ['banco-fechado', 'error']);
+    assert.ok(/memory-personal/.test(avisos[0].detalhe) && !avisos[0].detalhe.includes(tmp) && !/lembrança/.test(avisos[0].detalhe), avisos[0].detalhe);
+    assert.equal(countRows(dbFile('memory-personal')), 1, 'o arquivo ficou como estava');
+  } finally {
+    vigia?.parar();
+    db.closeDatabase('memory-personal');
+    for (const [k, v] of [['YUI_DB_OWNER_ROLE', antes.papel], ['YUI_DB_OWNER_HEARTBEAT_MS', antes.batimento], ['YUI_DB_OWNER_STALE_MS', antes.velha]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});
+
 await test('transação: uma única gravação (temporário + rename) após o COMMIT', async () => {
   await db.initDatabase('trans', SCHEMA);
   const w = db.getDbWrapper('trans');

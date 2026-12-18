@@ -20,6 +20,9 @@ export const TABELA = Object.freeze({
   'audit.write.fail': CRITICO,
   'memory.backup.fail': CRITICO,
   'memory.backup.sumiu': CRITICO, // um banco que já estava nos backups não existe mais
+  'cofre-ajustes': CRITICO, // um processo subiu sem os ajustes do painel (src/core/cofreNaSubida.js)
+  'banco-fechado': CRITICO, // a trava de dono se perdeu e o banco fechou (src/database/vigiaDosBancos.js)
+  'banco-gravacao': CRITICO, // o banco não grava em disco: o que mudou está só na memória
   'memory.backup.parcial': IMPORTANTE,
   'ia-rota-privada-bloqueada': CRITICO,
   // Hora marcada
@@ -38,6 +41,7 @@ export const TABELA = Object.freeze({
   'weekly-publish': IMPORTANTE,
   // Informativo
   boot: INFORMATIVO,
+  'banco-gravacao-voltou': INFORMATIVO,
   youtube: INFORMATIVO,
   twitch: INFORMATIVO,
   weekly: INFORMATIVO,
@@ -62,6 +66,15 @@ export function classeDaChave(chave) {
   if (Object.hasOwn(TABELA, c)) return TABELA[c];
   const p = prefixoDe(c);
   return p ? PREFIXOS[p] : CRITICO;
+}
+
+/**
+ * O aviso é CRÍTICO e tem chave FIXA (uma linha da tabela, como a falha do backup)? Esse nunca entra no teto por hora do alerter: são poucas chaves e cada uma
+ * já tem o próprio intervalo. Os críticos de final variável ("crash:<causa>") e os de chave desconhecida podem vir em enxurrada, então seguem com teto.
+ */
+export function criticoDeChaveFixa(chave) {
+  const c = String(chave ?? '');
+  return Object.hasOwn(TABELA, c) && TABELA[c] === CRITICO;
 }
 
 /** O que pode ir para o log no lugar da chave: só o trecho antes de ":" de uma chave conhecida; o resto é "desconhecida". */

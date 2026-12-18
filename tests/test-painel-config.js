@@ -376,6 +376,82 @@ await test('ajuste comum mostra o valor em vigor e a origem (painel, .env ou pad
   assert.equal(cfg.descrever(env).itens.find((i) => i.chave === 'AZURE_SPEECH_KEY').reinicio, false, 'a voz é religada sozinha (recarga sem reinício)');
 });
 
+section('D1. A subida insiste no cofre que não abre, e conta o que aconteceu (falha de 17/12/2026)');
+{
+  const { relatarCofreNaSubida } = await import('../src/core/cofreNaSubida.js');
+  const cofreProtegido = (valores) => { limpar(); fs.mkdirSync(path.dirname(ARQ), { recursive: true }); fs.writeFileSync(ARQ, JSON.stringify({ version: 2, protecao: falso.rotulo, dados: falso.proteger(JSON.stringify({ valores })) })); };
+  /** Um protetor que falha as primeiras `falhas` vezes, como o PowerShell que passa do prazo com o computador ainda ligando. */
+  const demorado = (falhas) => { const p = { ...falso, chamadas: 0, abrir: (s) => { p.chamadas += 1; if (p.chamadas <= falhas) throw Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }); return falso.abrir(s); } }; return p; };
+  const subir = (env = {}) => { const esperas = []; const n = cfg.aplicarPainelConfigNaSubida(env, { dormir: (ms) => esperas.push(ms) }); return { env, n, esperas, estado: cfg.estadoDoCofreNaSubida() }; };
+  const relato = (papel, estado) => { const log = []; const avisos = []; const r = relatarCofreNaSubida({ papel, estado, logger: { info: (m) => log.push(['info', m]), warn: (m) => log.push(['warn', m]), error: (m) => log.push(['error', m]) }, alertar: (...a) => avisos.push(a) }); return { r, log, avisos }; };
+
+  await test('o cofre que falha nas duas primeiras abre na terceira: os ajustes valem, e o log conta que demorou (sem avisar o dono)', () => {
+    cofreProtegido({ YUI_MONITORES: 'true', YUI_TAREFAS: 'ativo' });
+    const p = demorado(2);
+    cfg.usarProtetorParaTeste(p);
+    try {
+      const { env, n, esperas, estado } = subir();
+      assert.equal(n, 2);
+      assert.deepEqual([env.YUI_MONITORES, env.YUI_TAREFAS], ['true', 'ativo']);
+      assert.deepEqual(esperas, [...cfg.ESPERAS_NA_SUBIDA_MS]);
+      assert.equal(p.chamadas, 3, 'abriu uma vez por tentativa, sem abrir de novo para aplicar');
+      assert.deepEqual([estado.situacao, estado.tentativas, estado.aplicados], ['ok', 3, 2]);
+      const { r, log, avisos } = relato('cerebro', estado);
+      assert.equal(r, 'demorou');
+      assert.deepEqual([log.length, log[0][0], avisos.length], [1, 'warn', 0]);
+    } finally { cfg.usarProtetorParaTeste(null); cfg.esquecerParaTeste(); }
+  });
+  await test('o cofre que nunca abre: 3 tentativas, nada aplicado, erro no log e aviso ao dono dizendo qual parte ficou sem os ajustes', () => {
+    cofreProtegido({ YUI_MONITORES: 'true', AZURE_SPEECH_KEY: SEGREDO });
+    const p = demorado(99);
+    cfg.usarProtetorParaTeste(p);
+    try {
+      const { env, n, estado } = subir({ YUI_FUSO: 'America/Cuiaba' });
+      assert.equal(n, 0);
+      assert.deepEqual(env, { YUI_FUSO: 'America/Cuiaba' }, 'fica só o .env');
+      assert.equal(p.chamadas, 3);
+      assert.deepEqual([estado.situacao, estado.motivo, estado.tentativas], ['ilegivel', 'protecao', 3]);
+      for (const [papel, parte] of [['cerebro', 'O cérebro'], ['bot', 'O bot do Discord'], ['unico', 'A Yui']]) {
+        const { r, log, avisos } = relato(papel, estado);
+        assert.equal(r, 'fechado');
+        assert.equal(log[0][0], 'error');
+        assert.equal(avisos.length, 1);
+        const [chave, titulo, detalhe, opcoes] = avisos[0];
+        assert.deepEqual([chave, opcoes.level], ['cofre-ajustes', 'error']);
+        assert.ok(detalhe.startsWith(parte) && /Reinicie a Yui/.test(detalhe) && detalhe.length <= 500, `${detalhe.length}: ${detalhe}`);
+        assert.ok(!`${titulo} ${detalhe} ${log[0][1]}`.includes(SEGREDO) && !/YUI_|AZURE/.test(`${titulo} ${detalhe} ${log[0][1]}`), 'nenhum nome nem valor de ajuste');
+      }
+    } finally { cfg.usarProtetorParaTeste(null); cfg.esquecerParaTeste(); }
+  });
+  await test('arquivo estragado não melhora esperando: uma tentativa só, e o aviso diz que reiniciar não resolve', () => {
+    limpar();
+    fs.mkdirSync(path.dirname(ARQ), { recursive: true });
+    fs.writeFileSync(ARQ, '{isto não é json');
+    const { n, esperas, estado } = subir();
+    assert.deepEqual([n, esperas.length, estado.motivo, estado.tentativas], [0, 0, 'conteudo', 1]);
+    assert.match(relato('cerebro', estado).avisos[0][2], /Reiniciar não resolve/);
+  });
+  await test('sem cofre (nunca se usou o painel): sem espera, sem erro e sem aviso; cofre que abre de primeira: só uma linha de informação', () => {
+    limpar();
+    const vazio = subir();
+    assert.deepEqual([vazio.n, vazio.esperas.length, vazio.estado.situacao], [0, 0, 'ausente']);
+    assert.deepEqual(relato('cerebro', vazio.estado), { r: 'ausente', log: [], avisos: [] });
+    cfg.definir('YUI_FUSO', 'America/Cuiaba', {});
+    const bom = relato('bot', subir().estado);
+    assert.deepEqual([bom.r, bom.log.length, bom.log[0][0], bom.avisos.length], ['ok', 1, 'info', 0]);
+    cfg.esquecerParaTeste();
+  });
+  await test('o pior caso da subida cabe nos 2 minutos que o bot espera pelo cérebro, e as duas entradas contam o resultado', async () => {
+    const { TEMPOS_PADRAO } = await import('../src/operacao/supervisor.js');
+    const pior = cfg.ESPERAS_NA_SUBIDA_MS.reduce((a, b) => a + b, 0) + (cfg.ESPERAS_NA_SUBIDA_MS.length + 1) * 20_000;
+    assert.ok(pior < TEMPOS_PADRAO.esperaCerebroMs, `${pior} ms`);
+    for (const arq of ['src/index.js', 'src/cerebro.js']) {
+      const fonte = fs.readFileSync(path.resolve(import.meta.dirname, '..', arq), 'utf8');
+      assert.ok(fonte.indexOf('relatarCofreNaSubida({') > fonte.indexOf('  configureAlerts({'), `${arq}: conta depois de os avisos existirem`);
+    }
+  });
+}
+
 section('D2. A subida dos processos');
 await test('o módulo de boot aplica o painel por cima do .env, e entra ANTES de a configuração ser lida nas duas entradas (index.js e cerebro.js)', async () => {
   limpar();

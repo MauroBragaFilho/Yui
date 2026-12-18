@@ -171,7 +171,7 @@ try {
     assert.deepEqual(chaves(u.bancos), ['comAlerta', 'motores', 'tamanhoTotalMB', 'total']);
     const c = montar({}, 'cerebro-separado', cerebroLimpo());
     assert.equal(c.modo, 'cerebro-separado');
-    assert.deepEqual(chaves(c.cerebro), ['backend', 'botConectado', 'canal', 'comentarios', 'conversa', 'discordOnline', 'lembretes', 'pesquisa', 'ponteDoBot', 'retomadaDaPesquisa', 'travasPerdidas', 'uptimeSegundos']);
+    assert.deepEqual(chaves(c.cerebro), ['backend', 'bancosSemGravar', 'botConectado', 'canal', 'cofreFechado', 'comentarios', 'conversa', 'discordOnline', 'lembretes', 'pesquisa', 'ponteDoBot', 'retomadaDaPesquisa', 'travasPerdidas', 'uptimeSegundos']);
     assert.equal(c.cotasDeBusca.reservaPercentual, 20, 'a reserva da cota vem do cérebro');
     assert.equal(c.limitesDeTokens.discord.aplica, true);
     assert.equal(u.limitesDeTokens.discord.aplica, false, 'no processo único o Discord não usa esta tabela');
@@ -304,6 +304,12 @@ try {
     assert.equal(perdida.estado, 'problema');
     assert.deepEqual(motivos(perdida), ['trava-perdida']);
     assert.equal(perdida.cotasDeBusca.hora.persistencia.motivo, 'perdida');
+    // problema: banco que não grava e cofre de ajustes que não abriu na subida (o cérebro)
+    const semGravar = sem({}, cerebroLimpo({ bancosSemGravar: 1 }), 'cerebro-separado');
+    assert.deepEqual([semGravar.estado, motivos(semGravar)], ['problema', ['banco-sem-gravar']]);
+    const cofre = sem({}, cerebroLimpo({ cofreFechado: true }), 'cerebro-separado');
+    assert.deepEqual([cofre.estado, motivos(cofre)], ['problema', ['cofre-fechado']]);
+    assert.ok([...semGravar.motivos, ...cofre.motivos].every((m) => m.texto.length > 20), 'cada motivo tem a frase');
     // atenção: bot fora, Discord fora, aguardando a trava da cota, cota cheia, erros, configuração
     const bot = sem({}, cerebroLimpo({ botConectado: false, discordOnline: null }), 'cerebro-separado');
     assert.equal(bot.estado, 'atencao');
