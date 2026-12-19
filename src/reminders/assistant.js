@@ -385,7 +385,7 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
       correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
       return `Esse horário (${describeWhen(at, now)}) já passou. Para quando devo remarcar o lembrete #${r.id}?`;
     }
-    const upd = store.reschedule(r.id, at);
+    const upd = store.reschedule(r.id, at, { contar: false }); // corrigir o horário que eu entendi errado não é adiar
     if (!upd) return solta();
     correcoesPendentes.delete(userId);
     ultimosLembretes.set(userId, [...(ultimosLembretes.get(userId) || []).filter((e) => e.id !== r.id), { ...alvo.e, em: t }]);
@@ -547,7 +547,7 @@ export async function runReminderRequest({ text, store, now = new Date(), report
       return `Cancelei o lembrete #${found[0].id}: ${found[0].text}`;
     }
     if (req.action === 'snooze') {
-      const r = store.get(req.id);
+      const r = store.get(req.id) ?? store.avisado?.(req.id); // o aviso convida a adiar: o lembrete que acabou de avisar também vale
       if (!r) return `Não achei o lembrete #${req.id}. Diga “meus lembretes” para ver os números.`;
       let w = parseWhen(req.when, now);
       // só a hora ("para 15h") de um lembrete de outro dia: vale o dia DELE, senão "adiar" traria o aviso para antes
@@ -613,8 +613,9 @@ export function scopedReminderStore(store, userId, ownerView, authorName = '') {
     conferir: (id) => { const r = typeof store.conferir === 'function' ? store.conferir(id) : store.get(id); return mine(r) ? r : null; },
     add: (data) => store.add({ ...data, userId: uid }),
     remove: (id) => (mine(store.get(id)) ? store.remove(id) : false),
-    removeAll: () => { let n = 0; for (const r of store.list().filter(mine)) if (store.remove(r.id)) n++; return n; },
-    reschedule: (id, at) => (mine(store.get(id)) ? store.reschedule(id, at) : null),
+    removeAll: () => { let n = 0; for (const r of store.list().filter(mine)) if (store.remove(r.id)) n++; store.esquecerAvisados?.(mine); return n; },
+    avisado: (id) => { const r = store.avisado?.(id) ?? null; return mine(r) ? r : null; },
+    reschedule: (id, at, opcoes) => (mine(store.get(id) ?? store.avisado?.(id)) ? store.reschedule(id, at, opcoes) : null),
     findByText: (term) => store.findByText(term).filter(mine),
     // só o dono: decidir o que fazer com um aviso de entrega incerta (reenviar ou descartar)
     setEntrega: ownerView ? (id, entrega) => (mine(store.get(id)) && typeof store.setEntrega === 'function' ? store.setEntrega(id, entrega) : null) : null,

@@ -7,10 +7,13 @@ import { stripThinking } from '../core/ai/limpezaResposta.js';
 import { resolveContextTarget, recordContextExchange, initContextStore } from '../core/context/contextStore.js';
 import { contextFromWire } from './metodos.js';
 import { MARCADOR_NO_HISTORICO } from './dmAssunto.js';
+import { criarAvisosPessoais } from './avisosPessoais.js';
+import { dadosParaAvisosPessoais } from '../integrations/google/index.js';
+import { getReminderStore } from '../reminders/assistant.js';
 
 /**
  * @param {{ ownerId: string, env?: object, ai?: object, agora?: () => number }} o
- * @returns {{ ia: (prompt: string) => Promise<string>, registrarNoHistorico: (texto: string) => boolean }}
+ * @returns {{ ia: (prompt: string) => Promise<string>, registrarNoHistorico: (texto: string) => boolean, pessoal: object }}
  * (O semanal do GTA NÃO vem daqui: o banco gta-semanal é do bot e o cérebro não o abre; o assunto lê a semana do estado da presença viva, que o bot grava.)
  */
 export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, agora = () => Date.now() }) {
@@ -35,5 +38,12 @@ export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, 
     return recordContextExchange(alvo, { userText: MARCADOR_NO_HISTORICO, assistantText: texto, userAt: t, assistantAt: t, source: 'assunto' }) === true;
   };
 
-  return { ia, registrarNoHistorico };
+  /** Os avisos pessoais (YUI_DM_ASSUNTO_PESSOAL): nada é lido aqui; o assunto só os consulta com a chave ligada. O cérebro é o dono dos lembretes e quem já lê o Google. */
+  const pessoal = criarAvisosPessoais({
+    env,
+    lerGoogle: ({ agora: t, comTarefas }) => dadosParaAvisosPessoais({ env, agora: t, comTarefas }),
+    lerLembretes: () => getReminderStore().list(),
+  });
+
+  return { ia, registrarNoHistorico, pessoal };
 }

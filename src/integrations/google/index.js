@@ -47,6 +47,16 @@ export function lerGooglePorPedido({ ctx, call = {}, pedido, prompt, env = proce
   })();
 }
 
+/** Os compromissos e tarefas para os avisos pessoais na DM, ou null (desligado, portão fechado, sem conexão ou falha: nenhum aviso). */
+export async function dadosParaAvisosPessoais({ env = process.env, agora = Date.now(), comTarefas = false, deps = {} } = {}) {
+  if (!googleLigado(env)) return null;
+  try {
+    return await googleDoProcesso(env, deps).dadosParaAvisos({ agora, comTarefas });
+  } catch {
+    return null;
+  }
+}
+
 /** As linhas do relatório matinal ("Agenda e tarefas de hoje") ou null (desligado, sem conexão ou falha: o relatório fica idêntico). */
 export async function linhasDoRelatorioMatinal({ env = process.env, now = new Date(), deps = {} } = {}) {
   if (!googleLigado(env)) return null;

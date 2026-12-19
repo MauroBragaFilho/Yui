@@ -4,6 +4,9 @@
  *
  * Um lembrete: { id, text, at (ISO, próxima vez), repeat (null | {kind, hour, minute, weekday?, day?}), createdAt, tries, lastFiredAt, userId }.
  * Com o cérebro separado, também `entrega` ({ estado: 'enviando' | 'incerto' | 'pendente', desde, chave, ... }): veja setEntrega.
+ * `adiamentos` (só quando há): quantas vezes a ocorrência atual foi empurrada para mais tarde.
+ * Os que já avisaram e não repetem saem da lista, mas ficam em `avisados` por AVISADO_VALE_MS: o aviso diz "para adiar: adia o lembrete N", e isso
+ * precisa funcionar justamente depois do aviso. Não aparecem na lista nem avisam de novo sozinhos.
  * `userId`: null = do dono (os lembretes de antes); um id do Discord = dessa pessoa (o aviso vai por DM para ela).
  * O id é um número pequeno que nunca se repete ("cancela o lembrete 3"). Sem IA, sem rede, relógio injetável.
  */
@@ -11,7 +14,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { nextAfterFire } from './when.js';
 
-export const REMINDER_LIMITS = Object.freeze({ maxItems: 200, maxPerUser: 20, maxTextChars: 300, maxFileBytes: 512 * 1024 });
+export const REMINDER_LIMITS = Object.freeze({ maxItems: 200, maxPerUser: 20, maxTextChars: 300, maxFileBytes: 512 * 1024, maxAvisados: 30 });
+/** Por quanto tempo um lembrete que já avisou ainda pode ser adiado. */
+export const AVISADO_VALE_MS = 24 * 3_600_000;
 
 export class ReminderError extends Error {
   constructor(code, message) { super(message); this.name = 'ReminderError'; this.code = code; }
@@ -35,29 +40,35 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
 
   function load() {
     if (state) return state;
-    state = { nextId: 1, items: [] };
+    state = { nextId: 1, items: [], avisados: [] };
     try {
       if (fs.existsSync(file)) {
         if (fs.statSync(file).size > REMINDER_LIMITS.maxFileBytes) throw new Error('arquivo grande demais');
         const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
         if (raw && Array.isArray(raw.items)) {
-          state.items = raw.items.filter((r) => r && Number.isInteger(r.id) && typeof r.text === 'string' && !Number.isNaN(Date.parse(r.at)));
-          state.nextId = Math.max(Number(raw.nextId) || 1, ...state.items.map((r) => r.id + 1), 1);
+          const valido = (r) => r && Number.isInteger(r.id) && typeof r.text === 'string' && !Number.isNaN(Date.parse(r.at));
+          state.items = raw.items.filter(valido);
+          state.avisados = (Array.isArray(raw.avisados) ? raw.avisados : []).filter((r) => valido(r) && !Number.isNaN(Date.parse(r.lastFiredAt)) && !state.items.some((x) => x.id === r.id));
+          state.nextId = Math.max(Number(raw.nextId) || 1, ...state.items.map((r) => r.id + 1), ...state.avisados.map((r) => r.id + 1), 1);
         }
       }
     } catch {
       // Arquivo ilegível: guarda uma cópia para olhar depois e começa vazio (nunca derruba a Yui).
       try { fs.copyFileSync(file, `${file}.corrompido-${Date.now()}`); } catch { /* sem cópia */ }
-      state = { nextId: 1, items: [] };
+      state = { nextId: 1, items: [], avisados: [] };
     }
     return state;
   }
+
+  /** Os que avisaram há pouco (o texto não fica guardado além disso). */
+  const avisadosQueValem = () => load().avisados.filter((r) => now() - Date.parse(r.lastFiredAt) <= AVISADO_VALE_MS).slice(-REMINDER_LIMITS.maxAvisados);
 
   function save() {
     const s = load();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ nextId: s.nextId, items: s.items }, null, 2), 'utf8');
+    s.avisados = avisadosQueValem();
+    fs.writeFileSync(tmp, JSON.stringify({ nextId: s.nextId, items: s.items, ...(s.avisados.length ? { avisados: s.avisados } : {}) }, null, 2), 'utf8');
     fs.renameSync(tmp, file);
   }
 
@@ -73,6 +84,8 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
     list: () => sorted().map((r) => ({ ...r })),
     get: (id) => { const r = load().items.find((x) => x.id === Number(id)); return r ? { ...r } : null; },
     count: () => load().items.length,
+    /** Um lembrete que já avisou e saiu da lista, se ainda dá para adiar; senão null. */
+    avisado: (id) => { const r = avisadosQueValem().find((x) => x.id === Number(id)); return r ? { ...r } : null; },
 
     add({ text, at, repeat = null, userId = null, from = '', fromOwner = false }) {
       const s = load();
@@ -99,6 +112,14 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
       return true;
     },
 
+    /** Esquece os que já avisaram (apagar tudo é apagar também estes). `filtro` limita a quem pediu. */
+    esquecerAvisados(filtro = () => true) {
+      const s = load();
+      const antes = s.avisados;
+      s.avisados = antes.filter((r) => !filtro({ ...r }));
+      if (s.avisados.length !== antes.length) salvarOuVoltar(() => { s.avisados = antes; });
+    },
+
     /**
      * O lembrete como está GRAVADO no arquivo agora (null = não está lá). Lê o disco, nunca a memória: é a conferência depois de uma escrita.
      * Lança se o arquivo não puder ser lido (aí não dá para afirmar nada).
@@ -112,23 +133,33 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
     removeAll() {
       const s = load();
       const n = s.items.length;
+      const tinha = n + s.avisados.length;
       s.items = [];
-      if (n) save();
+      s.avisados = [];
+      if (tinha) save();
       return n;
     },
 
-    /** Muda o horário de um lembrete (adiar). */
-    reschedule(id, at) {
-      const r = load().items.find((x) => x.id === Number(id));
+    /**
+     * Muda o horário de um lembrete (adiar). Vale também para o que acabou de avisar (veja `avisado`): ele volta para a lista, com o mesmo número.
+     * Empurrar para mais tarde conta em `adiamentos`; `contar: false` é a correção de um horário entendido errado, que não é adiar.
+     */
+    reschedule(id, at, { contar = true } = {}) {
+      const s = load();
+      const naLista = s.items.find((x) => x.id === Number(id));
+      const r = naLista ?? avisadosQueValem().find((x) => x.id === Number(id));
       if (!r) return null;
       const when = new Date(at);
       if (Number.isNaN(when.getTime())) throw new ReminderError('data', 'Data inválida.');
-      const antes = { ...r };
-      r.at = toIso(when);
-      r.tries = 0;
-      delete r.entrega; // horário novo, decidido por quem adiou: a entrega da ocorrência antiga deixa de valer
-      salvarOuVoltar(() => { Object.assign(r, antes); });
-      return { ...r };
+      if (!naLista && s.items.length >= REMINDER_LIMITS.maxItems) throw new ReminderError('limite', `Você já tem ${REMINDER_LIMITS.maxItems} lembretes; apague alguns.`);
+      const antes = { items: s.items, avisados: s.avisados };
+      const novo = { ...r, at: toIso(when), tries: 0 };
+      if (contar && when.getTime() > Date.parse(r.at)) novo.adiamentos = (Number(r.adiamentos) || 0) + 1;
+      delete novo.entrega; // horário novo, decidido por quem adiou: a entrega da ocorrência antiga deixa de valer
+      s.items = naLista ? s.items.map((x) => (x === r ? novo : x)) : [...s.items, novo];
+      s.avisados = s.avisados.filter((x) => x.id !== r.id);
+      salvarOuVoltar(() => { s.items = antes.items; s.avisados = antes.avisados; });
+      return { ...novo };
     },
 
     /**
@@ -149,7 +180,7 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
       return sorted().filter((r) => Date.parse(r.at) <= at).map((r) => ({ ...r }));
     },
 
-    /** Depois de avisar: o que repete vai para a próxima vez (nunca no passado); o que não repete sai da lista. */
+    /** Depois de avisar: o que repete vai para a próxima vez (nunca no passado); o que não repete sai da lista (e ainda pode ser adiado por um tempo). */
     complete(id, at = now()) {
       const s = load();
       const r = s.items.find((x) => x.id === Number(id));
@@ -159,9 +190,10 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
       delete r.entrega; // a ocorrência foi resolvida: a próxima começa do zero
       if (r.repeat) {
         const next = nextAfterFire(r.repeat, new Date(r.at), new Date(Math.max(at, Date.parse(r.at))));
-        if (next) { r.at = toIso(next); save(); return { removed: false, next: r.at }; }
+        if (next) { r.at = toIso(next); delete r.adiamentos; save(); return { removed: false, next: r.at }; }
       }
       s.items = s.items.filter((x) => x.id !== r.id);
+      s.avisados = [...s.avisados.filter((x) => x.id !== r.id), r];
       save();
       return { removed: true, next: null };
     },

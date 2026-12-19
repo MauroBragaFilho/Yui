@@ -336,6 +336,7 @@ export const SUITES = [
   'test:dm-assunto',
   // Memória prática (YUI_LEMBRANCAS_SEMPRE e YUI_SUGERIR_LEMBRANCA, desligadas): as lembranças curtas do dono sempre na conversa privada dele, e a pergunta no fim de uma conversa longa na DM, que só grava com o "sim". Chaves desligadas idênticas a hoje, só o dono, nada sensível, tetos, validação do que a IA propõe e o caminho inteiro no cérebro de verdade. Relógio, IA e entrega dublados; bancos temporários; sem rede.
   'test:memoriapratica',
+  'test:avisospessoais',
 ];
 
 function argvOf(command) {
