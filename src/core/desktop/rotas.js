@@ -47,7 +47,7 @@ import {
   separarAvisosDoApp, MARCADOR_MEIO_CORTADO, MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, programadoraComJeito, soAsDaProgramadora, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
-import { ehModeloLocal, tamanhoLocal, modelosLocais, montarPromptLocal, enxugarFerramentas, yuiLocalDoProcesso, ErroDoPcLocal } from './yuiLocal.js';
+import { ehModeloLocal, tamanhoLocal, modelosLocais, montarPromptLocal, enxugarFerramentas, yuiLocalDoProcesso, ErroDoPcLocal, FICOU_GUARDADO } from './yuiLocal.js';
 import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento } from '../cumprimento.js';
 import {
   criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa, itemDaLista, validarAlteracao, ErroDeConversa,
@@ -1017,15 +1017,18 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     ({ norm, usageReal } = laco);
   } catch (err) {
     parcial.encerrado = true; // já vamos responder: o laço (se ainda roda em segundo plano, depois do prazo do chat) não executa mais nenhuma yui_*
-    if (err?.code === 'PERFIL_FECHADO') {
+    const fechou = err?.code === 'PERFIL_FECHADO';
+    if (fechou && local) base.falhaDoLocal = String(err.motivo ?? 'outro').slice(0, 40); // palavra fixa
+    // A Yui no PC do dono falhou no meio da tarefa (o LM Studio fechou, faltou memória...): já havia ferramenta usada neste turno, do app (a cauda) ou da Yui. Guarda a trilha.
+    const localNoMeio = fechou && Boolean(local) && Boolean(conversaId) && (parcial.voltas > 0 || cauda.length > 0 || guardados.length > 0);
+    if (fechou && !localNoMeio) {
       fechado = String(err.mensagemCurta ?? '');
-      if (local) base.falhaDoLocal = String(err.motivo ?? 'outro').slice(0, 40); // palavra fixa
-    } else if (parcial.voltas > 0) {
+    } else if (parcial.voltas > 0 || localNoMeio) {
       // A IA falhou (todos os modelos, ou o prazo do chat) DEPOIS de rodadas com ferramentas da Yui: responde o texto fixo e guarda a trilha completa na conversa,
       // como no limite de voltas, para o "continua" seguir sem ler tudo de novo (13/12: 26 leituras no laboratório perdidas num 503). Só o código do erro, nunca conteúdo.
       laco = {
-        norm: { tipo: 'texto', texto: TEXTO_DA_FALHA_NO_MEIO({ execucoes: parcial.execucoes }) }, usageReal: parcial.usage ?? null,
-        execucoes: [...parcial.execucoes], novos: trilhaCompleta(parcial.novos), voltas: parcial.voltas, ocultos: somarOcultos(parcial.ocultos ?? []),
+        norm: { tipo: 'texto', texto: localNoMeio ? `${String(err.mensagemCurta ?? '')}${FICOU_GUARDADO}` : TEXTO_DA_FALHA_NO_MEIO({ execucoes: parcial.execucoes }) }, usageReal: parcial.usage ?? null,
+        execucoes: [...(parcial.execucoes ?? [])], novos: trilhaCompleta(parcial.novos ?? []), voltas: parcial.voltas ?? 0, ocultos: somarOcultos(parcial.ocultos ?? []),
         diagnostico: { ...(parcial.diagnostico ?? {}), falhaDaIa: String(err?.code || err?.name || 'erro').slice(0, 60) },
       };
       ({ norm, usageReal } = laco);
@@ -1302,10 +1305,20 @@ function estadoAoVivo(ctx, req, res, d) {
 
 // ───────────────────────── resumo ─────────────────────────
 
+/** A cópia de produção não é um repositório: quem publica grava o commit inteiro em .versao-instalada. @returns {string | null} 7 letras, ou null (não é a cópia de produção) */
+export function versaoInstalada(raiz = process.cwd()) {
+  try {
+    const instalada = fs.readFileSync(path.join(raiz, '.versao-instalada'), 'utf8').trim();
+    return /^[0-9a-f]{7,40}$/i.test(instalada) ? instalada.slice(0, 7) : null;
+  } catch { return null; }
+}
+
 function versaoCurta(d) {
   if (typeof d.versao === 'function') { try { return d.versao(); } catch { return null; } }
   if (typeof d.versao === 'string') return d.versao;
   if (versaoEmCache !== undefined) return versaoEmCache;
+  versaoEmCache = versaoInstalada() ?? undefined;
+  if (versaoEmCache) return versaoEmCache;
   try {
     const raiz = process.cwd();
     const head = fs.readFileSync(path.join(raiz, '.git', 'HEAD'), 'utf8').trim();
@@ -1353,6 +1366,16 @@ async function lerParaOResumo(ctx, d) {
   return lidas;
 }
 
+/**
+ * O instalador mais novo do Yui Desktop, como no nome do arquivo: YUI_DESKTOP_APP_NOVO=AAAA-MM-DD ou AAAA-MM-DD-<commit>. O app compara com a própria compilação e avisa "está atrasado".
+ * Vazio ou fora do formato: o resumo sai como sempre. @returns {{ data: string, commit: string | null } | null}
+ */
+export function appMaisNovo(env = process.env) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:-([0-9a-f]{7,40}))?$/i.exec(String(env?.YUI_DESKTOP_APP_NOVO ?? '').trim());
+  if (!m || Number.isNaN(Date.parse(`${m[1]}T00:00:00Z`))) return null;
+  return { data: m[1], commit: m[2] ? m[2].slice(0, 7).toLowerCase() : null };
+}
+
 async function resumo(ctx, res, d) {
   const agora = d.agora();
   const lidas = await lerParaOResumo(ctx, d);
@@ -1366,6 +1389,8 @@ async function resumo(ctx, res, d) {
     overview: lidas.overview, gateway: lidas.gateway, diagnostico: lidas.diagnostico, google: lidas.google, lembretes: lembretes.filter((r) => Date.parse(r.at) >= agora.getTime() - 60_000),
     autorizacoesDesktop: pendentesDoDesktop, planos: Array.isArray(lidas.planos) ? lidas.planos.length : 0, guarda, versao: versaoCurta(d), agora,
   });
+  const app = appMaisNovo(d.env);
+  if (app) corpo.app = app;
   auditar('desktop.resumo', ctx, { estado: corpo.yui.estado });
   return enviarJson(res, 200, corpo);
 }

@@ -10,6 +10,7 @@ import { ehCredencial, AVISO_CREDENCIAL } from '../../core/memory/v2/politica.js
 import { forgetUserContext } from '../../core/context/contextStore.js';
 import { apagarDoHistorico } from '../../core/historico.js';
 import { logger } from '../../utils/logger.js';
+import { NOTA_DAS_COPIAS } from '../../core/memory/copiasAntigas.js';
 
 const COLOR = 0x8B5CF6;
 
@@ -131,7 +132,7 @@ export const memoriaCommand = {
       if (sub === 'apagar-tudo') {
         const n = await memory.forgetAll(ctx);
         const extra = removedContext > 0 ? ` e ${removedContext} fala(s) do contexto das conversas recentes` : '';
-        return reply({ content: `🗑️ Apaguei ${n} lembrança(s) da sua memória${extra}.${usage.note}` });
+        return reply({ content: `🗑️ Apaguei ${n} lembrança(s) da sua memória${extra}.${usage.note}${NOTA_DAS_COPIAS}` });
       }
     } catch (err) {
       // Só com o cérebro separado: o cérebro (dono da memória) está fora. No processo único o store lança como sempre.

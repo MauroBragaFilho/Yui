@@ -20,7 +20,7 @@ const { initMemory } = await import('../src/core/index.js');
 const { buildContext } = await import('../src/core/permissions.js');
 const ai = await import('../src/core/ai/manager.js');
 const memory = await import('../src/core/memory/store.js');
-const { despacharRotaDesktop, ehRotaDesktopS2, criarFioDoDesktop, ultimaFalaDoUsuario, CANAL_DESKTOP } = await import('../src/core/desktop/rotas.js');
+const { despacharRotaDesktop, ehRotaDesktopS2, criarFioDoDesktop, ultimaFalaDoUsuario, CANAL_DESKTOP, appMaisNovo, versaoInstalada } = await import('../src/core/desktop/rotas.js');
 const { montarResumo, contarDecisoesDeHoje, fraseDoEstado } = await import('../src/core/desktop/resumo.js');
 const { createReminderStore } = await import('../src/reminders/store.js');
 const { createApprovalManager } = await import('../src/core/security/approvalManager.js');
@@ -314,6 +314,17 @@ await test('GET /resumo: formato do contrato, sem IA, em menos de 300 ms, com le
   assert.deepEqual(r.json.proximosLembretes, [{ id: 1, texto: 'ligar para o contador', quando: '2026-11-30T23:00:00.000Z', quandoTexto: 'amanhã (30/11/2026) às 19:00' }]);
   assert.deepEqual(r.json.guarda, { decisoesHoje: 3, negadasHoje: 1 });
   assert.equal(ia.chamadas.length, 0, 'o resumo não chama a IA');
+  // o instalador mais novo só aparece com a chave preenchida (as chaves do corpo, acima, são as de sempre)
+  const casos = { '2026-12-17-00943C6f0aa': { data: '2026-12-17', commit: '00943c6' }, '2026-12-17': { data: '2026-12-17', commit: null }, '': null, '17/12/2026': null, '2026-13-40': null, '2026-12-17-xyz': null, '2026-12-17-00943c6 <b>': null };
+  for (const [valor, esperado] of Object.entries(casos)) assert.deepEqual(appMaisNovo({ YUI_DESKTOP_APP_NOVO: valor }), esperado, valor);
+  assert.equal(appMaisNovo({}), null);
+  // a versão do servidor: na produção vem do .versao-instalada (lá não há .git, e o resumo saía sem versão)
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-versao-'));
+  try {
+    assert.equal(versaoInstalada(pasta), null);
+    fs.writeFileSync(path.join(pasta, '.versao-instalada'), '953e8db0e1d62c056d0dd7e746756ad0b0eab874\r\n'); assert.equal(versaoInstalada(pasta), '953e8db');
+    fs.writeFileSync(path.join(pasta, '.versao-instalada'), 'qualquer coisa'); assert.equal(versaoInstalada(pasta), null);
+  } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
 });
 
 await test('GET /resumo com problema: o Discord fora vira estado "problema", frase e alerta iguais aos do painel; diagnóstico vira aviso', async () => {

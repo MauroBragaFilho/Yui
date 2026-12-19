@@ -279,8 +279,8 @@ export function buildHealthReport(d) {
   if (reconexoesMerecemAviso(d.reconnects, d.reconnectsPeakHour)) issues.push(`${d.reconnects} reconexões (pico de ${d.reconnectsPeakHour ?? '?'} numa hora)`);
   if (d.errors >= 20) issues.push(`${d.errors} erros no log`);
   if (d.lastUpdate && !d.lastUpdate.ok) issues.push('a última atualização falhou');
-  if (d.lastBackup && !d.lastBackup.ok) issues.push(/^FALHA: backup incompleto/.test(d.lastBackup.text ?? '') ? 'o último backup saiu incompleto' : 'o último backup falhou');
-  else if (d.lastBackup?.at && d.now - d.lastBackup.at > 36 * 3600 * 1000) issues.push('o backup fora do notebook está atrasado (mais de 36 h)');
+  if (d.lastBackup && !d.lastBackup.ok) issues.push(/^FALHA: backup incompleto/.test(d.lastBackup.text ?? '') ? 'o último backup saiu incompleto' : /^FALHA: a cópia guardada não passou/.test(d.lastBackup.text ?? '') ? 'a cópia de segurança não passou no teste de restauração' : 'o último backup falhou');
+  else if (d.lastBackup?.at && d.now - d.lastBackup.at > 36 * 3600 * 1000) issues.push('o backup fora do PC está atrasado (mais de 36 h)');
   if (d.supervisor?.count > 0) issues.push(`o supervisor religou a Yui ${d.supervisor.count}x (${d.supervisor.last})`);
   if (d.uptimeSeconds < 6 * 3600) issues.push(`reiniciou há ${formatUptime(d.uptimeSeconds)}`);
   const incertos = Array.isArray(d.lembretesIncertos) ? d.lembretesIncertos : [];
@@ -301,7 +301,7 @@ export function buildHealthReport(d) {
     `Reconexões do Discord (24 h): ${d.reconnects}`,
     `Erros no log (24 h): ${d.errors}${tags ? ` (${tags})` : ''}`,
     d.lastUpdate ? `Atualizador: ${d.lastUpdate.text}` : null,
-    d.lastBackup ? `Backup fora do notebook: ${d.lastBackup.text}` : null,
+    d.lastBackup ? `Backup fora do PC: ${d.lastBackup.text}` : null,
     d.supervisor ? `Religadas pelo supervisor (24 h): ${d.supervisor.count}` : null,
   ].filter(Boolean);
   // Cabe no aviso: linhas inteiras, na ordem; a que não cabe fica de fora (a primeira sempre vai, cortada se preciso).

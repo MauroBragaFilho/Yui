@@ -27,6 +27,7 @@ export { FERRAMENTAS_DA_FASE_D, CANAIS_DA_FASE_D };
 
 import { ehCredencial, AVISO_CREDENCIAL } from '../memory/v2/politica.js';
 import { modoFaseD } from './modoFaseD.js';
+import { NOTA_DAS_COPIAS } from '../memory/copiasAntigas.js';
 export { modoFaseD };
 
 // ---------------------------------------------------------------------------------------------
@@ -282,7 +283,7 @@ const FEITO = {
   'lista.apagar': (d) => `Feito: apaguei a lista **${d.lista}**.`,
   'memoria.lembrar': () => 'Feito: guardei isso na memória.',
   'memoria.esquecer': (d) => `Feito: apaguei a nota ${d.id} da memória.`,
-  'memoria.esquecer_tudo': (d) => `Feito: apaguei toda a sua memória pessoal (${d.total} nota(s)).`,
+  'memoria.esquecer_tudo': (d) => `Feito: apaguei toda a sua memória pessoal (${d.total} nota(s)).${NOTA_DAS_COPIAS}`,
 };
 const RESUMO = {
   'lembrete.cancelar_todos': () => 'apagar TODOS os seus lembretes',

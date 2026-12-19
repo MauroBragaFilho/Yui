@@ -217,6 +217,46 @@ fs.writeFileSync(social, copiaSocial);
 r = run();
 check(r.status === 0 && /OK: backup cifrado enviado \(4 arquivos/.test(lastLog()), `o banco voltou: ${lastLog()} ${r.stderr}`);
 
+// 11) o teste de restauração SEMANAL: entra sozinho na execução do dia, não repete antes de uma semana, e a falha vira a última linha do log sem impedir o backup
+const marca = path.join(root, 'ultima-restauracao');
+const linhasDoLog = () => fs.readFileSync(log, 'utf8').trim().split('\n');
+const testes = () => linhasDoLog().filter((l) => /restauração testada/.test(l)).length;
+check(fs.existsSync(marca), 'a segunda execução (a primeira com backup no repositório) já fez o teste e deixou a marca');
+let antesDoTeste = testes();
+r = run();
+check(r.status === 0 && testes() === antesDoTeste, 'dentro da semana não repete');
+const oitoDias = new Date(Date.now() - 8 * 86_400_000);
+fs.utimesSync(marca, oitoDias, oitoDias);
+r = run();
+check(r.status === 0 && testes() === antesDoTeste + 1 && /OK: sem mudanças/.test(lastLog()), `depois de uma semana testa antes do backup, e a última linha é a do backup: ${lastLog()} ${r.stderr}`);
+check(Date.now() - fs.statSync(marca).mtimeMs < 60_000, 'a marca foi renovada');
+fs.utimesSync(marca, oitoDias, oitoDias);
+antesDoTeste = testes();
+r = run([], { YUI_BACKUP_KEY_FILE: wrong });
+check(r.status === 1 && testes() === antesDoTeste && /FALHA: a cópia guardada não passou no teste de restauração \(.+\); o backup de hoje foi feito\./.test(lastLog()), `cópia que não abre: ${lastLog()} ${r.stderr}`);
+check(!lastLog().includes(SEGREDO) && Date.now() - fs.statSync(marca).mtimeMs > 86_400_000, 'a marca não avança: o teste se repete amanhã');
+
+// 12) limpeza do histórico: a simulação não mexe em nada; com --aplicar sobra UMA versão, com os mesmos backups, e a rotina segue normal
+makeDb('memory-personal.db', `${SEGREDO}_antes_da_limpeza`);
+r = run();
+const antesDaLimpeza = commits();
+const arquivosAntes = filesInRemote();
+check(antesDaLimpeza > 3, `há histórico para limpar (${antesDaLimpeza})`);
+const velhos = execFileSync('git', ['--git-dir', bare, 'rev-parse', 'main~2'], { encoding: 'utf8' }).trim();
+r = run(['--limpar-historico']);
+check(r.status === 0 && /Simulação, nada mudou: \d+ versões/.test(r.stdout) && commits() === antesDaLimpeza, `simulação: ${r.stdout}${r.stderr}`);
+r = run(['--limpar-historico', '--aplicar']);
+check(r.status === 0 && new RegExp(`OK: histórico do backup limpo: de ${antesDaLimpeza} versões para 1`).test(lastLog()), `limpeza: ${lastLog()} ${r.stderr}`);
+check(commits() === 1 && JSON.stringify(filesInRemote()) === JSON.stringify(arquivosAntes), 'uma versão só, com os mesmos arquivos');
+check(spawnSync('git', ['-C', workClone, 'cat-file', '-e', velhos], { stdio: 'ignore' }).status !== 0, 'o clone daqui não guarda mais a versão antiga');
+r = run(['--limpar-historico', '--aplicar']);
+check(r.status === 0 && /já está limpo/.test(lastLog()) && commits() === 1, `repetir não faz nada: ${lastLog()}`);
+r = run(['--verify']);
+check(r.status === 0 && /restauração testada/.test(lastLog()), `os backups continuam abrindo: ${lastLog()} ${r.stderr}`);
+makeDb('memory-personal.db', `${SEGREDO}_depois_da_limpeza`);
+r = run();
+check(r.status === 0 && /backup cifrado enviado/.test(lastLog()) && commits() === 2, `o backup seguinte segue normal: ${lastLog()} ${r.stderr}`);
+
 // 8) nenhuma cópia em claro sobrou no TEMP (as verificações decifram os bancos em pastas yui-snap-*)
 const leftovers = fs.readdirSync(isolatedTemp, { recursive: true }).filter((n) => /yui-snap-|\.db$/.test(String(n)));
 check(leftovers.length === 0, `sobrou no TEMP: ${leftovers.join(', ')}`);

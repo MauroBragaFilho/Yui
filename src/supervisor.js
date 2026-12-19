@@ -26,6 +26,7 @@ import { acquireOwnerLock, inspectOwnerLock, processExists, sameMachine } from '
 import { writeJsonAtomic } from './core/channel/idemPersistente.js';
 import { processUsage } from './operacao/filho.js';
 import { retratoDaMaquina } from './operacao/retrato.js';
+import { configDoSinal, criarSinalDeVida } from './operacao/sinalDeVida.js';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(RAIZ, '.env'), quiet: true });
@@ -108,11 +109,14 @@ const supervisor = createSupervisor({
   gravarEstado: (estado) => writeJsonAtomic(ESTADO_FILE, { ...estado, supervisor: { pid: process.pid, uso: processUsage() } }),
 });
 
+const sinalDeVida = criarSinalDeVida({ config: configDoSinal(env), estado: () => supervisor.estado(), log });
+
 let saindo = false;
 async function sair(motivo, code = 0) {
   if (saindo) return;
   saindo = true;
   clearInterval(pararTimer);
+  sinalDeVida.parar();
   try { await supervisor.parar(motivo); } catch (err) { log('erro', `falha ao parar: ${err?.message}`); code = 1; }
   try { trava.release(); } catch { /* sai junto com o processo */ }
   log('info', `Supervisor saindo (${motivo}).`);
@@ -161,3 +165,4 @@ process.on('unhandledRejection', (reason) => {
 
 log('info', `==== Supervisor da Yui (pid ${process.pid}, pasta ${RAIZ}) ====`);
 supervisor.iniciar();
+sinalDeVida.iniciar();

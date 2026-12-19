@@ -8,6 +8,7 @@ import { parseWeekly } from './parser.js';
 import { isValidWeekly } from './validator.js';
 import { fetchGtabaseWeekly } from './gtabase.js';
 import { getCurrentWeekKey } from '../../../../utils/weekKey.js';
+import { semanalAtrasado, textoDoAtraso } from './atraso.js';
 
 /**
  * Serviço Weekly — orquestra o fluxo completo:
@@ -27,7 +28,7 @@ import { getCurrentWeekKey } from '../../../../utils/weekKey.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE_FILE = path.join(__dirname, 'cache.json');
 
-const DEFAULT_CACHE = { postId: null, updatedAt: null, weekKey: null, periodoInicio: null };
+const DEFAULT_CACHE = { postId: null, updatedAt: null, weekKey: null, periodoInicio: null, atrasoAvisado: null };
 
 // Falhas SEGUIDAS de publicação do mesmo post (TG-18). Fica só em memória: reiniciar zera a conta, o
 // que é aceitável (o objetivo é não repetir o mesmo erro para sempre dentro de uma execução).
@@ -46,6 +47,7 @@ export function readCache(file = CACHE_FILE) {
       updatedAt: raw.updatedAt ?? null,
       weekKey: raw.weekKey ?? null,
       periodoInicio: raw.periodoInicio ?? null,
+      atrasoAvisado: raw.atrasoAvisado ?? null,
     };
   } catch (err) {
     logger.warn(`[Weekly][Cache] Falha ao ler cache (${err.message}); usando estado vazio.`);
@@ -287,6 +289,27 @@ export const weeklyService = {
     } catch (err) {
       logger.warn(`[Weekly] A reserva do semanal falhou: ${String(err?.message ?? err).slice(0, 120)}`);
       return { status: 'error' };
+    }
+  },
+
+  /**
+   * A semana virou há mais de 24 h e nada saiu? Uma DM ao dono, uma vez por semana (a marca fica no cache, então um reinício não repete). Nunca lança.
+   * @param {{ status?: string }} resultado o que a última consulta à fonte devolveu
+   * @returns {boolean} true se avisou agora
+   */
+  avisarSeAtrasou({ status } = {}, { alert = alertOwner, cacheFile = CACHE_FILE, agora = Date.now() } = {}) {
+    try {
+      const cache = readCache(cacheFile);
+      const atraso = semanalAtrasado({ agora, cache, status });
+      if (!atraso) return false;
+      // a marca entra sem mexer no resto do cache (updatedAt é a hora da última publicação)
+      fs.writeFileSync(cacheFile, JSON.stringify({ ...cache, atrasoAvisado: atraso.semana }, null, 2), 'utf8');
+      logger.warn(`[Weekly] A semana de ${atraso.semana} virou há ${atraso.horas} h e o semanal ainda não saiu (${status}); avisei o dono.`);
+      alert('weekly-atraso', 'Semanal do GTA atrasado', textoDoAtraso(status), { level: 'warn', cooldownMinutes: 24 * 60 });
+      return true;
+    } catch (err) {
+      logger.warn(`[Weekly] Não consegui conferir o atraso do semanal: ${String(err?.message ?? err).slice(0, 120)}`);
+      return false;
     }
   },
 

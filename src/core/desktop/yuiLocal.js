@@ -86,6 +86,8 @@ const FRASES = Object.freeze({
   'resposta': (n) => `O ${n} respondeu algo que eu não consegui ler. Tente de novo.`,
 });
 export const MOTIVOS_DO_LOCAL = Object.freeze(Object.keys(FRASES));
+/** O fim da frase quando o PC falha NO MEIO da tarefa (já havia ferramenta usada): a trilha fica na conversa, como na falha da nuvem, e o "continua" segue sem ler tudo de novo. */
+export const FICOU_GUARDADO = ' O que eu já tinha feito nesta tarefa ficou guardado: quando der, diga “continua” que eu sigo de onde parei.';
 
 /** Usa o `code` PERFIL_FECHADO de propósito: a rota já responde só a `mensagemCurta`, sem gravar a conversa nem chamar outro modelo. */
 export class ErroDoPcLocal extends Error {

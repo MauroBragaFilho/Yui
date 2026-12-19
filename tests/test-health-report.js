@@ -88,15 +88,15 @@ eq(healthReportSchedule({ YUI_HEALTH_REPORT_HOUR: '7' }).cron, '0 7 * * *');
 eq(healthReportSchedule({ YUI_HEALTH_REPORT_HOUR: '99' }).hour, 8, 'hora inválida volta ao padrão');
 eq(healthReportSchedule({ YUI_HEALTH_REPORT: 'false' }), null, 'desligável');
 
-// backup fora do notebook
+// backup fora do PC
 const bk = path.join(dir, 'backup.log');
 fs.writeFileSync(bk, `${stamp(now - 5 * H).slice(0, 10)} ${stamp(now - 5 * H).slice(11)} OK: backup cifrado enviado (7 arquivos, pasta backup-x).`);
 const withBk = collectHealth({ now, osImpl: fakeOs, fsImpl: fakeFs, logDir: dir, uptimeSeconds: 3 * 86400, rssBytes: 1, interactions: () => ({ total: 1 }), updateLog: '', backupLog: bk });
 eq(withBk.lastBackup.ok, true);
-assert.match(buildHealthReport(withBk).body, /Backup fora do notebook: OK: backup cifrado enviado/); ok += 1;
+assert.match(buildHealthReport(withBk).body, /Backup fora do PC: OK: backup cifrado enviado/); ok += 1;
 eq(buildHealthReport(withBk).level, 'info', 'backup recente não é problema');
 const oldBk = buildHealthReport({ ...withBk, lastBackup: { ok: true, at: now - 40 * H, text: 'OK (09/11 05:00)' } });
-assert.ok(oldBk.issues.includes('o backup fora do notebook está atrasado (mais de 36 h)')); ok += 1;
+assert.ok(oldBk.issues.includes('o backup fora do PC está atrasado (mais de 36 h)')); ok += 1;
 const badBk = buildHealthReport({ ...withBk, lastBackup: { ok: false, at: now, text: 'ERRO: x' } });
 assert.ok(badBk.issues.includes('o último backup falhou')); ok += 1;
 // backup que saiu sem um arquivo: a linha FALHA do scripts/backup-offsite.mjs vira um problema no relatório, com outro nome
@@ -104,12 +104,15 @@ fs.writeFileSync(bk, `${stamp(now - 5 * H).slice(0, 10)} ${stamp(now - 5 * H).sl
 const semBanco = buildHealthReport(collectHealth({ now, osImpl: fakeOs, fsImpl: fakeFs, logDir: dir, uptimeSeconds: 3 * 86400, rssBytes: 1, interactions: () => ({ total: 1 }), updateLog: '', backupLog: bk }));
 assert.ok(semBanco.issues.includes('o último backup saiu incompleto')); ok += 1;
 assert.match(semBanco.body, /sumiu core\.db/); ok += 1;
+// o teste semanal de restauração não passou: outro nome no relatório (a cópia de hoje saiu, mas a guardada não abre)
+const semTeste = buildHealthReport({ ...withBk, lastBackup: { ok: false, at: now, text: 'FALHA: a cópia guardada não passou no teste de restauração (x); o backup de hoje foi feito. (19/12 05:30)' } });
+assert.ok(semTeste.issues.includes('a cópia de segurança não passou no teste de restauração')); ok += 1;
 // onde fica o log do backup: o do ambiente, o do notebook, ou a pasta ao lado da instalação (Neon)
 eq(logDoBackup({ env: { YUI_BACKUP_LOG: 'X:/b.log' }, platform: 'win32', cwd: 'D:/Yui-neon', existe: () => true }), 'X:/b.log');
 eq(logDoBackup({ env: {}, platform: 'win32', cwd: 'D:/Yui-neon', existe: () => true }), 'C:/Tools/backup/backup.log');
 eq(logDoBackup({ env: {}, platform: 'win32', cwd: dir, existe: (f) => f === path.join(`${path.resolve(dir)}-backup`, 'backup.log') }), path.join(`${path.resolve(dir)}-backup`, 'backup.log'));
 eq(logDoBackup({ env: {}, platform: 'linux', cwd: dir, existe: () => true }), '');
-eq(buildHealthReport({ ...withBk, lastBackup: null }).body.includes('Backup fora do notebook'), false, 'sem log de backup a linha some');
+eq(buildHealthReport({ ...withBk, lastBackup: null }).body.includes('Backup fora do PC'), false, 'sem log de backup a linha some');
 
 // supervisor
 const sv = path.join(dir, 'supervisor.log');

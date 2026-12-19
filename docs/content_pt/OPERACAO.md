@@ -314,6 +314,16 @@ Restaurar o cofre numa máquina nova (a Yui parada ou não):
 
 Mover chaves do `.env` para o cofre: `node scripts/env-para-cofre.mjs [caminho-do-.env]` é uma **simulação** (tabela de nomes e decisão, sem valores, sem mudar nada). Ficam no `.env` sempre: o token do Discord, o dono, `YUI_READ_ONLY`, políticas e privacidade, a API (porta e token), o pareamento de aparelhos, o painel (`YUI_PAINEL_*`), o backup (`YUI_BACKUP_*`), senhas e caminhos de arquivo, mais tudo o que não está no catálogo do cofre e, a menos que se peça `--incluir-sensiveis`, os ajustes que afrouxam privacidade/segurança. Para mover de verdade, como a conta que roda a Yui: ligar `YUI_BACKUP_COFRE=ativo`, rodar o backup, conferir com `node scripts/restore-memory.mjs --from <lote> --cofre` e então `node scripts/env-para-cofre.mjs --aplicar [--backup-dir <pasta>]` (recusa sem backup completo com o cofre feito há menos de 60 minutos; `--sem-backup-eu-sei` pula a conferência com um aviso forte). Antes de mexer, guarda uma cópia `.env.<data>.bak` ao lado e comenta as linhas movidas (`# movido para o cofre em <data>: CHAVE=`), sem o valor. A cópia do `.env` tem as chaves em claro: apague-a depois de conferir.
 
+#### Sinal de vida: quem avisa quando a Yui inteira cai (`YUI_SINAL_DE_VIDA_URL`)
+
+Os avisos da Yui saem pela DM do Discord. Com o PC desligado, sem internet ou com o Discord fora, ninguém avisa. O supervisor pode então chamar, a cada 5 minutos, um endereço de um serviço externo do tipo "dead man's switch" (o healthchecks.io tem plano gratuito): quando a chamada **para** de chegar, o serviço manda um e-mail.
+
+1. Crie a conta e uma verificação no serviço, com período de 5 minutos e tolerância de uns 15 (um reinício normal leva de 1 a 3).
+2. Ponha o endereço da verificação no `.env`: `YUI_SINAL_DE_VIDA_URL=https://...`. Trate como segredo: quem tem o endereço consegue bater no lugar dela.
+3. Reinicie o supervisor. No `logs/supervisor-*.log` aparecem "Sinal de vida ligado" e, na primeira batida, "Sinal de vida: chegando ao serviço".
+
+A batida só sai com o cérebro e o bot prontos, respondendo, e com o Discord e o canal entre eles de pé. É um GET vazio: nenhum dado da Yui nem do dono vai junto. Sem o endereço nada sai da máquina.
+
 #### Backup fora do notebook, num repositório privado do GitHub (`scripts/backup-offsite.mjs`)
 
 Todo dia, depois da atualização das 04:00, a tarefa `YuiBackup` (SYSTEM) cifra os bancos e os envia para o repositório **privado** `MauroBragaFilho/Yui-backup`. Só vão arquivos cifrados; o texto em claro nunca sai do notebook. Entram: memória e contexto, `core.db`, os seguidos do YouTube e da Twitch, as tarefas, os lembretes, os planos, as listas, os aparelhos e as conversas do Yui Desktop (`database/tarefas.db`, `lembretes.json`, `planos.json`, `listas/`, `desktop-aparelhos.json`, `desktop-conversas/`), e de `src/data` os bloqueios, os servidores que aceitaram os Termos e as configurações por servidor. A fila de avisos e os monitores ficam de fora para a restauração não reenviar nada; os planos voltam, mas na subida o que estava aprovado ou executando vira "interrompido" e nada roda de novo. **Não entram** `.env`, tokens e chaves: se o notebook morrer, recrie-os.
@@ -321,7 +331,8 @@ Todo dia, depois da atualização das 04:00, a tarefa `YuiBackup` (SYSTEM) cifra
 - **Só envia se algo mudou** desde o último envio, e mantém os últimos 30 backups (`YUI_BACKUP_KEEP`).
 - **Acesso:** uma *deploy key* do repositório (`C:\Tools\backup\yui_backup_deploy`), com escrita só nele. **Nunca** use o repositório público da Yui para isso.
 - **Chave de cifra:** `C:\Tools\backup\backup.key` (64 caracteres hex). **Guarde uma cópia FORA do notebook** (gerenciador de senhas): sem ela o backup não abre, e só no notebook ela some junto com o disco.
-- **Teste de restauração:** `node scripts/backup-offsite.mjs --verify` baixa o último backup, decifra e abre cada banco (`PRAGMA integrity_check`). Rode depois de criar a tarefa e de vez em quando.
+- **Teste de restauração, sozinho e uma vez por semana:** a execução do dia baixa o último backup, decifra e abre cada banco (`PRAGMA integrity_check`) antes de fazer o novo. Se não passar, o backup do dia sai mesmo assim, a última linha do log vira `FALHA`, o relatório diário diz "a cópia de segurança não passou no teste de restauração" e o teste se repete a cada dia até passar. À mão, a qualquer hora: `node scripts/backup-offsite.mjs --verify`.
+- **O histórico guarda o passado:** as pastas além das últimas 30 saem do repositório, mas o git guarda todas as versões, então o que alguém mandou apagar da memória continua (cifrado) nas antigas. Por isso a resposta de "apaga tudo" fala das cópias. `node scripts/backup-offsite.mjs --limpar-historico` **simula** e conta as versões; com `--aplicar`, troca a história por uma versão só, com os backups de agora. **Não tem volta.** O espelho do PC (`scripts/neon-backup-puxar.ps1`) esquece as versões antigas na sincronização seguinte, e o GitHub ainda pode guardar objetos soltos por um tempo.
 - **Aviso:** o relatório diário de saúde mostra o último resultado (`C:\Tools\backup\backup.log`) e avisa se o backup falhou ou passou de 36 h.
 - **Restaurar de verdade:** baixe o repositório num PC, rode `node scripts/restore-memory.mjs --from <pasta backup-...> --to <destino>` com `YUI_BACKUP_KEY_FILE` apontando para a sua cópia da chave, e copie os `.db` para `C:\Yui\database` e os `.json` para `C:\Yui\src\data` com a Yui parada.
 
@@ -417,6 +428,7 @@ A Yui manda uma **mensagem privada** para o dono no Discord quando algo dá erra
 | 🚨 Erro grave / erro inesperado | Exceção não tratada ou promessa rejeitada no processo. A DM começa por `Origem na Yui: src/arquivo:linha` (o primeiro ponto do código da Yui na pilha) e a mesma causa gera **uma DM só**, seja exceção ou promessa rejeitada. Falha de rede numa conexão do Discord que a própria biblioteca já descartou (`Opening handshake has timed out`) **não** gera DM: vai só para o log como aviso, porque a Yui reconecta sozinha |
 | ⚠️ Voz e rádio sem codificador Opus | Na inicialização, se o Opus não for encontrado (repete no máximo a cada 12 horas) |
 | ⚠️ Falha no evento semanal, YouTube, Twitch ou limpeza de memória | Tarefas agendadas que falharam |
+| ⚠️ Semanal do GTA atrasado | A semana do GTA virou (quinta, 10:00 UTC) há mais de 24 h e nada saiu: a fonte falhou, ainda mostra a semana passada, ou a publicação falhou. Uma vez por semana; evento que dura mais de uma semana não conta |
 | 🚨 Login do painel / chaves por DM bloqueados | Várias tentativas erradas seguidas (possível invasão) |
 | ℹ️ Estou no ar | A Yui iniciou (ou reiniciou). Reconexões do Discord, que são normais, ficam só no log |
 

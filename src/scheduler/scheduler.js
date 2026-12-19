@@ -234,6 +234,7 @@ export function startScheduler(client, { reminders = true, memoryPurge = true, c
           onNew: async (weekly) => { await discordPublisher.publishWeeklyReddit(client, weekly); },
         });
         if (fallback.status === 'published') logger.info(`[Weekly] Weekly novo publicado pela reserva (${fallback.id}).`);
+        weeklyService.avisarSeAtrasou(fallback);
       }
     } catch (err) {
       logger.error(`[Weekly] Falha no ciclo: ${err.message}`);

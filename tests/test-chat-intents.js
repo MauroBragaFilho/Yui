@@ -58,6 +58,7 @@ test('apagar tudo só vale depois da confirmação, que expira', async () => {
     assert.equal(mem.store.length, 0);
     assert.match(done.text, /Apaguei 2 lembran/);
     assert.match(done.text, /3 fala/);
+    assert.match(done.text, /cópias de segurança antigas .*ainda guardam o que existia antes/, 'diz a verdade sobre as cópias');
     assert.equal(hasForgetAllPending('u1'), false);
     // expira
     setForgetAllPending('u2', 1000);

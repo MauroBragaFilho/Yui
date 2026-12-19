@@ -3,7 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { criarAdaptadorYoutube, youtubeLigado } from '../../adaptadores/youtube/adaptador.js';
-import { criarCota, cotaComRelato } from '../../adaptadores/youtube/cota.js';
+import { criarCota, cotaComRelato, proximaVirada } from '../../adaptadores/youtube/cota.js';
+import { writeJsonAtomic } from '../channel/idemPersistente.js';
+import { partesNoFuso, fusoDoDono } from '../fuso.js';
 import { orcamentoDoProcesso } from '../liveAmigos/porta.js';
 import { criarClienteYoutube, BASE_PADRAO, ErroYoutube } from '../../adaptadores/youtube/api.js';
 import { criarLeitorEmFluxo } from './fluxo.js';
@@ -48,6 +50,29 @@ const AVISO_ESPERA_MS = 60_000;
 export const arquivoDaMarca = (env = process.env) => path.join(env.DATABASE_DIR || path.join(process.cwd(), 'database'), 'youtube-live.json');
 /** As lives das quais o DONO tirou a Yui ("sai da live"): só o videoId (público) e a hora, em disco, para valer também depois de um reinício (entrada automática do dono). */
 export const arquivoDasSaidas = (env = process.env) => path.join(env.DATABASE_DIR || path.join(process.cwd(), 'database'), 'youtube-live-saidas.json');
+/** Quanto da cota o dia já gastou: só { dia, usado }, para um reinício do cérebro no meio do dia não zerar a conta. */
+export const arquivoDaCota = (env = process.env) => path.join(env.DATABASE_DIR || path.join(process.cwd(), 'database'), 'youtube-cota.json');
+const COTA_GRAVA_MS = 30_000; // no máximo uma gravação a cada 30 s (a leitura gasta a cada ~10 s)
+const RITMO_MINIMO_MS = 5 * 60_000; // antes disso o ritmo de gasto ainda não diz nada
+
+/** "1 h 20 min", "45 min": arredondado de 5 em 5 minutos, para não prometer precisão que a conta não tem. */
+export function duracaoCurta(ms) {
+  const min = Math.max(5, Math.round(ms / 300_000) * 5);
+  const h = Math.floor(min / 60);
+  return h ? `${h} h${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`;
+}
+/**
+ * O aviso ao dono quando a cota do dia passa de 70% e de 90% durante a live: quanto já foi, quanto tempo ainda cabe no ritmo de agora e quando ela zera. Só números.
+ * @param {{ cota: { usado: number, restante: number, nivel: string }, porHora?: number | null, agoraMs: number, fuso?: string }} p
+ */
+export function textoDaCota({ cota, porHora = null, agoraMs, fuso = fusoDoDono() }) {
+  const total = cota.usado + cota.restante;
+  const pct = total > 0 ? Math.round((cota.usado / total) * 100) : 100;
+  const resta = porHora > 0 ? ` No ritmo de agora dá para mais uns ${duracaoCurta((cota.restante / porHora) * 3_600_000)} de live.` : '';
+  const v = partesNoFuso(new Date(proximaVirada(agoraMs)), fuso);
+  const modo = cota.nivel === 'critico' ? ' Já estou só respondendo quem me chama.' : ' Parei de puxar assunto, para durar mais.';
+  return `A cota do YouTube de hoje chegou a ${pct}%.${resta}${modo} Quando ela acabar eu saio do chat e te aviso; ela zera às ${v.hora}h${v.minuto ? String(v.minuto).padStart(2, '0') : ''}.`;
+}
 const SAIDAS_VALEM_MS = 48 * 3_600_000;
 const SAIDAS_MAX = 20;
 const RE_VIDEO_ID = /^[\w-]{11}$/;
@@ -183,6 +208,7 @@ export function criarServicoDaLive({
   function fecharMedicao() {
     try {
       if (medicao) composto?.fechar(); // a última conexão aberta entra na medição (código FECHADO)
+      if (medicao && cotaDaLive) guardarCota(cotaDaLive, { ja: true });
       const r = retratoDaMedicao();
       medicao = null;
       if (!r) return;
@@ -192,6 +218,43 @@ export function criarServicoDaLive({
       if (String(env?.YUI_LIVE_RESUMO_DM ?? 'false').trim().toLowerCase() === 'true') void avisar(`Resumo da live (só números): ${Math.round(r.duracaoS / 60)} min; ${texto}.`);
     } catch { medicao = null; }
   }
+  // ── a cota do dia: sobrevive ao reinício do cérebro e avisa antes de acabar ──
+  const cotaEmDisco = arquivoDaCota(env);
+  let cotaGravadaEm = 0;
+  const lerCotaDoDia = () => { try { return JSON.parse(fs.readFileSync(cotaEmDisco, 'utf8')); } catch { return null; } };
+  function guardarCota(cota, { ja = false } = {}) {
+    if (!ja && agora() - cotaGravadaEm < COTA_GRAVA_MS) return;
+    cotaGravadaEm = agora();
+    try {
+      const { dia, usado } = cota.retrato();
+      fs.mkdirSync(path.dirname(cotaEmDisco), { recursive: true });
+      writeJsonAtomic(cotaEmDisco, { dia, usado });
+    } catch { logger.warn?.('[Live] não consegui guardar a conta da cota.'); }
+  }
+  let cotaDaLive = null; // a cota criada por este serviço (a injetada por quem chama não é gravada)
+  let cotaAvisada = { dia: null, nivel: null };
+  /** Depois de cada rodada: passou de 70% ou de 90%? Uma DM por nível, por dia da cota. Nunca lança nem segura o laço. */
+  function conferirCota() {
+    try {
+      if (adaptador?.estado !== 'ouvindo') return;
+      const { cota } = adaptador.retrato();
+      if (cota.nivel !== 'atencao' && cota.nivel !== 'critico') return;
+      if (cotaAvisada.dia === cota.dia && (cotaAvisada.nivel === 'critico' || cotaAvisada.nivel === cota.nivel)) return;
+      cotaAvisada = { dia: cota.dia, nivel: cota.nivel };
+      const ms = medicao ? agora() - medicao.desdeMs : 0;
+      const gasto = medicao ? cota.usado - medicao.usadoAntes : 0;
+      const porHora = ms >= RITMO_MINIMO_MS && gasto > 0 ? (gasto / ms) * 3_600_000 : null;
+      logger.info?.(`[Live] cota em ${cota.nivel}: ${cota.usado} unidades usadas, ${cota.restante} livres.`);
+      void avisar(textoDaCota({ cota, porHora, agoraMs: agora(), fuso: fusoDoDono(env) }));
+    } catch { /* o aviso nunca derruba a live */ }
+  }
+  /** Quantas horas cabem de verdade: as do ritmo escolhido, descontado o que o dia já gastou (de meia em meia hora). */
+  function horasQueCabem(cabemHoras, cota) {
+    const total = cota.usado + cota.restante;
+    if (!(total > 0)) return cabemHoras;
+    return Math.min(cabemHoras, Math.round((cabemHoras * cota.restante * 2) / total) / 2);
+  }
+
   const pararLaco = () => { geracao += 1; if (timer) cancelar(timer); if (timerDoAviso) cancelar(timerDoAviso); if (timerDoLimite) cancelarLimite(timerDoLimite); timer = null; timerDoAviso = null; timerDoLimite = null; composto?.fechar(); };
 
   /**
@@ -290,6 +353,7 @@ export function criarServicoDaLive({
       async lerMensagens(args) { const p = await bruto.lerMensagens(args); try { medicao?.marca.mensagens(p?.mensagens); } catch { /* a medição nunca derruba a leitura */ } return p; },
       enviarMensagem(args) { try { medicao?.marca.vaiFalar(); } catch { /* idem */ } return bruto.enviarMensagem(args); },
     };
+    if (!config.cotaInjetada && !cotaDaLive) cotaDaLive = criarCota({ agora, inicial: lerCotaDoDia(), ...(config.cota ?? {}) });
     adaptador = criarAdaptadorYoutube({
       ligado,
       cliente: composto,
@@ -298,7 +362,7 @@ export function criarServicoDaLive({
       avisarDono: ({ evento }) => { anotarErro(evento); return notificar(`Saí da live: ${MOTIVO_DA_PARADA[evento] ?? 'algo deu errado'}.`); },
       proibido: temPalavraProibida,
       log: (codigo) => logger.info?.(`[Live] ${codigo}`),
-      config: { ...PADROES_DA_LIVE, ...config, canalDaYui: canalId, cotaInjetada: config.cotaInjetada ?? cotaComRelato(criarCota({ agora, ...(config.cota ?? {}) }), relatarGasto) },
+      config: { ...PADROES_DA_LIVE, ...config, canalDaYui: canalId, cotaInjetada: config.cotaInjetada ?? cotaComRelato(cotaDaLive, (n) => { try { relatarGasto(n); } finally { guardarCota(cotaDaLive); } }) },
     });
     return adaptador;
   }
@@ -322,7 +386,7 @@ export function criarServicoDaLive({
         return;
       }
       if (minha !== geracao) return;
-      if (r.proximoEmMs !== null) { laco(minha, r.proximoEmMs); return; }
+      if (r.proximoEmMs !== null) { conferirCota(); laco(minha, r.proximoEmMs); return; }
       fecharMedicao();
       composto?.fechar(); // a live acabou ou o adaptador parou: nada de conexão aberta
       if (adaptador.estado === 'encerrada') await notificar('A live acabou e eu saí do chat.'); // as outras paradas o adaptador já avisou
@@ -359,9 +423,10 @@ export function criarServicoDaLive({
         const minha = geracao;
         timerDoLimite = agendarLimite(() => { void fimDoTempo(minha, horas); }, Math.min(horas * 3_600_000, 2_000_000_000));
       }
+      const cabem = horasQueCabem(usarFluxo ? ritmo.fluxo.cabemHoras : ritmo.cabemHoras, ad.retrato().cota);
       const abertura = `Entrei no chat da live${titulo ? ` "${titulo}"` : ''}. Respondo quando me chamarem pelo nome.`;
-      if (!usarFluxo) return `${abertura} Leio o chat a cada ${ritmo.segundos} s, o que dá para cerca de ${ritmo.cabemHoras} h${horas > ritmo.cabemHoras ? `; as ${horas} h que você disse podem estourar a cota antes do fim` : ''}. Para parar: "sai da live".`;
-      return `${abertura} Leio o chat em fluxo (quase em tempo real), o que dá para cerca de ${ritmo.fluxo.cabemHoras} h${horas > ritmo.fluxo.cabemHoras ? `; as ${horas} h que você disse podem estourar a cota antes do fim` : ''}. Se o fluxo falhar, passo para a consulta (a cada ${ritmo.segundos} s). Para parar: "sai da live".`;
+      if (!usarFluxo) return `${abertura} Leio o chat a cada ${ritmo.segundos} s, o que dá para cerca de ${String(cabem).replace('.', ',')} h${horas > cabem ? `; as ${horas} h que você disse podem estourar a cota antes do fim` : ''}. Para parar: "sai da live".`;
+      return `${abertura} Leio o chat em fluxo (quase em tempo real), o que dá para cerca de ${String(cabem).replace('.', ',')} h${horas > cabem ? `; as ${horas} h que você disse podem estourar a cota antes do fim` : ''}. Se o fluxo falhar, passo para a consulta (a cada ${ritmo.segundos} s). Para parar: "sai da live".`;
     } finally {
       entrando = false;
     }

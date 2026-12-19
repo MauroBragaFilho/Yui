@@ -13,7 +13,7 @@ const isolada = useIsolatedDatabaseDir('yui-test-live-');
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const imp = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
 const { pedidoDeLive } = await imp('src/adaptadores/youtube/pedido.js');
-const { criarServicoDaLive, arquivoDaMarca } = await imp('src/core/live/servico.js');
+const { criarServicoDaLive, arquivoDaMarca, arquivoDaCota, duracaoCurta, textoDaCota } = await imp('src/core/live/servico.js');
 const { lerCredencial, gravarCredencial, criarObterToken } = await imp('src/core/live/credencial.js');
 const { criarPonteDoCerebro } = await imp('src/core/live/ponte.js');
 const { criarGuardaDeFala, classificarMensagem } = await imp('src/adaptadores/youtube/fala.js');
@@ -67,7 +67,7 @@ const pedidosIa = [];
 let respostaIa = 'oi, chat!';
 const ai = { isolatedChat: async (p) => { pedidosIa.push(p); return respostaIa; } };
 
-function montar({ env = {} } = {}) {
+function montar({ env = {}, config = {} } = {}) {
   const fila = [];
   const avisos = [];
   let avisoFunciona = true;
@@ -76,12 +76,12 @@ function montar({ env = {} } = {}) {
     env: { YUI_YOUTUBE_LIVE: 'true', DATABASE_DIR: tmp, YUI_YOUTUBE_TOKEN_ARQUIVO: arquivoToken, ...env },
     ai, ehDono: (id) => id === DONO, logger: { info() {}, warn() {} }, agora: () => relogio,
     avisarDono: async (t) => { if (!avisoFunciona) throw new Error('fora'); avisos.push(t); return true; },
-    baseUrl: yt.base, tokenUrl: `${OAUTH}/token`,
+    baseUrl: yt.base, tokenUrl: `${OAUTH}/token`, config,
     agendar: (fn, ms) => { const t = { fn, ms }; fila.push(t); return t; },
     cancelar: (t) => { const i = fila.indexOf(t); if (i >= 0) fila.splice(i, 1); },
   });
   return {
-    servico, fila, avisos,
+    servico, fila, avisos, passar(ms) { relogio += ms; },
     avisoFunciona: (v) => { avisoFunciona = v; },
     async rodar() { const t = fila.shift(); assert.ok(t, 'nada agendado'); relogio += t.ms; await t.fn(); return t.ms; },
     manda: (texto, extra = {}) => servico.rotear({ userId: DONO, texto, canal: 'discord_dm', ...extra }),
@@ -307,6 +307,62 @@ try {
       assert.equal(m.fila[0].ms, seg * 1000, frase);
       await m.manda('sai da live');
     }
+  });
+
+  await test('cota do dia: sobrevive ao reinício do cérebro, desconta do tempo prometido e zera na virada do Pacífico', async () => {
+    const arquivo = arquivoDaCota({ DATABASE_DIR: tmp });
+    fs.rmSync(arquivo, { force: true });
+    yt.limpar();
+    yt.definirVideo(VIDEO, { liveChatId: 'CHAT-FALSO' });
+    let m = montar();
+    const cheio = (await m.manda(`entra na live ${LINK}`)).text;
+    assert.match(cheio, /cerca de 5 h/);
+    await m.rodar(); await m.rodar();
+    await m.manda('sai da live');
+    const gravado = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+    assert.deepEqual(Object.keys(gravado).sort(), ['dia', 'usado'], 'só números, nada da live');
+    assert.equal(gravado.dia, '2026-11-28'); assert.ok(gravado.usado > 0);
+    // metade do dia já gasta: o processo novo promete metade
+    fs.writeFileSync(arquivo, JSON.stringify({ dia: '2026-11-28', usado: 4500 }));
+    m = montar();
+    assert.match((await m.manda(`entra na live ${LINK}`)).text, /cerca de 2,5 h/);
+    await m.manda('sai da live');
+    assert.ok(JSON.parse(fs.readFileSync(arquivo, 'utf8')).usado > 4500, 'soma em cima do que já tinha');
+    // de outro dia, ou arquivo estragado: começa do zero
+    for (const velho of [JSON.stringify({ dia: '2026-11-27', usado: 8000 }), '{estragado', JSON.stringify({ dia: '2026-11-28', usado: 'x' })]) {
+      fs.writeFileSync(arquivo, velho);
+      m = montar();
+      assert.match((await m.manda(`entra na live ${LINK}`)).text, /cerca de 5 h/, velho);
+      await m.manda('sai da live');
+    }
+    fs.rmSync(arquivo, { force: true });
+  });
+
+  await test('cota acabando: uma DM em 70% e uma em 90%, com o tempo que resta; nunca repete nem fala com a live parada', async () => {
+    const arquivo = arquivoDaCota({ DATABASE_DIR: tmp });
+    fs.writeFileSync(arquivo, JSON.stringify({ dia: '2026-11-28', usado: 6100 }));
+    yt.limpar();
+    yt.definirVideo(VIDEO, { liveChatId: 'CHAT-FALSO' });
+    const m = montar({ env: { YUI_FUSO: 'America/Cuiaba' } });
+    await m.manda(`entra na live ${LINK}`);
+    for (let i = 0; i < 80 && m.avisos.length < 1; i += 1) await m.rodar();
+    assert.equal(m.avisos.length, 1);
+    assert.match(m.avisos[0], /^A cota do YouTube de hoje chegou a 70%\. No ritmo de agora dá para mais uns \d+ h.* de live\. Parei de puxar assunto.*zera às 4h\.$/);
+    for (let i = 0; i < 400 && m.avisos.length < 2 && m.fila.length; i += 1) await m.rodar();
+    assert.equal(m.avisos.length, 2, 'a segunda só em 90%');
+    assert.match(m.avisos[1], /chegou a 90%.*só respondendo quem me chama/);
+    await m.rodar(); await m.rodar();
+    assert.equal(m.avisos.length, 2);
+    await m.manda('sai da live');
+    fs.rmSync(arquivo, { force: true });
+  });
+
+  await test('textos da cota: duração arredondada, sem ritmo não chuta, virada certa no horário de verão', () => {
+    assert.deepEqual([60_000, 47 * 60_000, 60 * 60_000, 83 * 60_000].map(duracaoCurta), ['5 min', '45 min', '1 h', '1 h 25 min']);
+    const cota = { usado: 6300, restante: 2700, nivel: 'atencao' };
+    assert.ok(!/ritmo/.test(textoDaCota({ cota, agoraMs: Date.parse('2026-11-28T20:00:00Z'), fuso: 'America/Cuiaba' })));
+    assert.match(textoDaCota({ cota, agoraMs: Date.parse('2026-07-10T20:00:00Z'), fuso: 'America/Cuiaba' }), /zera às 3h\./);
+    assert.match(textoDaCota({ cota: { ...cota, nivel: 'critico' }, agoraMs: Date.parse('2026-11-28T20:00:00Z'), fuso: 'Asia/Kolkata' }), /zera às 13h30\./);
   });
 
   await test('cortesias e link sem https continuam sendo comando', () => {
