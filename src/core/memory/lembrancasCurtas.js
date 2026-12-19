@@ -11,8 +11,9 @@
 import { ehCredencial, ehSensivel } from './v2/politica.js';
 
 export const MAX_CURTAS = 15;
-export const MAX_CHARS_POR_LEMBRANCA = 200;
-export const MAX_CHARS_DAS_CURTAS = 1500;
+// Medido na memória do dono em 18/12/2026 (só os tamanhos): as 13 que não são projeto nem decisão têm de 43 a 351 caracteres e somam uns 2800.
+export const MAX_CHARS_POR_LEMBRANCA = 400;
+export const MAX_CHARS_DAS_CURTAS = 3000;
 
 /** Lida a cada uso. Só `ativo` liga. */
 export function lembrancasSempreLigadas(env = process.env) {

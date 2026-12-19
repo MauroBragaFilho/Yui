@@ -90,7 +90,7 @@ await test('A4 projeto, decisão e texto longo continuam só pela busca por pala
   limpar(); ligarA();
   guardar(ctxDM, 'project', 'Projeto Horta: plantar manjericão na varanda');
   guardar(ctxDM, 'decision', 'Decidimos que a horta fica na varanda');
-  guardar(ctxDM, 'note', `Roteiro da viagem: ${'parada na serra; '.repeat(20)}`);
+  guardar(ctxDM, 'note', `Roteiro da viagem: ${'parada na serra; '.repeat(30)}`);
   guardar(ctxDM, 'preference', 'prefiro chá gelado');
   const solto = await buildMemoryBlock(ctxDM, 'me conta uma curiosidade');
   assert.match(solto, /prefiro chá gelado/);
@@ -122,15 +122,17 @@ await test('A6 servidor e outra pessoa nunca recebem (a memória deles segue a b
   process.env.YUI_MEMORY_ENABLED = 'true';
 });
 
-await test('A7 no máximo 15 lembranças e 1500 caracteres, as mais importantes primeiro, sem repetir a que a busca já achou', async () => {
+await test('A7 no máximo 15 lembranças e 3000 caracteres, as mais importantes primeiro, sem repetir a que a busca já achou', async () => {
   limpar(); ligarA();
   for (let i = 1; i <= 30; i += 1) guardar(ctxDM, 'fact', `fato número ${i} sobre coisas`, i === 7 ? 5 : 1);
   const curtas = L.escolherCurtas(store.listMemories(ctxDM, { limit: 200 }));
   assert.equal(curtas.length, L.MAX_CURTAS);
   assert.match(curtas[0].content, /número 7 /);
-  const grandes = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, type: 'note', content: 'x'.repeat(190), importance: 1, updated_at: i }));
+  const grandes = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, type: 'note', content: 'x'.repeat(390), importance: 1, updated_at: i }));
   const doTeto = L.escolherCurtas([...grandes, { id: 99, type: 'note', content: 'pequena', importance: 0, updated_at: 0 }]);
   assert.ok(doTeto.reduce((n, m) => n + m.content.length, 0) <= L.MAX_CHARS_DAS_CURTAS);
+  const reais = [332, 214, 238, 135, 286, 126, 236, 251, 207, 351, 43, 300, 72].map((c, i) => ({ id: i + 1, type: 'fact', content: 'y'.repeat(c), importance: 2, updated_at: i }));
+  assert.equal(L.escolherCurtas(reais).length, reais.length, 'os tamanhos reais de hoje cabem todos');
   assert.ok(doTeto.some((m) => m.id === 99), 'uma que não cabe não tira a vez das menores');
   const bloco = await buildMemoryBlock(ctxDM, 'fato número 7');
   assert.equal(bloco.split('fato número 7 sobre').length - 1, 1);
