@@ -39,6 +39,7 @@ export const TABELA = Object.freeze({
   'memory-purge': IMPORTANTE,
   'tarefa:impedimento': IMPORTANTE, // uma tarefa parou ou falhou (src/core/tarefas)
   'weekly-publish': IMPORTANTE,
+  'weekly-atraso': IMPORTANTE, // a semana do GTA virou há mais de 24 h e nada saiu
   // Informativo
   boot: INFORMATIVO,
   'banco-gravacao-voltou': INFORMATIVO,
