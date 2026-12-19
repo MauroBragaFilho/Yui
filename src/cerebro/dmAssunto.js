@@ -8,12 +8,16 @@
 //  - a presença viva: lê `presenca-viva-estado.json` (o BOT é o único escritor, por escrita atômica; aqui só LEITURA tolerante: arquivo ausente ou estragado = sem
 //    assunto, e nunca se escreve nem se copia nada lá). Live ou vídeo novo de um canal da lista vira assunto. Usa só o rótulo já limpo e o id do acontecimento;
 //  - o bônus da semana do GTA quando a semana MUDA.
-//  Nada de memória pessoal, conversa antiga, agenda nem dados de outras pessoas.
+//  Nada de memória pessoal, conversa antiga nem dados de outras pessoas.
+//  - com YUI_DM_ASSUNTO_PESSOAL=ativo, os AVISOS PESSOAIS do dono (avisosPessoais.js): compromissos que se cruzam, tarefa de hoje ainda aberta, lembrete adiado várias vezes. Passam na
+//    frente das notícias, com a frase montada por código: nunca vão à IA. Dividem o teto do dia, o intervalo, o silêncio e o sossego. Até as 18h uma das mensagens do dia fica guardada
+//    para eles. Notícia sem resposta não segura um aviso pessoal, e aviso pessoal sem resposta não conta como "sem resposta" (ele se lê e pronto).
 //
 // A MENSAGEM: uma chamada à IA pelo caminho do cérebro (persona única da Yui), até 280 caracteres. O CÓDIGO valida (tamanho, sem @, sem link nem convite escrito
 // pela IA) e é ele quem acrescenta o endereço do próprio acontecimento no fim. IA falhou ou frase inválida = não manda nada (sem modelo fixo).
 //
 // LIMITES (todos por código): teto por dia, intervalo mínimo entre dois, horário silencioso, dono falou há pouco (em qualquer lugar), a anterior ficou sem resposta.
+// O cérebro não vê o que o bot resolve sozinho (apagar uma lista pede "sim"): por isso a entrega leva `quietoMs` e o bot recusa se o dono falou há pouco também lá.
 // ESTADO (`<DATABASE_DIR>/dm-assunto.json`, escrita atômica, escritor único: o cérebro): só ids, horários e contadores, nunca o texto da mensagem.
 // A LINHA DE BASE: na primeira passada com a chave ligada o que já existe é marcado como visto (nada do passado vira assunto); os ids usados ficam AQUI, independentes
 // do estado da presença viva, então um acontecimento que sai de lá e volta não repete.
@@ -29,6 +33,7 @@ import { ultimaAtividadeDoDono } from '../core/atividadeDoDono.js';
 import { ROLES } from '../core/permissions.js';
 import { dirigidaAYui } from './monitores/rota.js';
 import { sugestaoEsperando } from './sugestaoDeLembranca.js';
+import { avisosPessoaisLigados } from './avisosPessoais.js';
 
 export const MENSAGEM_MAX = 280;
 export const POR_DIA_PADRAO = 2;
@@ -44,11 +49,14 @@ const TENTATIVAS_DA_ENTREGA = 3;
 /** O "usuário" que a Yui nunca disse: entra no histórico da DM só para a fala dela ter um par (o contexto é feito de trocas). */
 export const MARCADOR_NO_HISTORICO = '(a Yui puxou assunto sozinha; o dono ainda não tinha dito nada)';
 /** Erros em que o bot GARANTE que nada saiu (os mesmos da entrega dos lembretes). */
-const NADA_SAIU = new Set(['BAD_PARAMS', 'FORBIDDEN', 'DISCORD_OFFLINE', 'DM_NAO_SAIU', 'METHOD_NOT_FOUND', 'METHOD_NOT_ALLOWED']);
+const NADA_SAIU = new Set(['DONO_CONVERSANDO', 'BAD_PARAMS', 'FORBIDDEN', 'DISCORD_OFFLINE', 'DM_NAO_SAIU', 'METHOD_NOT_FOUND', 'METHOD_NOT_ALLOWED']);
 
 export const TEXTO_DESLIGADO = 'A função de puxar assunto está desligada (YUI_DM_ASSUNTO).';
 export const TEXTO_PAUSEI = 'Combinado, paro de puxar assunto com você. Quando quiser de volta, é só dizer “pode puxar assunto de novo”.';
 export const TEXTO_VOLTEI = 'Beleza, volto a puxar assunto de vez em quando.';
+export const TEXTO_PESSOAL_DESLIGADO = 'Os avisos sobre a sua agenda, tarefas e lembretes estão desligados (YUI_DM_ASSUNTO_PESSOAL).';
+export const TEXTO_PESSOAL_PAUSEI = 'Combinado, paro de avisar sobre a sua agenda, tarefas e lembretes adiados. O relatório da manhã e os lembretes continuam como estão. Para voltar, diga “pode avisar da minha agenda de novo”.';
+export const TEXTO_PESSOAL_VOLTEI = 'Beleza, volto a avisar quando algo na sua agenda, nas tarefas ou nos lembretes pedir atenção.';
 
 // ───────────────────────────── chaves (lidas a cada uso) ─────────────────────────────
 export const dmAssuntoLigado = (env = process.env) => String(env?.YUI_DM_ASSUNTO ?? 'off').trim().toLowerCase() === 'ativo';
@@ -59,6 +67,8 @@ const inteiro = (valor, padrao, min, max) => {
 export const porDia = (env = process.env) => inteiro(env?.YUI_DM_ASSUNTO_POR_DIA, POR_DIA_PADRAO, 1, 20);
 export const intervaloMs = (env = process.env) => inteiro(env?.YUI_DM_ASSUNTO_INTERVALO_MIN, INTERVALO_PADRAO_MIN, 1, 1440) * 60_000;
 export const sossegoMs = (env = process.env) => inteiro(env?.YUI_DM_ASSUNTO_SOSSEGO_MIN, SOSSEGO_PADRAO_MIN, 1, 720) * 60_000;
+/** O sossego pedido ao bot: um minuto a menos que o daqui (os dois relógios não marcam a mesma fala no mesmo instante), nunca menos que os 10 min de uma confirmação em aberto lá. */
+export const quietoNoBotMs = (env = process.env) => Math.max(sossegoMs(env) - 60_000, 11 * 60_000);
 export const lacoMs = (env = process.env) => inteiro(env?.YUI_DM_ASSUNTO_MS, LACO_PADRAO_MS, LACO_MINIMO_MS, 86_400_000);
 export const arquivoDoAssunto = (env = process.env) => path.join(env?.DATABASE_DIR || path.join(process.cwd(), 'database'), 'dm-assunto.json');
 
@@ -162,7 +172,7 @@ export function semanalParaAssunto(linha) {
 
 // ───────────────────────────── o serviço ─────────────────────────────
 // gtaBase: a primeira semana do GTA vista já foi marcada? (se a semana não era conhecida na linha de base, a primeira que aparecer só é marcada, nunca enviada)
-const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0 });
+const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0, pessoalPausado: false, pessoalHoje: 0 });
 
 function reidratar(b) {
   const e = estadoVazio();
@@ -173,34 +183,37 @@ function reidratar(b) {
     base: b.base === true, gtaBase: b.gtaBase === true, pausado: b.pausado === true, dia: String(b.dia ?? ''), hoje: n(b.hoje), ultimoEm: n(b.ultimoEm), atividadeEm: n(b.atividadeEm), total: n(b.total),
     aguardando: b.aguardando && Number.isFinite(b.aguardando.em) ? { em: b.aguardando.em, dia: String(b.aguardando.dia ?? '') } : null,
     usados: Array.isArray(b.usados) ? b.usados.map(String).slice(-USADOS_MAX) : [],
-    envio: b.envio && typeof b.envio.chave === 'string' ? { chave: b.envio.chave.slice(0, 120), desde: String(b.envio.desde ?? '') } : null,
+    envio: b.envio && typeof b.envio.chave === 'string' ? { chave: b.envio.chave.slice(0, 120), desde: String(b.envio.desde ?? ''), ...(b.envio.pessoal === true ? { pessoal: true } : {}) } : null,
+    pessoalPausado: b.pessoalPausado === true, pessoalHoje: n(b.pessoalHoje),
   };
 }
 
 /**
  * @param {object} o  tudo injetável para teste (sem rede): env, agora, ownerId, enviar(texto, {chave, reconciliar, desde}), ia(prompt), lerSemanal(), registrarNoHistorico(texto),
- *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa?), arquivo, arquivoPresenca, audit, logger
+ *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa?), pessoal (criarAvisosPessoais), arquivo, arquivoPresenca, audit, logger
  */
 export function criarDmAssunto({
   env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, ia = null, lerSemanal = null, registrarNoHistorico = () => false,
-  atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
+  atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, pessoal = null, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
 } = {}) {
   let estado = (() => { try { return reidratar(JSON.parse(fs.readFileSync(arquivo, 'utf8'))); } catch { return estadoVazio(); } })();
   let emCurso = null;
-  let pendente = null; // { texto, chave } só em RAM: o texto nunca vai a disco
+  let pendente = null; // { texto, chave, historico } só em RAM: o texto nunca vai a disco
   const falhasDaIa = new Map();
   const falhasDaEntrega = new Map();
   let ultimoSalvoDaAtividade = 0;
   const registrar = (evento, dados) => { try { audit(evento, null, dados); } catch { /* a auditoria nunca derruba o assunto */ } };
   const hoje = () => { try { return chaveDoDia(agora(), fusoDoDono(env)); } catch { return new Date(agora()).toISOString().slice(0, 10); } };
 
+  /** Os campos dos avisos pessoais só vão para o arquivo quando dizem algo: sem eles em uso, o estado fica como sempre foi. */
+  const paraODisco = () => { const { pessoalPausado, pessoalHoje, ...resto } = estado; return { ...resto, ...(pessoalPausado ? { pessoalPausado } : {}), ...(pessoalHoje ? { pessoalHoje } : {}) }; };
   function salvar() {
-    try { gravarJsonSeguro(arquivo, estado); return true; } catch (err) {
+    try { gravarJsonSeguro(arquivo, paraODisco()); return true; } catch (err) {
       logger?.warn?.(`[DmAssunto] não consegui gravar o estado (${String(err?.code ?? err?.message ?? 'erro').slice(0, 60)}).`);
       return false;
     }
   }
-  const virouODia = () => { const d = hoje(); if (estado.dia !== d) { estado.dia = d; estado.hoje = 0; estado.aguardando = null; } };
+  const virouODia = () => { const d = hoje(); if (estado.dia !== d) { estado.dia = d; estado.hoje = 0; estado.pessoalHoje = 0; estado.aguardando = null; } };
   const marcarUsado = (id) => { if (!estado.usados.includes(id)) estado.usados.push(id); estado.usados = estado.usados.slice(-USADOS_MAX); };
 
   /** A última fala do dono (RAM do processo, com a gravação espaçada para sobreviver a um reinício). */
@@ -247,17 +260,18 @@ export function criarDmAssunto({
       if (NADA_SAIU.has(err?.code)) return reverter(e.chave, err);
       return { resultado: 'a-confirmar' };
     }
-    if (resposta?.sent === true || resposta?.repetido === true) return concluir(pendente.texto);
+    if (resposta?.sent === true || resposta?.repetido === true) return concluir(pendente.historico ?? pendente.texto);
     return { resultado: resposta?.incerto ? 'incerto' : 'a-confirmar' };
   }
 
-  function concluir(texto) {
+  /** `paraOHistorico`: o que a conversa vai lembrar. Na notícia é a própria mensagem; no aviso pessoal, uma frase sem os detalhes. */
+  function concluir(paraOHistorico) {
     estado.envio = null;
     estado.total += 1;
     salvar();
     pendente = null;
     let noHistorico = false;
-    try { noHistorico = registrarNoHistorico(texto) === true; } catch { noHistorico = false; }
+    try { noHistorico = registrarNoHistorico(paraOHistorico) === true; } catch { noHistorico = false; }
     registrar('dm_assunto.enviado', { historico: noHistorico });
     return { resultado: 'enviado', historico: noHistorico };
   }
@@ -265,18 +279,43 @@ export function criarDmAssunto({
   /** O Discord recusou com certeza (nada saiu): desfaz a contagem; depois de poucas tentativas o acontecimento é dado como usado. */
   function reverter(chave, err) {
     const id = chave.replace(/^assunto:/, '');
-    const n = (falhasDaEntrega.get(id) ?? 0) + 1;
+    const conversando = err?.code === 'DONO_CONVERSANDO'; // ele está falando com o bot agora: espera o sossego, e isto não é uma falha
+    const n = (falhasDaEntrega.get(id) ?? 0) + (conversando ? 0 : 1);
     falhasDaEntrega.set(id, n);
     estado.hoje = Math.max(0, estado.hoje - 1);
     estado.ultimoEm = estado.anteriorEm ?? 0;
-    estado.aguardando = null;
+    if (estado.envio?.pessoal) estado.pessoalHoje = Math.max(0, estado.pessoalHoje - 1); // o aviso pessoal não mexe na espera da última notícia
+    else estado.aguardando = null;
     estado.envio = null;
+    if (conversando) estado.atividadeEm = Math.max(estado.atividadeEm, agora());
     if (n < TENTATIVAS_DA_ENTREGA) estado.usados = estado.usados.filter((u) => u !== id);
     delete estado.anteriorEm;
     pendente = null;
     salvar();
+    if (conversando) return { resultado: 'dono-ativo' };
     logger?.warn?.(`[DmAssunto] o Discord recusou a DM (${err?.code ?? 'erro'}); nada saiu.`);
     return { resultado: 'adiado' };
+  }
+
+  /** Conta, grava e pede a DM. O estado é gravado ANTES do pedido: um reinício no meio sabe que precisa reconciliar. */
+  async function entregar({ id, texto, historico = null, pessoal: doDono = false, t }) {
+    const chave = `assunto:${id}`;
+    estado.anteriorEm = estado.ultimoEm;
+    marcarUsado(id);
+    estado.hoje += 1;
+    estado.ultimoEm = t;
+    if (doDono) estado.pessoalHoje += 1;
+    else estado.aguardando = { em: t, dia: estado.dia };
+    estado.envio = { chave, desde: new Date(t).toISOString(), ...(doDono ? { pessoal: true } : {}) };
+    if (!salvar()) return { resultado: 'adiado' };
+    pendente = { texto, chave, historico };
+    let resposta = null;
+    try { resposta = await enviar(texto, { chave, reconciliar: false, desde: estado.envio.desde, quietoMs: quietoNoBotMs(env) }); } catch (err) {
+      if (NADA_SAIU.has(err?.code)) return reverter(chave, err);
+      return { resultado: 'a-confirmar' };
+    }
+    if (resposta?.sent === true || resposta?.repetido === true) { delete estado.anteriorEm; return concluir(historico ?? texto); }
+    return { resultado: resposta?.incerto ? 'incerto' : 'a-confirmar' };
   }
 
   async function passada(motivo = 'agenda') {
@@ -294,8 +333,19 @@ export function criarDmAssunto({
       if (estado.hoje >= porDia(env)) return { resultado: 'teto' };
       if (estado.ultimoEm && t - estado.ultimoEm < intervaloMs(env)) return { resultado: 'intervalo' };
       const fala = atividadeDoDono();
-      if (estado.aguardando && fala <= estado.aguardando.em) return { resultado: 'sem-resposta' }; // só a ÚLTIMA mensagem do assunto; alerta e lembrete não contam
+      const semResposta = Boolean(estado.aguardando) && fala <= estado.aguardando.em; // só a ÚLTIMA notícia; alerta, lembrete e aviso pessoal não contam
+      const comPessoal = Boolean(pessoal) && avisosPessoaisLigados(env) && !estado.pessoalPausado;
+      if (semResposta && !comPessoal) return { resultado: 'sem-resposta' };
       if (fala && t - fala < sossegoMs(env)) return { resultado: 'dono-ativo' };
+
+      // primeiro a vida do dono: a frase já vem pronta do código, sem IA
+      if (comPessoal) {
+        const p = await pessoal.proximo({ agora: t, usado: (id) => estado.usados.includes(id) });
+        if (p) return entregar({ id: p.id, texto: p.texto, historico: p.historico, pessoal: true, t });
+        if (semResposta) return { resultado: 'sem-resposta' };
+        // uma das mensagens do dia fica para um aviso pessoal que ainda pode aparecer
+        if (porDia(env) > 1 && estado.pessoalHoje === 0 && estado.hoje >= porDia(env) - 1 && pessoal.reserva(t)) return { resultado: 'reservado' };
+      }
 
       // o próximo acontecimento ainda não usado
       let escolhido = null;
@@ -326,24 +376,7 @@ export function criarDmAssunto({
         if (n >= TENTATIVAS_DA_IA) { marcarUsado(escolhido.id); salvar(); }
         return { resultado: 'sem-texto' };
       }
-      const final = escolhido.link ? `${texto}\n${escolhido.link}` : texto; // o endereço é posto pelo CÓDIGO
-      const chave = `assunto:${escolhido.id}`;
-      // gravado ANTES de pedir a DM: um reinício no meio sabe que precisa reconciliar
-      estado.anteriorEm = estado.ultimoEm;
-      marcarUsado(escolhido.id);
-      estado.hoje += 1;
-      estado.ultimoEm = t;
-      estado.aguardando = { em: t, dia: estado.dia };
-      estado.envio = { chave, desde: new Date(t).toISOString() };
-      if (!salvar()) { return { resultado: 'adiado' }; }
-      pendente = { texto: final, chave };
-      let resposta = null;
-      try { resposta = await enviar(final, { chave, reconciliar: false, desde: estado.envio.desde }); } catch (err) {
-        if (NADA_SAIU.has(err?.code)) return reverter(chave, err);
-        return { resultado: 'a-confirmar' };
-      }
-      if (resposta?.sent === true || resposta?.repetido === true) { delete estado.anteriorEm; return concluir(final); }
-      return { resultado: resposta?.incerto ? 'incerto' : 'a-confirmar' };
+      return entregar({ id: escolhido.id, texto: escolhido.link ? `${texto}\n${escolhido.link}` : texto, t }); // o endereço é posto pelo CÓDIGO
     })().catch((err) => { logger?.warn?.(`[DmAssunto] a passada falhou (${String(err?.message ?? err).slice(0, 80)}).`); return { resultado: 'erro' }; }).finally(() => { emCurso = null; });
     return emCurso;
   }
@@ -353,16 +386,23 @@ export function criarDmAssunto({
     /** Pausa pelo chat (do dono): gravada no estado e sobrevive a reinício. */
     pausar() { const ja = estado.pausado; estado.pausado = true; salvar(); return { ja }; },
     retomar() { const ja = !estado.pausado; estado.pausado = false; salvar(); return { ja }; },
+    /** Só os avisos pessoais (agenda, tarefas, lembretes adiados): as notícias seguem. */
+    pausarPessoal() { estado.pessoalPausado = true; salvar(); },
+    retomarPessoal() { estado.pessoalPausado = false; salvar(); },
     /** Quantos assuntos hoje (para "quantos assuntos você puxou hoje?"). */
     hojeContagem() { virouODia(); return estado.hoje; },
-    status: () => ({ ligado: dmAssuntoLigado(env), base: estado.base, pausado: estado.pausado, hoje: estado.hoje, total: estado.total, usados: estado.usados.length, aguardando: Boolean(estado.aguardando), envio: Boolean(estado.envio) }),
+    status: () => ({ ligado: dmAssuntoLigado(env), base: estado.base, pausado: estado.pausado, hoje: estado.hoje, total: estado.total, usados: estado.usados.length, aguardando: Boolean(estado.aguardando), envio: Boolean(estado.envio), pessoal: Boolean(pessoal) && avisosPessoaisLigados(env) && !estado.pessoalPausado, pessoalHoje: estado.pessoalHoje }),
   };
 }
 
 // ───────────────────────────── a conversa: só o dono, por código antes da IA ─────────────────────────────
 const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** Reconhece a frase: 'pausar' | 'retomar' | 'quantos' | null. Só frase curta e inteira. */
+const SOBRE = '(?:da|das|sobre a|sobre as|sobre os|dos) (?:minha |minhas |meus )?(?:agenda|tarefas|compromissos|lembretes adiados)';
+const RE_PESSOAL_PARA = new RegExp(`^(?:para de|pare de|chega de|nao precisa|nao precisa mais|nao quero que voce) (?:me )?(?:avisar|avise|aviso|avisos) (?:mais )?${SOBRE}(?: mais)?$`);
+const RE_PESSOAL_VOLTA = new RegExp(`^(?:pode|volta a|volte a|pode voltar a) (?:me )?avisar ${SOBRE}(?: de novo| outra vez| novamente)?$`);
+
+/** Reconhece a frase: 'pausar' | 'retomar' | 'quantos' | 'pausar-pessoal' | 'retomar-pessoal' | null. Só frase curta e inteira. */
 export function reconhecerFrase(texto) {
   const t = semAcento(texto).replace(/^(yui |alice )/, '').replace(/ (por favor|pf|ta|ok)$/, '');
   if (!t || t.length > 70) return null;
@@ -370,6 +410,8 @@ export function reconhecerFrase(texto) {
   if (/^(para de |pare de |chega de |nao precisa |nao precisa mais |nao quero que voce |nao quero que )?(puxar assunto( mais)?)$/.test(t) && /^(para|pare|chega|nao)/.test(t)) return 'pausar';
   if (/^(nao puxe|nao puxa) (mais )?assunto$/.test(t)) return 'pausar';
   if (/^quantos assuntos (voce )?(ja )?puxou( hoje)?$/.test(t)) return 'quantos';
+  if (RE_PESSOAL_PARA.test(t)) return 'pausar-pessoal';
+  if (RE_PESSOAL_VOLTA.test(t)) return 'retomar-pessoal';
   return null;
 }
 
@@ -387,8 +429,12 @@ export function rotearDmAssunto({ ctx, call, texto } = {}, { env = process.env, 
     if (!ctx || ctx.role !== ROLES.OWNER || !dirigidaAYui(call, ctx)) return NAO;
     const acao = reconhecerFrase(texto);
     if (!acao) return NAO;
+    const doPessoal = acao.endsWith('-pessoal');
+    if (doPessoal && !(dmAssuntoLigado(env) && avisosPessoaisLigados(env))) return { handled: true, text: TEXTO_PESSOAL_DESLIGADO };
     if (!dmAssuntoLigado(env)) return { handled: true, text: TEXTO_DESLIGADO };
     if (!servico) return NAO;
+    if (acao === 'pausar-pessoal') { servico.pausarPessoal(); registrarAuditoria('dm_assunto.pessoal_pausado'); return { handled: true, text: TEXTO_PESSOAL_PAUSEI }; }
+    if (acao === 'retomar-pessoal') { servico.retomarPessoal(); registrarAuditoria('dm_assunto.pessoal_retomado'); return { handled: true, text: TEXTO_PESSOAL_VOLTEI }; }
     if (acao === 'pausar') { servico.pausar(); registrarAuditoria('dm_assunto.pausado'); return { handled: true, text: TEXTO_PAUSEI }; }
     if (acao === 'retomar') { servico.retomar(); registrarAuditoria('dm_assunto.retomado'); return { handled: true, text: TEXTO_VOLTEI }; }
     const n = servico.hojeContagem();
@@ -405,10 +451,10 @@ function registrarAuditoria(evento) { try { auditoria(evento, null, {}); } catch
 export function iniciarDmAssunto({ channel, logger = null, ownerId = null, env = process.env, ia = null, lerSemanal = undefined, registrarNoHistorico = undefined, agora = () => Date.now(), ...resto } = {}) {
   if (!dmAssuntoLigado(env)) return null;
   const timeoutDm = (() => { const n = Number(String(env.YUI_CEREBRO_DM_TIMEOUT_MS ?? '').trim()); return Number.isFinite(n) && n >= 200 ? Math.round(n) : 30_000; })();
-  const enviar = (texto, { chave, reconciliar = false, desde = null }) => {
+  const enviar = (texto, { chave, reconciliar = false, desde = null, quietoMs = 0 }) => {
     if (!ownerId) return Promise.reject(Object.assign(new Error('Sem destinatário.'), { code: 'BAD_PARAMS' }));
     if (!channel?.isConnected?.('bot')) return Promise.reject(Object.assign(new Error('O bot não está conectado.'), { code: 'DISCORD_OFFLINE' }));
-    return channel.request('bot', 'discord.dm.send', { userId: String(ownerId), text: String(texto ?? ''), motivo: 'lembrete', ...(reconciliar ? { reconciliar: true, desde } : {}) }, { idem: chave, timeoutMs: timeoutDm });
+    return channel.request('bot', 'discord.dm.send', { userId: String(ownerId), text: String(texto ?? ''), motivo: 'lembrete', ...(quietoMs > 0 ? { quietoMs } : {}), ...(reconciliar ? { reconciliar: true, desde } : {}) }, { idem: chave, timeoutMs: timeoutDm });
   };
   const servico = criarDmAssunto({ env, agora, ownerId, enviar, ia, lerSemanal: lerSemanal ?? null, registrarNoHistorico: registrarNoHistorico ?? (() => false), logger, ...resto });
   const rodar = (motivo) => servico.passada(motivo).catch(() => ({ resultado: 'erro' }));
@@ -417,6 +463,6 @@ export function iniciarDmAssunto({ channel, logger = null, ownerId = null, env =
   primeira.unref?.();
   const timer = setInterval(() => { rodar('agenda'); }, tick);
   timer.unref?.();
-  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal).`);
+  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal). Avisos pessoais ${avisosPessoaisLigados(env) ? 'ligados' : 'desligados'}.`);
   return { ...servico, parar() { clearTimeout(primeira); clearInterval(timer); } };
 }

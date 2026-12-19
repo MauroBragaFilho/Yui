@@ -22,7 +22,7 @@ import { listarMensagens, FRASE_GMAIL_DESLIGADO } from './gmail.js';
 import { fraseDoPortaoFechado } from './portao.js';
 import { classificarPedido, classificarContinuacao, pareceAgendaNaoReconhecida } from './intencao.js';
 import { blocoDeAgenda, blocoDeAniversarios, blocoDeTarefas, blocoDeEmails, montarPromptComDados, pareceChamadaDeFerramenta, RESPOSTA_SEGURA, limparTexto } from './dados.js';
-import { dataDeHoje, partesNoFuso, somarDias, formatarHora } from './fuso.js';
+import { dataDeHoje, janelaDeConsulta, partesNoFuso, somarDias, formatarHora } from './fuso.js';
 import { resolverPeriodo, intervalosLivres, textoDosLivres } from '../../core/inteligencia/periodo.js';
 
 /** As frases curtas (na voz da Yui, sem erro técnico). */
@@ -217,5 +217,21 @@ export function criarGoogle(deps = {}) {
     return linhas;
   }
 
-  return { rotear, lerPorPedido, linhasDoRelatorio, autenticador, estado: () => ({ ...autenticador.estado(), ...contadores, excecaoSemRotaPrivada: semRotaPrivadaPelaChave(env) }) };
+  /**
+   * Os compromissos de hoje e de amanhã e (com `comTarefas`) as tarefas que vencem até hoje, para os avisos pessoais na DM (src/cerebro/avisosPessoais.js). Dados, não texto: quem usa
+   * monta a frase por código e nada disto vai para a IA. O MESMO portão da pré-rota. null = chave desligada, portão fechado ou a agenda não respondeu.
+   */
+  async function dadosParaAvisos({ agora: t = agora(), comTarefas = false } = {}) {
+    if (!googleLigado(env)) return null;
+    const fuso = fusoDoGoogle(env);
+    const janela = { de: janelaDeConsulta('hoje', t, fuso).de, ate: janelaDeConsulta('amanha', t, fuso).ate, dias: 2, rotulo: 'hoje e amanhã' };
+    const [ag, ta] = await Promise.all([
+      listarEventos({ ...comum, janela, agora: () => t, fuso, comDisponibilidade: true }),
+      comTarefas ? listarTarefas({ ...comum, ate: dataDeHoje(t, fuso), maxTarefas: 100 }) : null,
+    ]);
+    if (!ag.ok && !ta?.ok) return null;
+    return { fuso, eventos: ag.ok ? ag.eventos : null, tarefas: ta?.ok ? ta.tarefas : null };
+  }
+
+  return { rotear, lerPorPedido, linhasDoRelatorio, dadosParaAvisos, autenticador, estado: () => ({ ...autenticador.estado(), ...contadores, excecaoSemRotaPrivada: semRotaPrivadaPelaChave(env) }) };
 }

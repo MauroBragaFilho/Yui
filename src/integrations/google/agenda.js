@@ -51,13 +51,24 @@ export function eventoEnxuto(e) {
 }
 
 /**
+ * Só com `comDisponibilidade` (os avisos pessoais na DM): `livre` = o dono marcou o horário como livre, ou não é um compromisso (foco, local de trabalho, aniversário);
+ * `semResposta` = convite que ele ainda não respondeu (qualquer um manda convite: não conta como compromisso dele); `serie` = uma das vezes de um compromisso que se repete.
+ */
+export function disponibilidade(item) {
+  const tipo = typeof item?.eventType === 'string' ? item.eventType : 'default';
+  const livre = item?.transparency === 'transparent' || !['default', 'fromGmail'].includes(tipo);
+  const semResposta = Array.isArray(item?.attendees) && item.attendees.some((a) => a && typeof a === 'object' && a.self === true && a.responseStatus === 'needsAction');
+  return { ...(livre ? { livre: true } : {}), ...(semResposta ? { semResposta: true } : {}), ...(item?.recurringEventId ? { serie: true } : {}) };
+}
+
+/**
  * Os eventos de hoje, de amanhã ou da semana (os próximos 7 dias), no fuso configurado.
  * Fica de fora: o cancelado, o convite que o dono recusou e o evento de dia inteiro de outro dia (conferido em código). Segue o `nextPageToken` do Google (até `maxPaginas` páginas)
  * para que o que sobrou depois desses filtros não se perca atrás da primeira página.
  * @param {{ autenticador: object, periodo?: 'hoje'|'amanha'|'semana', agora?: () => number, fuso?: string, fetchImpl?: Function, hosts?: () => object, maxEventos?: number, env?: object, estadoDaRota?: Function, tamanhoDaPagina?: number, maxPaginas?: number }} p
  * @returns {Promise<{ ok: true, eventos: object[], janela: object, fuso: string, truncado: boolean, portao: string } | { ok: false, motivo: string }>}
  */
-export async function listarEventos({ autenticador, periodo = 'hoje', janela: janelaPronta = null, agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
+export async function listarEventos({ autenticador, periodo = 'hoje', janela: janelaPronta = null, comDisponibilidade = false, agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
   // O PORTÃO da rota privada (portao.js) ANTES de qualquer chamada ao Google, inclusive a renovação do token: sem ele, nada é baixado.
   const portao = portaoDoRecurso({ recurso: 'agenda', env, estadoDaRota });
   if (!portao.liberado) return { ok: false, motivo: portao.motivo };
@@ -73,7 +84,7 @@ export async function listarEventos({ autenticador, periodo = 'hoje', janela: ja
   do {
     const q = new URLSearchParams({
       timeMin: janela.de.toISOString(), timeMax: janela.ate.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: String(Math.max(2, tamanhoDaPagina)),
-      timeZone: tz, fields: 'nextPageToken,items(summary,start,end,location,status,attendees(self,responseStatus))',
+      timeZone: tz, fields: `nextPageToken,items(summary,start,end,location,status,${comDisponibilidade ? 'transparency,eventType,recurringEventId,' : ''}attendees(self,responseStatus))`,
     });
     if (pagina) q.set('pageToken', pagina);
     const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/primary/events?${q}`, fetchImpl, timeoutMs });
@@ -82,7 +93,7 @@ export async function listarEventos({ autenticador, periodo = 'hoje', janela: ja
     for (const item of itens) {
       if (recusadoPeloDono(item) || !diaInteiroDentroDaJanela(item, diaDe, diaAte)) continue;
       const e = eventoEnxuto(item);
-      if (e) todos.push(e);
+      if (e) todos.push(comDisponibilidade ? { ...e, ...disponibilidade(item) } : e);
     }
     paginas += 1;
     pagina = typeof r.json?.nextPageToken === 'string' && r.json.nextPageToken && r.json.nextPageToken.length <= 2000 ? r.json.nextPageToken : null;

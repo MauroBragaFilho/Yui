@@ -114,7 +114,23 @@ Em teste (`NODE_ENV=test`) um alvo de internet fora do próprio computador não 
 
 Com `YUI_DM_ASSUNTO=ativo` (padrão `off`, só com o cérebro separado), a Yui chama o **dono** no privado, de vez em quando, com algo que aconteceu de verdade: uma live ou um vídeo novo de um canal da lista da presença viva, ou o bônus da semana do GTA quando a semana muda (o banco do semanal é do bot, então o bot grava a semana e o bônus no estado da presença viva e o cérebro lê de lá; a primeira semana vista só é marcada, nunca enviada). É conversa, não alerta: uma ou duas frases curtas no jeito dela, deixando espaço para ele responder. A DM sai pelo mesmo caminho dos monitores e dos lembretes (a ação `discord.dm.send` do bot, com chave de idempotência e reconciliação), e a fala dela entra no contexto por horas da DM do dono (com `YUI_CONTEXT_ENABLED` ligado) para a resposta dele ter contexto. O texto vem da IA do cérebro e é validado por código (até 280 caracteres, sem @, sem link nem convite escrito pela IA); o endereço do acontecimento é acrescentado pelo código. IA falhou ou frase inválida: não manda nada.
 
-Limites: no máximo `YUI_DM_ASSUNTO_POR_DIA` por dia (padrão 2), 3 h entre dois (`YUI_DM_ASSUNTO_INTERVALO_MIN`), nunca no horário silencioso `YUI_SILENCIO`, nunca se o dono falou com a Yui (DM, canal, voz ou app) nos últimos 30 min (`YUI_DM_ASSUNTO_SOSSEGO_MIN`) e não insiste se o último assunto ficou sem resposta (espera ele responder ou o dia virar). Na primeira passada o que já existe é marcado como visto (nada do passado vira assunto) e o mesmo acontecimento nunca repete. O estado fica em `dm-assunto.json` (só ids, horários e contadores; escritor único: o cérebro). Pelo chat, só o dono: “para de puxar assunto” (ou “não precisa puxar assunto”) pausa, “pode puxar assunto de novo” retoma e “quantos assuntos você puxou hoje?” conta. Teste: `npm run test:dm-assunto`.
+Limites: no máximo `YUI_DM_ASSUNTO_POR_DIA` por dia (padrão 2), 3 h entre dois (`YUI_DM_ASSUNTO_INTERVALO_MIN`), nunca no horário silencioso `YUI_SILENCIO`, nunca se o dono falou com a Yui (DM, canal, voz ou app) nos últimos 30 min (`YUI_DM_ASSUNTO_SOSSEGO_MIN`; o bot confere de novo na hora de mandar, porque o cérebro não vê o que o bot resolve sozinho) e não insiste se o último assunto ficou sem resposta (espera ele responder ou o dia virar). Na primeira passada o que já existe é marcado como visto (nada do passado vira assunto) e o mesmo acontecimento nunca repete. O estado fica em `dm-assunto.json` (só ids, horários e contadores; escritor único: o cérebro). Pelo chat, só o dono: “para de puxar assunto” (ou “não precisa puxar assunto”) pausa, “pode puxar assunto de novo” retoma e “quantos assuntos você puxou hoje?” conta. Teste: `npm run test:dm-assunto`.
+
+### Avisos pessoais: agenda, tarefas e lembretes adiados
+
+Com `YUI_DM_ASSUNTO_PESSOAL=ativo` (padrão `off`; precisa do assunto na DM ligado), a Yui também avisa o **dono** de três coisas da vida dele:
+
+| Aviso | Quando |
+|---|---|
+| **Dois compromissos que se cruzam** | hoje ou amanhã, com hora marcada e a pelo menos 45 minutos de distância. Não contam: evento de dia inteiro, horário marcado como livre, convite que ele ainda não respondeu, foco ou local de trabalho, um bloco de 4 h ou mais que contém o outro inteiro ("trabalho, 8h às 18h") e o mesmo compromisso repetido na agenda. Dois compromissos que se repetem toda semana e sempre se cruzam viram um aviso só |
+| **Tarefa de hoje ainda aberta** | a partir das 15h, um aviso por dia, com até três nomes. As atrasadas ficam com o relatório da manhã |
+| **Lembrete adiado várias vezes** | a partir do terceiro adiamento, e de novo a cada três |
+
+A frase é montada por código, sem IA. O título do compromisso, da tarefa ou do lembrete aparece só na mensagem: não vai para o log, a auditoria, o `dm-assunto.json` nem o contexto por horas (lá entra só "avisei o dono de um choque de horários"). Nenhuma frase pede "sim": quando há o que fazer, ela diz o que escrever.
+
+Os limites são os do assunto na DM, com três diferenças: o aviso pessoal passa **na frente** das notícias; até as 18h, uma das mensagens do dia fica **guardada** para ele (com teto de 2 ou mais); e uma notícia sem resposta não o segura, nem ele conta como "sem resposta". Só sai das 9h às 21h. O Google é lido no máximo uma vez por hora (meia hora de espera depois de uma falha) e a leitura é refeita logo antes de avisar, para não falar do que o dono acabou de resolver. Pelo chat, só o dono: “para de avisar da minha agenda” pausa só estes avisos e “pode avisar da minha agenda de novo” retoma; “para de puxar assunto” pausa tudo.
+
+Para contar os adiamentos, o lembrete que já avisou pode ser adiado por 24 horas (“adia o lembrete 3 por 30 minutos”, como o próprio aviso convida): ele volta para a lista com o mesmo número. Isso vale sem chave nenhuma. Teste: `npm run test:avisospessoais`.
 
 ### Sugerir uma lembrança
 
