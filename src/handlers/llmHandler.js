@@ -3968,7 +3968,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
             // Voz unificada: a ÚLTIMA porta. Recontagem da call AGORA (revalidar); se mudou ou venceu o prazo, só a frase fixa (ou nada) e sem commit.
             if (await portaDeEntregaVoz()) return;
             // YUI_VOZ_ADIANTAR (desligada por padrão): gera a 1ª frase enquanto o texto vai para o chat. Não toca nada: quem põe a fala na fila é só o
-            // [TTS-HOOK] abaixo, depois da entrega confirmada, e ele confere tudo de novo.
+            // gancho da fala, mais abaixo, depois da entrega confirmada, e ele confere tudo de novo.
             if (voiceSpeak) adiantarFala({ guildId, userId, text: processedResponse, transcript: options.voiceTranscript, sensitive: coreCtx.memoryScope === 'personal', requestedAt: options.voiceRequestedAt, fromVoice: true });
             audCtl?.marcarInicio('entrega');
             const sentMessage = await unifiedReply(processedResponse);
