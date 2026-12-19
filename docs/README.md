@@ -49,7 +49,7 @@ A Yui começou como um bot de Discord sobre o **GTA Online** e hoje é uma **pla
 | Quero... | Leia |
 |----------|------|
 | Instalar e rodar a Yui pela primeira vez | [Primeiros passos](content_pt/GET_STARTED.md) |
-| Montar um notebook servidor sem internet (como a produção) | [Primeiros passos: instalação no notebook](content_pt/GET_STARTED.md#-instalação-no-notebook-servidor-sem-internet) |
+| Montar um notebook servidor sem internet (como era a produção até 02/12/2026) | [Primeiros passos: instalação no notebook](content_pt/GET_STARTED.md#-instalação-no-notebook-servidor-sem-internet) |
 | Operar no dia a dia (reiniciar, logs, backups, problemas) | [Operação](content_pt/OPERACAO.md) |
 | Publicar uma mudança na produção | [Operação: atualizar o código](content_pt/OPERACAO.md#-7-atualizar-o-código) |
 | Saber o que cada variável do `.env` faz | [Variáveis de ambiente](content_pt/ENVIRONMENT.md) · [Configuração e governança](content_pt/CONFIGURATION.md) |
@@ -78,7 +78,7 @@ A Yui começou como um bot de Discord sobre o **GTA Online** e hoje é uma **pla
 - **Ativos no Neon:** bot do Discord, memória por usuário, Yui API (`:3939`), Yui Gateway (`127.0.0.1:20130`) e, como projeto separado, o OmniRoute (`:20128`). O painel web está desligado.
 - **Atualizar a produção:** o push no `main` **não** publica sozinho. Depois dele, um roteiro no Neon aplica o commit em `D:\Yui-neon`, com cópia da versão anterior, e a Yui reinicia. A versão no ar está em `D:\Yui-neon\.versao-instalada`.
 - **Uma Yui por token:** as tarefas antigas `YuiBot` e `YuiWebApp` do Neon ficam **desativadas**, e o notebook só volta com a do Neon parada. Duas Yuis com o mesmo token respondem em dobro.
-- **Segurança padrão:** a Yui é **somente leitura** no computador (não apaga, grava, move nem executa programas), de fora do PC ela só é alcançada pela rede privada do Tailscale, o painel de administração é exclusivo do dono e, no privado do Discord, as mensagens comuns só são respondidas para o dono.
+- **Segurança padrão:** a Yui é **somente leitura** no computador (não apaga, grava, move nem executa programas), de fora do PC ela só é alcançada pela rede privada do Tailscale, o painel de administração é exclusivo do dono e, no privado do Discord, ela conversa com qualquer pessoa (`YUI_DM_EVERYONE=false` volta a responder só ao dono), mas o que é pessoal continua só do dono.
 - **Pendências conhecidas:** streaming das respostas, transporte MCP (Whisper), app em aparelho físico e aprovações nativas na Yui Desktop. Lista completa em [Assistente pessoal](content_pt/ASSISTENTE_PESSOAL.md#-pendências).
 
 ---

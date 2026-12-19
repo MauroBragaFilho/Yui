@@ -795,6 +795,13 @@ await test('seleção com falha ao preparar o arquivo: avisa o usuário, não de
   assert.ok(collector.stopped);
   assert.ok(logsOf('warn').some((m) => m.includes('GameHandler')));
 });
+await test('a busca diz de quando é o catálogo (a data do item mais novo, nunca do futuro)', async () => {
+  await game.searchGames('hades', 'any');
+  const rodape = game.rodapeDoCatalogo();
+  assert.match(rodape, /^ • catálogo até \d{2}\/\d{2}\/\d{4}$/);
+  const [d, m, a] = rodape.match(/\d+/g).map(Number);
+  assert.ok(Date.UTC(a, m - 1, d) <= Date.now());
+});
 await test('searchGames limita a 12 palavras (busca de milhares de palavras não trava)', async () => {
   const t0 = performance.now();
   const r = await game.searchGames('a '.repeat(3000), 'any');

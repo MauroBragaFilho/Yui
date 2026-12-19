@@ -9,7 +9,7 @@
 // Isolamento: DATABASE_DIR e cwd temporários; rede/DNS bloqueados; qualquer escrita DENTRO do projeto é engolida (server_tools.json,
 // bans.json, radio_*.json...); no fim os logs são auditados (os marcadores QWERTYZ/RESPOSTAZ de fala nunca podem aparecer).
 // Requisitos: Windows, powershell.exe e a voz pt-BR do SAPI (sem isso o teste é PULADO, saída 0). Roda em TEMPO REAL:
-// modo rápido ~3 min (13 cenários + a auditoria final), --full ~15 min (todos: 48 cenários + a auditoria).
+// modo rápido ~3 min (13 cenários + a auditoria final), --full ~15 min (todos: 51 cenários + a auditoria).
 // O TTS sobe pelo caminho de PRODUÇÃO (initTts sem gerenciador injetado): foi assim que se achou o bug em que a Yui respondia no chat
 // e nunca falava (registro de conexões duplicado entre o @discordjs/voice ESM e o CJS). Nada aqui injeta a conexão.
 // Nada sai da máquina; escritas dentro do projeto são engolidas. Os cenários de ferramenta usam só JSON que o guarda de voz recusa.
@@ -1033,7 +1033,7 @@ await run('S10b', 'Autor do pedido fala por cima (barge-in)', 'interrompe depois
   const talkAt = Date.now();
   await L.humanSpeak(rig.id, '372', 1500);
   await D.awaitOutcome(before, 45000);
-  await sleep(600);
+  await sleep(2000); // o trecho só fecha depois do silêncio: antes disso o STT ainda não teria sido chamado de qualquer jeito
   const lastVoiced = rig.net.packets.filter((p) => !p.silent).at(-1)?.wall ?? 0;
   const f = D.falas(rig).at(-1);
   check(f && /barge-in/.test(f.motivo), `fala interrompida por barge-in (motivo=${f?.motivo})`);
@@ -1095,6 +1095,87 @@ await run('S10e', '"Yui, para" logo DEPOIS que a fala acabou', 'dentro dos 1500 
   L.stt.queue.length = 0;
   await cleanup(rig);
 });
+
+// ── Voz mais natural (PR 79): as chaves (e a voz unificada, de que elas dependem) só valem dentro destes cenários ──
+const comVozNatural = (fn) => async (r) => {
+  const chaves = ['YUI_VOZ_UNIFICADA', 'YUI_VOZ_SEGUIDA', 'YUI_VOZ_INTERRUPCAO', 'YUI_VOZ_ADIANTAR'];
+  const antes = chaves.map((k) => process.env[k]);
+  for (const k of chaves) process.env[k] = k === 'YUI_VOZ_UNIFICADA' ? 'true' : 'ativo';
+  try { await fn(r); } finally { chaves.forEach((k, i) => { if (antes[i] === undefined) delete process.env[k]; else process.env[k] = antes[i]; }); }
+};
+const logsVoz = [];
+{
+  const { logger: lg } = await import(L.U('src/utils/logger.js')).then((m) => ({ logger: m.logger ?? m.default }));
+  const info = lg.info.bind(lg);
+  lg.info = (m, ...r) => { if (/\[VOICE\].*(sem o nome|Fala sem|parada por voz)/.test(String(m))) logsVoz.push(String(m)); return info(m, ...r); };
+}
+
+await run('S90', 'Conversa seguida, sozinho na call', 'a segunda fala, sem "Yui", é atendida e falada', comVozNatural(async () => {
+  D.setLlm('A capital da Austrália é Camberra, uma cidade planejada que fica entre Sydney e Melbourne.');
+  const rig = await D.newRig(client, { humans: ['430'] });
+  let before = D.ttsCounters();
+  await D.utter(rig, '430', 'Yui, qual a capital da Austrália QWERTYZ90?', { ms: 900 });
+  await D.awaitOutcome(before, 45000);
+  let f = D.falas(rig).at(-1);
+  check(f?.motivo === 'done', `1ª fala inteira (motivo=${f?.motivo} adiantada=${f?.adiantada} 1º som=${f?.ms_primeiro_som})`);
+  await sleep(400);
+  D.setLlm('A capital da Nova Zelândia é Wellington, na ponta sul da Ilha Norte do país.');
+  before = D.ttsCounters();
+  const ia = L.llmState.calls.length;
+  await D.utter(rig, '430', 'E a da Nova Zelândia QWERTYZ90b?', { ms: 900 });
+  const o = await D.awaitOutcome(before, 20000);
+  f = D.falas(rig).at(-1);
+  check(L.llmState.calls.length === ia + 1, `a fala sem o nome chegou à IA (${L.llmState.calls.length - ia})`);
+  check(o.requested && D.falas(rig).length === 2 && f?.motivo === 'done', `2ª resposta falada (falas=${D.falas(rig).length} motivo=${f?.motivo} adiantada=${f?.adiantada} 1º som=${f?.ms_primeiro_som}) sem fala=${JSON.stringify(D.semFala(rig).at(-1) ?? null)}`);
+  note(`logs: ${logsVoz.splice(0).map((x) => x.replace(/\d{5,}/g, 'N')).join(' | ')}`);
+  L.stt.queue.length = 0;
+  await cleanup(rig);
+}));
+
+await run('S91', 'Interrupção com outro pedido', 'ela se cala e atende o que foi dito por cima', comVozNatural(async () => {
+  D.setLlm(LONG3);
+  const rig = await D.newRig(client, { humans: ['431'] });
+  const t0 = Date.now();
+  let before = D.ttsCounters();
+  await D.utter(rig, '431', 'Yui, me conta algo QWERTYZ91', { ms: 800 });
+  await waitUntil(() => rig.net.packets.some((p) => !p.silent && p.wall >= t0), 20000);
+  await sleep(700);
+  D.setLlm('A capital do Brasil é Brasília, inaugurada em mil novecentos e sessenta.');
+  const ia = L.llmState.calls.length, st = L.stt.calls;
+  L.stt.queue.push('Não, eu perguntei do Brasil QWERTYZ91b');
+  before = D.ttsCounters();
+  await L.humanSpeak(rig.id, '431', 1600);
+  await waitUntil(() => L.llmState.calls.length > ia, 12000);
+  await waitUntil(() => D.falas(rig).length >= 2, 30000);
+  const fs2 = D.falas(rig);
+  check(/barge-in/.test(fs2[0]?.motivo ?? ''), `a 1ª fala foi cortada (motivo=${fs2[0]?.motivo})`);
+  check(L.stt.calls === st + 1, `o trecho por cima foi transcrito (${L.stt.calls - st})`);
+  check(L.llmState.calls.length === ia + 1, `e virou pedido (${L.llmState.calls.length - ia})`);
+  check(fs2[1]?.motivo === 'done', `a resposta nova foi falada inteira (motivo=${fs2[1]?.motivo}) sem fala=${JSON.stringify(D.semFala(rig).at(-1) ?? null)}`);
+  note(`logs: ${logsVoz.splice(0).map((x) => x.replace(/\d{5,}/g, 'N')).join(' | ')}`);
+  L.stt.queue.length = 0;
+  await cleanup(rig);
+}));
+
+await run('S92', 'Eco no alto-falante e "chega"', 'o eco dela não vira pedido; "chega" só encerra', comVozNatural(async () => {
+  for (const [uid, texto, nome] of [['432', 'Primeira frase bem comprida para durar um tempo', 'eco'], ['433', 'Chega, obrigado.', 'chega']]) {
+    D.setLlm(LONG3);
+    const rig = await D.newRig(client, { humans: [uid] });
+    const t0 = Date.now();
+    await D.utter(rig, uid, `Yui, me conta algo QWERTYZ92${uid}`, { ms: 800 });
+    await waitUntil(() => rig.net.packets.some((p) => !p.silent && p.wall >= t0), 20000);
+    await sleep(500);
+    const ia = L.llmState.calls.length, st = L.stt.calls;
+    L.stt.queue.push(texto);
+    await L.humanSpeak(rig.id, uid, 1500);
+    await waitUntil(() => L.stt.calls > st, 8000);
+    await sleep(1500);
+    check(L.stt.calls === st + 1 && L.llmState.calls.length === ia, `${nome}: transcrito ${L.stt.calls - st}, pedidos novos ${L.llmState.calls.length - ia}`);
+    note(`${nome}: ${logsVoz.splice(0).map((x) => x.replace(/\d{5,}/g, 'N')).join(' | ')}`);
+    L.stt.queue.length = 0;
+    await cleanup(rig);
+  }
+}));
 
 await run('S11', 'Eco: o áudio da própria Yui volta pelo microfone de alguém', 'trecho sobreposto é descartado ANTES do STT; sem laço; depois da guarda o STT volta a funcionar', async () => {
   D.setLlm('Uma resposta de tamanho médio para o teste de eco ficar bem claro.');

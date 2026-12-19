@@ -55,7 +55,7 @@ import { portaDaLive } from '../adaptadores/youtube/porta.js';
 import { routeReminders, formatReminderList, scopedReminderStore, getReminderStore, reminderTextFromTool, prepararCriarLembrete, isRemindersRemote, listRemindersFor, parseReminderRequest } from '../reminders/assistant.js';
 import { textoFerramentaDesligada, recusaSeDesligada, recusaDeLembrete } from './ferramentaDesligada.js';
 import { logger } from '../utils/logger.js';
-import { getMediaUserMessage, formatDeezerDelivery, codeSafe, isUploadTooLargeError, MEDIA_MESSAGES } from '../utils/mediaUrls.js';
+import { getMediaUserMessage, formatDeezerDelivery, codeSafe, isUploadTooLargeError, looksLikeSpotifyUrl, pedeAudioDoLink, MEDIA_MESSAGES } from '../utils/mediaUrls.js';
 // Textos grandes: corte que não parte emoji, limite de upload, orçamento de prompt e leitor de linhas do stream SSE (TG-02, 05, 08, 11, 16, 37).
 import { clampText } from '../discord/embedLimits.js';
 import { getUploadLimitBytes, limitLabelMB, formatUploadLimit, formatMB } from '../utils/uploadLimit.js';
@@ -116,7 +116,8 @@ import {
     formatVideoSuccessMessage
 } from './youtubeAudioHandler.js';
 import { registrarDonoDoVideo, esquecerDonoDoVideo } from '../utils/videoCompressao.js';
-import { searchGames, getTorrentOrMagnet, createPaginationComponents, normalizeString } from './gameHandler.js';
+import { downloadSpotify } from './spotifyDownloadHandler.js';
+import { searchGames, getTorrentOrMagnet, createPaginationComponents, normalizeString, rodapeDoCatalogo } from './gameHandler.js';
 import { generateImage } from './imageHandler.js';
 import { detectImageRequest, pickCreativePrompt, sanitizeEnhancedPrompt, takeImageQuota, imagePreRouteEnabled, pedidoDeImagemImproprio } from './imageIntent.js';
 import { getSteamGameInfo } from './steamHandler.js';
@@ -2430,7 +2431,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             const ACTION_TOOLS = [
                 {
                     tool: 'download_audio',
-                    test: () => hasUrl && /\b(áudio|audio|mp3|som|baixa|download)\b/.test(lowerSearchPrompt) && !/\b(vídeo|video|mp4)\b/.test(lowerSearchPrompt),
+                    test: () => hasUrl && pedeAudioDoLink(lowerSearchPrompt, urlInPrompt),
                     args: () => ({ url: urlInPrompt })
                 },
                 {
@@ -2647,7 +2648,10 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                 .setDescription(`A Yui está baixando o áudio solicitado.\n\n🧠 **Pensamento da IA:**\n> *${toolData.thought || 'Detectado link de música'}*`)
                                 .setFooter({ text: 'Yui Media • Tool Use: download_audio' });
                             await unifiedReply(null, [], [], [audioEmbed]);
-                            audioData = await downloadAudio(toolData.args.url, { source: 'MCP', userId, userTag, guildName: guildDoEnvio()?.name || 'DM', guild: guildDoEnvio() });
+                            // O mesmo caminho do /baixar_musica: link de faixa do Spotify vai pelo baixador dele (19/12/2026; antes a conversa só recusava).
+                            audioData = looksLikeSpotifyUrl(toolData.args.url)
+                                ? await downloadSpotify(toolData.args.url, { source: 'MCP', userId, userTag, guildName: guildDoEnvio()?.name || 'DM', guild: guildDoEnvio() })
+                                : await downloadAudio(toolData.args.url, { source: 'MCP', userId, userTag, guildName: guildDoEnvio()?.name || 'DM', guild: guildDoEnvio() });
                             if (audioData && audioData.filePath) {
                                 const { filePath, metadata } = audioData;
                                 const displayFileName = sanitizeFilenameForDiscord(metadata.title || 'audio');
@@ -2937,7 +2941,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                                         .setTitle(clampText(titleText, 256))
                                         .setDescription(description)
                                         .setColor(0x7C3AED)
-                                        .setFooter({ text: 'Yui Torrent Search • by oBraga' });
+                                        .setFooter({ text: `Yui Torrent Search • by oBraga${rodapeDoCatalogo()}` });
                                     
                                     const components = createPaginationComponents(page, totalPages, pageItems, startIndex);
                                     return { embeds: [embed], components };
@@ -3590,7 +3594,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                                 }
                                 const imageEmbed = new EmbedBuilder()
                                     .setColor(0x7C3AED)
-                                    .setDescription('⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens e **não tenho visão computacional** para ver arquivos.')
+                                    .setDescription('⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens que já existem.')
                                     .addFields(
                                         { name: '🤖 Modelo', value: `\`${imageData.modelName || 'Desconhecido'}\``, inline: false },
                                         { name: '🌱 Seed',   value: `\`${imageData.actualSeed}\``, inline: true },

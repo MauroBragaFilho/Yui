@@ -73,9 +73,9 @@ O laço da tarefa `YuiBot` já religa o `node` quando o processo **morre**. O wa
 - **Testar sem religar:** `powershell -ExecutionPolicy Bypass -File scripts/supervisor-yui.ps1 -DryRun`.
 - **Diferença para o `yui-supervisor.ps1` abaixo:** aquele inicia o seu próprio `node` (por isso não pode rodar junto com a `YuiBot`); este só usa a tarefa existente.
 
-### 🧠 Modo dois processos: cérebro e bot (etapa 4, **ainda não ligado**)
+### 🧠 Modo dois processos: cérebro e bot (etapa 4, **ligado no Neon**)
 
-Com `YUI_CEREBRO_EXTERNO=true` no `.env`, a Yui roda em dois processos: o **cérebro** (`node src/cerebro.js`: memória, API, Gateway, lembretes) e o **bot** (`node src/index.js`: Discord). Quem cuida dos dois é o **supervisor** `node src/supervisor.js`, que a tarefa `YuiBot` passa a rodar no lugar de `node src/index.js` (`scripts/tarefa-dois-processos.ps1` troca a ação; só simula sem `-Aplicar`). Sem a chave, o supervisor roda o laço de hoje. Tudo em [RELATORIO_ETAPA4_OPERACAO.md](../relatorios/RELATORIO_ETAPA4_OPERACAO.md).
+Com `YUI_CEREBRO_EXTERNO=true` no `.env`, a Yui roda em dois processos: o **cérebro** (`node src/cerebro.js`: memória, API, Gateway, lembretes) e o **bot** (`node src/index.js`: Discord). Quem cuida dos dois é o **supervisor** `node src/supervisor.js`: no Neon é ele que a tarefa `YuiNeon` abre; no notebook, seria a `YuiBot`, no lugar de `node src/index.js` (`scripts/tarefa-dois-processos.ps1` troca a ação; só simula sem `-Aplicar`). Sem a chave, o supervisor roda o laço de hoje. Tudo em [RELATORIO_ETAPA4_OPERACAO.md](../relatorios/RELATORIO_ETAPA4_OPERACAO.md).
 
 - **Subida:** o cérebro primeiro; o bot só depois de o cérebro avisar que está pronto (ou depois de 2 min, sem ele).
 - **Saúde e religar:** o supervisor pergunta a saúde de cada processo a cada 15 s; 3 respostas perdidas = travado. Quem cai ou trava é religado sozinho, com espera crescente (5 s, 10 s, 20 s... até 60 s). Um processo derrubado à força deixa as travas dos bancos no disco: o novo espera elas vencerem (~75 s), sem apagar nada.
@@ -88,7 +88,7 @@ Com `YUI_CEREBRO_EXTERNO=true` no `.env`, a Yui roda em dois processos: o **cér
 
 ### 🐕 Supervisor, Watchdog e Auto-Start no Windows (R08)
 
-> **Não está instalado no notebook.** A produção usa o laço das tarefas acima. O `YuiSupervisor` **inicia o seu próprio** `node src/index.js`: instalado junto com a `YuiBot`, haveria duas Yuis com o mesmo token. Se um dia for usá-lo, é **no lugar** da `YuiBot` (desativada), lembrando que o instalador dele registra a tarefa **no logon do usuário**, e não no boot.
+> **Não está instalado em lugar nenhum.** A produção usa o `src/supervisor.js` (dois processos). O `YuiSupervisor` **inicia o seu próprio** `node src/index.js`: instalado junto com a `YuiBot`, haveria duas Yuis com o mesmo token. Se um dia for usá-lo, é **no lugar** da `YuiBot` (desativada), lembrando que o instalador dele registra a tarefa **no logon do usuário**, e não no boot.
 
 O script unificado `scripts/yui-supervisor.ps1` reúne watchdog ativo via `/v1/health`, auto-recuperação do Tailscale Serve e rotação de logs:
 
@@ -163,7 +163,19 @@ Nunca use `tailscale funnel` (ele abre para a internet).
 
 ## ▶️ 3. Iniciar, parar e reiniciar
 
-Na produção, tudo isto é feito **no notebook**, por SSH a partir de um computador da mesma rede local (o `instalar-ssh.ps1` libera a porta 22 só para a rede local):
+**Na produção de hoje (Neon)**, num PowerShell do próprio PC:
+
+```powershell
+New-Item D:\Yui-neon\logs\supervisor.parar -ItemType File        # reinicia: ela para limpo e a tarefa a religa em segundos
+Get-Content D:\Yui-neon\logs\supervisor.log -Tail 20              # o que aconteceu (horário em UTC); espere "bot: pronto"
+Invoke-RestMethod http://127.0.0.1:3939/v1/health                  # a API responde?
+```
+
+Nunca encerre os processos `node` à mão: o supervisor cuida dos dois (cérebro e bot), e um processo derrubado à força deixa as travas dos bancos no disco por cerca de 75 s. O app do dono também reinicia (**Reiniciar a Yui**). Para deixar desligada, desative antes a tarefa `YuiNeon`, como Administrador, e só depois crie o arquivo de parada.
+
+> O resto desta seção é do **notebook**, que está desligado: fica como referência para um servidor à parte.
+
+No notebook, tudo isto era feito por SSH a partir de um computador da mesma rede local (o `instalar-ssh.ps1` libera a porta 22 só para a rede local):
 
 ```powershell
 ssh Yui@192.168.15.12        # IP de 10/11/2026; ele muda (DHCP). Se não conectar, veja a seção 9
@@ -350,7 +362,23 @@ Copy-Item .env, database, src\data -Destination $dest -Recurse -Force
 
 ## ⬆️ 7. Atualizar o código
 
-**Na produção, atualizar = `commit` + `push` no branch `main` do GitHub.** O notebook não tem Git: a tarefa `YuiAtualizar` roda uma vez por dia o `C:\Tools\atualizar-yui.ps1` (cópia de `scripts/atualizar-yui.ps1`), que aplica sozinho o que estiver no `main`. Por isso, **rode os testes antes do push**: o que chega ao `main` vai para a produção na próxima execução.
+**Na produção de hoje (Neon), o push no `main` não publica sozinho.** Quem publica é o `scripts/neon/aplicar-commit.ps1`, rodado no próprio PC depois de a CI ficar verde:
+
+```powershell
+$de = Get-Content D:\Yui-neon\.versao-instalada
+.\scripts\neon\aplicar-commit.ps1 -De $de -Para origin/main                                                        # simulação: só lista o que mudaria
+.\scripts\neon\aplicar-commit.ps1 -De $de -Para origin/main -Executar -TestarAntes -Reiniciar -VoltarSeFalhar      # publica, reinicia, confere e desfaz se não subir
+```
+
+- Só mexe nos arquivos que mudaram entre as duas versões (os removidos do repositório também saem de lá). Nunca toca em `.env`, `database/`, `secrets/`, `logs/` e `node_modules/`.
+- Guarda os arquivos antigos em `D:\Yui-neon-estado\antes-<versão>` e escreve a versão nova em `.versao-instalada`.
+- Se o `package-lock.json` mudou, ele para e avisa: é preciso parar a Yui, rodar `npm ci --omit=dev` na pasta de produção e repetir com `-LockConferido`.
+
+### No notebook (referência)
+
+> O notebook está desligado desde 02/12/2026. O que vem abaixo descreve o atualizador diário dele.
+
+No notebook, atualizar era `commit` + `push` no branch `main` do GitHub. Ele não tem Git: a tarefa `YuiAtualizar` roda uma vez por dia o `C:\Tools\atualizar-yui.ps1` (cópia de `scripts/atualizar-yui.ps1`), que aplica sozinho o que estiver no `main`. Por isso, ali, o que chegava ao `main` ia para a produção na execução seguinte.
 
 O que o atualizador faz, em ordem:
 
@@ -440,15 +468,16 @@ Para não encher a sua caixa: cada tipo de aviso só se repete depois de 30 minu
 
 | Sintoma | Causa provável | O que fazer |
 |---------|----------------|-------------|
-| Yui offline no Discord | Notebook desligado, sem energia ou sem Wi-Fi; tarefa `YuiBot` parada ou desativada; ou a Yui caiu logo depois de uma atualização | Confira se o notebook está ligado e na rede. Por SSH: `Get-ScheduledTask YuiBot`, `Invoke-RestMethod http://127.0.0.1:3939/v1/health`, o fim de `C:\Yui\logs\app-*.log` e de `C:\Tools\atualizar-yui.log`. Ligar o notebook basta: as tarefas sobem sozinhas no boot, sem login |
+| Yui offline no Discord (Neon) | PC desligado ou sem internet; tarefa `YuiNeon` parada; ou a versão nova não subiu | Veja o fim de `D:\Yui-neon\logs\supervisor.log` e o `/v1/health`. O supervisor religa quem cai, com espera crescente de até 60 s. Se a versão nova não sobe, `aplicar-commit.ps1 -VoltarSeFalhar` desfaz, e os arquivos antigos ficam em `D:\Yui-neon-estado\antes-<versão>` |
+| Yui offline no Discord (notebook) | Notebook desligado, sem energia ou sem Wi-Fi; tarefa `YuiBot` parada ou desativada; ou a Yui caiu logo depois de uma atualização | Confira se o notebook está ligado e na rede. Por SSH: `Get-ScheduledTask YuiBot`, `Invoke-RestMethod http://127.0.0.1:3939/v1/health`, o fim de `C:\Yui\logs\app-*.log` e de `C:\Tools\atualizar-yui.log`. Ligar o notebook basta: as tarefas sobem sozinhas no boot, sem login |
 | SSH não conecta (`Connection timed out`, `No route to host`) | O IP do notebook mudou (DHCP), o notebook está desligado ou você não está na mesma rede local (a porta 22 só aceita a rede local) | Descubra o IP novo na lista de aparelhos do roteador (ou com `ipconfig` no próprio notebook) e reserve um IP fixo para ele no roteador, como o `instalar-ssh.ps1` sugere |
-| Mudança enviada ao GitHub não chegou à produção | A `YuiAtualizar` ainda não rodou, falhou (sem internet, GitHub fora) ou voltou a versão anterior porque a nova não subiu | Veja `C:\Tools\atualizar-yui.log` (`Sem novidades`, `FALHA:`, `Rollback concluido`); para aplicar já, `Start-ScheduledTask YuiAtualizar` ([seção 7](#-7-atualizar-o-código)). O app web nunca chega por esse caminho |
-| Responde **em dobro** | Duas instâncias com o mesmo token: a Yui do PC de desenvolvimento ligada junto com a do notebook (tarefa reativada, `Yui.bat` ou `npm start`), a VPS ligada, ou `Yui.bat` aberto no notebook com a tarefa | Pare e desative a instância extra; a produção é só a do notebook |
+| Mudança enviada ao GitHub não chegou à produção | No Neon isso é o normal: o push não publica, rode o `aplicar-commit.ps1` ([seção 7](#-7-atualizar-o-código)). No notebook: a `YuiAtualizar` ainda não rodou, falhou (sem internet, GitHub fora) ou voltou a versão anterior porque a nova não subiu | Veja `C:\Tools\atualizar-yui.log` (`Sem novidades`, `FALHA:`, `Rollback concluido`); para aplicar já, `Start-ScheduledTask YuiAtualizar` ([seção 7](#-7-atualizar-o-código)). O app web nunca chega por esse caminho |
+| Responde **em dobro** | Duas instâncias com o mesmo token: o notebook ou a VPS ligados junto com o Neon, uma tarefa antiga (`YuiBot`) reativada, ou `Yui.bat`/`npm start` abertos com a produção no ar | Pare e desative a instância extra; a produção é só a do Neon (`YuiNeon`) |
 | App: "Não foi possível conectar ao servidor" | Yui parada ou ainda iniciando (leva ~30 s), página aberta por um endereço não liberado (IP da rede local, ou origem fora de `YUI_API_CORS_ORIGINS`), celular sem Tailscale conectado, ou build apontando para outra porta | Confira a porta `3939` (`/v1/health`); gere o app de novo com `npm run web:build` e force a atualização do navegador (Ctrl+F5) |
 | App: "Servidor não configurado neste app" | Build Android sem `EXPO_PUBLIC_YUI_SERVER_URL` | Gere o app com a variável (veja o [README do app](../../apps/yui-app/README.md)) |
 | Chave por DM não chega | O Discord bloqueou DMs da Yui, ou ela está offline | Libere DMs de membros do servidor, ou entre por usuário e senha |
 | Login bloqueado ("Muitas tentativas") | 5 erros seguidos | Espere 15 minutos; reiniciar a Yui também zera |
-| `EADDRINUSE` / porta em uso | Outra instância ou serviço na mesma porta (no notebook, a `YuiBot` e um `Yui.bat` ou `npm start` ao mesmo tempo) | Veja quem usa a porta (`Get-NetTCPConnection -LocalPort 3939` mostra o processo dono) e pare a instância extra pelo caminho dela (tarefa ou janela), em vez de encerrar processos soltos |
+| `EADDRINUSE` / porta em uso | Outra instância ou serviço na mesma porta (a produção e um `Yui.bat` ou `npm start` ao mesmo tempo) | Veja quem usa a porta (`Get-NetTCPConnection -LocalPort 3939` mostra o processo dono) e pare a instância extra pelo caminho dela (tarefa ou janela), em vez de encerrar processos soltos |
 | Gemini com erro 404 | Modelo aposentado no `.env` | Use `gemini-flash-lite-latest` / `gemini-flash-latest` |
 | Hugging Face com erro 402 | Créditos esgotados | Esperado; o Gateway deixa o provedor descansando 30 min |
 | `[Weekly] ... Could not find Chrome` | Navegador não encontrado | Instale o Chrome/Edge ou defina `REDDIT_BROWSER_PATH` |
@@ -486,14 +515,14 @@ Painel de saúde: **Admin → Geral** (Discord, RAM, bloqueios) e **Admin → IA
 - [ ] Tokens do app **por dispositivo**; senha do painel como **hash** (`npm run panel:password`).
 - [ ] API, app web e gateway **somente em `127.0.0.1`**; acesso externo só por `tailscale serve`, sem `funnel`.
 - [ ] `YUI_READ_ONLY` ligado (padrão) e `YUI_APPS` vazio, a menos que você precise.
-- [ ] Revisar `git status` antes de cada `push`; não versionar `.env`, `*.pem`, bancos de memória nem logs. Lembre que o repositório é público e que **todo push no `main` vai para a produção** pelo atualizador.
-- [ ] **Uma Yui por token:** só a do notebook ligada; tarefas `YuiBot`/`YuiWebApp` do PC de desenvolvimento desativadas; VPS sem o bot rodando.
-- [ ] SSH do notebook **só com chave** (`instalar-ssh.ps1 -PublicKey "..." -DesativarSenha`, depois de testar a chave) e porta 22 só para a rede local.
+- [ ] Revisar `git status` antes de cada `push`; não versionar `.env`, `*.pem`, bancos de memória nem logs. Lembre que o repositório é público.
+- [ ] **Uma Yui por token:** só a do Neon (`YuiNeon`) ligada; as tarefas antigas `YuiBot` e `YuiWebApp` desativadas; notebook e VPS sem o bot rodando.
+- [ ] Se o notebook voltar: SSH dele **só com chave** (`instalar-ssh.ps1 -PublicKey "..." -DesativarSenha`, depois de testar a chave) e porta 22 só para a rede local.
 - [ ] VPS antiga sem o `.env` ou encerrada.
-- [ ] Backup periódico de `database/` e `src/data/` **do notebook** (os do PC de desenvolvimento não são os de produção).
+- [ ] Backup cifrado diário em dia (tarefa `YuiNeonBackup`, 05:30) e o teste de restauração da semana passando (o relatório da manhã avisa se falhar). Os bancos da pasta de desenvolvimento não são os de produção.
 - [ ] `DEEZER_ARL` e chaves de busca só no `.env` (nunca em comando, chat ou log); chaves opcionais comentadas, sem texto-modelo.
 - [ ] `YUI_CONTEXT_SCOPE=all` só depois de avisar nos Termos de Uso; `YUI_TTS_CLOUD` e `YUI_VOICE_TOOLS` mantidos em `false`, a menos que você precise.
-- [ ] `YUI_PRIVATE_SEARCH` em `off` (padrão) ou `owner`. Em `all`, o pedido de pesquisa de qualquer pessoa em conversa privada (o `/yui` na DM de qualquer pessoa no Discord, já que mensagens comuns no privado só são respondidas para o dono, e o app/API de qualquer papel) sai para buscadores de terceiros (Tavily, Brave, DuckDuckGo, Bing); os Termos de Uso (`tosHandler.js`) não citam isso, então avalie antes. Em qualquer modo o log guarda só metadados da pesquisa.
+- [ ] `YUI_PRIVATE_SEARCH` em `off` (padrão) ou `owner`. Em `all`, o pedido de pesquisa de qualquer pessoa em conversa privada (o `/yui` na DM de qualquer pessoa no Discord, as mensagens comuns no privado e o app/API de qualquer papel) sai para buscadores de terceiros (Tavily, Brave, DuckDuckGo, Bing); os Termos de Uso (`tosHandler.js`) não citam isso, então avalie antes. Em qualquer modo o log guarda só metadados da pesquisa.
 - [ ] `apps/yui-app/logs/` fora do Git (`git rm --cached -r apps/yui-app/logs`, por sua conta, se ainda estiver rastreado).
 - [ ] **🔊 Resposta por Voz (TTS)** ligado só nos servidores que você escolheu (todos na call ouvem a Yui, e o áudio da call vai a serviços de transcrição na nuvem). Veja o [guia de TTS](TTS.md#-8-privacidade).
 
@@ -506,7 +535,7 @@ A fala da Yui na call passou em todos os testes automáticos, mas **nunca foi te
 **Antes (uma vez):**
 
 - [ ] `npm run test:tts` passou (cerca de 1 minuto, offline; pode rodar com a Yui no ar).
-- [ ] A voz do Windows está instalada **na máquina onde a Yui roda** (hoje, o notebook; [passo 2 do guia](TTS.md#-2-conferir-a-voz-do-windows)) e você ouviu `npm run tts:amostra` (ele gera arquivos WAV; rodando no notebook por SSH, copie-os para o PC para ouvir).
+- [ ] A voz do Windows está instalada **na máquina onde a Yui roda** (hoje, o Neon; [passo 2 do guia](TTS.md#-2-conferir-a-voz-do-windows)) e você ouviu `npm run tts:amostra` (ele gera arquivos WAV).
 - [ ] Reiniciou a Yui ([seção 3](#-3-iniciar-parar-e-reiniciar)) e o log tem `[TTS] Provedor "sapi": disponível` e `[TTS] Pronto: provedores=sapi, ...`.
 - [ ] No servidor de teste, ligou **🎙️ Assistente de Voz (Call)** e **🔊 Resposta por Voz (TTS)** em `/yui-ferramentas` e conferiu com *Listar Status das Tools*.
 

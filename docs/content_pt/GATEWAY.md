@@ -87,7 +87,7 @@ YUI_GATEWAY_HOST=127.0.0.1
 YUI_GATEWAY_PORT=20130
 ```
 
-Sem `YUI_GATEWAY_KEYS` (ou sem nenhum provedor configurado) o servidor **não sobe** (nunca fica aberto). Em produção (desde 03/11/2026) ele roda no **notebook servidor** da Yui, em `127.0.0.1:20130`. Gere uma chave com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+Sem `YUI_GATEWAY_KEYS` (ou sem nenhum provedor configurado) o servidor **não sobe** (nunca fica aberto). Em produção ele roda no mesmo computador da Yui (desde 02/12/2026, o Neon), em `127.0.0.1:20130`. Gere uma chave com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
 | Rota | Função |
 |------|--------|
@@ -112,7 +112,7 @@ Segurança: escuta só em `127.0.0.1`; chave obrigatória em tudo (comparação 
 
 Na aba **Admin → IA** do app você vê cada provedor e modelo (disponível ou descansando, acertos, falhas e o último erro) e pode **zerar os descansos** depois de resolver um problema de chave ou crédito. Rotas: `GET /v1/admin/gateway` e `POST /v1/admin/gateway/reset` (só o dono).
 
-A mesma aba também **configura** os provedores: colar chaves, ligar/desligar, testar e cadastrar provedores próprios, como o **OmniRoute** (modelo pronto: `http://127.0.0.1:20128/v1`, modelo `free-stack`; no notebook servidor da Yui o OmniRoute roda justamente nessa porta, como um gateway de IA externo, separado do Yui Gateway). As chaves ficam em `secrets/ai-providers.json` e valem na hora. Para o OmniRoute (ou qualquer roteador próprio) há duas opções importantes: **"Colocar logo após o LM Studio"** (vai para o começo da fila do Gateway) e **"Sem conversas pessoais"** (ligado por padrão no modelo do OmniRoute, porque ele repassa para serviços de terceiros e suas conversas privadas só devem ir a provedores com conta sua). Dica: se o combo `free-stack` estiver instável, use `auto/best-fast` e `auto/best-chat`, que costumam responder em segundos. Detalhes e proteções em [Yui API](YUI_API.md#provedores-de-ia-chaves-e-provedores-próprios).
+A mesma aba também **configura** os provedores: colar chaves, ligar/desligar, testar e cadastrar provedores próprios, como o **OmniRoute** (modelo pronto: `http://127.0.0.1:20128/v1`, modelo `free-stack`; no computador da Yui o OmniRoute roda justamente nessa porta, como um gateway de IA externo, separado do Yui Gateway). As chaves ficam em `secrets/ai-providers.json` e valem na hora. Para o OmniRoute (ou qualquer roteador próprio) há duas opções importantes: **"Colocar logo após o LM Studio"** (vai para o começo da fila do Gateway) e **"Sem conversas pessoais"** (ligado por padrão no modelo do OmniRoute, porque ele repassa para serviços de terceiros e suas conversas privadas só devem ir a provedores com conta sua). Dica: se o combo `free-stack` estiver instável, use `auto/best-fast` e `auto/best-chat`, que costumam responder em segundos. Detalhes e proteções em [Yui API](YUI_API.md#provedores-de-ia-chaves-e-provedores-próprios).
 
 ## 🎛️ Perfis de IA (etapa 9)
 

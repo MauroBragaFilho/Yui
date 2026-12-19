@@ -878,7 +878,7 @@ const evento = {
                     const drawEmbed = new EmbedBuilder()
                         .setColor(0x7C3AED)
                         .setTitle('🎨 Imagem Gerada')
-                        .setDescription('⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens e **não tenho visão computacional** para ver arquivos.')
+                        .setDescription('⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens que já existem.')
                         .addFields(
                             { name: '🤖 Modelo', value: `\`${imageData.modelName || 'Desconhecido'}\``, inline: false },
                             { name: '🌱 Seed', value: `\`${imageData.actualSeed}\``, inline: true },

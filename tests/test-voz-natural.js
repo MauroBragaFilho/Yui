@@ -417,6 +417,17 @@ await test('texto, público ou portão diferente na hora de falar: a adiantada n
   assert.equal(tts.speakVoiceReply(pedido({ text: 'Mudei de ideia: hoje chove.' })).ok, true);
   await s.jobs[0].synth(0, new AbortController().signal);
   assert.equal(s.sinteses[1].texto, 'Mudei de ideia: hoje chove.');
+  // Mesmo número de frases, uma palavra trocada: também não serve.
+  n += 1;
+  const s3 = await servico();
+  tts.adiantarFala(pedido());
+  await flush();
+  const trocada = FRASE_2.replace('chover', 'nevar');
+  assert.equal(tts.speakVoiceReply(pedido({ text: `${FRASE_1} ${trocada}` })).ok, true);
+  assert.equal(s3.jobs[0].texto, `${FRASE_1} ${trocada}`);
+  await s3.jobs[0].synth(0, new AbortController().signal);
+  await s3.jobs[0].synth(1, new AbortController().signal);
+  assert.deepEqual(s3.sinteses.map((x) => x.texto), [FRASE_1, FRASE_1, trocada], 'gera tudo de novo, do texto entregue');
   n += 1;
   let naCall = true;
   const s2 = await servico({ depsExtra: { isUserInSameVoice: () => naCall } });

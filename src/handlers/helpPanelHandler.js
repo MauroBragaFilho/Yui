@@ -282,7 +282,7 @@ const COMMAND_DETAILS = {
         name: '/converter_moeda',
         category: '💱 Utilidades',
         permission: '👥 Todos os Usuários',
-        description: 'Realiza conversões monetárias entre moedas reais (USD, EUR, BRL) e criptomoedas (BTC, ETH) com cotação em tempo real.',
+        description: 'Realiza conversões monetárias entre moedas reais (USD, EUR, BRL) e criptomoedas (BTC, ETH) com a cotação do dia.',
         syntax: '/converter_moeda valor:<quantia> de:<moeda_origem> para:<moeda_destino>',
         options: [
             { name: 'valor', desc: 'Quantidade a converter.', required: true },
@@ -406,7 +406,7 @@ function buildHelpHomePayload() {
     const embed = new EmbedBuilder()
         .setColor(0x7C3AED)
         .setTitle('✨ Central de Ajuda — Yui AI')
-        .setDescription('Bem-vindo(a) ao hub de ajuda oficial da **Yui**!\n\nEu sou uma Agente Autônoma multifuncional para o Discord, equipada com inteligência artificial generativa, assistente de voz em chamadas, download de multimídia, busca de jogos torrent, cotações em tempo real e moderação de segurança.\n\n📖 **[Guia Completo de Comandos](https://github.com/MauroBragaFilho/Yui/blob/main/docs/content_pt/COMMANDS.md)**')
+        .setDescription('Bem-vindo(a) ao hub de ajuda oficial da **Yui**!\n\nEu sou uma Agente Autônoma multifuncional para o Discord, equipada com inteligência artificial generativa, assistente de voz em chamadas, download de multimídia, busca de jogos torrent, cotação do dia e moderação de segurança.\n\n📖 **[Guia Completo de Comandos](https://github.com/MauroBragaFilho/Yui/blob/main/docs/content_pt/COMMANDS.md)**')
         .addFields(
             { name: '🤖 Comandos & Inspeção', value: 'Explore a lista completa de comandos e selecione qualquer um no menu para ver sua sintaxe e exemplos.', inline: true },
             { name: '⚙️ Configuração do Servidor', value: 'Administradores podem usar `/yui-servidor` ou `/yui-ferramentas` para ajustar os recursos.', inline: true },
@@ -449,7 +449,7 @@ function buildHelpCommandListPayload() {
             },
             {
                 name: '🎮 Games, Loja & Utilidades',
-                value: '• `/buscar_jogo` — Procura torrents/magnets de jogos de PC.\n• `/steam_jogo` — Preços, promoções e detalhes na loja oficial da Steam.\n• `/converter_moeda` — Cotação de moedas e criptomoedas em tempo real.\n• `/chat_resumo` — Resumo inteligente das últimas mensagens do canal.'
+                value: '• `/buscar_jogo` — Procura torrents/magnets de jogos de PC.\n• `/steam_jogo` — Preços, promoções e detalhes na loja oficial da Steam.\n• `/converter_moeda` — Cotação do dia de moedas e criptomoedas.\n• `/chat_resumo` — Resumo inteligente das últimas mensagens do canal.'
             },
             {
                 name: '👑 Painel do Criador',

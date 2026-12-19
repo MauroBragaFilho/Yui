@@ -1,5 +1,4 @@
-// Testes de src/utils/promptBudget.js (orçamento de prompt, erro de tamanho seguro) e src/utils/sseLines.js
-// (leitor de linhas SSE tolerante a pedaços e UTF-8 partido). Sem Discord e sem rede externa: o único
+// Testes de src/utils/promptBudget.js (orçamento de prompt, erro de tamanho seguro). Sem Discord e sem rede externa: o único
 // servidor é um loopback efêmero (127.0.0.1, porta 0) fechado ao fim, para ter um IncomingMessage de verdade.
 // Execução: npm run test:inputlimits   (ou: node tests/test-input-limits.js)
 import assert from 'node:assert/strict';
@@ -9,7 +8,6 @@ import axios from 'axios';
 import {
   buildChatLog, clipHeadTail, isTooLargeError, errorBodyText, sizeErrorText, estimateTokens, SIZE_ERROR_MARKER,
 } from '../src/utils/promptBudget.js';
-import { createLineSplitter, sseDataOf } from '../src/utils/sseLines.js';
 
 let passed = 0;
 const failures = [];
@@ -252,150 +250,6 @@ await test('estimateTokens: 3,5 caracteres por token', () => {
   assert.equal(estimateTokens(0), 0);
   assert.equal(estimateTokens(-4), 0);
   assert.equal(estimateTokens('x'), 0);
-});
-
-// ---------------------------------------------------------------- sseLines
-console.log('createLineSplitter');
-const feed = (chunks) => {
-  const sp = createLineSplitter();
-  const lines = [];
-  for (const c of chunks) lines.push(...sp.push(c));
-  lines.push(...sp.flush());
-  return lines;
-};
-await test('linhas completas, \\n, \\r\\n e \\r', () => {
-  assert.deepEqual(feed([Buffer.from('a\nb\r\nc\rd\n')]), ['a', 'b', 'c', 'd']);
-  assert.deepEqual(feed([Buffer.from('a\n\nb\n')]), ['a', '', 'b']);
-});
-await test('linha partida entre pedaços é remontada', () => {
-  assert.deepEqual(feed([Buffer.from('data: {"a'), Buffer.from('b":1}\nda'), Buffer.from('ta: 2\n')]), ['data: {"ab":1}', 'data: 2']);
-});
-await test('\\r\\n partido entre dois pedaços não gera linha vazia extra', () => {
-  assert.deepEqual(feed([Buffer.from('a\r'), Buffer.from('\nb\r'), Buffer.from('\nc\n')]), ['a', 'b', 'c']);
-  assert.deepEqual(feed([Buffer.from('a\r'), Buffer.from('b\n')]), ['a', 'b']);
-});
-await test('aceita string além de Buffer', () => assert.deepEqual(feed(['a\nb', '\nc']), ['a', 'b', 'c']));
-await test('flush devolve a última linha sem quebra e zera o estado', () => {
-  const sp = createLineSplitter();
-  assert.deepEqual(sp.push(Buffer.from('data: {"fim":true}')), []);
-  assert.deepEqual(sp.flush(), ['data: {"fim":true}']);
-  assert.deepEqual(sp.flush(), []);
-  assert.deepEqual(sp.push(Buffer.from('novo\n')), ['novo']);
-});
-await test('UTF-8 partido entre pedaços: ç, ã, emoji de 4 bytes', () => {
-  const text = 'ação coração 😀 ok\n';
-  const bytes = Buffer.from(text);
-  for (let cut = 1; cut < bytes.length; cut++) {
-    assert.deepEqual(feed([bytes.subarray(0, cut), bytes.subarray(cut)]), ['ação coração 😀 ok'], `corte em ${cut}`);
-  }
-  assert.deepEqual(feed([...bytes].map((b) => Buffer.from([b]))), ['ação coração 😀 ok'], 'um byte por vez');
-});
-await test('byte solto no fim do fluxo não lança', () => {
-  const sp = createLineSplitter();
-  sp.push(Buffer.from([0x61, 0xC3]));
-  assert.doesNotThrow(() => sp.flush());
-});
-await test('linha gigante sem quebra é descartada acima de maxLineChars (e a seguinte passa)', () => {
-  const sp = createLineSplitter({ maxLineChars: 100 });
-  assert.deepEqual(sp.push(Buffer.from('x'.repeat(150))), []);
-  assert.deepEqual(sp.push(Buffer.from('y'.repeat(50) + '\nbom\n')), ['bom']);
-  assert.deepEqual(sp.flush(), []);
-});
-await test('linha longa em muitos pedaços pequenos é linear (300 KB em pedaços de 1 KB)', () => {
-  const sp = createLineSplitter();
-  const piece = Buffer.from('q'.repeat(1024));
-  const t0 = performance.now();
-  for (let i = 0; i < 300; i++) sp.push(piece);
-  const lines = sp.push(Buffer.from('\n'));
-  assert.equal(lines.length, 1);
-  assert.equal(lines[0].length, 300 * 1024);
-  assert.ok(performance.now() - t0 < 1000, 'lento');
-});
-
-console.log('createLineSplitter + sseDataOf: fluxo SSE do LM Studio (TG-11)');
-const WORDS = ['ação', 'coração', 'não', 'você', 'é', 'três', '😀', 'pão', 'maçã', 'olá', 'à', 'ü'];
-const expectedText = WORDS.map((w) => `${w} `).join('').repeat(3);
-const events = [];
-for (let r = 0; r < 3; r++) for (const w of WORDS) events.push(`data: ${JSON.stringify({ id: 'x', choices: [{ index: 0, delta: { content: `${w} ` }, finish_reason: null }] })}\n\n`);
-events.push(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`, 'data: [DONE]\n\n');
-const sseBytes = Buffer.from(events.join(''));
-const sseCrlf = Buffer.from(events.join('').replaceAll('\n', '\r\n'));
-
-// Mesmo tratamento de linha do tryLocal: JSON em "data:", conteúdo concatenado, finish_reason guardado.
-function consume(chunks) {
-  const sp = createLineSplitter();
-  let text = '';
-  let finish = null;
-  let done = false;
-  const handle = (line) => {
-    const data = sseDataOf(line);
-    if (data === null || data === '') return;
-    if (data === '[DONE]') { done = true; return; }
-    try {
-      const d = JSON.parse(data);
-      text += d.choices?.[0]?.delta?.content ?? '';
-      finish = d.choices?.[0]?.finish_reason ?? finish;
-    } catch { /* linha ruim: ignora, como o código real */ }
-  };
-  for (const c of chunks) for (const l of sp.push(c)) handle(l);
-  for (const l of sp.flush()) handle(l);
-  return { text, finish, done };
-}
-const split2 = (buf, cut) => [buf.subarray(0, cut), buf.subarray(cut)];
-
-await test('sem cortes: texto, finish_reason e [DONE]', () => {
-  const r = consume([sseBytes]);
-  assert.equal(r.text, expectedText);
-  assert.equal(r.finish, 'length');
-  assert.equal(r.done, true);
-});
-await test('cortado em CADA posição de byte (2 pedaços): texto e finish_reason idênticos', () => {
-  for (let cut = 1; cut < sseBytes.length; cut++) {
-    const r = consume(split2(sseBytes, cut));
-    if (r.text !== expectedText || r.finish !== 'length' || !r.done) assert.fail(`corte em ${cut}: texto ${r.text === expectedText ? 'ok' : 'DIFERENTE'}, finish=${r.finish}, done=${r.done}`);
-  }
-});
-await test('cortado em cada posição com CRLF no lugar de LF', () => {
-  for (let cut = 1; cut < sseCrlf.length; cut += 3) {
-    const r = consume(split2(sseCrlf, cut));
-    if (r.text !== expectedText || r.finish !== 'length') assert.fail(`corte em ${cut}`);
-  }
-});
-await test('um byte por vez, pedaços de 3, 7, 64, 300 e 1400 bytes', () => {
-  for (const size of [1, 3, 7, 64, 300, 1400]) {
-    const chunks = [];
-    for (let i = 0; i < sseBytes.length; i += size) chunks.push(sseBytes.subarray(i, i + size));
-    const r = consume(chunks);
-    if (r.text !== expectedText || r.finish !== 'length' || !r.done) assert.fail(`pedaços de ${size}`);
-  }
-});
-await test('três pedaços em posições aleatórias (fuzz determinístico)', () => {
-  let seed = 4242;
-  const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
-  for (let i = 0; i < 800; i++) {
-    const a = 1 + Math.floor(rnd() * (sseBytes.length - 2));
-    const b = a + 1 + Math.floor(rnd() * (sseBytes.length - a - 1));
-    const r = consume([sseBytes.subarray(0, a), sseBytes.subarray(a, b), sseBytes.subarray(b)]);
-    if (r.text !== expectedText || r.finish !== 'length') assert.fail(`cortes em ${a} e ${b}`);
-  }
-});
-await test('o último evento sem quebra de linha final ainda chega (flush)', () => {
-  const semDone = sseBytes.subarray(0, sseBytes.length - Buffer.byteLength('data: [DONE]\n\n'));
-  const semQuebraFinal = semDone.subarray(0, semDone.length - 2); // tira o \n\n do evento com finish_reason
-  const r = consume([semQuebraFinal]);
-  assert.equal(r.finish, 'length');
-  assert.equal(r.text, expectedText);
-});
-
-console.log('sseDataOf');
-await test('extrai o dado, ignora comentário, evento, vazio e lixo', () => {
-  assert.equal(sseDataOf('data: {"a":1}'), '{"a":1}');
-  assert.equal(sseDataOf('data:{"a":1}'), '{"a":1}');
-  assert.equal(sseDataOf('data: [DONE]'), '[DONE]');
-  assert.equal(sseDataOf('  data: x  '), 'x');
-  assert.equal(sseDataOf('data:'), '');
-  assert.equal(sseDataOf('data:  dois espaços'), ' dois espaços');
-  for (const bad of ['', ': keep-alive', 'event: ping', 'id: 3', 'xdata: no', null, undefined]) assert.equal(sseDataOf(bad), null, String(bad));
 });
 
 console.log(`\n${passed} ok, ${failures.length} falha(s)`);

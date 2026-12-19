@@ -190,12 +190,12 @@ Identifica um anime através de um print/imagem.
 
 ### `/converter_moeda`
 
-Converte moedas fiduciárias e criptomoedas em tempo real.
+Converte moedas comuns e criptomoedas pela cotação do dia.
 
 - **Valor:** Montante numérico a ser convertido.
 - **De:** Código de origem (Ex: USD, EUR, BTC).
 - **Para:** Código de destino (Ex: BRL).
-- **Advanced:** Utiliza uma API de câmbio em tempo real integrada com cache físico diário (JSON) no bot e fallback inteligente para moedas menos comuns. Totalmente integrada à IA via chat.
+- **Advanced:** Busca a cotação uma vez por dia e guarda (cache em JSON), com uma fonte reserva para moedas menos comuns. Não serve para acompanhar o preço minuto a minuto. Também funciona por conversa.
 
 ---
 

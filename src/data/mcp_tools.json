@@ -35,9 +35,9 @@
     "type": "function",
     "function": {
       "name": "download_audio",
-      "description": "Executa o download de arquivos de áudio (.mp3) a partir de links externos de plataformas como YouTube, Instagram Reels ou TikTok. CRÍTICO: Esta ferramenta só deve ser chamada se o usuário fornecer um link URL explícito e solicitar áudio, mp3, som ou música. Nunca invente ou gere URLs. Se o pedido não contiver um link válido, recuse ou peça o link. Se houver ambiguidade no pedido (sem especificar se quer áudio ou vídeo), pergunte ao usuário antes de chamar a ferramenta. Baixa UM único áudio por pedido: se o link trouxer uma playlist junto de um vídeo, baixa só esse vídeo; se for só uma playlist, baixa apenas o 1º item. Não prometa baixar a playlist inteira.",
+      "description": "Executa o download de arquivos de áudio (.mp3) a partir de links externos de plataformas como YouTube, Spotify (só link de faixa), Instagram Reels ou TikTok. CRÍTICO: Esta ferramenta só deve ser chamada se o usuário fornecer um link URL explícito e solicitar áudio, mp3, som ou música. Nunca invente ou gere URLs. Se o pedido não contiver um link válido, recuse ou peça o link. Se houver ambiguidade no pedido (sem especificar se quer áudio ou vídeo), pergunte ao usuário antes de chamar a ferramenta. Baixa UM único áudio por pedido: se o link trouxer uma playlist junto de um vídeo, baixa só esse vídeo; se for só uma playlist, baixa apenas o 1º item. Não prometa baixar a playlist inteira.",
       "textual_triggers": "Gatilhos: \"baixe essa musica\", \"download do audio\", \"quero o mp3\", \"link do audio\", \"baixa o áudio desse reel\".",
-      "textual_args": "{ \"url\": \"URL do video (YouTube/Instagram/TikTok)\" }",
+      "textual_args": "{ \"url\": \"URL do video ou da faixa (YouTube/Spotify/Instagram/TikTok)\" }",
       "parameters": {
         "type": "object",
         "properties": {
@@ -213,7 +213,7 @@
     "type": "function",
     "function": {
       "name": "generate_image",
-      "description": "Gera ilustrações, imagens ou artes digitais a partir de uma descrição textual (prompt). USE ESTA FERRAMENTA sempre que o usuário pedir para gerar, criar, desenhar ou fazer uma imagem. Se o pedido for vago (ex: 'faz uma imagem do server', 'cria uma arte'), invente um prompt criativo e detalhado baseado no contexto da conversa e gere a imagem. Você NÃO tem visão computacional: se o usuário pedir para EDITAR ou ALTERAR uma imagem existente que ele enviou, NÃO use esta ferramenta — responda em texto que só pode gerar artes novas do zero. Sempre inclua um negative_prompt para bloquear conteúdo NSFW.",
+      "description": "Gera ilustrações, imagens ou artes digitais a partir de uma descrição textual (prompt). USE ESTA FERRAMENTA sempre que o usuário pedir para gerar, criar, desenhar ou fazer uma imagem. Se o pedido for vago (ex: 'faz uma imagem do server', 'cria uma arte'), invente um prompt criativo e detalhado baseado no contexto da conversa e gere a imagem. Você NÃO edita imagens: se o usuário pedir para EDITAR ou ALTERAR uma imagem existente que ele enviou, NÃO use esta ferramenta — responda em texto que só pode gerar artes novas do zero. Sempre inclua um negative_prompt para bloquear conteúdo NSFW.",
       "textual_triggers": "Gatilhos: \"gera uma imagem de X\", \"desenhe Y\", \"crie uma foto de Z\", \"me mostre como seria\".",
       "textual_args": "{ \"prompt\": \"descrição detalhada da imagem\", \"negative_prompt\": \"nsfw, nude, explicit, gore, violence, blood, adult content, 18+, pornographic, sexual, disturbing\" }",
       "parameters": {
@@ -272,13 +272,13 @@
   {
     "meta": {
       "label": "💱 Conversor de Moedas",
-      "description": "Converte valores monetários usando cotações em tempo real.",
+      "description": "Converte valores monetários usando a cotação do dia.",
       "disableable": true
     },
     "type": "function",
     "function": {
       "name": "convert_currency",
-      "description": "Realiza a conversão de valores monetários entre diferentes moedas (como Dólar, Euro, Real, Bitcoin) usando cotações financeiras em tempo real. CRÍTICO: Sempre use esta ferramenta para perguntas sobre cotação de moedas ou conversões de valores. NUNCA use 'search_web' para obter cotações de moedas. Se a moeda de destino ('to') não for especificada, assuma por padrão 'BRL' (Real brasileiro).",
+      "description": "Realiza a conversão de valores monetários entre diferentes moedas (como Dólar, Euro, Real, Bitcoin) usando a cotação do dia (buscada uma vez por dia; criptomoeda pode ter mudado desde então, e o resultado traz a data). CRÍTICO: Sempre use esta ferramenta para perguntas sobre cotação de moedas ou conversões de valores. NUNCA use 'search_web' para obter cotações de moedas. Se a moeda de destino ('to') não for especificada, assuma por padrão 'BRL' (Real brasileiro).",
       "textual_triggers": "Gatilhos: \"quanto é X dolares em reais\", \"converte 50 euros para real\", \"qual o preço do bitcoin\", \"valor do dolar\"",
       "textual_args": "{ \"amount\": 1, \"from\": \"BTC\", \"to\": \"BRL\" }",
       "parameters": {
@@ -479,7 +479,7 @@
     "type": "function",
     "function": {
       "name": "check_pc_compatibility",
-      "description": "Verifica se o PC do usuário consegue rodar um determinado jogo comparando as specs do jogador com os requisitos mínimos e recomendados do título. O usuário pode informar as specs na hora (cpu, gpu, ram) ou podem estar salvas em user_pc_specs.json. Se o usuário NÃO tiver specs salvas e NÃO fornecer na mensagem, PERGUNTE as specs dele antes de chamar a ferramenta. NUNCA invente specs. Use também para informar os requisitos mínimos e recomendados do jogo (ex: 'requisitos de Y', 'meu pc roda Z?').",
+      "description": "Verifica se o PC do usuário consegue rodar um determinado jogo comparando as specs do jogador com os requisitos mínimos e recomendados do título. O usuário informa as specs na hora (cpu, gpu, ram). Se ele NÃO informou nesta conversa, PERGUNTE as specs dele antes de chamar a ferramenta. As specs valem só para a pergunta: NÃO prometa guardar a configuração do PC. NUNCA invente specs. Use também para informar os requisitos mínimos e recomendados do jogo (ex: 'requisitos de Y', 'meu pc roda Z?').",
       "textual_triggers": "Gatilhos: \"meu pc roda X?\", \"consegue rodar Y?\", \"requisitos de Z\", \"vou tankar o jogo W?\", \"specs pra jogar K\". Diferenciar de 'check_game_info' (que dá nota/tempo, sem foco em rodar) e 'check_steam' (que dá preço).",
       "textual_args": "{ \"game\": \"Nome do jogo\", \"cpu\": \"opcional\", \"gpu\": \"opcional\", \"ram\": \"opcional\" }",
       "parameters": {
