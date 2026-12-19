@@ -207,6 +207,7 @@ class GuildSpeaker {
     this.waiters = new Set(); // esperas canceláveis (síntese, DAVE)
 
     this.windows = []; // janelas em que a Yui falou: { start, end | null }
+    this.ultima = null; // última fala AUDÍVEL já encerrada: { userId, inicio, fim, motivo, texto } (conversa seguida; só em RAM)
 
     this.speakingUsers = new Map(alreadySpeaking ?? []); // userId -> quando começou a falar
     this.bargeSegs = []; // trechos de fala do dono do pedido DURANTE a fala da Yui
@@ -820,7 +821,11 @@ class GuildSpeaker {
     if (this.current === run) this.current = null;
     run.entry.abort.abort();
     run.entry.slots.length = 0; // solta o PCM que sobrou
-    if (run.audioStartedAt !== null) this.closeWindow();
+    if (run.audioStartedAt !== null) {
+      this.closeWindow();
+      const texto = run.entry.job.texto;
+      this.ultima = { userId: run.entry.userId, inicio: run.audioStartedAt, fim: this.ctx.now(), motivo: reason, texto: typeof texto === 'string' ? texto : '' };
+    }
     this.resetBarge();
     return [
       run.entry,
@@ -903,6 +908,7 @@ class GuildSpeaker {
     }
     this.unbindConnection();
     this.windows = [];
+    this.ultima = null;
     this.speakingUsers.clear();
     this.bargeSegs = [];
     this.ctx.speakers.delete(this.guildId);
@@ -934,6 +940,7 @@ class GuildSpeaker {
     const limit = start - LIMITS.echoHistoryMs - ctx.cfg.echoGuardMs;
     this.windows = this.windows.filter((w) => w.end === null || w.end >= limit).slice(-19);
     this.windows.push({ start, end: null });
+    this.ultima = null; // começou outra fala: a conversa passa a contar a partir do fim desta
   }
 
   closeWindow() {
@@ -1080,6 +1087,7 @@ function buildEntry(job) {
  *  - `isStageChannel(guildId, connection)`: true pula a espera do código DAVE em palco;
  *  - `job.canSpeak(index)`: gate síncrono conferido antes de CADA frase (false encerra a
  *    resposta com a razão 'not-allowed');
+ *  - `job.texto`: o texto que vai ser falado, guardado só em RAM até a fala seguinte (reconhecer o eco dela: ver `ultimaFala`);
  *  - `manager.disposeAll(reason)`: descarta todos os servidores (encerramento do bot);
  *  - `options.voice`: o módulo `@discordjs/voice` (namespace ESM) de onde saem as peças que não forem injetadas.
  *
@@ -1092,6 +1100,8 @@ function buildEntry(job) {
  *   isSpeaking(guildId: string): boolean,
  *   overlapsSpeech(guildId: string, startMs: number, endMs: number): boolean,
  *   noteHumanSpeaking(guildId: string, userId: string, speaking: boolean): void,
+ *   ultimaFala(guildId: string): { userId: string, inicio: number, fim: number, motivo: string, texto: string } | null,
+ *   esquecerUltimaFala(guildId: string): boolean,
  *   warmup(): Promise<boolean>,
  *   getStatus(): object,
  * }}
@@ -1237,6 +1247,19 @@ export function createSpeakerManager(options = {}) {
       } catch {
         return false;
       }
+    },
+
+    /** A última fala audível que já acabou (null se não houve, se outra começou ou se a conversa foi encerrada). Cópia: o texto fica só em RAM. */
+    ultimaFala(guildId) {
+      const ultima = ctx.speakers.get(idOf(guildId))?.ultima;
+      return ultima ? { ...ultima } : null;
+    },
+
+    esquecerUltimaFala(guildId) {
+      const speaker = ctx.speakers.get(idOf(guildId));
+      if (!speaker?.ultima) return false;
+      speaker.ultima = null;
+      return true;
     },
 
     noteHumanSpeaking(guildId, userId, speaking) {

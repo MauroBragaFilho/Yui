@@ -1002,7 +1002,7 @@ await test('fontes: llmHandler não importa voiceHandler de volta pelo serviço 
     assert.ok(!/from '[^']*llmHandler/.test(code), `${f}.js importa o llmHandler`);
     assert.ok(!/from '[^']*voiceHandler/.test(code), `${f}.js importa o voiceHandler`);
   }
-  assert.ok(/import \{ interruptSpeech, speakVoiceReply \} from '\.\.\/services\/tts\/index\.js';/.test(src));
+  assert.ok(/import \{ adiantarFala, interruptSpeech, speakVoiceReply \} from '\.\.\/services\/tts\/index\.js';/.test(src));
 });
 await test('fontes: sem console.* com texto de voz nas linhas novas (o raciocínio da ferramenta em voz vai por logger, só com tamanho)', () => {
   const i = src.indexOf('if (isVoice) {\n                        // Voz: o raciocínio');

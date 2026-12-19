@@ -506,6 +506,8 @@ A fala da Yui na call passou em todos os testes automáticos, mas **nunca foi te
 - [ ] Falar por cima dela (quem fez o pedido): ela para. Repita o pedido depois.
 - [ ] *"Yui, para"* dito **sem** ela estar falando: a IA não é chamada e o log mostra `Pedido de parada por voz`. (Dito por outra pessoa em cima da voz da Yui ele não é entendido: é a limitação aceita do [guia](TTS.md#-4-como-usar-na-call).)
 - [ ] Eco, com **fone** e com **alto-falante**: ela não responde a si mesma nem se corta sozinha. Se se cortar, use `YUI_TTS_BARGE_IN=false`.
+- [ ] Com `YUI_VOZ_SEGUIDA=ativo`, sozinho na call: depois da resposta, *"E a da Nova Zelândia?"* sem dizer "Yui" é atendido (log `sem o nome: seguida`); passados 10 s, ou com outra pessoa na call, não é.
+- [ ] Com `YUI_VOZ_INTERRUPCAO=ativo`: falar por cima dela com outro pedido a cala e o pedido é atendido (log `sem o nome: interrupcao`); *"para"* só a cala. Com **alto-falante**, ela não responde ao próprio eco (log `ignorada (interrupcao, eco`).
 - [ ] Duas ou mais pessoas na call: só quem pediu a interrompe falando por cima; um bot de música na call é ignorado.
 - [ ] Pedido de quem **não está na call** ou está banido: ela não fala (log `motivo=user-not-in-call` ou `banned`).
 - [ ] Desligar **🔊 Resposta por Voz (TTS)** no meio de uma resposta de várias frases: a fala é cortada na hora (não termina nem a frase atual) e a fila de fala do servidor é descartada; o texto no chat continua.

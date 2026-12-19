@@ -101,6 +101,20 @@ await test('tudo certo => ok', () => {
   assert.deepStrictEqual(policy.decideSpeak(makeReq(c.clock), makeDeps(), c.state), { ok: true, reason: 'ok' });
 });
 
+await test('soltarIntervalo (conversa seguida): libera só os 6 s entre falas daquela pessoa; as contas por minuto e o orçamento continuam', () => {
+  const c = ctx({ userGapSeconds: 6, userPerMin: 3, guildPerMin: 50, globalPerMin: 50 });
+  assert.strictEqual(c.limiter.soltarIntervalo('g1', 'u1'), false, 'quem nunca falou não tem o que soltar');
+  for (let i = 0; i < 3; i += 1) {
+    assert.deepStrictEqual(c.limiter.check('g1', 'u1'), { ok: true, reason: 'ok' }, `fala ${i + 1}`);
+    c.limiter.recordSpeech('g1', 'u1', 3);
+    c.limiter.recordSpeech('g1', 'u2', 3);
+    if (i < 2) assert.strictEqual(c.limiter.check('g1', 'u1').reason, 'rate-user-gap', 'a fala nova volta a marcar o intervalo');
+    assert.strictEqual(c.limiter.soltarIntervalo('g1', 'u1'), true);
+  }
+  assert.strictEqual(c.limiter.check('g1', 'u1').reason, 'rate-user', 'o teto por minuto não é solto');
+  assert.strictEqual(c.limiter.check('g1', 'u2').reason, 'rate-user-gap', 'o de outra pessoa continua');
+});
+
 const reasonCases = [
   ['tts-off (YUI_TTS_ENABLED=false)', { cfg: { enabled: false } }, null, 'tts-off'],
   ['tts-off (sem Opus)', {}, { isOpusAvailable: () => false }, 'tts-off'],

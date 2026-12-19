@@ -215,6 +215,7 @@ npm run test:longreply    # respostas longas: divisor de mensagens, anexo, corte
 npm run test:context      # contexto por horas: retenção, escopo, bancos separados, apagar-tudo (leva ~45 s)
 npm run test:voicerobust  # voz e rádio: ouvintes que não derrubam o bot, Opus, disjuntor, yt-dlp automático
 npm run test:vozreentrar  # voz: voltar sozinha para a call depois de uma queda de rede (YUI_VOZ_REENTRAR)
+npm run test:voznatural   # voz: conversa seguida sem repetir "Yui", interrupção aproveitada, 1ª frase adiantada, silêncio ajustável
 npm run test:youtubeengine # motor do YouTube: gasto de cota, falhas isoladas, pausa por cota diária, duração da live
 npm run test:youtubelive   # avisos de live que editam a mensagem (auto/novo/editar), duração, migração da coluna
 npm run test:interactionstats   # contador de respostas da IA por hora (gráfico de 24 h) e problemas da auditoria
@@ -356,15 +357,16 @@ node tests/test-weekly-combined-embed.js   # composição de todas as páginas
 | `test:context` | 66 | Retenção por idade da fala, usuários isolados, limites, desligado por padrão, escopo dono, reinício e arquivo corrompido, `apagar-tudo`, fila real do `llmHandler` |
 | `test:voicerobust` | 68 | Ouvinte de `speaking.start` que nunca propaga exceção, backoff e desligar após falhas, `error` em streams/conexão/player, Opus, disjuntor do rádio, atualização do yt-dlp |
 | `test:vozreentrar` | 23 | Volta para a call só em queda de rede (4014 só logo depois de queda do gateway; nunca com canal sumido, sem permissão ou sem gente), até 3 tentativas com esperas crescentes, uma sequência por servidor, saída manual e inatividade cancelam |
+| `test:voznatural` | 32 | `YUI_VOZ_SEGUIDA`, `YUI_VOZ_INTERRUPCAO`, `YUI_VOZ_ADIANTAR` e `YUI_VOZ_SILENCIO_MS`, desligadas por padrão (igual a antes): a janela só para quem ela respondeu e só a sós, eco da voz dela reconhecido pelo texto, reação e ruído fora, "para" encerra, com mais gente só com o nome; a 1ª frase adiantada nunca toca antes da entrega, é descartada se algo mudou e cancelada com a fala |
 | `test:youtubeengine` | 19 | Detalhes só do que precisa e em lote, falha de um item não perde os outros, pausa com `quotaExceeded` |
 | `test:youtubelive` | 18 | Modo de live por inscrição: decisão de editar ou mandar nova, janela do automático, duração, migração da coluna `live_mode`, publicador com Discord de mentira (edição, falha de edição, vários servidores) |
 | `test:interactionstats` | 11 | Contador de respostas da IA por hora (24 janelas, hora atual, saída da janela, valor estranho) e contagem dos problemas das últimas 24 h na auditoria |
 | `test:tts-text` | 437 | Markdown, emoji, menções, números por extenso, léxico, divisão em frases, entradas patológicas |
 | `test:tts-audio` | 66 | WAV/PCM 48 kHz, provedor falso, SAPI com processo falso, contrato com o `@discordjs/voice` real (a voz real do Windows só é testada se houver uma voz pt-BR) |
-| `test:tts-engine` | 151 | Política (quem pode falar, limites, conteúdo proibido, eco) e motor de provedores |
+| `test:tts-engine` | 152 | Política (quem pode falar, limites, conteúdo proibido, eco) e motor de provedores |
 | `test:tts-edge` | 12 | Voz neural da nuvem: escape do SSML, prosódia validada, limites e teto diário, falhas sem vazar texto, abort, e a nuvem só com a chave ligada e texto não sensível |
 | `test:tts-azure` | 9 | Azure Speech: validação de região/voz/estilo, SSML escapado, chave só no cabeçalho e nunca em erro, erros por código, teto mensal, abort e lista de vozes |
-| `test:tts-output` | 86 | Fila por servidor, interrupção (barge-in), anti-eco, DAVE, `AudioPlayer` real, `algumaFalaEmCurso` (a recarga da voz espera a fala terminar) |
+| `test:tts-output` | 87 | Fila por servidor, interrupção (barge-in), anti-eco, DAVE, `AudioPlayer` real, `algumaFalaEmCurso` (a recarga da voz espera a fala terminar) |
 | `test:tts-pipeline` | 107 | Texto da IA até o player com provedor falso, sem vazar texto nos logs |
 | `test:tts-integration` | 61 | `voice_tts` desligado por padrão e invisível à IA, `initTts` no caminho real de boot, comandos de voz ("Yui, para", "repita depois de mim", sair da call), limite de pedidos, mensagem de entrada, dependências do TTS que falham fechado, anti-eco e barge-in na captura, linha do `/yui-status`, rádio que nunca fala |
 | `test:tts-ia` | 66 | `voice_tts` no painel e na lista de ferramentas, guarda de servidor do painel, persona de voz (ordem no prompt, texto de reserva, caminho restrito), fila real com IA e TTS falsos, ferramenta barrada em 8 formatos de resposta, chave do STT fora da URL |
