@@ -1265,7 +1265,7 @@ await test('gancho de fala [TTS-HOOK]: só item de voz, depois da entrega confir
   }
   assert.ok(!/await\s+speakVoiceReply/.test(s), 'sem await: nunca atrasa a resposta');
   assert.match(hook, /try \{[\s\S]*speakVoiceReply[\s\S]*\} catch/);
-  assert.match(s, /import \{ interruptSpeech, speakVoiceReply \} from '\.\.\/services\/tts\/index\.js'/);
+  assert.match(s, /import \{ adiantarFala, interruptSpeech, speakVoiceReply \} from '\.\.\/services\/tts\/index\.js'/);
   // O serviço não pode importar o llmHandler (ciclo): as deps vêm de fora.
   for (const f of fs.readdirSync(file('src/services/tts')).filter((x) => x.endsWith('.js'))) {
     assert.ok(!/handlers\/(llmHandler|voiceHandler|banHandler)/.test(source(`src/services/tts/${f}`)), `${f} não importa handlers`);
