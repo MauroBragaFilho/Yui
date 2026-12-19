@@ -5,12 +5,14 @@ import { PermissionFlagsBits, ChannelType } from 'discord.js';
 import { transcribeAudio } from '../services/sttService.js';
 import {
     disposeGuild,
+    esquecerUltimaFala,
     getTtsStatus,
     interruptSpeech,
     isParrotRequest,
     isStopCommand,
     noteHumanSpeaking,
     overlapsSpeech,
+    ultimaFala,
     wakeWordInFirstWords,
     warmupTts
 } from '../services/tts/index.js';
@@ -25,6 +27,7 @@ import {
     vozUnificadaOn
 } from './audienciaVoz.js';
 import { lerChavesVoz } from '../core/politicaAudiencia.js';
+import { INTERVALO_NA_CONVERSA_MS, SILENCIO_PADRAO_MS, avaliarTrecho, lerChavesConversa, planoDaConversa } from './conversaSeguida.js';
 import { addToQueue } from './llmHandler.js';
 import { checkBan } from './banHandler.js';
 import { logger } from '../utils/logger.js';
@@ -60,7 +63,13 @@ export const VOICE_TRIGGER_REGEX = /\b(yui|yuin|yuis|yuih|yuii|yuie|yuia|yuio|yu
 
 // Silêncio que fecha a captura de uma fala (EndBehaviorType.AfterSilence). O trecho só chega ao handleCapturedAudio DEPOIS
 // disso: o fim real da fala da pessoa é "agora menos este tempo" (o anti-eco precisa do fim real, não do instante da entrega).
-export const CAPTURE_END_SILENCE_MS = 1200;
+// Este é o padrão; YUI_VOZ_SILENCIO_MS ajusta (silencioDaCaptura), e os dois lados leem o mesmo valor.
+export const CAPTURE_END_SILENCE_MS = SILENCIO_PADRAO_MS;
+
+/** O silêncio que fecha a fala, com o ajuste do ambiente. */
+export function silencioDaCaptura(env = process.env) {
+    return lerChavesConversa(env).silencioMs;
+}
 
 // Texto fixo (sem IA) quando alguém tenta usar a Yui de papagaio por voz.
 export const PARROT_REPLY = 'Essa eu passo.';
@@ -233,12 +242,13 @@ export function createVoiceLimiter({
     };
 
     return {
-        tryAccept(guildId, userId, kind = 'ai') {
+        // `intervaloMs`: dentro da conversa seguida o intervalo é menor (a janela só abre depois de uma resposta inteira).
+        tryAccept(guildId, userId, kind = 'ai', { intervaloMs = debounceMs } = {}) {
             const t = now();
             prune(t);
             const key = `${guildId}:${userId}`;
             const last = lastAt.get(key);
-            if (last !== undefined && t - last < debounceMs) return { ok: false, reason: 'debounce', release: noop };
+            if (last !== undefined && t - last < intervaloMs) return { ok: false, reason: 'debounce', release: noop };
             if (kind === 'ai') {
                 let forUser = 0;
                 let forGuild = 0;
@@ -268,14 +278,18 @@ export function createVoiceLimiter({
 }
 
 /** Mensagem de entrada na call. Com a fala ligada no servidor ela explica como a Yui responde e como calá-la. */
-export function buildJoinMessage(channelName, ttsOn) {
+export function buildJoinMessage(channelName, ttsOn, env = process.env) {
     const base = `🎙️ Entrei no canal de voz **${channelName}**! Diga "Yui" seguido da sua pergunta.`;
     const speaking = ' Respondo falando quando você começar com "Yui" e a pergunta. Quem fez o pedido pode falar por cima de mim para me interromper; dizer "Yui, para" também funciona, desde que não seja em cima da minha voz.';
     const cloud = ' Atenção: o áudio da call é enviado a serviços de transcrição na nuvem antes de eu saber se falaram comigo; eu não gravo nada em disco.';
     // Sem o modo voz o histórico de texto do bot continua valendo (a transcrição do pedido pode ficar no histórico), então a promessa
     // vale só para o áudio.
     const cloudOff = ' Atenção: o áudio da call é enviado a serviços de transcrição na nuvem antes de eu saber se falaram comigo; eu não gravo o áudio em disco.';
-    return ttsOn ? base + speaking + cloud : base + cloudOff;
+    // Conversa seguida ligada: quem está a sós com ela precisa saber que a próxima fala vale sem o nome.
+    const { seguidaMs } = lerChavesConversa(env);
+    const seguida = seguidaMs > 0 && vozUnificadaOn(env)
+        ? ` Se você estiver a sós comigo, pode continuar a conversa por ${seguidaMs / 1000} segundos depois da minha resposta sem repetir "Yui".` : '';
+    return ttsOn ? base + speaking + seguida + cloud : base + cloudOff;
 }
 
 /**
@@ -493,6 +507,8 @@ export function createTtsDeps(client, io = {}) {
 
 // Limites ANTES da IA, compartilhados por todas as calls deste processo.
 const voiceLimiter = createVoiceLimiter();
+/** 48 kHz x 2 canais x 2 bytes / 1000: o PCM captado só tem a fala (o silêncio não gera pacote). */
+const PCM_BYTES_POR_MS = 192;
 // Fora do modo voz não há limite próprio: a "vaga" é só um recibo vazio.
 const NO_LIMIT_SLOT = Object.freeze({ ok: true, reason: 'ok', release: () => {} });
 
@@ -852,7 +868,7 @@ function setupVoiceReceiver(stateData, client) {
         subscribe: (userId) => receiver.subscribe(userId, {
             end: {
                 behavior: EndBehaviorType.AfterSilence,
-                duration: CAPTURE_END_SILENCE_MS
+                duration: silencioDaCaptura()
             }
         }),
         precheck: (userId) => {
@@ -929,11 +945,29 @@ async function handleCapturedAudio(userId, pcmBuffer, stateData, client, segment
 
     // Anti-eco: trecho que cruza a fala da Yui (mais a margem) é a própria voz dela voltando pelo microfone de alguém,
     // ou gente falando por cima. Não vai ao STT (poupa cota e evita laço).
-    // O fim do trecho é o FIM REAL da fala (a captura só fecha CAPTURE_END_SILENCE_MS depois da última palavra): com "agora" quem
+    // O fim do trecho é o FIM REAL da fala (a captura só fecha silencioDaCaptura() depois da última palavra): com "agora" quem
     // terminou de falar até 1,2 s antes da Yui começar era tratado como sobreposição e ficava sem resposta, sem aviso.
+    // Exceção (chaves YUI_VOZ_SEGUIDA e YUI_VOZ_INTERRUPCAO, desligadas por padrão): quem ela estava respondendo e a calou, ou continuou a
+    // conversa logo em seguida. Esse trecho é transcrito, e o eco dela é reconhecido pelo TEXTO (conversaSeguida.js).
+    const env = io.env ?? process.env;
+    let conversa = null;
     if (Number.isFinite(segmentStartedAt)) {
-        const segmentEndedAt = Math.max(segmentStartedAt, (io.now ?? Date.now)() - CAPTURE_END_SILENCE_MS);
-        if ((io.overlapsSpeech ?? overlapsSpeech)(stateData.guildId, segmentStartedAt, segmentEndedAt)) return;
+        const segmentEndedAt = Math.max(segmentStartedAt, (io.now ?? Date.now)() - silencioDaCaptura(env));
+        const sobrepoe = (io.overlapsSpeech ?? overlapsSpeech)(stateData.guildId, segmentStartedAt, segmentEndedAt);
+        const chaves = lerChavesConversa(env);
+        if (vozUnificadaOn(env) && (chaves.seguidaMs > 0 || chaves.interrupcao)) {
+            conversa = avaliarTrecho({
+                chaves,
+                ultima: (io.ultimaFala ?? ultimaFala)(stateData.guildId),
+                userId,
+                inicio: segmentStartedAt,
+                fim: segmentEndedAt,
+                humanos: contarHumanosNaCall(client, stateData.guildId, stateData.voiceChannelId)?.humanos ?? null,
+                sobrepoe
+            });
+            if (conversa) conversa.duracaoMs = pcmBuffer.length / PCM_BYTES_POR_MS;
+        }
+        if (sobrepoe && !conversa) return;
     }
 
     const voiceChannel = client.channels.cache.get(stateData.voiceChannelId);
@@ -963,8 +997,8 @@ async function handleCapturedAudio(userId, pcmBuffer, stateData, client, segment
     if (transcribedText) {
         // Voz unificada: este é o ÚNICO caminho até aqui e o userId veio do receiver.speaking desta captura (é isso que o "falante
         // verificado" prova: a conta que abriu o microfone, não a voz). O tempo do STT segue para a medição de latência.
-        const unificadaOn = vozUnificadaOn(io.env ?? process.env);
-        const extra = unificadaOn ? [{ falanteDoReceiver: true, sttMs, ...(io.env ? { env: io.env } : {}), ...(io.processIo ?? {}) }] : [];
+        const unificadaOn = vozUnificadaOn(env);
+        const extra = unificadaOn ? [{ falanteDoReceiver: true, sttMs, ...(conversa ? { conversa } : {}), ...(io.env ? { env: io.env } : {}), ...(io.processIo ?? {}) }] : [];
         await (io.processVoiceTranscription ?? processVoiceTranscription)(userId, transcribedText, stateData, client, ...extra);
     }
 }
@@ -1031,14 +1065,22 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
 
     let plan = parseVoiceTranscript(text);
     if (unificada) plan = parseVoiceTranscriptUnificado(text);
+    const guildId = stateData.guildId;
+    const conversa = unificada && io.conversa ? io.conversa : null; // o trecho continua a conversa com ela, ou a interrompeu
+    if (conversa) {
+        plan = planoDaConversa(text, plan, conversa, { comandoDe: parseVoiceCommand, duracaoMs: conversa.duracaoMs });
+        if (!plan.matched && plan.motivo && shouldLogDrop(`${guildId}:${userId}:conversa-${plan.motivo}`)) {
+            logger.info(`[VOICE] Fala sem "Yui" ignorada (${conversa.tipo}, ${plan.motivo}; ${text.length} caracteres, servidor ${guildId}).`);
+        }
+    }
     if (!plan.matched) return;
 
-    const guildId = stateData.guildId;
     const prompt = plan.prompt;
 
     // Modo voz (fala ligada no servidor E serviço de TTS de pé): só nele valem parar, anti-papagaio, debounce e limites, e o pedido
     // vira item de voz. Desligado (o padrão) a conversa por voz é a de sempre, em texto. Veja isVoiceModeOn.
     const voiceMode = await isVoiceModeOn(guildId, io);
+    if (plan.semNome && !voiceMode) return; // a fala foi desligada no meio da conversa: volta a precisar do "Yui"
 
     // Comandos fixos (sem IA) só valem quando a palavra de ativação ABRE a frase: "eu falei pro Ricardo sai da call" não é ordem,
     // e "eu acho que Yui para" não cala ninguém. Nesse caso é conversa comum (a IA decide, em texto).
@@ -1050,6 +1092,7 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
     // o pedido interrompe falando por cima; o comando vale quando não se sobrepõe à voz da Yui).
     if (command === 'stop') {
         const stopped = (io.interruptSpeech ?? interruptSpeech)(guildId, 'user-stop');
+        (io.esquecerUltimaFala ?? esquecerUltimaFala)(guildId); // "chega" também encerra a conversa seguida
         logger.info(`[VOICE] Pedido de parada por voz (usuário ${userId}, servidor ${guildId}, havia fala em curso: ${stopped ? 'sim' : 'não'}).`);
         return;
     }
@@ -1068,13 +1111,15 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
     }
 
     // Debounce por usuário e teto de pedidos pendentes, ANTES de gastar a IA (só no modo voz: sem a fala não há eco para laçar).
-    const slot = voiceMode ? (io.limiter ?? voiceLimiter).tryAccept(guildId, userId, command === 'none' ? 'ai' : 'cmd') : NO_LIMIT_SLOT;
+    const slot = voiceMode ? (io.limiter ?? voiceLimiter).tryAccept(guildId, userId, command === 'none' ? 'ai' : 'cmd', plan.semNome ? { intervaloMs: INTERVALO_NA_CONVERSA_MS } : {}) : NO_LIMIT_SLOT;
     if (!slot.ok) {
         if (shouldLogDrop(`${guildId}:${userId}:${slot.reason}`)) {
             logger.info(`[VOICE] Pedido de voz descartado (${slot.reason}; usuário ${userId}, servidor ${guildId}).`);
         }
         return;
     }
+    // Pedido aceito: a janela vale para UMA fala; a próxima abre quando ela terminar de responder a este.
+    if (conversa) (io.esquecerUltimaFala ?? esquecerUltimaFala)(guildId);
 
     const voiceChannel = client.channels.cache.get(stateData.voiceChannelId);
     const member = voiceChannel?.members?.get(userId);
@@ -1082,7 +1127,7 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
     const userTag = member?.user?.tag || username;
 
     // Sem o conteúdo da fala no log (privacidade): quem, onde e o tamanho do pedido.
-    logger.info(`[VOICE] Voz ativada por ${userTag} (${userId}) no servidor ${guildId}: pedido de ${prompt.length} caracteres.`);
+    logger.info(`[VOICE] Voz ativada por ${userTag} (${userId}) no servidor ${guildId}: pedido de ${prompt.length} caracteres${plan.semNome ? ` (sem o nome: ${conversa.tipo})` : ''}.`);
 
     // "Repita depois de mim": regra fixa, sem IA (a Yui não vira papagaio de ninguém na call).
     if (command === 'parrot') {

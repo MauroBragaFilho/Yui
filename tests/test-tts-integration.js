@@ -873,7 +873,9 @@ await test('trecho que cruza a fala da Yui (mais a margem) NÃO vai ao STT; sem 
 await test('anti-eco: o fim do trecho é o FIM REAL da fala (agora menos o silêncio que fecha a captura), nunca o instante da entrega', async () => {
   assert.equal(voice.CAPTURE_END_SILENCE_MS, 1200);
   const src = source('src/handlers/voiceHandler.js');
-  assert.ok(src.includes('duration: CAPTURE_END_SILENCE_MS'), 'a captura fecha com a mesma constante que o anti-eco desconta');
+  // Desde o Bloco 6 o silêncio é ajustável (YUI_VOZ_SILENCIO_MS): os dois lados leem a mesma função, que sem ajuste devolve os 1200 de sempre.
+  assert.ok(src.includes('duration: silencioDaCaptura()'), 'a captura fecha com o mesmo valor que o anti-eco desconta');
+  assert.equal(voice.silencioDaCaptura({}), voice.CAPTURE_END_SILENCE_MS);
   // A captura fechou em t=10.000 (a pessoa parou de falar em 8.800); a fala dela começou em 5.000.
   const a = makeCapture({ now: () => 10_000 });
   await a.run('u1', loudPcm(), 5000);

@@ -146,6 +146,10 @@ Quando ela deixa de falar, **o texto continua no chat**: só a fala é cortada.
 | `YUI_TTS_MAX_CHARS` | Quanto ela fala por resposta, em caracteres (60 a 600) | `220` |
 | `YUI_TTS_BARGE_IN` | `false` impede que falar por cima a interrompa (use se ela se cortar sozinha por eco) | `true` |
 | `YUI_VOICE_TOOLS` | `true` libera ferramentas por voz (veja o passo 8) | `false` |
+| `YUI_VOZ_SEGUIDA` | `ativo`: a sós com ela, a próxima fala (até 10 s depois da resposta) vale sem repetir "Yui" | `off` |
+| `YUI_VOZ_INTERRUPCAO` | `ativo`: o que você diz ao interrompê-la é atendido, em vez de só calá-la | `off` |
+| `YUI_VOZ_ADIANTAR` | `ativo`: gera a voz da 1ª frase enquanto o texto vai para o chat | `off` |
+| `YUI_VOZ_SILENCIO_MS` | Silêncio que fecha a sua fala, em milissegundos (500 a 3000) | `1200` |
 | `YUI_PERSONA_VOICE_FILE` | Arquivo com o estilo da resposta falada (passo 7) | `persona/yui-voz.md` |
 
 Depois de editar o `.env`, **reinicie a Yui**. A lista completa (limites por minuto, tempo ocioso, prazos) está em [Variáveis de ambiente](ENVIRONMENT.md#-fala-da-yui-na-call-tts-local).
@@ -203,6 +207,8 @@ Depois de reiniciar, o log deve ter `[TTS] Provedor "sapi": disponível` e `[TTS
 | Ela se corta sozinha | Eco: o microfone de alguém capta o som dela | Use fone, ou `YUI_TTS_BARGE_IN=false` |
 | Fala atropelada ou demorada | Computador da Yui ocupado (jogo ou programa pesado aberto) | Espere; ou `YUI_TTS_SAPI_RATE=1` |
 | Não responde nada, nem em texto | Pedido ignorado pelos limites do modo voz (1 a cada 6 s; 1 por pessoa na fila) | Espere um pouco e repita |
+| Com `YUI_VOZ_SEGUIDA` ligada, ela parou de falar no meio de uma conversa longa | Passou de `YUI_TTS_GUILD_SECONDS_PER_10MIN` (120 s de fala a cada 10 min): responde só em texto e a janela não abre | Suba esse limite (por exemplo `240`) |
+| Ela corta o seu pedido no meio | Você fez uma pausa maior que `YUI_VOZ_SILENCIO_MS` | Suba o valor (o padrão é `1200`) |
 | Ela diz "Demorei demais para responder e perdi o fio" | O pedido ficou mais de 30 s esperando a vez na fila da IA | Peça de novo |
 | Responde em texto, mas não fala | A palavra de ativação não estava nas 3 primeiras palavras, ou a transcrição errou o nome | Repita mais devagar: **"Yui, ..."** |
 | Pronuncia errado | Palpite do léxico | [Passo 7](#-7-ajustar-a-pronúncia) |
