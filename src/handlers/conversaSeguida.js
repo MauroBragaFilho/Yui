@@ -113,6 +113,16 @@ export function terminouPerguntando(falado) {
     return String(falado ?? '').slice(-160).includes('?');
 }
 
+// Das reações, as que respondem a uma pergunta dela. "Obrigado", "tchau" e "hum" ficam de fora de propósito: são o que o STT mais inventa em cima
+// de ruído, e aceitar um deles depois de "Quer saber mais?" faria a Yui conversar sozinha (cada resposta abre outra janela).
+const CONFIRMACOES = new Set(['aham', 'aha', 'ahan', 'uhum', 'ta', 'ok', 'okay', 'certo', 'beleza', 'blz', 'legal', 'massa', 'show', 'bom', 'boa', 'bacana',
+    'perfeito', 'otimo']);
+
+/** Uma reação que serve de resposta à pergunta que ela acabou de fazer? */
+export function respondeuPergunta(texto, falado) {
+    return terminouPerguntando(falado) && palavras(texto).some((x) => CONFIRMACOES.has(x));
+}
+
 /**
  * Junta a leitura normal da transcrição (`plano`, a do "Yui") com a conversa em andamento.
  * @param {string} texto a transcrição inteira
@@ -130,6 +140,6 @@ export function planoDaConversa(texto, plano, conversa, { comandoDe, duracaoMs =
     if (!conversa.semNome) return plano;
     const limpo = String(texto ?? '').trim();
     if (!/[\p{L}\p{N}]/u.test(limpo) || duracaoMs < FALA_MINIMA_SEM_NOME_MS) return { matched: false, motivo: 'curto' };
-    if (soReacao(limpo) && !terminouPerguntando(conversa.falado)) return { matched: false, motivo: 'reacao' };
+    if (soReacao(limpo) && !respondeuPergunta(limpo, conversa.falado)) return { matched: false, motivo: 'reacao' };
     return { matched: true, prompt: limpo, command: comandoDe(limpo), speakable: true, semNome: true };
 }

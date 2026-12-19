@@ -122,6 +122,14 @@ await test('reação não é pedido ("aham", "obrigado" inventado pelo STT); "si
   assert.equal(c.terminouPerguntando(FALADO), false);
 });
 
+await test('ela perguntou: "ok" e "beleza, obrigado" respondem; "obrigado", "tchau" e "hum" sozinhos não (o STT os inventa no ruído e ela conversaria sozinha)', () => {
+  const pergunta = 'Camberra é a capital. Quer saber mais sobre ela?';
+  const plano = (texto, falado = pergunta) => c.planoDaConversa(texto, { matched: false }, { tipo: 'seguida', semNome: true, conferirEco: false, falado }, { comandoDe: voice.parseVoiceCommand });
+  for (const t of ['Ok.', 'Aham', 'Beleza, obrigado!', 'Tá bom', 'sim', 'não, obrigado']) assert.equal(plano(t).matched, true, t);
+  for (const t of ['Obrigado.', 'Muito obrigado.', 'Tchau, tchau.', 'Valeu!', 'Hmm']) assert.deepEqual(plano(t), { matched: false, motivo: 'reacao' }, t);
+  assert.deepEqual(plano('Ok.', FALADO), { matched: false, motivo: 'reacao' }, 'sem pergunta, "ok" é só reação');
+});
+
 await test('plano: com "Yui" abrindo a frase nada muda; sem o nome a transcrição inteira vira o pedido', () => {
   const comandoDe = voice.parseVoiceCommand;
   const conversa = { tipo: 'seguida', semNome: true, conferirEco: false, falado: FALADO };
