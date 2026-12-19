@@ -28,6 +28,7 @@ import { limparDeTerceiros, rotuloValido, temEndereco } from '../core/presencaVi
 import { ultimaAtividadeDoDono } from '../core/atividadeDoDono.js';
 import { ROLES } from '../core/permissions.js';
 import { dirigidaAYui } from './monitores/rota.js';
+import { sugestaoEsperando } from './sugestaoDeLembranca.js';
 
 export const MENSAGEM_MAX = 280;
 export const POR_DIA_PADRAO = 2;
@@ -178,11 +179,11 @@ function reidratar(b) {
 
 /**
  * @param {object} o  tudo injetável para teste (sem rede): env, agora, ownerId, enviar(texto, {chave, reconciliar, desde}), ia(prompt), lerSemanal(), registrarNoHistorico(texto),
- *   atividade() (a última fala do dono, em ms), arquivo, arquivoPresenca, audit, logger
+ *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa?), arquivo, arquivoPresenca, audit, logger
  */
 export function criarDmAssunto({
   env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, ia = null, lerSemanal = null, registrarNoHistorico = () => false,
-  atividade = ultimaAtividadeDoDono, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
+  atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
 } = {}) {
   let estado = (() => { try { return reidratar(JSON.parse(fs.readFileSync(arquivo, 'utf8'))); } catch { return estadoVazio(); } })();
   let emCurso = null;
@@ -289,6 +290,7 @@ export function criarDmAssunto({
       if (estado.pausado) return { resultado: 'pausado' };
       if (!ownerId || !enviar || !ia) return { resultado: 'sem-destino' };
       if (emSilencio(t, lerSilencio(env.YUI_SILENCIO), fusoDoDono(env))) return { resultado: 'silencio' };
+      if (outraPergunta()) return { resultado: 'outra-pergunta' }; // um assunto no meio faria o "sim" dele valer para a coisa errada
       if (estado.hoje >= porDia(env)) return { resultado: 'teto' };
       if (estado.ultimoEm && t - estado.ultimoEm < intervaloMs(env)) return { resultado: 'intervalo' };
       const fala = atividadeDoDono();

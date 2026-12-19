@@ -74,6 +74,7 @@ import { preRotaDoCanal } from '../integrations/youtube/index.js';
 import { preRotaDoLabNoCerebro } from '../core/laboratorio/discord.js';
 import { preRotaDaPresencaNoCerebro } from '../core/presencaViva/index.js';
 import { rotearDmAssunto } from './dmAssunto.js';
+import { rotearSugestao } from './sugestaoDeLembranca.js';
 import { notarAtividadeDoDono } from '../core/atividadeDoDono.js';
 // Etapa 11: o clima como ferramenta própria e a pesquisa por intenção.
 import { createClimaService, climaConfig, detectarPedidoDeClima, interpretarContinuacaoDeClima, interpretarRespostaDeCidade, montarPromptDeClima, textoDeFalhaDoClima } from '../core/tools/clima.js';
@@ -264,6 +265,8 @@ export function createChatBrain(deps = {}) {
   const monitores = deps.monitores ?? null;
   // O assunto na DM (YUI_DM_ASSUNTO): "para de puxar assunto" / "pode puxar assunto de novo", só do dono, por código; injetável para teste. Chave desligada: a frase diz que está desligada.
   const rotearAssunto = deps.dmAssunto ?? ((a) => rotearDmAssunto(a, { env }));
+  // A sugestão de lembrança (YUI_SUGERIR_LEMBRANCA): o "sim" do dono à pergunta "quer que eu guarde isso?"; injetável para teste. Chave desligada: nada é lido nem respondido.
+  const ouvirSugestao = deps.sugestao ?? ((a) => rotearSugestao(a, { env }));
   // Busca automática: os buscadores e o leitor de páginas de verdade, ou os dublês do teste (src/cerebro/buscaFalsa.js).
   const busca = deps.busca ?? {};
   const keywords = Array.isArray(deps.forbiddenKeywords) ? deps.forbiddenKeywords : FORBIDDEN_KEYWORDS;
@@ -1205,6 +1208,11 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         try { diario = retomada.abrir(meta.idem, { userId: f.ctx.userId, privado, tipo: 'chat.turn' }); } catch { diario = null; }
       }
       return inOrder(f.decision.lockKey, async () => {
+        // A sugestão de lembrança: o "sim" ou o "não" do dono, só no que ele digitou na DM; qualquer outra fala descarta a pergunta e segue como sempre (por isso vem antes das outras portas). A troca não entra no contexto por horas.
+        if (stepNo === 1 && o.main) {
+          const sug = await ouvirSugestao({ ctx: f.ctx, call: f.call, texto: f.ownText, direto: o.pedidoDireto === true });
+          if (sug?.handled) { try { diario?.descartar(); } catch { /* */ } marcarPesquisado(f.turnId); return comAudiencia(f, { text: sug.text, model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }); }
+        }
         // Monitores (etapa 16): o pedido do DONO ("me avisa quando sair o patch X", "meus monitores", "cancela o monitor 2") é tratado por código, sem a IA, só
         // na chamada principal do turno e só para mensagem dirigida à Yui. A troca não entra no contexto por horas (como os lembretes).
         if (monitores && stepNo === 1 && o.main) {
