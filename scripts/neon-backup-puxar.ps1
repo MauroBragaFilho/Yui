@@ -1,7 +1,7 @@
 # Puxa o backup CIFRADO da Yui (repositorio privado do GitHub) para o PC "Neon" e confere o basico. Roda pela tarefa YuiBackupNeon.
 # - So git + conferencia do selo do manifesto (SEM a chave). A chave de cifra NAO fica neste PC.
 # - Tolerante: PC desligado na hora, sem rede ou GitHub fora do ar = uma linha no log e sai com sucesso (tenta de novo no proximo dia).
-# - Guarda o historico inteiro do git (os 30 backups). Nunca apaga nada alem do que o git atualiza.
+# - Espelho do repositorio: guarda o mesmo historico que ele. Se o historico de la for limpo, o daqui tambem e.
 # Uso: powershell -NoProfile -ExecutionPolicy Bypass -File neon-backup-puxar.ps1 [-Destino D:\YuiBackup\offsite] [-ChaveSsh C:\caminho\deploy_key]
 param(
     [string]$Destino = 'D:\YuiBackup\offsite',
@@ -52,11 +52,18 @@ try {
         $r = Rodar-Git @('clone', $RepoUrl, $Destino) $pai
         if ($r.Codigo -ne 0) { $emFalha = $r.Saida }
     } else {
+        $antes = (Rodar-Git @('rev-parse', 'HEAD') $Destino).Saida
         $r = Rodar-Git @('fetch', '--prune', 'origin', 'main') $Destino
         if ($r.Codigo -eq 0) {
             # copia espelho: nunca tem alteracao local; reset deixa igual ao remoto
             $r2 = Rodar-Git @('reset', '--hard', 'origin/main') $Destino
             if ($r2.Codigo -ne 0) { $emFalha = $r2.Saida }
+            elseif ((Rodar-Git @('merge-base', '--is-ancestor', $antes, 'HEAD') $Destino).Codigo -eq 1) {
+                # o historico do repositorio foi limpo (backup-offsite.mjs --limpar-historico): esta copia tambem esquece as versoes antigas
+                [void](Rodar-Git @('update-ref', '-d', 'ORIG_HEAD') $Destino)
+                [void](Rodar-Git @('reflog', 'expire', '--expire=now', '--all') $Destino)
+                [void](Rodar-Git @('gc', '--prune=now', '--quiet') $Destino)
+            }
         } else { $emFalha = $r.Saida }
     }
     if ($emFalha) {

@@ -8,6 +8,7 @@ import { parseWeekly } from './parser.js';
 import { isValidWeekly } from './validator.js';
 import { fetchGtabaseWeekly } from './gtabase.js';
 import { getCurrentWeekKey } from '../../../../utils/weekKey.js';
+import { semanalAtrasado, textoDoAtraso } from './atraso.js';
 
 /**
  * Serviço Weekly — orquestra o fluxo completo:
@@ -27,7 +28,7 @@ import { getCurrentWeekKey } from '../../../../utils/weekKey.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE_FILE = path.join(__dirname, 'cache.json');
 
-const DEFAULT_CACHE = { postId: null, updatedAt: null, weekKey: null, periodoInicio: null };
+const DEFAULT_CACHE = { postId: null, updatedAt: null, weekKey: null, periodoInicio: null, periodoFim: null, atrasoAvisado: null };
 
 // Falhas SEGUIDAS de publicação do mesmo post (TG-18). Fica só em memória: reiniciar zera a conta, o
 // que é aceitável (o objetivo é não repetir o mesmo erro para sempre dentro de uma execução).
@@ -46,6 +47,8 @@ export function readCache(file = CACHE_FILE) {
       updatedAt: raw.updatedAt ?? null,
       weekKey: raw.weekKey ?? null,
       periodoInicio: raw.periodoInicio ?? null,
+      periodoFim: raw.periodoFim ?? null,
+      atrasoAvisado: raw.atrasoAvisado ?? null,
     };
   } catch (err) {
     logger.warn(`[Weekly][Cache] Falha ao ler cache (${err.message}); usando estado vazio.`);
@@ -53,10 +56,13 @@ export function readCache(file = CACHE_FILE) {
   }
 }
 
+/** Uma anotação no cache sem mexer no resto (updatedAt continua sendo a hora da última publicação). */
+const anotarNoCache = (file, cache, mudanca) => fs.writeFileSync(file, JSON.stringify({ ...cache, ...mudanca }, null, 2), 'utf8');
+
 /** Salva o cache no disco (best-effort; nunca derruba o processo). */
-export function writeCache({ postId, updatedAt, weekKey = null, periodoInicio = null }, file = CACHE_FILE) {
+export function writeCache({ postId, updatedAt, weekKey = null, periodoInicio = null, periodoFim = null }, file = CACHE_FILE) {
   try {
-    const payload = { postId, updatedAt: updatedAt || new Date().toISOString(), weekKey, periodoInicio };
+    const payload = { postId, updatedAt: updatedAt || new Date().toISOString(), weekKey, periodoInicio, periodoFim };
     fs.writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8');
     logger.info(`[Weekly][Cache] Estado atualizado: postId=${payload.postId}.`);
     return payload;
@@ -222,7 +228,7 @@ export const weeklyService = {
     // O GTABase (reserva) já publicou esta mesma semana: o post do Reddit só marca o estado, sem uma segunda mensagem no canal.
     if (String(cache.postId ?? '').startsWith('gtabase-') && samePeriod(cache.periodoInicio, weekly.periodo?.inicio)) {
       logger.info(`[Weekly] O período ${weekly.periodo.inicio} já foi publicado pelo GTABase; não republico o post ${post.id}.`);
-      writeCache({ postId: post.id, weekKey: cache.weekKey ?? getCurrentWeekKey(), periodoInicio: cache.periodoInicio }, cacheFile);
+      writeCache({ postId: post.id, weekKey: cache.weekKey ?? getCurrentWeekKey(), periodoInicio: cache.periodoInicio, periodoFim: cache.periodoFim }, cacheFile);
       return { status: 'already-published-this-week', id: post.id };
     }
 
@@ -247,7 +253,7 @@ export const weeklyService = {
       }
     }
 
-    writeCache({ postId: post.id, weekKey: getCurrentWeekKey(), periodoInicio: weekly.periodo?.inicio ?? null }, cacheFile);
+    writeCache({ postId: post.id, weekKey: getCurrentWeekKey(), periodoInicio: weekly.periodo?.inicio ?? null, periodoFim: weekly.periodo?.fim ?? null }, cacheFile);
     logger.info('[Weekly] Dados atualizados.');
     return { status: 'published', id: post.id };
   },
@@ -269,8 +275,11 @@ export const weeklyService = {
       if (cache.weekKey && cache.weekKey === weekKey) return { status: 'already-published-this-week' };
       const weekly = await fetchLatest();
       if (!weekly) return { status: 'none' };
+      const jaSaiu = cache.postId === weekly.id || samePeriod(cache.periodoInicio, weekly.periodo?.inicio);
+      // o evento longo pode ser esticado (ou ter saído antes de o fim ser guardado): o aviso de atraso usa esta data se a fonte cair depois
+      if (jaSaiu && weekly.periodo?.fim && weekly.periodo.fim !== cache.periodoFim) anotarNoCache(cacheFile, cache, { periodoFim: weekly.periodo.fim });
       if (cache.postId === weekly.id) return { status: 'already-processed', id: weekly.id };
-      if (samePeriod(cache.periodoInicio, weekly.periodo?.inicio)) {
+      if (jaSaiu) {
         return { status: 'already-published-this-week', id: weekly.id };
       }
       if (typeof onNew === 'function') {
@@ -281,12 +290,32 @@ export const weeklyService = {
           return { status: 'publish-error', id: weekly.id };
         }
       }
-      writeCache({ postId: weekly.id, weekKey, periodoInicio: weekly.periodo?.inicio ?? null }, cacheFile);
+      writeCache({ postId: weekly.id, weekKey, periodoInicio: weekly.periodo?.inicio ?? null, periodoFim: weekly.periodo?.fim ?? null }, cacheFile);
       logger.info(`[Weekly] Semanal publicado pela reserva ${weekly.source} (${weekly.id}).`);
       return { status: 'published', id: weekly.id };
     } catch (err) {
       logger.warn(`[Weekly] A reserva do semanal falhou: ${String(err?.message ?? err).slice(0, 120)}`);
       return { status: 'error' };
+    }
+  },
+
+  /**
+   * A semana virou há mais de 24 h e nada saiu? Uma DM ao dono, uma vez por semana (a marca fica no cache, então um reinício não repete). Nunca lança.
+   * @param {{ status?: string }} resultado o que a última consulta à fonte devolveu
+   * @returns {boolean} true se avisou agora
+   */
+  avisarSeAtrasou({ status } = {}, { alert = alertOwner, cacheFile = CACHE_FILE, agora = Date.now() } = {}) {
+    try {
+      const cache = readCache(cacheFile);
+      const atraso = semanalAtrasado({ agora, cache, status });
+      if (!atraso) return false;
+      anotarNoCache(cacheFile, cache, { atrasoAvisado: atraso.semana });
+      logger.warn(`[Weekly] A semana de ${atraso.semana} virou há ${atraso.horas} h e o semanal ainda não saiu (${status}); avisei o dono.`);
+      alert('weekly-atraso', 'Semanal do GTA atrasado', textoDoAtraso(status), { level: 'warn', cooldownMinutes: 24 * 60 });
+      return true;
+    } catch (err) {
+      logger.warn(`[Weekly] Não consegui conferir o atraso do semanal: ${String(err?.message ?? err).slice(0, 120)}`);
+      return false;
     }
   },
 

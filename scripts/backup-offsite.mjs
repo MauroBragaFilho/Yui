@@ -5,6 +5,11 @@
  *   node scripts/backup-offsite.mjs             # faz o backup (só se algo mudou) e envia
  *   node scripts/backup-offsite.mjs --force     # envia mesmo sem mudança
  *   node scripts/backup-offsite.mjs --verify    # baixa o último backup, decifra e confere os bancos (teste de restauração)
+ *   node scripts/backup-offsite.mjs --limpar-historico            # SIMULAÇÃO: conta as versões antigas que o git ainda guarda
+ *   node scripts/backup-offsite.mjs --limpar-historico --aplicar  # apaga essas versões: no repositório ficam só os backups atuais (sem volta)
+ *
+ * Uma vez por semana a execução normal faz o teste de restauração sozinha, antes do backup do dia (com o que já está no repositório). Se não passar, o backup do dia sai mesmo assim,
+ * a última linha do log vira FALHA (o relatório diário avisa) e o teste se repete a cada dia até passar.
  *
  * Só vão arquivos CIFRADOS (XChaCha20-Poly1305, ver src/core/memory/backup.js). A chave nunca entra no repositório.
  *
@@ -196,11 +201,62 @@ export async function verifyLatest() {
   }
 }
 
+const TESTE_A_CADA_MS = 6.5 * 24 * 60 * 60 * 1000; // uma vez por semana, com folga para a tarefa diária não atrasar um dia a cada volta
+
+/** O teste semanal de restauração. Nunca lança. @returns {Promise<string | null>} o motivo da falha, ou null (passou, não era dia, ou ainda não há backup para testar) */
+async function testeSemanal() {
+  const marca = path.join(stateDir, 'ultima-restauracao');
+  try {
+    if (Date.now() - fs.statSync(marca).mtimeMs < TESTE_A_CADA_MS) return null;
+  } catch { /* nunca testou */ }
+  try {
+    if (!cfg.keyFile || !fs.existsSync(cfg.keyFile)) return null; // o próprio backup reclama da chave, com a mensagem dele
+    try { ensureClone(); } catch { return null; } // sem rede ou sem acesso: quem reclama é o backup do dia, e o teste fica para amanhã
+    if (!listBackups(path.join(cfg.workDir, 'backups')).length) return null; // primeiro uso: nada a testar
+    await verifyLatest();
+    fs.writeFileSync(marca, new Date().toISOString(), 'utf8');
+    return null;
+  } catch (err) {
+    return String(err?.message ?? err).replace(/\s+/g, ' ').slice(0, 160);
+  }
+}
+
+/**
+ * As pastas além das YUI_BACKUP_KEEP saem do repositório, mas o git guarda todas as versões: quem pediu "apagar tudo" continuaria nelas para sempre. Isto troca a história por um
+ * commit só, com os mesmos arquivos de agora. Sem volta, por isso a simulação é o padrão. O GitHub ainda pode guardar os objetos soltos por um tempo, sem nenhum ramo apontando para eles.
+ */
+function limparHistorico({ aplicar }) {
+  if (!ensureClone()) { logLine('OK: o repositório de backup está vazio; nada a limpar.'); return; }
+  const antes = Number(git(['rev-list', '--count', 'HEAD']));
+  const pastas = listBackups(path.join(cfg.workDir, 'backups')).filter((b) => b.complete).length;
+  if (antes <= 1) { logLine(`OK: o histórico do backup já está limpo (${pastas} backups).`); return; }
+  if (!aplicar) {
+    console.log(`Simulação, nada mudou: ${antes} versões no histórico; com --aplicar fica 1, com os ${pastas} backups de agora. As versões antigas somem sem volta.`);
+    return;
+  }
+  if (!pastas) throw new Error('nenhum backup completo no repositório: limpeza cancelada');
+  const velho = git(['rev-parse', 'HEAD']);
+  const novo = git(['commit-tree', git(['rev-parse', 'HEAD^{tree}']), '-m', `backup: histórico limpo em ${new Date().toISOString().slice(0, 10)} (${pastas} backups)`]);
+  git(['push', `--force-with-lease=main:${velho}`, 'origin', `${novo}:refs/heads/main`]); // se outro processo enviou no meio, o push é recusado e nada muda
+  git(['reset', '--soft', novo]);
+  git(['update-ref', '-d', 'ORIG_HEAD'], { allowFail: true });
+  git(['fetch', 'origin', 'main'], { allowFail: true });
+  git(['reflog', 'expire', '--expire=now', '--all'], { allowFail: true });
+  git(['gc', '--prune=now', '--quiet'], { allowFail: true });
+  logLine(`OK: histórico do backup limpo: de ${antes} versões para ${git(['rev-list', '--count', 'HEAD'])}, com ${pastas} backups.`);
+}
+
 async function main() {
   const args = new Set(process.argv.slice(2));
   try {
     if (args.has('--verify')) await verifyLatest();
-    else await backup({ force: args.has('--force') });
+    else if (args.has('--limpar-historico')) limparHistorico({ aplicar: args.has('--aplicar') });
+    else {
+      const falhou = await testeSemanal();
+      await backup({ force: args.has('--force') });
+      // por último, para ser a linha que o relatório diário lê
+      if (falhou) { logLine(`FALHA: a cópia guardada não passou no teste de restauração (${falhou}); o backup de hoje foi feito.`); process.exitCode = 1; }
+    }
   } catch (err) {
     logLine(`ERRO: ${String(err.message).slice(0, 220)}`);
     process.exitCode = 1;

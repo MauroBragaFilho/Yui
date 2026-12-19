@@ -21,6 +21,7 @@ const { initMemory } = await import('../src/core/index.js');
 const { buildContext } = await import('../src/core/permissions.js');
 const { despacharRotaDesktop, criarFioDoDesktop } = await import('../src/core/desktop/rotas.js');
 const { criarConversas } = await import('../src/core/desktop/conversas.js');
+const { hashDaSessao } = await import('../src/core/cumprimento.js');
 const { criarMemoriaDoTurno } = await import('../src/core/desktop/ferramentasServidor.js');
 const L = await import('../src/core/desktop/yuiLocal.js');
 await initMemory();
@@ -100,6 +101,8 @@ function usar(deps = {}) {
   return conversas;
 }
 const linhas = () => fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').split('\n').filter((l) => l.includes('"desktop.chat"')).map((l) => JSON.parse(l));
+// a conversa é guardada pelo resumo do id do app: procurar pelo nome solto nunca acha nada, e "não gravou" passaria sempre
+const ID_DA_CONVERSA = hashDaSessao('conversa-local-1');
 const pedido = (extra = {}) => ({ model: 'yui-local-32k', prompt_cache_key: 'conversa-local-1', messages: [{ role: 'system', content: 'CONTEXTO-DO-APP pasta C:/proj' }, U('qual o nome da minha gata?')], tools: APP, ...extra });
 
 console.log('A Yui num PC da casa (yui-local-*)');
@@ -141,6 +144,7 @@ await test('o caminho inteiro: confere o modelo, carrega com o contexto pedido, 
   assert.deepEqual(lm.chats[1].messages.slice(1, -1).map((m) => m.content), ['qual o nome da minha gata?', 'A Pipoca!']);
   assert.match(lm.chats[1].messages.at(-1).content, /MEMORIA-DOIS/);
   assert.ok(!JSON.stringify(conversas.listar?.() ?? '').includes('Contexto da Yui'));
+  assert.match(JSON.stringify(conversas.obter(ID_DA_CONVERSA)), /A Pipoca!/, 'a resposta boa fica na conversa');
   const l = linhas().at(-1); const dado = l.data ?? l;
   assert.equal(dado.local, 'yui-local-32k'); assert.ok(!JSON.stringify(l).includes('Pipoca'));
   assert.equal(nuvem.usada, 0); memoria = 'MEMORIA-UM: a gata se chama Pipoca';
@@ -168,7 +172,7 @@ await test('16 mil é só conversa: sem ferramentas nem contexto do app, com as 
 await test('nunca vira um "yui" comum: chave desligada responde a frase; tamanho desconhecido ou origem "programa" é 400; a "yui" e a Programadora seguem no caminho delas', async () => {
   zerar(); const conversas = usar({ env: { ...process.env } });
   const r = await chat(pedido()); assert.equal(r.status, 200); assert.match(r.fala, /desligada no servidor/); assert.equal(lm.pedidos.length, 0);
-  assert.equal(conversas.obter('conversa-local-1'), null);
+  assert.equal(conversas.obter(ID_DA_CONVERSA), null);
   usar(); assert.equal((await chat(pedido({ model: 'yui-local-99k' }))).status, 400);
   assert.equal((await chat(pedido(), { 'X-Yui-Origem': 'programa', 'X-Yui-Programa': 'x' })).status, 400);
   assert.equal(nuvem.usada, 0);
@@ -190,10 +194,35 @@ await test('falhas em frases claras, sem gravar e sem nuvem: PC fora, chave recu
   for (const [doLm, env, frase, motivo] of casos) {
     zerar(doLm); const conversas = usar({ env: ENV(env) });
     const r = await chat(pedido());
-    assert.equal(r.status, 200, r.texto); assert.match(r.fala, frase); assert.equal(conversas.obter('conversa-local-1'), null, motivo);
+    assert.equal(r.status, 200, r.texto); assert.match(r.fala, frase); assert.equal(conversas.obter(ID_DA_CONVERSA), null, motivo);
     assert.equal((linhas().at(-1).data ?? linhas().at(-1)).falhaDoLocal, motivo);
     if (['sem-acesso', 'sem-modelo', 'carga'].includes(motivo)) assert.equal(lm.chats.length, 0, 'nenhum texto foi enviado');
   }
+  assert.equal(nuvem.usada, 0);
+});
+
+await test('o PC falha NO MEIO da tarefa: a frase avisa, a trilha fica na conversa e o "continua" segue sem ler de novo; a nuvem nunca entra', async () => {
+  let fora = false;
+  zerar({ responder: (_c, n) => (fora ? { erro: 500, corpo: { error: 'boom' } } : n === 1 ? chamando('Read', { path: 'a.js' }) : texto('Segui de onde parei.')) });
+  const conversas = usar();
+  const r1 = await chat(pedido()); assert.equal(r1.calls[0].function.name, 'Read');
+  fora = true;
+  const comResultado = [...pedido().messages, { role: 'assistant', content: null, tool_calls: r1.calls }, { role: 'tool', tool_call_id: r1.calls[0].id, content: 'CONTEUDO-DO-A-JS' }];
+  const r2 = await chat(pedido({ messages: comResultado }));
+  assert.equal(r2.status, 200, r2.texto); assert.match(r2.fala, /não consegui ler/); assert.ok(r2.fala.endsWith(L.FICOU_GUARDADO));
+  assert.equal((linhas().at(-1).data ?? linhas().at(-1)).falhaDoLocal, 'resposta');
+  assert.match(JSON.stringify(conversas.obter(ID_DA_CONVERSA)), /CONTEUDO-DO-A-JS/);
+  fora = false;
+  const r3 = await chat(pedido({ messages: [...comResultado, { role: 'assistant', content: r2.fala }, U('continua')] }));
+  assert.equal(r3.fala, 'Segui de onde parei.'); assert.match(JSON.stringify(lm.chats.at(-1).messages), /CONTEUDO-DO-A-JS/);
+  assert.equal(nuvem.usada, 0);
+});
+
+await test('o PC falha depois de a Yui já ter usado uma ferramenta dela no mesmo pedido: o que ela leu também fica', async () => {
+  zerar({ responder: (_c, n) => (n === 1 ? chamando('yui_memoria_buscar', { texto: 'gata' }) : { erro: 500, corpo: { error: 'boom' } }) });
+  const servidor = servidorFalso(); const conversas = usar({ servidor });
+  const r = await chat(pedido());
+  assert.equal(servidor.executadas.length, 1); assert.ok(r.fala.endsWith(L.FICOU_GUARDADO)); assert.match(JSON.stringify(conversas.obter(ID_DA_CONVERSA)), /FEITO-yui_memoria_buscar/);
   assert.equal(nuvem.usada, 0);
 });
 
@@ -269,7 +298,7 @@ await test('imagem: frase clara, sem descrever na nuvem, sem gravar e sem chamar
     const r = await chat(pedido({ messages: [{ role: 'user', content: [{ type: 'text', text: t }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }] }] }));
     assert.equal(r.status, 200, r.texto); assert.match(r.fala, /não vejo imagens/); assert.equal(r.json.model, 'yui-local-32k');
   }
-  assert.equal(vista, 0); assert.equal(lm.pedidos.length, 0); assert.equal(nuvem.usada, 0); assert.equal(conversas.obter('conversa-local-1'), null);
+  assert.equal(vista, 0); assert.equal(lm.pedidos.length, 0); assert.equal(nuvem.usada, 0); assert.equal(conversas.obter(ID_DA_CONVERSA), null);
 });
 
 await test('o interpretador (que fala com a nuvem) não vê a mensagem da Yui local; no "yui" comum segue igual', async () => {

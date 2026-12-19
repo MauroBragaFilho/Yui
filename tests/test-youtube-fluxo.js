@@ -1,6 +1,7 @@
 // A leitura do chat da live EM FLUXO (src/core/live/fluxo.js, gRPC) com a consulta REST de reserva, contra um servidor gRPC FALSO em 127.0.0.1 (sem TLS), a API REST falsa de
 // tests/helpers/youtubeFalso.js e um OAuth falso. Nada sai da máquina; nenhum segredo real. Execução: npm run test:youtubefluxo
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -394,6 +395,7 @@ try {
     const avisos = [];
     const respostasIa = [];
     let relogioFalso = Date.parse('2026-11-28T20:00:00Z');
+    fs.rmSync(path.join(tmp, 'youtube-cota.json'), { force: true }); // a conta da cota sobrevive ao reinício do serviço: cada montagem daqui é um dia novo
     const servico = criarServicoDaLive({
       env: { YUI_YOUTUBE_LIVE: 'true', DATABASE_DIR: tmp, YUI_YOUTUBE_TOKEN_ARQUIVO: arquivoToken, ...env },
       ai: { isolatedChat: async (p) => { respostasIa.push(p); return 'oi, chat!'; } }, ehDono: (id) => id === DONO,

@@ -7,6 +7,8 @@
 // pergunta sobre capacidade ("você consegue apagar...?"), negação e link não disparam; apagar TUDO exige confirmação em até 2 minutos;
 // em canal público a lista de lembranças NÃO é exibida (só a contagem): o conteúdo só aparece na DM ou no comando efêmero.
 
+import { NOTA_DAS_COPIAS } from '../core/memory/copiasAntigas.js';
+
 export const CHAT_INTENT_MAX_CHARS = 300;
 const PENDING_MS = 2 * 60 * 1000;
 const SUMMARY_COOLDOWN_MS = 60 * 1000;
@@ -171,7 +173,7 @@ export async function runMemoryIntent(intent, deps) {
             try { audit?.('memory.forgetAll.chat', { userId, platform }, { memories: n, contextTurns: removedContext }); } catch (_) { /* auditoria nunca derruba */ }
             if (!enabled && removedContext === 0 && registro.removidas === 0) return { handled: true, text: `🧠 O sistema de memória da Yui está desativado no momento.${registro.falhou ? registro.nota : ''}` };
             const extra = removedContext > 0 ? ` e ${removedContext} fala(s) do contexto das conversas recentes` : '';
-            return { handled: true, text: `🗑️ Apaguei ${n} lembrança(s) da sua memória${extra}.${registro.nota}` };
+            return { handled: true, text: `🗑️ Apaguei ${n} lembrança(s) da sua memória${extra}.${registro.nota}${NOTA_DAS_COPIAS}` };
         }
         if (!enabled) return { handled: true, text: '🧠 O sistema de memória da Yui está desativado no momento.' };
 

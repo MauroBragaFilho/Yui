@@ -20,17 +20,25 @@ const LIMIAR_CRITICO = 0.9; // a partir daqui a leitura fica bem mais devagar
 const formatadorDoDia = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO_DA_COTA, year: 'numeric', month: '2-digit', day: '2-digit' });
 /** O dia da cota (AAAA-MM-DD no fuso do Pacífico) de um instante em ms: a cota zera quando ele muda. */
 export const diaDaCota = (agoraMs) => formatadorDoDia.format(new Date(agoraMs));
+/** O instante (ms) em que a cota zera depois de `agoraMs`: a próxima hora cheia em que o dia do Pacífico já é outro (com horário de verão a conta fixa erraria). */
+export function proximaVirada(agoraMs) {
+  const hoje = diaDaCota(agoraMs);
+  let t = Math.floor(agoraMs / 3_600_000) * 3_600_000;
+  for (let i = 0; i < 27; i += 1) { t += 3_600_000; if (diaDaCota(t) !== hoje) return t; }
+  return t;
+}
 
 /**
  * O contador de cota do dia.
- * @param {{ limiteDiario?: number, reserva?: number, custos?: Record<string, number>, agora?: () => number }} [o]
+ * @param {{ limiteDiario?: number, reserva?: number, custos?: Record<string, number>, agora?: () => number, inicial?: { dia?: string, usado?: number } | null }} [o]
+ * `inicial`: o que já tinha sido gasto antes de o processo reiniciar; só vale se for do dia de hoje (sem ele, um reinício zerava a conta e a live achava que tinha o dia inteiro).
  */
-export function criarCota({ limiteDiario = COTA_DIARIA_PADRAO, reserva = RESERVA_PADRAO, custos = CUSTOS_PADRAO, agora = Date.now } = {}) {
+export function criarCota({ limiteDiario = COTA_DIARIA_PADRAO, reserva = RESERVA_PADRAO, custos = CUSTOS_PADRAO, agora = Date.now, inicial = null } = {}) {
   if (!Number.isInteger(limiteDiario) || limiteDiario < 1) throw new RangeError('limiteDiario precisa ser um inteiro positivo');
   if (!Number.isInteger(reserva) || reserva < 0 || reserva >= limiteDiario) throw new RangeError('reserva precisa ser um inteiro de 0 até o limite');
   const usavel = limiteDiario - reserva;
   let dia = diaDaCota(agora());
-  let gasto = 0;
+  let gasto = inicial?.dia === dia && Number.isInteger(inicial.usado) && inicial.usado > 0 ? Math.min(inicial.usado, limiteDiario) : 0;
   const porOperacao = {};
 
   const virouODia = () => {

@@ -155,7 +155,11 @@ gtabaseDeps.get = original;
   assert.deepEqual([r.status, r.id], ['published', 'gtabase-2026-11-12'], 'sem nada publicado na semana: publica');
   assert.deepEqual(published, ['gtabase-2026-11-12']);
   const c = readCache(cacheFile);
-  assert.deepEqual([c.postId, c.weekKey, c.periodoInicio], ['gtabase-2026-11-12', '2026-W46', '2026-11-12'], 'grava o estado');
+  assert.deepEqual([c.postId, c.weekKey, c.periodoInicio, c.periodoFim], ['gtabase-2026-11-12', '2026-W46', '2026-11-12', w.periodo.fim], 'grava o estado, com o fim do período');
+  // na semana seguinte a fonte repete o evento com o fim esticado: não publica, só anota o fim novo, sem mexer na hora da publicação
+  r = await weeklyService.checkFallbackSource({ onNew, fetchLatest: async () => ({ ...w, periodo: { ...w.periodo, fim: '2026-12-02' } }), cacheFile, weekKey: '2026-W47' });
+  assert.equal(r.status, 'already-processed');
+  assert.deepEqual([readCache(cacheFile).periodoFim, readCache(cacheFile).updatedAt, published.length], ['2026-12-02', c.updatedAt, 1]);
 
   r = await weeklyService.checkFallbackSource({ onNew, fetchLatest, cacheFile, weekKey: '2026-W46' });
   assert.equal(r.status, 'already-published-this-week', 'não repete na mesma semana');
@@ -181,6 +185,36 @@ gtabaseDeps.get = original;
   assert.equal(readCache(cacheFile).postId, 'x', 'falha ao publicar não marca como processado');
   r = await weeklyService.checkFallbackSource({ onNew, fetchLatest: async () => { throw new Error('boom'); }, cacheFile, weekKey: '2026-W46' });
   assert.equal(r.status, 'error');
+
+  // a semana virou na quinta e 24 h depois nada saiu: uma DM ao dono por semana, com a causa; em dia, evento longo ou semana já publicada não avisa
+  const { viradaDaSemana, semanalAtrasado, textoDoAtraso } = await import('../src/engines/gtao/systems/weekly/atraso.js');
+  const t = (s) => Date.parse(s);
+  assert.deepEqual(['2026-12-17T09:59:00Z', '2026-12-17T10:00:00Z', '2026-12-20T00:00:00Z', '2026-12-24T09:00:00Z'].map((s) => new Date(viradaDaSemana(t(s))).toISOString()),
+    ['2026-12-10T10:00:00.000Z', '2026-12-17T10:00:00.000Z', '2026-12-17T10:00:00.000Z', '2026-12-17T10:00:00.000Z']);
+  const passada = { updatedAt: '2026-12-10T12:00:00.000Z' };
+  const sexta = t('2026-12-18T12:00:00Z');
+  assert.deepEqual(semanalAtrasado({ agora: sexta, cache: passada, status: 'none' }), { semana: '2026-12-17', horas: 26 });
+  assert.equal(semanalAtrasado({ agora: t('2026-12-18T09:00:00Z'), cache: passada, status: 'none' }), null, 'ainda dentro das 24 h');
+  assert.equal(semanalAtrasado({ agora: sexta, cache: { updatedAt: '2026-12-17T00:55:00.000Z' }, status: 'error' }), null, 'saiu na noite de quarta: é a semana nova');
+  assert.equal(semanalAtrasado({ agora: sexta, cache: passada, status: 'already-processed' }), null, 'evento de duas semanas: a fonte respondeu e o período ainda vale');
+  assert.equal(semanalAtrasado({ agora: sexta, cache: passada, status: 'already-published-this-week' }), null);
+  const longo = { updatedAt: '2026-12-17T12:00:00.000Z', periodoFim: '2027-01-06' };
+  for (const dia of ['2026-12-25', '2027-01-01']) assert.equal(semanalAtrasado({ agora: t(`${dia}T12:00:00Z`), cache: longo, status: 'error' }), null, 'a fonte caiu no meio de um evento de três semanas');
+  assert.equal(semanalAtrasado({ agora: t('2027-01-08T12:00:00Z'), cache: longo, status: 'error' }).semana, '2027-01-07', 'o evento acabou: volta a avisar');
+  assert.ok(semanalAtrasado({ agora: sexta, cache: {}, status: 'error' }), 'cache vazio ou estragado também avisa');
+  assert.ok(!/—/.test(['none', 'error', 'publish-error'].map(textoDoAtraso).join('')));
+  const dms = [];
+  const alerta = (...a) => { dms.push(a); };
+  writeCache({ postId: 'x', weekKey: '2026-W50', periodoInicio: '2026-12-10' }, cacheFile);
+  fs.writeFileSync(cacheFile, JSON.stringify({ ...readCache(cacheFile), updatedAt: passada.updatedAt }));
+  assert.equal(weeklyService.avisarSeAtrasou({ status: 'none' }, { alert: alerta, cacheFile, agora: sexta }), true);
+  assert.equal(weeklyService.avisarSeAtrasou({ status: 'error' }, { alert: alerta, cacheFile, agora: sexta + 3_600_000 }), false, 'uma vez por semana, mesmo depois de reiniciar');
+  assert.equal(dms.length, 1);
+  assert.match(dms[0][2], /GTABase ainda mostra a semana passada/);
+  assert.equal(readCache(cacheFile).updatedAt, passada.updatedAt, 'a marca não mexe na hora da última publicação');
+  assert.equal(weeklyService.avisarSeAtrasou({ status: 'none' }, { alert: alerta, cacheFile, agora: sexta + 7 * 86_400_000 }), true, 'na semana seguinte avisa de novo');
+  assert.equal(weeklyService.avisarSeAtrasou({ status: 'none' }, { alert: () => { throw new Error('fora'); }, cacheFile, agora: sexta + 14 * 86_400_000 }), false, 'nunca derruba o ciclo');
+  writeCache({ postId: 'x', weekKey: '2026-W40', periodoInicio: null }, cacheFile);
 
   // Reddit DEPOIS do GTABase: o post do mesmo período não gera segunda mensagem, só atualiza o estado
   const { samePeriod } = await import('../src/engines/gtao/systems/weekly/service.js');
