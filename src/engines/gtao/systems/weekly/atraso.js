@@ -1,7 +1,7 @@
 // O SEMANAL ATRASADO: a semana do GTA Online vira na quinta; se 24 h depois nada saiu, o dono fica sabendo (uma vez por semana). PURO: só datas e o que a fonte respondeu.
 //
 // O Reddit bloqueia a Yui, então tudo vem do GTABase. Se a página mudar ou sair do ar, o ciclo só anotava no registro e o semanal simplesmente não aparecia.
-// Evento longo (a Rockstar repete a semana): a fonte responde com o MESMO evento, ainda valendo; não é atraso e não avisa.
+// Evento longo (a Rockstar repete a semana): a fonte responde com o MESMO evento, ainda valendo; não é atraso e não avisa. Se a fonte cair no meio dele, vale o fim do período publicado.
 
 const HORA_MS = 3_600_000;
 export const VIRADA_DO_GTA = Object.freeze({ diaDaSemana: 4, horaUtc: 10 }); // quinta, 10:00 UTC
@@ -18,7 +18,7 @@ export function viradaDaSemana(agora) {
 }
 
 /**
- * @param {{ agora?: number, cache?: { updatedAt?: string | null, atrasoAvisado?: string | null }, status?: string }} p `status`: o que a última consulta à fonte devolveu
+ * @param {{ agora?: number, cache?: { updatedAt?: string | null, periodoFim?: string | null, atrasoAvisado?: string | null }, status?: string }} p `status`: o que a última consulta à fonte devolveu
  * @returns {{ semana: string, horas: number } | null} null = não há o que avisar
  */
 export function semanalAtrasado({ agora = Date.now(), cache = {}, status = 'error' } = {}) {
@@ -27,6 +27,7 @@ export function semanalAtrasado({ agora = Date.now(), cache = {}, status = 'erro
   const saiu = Date.parse(cache?.updatedAt ?? '');
   if (Number.isFinite(saiu) && saiu >= virada - ADIANTAMENTO_MS) return null;
   const semana = new Date(virada).toISOString().slice(0, 10);
+  if (cache?.periodoFim > semana) return null; // o que saiu vale até depois desta quinta
   if (cache?.atrasoAvisado === semana) return null;
   return { semana, horas: Math.floor((agora - virada) / HORA_MS) };
 }

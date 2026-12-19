@@ -155,7 +155,11 @@ gtabaseDeps.get = original;
   assert.deepEqual([r.status, r.id], ['published', 'gtabase-2026-11-12'], 'sem nada publicado na semana: publica');
   assert.deepEqual(published, ['gtabase-2026-11-12']);
   const c = readCache(cacheFile);
-  assert.deepEqual([c.postId, c.weekKey, c.periodoInicio], ['gtabase-2026-11-12', '2026-W46', '2026-11-12'], 'grava o estado');
+  assert.deepEqual([c.postId, c.weekKey, c.periodoInicio, c.periodoFim], ['gtabase-2026-11-12', '2026-W46', '2026-11-12', w.periodo.fim], 'grava o estado, com o fim do período');
+  // na semana seguinte a fonte repete o evento com o fim esticado: não publica, só anota o fim novo, sem mexer na hora da publicação
+  r = await weeklyService.checkFallbackSource({ onNew, fetchLatest: async () => ({ ...w, periodo: { ...w.periodo, fim: '2026-12-02' } }), cacheFile, weekKey: '2026-W47' });
+  assert.equal(r.status, 'already-processed');
+  assert.deepEqual([readCache(cacheFile).periodoFim, readCache(cacheFile).updatedAt, published.length], ['2026-12-02', c.updatedAt, 1]);
 
   r = await weeklyService.checkFallbackSource({ onNew, fetchLatest, cacheFile, weekKey: '2026-W46' });
   assert.equal(r.status, 'already-published-this-week', 'não repete na mesma semana');
@@ -194,6 +198,9 @@ gtabaseDeps.get = original;
   assert.equal(semanalAtrasado({ agora: sexta, cache: { updatedAt: '2026-12-17T00:55:00.000Z' }, status: 'error' }), null, 'saiu na noite de quarta: é a semana nova');
   assert.equal(semanalAtrasado({ agora: sexta, cache: passada, status: 'already-processed' }), null, 'evento de duas semanas: a fonte respondeu e o período ainda vale');
   assert.equal(semanalAtrasado({ agora: sexta, cache: passada, status: 'already-published-this-week' }), null);
+  const longo = { updatedAt: '2026-12-17T12:00:00.000Z', periodoFim: '2027-01-06' };
+  for (const dia of ['2026-12-25', '2027-01-01']) assert.equal(semanalAtrasado({ agora: t(`${dia}T12:00:00Z`), cache: longo, status: 'error' }), null, 'a fonte caiu no meio de um evento de três semanas');
+  assert.equal(semanalAtrasado({ agora: t('2027-01-08T12:00:00Z'), cache: longo, status: 'error' }).semana, '2027-01-07', 'o evento acabou: volta a avisar');
   assert.ok(semanalAtrasado({ agora: sexta, cache: {}, status: 'error' }), 'cache vazio ou estragado também avisa');
   assert.ok(!/—/.test(['none', 'error', 'publish-error'].map(textoDoAtraso).join('')));
   const dms = [];
