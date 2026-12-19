@@ -67,6 +67,8 @@ const QUIET_REASONS = new Set(['tts-off', 'not-voice', 'guild-disabled']);
 const QUIET_LOG_MS = 10 * 60_000;
 const MAX_REASON_KEYS = 50;
 const FIXED_TEXTS = new Set(Object.values(FIXED_PHRASES));
+/** Por quanto tempo uma 1ª frase adiantada espera a entrega do texto no chat antes de ser jogada fora. */
+const ADIANTADA_VALE_MS = 20_000;
 /** Fins de resposta que indicam problema (o resto — fim normal, interrupção, troca — é só informação). */
 const FAILURE_REASONS = new Set([
   'synth-failed',
@@ -423,6 +425,7 @@ export async function initTts(options) {
       quietLogAt: new Map(),
       warming: null,
       timers: ov.timers,
+      adiantadas: new Map(), // "servidor:usuário" -> 1ª frase já em síntese, à espera da entrega no chat (YUI_VOZ_ADIANTAR)
       keepWarm: { guilds: new Set(), timer: null }, // calls em que a Yui está com a voz ligada: o toque no OmniRoute roda enquanto houver alguma
       resolveName(guildId, id, kind) {
         // Lida a cada chamada: `deps` é um objeto vivo (o integrador pode trocar uma função).
@@ -549,6 +552,7 @@ export async function shutdownTts() {
   tts = null;
   lastInit = { enabled: false, reason: 'shutdown' };
   stopKeepWarm(t);
+  for (const chave of [...t.adiantadas.keys()]) descartarAdiantada(t, chave);
   try { t.manager.disposeAll?.('shutdown'); } catch { /* ignora */ }
   try { await t.engine.disposeAll(); } catch { /* ignora */ }
   t.cache.clear();
@@ -687,7 +691,7 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
   const { cfg, engine, cache, deps, log } = t;
   const sticky = {}; // o engine grava o provedor da 1ª síntese: a resposta inteira usa a mesma voz
   const tasks = [];
-  const st = { spentMs: 0, synthMs: 0, firstReadyAt: null, dead: false, cut: false, provider: null };
+  const st = { spentMs: 0, synthMs: 0, firstReadyAt: null, dead: false, cut: false, provider: null, adiantadaMs: null };
 
   /** PCM Discord da frase, do cache (só fixas) ou do engine. null = não deu para falar. */
   async function pcmFor(text, fixed, signal) {
@@ -758,6 +762,13 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
   return {
     synth: (index, signal) => (tasks[index] ??= work(index, signal)),
 
+    /** A fala adiantada vira a fala de verdade: valem o pedido e o portão de audiência de AGORA, não os de quando a síntese começou. */
+    assumir(pedido) {
+      requestedAt = pedido.requestedAt;
+      audienciaOk = pedido.audienciaOk;
+      st.adiantadaMs = pedido.adiantadaMs;
+    },
+
     /**
      * Antes de CADA frase (a fala pode começar até 30 s depois do pedido): o interruptor do servidor
      * continua ligado, o rádio continua parado, e quem pediu não foi banido nem saiu da call?
@@ -790,19 +801,21 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
           `[TTS] Fala: servidor=${tag(guildId, '-')} usuario=${tag(userId, '-')} provedor=${tag(st.provider, '-')} ` +
             `modo=${mode} frases=${info.sentencesPlayed}/${info.sentencesTotal} caracteres=${chars} ` +
             `ms_pedido_ate_pronto=${ms(st.firstReadyAt, requestedAt)} ms_sintese=${Math.round(st.synthMs)} ` +
-            `ms_primeiro_som=${ms(info.firstSoundAt, requestedAt)} motivo=${reason}`,
+            `ms_primeiro_som=${ms(info.firstSoundAt, requestedAt)} motivo=${reason}` +
+            (st.adiantadaMs === null ? '' : ` adiantada=${Math.max(0, Math.round(st.adiantadaMs))}ms`),
         );
       } catch { /* o log nunca derruba a fala */ }
     },
   };
 }
 
-function speak(t, req) {
+/**
+ * Pode falar esta resposta? Só julga (portões, texto, frases): não enfileira, não conta limite e não escreve no log.
+ * @returns {{ reason: string } | { sentences: string[], mode: string, chars: number, sensitive: boolean }}
+ */
+function julgarFala(t, r, guildId, userId) {
   const { cfg, deps } = t;
-  t.counters.requests += 1;
-  const r = req && typeof req === 'object' ? req : {};
-  const guildId = r.guildId == null ? '' : String(r.guildId);
-  const userId = r.userId == null ? '' : String(r.userId);
+  const negar = (reason) => ({ reason });
 
   // 1. Portões de contexto (interruptor, banido, rádio, prazo, limites...).
   const decision = decideSpeak(r, deps, {
@@ -811,16 +824,16 @@ function speak(t, req) {
     cfg,
     hasProviders: t.engine.selectChain({ sensitive: false }).length > 0,
   });
-  if (!decision.ok) return skip(t, decision.reason, guildId, userId);
+  if (!decision.ok) return negar(decision.reason);
 
   // 1b. A transcrição do pedido é OBRIGATÓRIA: sem ela o anti-papagaio (eco da entrada) fica cego, e um
   //     integrador que esquecesse o campo desligaria a proteção sem aviso. Falha fechada.
-  if (typeof r.transcript !== 'string' || !r.transcript.trim()) return skip(t, 'no-transcript', guildId, userId);
+  if (typeof r.transcript !== 'string' || !r.transcript.trim()) return negar('no-transcript');
 
   // 2. Texto BRUTO da IA: dado pessoal e palavras bloqueadas valem antes de qualquer limpeza.
   const raw = typeof r.text === 'string' ? r.text : '';
   const rawCheck = checkSpeakableText(raw, deps);
-  if (!rawCheck.ok) return skip(t, rawCheck.reason, guildId, userId);
+  if (!rawCheck.ok) return negar(rawCheck.reason);
 
   // 3. Normalização. O nome de uma menção só aparece AGORA, por isso o texto FINAL é conferido de novo.
   const norm = normalizeForSpeech(raw, { resolveMention: (id, kind) => t.resolveName(guildId, id, kind) });
@@ -830,45 +843,122 @@ function speak(t, req) {
     // requireReadable: texto que a voz pt-BR não lê (japonês, russo, árabe...) volta como áudio vazio e
     // contaria como falha do provedor; três pedidos assim em 2 min derrubariam a fala de TODOS por 60 s.
     const finalCheck = checkSpeakableText(norm.text, deps, { transcript: r.transcript, requireReadable: true });
-    if (!finalCheck.ok) return skip(t, finalCheck.reason, guildId, userId);
+    if (!finalCheck.ok) return negar(finalCheck.reason);
   } else if (!pointerOnly) {
-    return skip(t, 'not-speakable', guildId, userId);
+    return negar('not-speakable');
   }
   // (só código/lista/link: não sobra texto, mas a frase fixa "Mandei os detalhes no chat." é segura)
 
   const speech = prepareSpeech(norm, cfg);
-  if (speech.mode === 'none' || speech.sentences.length === 0) return skip(t, 'nothing-to-say', guildId, userId);
+  if (speech.mode === 'none' || speech.sentences.length === 0) return negar('nothing-to-say');
 
   const sentences = speech.sentences;
-  const chars = sentences.reduce((sum, s) => sum + s.length, 0);
+  return { sentences, mode: speech.mode, chars: sentences.reduce((sum, s) => sum + s.length, 0), sensitive: r.sensitive === false ? false : true };
+}
+
+const pedidoDe = (req) => {
+  const r = req && typeof req === 'object' ? req : {};
+  return { r, guildId: r.guildId == null ? '' : String(r.guildId), userId: r.userId == null ? '' : String(r.userId) };
+};
+
+// ── Voz adiantada (YUI_VOZ_ADIANTAR) ──────────────────────────────────
+// Gerar a voz leva ~3 s e mandar o texto ao chat ~0,4 s, um depois do outro. Com a chave ligada a 1ª frase começa a ser gerada enquanto o texto vai
+// para o chat. O SOM continua preso à regra de sempre: só o speakVoiceReply, depois da entrega confirmada, põe a fala na fila, e ele julga tudo de
+// novo. Entrega que falhou, texto diferente ou público diferente = o áudio adiantado é jogado fora sem tocar.
+
+const adiantarLigado = (env) => ['ativo', 'true'].includes(String(env?.YUI_VOZ_ADIANTAR ?? '').trim().toLowerCase());
+
+function tirarAdiantada(t, chave) {
+  const item = t.adiantadas.get(chave);
+  if (!item) return null;
+  t.adiantadas.delete(chave);
+  try { (t.timers?.clearTimeout ?? clearTimeout)(item.timer); } catch { /* ignora */ }
+  return item;
+}
+
+function descartarAdiantada(t, chave) {
+  const item = tirarAdiantada(t, chave);
+  item?.controle.abort();
+  return Boolean(item);
+}
+
+/**
+ * Começa a gerar a 1ª frase da resposta antes da entrega no chat. SÍNCRONA, nunca lança e nunca toca nada; os campos são os do speakVoiceReply.
+ * Com a chave desligada, com outra fala em curso (a síntese é uma por vez e atrasaria a que está tocando) ou com a fala recusada, não faz nada.
+ * @returns {{ ok: boolean, reason: string }}
+ */
+export function adiantarFala(req) {
+  const t = tts;
+  if (!t) return { ok: false, reason: 'tts-off' };
+  try {
+    if (!adiantarLigado(t.env)) return { ok: false, reason: 'desligado' };
+    if (falaEmCurso(t)) return { ok: false, reason: 'fala-em-curso' };
+    const { r, guildId, userId } = pedidoDe(req);
+    const fala = julgarFala(t, r, guildId, userId);
+    if (!fala.sentences) return { ok: false, reason: fala.reason };
+    const chave = `${guildId}:${userId}`;
+    descartarAdiantada(t, chave);
+    const controle = new AbortController();
+    const run = createRun(t, { guildId, userId, ...fala, requestedAt: Number(r.requestedAt), audienciaOk: null });
+    const timer = (t.timers?.setTimeout ?? setTimeout)(() => descartarAdiantada(t, chave), ADIANTADA_VALE_MS);
+    timer?.unref?.();
+    t.adiantadas.set(chave, { run, controle, timer, sentences: fala.sentences, sensitive: fala.sensitive, desde: t.now() });
+    Promise.resolve(run.synth(0, controle.signal)).catch(NOOP); // quem usa (ou descarta) trata o erro; aqui só não pode virar rejeição solta
+    return { ok: true, reason: 'adiantada' };
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+}
+
+/** A adiantada serve para a fala de agora? Precisa ser exatamente o mesmo texto e o mesmo tratamento de sensível. */
+const serveAdiantada = (item, fala) =>
+  item.sensitive === fala.sensitive && item.sentences.length === fala.sentences.length && item.sentences.every((s, i) => s === fala.sentences[i]);
+
+function speak(t, req) {
+  const { cfg } = t;
+  t.counters.requests += 1;
+  const { r, guildId, userId } = pedidoDe(req);
+  const adiantada = tirarAdiantada(t, `${guildId}:${userId}`);
+  const recusar = (reason) => {
+    adiantada?.controle.abort();
+    return skip(t, reason, guildId, userId);
+  };
+
+  const fala = julgarFala(t, r, guildId, userId);
+  if (!fala.sentences) return recusar(fala.reason);
+
+  const { sentences, chars } = fala;
   const requestedAt = Number(r.requestedAt);
-  const run = createRun(t, {
-    guildId,
-    userId,
-    sentences,
-    mode: speech.mode,
-    chars,
-    requestedAt,
-    sensitive: r.sensitive === false ? false : true,
-    audienciaOk: typeof r.audienciaOk === 'function' ? r.audienciaOk : null,
-  });
+  const audienciaOk = typeof r.audienciaOk === 'function' ? r.audienciaOk : null;
+  const usar = adiantada !== null && serveAdiantada(adiantada, fala);
+  if (adiantada && !usar) adiantada.controle.abort();
+  const run = usar ? adiantada.run : createRun(t, { guildId, userId, ...fala, requestedAt, audienciaOk });
+  if (usar) run.assumir({ requestedAt, audienciaOk, adiantadaMs: t.now() - adiantada.desde });
 
   const queued = t.manager.enqueue(guildId, {
     userId,
     requestedAt,
     count: sentences.length,
-    synth: run.synth,
+    // A 1ª frase adiantada nasceu com o cancelamento dela: interromper ou descartar a fala tem de cancelar aquela síntese também.
+    synth: usar ? (index, signal) => {
+      if (index === 0) {
+        if (signal?.aborted) adiantada.controle.abort();
+        else signal?.addEventListener?.('abort', () => adiantada.controle.abort(), { once: true });
+      }
+      return run.synth(index, signal);
+    } : run.synth,
     canSpeak: run.canSpeak,
     onFinish: run.onFinish,
+    texto: sentences.join(' '),
   });
-  if (!queued || queued.ok !== true) return skip(t, queued?.reason ?? 'error', guildId, userId);
+  if (!queued || queued.ok !== true) return recusar(queued?.reason ?? 'error');
 
   // O limite conta quando a fala entra na fila (e não só quando termina): dois pedidos seguidos
   // do mesmo usuário esbarram no intervalo mínimo mesmo com a 1ª resposta ainda sendo sintetizada.
   const seconds = Math.min(cfg.maxSeconds, Math.max(1, Math.ceil(chars / CHARS_PER_SECOND)));
   t.limiter.recordSpeech(guildId, userId, seconds);
   t.counters.accepted += 1;
-  return { ok: true, reason: 'queued', mode: speech.mode, sentences: sentences.length };
+  return { ok: true, reason: 'queued', mode: fala.mode, sentences: sentences.length };
 }
 
 /**
@@ -945,6 +1035,31 @@ export function overlapsSpeech(guildId, startMs, endMs) {
   if (!t) return false;
   try {
     return Boolean(t.manager.overlapsSpeech(String(guildId ?? ''), startMs, endMs));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A última fala AUDÍVEL da Yui que já acabou no servidor: `{ userId, inicio, fim, motivo, texto }` ou null (não falou, está falando, ou a conversa foi
+ * encerrada). É o que abre a janela da conversa seguida e reconhece o eco dela (src/handlers/conversaSeguida.js). O texto nunca vai a log nem a disco.
+ */
+export function ultimaFala(guildId) {
+  const t = tts;
+  if (!t) return null;
+  try {
+    return t.manager.ultimaFala?.(String(guildId ?? '')) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Encerra a conversa seguida no servidor: a próxima fala volta a precisar do "Yui". */
+export function esquecerUltimaFala(guildId) {
+  const t = tts;
+  if (!t) return false;
+  try {
+    return Boolean(t.manager.esquecerUltimaFala?.(String(guildId ?? '')));
   } catch {
     return false;
   }

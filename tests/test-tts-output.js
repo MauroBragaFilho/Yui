@@ -1236,6 +1236,46 @@ await test('janela de eco: interrupção também fecha a janela (com a margem)',
   assert.strictEqual(w.mgr.overlapsSpeech('g1', t + 1600, t + 1700), false);
 });
 
+await test('ultimaFala: quem, quando, como acabou e o texto; só de fala AUDÍVEL; some quando outra começa, quando é esquecida e ao sair da call', async () => {
+  const w = makeWorld();
+  w.addConn('g1');
+  assert.strictEqual(w.mgr.ultimaFala('g1'), null, 'nunca falou');
+  const muda = Object.assign(w.job({ count: 1, synth: () => Promise.reject(new Error('x')) }), { texto: 'não saiu' });
+  w.mgr.enqueue('g1', muda);
+  await flush();
+  assert.deepStrictEqual(reasons(muda), ['synth-failed']);
+  assert.strictEqual(w.mgr.ultimaFala('g1'), null, 'ninguém ouviu nada: a conversa não abriu');
+
+  w.mgr.enqueue('g1', Object.assign(w.job({ count: 1 }), { texto: 'Oi, tudo bem?' }));
+  await flush();
+  const t0 = w.clock.now();
+  assert.strictEqual(w.mgr.ultimaFala('g1'), null, 'ainda está falando');
+  await w.endSentence();
+  assert.deepStrictEqual(w.mgr.ultimaFala('g1'), { userId: 'u1', inicio: t0, fim: w.clock.now(), motivo: 'done', texto: 'Oi, tudo bem?' });
+  assert.ok(!w.logText().includes('tudo bem'), 'o texto nunca vai ao log');
+  assert.ok(!JSON.stringify(w.mgr.getStatus()).includes('tudo bem'), 'nem ao status');
+
+  w.mgr.enqueue('g1', w.job({ count: 2 }));
+  await flush();
+  assert.strictEqual(w.mgr.ultimaFala('g1'), null, 'outra fala começou: a de antes não vale mais');
+  w.mgr.noteHumanSpeaking('g1', 'u1', true);
+  await w.clock.advance(800);
+  const corte = w.mgr.ultimaFala('g1');
+  assert.strictEqual(corte.motivo, 'barge-in');
+  assert.strictEqual(corte.fim, w.clock.now());
+  assert.strictEqual(corte.texto, '', 'job sem texto não quebra');
+  assert.strictEqual(w.mgr.esquecerUltimaFala('g1'), true);
+  assert.strictEqual(w.mgr.ultimaFala('g1'), null);
+  assert.strictEqual(w.mgr.esquecerUltimaFala('g1'), false);
+  assert.strictEqual(w.mgr.ultimaFala('g2'), null, 'outro servidor');
+
+  w.mgr.noteHumanSpeaking('g1', 'u1', false);
+  w.mgr.enqueue('g1', w.job({ count: 1 }));
+  await flush();
+  w.mgr.dispose('g1', 'left');
+  assert.strictEqual(w.mgr.ultimaFala('g1'), null, 'saiu da call');
+});
+
 await test('janela de eco: respostas seguidas geram janelas separadas (o intervalo entre elas não conta)', async () => {
   const w = makeWorld({ config: { echoGuardMs: 100 } });
   w.addConn('g1');
