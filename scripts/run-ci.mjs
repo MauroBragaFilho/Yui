@@ -1,6 +1,7 @@
 // Executa as suítes OFFLINE da Yui (sem Discord, sem chaves, sem rede) e resume o resultado.
 //   npm run test:ci            roda tudo
 //   npm run test:ci -- core    roda só as que contêm "core" no nome
+//   node scripts/run-ci.mjs --parte=1/3   roda só a 1ª de 3 partes de duração parecida (scripts/ci-partes.mjs; é o que o GitHub Actions faz, uma parte por máquina)
 //
 // Cada suíte é um script do package.json ("test:...") que começa com `node`. Falha = código de saída
 // diferente de zero. Exceção documentada: no Node 24 para Windows, algumas suítes terminam com um aborto
@@ -18,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { classificarSuite, liberarDe, lerRegistro } from '../tests/helpers/coberturaBloqueio.mjs';
 import { criarBloqueio } from '../tests/helpers/bloqueioExternoTeste.js';
+import { dividir, lerParte } from './ci-partes.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts;
@@ -165,6 +167,8 @@ export const SUITES = [
   // resposta GRAVADA (a de rede real é externa e opt-in).
   'test:falhafechada',
   'test:cobertura-bloqueio',
+  // A divisão da CI em partes (18/12/2026): nenhuma suíte some nem roda duas vezes, e o arquivo do GitHub Actions pede as mesmas partes. Só contas.
+  'test:cipartes',
   'test:weeklygravado',
   // Etapa 8, rodada de fechamento depois da 3ª revisão da Liz (§14): quem esperava uma busca pública cancelada pelo dono dela pode fazer a PRÓPRIA busca (reserva e
   // diário próprios, uma nova tentativa só), num processo só, com buscador falso, cota em disco numa pasta temporária e sob o bloqueio de integração externa. (O
@@ -341,10 +345,15 @@ function argvOf(command) {
 /** Suítes que, sozinhas, passam de 2 min (as esperas reais da fila de pesquisa): prazo maior que os 180 s de todas as outras, para não falharem numa máquina carregada. */
 const PRAZO_MS = { 'test:researchqueue': 360_000 };
 
-const filter = process.argv[2] ?? '';
+const args = process.argv.slice(2);
+const pedidoDeParte = args.find((a) => a.startsWith('--parte'));
+const parte = pedidoDeParte === undefined ? null : lerParte(pedidoDeParte.slice('--parte='.length)); // mal escrita = erro na hora, nunca "nenhuma suíte"
+const escolhidas = parte ? dividir(SUITES, parte.total)[parte.parte - 1] : SUITES;
+if (parte) console.log(`parte ${parte.parte} de ${parte.total}: ${escolhidas.length} das ${SUITES.length} suítes`);
+const filter = args.find((a) => !a.startsWith('--parte')) ?? '';
 const results = [];
 const registro = lerRegistro();
-for (const name of SUITES) {
+for (const name of escolhidas) {
   if (filter && !name.includes(filter)) continue;
   if (!scripts[name]) { results.push({ name, status: 'AUSENTE', ms: 0 }); continue; }
   const t0 = Date.now();

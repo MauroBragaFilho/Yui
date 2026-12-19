@@ -99,6 +99,7 @@
     "test:falhafechada": "node tests/test-pesquisa-falha-fechada.js",
     "test:buscacancelada": "node tests/test-busca-cancelada.js",
     "test:cobertura-bloqueio": "node tests/test-cobertura-bloqueio.js",
+    "test:cipartes": "node tests/test-ci-partes.js",
     "test:weeklygravado": "node tests/test-weekly-e2e-gravado.js",
     "test:externos": "node scripts/run-externos.mjs todos",
     "test:externos:reddit": "node scripts/run-externos.mjs reddit",
