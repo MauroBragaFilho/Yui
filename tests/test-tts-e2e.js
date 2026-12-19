@@ -20,7 +20,6 @@ import path from 'node:path';
 import net from 'node:net';
 import dns from 'node:dns';
 import { EventEmitter } from 'node:events';
-import { Readable } from 'node:stream';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
@@ -115,24 +114,32 @@ syncBuiltinESMExports();
 net.Socket.prototype.connect = function blocked() { throw new Error('rede bloqueada no harness'); };
 dns.promises.lookup = async () => { const e = new Error('ENOTFOUND (harness)'); e.code = 'ENOTFOUND'; throw e; };
 dns.lookup = (h, o, cb) => { const e = new Error('ENOTFOUND (harness)'); e.code = 'ENOTFOUND'; (typeof o === 'function' ? o : cb)(e); };
-globalThis.fetch = async (url) => { throw new Error(`fetch bloqueado no harness: ${String(url).slice(0, 40)}`); };
+// A IA é chamada pelo Gateway, com fetch (a cadeia antiga, que usava axios, foi aposentada em 15/12/2026): aqui a resposta é a do cenário. Qualquer outro fetch é recusado.
+const CHAT_DO_GATEWAY = 'https://api.groq.com/openai/v1/chat/completions';
+globalThis.fetch = async (url, init) => {
+  if (init?.method !== 'POST' || String(url) !== CHAT_DO_GATEWAY) throw new Error(`fetch bloqueado no harness: ${String(url).slice(0, 40)}`);
+  net_calls.push({ method: 'post', url: String(url) });
+  const { text, finish } = await respostaDaIa(JSON.parse(init.body));
+  const corpo = { id: 'harness', object: 'chat.completion', model: 'modelo-falso', choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: finish }] };
+  return new Response(JSON.stringify(corpo), { status: 200, headers: { 'content-type': 'application/json' } });
+};
 
-// ── axios: IA local falsa, STT falso, o resto falha ────────────────────────────────────────────────
+// ── IA falsa (fetch do Gateway) e STT falso (axios); o resto falha ────────────────────────────────────────────────
 const axios = (await import(U('node_modules/axios/index.js'))).default;
 const net_calls = []; // { method, url }
 const stt = { queue: [], calls: 0, fallbackText: '', lastAt: 0 };
 const llmState = { script: null, delayMs: 0, calls: [], lastAt: 0, down: false };
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 
-function sse(text, finish = 'stop', model = 'modelo-falso') {
-  const chunks = [];
-  const n = Math.max(1, Math.ceil(text.length / 3));
-  for (let i = 0; i < text.length; i += n) chunks.push(`data: ${JSON.stringify({ model, choices: [{ delta: { content: text.slice(i, i + n) }, finish_reason: null }] })}\n\n`);
-  chunks.push(`data: ${JSON.stringify({ model, choices: [{ delta: {}, finish_reason: finish }] })}\n\n`);
-  chunks.push('data: [DONE]\n\n');
-  return Readable.from(chunks);
+/** A IA falsa: guarda o pedido e responde com o roteiro do cenário. */
+async function respostaDaIa(body) {
+  llmState.lastAt = Date.now();
+  llmState.calls.push(body);
+  if (llmState.down) throw new Error('IA fora do ar (harness)');
+  if (llmState.delayMs > 0) await sleep(llmState.delayMs);
+  const out = typeof llmState.script === 'function' ? llmState.script(body) : llmState.script;
+  return { text: typeof out === 'string' ? out : out?.text ?? 'Resposta padrão do harness.', finish: out?.finish ?? 'stop' };
 }
-let localLlmUrl = null; // preenchido depois de importar a config
 axios.post = async (url, body, cfg) => {
   net_calls.push({ method: 'post', url: String(url) });
   if (String(url) === GROQ_URL) {
@@ -140,15 +147,6 @@ axios.post = async (url, body, cfg) => {
     stt.lastAt = Date.now();
     const text = stt.queue.length ? stt.queue.shift() : stt.fallbackText;
     return { data: { text } };
-  }
-  if (localLlmUrl && String(url) === localLlmUrl) {
-    llmState.lastAt = Date.now();
-    llmState.calls.push(body);
-    if (llmState.down) throw new Error('IA local fora do ar (harness)');
-    if (llmState.delayMs > 0) await sleep(llmState.delayMs);
-    const out = typeof llmState.script === 'function' ? llmState.script(body) : llmState.script;
-    const text = typeof out === 'string' ? out : out?.text ?? 'Resposta padrão do harness.';
-    return { data: sse(text, out?.finish ?? 'stop') };
   }
   throw new Error('offline (harness)');
 };
@@ -158,7 +156,6 @@ axios.get = async (url) => { net_calls.push({ method: 'get', url: String(url) })
 const voiceEsm = await import(U('node_modules/@discordjs/voice/dist/index.mjs')); // o MESMO arquivo que o voiceHandler.js resolve
 const { default: config } = await import(U('src/config/index.js'));
 config.saveHistory = false;
-localLlmUrl = config.localLlmUrl;
 const discordJs = await import(U('node_modules/discord.js/src/index.js'));
 const llm = await import(U('src/handlers/llmHandler.js'));
 const voice = await import(U('src/handlers/voiceHandler.js'));
@@ -716,7 +713,7 @@ await run('S2', 'Sem o interruptor voice_tts', 'texto no chat e NENHUMA fala; a 
   check(a.packets === 0 && spy.spy.texts.length === 0, 'nenhuma fala e nada chegou à síntese');
   check(D.ttsCounters().requests === before.requests, 'o serviço de fala nem foi chamado (o pedido não é de voz falada)');
   check(!sysOf(body).endsWith(VOICE_TEXT), 'sem a persona curta de voz');
-  check(hasToolsText(sysOf(body)), 'as ferramentas continuam sendo oferecidas (a voz as tinha antes do TTS; só o modo voz as tira)');
+  check(!hasToolsText(sysOf(body)), 'sem oferta de ferramentas: no processo do bot o Gateway só devolve texto, quem oferece é o cérebro (15/12/2026)');
   // sem o modo voz também não há debounce: um segundo pedido logo em seguida é atendido (o debounce de 6 s é do modo voz)
   D.setLlm('Roma RESPOSTAZ2b.');
   const llmBefore = L.llmState.calls.length;
@@ -955,7 +952,7 @@ await run('S8', 'Resposta com JSON / chamada de ferramenta', 'a ferramenta NÃO 
     check(!/[{}]|tool|default_api|youtu/i.test(chat), `${label}: nenhum JSON/URL no chat -> "${chat.replace(/^<@\d+> /, '').slice(0, 70)}"`);
     check(!/[{}]|tool|default_api|youtu/i.test(spoken), `${label}: nada de ferramenta chegou à síntese -> "${spoken.slice(0, 60)}"`);
   }
-  const outbound = L.net_calls.slice(netBefore).filter((c) => !/groq|pollinations|stablehorde|\/v1\/chat\/completions/.test(c.url) && c.url !== L.config.localLlmUrl);
+  const outbound = L.net_calls.slice(netBefore).filter((c) => !/groq|pollinations|stablehorde|\/v1\/chat\/completions/.test(c.url));
   check(outbound.length === 0, `nenhuma chamada de rede de ferramenta (${outbound.map((c) => c.url.slice(0, 60)).join(',') || 'nenhuma'})`);
   note('o caso default_api: o texto é apagado antes do despacho e a cadeia cai nos provedores seguintes (inclui os anônimos, com a transcrição na URL); nada é executado');
   await cleanup(rig);
@@ -1354,7 +1351,7 @@ await run('S16', 'Opus indisponível no boot do TTS', 'TTS desligado (no-opus); 
   check(/desligada.*Opus/.test(L.statusCmd.formatTtsStatusLine(L.tts.getTtsStatus())), `linha do /status (motivo em português): ${L.statusCmd.formatTtsStatusLine(L.tts.getTtsStatus())}`);
   // docs/OPERACAO.md: "desligue com YUI_TTS_ENABLED=false e reinicie: tudo volta a ser só texto". A voz também: sem persona de voz e com as ferramentas de antes.
   const body16 = L.llmState.calls.at(-1);
-  check(!sysOf(body16).endsWith(VOICE_TEXT) && hasToolsText(sysOf(body16)), 'com o TTS desligado (init) a conversa por voz é a de antes: sem persona de voz e com a oferta de ferramentas');
+  check(!sysOf(body16).endsWith(VOICE_TEXT) && !hasToolsText(sysOf(body16)), 'com o TTS desligado (init) a conversa por voz segue por texto: sem persona de voz e sem oferta de ferramentas (quem oferece é o cérebro)');
   await cleanup(rig);
   await D.startTts(client, { providers: [spy], cfg: { globalPerMin: 240 } });
 });
