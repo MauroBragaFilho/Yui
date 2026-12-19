@@ -4,6 +4,7 @@ import { ehCredencial } from './memory/v2/politica.js';
 import { aprendizadoLigado, podeAprender } from './memory/aprendizado.js';
 import { areaPorPalavras, blocoDeRegras, MAX_REGRAS_NO_PROMPT } from './memory/v2/regras.js';
 import { continuidadeLigada, falaDeContinuidade, juntarContinuidade } from './continuidade.js';
+import { juntarCurtas, lembrancasSempreLigadas } from './memory/lembrancasCurtas.js';
 import { logger } from '../utils/logger.js';
 
 /**
@@ -57,11 +58,16 @@ export function buildMemoryBlock(ctx, prompt) {
     renewRetention(ctx);
     let found = memory.recall(ctx, prompt, { limit: 8 });
     // Continuidade (YUI_CONTINUIDADE): fala sobre projeto ou decisão leva junto os mais recentes (só na memória pessoal).
-    if (continuidadeLigada() && ctx.memoryScope === 'personal' && falaDeContinuidade(prompt)) {
+    const comProjetos = continuidadeLigada() && ctx.memoryScope === 'personal' && falaDeContinuidade(prompt);
+    // Lembranças curtas (YUI_LEMBRANCAS_SEMPRE): vão em toda conversa privada do dono, sem depender da palavra igual.
+    const comCurtas = lembrancasSempreLigadas() && podeAprender(ctx);
+    if (comProjetos || comCurtas) {
+      const juntar = (achadas, lista) => {
+        const comOsProjetos = comProjetos ? juntarContinuidade(achadas, lista) : achadas;
+        return comCurtas ? juntarCurtas(comOsProjetos, lista) : comOsProjetos;
+      };
       const todas = memory.listMemories(ctx, { limit: 200 });
-      found = memory.isMemoryRemote()
-        ? Promise.all([found, todas]).then(([achadas, lista]) => juntarContinuidade(achadas, lista))
-        : juntarContinuidade(found, todas);
+      found = memory.isMemoryRemote() ? Promise.all([found, todas]).then(([achadas, lista]) => juntar(achadas, lista)) : juntar(found, todas);
     }
     // Regras do dono (YUI_APRENDIZADO, Fase 2): bloco próprio, só para o dono na memória pessoal; falhar aqui nunca derruba a resposta.
     const regras = lerRegras(ctx, prompt);

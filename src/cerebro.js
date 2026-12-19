@@ -67,6 +67,7 @@ import { registrarLiveAmigos } from './cerebro/liveAmigos.js';
 import { iniciarRetencaoDaAuditoria } from './core/auditRetencao.js';
 import { iniciarMonitores } from './cerebro/monitores/index.js';
 import { iniciarDmAssunto, dmAssuntoLigado, definirServicoDoAssunto } from './cerebro/dmAssunto.js';
+import { iniciarSugestaoDeLembranca, sugestaoLigada, definirServicoDaSugestao } from './cerebro/sugestaoDeLembranca.js';
 import { eventosComRecarga } from './cerebro/eventos.js';
 import { activateFakeAi } from './cerebro/iaFalsa.js';
 import { ligarAoSupervisor } from './operacao/filho.js';
@@ -88,6 +89,7 @@ let retomada = null;
 let comentarios = null;
 let textos = null; // o semanal do GTA, o /sauce, as frases do status e o rádio por voz (src/cerebro/tarefas.js)
 let cotaHora = null;
+let sugestao = null; // a sugestão de lembrança na DM do dono (YUI_SUGERIR_LEMBRANCA; null = desligada: nenhum timer, arquivo ou fala em RAM)
 let dmAssunto = null; // o assunto na DM do dono (YUI_DM_ASSUNTO; null = desligado: nenhum timer, nenhum arquivo)
 let monitores = null; // etapa 16 (proatividade, YUI_MONITORES): os monitores "me avisa quando..." do dono (null = desligados)
 let eventos = null; // etapa 16 (YUI_ALERTAS_EVENTOS): os alertas por evento (disco, memória, internet, religadas do supervisor); religáveis pelo painel: eventos.atual()
@@ -329,6 +331,14 @@ async function bootstrap() {
       definirServicoDoAssunto(dmAssunto);
     }
   } catch (err) { dmAssunto = null; logger.error(`[Cérebro] o assunto na DM não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ele.`); }
+  // A sugestão de lembrança (YUI_SUGERIR_LEMBRANCA, padrão desligada = null): no fim de uma conversa longa na DM, a Yui pergunta se guarda; só grava com o "sim" do dono.
+  try {
+    if (sugestaoLigada(process.env)) {
+      const { ligacoesDaSugestao } = await import('./cerebro/sugestaoDeLembrancaLigacoes.js');
+      sugestao = iniciarSugestaoDeLembranca({ channel, logger, ownerId, ...ligacoesDaSugestao({ ownerId }) });
+      definirServicoDaSugestao(sugestao, ownerId);
+    }
+  } catch (err) { sugestao = null; logger.error(`[Cérebro] a sugestão de lembrança não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ela.`); }
   descarga = iniciarDescarga(avisos, {
     podeAlertas: () => jobAllowed('alerts.send'),
     podeResumo: () => jobAllowed('reminders.morning'),
@@ -467,6 +477,7 @@ async function shutdown(reason) {
   try { await live?.parar(); } catch { /* */ }
   try { monitores?.parar(); } catch { /* */ }
   try { dmAssunto?.parar(); } catch { /* */ }
+  try { sugestao?.parar(); } catch { /* */ }
   try { eventos?.parar(); } catch { /* */ }
   try { cotaHora?.parar(); } catch { /* */ }
   try { await channel?.close(); } catch (err) { logger.warn(`[Cérebro] canal: ${err.message}`); }

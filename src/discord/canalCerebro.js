@@ -47,6 +47,7 @@ import { definirPortaDeTarefas } from '../core/tarefas/porta.js';
 import { modoTarefas } from '../core/tarefas/modo.js';
 import { definirPortaLiveAmigos } from '../core/liveAmigos/porta.js';
 import { applyAiSettings } from '../core/aiSettings.js';
+import { ultimaAtividadeDoDono } from '../core/atividadeDoDono.js';
 import { recarregarAoVivo } from '../core/painelConfig.js';
 import { definirCofreRemoto } from './cofreRemoto.js';
 import { getGateway, resetGateway } from '../gateway/index.js';
@@ -160,6 +161,10 @@ export function registerBotActions(channel, { getClient, admin = null, getBans =
     if (!DM_MOTIVOS.has(motivo)) throw coded('BAD_PARAMS', 'Motivo da mensagem desconhecido.');
     if (motivo !== 'lembrete' && !isOwnerId(userId) && userId !== ownerUserId()) throw coded('FORBIDDEN', 'Só lembretes podem ir para quem não é o dono.');
     if (!text.trim() || text.length > MAX_DM_CHARS) throw coded('BAD_PARAMS', 'Mensagem vazia ou grande demais.');
+    // `quietoMs`: pergunta que espera um "sim" solto só sai se o dono está quieto há esse tempo AQUI. O cérebro não vê o que o bot resolve sozinho (apagar uma
+    // lista pede "sim" e vale 10 min): sem isto, o "sim" dele à pergunta nova confirmaria a outra coisa.
+    const quietoMs = Number(p?.quietoMs);
+    if (quietoMs > 0 && Date.now() - ultimaAtividadeDoDono() < quietoMs) throw coded('DONO_CONVERSANDO', 'O dono falou há pouco; nada saiu.');
     // Idempotência persistente: a mesma chave (ex.: lembrete:<id>:<horário>) nunca manda a DM duas vezes às cegas, nem
     // depois de um reinício do bot. Chave já feita = devolve a resposta guardada. Chave que ficou "enviando" (o bot caiu
     // entre mandar e confirmar) ou pedido com `reconciliar` (o cérebro não sabe se saiu) = RECONCILIA antes de mandar.
