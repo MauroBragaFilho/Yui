@@ -1,7 +1,10 @@
 name: Testes
 
-# Roda as suítes OFFLINE da Yui (sem Discord, sem chaves, sem rede). A produção instala o `main` sozinha
-# (YuiAtualizar), então um teste vermelho aqui é o aviso para NÃO deixar o main assim.
+# Roda as suítes OFFLINE da Yui (sem Discord, sem chaves, sem rede). Um teste vermelho aqui é o aviso para NÃO publicar
+# nem deixar o main assim.
+# As suítes são divididas em 3 partes de duração parecida (scripts/ci-partes.mjs), cada uma numa máquina separada; dentro
+# de cada máquina continua uma suíte por vez. Para mudar o número de partes, troque a lista `parte` e o `/3` juntos (o
+# test:cipartes confere).
 on:
   push:
     branches: [main]
@@ -11,9 +14,14 @@ permissions:
   contents: read
 
 jobs:
-  testes:
-    runs-on: windows-latest   # a Yui roda em Windows 10
-    timeout-minutes: 45
+  suites:
+    name: suítes ${{ matrix.parte }}/3
+    runs-on: windows-latest   # a Yui roda em Windows
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false        # uma parte vermelha não esconde o resultado das outras
+      matrix:
+        parte: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,9 +30,22 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Suítes offline
-        run: npm run test:ci
+        # Direto no node: o npm do PowerShell engole o `--` que separa os argumentos.
+        run: node scripts/run-ci.mjs --parte=${{ matrix.parte }}/3
         env:
           NO_COLOR: '1'
+
+  app:
+    name: app
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
       - name: App (lógica contra a API real, IA falsa)
         working-directory: apps/yui-app
         run: |
@@ -36,3 +57,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tsc --noEmit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # O resultado único: verde só se as 3 partes e o app passaram (parte cancelada ou pulada também deixa vermelho).
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [suites, app]
+    if: always()
+    steps:
+      - name: Tudo passou?
+        run: |
+          echo "suítes: ${{ needs.suites.result }} | app: ${{ needs.app.result }}"
+          test "${{ needs.suites.result }}" = success && test "${{ needs.app.result }}" = success

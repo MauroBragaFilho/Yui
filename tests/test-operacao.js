@@ -853,12 +853,15 @@ try {
   await test('modo único: igual ao laço da tarefa de hoje (só src/index.js, sem IPC, sem saúde, religa no intervalo fixo)', async () => {
     const subidas = [];
     const { spawnFilho, abertos } = fakeSpawner({ comportamento: { yui: { sai: 10, prontoMs: null } } });
-    const s = createSupervisor({ modo: 'unico', tempos: T_RAPIDO, spawnFilho: (spec) => { subidas.push(Date.now()); return spawnFilho(spec); } });
+    // O intervalo é o que o supervisor PEDE ao relógio, não o tempo medido: com a máquina ocupada um setTimeout de 50 ms leva 190 e o teste caía sem defeito nenhum (18/12/2026).
+    const esperas = [];
+    const relogio = { setTimeout: (fn, ms) => { esperas.push(ms); return setTimeout(fn, ms); }, clearTimeout, setInterval, clearInterval };
+    const s = createSupervisor({ modo: 'unico', tempos: T_RAPIDO, relogio, spawnFilho: (spec) => { subidas.push(Date.now()); return spawnFilho(spec); } });
     s.iniciar();
-    await waitUntil(() => subidas.length >= 4, 3_000, 'quatro subidas');
+    await waitUntil(() => subidas.length >= 4, 10_000, 'quatro subidas');
+    const pedidas = esperas.slice(0, 3);
     await s.parar('fim');
-    const gaps = subidas.slice(1).map((v, i) => v - subidas[i]);
-    assert.ok(gaps.every((g) => g >= 50 && g < 50 + 120), `intervalo fixo: ${gaps.join(', ')}`);
+    assert.deepEqual(pedidas, [T_RAPIDO.unicoReinicioMs, T_RAPIDO.unicoReinicioMs, T_RAPIDO.unicoReinicioMs], 'intervalo fixo, sem crescer a cada queda');
     assert.ok(abertos.every((p) => p.recebidas.length === 0), 'nenhuma mensagem IPC no modo único');
   });
 
