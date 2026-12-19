@@ -1,7 +1,7 @@
 // Testes de INTEGRAÇÃO do TTS no bot (a Yui respondendo falando na call), sem Discord, sem rede e sem os bancos reais.
 //
 // Cobre as costuras entre os módulos de src/services/tts/ e o resto do bot:
-//   - bootstrap: o initTts está no arquivo que o boot realmente executa (discord/client.js), não em events/ready.js;
+//   - bootstrap: o initTts está no arquivo que o boot realmente executa (discord/client.js), e em nenhum outro lugar;
 //   - o interruptor `voice_tts` (mcp_tools.json), que a IA nunca vê, e a persona de voz;
 //   - regras puras da voz (voiceGuards) e do voiceHandler (comandos, mensagem falsa, debounce, opções do addToQueue);
 //   - o fluxo de processVoiceTranscription / handleCapturedAudio / setupVoiceReceiver com dublês;
@@ -210,14 +210,13 @@ await test('discord/client.js chama initTts dentro do client.once("ready"), depo
   }
 });
 
-await test('src/index.js usa createDiscordClient (discord/client.js) e NÃO registra events/ready.js (código morto)', async () => {
+await test('src/index.js usa createDiscordClient (discord/client.js) e NÃO registra nenhum events/ready.js', async () => {
   const idx = source('src/index.js');
   assert.match(idx, /import \{ createDiscordClient \} from '\.\/discord\/client\.js'/);
   assert.match(idx, /createDiscordClient\(\)/);
   const list = idx.slice(idx.indexOf('const eventFiles = ['), idx.indexOf('];', idx.indexOf('const eventFiles = [')));
   assert.ok(list.includes('interactionCreate.js'), 'a lista de eventos foi lida');
-  assert.ok(!/ready\.js/.test(list), 'events/ready.js não é carregado por ninguém');
-  assert.ok(!/initTts/.test(source('src/events/ready.js')), 'não há segundo initTts no código morto');
+  assert.ok(!/ready\.js/.test(list), 'o ready mora só em discord/client.js');
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════

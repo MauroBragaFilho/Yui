@@ -44,8 +44,7 @@ export function createDiscordClient() {
     setOnQueueUpdate((queueLength) => updateBotActivity(client, queueLength));
     updateBotActivity(client, 0);
 
-    // Resposta falada (TTS). É AQUI, no 'ready' que o bootstrap realmente usa (src/events/ready.js não é carregado por
-    // ninguém). Nunca atrasa nem derruba o boot: initTts não rejeita e o try/catch cobre a montagem das dependências.
+    // Resposta falada (TTS). É AQUI, no 'ready' que o bootstrap usa. Nunca atrasa nem derruba o boot: initTts não rejeita e o try/catch cobre a montagem das dependências.
     // Elas são montadas aqui (síncronas, falham fechado) porque o serviço não importa llmHandler/banHandler (evita ciclo).
     try {
       const deps = createTtsDeps(client, { isToolDisabled, getAllMcpTools, checkBan, forbiddenKeywords, hasActiveSession, isOpusAvailable });

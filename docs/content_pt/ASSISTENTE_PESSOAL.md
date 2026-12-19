@@ -2,7 +2,7 @@
 
 Este documento descreve a arquitetura que transformou a Yui de bot de Discord em **assistente pessoal**, mantendo o Discord como interface oficial: decisões, princípios, permissões, memória, Agent, personalidade e modelo de ameaças. É a referência de arquitetura do **Yui Core**.
 
-> **Resumo:** uma única Yui, com um único Core (`src/core`). Discord, API e apps são só interfaces. A **autorização é decidida pelo backend**, nunca pelo modelo de IA. Tudo que é pessoal fica no computador do dono que roda a Yui (desde 03/11/2026, um notebook dedicado que serve de servidor).
+> **Resumo:** uma única Yui, com um único Core (`src/core`). Discord, API e apps são só interfaces. A **autorização é decidida pelo backend**, nunca pelo modelo de IA. Tudo que é pessoal fica no computador do dono que roda a Yui (desde 02/12/2026, o Neon, o PC do dono; antes, um notebook servidor).
 
 ---
 
@@ -41,7 +41,7 @@ Este documento descreve a arquitetura que transformou a Yui de bot de Discord em
 
 | Tema | Decisão |
 |------|---------|
-| Número de Cores | **Um único**, rodando num **notebook dedicado do dono** desde 03/11/2026 (antes, no PC do dono; a VPS foi desligada do bot) |
+| Número de Cores | **Um único**, rodando no **Neon, o PC do dono**, desde 02/12/2026 (antes, num notebook servidor; a VPS foi desligada do bot) |
 | Memória sensível no Discord | Só em **DM** e **canais privados** configurados; em canal público o dono usa a memória de usuário comum |
 | IA | **Nuvem permitida** por enquanto (hardware ainda limitado para IA local); local é plano futuro |
 | Ferramentas do PC | Com proteções: allowlist, confirmação, auditoria e **somente leitura** |
@@ -307,7 +307,7 @@ Detalhes e rotas em [YUI_API.md](YUI_API.md). Em resumo:
 | Dados pessoais no GitHub | `database/memory-*.db` e auditoria no `.gitignore`; revisar `git status` antes do push |
 | Dados de terceiros retidos | 30 dias, exclusão pelo próprio usuário, aviso no TOS. O contexto por horas é desligado por padrão, só do dono, com prazo por idade da fala e apagável por `/yui-memoria apagar-tudo`; o `historico.txt` ainda não tem política de retenção (veja as pendências) |
 | Provedor de IA vê contexto pessoal | Só o relevante; nunca a anônimos; `AI_PRIVATE_LOCAL_ONLY` quando houver IA local |
-| Servidor (notebook) desligado ou sem rede | Core único: a Yui fica offline (decisão aceita) |
+| Servidor (o PC do dono) desligado ou sem rede | Core único: a Yui fica offline (decisão aceita) |
 
 ---
 
@@ -324,10 +324,10 @@ Detalhes e rotas em [YUI_API.md](YUI_API.md). Em resumo:
 | 7 | Agent, ferramentas e ponte MCP | ✅ (transporte MCP pendente) |
 | 8 | App Android e web | ✅ `apps/yui-app` (chat com confirmação, memória, status, painel) |
 | 9 | Tailscale e acesso remoto | ✅ API publicada em HTTPS só na tailnet |
-| + | Somente leitura, persona, login e chave por DM, painel, Gateway de IA, Core único no computador do dono (hoje, o notebook servidor) | ✅ |
+| + | Somente leitura, persona, login e chave por DM, painel, Gateway de IA, Core único no computador do dono | ✅ |
 | 10 | Código (Jarvis dentro da Yui) + Yui Desktop | Removido: a aba Código saiu em 11/11/2026 e os restos do servidor (`/v1/dev/*`) em 27/11/2026. Ficaram as regras do terminal e as tarefas do Yui Dev (Fase 4, desligadas) |
 
-**Em produção no notebook servidor** (Windows 10, desde 03/11/2026): bot do Discord, memória, API (`127.0.0.1:3939`), app web (`127.0.0.1:8081`) e Gateway (`127.0.0.1:20130`), com reinício automático. No mesmo notebook roda o **OmniRoute** (gateway de IA externo, `127.0.0.1:20128`), que entra na Yui como provedor próprio pelo painel (**Admin → IA**, modelo pronto "OmniRoute"). Veja [Operação](OPERACAO.md).
+**Em produção no Neon** (o PC do dono, Windows 11, desde 02/12/2026): bot do Discord, memória, API (`:3939`) e Gateway (`127.0.0.1:20130`), com reinício automático. O app web está desligado. No mesmo PC roda o **OmniRoute** (gateway de IA externo, `127.0.0.1:20128`), que entra na Yui como provedor próprio pelo painel (**Admin → IA**, modelo pronto "OmniRoute"). Veja [Operação](OPERACAO.md).
 
 **Testes:** mais de 2.900 verificações automáticas, todas offline: as do Core (Core 21, API 12, Agent 21, somente leitura 15, painel 58, Gateway 42, persona 17, menções 17, configuração 5, avisos 24, pesquisa 56, Código 61, Weekly e app 23), as das correções de outubro de 2026 (downloads 150, Deezer 67, spotdl 105, leitura segura de páginas 24, segurança da IA 53, respostas longas 89, contexto por horas 63, voz 68, motor do YouTube 18, fala TTS 974 e integração das pendências 35 de 36, com uma asserção velha sobre o prazo do deemix), as dos limites de textos grandes (embeds 63, limite de anexo 20, entradas 44, leitura de páginas 42, respostas longas 50, anexos de texto 66, painéis 64, publicações 57, banco 14, HTTP 413 21, ajuste de áudio 37, fila e IA 69 e interações 56) e as do agente de pesquisa (detectores 55, agente 70, fila 77, entradas fora da fila 72, textos de ferramentas 44 e sobras da rodada final 40). Lista e comandos em [README_TESTES.md](../../README_TESTES.md).
 

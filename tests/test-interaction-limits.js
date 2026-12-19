@@ -384,6 +384,44 @@ await test('teto global de downloads (YUI_DL_MAX_CONCURRENT): outro usuário rec
 // =================================================================================================
 console.log('2. TG-02: botão de compressão (compress_video_) mira o limite do servidor e não vaza detalhe técnico');
 
+const { planoDeCompressao, argumentosDaCompressao } = await imp('src/utils/videoCompressao.js');
+const { pedeAudioDoLink } = await imp('src/utils/mediaUrls.js');
+const LIMITE_10 = Math.floor(9.5 * 1024 * 1024);
+await test('compressão: a taxa escolhida cabe no limite em qualquer duração, e a qualidade só cai quando precisa', async () => {
+  for (const limite of [LIMITE_10, 47 * 1024 * 1024, 95 * 1024 * 1024]) {
+    for (const s of [5, 30, 61.4, 180, 300, 600, 1200, 3600]) {
+      const p = planoDeCompressao({ duracaoS: s, limiteBytes: limite });
+      if (!p.cabe) { assert.deepEqual(p, { cabe: false }); continue; }
+      const bytes = ((p.videoKbps + p.audioKbps) * 1000 * s) / 8 + (p.videoKbps * 1000) / 8; // a média mais um segundo de sobra do bufsize
+      assert.ok(bytes <= limite, `${s} s em ${limite}: ${Math.round(bytes)}`);
+      assert.ok(p.videoKbps >= 70 && p.videoKbps <= 2500, JSON.stringify(p));
+    }
+  }
+  assert.equal(planoDeCompressao({ duracaoS: 60, limiteBytes: LIMITE_10 }).altura, 480);
+  assert.equal(planoDeCompressao({ duracaoS: 300, limiteBytes: LIMITE_10 }).altura, 360);
+  assert.equal(planoDeCompressao({ duracaoS: 600, limiteBytes: LIMITE_10 }).altura, 240);
+  assert.deepEqual(planoDeCompressao({ duracaoS: 1200, limiteBytes: LIMITE_10 }), { cabe: false }, '20 min em 10 MB não cabe: nem tenta');
+  for (const semDuracao of [null, undefined, 0, NaN, 'x']) assert.deepEqual(planoDeCompressao({ duracaoS: semDuracao, limiteBytes: LIMITE_10 }), { cabe: null, altura: 480, audioKbps: 64, videoKbps: null });
+});
+await test('compressão: o ffmpeg recebe o teto calculado (antes era jogado fora); sem a duração, só a qualidade fixa', async () => {
+  const args = argumentosDaCompressao('e.mp4', 's.mp4', planoDeCompressao({ duracaoS: 300, limiteBytes: LIMITE_10 }));
+  const de = (f) => args[args.indexOf(f) + 1];
+  assert.match(de('-maxrate'), /^1\d\dk$/);
+  assert.equal(de('-bufsize'), de('-maxrate'));
+  assert.equal(de('-b:a'), '48k');
+  assert.equal(de('-vf'), 'scale=-2:trunc(min(360\\,ih)/2)*2', 'nunca aumenta um vídeo menor');
+  assert.equal(args.at(-1), 's.mp4');
+  assert.ok(!argumentosDaCompressao('e.mp4', 's.mp4', planoDeCompressao({ duracaoS: null, limiteBytes: LIMITE_10 })).includes('-maxrate'));
+});
+await test('link do Spotify por conversa: "baixe", "manda" e "quero" pedem o áudio; os outros links seguem como eram; vídeo não é daqui', async () => {
+  const sp = 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC', yt2 = 'https://youtu.be/dQw4w9WgXcQ';
+  for (const t of ['baixa essa', 'baixe essa', 'baixar', 'manda essa música', 'quero essa', 'mp3 por favor']) assert.equal(pedeAudioDoLink(`${t} ${sp.toLowerCase()}`, sp), true, t);
+  for (const t of ['olha essa que legal', 'o que acha dessa?']) assert.equal(pedeAudioDoLink(`${t} ${sp.toLowerCase()}`, sp), false, t);
+  assert.equal(pedeAudioDoLink(`baixa ${yt2}`, yt2), true);
+  assert.equal(pedeAudioDoLink(`manda essa ${yt2}`, yt2), false);
+  assert.equal(pedeAudioDoLink(`baixa o vídeo ${sp}`, sp), false);
+});
+
 function pendingVideo() {
   const dir = newDir('pend');
   const filePath = writeFile(path.join(dir, 'grande.mp4'), 64);

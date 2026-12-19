@@ -304,6 +304,17 @@ export function looksLikeSpotifyUrl(raw) {
     return Boolean(url && SPOTIFY_HOSTS.has(url.hostname));
 }
 
+/**
+ * A fala (em minúsculas) com um link pede o ÁUDIO dele? Vale para quando a IA só conversou em vez de chamar a ferramenta. Link do Spotify é sempre
+ * música: "baixe", "manda essa" e "quero essa" também contam. Quem fala em vídeo não é daqui.
+ */
+export function pedeAudioDoLink(fala, url) {
+    const t = String(fala ?? '');
+    if (/\b(vídeo|video|mp4)\b/.test(t)) return false;
+    if (/\b(áudio|audio|mp3|som|baixa|download)\b/.test(t)) return true;
+    return looksLikeSpotifyUrl(url) && /\b(baix(e|ar|o)|manda|quero|música|musica)\b/.test(t);
+}
+
 /** Devolve { platform:'spotify', kind, id, url canônica } ou null. */
 export function normalizeSpotifyUrl(raw) {
     const url = parseHttpUrl(raw);

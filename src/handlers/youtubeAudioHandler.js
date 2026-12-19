@@ -30,8 +30,10 @@ import {
     audioUploadMaxMinutes,
     prepareAudioForDelivery,
     describePrepared,
+    probeDurationSeconds,
 } from '../utils/audioFit.js';
 import { getUploadLimitBytes } from '../utils/uploadLimit.js';
+import { planoDeCompressao, argumentosDaCompressao } from '../utils/videoCompressao.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // As pastas só são criadas sob demanda (uma subpasta única por pedido), nunca ao importar o módulo.
@@ -567,29 +569,19 @@ function removePendingVideo(fileId) {
 }
 
 async function compressVideo(inputPath, attachmentLimit) {
+    const ffmpegBin = getFfmpegPath();
+    const duracaoS = await probeDurationSeconds(inputPath, { ffmpegPath: ffmpegBin });
+    const plano = planoDeCompressao({ duracaoS, limiteBytes: attachmentLimit });
+    if (plano.cabe === false) {
+        logger.info(`[MediaHandler] Vídeo de ${Math.round(duracaoS / 60)} min não cabe em ${(attachmentLimit / (1024 * 1024)).toFixed(0)} MB nem na menor qualidade; não comprimi.`);
+        throw new Error('STILL_TOO_LARGE: O vídeo é longo demais para caber no limite. Tente um vídeo mais curto.');
+    }
     return new Promise((resolve, reject) => {
         const outputPath = inputPath.replace(/\.[^.]+$/, '_compressed.mp4');
-        const targetBytes = Math.floor(attachmentLimit * 0.95);
         const fileStat = fs.statSync(inputPath);
-        const durationEstimate = Math.max(30, Math.min(300, fileStat.size / 500000));
-        const targetBitrate = Math.floor((targetBytes * 8) / durationEstimate / 1000);
-        const videoBitrate = Math.max(200, Math.min(targetBitrate - 64, 2000));
+        const ffmpegArgs = argumentosDaCompressao(inputPath, outputPath, plano);
 
-        const ffmpegArgs = [
-            '-i', inputPath,
-            '-vf', 'scale=-2:480',
-            '-vcodec', 'libx264',
-            '-crf', '28',
-            '-preset', 'faster',
-            '-acodec', 'aac',
-            '-b:a', '64k',
-            '-threads', '1',
-            '-y',
-            outputPath
-        ];
-
-        const ffmpegBin = getFfmpegPath();
-        logger.info(`[MediaHandler] Comprimindo vídeo de ${(fileStat.size / (1024 * 1024)).toFixed(1)} MB (limite ${(attachmentLimit / (1024 * 1024)).toFixed(0)} MB)`);
+        logger.info(`[MediaHandler] Comprimindo vídeo de ${(fileStat.size / (1024 * 1024)).toFixed(1)} MB (limite ${(attachmentLimit / (1024 * 1024)).toFixed(0)} MB, até ${plano.altura}p${plano.videoKbps ? `, ${plano.videoKbps} kbps` : ', sem a duração'})`);
         const ffmpegProcess = spawn(ffmpegBin, ffmpegArgs, { windowsHide: true });
         let killed = false;
 

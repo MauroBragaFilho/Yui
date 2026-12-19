@@ -13,6 +13,13 @@ const SOURCES = [
     { name: 'Online Fix', url: path.join(__dirname, '../data/onlinefix.json'), emoji: '🦆' }
 ];
 
+// A data do item mais novo visto nos catálogos, para a tela dizer de quando eles são (arquivos locais, atualizados à mão).
+let maisNovoDoCatalogo = 0;
+/** ' • catálogo até 27/08/2026' (ou '' enquanto nenhum catálogo foi lido). */
+export function rodapeDoCatalogo() {
+    return maisNovoDoCatalogo ? ` • catálogo até ${new Date(maisNovoDoCatalogo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}` : '';
+}
+
 const aliases = {
     'gta v': 'grand theft auto v',
     'gta 5': 'grand theft auto v',
@@ -86,6 +93,10 @@ async function searchGames(gameName, provider = 'any') {
                 data = JSON.parse(rawData);
             }
             const games = data.downloads;
+            for (const game of games) {
+                const quando = Date.parse(game.uploadDate);
+                if (quando > maisNovoDoCatalogo && quando <= Date.now()) maisNovoDoCatalogo = quando;
+            }
             const found = games.filter(game => {
                 const normTitle = normalizeString(game.title);
                 return searchWords.every(word => normTitle.includes(word));
@@ -223,7 +234,7 @@ async function executeGameCommand(interaction, deps = {}) {
                 .setTitle(`🔍 Resultados para: "${shownName}" (Página ${page + 1}/${totalPages})`)
                 .setDescription(description)
                 .setColor('#8F55FD')
-                .setFooter({ text: 'Yui Torrent • by oBraga' });
+                .setFooter({ text: `Yui Torrent • by oBraga${rodapeDoCatalogo()}` });
             
             const components = createPaginationComponents(page, totalPages, pageItems, startIndex);
             return { embeds: [embed], components };

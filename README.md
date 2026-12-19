@@ -75,9 +75,9 @@ No Discord, use `/yui-configurar` para escolher os canais de notícias, diário 
 
 ## 🖥️ Onde ela roda
 
-- **Produção:** um notebook servidor dedicado com Windows 10 (desde 03/11/2026), em `C:\Yui`. As tarefas `YuiBot` e `YuiWebApp` do Agendador sobem no boot, como conta SYSTEM e sem precisar de login, e religam a Yui 15 s depois de qualquer queda. Acesso por SSH com chave.
-- **Atualização:** commit + push no `main` deste repositório. Uma vez por dia a tarefa `YuiAtualizar` baixa a versão nova, preserva `.env`, bancos, segredos e logs, reinicia a Yui e volta a versão anterior se ela não subir (`scripts/atualizar-yui.ps1`).
-- **Desenvolvimento:** no PC do dono, com Git; lá as tarefas da Yui ficam desativadas para não haver duas Yuis com o mesmo token.
+- **Produção:** o Neon, o PC do dono com Windows 11 (desde 02/12/2026), em `D:\Yui-neon`. A tarefa `YuiNeon` do Agendador sobe no boot, sem precisar de login, e abre o supervisor, que cuida de dois processos (cérebro e bot) e religa o que cair. O notebook servidor, que fazia esse papel, está desligado.
+- **Atualização:** o push no `main` **não** publica sozinho. O `scripts/neon/aplicar-commit.ps1` aplica o commit na pasta de produção, preserva `.env`, bancos, segredos e logs, guarda a versão anterior e reinicia a Yui.
+- **Desenvolvimento:** no mesmo PC, em outra pasta, com Git. As tarefas antigas `YuiBot` e `YuiWebApp` ficam desativadas para não haver duas Yuis com o mesmo token.
 
 Detalhes, comandos e problemas comuns em [Operação](docs/content_pt/OPERACAO.md).
 

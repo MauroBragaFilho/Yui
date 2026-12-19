@@ -9,11 +9,9 @@ import { MEMORY_SCOPES } from '../../permissions.js';
 import { audit } from '../../audit.js';
 import { criarAdaptadorSqlJs } from '../adaptadores/sqljs.js';
 import { memoriaV2Ligada, politicaDeGravacao, ehCredencial, ORIGENS } from './politica.js';
-import { norm, curto, preencher, assuntoNormalizado, aplicarMarca } from './marcar.js';
+import { curto, preencher, assuntoNormalizado, aplicarMarca } from './marcar.js';
 
 const DB = Object.freeze({ personal: 'memory-personal', public: 'memory-discord' });
-const LIMIAR_HIPOTESE = 3;
-const MAX_CONTADORES = 500;
 
 let adaptadorPadrao = null;
 const storeDe = (deps) => deps?.store ?? (adaptadorPadrao ??= criarAdaptadorSqlJs());
@@ -45,54 +43,6 @@ export function lembrarV2(ctx, item, { env = process.env, now = Date.now(), ...d
     audit('memory.v2.write', ctx, { classe: p.classe, origem: item.origem, ...(conflito ? { conflito } : {}) });
     return { gravado: true, id, conflito };
   });
-}
-
-/** Resultado de ferramenta ou web: só como episódio ligado à tarefa (evidencia). */
-export function registrarEpisodio(ctx, { texto, origem = 'ferramenta', evidencia = null, projeto = null }, opts = {}) {
-  return lembrarV2(ctx, { texto, origem: origem === 'web' ? 'web' : 'ferramenta', evidencia, projeto }, opts);
-}
-
-// ── Inferência recorrente (>= 3) -> hipótese proposta ao dono; só vira fato com o "sim" ──
-const contadores = new Map(); // `${userId}:${texto normalizado}` -> n
-export function __resetInferenciasForTests() { contadores.clear(); }
-
-/**
- * Conta uma inferência. Na terceira, grava como hipótese e devolve a proposta (o texto da pergunta e o id) para quem chama
- * entregar pelo fluxo de propostas da continuidade.js (proporHipotese). Antes disso, { proposta: null }.
- */
-export function registrarInferencia(ctx, { texto, assunto = null }, opts = {}) {
-  if (!memoriaV2Ligada(opts.env ?? process.env)) return DESLIGADA;
-  if (ehCredencial(texto)) return { proposta: null, motivo: 'credencial' };
-  const k = `${ctx.userId}:${norm(texto)}`;
-  const n = (contadores.get(k) ?? 0) + 1;
-  if (contadores.size >= MAX_CONTADORES && !contadores.has(k)) contadores.delete(contadores.keys().next().value);
-  contadores.set(k, n);
-  if (n < LIMIAR_HIPOTESE) return { proposta: null, vezes: n };
-  contadores.delete(k);
-  const r = lembrarV2(ctx, { texto, origem: 'inferido', assunto }, opts);
-  if (!r.gravado) return { proposta: null, motivo: r.motivo };
-  return { proposta: { id: r.id, texto: `Reparei algumas vezes que: "${curto(texto, 300)}". Posso guardar isso como fato? Responda sim ou não.` } };
-}
-
-/** O "sim" do dono: a hipótese vira fato (confiança 1, validada agora). Só hipótese/inferência ativa do próprio usuário. */
-export function confirmarHipotese(ctx, id, { env = process.env, now = Date.now() } = {}) {
-  if (!memoriaV2Ligada(env)) return DESLIGADA;
-  const db = dbDe(ctx);
-  const row = db.prepare("SELECT id FROM memories WHERE id = ? AND user_id = ? AND classe IN ('hipotese','inferencia') AND estado = 'ativo'").get(Number(id), ctx.userId);
-  if (!row) return { ok: false };
-  preencher(db, row.id, { classe: 'fato', confianca: 1, validado_em: now });
-  db.prepare("UPDATE memories SET type = 'fact', updated_at = ? WHERE id = ?").run(now, row.id);
-  audit('memory.v2.hipotese', ctx, { resultado: 'confirmada' });
-  return { ok: true };
-}
-
-/** O "não": a hipótese é arquivada (não vira fato). */
-export function recusarHipotese(ctx, id, { env = process.env } = {}) {
-  if (!memoriaV2Ligada(env)) return DESLIGADA;
-  const db = dbDe(ctx);
-  const { changes } = db.prepare("UPDATE memories SET estado = 'arquivado' WHERE id = ? AND user_id = ? AND classe = 'hipotese'").run(Number(id), ctx.userId);
-  audit('memory.v2.hipotese', ctx, { resultado: 'recusada' });
-  return { ok: changes > 0 };
 }
 
 // ── Painel: ver, corrigir, apagar, conflitos ──

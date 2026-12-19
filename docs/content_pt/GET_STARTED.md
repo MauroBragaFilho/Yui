@@ -17,7 +17,7 @@ Como preparar o ambiente e iniciar a Yui pela primeira vez. Para o dia a dia (re
 
 ## 🖥️ 1. Requisitos
 
-- **SO:** Windows 10/11 (a produção é um notebook com Windows 10; o desenvolvimento, um PC com Windows) ou Linux.
+- **SO:** Windows 10/11 (a produção e o desenvolvimento rodam num PC com Windows 11) ou Linux.
 - **Node.js 22 ou superior** (a Yui é testada no **24**) e npm.
 - **Chrome ou Edge instalado**: usado para ler o evento semanal do Reddit e o Newswire.
 - **yt-dlp** e **ffmpeg** para música e mídia. A Yui localiza ou baixa os binários sozinha (`YTDLP_PATH`/`FFMPEG_PATH` só são necessários para usar versões próprias) e mantém o yt-dlp atualizado.
@@ -77,7 +77,7 @@ Duas armadilhas conhecidas: nenhuma pasta do caminho de `src/data/temp_spotify` 
 
 ### 💻 Instalação no notebook servidor (sem internet)
 
-Foi assim que a produção atual foi montada (veja [Operação](OPERACAO.md#-1-como-a-yui-roda)). O `scripts/instalar-tudo-offline.ps1` instala a Yui e tudo o que ela precisa a partir de um pendrive, **sem internet**. Rode-o pelo `INSTALAR-TUDO.bat`, que pede permissão de Administrador (esse `.bat` fica na pasta `scripts/` local e não vai para o Git, por causa da regra `*.bat`; sem ele, abra o PowerShell como Administrador e rode o `.ps1`). Pode rodar de novo: o que já está instalado é pulado.
+Foi assim que a produção de 03/11 a 02/12/2026 foi montada; hoje ela roda no PC do dono (veja [Operação](OPERACAO.md#-1-como-a-yui-roda)). O roteiro continua valendo para um servidor novo. O `scripts/instalar-tudo-offline.ps1` instala a Yui e tudo o que ela precisa a partir de um pendrive, **sem internet**. Rode-o pelo `INSTALAR-TUDO.bat`, que pede permissão de Administrador (esse `.bat` fica na pasta `scripts/` local e não vai para o Git, por causa da regra `*.bat`; sem ele, abra o PowerShell como Administrador e rode o `.ps1`). Pode rodar de novo: o que já está instalado é pulado.
 
 No pendrive, ao lado do script, precisam estar:
 
@@ -133,9 +133,9 @@ npm run dev                 # modo desenvolvimento, reinicia ao editar o código
 npm run deploy:commands     # registra os slash commands manualmente (a Yui também faz isso ao iniciar)
 ```
 
-No Windows, o `Yui.bat` oferece um menu. Para a Yui **subir sozinha com o Windows** e se religar após falhas, use as tarefas agendadas descritas em [Operação](OPERACAO.md#-1-como-a-yui-roda) (na produção, `YuiBot` e `YuiWebApp` como conta SYSTEM, na inicialização do sistema); não use o PM2 no Windows.
+No Windows, o `Yui.bat` oferece um menu. Para a Yui **subir sozinha com o Windows** e se religar após falhas, use as tarefas agendadas descritas em [Operação](OPERACAO.md#-1-como-a-yui-roda) (na produção, a `YuiNeon`, na inicialização do sistema); não use o PM2 no Windows.
 
-> ⚠️ Rode **uma única instância** por token do Discord; duas fariam a Yui responder em dobro. A produção já roda no notebook servidor: no PC de desenvolvimento, `npm start`, `npm run dev` e a opção `1` do `Yui.bat` com o mesmo token criariam uma segunda Yui (o `Yui.bat` não enxerga a do notebook). Para testar no PC, use um bot de testes com outro token ou desative antes a `YuiBot` do notebook ([Operação](OPERACAO.md#-3-iniciar-parar-e-reiniciar)).
+> ⚠️ Rode **uma única instância** por token do Discord; duas fariam a Yui responder em dobro. Com a produção no ar, `npm start`, `npm run dev` e a opção `1` do `Yui.bat` com o mesmo token criariam uma segunda Yui. Para testar, use um bot de testes com outro token ou pare antes a produção ([Operação](OPERACAO.md#-3-iniciar-parar-e-reiniciar)).
 
 ---
 

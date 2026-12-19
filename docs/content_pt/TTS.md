@@ -1,6 +1,6 @@
 # 🔊 Yui falando na call (TTS): guia de configuração
 
-Como fazer a Yui **responder falando** numa chamada de voz do Discord. Por padrão tudo roda no computador onde a Yui roda (desde 03/11/2026, o notebook servidor), sem rede e sem custo: ela usa a voz **Microsoft Maria (pt-BR)** que já vem no Windows. Não há nada para baixar. Opcionalmente dá para usar uma voz neural da nuvem (`YUI_TTS_CLOUD=true`: Edge, ou Azure com chave), com a voz do Windows de reserva.
+Como fazer a Yui **responder falando** numa chamada de voz do Discord. Por padrão tudo roda no computador onde a Yui roda (hoje, o Neon), sem rede e sem custo: ela usa a voz **Microsoft Maria (pt-BR)** que já vem no Windows. Não há nada para baixar. Opcionalmente dá para usar uma voz neural da nuvem (`YUI_TTS_CLOUD=true`: Edge, ou Azure com chave), com a voz do Windows de reserva.
 
 > **Estado:** a fala já está ligada ao bot (`voiceHandler`, `llmHandler` e inicialização) e passou em todos os testes automáticos, que são offline e usam dublês. **Ainda não foi testada numa call de verdade.** Faça o primeiro teste num servidor seu, com o [checklist da Operação](OPERACAO.md#-11-checklist-da-fala-tts).
 >
@@ -259,7 +259,7 @@ A voz padrão pode vir do **OmniRoute** (o gateway de IA que a Yui já usa): a Y
 
 **Como funciona e o que acontece quando falha**
 - **A voz do Windows nunca fica sem tempo (orçamento de nuvem).** A ordem de reserva roda um provedor por vez e a fala só espera `YUI_TTS_FIRST_SENTENCE_WAIT_MS` (20 s) pela 1ª frase. Os provedores de nuvem (OmniRoute, Azure, Edge) dividem esse prazo **menos a reserva da voz do Windows** (5 s com ela quente, até `YUI_TTS_LOCAL_RESERVE_MS`, 7 s, com ela fria): cada um fica com o menor entre o prazo dele e o que sobra, e com menos de `YUI_TTS_CLOUD_MIN_MS` (1,5 s) sobrando a nuvem que falta é pulada. Assim, mesmo com o OmniRoute pendurado, o Azure sem autorização e o Edge lento, a fala sai pela voz do Windows dentro dos 20 s, em vez de ficar só em texto. A espera pela vez na fila de síntese também conta, e a regra do "mesma voz na resposta inteira" continua valendo.
-- **Primeira fala depois de ocioso (prazo frio).** O OmniRoute do notebook com HDD tem a memória paginada para o disco: a 1ª chamada depois de um tempo parado chegou a levar 12,7 s (depois responde em 0,1 s). Por isso, sem uma fala bem-sucedida há `YUI_TTS_OMNIROUTE_WARM_MINUTES` (5) minutos ele é "frio" e ganha o prazo de `YUI_TTS_OMNIROUTE_COLD_TIMEOUT_MS` (14 s, sempre limitado ao orçamento acima); com um sucesso ele fica "quente" (10 s). Se a chamada fria falhar, a fala seguinte já volta ao prazo quente (o frio é uma chance só), e uma falha fria não abre o disjuntor sozinha.
+- **Primeira fala depois de ocioso (prazo frio).** Num computador com HDD a memória do OmniRoute vai para o disco (medido no notebook antigo): a 1ª chamada depois de um tempo parado chegou a levar 12,7 s (depois responde em 0,1 s). Por isso, sem uma fala bem-sucedida há `YUI_TTS_OMNIROUTE_WARM_MINUTES` (5) minutos ele é "frio" e ganha o prazo de `YUI_TTS_OMNIROUTE_COLD_TIMEOUT_MS` (14 s, sempre limitado ao orçamento acima); com um sucesso ele fica "quente" (10 s). Se a chamada fria falhar, a fala seguinte já volta ao prazo quente (o frio é uma chance só), e uma falha fria não abre o disjuntor sozinha.
 - **Toque leve na call.** Ao entrar na call com a voz ligada, e a cada `YUI_TTS_OMNIROUTE_KEEPALIVE_MINUTES` minutos (por exemplo 4; **o padrão é 0, desligado**) enquanto ela está lá, a Yui faz um `GET /v1/models` no OmniRoute (o mesmo endereço e a mesma chave da IA; a chave só no cabeçalho, nunca no log) só para manter o processo dele na memória. Não gasta o teto diário, falha em silêncio e nunca atrasa a call nem a fala; `0` desliga.
 - **Uma tentativa e prazo curto** (`YUI_TTS_OMNIROUTE_TIMEOUT_MS`, 10 s com ele quente). Rede, 401, 429, 5xx, resposta vazia, áudio inválido ou mudo, ou demora: o próximo provedor da ordem fala, sem erro para a pessoa, e o log ganha **uma linha** com o código, o status e o tempo (nunca o texto, a chave ou o endereço). Se o provedor falhar 3 vezes em 2 minutos, ele é pulado por 10 minutos.
 - **Teto por dia** (`YUI_TTS_OMNIROUTE_TETO_DIA`, 400): cada frase falada é uma chamada. Passado o teto, o próximo provedor assume até o dia seguinte. O contador fica só na memória do bot (reiniciar zera).
@@ -304,7 +304,7 @@ Cada uma também roda sozinha: `npm run test:tts-text`, `test:tts-audio`, `test:
 
 ```powershell
 npm run test:tts-e2e            # modo rápido: 13 cenários e a auditoria final, cerca de 3 minutos
-npm run test:tts-e2e -- --full  # todos (48 cenários e a auditoria), cerca de 15 minutos
+npm run test:tts-e2e -- --full  # todos (51 cenários e a auditoria), cerca de 15 minutos
 npm run test:tts-e2e -- S1 S8   # só os cenários indicados
 ```
 

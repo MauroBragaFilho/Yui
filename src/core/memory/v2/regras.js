@@ -14,7 +14,7 @@ const MAX_PALAVRAS_HABITO = 12;
 const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const colapsar = (t) => String(t ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
 /** Tira a menção e o nome da Yui do começo. */
-export function limparEntrada(texto) {
+function limparEntrada(texto) {
   return colapsar(texto).replace(/^(?:<@!?\d+>\s*)+/, '').trim().replace(/^@?yui\b[\s,:!-]*/i, '').trim();
 }
 const semPontoFinal = (t) => t.replace(/[.!\s]+$/, '');

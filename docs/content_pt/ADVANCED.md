@@ -39,12 +39,13 @@ O ecossistema MCP da Yui foi robustamente aprimorado com comportamentos nativos 
 
 ### 3. Geração de Imagens (`image_gen`)
 - **Nome real:** no `src/data/mcp_tools.json` a ferramenta se chama `generate_image`.
-- **Transparência de Limitações:** A IA agora é instruída a recusar pedidos de edição de imagens e deixar claro que não possui visão computacional nativa em tempo real ao usar a ferramenta.
+- **Transparência de Limitações:** a Yui cria imagens novas, mas **não edita** uma que já existe, e diz isso quando pedem. Ver imagens ela vê: foto, print e GIF mandados na conversa são descritos e lidos.
 - **Também por conversa (Porta I):** "yui gera uma imagem de um gato" aciona a mesma ferramenta pelo **código** (`src/handlers/imageIntent.js`), sem depender de o modelo lembrar dela, com as mesmas regras (filtro de conteúdo, ferramenta desligada no servidor) e um limite de imagens por pessoa por hora (`YUI_IMAGE_PER_HOUR`, padrão 6; o dono não tem limite). `YUI_IMAGE_PRE_ROUTE=false` desliga só a pré-rota.
 
 ### 4. Downloader de Mídia (`download_video`, `download_audio` & `search_and_download_music`)
 - **Direcionamento Inteligente:** A IA identifica a intenção do usuário sobre baixar vídeo ou áudio. Caso o pedido seja ambíguo, a IA faz perguntas de esclarecimento ao usuário no chat em vez de disparar a ferramenta às cegas. O MCP não inicia processos de compressão; essa decisão fica a cargo do Discord e do usuário via botões.
 - **Busca e Download de Música (`search_and_download_music`):** Permite à IA buscar e baixar músicas em MP3 HQ diretamente do Deezer via `deemix`. Se a busca possuir alta pontuação de certeza (>=80%), realiza o download imediato; caso seja ambígua, apresenta uma lista textual com as 5 opções acompanhada de menu suspenso para escolha pelo usuário. Se o `deemix` falhar, a Yui baixa do YouTube e avisa no chat só que a qualidade da faixa pode ser menor (a mensagem não diz de onde veio o arquivo; a origem fica no log). Um MP3 acima do limite de anexo do servidor (10 MB no padrão) é recomprimido automaticamente até caber.
+- **Spotify por conversa (`download_audio`):** "baixa essa" com um link de **faixa** do Spotify faz o mesmo que o `/baixar_musica`. Álbum, playlist e artista são recusados com uma mensagem clara.
 - **Playlists e limites (`download_audio`, `download_video`):** link com vídeo e playlist baixa só o vídeo; playlist pura baixa só o 1º item (a Yui avisa numa linha discreta no áudio). Valem os limites de duração, tamanho e tempo do `.env` (`YUI_DL_*`) e a pasta temporária do pedido é apagada depois do envio. O link é validado e reconstruído antes de chegar ao `yt-dlp`, que roda sem shell.
 - **Pesquisa na web (`search_web`):** só para dado atual ou factual específico. Em conversa privada ou sensível (a DM de qualquer pessoa e o app incluídos) ela responde que não pesquisa, a não ser que o `YUI_PRIVATE_SEARCH` libere (veja "Agente de pesquisa" em [Variáveis de ambiente](ENVIRONMENT.md)); o texto vindo da web entra cercado por uma marca de dado não confiável e a IA fica sem ferramentas naquela chamada. Veja [Comandos e skills](COMANDOS_E_SKILLS.md#-4-busca-na-web).
 
@@ -54,7 +55,7 @@ O ecossistema MCP da Yui foi robustamente aprimorado com comportamentos nativos 
 
 ### 6. Compatibilidade de PC (`check_pc_compatibility`)
 - **Comparação de Specs:** Recebe o jogo e (opcionalmente) CPU/GPU/RAM do usuário, compara com os requisitos mínimos/recomendados extraídos da Steam API e dá um veredito natural: "roda tranquilo", "roda no mínimo", "vai sofrer" ou "não vai rodar".
-- **Persistência:** Specs podem ser salvas em `src/data/user_pc_specs.json` por userId. Se não houver specs nem cadastro, a Yui pergunta antes de comparar.
+- **As peças do PC valem só para aquela pergunta:** a Yui não guarda o que a pessoa escreveu (um cadastro antigo em `src/data/user_pc_specs.json` ainda é lido, mas nada o preenche). Sem as peças, ela pergunta antes de comparar.
 
 ---
 

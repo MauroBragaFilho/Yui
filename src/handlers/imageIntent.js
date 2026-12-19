@@ -89,7 +89,7 @@ export function detectImageRequest(text, ctx = {}) {
     if (disableTools) return { explicit: false, reason: 'ferramentas desligadas' };
     if (thirdPartyPrompt) return { explicit: false, reason: 'texto de terceiros' };
     if (!direct) return { explicit: false, reason: 'não é direto à Yui' };
-    if (hasAttachment) return { explicit: false, reason: 'anexo (eu não edito nem vejo imagens)' };
+    if (hasAttachment) return { explicit: false, reason: 'anexo (aqui eu só gero imagem nova, não edito a que veio)' };
     if (/\n[\s\S]*\n[\s\S]*\n/.test(text)) return { explicit: false, reason: 'texto longo/colado' };
     const clean = stripAddressing(text);
     if (clean.length === 0 || clean.length > IMAGE_REQUEST_MAX_CHARS) return { explicit: false, reason: 'tamanho' };

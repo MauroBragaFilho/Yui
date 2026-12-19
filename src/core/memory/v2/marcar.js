@@ -25,7 +25,7 @@ export function mesmoAssunto(db, userId, assunto, exceto) {
     .all(userId, assunto, exceto);
 }
 
-export function registrarConflito(db, userId, a, b, now) {
+function registrarConflito(db, userId, a, b, now) {
   db.prepare('INSERT INTO memory_conflitos (user_id, memoria_a, memoria_b, detectado_em) VALUES (?, ?, ?, ?)').run(userId, a, b, now);
 }
 

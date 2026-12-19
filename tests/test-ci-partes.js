@@ -24,7 +24,7 @@ test('toda suíte cai em exatamente uma parte, com 1 a 8 partes, e cada parte ma
 
 // Os test:* que não são suíte offline: os executores, os que encadeiam outros e os de rede real ou manuais (o motivo de cada um está em README_TESTES.md, "Fora do CI e por quê").
 const FORA_DE_PROPOSITO = ['test:ci', 'test:externos', 'test:externos:reddit', 'test:externos:tts', 'test:externos:deezer', 'test:externos:spotdl', 'test:externos:media',
-  'test:tts', 'test:newswire', 'test:gtao', 'test:weekly-gtaforums', 'test:weekly-browser', 'test:soak2h'];
+  'test:tts', 'test:newswire', 'test:gtao', 'test:weekly-browser', 'test:soak2h'];
 
 test('suíte nova esquecida fora da lista da CI derruba este teste: todo test:* do package.json está na CI, no registro dos externos ou na lista dos que ficam fora de propósito', () => {
   const externos = new Set(lerRegistro().externos.map((e) => e.teste));

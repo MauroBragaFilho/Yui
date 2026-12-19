@@ -19,7 +19,6 @@ const { migrarMemoriaV2, reverterMemoriaV2, precisaMigrar, COLUNAS_V2 } = await 
 const pol = await import('../src/core/memory/v2/politica.js');
 const v2 = await import('../src/core/memory/v2/memoriaV2.js');
 const store = await import('../src/core/memory/store.js');
-const cont = await import('../src/core/continuidade.js');
 const { ROLES, MEMORY_SCOPES, CHANNEL_KINDS } = await import('../src/core/permissions.js');
 
 let falhas = 0;
@@ -87,7 +86,6 @@ await test('chave off: nada muda (operações v2 não tocam no banco; recall igu
   const antes = store.listMemories(dono).length;
   assert.deepEqual(v2.lembrarV2(dono, { texto: 'x', origem: 'dono_disse' }), { desligada: true });
   assert.deepEqual(v2.listarV2(dono), { desligada: true });
-  assert.deepEqual(v2.registrarInferencia(dono, { texto: 'y' }), { desligada: true });
   assert.equal(store.listMemories(dono).length, antes);
   store.remember(dono, { content: 'gosto de café' });
   const r = store.listMemories(dono)[0];
@@ -127,7 +125,7 @@ await test('sensível: só com pedido explícito do dono', () => {
 });
 
 await test('ferramenta/web: só episódio (não vira fato nem contesta)', () => {
-  const r = v2.registrarEpisodio(dono, { texto: 'busca retornou 3 resultados sobre o Cuiabá', origem: 'web', evidencia: 'tarefa:42' }, ON);
+  const r = v2.lembrarV2(dono, { texto: 'busca retornou 3 resultados sobre o Cuiabá', origem: 'web', evidencia: 'tarefa:42' }, ON);
   const row = getDbWrapper('memory-personal').prepare('SELECT * FROM memories WHERE id = ?').get(r.id);
   assert.equal(row.tipo_v2, 'episode');
   assert.equal(row.type, 'note');
@@ -166,33 +164,6 @@ await test('contestado: os dois ficam contestados, conflito registrado, pergunta
   assert.equal(db.prepare('SELECT estado FROM memories WHERE id = ?').get(a.id).estado, 'ativo');
   assert.equal(db.prepare('SELECT estado FROM memories WHERE id = ?').get(b.id).estado, 'arquivado');
   assert.equal(v2.listarConflitos(dono, ON).conflitos.some((x) => x.id === c.id), false);
-});
-
-await test('hipótese: inferência 3x vira proposta; só vira fato com o "sim" (fluxo da continuidade)', async () => {
-  v2.__resetInferenciasForTests();
-  cont.__resetContinuidadeForTests();
-  const t = 'o dono costuma dormir depois da meia-noite';
-  assert.equal(v2.registrarInferencia(dono, { texto: t }, ON).proposta, null);
-  assert.equal(v2.registrarInferencia(dono, { texto: t }, ON).proposta, null);
-  const r = v2.registrarInferencia(dono, { texto: t }, ON);
-  assert.ok(r.proposta?.id);
-  const db = getDbWrapper('memory-personal');
-  assert.equal(db.prepare('SELECT classe FROM memories WHERE id = ?').get(r.proposta.id).classe, 'hipotese');
-  // outra mensagem descarta: continua hipótese
-  assert.ok(cont.proporHipotese(dono, 'dm', { confirmar: () => v2.confirmarHipotese(dono, r.proposta.id, ON), recusar: () => v2.recusarHipotese(dono, r.proposta.id, ON) }));
-  const outra = await cont.rotearContinuidade({ text: 'que horas são?', ctx: dono, interfaceId: 'dm', memory: store, enabled: true, env: {} });
-  assert.equal(outra.handled, false);
-  assert.equal(db.prepare('SELECT classe FROM memories WHERE id = ?').get(r.proposta.id).classe, 'hipotese');
-  // "sim" sozinho confirma
-  cont.proporHipotese(dono, 'dm', { confirmar: () => v2.confirmarHipotese(dono, r.proposta.id, ON) });
-  const sim = await cont.rotearContinuidade({ text: 'sim', ctx: dono, interfaceId: 'dm', memory: store, enabled: true, env: {} });
-  assert.equal(sim.kind, 'gravado');
-  const row = db.prepare('SELECT classe, confianca, type FROM memories WHERE id = ?').get(r.proposta.id);
-  assert.equal(row.classe, 'fato');
-  assert.equal(row.confianca, 1);
-  assert.equal(row.type, 'fact');
-  // terceiro não recebe proposta
-  assert.equal(cont.proporHipotese(pub('5'), 'dm', { confirmar: () => {} }), false);
 });
 
 await test('painel: listar com origem/confiança/estado, corrigir preserva histórico, apagar (com checkpoint)', () => {

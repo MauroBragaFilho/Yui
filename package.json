@@ -211,7 +211,6 @@
     "test:newswire": "node tests/test-newswire.js",
     "test:gtao": "node tests/test-gtao.js",
     "test:social": "node tests/test-social.js",
-    "test:weekly-gtaforums": "node tests/test-weekly-gtaforums.js",
     "test:weekly-e2e-real": "node scripts/run-externos.mjs test:weekly-e2e-real",
     "test:weekly-reddit": "node tests/test-weekly-reddit.js",
     "test:weekly-browser": "node tests/test-weekly-reddit-browser.js",

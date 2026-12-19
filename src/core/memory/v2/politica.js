@@ -3,7 +3,6 @@
 
 export const CLASSES = Object.freeze(['fato', 'hipotese', 'preferencia', 'inferencia']);
 export const ORIGENS = Object.freeze(['dono_disse', 'ferramenta', 'observado', 'web', 'inferido']);
-export const SENSIBILIDADES = Object.freeze(['normal', 'pessoal', 'sensivel']);
 export const ESTADOS = Object.freeze(['ativo', 'contestado', 'arquivado']);
 export const TIPOS_V2 = Object.freeze(['episode', 'procedure']);
 
@@ -14,7 +13,7 @@ export function memoriaV2Ligada(env = process.env) {
 
 /** Precedência (doc 04 §4): maior = mais forte. dono_disse > ferramenta verificada > observação repetida > web > inferência. */
 const PRECEDENCIA = Object.freeze({ dono_disse: 5, ferramenta: 4, observado: 3, web: 2, inferido: 1 });
-export const precedencia = (origem) => PRECEDENCIA[origem] ?? 0;
+const precedencia = (origem) => PRECEDENCIA[origem] ?? 0;
 
 const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
