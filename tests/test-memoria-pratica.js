@@ -192,7 +192,7 @@ function montar({ env = {}, arquivo = null, ctl = {} } = {}) {
   });
   m.dizer = (texto, o = {}) => S.rotearSugestao({ ctx: ctxDM, call, texto, direto: true, ...o }, { env: m.env, servico: m.servico });
   m.conversar = async (falas = FALAS) => { for (const f of falas) { assert.equal((await m.dizer(f)).handled, false, f); rel.v += MIN; } };
-  m.perguntar = async () => { await m.conversar(); rel.v += 10 * MIN; return m.servico.passada(); };
+  m.perguntar = async () => { await m.conversar(); rel.v += 12 * MIN; return m.servico.passada(); };
   return m;
 }
 
@@ -235,26 +235,36 @@ await test('B3 "não" não grava, não repete o mesmo fato e espera 3 dias', asy
   assert.equal(m.enviados.length, 1);
 });
 
-await test('B4 qualquer outra fala descarta a pergunta e segue para a IA; o "sim" vale 2 h', async () => {
+await test('B4 qualquer outra fala descarta a pergunta e segue para a IA; o "sim" vale 1 h, e depois disso ela diz que não guardou', async () => {
   const m = montar();
   await m.perguntar();
   assert.equal((await m.dizer('sim, mas é para o meu irmão')).handled, false);
   assert.equal((await m.dizer('sim')).handled, false);
   const v = montar();
   await v.perguntar();
-  v.rel.v += 2 * HORA + MIN;
-  assert.equal((await v.dizer('sim')).handled, false, 'a pergunta venceu');
+  v.rel.v += HORA + MIN;
+  assert.equal((await v.dizer('sim')).text, S.TEXTO_VENCEU, 'a pergunta venceu: nada é gravado, e ela diz isso');
+  assert.equal((await v.dizer('sim')).handled, false, 'só uma vez');
+  const w = montar();
+  await w.perguntar();
+  w.rel.v += 14 * HORA;
+  assert.equal((await w.dizer('sim')).handled, false, 'no dia seguinte, o "sim" já é outra conversa');
+  const u = montar();
+  await u.perguntar();
+  u.rel.v += HORA + MIN;
+  await u.dizer('bom dia');
+  assert.equal((await u.dizer('sim')).handled, false, 'outra fala no meio: o "sim" não é da pergunta vencida');
   assert.deepEqual([m.gravados.length, v.gravados.length], [0, 0]);
   v.rel.v += 30 * HORA;
   assert.equal((await v.perguntar()).resultado, 'descanso', 'sem resposta: espera 2 dias');
 });
 
 await test('B5 quando não pergunta: conversa curta, em andamento, com buraco, velha, no silêncio, memória desligada', async () => {
-  const curta = montar(); await curta.conversar(FALAS.slice(0, 7)); curta.rel.v += 10 * MIN;
+  const curta = montar(); await curta.conversar(FALAS.slice(0, 7)); curta.rel.v += 12 * MIN;
   assert.equal((await curta.servico.passada()).resultado, 'curta');
-  const viva = montar(); await viva.conversar(); viva.rel.v += 5 * MIN;
+  const viva = montar(); await viva.conversar(); viva.rel.v += 10 * MIN;
   assert.equal((await viva.servico.passada()).resultado, 'em-conversa');
-  const buraco = montar(); await buraco.conversar(FALAS.slice(0, 4)); buraco.rel.v += 31 * MIN; await buraco.conversar(FALAS.slice(4)); buraco.rel.v += 10 * MIN;
+  const buraco = montar(); await buraco.conversar(FALAS.slice(0, 4)); buraco.rel.v += 31 * MIN; await buraco.conversar(FALAS.slice(4)); buraco.rel.v += 12 * MIN;
   assert.equal((await buraco.servico.passada()).resultado, 'curta', 'mais de 30 min parado = outra conversa');
   const velha = montar(); await velha.conversar(); velha.rel.v += 61 * MIN;
   assert.equal((await velha.servico.passada()).resultado, 'velha');
@@ -322,6 +332,10 @@ await test('B11 entrega: nada saiu = a pergunta some; "a confirmar" = um "sim" a
   const m = montar({ ctl: { entrega: falha('DISCORD_OFFLINE') } });
   assert.equal((await m.perguntar()).resultado, 'nao-saiu');
   assert.equal((await m.dizer('sim')).handled, false);
+  m.ctl.entrega = falha('DONO_CONVERSANDO');
+  assert.equal((await m.perguntar()).resultado, 'nao-saiu', 'o bot viu o dono falando: nada sai');
+  m.ctl.entrega = async () => ({ sent: true });
+  assert.equal((await m.perguntar()).resultado, 'perguntou', 'o que não saiu não gasta o descanso de 20 h');
   const d = montar({ ctl: { entrega: falha('TIMEOUT') } });
   assert.equal((await d.perguntar()).resultado, 'a-confirmar');
   assert.equal((await d.dizer('sim')).handled, true);
@@ -403,11 +417,11 @@ await test('B15 ponta a ponta: o "sim" no cérebro de verdade grava no banco pes
     for (const f of FALAS) { await turno(f); rel.v += MIN; }
     const antes = ia.conversa;
     assert.equal(antes, FALAS.length, 'as falas comuns seguem para a IA');
-    rel.v += 10 * MIN;
+    rel.v += 12 * MIN;
     assert.equal((await servico.passada()).resultado, 'perguntou');
     assert.equal(ia.isolada[0].sensitive, true, 'nunca vai a provedor anônimo');
     assert.equal(ia.isolada[0].memoryBlock, undefined);
-    assert.deepEqual([pedidos[0][0], pedidos[0][1], pedidos[0][2].userId, pedidos[0][2].motivo], ['bot', 'discord.dm.send', DONO, 'lembrete']);
+    assert.deepEqual([pedidos[0][0], pedidos[0][1], pedidos[0][2].userId, pedidos[0][2].motivo, pedidos[0][2].quietoMs], ['bot', 'discord.dm.send', DONO, 'lembrete', S.QUIETO_MS]);
     const r = await turno('sim');
     assert.match(r.text, /^Guardei: você está montando um computador novo/);
     assert.equal(ia.conversa, antes, 'o "sim" não vai à IA');
@@ -428,6 +442,44 @@ await test('B16 a gravação passa pela política da memória: negada, nada é g
   await m.perguntar();
   assert.equal((await m.dizer('sim')).text, S.TEXTO_FALHA);
   assert.equal(pessoal().prepare('SELECT COUNT(*) AS n FROM memories').get().n, 0);
+});
+
+await test('B17 no bot: com o dono falando há pouco, a pergunta não sai (o "sim" dele poderia confirmar outra coisa); o resto das DMs sai como sempre', async () => {
+  const { registerBotActions } = await import('../src/discord/canalCerebro.js');
+  const { notarAtividadeDoDono, ultimaAtividadeDoDono, zerarAtividadeDoDono } = await import('../src/core/atividadeDoDono.js');
+  const { JANELA_MS } = await import('../src/core/orquestracao/acoesLocais.js');
+  const { VALIDADE_MS } = await import('../src/core/continuidade.js');
+  assert.ok(S.QUIETO_MS > JANELA_MS && S.QUIETO_MS > VALIDADE_MS, 'a espera passa do prazo das outras confirmações');
+  const acoes = new Map();
+  const saiu = [];
+  registerBotActions({ handle: (k, fn) => acoes.set(k, fn) }, { getClient: () => ({ isReady: () => true, users: { fetch: async () => ({ send: async (t) => { saiu.push(t); } }) } }), admin: {} });
+  const mandar = (extra = {}) => acoes.get('discord.dm.send')({ userId: DONO, motivo: 'lembrete', text: 'oi', ...extra }, { role: 'cerebro' });
+  try {
+    zerarAtividadeDoDono();
+    await mandar({ quietoMs: S.QUIETO_MS });
+    assert.equal(saiu.length, 1, 'bot recém-ligado: nenhuma confirmação em aberto');
+    notarAtividadeDoDono(Date.now() - S.QUIETO_MS + MIN);
+    await assert.rejects(mandar({ quietoMs: S.QUIETO_MS }), (e) => e.code === 'DONO_CONVERSANDO');
+    assert.equal(saiu.length, 1);
+    await mandar();
+    assert.equal(saiu.length, 2, 'lembrete comum não espera');
+    zerarAtividadeDoDono();
+    notarAtividadeDoDono(Date.now() - S.QUIETO_MS - MIN);
+    await mandar({ quietoMs: S.QUIETO_MS });
+    assert.equal(saiu.length, 3);
+
+    // Quem anota no bot: a mensagem do dono na DM, antes de qualquer outra coisa (as outras pessoas e os servidores, não).
+    const { default: aoReceber } = await import('../src/events/messageCreate.js');
+    const chega = (o) => aoReceber.execute({ content: 'apaga a lista de compras', get attachments() { throw new Error('fim do teste'); }, ...o }, { user: { id: '9' } }).catch(() => {});
+    zerarAtividadeDoDono();
+    await chega({ author: { id: OUTRO, bot: false }, guildId: null });
+    await chega({ author: { id: DONO, bot: false }, guildId: SERVIDOR });
+    assert.equal(ultimaAtividadeDoDono(), 0);
+    await chega({ author: { id: DONO, bot: false }, guildId: null });
+    assert.ok(Date.now() - ultimaAtividadeDoDono() < MIN);
+    // E todo pedido dele que entra na fila (o /yui e a voz não passam pelo messageCreate).
+    assert.match(fs.readFileSync(new URL('../src/handlers/llmHandler.js', import.meta.url), 'utf8'), /async function processQueueItem\([^\n]+\n[^\n]*isOwnerId\(userId\)\) notarAtividadeDoDono\(\)/);
+  } finally { zerarAtividadeDoDono(); }
 });
 
 assert.equal(redeTentada, 0, 'nenhuma rede');

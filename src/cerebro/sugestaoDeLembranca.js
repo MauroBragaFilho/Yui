@@ -31,9 +31,10 @@ const MIN = 60_000;
 const HORA = 60 * MIN;
 export const MIN_FALAS = 8;
 export const BURACO_MS = 30 * MIN;      // mais que isso entre duas falas = outra conversa
-export const QUIETO_MS = 10 * MIN;      // a conversa acabou
+export const QUIETO_MS = 12 * MIN;      // a conversa acabou; maior que os 10 min em que uma confirmação ("sim") de outra coisa ainda vale
 export const VELHA_MS = HORA;           // depois disso não pergunta mais sobre ela
-export const VALIDADE_MS = 2 * HORA;    // o "sim" vale até aqui
+export const VALIDADE_MS = HORA;        // o "sim" vale até aqui
+export const VENCIDA_MS = 12 * HORA;    // depois do prazo, um "sim" ainda ouve que nada foi guardado (em vez de a IA achar que guardou)
 export const DESCANSO_MS = 20 * HORA;
 export const DESCANSO_SEM_RESPOSTA_MS = 48 * HORA;
 export const DESCANSO_DO_NAO_MS = 72 * HORA;
@@ -45,11 +46,12 @@ const MAX_FALAS = 40;
 const MAX_CHARS_DA_FALA = 400;
 const RECUSADOS_MAX = 100;
 /** Erros em que o bot GARANTE que nada saiu (os mesmos da entrega dos lembretes e do assunto na DM). */
-const NADA_SAIU = new Set(['BAD_PARAMS', 'FORBIDDEN', 'DISCORD_OFFLINE', 'DM_NAO_SAIU', 'METHOD_NOT_FOUND', 'METHOD_NOT_ALLOWED']);
+const NADA_SAIU = new Set(['BAD_PARAMS', 'FORBIDDEN', 'DISCORD_OFFLINE', 'DM_NAO_SAIU', 'METHOD_NOT_FOUND', 'METHOD_NOT_ALLOWED', 'DONO_CONVERSANDO']);
 
 export const TEXTO_PAUSEI = 'Combinado, paro de sugerir lembranças. Quando quiser de volta, é só dizer “pode sugerir lembranças de novo”.';
 export const TEXTO_VOLTEI = 'Beleza, volto a sugerir lembranças de vez em quando.';
 export const TEXTO_NAO_GUARDEI = 'Certo, não guardei.';
+export const TEXTO_VENCEU = 'Se esse "sim" era para guardar o que perguntei antes: a pergunta já tinha vencido e não guardei nada. Para guardar, diga: "lembra que ...".';
 export const TEXTO_FALHA = 'Não consegui mexer na sua memória agora. Para guardar, diga: "lembra que ...".';
 
 /** Lida a cada uso. Só `ativo` liga. */
@@ -150,6 +152,7 @@ export function criarSugestaoDeLembranca({
   let estado = (() => { try { return reidratar(JSON.parse(fs.readFileSync(arquivo, 'utf8'))); } catch { return estadoVazio(); } })();
   let falas = [];       // [{ texto, em }] da conversa atual, só em RAM
   let pendente = null;  // { fato, ate } a pergunta que espera o "sim", só em RAM
+  let vencida = 0;      // quando venceu a última pergunta sem resposta, só em RAM; a próxima fala dele apaga
   let emCurso = null;
   let geracao = 0;      // muda quando o dono manda esquecer tudo: uma pergunta em preparo não pode sair depois
   const registrar = (evento, dados = {}) => { try { audit(evento, null, dados); } catch { /* a auditoria nunca derruba a sugestão */ } };
@@ -165,6 +168,7 @@ export function criarSugestaoDeLembranca({
   /** A pergunta que ninguém respondeu: some e a próxima demora mais. */
   function vencer() {
     if (!pendente || agora() <= pendente.ate) return;
+    vencida = pendente.ate;
     pendente = null;
     registrar('sugestao_lembranca.sem_resposta');
     descansar(DESCANSO_SEM_RESPOSTA_MS);
@@ -218,13 +222,14 @@ export function criarSugestaoDeLembranca({
       if (jaGuardado(fato, guardadas) || estado.recusados.includes(digital(fato))) return { resultado: 'repetido' };
       if (minha !== geracao || falas.length) return { resultado: 'em-conversa' }; // ele voltou a falar (ou mandou esquecer tudo) enquanto a IA pensava
 
+      const antes = { proximaEm: estado.proximaEm, total: estado.total };
       const pergunta = `Da nossa conversa: você ${fato}. Quer que eu guarde isso na memória? Responda sim ou não.`;
       estado.proximaEm = t + DESCANSO_MS;
       estado.total += 1;
       if (!salvar()) return { resultado: 'adiado' }; // sem gravar o descanso, poderia perguntar de novo a cada passada
       pendente = { fato, ate: agora() + VALIDADE_MS };
       try { await enviar(pergunta, { chave: `sugestao:${t}` }); } catch (err) {
-        if (NADA_SAIU.has(err?.code)) { pendente = null; return { resultado: 'nao-saiu' }; }
+        if (NADA_SAIU.has(err?.code)) { pendente = null; Object.assign(estado, antes); salvar(); return { resultado: 'nao-saiu' }; } // não perguntou: a próxima conversa longa tem a vez
         return { resultado: 'a-confirmar' }; // pode ter saído: se ele responder "sim", vale
       }
       try { registrarNoHistorico(pergunta); } catch { /* o histórico nunca derruba a sugestão */ }
@@ -239,7 +244,10 @@ export function criarSugestaoDeLembranca({
     vencer();
     const acao = reconhecer(texto);
     const p = pendente;
+    const venceuHaPouco = vencida > 0 && agora() - vencida < VENCIDA_MS;
     pendente = null; // qualquer fala consome a pergunta
+    vencida = 0;
+    if (acao === 'sim' && !p && venceuHaPouco) return TEXTO_VENCEU;
     if (acao === 'pausar' || acao === 'retomar') {
       estado.pausado = acao === 'pausar';
       salvar();
@@ -271,7 +279,7 @@ export function criarSugestaoDeLembranca({
     passada,
     ouvir,
     /** O dono mandou esquecer tudo: some o que está em RAM e o resumo do que ele recusou. */
-    esquecer() { geracao += 1; falas = []; pendente = null; if (estado.recusados.length) { estado.recusados = []; salvar(); } },
+    esquecer() { geracao += 1; falas = []; pendente = null; vencida = 0; if (estado.recusados.length) { estado.recusados = []; salvar(); } },
     /** Há uma pergunta esperando o "sim"? (o assunto na DM espera a vez dele) */
     esperando() { vencer(); return Boolean(pendente); },
     status: () => ({ ligado: sugestaoLigada(env), pausado: estado.pausado, falas: falas.length, esperando: Boolean(pendente), total: estado.total, guardados: estado.guardados }),
@@ -307,7 +315,7 @@ export function iniciarSugestaoDeLembranca({ channel, logger = null, ownerId = n
   const timeoutDm = (() => { const n = Number(String(env.YUI_CEREBRO_DM_TIMEOUT_MS ?? '').trim()); return Number.isFinite(n) && n >= 200 ? Math.round(n) : 30_000; })();
   const enviar = async (texto, { chave }) => {
     if (!channel?.isConnected?.('bot')) throw Object.assign(new Error('O bot não está conectado.'), { code: 'DISCORD_OFFLINE' });
-    return channel.request('bot', 'discord.dm.send', { userId: String(ownerId), text: String(texto), motivo: 'lembrete' }, { idem: chave, timeoutMs: timeoutDm });
+    return channel.request('bot', 'discord.dm.send', { userId: String(ownerId), text: String(texto), motivo: 'lembrete', quietoMs: QUIETO_MS }, { idem: chave, timeoutMs: timeoutDm });
   };
   const servico = criarSugestaoDeLembranca({ env, enviar, logger, ...resto });
   const timer = setInterval(() => { servico.passada().catch(() => {}); }, LACO_MS);

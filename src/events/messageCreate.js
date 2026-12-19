@@ -15,6 +15,7 @@ import { observarMensagem } from '../core/continuidade.js';
 import { observarAprendizado } from '../core/memory/aprendizado.js';
 import { observarParaApagarTudo } from '../handlers/chatIntents.js';
 import { isOwnerId } from '../core/permissions.js';
+import { notarAtividadeDoDono } from '../core/atividadeDoDono.js';
 import { fusoDoDono } from '../core/fuso.js';
 import { describeImages, imageMimeOf } from '../services/vision.js';
 import { ehResultadoDePlano } from '../core/planos/pedido.js';
@@ -519,6 +520,8 @@ export default {
     once: false,
     async execute(message, client) {
         if (message.author.bot) return;
+        // O dono falou na DM (só um número em RAM): há pedidos que o bot resolve sozinho e que podem deixar um "sim" em aberto, sem o cérebro saber.
+        if (!message.guildId && isOwnerId(message.author.id)) notarAtividadeDoDono();
         // Áudio (mensagem de voz ou arquivo de áudio): antes de tudo que lê `message.content` (a Porta A, as pré-rotas, o resto), para a fala valer como texto digitado.
         if (await prepararAudioDaMensagem(message, client)) return;
         // Live dos amigos (Porta A): antes do descarte de DM de terceiros e da checagem de banimento, para o "apagar meus dados da live" funcionar

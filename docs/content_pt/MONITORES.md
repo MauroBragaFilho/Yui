@@ -120,7 +120,7 @@ Limites: no máximo `YUI_DM_ASSUNTO_POR_DIA` por dia (padrão 2), 3 h entre dois
 
 Com `YUI_SUGERIR_LEMBRANCA=ativo` (padrão `off`, só com o cérebro separado), no fim de uma conversa longa na DM a Yui pergunta ao **dono** se guarda um fato do que ele contou: "Da nossa conversa: você está montando um computador novo. Quer que eu guarde isso na memória? Responda sim ou não." Só o "sim" grava, e grava o texto mostrado. O "não" não grava e o mesmo fato não volta; qualquer outra fala descarta a pergunta e segue como conversa.
 
-Ela só lê o que o dono digitou na DM (nada encaminhado, nada de voz, nada de outra pessoa), e só em RAM. A IA apenas propõe: o código confere se o fato se apoia nas palavras que o dono usou, e recusa o que for sensível, credencial, endereço ou algo já guardado. Enquanto a pergunta espera resposta, o assunto na DM fica quieto, para um "sim" não valer para a coisa errada. Pelo chat, só o dono: “para de sugerir lembranças” pausa e “pode sugerir lembranças de novo” retoma.
+Ela só lê o que o dono digitou na DM (nada encaminhado, nada de voz, nada de outra pessoa), e só em RAM. A IA apenas propõe: o código confere se o fato se apoia nas palavras que o dono usou, e recusa o que for sensível, credencial, endereço ou algo já guardado. Enquanto a pergunta espera resposta, o assunto na DM fica quieto, para um "sim" não valer para a coisa errada. Pelo mesmo motivo, a pergunta só sai se o dono está quieto há 12 minutos também para o bot (uma confirmação em aberto, como a de apagar uma lista, vale 10). O "sim" vale 1 hora; depois disso a Yui diz que nada foi guardado. Pelo chat, só o dono: “para de sugerir lembranças” pausa e “pode sugerir lembranças de novo” retoma.
 
 ## 4. Chaves
 

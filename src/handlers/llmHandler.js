@@ -41,6 +41,7 @@ import { runResearch, readResearchConfig, createUserGuard, privateSearchAllowed,
 import { NOTA_DA_PESQUISA, PERGUNTA_DO_ASSUNTO, notaDoResultado } from '../core/ai/assuntoDaPesquisa.js';
 import { preRouteDecision, privateDirectDecision, recoveryPlan, inspectFinalGuard, finalGuard, finalGuardDetailed, userNeedsAnswer, buildNoPromiseRetryPrompt, buildSearchQuery, isRawToolLeak, NEED_TOPIC_REPLY, VOICE_REFUSAL, searchFailureNote } from './searchIntent.js';
 import { isOwnerId } from '../core/permissions.js';
+import { notarAtividadeDoDono } from '../core/atividadeDoDono.js';
 // Lista de mods (Minecraft): o CÓDIGO procura cada nome no Modrinth e monta a lista com os links (Porta M, antes da Porta A).
 import { routeModList } from './modListResolver.js';
 import { routeLibrary } from './libraryIntent.js';
@@ -1652,6 +1653,7 @@ async function processQueue() {
     return runWithContext(target, () => processQueueItem(item));
 }
 async function processQueueItem({ prompt, interaction, type, userTag, userId, channelId: realChannelId, options }) {
+    if (options?.radioMode !== true && isOwnerId(userId)) notarAtividadeDoDono(); // /yui, voz e menção também podem deixar uma confirmação em aberto
     const guildId = interaction?.guild?.id || interaction?.guildId;
     // Voz (TTS): item de voz = veio da chamada E o voiceHandler marcou options.voice (o radioManager também marca isVoice, por isso
     // options.voice é o portão real). Regras puras em services/tts/voiceGuards.js.
