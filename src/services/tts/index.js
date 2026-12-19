@@ -1065,6 +1065,20 @@ export function esquecerUltimaFala(guildId) {
   }
 }
 
+/**
+ * Um pedido da conversa (continuação ou interrupção) foi aceito: a resposta dele pode ser falada sem esperar o intervalo entre falas da mesma pessoa.
+ * Sem isto, quem interrompe a Yui teria o pedido atendido só em texto. Quem chama já passou pelo limite de pedidos do voiceHandler.
+ */
+export function soltarIntervaloDaFala(guildId, userId) {
+  const t = tts;
+  if (!t) return false;
+  try {
+    return t.limiter.soltarIntervalo(String(guildId ?? ''), String(userId ?? ''));
+  } catch {
+    return false;
+  }
+}
+
 /** Alimenta o barge-in: `userId` começou (true) ou parou (false) de falar. Idempotente. */
 export function noteHumanSpeaking(guildId, userId, speaking) {
   const t = tts;

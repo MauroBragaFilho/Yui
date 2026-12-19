@@ -6,6 +6,7 @@ import { transcribeAudio } from '../services/sttService.js';
 import {
     disposeGuild,
     esquecerUltimaFala,
+    soltarIntervaloDaFala,
     getTtsStatus,
     interruptSpeech,
     isParrotRequest,
@@ -1119,7 +1120,11 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
         return;
     }
     // Pedido aceito: a janela vale para UMA fala; a próxima abre quando ela terminar de responder a este.
-    if (conversa) (io.esquecerUltimaFala ?? esquecerUltimaFala)(guildId);
+    // A resposta também não espera o intervalo entre falas: senão quem a interrompeu seria atendido só em texto.
+    if (conversa) {
+        (io.esquecerUltimaFala ?? esquecerUltimaFala)(guildId);
+        (io.soltarIntervaloDaFala ?? soltarIntervaloDaFala)(guildId, userId);
+    }
 
     const voiceChannel = client.channels.cache.get(stateData.voiceChannelId);
     const member = voiceChannel?.members?.get(userId);

@@ -363,7 +363,7 @@ node tests/test-weekly-combined-embed.js   # composição de todas as páginas
 | `test:interactionstats` | 11 | Contador de respostas da IA por hora (24 janelas, hora atual, saída da janela, valor estranho) e contagem dos problemas das últimas 24 h na auditoria |
 | `test:tts-text` | 437 | Markdown, emoji, menções, números por extenso, léxico, divisão em frases, entradas patológicas |
 | `test:tts-audio` | 66 | WAV/PCM 48 kHz, provedor falso, SAPI com processo falso, contrato com o `@discordjs/voice` real (a voz real do Windows só é testada se houver uma voz pt-BR) |
-| `test:tts-engine` | 151 | Política (quem pode falar, limites, conteúdo proibido, eco) e motor de provedores |
+| `test:tts-engine` | 152 | Política (quem pode falar, limites, conteúdo proibido, eco) e motor de provedores |
 | `test:tts-edge` | 12 | Voz neural da nuvem: escape do SSML, prosódia validada, limites e teto diário, falhas sem vazar texto, abort, e a nuvem só com a chave ligada e texto não sensível |
 | `test:tts-azure` | 9 | Azure Speech: validação de região/voz/estilo, SSML escapado, chave só no cabeçalho e nunca em erro, erros por código, teto mensal, abort e lista de vozes |
 | `test:tts-output` | 87 | Fila por servidor, interrupção (barge-in), anti-eco, DAVE, `AudioPlayer` real, `algumaFalaEmCurso` (a recarga da voz espera a fala terminar) |

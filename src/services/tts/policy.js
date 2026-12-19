@@ -201,6 +201,17 @@ export function createLimiter({ config, now = monotonicNow } = {}) {
       } catch { /* o limitador nunca derruba a fala */ }
     },
 
+    /**
+     * Conversa seguida: a próxima fala para esta pessoa não espera o intervalo entre falas (`userGapSeconds`). Só o intervalo: as contas por
+     * minuto, por servidor e de segundos falados continuam, e a fala seguinte volta a marcar o intervalo.
+     */
+    soltarIntervalo(guildId, userId) {
+      const u = users.get(`${guildId}:${userId}`);
+      if (!u) return false;
+      u.last = Number.NEGATIVE_INFINITY;
+      return true;
+    },
+
     reset() {
       users.clear();
       guilds.clear();

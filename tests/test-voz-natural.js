@@ -562,7 +562,7 @@ await test('ela responde, a pessoa continua sem o nome, interrompe com outro ped
     readableFromPcm: (pcm) => ({ pcm, destroy() {} }),
   });
   await tts.shutdownTts();
-  const r = await tts.initTts({ deps, overrides: { providers: [createFakeProvider({ name: 'fake' })], manager, logger: quieto, now: () => agora, timers: relogio, env: { YUI_TTS_ENABLED: 'true', YUI_TTS_USER_GAP_SECONDS: '0' } } });
+  const r = await tts.initTts({ deps, overrides: { providers: [createFakeProvider({ name: 'fake' })], manager, logger: quieto, now: () => agora, timers: relogio, env: { YUI_TTS_ENABLED: 'true' } } }); // com os limites de fala de verdade (6 s entre falas da mesma pessoa)
   assert.equal(r.enabled, true);
   const responder = async (texto) => {
     const s = tts.speakVoiceReply({ guildId: GUILD, userId: DONO, text: texto, transcript: 'um pedido qualquer', sensitive: false, requestedAt: agora, fromVoice: true });
@@ -602,7 +602,8 @@ await test('ela responde, a pessoa continua sem o nome, interrompe com outro ped
   assert.equal(w.pedidos[1].prompt, 'Não, eu perguntei do Brasil.');
 
   // 3. Com alto-falante: o "por cima" era o eco da voz dela. Nada acontece, e a janela continua; "chega" a encerra.
-  await passar(8000);
+  // Só 5,5 s depois de a fala cortada começar: a resposta a quem interrompeu é FALADA, sem esperar o intervalo entre falas.
+  await passar(500);
   await responder('A capital do Brasil é Brasília, inaugurada em mil novecentos e sessenta por Juscelino Kubitschek.');
   await passar(500);
   comeco = agora;
