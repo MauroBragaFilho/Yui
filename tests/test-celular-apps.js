@@ -301,6 +301,16 @@ await test('revisão final 3 (código): entrada que não é texto dá null sem l
   assert.deepEqual(C.detectarPedido('quanto tempo até o centro pelo maps'), { tipo: 'rota', destino: 'centro' });
 });
 
+await test('revisão final 4 (música): "as melhores/os sucessos/os hits do X", top N, disco, cd, remix e versão são sinal de música; "quero ouvir" novidades, lore e dicas é conversa', () => {
+  const musicas = { 'toca as melhores do Queen': 'as melhores do Queen', 'toca os maiores sucessos do Queen': 'os maiores sucessos do Queen', 'toca os sucessos do Roberto Carlos': 'os sucessos do Roberto Carlos',
+    'quero ouvir as melhores do Queen': 'as melhores do Queen', 'toca o top 50': 'o top 50', 'toca as mais tocadas do Queen': 'as mais tocadas do Queen', 'toca o disco do Cazuza': 'o disco do Cazuza',
+    'toca a versão acústica de Evidências': 'a versão acústica de Evidências', 'toca o remix de Evidências': 'o remix de Evidências', 'toca o artista Djavan': 'o artista Djavan' };
+  for (const [f, consulta] of Object.entries(musicas)) assert.deepEqual(C.detectarPedido(f), { tipo: 'musica', consulta }, f);
+  for (const f of ['quero ouvir novidades do GTA', 'quero ouvir lore do Fallout', 'quero ouvir dicas de GTA', 'quero ouvir teorias do GTA 6', 'toca os sucessos', 'toca o disco', 'toca as melhores', 'toca as melhores do servidor']) {
+    assert.equal(C.detectarPedido(f), null, f);
+  }
+});
+
 await test('o catálogo do painel tem as chaves do celular, nascendo desligadas', () => {
   const app = CATALOGO.find((i) => i.chave === 'YUI_CELULAR_APPS'); const cota = CATALOGO.find((i) => i.chave === 'YUI_CELULAR_ROTAS_POR_HORA');
   assert.ok(app && cota, 'as duas chaves estão no catálogo');

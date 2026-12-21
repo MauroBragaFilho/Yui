@@ -175,7 +175,7 @@ const NAO_E_MUSICA = [
 ];
 // "quero ouvir sua opinião", "quero ouvir o que você acha", "quero escutar um podcast" não são música
 const NAO_E_OUVIR = [
-  /^(?:o\s+que|sua|suas|seu|seus|voce|vc|ele|ela|eles|elas|isso|aquilo|minha|meu|tua|teu|a\s+sua|o\s+seu|um\s+podcast|o\s+podcast|podcast|noticias?|as\s+noticias|radio|audio|audiolivro|audiobook|opiniao|resposta|explicacao)\b/,
+  /^(?:o\s+que|sua|suas|seu|seus|voce|vc|ele|ela|eles|elas|isso|aquilo|minha|meu|tua|teu|a\s+sua|o\s+seu|um\s+podcast|o\s+podcast|podcast|noticias?|as\s+noticias|radio|audio|audiolivro|audiobook|opiniao|resposta|explicacao|novidades?|lore|dicas?|conselhos?|historias?|fofocas?|curiosidades?|teorias?|spoilers?|resumo|relatorio)\b/,
   /\bvoce\b/,
 ];
 // adjetivo de clima solto depois de "uma música": a palavra "música" fica na busca ("toca uma música animada")
@@ -206,7 +206,7 @@ const EXPRESSAO_DE_TOCAR = [
   /^(?:por\s+favor\s+)?(?:(?:o|a)\s+)?(?:(?:meu|minha)\s+)?(?:celular|telefone)\b/,
 ];
 // "quero ouvir X" / "coloca X pra tocar" EXIGEM sinal de música: nome próprio (maiúscula), "música/canção/faixa/álbum/banda/cantor(a)", "som do/da", "uma do/da ..."
-const SINAL_DE_MUSICA = /\b(?:musica|musicas|cancao|faixa|album|banda|cantora?|cantor|som\s+d[oa]|hino|samba|pagode|sertanejo|forro|funk|rock|pop|rap|trap|mpb|jazz|blues|reggae|axe|gospel|louvor|lofi|lo-fi|eletronica|classica|instrumental|bossa\s+nova|piseiro|arrocha|brega|country|kpop|k-pop|metal|punk|hip\s+hop|techno|trance|soul|modao|moda\s+de\s+viola)\b|^(?:uma|alguma|um|algum|aquela|aquele)\s+d[oa]s?\b/;
+const SINAL_DE_MUSICA = /\b(?:musica|musicas|cancao|faixa|album|banda|cantora?|cantor|som\s+d[oa]|hino|samba|pagode|sertanejo|forro|funk|rock|pop|rap|trap|mpb|jazz|blues|reggae|axe|gospel|louvor|lofi|lo-fi|eletronica|classica|instrumental|bossa\s+nova|piseiro|arrocha|brega|country|kpop|k-pop|metal|punk|hip\s+hop|techno|trance|soul|modao|moda\s+de\s+viola|artista)\b|\b(?:melhores|maiores\s+sucessos|sucessos|hits|mais\s+(?:tocadas?|ouvidas?|famosas?|conhecidas?)|disco|cd|single|remix|cover|versao(?:\s+(?:acustica|ao\s+vivo|original))?)\s+d[eoa]s?\s|\btop\s*\d+\b|^(?:uma|alguma|um|algum|aquela|aquele)\s+d[oa]s?\b/;
 // Artigo, demonstrativo ou possessivo em minúscula logo depois de "toca"/"quero ouvir" ("toca o assalto", "toca o meu áudio", "toca a real", "quero ouvir a Liz"):
 // sem sinal de música, é conversa. O artigo com maiúscula faz parte do título ("toca O Rappa", "toca Os Paralamas do Sucesso").
 const DETERMINANTE = /^(?:o|a|os|as|um|uma|uns|umas|esse|essa|esses|essas|este|esta|estes|estas|aquele|aquela|aqueles|aquelas|meu|minha|meus|minhas|seu|sua|seus|suas|nosso|nossa|teu|tua)\s+\S/;
