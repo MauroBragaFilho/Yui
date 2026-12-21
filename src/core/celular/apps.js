@@ -163,6 +163,9 @@ const INICIO_MUSICA = [
   /^["'“”]+/,
 ];
 const VAGO = /^(?:alguma\s+coisa|algo|alguma\s+musica|uma\s+musica|uma\s+cancao|um\s+som|qualquer\s+coisa|qualquer\s+musica|qualquer\s+uma|uma\s+qualquer|alguma|algum|uma|um|musica|musicas|a\s+musica|ai|ae|agora|uma\s+musica\s+(?:qualquer|ai)|(?:a|o)\s+que\s+voce\s+quiser|uma\s+(?:boa|legal)|alguma\s+boa|som)$/;
+// "toca muito bem (esse cara)", "toca bem demais", "toca muito": a frase toda é elogio de quem toca, não pedido. Só em minúscula: "Muito Estranho" é título,
+// e "muito estranho do Dalto" ou "bem que se quis" seguem como música (depois da palavra vem outra coisa).
+const ELOGIO_DE_QUEM_TOCA = /^(?:muito|bem|mal|demais)(?:\s+(?:muito|bem|mal|demais|mesmo|pra\s+caramba|pra\s+cacete))*(?:\s+(?:esse|essa|ele|ela|o|a)\b.*)?$/;
 const NAO_E_MUSICA = [
   /^(?:no|na|nos|nas|em|com|pelo|pela)\s/, // "toca no assunto", "toca na ferida"
   /^(?:o|a|um|uma)\s+(?:campainha|telefone|celular|sino|buzina|sirene|alarme|interfone|porta|corneta|apito)\b/,
@@ -213,6 +216,7 @@ function detectarMusica(n, o) {
     const limpo = xn.trim();
     if (!limpo || VAGO.test(limpo)) return { tipo: 'musica_vaga' };
     if (NAO_E_MUSICA.some((r) => r.test(limpo))) return null;
+    if (ELOGIO_DE_QUEM_TOCA.test(limpo) && /^\p{Ll}/u.test(xo.trim())) return null;
     if (re === MUSICA[1] && NAO_E_OUVIR.some((r) => r.test(limpo))) return null;
     if (!/[\p{L}\p{N}]/u.test(limpo) || limpo.length > 120 || limpo.split(/\s+/).length > 14) return null;
     const consulta = limparParaUrl(xo);

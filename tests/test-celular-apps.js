@@ -84,6 +84,13 @@ await test('pedidos de música: as frases do contrato viram uma busca limpa (voc
   for (const [fala, consulta] of casos) assert.deepEqual(C.detectarPedido(fala), { tipo: 'musica', consulta }, fala);
 });
 
+await test('título com maiúscula que começa como elogio continua sendo música ("Muito Estranho", "Demais")', () => {
+  assert.deepEqual(C.detectarPedido('toca Muito Estranho'), { tipo: 'musica', consulta: 'Muito Estranho' });
+  assert.deepEqual(C.detectarPedido('toca Bem Que Se Quis'), { tipo: 'musica', consulta: 'Bem Que Se Quis' });
+  assert.deepEqual(C.detectarPedido('toca muito estranho do Dalto'), { tipo: 'musica', consulta: 'muito estranho do Dalto' });
+  assert.deepEqual(C.detectarPedido('toca bem que se quis'), { tipo: 'musica', consulta: 'bem que se quis' });
+});
+
 await test('pedido vago de música pergunta qual (sem ação)', () => {
   for (const f of ['toca alguma coisa', 'toca uma música', 'toca algo', 'toca aí', 'yui, toca uma música qualquer', 'toca qualquer coisa', 'coloca uma música pra tocar', 'toca uma música pra mim']) {
     assert.deepEqual(C.detectarPedido(f), { tipo: 'musica_vaga' }, f);
@@ -97,6 +104,7 @@ await test('o que NÃO é pedido de música: perguntas, expressões, instrumento
     'pausa', 'pula', 'próxima', 'toca a próxima', 'toca de novo', 'toca outra', 'toca no Spotify Evidências', 'toca Evidências no spotify',
     'bota a mão na massa', 'coloca o prato na mesa', 'põe a mesa', 'eu toco violão', 'ele toca Evidências bem',
     'a banda toca Evidências', 'onde toca o Djavan?', 'toca', '', '   ', 'oi tudo bem?',
+    'toca muito bem esse cara', 'toca muito', 'toca bem demais', 'toca mal pra caramba', 'toca demais', 'toca muito bem demais',
   ];
   for (const f of nao) {
     const r = C.detectarPedido(f);
