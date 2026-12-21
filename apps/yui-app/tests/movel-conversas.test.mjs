@@ -79,7 +79,8 @@ test('enviar: POST no chat com X-Yui-Conversa, stream false, SÓ a fala nova e S
   const { f, chamadas } = fetchFalso(() => resp(200, { id: 'c', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'Oi, Braga!' }, finish_reason: 'stop' }] }));
   const c = criarClienteConversas({ base: 'https://y.ts.net:3939', fetch: f });
   const r = await c.enviar('ydk_a_tok', ID, 'oi yui');
-  assert.deepEqual(r, { ok: true, dados: 'Oi, Braga!' });
+  assert.deepEqual(r, { ok: true, dados: { texto: 'Oi, Braga!', acao: null } });
+  assert.equal('X-Yui-Local' in chamadas[0].init.headers, false, 'sem posição, sem cabeçalho');
   const { url, init } = chamadas[0];
   assert.equal(url, 'https://y.ts.net:3939/v1/desktop/chat/completions');
   assert.equal(init.method, 'POST');
@@ -91,6 +92,31 @@ test('enviar: POST no chat com X-Yui-Conversa, stream false, SÓ a fala nova e S
   assert.equal(corpo.model, 'yui');
   assert.equal('tools' in corpo, false, 'não manda tools');
   assert.deepEqual(corpo.messages, [{ role: 'user', content: 'oi yui' }]);
+});
+
+test('enviar: posição vira X-Yui-Local com 3 casas, só quando passada, e a posição não aparece no corpo', async () => {
+  const { f, chamadas } = fetchFalso(() => resp(200, { choices: [{ message: { content: 'Uns 12 min.' } }] }));
+  const c = criarClienteConversas({ base: 'https://y.ts.net', fetch: f });
+  await c.enviar('t', ID, 'quanto tempo até o mercado', { posicao: { lat: -15.60123, lon: -56.09777 } });
+  assert.equal(chamadas[0].init.headers['X-Yui-Local'], '-15.601,-56.098');
+  assert.equal(chamadas[0].init.body.includes('15.60'), false, 'a posição não vai no corpo');
+  await c.enviar('t', ID, 'oi', { posicao: { lat: 999, lon: 0 } });
+  assert.equal('X-Yui-Local' in chamadas[1].init.headers, false, 'posição inválida é descartada');
+  await c.enviar('t', ID, 'oi', { posicao: null });
+  assert.equal('X-Yui-Local' in chamadas[2].init.headers, false);
+});
+
+test('enviar: yui_acao válida vem junto do texto; ação fora do contrato vira null e o texto segue', async () => {
+  const boa = { tipo: 'abrir', app: 'waze', url: 'https://waze.com/ul?favorite=home&navigate=yes', rotulo: 'Abrir no Waze' };
+  const ruim = { tipo: 'abrir', app: 'waze', url: 'http://waze.com/ul?favorite=home&navigate=yes', rotulo: 'Abrir no Waze' };
+  const corpos = [
+    { choices: [{ message: { content: 'Abrindo.' } }], yui_acao: boa },
+    { choices: [{ message: { content: 'Abrindo.' } }], yui_acao: ruim },
+  ];
+  const { f } = fetchFalso(() => resp(200, corpos.shift()));
+  const c = criarClienteConversas({ base: 'https://y.ts.net', fetch: f });
+  assert.deepEqual((await c.enviar('t', ID, 'oi')).dados, { texto: 'Abrindo.', acao: boa });
+  assert.deepEqual((await c.enviar('t', ID, 'oi')).dados, { texto: 'Abrindo.', acao: null });
 });
 
 test('enviar: 400 (id inválido ou fala grande) mostra a frase do servidor; 429 e 503 têm frase própria', async () => {

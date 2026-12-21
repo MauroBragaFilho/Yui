@@ -1,15 +1,18 @@
 // Chat (aba principal): lista das conversas do servidor (as do Desktop também), abrir, continuar, nova conversa e apagar.
 // O servidor guarda o texto inteiro de cada conversa; o celular só manda a fala nova com X-Yui-Conversa (sem ferramentas do app).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, FlatList, KeyboardAvoidingView, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, BackHandler, FlatList, Linking, KeyboardAvoidingView, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
 import type { ConversaResumo } from '../api/conversasCliente.ts';
 import {
   AVISO_PARTE_ANTIGA, aoEnviar, aoFalhar, aoResponder, chatDaConversa, chatVazio, MAX_FALA, montarLista, novoIdDeConversa, semConversa, semFalhas, validarFala,
   type BolhaDoChat, type EstadoDoChat, type ItemDaLista,
 } from '../chatLogic.ts';
+import { avisoDeFalhaAoAbrir, pareceRota, type AcaoDaYui } from '../acoesLogic.ts';
 import { textoDaConfirmacao } from '../centralLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
+import { lerPosicao } from '../localizacao.ts';
+import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, lerOpcao } from '../preferencias.ts';
 import { conexao, conversasDe, aleatorioSeguro } from '../servicos.ts';
 import { Botao, BotaoIcone, Cabecalho, Carregando, confirmar, Falha, Pensando, TOQUE, Vazio } from '../ui.tsx';
 
@@ -107,6 +110,8 @@ function Conversa({ inicial, onVoltar }: { inicial: EstadoDoChat; onVoltar: () =
   const [texto, setTexto] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const lista = useRef<FlatList<BolhaDoChat>>(null);
+  const montada = useRef(true);
+  useEffect(() => () => { montada.current = false; }, []);
 
   const rolarAoFim = () => setTimeout(() => lista.current?.scrollToEnd({ animated: true }), 50);
 
@@ -114,9 +119,17 @@ function Conversa({ inicial, onVoltar }: { inicial: EstadoDoChat; onVoltar: () =
     setErro(null);
     setChat(aoEnviar(base, fala));
     rolarAoFim();
-    const r = await conexao.chamar((acesso, url) => conversasDe(url).enviar(acesso, base.id, fala));
-    if (r.ok) setChat((c) => aoResponder(c, r.dados));
-    else { setChat((c) => aoFalhar(c)); setErro(textoDoErro(r.erro)); }
+    // A posição só é lida quando a fala parece pedido de rota e o dono deixou; vai neste pedido e não é guardada.
+    const posicao = pareceRota(fala) && (await lerOpcao(CHAVE_USAR_LOCALIZACAO)) ? await lerPosicao() : null;
+    const r = await conexao.chamar((acesso, url) => conversasDe(url).enviar(acesso, base.id, fala, { posicao }));
+    if (r.ok) {
+      const { texto: resposta, acao } = r.dados;
+      setChat((c) => aoResponder(c, resposta, Date.now(), acao));
+      // Abre sozinha só se a opção estiver ligada, o app estiver na frente e esta conversa ainda estiver na tela.
+      // A opção é lida antes e o primeiro plano é conferido por último, logo antes de abrir (a leitura é assíncrona).
+      const sozinha = acao ? await lerOpcao(CHAVE_ABRIR_SOZINHA) : false;
+      if (acao && sozinha && montada.current && AppState.currentState === 'active') void abrirAcao(acao, setErro);
+    } else { setChat((c) => aoFalhar(c)); setErro(textoDoErro(r.erro)); }
     rolarAoFim();
   };
 
@@ -152,7 +165,7 @@ function Conversa({ inicial, onVoltar }: { inicial: EstadoDoChat; onVoltar: () =
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={chat.resumo ? <AvisoResumo resumo={chat.resumo} /> : null}
         ListEmptyComponent={<Vazio texto="Diga alguma coisa para a Yui." />}
-        renderItem={({ item }) => <Bolha b={item} onTentar={() => tentarDeNovo(item)} />}
+        renderItem={({ item }) => <Bolha b={item} onTentar={() => tentarDeNovo(item)} onAbrir={(a) => void abrirAcao(a, setErro)} />}
         ListFooterComponent={chat.pensando ? <Pensando /> : null}
       />
       {erro ? <Text style={[type.hint, { color: colors.danger, paddingHorizontal: spacing.lg }]} accessibilityRole="alert">{erro}</Text> : null}
@@ -189,7 +202,16 @@ function AvisoResumo({ resumo }: { resumo: string }) {
   );
 }
 
-function Bolha({ b, onTentar }: { b: BolhaDoChat; onTentar: () => void }) {
+/** Abre o YouTube Music ou o Waze pela URL já validada. Se o Android não achar o app, avisa na conversa. */
+async function abrirAcao(acao: AcaoDaYui, avisar: (texto: string) => void): Promise<void> {
+  try {
+    await Linking.openURL(acao.url);
+  } catch {
+    avisar(avisoDeFalhaAoAbrir(acao.app));
+  }
+}
+
+function Bolha({ b, onTentar, onAbrir }: { b: BolhaDoChat; onTentar: () => void; onAbrir: (a: AcaoDaYui) => void }) {
   const minha = b.role === 'user';
   return (
     <View style={{ alignItems: minha ? 'flex-end' : 'flex-start', gap: spacing.xs }}>
@@ -200,6 +222,7 @@ function Bolha({ b, onTentar }: { b: BolhaDoChat; onTentar: () => void }) {
       >
         <Text style={[type.body, { color: minha ? colors.btnFg : colors.text }]} selectable>{b.texto}</Text>
       </View>
+      {b.acao ? <Botao rotulo={b.acao.rotulo} variante="secundario" onPress={() => onAbrir(b.acao as AcaoDaYui)} /> : null}
       {b.situacao === 'enviando' ? <Text style={[type.caption, { color: colors.muted }]}>Enviando…</Text> : null}
       {b.situacao === 'falhou' ? <Botao rotulo="Enviar de novo" variante="secundario" onPress={onTentar} /> : null}
     </View>

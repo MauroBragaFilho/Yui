@@ -3,6 +3,7 @@
 // Mesmo jeito do cliente copiado do Desktop: `fetch` injetável e toda falha vira resultado, nunca exceção.
 import { erro, erroDaResposta, ok } from './gerado/erros.ts';
 import type { YuiErroCodigo } from './tiposCompartilhados.ts';
+import { cabecalhoDeLocal, validarAcao, type AcaoDaYui } from '../acoesLogic.ts';
 
 /** Os códigos da Yui mais um só do celular: a conversa pedida não existe mais (404 `nao-encontrada`). */
 export type CodigoMovel = YuiErroCodigo | 'conversa-nao-encontrada';
@@ -58,8 +59,21 @@ export interface ClienteConversas {
   listar(acesso: string, limite?: number): Promise<ResultadoMovel<ConversaResumo[]>>;
   abrir(acesso: string, id: string): Promise<ResultadoMovel<ConversaAberta>>;
   apagar(acesso: string, id: string): Promise<ResultadoMovel<null>>;
-  /** Uma troca no chat: manda SÓ a fala nova (a conversa inteira é do servidor), sem `tools` e sem stream. Devolve o texto da Yui. */
-  enviar(acesso: string, id: string, texto: string): Promise<ResultadoMovel<string>>;
+  /**
+   * Uma troca no chat: manda SÓ a fala nova (a conversa inteira é do servidor), sem `tools` e sem stream. Devolve o texto da Yui
+   * e, quando o servidor pediu, a ação validada (abrir YouTube Music ou Waze). A posição, se vier, vai só neste pedido (X-Yui-Local).
+   */
+  enviar(acesso: string, id: string, texto: string, opcoes?: OpcoesDoEnvio): Promise<ResultadoMovel<RespostaDoChat>>;
+}
+
+export interface OpcoesDoEnvio {
+  /** Posição em graus decimais, só para pedido de rota. Vira o cabeçalho X-Yui-Local com 3 casas. */
+  posicao?: { lat: number; lon: number } | null;
+}
+
+export interface RespostaDoChat {
+  texto: string;
+  acao: AcaoDaYui | null;
 }
 
 const ehObjeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -162,23 +176,26 @@ export function criarClienteConversas(opcoes: OpcoesDoClienteConversas): Cliente
       return r.ok ? ok(null) : r;
     },
 
-    enviar: async (acesso, id, texto) => {
-      const r = await pedir(
+    enviar: async (acesso, id, texto, opcoes) => {
+      const cabecalhos: Record<string, string> = { 'X-Yui-Conversa': id };
+      const local = opcoes?.posicao ? cabecalhoDeLocal(opcoes.posicao.lat, opcoes.posicao.lon) : null;
+      if (local) cabecalhos['X-Yui-Local'] = local;
+      const r = await pedir<RespostaDoChat>(
         {
           metodo: 'POST',
           caminho: '/v1/desktop/chat/completions',
           acesso,
-          cabecalhos: { 'X-Yui-Conversa': id },
+          cabecalhos,
           prazo: prazoChatMs,
           corpo: { model: 'yui', stream: false, messages: [{ role: 'user', content: texto }] },
         },
         (c) => {
           const escolha = ehObjeto(c) && Array.isArray(c.choices) ? c.choices[0] : null;
           const conteudo = ehObjeto(escolha) && ehObjeto(escolha.message) ? escolha.message.content : null;
-          return ehTexto(conteudo) ? conteudo : null;
+          return ehTexto(conteudo) ? { texto: conteudo, acao: validarAcao(ehObjeto(c) ? c.yui_acao : null) } : null;
         },
       );
-      if (r.ok && !r.dados.trim()) return erro('inteligencia-indisponivel');
+      if (r.ok && !r.dados.texto.trim()) return erro('inteligencia-indisponivel');
       return r;
     },
   };
