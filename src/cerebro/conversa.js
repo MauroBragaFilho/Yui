@@ -252,6 +252,26 @@ export function pedidoDeLimiteDoCanal(channel) {
 }
 
 /**
+ * O motivo de cada provedor que falhou, em uma linha curta para o log e o alerta (21/12/2026). Só provider, model, status e kind, cada um limpo
+ * (só [A-Za-z0-9._:/@-], até 60 caracteres); NUNCA a message (pode trazer pedaço do prompt ou da resposta). Até 8 itens; o resto vira "; +N".
+ */
+export function resumoDasTentativas(attempts) {
+  if (!Array.isArray(attempts) || attempts.length === 0) return '';
+  const limpo = (v) => String(v ?? '').replace(/[^A-Za-z0-9._:/@-]/g, '').slice(0, 60);
+  const itens = attempts.slice(0, 8).map((a) => {
+    const prov = limpo(a?.provider) || '-';
+    const modelo = limpo(a?.model);
+    const status = limpo(a?.status) || '-';
+    const kind = limpo(a?.kind) || '-';
+    return `${prov}${modelo ? `/${modelo}` : ''} ${status} ${kind}`;
+  });
+  return itens.join('; ') + (attempts.length > 8 ? `; +${attempts.length - 8}` : '');
+}
+
+/** A nota fixa da nova tentativa sem a letra (21/12/2026). */
+const NOTA_SEM_LETRA = 'A letra da música não pôde entrar nesta resposta: não cite nem invente versos; se pedirem a letra, diga que é só pedir de novo, por exemplo "manda a letra de Artista - Música".';
+
+/**
  * O cérebro da conversa. Tudo injetável para teste.
  * @param {{ ai?: object, env?: object, logger?: object, now?: () => number, memoryBlock?: Function, persona?: Function, tools?: () => object[],
  *           context?: { enabled?: Function, init?: Function, read?: Function, recordOnce?: Function },
@@ -331,7 +351,9 @@ export function createChatBrain(deps = {}) {
   const queues = new Map();
   const counters = { recusasRefeitas: 0, steps: 0, commits: 0, repeatedCommits: 0, duplicatesBlocked: 0, aiFailures: 0, regenerated: 0, contextRecorded: 0, historyRecorded: 0, autoSearches: 0, autoSearchUsed: 0, researchedContextBlocked: 0,
     // etapa 11 (só números): a pesquisa por intenção (decidida, sem cota para uma busca que ninguém pediu) e o clima (pedidos, respondidos, falhas)
-    intencaoBusca: 0, intencaoSemCota: 0, intencaoErro: 0, climaPedidos: 0, climaRespondidos: 0, climaFalhas: 0, climaPerguntouCidade: 0, climaContinuacoes: 0, climaVariosLocais: 0 };
+    intencaoBusca: 0, intencaoSemCota: 0, intencaoErro: 0, climaPedidos: 0, climaRespondidos: 0, climaFalhas: 0, climaPerguntouCidade: 0, climaContinuacoes: 0, climaVariosLocais: 0,
+    // 21/12/2026: a nova tentativa sem a letra da música quando todos os provedores falharam com ela no prompt
+    semLetraTentativas: 0 };
   /**
    * Turnos cuja resposta veio de fora (por id): a RESPOSTA deles nunca entra no contexto por horas. `outraFonte`: usou agenda, lista, skill, monitor ou
    * ferramenta (a troca inteira fica fora). Só pesquisa na web: entra a fala da pessoa com a `nota`, um texto fixo do código (assuntoDaPesquisa.js).
@@ -1052,21 +1074,46 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     const lacoPode = Boolean(laco) && laco.elegivel({ ctx, call, o, fala: f.ownText, dadosDeFora: Boolean(google?.prompt || skill?.bloco || usedSearch || dadosDoClima || porIntencao || searchFailure || localPrivada?.privada) });
     const pedirAoLaco = () => laco.responder({ ctx, system, history, prompt: finalPrompt, fala: f.ownText, ferramentasDoBot: ofereceFerramentas ? channel.toolsActive.filter((n) => !channel.toolsDisabled.includes(n)) : [], perfil, deadlineAt: o.deadlineAt });
     const pelaTarefa = lacoPode && laco.atende(ctx.userId, f.ownText);
+    // 21/12/2026: o conhecimento dos pedidos seguintes deste passo (anti-repetição, recusa refeita); sem a letra se ela derrubou a 1a chamada
+    let conhecimentoDosPedidos = blocoDoConhecimento;
     let doLaco = pelaTarefa ? await pedirAoLaco() : null;
     if (doLaco) text = doLaco.texto;
     else try {
       text = String(await callAi({ prompt: finalPrompt, system, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada, voz: o.voicePersona === true }) ?? '');
-    } catch (err) {
-      counters.aiFailures += 1;
-      // A falha FECHADA do perfil privado (etapa 9): nada saiu a nenhum provedor; a pessoa recebe a mensagem curta e clara, sem o aviso de "IA fora"
-      // (a rota privada já avisa o dono com o limite de repetição dela).
-      if (err?.code === 'PERFIL_FECHADO') {
-        logger.warn?.(`[Conversa] a rota privada da IA está fechada no passo ${f.step} (${String(err.motivo ?? 'fechada').slice(0, 60)}): nada foi enviado a nenhum provedor.`);
-        return { text: String(err.mensagemCurta ?? LIMITS_REACHED_TEXT), model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
+    } catch (err0) {
+      let err = err0;
+      // 21/12/2026: com a letra de uma música no prompt, a falha de provedor (filtro de conteúdo, resposta vazia) ganha UMA nova tentativa sem o bloco da letra.
+      const letra = o.main && typeof o.contextoDoBot === 'string' && o.contextoDoBot ? o.contextoDoBot : '';
+      const falhaDeProvedor = (Array.isArray(err0?.attempts) && err0.attempts.length > 0) || /Resposta vazia/i.test(String(err0?.message ?? '')); // (503 sem provedor nenhum: não)
+      let recuperou = false;
+      if (letra && falhaDeProvedor && err0?.code !== 'PERFIL_FECHADO' && system.includes(letra)) {
+        logger.warn?.(`[Conversa] a IA falhou no passo ${f.step} com a letra no prompt (${String(err0?.code ?? err0?.message ?? 'erro').slice(0, 80)})${resumoDasTentativas(err0?.attempts) ? ` | tentativas: ${resumoDasTentativas(err0.attempts)}` : ''}`);
+        const semLetra = (t) => (typeof t === 'string' && t.includes(letra) ? t.split(letra).join('') : t);
+        const sistemaNovo = semLetra(system) + `\n\n${NOTA_SEM_LETRA}`;
+        const localNova = localPrivada ? { ...localPrivada, ...(localPrivada.system ? { system: semLetra(localPrivada.system) } : {}), ...(localPrivada.sistemaLeve ? { sistemaLeve: semLetra(localPrivada.sistemaLeve) } : {}) } : null;
+        counters.semLetraTentativas += 1;
+        logger.info?.(`[Conversa] nova tentativa sem a letra no passo ${f.step}`);
+        portao('ia'); // 21/12/2026: a espera da 1a chamada pode ter mudado a audiência; revalida antes de enviar de novo (fora do try: TurnoInvalidado sobe)
+        try {
+          text = String(await callAi({ prompt: finalPrompt, system: sistemaNovo, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada: localNova, voz: o.voicePersona === true }) ?? '');
+          recuperou = true;
+          conhecimentoDosPedidos = `${semLetra(blocoDoConhecimento)}\n\n${NOTA_SEM_LETRA}`; // a anti-repetição e a recusa refeita também vão sem a letra
+        } catch (err2) { err = err2; }
       }
-      logger.warn?.(`[Conversa] a IA falhou no passo ${f.step} (${String(err?.code ?? err?.message ?? 'erro').slice(0, 80)})`);
-      try { alertOwner('ai-down', 'A IA do cérebro não respondeu', String(err?.message ?? 'sem detalhes').slice(0, 300), { level: 'error', cooldownMinutes: 15 }); } catch { /* */ }
-      return { text: LIMITS_REACHED_TEXT, model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
+      if (!recuperou) {
+        counters.aiFailures += 1;
+        // A falha FECHADA do perfil privado (etapa 9): nada saiu a nenhum provedor; a pessoa recebe a mensagem curta e clara, sem o aviso de "IA fora"
+        // (a rota privada já avisa o dono com o limite de repetição dela).
+        if (err?.code === 'PERFIL_FECHADO') {
+          logger.warn?.(`[Conversa] a rota privada da IA está fechada no passo ${f.step} (${String(err.motivo ?? 'fechada').slice(0, 60)}): nada foi enviado a nenhum provedor.`);
+          return { text: String(err.mensagemCurta ?? LIMITS_REACHED_TEXT), model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
+        }
+        // 21/12/2026: o motivo de cada provedor (provider, model, status, kind; nunca a message) vai ao log e ao alerta
+        const resumo = resumoDasTentativas(err?.attempts);
+        logger.warn?.(`[Conversa] a IA falhou no passo ${f.step} (${String(err?.code ?? err?.message ?? 'erro').slice(0, 80)})${resumo ? ` | tentativas: ${resumo}` : ''}`);
+        try { alertOwner('ai-down', 'A IA do cérebro não respondeu', `${String(err?.message ?? 'sem detalhes').slice(0, 300)}${resumo ? ` | tentativas: ${resumo.slice(0, 300)}` : ''}`, { level: 'error', cooldownMinutes: 15 }); } catch { /* */ }
+        return { text: LIMITS_REACHED_TEXT, model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
+      }
     }
     portao('ia'); // a resposta foi gerada com contexto privado: se a audiência mudou durante a espera, ela é descartada (nunca entregue)
     // A conversa comum afirmou que criou/apagou algo sem ter ferramenta nenhuma: o pedido ganha a vez do laço; sem ele, a resposta sai com o aviso de que nada mudou.
@@ -1087,7 +1134,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         portao('ia');
         try {
           const again = buildConversationSystemPrompt({
-            serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, voiceTools: listaCedo === null ? false : null, conhecimento: blocoDoConhecimento,
+            serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, voiceTools: listaCedo === null ? false : null, conhecimento: conhecimentoDosPedidos,
           });
           const retry = String(await callAi({ prompt: `(responda de forma diferente, com outras palavras): ${f.ownText || prompt}`, system: again.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null, voz: o.voicePersona === true }) ?? '');
           if (retry.trim()) text = retry;
@@ -1103,7 +1150,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       portao('ia');
       try {
         const reforco = buildConversationSystemPrompt({
-          serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, voiceTools: listaCedo === null ? false : null, conhecimento: blocoDoConhecimento,
+          serverPrompt: channel.serverPrompt, radioBlock: channel.radioBlock, noToolRule: true, channelSettings: channel.channelSettings, voice: o.voicePersona, voiceTools: listaCedo === null ? false : null, conhecimento: conhecimentoDosPedidos,
         });
         const outra = String(await callAi({ prompt: pedidoReforcado(f.ownText || prompt), system: reforco.withMemory + (skill?.bloco ?? ''), history, ctx, sensitive: noAnonymous, ...(f.audiencia ? { deadlineAt: o.deadlineAt } : {}), channel, perfil, localPrivada: localPrivada ? { privada: localPrivada.privada } : null, voz: o.voicePersona === true }) ?? '');
         if (outra.trim() && !pareceRecusaGenerica(outra)) text = outra;

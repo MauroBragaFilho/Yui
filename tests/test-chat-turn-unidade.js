@@ -340,6 +340,117 @@ try {
     assert.equal(ctxStore.isErrorReply(r.text), true, 'o contexto trata como erro da IA');
   });
 
+  // 21/12/2026: o motivo de cada provedor no log e a nova tentativa sem a letra da música
+  const LETRA = 'Letra de Teste - Artista\nverso um da canção\nverso dois da canção';
+  const erroDeProvedor = () => Object.assign(new Error('Todos os provedores falharam. SEGREDO-NA-MESSAGE'), { code: 502, attempts: [
+    { provider: 'groq', model: 'openai/gpt-oss-20b', status: 200, kind: 'empty', message: 'SEGREDO-NA-MESSAGE verso um da canção' },
+    { provider: 'gemini', model: 'gemini-2.5-flash', kind: 'blocked', message: 'SEGREDO-NA-MESSAGE' },
+  ] });
+  const linhasDoLog = [];
+  const loggerCapturando = { debug() {}, info(m) { linhasDoLog.push(`info: ${m}`); }, warn(m) { linhasDoLog.push(`warn: ${m}`); }, error() {} };
+
+  await test('letra: falha de provedor com a letra no prompt tenta de novo sem ela e usa a segunda resposta', async () => {
+    const systems = [];
+    const ai = { listBackends: () => [{ name: 'x', active: true }], async chat(a) { systems.push(a.system); if (systems.length === 1) throw erroDeProvedor(); return 'resposta sem a letra'; } };
+    const brain = conversa.createChatBrain({ ai, logger: loggerCapturando, context: { enabled: () => false } });
+    linhasDoLog.length = 0;
+    const r = await brain.turn(turnParams({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'manda a letra', options: { contextoDoBot: LETRA } }), META);
+    assert.equal(systems.length, 2);
+    assert.ok(systems[0].includes(LETRA), 'a primeira chamada leva a letra');
+    assert.ok(!systems[1].includes(LETRA) && !systems[1].includes('verso um da canção'), 'a segunda não leva a letra');
+    assert.ok(systems[1].includes('A letra da música não pôde entrar nesta resposta'), 'a segunda leva a nota');
+    assert.equal(r.text, 'resposta sem a letra');
+    assert.notEqual(r.failed, true);
+    assert.ok(linhasDoLog.some((l) => /nova tentativa sem a letra no passo 1/.test(l)));
+    assert.ok(brain.stats().semLetraTentativas >= 1);
+  });
+
+  await test('letra: as duas chamadas falham: o aviso de sempre, 2 chamadas, e o log tem o motivo sem a message nem a fala', async () => {
+    let n = 0;
+    const ai = { listBackends: () => [{ name: 'x', active: true }], async chat() { n += 1; throw erroDeProvedor(); } };
+    const brain = conversa.createChatBrain({ ai, logger: loggerCapturando, context: { enabled: () => false } });
+    linhasDoLog.length = 0;
+    const r = await brain.turn(turnParams({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'fala-secreta-xyz pede a letra', options: { contextoDoBot: LETRA } }), META);
+    assert.equal(n, 2);
+    assert.equal(r.text, LIMITS_REACHED_TEXT);
+    assert.equal(r.failed, true);
+    const log = linhasDoLog.join('\n');
+    assert.match(log, /tentativas: groq\/openai\/gpt-oss-20b 200 empty; gemini\/gemini-2\.5-flash - blocked/);
+    assert.ok(!log.includes('SEGREDO-NA-MESSAGE'), 'a message nunca vai ao log');
+    assert.ok(!log.includes('fala-secreta-xyz') && !log.includes('verso um'), 'nem a fala nem a letra vão ao log');
+  });
+
+  await test('letra: sem contextoDoBot é uma chamada só; erro sem attempts nem "Resposta vazia" também', async () => {
+    let n = 0;
+    const ai = { listBackends: () => [{ name: 'x', active: true }], async chat() { n += 1; throw erroDeProvedor(); } };
+    const brain = conversa.createChatBrain({ ai, logger: quiet, context: { enabled: () => false } });
+    const r = await brain.turn(turnParams({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi' }), META);
+    assert.equal(n, 1);
+    assert.equal(r.text, LIMITS_REACHED_TEXT);
+    let m = 0;
+    const ai2 = { listBackends: () => [{ name: 'x', active: true }], async chat() { m += 1; throw new Error('chave de configuração ausente'); } };
+    const brain2 = conversa.createChatBrain({ ai: ai2, logger: quiet, context: { enabled: () => false } });
+    const r2 = await brain2.turn(turnParams({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi', options: { contextoDoBot: LETRA } }), META);
+    assert.equal(m, 1);
+    assert.equal(r2.text, LIMITS_REACHED_TEXT);
+    let k = 0;
+    const ai3 = { listBackends: () => [{ name: 'x', active: true }], async chat() { k += 1; if (k === 1) throw new Error('Resposta vazia do gateway'); return 'ok depois'; } };
+    const brain3 = conversa.createChatBrain({ ai: ai3, logger: quiet, context: { enabled: () => false } });
+    const r3 = await brain3.turn(turnParams({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi', options: { contextoDoBot: LETRA } }), META);
+    assert.equal(k, 2);
+    assert.equal(r3.text, 'ok depois');
+  });
+
+  await test('letra: voz PRIVADA cuja audiência muda durante a 1a chamada NÃO envia a nova tentativa ao provedor (portão antes do recall)', async () => {
+    let medicao = { v: 1, falanteId: OWNER, falanteVerificado: true, donoPresente: true, humanosNaCall: 1, dirigida: false, medidoEm: Date.now(), turnoId: 'abcdef012345' };
+    let n = 0;
+    const ai = { listBackends: () => [{ name: 'x', active: true }], async chat() { n += 1; medicao = { ...medicao, humanosNaCall: 2 }; throw erroDeProvedor(); } };
+    const brain = conversa.createChatBrain({ ai, logger: quiet, env: { ...process.env, YUI_VOZ_UNIFICADA: 'true' }, deps: {}, medicaoAtual: () => medicao, context: { enabled: () => false } });
+    const p = turnParams({ user: OWNER, guild: GUILD, channel: CHAN, text: 'manda a letra', options: { contextoDoBot: LETRA, voicePersona: true, noTools: true },
+      call: { voice: true, voiceInteraction: true, voiceItem: true, type: 'mention', audiencia: { ...medicao } } });
+    const r = await brain.turn(p, META);
+    assert.equal(n, 1, 'só a 1a chamada saiu; a nova tentativa foi barrada pelo portão');
+    assert.equal(r.text, '');
+  });
+
+  await test('letra: depois da nova tentativa sem a letra, a anti-repetição também vai sem ela (e a falha recuperada não conta em aiFailures)', async () => {
+    const systems = [];
+    let comLetraFalha = true;
+    const ai = { listBackends: () => [{ name: 'x', active: true }], async chat(a) {
+      systems.push(a.system);
+      if (comLetraFalha && a.system.includes(LETRA)) throw erroDeProvedor();
+      return /responda de forma diferente/.test(a.prompt) ? 'outra resposta bem diferente' : 'a mesma resposta de sempre aqui';
+    } };
+    const brain = conversa.createChatBrain({ ai, logger: quiet });
+    const ch = '555555555555555302';
+    comLetraFalha = false;
+    await exchange(brain, turnParams({ user: MEMBER, guild: GUILD, channel: ch, text: 'oi' }));
+    comLetraFalha = true;
+    systems.length = 0;
+    const antes = brain.stats().aiFailures;
+    const second = await exchange(brain, turnParams({ user: MEMBER, guild: GUILD, channel: ch, text: 'e a letra?', options: { contextoDoBot: LETRA } }));
+    assert.equal(second.text, 'outra resposta bem diferente');
+    assert.equal(systems.length, 3, '1a com a letra (falha), 2a sem a letra, 3a a anti-repetição');
+    assert.ok(systems[0].includes(LETRA));
+    assert.ok(!systems[1].includes(LETRA) && !systems[2].includes(LETRA), 'os pedidos seguintes do passo não levam a letra');
+    assert.ok(systems[2].includes('A letra da música não pôde entrar nesta resposta'), 'a anti-repetição leva a nota');
+    assert.equal(brain.stats().aiFailures, antes, 'o turno respondeu: a falha recuperada não conta');
+  });
+
+  await test('resumoDasTentativas: formato, limite de 8, "+N", nunca a message e entradas estranhas', async () => {
+    const { resumoDasTentativas } = conversa;
+    for (const x of [undefined, null, 'x', 5, {}, []]) assert.equal(resumoDasTentativas(x), '');
+    assert.equal(resumoDasTentativas([{ provider: 'groq', model: 'm1', status: 429, kind: 'rate', message: 'SEGREDO' }, { provider: 'nvidia', kind: 'network' }]), 'groq/m1 429 rate; nvidia - network');
+    const dez = Array.from({ length: 10 }, (_, i) => ({ provider: `p${i}`, status: 500, kind: 'x' }));
+    const r = resumoDasTentativas(dez);
+    assert.equal(r.split('; ').length, 9);
+    assert.ok(r.endsWith('; +2'));
+    assert.ok(!r.includes('SEGREDO'));
+    const estranho = resumoDasTentativas([null, 7, { provider: 'a b\n<script>', model: 'x'.repeat(200), status: 'ok!', kind: '' }]);
+    assert.ok(!/[<>\n ]{2}/.test(estranho) && !estranho.includes('script>'));
+    assert.ok(estranho.length < 250);
+  });
+
   await test('anti-repetição: resposta idêntica à anterior da conversa vira outra (uma vez)', async () => {
     let n = 0;
     const ai = { listBackends: () => [{ name: 'x', active: true }], async chat(a) { n += 1; return /responda de forma diferente/.test(a.prompt) ? 'outra resposta bem diferente' : 'a mesma resposta de sempre aqui'; } };
