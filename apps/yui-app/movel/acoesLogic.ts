@@ -77,33 +77,69 @@ function normalizar(texto: string): string {
   return texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-// Pergunta de tempo ("quanto tempo", "quanto demora", "qual o tempo", "em quanto tempo", "quanto falta").
-const RE_PERGUNTA_DE_TEMPO = /\b(?:quanto tempo|em quanto tempo|qual (?:o )?tempo|quanto (?:demora|leva|falta))\b/;
-// Sinal claro de deslocamento: o tempo é de viagem ("pra chegar", "de carro", "ir até").
-const RE_DESLOCAMENTO = /\b(?:chegar|chego|chegamos|chegarei|ir|vou|dirigir|dirigindo|andar|caminhar|carro|moto|onibus|bicicleta|a pe)\b/;
-// "até o/a/um/uma/lá/aqui": destino provável, mas pode ser data ("até o natal"), então cede à RE_DATA_OU_HORA.
-const RE_ATE_DESTINO = /\bate (?:o|a|os|as|um|uma|la|aqui)\b/;
-// "quanto tempo até o natal / sexta / as 18h": contagem de data ou horário, não rota.
-const RE_DATA_OU_HORA = /\b(?:natal|ano novo|carnaval|pascoa|feriado|ferias|aniversario|casamento|show|jogo|prova|data|amanha|semana|mes|ano|segunda|terca|quarta|quinta|sexta|sabado|domingo|dia \d{1,2}|\d{1,2}\s*(?:h|hs|horas?)\b|\d{1,2}:\d{2}|as \d{1,2}|meio[- ]dia|meia[- ]noite)\b/;
-const RE_PEDIDO_DE_ROTA = [
-  /\bwaze\b/,
-  /\bme lev(?:a|ar|e)\b.*\b(?:pra|para|pro|ate|ao|na|no)\b/,
-  /\bcomo (?:eu )?chego\b/,
-  /\bcomo (?:eu )?vou (?:ate|pra|para|pro)\b/,
-  /\brota (?:ate|pra|para|pro)\b/,
-  /\bnavega(?:r)? (?:ate|pra|para|pro)\b/,
-  /\bquero ir (?:ate|pra|para|pro|na|no|ao)\b/,
+// Abertura opcional, como no servidor: "yui,", "oi", "por favor", "bom dia"... (só no começo da fala).
+const RE_ABERTURA = /^(?:(?:oi|ola|ei|opa|fala|hey|eai|e ai|yui|por favor|pfv|bom dia|boa tarde|boa noite|entao|(?:vc|voce) sabe|me diz|me fala)(?=[\s,!.:;-]|$)[\s,!.:;-]*)+/;
+// As mesmas formas de rota do servidor (src/core/celular/apps.js, ROTA): só no começo da fala, depois da abertura.
+const Q = '(?:quanto|qnt|qto|qnto)';
+const T = '(?:tempo|tmp)';
+const VERBO = '(?:eu )?(?:levo|leva|demora|vou levar|vai levar|vai demorar)';
+const MODO = '(?:(?:de carro|daqui|de moto|de uber|no waze|pelo waze)[\\s,]+)*';
+// Perguntas de tempo: o destino não pode ser data nem hora ("quanto tempo até o natal", "até as 18h").
+const RE_ROTA_TEMPO = [
+  new RegExp('^' + Q + ' (?:' + T + ' (?:(?:eu )?(?:levo|leva|demora|da|vou levar|vai levar|vai demorar) )?|' + VERBO + ' )(?:pra|para|ate) chegar (?:em|no|na|ao|a|ate) (.+)$'),
+  new RegExp('^' + Q + ' ' + T + ' (?:de carro daqui|daqui de carro|de carro|daqui) (?:ate|pra|pro|para) (.+)$'),
+  new RegExp('^' + Q + ' (?:' + T + ' )?(?:' + VERBO + ' |da )?(?:pra|para) ir (?:de carro )?(?:ate|pra|pro|para|ao|a|no|na|em) (.+)$'),
+  new RegExp('^' + Q + ' (?:' + T + ' )?' + VERBO + ' (?:de carro )?(?:daqui )?(?:ate|pra|pro|para) (.+)$'),
+  new RegExp('^' + Q + ' ' + T + ' ate (.+)$'),
 ];
+// Pedidos diretos ("me leva pra X", "como chego em X", "rota pra X", "abre o waze pra X", "navega pra X", "waze pra X").
+const RE_ROTA_PEDIDO = [
+  new RegExp('^me (?:leva|leve|levar) ' + MODO + '(?:pra|pro|para|ate|ao|a|no|na) (.+)$'),
+  new RegExp('^como (?:eu )?chego ' + MODO + '(?:em|no|na|ao|a) (.+)$'),
+  new RegExp('^rota ' + MODO + '(?:pra|pro|para|ate) (.+)$'),
+  new RegExp('^(?:abre|abrir|abra) o waze ' + MODO + '(?:pra|pro|para|ate|no|na|em|ao|a) (.+)$'),
+  new RegExp('^(?:navega|navegar|navegue) ' + MODO + '(?:pra|pro|para|ate) (.+)$'),
+  /^(?:(?:no|pelo) )?waze[\s,]+(?:me (?:leva|leve) )?(?:pra|pro|para|ate) (.+)$/,
+];
+// Data ou hora no destino da pergunta de tempo: contagem, não viagem.
+const RE_DATA_OU_HORA = /\b(?:natal|ano novo|reveillon|carnaval|pascoa|feriado|ferias|aniversario|formatura|amanha|hoje|ontem|semana|mes|ano|segunda|terca|quarta|quinta|sexta|sabado|domingo|dia \d{1,2}|\d{1,2}\s*(?:h|hs|horas?|min|minutos?)\b|\d{1,2}:\d{2}|as \d{1,2}|meio[- ]dia|meia[- ]noite)\b/;
+// Palavra de rua ou lugar: com ela, a data no fim não anula a viagem ("até o shopping amanhã").
+const RE_LUGAR = /\b(?:rua|av|avenida|praca|shopping|hospital|aeroporto|rodoviaria|terminal|escola|loja|mercado|supermercado|posto|igreja|centro|farmacia|padaria|faculdade|academia|casa|trabalho)\b/;
+// Destino que começa com verbo no infinitivo ("pra assar um bolo", "pra zerar o jogo") ou com "mim" não é viagem.
+const NAO_INFINITIVO = new Set(['lugar', 'bar', 'mar', 'lar', 'setor', 'interior', 'exterior', 'corredor', 'polar', 'solar', 'altar', 'pomar']);
+const FRASE_FORTE = /\b(?:(?:pra|para|ate) chegar|de carro|daqui|dirigindo|de moto|de uber|waze)\b/;
+// Destino que é evento, tarefa, jogo ou termo técnico ("até o jogo acabar", "até a reunião", "no nível 50", "pro site"): sem leitura do GPS à toa.
+const NAO_VIAGEM = /\b(?:acabar|terminar|comecar|cair|sair|voltar|reuniao|lancamento|jogo|gta|salario|pagamento|entrega|resultado|nivel|fase|rank|topo|site|app|api|cayo|perico)\b|^\d/;
 
-/** Espelho simples da detecção de rota do servidor: decide só se vale pedir a posição ao Android. */
+function destinoServe(destino: string, frase: string): boolean {
+  const d = destino.replace(/^(?:o|a|os|as|um|uma) /, '').trim();
+  if (!d || /^(?:mim|la|ali|ai|aqui|aca)\b/.test(d)) return false;
+  if (NAO_VIAGEM.test(d)) return false;
+  const primeira = d.split(' ')[0] ?? '';
+  if (!FRASE_FORTE.test(frase) && /^(?:ser|ter|vir|ver|dar|por|ir|\w{2,}(?:ar|er|ir|or))$/.test(primeira) && !NAO_INFINITIVO.has(primeira)) return false;
+  return true;
+}
+
+/**
+ * Espelho da detecção de rota do servidor: decide só se vale pedir a posição ao Android antes de enviar a fala.
+ * Aqui o erro barato é pedir à toa (aparece o diálogo da permissão uma vez); não pedir faz o tempo sumir. Por isso é um pouco mais aberto
+ * que o servidor (não confere a lista de lugares nem as palavras de jogo), mas só aceita as mesmas formas, no começo da fala.
+ */
 export function pareceRota(texto: unknown): boolean {
   if (typeof texto !== 'string' || !texto.trim()) return false;
-  const t = normalizar(texto);
-  if (RE_PERGUNTA_DE_TEMPO.test(t)) {
-    if (RE_DESLOCAMENTO.test(t)) return true;
-    return RE_ATE_DESTINO.test(t) && !RE_DATA_OU_HORA.test(t);
+  const t = normalizar(texto).replace(RE_ABERTURA, '');
+  for (const re of RE_ROTA_TEMPO) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const destino = m[1] ?? '';
+    if (RE_DATA_OU_HORA.test(destino) && !RE_LUGAR.test(destino)) return false;
+    return destinoServe(destino, t);
   }
-  return RE_PEDIDO_DE_ROTA.some((re) => re.test(t));
+  for (const re of RE_ROTA_PEDIDO) {
+    const m = re.exec(t);
+    if (m) return destinoServe(m[1] ?? '', t);
+  }
+  return false;
 }
 
 /** "lat,lon" com 3 casas para o cabeçalho X-Yui-Local, ou null se os números não servirem. */
