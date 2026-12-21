@@ -77,6 +77,8 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_SILENCIO', 'YUI_SKILLS', 'YUI_UPLOAD_LIMIT_MB', 'YUI_VISION', 'YUI_VOZ_REENTRAR', 'YUI_YOUTUBE_LEITURA', 'YUI_YT_LIVE_AUTO_EDIT_MIN',
     // letras (04/12/2026): GENIUS_ACCESS_TOKEN é lida a cada pedido de letra pelo src/core/letras/genius.js (bot e cérebro); conferida em tests/test-letras.js
     'GENIUS_ACCESS_TOKEN',
+    // ações para o celular (S8, 21/12/2026): TOMTOM_API_KEY é lida a cada pedido de rota pelo src/core/celular/tomtom.js (só o cérebro); conferida em tests/test-celular-apps.js
+    'TOMTOM_API_KEY', 'YUI_CELULAR_APPS', 'YUI_CELULAR_ROTAS_POR_HORA', // as duas chaves do celular são lidas a cada pedido (d.env em desktop/rotas.js e rotasPorHora)
     // letras num canal de servidor (12/12/2026): YUI_LETRAS_SERVIDOR é lida a cada pedido de letra pela porta do Discord (bot); conferida em tests/test-letras.js
     'YUI_LETRAS_SERVIDOR'], ...IA,
     'YUI_AUTOMOD_MODO_PADRAO', 'YUI_AUTOMOD_PADRAO', 'YUI_CANAL_APELACOES', 'YUI_MUSICA_MANTER_CARTAO', 'YUI_SALVAR_HISTORICO', ...ETAPA2].sort());

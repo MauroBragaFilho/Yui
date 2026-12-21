@@ -53,6 +53,7 @@
     "test:desktopservidor": "node tests/test-desktop-servidor.js",
     "test:desktoplocal": "node tests/test-desktop-yui-local.js",
     "test:modostrabalho": "node tests/test-modos-trabalho.js",
+    "test:celularapps": "node tests/test-celular-apps.js",
     "test:acessopublico": "node tests/test-acesso-publico.js",
     "test:acessopublico-isolamento": "node tests/test-acesso-publico-isolamento.js",
     "test:rededecasa": "node tests/test-rede-de-casa.js",

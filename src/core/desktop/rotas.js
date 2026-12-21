@@ -61,6 +61,7 @@ import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa, quebrasDo
 import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { modosLigado, modosDoDesktop } from '../modos/servico.js';
+import { celularLigado, celularAppsDoProcesso, lerPosicaoDoCabecalho } from '../celular/apps.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
 import { comEstado, estadoVivoLigado, estadoVivoDoProcesso, fluxoDeEstadoDoProcesso } from './estadoVivo.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta } from './ferramentasServidor.js';
@@ -239,6 +240,7 @@ function carregarDeps(deps = {}) {
     // o estado ao vivo (YUI_DESKTOP_ESTADO_VIVO): o rastreador do processo e o servidor do fluxo SSE (um só por processo: o limite de fluxos é do processo); os testes passam os próprios
     estado: deps.estado ?? estadoVivoDoProcesso(),
     fluxoDeEstado: deps.fluxoDeEstado ?? fluxoDeEstadoDoProcesso(),
+    celularApps: deps.celularApps ?? null, // as ações para o celular (S8): src/core/celular/apps.js; sem ele, o do processo
     modos: deps.modos ?? null, // os modos de trabalho (Frente 3): o serviço de src/core/modos/servico.js; sem ele, o do processo
     ponte: deps.ponte ?? ponteDeConversa, // a ponte de conversa DM <-> Desktop (YUI_PONTE_DE_CONVERSA; só RAM)
     cache: deps.cache ?? cacheDasLeituras,
@@ -828,6 +830,17 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
       const porta = d.canal ?? (canalLigado(d.env) ? portaDoCanal(d.env) : null);
       const doCanal = porta ? await Promise.resolve().then(() => porta.rotearNoApp({ ctx, texto: fala })).catch(() => null) : null;
       if (typeof doCanal === 'string' && doCanal) { observacao.obs?.marcar('canal'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: doCanal, conversaId, sessao, agente, via: 'canal' }); }
+    }
+    // Ações para o celular (S8, YUI_CELULAR_APPS, padrão off): "toca X" abre o YouTube Music e "quanto tempo até X" abre o Waze, SÓ no app Android. A resposta leva o campo
+    // `yui_acao` (URL de uma lista fechada; quem abre é o app). A posição vem no cabeçalho X-Yui-Local, é lida só aqui e vale só neste turno (nunca vai para log, auditoria nem conversa).
+    // Nunca com imagem nem na retomada; um defeito aqui segue para a conversa normal.
+    if (!retomada && !urlsDeImagem.length && celularLigado(d.env) && String(ctx?.plataformaDoAparelho ?? '').toLowerCase() === 'android') {
+      const cel = await Promise.resolve().then(() => (d.celularApps ?? celularAppsDoProcesso()).rotear({ texto: fala, posicao: lerPosicaoDoCabecalho(req.headers), env: d.env })).catch(() => ({ handled: false }));
+      if (cel?.handled && typeof cel.text === 'string' && cel.text) {
+        observacao.obs?.marcar('celular');
+        auditar('celular.acao', ctx, { app: cel.app ?? null, via: 'celular', resultado: cel.resultado ?? 'ok' }); // sem destino, música, coordenadas nem URL
+        return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: cel.text, conversaId, sessao, agente, via: 'celular', ...(cel.acao ? { extra: { yui_acao: cel.acao } } : {}) });
+      }
     }
   }
   // A fala efetiva (texto + descrição das imagens) vai ao modelo e ao histórico; `falaDoUsuario` é só o que a pessoa escreveu (memória, letra, perfil e pré-rotas olham esta).
