@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { analisarMarkdown, tirarMarcas } from '../movel/markdownLogic.ts';
+import { analisarMarkdown, linkQueAbre, tirarMarcas } from '../movel/markdownLogic.ts';
 
 // ───────── A1: balão do usuário ─────────
 const tema = readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8');
@@ -84,6 +84,25 @@ test('parágrafos: linha em branco separa, linha seguida junta com quebra', () =
 
 test('link guarda texto e url', () => {
   assert.deepEqual(so(trechos('veja [o site](https://exemplo.com/a) agora')), [n('veja '), n('o site', { url: 'https://exemplo.com/a' }), n(' agora')]);
+});
+
+test('só http e https viram link que abre', () => {
+  assert.equal(linkQueAbre('https://exemplo.com/a?b=1#c'), 'https://exemplo.com/a?b=1#c');
+  assert.equal(linkQueAbre('HTTP://exemplo.com'), 'HTTP://exemplo.com');
+  for (const ruim of ['javascript:alert(1)', 'JavaScript:alert(1)', 'intent://scan/#Intent;scheme=zxing;end', 'file:///sdcard/a.txt',
+    'tel:+5565999999999', 'data:text/html,oi', 'content://contatos/1', 'https://', 'https:exemplo.com', 'https:\\\\exemplo.com',
+    ' https://exemplo.com', 'https://exemplo.com/a b', 'https://exemplo.com/\u0000', '', undefined]) {
+    assert.equal(linkQueAbre(ruim), null, String(ruim));
+  }
+  // o analisador guarda a url como veio; quem decide se abre é linkQueAbre
+  const [t] = trechos('[clique](javascript:alert(1))').filter((x) => x.url);
+  assert.equal(linkQueAbre(t?.url), null);
+});
+
+test('pontuação colada no fim não entra na url', () => {
+  assert.deepEqual(so(trechos('veja [o site](https://exemplo.com).')), [n('veja '), n('o site', { url: 'https://exemplo.com' }), n('.')]);
+  // endereço solto não vira link: fica texto, com a pontuação junto
+  assert.deepEqual(so(trechos('veja https://exemplo.com, depois')), [n('veja https://exemplo.com, depois')]);
 });
 
 test('literais: 2 * 3 * 4, snake_case, marcação sem fechar', () => {

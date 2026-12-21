@@ -191,6 +191,16 @@ export function analisarMarkdown(texto: string): Bloco[] {
   }
 }
 
+/**
+ * O endereço que o toque pode abrir: só http ou https com servidor, sem espaço nem caractere de controle.
+ * Qualquer outro esquema (javascript:, intent:, file:, tel:, data:...) devolve null e o trecho fica texto comum.
+ */
+export function linkQueAbre(url: string | undefined): string | null {
+  if (typeof url !== 'string') return null;
+  if (/[\u0000-\u001f\u007f\s]/.test(url)) return null;
+  return /^https?:\/\/[^/?#]+/i.test(url) ? url : null;
+}
+
 const textoDe = (t: Trecho[]) => t.map((x) => x.texto).join('');
 
 /** Versão para o leitor de tela: sem marcas, cada item na sua linha, link vira só o texto. */

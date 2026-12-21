@@ -2,13 +2,14 @@
 import React from 'react';
 import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts, radius, spacing, type } from '../src/theme.ts';
-import { analisarMarkdown, type Bloco, type Trecho } from './markdownLogic.ts';
+import { analisarMarkdown, linkQueAbre, type Bloco, type Trecho } from './markdownLogic.ts';
 
 const MONO = Platform.OS === 'android' ? 'monospace' : fonts.body;
 
-/** Só endereços http e https abrem; qualquer outro vira texto comum. */
+/** Só endereços http e https abrem (linkQueAbre); qualquer outro vira texto comum. */
 function abrirLink(url: string): void {
-  if (/^https?:\/\//i.test(url)) void Linking.openURL(url).catch(() => undefined);
+  const certo = linkQueAbre(url);
+  if (certo) void Linking.openURL(certo).catch(() => undefined);
 }
 
 function Trechos({ trechos, base }: { trechos: Trecho[]; base?: object }) {
@@ -21,7 +22,7 @@ function Trechos({ trechos, base }: { trechos: Trecho[]; base?: object }) {
           t.italico ? estilos.italico : null,
           t.codigo ? estilos.codigoInline : null,
         ];
-        const abre = t.url && /^https?:\/\//i.test(t.url) ? t.url : null;
+        const abre = linkQueAbre(t.url);
         if (abre) {
           return (
             <Text key={i} style={[...estilo, estilos.link]} accessibilityRole="link" onPress={() => abrirLink(abre)}>{t.texto}</Text>
