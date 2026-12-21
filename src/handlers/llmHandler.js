@@ -45,7 +45,7 @@ import { notarAtividadeDoDono } from '../core/atividadeDoDono.js';
 // Lista de mods (Minecraft): o CÓDIGO procura cada nome no Modrinth e monta a lista com os links (Porta M, antes da Porta A).
 import { routeModList } from './modListResolver.js';
 import { routeLibrary } from './libraryIntent.js';
-import { rotearLetraDoDiscord, letraEmVezDaMusica } from './letrasHandler.js';
+import { rotearLetraDoDiscord, letraEmVezDaMusica, letraInteiraDoTurno } from './letrasHandler.js';
 import { routeLists } from './listAssistant.js';
 import { planosLigados, pedidoDePlano } from '../core/planos/pedido.js';
 import { portaDePlanos } from '../core/planos/porta.js';
@@ -2300,6 +2300,23 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 });
                 if (letraDoTurno.bloco) logger.info(`[Letra] contexto da conversa: ${letraDoTurno.resultado}${musicaTocando ? ' (status de quem escreveu)' : ''}`);
             } catch (_) { letraDoTurno = { bloco: '' }; }
+        }
+        // "manda a letra toda" sem dizer a música (21/12/2026): quando a porta de letras não tinha música anotada, usa a que o turno achou (tocando ou citada) e manda a letra INTEIRA pelo código
+        if (directToYui && !isVoice && options.radioMode !== true && options.thirdPartyPrompt !== true && options.chatter !== true && ownQuestion) {
+            const letraInteira = await letraInteiraDoTurno({
+                text: ownQuestion, guildId: options.guildId || guildId, author: interaction?.author ?? interaction?.user ?? null, ctx: coreCtx,
+                direct: directToYui, voice: isVoice, radioMode: options.radioMode === true, disableTools: options.disableTools === true,
+                thirdPartyPrompt: options.thirdPartyPrompt === true, hasAttachment: typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0
+            }, letraDoTurno);
+            if (letraInteira.handled) {
+                await unifiedReply(letraInteira.text);
+                const letraDelivery = unifiedReply.lastDelivery || { ok: false, mode: 'failed', parts: 1, sentParts: 0, durationMs: 0 };
+                logger.info(formatDeliveryLog({
+                    chars: letraInteira.text.length, parts: letraDelivery.parts, sentParts: letraDelivery.sentParts, mode: letraDelivery.mode, ok: letraDelivery.ok,
+                    channelKind: guildId ? 'servidor' : 'DM', durationMs: Date.now() - startTime, deliveryMs: letraDelivery.durationMs
+                }));
+                return;
+            }
         }
         if (preResearch.explicit) {
             // Porta A: o código decide pesquisar, sem a primeira chamada ao modelo. O JSON passa pelo despachante normal (voz, ferramenta desligada e privado valem).

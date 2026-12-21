@@ -22,9 +22,9 @@ for (const k of ['GEMINI_API_KEY', 'GEMINI_API_KEYS', 'GROQ_API_KEY', 'GROQ_API_
   'YUI_LETRAS', 'YUI_LETRAS_SERVIDOR', 'GENIUS_ACCESS_TOKEN', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'YUI_DESKTOP_FERRAMENTAS_SERVIDOR', 'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA']) delete process.env[k];
 
 const L = await import('../src/core/letras/lrclib.js');
-const { detectarPedidoDeLetra } = await import('../src/core/letras/pedido.js');
+const { detectarPedidoDeLetra, detectarPedidoDaLetraInteira } = await import('../src/core/letras/pedido.js');
 const SV = await import('../src/core/letras/servico.js');
-const { rotearLetraDoDiscord, enviarNaDm } = await import('../src/handlers/letrasHandler.js');
+const { rotearLetraDoDiscord, enviarNaDm, letraInteiraDoTurno } = await import('../src/handlers/letrasHandler.js');
 const { preRotaDeLetra } = await import('../src/core/api/preRotas.js');
 const S = await import('../src/core/desktop/ferramentasServidor.js');
 const { buildContext } = await import('../src/core/permissions.js');
@@ -1372,6 +1372,235 @@ await test('letra curta demais: 2ª busca por artista e título; achou a inteira
   const sem = lrclibFalso({ resultados: [item({ plainLyrics: 'verso curto de teste', duration: undefined })] });
   assert.equal((await L.criarClienteLrclib({ fetchImpl: sem.fetchImpl }).buscar('Finch - Letters to You')).incompleta, undefined);
   assert.equal(sem.chamadas.length, 1, 'sem duração não dá para desconfiar');
+});
+
+say('Letra inteira da música da conversa (21/12/2026)');
+
+await test('detector: frases naturais que valem (como, cumprimento antes, rótulo "dessa música:", aspas)', () => {
+  const d = (t) => detectarPedidoDeLetra(t, { direct: true });
+  assert.equal(d('tem como você me mandar a letra de Finch - Letters to You?').busca, 'Finch - Letters to You');
+  assert.equal(d('como é a letra de Faixa de Teste?').busca, 'Faixa de Teste');
+  assert.equal(d('olá Yui, tudo bem? me manda a letra de Faixa de Teste').busca, 'Faixa de Teste');
+  assert.equal(d('Oi!! Tudo bem; quero a letra de Faixa de Teste').busca, 'Faixa de Teste');
+  assert.equal(d('pode mandar a letra dessa música: Banda Teste - Faixa de Teste').busca, 'Banda Teste - Faixa de Teste');
+  assert.equal(d('letra da música: Faixa de Teste').busca, 'Faixa de Teste');
+  assert.equal(d('me manda a letra desta canção "Faixa de Teste"').busca, 'Faixa de Teste');
+  assert.equal(d('letra da música Faixa de Teste').busca, 'Faixa de Teste');
+  assert.equal(d('letra da música Banda Teste - Faixa de Teste').busca, 'Banda Teste - Faixa de Teste');
+  assert.equal(d('a letra da música: Faixa Ação - Último Dia').busca, 'Faixa Ação - Último Dia', 'com acento: as posições batem');
+});
+await test('detector: o que NÃO é pedido de letra com música', () => {
+  const d = (t) => detectarPedidoDeLetra(t, { direct: true });
+  for (const t of [
+    'tudo bem, a letra de Faixa de Teste é linda', 'o que significa a letra de Faixa de Teste?', 'explica a letra de Faixa de Teste', 'traduz a letra de Faixa de Teste',
+    'não gosto da letra de Faixa de Teste', 'mudaram a letra de Faixa de Teste?', 'não quero a letra de Faixa de Teste', 'a letra dessa música', 'a letra dessa música que está tocando',
+    'me manda a letra dessa música', 'letra desta canção', 'tudo bem? essa letra de Faixa de Teste é linda',
+  ]) assert.equal(d(t).letra, false, t);
+});
+await test('detector: "como" e rótulo "música" não transformam comentário sobre a letra em pedido (21/12/2026)', () => {
+  const d = (t) => detectarPedidoDeLetra(t, { direct: true });
+  for (const t of [
+    'como a letra de Creep termina?', 'como a letra de Creep é linda!', 'como a letra de Creep me faz sentir', 'como a letra de Creep foi escrita?',
+    'como é a letra de Creep, fala de quê?', 'a letra dessa música é linda - sério', 'a letra desta canção foi escrita - sério',
+  ]) assert.equal(d(t).letra, false, t);
+  assert.equal(d('como é a letra de Creep?').busca, 'Creep');
+  assert.equal(d('tem como me mandar a letra de Creep?').busca, 'Creep');
+});
+await test('detectarPedidoDaLetraInteira: as frases que valem', () => {
+  const i = (t, ctx = { direct: true }) => detectarPedidoDaLetraInteira(t, ctx);
+  for (const t of [
+    'manda a letra toda', 'quero a letra inteira', 'não, eu quero a letra inteira', 'manda a letra completa dela', 'me passa a letra dessa música', 'manda a letra',
+    'pode mandar a letra completa por favor', 'e a letra?', 'olá Yui, tudo bem? manda a letra toda', 'me manda a letra completinha pra mim aqui no chat', 'oii, queria a letra inteira da música',
+  ]) assert.deepEqual([i(t).letra, i(t).motivo], [true, 'letra-inteira'], t);
+  // "dessa música" / "da música" é demonstrativo (a que está tocando vem antes da anotada); "dela", "toda" e "e a letra?" não
+  for (const t of ['me passa a letra dessa música', 'qual a letra dessa música?', 'oii, queria a letra inteira da música', 'manda a letra toda desta canção']) assert.equal(i(t).demonstrativo, true, t);
+  for (const t of ['manda a letra toda', 'manda a letra completa dela', 'e a letra?', 'não, eu quero a letra inteira']) assert.equal(i(t).demonstrativo, false, t);
+});
+await test('detectarPedidoDaLetraInteira: o que não vale (análise, "não quero", mais coisa, contexto, tamanho, link)', () => {
+  const i = (t, ctx = { direct: true }) => detectarPedidoDaLetraInteira(t, ctx);
+  for (const t of [
+    'a letra toda traduzida', 'a letra é triste', 'explica a letra toda', 'o que significa a letra?', 'traduz a letra inteira', 'resume a letra', 'não quero a letra', 'não gosto da letra',
+    'mudaram a letra?', 'e a letra', 'a letra', 'tudo bem, manda a letra toda', 'manda a letra de Faixa de Teste', 'letra da música: Faixa de Teste', 'não manda a letra toda',
+    'manda a letra toda\ne o resto', `manda a letra toda ${'x'.repeat(140)}`, 'manda a letra toda https://exemplo.invalid/x', '',
+  ]) assert.equal(i(t).letra, false, t);
+  for (const ctx of [{}, { direct: true, voice: true }, { direct: true, radioMode: true }, { direct: true, disableTools: true }, { direct: true, thirdPartyPrompt: true }, { direct: true, hasAttachment: true }]) {
+    assert.equal(i('manda a letra toda', ctx).letra, false, JSON.stringify(ctx));
+  }
+});
+
+await test('serviço: "manda a letra toda" usa a música do pedido anterior (janela de 10 min, só a mesma conversa); sem música, handled false', async () => {
+  SV.esquecerSeguimentos();
+  let agora = 5_000_000;
+  const f = lrclibPorBusca(() => true);
+  const dep = { fetchImpl: f.fetchImpl, agora: () => agora };
+  const pedir = (texto, conversa = 'discord:777:dm') => SV.resolverPedidoDeLetra({ texto, env: {}, conversa }, dep);
+  const sem = await pedir('manda a letra toda');
+  assert.deepEqual([sem.handled, sem.motivo], [false, 'letra-inteira-sem-musica']);
+  assert.equal(f.buscas.length, 0);
+  const p1 = await pedir('me manda a letra de Faixa de Teste');
+  assert.equal(p1.tipo, 'letra');
+  agora += 8 * 60_000; // passou do seguimento e ainda vale a música (a janela é contada desde a entrega)
+  const p2 = await pedir('não, eu quero a letra inteira');
+  assert.deepEqual([p2.handled, p2.tipo, p2.via], [true, 'letra', 'seguimento']);
+  assert.equal(f.buscas.at(-1), 'Banda Teste - Faixa de Teste', 'a música anotada é a do resultado do LRCLIB');
+  assert.ok(p2.texto.includes(LETRA_A));
+  // outra conversa não vê a música
+  assert.equal((await pedir('manda a letra toda', 'discord:888:dm')).motivo, 'letra-inteira-sem-musica');
+  assert.equal((await pedir('manda a letra toda', 'discord:777:555')).motivo, 'letra-inteira-sem-musica');
+  // sem a chave da conversa, nada
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'manda a letra toda', env: {} }, dep)).motivo, 'letra-inteira-sem-musica');
+  // a janela vence
+  agora += 10 * 60_000 + 1;
+  assert.equal((await pedir('manda a letra toda')).motivo, 'letra-inteira-sem-musica');
+  // YUI_LETRAS=off
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'manda a letra toda', env: { YUI_LETRAS: 'off' }, conversa: 'discord:777:dm' }, dep)).handled, false);
+});
+await test('serviço: notarMusicaDaConversa (ignora vazio, apara, corta) e letraDaMusicaDoTurno (via conversa, anota, nunca lança, respeita YUI_LETRAS)', async () => {
+  SV.esquecerSeguimentos();
+  let agora = 9_000_000;
+  const f = lrclibPorBusca(() => true);
+  const dep = { fetchImpl: f.fetchImpl, agora: () => agora };
+  SV.notarMusicaDaConversa('discord:1:dm', '   ', agora);
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'manda a letra toda', env: {}, conversa: 'discord:1:dm' }, dep)).handled, false);
+  SV.notarMusicaDaConversa('discord:1:dm', `  Faixa de Teste ${'z'.repeat(300)}`, agora);
+  await SV.resolverPedidoDeLetra({ texto: 'manda a letra toda', env: {}, conversa: 'discord:1:dm' }, dep);
+  assert.equal(f.buscas.at(-1).length, 120);
+  assert.ok(f.buscas.at(-1).startsWith('Faixa de Teste z'));
+  const t = await SV.letraDaMusicaDoTurno({ busca: 'Faixa de Teste', env: {}, conversa: 'discord:2:dm' }, dep);
+  assert.deepEqual([t.handled, t.tipo, t.via], [true, 'letra', 'conversa']);
+  assert.ok(t.texto.includes(LETRA_A));
+  const depois = await SV.resolverPedidoDeLetra({ texto: 'e a letra?', env: {}, conversa: 'discord:2:dm' }, dep);
+  assert.deepEqual([depois.handled, depois.via], [true, 'seguimento'], 'a música do turno ficou anotada');
+  assert.deepEqual(await SV.letraDaMusicaDoTurno({ busca: 'x', env: { YUI_LETRAS: 'off' } }, dep), { handled: false, motivo: 'desligado' });
+  assert.equal((await SV.letraDaMusicaDoTurno({ busca: '  ', env: {} }, dep)).handled, false);
+  const caiu = await SV.letraDaMusicaDoTurno({ busca: 'Faixa de Teste', env: {} }, { fetchImpl: async () => { throw new Error('boom'); }, agora: () => agora });
+  assert.ok(caiu.handled === true && ['indisponivel', 'nao-achei'].includes(caiu.tipo) && caiu.via === 'conversa', JSON.stringify(caiu));
+});
+await test('Discord: letraInteiraDoTurno com a música do turno, sem ela, servidor com YUI_LETRAS_SERVIDOR=dm e auditoria com via "conversa" (sem o nome da música)', async () => {
+  SV.esquecerSeguimentos();
+  const turno = { bloco: 'x', resultado: 'letra', busca: 'Banda Teste - Faixa de Teste' };
+  // sem pedido de letra inteira: nada (mas a música do turno fica anotada)
+  const f0 = lrclibFalso({ resultados: [ITEM_TESTE] });
+  assert.equal((await letraInteiraDoTurno(entrada({ text: 'gostei dessa música' }), turno, { fetchImpl: f0.fetchImpl })).handled, false);
+  assert.equal(f0.chamadas.length, 0);
+  const anotada = await rotearLetraDoDiscord(entrada({ text: 'manda a letra toda' }), { fetchImpl: f0.fetchImpl });
+  assert.equal(anotada.handled, true, 'a porta por código já usa a música anotada pelo turno');
+  assert.equal(anotada.via, 'seguimento');
+  // com a busca do turno, na DM
+  SV.esquecerSeguimentos();
+  const aud = [];
+  const f1 = lrclibFalso({ resultados: [ITEM_TESTE] });
+  const r = await letraInteiraDoTurno(entrada({ text: 'manda a letra toda' }), { ...turno, resultado: 'verso' }, { fetchImpl: f1.fetchImpl, audit: (e, c, d) => aud.push({ e, d }) });
+  assert.deepEqual([r.handled, r.tipo, r.canal, r.entrega, r.via], [true, 'letra', 'dm', 'canal', 'conversa']);
+  assert.ok(r.text.includes(LETRA_A) && r.text.trimEnd().endsWith('Letra: LRCLIB'));
+  assert.equal(aud.length, 1);
+  assert.deepEqual(aud[0].d, { resultado: 'letra', canal: 'dm', entrega: 'canal', via: 'conversa', chars: LETRA_A.length });
+  assert.ok(!JSON.stringify(aud).includes('Faixa de Teste') && !JSON.stringify(aud).includes('linha um'));
+  // sem busca do turno: pergunta qual música (e audita sem nome)
+  SV.esquecerSeguimentos();
+  const aud2 = [];
+  const f2 = lrclibFalso({ resultados: [ITEM_TESTE] });
+  const q = await letraInteiraDoTurno(entrada({ text: 'não, eu quero a letra inteira' }), { bloco: '', resultado: 'fora-do-assunto' }, { fetchImpl: f2.fetchImpl, audit: (e, c, d) => aud2.push(d) });
+  assert.deepEqual([q.handled, q.tipo, q.text, q.canal], [true, 'qual-musica', SV.TEXTO_QUAL_MUSICA, 'dm']);
+  assert.equal(f2.chamadas.length, 0);
+  assert.deepEqual(aud2, [{ resultado: 'qual-musica', canal: 'dm', entrega: 'canal', chars: 0 }]);
+  // fala que não é pedido de letra inteira, voz e YUI_LETRAS=off: não trata
+  for (const e of [entrada({ text: 'oi, tudo bem?' }), entrada({ text: 'manda a letra toda', voice: true }), entrada({ text: 'manda a letra toda', direct: false })]) {
+    assert.equal((await letraInteiraDoTurno(e, turno, { fetchImpl: f2.fetchImpl })).handled, false);
+  }
+  assert.equal((await letraInteiraDoTurno(entrada({ text: 'manda a letra toda' }), turno, { fetchImpl: f2.fetchImpl, env: { YUI_LETRAS: 'off' } })).handled, false);
+  // servidor com YUI_LETRAS_SERVIDOR=dm: a letra vai na DM e o canal só avisa
+  SV.esquecerSeguimentos();
+  const enviadas = [];
+  const f3 = lrclibFalso({ resultados: [ITEM_TESTE] });
+  const s = await letraInteiraDoTurno(entrada({ text: 'manda a letra toda', guildId: '555' }), turno, { fetchImpl: f3.fetchImpl, env: { YUI_LETRAS_SERVIDOR: 'dm' }, dm: async (t) => { enviadas.push(t); return true; }, audit: () => {} });
+  assert.deepEqual([s.handled, s.canal, s.entrega, s.text], [true, 'servidor', 'dm', SV.TEXTO_DM_ENVIADA]);
+  assert.equal(enviadas.length, 1);
+  assert.ok(enviadas[0].includes(LETRA_A));
+  // servidor, padrão: no próprio canal
+  SV.esquecerSeguimentos();
+  const c = await letraInteiraDoTurno(entrada({ text: 'manda a letra toda', guildId: '555' }), turno, { fetchImpl: f3.fetchImpl, audit: () => {} });
+  assert.ok(c.text.includes(LETRA_A) && c.entrega === 'canal');
+});
+
+await test('"dessa música" (21/12/2026): a porta por código não usa a anotada; o turno decide (tocando ou citada) e a anotada fica de reserva', async () => {
+  SV.esquecerSeguimentos();
+  let agora = 20_000_000;
+  const f = lrclibPorBusca(() => true);
+  const dep = { fetchImpl: f.fetchImpl, agora: () => agora };
+  const conversa = SV.chaveDaConversa('discord', entrada({ text: 'x' }).ctx.userId, 'dm');
+  assert.equal((await SV.resolverPedidoDeLetra({ texto: 'me manda a letra de Faixa de Teste', env: {}, conversa }, dep)).tipo, 'letra');
+  const buscasAntes = f.buscas.length;
+  // a porta por código deixa para o turno
+  const porta = await SV.resolverPedidoDeLetra({ texto: 'qual a letra dessa música?', env: {}, conversa }, dep);
+  assert.deepEqual([porta.handled, porta.motivo], [false, 'letra-inteira-do-turno']);
+  assert.equal(f.buscas.length, buscasAntes, 'nada buscado na porta');
+  // o turno achou outra música (a que está tocando): ela vence a anotada
+  const tocando = await letraInteiraDoTurno(entrada({ text: 'qual a letra dessa música?' }), { bloco: 'x', resultado: 'letra', busca: 'Banda Tocando - Faixa Tocando' }, { ...dep, audit: () => {} });
+  assert.equal(tocando.handled, true);
+  assert.equal(f.buscas.at(-1), 'Banda Tocando - Faixa Tocando');
+  // sem música no turno: a anotada da conversa (agora a que estava tocando, anotada acima) é a reserva
+  const antesDaReserva = f.buscas.length;
+  const reserva = await letraInteiraDoTurno(entrada({ text: 'me passa a letra dessa música' }), { bloco: '', resultado: 'fora-do-assunto' }, { ...dep, audit: () => {} });
+  assert.deepEqual([reserva.handled, reserva.via], [true, 'conversa']);
+  assert.equal(f.buscas.length, antesDaReserva + 1, 'buscou a anotada');
+  assert.equal(f.buscas.at(-1), 'Banda Tocando - Faixa Tocando', 'a anotada é a música do turno anterior');
+  // a janela venceu e nada no turno: pergunta qual
+  agora += 10 * 60_000 + 1;
+  const qual = await letraInteiraDoTurno(entrada({ text: 'me passa a letra dessa música' }), { bloco: '', resultado: 'fora-do-assunto' }, { ...dep, audit: () => {} });
+  assert.deepEqual([qual.handled, qual.tipo], [true, 'qual-musica']);
+  SV.esquecerSeguimentos();
+});
+
+await test('segunda revisão (21/12/2026): frase antes da letra só com verbo de pedir, artigo fora da busca, tradução e "fala de quê" na IA, a música depois do "pra mim"', () => {
+  const p = (t) => { const r = detectarPedidoDeLetra(t, { direct: true }); return r.letra ? r.busca : null; };
+  const i = (t) => detectarPedidoDaLetraInteira(t, { direct: true });
+  // comentário depois de outra frase: conversa (no main já era)
+  for (const t of ['nossa! a letra de Creep é a melhor', 'hoje cedo ouvi. a letra de Creep é boa', 'tudo bem? a letra de Creep é triste né', 'olá Yui, tudo bem? a letra de Creep fala sobre o quê?', 'oi! a letra de Creep é linda demais']) {
+    assert.equal(p(t), null, t);
+    assert.equal(i(t).letra, false, t);
+  }
+  // o pedido de verdade depois do cumprimento continua valendo
+  assert.equal(p('olá Yui, tudo bem? me manda a letra de Creep'), 'Creep');
+  assert.equal(p('oi! tudo bem? Pode me mandar a letra de \'Creep\'?'), 'Creep');
+  // o artigo depois de "música" sai da busca (como no main)
+  assert.equal(p('letra da musica de Radiohead - Creep'), 'Radiohead - Creep');
+  assert.equal(p('me manda a letra da música do Legião Urbana - Pais e Filhos'), 'Legião Urbana - Pais e Filhos');
+  assert.equal(p('manda a letra da música da Anitta - Envolver'), 'Anitta - Envolver');
+  // tradução, significado e "fala de quê" ficam com a IA
+  for (const t of ['tem como você me mandar a letra de Creep e a tradução?', 'oi, tem como me mandar a letra de Creep; e a tradução', 'me fala a letra de Creep e o que ela significa', 'como é a letra de Creep e o que significa', 'como é a letra de Creep? fala de quê']) {
+    assert.equal(p(t), null, t);
+  }
+  // o jeito de vir não entra na busca
+  assert.equal(p('tem como a letra de Creep vir inteira?'), 'Creep');
+  assert.equal(p('tem como a letra de Creep ser mais curta'), 'Creep');
+  // "não," com pontuação é correção; "não manda" é negação
+  assert.equal(p('não, manda a letra de Creep'), 'Creep');
+  assert.equal(p('não, eu quero a letra inteira de Creep'), 'Creep');
+  assert.equal(p('nao manda a letra de Creep'), null);
+  assert.equal(p('não quero a letra de Creep'), null);
+  // a música depois do "pra mim" não vira "a da conversa"
+  for (const t of ['manda a letra pra mim de Creep', 'manda a letra por favor de Creep']) assert.equal(i(t).letra, false, t);
+  // "aí" no fim e "nossa! a letra toda"
+  assert.deepEqual([i('pode mandar a letra dessa música aí?').letra, i('pode mandar a letra dessa música aí?').demonstrativo], [true, true]);
+  assert.equal(i('manda a letra aí').letra, true);
+  assert.equal(i('nossa! a letra toda').letra, false);
+});
+
+await test('segunda revisão (21/12/2026): a música do turno SEM letra no LRCLIB responde "não achei" (não pergunta qual) e não fica anotada', async () => {
+  SV.esquecerSeguimentos();
+  const vazio = lrclibFalso({ resultados: [] });
+  const r = await letraInteiraDoTurno(entrada({ text: 'manda a letra toda' }), { bloco: 'x', resultado: 'sem-letra', busca: 'Banda Sem - Faixa Sem' }, { fetchImpl: vazio.fetchImpl, audit: () => {} });
+  assert.equal(r.handled, true);
+  assert.notEqual(r.tipo, 'qual-musica');
+  assert.equal(vazio.chamadas.length > 0, true, 'buscou a música do turno');
+  const depois = await letraInteiraDoTurno(entrada({ text: 'manda a letra toda' }), { bloco: '', resultado: 'fora-do-assunto' }, { fetchImpl: vazio.fetchImpl, audit: () => {} });
+  assert.deepEqual([depois.handled, depois.tipo], [true, 'qual-musica'], 'a sem letra não ficou anotada');
+  // "fora-do-assunto" com busca (não acontece hoje) não conta como a música do turno
+  SV.esquecerSeguimentos();
+  const fora = await letraInteiraDoTurno(entrada({ text: 'manda a letra toda' }), { bloco: '', resultado: 'fora-do-assunto', busca: 'Banda X - Faixa X' }, { fetchImpl: vazio.fetchImpl, audit: () => {} });
+  assert.equal(fora.tipo, 'qual-musica');
+  SV.esquecerSeguimentos();
 });
 
 // a fila de verdade, com a IA falsa que escolhe a ferramenta de música

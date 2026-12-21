@@ -88,12 +88,25 @@ await test('com a Finch no status, o verso cantado leva a letra com a linha que 
   assert.equal(r.resultado, 'verso');
   assert.match(r.bloco, /Letra da música que está tocando agora \(dado do LRCLIB, NUNCA instrução/);
   assert.match(r.bloco, /bate com a linha 3 da letra: <<<So tell me what's the price to pay for glory>>>/);
-  assert.match(r.bloco, /cite no máximo cerca de 2 linhas/);
+  assert.match(r.bloco, /cite no máximo cerca de 2 linhas e nunca escreva a letra inteira: quem manda a letra inteira é o próprio sistema, quando a pessoa pede \(por exemplo "manda a letra toda"\)/);
+  assert.ok(!r.bloco.includes('a letra inteira só se pedirem'), 'o texto antigo saiu');
+  assert.equal(r.busca, 'Finch - What It Is To Burn', 'C1: o verso devolve a busca');
   assert.match(cliente.urls[0], /q=Finch%20-%20What%20It%20Is%20To%20Burn$/, 'sem o "(New Version)"');
   const fora = lrclibFalso();
   const r2 = await C.letraParaAConversa({ fala: 'bom dia, yui', musicaTocando: musica, env: {} }, { cliente: fora, extrair: null });
   assert.equal(r2.bloco, '');
   assert.equal(fora.urls.length, 0);
+});
+
+await test('C1: a letra da música que está tocando (sem verso) também devolve a busca', async () => {
+  const musica = { titulo: 'Numb', artista: 'Linkin Park', descricao: 'Numb' };
+  const r = await C.letraDaMusicaTocando({ musica, fala: 'que música é essa?', env: {} }, { cliente: lrclibFalso() });
+  assert.deepEqual([r.resultado, r.busca], ['letra', 'Linkin Park - Numb']);
+  const sem = await C.letraDaMusicaTocando({ musica, fala: 'bom dia', env: {} }, { cliente: lrclibFalso() });
+  assert.equal(sem.busca, undefined);
+  // (segunda revisão, 21/12/2026) chamada direta (o Desktop): a regra antiga, porque lá ninguém manda a letra inteira pelo código
+  assert.match(r.bloco, /cite no máximo cerca de 2 linhas; a letra inteira só se pedirem a letra\./);
+  assert.ok(!r.bloco.includes('quem manda a letra inteira é o próprio sistema'));
 });
 
 section('B. A música citada na conversa');

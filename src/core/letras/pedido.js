@@ -18,6 +18,7 @@
 
 export const PEDIDO_MAX_CHARS = 300;
 export const BUSCA_MAX = 120;
+export const LETRA_INTEIRA_MAX_CHARS = 140;
 
 const fold = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -35,12 +36,40 @@ const PALAVRAS_DO_PREFIXO = new Set(`
 // letra(s) de/da/do [a/essa/esta música de/da/do] SUBJETO
 const LETRA_RE = /\b(?:letras?|lyrics?)\s+(?:(?:completas?|inteiras?)\s+)?(?:(?:da|do|das|dos)\s+(?:(?:musica|cancao)\s+(?:(?:de|da|do)\s+)?)?|(?:de|of|for)\s+(?:(?:a|essa|esta)\s+(?:musica|cancao)\s+(?:(?:de|da|do)\s+)?)?)(.+)$/d;
 
+// com o rótulo (21/12/2026): "letra dessa música: X - Y", "letra da música: X", "letra desta canção "X"". Só vale quando o rótulo vem seguido de ":", de aspas
+// ou de um "Artista - Música"; o rótulo sai e fica só o assunto. "a letra dessa música" sozinha continua sem assunto.
+const LETRA_ROTULO_RE = /\b(?:letras?|lyrics?)\s+(?:(?:completas?|inteiras?)\s+)?(?:(?:dessa|desta|essa|esta|da|a|de)\s+)?(?:musica|cancao)\s*(?::\s*|(?=["“”«„]\s*\S)|\s+(?:(?:de|da|do|dos|das)\s+)?(?!(?:e|eh|foi|era|me|ta|esta|so|tao|muito|nao|fala|tem|ficou|deixa|faz)\b)(?=\S.*\s[-–—]\s\S))(.+)$/d;
+
+// o que vem antes de "letra" só vale depois do último fim de frase (21/12/2026): "olá Yui, tudo bem? me manda a letra de X" confere só "me manda a".
+// A vírgula NÃO separa frase ("tudo bem, a letra de X é linda" continua recusada).
+const depoisDoFimDeFrase = (s) => {
+  let i = -1;
+  for (const c of ['.', '!', '?', ';', '…']) i = Math.max(i, s.lastIndexOf(c));
+  return s.slice(i + 1);
+};
+
+// houve uma frase antes da frase da letra (com letra ou número, não só pontuação)?
+const cortouFrase = (bruto, depois) => depois.length < bruto.length && /[a-z0-9]/.test(bruto.slice(0, bruto.length - depois.length));
+// o verbo (ou a pergunta) que faz da frase um PEDIDO: "me manda", "pode", "queria", "qual", "tem como", "sabe"... (cumprimento e artigo não contam)
+const VERBO_DO_PEDIDO = new Set(`
+  pode poderia podia poderiam consegue conseguiria sabe saberia quero queria preciso precisava gostaria qual quais tem teria existe
+  manda mande mandar envia envie enviar passa passe passar mostra mostre mostrar acha ache achar procura procure procurar busca busque buscar
+  pesquisa pesquise pesquisar encontra encontre encontrar traz traga trazer ve veja ver le leia ler lista liste diz diga fala fale escreve escreva escrever
+  cola cole colar copia copie descobre descubra descobrir baixa baixe baixar pega pegue pegar puxa puxe puxar dizer tenta tente tentar consulta consulte consultar
+  cade da dar dava
+`.split(/\s+/).filter(Boolean));
+const temVerboDePedido = (palavras) => palavras.some((p) => VERBO_DO_PEDIDO.has(p) || VERBO_DO_PEDIDO.has(p.replace(/(.)\1+/g, '$1')));
+
 // sem o "de": "letra: X", "letra "X"", "letra Artista - Música" (o separador diz que é música: "letra maiúscula" não passa)
 const LETRA_SEM_DE_RE = /\b(?:letras?|lyrics?)(?:\s*:\s*|\s+(?=["“”«„])|\s+(?=\S.*\s[-–—]\s\S))(.+)$/d;
 
 // o que a pessoa quer é a análise, não o texto da letra
-const ANALISE_RE = /\be\s+(?:depois\s+|tambem\s+)?(?:me\s+)?(?:explic|traduz|traduc|interpret|analis|resum)\w*/;
+// (21/12/2026) também com substantivo: "e a tradução", "e o significado", "e o que significa", "e o que ela quer dizer"
+const ANALISE_RE = /\be\s+(?:depois\s+|tambem\s+)?(?:me\s+)?(?:explic|traduz|traduc|interpret|analis|resum)\w*|\be\s+(?:a|o|as|os|sua|seu)\s+(?:traduc|signific|sentido|explicac|interpretac|analise|resumo)\w*|\be\s+o\s+que\s+(?:(?:ela|ele|isso)\s+)?(?:signific|quer\s+dizer)\w*/;
 const TAILS = [
+  // (21/12/2026) "tem como a letra de X vir inteira?": o jeito de vir não é parte da música
+  /\s+(?:vir|vim|sair|chegar)\s+(?:inteira|completa|toda|certinha|aqui)\b.*$/,
+  /\s+(?:ser|ficar|estar)\s+(?:mais|menos|maior|menor|melhor|pior)\b.*$/,
   /\s+e\s+(?:tambem\s+)?(?:me\s+)?(?:envia|envie|enviar|manda|mande|mandar|passa|passe|passar|mostra|mostre|mostrar|cola|cole|colar|traz|traga|trazer)\b.*$/,
   /\s+(?:aqui\s+|ai\s+|ali\s+)?(?:no|na|pelo|pela|por)\s+(?:discord|chat|privado|dm|pv|canal|conversa|mensagem)\b.*$/,
   /\s+(?:pra|para|pro)\s+mim\b.*$/,
@@ -71,16 +100,28 @@ export function detectarPedidoDeLetra(text, ctx = {}) {
   if (/https?:\/\//i.test(clean)) return { letra: false, motivo: 'link' };
   const folded = fold(clean);
   const mesmoTamanho = folded.length === clean.length;
-  const m = LETRA_RE.exec(folded) ?? LETRA_SEM_DE_RE.exec(folded);
+  const m = LETRA_ROTULO_RE.exec(folded) ?? LETRA_RE.exec(folded) ?? LETRA_SEM_DE_RE.exec(folded);
   if (!m || !m.indices?.[1]) return { letra: false, motivo: 'sem-letra' };
-  // o que vem antes de "letra": só cumprimento, educação e verbo de pedir
-  const antes = folded.slice(0, m.index).split(/[^a-z0-9]+/).filter(Boolean);
-  if (!antes.every(palavraDoPrefixo)) return { letra: false, motivo: 'nao-e-pedido' };
+  // o que vem antes de "letra" (depois do último fim de frase): só cumprimento, educação e verbo de pedir
+  const antesBruto = folded.slice(0, m.index);
+  const antesTxt = depoisDoFimDeFrase(antesBruto).replace(/^\s*nao\s*[,.;:!…-]+\s*/, ''); // "não, manda a letra de X" (só com pontuação depois do "não")
+  const antes = antesTxt.split(/[^a-z0-9]+/).filter(Boolean);
+  // "como" (21/12/2026) só vale em "tem como ..." e em "como é a letra de X"; "como a letra de X termina/é linda" é conversa sobre a letra
+  let comoE = false;
+  for (let i = 0; i < antes.length; i += 1) {
+    if (antes[i] !== 'como' || antes[i - 1] === 'tem') continue;
+    if (antes[i + 1] === 'e' || antes[i + 1] === 'seria') { comoE = true; continue; }
+    return { letra: false, motivo: 'nao-e-pedido' };
+  }
+  if (!antes.every((p) => p === 'como' || palavraDoPrefixo(p))) return { letra: false, motivo: 'nao-e-pedido' };
+  // (21/12/2026) uma frase ANTES ("nossa! a letra de X é a melhor", "tudo bem? a letra de X fala de quê?") só libera um pedido com verbo de pedir na frase da letra
+  if (cortouFrase(antesBruto, antesTxt) && !comoE && !temVerboDePedido(antes)) return { letra: false, motivo: 'nao-e-pedido' };
   const [ini, fim] = m.indices[1];
   const fonte = mesmoTamanho ? clean : folded;
   let sujeito = fonte.slice(ini, fim);
   let sujeitoFold = folded.slice(ini, fim);
 
+  let depoisDaPergunta = '';
   const aspas = ASPAS.exec(sujeito);
   if (aspas) {
     sujeito = aspas[1];
@@ -89,7 +130,7 @@ export function detectarPedidoDeLetra(text, ctx = {}) {
     if (ANALISE_RE.test(sujeitoFold)) return { letra: false, motivo: 'analise' };
     // corta no primeiro "?" (o resto é outra frase) e tira o que vem depois da música ("e me envia aqui no discord", "por favor", "pra mim")
     const q = sujeitoFold.indexOf('?');
-    if (q >= 0) { sujeito = sujeito.slice(0, q); sujeitoFold = sujeitoFold.slice(0, q); }
+    if (q >= 0) { depoisDaPergunta = sujeitoFold.slice(q + 1); sujeito = sujeito.slice(0, q); sujeitoFold = sujeitoFold.slice(0, q); }
     for (let i = 0; i < 4; i += 1) {
       let cortou = false;
       for (const re of TAILS) {
@@ -99,11 +140,81 @@ export function detectarPedidoDeLetra(text, ctx = {}) {
       if (!cortou) break;
     }
   }
+  // "como é a letra de Creep, fala de quê?" (21/12/2026) é pergunta sobre a letra, não pedido do texto
+  // ... e "como é a letra de Creep? fala de quê" também: o "como é" seguido de outra pergunta quer saber da letra
+  if (comoE && (sujeito.includes(',') || /[a-z0-9]/.test(depoisDaPergunta))) return { letra: false, motivo: 'nao-e-pedido' };
   const busca = sujeito.replace(/^[\s"'“”‘’«»,;:.!?-]+|[\s"'“”‘’«»,;:.!?…-]+$/g, '').replace(/\s+/g, ' ').trim();
   const buscaFold = fold(busca);
   if (busca.length < 2 || busca.length > BUSCA_MAX || (buscaFold.match(/[a-z0-9]/g) ?? []).length < 2) return { letra: false, motivo: 'sem-assunto' };
   if (SUJEITO_VAGO.test(buscaFold)) return { letra: false, motivo: 'vago' };
   return { letra: true, busca, motivo: 'ok' };
+}
+
+// ── a letra INTEIRA da música que já está na conversa (21/12/2026) ──
+// "manda a letra toda", "não, eu quero a letra inteira", "me passa a letra dessa música", "e a letra?": a pessoa quer A LETRA, sem dizer qual música.
+// Quem sabe qual é a música é o servico.js (a do pedido anterior) ou o bot (a que está tocando ou foi citada no turno). Aqui só se reconhece a FORMA da fala.
+const VERBOS_DE_PEDIR = new Set(`
+  manda mande mandar envia envie enviar passa passe passar mostra mostre mostrar quero queria preciso gostaria pode poderia podia consegue cola cole colar
+  traz traga trazer escreve escreva escrever da dar cade
+`.split(/\s+/).filter(Boolean));
+const PALAVRA_LETRA = /\b(?:letras?|lyrics?)\b/d;
+const INTEIRA = /^(?:toda|inteira|completa|completinha|todinha)\b\s*/;
+const REFERENCIA = /^(?:dela|dele|(?:dessa|desta|da)\s+(?:musica|cancao))\b\s*/;
+
+/**
+ * A pessoa quer A LETRA da música que já está na conversa, sem dizer qual? ("manda a letra toda", "não, eu quero a letra inteira", "e a letra?")
+ * Quem diz a música é outro (servico.js / letrasHandler.js). Quem nomeia a música ("letra de X") é o `detectarPedidoDeLetra`, que vence aqui.
+ * @param {string} text  SÓ a fala do próprio autor
+ * @param {object} [ctx]  os mesmos sinais de `detectarPedidoDeLetra`
+ * @returns {{ letra: boolean, motivo: string, demonstrativo?: boolean }}  `demonstrativo`: disse "dessa música" / "da música" (a que está tocando vem antes
+ *   da música anotada da conversa)
+ */
+export function detectarPedidoDaLetraInteira(text, ctx = {}) {
+  if (typeof text !== 'string' || !text.trim()) return { letra: false, motivo: 'vazio' };
+  if (!contextoValido(ctx)) return { letra: false, motivo: 'contexto' };
+  if (/\n/.test(text.trim())) return { letra: false, motivo: 'tamanho' };
+  const clean = text.replace(/<@[!&]?\d+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length > LETRA_INTEIRA_MAX_CHARS) return { letra: false, motivo: 'tamanho' };
+  if (/https?:\/\//i.test(clean)) return { letra: false, motivo: 'link' };
+  if (detectarPedidoDeLetra(text, ctx).letra) return { letra: false, motivo: 'tem-musica' };
+  const folded = fold(clean);
+  const m = PALAVRA_LETRA.exec(folded);
+  if (!m) return { letra: false, motivo: 'sem-letra' };
+  // antes de "letra": só o prefixo, depois do último fim de frase; um "não," no começo sai (só com pontuação: "não quero a letra" não vale)
+  const antesBrutoI = folded.slice(0, m.index);
+  const antesFrase = depoisDoFimDeFrase(antesBrutoI);
+  const antesTxt = antesFrase.replace(/^\s*nao\s*[,.;:!…-]+\s*/, '');
+  const antes = antesTxt.split(/[^a-z0-9]+/).filter(Boolean);
+  if (!antes.every(palavraDoPrefixo)) return { letra: false, motivo: 'nao-e-pedido' };
+  // depois de "letra": só inteira, referência, os finais de TAILS e pontuação
+  let resto = ` ${folded.slice(m.index + m[0].length).replace(/[\s?!.…,;]+$/, '')}`;
+  let corte = resto.length;
+  for (const re of TAILS) { const t = re.exec(resto); if (t) corte = Math.min(corte, t.index); }
+  // (21/12/2026) "manda a letra pra mim de Creep": a música veio depois do "pra mim"; não é "a da conversa"
+  if (corte < resto.length && /\b(?:de|do|da|dos|das|of)\s+(?!(?:mim|musica|cancao|dm|discord|novo)\b)[a-z0-9]/.test(resto.slice(corte))) return { letra: false, motivo: 'tem-mais' };
+  resto = resto.slice(0, corte).replace(/^[\s,;:.!?…-]+/, '');
+  let inteira = false;
+  let referencia = false;
+  let demonstrativo = false;
+  for (let i = 0; i < 4 && resto; i += 1) {
+    const a = INTEIRA.exec(resto);
+    const b = !a && REFERENCIA.exec(resto);
+    const aqui = !a && !b && /^(?:ai|aqui)\b\s*/.exec(resto);
+    if (aqui) { resto = resto.slice(aqui[0].length); continue; }
+    if (a) { inteira = true; resto = resto.slice(a[0].length); } else if (b) {
+      referencia = true;
+      // "dessa música", "da música": costuma ser a que está TOCANDO agora (o status, o player do Desktop), não a da conversa; "dela/dele" é a da conversa
+      if (/^d(?:essa|esta|a)\s/.test(b[0])) demonstrativo = true;
+      resto = resto.slice(b[0].length);
+    } else break;
+  }
+  if (resto.replace(/[\s,;:.!?…-]+/g, '')) return { letra: false, motivo: 'tem-mais' };
+  const verbo = antes.some((p) => VERBOS_DE_PEDIR.has(p) || VERBOS_DE_PEDIR.has(encurtar(p)));
+  const eALetra = /^e(?:\s+a)?$/.test(antes.join(' ')) && /\?/.test(clean) && !resto && !inteira && !referencia;
+  if (!inteira && !referencia && !verbo && !eALetra) return { letra: false, motivo: 'nao-e-pedido' };
+  // uma frase antes ("nossa! a letra toda") só libera com verbo de pedir ou o "e a letra?"
+  if (cortouFrase(antesBrutoI, antesFrase) && !verbo && !eALetra) return { letra: false, motivo: 'nao-e-pedido' };
+  return { letra: true, motivo: 'letra-inteira', demonstrativo };
 }
 
 export const SEGUIMENTO_MAX_CHARS = 140;

@@ -33,7 +33,7 @@ import { clienteLrclibDoProcesso } from './lrclib.js';
 import { clienteGeniusDoProcesso, geniusLigado, lerPedidoNoGenius, linkDoGenius, mesmoArtista, OPCOES_MAX } from './genius.js';
 import {
   detectarPedidoDeLetra, detectarSeguimentoDeLetra, buscaAlternativa, escolherOpcao, respostaComoArtista, temArtistaNaBusca,
-  contextoValido, querALetra, pedeOAudio, buscaSemALetra,
+  contextoValido, querALetra, pedeOAudio, buscaSemALetra, detectarPedidoDaLetraInteira, BUSCA_MAX,
 } from './pedido.js';
 import { audit as auditoriaDoCore } from '../audit.js';
 
@@ -53,6 +53,7 @@ export const DOMINIO_VEZES = 3;
 const ultimoPedido = new Map(); // conversa -> hora (ms) do último pedido de letra
 const perguntas = new Map(); // conversa -> { em, titulo, opcoes: [{ artista, titulo, url }] }
 const semLetra = new Map(); // conversa -> hora (ms) do último pedido de letra que terminou SEM a letra
+const ultimaMusica = new Map(); // conversa -> { em, busca }: a última música cuja letra foi entregue (21/12/2026), para "manda a letra toda" sem dizer qual
 
 function guardar(mapa, chave, valor) {
   mapa.delete(chave);
@@ -68,8 +69,27 @@ function perguntaPendente(conversa, agora) {
   const p = perguntas.get(conversa);
   return p && agora - p.em >= 0 && agora - p.em <= PERGUNTA_MS ? p : null;
 }
+/**
+ * Anota (21/12/2026) a música desta conversa: o que a pessoa quer dizer com "a letra toda", "a letra dela". Só em memória, com a mesma janela do seguimento.
+ * Ignora busca vazia; corta em BUSCA_MAX.
+ */
+export function notarMusicaDaConversa(conversa, busca, agora = Date.now()) {
+  const b = String(busca ?? '').replace(/\s+/g, ' ').trim().slice(0, BUSCA_MAX).trim();
+  if (typeof conversa !== 'string' || !conversa || !b) return;
+  guardar(ultimaMusica, conversa, { em: agora, busca: b });
+}
+function musicaAnotada(conversa, agora) {
+  const m = ultimaMusica.get(conversa);
+  return m && agora - m.em >= 0 && agora - m.em <= SEGUIMENTO_MS ? m.busca : null;
+}
+/** A música anotada desta conversa (dentro da janela do seguimento) ou null. */
+export function musicaDaConversa(conversa, agora = Date.now()) {
+  return typeof conversa === 'string' && conversa ? musicaAnotada(conversa, agora) : null;
+}
+/** "Artista - Música" do resultado do LRCLIB (se tiver os dois campos); senão a busca do pedido. */
+const nomeDaMusica = (r, busca) => (r?.artista && r?.musica ? `${r.artista} - ${r.musica}` : busca);
 /** Só para teste: esquece todos os seguimentos e as perguntas abertas. */
-export const esquecerSeguimentos = () => { ultimoPedido.clear(); perguntas.clear(); semLetra.clear(); };
+export const esquecerSeguimentos = () => { ultimoPedido.clear(); perguntas.clear(); semLetra.clear(); ultimaMusica.clear(); };
 
 export const TEXTO_NAO_ACHEI = 'Não achei essa letra no LRCLIB. Tenta escrever "Artista - Música".';
 export const TEXTO_INDISPONIVEL = 'O LRCLIB não respondeu agora. Tenta de novo daqui a pouco.';
@@ -188,6 +208,13 @@ function respostaFinal({ r, link = '' }, { markdown }) {
   return respostaDoResultado(r, { markdown });
 }
 
+/** A resposta pronta; se for a letra, anota a música da conversa (o "Artista - Música" do LRCLIB, ou a busca). */
+function respostaEAnotar(chave, achado, busca, agora, markdown) {
+  const r = respostaFinal(achado, { markdown });
+  if (chave && r.tipo === 'letra') notarMusicaDaConversa(chave, nomeDaMusica(achado.r, busca), agora);
+  return r;
+}
+
 /**
  * Responde (ou não) a um pedido de letra.
  * @param {{ texto: string, contexto?: object, env?: object, markdown?: boolean, conversa?: string|null }} p  `texto`: SÓ a fala do próprio autor;
@@ -231,12 +258,39 @@ export async function letraNoLugarDaMusica({ texto, busca, contexto = { direct: 
     else if (achado.pergunta) {
       guardar(perguntas, chave, { em: agora, titulo: achado.titulo, opcoes: achado.pergunta });
       r = { handled: true, tipo: 'pergunta', texto: textoDaPergunta(achado.titulo, achado.pergunta), chars: 0 };
-    } else r = respostaFinal(achado, { markdown });
+    } else {
+      r = respostaFinal(achado, { markdown });
+      if (r.tipo === 'letra') notarMusicaDaConversa(chave, nomeDaMusica(achado.r, q), agora);
+    }
   } catch {
     r = { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
   }
   anotarSemLetra(chave, r, deps);
   return { ...r, via: 'musica' };
+}
+
+/**
+ * A letra da música que o BOT já sabe do turno (a que está tocando ou foi citada, 21/12/2026), para "manda a letra toda" sem a pessoa dizer qual.
+ * Mesma forma de `resolverPedidoDeLetra`, com via 'conversa'. Anota a música da conversa. Nunca lança.
+ * @param {{ busca: string, env?: object, markdown?: boolean, conversa?: string|null }} p
+ */
+export async function letraDaMusicaDoTurno({ busca, env = process.env, markdown = true, conversa = null } = {}, deps = {}) {
+  if (!letrasLigado(env)) return { handled: false, motivo: 'desligado' };
+  const q = String(busca ?? '').replace(/\s+/g, ' ').trim().slice(0, BUSCA_MAX).trim();
+  if (!q) return { handled: false, motivo: 'sem-musica' };
+  const chave = typeof conversa === 'string' && conversa ? conversa : null;
+  let r;
+  try {
+    const agora = typeof deps.agora === 'function' ? deps.agora() : Date.now();
+    const achado = { r: await clienteLrclibDoProcesso(deps).buscar(q) };
+    r = respostaFinal(achado, { markdown });
+    if (chave) notarPedido(chave, agora);
+    if (r.tipo === 'letra') notarMusicaDaConversa(chave, nomeDaMusica(achado.r, q), agora);
+  } catch {
+    r = { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
+  }
+  anotarSemLetra(chave, r, deps);
+  return { ...r, via: 'conversa' };
 }
 
 async function resolver({ texto, contexto = { direct: true }, env = process.env, markdown = true, conversa = null } = {}, deps = {}) {
@@ -253,7 +307,7 @@ async function resolver({ texto, contexto = { direct: true }, env = process.env,
       const escolha = escolherOpcao(texto, pendente.opcoes, contexto);
       if (escolha) {
         notarPedido(chave, agora);
-        return { ...respostaFinal(await buscarEscolhida(escolha, deps), { markdown }), via: 'escolha' };
+        return { ...respostaEAnotar(chave, await buscarEscolhida(escolha, deps), `${escolha.artista} - ${escolha.titulo}`, agora, markdown), via: 'escolha' };
       }
     }
     if (!pedido.letra && chave && emSeguimento(chave, agora)) {
@@ -265,8 +319,19 @@ async function resolver({ texto, contexto = { direct: true }, env = process.env,
       const artista = respostaComoArtista(texto, contexto);
       if (artista) {
         notarPedido(chave, agora);
-        return { ...respostaFinal(await buscarEscolhida({ artista, titulo: pendente.titulo, url: '' }, deps), { markdown }), via: 'escolha' };
+        return { ...respostaEAnotar(chave, await buscarEscolhida({ artista, titulo: pendente.titulo, url: '' }, deps), `${artista} - ${pendente.titulo}`, agora, markdown), via: 'escolha' };
       }
+    }
+    const inteira = pedido.letra ? null : detectarPedidoDaLetraInteira(texto, contexto);
+    // "dessa música" costuma ser a que está tocando: quem decide é o bot, depois de ver o status e a música citada (letraInteiraDoTurno), com a anotada de reserva
+    if (inteira?.letra && inteira.demonstrativo) return { handled: false, motivo: 'letra-inteira-do-turno' };
+    if (inteira?.letra) {
+      // "manda a letra toda", "e a letra?" (21/12/2026): a música é a da última letra entregue nesta conversa, dentro da janela do seguimento
+      const anotada = chave ? musicaAnotada(chave, agora) : null;
+      if (!anotada) return { handled: false, motivo: 'letra-inteira-sem-musica' };
+      notarPedido(chave, agora);
+      const r = await clienteLrclibDoProcesso(deps).buscar(anotada);
+      return { ...respostaEAnotar(chave, { r }, anotada, agora, markdown), via: 'seguimento' };
     }
     if (!pedido.letra) {
       if (chave) ultimoPedido.delete(chave);
@@ -278,7 +343,7 @@ async function resolver({ texto, contexto = { direct: true }, env = process.env,
       guardar(perguntas, chave, { em: agora, titulo: achado.titulo, opcoes: achado.pergunta });
       return { handled: true, tipo: 'pergunta', texto: textoDaPergunta(achado.titulo, achado.pergunta), chars: 0, via };
     }
-    return { ...respostaFinal(achado, { markdown }), via };
+    return { ...respostaEAnotar(chave, achado, pedido.busca, agora, markdown), via };
   } catch {
     return { handled: true, tipo: 'indisponivel', texto: TEXTO_INDISPONIVEL, chars: 0 };
   }
@@ -341,12 +406,12 @@ export function respostaDoResultado(r, { markdown = true } = {}) {
  * Registra o pedido na auditoria: só o resultado, o canal ('dm' | 'servidor' | 'app' | 'desktop'), a entrega e o tamanho. Nunca a letra nem o nome da música
  * (nem os artistas da pergunta). Nunca lança.
  * @param {object} ctx  o contexto da pessoa (userId, role, platform...)
- * @param {{ resultado: string, canal: string, entrega?: string, chars?: number, via?: string }} dados  `via`: só "seguimento", "escolha" e "musica" entram (o pedido
+ * @param {{ resultado: string, canal: string, entrega?: string, chars?: number, via?: string }} dados  `via`: só "seguimento", "escolha", "musica" e "conversa" entram (o pedido
  *   comum não muda o registro)
  */
 export function auditarPedidoDeLetra(ctx, { resultado, canal, entrega = null, chars = 0, via = null }, auditar = auditoriaDoCore) {
   try {
-    auditar('letra.pedido', ctx, { resultado, canal, ...(entrega ? { entrega } : {}), ...(['seguimento', 'escolha', 'musica'].includes(via) ? { via } : {}), chars: Number(chars) || 0 });
+    auditar('letra.pedido', ctx, { resultado, canal, ...(entrega ? { entrega } : {}), ...(['seguimento', 'escolha', 'musica', 'conversa'].includes(via) ? { via } : {}), chars: Number(chars) || 0 });
   } catch { /* a auditoria nunca derruba a resposta */ }
 }
 

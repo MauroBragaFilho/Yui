@@ -10,7 +10,11 @@
 // Seguimento: logo depois de um pedido de letra, "e a X?" e "Artista - Música" também valem (a conversa é a pessoa + o servidor, ou a DM).
 // A pergunta "qual artista?" e o link do Genius (quando o LRCLIB não tem a letra) também não são a letra: ficam no próprio canal; a resposta à pergunta
 // ("2", "New Order") traz a letra, que no servidor segue o YUI_LETRAS_SERVIDOR como qualquer outra.
-import { letrasLigado, letrasNoServidor, resolverPedidoDeLetra, letraNoLugarDaMusica, auditarPedidoDeLetra, chaveDaConversa, TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA } from '../core/letras/servico.js';
+import {
+  letrasLigado, letrasNoServidor, resolverPedidoDeLetra, letraNoLugarDaMusica, letraDaMusicaDoTurno, notarMusicaDaConversa, musicaDaConversa, auditarPedidoDeLetra, chaveDaConversa,
+  TEXTO_DM_ENVIADA, TEXTO_DM_FECHADA, TEXTO_QUAL_MUSICA,
+} from '../core/letras/servico.js';
+import { detectarPedidoDaLetraInteira } from '../core/letras/pedido.js';
 import { splitForDiscord, DEFAULT_PART_BUDGET } from '../discord/longReply.js';
 
 export const MAX_PARTES_NA_DM = 8;
@@ -44,6 +48,38 @@ export async function rotearLetraDoDiscord(entrada = {}, deps = {}) {
  */
 export async function letraEmVezDaMusica(entrada = {}, deps = {}) {
   return entregar(letraNoLugarDaMusica, entrada, deps);
+}
+
+/**
+ * "Manda a letra toda" que a porta por código não resolveu (21/12/2026: sem música anotada na conversa, ou "dessa música", que costuma ser a que está tocando):
+ * usa a música que o BOT achou no turno (a que está tocando ou foi citada: `letraDoTurno.busca`, de `letraParaAConversa`), senão a anotada da conversa, e entrega a
+ * letra INTEIRA, com as mesmas regras de DM e servidor. Sem música nenhuma, pergunta qual.
+ * Também anota a música do turno na conversa, para o próximo "manda a letra toda". Nunca lança.
+ * @param {object} entrada  a mesma de `rotearLetraDoDiscord`
+ * @param {{ busca?: string, resultado?: string }|null} letraDoTurno
+ * @returns {Promise<{ handled: false } | { handled: true, text: string, tipo: string, canal: string, entrega: string, via?: string }>}
+ */
+export async function letraInteiraDoTurno(entrada = {}, letraDoTurno = null, deps = {}) {
+  try {
+    const env = deps.env ?? process.env;
+    if (!letrasLigado(env)) return { handled: false };
+    const chave = chaveDaConversa('discord', entrada.ctx?.userId, entrada.guildId || 'dm');
+    const agora = typeof deps.agora === 'function' ? deps.agora() : Date.now();
+    // a anotada ANTES deste turno é a reserva ("me passa a letra dessa música" sem nada tocando nem citado: a da conversa)
+    const anotada = musicaDaConversa(chave, agora);
+    const doTurno = typeof letraDoTurno?.busca === 'string' && letraDoTurno.busca.trim() && letraDoTurno.resultado !== 'fora-do-assunto' ? letraDoTurno.busca : '';
+    // só a música com letra fica anotada; sem letra (instrumental, não achou), ela ainda responde ESTE pedido ("não achei", "é instrumental")
+    if (doTurno && ['letra', 'verso'].includes(letraDoTurno.resultado)) notarMusicaDaConversa(chave, doTurno, agora);
+    const busca = doTurno || anotada || '';
+    const sinais = { direct: entrada.direct === true, voice: entrada.voice === true, radioMode: entrada.radioMode === true, disableTools: entrada.disableTools === true, thirdPartyPrompt: entrada.thirdPartyPrompt === true, hasAttachment: entrada.hasAttachment === true };
+    if (!detectarPedidoDaLetraInteira(entrada.text, sinais).letra) return { handled: false };
+    if (busca) return await entregar(letraDaMusicaDoTurno, { ...entrada, busca }, deps);
+    const canal = entrada.guildId ? 'servidor' : 'dm';
+    auditarPedidoDeLetra(entrada.ctx ?? null, { resultado: 'qual-musica', canal, entrega: 'canal', chars: 0 }, deps.audit);
+    return { handled: true, text: TEXTO_QUAL_MUSICA, tipo: 'qual-musica', canal, entrega: 'canal' };
+  } catch {
+    return { handled: false };
+  }
 }
 
 async function entregar(resolver, entrada, deps) {
