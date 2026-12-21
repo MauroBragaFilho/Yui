@@ -109,12 +109,20 @@ const RE_LUGAR = /\b(?:rua|av|avenida|praca|shopping|hospital|aeroporto|rodoviar
 const NAO_INFINITIVO = new Set(['lugar', 'bar', 'mar', 'lar', 'setor', 'interior', 'exterior', 'corredor', 'polar', 'solar', 'altar', 'pomar']);
 const FRASE_FORTE = /\b(?:(?:pra|para|ate) chegar|de carro|daqui|dirigindo|de moto|de uber|waze)\b/;
 // Destino que é evento, tarefa, jogo ou termo técnico ("até o jogo acabar", "até a reunião", "no nível 50", "pro site"): sem leitura do GPS à toa.
-const NAO_VIAGEM = /\b(?:acabar|terminar|comecar|cair|sair|voltar|reuniao|lancamento|jogo|gta|salario|pagamento|entrega|resultado|nivel|fase|rank|topo|site|app|api|cayo|perico)\b|^\d/;
+const NAO_VIAGEM = /\b(?:acabar|terminar|comecar|cair|sair|voltar|reuniao|lancamento|jogo|gta|salario|pagamento|entrega|resultado|nivel|fase|rank|topo|site|app|api|cayo|perico|discord|painel|menu|pasta|canal|live|show|pedido|encomenda|fim|frente|conclusao|video|onibus|serio|banheiro|iphone|android|windows|linux|build|deploy)\b|^\d/;
+const RUA_INICIO = /^(?:rua|av|avenida|praca|travessa|alameda|rodovia|estrada|largo)\b/;
+// A data ou a hora no fim sai do destino, como no servidor: "até Cuiabá amanhã" é viagem; "até amanhã" não.
+const FIM_DO_DESTINO = /(?:[\s.,!?;:]+|\s+(?:hoje|amanha|agora|dia \d{1,2}(?:\/\d{1,2})?|as \d{1,2}(?:\s*h|:\d{2})?|(?:de|pela|a) (?:manha|tarde|noite)|de novo|outra vez|mais uma vez|de carro|daqui|por favor|pfv))$/;
+function semFim(destino: string): string {
+  let d = destino;
+  for (let i = 0; i < 8 && FIM_DO_DESTINO.test(d); i += 1) d = d.replace(FIM_DO_DESTINO, '');
+  return d.trim();
+}
 
 function destinoServe(destino: string, frase: string): boolean {
   const d = destino.replace(/^(?:o|a|os|as|um|uma) /, '').trim();
   if (!d || /^(?:mim|la|ali|ai|aqui|aca)\b/.test(d)) return false;
-  if (NAO_VIAGEM.test(d)) return false;
+  if (!RUA_INICIO.test(d) && NAO_VIAGEM.test(d)) return false;
   const primeira = d.split(' ')[0] ?? '';
   if (!FRASE_FORTE.test(frase) && /^(?:ser|ter|vir|ver|dar|por|ir|\w{2,}(?:ar|er|ir|or))$/.test(primeira) && !NAO_INFINITIVO.has(primeira)) return false;
   return true;
@@ -131,8 +139,8 @@ export function pareceRota(texto: unknown): boolean {
   for (const re of RE_ROTA_TEMPO) {
     const m = re.exec(t);
     if (!m) continue;
-    const destino = m[1] ?? '';
-    if (RE_DATA_OU_HORA.test(destino) && !RE_LUGAR.test(destino)) return false;
+    const destino = semFim(m[1] ?? '');
+    if (!destino || (RE_DATA_OU_HORA.test(destino) && !RE_LUGAR.test(destino))) return false;
     return destinoServe(destino, t);
   }
   for (const re of RE_ROTA_PEDIDO) {
