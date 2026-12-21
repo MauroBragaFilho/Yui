@@ -134,7 +134,7 @@ const acaoWaze = (url) => (urlDaAcaoValida(url) ? { tipo: 'abrir', app: 'waze', 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 // vocativo e saudação opcionais antes do pedido: "yui,", "ei yui", "oi yui", "por favor"
-const RE_ABERTURA = /^(?:(?:oi|ola|ei|opa|fala|hey|eai|e ai|yui|por favor|pfv|bom dia|boa tarde|boa noite|entao)(?=[\s,!.:;-]|$)[\s,!.:;-]*)+/;
+const RE_ABERTURA = /^(?:(?:oi|ola|ei|opa|fala|hey|eai|e ai|yui|por favor|pfv|bom dia|boa tarde|boa noite|entao|(?:vc|voce)\s+sabe|me\s+diz|me\s+fala)(?=[\s,!.:;-]|$)[\s,!.:;-]*)+/;
 
 const MUSICA = [
   /^(?:toca|toque)\s+(?<x>.+)$/d,
@@ -180,6 +180,33 @@ const NAO_E_OUVIR = [
 // adjetivo de clima solto depois de "uma música": a palavra "música" fica na busca ("toca uma música animada")
 const ADJETIVO_DE_MUSICA = /^(?:animad[ao]s?|trist[ea]s?|calm[ao]s?|bo[ao]s?|legais?|nov[ao]s?|antig[ao]s?|romantic[ao]s?|alegres?|lent[ao]s?|rapid[ao]s?|tranquil[ao]s?|relaxantes?|energetic[ao]s?|sertanej[ao]s?|gospel|religios[ao]s?|infantil|dancante|dancavel)$/;
 
+// PRINCÍPIO: precisão acima de cobertura. Um pedido perdido (null) cai na conversa normal e é inofensivo; um disparo falso abre o
+// YouTube Music sem ninguém pedir (ou sequestra a rádio do Discord). Na dúvida, null. Várias recusas abaixo valem SÓ se a palavra
+// estiver em minúscula na fala original ("toca a rádio" é a rádio da Yui; "toca Rádio Pirata"/"toca Pausa" são títulos).
+
+/** Alguma ocorrência de `re` em `n` começa em minúscula (ou dígito) na fala original `o` (mesmo comprimento)? Título com maiúscula passa. */
+function casaMin(re, n, o) {
+  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+  for (const m of n.matchAll(g)) if (m[0].length && /[\p{Ll}\d]/u.test(o[m.index] ?? '')) return true;
+  return false;
+}
+
+// função da própria Yui ou coisa que não é música: "toca a rádio do discord", "toca a playlist", "toca o som no canal de voz"
+const NAO_E_MUSICA_FUNCAO = /\b(?:radio|playlist|fila|discord|canal|call|voz|live|podcast|video|despertador|alarme)\b|^(?:(?:o|um)\s+)?som(?:\s+(?:no|na)\b.*)?$/;
+// jogo e termo técnico em minúscula: "toca o heist", "toca o servidor", "toca o deploy", "toca isso" ("toca Jogo de Amor", com maiúscula, é título)
+const NAO_E_MUSICA_TEC = /\b(?:gta|heist|cassino|mapa|jogo|jogos|game|servidor|server|painel|deploy|build|app|bot|link|site|api|backend|frontend|dashboard|webhook|endpoint|login|menu|pasta|terror)\b|^(?:isso|aquilo|esse|essa|este|esta)$/;
+// a Yui e o Discord não são artistas, nem com maiúscula
+const NAO_E_MUSICA_SEMPRE = /\b(?:yui|discord)\b/;
+// expressões e advérbios no começo de "toca X" ("toca o barco", "toca ficha", "toca aqui", "toca devagar", "toca amanhã", "toca pra frente", "toca a mão nele")
+const EXPRESSAO_DE_TOCAR = [
+  /^(?:aqui|ali|la|ca|ficha|fogo|devagar|devagarinho|rapido|depressa|baixinho|alto|depois|amanha|hoje|ontem|sempre|nunca|cedo|tarde|mais\s+(?:tarde|cedo)|todo\s+dia|todos\s+os\s+dias|de\s+(?:graca|verdade|boa|manha|tarde|noite|leve|lado|frente|costas|cima|baixo)|por\s+(?:cima|baixo|dentro|fora)|pra\s+(?:la|ca|frente|tras|cima|baixo|casa|dentro|fora|tras)|pro\s+(?:lado|goleiro|alto)|pra\s+(?:caramba|cacete|caralho))\b/,
+  /^(?:(?:quando|se|enquanto)\b|as\s+\d|\d)/,
+  /^(?:o|a|os|as|esse|essa|esses|essas)\s+(?:barco|terror|bonde|vida|obra|negocio|servico|trampo|mao|bola|boiada|pau|dedo|perna|nariz|rosto|projeto|foda-se|pe|braco|cabeca|ferro|porta)(?:\s+(?:nele|nela|nisso|pra\s+frente|pro\s+lado|pra\s+tras))?$/,
+  /^(?:por\s+favor\s+)?(?:(?:o|a)\s+)?(?:(?:meu|minha)\s+)?(?:celular|telefone)\b/,
+];
+// "quero ouvir X" / "coloca X pra tocar" EXIGEM sinal de música: nome próprio (maiúscula), "música/canção/faixa/álbum/banda/cantor(a)", "som do/da", "uma do/da ..."
+const SINAL_DE_MUSICA = /\b(?:musica|cancao|faixa|album|banda|cantora?|som\s+d[oa])\b|^(?:uma|alguma|um|algum)\s+d[oa]s?\b/;
+
 /** Corta a fala (normalizada `n`, original `o`, mesmo comprimento) entre os índices; devolve o par. */
 function recorteDoTexto(n, o, ini, fim) { return { n: n.slice(ini, fim), o: o.slice(ini, fim) }; }
 
@@ -188,6 +215,11 @@ function detectarMusica(n, o) {
     const m = re.exec(n);
     if (!m) continue;
     const [i0, i1] = m.indices.groups.x;
+    const xcruN = n.slice(i0, i1); const xcruO = o.slice(i0, i1);
+    if (NAO_E_MUSICA_SEMPRE.test(xcruN)) return null;
+    if (casaMin(NAO_E_MUSICA_FUNCAO, xcruN, xcruO)) return null;
+    if (casaMin(NAO_E_MUSICA_TEC, xcruN, xcruO)) return null;
+    if (re !== MUSICA[0] && re !== MUSICA[3] && !(SINAL_DE_MUSICA.test(xcruN) || /(?:^|\s)\p{Lu}/u.test(xcruO))) return null; // "quero ouvir"/"coloca ... pra tocar" sem sinal de música
     let ini = i0; let fim = i1;
     // tira do fim e do começo até estabilizar
     for (let volta = 0; volta < 8; volta += 1) {
@@ -215,9 +247,11 @@ function detectarMusica(n, o) {
     const { n: xn, o: xo } = recorteDoTexto(n, o, ini, fim);
     const limpo = xn.trim();
     if (!limpo || VAGO.test(limpo)) return { tipo: 'musica_vaga' };
-    if (NAO_E_MUSICA.some((r) => r.test(limpo))) return null;
+    if (NAO_E_MUSICA.some((r) => casaMin(r, xn, xo))) return null; // título com maiúscula ("No Woman No Cry", "Pausa") passa
+    if (re === MUSICA[0] && EXPRESSAO_DE_TOCAR.some((r) => casaMin(r, xn, xo))) return null;
     if (ELOGIO_DE_QUEM_TOCA.test(limpo) && /^\p{Ll}/u.test(xo.trim())) return null;
     if (re === MUSICA[1] && NAO_E_OUVIR.some((r) => r.test(limpo))) return null;
+    if (re !== MUSICA[0] && /^(?:o\s+|a\s+)?(?:despertador|alarme|radio|video|podcast|filme|live|playlist|fila|som)\b/.test(limpo) && /^\p{Ll}/u.test(xo.trim())) return null;
     if (!/[\p{L}\p{N}]/u.test(limpo) || limpo.length > 120 || limpo.split(/\s+/).length > 14) return null;
     const consulta = limparParaUrl(xo);
     return consulta ? { tipo: 'musica', consulta } : null;
@@ -225,27 +259,41 @@ function detectarMusica(n, o) {
   return null;
 }
 
+const Q = '(?:quanto|qnt|qto|qnto)'; // "qnt", "qto" e "qnto" valem por "quanto"
+const T = '(?:tempo|tmp)'; // "tmp" vale por "tempo"
 const VERBO_TEMPO = '(?:eu\\s+)?(?:levo|leva|demora|vou\\s+levar|vai\\s+levar|vai\\s+demorar)';
-// `forte`: a própria frase já diz que é viagem ("pra chegar", "de carro", "daqui", "leva", "waze"); as outras ("até X", "me leva pra X",
-// "como chego em X", "rota pra X") só valem se o destino parecer um lugar (ver pareceLugar).
+// "de carro", "daqui" e "no waze" também no meio: "rota de carro pra Várzea Grande", "me leva daqui pro Shopping Pantanal", "rota no waze pra casa"
+const MODO = '(?:(?:de\\s+carro|daqui|de\\s+moto|de\\s+uber|no\\s+waze|pelo\\s+waze)[\\s,]+)*';
+// PRINCÍPIO: precisão acima de cobertura. Um pedido perdido (null) cai na conversa normal e é inofensivo; abrir o Waze sem ninguém pedir é ruim.
+// Quem quer rota com certeza diz "de carro", "daqui", "pra chegar em" ou "no waze": isso sempre funciona.
+// "Forte" é da FRASE inteira (ver FRASE_FORTE), não da regra. Nas frases fracas ("quanto tempo até X", "me leva pra X", "como chego em X",
+// "rota pra X", "navega pra X", "quanto tempo leva pra X") o destino só vale se parecer lugar (ver pareceLugar): primeira palavra numa lista de
+// lugares comuns, "casa da/do ...", nome próprio com maiúscula ou 2 a 4 palavras com alguma da lista. Lugar em minúscula de uma palavra fora da
+// lista ("quanto tempo até cuiaba") vira null DE PROPÓSITO: quem quiser diz "de carro" ou escreve com maiúscula.
 const ROTA = [
-  { re: /^quanto\s+(?:tempo\s+(?:(?:eu\s+)?(?:levo|leva|demora|da|vou\s+levar|vai\s+levar|vai\s+demorar)\s+)?|(?:eu\s+)?(?:levo|leva|demora|vou\s+levar|vai\s+levar|vai\s+demorar)\s+)(?:pra|para|ate)\s+chegar\s+(?:em|no|na|ao|a|ate)\s+(?<x>.+)$/d, tempo: true, forte: true },
-  { re: /^quanto\s+tempo\s+(?:de\s+carro\s+daqui|daqui\s+de\s+carro|de\s+carro|daqui)\s+(?:ate|pra|para)\s+(?<x>.+)$/d, tempo: true, forte: true },
-  { re: new RegExp(`^quanto\\s+(?:tempo\\s+)?${VERBO_TEMPO}\\s+(?:de\\s+carro\\s+)?(?:daqui\\s+)?(?:ate|pra|para)\\s+(?<x>.+)$`, 'd'), tempo: true, forte: true },
-  { re: /^quanto\s+tempo\s+ate\s+(?<x>.+)$/d, tempo: true },
-  { re: /^me\s+(?:leva|leve|levar)\s+(?:pra|pro|para|ate|ao|a|no|na)\s+(?<x>.+)$/d },
-  { re: /^como\s+(?:eu\s+)?chego\s+(?:em|no|na|ao|a)\s+(?<x>.+)$/d },
-  { re: /^rota\s+(?:pra|pro|para|ate)\s+(?<x>.+)$/d },
-  { re: /^(?:abre|abrir|abra)\s+o\s+waze\s+(?:pra|pro|para|ate|no|na|em|ao|a)\s+(?<x>.+)$/d, forte: true },
-  { re: /^(?:navega|navegar|navegue)\s+(?:pra|pro|para|ate)\s+(?<x>.+)$/d, forte: true },
+  { re: new RegExp('^' + Q + '\\s+(?:' + T + '\\s+(?:(?:eu\\s+)?(?:levo|leva|demora|da|vou\\s+levar|vai\\s+levar|vai\\s+demorar)\\s+)?|(?:eu\\s+)?(?:levo|leva|demora|vou\\s+levar|vai\\s+levar|vai\\s+demorar)\\s+)(?:pra|para|ate)\\s+chegar\\s+(?:em|no|na|ao|a|ate)\\s+(?<x>.+)$', 'd'), tempo: true },
+  { re: new RegExp('^' + Q + '\\s+' + T + '\\s+(?:de\\s+carro\\s+daqui|daqui\\s+de\\s+carro|de\\s+carro|daqui)\\s+(?:ate|pra|pro|para)\\s+(?<x>.+)$', 'd'), tempo: true },
+  // "quanto tempo leva pra ir ao mercado", "quanto tempo demora pra ir até a casa da minha mãe": frase fraca ("pra ir ao banheiro" não é viagem)
+  { re: new RegExp('^' + Q + '\\s+(?:' + T + '\\s+)?(?:' + VERBO_TEMPO + '\\s+|da\\s+)?(?:pra|para)\\s+ir\\s+(?:de\\s+carro\\s+)?(?:ate|pra|pro|para|ao|a|no|na|em)\\s+(?<x>.+)$', 'd'), tempo: true },
+  { re: new RegExp('^' + Q + '\\s+(?:' + T + '\\s+)?' + VERBO_TEMPO + '\\s+(?:de\\s+carro\\s+)?(?:daqui\\s+)?(?:ate|pra|pro|para)\\s+(?<x>.+)$', 'd'), tempo: true },
+  { re: new RegExp('^' + Q + '\\s+' + T + '\\s+ate\\s+(?<x>.+)$', 'd'), tempo: true },
+  { re: new RegExp('^me\\s+(?:leva|leve|levar)\\s+' + MODO + '(?:pra|pro|para|ate|ao|a|no|na)\\s+(?<x>.+)$', 'd') },
+  { re: new RegExp('^como\\s+(?:eu\\s+)?chego\\s+' + MODO + '(?:em|no|na|ao|a)\\s+(?<x>.+)$', 'd') },
+  { re: new RegExp('^rota\\s+' + MODO + '(?:pra|pro|para|ate)\\s+(?<x>.+)$', 'd') },
+  { re: new RegExp('^(?:abre|abrir|abra)\\s+o\\s+waze\\s+' + MODO + '(?:pra|pro|para|ate|no|na|em|ao|a)\\s+(?<x>.+)$', 'd') },
+  { re: new RegExp('^(?:navega|navegar|navegue)\\s+' + MODO + '(?:pra|pro|para|ate)\\s+(?<x>.+)$', 'd') },
+  { re: /^(?:(?:no|pelo)\s+)?waze[\s,]+(?:me\s+(?:leva|leve)\s+)?(?:pra|pro|para|ate)\s+(?<x>.+)$/d }, // "waze pra casa", "no waze, me leva pro centro"
 ];
+// a FRASE inteira é forte se diz que é viagem: "pra/para/até chegar", "de carro", "daqui", "dirigindo", "de moto", "de uber" ou "waze"
+const FRASE_FORTE = /\b(?:(?:pra|para|ate)\s+chegar|de\s+carro|daqui|dirigindo|de\s+moto|de\s+uber|waze)\b/;
 const FIM_DESTINO = [
-  /\s+(?:de\s+carro|daqui|agora|no\s+waze|pelo\s+waze|no\s+maps|hoje|por\s+favor|pfv|pra\s+mim|com\s+(?:o\s+)?transito|de\s+uber|ai|ae)$/,
+  /\s+(?:de\s+carro|daqui|agora|no\s+waze|pelo\s+waze|no\s+maps|hoje|amanha|por\s+favor|pfv|pra\s+mim|com\s+(?:o\s+)?transito|de\s+uber|de\s+moto|ai|ae)$/,
+  /\s+(?:dia\s+\d{1,2}(?:\/\d{1,2})?|as\s+\d{1,2}(?:\s*h|:\d{2})?|(?:de|pela|a)\s+(?:manha|tarde|noite))$/, // a viagem é calculada para agora; a data no fim não entra no destino
   /[\s.,!?;:"'“”…]+$/,
 ];
 const RE_CASA = /^(?:(?:a\s+)?minha\s+casa|casa|em\s+casa|(?:a\s+)?(?:minha\s+)?residencia)$/;
 const RE_TRABALHO = /^(?:(?:o\s+)?meu\s+(?:trabalho|servico|emprego)|(?:o\s+)?trabalho|(?:o\s+)?servico)$/;
-const DESTINO_VAGO = /^(?:la|ali|ai|aqui|aca|esse\s+lugar|algum\s+lugar|um\s+lugar|onde|la\s+perto|qualquer\s+lugar)$/;
+const DESTINO_VAGO = /^(?:la|ali|ai|aqui|aca|mim(?:\s.*)?|esse\s+lugar|algum\s+lugar|um\s+lugar|onde|la\s+perto|qualquer\s+lugar)$/;
 // "quanto tempo até X" onde X é tempo ou data não é rota
 const SEMPRE_NAO_ROTA = /\b(?:acabar|terminar|falta|faltam|abrir|fechar|comecar|carregar)\b/;
 const RUA = /\b(?:rua|av|avenida|praca|travessa|alameda|rodovia|estrada|largo|shopping|hospital|aeroporto|rodoviaria|terminal|escola|loja|mercado|supermercado|posto|igreja)\b/;
@@ -258,27 +306,58 @@ const DATA_OU_HORA = new RegExp([
   '^(?:o\\s+|a\\s+)?(?:fim|final|inicio|comeco)\\b', '\\bdia\\s+\\d', '\\d{1,2}/\\d{1,2}', '^(?:o\\s+)?(?:ano\\s+)?20\\d\\d$',
 ].join('|'));
 
-// Palavras que mostram que o destino é evento, jogo, tarefa ou conversa, e não um lugar.
+// Palavras que mostram que o destino é evento, jogo, tarefa, termo técnico ou conversa, e não um lugar. Vale SEMPRE: com maiúscula e até na frase forte.
+// Só não vale se o destino COMEÇA com palavra de rua ("Rua do Boss").
 const NAO_LUGAR = new RegExp('\\b(?:' + [
+  // eventos, jogos e conversa (o que já existia)
   'lancamento', 'jogo', 'jogos', 'game', 'games', 'gta', 'minecraft', 'fortnite', 'roblox', 'fifa', 'skyrim', 'fallout', 'cyberpunk', 'witcher', 'zelda', 'nivel', 'fase', 'missao', 'servidor', 'live',
   'show', 'prova', 'reuniao', 'almoco', 'jantar', 'cafe', 'pedido', 'pix', 'final', 'partida', 'filme', 'episodio', 'temporada', 'capitulo', 'onibus', 'resultado', 'entrega', 'encomenda', 'pagamento', 'salario', 'download', 'video',
   'chegar', 'sair', 'voltar', 'cair', 'ele', 'ela', 'eles', 'elas', 'voce', 'eu', 'nos', 'isso', 'aquilo', 'disso', 'meu', 'minha', 'seu', 'sua', 'acordo',
+  // jogo
+  'cayo perico', 'los santos', 'liberty city', 'vice city', 'night city', 'novigrad', 'skellige', 'whiterun', 'solitude', 'heist', 'boss', 'mapa', 'area', 'base', 'templo', 'speedrun', 'farm', 'farmar', 'cassino', 'rank', 'ranking', 'ouro', 'prata', 'bronze', 'mestre', 'platina',
+  // técnico
+  'api', 'backend', 'front', 'frontend', 'app', 'bot', 'discord', 'yui', 'painel', 'webhook', 'login', 'home', 'menu', 'site', 'link', 'health', 'endpoint', 'dashboard', 'pasta', 'canal', 'youtube', 'google', 'github', 'instagram', 'repositorio',
+  // abstrato
+  'sucesso', 'fuga', 'topo', 'fim', 'frente', 'baixo', 'cima', 'ceu', 'conclusao', 'resposta', 'objetivo', 'meta', 'serio', 'loucura', 'embalo', 'brincadeira', 'mundo da lua', 'lado negro', 'mau caminho', 'inscritos', 'seguidores', 'milhao',
+  // evento da Yui ou da vida
+  'semanal', 'vencimento',
 ].join('|') + ')\\b');
-// verbo no infinitivo ("zerar o jogo", "chegar o pedido", "ser rico", "entender isso"): é ação, não lugar
-const INFINITIVO = /\b(?:ser|ter|vir|ver|dar|por|ir|\w{2,}(?:ar|er|ir|or))\b/;
+const RUA_INICIO = /^(?:rua|av|avenida|praca|travessa|alameda|rodovia|estrada|largo)\b/;
+// lugares comuns: valem como primeira palavra (ou como uma das palavras de um destino de 2 a 4 palavras) numa frase fraca
+const LUGARES_COMUNS = new Set([
+  'rua', 'av', 'avenida', 'praca', 'travessa', 'alameda', 'rodovia', 'estrada', 'largo', 'shopping', 'hospital', 'aeroporto', 'rodoviaria', 'terminal', 'escola', 'loja', 'mercado', 'supermercado', 'posto', 'igreja',
+  'centro', 'farmacia', 'padaria', 'faculdade', 'universidade', 'academia', 'banco', 'praia', 'parque', 'estadio', 'cinema', 'restaurante', 'clinica', 'upa', 'prefeitura', 'cartorio', 'correios', 'hotel',
+  'condominio', 'bairro', 'cidade', 'sitio', 'chacara', 'fazenda', 'lago', 'arena', 'ufmt', 'unemat',
+]);
+// "casa da minha mae", "casa do meu pai", "casa da Maria" são destino (o favorito "casa" é só "casa"/"minha casa"); "casa de bola" não
+const CASA_POSSE = /^casa\s+d[aeo]s?\s+(?:meu|minha|meus|minhas|seu|sua|nosso|nossa)\s+\S/;
+const CASA_NOME = /^\S+\s+d[aeo]s?\s+\p{Lu}/u; // testada na fala original
+// verbo no infinitivo ("zerar o jogo", "ser rico", "entender isso"): é ação, não lugar. Substantivos de lugar que parecem infinitivo ficam de fora.
+const INFINITIVO = /^(?:ser|ter|vir|ver|dar|por|ir|\w{2,}(?:ar|er|ir|or))$/;
+const NAO_INFINITIVO = new Set(['lugar', 'bar', 'mar', 'lar', 'setor', 'interior', 'exterior', 'corredor', 'polar', 'solar', 'altar', 'pomar']);
 
-/** O destino parece um lugar? Rua/shopping/aeroporto etc., nome próprio (maiúscula na fala original) ou uma ou duas palavras curtas sem verbo. */
-function pareceLugar(xn, xo) {
-  if (NAO_LUGAR.test(xn)) return false;
-  if (RUA.test(xn)) return true;
-  const palavras = xn.split(/\s+/).length;
-  if (palavras > 8) return false;
+/**
+ * O destino parece um lugar? Ordem: (a) vazio/vago/"mim" já saíram antes; (b) começa com dígito: não; (c) NAO_LUGAR: não; (d) primeira palavra no infinitivo: não;
+ * (e) frase forte: sim; (f) frase fraca: só se a primeira palavra é lugar comum, é "casa d[aeo] ...", tem nome próprio com maiúscula ou tem 2 a 4 palavras com um lugar comum.
+ */
+function pareceLugar(xn, xo, forte) {
+  const casa = CASA_POSSE.test(xn) || (/^casa\b/.test(xn) && CASA_NOME.test(xo));
+  if (!casa) {
+    if (/^\d/.test(xn)) return false;
+    if (!RUA_INICIO.test(xn) && NAO_LUGAR.test(xn)) return false;
+    const primeira = xn.split(/\s+/)[0];
+    if (INFINITIVO.test(primeira) && !NAO_INFINITIVO.has(primeira) && !/^\p{Lu}/u.test(xo)) return false;
+  }
+  if (forte || casa) return true;
+  const palavras = xn.split(/\s+/);
+  if (LUGARES_COMUNS.has(palavras[0])) return true;
   if (/(?:^|\s)\p{Lu}/u.test(xo)) return true; // nome próprio ("Cuiabá", "Casa da Maria")
-  return palavras <= 3 && (palavras === 1 || !INFINITIVO.test(xn)); // uma palavra só ("lugar", "centro") não é frase com verbo
+  return palavras.length >= 2 && palavras.length <= 4 && palavras.some((p) => LUGARES_COMUNS.has(p));
 }
 
 function detectarRota(n, o) {
-  for (const { re, tempo, data, forte } of ROTA) {
+  const forte = FRASE_FORTE.test(n);
+  for (const { re, tempo } of ROTA) {
     const m = re.exec(n);
     if (!m) continue;
     if (tempo && SEMPRE_NAO_ROTA.test(n)) return null;
@@ -298,7 +377,7 @@ function detectarRota(n, o) {
     if (RE_TRABALHO.test(xn)) return { tipo: 'rota', favorito: 'work' };
     if (tempo && DATA_OU_HORA.test(xn) && !RUA.test(xn)) return null; // "quanto tempo ... sexta/natal/18h" é tempo de calendário
     if (DESTINO_VAGO.test(xn) || !/[\p{L}\p{N}]/u.test(xn) || xn.length < 2 || xn.length > 150) return null;
-    if (forte ? (NAO_LUGAR.test(xn) && !RUA.test(xn)) : !pareceLugar(xn, xo)) return null;
+    if (!pareceLugar(xn, xo, forte)) return null;
     const destino = limparParaUrl(xo);
     return destino ? { tipo: 'rota', destino } : null;
   }

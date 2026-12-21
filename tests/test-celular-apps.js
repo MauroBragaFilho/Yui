@@ -149,7 +149,7 @@ await test('o que NÃO é rota: "quanto tempo até" com data, hora, feriado, eve
     'quanto tempo até amanhã', 'quanto tempo até hoje', 'quanto tempo até sexta', 'quanto tempo até domingo', 'quanto tempo até março', 'quanto tempo até dezembro', 'quanto tempo até o dia 25',
     'quanto tempo até 18h', 'quanto tempo até as 5', 'quanto tempo até às 18:30', 'quanto tempo até meia-noite', 'quanto tempo até 2027', 'quanto tempo até o fim do ano', 'quanto tempo até o fim do mês', 'quanto tempo até o final da semana',
     'quanto tempo até acabar o jogo', 'quanto tempo até terminar a live', 'quanto tempo falta até o jogo', 'quanto tempo falta pra chegar em casa', 'quanto tempo até a loja abrir', 'quanto tempo até a próxima semana',
-    'me leva pra la', 'como chego aqui', 'rota pra algum lugar', 'quanto tempo você leva pra responder?', 'quanto tempo dura o filme', 'como faço pra chegar no nível 10',
+    'me leva pra la', 'como chego aqui', 'rota pra algum lugar', 'quanto tempo você leva pra responder?', 'quanto tempo até cuiaba', 'quanto tempo dura o filme', 'como faço pra chegar no nível 10',
     'me leva em consideração', 'quem sabe como chegar lá', 'navegação por voz', '',
   ];
   for (const f of nao) {
@@ -174,7 +174,7 @@ await test('rota: evento, jogo, tarefa e conversa NÃO viram rota (a IA responde
 
 await test('rota: frases comuns de tempo de viagem e destino sem artigo continuam rota (e o servidor e o app partem das mesmas frases)', () => {
   const sim = [
-    ['quanto tempo até Cuiabá', 'Cuiabá'], ['quanto tempo até Barra do Garças', 'Barra do Garças'], ['quanto tempo daqui até Cuiabá', 'Cuiabá'], ['quanto tempo até cuiaba', 'cuiaba'],
+    ['quanto tempo até Cuiabá', 'Cuiabá'], ['quanto tempo até Barra do Garças', 'Barra do Garças'], ['quanto tempo daqui até Cuiabá', 'Cuiabá'],
     ['quanto tempo demora daqui até o centro', 'centro'], ['quanto tempo leva até o aeroporto', 'aeroporto'], ['quanto tempo leva daqui até o shopping', 'shopping'],
     ['quanto demora até o aeroporto', 'aeroporto'], ['quanto demora pra chegar no aeroporto', 'aeroporto'], ['quanto tempo eu levo daqui pra Cáceres', 'Cáceres'],
     ['quanto tempo até o Hospital Geral', 'Hospital Geral'], ['me leva pra Rua 7 de Setembro', 'Rua 7 de Setembro'], ['como chego em Poconé', 'Poconé'], ['rota pra Praça Alencastro', 'Praça Alencastro'],
@@ -192,6 +192,82 @@ await test('música: "quero ouvir" de opinião, pessoa ou podcast não é músic
   assert.deepEqual(C.detectarPedido('toca pra mim'), { tipo: 'musica_vaga' });
 });
 
+await test('regra da precisão (música): função da Yui, expressão e "quero ouvir"/"coloca" sem sinal de música NÃO disparam', () => {
+  const grupos = {
+    'função da Yui (rádio, playlist, fila, Discord, voz, live)': ['toca a rádio', 'toca radio lofi', 'toca a rádio do discord', 'toca uma radio no discord', 'toca o som no canal de voz', 'toca o som no discord', 'toca a playlist', 'toca minha playlist', 'toca a fila', 'toca o som', 'toca um som'],
+    'expressão ou advérbio': ['toca o barco', 'toca ficha', 'toca aqui', 'toca devagar', 'toca rapido', 'toca amanhã', 'toca hoje à noite', 'toca mais tarde', 'toca as 18h', 'toca sempre', 'toca quando eu chegar', 'toca pra frente', 'toca pra casa', 'toca de leve', 'toca o bonde', 'toca a mão nele', 'toca fogo nisso', 'toca o dedo', 'toca por favor o telefone', 'toca meu celular'],
+    '"quero ouvir" sem sinal de música': ['quero ouvir a rádio', 'quero ouvir o resumo do dia', 'quero ouvir a previsão do tempo', 'quero ouvir uma piada', 'quero ouvir um conselho', 'quero ouvir a live', 'quero ouvir a Yui falar', 'quero ouvir o gta', 'quero escutar uma história', 'quero ouvir mais'],
+    '"coloca ... pra tocar" de coisa que não é música': ['coloca o despertador pra tocar', 'coloca meu celular pra tocar', 'coloca o som pra tocar', 'coloca o vídeo pra tocar', 'coloca o podcast pra tocar', 'coloca a playlist pra tocar', 'bota a rádio pra tocar', 'coloca o filme pra tocar'],
+  };
+  for (const [causa, falas] of Object.entries(grupos)) for (const f of falas) assert.equal(C.detectarPedido(f), null, `${causa}: ${f}`);
+});
+
+await test('regra da precisão (música): título com maiúscula, artista em minúscula e sinal de música continuam tocando', () => {
+  const casos = [
+    ['toca No Woman No Cry', 'No Woman No Cry'], ['toca Na Sua Estante', 'Na Sua Estante'], ['toca Com Ou Sem Voce', 'Com Ou Sem Voce'], ['toca Pelo Amor de Deus', 'Pelo Amor de Deus'],
+    ['toca Outra Vez', 'Outra Vez'], ['toca Pausa', 'Pausa'], ['toca Proximo Passo', 'Proximo Passo'], ['toca legiao urbana', 'legiao urbana'], ['toca minha Playlist do Cazuza', 'minha Playlist do Cazuza'],
+    ['quero ouvir Pais e Filhos', 'Pais e Filhos'], ['quero ouvir uma do Raul Seixas', 'Raul Seixas'], ['quero ouvir um som do Charlie Brown', 'Charlie Brown'], ['quero ouvir a música Exagerado', 'Exagerado'], ['queria ouvir Tempo Perdido', 'Tempo Perdido'],
+    ['coloca Evidências pra tocar', 'Evidências'], ['bota Djavan pra tocar', 'Djavan'], ['coloca uma musica do Djavan', 'Djavan'], ['toca vida loka', 'vida loka'],
+  ];
+  for (const [fala, consulta] of casos) assert.deepEqual(C.detectarPedido(fala), { tipo: 'musica', consulta }, fala);
+});
+
+await test('regra da precisão (rota): jogo, técnico, abstrato e evento NÃO viram rota, nem na frase forte', () => {
+  const grupos = {
+    'tempo de tarefa (verbo no infinitivo)': ['quanto tempo leva pra assar um bolo', 'quanto tempo leva pra zerar elden ring', 'quanto tempo ate emagrecer', 'quanto tempo leva pra aprender ingles', 'quanto tempo demora pra tirar a cnh', 'quanto tempo demora pra instalar o windows', 'quanto tempo leva pra platinar', 'rota pra fugir', 'rota pra farm'],
+    'meta e número ("pra chegar a ...")': ['quanto tempo pra chegar a 100k', 'quanto tempo pra chegar a 1000 inscritos', 'como chego a 1 milhao', 'quanto tempo pra chegar no rank ouro', 'quanto tempo pra chegar no mestre', 'quanto tempo pra chegar no objetivo', 'quanto tempo pra chegar a resposta', 'quanto tempo leva pra chegar no rank'],
+    'jogo': ['como chego em cayo perico', 'como chego em Los Santos', 'como chego em novigrad', 'como chego no ultimo boss', 'como chego no segundo mapa', 'como chego no heist', 'rota ate o boss', 'rota pro cassino', 'rota pro speedrun', 'como eu chego no templo'],
+    'técnico': ['rota pro endpoint', 'rota pra api de usuarios', 'rota pro painel', 'rota pro webhook', 'rota pra tela de login', 'rota pro bot', 'rota pra Yui', 'rota pro health', 'navega pro menu', 'navega pro youtube', 'navega pro github', 'navega pro site da nasa', 'navega pra pasta do projeto', 'navega pro canal', 'navega pra baixo', 'navega pro topo'],
+    'expressão ("me leva ...")': ['me leva a serio', 'me leva a loucura', 'me leva pro mau caminho', 'me leva no embalo', 'me leva pro mundo da lua', 'me leva pro topo', 'me leva pra frente', 'me leva pro discord', 'me leva ate o fim'],
+    'evento da Yui ou da vida': ['quanto tempo ate a semanal', 'quanto tempo ate o vencimento da fatura', 'quanto tempo ate o proximo update', 'quanto tempo ate a promocao da steam', 'quanto tempo ate a aposentadoria', 'quanto tempo ate a cirurgia', 'quanto tempo ate o embarque'],
+    'frase fraca com destino sem cara de lugar': ['como chego em casa de bola', 'como chego no fort zancudo', 'navega pra proxima pagina', 'navega ate o repositorio', 'me leva pra pagina inicial', 'quanto tempo ate cuiaba'],
+    'vago': ['abre o waze pra mim'],
+  };
+  for (const [causa, falas] of Object.entries(grupos)) for (const f of falas) assert.equal(C.detectarPedido(f), null, `${causa}: ${f}`);
+});
+
+await test('regra da precisão (rota): lugares de Cuiabá com maiúscula, lugares comuns, "casa da ..." e "de carro" disparam', () => {
+  const casos = [
+    ['quanto tempo ate Varzea Grande', 'Varzea Grande'], ['quanto tempo ate a Chapada dos Guimarães', 'Chapada dos Guimarães'], ['quanto tempo ate a UFMT', 'UFMT'], ['quanto tempo ate o Coxipó', 'Coxipó'],
+    ['quanto tempo ate o Verdão', 'Verdão'], ['quanto tempo ate o Pronto Socorro', 'Pronto Socorro'], ['me leva no Carrefour', 'Carrefour'], ['como chego no Sesc Arsenal', 'Sesc Arsenal'],
+    ['rota pra Arena Pantanal', 'Arena Pantanal'], ['navega pra Chapada dos Guimaraes', 'Chapada dos Guimaraes'], ['abre o waze pra UFMT', 'UFMT'], ['quanto tempo ate a Av do CPA', 'Av do CPA'],
+    ['quanto tempo ate o centro de cuiaba', 'centro de cuiaba'], ['quanto tempo ate o aeroporto', 'aeroporto'], ['me leva na farmacia', 'farmacia'], ['rota pra faculdade', 'faculdade'], ['como chego no hospital', 'hospital'],
+    ['quanto tempo ate o shopping pantanal', 'shopping pantanal'], ['quanto tempo ate o aeroporto marechal rondon', 'aeroporto marechal rondon'],
+    ['quanto tempo ate a casa da minha mae', 'casa da minha mae'], ['me leva na casa da minha mae', 'casa da minha mae'], ['quanto tempo ate a casa do meu pai', 'casa do meu pai'], ['quanto tempo pra chegar na casa da Maria', 'casa da Maria'],
+    ['quanto tempo de carro ate cuiaba', 'cuiaba'], ['quanto tempo daqui pra varzea grande', 'varzea grande'], ['quanto tempo pra chegar em cuiaba', 'cuiaba'], ['quanto tempo ate cuiaba de carro', 'cuiaba'], ['abre o waze pra cuiaba', 'cuiaba'], ['quanto tempo ate rondonopolis de moto', 'rondonopolis'],
+    ['qnt tempo ate o shopping pantanal', 'shopping pantanal'], ['qto tmp pra chegar na UFMT', 'UFMT'], ['quanto tmp ate o Centro', 'Centro'],
+  ];
+  for (const [fala, destino] of casos) assert.deepEqual(C.detectarPedido(fala), { tipo: 'rota', destino }, fala);
+  assert.notDeepEqual(C.detectarPedido('me leva pra casa da minha mae'), { tipo: 'rota', favorito: 'home' });
+  assert.deepEqual(C.detectarPedido('quanto tempo ate casa'), { tipo: 'rota', favorito: 'home' }); // favorito é só "casa" e "minha casa"
+});
+
+await test('revisão final: "de carro"/"daqui"/"no waze" no meio da frase e "waze pra X" no começo são rota; data no fim sai do destino', () => {
+  const rotas = {
+    'rota de carro pra Várzea Grande': 'Várzea Grande', 'rota daqui pro Shopping Pantanal': 'Shopping Pantanal', 'rota daqui ate a UFMT': 'UFMT',
+    'me leva de carro pro aeroporto': 'aeroporto', 'me leva daqui pro Shopping Pantanal': 'Shopping Pantanal', 'como chego de carro no Shopping Pantanal': 'Shopping Pantanal',
+    'no waze, me leva pro centro': 'centro', 'quanto tempo até o shopping amanhã': 'shopping', 'quanto tempo até o mercado dia 10': 'mercado',
+    'vc sabe quanto tempo ate o aeroporto': 'aeroporto', 'me diz quanto tempo leva pra chegar no centro': 'centro',
+  };
+  for (const [f, destino] of Object.entries(rotas)) assert.deepEqual(C.detectarPedido(f), { tipo: 'rota', destino }, f);
+  for (const f of ['waze pra casa', 'no waze me leva pra casa', 'rota no waze pra casa']) assert.deepEqual(C.detectarPedido(f), { tipo: 'rota', favorito: 'home' }, f);
+  assert.deepEqual(C.detectarPedido('navega de carro pro trabalho'), { tipo: 'rota', favorito: 'work' });
+  for (const f of ['abre o waze pra mim ver', 'abre o waze pra mim ver o transito', 'quanto tempo até amanhã', 'o waze ta ruim hoje', 'waze']) assert.equal(C.detectarPedido(f), null, f);
+  const praIr = { 'quanto tempo demora para ir até a casa da minha mãe': 'casa da minha mãe', 'quanto tempo leva pra ir ao mercado': 'mercado', 'quanto tempo leva pra ir pro Shopping Pantanal': 'Shopping Pantanal',
+    'quanto tempo leva pra ir de carro até Várzea Grande': 'Várzea Grande', 'quanto tempo leva pro centro': 'centro', 'quanto tempo daqui pro Shopping Pantanal': 'Shopping Pantanal' };
+  for (const [f, destino] of Object.entries(praIr)) assert.deepEqual(C.detectarPedido(f), { tipo: 'rota', destino }, f);
+  assert.deepEqual(C.detectarPedido('quanto tempo leva pra ir pra casa'), { tipo: 'rota', favorito: 'home' });
+  for (const f of ['quanto tempo leva pra ir ao banheiro', 'quanto tempo leva pra ir ate o fim do jogo', 'quanto tempo leva pro jogo acabar', 'quanto tempo leva pra assar um bolo']) assert.equal(C.detectarPedido(f), null, f);
+});
+
+await test('revisão final: "toca" + jogo ou termo técnico em minúscula, pronome sozinho e "pra caramba" não são música; bandas com artigo continuam', () => {
+  for (const f of ['toca o heist', 'toca o servidor', 'toca o gta', 'toca o bonde do gta', 'toca o deploy', 'toca o build', 'toca o app', 'toca o site', 'toca o terror no servidor', 'toca isso', 'toca pra caramba', 'toca o mapa', 'toca o jogo']) {
+    assert.equal(C.detectarPedido(f), null, f);
+  }
+  const musicas = { 'toca o rappa': 'o rappa', 'toca os paralamas do sucesso': 'os paralamas do sucesso', 'toca Jogo de Amor': 'Jogo de Amor', 'toca Legião Urbana': 'Legião Urbana' };
+  for (const [f, consulta] of Object.entries(musicas)) assert.deepEqual(C.detectarPedido(f), { tipo: 'musica', consulta }, f);
+});
+
 await test('o catálogo do painel tem as chaves do celular, nascendo desligadas', () => {
   const app = CATALOGO.find((i) => i.chave === 'YUI_CELULAR_APPS'); const cota = CATALOGO.find((i) => i.chave === 'YUI_CELULAR_ROTAS_POR_HORA');
   assert.ok(app && cota, 'as duas chaves estão no catálogo');
@@ -200,7 +276,7 @@ await test('o catálogo do painel tem as chaves do celular, nascendo desligadas'
 });
 
 await test('só no COMEÇO da fala: a mesma frase no meio ou no fim de outra não é pedido', () => {
-  for (const f of ['eu queria saber: toca Evidências', 'depois me leva pra casa', 'você sabe quanto tempo até o shopping?', 'acho que você toca Evidências', 'fala pro Bruno: me leva pra casa']) assert.equal(C.detectarPedido(f), null, f);
+  for (const f of ['eu queria saber: toca Evidências', 'depois me leva pra casa', 'você sabe se o shopping abre amanhã?', 'acho que você toca Evidências', 'fala pro Bruno: me leva pra casa']) assert.equal(C.detectarPedido(f), null, f);
 });
 
 console.log('Posição (X-Yui-Local) e URLs');
@@ -403,7 +479,7 @@ await test('rota: o atraso só entra no texto quando é de 2 min ou mais; minuto
 
 await test('rota: o nome do lugar vem de fora (TomTom) e é limpo; sem nome usa o endereço e depois o que foi pedido', async () => {
   const sujo = servico({ tt: tomtomFalsa({ achar: { status: 200, json: { results: [{ poi: { name: `**Lugar** [x](http://evil.com)\n# "Bom" \`a\` ${'z'.repeat(300)}` }, position: { lat: -15.5, lon: -56.1 } }] } } }) });
-  const r = await sujo.s.rotear({ texto: 'quanto tempo até o lugar', posicao: POS, env: ENV });
+  const r = await sujo.s.rotear({ texto: 'quanto tempo até o Lugar', posicao: POS, env: ENV });
   const nome = r.text.slice('Até '.length, r.text.indexOf(': uns'));
   assert.ok([...nome].length <= 120, `${[...nome].length}`); assert.ok(!/[*[\]`#\n"]/.test(nome), nome);
   const semPoi = servico({ tt: tomtomFalsa({ achar: { status: 200, json: { results: [{ address: { freeformAddress: 'Rua das Flores, 10, Cuiabá' }, position: { lat: -15.5, lon: -56.1 } }] } } }) });
@@ -529,7 +605,7 @@ await test('a TomTom em teste: URL base só troca em NODE_ENV=test e só para 12
 await test('a TomTom de verdade nunca é chamada pelos testes e os arquivos novos não logam, não importam Discord nem leem o .env', () => {
   for (const arq of ['src/core/celular/apps.js', 'src/core/celular/tomtom.js']) {
     const fonte = fs.readFileSync(path.join(aqui, '..', arq), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-    assert.ok(!/logger|console\.|process\.stdout|discord/i.test(fonte), `${arq}: sem log nem Discord`);
+    assert.ok(!/logger|console\.|process\.stdout|from\s+['"][^'"]*discord|require\(['"][^'"]*discord/i.test(fonte), `${arq}: sem log nem import do Discord`);
     assert.ok(!/readFile|dotenv|['"]\.env/.test(fonte), `${arq}: não lê arquivo de configuração`);
   }
   assert.ok(!/TOMTOM_API_KEY/.test(fs.readFileSync(path.join(aqui, '..', 'src/core/celular/apps.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '')), 'só o tomtom.js lê a chave');
