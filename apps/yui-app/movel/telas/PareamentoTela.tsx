@@ -1,11 +1,12 @@
 // Tela de pareamento (M0): nome do aparelho, "Conectar", o código e a instrução da DM; espera a aprovação.
-import React, { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
 import { formatarCodigo, formatarContagem, instrucaoDeResposta, segundosRestantes } from '../api/gerado/estados.ts';
 import type { YuiEstadoConexao } from '../api/tiposCompartilhados.ts';
 import { FRASE_SEM_TAILSCALE, type BaseDaYui } from '../enderecoLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
+import { avisoDoPrazo, instrucaoFalada, rotuloDoPrazo } from '../pareamentoLogic.ts';
 import { roteador } from '../servicos.ts';
 import { Botao, Cartao, Orbe } from '../ui.tsx';
 import { CampoChave } from './CampoChave.tsx';
@@ -16,15 +17,23 @@ export function PareamentoTela({
   const [nome, setNome] = useState('Meu celular');
   const [enviando, setEnviando] = useState(false);
   const [restam, setRestam] = useState(0);
+  const restamAntes = useRef(0);
 
   const pareando = estado.estado === 'pareando';
   const expiraEm = estado.estado === 'pareando' ? estado.expiraEm : '';
   useEffect(() => {
-    if (!pareando) return undefined;
+    if (!pareando) { restamAntes.current = 0; return undefined; }
     setRestam(segundosRestantes(expiraEm));
     const t = setInterval(() => setRestam(segundosRestantes(expiraEm)), 1000);
     return () => clearInterval(t);
   }, [pareando, expiraEm]);
+
+  useEffect(() => {
+    if (!pareando) return;
+    const aviso = avisoDoPrazo(restamAntes.current, restam);
+    if (aviso) AccessibilityInfo.announceForAccessibility(aviso);
+    restamAntes.current = restam;
+  }, [pareando, restam]);
 
   const conectar = async () => {
     setEnviando(true);
@@ -47,8 +56,8 @@ export function PareamentoTela({
             <Orbe estado="idle" tamanho={40} />
             <Text style={[type.label, { color: colors.muted }]}>Seu código</Text>
             <Text style={estilos.codigo} accessibilityLabel={`Código ${estado.codigo.replace(/\D/g, '').split('').join(' ')}`} selectable>{formatarCodigo(estado.codigo)}</Text>
-            <Text style={[type.body, { color: colors.text, textAlign: 'center' }]}>{instrucaoDeResposta(estado.codigo)}</Text>
-            <Text style={[type.hint, { color: colors.muted }]} accessibilityLiveRegion="polite">
+            <Text style={[type.body, { color: colors.text, textAlign: 'center' }]} accessibilityLabel={instrucaoFalada(instrucaoDeResposta(estado.codigo))}>{instrucaoDeResposta(estado.codigo)}</Text>
+            <Text style={[type.hint, { color: colors.muted }]} accessibilityLabel={rotuloDoPrazo(restam)}>
               Esperando a aprovação · vence em {formatarContagem(restam)}
             </Text>
             <Botao rotulo="Cancelar" variante="secundario" onPress={onCancelar} style={{ alignSelf: 'stretch' }} />

@@ -35,7 +35,13 @@ export interface VisaoDaCentral {
   precisaDeVoce: PendenciaVisivel[];
   proximosLembretes: YuiLembrete[];
   guarda: { decisoesHoje: number; negadasHoje: number };
+  /** 'falhou' quando a leitura das aprovações não deu certo: a lista vazia então não quer dizer "nada pendente". */
+  pedidos: 'lidos' | 'falhou';
+  /** Quantos pedidos o resumo diz que existem (autorizações do Desktop + planos), para avisar mesmo sem a lista. */
+  pedidosNoResumo: number;
 }
+
+const contagem = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
 const linha = (v: unknown, max: number): string => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -68,7 +74,20 @@ export function montarCentral(resumo: YuiResumo, aprovacoes: YuiAprovacoes | nul
     precisaDeVoce: pendencias,
     proximosLembretes: resumo.proximosLembretes ?? [],
     guarda: { decisoesHoje: resumo.guarda?.decisoesHoje ?? 0, negadasHoje: resumo.guarda?.negadasHoje ?? 0 },
+    pedidos: aprovacoes === null ? 'falhou' : 'lidos',
+    pedidosNoResumo: contagem(resumo.pendencias?.autorizacoesDesktop) + contagem(resumo.pendencias?.planos),
   };
+}
+
+/** O que o cartão "Precisa de você" mostra: a lista, "nada pendente" (só se a leitura deu certo) ou o aviso de que não deu para ver. */
+export function linhaDosPedidos(v: VisaoDaCentral): { tipo: 'lista' | 'vazio' | 'falhou'; texto: string } {
+  if (v.precisaDeVoce.length > 0) return { tipo: 'lista', texto: '' };
+  if (v.pedidos === 'falhou') {
+    const n = v.pedidosNoResumo;
+    const extra = n > 0 ? ` A Yui tem ${n} ${n === 1 ? 'pedido esperando' : 'pedidos esperando'}.` : '';
+    return { tipo: 'falhou', texto: `Não consegui ver os pedidos agora.${extra}` };
+  }
+  return { tipo: 'vazio', texto: 'Nada esperando você agora.' };
 }
 
 /** Tira a aprovação recusada da lista já carregada. */

@@ -14,6 +14,8 @@ import { textoDoErro } from '../erroLogic.ts';
 import { lerPosicao } from '../localizacao.ts';
 import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, lerOpcao } from '../preferencias.ts';
 import { conexao, conversasDe, aleatorioSeguro } from '../servicos.ts';
+import { TextoMarkdown } from '../TextoMarkdown.tsx';
+import { tirarMarcas } from '../markdownLogic.ts';
 import { Botao, BotaoIcone, Cabecalho, Carregando, confirmar, Falha, Pensando, TOQUE, Vazio } from '../ui.tsx';
 
 export function ChatTela({ ativa = true }: { ativa?: boolean }) {
@@ -24,7 +26,7 @@ export function ChatTela({ ativa = true }: { ativa?: boolean }) {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setAberta(null); return true; });
     return () => sub.remove();
   }, [ativa, aberta]);
-  return aberta ? <Conversa inicial={aberta} onVoltar={() => setAberta(null)} /> : <Lista onAbrir={setAberta} />;
+  return aberta ? <Conversa inicial={aberta} ativa={ativa} onVoltar={() => setAberta(null)} /> : <Lista onAbrir={setAberta} />;
 }
 
 // ───────────────────────── lista ─────────────────────────
@@ -75,6 +77,7 @@ function Lista({ onAbrir }: { onAbrir: (c: EstadoDoChat) => void }) {
         <FlatList
           data={itens}
           keyExtractor={(i) => i.id}
+          keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={atualizando} onRefresh={atualizar} tintColor={colors.accentText} />}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, flexGrow: 1 }}
           ListEmptyComponent={<Vazio texto="Nenhuma conversa ainda. Toque em + para começar." />}
@@ -105,12 +108,15 @@ function Lista({ onAbrir }: { onAbrir: (c: EstadoDoChat) => void }) {
 
 // ───────────────────────── conversa aberta ─────────────────────────
 
-function Conversa({ inicial, onVoltar }: { inicial: EstadoDoChat; onVoltar: () => void }) {
+function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: boolean; onVoltar: () => void }) {
   const [chat, setChat] = useState<EstadoDoChat>(inicial);
   const [texto, setTexto] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const lista = useRef<FlatList<BolhaDoChat>>(null);
   const montada = useRef(true);
+  // null até ler: a dica "Toque para abrir" só aparece depois de saber a opção. Relê ao voltar para a aba (a opção muda na Conta).
+  const [abreSozinha, setAbreSozinha] = useState<boolean | null>(null);
+  useEffect(() => { if (ativa) void lerOpcao(CHAVE_ABRIR_SOZINHA).then(setAbreSozinha); }, [ativa]);
   useEffect(() => () => { montada.current = false; }, []);
 
   const rolarAoFim = () => setTimeout(() => lista.current?.scrollToEnd({ animated: true }), 50);
@@ -165,7 +171,7 @@ function Conversa({ inicial, onVoltar }: { inicial: EstadoDoChat; onVoltar: () =
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={chat.resumo ? <AvisoResumo resumo={chat.resumo} /> : null}
         ListEmptyComponent={<Vazio texto="Diga alguma coisa para a Yui." />}
-        renderItem={({ item }) => <Bolha b={item} onTentar={() => tentarDeNovo(item)} onAbrir={(a) => void abrirAcao(a, setErro)} />}
+        renderItem={({ item }) => <Bolha b={item} abreSozinha={abreSozinha} onTentar={() => tentarDeNovo(item)} onAbrir={(a) => void abrirAcao(a, setErro)} />}
         ListFooterComponent={chat.pensando ? <Pensando /> : null}
       />
       {erro ? <Text style={[type.hint, { color: colors.danger, paddingHorizontal: spacing.lg }]} accessibilityRole="alert">{erro}</Text> : null}
@@ -211,18 +217,19 @@ async function abrirAcao(acao: AcaoDaYui, avisar: (texto: string) => void): Prom
   }
 }
 
-function Bolha({ b, onTentar, onAbrir }: { b: BolhaDoChat; onTentar: () => void; onAbrir: (a: AcaoDaYui) => void }) {
+function Bolha({ b, abreSozinha, onTentar, onAbrir }: { b: BolhaDoChat; abreSozinha: boolean | null; onTentar: () => void; onAbrir: (a: AcaoDaYui) => void }) {
   const minha = b.role === 'user';
   return (
     <View style={{ alignItems: minha ? 'flex-end' : 'flex-start', gap: spacing.xs }}>
       <View
         style={[estilos.bolha, minha ? estilos.bolhaMinha : estilos.bolhaYui, b.situacao === 'falhou' && { borderColor: colors.danger, borderWidth: 1 }]}
         accessible
-        accessibilityLabel={`${minha ? 'Você' : 'Yui'}: ${b.texto}`}
+        accessibilityLabel={minha ? `Você: ${b.texto}` : `Yui: ${tirarMarcas(b.texto)}`}
       >
-        <Text style={[type.body, { color: minha ? colors.btnFg : colors.text }]} selectable>{b.texto}</Text>
+        {minha ? <Text style={[type.body, { color: colors.btnFg }]} selectable>{b.texto}</Text> : <TextoMarkdown texto={b.texto} cor={colors.text} />}
       </View>
-      {b.acao ? <Botao rotulo={b.acao.rotulo} variante="secundario" onPress={() => onAbrir(b.acao as AcaoDaYui)} /> : null}
+      {b.acao ? <Botao rotulo={b.acao.rotulo} variante="primario" onPress={() => onAbrir(b.acao as AcaoDaYui)} /> : null}
+      {b.acao && abreSozinha === false ? <Text style={[type.caption, { color: colors.muted }]}>Toque para abrir</Text> : null}
       {b.situacao === 'enviando' ? <Text style={[type.caption, { color: colors.muted }]}>Enviando…</Text> : null}
       {b.situacao === 'falhou' ? <Botao rotulo="Enviar de novo" variante="secundario" onPress={onTentar} /> : null}
     </View>

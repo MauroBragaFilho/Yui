@@ -41,7 +41,7 @@ export const colors = {
   // Nomes antigos, mantidos como alias.
   primary: v('accent', '#8a3fe6'),
   primaryDim: v('accent-light', 'rgba(138,63,230,0.24)'),
-  userBubble: v('btn-bg', '#ffffff'),
+  userBubble: v('btn-bg', '#8a3fe6'),
   yuiBubble: v('card-2', '#1e1e22'),
 } as const;
 

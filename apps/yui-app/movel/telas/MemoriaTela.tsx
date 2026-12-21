@@ -51,6 +51,7 @@ export function MemoriaTela() {
       {lista ? (
         <FlatList
           data={itens}
+          keyboardShouldPersistTaps="handled"
           keyExtractor={(i) => i.id}
           refreshControl={<RefreshControl refreshing={atualizando} onRefresh={atualizar} tintColor={colors.accentText} />}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, flexGrow: 1 }}

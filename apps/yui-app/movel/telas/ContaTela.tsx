@@ -1,6 +1,6 @@
 // Conta: nome do aparelho, servidor e "Desconectar".
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { colors, spacing, type } from '../../src/theme.ts';
 import type { YuiEstadoConexao } from '../api/tiposCompartilhados.ts';
 import { textoDaConfirmacao } from '../centralLogic.ts';
@@ -8,7 +8,7 @@ import { textoDoErro } from '../erroLogic.ts';
 import { ROTULO_DO_CAMINHO, type CaminhoDaYui } from '../caminhoLogic.ts';
 import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, gravarOpcao, lerOpcao } from '../preferencias.ts';
 import { conexao, roteador } from '../servicos.ts';
-import { Botao, Cabecalho, Cartao, confirmar } from '../ui.tsx';
+import { Botao, Cabecalho, Cartao, confirmar, TOQUE } from '../ui.tsx';
 import { CampoChave } from './CampoChave.tsx';
 
 export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { estado: 'conectado' }> }) {
@@ -28,7 +28,7 @@ export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { esta
   return (
     <View style={estilos.tela}>
       <Cabecalho titulo="Conta" />
-      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
         <Cartao style={{ gap: spacing.md }}>
           <Linha rotulo="Aparelho" valor={estado.aparelho} />
           <Linha rotulo="Servidor" valor={estado.servidor.replace(/^https:\/\//, '')} />
@@ -54,17 +54,25 @@ function Opcao({ chave, rotulo, dica }: { chave: string; rotulo: string; dica: s
   const mudar = (v: boolean) => { setLigada(v); void gravarOpcao(chave, v); };
   return (
     <View style={{ gap: spacing.xs }}>
-      <View style={estilos.opcaoLinha}>
+      <Pressable
+        onPress={() => mudar(!ligada)}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: ligada }}
+        accessibilityLabel={rotulo}
+        accessibilityHint={dica}
+        style={({ pressed }) => [estilos.opcaoLinha, pressed && { opacity: 0.7 }]}
+      >
         <Text style={[type.body, { color: colors.text, flex: 1 }]}>{rotulo}</Text>
         <Switch
           value={ligada}
           onValueChange={mudar}
-          accessibilityLabel={rotulo}
-          trackColor={{ false: colors.disabledBg, true: colors.accent }}
-          thumbColor={colors.text}
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          trackColor={{ false: colors.borderStrong, true: colors.accent }}
+          thumbColor={ligada ? colors.text : colors.muted}
         />
-      </View>
-      <Text style={[type.hint, { color: colors.muted }]}>{dica}</Text>
+      </Pressable>
+      <Text style={[type.hint, { color: colors.muted }]} importantForAccessibility="no">{dica}</Text>
     </View>
   );
 }
@@ -80,5 +88,5 @@ function Linha({ rotulo, valor }: { rotulo: string; valor: string }) {
 
 const estilos = StyleSheet.create({
   tela: { flex: 1, backgroundColor: colors.bg },
-  opcaoLinha: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44 },
+  opcaoLinha: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: TOQUE },
 });
