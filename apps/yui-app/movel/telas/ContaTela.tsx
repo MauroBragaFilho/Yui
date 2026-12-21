@@ -1,11 +1,12 @@
 // Conta: nome do aparelho, servidor e "Desconectar".
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { colors, spacing, type } from '../../src/theme.ts';
 import type { YuiEstadoConexao } from '../api/tiposCompartilhados.ts';
 import { textoDaConfirmacao } from '../centralLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
 import { ROTULO_DO_CAMINHO, type CaminhoDaYui } from '../caminhoLogic.ts';
+import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, gravarOpcao, lerOpcao } from '../preferencias.ts';
 import { conexao, roteador } from '../servicos.ts';
 import { Botao, Cabecalho, Cartao, confirmar } from '../ui.tsx';
 import { CampoChave } from './CampoChave.tsx';
@@ -33,11 +34,37 @@ export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { esta
           <Linha rotulo="Servidor" valor={estado.servidor.replace(/^https:\/\//, '')} />
           {roteador.temPublico ? <Linha rotulo="Caminho em uso" valor={caminho ? ROTULO_DO_CAMINHO[caminho] : 'Ainda não definido'} /> : null}
         </Cartao>
+        <Cartao style={{ gap: spacing.md }}>
+          <Opcao chave={CHAVE_ABRIR_SOZINHA} rotulo="Abrir o YouTube Music e o Waze sozinha" dica="Quando você pede uma música ou uma rota, a Yui abre o app. Desligada, ela só mostra o botão." />
+          <Opcao chave={CHAVE_USAR_LOCALIZACAO} rotulo="Usar a minha localização para o tempo de rota" dica="A posição é pedida só quando você pergunta o tempo até um lugar, e não fica guardada. A permissão de verdade é a do Android." />
+        </Cartao>
         {roteador.temPublico ? <Cartao><CampoChave /></Cartao> : null}
         {erro ? <Text style={[type.body, { color: colors.danger }]} accessibilityRole="alert">{erro}</Text> : null}
         <Botao rotulo="Desconectar" variante="perigo" onPress={desconectar} ocupado={saindo} />
         <Text style={[type.hint, { color: colors.muted }]}>Desconectar revoga este aparelho na Yui. Para voltar, você pareia de novo pelo Discord.</Text>
       </ScrollView>
+    </View>
+  );
+}
+
+/** Uma opção ligar/desligar guardada no aparelho (padrão ligada). */
+function Opcao({ chave, rotulo, dica }: { chave: string; rotulo: string; dica: string }) {
+  const [ligada, setLigada] = useState(true);
+  useEffect(() => { void lerOpcao(chave).then(setLigada); }, [chave]);
+  const mudar = (v: boolean) => { setLigada(v); void gravarOpcao(chave, v); };
+  return (
+    <View style={{ gap: spacing.xs }}>
+      <View style={estilos.opcaoLinha}>
+        <Text style={[type.body, { color: colors.text, flex: 1 }]}>{rotulo}</Text>
+        <Switch
+          value={ligada}
+          onValueChange={mudar}
+          accessibilityLabel={rotulo}
+          trackColor={{ false: colors.disabledBg, true: colors.accent }}
+          thumbColor={colors.text}
+        />
+      </View>
+      <Text style={[type.hint, { color: colors.muted }]}>{dica}</Text>
     </View>
   );
 }
@@ -51,4 +78,7 @@ function Linha({ rotulo, valor }: { rotulo: string; valor: string }) {
   );
 }
 
-const estilos = StyleSheet.create({ tela: { flex: 1, backgroundColor: colors.bg } });
+const estilos = StyleSheet.create({
+  tela: { flex: 1, backgroundColor: colors.bg },
+  opcaoLinha: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44 },
+});

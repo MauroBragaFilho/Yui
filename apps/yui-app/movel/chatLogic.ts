@@ -3,6 +3,7 @@
 import type { ConversaAberta, ConversaResumo, OrigemDaConversa } from './api/conversasCliente.ts';
 import { RE_ID_CONVERSA } from './api/conversasCliente.ts';
 import { bytesParaHex } from './conexaoLogic.ts';
+import type { AcaoDaYui } from './acoesLogic.ts';
 
 /** Limite da fala no servidor (o servidor recusa acima disso). */
 export const MAX_FALA = 4000;
@@ -86,6 +87,8 @@ export interface BolhaDoChat {
   em: string;
   /** A fala ainda não chegou ao servidor (enviando ou falhou). */
   situacao: 'ok' | 'enviando' | 'falhou';
+  /** Ação pedida pela Yui nesta resposta (botão para abrir de novo). Não vem do histórico: ao reabrir a conversa some. */
+  acao?: AcaoDaYui | null;
 }
 
 export interface EstadoDoChat {
@@ -129,10 +132,10 @@ export function aoEnviar(e: EstadoDoChat, texto: string, agora: number = Date.no
   return { ...e, titulo: e.bolhas.length === 0 && e.titulo === 'Nova conversa' ? tituloDa(texto) : e.titulo, bolhas: [...e.bolhas, bolha], pensando: true };
 }
 
-/** A Yui respondeu: a fala vira "ok" e a resposta entra. */
-export function aoResponder(e: EstadoDoChat, resposta: string, agora: number = Date.now()): EstadoDoChat {
+/** A Yui respondeu: a fala vira "ok" e a resposta entra (com a ação, se o servidor pediu uma). */
+export function aoResponder(e: EstadoDoChat, resposta: string, agora: number = Date.now(), acao: AcaoDaYui | null = null): EstadoDoChat {
   const bolhas = e.bolhas.map((b) => (b.situacao === 'enviando' ? { ...b, situacao: 'ok' as const } : b));
-  bolhas.push({ chave: `${e.id}:r${agora}:${bolhas.length}`, role: 'assistant', texto: resposta, em: new Date(agora).toISOString(), situacao: 'ok' });
+  bolhas.push({ chave: `${e.id}:r${agora}:${bolhas.length}`, role: 'assistant', texto: resposta, em: new Date(agora).toISOString(), situacao: 'ok', ...(acao ? { acao } : {}) });
   return { ...e, bolhas, pensando: false };
 }
 

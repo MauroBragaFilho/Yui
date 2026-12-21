@@ -178,3 +178,13 @@ test('orbe: cores do roxo da Yui, "pensando" mais rápido que parado e sem pulso
   assert.equal(parado.opacidadeMinima, 1);
   assert.equal(animacaoDoOrbe('reasoning', false).escalaMaxima, ANIMACAO_DO_ORBE.reasoning.escalaMaxima);
 });
+
+test('aoResponder: a ação entra só na bolha da resposta; sem ação o campo nem existe', () => {
+  const acao = { tipo: 'abrir', app: 'youtube-music', url: 'https://music.youtube.com/watch?v=abcdefghijk', rotulo: 'Tocar no YouTube Music' };
+  const e = aoEnviar(chatVazio('aaaaaaaaaaaa'), 'toca uma música', AGORA);
+  const com = aoResponder(e, 'Tocando.', AGORA + 1000, acao);
+  assert.deepEqual(com.bolhas[1].acao, acao);
+  assert.equal('acao' in com.bolhas[0], false);
+  const sem = aoResponder(e, 'Oi.', AGORA + 1000);
+  assert.equal('acao' in sem.bolhas[1], false);
+});
