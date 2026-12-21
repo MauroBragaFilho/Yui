@@ -79,6 +79,8 @@ export const SUITES = [
   'test:desktoplocal',
   // Modos de Trabalho (Frente 3, servidor): validador de presets, declarar, ordens de 2 min entregues uma vez, DM (0, 1 e 2 PCs), confirmação, auditoria sem caminho.
   'test:modostrabalho',
+  // Ações para o celular (S8): "toca X" e "quanto tempo até X" por código, URLs de lista fechada, TomTom falsa, cota, cache, rota do chat só no Android.
+  'test:celularapps',
   // Acesso fora do Tailscale pelo Funnel (porta pública, desligada por padrão): chave do app por hash, freio por IP, só /v1/desktop/, via publico, chave pela DM do dono.
   'test:acessopublico',
   // Condições da Liz (30/11) para o acesso público: janela do pareamento, avisos ao dono, sobrecarga, IP sem falsificação, matriz de isolamento, chave que não reaparece e revogação dos aparelhos pareados pelo público.
