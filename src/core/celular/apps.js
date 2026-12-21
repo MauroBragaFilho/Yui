@@ -38,7 +38,8 @@ const MAX_FALA = 300; // fala maior que isso não é um comando curto
 // Texto: normalização, limpeza e posição
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const CONTROLES = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const CONTROLES = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e]/g;
+const INVISIVEIS = /[\u00ad\u061c\u180e\u200b-\u200f\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu; // somem ("Le\u200bgião" vira "Legião")
 const MARKDOWN = /[*_~`|>#[\]\\]/g;
 
 /** Texto sem par substituto solto (o encodeURIComponent lançaria). */
@@ -49,13 +50,13 @@ const normalizar = (s) => [...s].map((c) => { const b = [...c.normalize('NFD')][
 
 /** Texto que a Yui FALA (sem markdown nem controle, aspas simples), cortado em `max` caracteres. Serve para título e nome de lugar (dados externos). */
 export function limparParaFala(valor, max) {
-  const t = bemFormado(String(valor ?? '')).replace(CONTROLES, ' ').replace(MARKDOWN, '').replace(/"/g, "'").replace(/\s+/g, ' ').trim();
+  const t = bemFormado(String(valor ?? '')).replace(INVISIVEIS, '').replace(CONTROLES, ' ').replace(MARKDOWN, '').replace(/"/g, "'").replace(/\s+/g, ' ').trim();
   return [...t].slice(0, max).join('').trim();
 }
 
 /** Texto que vai para dentro de uma URL (antes de codificar): sem controle, uma linha só, até `max` caracteres. */
 function limparParaUrl(valor, max = MAX_TEXTO_URL) {
-  const t = bemFormado(String(valor ?? '')).replace(CONTROLES, ' ').replace(/\s+/g, ' ').trim();
+  const t = bemFormado(String(valor ?? '')).replace(INVISIVEIS, '').replace(CONTROLES, ' ').replace(/\s+/g, ' ').trim();
   return [...t].slice(0, max).join('').trim();
 }
 
@@ -157,12 +158,12 @@ const INICIO_MUSICA = [
   { re: /^(?:ai|ae)\s+/, minusculo: true }, // "toca aí Legião"; "Ai Se Eu Te Pego" (maiúscula) é título
   /^(?:agora|la)\s+(?=(?:uma?|alguma?|a|essa|aquela|musica|cancao|faixa|do|da|no)\s)/, // "toca agora uma do Cazuza"; "Agora Eu Sei" é título
   /^no\s+(?:youtube\s+music|yt\s+music|ytmusic)\s+/,
-  /^(?:uma|um|alguma|algum)\s+(?:(?:musica|cancao|faixa|coisa|som)\s+)?(?:do|da|de|dos|das)\s+/,
+  /^(?:uma|um|alguma|algum|aquela|aquele)\s+(?:(?:musica|cancao|faixa|coisa|som)\s+)?(?:do|da|de|dos|das)\s+/,
   /^(?:a|uma|essa|aquela)\s+(?:musica|cancao|faixa)\s+(?:(?:do|da|de|dos|das)\s+)?/,
   /^(?:musica|cancao|faixa)\s+(?:(?:do|da|de)\s+)?/,
   /^["'“”]+/,
 ];
-const VAGO = /^(?:alguma\s+coisa|algo|alguma\s+musica|uma\s+musica|uma\s+cancao|um\s+som|qualquer\s+coisa|qualquer\s+musica|qualquer\s+uma|uma\s+qualquer|alguma|algum|uma|um|musica|musicas|a\s+musica|ai|ae|agora|uma\s+musica\s+(?:qualquer|ai)|(?:a|o)\s+que\s+voce\s+quiser|uma\s+(?:boa|legal)|alguma\s+boa|som)$/;
+const VAGO = /^(?:alguma\s+coisa|algo|alguma\s+musica|uma\s+musica|uma\s+cancao|um\s+som|qualquer\s+coisa|qualquer\s+musica|qualquer\s+uma|uma\s+qualquer|alguma|algum|uma|um|musica|musicas|a\s+musica|ai|ae|agora|uma\s+musica\s+(?:qualquer|ai)|(?:a|o)\s+que\s+voce\s+quiser|uma\s+(?:boa|legal)|alguma\s+boa|som|a\s+banda|uma\s+banda|a|o)$/;
 // "toca muito bem (esse cara)", "toca bem demais", "toca muito": a frase toda é elogio de quem toca, não pedido. Só em minúscula: "Muito Estranho" é título,
 // e "muito estranho do Dalto" ou "bem que se quis" seguem como música (depois da palavra vem outra coisa).
 const ELOGIO_DE_QUEM_TOCA = /^(?:muito|bem|mal|demais)(?:\s+(?:muito|bem|mal|demais|mesmo|pra\s+caramba|pra\s+cacete))*(?:\s+(?:esse|essa|ele|ela|o|a)\b.*)?$/;
@@ -200,12 +201,20 @@ const NAO_E_MUSICA_SEMPRE = /\b(?:yui|discord)\b/;
 // expressões e advérbios no começo de "toca X" ("toca o barco", "toca ficha", "toca aqui", "toca devagar", "toca amanhã", "toca pra frente", "toca a mão nele")
 const EXPRESSAO_DE_TOCAR = [
   /^(?:aqui|ali|la|ca|ficha|fogo|devagar|devagarinho|rapido|depressa|baixinho|alto|depois|amanha|hoje|ontem|sempre|nunca|cedo|tarde|mais\s+(?:tarde|cedo)|todo\s+dia|todos\s+os\s+dias|de\s+(?:graca|verdade|boa|manha|tarde|noite|leve|lado|frente|costas|cima|baixo)|por\s+(?:cima|baixo|dentro|fora)|pra\s+(?:la|ca|frente|tras|cima|baixo|casa|dentro|fora|tras)|pro\s+(?:lado|goleiro|alto)|pra\s+(?:caramba|cacete|caralho))\b/,
-  /^(?:(?:quando|se|enquanto)\b|as\s+\d|\d)/,
+  /^(?:(?:quando|se|enquanto)\b|as\s+\d|\d|por\s+(?:\d+|uns|umas|alguns|algumas|mais|menos|meia|uma|um)\b)/,
   /^(?:o|a|os|as|esse|essa|esses|essas)\s+(?:barco|terror|bonde|vida|obra|negocio|servico|trampo|mao|bola|boiada|pau|dedo|perna|nariz|rosto|projeto|foda-se|pe|braco|cabeca|ferro|porta)(?:\s+(?:nele|nela|nisso|pra\s+frente|pro\s+lado|pra\s+tras))?$/,
   /^(?:por\s+favor\s+)?(?:(?:o|a)\s+)?(?:(?:meu|minha)\s+)?(?:celular|telefone)\b/,
 ];
 // "quero ouvir X" / "coloca X pra tocar" EXIGEM sinal de música: nome próprio (maiúscula), "música/canção/faixa/álbum/banda/cantor(a)", "som do/da", "uma do/da ..."
-const SINAL_DE_MUSICA = /\b(?:musica|cancao|faixa|album|banda|cantora?|som\s+d[oa])\b|^(?:uma|alguma|um|algum)\s+d[oa]s?\b/;
+const SINAL_DE_MUSICA = /\b(?:musica|musicas|cancao|faixa|album|banda|cantora?|cantor|som\s+d[oa]|hino|samba|pagode|sertanejo|forro|funk|rock|pop|rap|trap|mpb|jazz|blues|reggae|axe|gospel|louvor|lofi|lo-fi|eletronica|classica|instrumental|bossa\s+nova|piseiro|arrocha|brega|country|kpop|k-pop|metal|punk|hip\s+hop|techno|trance|soul|modao|moda\s+de\s+viola)\b|^(?:uma|alguma|um|algum|aquela|aquele)\s+d[oa]s?\b/;
+// Artigo, demonstrativo ou possessivo em minúscula logo depois de "toca"/"quero ouvir" ("toca o assalto", "toca o meu áudio", "toca a real", "quero ouvir a Liz"):
+// sem sinal de música, é conversa. O artigo com maiúscula faz parte do título ("toca O Rappa", "toca Os Paralamas do Sucesso").
+const DETERMINANTE = /^(?:o|a|os|as|um|uma|uns|umas|esse|essa|esses|essas|este|esta|estes|estas|aquele|aquela|aqueles|aquelas|meu|minha|meus|minhas|seu|sua|seus|suas|nosso|nossa|teu|tua)\s+\S/;
+// edição de vídeo e volume: "coloca a música mais baixa", "a música de fundo", "a música da vinheta no Premiere", "toca a intro"
+const NAO_E_MUSICA_EDICAO = /\b(?:premiere|vinheta|intro|trilha|volume|fundo|timeline|edicao|mudo)\b|^(?:(?:a|essa|uma)\s+)?musica\s+(?:mais|menos|alta|baixa|alto|baixo|baixinho)\b/;
+// "toque" como substantivo ("toque de recolher", "toque do celular", "toque duas vezes") e pronome solto ("toca nele", "toca tudo")
+const TOQUE_SUBSTANTIVO = /^(?:d[eoa]s?|\d|duas|dois|tres|uma\s+vez)\b/;
+const PRONOME_SOLTO = /^(?:nele|nela|neles|nelas|nisso|nisto|naquilo|tudo|ele|ela|eles|elas)\b/;
 
 /** Corta a fala (normalizada `n`, original `o`, mesmo comprimento) entre os índices; devolve o par. */
 function recorteDoTexto(n, o, ini, fim) { return { n: n.slice(ini, fim), o: o.slice(ini, fim) }; }
@@ -219,6 +228,9 @@ function detectarMusica(n, o) {
     if (NAO_E_MUSICA_SEMPRE.test(xcruN)) return null;
     if (casaMin(NAO_E_MUSICA_FUNCAO, xcruN, xcruO)) return null;
     if (casaMin(NAO_E_MUSICA_TEC, xcruN, xcruO)) return null;
+    if (casaMin(NAO_E_MUSICA_EDICAO, xcruN, xcruO)) return null;
+    if (re === MUSICA[0] && /^toque\b/.test(n) && casaMin(TOQUE_SUBSTANTIVO, xcruN, xcruO)) return null;
+    if (re === MUSICA[0] && casaMin(PRONOME_SOLTO, xcruN, xcruO)) return null;
     if (re !== MUSICA[0] && re !== MUSICA[3] && !(SINAL_DE_MUSICA.test(xcruN) || /(?:^|\s)\p{Lu}/u.test(xcruO))) return null; // "quero ouvir"/"coloca ... pra tocar" sem sinal de música
     let ini = i0; let fim = i1;
     // tira do fim e do começo até estabilizar
@@ -247,6 +259,7 @@ function detectarMusica(n, o) {
     const { n: xn, o: xo } = recorteDoTexto(n, o, ini, fim);
     const limpo = xn.trim();
     if (!limpo || VAGO.test(limpo)) return { tipo: 'musica_vaga' };
+    if (re !== MUSICA[3] && DETERMINANTE.test(limpo) && /^\p{Ll}/u.test(xo.trim()) && !SINAL_DE_MUSICA.test(xcruN)) return null; // "toca o assalto", "quero ouvir a Liz"
     if (NAO_E_MUSICA.some((r) => casaMin(r, xn, xo))) return null; // título com maiúscula ("No Woman No Cry", "Pausa") passa
     if (re === MUSICA[0] && EXPRESSAO_DE_TOCAR.some((r) => casaMin(r, xn, xo))) return null;
     if (ELOGIO_DE_QUEM_TOCA.test(limpo) && /^\p{Ll}/u.test(xo.trim())) return null;
@@ -287,7 +300,7 @@ const ROTA = [
 // a FRASE inteira é forte se diz que é viagem: "pra/para/até chegar", "de carro", "daqui", "dirigindo", "de moto", "de uber" ou "waze"
 const FRASE_FORTE = /\b(?:(?:pra|para|ate)\s+chegar|de\s+carro|daqui|dirigindo|de\s+moto|de\s+uber|waze)\b/;
 const FIM_DESTINO = [
-  /\s+(?:de\s+carro|daqui|agora|no\s+waze|pelo\s+waze|no\s+maps|hoje|amanha|por\s+favor|pfv|pra\s+mim|com\s+(?:o\s+)?transito|de\s+uber|de\s+moto|ai|ae|de\s+novo|outra\s+vez|mais\s+uma\s+vez)$/,
+  /\s+(?:de\s+carro|daqui|agora|no\s+waze|pelo\s+waze|(?:no|pelo)\s+(?:google\s+)?maps|hoje|amanha|por\s+favor|pfv|pra\s+mim|com\s+(?:o\s+)?transito|de\s+uber|de\s+moto|ai|ae|de\s+novo|outra\s+vez|mais\s+uma\s+vez)$/,
   /\s+(?:dia\s+\d{1,2}(?:\/\d{1,2})?|as\s+\d{1,2}(?:\s*h|:\d{2})?|(?:de|pela|a)\s+(?:manha|tarde|noite))$/, // a viagem é calculada para agora; a data no fim não entra no destino
   /[\s.,!?;:"'“”…]+$/,
 ];
@@ -323,7 +336,7 @@ const NAO_LUGAR = new RegExp('\\b(?:' + [
   'semanal', 'vencimento',
   // aparelho, sistema e pronome ("waze pra iphone", "waze pra todos", "abre o waze no Android")
   'iphone', 'ios', 'android', 'android auto', 'carplay', 'windows', 'mac', 'macbook', 'linux', 'ubuntu', 'pc', 'notebook', 'tablet', 'ipad', 'celular', 'telefone', 'smartphone', 'aparelho', 'smart tv', 'tv', 'alexa',
-  'teste',
+  'teste', 'waze', 'maps', 'google maps',
   // mais termos técnicos e de app ("quanto tempo daqui pro build", "navega pro Perfil", "me leva pro Notion")
   'deploy', 'build', 'staging', 'docker', 'kubernetes', 'react', 'commit', 'issue', 'tutorial', 'perfil', 'settings', 'configuracoes', 'lobby', 'chat', 'notion', 'gmail', 'whatsapp', 'telegram', 'reddit', 'twitch', 'steam', 'uber', 'banheiro', 'futuro', 'passado',
 ].join('|') + ')\\b');
@@ -382,7 +395,7 @@ function detectarRota(n, o) {
     for (let volta = 0; volta < 8; volta += 1) {
       let mudou = false;
       for (const f of FIM_DESTINO) { const r = f.exec(n.slice(ini, fim)); if (r) { fim = ini + r.index; mudou = true; } }
-      const art = /^(?:o|a|os|as|um|uma)\s+(?=\S)/.exec(n.slice(ini, fim));
+      const art = /^(?:(?:o|a|os|as|um|uma)\s+)+(?=\S)/.exec(n.slice(ini, fim));
       if (art) { ini += art[0].length; mudou = true; }
       if (!mudou) break;
     }
@@ -393,6 +406,7 @@ function detectarRota(n, o) {
     if (RE_TRABALHO.test(xn)) return { tipo: 'rota', favorito: 'work' };
     if (tempo && DATA_OU_HORA.test(xn) && !RUA.test(xn)) return null; // "quanto tempo ... sexta/natal/18h" é tempo de calendário
     if (tempo && temVerboDeEvento(xn, xo)) return null; // "quanto tempo leva pro Claude responder" é espera, não viagem
+    if (/^(?:de\s+carro|daqui|agora|hoje|amanha|de\s+novo|por\s+favor|pfv|ai|ae|dia\s+\d.*|as\s+\d.*|(?:de|pela|a)\s+(?:manha|tarde|noite))$/.test(xn)) return null; // "rota de carro pra hoje"
     if (DESTINO_VAGO.test(xn) || !/[\p{L}\p{N}]/u.test(xn) || xn.length < 2 || xn.length > 150) return null;
     if (!pareceLugar(xn, xo, forte)) return null;
     const destino = limparParaUrl(xo);
@@ -406,7 +420,8 @@ function detectarRota(n, o) {
  *  -> null | { tipo: 'musica', consulta } | { tipo: 'musica_vaga' } | { tipo: 'rota', destino } | { tipo: 'rota', favorito: 'home' | 'work' }
  */
 export function detectarPedido(texto) {
-  const nfc = String(texto ?? '').normalize('NFC').replace(CONTROLES, ' ').replace(/\s+/g, ' ').trim();
+  if (typeof texto !== 'string') return null; // o texto do chat é sempre string; objeto com toString que lança não derruba a rota
+  const nfc = texto.normalize('NFC').replace(INVISIVEIS, '').replace(CONTROLES, ' ').replace(/\s+/g, ' ').trim();
   if (!nfc || nfc.length > MAX_FALA) return null;
   let n = normalizar(nfc);
   if (n.length !== nfc.length) return null; // nunca recortar com índices que não batem

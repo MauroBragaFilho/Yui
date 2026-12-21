@@ -205,7 +205,7 @@ await test('regra da precisão (música): função da Yui, expressão e "quero o
 await test('regra da precisão (música): título com maiúscula, artista em minúscula e sinal de música continuam tocando', () => {
   const casos = [
     ['toca No Woman No Cry', 'No Woman No Cry'], ['toca Na Sua Estante', 'Na Sua Estante'], ['toca Com Ou Sem Voce', 'Com Ou Sem Voce'], ['toca Pelo Amor de Deus', 'Pelo Amor de Deus'],
-    ['toca Outra Vez', 'Outra Vez'], ['toca Pausa', 'Pausa'], ['toca Proximo Passo', 'Proximo Passo'], ['toca legiao urbana', 'legiao urbana'], ['toca minha Playlist do Cazuza', 'minha Playlist do Cazuza'],
+    ['toca Outra Vez', 'Outra Vez'], ['toca Pausa', 'Pausa'], ['toca Proximo Passo', 'Proximo Passo'], ['toca legiao urbana', 'legiao urbana'],
     ['quero ouvir Pais e Filhos', 'Pais e Filhos'], ['quero ouvir uma do Raul Seixas', 'Raul Seixas'], ['quero ouvir um som do Charlie Brown', 'Charlie Brown'], ['quero ouvir a música Exagerado', 'Exagerado'], ['queria ouvir Tempo Perdido', 'Tempo Perdido'],
     ['coloca Evidências pra tocar', 'Evidências'], ['bota Djavan pra tocar', 'Djavan'], ['coloca uma musica do Djavan', 'Djavan'], ['toca vida loka', 'vida loka'],
   ];
@@ -260,11 +260,11 @@ await test('revisão final: "de carro"/"daqui"/"no waze" no meio da frase e "waz
   for (const f of ['quanto tempo leva pra ir ao banheiro', 'quanto tempo leva pra ir ate o fim do jogo', 'quanto tempo leva pro jogo acabar', 'quanto tempo leva pra assar um bolo']) assert.equal(C.detectarPedido(f), null, f);
 });
 
-await test('revisão final: "toca" + jogo ou termo técnico em minúscula, pronome sozinho e "pra caramba" não são música; bandas com artigo continuam', () => {
+await test('revisão final: "toca" + jogo ou termo técnico em minúscula, pronome sozinho e "pra caramba" não são música; bandas com artigo em maiúscula continuam', () => {
   for (const f of ['toca o heist', 'toca o servidor', 'toca o gta', 'toca o bonde do gta', 'toca o deploy', 'toca o build', 'toca o app', 'toca o site', 'toca o terror no servidor', 'toca isso', 'toca pra caramba', 'toca o mapa', 'toca o jogo']) {
     assert.equal(C.detectarPedido(f), null, f);
   }
-  const musicas = { 'toca o rappa': 'o rappa', 'toca os paralamas do sucesso': 'os paralamas do sucesso', 'toca Jogo de Amor': 'Jogo de Amor', 'toca Legião Urbana': 'Legião Urbana' };
+  const musicas = { 'toca O Rappa': 'O Rappa', 'toca Os Paralamas do Sucesso': 'Os Paralamas do Sucesso', 'toca Jogo de Amor': 'Jogo de Amor', 'toca Legião Urbana': 'Legião Urbana' };
   for (const [f, consulta] of Object.entries(musicas)) assert.deepEqual(C.detectarPedido(f), { tipo: 'musica', consulta }, f);
 });
 
@@ -276,6 +276,29 @@ await test('revisão final 2: espera com verbo ("pro Claude responder"), aparelh
   const lugares = { 'quanto tempo até o restaurante popular': 'restaurante popular', 'quanto tempo até o Hospital Militar': 'Hospital Militar', 'quanto tempo leva pro shopping center': 'shopping center',
     'quanto tempo até a Rua do Trabalhador': 'Rua do Trabalhador', 'quanto tempo até a avenida Governador': 'avenida Governador', 'quanto tempo leva pra ir à academia de novo': 'academia', 'waze pro centro': 'centro' };
   for (const [f, destino] of Object.entries(lugares)) assert.deepEqual(C.detectarPedido(f), { tipo: 'rota', destino }, f);
+});
+
+await test('revisão final 3 (música): artigo ou possessivo em minúscula sem sinal de música é conversa; edição de vídeo, "toque de", pronome solto e "por 10 minutos" também', () => {
+  for (const f of ['toca o assalto', 'toca a corrida', 'toca o meu áudio', 'toca o áudio que mandei', 'toca a real', 'toca o bagulho', 'toca o código', 'toca o commit', 'toca o GTA', 'toca o Claude', 'toca o Notion',
+    'quero ouvir a Liz', 'quero ouvir a Asuna', 'quero ouvir o Kelvy falando', 'quero ouvir o MP3', 'coloca o GTA pra tocar', 'toca a reunião', 'toca minha Playlist do Cazuza', 'toca o rappa',
+    'coloca a música mais baixa', 'coloca a música de fundo', 'coloca a música da vinheta no Premiere', 'toca a trilha', 'toca a intro', 'toque de recolher', 'toque do celular', 'toque duas vezes',
+    'toca nele', 'toca tudo', 'toca por 10 minutos', 'toca por 2 horas']) {
+    assert.equal(C.detectarPedido(f), null, f);
+  }
+  for (const f of ['toca a banda', 'toca a', 'toca o']) assert.deepEqual(C.detectarPedido(f), { tipo: 'musica_vaga' }, f);
+  const musicas = { 'toca O Rappa': 'O Rappa', 'toca Um Dia de Domingo': 'Um Dia de Domingo', 'toca A Banda Mais Bonita da Cidade': 'A Banda Mais Bonita da Cidade', 'toca Do Seu Lado': 'Do Seu Lado',
+    'toca Ela': 'Ela', 'toca Por Uma Cabeça': 'Por Uma Cabeça', 'toca uma do Cazuza': 'Cazuza', 'toca aquela do Legião Urbana': 'Legião Urbana', 'toca a música Evidências': 'Evidências',
+    'toca um samba': 'um samba', 'quero ouvir rock': 'rock', 'toca o hino do Flamengo': 'o hino do Flamengo', 'quero ouvir Legião Urbana': 'Legião Urbana' };
+  for (const [f, consulta] of Object.entries(musicas)) assert.deepEqual(C.detectarPedido(f), { tipo: 'musica', consulta }, f);
+});
+
+await test('revisão final 3 (código): entrada que não é texto dá null sem lançar; caractere invisível some sem partir a palavra; destino só de tempo e artigos repetidos', () => {
+  for (const v of [{ toString() { throw new Error('x'); } }, Object.create(null), 5, null, undefined, ['toca X']]) assert.equal(C.detectarPedido(v), null);
+  for (const f of ['toca Le\u200bgião Urbana', 'toca Legi\u2060ão Urbana', 'toca Legi\u00adão Urbana']) assert.deepEqual(C.detectarPedido(f), { tipo: 'musica', consulta: 'Legião Urbana' }, f);
+  for (const f of ['rota de carro pra hoje', 'rota de carro pra amanhã', 'navega pro de carro', 'rota de carro pra dia 5']) assert.equal(C.detectarPedido(f), null, f);
+  assert.deepEqual(C.detectarPedido('rota pra a a a a a a a a a a Rua x'), { tipo: 'rota', destino: 'Rua x' });
+  for (const f of ['como chego no Waze', 'abre o waze no waze pelo waze']) assert.equal(C.detectarPedido(f), null, f);
+  assert.deepEqual(C.detectarPedido('quanto tempo até o centro pelo maps'), { tipo: 'rota', destino: 'centro' });
 });
 
 await test('o catálogo do painel tem as chaves do celular, nascendo desligadas', () => {
