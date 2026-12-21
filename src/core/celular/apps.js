@@ -287,7 +287,7 @@ const ROTA = [
 // a FRASE inteira é forte se diz que é viagem: "pra/para/até chegar", "de carro", "daqui", "dirigindo", "de moto", "de uber" ou "waze"
 const FRASE_FORTE = /\b(?:(?:pra|para|ate)\s+chegar|de\s+carro|daqui|dirigindo|de\s+moto|de\s+uber|waze)\b/;
 const FIM_DESTINO = [
-  /\s+(?:de\s+carro|daqui|agora|no\s+waze|pelo\s+waze|no\s+maps|hoje|amanha|por\s+favor|pfv|pra\s+mim|com\s+(?:o\s+)?transito|de\s+uber|de\s+moto|ai|ae)$/,
+  /\s+(?:de\s+carro|daqui|agora|no\s+waze|pelo\s+waze|no\s+maps|hoje|amanha|por\s+favor|pfv|pra\s+mim|com\s+(?:o\s+)?transito|de\s+uber|de\s+moto|ai|ae|de\s+novo|outra\s+vez|mais\s+uma\s+vez)$/,
   /\s+(?:dia\s+\d{1,2}(?:\/\d{1,2})?|as\s+\d{1,2}(?:\s*h|:\d{2})?|(?:de|pela|a)\s+(?:manha|tarde|noite))$/, // a viagem é calculada para agora; a data no fim não entra no destino
   /[\s.,!?;:"'“”…]+$/,
 ];
@@ -321,8 +321,15 @@ const NAO_LUGAR = new RegExp('\\b(?:' + [
   'sucesso', 'fuga', 'topo', 'fim', 'frente', 'baixo', 'cima', 'ceu', 'conclusao', 'resposta', 'objetivo', 'meta', 'serio', 'loucura', 'embalo', 'brincadeira', 'mundo da lua', 'lado negro', 'mau caminho', 'inscritos', 'seguidores', 'milhao',
   // evento da Yui ou da vida
   'semanal', 'vencimento',
+  // aparelho, sistema e pronome ("waze pra iphone", "waze pra todos", "abre o waze no Android")
+  'iphone', 'ios', 'android', 'android auto', 'carplay', 'windows', 'mac', 'macbook', 'linux', 'ubuntu', 'pc', 'notebook', 'tablet', 'ipad', 'celular', 'telefone', 'smartphone', 'aparelho', 'smart tv', 'tv', 'alexa',
+  'teste',
+  // mais termos técnicos e de app ("quanto tempo daqui pro build", "navega pro Perfil", "me leva pro Notion")
+  'deploy', 'build', 'staging', 'docker', 'kubernetes', 'react', 'commit', 'issue', 'tutorial', 'perfil', 'settings', 'configuracoes', 'lobby', 'chat', 'notion', 'gmail', 'whatsapp', 'telegram', 'reddit', 'twitch', 'steam', 'uber', 'banheiro', 'futuro', 'passado',
 ].join('|') + ')\\b');
 const RUA_INICIO = /^(?:rua|av|avenida|praca|travessa|alameda|rodovia|estrada|largo)\b/;
+// destino que COMEÇA com pronome ou pergunta ("waze pra todos", "waze pra que serve", "waze pra quem tem iphone"); no meio de um nome ("Bar Que Tal") vale
+const PRONOME_INICIO = /^(?:todos|todas|todo\s+mundo|gente|a\s+gente|quem|que|qual|quando|como)\b/;
 // lugares comuns: valem como primeira palavra (ou como uma das palavras de um destino de 2 a 4 palavras) numa frase fraca
 const LUGARES_COMUNS = new Set([
   'rua', 'av', 'avenida', 'praca', 'travessa', 'alameda', 'rodovia', 'estrada', 'largo', 'shopping', 'hospital', 'aeroporto', 'rodoviaria', 'terminal', 'escola', 'loja', 'mercado', 'supermercado', 'posto', 'igreja',
@@ -335,6 +342,15 @@ const CASA_NOME = /^\S+\s+d[aeo]s?\s+\p{Lu}/u; // testada na fala original
 // verbo no infinitivo ("zerar o jogo", "ser rico", "entender isso"): é ação, não lugar. Substantivos de lugar que parecem infinitivo ficam de fora.
 const INFINITIVO = /^(?:ser|ter|vir|ver|dar|por|ir|\w{2,}(?:ar|er|ir|or))$/;
 const NAO_INFINITIVO = new Set(['lugar', 'bar', 'mar', 'lar', 'setor', 'interior', 'exterior', 'corredor', 'polar', 'solar', 'altar', 'pomar']);
+// Na pergunta de tempo, um verbo depois da primeira palavra mostra que é evento ("pro Windows atualizar", "pro PR ser aprovado", "pro Gemini responder").
+// Só -ar/-er/-ir em minúscula (os nomes em -or, como "Governador" e "Trabalhador", ficam de fora) e sem os adjetivos e palavras de lugar comuns.
+const VERBO_DE_EVENTO = /^(?:ser|ter|vir|ver|dar|ir|\w{2,}(?:ar|er|ir))$/;
+const NAO_VERBO = new Set(['lugar', 'bar', 'mar', 'lar', 'altar', 'pomar', 'polar', 'solar', 'lunar', 'popular', 'militar', 'escolar', 'familiar', 'celular', 'nuclear', 'regular', 'particular', 'titular', 'auxiliar', 'similar', 'estelar', 'center', 'super', 'poker', 'burger', 'master', 'mister', 'power', 'tower', 'water', 'corner', 'river', 'beer', 'bier', 'elixir', 'nadir']);
+function temVerboDeEvento(xn, xo) {
+  const pn = xn.split(/\s+/); const po = xo.trim().split(/\s+/);
+  if (pn.length !== po.length) return false;
+  return pn.some((p, i) => i > 0 && VERBO_DE_EVENTO.test(p) && !NAO_VERBO.has(p) && !/^\p{Lu}/u.test(po[i]));
+}
 
 /**
  * O destino parece um lugar? Ordem: (a) vazio/vago/"mim" já saíram antes; (b) começa com dígito: não; (c) NAO_LUGAR: não; (d) primeira palavra no infinitivo: não;
@@ -343,7 +359,7 @@ const NAO_INFINITIVO = new Set(['lugar', 'bar', 'mar', 'lar', 'setor', 'interior
 function pareceLugar(xn, xo, forte) {
   const casa = CASA_POSSE.test(xn) || (/^casa\b/.test(xn) && CASA_NOME.test(xo));
   if (!casa) {
-    if (/^\d/.test(xn)) return false;
+    if (/^\d/.test(xn) || PRONOME_INICIO.test(xn)) return false;
     if (!RUA_INICIO.test(xn) && NAO_LUGAR.test(xn)) return false;
     const primeira = xn.split(/\s+/)[0];
     if (INFINITIVO.test(primeira) && !NAO_INFINITIVO.has(primeira) && !/^\p{Lu}/u.test(xo)) return false;
@@ -376,6 +392,7 @@ function detectarRota(n, o) {
     if (RE_CASA.test(xn)) return { tipo: 'rota', favorito: 'home' };
     if (RE_TRABALHO.test(xn)) return { tipo: 'rota', favorito: 'work' };
     if (tempo && DATA_OU_HORA.test(xn) && !RUA.test(xn)) return null; // "quanto tempo ... sexta/natal/18h" é tempo de calendário
+    if (tempo && temVerboDeEvento(xn, xo)) return null; // "quanto tempo leva pro Claude responder" é espera, não viagem
     if (DESTINO_VAGO.test(xn) || !/[\p{L}\p{N}]/u.test(xn) || xn.length < 2 || xn.length > 150) return null;
     if (!pareceLugar(xn, xo, forte)) return null;
     const destino = limparParaUrl(xo);

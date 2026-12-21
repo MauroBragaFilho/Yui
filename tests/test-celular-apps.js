@@ -268,6 +268,16 @@ await test('revisão final: "toca" + jogo ou termo técnico em minúscula, prono
   for (const [f, consulta] of Object.entries(musicas)) assert.deepEqual(C.detectarPedido(f), { tipo: 'musica', consulta }, f);
 });
 
+await test('revisão final 2: espera com verbo ("pro Claude responder"), aparelho ("waze pra iphone") e termo técnico não são rota; lugar com -ar/-er e "de novo" no fim continuam', () => {
+  for (const f of ['quanto tempo leva pro Windows atualizar', 'quanto tempo leva pro CI passar', 'quanto tempo leva pro PR ser aprovado', 'quanto tempo demora pro Claude responder', 'quanto tempo leva pro Neon ligar',
+    'waze pra iphone', 'waze pra Android', 'waze pra todos', 'waze pra que serve', 'abre o waze no Android', 'quanto tempo daqui pro build', 'navega pro Perfil', 'me leva pro Notion']) {
+    assert.equal(C.detectarPedido(f), null, f);
+  }
+  const lugares = { 'quanto tempo até o restaurante popular': 'restaurante popular', 'quanto tempo até o Hospital Militar': 'Hospital Militar', 'quanto tempo leva pro shopping center': 'shopping center',
+    'quanto tempo até a Rua do Trabalhador': 'Rua do Trabalhador', 'quanto tempo até a avenida Governador': 'avenida Governador', 'quanto tempo leva pra ir à academia de novo': 'academia', 'waze pro centro': 'centro' };
+  for (const [f, destino] of Object.entries(lugares)) assert.deepEqual(C.detectarPedido(f), { tipo: 'rota', destino }, f);
+});
+
 await test('o catálogo do painel tem as chaves do celular, nascendo desligadas', () => {
   const app = CATALOGO.find((i) => i.chave === 'YUI_CELULAR_APPS'); const cota = CATALOGO.find((i) => i.chave === 'YUI_CELULAR_ROTAS_POR_HORA');
   assert.ok(app && cota, 'as duas chaves estão no catálogo');
