@@ -242,9 +242,48 @@ await test('proposta sensível: mexer em segurança marca sensivel e o aviso da 
     assert.equal(L.ehCaminhoSensivelDeProposta(c), true, c);
   }
   for (const c of ['src/app.js', 'README.md', 'src/core/desktop/rotas.js', 'docs/security-notas.md']) assert.equal(L.ehCaminhoSensivelDeProposta(c), false, c);
+  // a trava de dono e os filtros de privacidade da IA (21/12/2026), com a caixa e a barra que o git devolve
+  for (const c of ['src/database/ownerLock.js', 'src/database/owners.js', 'src/core/permissions.js', 'src/core/politicaAudiencia.js', 'src/core/ai/llmSafety.js', 'src/handlers/llmSafety.js',
+    'src/core/ai/manager.js', 'src/core/ai/localPrivada.js', 'src/core/ai/rotaPerfil.js', 'src/core/ai/verificacaoRotaPrivada.js', 'src/core/ai/decisaoOmniRoute.js', 'src/core/ai/perfis.js',
+    'src/core/aiSettings.js', 'src/gateway/router.js', 'src/gateway/providers.js', 'src/core/ai/researchAgent.js', 'src/core/ai/searchManager.js', 'src/search/providers.js',
+    'src/core/inteligencia/triagem.js', 'src/core/inteligencia/interpretador.js', 'src/core/liveAmigos/groq.js', 'src/core/audio/transcreverAudio.js', 'src/core/context/contextStore.js',
+    'src/services/tts/policy.js', 'src/services/tts/engine.js', 'src\\gateway\\router.js', 'x/ownerLock.mjs']) {
+    assert.equal(L.ehCaminhoSensivelDeProposta(c), true, c);
+  }
+  // quem só repassa a decisão fica de fora (o aviso perde valor se marcar tudo)
+  for (const c of ['src/core/desktop/agente.js', 'src/cerebro/conversa.js', 'src/gateway/server.js', 'src/core/ai/promptConversa.js', 'src/handlers/llmHandler.js', 'src/core/ai/research.js',
+    'tests/test-owner-lock.js', 'src/services/tts/voices.js', 'src/core/permissions.json', 'src/database/owners.json', 'src/core/aiSettings.js.bak']) {
+    assert.equal(L.ehCaminhoSensivelDeProposta(c), false, c);
+  }
   assert.equal(r.hash, lab.propostas.obter(r.id).hash);
   const doProjeto = lab.propostas.obter(r.id);
   assert.equal(doProjeto.sensivel, true);
+});
+
+await test('quem guarda a proposta confere os arquivos de novo: o worker com a lista antiga não apaga a marca, e a marca do worker nunca é tirada', async () => {
+  const loja = L.criarPropostas({ env: { ...ENV, DATABASE_DIR: fs.mkdtempSync(path.join(tmp, 'registro-')) } });
+  const campos = { titulo: 'Ajuste', problema: 'p', motivo: 'm' };
+  const base = { commit: 'a'.repeat(40), manifesto: 'b'.repeat(64) };
+  const dms = [];
+  const registrar = (arquivos, sensivel) => L.registrarProposta({
+    loja, projeto: 'yui', campos, voltarABase: async () => ({ restaurada: true }), avisar: async (t) => { dms.push(t); return true; },
+    preparo: { diff: 'diff --git a/x b/x\n', arquivos, base, origem: '', sensivel },
+  });
+  // o worker roda uma cópia própria do código e pode estar com a lista antiga: disse false, mas um dos arquivos está na lista atual
+  const r1 = await registrar(['M src/app.js', 'M src/core/security/guarda.js'], false);
+  assert.equal(r1.sensivel, true);
+  assert.equal(loja.obter(r1.id).sensivel, true);
+  assert.equal(r1.hash, loja.obter(r1.id).hash);
+  assert.match(dms[0], /Mexe em segurança: precisa de revisão específica/);
+  // a marca do worker fica mesmo sem arquivo da lista (aqui ela só pode ser acrescentada)
+  const r2 = await registrar(['M src/app.js'], true);
+  assert.equal(r2.sensivel, true);
+  assert.equal(loja.obter(r2.id).sensivel, true);
+  // nada sensível dos dois lados: sem marca e sem o aviso
+  const r3 = await registrar(['M src/app.js', 'A docs/nota.md'], false);
+  assert.equal(r3.sensivel, false);
+  assert.equal(loja.obter(r3.id).sensivel, false);
+  assert.doesNotMatch(dms[2], /segurança/);
 });
 
 console.log(String.fromCharCode(10) + 'git travado (condição final da Liz)');

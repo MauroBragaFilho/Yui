@@ -272,14 +272,41 @@ export const CAMINHOS_SENSIVEIS = Object.freeze([
   'src/core/api/acessopublico',
   'src/core/laboratorio/',
   'scripts/laboratorio/',
+  // a trava de dono dos bancos (um processo dono por banco; a memória pessoal só abre no cérebro)
+  'src/database/ownerlock.js',
+  'src/database/owners.js',
+  'src/core/permissions.js',
+  // os filtros de privacidade da IA (pedido do Braga e parecer da Asuna, 21/12/2026): para onde um dado privado pode ir
+  'src/core/politicaaudiencia.js', // quem é tratado como conversa privada (memória e contexto pessoais)
+  'src/core/ai/manager.js', // onde a chamada vira "privada" e a falha fechada não segue para a nuvem
+  'src/core/ai/localprivada.js', // a rota privada com IA local e o fallback (padrão: fechar)
+  'src/core/ai/rotaperfil.js', // a rota privada remota: leitor estrito, bloqueio e perfil privado sem outra rota
+  'src/core/ai/verificacaorotaprivada.js', // o dono só pede nova verificação, nunca desbloqueia direto
+  'src/core/ai/decisaoomniroute.js', // o leitor estrito do provedor que de fato atendeu
+  'src/core/ai/perfis.js', // retenção zero (ZDR) e os provedores que não podem declarar
+  'src/core/aisettings.js', // a marca de anônimo dos provedores próprios
+  'src/gateway/router.js', // a trava final: conversa sensível sem provedor anônimo nem sem privacidade
+  'src/gateway/providers.js', // as marcas anonymous e semPrivado que o roteador lê
+  'src/core/ai/researchagent.js', // a pesquisa do agente em conversa privada (padrão: desligada)
+  'src/core/ai/searchmanager.js', // a busca automática não sai com conversa sensível
+  'src/search/providers.js', // a última trava antes da busca ir para a rede
+  'src/core/inteligencia/triagem.js', // a categoria (genérica, pessoal, incerta) que o interpretador respeita
+  'src/core/inteligencia/interpretador.js', // texto pessoal ou incerto só vai a provedor com ZDR e não anônimo
+  'src/core/liveamigos/groq.js', // a live dos amigos só pela Groq com ZDR atestado
+  'src/core/audio/transcreveraudio.js', // o áudio pessoal só vai ao endereço fixo da transcrição
+  'src/core/context/contextstore.js', // o contexto pessoal só é lido em conversa sensível
+  'src/services/tts/policy.js', // a voz na nuvem negada para texto sensível
+  'src/services/tts/engine.js', // sem a marca, o texto conta como sensível (falha fechada da voz)
 ]);
-/** Nomes de arquivo (em qualquer pasta) que também marcam a proposta como sensível. */
-export const NOMES_SENSIVEIS_DE_PROPOSTA = Object.freeze(['routeguard', 'permissionmatrix', 'policyengine']);
+/** Nomes de arquivo (em qualquer pasta) que também marcam a proposta como sensível (`llmsafety` cobre o filtro e o reexporte em src/handlers). */
+export const NOMES_SENSIVEIS_DE_PROPOSTA = Object.freeze(['routeguard', 'permissionmatrix', 'policyengine', 'ownerlock', 'llmsafety']);
 export const AVISO_DE_SEGURANCA = 'mexe em segurança: precisa de revisão específica';
 /** O caminho do projeto é de segurança? */
 export function ehCaminhoSensivelDeProposta(rel) {
   const c = String(rel ?? '').replace(/\\/g, '/').replace(/^\.?\/+/, '').toLowerCase();
-  if (CAMINHOS_SENSIVEIS.some((p) => c.startsWith(p) || c.includes(`/${p}`))) return true;
+  // entrada que é ARQUIVO (termina em .js) casa só com o arquivo inteiro (permissions.js não pega permissions.json); pasta e prefixo ("acessopublico") seguem por prefixo
+  const casa = (p) => (/\.[a-z0-9]+$/.test(p) ? c === p || c.endsWith(`/${p}`) : c.startsWith(p) || c.includes(`/${p}`));
+  if (CAMINHOS_SENSIVEIS.some(casa)) return true;
   const nome = c.split('/').pop().replace(/\.[a-z0-9]+$/, '');
   return NOMES_SENSIVEIS_DE_PROPOSTA.some((n) => nome === n || nome.startsWith(n));
 }
@@ -427,7 +454,10 @@ export function conferirLimiteDePropostas(loja) {
  */
 export async function registrarProposta({ loja, projeto, campos, preparo, voltarABase, avisar = null }) {
   const c = validarCamposDaProposta(campos);
-  const { diff, arquivos, base, origem, sensivel } = preparo;
+  const { diff, arquivos, base, origem } = preparo;
+  // quem GUARDA a proposta confere de novo os arquivos com a lista ATUAL: o worker roda uma cópia própria do código (C:\YuiLab\worker\app, trocada só pelo
+  // ativar-worker.ps1) e pode estar com a lista antiga. A marca do worker nunca é tirada; aqui ela só pode ser acrescentada.
+  const sensivel = preparo.sensivel === true || (Array.isArray(arquivos) && arquivos.some((a) => ehCaminhoSensivelDeProposta(caminhoDoArquivoDaProposta(a))));
   const p = loja.criar({ projeto, titulo: c.titulo, problema: c.problema, motivo: c.motivo, riscos: c.riscos, comoTestar: c.comoTestar, diff, arquivos, base, origem, sensivel });
   let restaurada = false;
   try { restaurada = (await voltarABase())?.restaurada === true; } catch { restaurada = false; }
