@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
-import { AVISO_APROVAR_SO_PELA_DM, montarCentral, semPendencia, textoDaConfirmacao, type PendenciaVisivel, type VisaoDaCentral } from '../centralLogic.ts';
+import { AVISO_APROVAR_SO_PELA_DM, linhaDosPedidos, montarCentral, semPendencia, textoDaConfirmacao, type PendenciaVisivel, type VisaoDaCentral } from '../centralLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
 import { conexao } from '../servicos.ts';
 import { Botao, Cabecalho, Cartao, Carregando, confirmar, Falha } from '../ui.tsx';
@@ -32,6 +32,8 @@ export function CentralTela() {
     if (r.ok) setVisao((v) => (v ? semPendencia(v, p.id) : v));
     else setAvisoDeRecusa(textoDoErro(r.erro));
   });
+
+  const pedidos = visao ? linhaDosPedidos(visao) : { tipo: 'lista' as const, texto: '' };
 
   return (
     <View style={estilos.tela}>
@@ -65,7 +67,13 @@ export function CentralTela() {
 
           <Cartao style={{ gap: spacing.md }}>
             <Text style={[type.section, { color: colors.text }]} accessibilityRole="header">Precisa de você</Text>
-            {visao.precisaDeVoce.length === 0 ? <Text style={[type.body, { color: colors.muted }]}>Nada esperando você agora.</Text> : null}
+            {pedidos.tipo === 'vazio' ? <Text style={[type.body, { color: colors.muted }]}>{pedidos.texto}</Text> : null}
+            {pedidos.tipo === 'falhou' ? (
+              <View style={{ gap: spacing.sm }}>
+                <Text style={[type.body, { color: colors.warning }]} accessibilityRole="alert">{pedidos.texto}</Text>
+                <Botao rotulo="Tentar de novo" variante="secundario" onPress={() => void carregar()} />
+              </View>
+            ) : null}
             {visao.precisaDeVoce.map((p) => (
               <View key={p.id} style={estilos.pendencia}>
                 <Text style={[type.body, { color: colors.text, fontWeight: '600' }]}>{p.titulo}</Text>

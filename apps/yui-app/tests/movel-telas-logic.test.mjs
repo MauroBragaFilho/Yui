@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   AVISO_PARTE_ANTIGA, aoEnviar, aoFalhar, aoResponder, chatDaConversa, chatVazio, ehIdDeConversa, MAX_FALA, montarLista, novoIdDeConversa, semConversa, semFalhas, tempoRelativo, tituloDa, validarFala,
 } from '../movel/chatLogic.ts';
-import { AVISO_APROVAR_SO_PELA_DM, dataCurta, montarCentral, montarLembretes, montarMemoria, semPendencia, textoDaConfirmacao } from '../movel/centralLogic.ts';
+import { AVISO_APROVAR_SO_PELA_DM, dataCurta, linhaDosPedidos, montarCentral, montarLembretes, montarMemoria, semPendencia, textoDaConfirmacao } from '../movel/centralLogic.ts';
 import { ABAS } from '../movel/abasLogic.ts';
 import { pedeNovoPareamento, textoDoErro } from '../movel/erroLogic.ts';
 import { animacaoDoOrbe, ANIMACAO_DO_ORBE, FRASE_PENSANDO, ORBE_CORES } from '../movel/orbeLogic.ts';
@@ -130,6 +130,36 @@ test('Central: estado, alertas, "precisa de você" só com recusar e o aviso de 
   assert.equal(montarCentral(resumo, null).precisaDeVoce.length, 0);
   // estado desconhecido nunca vira "ok"
   assert.equal(montarCentral({ ...resumo, yui: { ...resumo.yui, estado: 'novo-demais' } }, null).estado.rotulo, 'Sem leitura');
+});
+
+test('Central: pedidos lidos x falhou, pedidosNoResumo e linhaDosPedidos', () => {
+  const base = { yui: { estado: 'ok', frase: '', versao: '1', noArDesde: null }, alertas: [], proximosLembretes: [], guarda: { decisoesHoje: 0, negadasHoje: 0 } };
+  const comPend = (pendencias) => ({ ...base, pendencias });
+  const vazio = { autorizacoes: [], planos: [] };
+  // leitura ok
+  const ok = montarCentral(comPend({ autorizacoesDesktop: 0, planos: 0 }), vazio);
+  assert.equal(ok.pedidos, 'lidos');
+  assert.equal(ok.pedidosNoResumo, 0);
+  assert.deepEqual(linhaDosPedidos(ok), { tipo: 'vazio', texto: 'Nada esperando você agora.' });
+  // leitura falhou: nunca diz "nada esperando"
+  const f0 = montarCentral(comPend({ autorizacoesDesktop: 0, planos: 0 }), null);
+  assert.equal(f0.pedidos, 'falhou');
+  assert.deepEqual(linhaDosPedidos(f0), { tipo: 'falhou', texto: 'Não consegui ver os pedidos agora.' });
+  assert.equal(linhaDosPedidos(montarCentral(comPend({ autorizacoesDesktop: 1, planos: 0 }), null)).texto, 'Não consegui ver os pedidos agora. A Yui tem 1 pedido esperando.');
+  assert.equal(linhaDosPedidos(montarCentral(comPend({ autorizacoesDesktop: 2, planos: 1 }), null)).texto, 'Não consegui ver os pedidos agora. A Yui tem 3 pedidos esperando.');
+  // soma defensiva
+  assert.equal(montarCentral(comPend({ autorizacoesDesktop: 2, planos: 3 }), vazio).pedidosNoResumo, 5);
+  assert.equal(montarCentral(base, null).pedidosNoResumo, 0);
+  assert.equal(montarCentral(comPend({ autorizacoesDesktop: 'x', planos: -4 }), null).pedidosNoResumo, 0);
+  assert.equal(montarCentral(comPend({ autorizacoesDesktop: NaN, planos: 2 }), null).pedidosNoResumo, 2);
+  // com lista, mostra a lista (mesmo se a leitura estiver marcada como falha)
+  const comLista = montarCentral(comPend({ autorizacoesDesktop: 1, planos: 0 }), { autorizacoes: [{ id: 'a', ferramenta: 'x', alvo: '', consequencia: '', pedidaEm: '', expiraEm: '' }], planos: [] });
+  assert.deepEqual(linhaDosPedidos(comLista), { tipo: 'lista', texto: '' });
+  // semPendencia preserva os campos novos
+  const s = semPendencia(comLista, 'a');
+  assert.equal(s.pedidos, 'lidos');
+  assert.equal(s.pedidosNoResumo, 1);
+  assert.equal(linhaDosPedidos(s).tipo, 'vazio');
 });
 
 test('confirmações: toda ação que apaga ou recusa tem texto próprio', () => {
