@@ -488,6 +488,22 @@ await test('somenteAnalise: editar e proposta NÃO são oferecidos; se o modelo 
   assert.ok(m.chamadas[0].msgs.some((x) => x.role === 'system' && /SOMENTE LEITURA/.test(x.content) && /yui_lab_anotar/.test(x.content)), 'o prompt pede relatório com achados anotados');
 });
 
+await test('nome de campo com acento ou maiúscula ("título", "Caminho"): o resumo e a auditoria enxergam o mesmo que a ferramenta', async () => {
+  const roteiro = (i) => {
+    if (i === 0) return chamadaDe('yui_lab_ler', { projeto: 'alfa', Caminho: 'src/a.js' });
+    if (i === 1) return chamadaDe('yui_lab_anotar', { projeto: 'alfa', 'título': 'Achado com acento', detalhe: 'src/a.js linha 3' });
+    return textoDe('pronto');
+  };
+  const m = montar({ roteiro });
+  const r = await m.ciclo.rodar({ origem: 'pedido', pedido: 'alfa', somenteAnalise: true });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.anotados.map((a) => a.titulo), ['Achado com acento']);
+  assert.match(r.resumo, /1 achado anotado \(Achado com acento\)/);
+  assert.ok(m.lab.pendencias.paraOPrompt('alfa', 10).some((p) => p.titulo === 'Achado com acento'));
+  const fim = m.auditoria.find((a) => a.ev === 'lab.ciclo' && a.etapa === 'fim');
+  assert.deepEqual(fim.lidos, ['src/a.js']);
+});
+
 await test('somenteAnalise: o EXECUTOR também recusa editar e proposta, mesmo que o laço as deixe passar (segunda trava)', async () => {
   const resultados = [];
   const m = montar({

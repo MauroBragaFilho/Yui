@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { audit } from '../audit.js';
+import { campoDosArgumentos } from '../argumentosDoModelo.js';
 import { copiaNaHoraLigada, gestorDeCopiasDoProcesso } from './copias.js';
 import { fusoDoDono } from '../fuso.js';
 import {
@@ -177,9 +178,7 @@ const LIMITES_NOMES = { propostas: 'propostas', passos: 'passos', prazo: 'tempo'
 
 const CTX_DO_CICLO = Object.freeze({ platform: 'system', userId: 'lab-ciclo', role: 'OWNER', channelKind: 'private', memoryScope: 'personal', guildId: null, channelId: null });
 const caminhoDoArgumento = (argumentos) => {
-  let a = argumentos;
-  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return null; } }
-  const c = a && typeof a === 'object' ? a.caminho : null;
+  const c = campoDosArgumentos(argumentos, 'caminho');
   return typeof c === 'string' ? c.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200) : null;
 };
 
@@ -308,8 +307,7 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
           else if (rel) lidos.add(rel);
           const res = await servidor.executar({ ctx: CTX_DO_CICLO, nome, argumentos, oferecidas: ofertadas ?? oferecidas, sessao: 'lab-ciclo' });
           if (nome === 'yui_lab_anotar' && res.executou) {
-            let a = argumentos; if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = null; } }
-            if (anotados.length < 50) anotados.push({ titulo: curto(a?.titulo ?? '', 120) });
+            if (anotados.length < 50) anotados.push({ titulo: curto(campoDosArgumentos(argumentos, 'titulo') ?? '', 120) });
           }
           if (nome === 'yui_lab_proposta' && res.executou) {
             const id = /\(id ([0-9a-f]{12})\)/.exec(String(res.conteudo))?.[1];

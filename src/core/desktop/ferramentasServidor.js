@@ -11,6 +11,7 @@
 //  - o resultado da ferramenta é DADO para o modelo (a persona diz isso); cada resultado é cortado em 64 KB; a auditoria só leva nomes e decisões (nunca argumentos).
 import crypto from 'node:crypto';
 import { logger } from '../../utils/logger.js';
+import { nomeComparavel, valorDoCampo } from '../argumentosDoModelo.js';
 import { getPolicyEngine } from '../security/policyEngine.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { hashParams } from '../security/approvalManager.js';
@@ -218,17 +219,11 @@ export function lerArgumentos(props, required, brutos) {
   if (src === undefined || src === null) src = {};
   if (typeof src !== 'object' || Array.isArray(src)) throw falha('Os argumentos precisam ser um objeto JSON.');
   const out = {};
-  // `alias`: os nomes que alguns modelos mandam no lugar do certo ("text" no lugar de "texto"); o nome certo vence quando os dois vêm
-  // nome com acento ou maiúscula ("Texto", "conteúdo") também casa; o nome exato vence
-  const porNome = new Map();
-  for (const n of Object.keys(src)) { const c = nomeComparavel(n); if (!porNome.has(c) || n === c) porNome.set(c, n); }
+  // `alias`: os nomes que alguns modelos mandam no lugar do certo ("text" no lugar de "texto"). O nome certo vence quando os dois vêm, a não ser que venha vazio.
   const conhecidos = new Set(Object.entries(props).flatMap(([k, spec]) => [k, ...(spec.alias ?? [])].map(nomeComparavel)));
   for (const [k, spec] of Object.entries(props)) {
-    let v = src[k];
-    if (v === undefined || v === null) {
-      const achado = [k, ...(spec.alias ?? [])].map((n) => porNome.get(nomeComparavel(n))).find((n) => n !== undefined && src[n] !== undefined && src[n] !== null);
-      if (achado !== undefined) v = src[achado];
-    }
+    const vazio = (x) => x === undefined || x === null || (typeof x === 'string' && !spec.permitirVazio && !(spec.raw ? x : x.trim()));
+    let v = valorDoCampo(src, [k, ...(spec.alias ?? [])], vazio) ?? src[k];
     if (v === undefined || v === null || (v === '' && !spec.permitirVazio)) { if (required.includes(k)) throw falha(`Falta o argumento "${k}".${nomesQueNaoServem(src, conhecidos)}`); continue; }
     if (spec.type === 'integer') {
       v = typeof v === 'string' && /^-?\d{1,9}$/.test(v.trim()) ? Number(v) : v;
@@ -247,8 +242,6 @@ export function lerArgumentos(props, required, brutos) {
   }
   return out;
 }
-
-const nomeComparavel = (n) => String(n).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 /** Para o erro de argumento que falta: os nomes que vieram e a ferramenta não usa (o modelo lê e corrige na próxima chamada). Só nomes curtos, nunca valores. */
 function nomesQueNaoServem(src, conhecidos) {

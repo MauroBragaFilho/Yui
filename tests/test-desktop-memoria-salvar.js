@@ -899,6 +899,25 @@ await test('H12: título da IA com rótulo em negrito ou entre aspas sai limpo; 
   assert.ok(typeof chamadas[0].deadlineAt === 'number' && chamadas[0].deadlineAt <= antes + 25_000 + 2_000, 'o título não espera o prazo inteiro do chat');
 });
 
+await test('H13: "texto" vazio não barra o "text" preenchido; preenchido, o nome certo vence', async () => {
+  const sv = novoServidor();
+  assert.equal((await salvar(sv, { texto: ' ', text: 'Revisar o Lote 4 amanhã.', tipo: 'nota' })).decisao, 'allow');
+  assert.equal((await salvar(sv, { texto: 'Revisar o Lote 5 amanhã.', text: 'outro', tipo: 'nota' })).decisao, 'allow');
+  assert.deepEqual(linhas().map((m) => m.content).sort(), ['Revisar o Lote 4 amanhã.', 'Revisar o Lote 5 amanhã.']);
+  const vazio = await salvar(sv, { texto: '', text: '', tipo: 'nota' }, { falaDoDono: 'x' });
+  assert.equal(vazio.decisao, 'argumentos');
+});
+
+await test('H14: título da IA em mais de uma linha (rótulo ou abertura antes, cerca de código) e cortes que não quebram palavra nem emoji', async () => {
+  const { limparTituloDaIA, tituloSimples } = await import('../src/core/desktop/rotas.js');
+  for (const bruto of ['Título:\nTela de login', '**Título:**\n**Tela de login**', 'Aqui está o título:\nTela de login', '```text\nTela de login\n```', '## Título\nTela de login']) assert.equal(limparTituloDaIA(bruto, 60), 'Tela de login', bruto);
+  assert.equal(limparTituloDaIA('Título:', 60), null, 'só o rótulo não é título');
+  assert.equal(limparTituloDaIA('Próximos passos:', 60), 'Próximos passos');
+  assert.equal(limparTituloDaIA('#1 prioridade', 60), '#1 prioridade');
+  assert.equal(tituloSimples('abcde fghij klm', 11), 'abcde fghij', 'o corte no fim da palavra não perde a palavra');
+  assert.equal(tituloSimples('abcdefghi😀x', 10), 'abcdefghi', 'emoji cortado ao meio sai inteiro');
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
 if (failed) { console.log(`${failed} testes FALHARAM`); process.exitCode = 1; }

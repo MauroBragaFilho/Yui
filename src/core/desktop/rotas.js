@@ -447,9 +447,10 @@ export function pedidoDeTituloDoApp(corpo, fala) {
 function cortarTitulo(texto, orcamento) {
   let t = String(texto ?? '').replace(/\s+/g, ' ').trim();
   if (t.length > orcamento) {
-    t = t.slice(0, orcamento);
+    const noFimDaPalavra = t[orcamento] === ' ';
+    t = t.slice(0, orcamento).replace(/[\uD800-\uDBFF]$/, ''); // um emoji cortado ao meio sai inteiro
     const espaco = t.lastIndexOf(' ');
-    if (espaco >= Math.floor(orcamento / 2)) t = t.slice(0, espaco);
+    if (!noFimDaPalavra && espaco >= Math.floor(orcamento / 2)) t = t.slice(0, espaco);
   }
   return t.replace(/[\s.,;:!?…-]+$/u, '');
 }
@@ -460,11 +461,14 @@ export function tituloSimples(pedido, orcamento = TITULO_PADRAO) {
   return cortarTitulo(linha, orcamento) || 'Conversa';
 }
 
-/** O que a IA devolveu, como título: a 1ª linha, sem "Título:", aspas, markdown nem pensamento; null quando não serve. */
+/** O que a IA devolveu, como título: a 1ª linha que serve, sem "Título:", aspas, markdown nem pensamento; null quando nada serve. */
 export function limparTituloDaIA(bruto, orcamento = TITULO_PADRAO) {
-  const linha = stripThinking(String(bruto ?? '')).split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
   // as marcas e aspas das pontas saem antes E depois do rótulo ("**Título:** X", '"Título: X"')
-  const pontas = (t) => t.replace(/^(?:#+\s*|[-*]\s+)/, '').replace(/^[\s"'“”‘’`*_]+/u, '').replace(/[\s"'“”‘’`*_.,;:!?…]+$/u, '');
+  const pontas = (t) => t.replace(/^(?:#+\s+|[-*]\s+)/, '').replace(/^[\s"'“”‘’`*_]+/u, '').replace(/[\s"'“”‘’`*_.,;:!?…]+$/u, '');
+  const linhas = stripThinking(String(bruto ?? '')).split(/\r?\n/).map((l) => l.trim()).filter((l) => pontas(l) && !l.startsWith('```'));
+  const soRotulo = (l) => /^(?:t[ií]tulo|title)$/i.test(pontas(l));
+  const abertura = (l) => /:[\s"'”’`*_]*$/u.test(l); // "Aqui está o título:" e o título na linha seguinte
+  const linha = linhas.find((l, i) => !soRotulo(l) && !(abertura(l) && i < linhas.length - 1)) ?? '';
   const t = cortarTitulo(pontas(pontas(linha).replace(/^(?:t[ií]tulo|title)\s*[*_]*\s*:\s*[*_]*\s*/i, '')), orcamento);
   if (!t || isRawToolLeak(t)) return null;
   return t;
