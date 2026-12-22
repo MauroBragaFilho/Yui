@@ -23,7 +23,7 @@ Object.assign(process.env, {
   YUI_DESKTOP_LOG: path.join(tmp, 'desktop.jsonl'), YUI_REMINDERS_FILE: path.join(tmp, 'lembretes-padrao.json'),
 });
 for (const k of ['YUI_PONTE_DE_CONVERSA', 'YUI_LACO_DM', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'AI_BACKEND', 'AI_BASE_URL', 'YUI_IA_PERFIS', 'YUI_IA_PERFIS_ARQUIVO', 'YUI_IA_LOCAL_PRIVADA', 'YUI_INTERPRETADOR',
-  'YUI_GOOGLE', 'YUI_LAB', 'GROQ_API_KEY', 'GEMINI_API_KEYS', 'GEMINI_API_KEY', 'YUI_FACHADA']) delete process.env[k];
+  'YUI_GOOGLE', 'YUI_LAB', 'GROQ_API_KEY', 'GEMINI_API_KEYS', 'GEMINI_API_KEY', 'YUI_FACHADA', 'YUI_VISION']) delete process.env[k];
 fs.mkdirSync(path.join(tmp, 'db'), { recursive: true });
 process.chdir(tmp);
 let redeTentada = 0;
@@ -52,6 +52,7 @@ const P = await imp('src/core/ponteDeConversa.js');
 const conversa = await imp('src/cerebro/conversa.js');
 const { createFakeAiBackend } = await imp('src/cerebro/iaFalsa.js');
 const { despacharRotaDesktop, criarFioDoDesktop } = await imp('src/core/desktop/rotas.js');
+const { criarCacheDaVisao } = await imp('src/core/desktop/imagensDoChat.js');
 const { forgetUserContext } = await imp('src/core/context/contextStore.js');
 await initMemory();
 
@@ -331,6 +332,31 @@ await test('ligada, modo agente: a conversa comum grava e lê; o turno com ferra
     { role: 'user', content: 'lê o arquivo' }, { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'ler_arquivo', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'call_1', content: `conteúdo ${ISCA}` }] }) });
   assert.equal(cauda.status, 200);
   assert.equal(P.ponte.contagens().desktop, 1, 'só a primeira (sem ferramenta) entrou; a com cauda de ferramenta não');
+});
+await test('ligada: turno com imagem não grava, no chat comum nem no modo agente (a descrição pode ser de uma imagem de terceiros)', async () => {
+  const lidas = [];
+  const visao = async (urls) => { lidas.push(urls.length); return { ok: true, text: 'Um print de conversa de outra pessoa.', count: urls.length, provider: 'gemini' }; };
+  const png = `data:image/png;base64,${Buffer.alloc(8, 1).toString('base64')}`;
+  const comImagem = (texto) => [{ type: 'text', text: texto }, { type: 'image_url', image_url: { url: png } }];
+  // o chat comum (sem ferramentas)
+  usarApp({ ai: iaDoApp('É um print.'), visao, visaoCache: criarCacheDaVisao() });
+  const comum = await conversarNoApp(comImagem('o que é isso?'));
+  assert.equal(comum.status, 200, comum.bruto);
+  assert.deepEqual(lidas, [1], 'a visão leu a imagem');
+  assert.equal(P.ponte.contagens().desktop, 0, 'chat comum com imagem não grava');
+  // o modo agente, sem ferramenta no turno: `extraDaVisao.imagens` é uma contagem (número), e ela também barra
+  const tools = [{ type: 'function', function: { name: 'ler_arquivo', description: 'lê', parameters: { type: 'object', properties: {} } } }];
+  let capturado = '';
+  usarApp({ ai: iaDoApp(), visao, visaoCache: criarCacheDaVisao(), modeloAgente: async (a) => { capturado = JSON.stringify(a.messages); return { message: { role: 'assistant', content: 'É um print, dono.' }, usage: null }; } });
+  const agente = await conversarNoApp(comImagem('e agora, o que é?'), { extra: { tools } });
+  assert.equal(agente.status, 200, agente.bruto);
+  assert.deepEqual(lidas, [1, 1]);
+  assert.match(capturado, /Um print de conversa de outra pessoa\./, 'a descrição foi ao modelo do agente');
+  assert.equal(P.ponte.contagens().desktop, 0, 'modo agente com imagem não grava');
+  // controle: o mesmo modo agente, sem imagem, grava
+  const semImagem = await conversarNoApp('e sem imagem?', { extra: { tools } });
+  assert.equal(semImagem.status, 200, semImagem.bruto);
+  assert.equal(P.ponte.contagens().desktop, 1, 'sem imagem, a conversa comum do agente entra');
 });
 
 // ───────────────────────── D. esquecer tudo ─────────────────────────
