@@ -363,6 +363,23 @@ export function retomadaDoApp(messages) {
   return { pedido, resumo: resumoVazio(resumo) ? '' : resumo };
 }
 
+/**
+ * A pergunta da Yui que o dono está respondendo agora e o que ele DIGITOU antes dela: { anterior, pergunta } (só para o peso da lembrança no yui_memoria_salvar). Sai do pedido do app, nunca da conversa guardada, que
+ * junta a descrição das imagens. null se a última resposta da Yui não perguntou nada, ou se a mensagem anterior tem imagem ou é um resumo do app.
+ */
+export function falaAntesDaPergunta(messages) {
+  if (!Array.isArray(messages)) return null;
+  const anteriorA = (i, papel) => { let j = i - 1; while (j >= 0 && messages[j]?.role !== papel) j -= 1; return j; };
+  const atual = anteriorA(messages.length, 'user');
+  const resposta = messages[atual - 1];
+  const pergunta = resposta?.role === 'assistant' ? textoDaMensagem(resposta) : '';
+  if (!pergunta.includes('?')) return null;
+  const antes = messages[anteriorA(atual, 'user')];
+  if (!antes || temParteDeImagem([antes])) return null;
+  const anterior = textoDaMensagem(antes);
+  return !anterior || ehResumoDoApp(anterior) ? null : { anterior, pergunta };
+}
+
 /** A fala efetiva de uma retomada: o pedido real mais o resumo curto (cortado para caber em `limite`). */
 function falaDaRetomada({ pedido, resumo }, limite, maxDoResumo = MAX_RESUMO_DA_RETOMADA) {
   if (!resumo) return pedido;
@@ -1015,7 +1032,7 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     fala = v.fala;
     extraDaVisao = { imagens: v.imagens, visao: v.estado };
   }
-  if (agente) return conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, extraDaVisao, stream, entrada, sessao, conversaId, ouvindo, subagente, retomada: Boolean(retomada) });
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, respondendo: subagente ? null : falaAntesDaPergunta(corpo.messages), extraDaVisao, stream, entrada, sessao, conversaId, ouvindo, subagente, retomada: Boolean(retomada) });
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   // Origem "programa": o histórico é o que o PROGRAMA mandou (sem ler nem gravar o fio do app) e o `system` dele entra cercado, depois da persona.
   const conversa = programa ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao: false });
@@ -1094,7 +1111,7 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
   } catch { /* a auditoria nunca muda a resposta */ }
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false }) {
+async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, respondendo = null, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false }) {
   const { tools, nomes, cauda, contextoApp, escolha, avisos = [], reenvio = false, local = null } = entrada;
   const continuacao = cauda.length > 0 || reenvio;
   const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
@@ -1188,7 +1205,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
         if (nome === 'yui_memoria_salvar') {
           const resumo = Boolean(retomada) || ehResumoDoApp(falaDoUsuario);
           const comImagem = Number(extraDaVisao.imagens) > 0; // (`imagens` é a contagem) turno com imagem: o que ela mostra pode ter vindo de outra pessoa, então nada vale como o dono disse
-          return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto && !resumo && !comImagem, falaDoDono: resumo || falaDoUsuario === SEM_TEXTO ? '' : falaDoUsuario });
+          return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto && !resumo && !comImagem, falaDoDono: resumo || falaDoUsuario === SEM_TEXTO ? '' : falaDoUsuario, respondendo: resumo || comImagem ? null : respondendo });
         }
         return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto });
       },

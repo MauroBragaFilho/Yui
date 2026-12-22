@@ -21,7 +21,7 @@ for (const k of ['YUI_POLICY_MODE', 'YUI_READ_ONLY', 'AI_BACKEND', 'AI_BASE_URL'
 
 const { initMemory } = await import('../src/core/index.js');
 const { buildContext } = await import('../src/core/permissions.js');
-const { despacharRotaDesktop, criarFioDoDesktop } = await import('../src/core/desktop/rotas.js');
+const { despacharRotaDesktop, criarFioDoDesktop, falaAntesDaPergunta, PREFIXOS_DE_RESUMO_DO_APP } = await import('../src/core/desktop/rotas.js');
 const S = await import('../src/core/desktop/ferramentasServidor.js');
 const C = await import('../src/core/continuidade.js');
 const store = await import('../src/core/memory/store.js');
@@ -1002,6 +1002,106 @@ await test('I5: a mensagem do dono que parece a de um plugin continua sendo conv
     assert.equal(r.json.choices[0].message.content, 'resposta de conversa', String(prompt_cache_key));
     assert.deepEqual(visto.capturas, [TRECHO]);
   }
+});
+
+// ───────────── J. a resposta a uma pergunta da Yui (22/12/2026, 2º teste do Braga) ─────────────
+// Ele contou a decisão, a Yui perguntou o projeto, ele respondeu só o projeto: a frase guardada sai das DUAS mensagens dele.
+const ANTES_J = 'decidi que o próximo passo é fazer a tela de login do app';
+const FRASE_J = 'O próximo passo do projeto Loja Azul é a tela de login do app.';
+const PERGUNTA_J = 'Boa! Para qual projeto é essa tela de login?';
+/** Roda um turno em que o modelo guarda `frase` na primeira rodada e devolve [tipo, origem] do que ficou. */
+async function guardarNoTurno(messages, { frase = FRASE_J, tipo = 'decisao', deps = {} } = {}) {
+  const modelo = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada(NOME, { texto: frase, tipo })) : texto('Pronto.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor(), ...deps });
+  const r = await chat({ messages, tools: FERR });
+  assert.equal(r.status, 200, r.texto);
+  return linhas().map((m) => [m.type, m.origem]);
+}
+
+await test('J1: a Yui pergunta o projeto e o dono responde só o nome: vale como o dono disse', async () => {
+  assert.deepEqual(await guardarNoTurno([U(ANTES_J), texto(PERGUNTA_J), U('é para a Loja Azul')]), [['decision', 'dono_disse']]);
+  limpar();
+  // com ferramentas do app no turno anterior, como numa conversa de verdade
+  const antes = [U(ANTES_J), comChamadas(chamada('Read', { path: 'a.md' }, 'call_r')), { role: 'tool', tool_call_id: 'call_r', content: 'CONTEUDO-DE-A' }, texto(PERGUNTA_J)];
+  assert.deepEqual(await guardarNoTurno([...antes, U('Loja Azul')]), [['decision', 'dono_disse']]);
+});
+
+await test('J2: sem pergunta da Yui, com imagem (antes ou agora), depois de resumo ou de ferramenta: continua "a confirmar"', async () => {
+  const IMG = { type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from('imagem de teste').toString('base64')}` } };
+  const casos = {
+    'sem pergunta': [U(ANTES_J), texto('Certo, anotado.'), U('é para a Loja Azul')],
+    'imagem na anterior': [{ role: 'user', content: [{ type: 'text', text: ANTES_J }, IMG] }, texto(PERGUNTA_J), U('é para a Loja Azul')],
+    'a anterior é um resumo do app': [U('oi'), texto('Oi!'), U(`${PREFIXOS_DE_RESUMO_DO_APP[0]} ${ANTES_J}`), texto(PERGUNTA_J), U('é para a Loja Azul')],
+    'resultado de ferramenta neste turno': [U(ANTES_J), texto(PERGUNTA_J), U('é para a Loja Azul'), comChamadas(chamada('Read', { path: 'a.md' }, 'call_r')), { role: 'tool', tool_call_id: 'call_r', content: 'CONTEUDO-DE-A' }],
+    'só a pergunta tem as palavras': [U('oi, tudo bem?'), texto('Posso anotar que o próximo passo da Loja Azul é a tela de login do app?'), U('sim')],
+  };
+  for (const [nome, messages] of Object.entries(casos)) { limpar(); assert.deepEqual(await guardarNoTurno(messages), [['note', 'inferido']], nome); }
+  limpar();
+  const agoraComImagem = [U(ANTES_J), texto(PERGUNTA_J), { role: 'user', content: [{ type: 'text', text: 'é para a Loja Azul' }, IMG] }];
+  const visao = async () => ({ texto: 'Um cartaz: tela de login do app.' });
+  assert.deepEqual(await guardarNoTurno(agoraComImagem, { deps: { visao, visaoCache: criarCacheDaVisao() } }), [['note', 'inferido']], 'imagem agora');
+});
+
+await test('J3: apoiadoNaResposta: a resposta completa a frase; negar, corrigir, dar por feito ou mudar de assunto não puxa a anterior', async () => {
+  const vale = (frase, resposta, anterior, pergunta = PERGUNTA_J) => S.apoiadoNaResposta(frase, resposta, { anterior, pergunta });
+  for (const r of ['Loja Azul', 'é para a Loja Azul', 'no projeto Loja Azul, no app', 'sim, da Loja Azul mesmo']) assert.equal(vale(FRASE_J, r, ANTES_J), true, r);
+  // nome curto (3 letras) também conta, e trocado não
+  assert.equal(vale('O próximo passo do ABC é a tela de login do app', 'é o ABC', ANTES_J), true);
+  assert.equal(vale('O próximo passo do ABC é a tela de login do app', 'é o XYZ', ANTES_J), false);
+  // escolheu outra coisa: a escolha antiga não volta como dita por ele
+  assert.equal(vale('Vai usar SQLite no projeto Loja', 'Postgres', 'vou usar SQLite no projeto Loja'), false);
+  assert.equal(vale('Vai usar Postgres no projeto Loja', 'Postgres', 'vou usar SQLite no projeto Loja'), true);
+  // "não, Postgres" corrige a escolha: a frase negada não vale como dita por ele
+  assert.equal(vale('Não vai usar Postgres no projeto Loja', 'não, Postgres', 'vou usar SQLite no projeto Loja'), false);
+  // deu por feito ou trocou: a frase antiga ficou velha
+  for (const r of ['a tela de login já está pronta', 'a tela de login já era', 'troquei a tela de login pelo painel', 'a tela de login ficou para trás', 'esquece a tela, vamos ver o painel', 'valeu', 'esse', '']) assert.equal(vale('O próximo passo do app é a tela de login', r, ANTES_J), false, r);
+  // a mensagem anterior era uma dúvida dele: responder outra pergunta não a transforma em decisão
+  assert.equal(vale('Decidiu usar Postgres no projeto Loja Azul', 'na Loja Azul', 'será que vale usar Postgres?'), false);
+  // sem a mensagem anterior, nada muda; e ela segue as regras de sempre (texto colado, tamanho, número)
+  assert.equal(S.apoiadoNaResposta(FRASE_J, 'Loja Azul', null), false);
+  assert.equal(vale(FRASE_J, 'Loja Azul', ''), false);
+  assert.equal(vale(FRASE_J, 'Loja Azul', `> ${ANTES_J}`), false);
+  assert.equal(vale(FRASE_J, 'Loja Azul', `${ANTES_J} ${'bla '.repeat(150)}`), false);
+  assert.equal(vale('A entrega da Loja Azul é às 10', 'Loja Azul', 'a entrega é às 22'), false);
+});
+
+await test('J3b: só confirmar ("sim", "é isso") vale quando a pergunta era se podia guardar', async () => {
+  const FRASE = 'Decidiu usar Postgres no projeto Loja Azul.';
+  const dita = 'decidi usar Postgres no projeto Loja Azul';
+  const vale = (resposta, pergunta, anterior = dita) => S.apoiadoNaResposta(FRASE, resposta, { anterior, pergunta });
+  for (const r of ['sim', 'Isso mesmo!', 'pode guardar', 'sim, por favor', 'ok', 'é isso', 'é sim', 'com certeza', 'sim 👍', 'guarda isso']) assert.equal(vale(r, 'Entendi. Posso guardar isso como decisão?'), true, r);
+  for (const r of ['não', 'não, deixa', 'valeu', '👍👍', 'Redis']) assert.equal(vale(r, 'Posso guardar isso como decisão?'), false, r);
+  // o "sim" a outra pergunta não é sobre a lembrança, mesmo com a palavra "guardar" fora da pergunta
+  for (const p of ['Quer que eu compare as opções?', 'Isso já foi concluído, certo?', 'Vou guardar o link. Quer ver o painel?', '']) assert.equal(vale('sim', p), false, p);
+  assert.equal(vale('sim', 'Quer que eu compare as opções?', 'será que vale usar Postgres no projeto Loja Azul?'), false);
+  // a dúvida que ele mesmo confirmou como decisão vale
+  assert.equal(vale('sim', 'Posso anotar que você decidiu usar Postgres na Loja Azul?', 'será que uso Postgres no projeto Loja Azul?'), true);
+});
+
+await test('J4: a anotação a confirmar vira lembrança do dono quando ele responde "sim" à pergunta', async () => {
+  const dita = 'vou usar Postgres no projeto Loja Azul';
+  const args = { texto: 'Vai usar Postgres no projeto Loja Azul.', tipo: 'decisao' };
+  await salvar(novoServidor(), args, { pedidoDireto: false });
+  assert.deepEqual(linhas().map((m) => m.origem), ['inferido']);
+  assert.deepEqual(await guardarNoTurno([U(dita), texto('Posso guardar isso como decisão?'), U('sim')], { frase: args.texto }), [['decision', 'dono_disse']]);
+});
+
+await test('J5: a mensagem anterior nunca abre a porta para senha nem dado sensível', async () => {
+  const s = novoServidor();
+  const oferecidas = new Set(nomesDe(s.listar(CTX)));
+  for (const t of ['A senha do painel da Loja Azul é abacaxi77', 'A frase de recuperação da Loja Azul: banana mesa']) {
+    const e = await s.executar({ ctx: CTX, nome: NOME, argumentos: { texto: t, tipo: 'fato' }, oferecidas, pedidoDireto: true, falaDoDono: 'Loja Azul', respondendo: { anterior: t, pergunta: 'De qual projeto?' } });
+    assert.equal(e.decisao, 'erro', e.conteudo);
+  }
+  assert.equal(linhas().length, 0);
+});
+
+await test('J6: falaAntesDaPergunta: só o que o dono digitou logo antes da pergunta', async () => {
+  const esperado = { anterior: 'a', pergunta: 'b?' };
+  assert.deepEqual(falaAntesDaPergunta([U('a'), texto('b?'), U('c')]), esperado);
+  assert.deepEqual(falaAntesDaPergunta([U('x'), texto('y?'), U('a'), texto('b?'), U('c')]), esperado);
+  assert.deepEqual(falaAntesDaPergunta([{ role: 'user', content: [{ type: 'text', text: 'a' }] }, texto('b?'), U('c')]), esperado);
+  for (const m of [undefined, [], [U('c')], [texto('b?'), U('c')], [U('a'), U('c')], [U('a'), texto('b'), U('c')], [U('a'), texto('b?')], [U(''), texto('b?'), U('c')], [U('a'), comChamadas(chamada('Read')), U('c')], [null, U('c')]]) assert.equal(falaAntesDaPergunta(m), null, JSON.stringify(m));
 });
 
 srv.close();

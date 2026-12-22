@@ -131,7 +131,8 @@ const semControle = (t, max = 300) => String(t ?? '').replace(/[\p{Cc}\p{Cf}`]/g
 // 22/12/2026, pedido do Braga ("Pode fazer"): no Desktop a Yui só BUSCAVA na memória; gravar era só pelas frases exatas do dono ("lembra que...", "eu prefiro...").
 // Decisões, onde uma tarefa parou e o próximo passo se perdiam entre as conversas. Com a chave, o modelo "Yui" (nunca a Programadora: a NVIDIA pode atendê-la) ganha
 // yui_memoria_salvar. Contra lembrança plantada por arquivo ou página (prompt injection), o peso depende de onde o turno está:
-//  - pedido direto (o dono acabou de escrever e nada de fora entrou neste turno): vale como o dono disse (fato, preferência, decisão, projeto ou nota);
+//  - pedido direto (o dono acabou de escrever e nada de fora entrou neste turno): vale como o dono disse (fato, preferência, decisão, projeto ou nota); se ele está
+//    respondendo a uma pergunta da Yui ("para qual projeto?"), a mensagem dele de antes da pergunta conta junto (ver apoiadoNaResposta);
 //  - depois de arquivo, página ou resultado de ferramenta: vira NOTA com origem "inferido" (hipótese na memória v2), que nunca entra nas lembranças fixas de toda
 //    conversa; só aparece quando a busca por palavra a achar, e o dono vê e apaga na tela de memória.
 // Senha, código e chave nunca; saúde, dinheiro e documento também não (para isso o dono escreve "lembra que..."). Teto de 20 lembranças novas por 24 horas.
@@ -204,6 +205,40 @@ export function apoiadoNaFala(texto, falaDoDono) {
   const dentro = doTexto.filter((p) => daFala.has(p)).length;
   const fora = doTexto.length - dentro;
   return dentro >= 1 && dentro / doTexto.length >= 0.6 && fora <= 3 && negaAlgo(texto) === negaAlgo(falaDoDono);
+}
+// as palavras de quem só confirma ("sim", "é isso mesmo", "com certeza", "pode guardar"): não trazem nada novo
+const CONFIRMA = new Set(['sim', 's', 'e', 'eh', 'isso', 'mesmo', 'ai', 'exato', 'exatamente', 'certo', 'certeza', 'com', 'correto', 'claro', 'pode', 'ser', 'ok', 'okay', 'beleza', 'perfeito', 'confirmo', 'confirmado', 'aham', 'uhum',
+  'quero', 'guarda', 'guardar', 'guarde', 'salva', 'salvar', 'salve', 'anota', 'anotar', 'anote', 'registra', 'registrar', 'registre', 'por', 'favor', 'yui']);
+const PEDE_PARA_GUARDAR = /\b(?:guard|anot|registr|salv|lembr|memoria|confirm)/;
+// palavras curtas que não dizem do que ele está falando (só contam quando a resposta inteira é curta, como "é o LAC")
+const CURTAS = new Set(['de', 'do', 'da', 'dos', 'das', 'no', 'na', 'nos', 'nas', 'em', 'um', 'uma', 'os', 'as', 'ao', 'aos', 'pro', 'pra', 'pros', 'pras', 'que', 'sem', 'ele', 'ela', 'meu', 'eu', 'ta', 'la', 'so', 'foi', 'vai', 'se', 'me',
+  'te', 'ou', 'mas']);
+/**
+ * O dono está RESPONDENDO a uma pergunta da Yui? Então a frase guardada pode sair da mensagem dele de antes da pergunta somada à resposta. 22/12/2026, no 2º teste do Braga: ele contou a
+ * decisão, a Yui perguntou "para qual projeto?", ele respondeu só o projeto, e a lembrança ficou como "anotação a confirmar" porque a decisão estava na mensagem anterior.
+ * As duas são texto que ele DIGITOU e passam pelas mesmas regras do apoiadoNaFala. Duas formas valem:
+ *  - a resposta completa a frase ("é para a Loja Azul"): toda palavra que conta nela está na frase guardada, e a mensagem anterior não era uma dúvida dele;
+ *  - a resposta só confirma ("sim", "é isso"), e a pergunta era se podia guardar.
+ * O que nega, corrige, dá por feito ("já está pronta") ou muda de assunto não puxa a mensagem anterior.
+ * @param {{ anterior?: string, pergunta?: string } | null} respondendo  o que o dono digitou antes e a mensagem da Yui no meio (falaAntesDaPergunta, na rota)
+ */
+export function apoiadoNaResposta(texto, resposta, respondendo) {
+  const antes = String(respondendo?.anterior ?? '').trim();
+  const agora = String(resposta ?? '').trim();
+  const palavras = semAcento(agora).match(/[a-z0-9]+/g) ?? [];
+  if (!antes || !palavras.length || negaAlgo(agora) || palavras.includes('ja')) return false;
+  if (palavras.every((p) => CONFIRMA.has(p))) {
+    const perguntas = semAcento(respondendo?.pergunta).match(/[^.!?\n]*\?/g) ?? [];
+    if (!perguntas.some((p) => PEDE_PARA_GUARDAR.test(p))) return false;
+  } else {
+    if (antes.includes('?')) return false;
+    const novas = palavras.filter((p) => !CONFIRMA.has(p) && !MOLDURA.has(p));
+    const longas = novas.filter((p) => p.length >= 4).map((p) => p.slice(0, 5));
+    const contam = longas.length ? longas : novas.filter((p) => p.length >= 2 && !CURTAS.has(p));
+    const daFrase = new Set(longas.length ? palavrasQueContam(texto) : semAcento(texto).match(/[a-z0-9]+/g) ?? []);
+    if (!contam.length || !contam.every((p) => daFrase.has(p))) return false;
+  }
+  return apoiadoNaFala(texto, `${antes}\n${agora}`);
 }
 const TEXTO_SENSIVEL = 'Isso parece saúde, dinheiro ou documento, e por aqui eu não guardo esse tipo de coisa. Não salvei nada. Se o dono quiser mesmo, ele escreve "lembra que ..." no chat.';
 
@@ -394,14 +429,14 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       required: ['texto', 'tipo'], acao: 'memory.write_own', legado: 'allow', escreve: true, repeteEscrita: true,
       // a mesma memória ligada do yui_memoria_buscar (isMemoryEnabled, pela rota) + a memória v2 (sem ela não há a política de gravação nem a marca de hipótese)
       disponivel: (ctx) => memoriaSalvarLigada(env) && memoriaV2Ligada(env) && (deps.memoriaLigada ?? (() => false))() && ctx?.memoryScope === 'personal' && chatDoDesktopDoDono(ctx),
-      async executar({ texto, tipo }, ctx, { pedidoDireto = false, falaDoDono = '' } = {}) {
+      async executar({ texto, tipo }, ctx, { pedidoDireto = false, falaDoDono = '', respondendo = null } = {}) {
         const conteudo = semControle(texto, MAX_CHARS_DA_LEMBRANCA);
         if (conteudo.length < 3) throw falha('A lembrança está vazia ou curta demais. Não salvei nada.');
         // senha, código e chave: a regra da memória v2 e também os formatos que o Desktop já esconde (chave do Google, token do GitHub, senha dentro de um endereço...)
         if (ehCredencial(conteudo) || ocultarSegredos(conteudo).ocultos.length || pareceSegredoEmTexto(conteudo)) throw falha(AVISO_CREDENCIAL);
         if (ehSensivel(conteudo)) throw falha(TEXTO_SENSIVEL);
-        // "o dono disse" só no pedido direto (rota) E com a frase saída das palavras que ele escreveu agora; senão, anotação a confirmar
-        const direto = pedidoDireto === true && apoiadoNaFala(conteudo, falaDoDono);
+        // "o dono disse" só no pedido direto (rota) E com a frase saída das palavras que ele escreveu agora (ou agora e antes da pergunta que ele respondeu); senão, anotação a confirmar
+        const direto = pedidoDireto === true && (apoiadoNaFala(conteudo, falaDoDono) || apoiadoNaResposta(conteudo, falaDoDono, respondendo));
         const memoria = deps.memoria ?? (await import('../memory/facade.js'));
         // o mesmo texto já guardado: sem o dono, nada muda (uma lembrança dele nunca é rebaixada a hipótese); com o dono, a anotação a confirmar vira lembrança dele
         const guardadas = await memoria.listMemories(ctx, { limit: 500 });
@@ -434,7 +469,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         lembrancasRecentes.push(agoraMs);
         return direto
           ? `Guardei na memória do dono (${tipo}): "${conteudo}". Diga a ele, em uma frase, o que guardou.`
-          : `Guardei como anotação a confirmar: "${conteudo}". Ela não saiu das palavras que o dono escreveu agora (ou esta parte da conversa já tinha arquivo, página ou resultado de ferramenta), então não entra nas lembranças fixas: volta quando o assunto aparecer, e o dono pode apagar na tela de memória. Não diga que virou lembrança fixa. Se ele quiser que vire lembrança dele, ele repete a ideia com as próprias palavras (um "sim" sozinho não confirma) e você guarda de novo. Diga a ele, em uma frase, o que guardou e que ficou como anotação a confirmar.`;
+          : `Guardei como anotação a confirmar: "${conteudo}". Ela não saiu das palavras que o dono escreveu agora (ou esta parte da conversa já tinha arquivo, página ou resultado de ferramenta), então não entra nas lembranças fixas: volta quando o assunto aparecer, e o dono pode apagar na tela de memória. Não diga que virou lembrança fixa. Se ele quiser que vire lembrança dele, ele repete a ideia com as próprias palavras (um "sim" só confirma se a ideia estava na mensagem dele logo antes da sua pergunta) e você guarda de novo. Diga a ele, em uma frase, o que guardou e que ficou como anotação a confirmar.`;
       },
     },
     {
@@ -580,7 +615,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
      * `aprovacao` (só em 'confirm'): { id, codigo } do pedido aberto na DM.
      * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean, repetivel?: boolean, aprovacao?: { id: string, codigo: string } }>}
      */
-    async executarSemEstado({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined, pedidoDireto = false, falaDoDono = '' }) {
+    async executarSemEstado({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined, pedidoDireto = false, falaDoDono = '', respondendo = null }) {
       // toda yui_lab_* que NÃO deu certo (negada, erro, argumentos, indisponível, aguardando) leva a instrução: não procurar o projeto com as ferramentas do computador
       const ehLab = String(nome ?? '').startsWith('yui_lab_');
       const out = (conteudo, decisao, executou = false, extra = {}) => ({ ...extra, conteudo: cortarEmBytes(ehLab && decisao !== 'allow' ? `${conteudo} ${AVISO_LAB_SEM_FERRAMENTAS_DO_PC}` : conteudo, MAX_RESULTADO_BYTES), decisao, executou });
@@ -598,7 +633,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       try {
         const prep = def.preparar ? await comPrazo(def.preparar(args, ctx)) : { params: args, alvo: nome };
         // `pedidoDireto` e a fala digitada pelo dono também vão à execução: o yui_memoria_salvar decide por eles o peso da lembrança (o dono disse x anotação a confirmar)
-        const rodar = async () => String((await comPrazo(def.toolId ? rodarGoogle(def, prep.params) : def.executar(args, ctx, { pedidoDireto: pedidoDireto === true, falaDoDono: String(falaDoDono ?? '') }))) ?? 'Pronto.');
+        const rodar = async () => String((await comPrazo(def.toolId ? rodarGoogle(def, prep.params) : def.executar(args, ctx, { pedidoDireto: pedidoDireto === true, falaDoDono: String(falaDoDono ?? ''), respondendo }))) ?? 'Pronto.');
         // YUI_APROVACAO_LEVE=ativo: criar evento, criar tarefa e concluir tarefa NÃO pedem "sim CÓDIGO" quando o próprio dono pediu agora, na conversa ativa (DM ou chat do Desktop).
         // `pedidoDireto` só vem desses dois caminhos, sem tarefa de fundo, plano, automação, subagente nem dado de fora (resultado de ferramenta, web). Cancelar e apagar seguem com código.
         const semCodigo = d.decisao === 'confirm' && pedidoDireto === true && GOOGLE_SEM_CODIGO.has(def.id) && aprovacaoLeveLigada(env);
