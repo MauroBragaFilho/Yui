@@ -25,7 +25,7 @@ import path from 'node:path';
 import * as aiPadrao from '../ai/manager.js';
 import * as memoriaPadrao from '../memory/store.js';
 import { buildMemoryBlock, captureFromUserText, pedeParaGuardar, isMemoryEnabled } from '../discordAdapter.js';
-import { rotearAprendizado } from '../memory/aprendizado.js';
+import { rotearAprendizado, observarAprendizado } from '../memory/aprendizado.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
 import { audit } from '../audit.js';
 import { logger } from '../../utils/logger.js';
@@ -64,7 +64,8 @@ import { modosLigado, modosDoDesktop } from '../modos/servico.js';
 import { celularLigado, celularAppsDoProcesso, lerPosicaoDoCabecalho } from '../celular/apps.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
 import { comEstado, estadoVivoLigado, estadoVivoDoProcesso, fluxoDeEstadoDoProcesso } from './estadoVivo.js';
-import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta } from './ferramentasServidor.js';
+import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta, memoriaSalvarLigada, chatDoDesktopDoDono, ehLembrancaDoDono } from './ferramentasServidor.js';
+import { continuidadeLigada, rotearContinuidade, observarMensagem } from '../continuidade.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO, NOME_DE_PROJETO } from '../laboratorio/servico.js';
 import { copiaNaHoraLigada, ErroDeCopia, gestorDeCopiasDoProcesso } from '../laboratorio/copias.js';
 import { MENSAGEM_INCERTA, MENSAGEM_INDISPONIVEL } from '../laboratorio/clienteWorker.js';
@@ -74,6 +75,16 @@ import {
 } from '../laboratorio/github.js';
 /** YUI_APROVACAO_LEVE: as únicas ferramentas que não encerram o "pedido direto" do turno (criar ou concluir no Google). Qualquer outra (leitura, web, letra...) encerra. */
 const GOOGLE_ESCRITA_DIRETA = new Set(['yui_google_agenda_criar', 'yui_google_tarefas_criar', 'yui_google_tarefas_concluir']);
+/** As que não trazem nada de fora para o turno: as escritas acima e o yui_memoria_salvar QUANDO OFERECIDO (o resultado é só a confirmação do que o próprio modelo guardou). */
+const semDadoDeFora = (nome, oferecidas) => GOOGLE_ESCRITA_DIRETA.has(nome) || (nome === 'yui_memoria_salvar' && oferecidas?.has?.(nome) === true);
+/** O turno (desta requisição ou das anteriores, guardadas) já gravou pelo yui_memoria_salvar uma lembrança como o dono disse? Então a captura das frases não grava de novo. */
+function salvouComoDonoNoTurno(mensagens) {
+  const ids = new Set();
+  for (const m of mensagens) for (const c of m?.tool_calls ?? []) if (c?.function?.name === 'yui_memoria_salvar') ids.add(c.id);
+  return ids.size > 0 && mensagens.some((m) => m?.role === 'tool' && ids.has(m.tool_call_id) && ehLembrancaDoDono(m.content));
+}
+/** A continuidade no chat do Desktop: a chave de sempre (YUI_CONTINUIDADE=true) E a chave nova do Desktop (YUI_DESKTOP_MEMORIA_SALVAR=ativo). Lidas a cada mensagem. */
+const continuidadeNoDesktop = (env) => continuidadeLigada(env) && memoriaSalvarLigada(env);
 
 /** O fio do desktop: separado da DM, só do servidor (o cliente nunca escolhe). */
 export const CANAL_DESKTOP = 'desktop:owner';
@@ -796,6 +807,12 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   // ouvir e assistir junto: o que está tocando (cabeçalho X-Yui-Ouvindo, validado; sem ele ou inválido, nada muda) e o liga/desliga por conversa ("para de comentar o que eu ouço")
   const ouvindo = programa ? null : lerOuvindoDoCabecalho(req.headers);
   if (!programa && !continuacao && !subagente) {
+    // a proposta da continuidade no Desktop (abaixo) vale só para a PRÓXIMA mensagem: qualquer outra que não seja "sim"/"não" sozinho a descarta, mesmo que uma pré-rota a trate antes
+    const continuidadeAqui = !retomada && continuidadeNoDesktop(d.env);
+    if (continuidadeAqui) {
+      observarMensagem(ctx?.userId, 'desktop', fala, { comAnexo: urlsDeImagem.length > 0 });
+      observarAprendizado(ctx?.userId, 'desktop', fala, { comAnexo: urlsDeImagem.length > 0 }); // como na DM: a pergunta pendente do aprendizado não sobrevive a outra mensagem
+    }
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) { observacao.obs?.marcar('midia'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente }); }
     // Modos de trabalho (YUI_MODOS_TRABALHO, Frente 3): "modo live", "ativa o modo edição". O alvo é o PRÓPRIO aparelho que pediu; a ordem volta na resposta (`yui_modo`).
@@ -803,6 +820,13 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     if (!retomada && !urlsDeImagem.length && modosLigado(d.env)) {
       const modo = await Promise.resolve().then(() => (d.modos ?? modosDoDesktop()).rotearNoChat({ ctx, texto: fala })).catch(() => ({ handled: false }));
       if (modo.handled) { observacao.obs?.marcar('modo'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: modo.text, conversaId, sessao, agente, via: 'modo', ...(modo.ordem ? { extra: { yui_modo: { ordem: modo.ordem } } } : {}) }); }
+    }
+    // Continuidade no Desktop (22/12/2026: YUI_CONTINUIDADE=true E YUI_DESKTOP_MEMORIA_SALVAR=ativo): "registra a decisão: ...", "novo projeto: ...", "registra no projeto X: ..."
+    // e "quais são meus projetos?", com a MESMA proposta e o MESMO "sim" da DM e do app (nada grava sem o sim; a proposta vale 2 minutos e só nesta interface). Antes do
+    // aprendizado, na mesma ordem da DM. Só o dono no chat do próprio aparelho; com imagem não cria proposta.
+    if (continuidadeAqui && chatDoDesktopDoDono(ctx)) {
+      const cont = await rotearContinuidade({ text: fala, ctx, interfaceId: 'desktop', memory: d.memoria, enabled: d.memoriaLigada(), semProposta: urlsDeImagem.length > 0, env: d.env });
+      if (cont.handled) { observacao.obs?.marcar('continuidade'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: cont.text, conversaId, sessao, agente, via: 'memoria' }); }
     }
     // Aprendizado pelo chat (YUI_APRENDIZADO, Fase 2): "corrige: meu X é Y" e "lembra que meu X é Y"; a mesma memória da DM. Só mensagem nova (não retomada).
     if (!retomada) {
@@ -1019,7 +1043,12 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
       // pedidoDireto (YUI_APROVACAO_LEVE): o dono pediu agora, no chat; nunca subagente, continuação (resultado de ferramenta) nem depois de pesquisa na web neste turno
       executar: (nome, argumentos, oferecidas) => {
         const direto = !subagente && !continuacao && !consultouFora;
-        if (!GOOGLE_ESCRITA_DIRETA.has(nome)) consultouFora = true; // depois de QUALQUER outra ferramenta neste turno (web, Google, letra, memória...), volta o código
+        if (!semDadoDeFora(nome, oferecidas)) consultouFora = true; // depois de QUALQUER outra ferramenta neste turno (web, Google, letra, busca na memória...), volta o código
+        // yui_memoria_salvar: a retomada (resumo do trabalho feito, que pode trazer arquivo e página), mesmo sem o pedido antigo, nunca é pedido direto; e a ferramenta confere a frase contra o que o dono DIGITOU
+        if (nome === 'yui_memoria_salvar') {
+          const resumo = Boolean(retomada) || ehResumoDoApp(falaDoUsuario);
+          return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto && !resumo, falaDoDono: resumo || falaDoUsuario === SEM_TEXTO ? '' : falaDoUsuario });
+        }
         return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto });
       },
       ajustar: naJanela, deadlineAt,
@@ -1111,7 +1140,9 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
     // a ponte: só o turno de conversa comum (sem ferramenta do app nem da Yui: o que veio de arquivo, agenda ou comando não passa para a DM), em texto
     if (ponte && !cauda.length && !guardados.length && !laco.execucoes.length && !extraDaVisao.imagens?.length && fala && falaDoUsuario !== SEM_TEXTO) { try { ponte.registrar({ origem: 'desktop', pergunta: falaDoUsuario, resposta, agora: d.agora().getTime() }); } catch { /* a ponte nunca derruba a conversa */ } }
-    try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ }
+    // se o yui_memoria_salvar já guardou neste turno como o dono disse, a captura das frases do dono ("lembra que...") não grava de novo a mesma coisa com outras palavras;
+    // anotação a confirmar, "não mudei nada" ou recusa não contam (a captura continua sendo o caminho do pedido explícito)
+    if (!salvouComoDonoNoTurno([...guardados, ...laco.novos])) { try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ } }
   }
   auditar('desktop.chat', ctx, { ...base, toolCalls: 0, respostaChars: resposta.length, resultado: 'ok' });
   const enviada = responderTexto(res, d, { resposta, stream, usage: usoDoTurno(usageReal, charsDoPedido, resposta.length), ...doModelo });
