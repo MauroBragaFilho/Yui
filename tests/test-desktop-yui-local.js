@@ -301,6 +301,26 @@ await test('imagem: frase clara, sem descrever na nuvem, sem gravar e sem chamar
   assert.equal(vista, 0); assert.equal(lm.pedidos.length, 0); assert.equal(nuvem.usada, 0); assert.equal(conversas.obter(ID_DA_CONVERSA), null);
 });
 
+await test('pedido de um plugin do app (sugestão, "melhorar texto"): só o modelo do PC, com a instrução do plugin, sem persona, memória, conversa nem nuvem', async () => {
+  const doPlugin = (extra = {}) => pedido({ prompt_cache_key: 'plugin-complete:afd6a50a-ac4c-451c-8308-b86c009f6ffd', messages: [{ role: 'system', content: 'INSTRUCAO-DO-PLUGIN' }, U('User: oi\nAssistant: olá')], tools: undefined, ...extra });
+  zerar({ responder: () => texto('Mostra a gata') }); const antes = nuvem.usada; const capturas = []; const criadas = [];
+  const conversas = usar({ ai: { chatTurn: naoNuvem, isolatedChat: naoNuvem }, capturar: (_c, t) => { capturas.push(t); } });
+  const anexar = conversas.anexarTurno; conversas.anexarTurno = (...a) => { criadas.push(a); return anexar(...a); };
+  const r = await chat(doPlugin());
+  assert.equal(r.fala, 'Mostra a gata'); assert.equal(r.json.model, 'yui-local-32k');
+  assert.deepEqual(lm.chats.map((c) => c.messages), [[{ role: 'system', content: 'INSTRUCAO-DO-PLUGIN' }, { role: 'user', content: 'User: oi\nAssistant: olá' }]]);
+  assert.equal('tools' in lm.chats[0], false);
+  assert.deepEqual([capturas, criadas], [[], []]);
+  // vazio é uma resposta válida ("nada a sugerir"): uma chamada só, e nada da Yui no lugar
+  zerar({ responder: () => texto('') }); assert.equal((await chat(doPlugin())).fala, ''); assert.equal(lm.chats.length, 1);
+  // cortada pelo tamanho: o aviso para a pessoa não entra no texto que o plugin vai usar
+  zerar({ responder: () => ({ choices: [{ message: { role: 'assistant', content: 'Era uma vez' }, finish_reason: 'length' }] }) }); assert.equal((await chat(doPlugin())).fala, 'Era uma vez');
+  // PC fora: erro com a frase, nunca a frase como se fosse a sugestão
+  zerar({ modelos: [] }); const falhou = await chat(doPlugin());
+  assert.equal(falhou.status, 503); assert.match(falhou.texto, /não está baixado no LM Studio/);
+  assert.equal(nuvem.usada, antes);
+});
+
 await test('o interpretador (que fala com a nuvem) não vê a mensagem da Yui local; no "yui" comum segue igual', async () => {
   zerar(); const vistos = []; const observador = { iniciar: (x) => { vistos.push(x); return null; } };
   usar({ observador, modeloAgente: async () => ({ message: { role: 'assistant', content: 'ok' }, usage: null }) });
