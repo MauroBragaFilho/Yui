@@ -196,6 +196,7 @@ const EXATOS: Record<string, Vista> = {
   'desktop.aparelho.revogado': v('Aparelho do Yui Desktop revogado', 'lock', 'bad'),
   'desktop.negado': v('Pedido do Yui Desktop negado', 'lock', 'bad'),
   'desktop.chat': v('Conversa pelo Yui Desktop', 'chat_bubble'),
+  'desktop.titulo': v('Título de conversa criado para o Yui Desktop', 'chat_bubble'),
   'celular.acao': v('Ação do celular pedida pelo app (YouTube Music ou Waze)', 'chat_bubble'),
   'desktop.resumo': v('Central do Yui Desktop lida', 'computer'),
   'desktop.aprovacoes': v('Aprovações vistas no Yui Desktop', 'computer'),
