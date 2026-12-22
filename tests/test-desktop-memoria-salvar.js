@@ -735,6 +735,26 @@ await test('G7: o que veio só da descrição da imagem não vale como o dono di
   assert.deepEqual(linhas().map((m) => [m.type, m.origem]), [['note', 'inferido']]);
 });
 
+await test('G8: turno com imagem nunca vale como o dono disse, nem com a frase apoiada no que ele digitou', async () => {
+  const png = `data:image/png;base64,${Buffer.alloc(8, 1).toString('base64')}`;
+  const visao = async () => ({ ok: true, text: 'uma captura de tela', count: 1 });
+  const modelo = modeloFalso((a, n) => (n === 1 ? comChamadas(chamada(NOME, { texto: 'Usar Postgres no projeto Loja.', tipo: 'decisao' })) : texto('Anotei.')));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: novoServidor(), visao, visaoCache: criarCacheDaVisao() });
+  const r = await chat({ messages: [U([{ type: 'text', text: 'decidi usar Postgres no projeto Loja' }, { type: 'image_url', image_url: { url: png } }])], tools: FERR });
+  assert.equal(r.status, 200, r.texto);
+  assert.deepEqual(linhas().map((m) => [m.type, m.origem]), [['note', 'inferido']]);
+});
+
+await test('G9: nome próprio trocado ou arquivo anexado com marcação não valem como o dono disse', async () => {
+  assert.equal(S.apoiadoNaFala('Usar Orion para teste', 'usar Neon para teste'), false, 'só o nome trocado');
+  assert.equal(S.apoiadoNaFala('Usar Orion para teste.', 'usar Orion para teste'), true);
+  assert.equal(S.apoiadoNaFala('Decidiu usar o Orion apenas para teste', 'eu decidi usar o Orion só pra teste'), true, '1ª para 3ª pessoa');
+  assert.equal(S.apoiadoNaFala('Decidiu usar Postgres no projeto Yui em vez do SQLite', 'vou usar postgres no projeto yui em vez do sqlite'), true, 'maiúscula não importa');
+  assert.equal(S.apoiadoNaFala('Cor favorita do Braga: verde', 'minha cor favorita é verde'), false, 'nome que o dono não escreveu');
+  assert.equal(S.apoiadoNaFala('O dono prefere a cor verde.', 'minha cor favorita é verde'), true);
+  assert.equal(S.apoiadoNaFala('Usar Orion para teste', 'olha <file name="a.md">usar Orion para teste</file>'), false, 'arquivo com marcação');
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
 if (failed) { console.log(`${failed} testes FALHARAM`); process.exitCode = 1; }

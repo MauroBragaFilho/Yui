@@ -1047,7 +1047,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
         // yui_memoria_salvar: a retomada (resumo do trabalho feito, que pode trazer arquivo e página), mesmo sem o pedido antigo, nunca é pedido direto; e a ferramenta confere a frase contra o que o dono DIGITOU
         if (nome === 'yui_memoria_salvar') {
           const resumo = Boolean(retomada) || ehResumoDoApp(falaDoUsuario);
-          return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto && !resumo, falaDoDono: resumo || falaDoUsuario === SEM_TEXTO ? '' : falaDoUsuario });
+          const comImagem = Number(extraDaVisao.imagens) > 0; // (`imagens` é a contagem) turno com imagem: o que ela mostra pode ter vindo de outra pessoa, então nada vale como o dono disse
+          return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto && !resumo && !comImagem, falaDoDono: resumo || falaDoUsuario === SEM_TEXTO ? '' : falaDoUsuario });
         }
         return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto });
       },
