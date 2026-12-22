@@ -918,6 +918,92 @@ await test('H14: título da IA em mais de uma linha (rótulo ou abertura antes, 
   assert.equal(tituloSimples('abcdefghi😀x', 10), 'abcdefghi', 'emoji cortado ao meio sai inteiro');
 });
 
+// ───────────── I. os pedidos dos plugins do app (sugestão da próxima mensagem, "melhorar texto") ─────────────
+
+// o corpo como o app manda (`pi.agent.complete`, capturado em 22/12/2026): o sinal é a sessão própria do pedido, em `prompt_cache_key`
+const SESSAO_DE_PLUGIN = 'plugin-complete:e6f01d8a-4e2f-443f-853c-ff159b82c357';
+const INSTRUCAO_DA_SUGESTAO = 'You write the next message a user is most likely to send in a session with an AI coding agent.';
+const corpoDePlugin = (texto, extra = {}) => ({
+  model: 'yui', messages: [{ role: 'system', content: INSTRUCAO_DA_SUGESTAO }, U(texto)], prompt_cache_key: SESSAO_DE_PLUGIN, stream_options: { include_usage: true }, store: false, max_completion_tokens: 8192, ...extra,
+});
+const TRECHO = 'User: lembra que meu próximo passo é a tela de login\nAssistant: Certo, anotei a tela de login.';
+/** Tudo o que só a fala do dono pode tocar, contado. */
+function usarContando(isolatedChat, extra = {}) {
+  const visto = { isoladas: [], capturas: [], observadas: [], fio: [], turnos: 0 };
+  const fio = criarFioDoDesktop();
+  usar({
+    ai: { chatTurn: async () => { visto.turnos += 1; return { text: 'resposta de conversa' }; }, isolatedChat: async (a) => { visto.isoladas.push(a); return isolatedChat(a); } },
+    capturar: async (c, t) => { visto.capturas.push(t); }, observador: { iniciar: (x) => { visto.observadas.push(x); return null; } },
+    fio: { ...fio, gravar: (...a) => { visto.fio.push(a); return fio.gravar(...a); } }, ...extra,
+  });
+  visto.intacto = () => assert.deepEqual([visto.turnos, visto.capturas, visto.observadas, visto.fio, linhas().length], [0, [], [], [], 0], 'nada do dono foi tocado');
+  return visto;
+}
+
+await test('I1: a sugestão do app responde pela instrução DELE, isolada e privada, sem conversa, captura, interpretador nem texto na auditoria', async () => {
+  const visto = usarContando(async () => 'Mostra como ficou a tela de login');
+  const antes = conversasGravadas();
+  const r = await chat(corpoDePlugin(TRECHO));
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(r.json.choices[0].message.content, 'Mostra como ficou a tela de login');
+  assert.equal(visto.isoladas.length, 1);
+  const [{ prompt, system, sensitive, deadlineAt }] = visto.isoladas;
+  assert.deepEqual([prompt, system, sensitive], [TRECHO, INSTRUCAO_DA_SUGESTAO, true]);
+  assert.ok(deadlineAt <= Date.now() + 80_000, 'responde antes de o app desistir (90 s)');
+  visto.intacto();
+  assert.equal(conversasGravadas(), antes, 'nem cria conversa');
+  const aud = ultimaAuditoria('desktop.chat');
+  assert.deepEqual([aud.origem, aud.resultado], ['plugin', 'ok']);
+  assert.doesNotMatch(JSON.stringify(aud), /login/);
+});
+
+await test('I2: "melhorar texto" com um "lembra que..." no rascunho não vira lembrança; nem o pedido de um plugin descarta a proposta pendente', async () => {
+  const visto = usarContando(async () => 'Lembre-se de que prefiro respostas curtas.');
+  assert.equal((await chat(corpoDePlugin('lembra que prefiro respostas curtas'))).json.choices[0].message.content, 'Lembre-se de que prefiro respostas curtas.');
+  visto.intacto();
+  prepararContinuidade(ENV_CONT());
+  assert.match(await dizer(PEDIDO_DECISAO), /Vou guardar como decisão/);
+  await chat(corpoDePlugin(`User: ${PEDIDO_DECISAO}\nAssistant: Vou guardar como decisão.`));
+  assert.match(await dizer('sim'), /Guardei como decisão/);
+});
+
+await test('I3: sem resposta que sirva, nada vira sugestão: vazio e JSON de ferramenta saem vazios; a IA que falha e o limite são erro, nunca uma frase', async () => {
+  for (const bruto of ['', null, '<think>hum</think>', '{"name":"Bash","arguments":{"command":"ls"}}']) {
+    usarContando(async () => bruto);
+    const r = await chat(corpoDePlugin(TRECHO));
+    assert.deepEqual([r.status, r.json.choices?.[0].message.content], [200, ''], String(bruto));
+  }
+  usarContando(async () => { throw new Error('caiu'); });
+  assert.equal((await chat(corpoDePlugin(TRECHO))).status, 503);
+  usarContando(async () => { throw Object.assign(new Error('fechada'), { code: 'PERFIL_FECHADO', mensagemCurta: 'A rota privada está fechada.' }); });
+  const fechada = await chat(corpoDePlugin(TRECHO));
+  assert.equal(fechada.status, 503);
+  assert.match(fechada.texto, /A rota privada está fechada/);
+  const visto = usarContando(async () => 'não devia', { limiteDeIA: () => true });
+  assert.equal((await chat(corpoDePlugin(TRECHO))).status, 429);
+  assert.equal(visto.isoladas.length, 0);
+  assert.equal((await chat(corpoDePlugin('a'.repeat(16_001)))).status, 400);
+});
+
+await test('I4: em stream (como o app pede) e o título com a sessão de plugin, que continua sendo título', async () => {
+  usarContando(async () => 'Roda os testes');
+  const sse = await chat(corpoDePlugin(TRECHO, { stream: true }));
+  assert.match(sse.texto, /"content":"Roda os testes"/);
+  assert.match(sse.texto, /data: \[DONE\]/);
+  const visto = usarContando(async () => 'Título: Tela de login');
+  assert.equal((await chat(corpoDoTitulo('guarda a tela de login', { prompt_cache_key: SESSAO_DE_PLUGIN }))).json.choices[0].message.content, 'Tela de login');
+  assert.match(visto.isoladas[0].system, /títulos curtos/);
+});
+
+await test('I5: a mensagem do dono que parece a de um plugin continua sendo conversa', async () => {
+  for (const prompt_cache_key of [undefined, 'sessao-do-dono', 'x-plugin-complete:1']) {
+    const visto = usarContando(async () => { throw new Error('não é pedido de plugin'); });
+    const r = await chat(corpoDePlugin(TRECHO, { prompt_cache_key }));
+    assert.equal(r.json.choices[0].message.content, 'resposta de conversa', String(prompt_cache_key));
+    assert.deepEqual(visto.capturas, [TRECHO]);
+  }
+});
+
 srv.close();
 console.log(`\n${passed} testes OK`);
 if (failed) { console.log(`${failed} testes FALHARAM`); process.exitCode = 1; }

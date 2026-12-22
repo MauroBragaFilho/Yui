@@ -497,6 +497,60 @@ async function responderTituloDoApp(ctx, res, d, { titulo, stream, local }) {
   return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, titulo.pedido.length + titulo.resposta.length, resposta.length) });
 }
 
+// ───────────────────────── os pedidos dos plugins do app ─────────────────────────
+
+/**
+ * Um pedido feito por um PLUGIN do app (`pi.agent.complete`: a sugestão da próxima mensagem, "melhorar texto", o teste de modelo), nunca a fala do dono. O app dá a cada um
+ * uma sessão só dele, `plugin-complete:<uuid>`, que chega em `prompt_cache_key`: é esse o sinal, nunca o texto, que o dono poderia escrever. 22/12/2026: chegavam como conversa
+ * comum, então cada sugestão criava uma conversa, passava pela captura da memória, pelo interpretador, pelas pré-rotas e pela ponte da DM, e a instrução do plugin era ignorada.
+ * O título (acima) vem com a mesma sessão e tem o caminho dele, que é testado antes.
+ */
+const SESSAO_DE_PLUGIN_RE = /^plugin-complete:/;
+const PRAZO_DO_PLUGIN_MS = 80_000; // o app desiste do pedido em 90 s
+const INSTRUCAO_PADRAO_DO_PLUGIN = 'Faça só o que o texto pede e responda só com o resultado, sem comentar.';
+
+/** { instrucao, texto } quando o corpo é o pedido de um plugin do app; senão null. */
+function pedidoDePluginDoApp(corpo) {
+  if (!SESSAO_DE_PLUGIN_RE.test(String(corpo?.prompt_cache_key ?? ''))) return null;
+  const textoDe = (papel) => corpo.messages.filter((m) => m?.role === papel).map(textoDaMensagem).filter(Boolean).join('\n\n');
+  return { instrucao: textoDe('system') || INSTRUCAO_PADRAO_DO_PLUGIN, texto: textoDe('user') };
+}
+
+/**
+ * Responde o pedido de um plugin: UMA chamada isolada e privada, com a instrução do plugin (sem persona, memória, histórico nem ferramentas), e nada gravado. A Yui local usa só
+ * o modelo do PC. Vazio é resposta válida ("nada a sugerir"); uma falha é sempre erro, nunca uma frase com 200, que o plugin mostraria como se fosse a sugestão.
+ */
+async function responderPluginDoApp(ctx, res, d, { plugin, stream, local }) {
+  const { instrucao, texto } = plugin;
+  if (texto.length > MAX_MENSAGEM) throw entradaInvalida(`A mensagem passa de ${MAX_MENSAGEM} caracteres.`);
+  const base = { chars: texto.length, stream, origem: 'plugin', ...(local ? { local: local.id } : {}) };
+  if (d.limiteDeIA?.(ctx)) {
+    auditar('desktop.chat', ctx, { ...base, resultado: 'muitas-requisicoes' });
+    return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
+  }
+  let bruto;
+  try {
+    const prazo = { ...d, prazoDoChatMs: Math.min(d.prazoDoChatMs ?? PRAZO_DO_PLUGIN_MS, PRAZO_DO_PLUGIN_MS) };
+    bruto = await comPrazoDoChat(prazo, async (deadlineAt) => {
+      if (!local) return d.ai.isolatedChat({ prompt: texto, system: instrucao, ctx, sensitive: true, deadlineAt });
+      const pedido = { role: 'user', content: texto };
+      const r = await (d.yuiLocal ?? yuiLocalDoProcesso()).conversar({ env: d.env, tamanho: local, messages: [{ role: 'system', content: instrucao }, pedido], tools: [], deadlineAt, pedido, cru: true });
+      return r.message.content;
+    });
+  } catch (err) {
+    const esgotou = ehTempoEsgotado(err);
+    avisarFalhaDaIA('plugin do app', esgotou, err);
+    auditar('desktop.chat', ctx, { ...base, ...(local && err?.motivo ? { falhaDoLocal: String(err.motivo).slice(0, 40) } : {}), resultado: esgotou ? 'tempo-esgotado' : 'inteligencia-indisponivel' });
+    return esgotou
+      ? enviarErro(res, 504, 'tempo-esgotado', 'A Yui demorou demais para responder. Tente de novo.')
+      : enviarErro(res, 503, 'inteligencia-indisponivel', (err?.code === 'PERFIL_FECHADO' && err.mensagemCurta) || 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
+  }
+  let resposta = stripThinking(String(bruto ?? '')).trim();
+  if (isRawToolLeak(resposta)) resposta = '';
+  auditar('desktop.chat', ctx, { ...base, respostaChars: resposta.length, resultado: 'ok' });
+  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, instrucao.length + texto.length, resposta.length), ...(local ? { modelo: local.id } : {}) });
+}
+
 /** A resposta do modo agente com tool_calls: JSON (finish_reason "tool_calls") ou SSE no formato OpenAI. */
 function responderToolCalls(res, d, { texto, calls, stream, usage, modelo = MODELO_DESKTOP }) {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
@@ -834,6 +888,9 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   // o pedido de TÍTULO do app não é fala do dono: só o título, sem memória, conversa, fio, ponte, pré-rota, interpretador nem observação da continuidade
   const pedidoDeTitulo = !origem && !ehSubagente && fala ? pedidoDeTituloDoApp(corpo, fala) : null;
   if (pedidoDeTitulo) return responderTituloDoApp(ctx, res, d, { titulo: pedidoDeTitulo, stream: corpo.stream === true, local });
+  // idem para os outros pedidos dos plugins do app (a sugestão da próxima mensagem, "melhorar texto")
+  const pedidoDePlugin = !origem && !ehSubagente && fala ? pedidoDePluginDoApp(corpo) : null;
+  if (pedidoDePlugin) return responderPluginDoApp(ctx, res, d, { plugin: pedidoDePlugin, stream: corpo.stream === true, local });
   if (fala && !origem && !ehSubagente) notarAtividadeDoDono(); // o dono falou pelo app: o assunto na DM espera (só um número em RAM)
   const retomada = fala ? retomadaDoApp(corpo.messages) : null; // última `user` = resumo do app: o pedido real vem de antes, e nunca é conversa nova
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');

@@ -331,7 +331,7 @@ export function criarYuiLocal({ buscar = (...a) => globalThis.fetch(...a), agora
     ociosa?.unref?.();
   };
 
-  const umaVez = async ({ env, tamanho: t, messages, tools, toolChoice, deadlineAt, pedido, fala = '' }) => {
+  const umaVez = async ({ env, tamanho: t, messages, tools, toolChoice, deadlineAt, pedido, fala = '', cru = false }) => {
     const cfg = configDoLocal(env);
     const erro = (motivo) => new ErroDoPcLocal(motivo, { nome: cfg.nome, rotulo: t.rotulo });
     if (!cfg.ligada) throw erro(cfg.motivo);
@@ -367,7 +367,7 @@ export function criarYuiLocal({ buscar = (...a) => globalThis.fetch(...a), agora
           const message = { ...escolha.message };
           const escritas = comTools && !message.tool_calls?.length ? chamadasNoTexto(message.content, new Set(tools.map((x) => x.function.name))) : null;
           if (escritas) { message.content = escritas.texto || null; message.tool_calls = escritas.calls; }
-          if (escolha.finish_reason === 'length' && typeof message.content === 'string' && message.content.trim() && !message.tool_calls?.length) message.content = `${message.content.trimEnd()}…\n\n(Parei aqui para caber no tempo. Se quiser o resto, me diga "continua".)`;
+          if (!cru && escolha.finish_reason === 'length' && typeof message.content === 'string' && message.content.trim() && !message.tool_calls?.length) message.content = `${message.content.trimEnd()}…\n\n(Parei aqui para caber no tempo. Se quiser o resto, me diga "continua".)`;
           logger.info(`[Desktop] Yui local: ${t.rotulo}, ${carregou ? `carregou em ${prontoEm - inicio} ms, ` : ''}respondeu em ${agora() - comecou} ms (${Number(r.json?.usage?.prompt_tokens) || '?'} tokens lidos, ${Number(r.json?.usage?.completion_tokens) || '?'} escritos)`);
           // `modelo: null`: só há um; a nova tentativa do laço (aviso de ferramenta inválida) usa este mesmo
           return { message, usage: r.json?.usage ?? null, via: 'local', modelo: null };
@@ -375,7 +375,7 @@ export function criarYuiLocal({ buscar = (...a) => globalThis.fetch(...a), agora
         throw erro('grande');
       };
       let r = await falar(messages);
-      if (vazia(r.message)) {
+      if (!cru && vazia(r.message)) {
         r = await falar([...messages, { role: 'user', content: AVISO_VAZIA }]);
         logger.info(`[Desktop] Yui local: resposta vazia; depois do aviso, ${vazia(r.message) ? 'vazia de novo' : 'respondeu'}`);
         if (vazia(r.message)) {
@@ -398,7 +398,7 @@ export function criarYuiLocal({ buscar = (...a) => globalThis.fetch(...a), agora
   };
 
   return {
-    /** UMA chamada ao modelo do PC. Lança ErroDoPcLocal. Os pedidos entram em fila. */
+    /** UMA chamada ao modelo do PC. Lança ErroDoPcLocal. Os pedidos entram em fila. `cru`: o texto vai para um plugin do app, não para uma pessoa (vazio vale, sem avisos da Yui). */
     conversar(p) {
       const vez = fila.then(() => umaVez(p));
       fila = vez.then(() => {}, () => {});
