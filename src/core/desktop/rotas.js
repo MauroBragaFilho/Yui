@@ -1139,8 +1139,9 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     // a trilha do turno (as yui_* guardadas, a cauda do app e as yui_* novas) vai junto, cada resultado cortado em 8 KB
     if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, trilha: [...guardados, ...cauda, ...laco.novos], resposta });
     else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
-    // a ponte: só o turno de conversa comum (sem ferramenta do app nem da Yui: o que veio de arquivo, agenda ou comando não passa para a DM), em texto
-    if (ponte && !cauda.length && !guardados.length && !laco.execucoes.length && !extraDaVisao.imagens?.length && fala && falaDoUsuario !== SEM_TEXTO) { try { ponte.registrar({ origem: 'desktop', pergunta: falaDoUsuario, resposta, agora: d.agora().getTime() }); } catch { /* a ponte nunca derruba a conversa */ } }
+    // a ponte: só o turno de conversa comum (sem ferramenta do app nem da Yui: o que veio de arquivo, agenda ou comando não passa para a DM), em texto.
+    // `extraDaVisao.imagens` é a CONTAGEM de imagens (número, de resolverVisao), não uma lista: turno com imagem nunca passa.
+    if (ponte && !cauda.length && !guardados.length && !laco.execucoes.length && !(Number(extraDaVisao.imagens) > 0) && fala && falaDoUsuario !== SEM_TEXTO) { try { ponte.registrar({ origem: 'desktop', pergunta: falaDoUsuario, resposta, agora: d.agora().getTime() }); } catch { /* a ponte nunca derruba a conversa */ } }
     // se o yui_memoria_salvar já guardou neste turno como o dono disse, a captura das frases do dono ("lembra que...") não grava de novo a mesma coisa com outras palavras;
     // anotação a confirmar, "não mudei nada" ou recusa não contam (a captura continua sendo o caminho do pedido explícito)
     if (!salvouComoDonoNoTurno([...guardados, ...laco.novos])) { try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ } }
