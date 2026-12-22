@@ -1,8 +1,8 @@
 // Continuidade (projetos e decisões do dono), YUI_CONTINUIDADE=true (padrão: desligado).
 //
-// Usado pela DM do dono (llmHandler) e pelo chat do app (API). Nada é gravado direto: o pedido EXPLÍCITO vira uma proposta com o
-// texto exato, e só um "sim" sozinho grava. Qualquer outra mensagem descarta a proposta (um "sim" depois não grava nada).
-// A proposta fica em RAM, vale 2 minutos e é presa à interface onde nasceu ('dm' ou 'app').
+// Usado pela DM do dono (llmHandler), pelo chat do app (API) e, desde 22/12/2026, pelo chat do Desktop (com YUI_DESKTOP_MEMORIA_SALVAR=ativo). Nada é gravado direto:
+// o pedido EXPLÍCITO vira uma proposta com o texto exato, e só um "sim" sozinho grava. Qualquer outra mensagem descarta a proposta (um "sim" depois não grava nada).
+// A proposta fica em RAM, vale 2 minutos e é presa à interface onde nasceu ('dm', 'app' ou 'desktop').
 //
 // Regras: só o DONO, memória pessoal e conversa privada 1:1 (nunca servidor, call ou voz). Quem chama só passa a fala do próprio
 // autor (nunca texto de terceiros ou citação). Módulo sem Discord e sem rede: a memória entra por parâmetro.
@@ -79,7 +79,7 @@ const chave = (interfaceId, userId) => `${interfaceId}:${userId}`;
 
 /** Descarta a proposta desta pessoa (sem `interfaceId`, a de todas as interfaces). */
 export function descartarContinuidade(userId, interfaceId = null) {
-  for (const i of interfaceId ? [interfaceId] : ['dm', 'app']) pendentes.delete(chave(i, userId));
+  for (const i of interfaceId ? [interfaceId] : ['dm', 'app', 'desktop']) pendentes.delete(chave(i, userId));
 }
 export function __resetContinuidadeForTests() { pendentes.clear(); }
 

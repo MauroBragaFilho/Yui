@@ -51,6 +51,7 @@
     "test:desktoprotas": "node tests/test-desktop-rotas.js",
     "test:desktopagente": "node tests/test-desktop-agente.js",
     "test:desktopservidor": "node tests/test-desktop-servidor.js",
+    "test:desktopmemoria": "node tests/test-desktop-memoria-salvar.js",
     "test:desktoplocal": "node tests/test-desktop-yui-local.js",
     "test:modostrabalho": "node tests/test-modos-trabalho.js",
     "test:celularapps": "node tests/test-celular-apps.js",
