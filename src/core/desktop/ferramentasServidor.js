@@ -724,10 +724,12 @@ const reid = () => `yui_call_${crypto.randomUUID().replace(/-/g, '').slice(0, 20
  * @param {() => number} [p.agora]  (testes) o relógio do prazo
  * @param {object|null} [p.parcial]  (rota do Desktop) recebe o andamento (execucoes, novos, ocultos, voltas, usage, diagnostico) para a rota guardar a trilha se a IA
  *   falhar no meio; a rota marca `encerrado` quando já respondeu, e o laço não roda mais nenhuma yui_* em segundo plano
+ * @param {((texto: string, p: { execucoes: object[] }) => string|null)|null} [p.conferirTexto]  (chat do celular) confere a resposta só com texto: devolve o aviso para UMA nova
+ *   tentativa, ou null quando está boa. Sem ele, a regra do Desktop: só com ferramentas do app e só para a ação anunciada
  * @returns {Promise<{ norm: object, usageReal: object|null, execucoes: object[], novos: object[], voltas: number, ocultos: Array<{ tipo: string, quantidade: number }>, diagnostico: { falha: string|null, nomes: string[], modelo: string|null, recuperouCom: string|null, cutucada?: boolean, cutucadaFuncionou?: boolean, segundaCutucada?: boolean, cutucadaCom?: string } }>}
  *   `usageReal`: o uso da última chamada que trouxe uso (o tamanho da conversa), não a soma das voltas.
  */
-export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR, reservaFinalMs = null, agora = () => Date.now(), parcial = null }) {
+export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, nomesApp, toolsServidor, executar, ajustar = (m) => m, deadlineAt = null, maxVoltas = MAX_VOLTAS_DO_SERVIDOR, reservaFinalMs = null, agora = () => Date.now(), parcial = null, conferirTexto = null }) {
   const nomesServidor = new Set(toolsServidor.map((t) => t.function.name));
   const ofertadas = { has: (n) => nomesApp.has(n) || (typeof n === 'string' && n.startsWith(PREFIXO_DO_SERVIDOR)) };
   const soApp = { has: (n) => nomesApp.has(n) };
@@ -752,6 +754,7 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
   const todas = [...toolsApp, ...toolsServidor];
   const atuais = () => ajustar([...mensagens, ...novos]);
   let voltas = 0;
+  const avisoDoTexto = (t) => (conferirTexto ? conferirTexto(t, { execucoes }) : toolsApp.length && anunciaAcaoSemFazer(t) ? AVISO_DE_ACAO_ANUNCIADA : null);
   let cutucou = false; // UMA cutucada por pedido (com até duas chamadas, a 2ª em outro modelo): resposta só com texto que anuncia uma ação sem fazê-la
   let inicioDaRodada = null;
   let ultimaRodadaMs = 0;
@@ -797,16 +800,17 @@ export async function executarLaco({ chamar, normalizar, mensagens, toolsApp, no
     // Resposta só com texto que ANUNCIA o próximo passo ("agora vou atualizar X"): no app isso encerra a vez. UMA nova chamada, mesmo modelo, com o aviso; se ele anunciar de
     // novo (ou vier vazio), UMA última com OUTRO modelo da lista (16/12: com o Nemotron, só 1 de 4 cutucadas no mesmo modelo funcionou e a tarefa parava). Nunca em laço.
     // Na rodada do limite (voltas ou tempo) NÃO: o aviso pediu justamente o próximo passo em texto, e a cutucada mandaria o modelo agir (com as ferramentas do app).
-    if (n.tipo === 'texto' && !cutucou && !limite && toolsApp.length && anunciaAcaoSemFazer(n.texto)) {
+    const avisoDaResposta = n.tipo === 'texto' && !cutucou && !limite ? avisoDoTexto(n.texto) : null;
+    if (avisoDaResposta) {
       cutucou = true;
       diagnostico.cutucada = true;
       const anunciado = n.texto;
       const modeloQueAnunciou = typeof r?.modelo === 'string' && r.modelo ? r.modelo : null;
-      const comAviso = () => [...atuaisDaRodada(), { role: 'assistant', content: anunciado }, { role: 'user', content: AVISO_DE_ACAO_ANUNCIADA }];
+      const comAviso = () => [...atuaisDaRodada(), { role: 'assistant', content: anunciado }, { role: 'user', content: avisoDaResposta }];
       r = await chamar(comAviso(), ferramentas);
       anotarUso(r?.usage);
       let n2 = normalizar(r?.message, aceitas);
-      const semAcao = n2.tipo !== 'tool_calls' && (n2.tipo !== 'texto' || !n2.texto || anunciaAcaoSemFazer(n2.texto));
+      const semAcao = n2.tipo !== 'tool_calls' && (n2.tipo !== 'texto' || !n2.texto || Boolean(avisoDoTexto(n2.texto)));
       const temTempo = !Number.isFinite(deadlineAt) || deadlineAt - agora() > TEMPO_DA_SEGUNDA_CUTUCADA_MS;
       if (semAcao && modeloQueAnunciou && temTempo) {
         diagnostico.segundaCutucada = true;

@@ -11,14 +11,14 @@ import { ajustesDoGrupo, buscarAjustes, ehAvancado, escolherGrupo, GRUPO_AVANCAD
 const raiz = path.resolve(import.meta.dirname, '..');
 const ler = (rel) => fs.readFileSync(path.join(raiz, rel), 'utf8').replace(/\r\n/g, '\n');
 
-// O catálogo real do servidor (os 155 ajustes): a tela tem que mostrar todos, hoje e quando alguém acrescentar um.
+// O catálogo real do servidor (os 156 ajustes): a tela tem que mostrar todos, hoje e quando alguém acrescentar um.
 const { CATALOGO } = await import(pathToFileURL(path.resolve(raiz, '..', '..', 'src', 'core', 'painelConfig.js')).href);
 const itens = CATALOGO.map((i) => ({ chave: i.chave, rotulo: i.rotulo, grupo: i.grupo, tipo: i.tipo, descricao: i.descricao ?? '', secreto: i.tipo === 'segredo', confirmar: i.confirmar ?? undefined, padrao: i.padrao }));
 
-test('o catálogo tem 155 ajustes e cada um aparece em exatamente um grupo da tela (nada se perde)', () => {
-  assert.equal(itens.length, 155);
+test('o catálogo tem 156 ajustes e cada um aparece em exatamente um grupo da tela (nada se perde)', () => {
+  assert.equal(itens.length, 156);
   const grupos = gruposDaTela(itens);
-  assert.equal(grupos.reduce((s, g) => s + g.total, 0), 155);
+  assert.equal(grupos.reduce((s, g) => s + g.total, 0), 156);
   const vistos = new Map();
   for (const g of grupos) for (const i of ajustesDoGrupo(itens, g.grupo)) vistos.set(i.chave, (vistos.get(i.chave) ?? 0) + 1);
   for (const i of itens) assert.equal(vistos.get(i.chave), 1, i.chave);
