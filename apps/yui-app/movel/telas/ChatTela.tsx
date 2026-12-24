@@ -291,7 +291,11 @@ function Bolha({ b, abreSozinha, onTentar, onAbrir, som, onSom }: {
         >
           {minha ? <Text style={[type.body, { color: colors.btnFg }]} selectable>{b.texto}</Text> : <TextoMarkdown texto={b.texto} cor={colors.text} />}
         </View>
-        {minha ? null : <BotaoIcone icone={som === 'parado' ? 'som' : 'parar'} rotulo={ROTULO_DO_SOM[som]} onPress={onSom} cor={som === 'tocando' ? colors.accentText : colors.muted} />}
+        {minha ? null : (
+          <View style={estilos.somDaBolha}>
+            <BotaoIcone icone={som === 'parado' ? 'som' : 'parar'} rotulo={ROTULO_DO_SOM[som]} onPress={onSom} cor={som === 'tocando' ? colors.accentText : colors.muted} />
+          </View>
+        )}
       </View>
       {som === 'preparando' ? <Text style={[type.caption, { color: colors.muted }]} accessibilityLiveRegion="polite">Preparando a voz…</Text> : null}
       {b.acao ? <Botao rotulo={b.acao.rotulo} variante="primario" onPress={() => onAbrir(b.acao as AcaoDaYui)} /> : null}
@@ -311,6 +315,7 @@ const estilos = StyleSheet.create({
   seloCelular: { color: colors.muted, borderColor: colors.border, borderWidth: 1, paddingHorizontal: spacing.sm, paddingVertical: 1, borderRadius: radius.pill, overflow: 'hidden' },
   aviso: { backgroundColor: colors.accentLight, borderRadius: radius.md, padding: spacing.md, gap: spacing.xs, marginBottom: spacing.md, minHeight: TOQUE },
   bolhaLinha: { flexDirection: 'row', alignItems: 'flex-end', maxWidth: '100%' },
+  somDaBolha: { marginVertical: -6 }, // o toque de 44 passa um pouco do balão de uma linha; assim o ícone fica no meio dele
   bolha: { maxWidth: '88%', flexShrink: 1, borderRadius: radius.lg, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   bolhaMinha: { backgroundColor: colors.userBubble },
   bolhaYui: { backgroundColor: colors.yuiBubble },
