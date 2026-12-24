@@ -83,6 +83,7 @@ export const SUITES = [
   'test:modostrabalho',
   // Ações para o celular (S8): "toca X" e "quanto tempo até X" por código, URLs de lista fechada, TomTom falsa, cota, cache, rota do chat só no Android.
   'test:celularapps',
+  'test:celularferramentas',
   // Acesso fora do Tailscale pelo Funnel (porta pública, desligada por padrão): chave do app por hash, freio por IP, só /v1/desktop/, via publico, chave pela DM do dono.
   'test:acessopublico',
   // Condições da Liz (30/11) para o acesso público: janela do pareamento, avisos ao dono, sobrecarga, IP sem falsificação, matriz de isolamento, chave que não reaparece e revogação dos aparelhos pareados pelo público.

@@ -23,6 +23,8 @@ import { notarAtividadeDoDono } from '../atividadeDoDono.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as aiPadrao from '../ai/manager.js';
+import { falaComConhecimento } from '../ai/manager.js';
+import { tirarCodigos } from '../../utils/knowledgeBase.js';
 import * as memoriaPadrao from '../memory/store.js';
 import { buildMemoryBlock, captureFromUserText, pedeParaGuardar, isMemoryEnabled } from '../discordAdapter.js';
 import { rotearAprendizado, observarAprendizado } from '../memory/aprendizado.js';
@@ -63,6 +65,7 @@ import { canalLigado, portaDoCanal } from '../../integrations/youtube/index.js';
 import { buildPersonaPrompt } from '../persona.js';
 import { modosLigado, modosDoDesktop } from '../modos/servico.js';
 import { celularLigado, celularAppsDoProcesso, lerPosicaoDoCabecalho } from '../celular/apps.js';
+import { ferramentasDoCelularLigadas, soAsDoCelular, montarSistemaDoCelular, trilhaDoCelular, criarConferenciaDoCelular, respostaDoCelular, semPesquisaNaoPedida, precisaDasFerramentas, QUEM_PEDE_NO_CELULAR } from '../celular/ferramentas.js';
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
 import { comEstado, estadoVivoLigado, estadoVivoDoProcesso, fluxoDeEstadoDoProcesso } from './estadoVivo.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta, memoriaSalvarLigada, chatDoDesktopDoDono, ehLembrancaDoDono } from './ferramentasServidor.js';
@@ -1033,6 +1036,13 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     extraDaVisao = { imagens: v.imagens, visao: v.estado };
   }
   if (agente) return conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, respondendo: subagente ? null : falaAntesDaPergunta(corpo.messages), extraDaVisao, stream, entrada, sessao, conversaId, ouvindo, subagente, retomada: Boolean(retomada) });
+  // O chat do celular com as ferramentas da Yui (YUI_CELULAR_FERRAMENTAS, padrão off): o mesmo laço do modo agente, com a lista e as instruções do celular. Sem rota de IA com
+  // ferramentas nesta instalação, a conversa segue pelo caminho de sempre, abaixo.
+  const doCelular = !programa && !retomada ? ferramentasNoCelular(ctx, d, falaDoUsuario) : null;
+  if (doCelular) {
+    const feito = await conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, extraDaVisao, stream, entrada: { tools: [], nomes: new Set(), cauda: [], contextoApp: '', escolha: 'auto' }, sessao, conversaId, ouvindo, celular: doCelular });
+    if (feito !== SEM_ROTA_NO_CELULAR) return feito;
+  }
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
   // Origem "programa": o histórico é o que o PROGRAMA mandou (sem ler nem gravar o fio do app) e o `system` dele entra cercado, depois da persona.
   const conversa = programa ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao: false });
@@ -1111,10 +1121,40 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
   } catch { /* a auditoria nunca muda a resposta */ }
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, respondendo = null, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false }) {
+/** conversarComFerramentas devolve isto (sem ter respondido) quando o celular pediu e não há rota de IA com ferramentas: quem chamou segue no chat comum. */
+const SEM_ROTA_NO_CELULAR = Symbol('sem rota de IA com ferramentas');
+
+/**
+ * O chat do celular usa as ferramentas da Yui neste pedido? { tools, blocos, trechos } ou null (o chat de sempre). Só com YUI_CELULAR_FERRAMENTAS=ativo, só o dono no próprio
+ * aparelho Android. "pesquisa X" fica no caminho de sempre, que já pesquisa por código. Nunca lança.
+ */
+function ferramentasNoCelular(ctx, d, falaDoUsuario) {
+  try {
+    if (!ferramentasDoCelularLigadas(d.env) || !d.servidor || String(ctx?.plataformaDoAparelho ?? '').toLowerCase() !== 'android' || !chatDoDesktopDoDono(ctx)) return null;
+    if (!precisaDasFerramentas(falaDoUsuario) && d.ai.pesquisaPedidaNoApp?.({ ctx, text: falaDoUsuario }) === true) return null; // "pesquisa X e me lembra às 18h" fica aqui
+    const tools = soAsDoCelular(d.servidor.listar(ctx, new Set()));
+    if (!tools.length) return null;
+    // os guias de jogos e os dados de veículos do GTA que o chat comum já levava junto da fala
+    let conhecimento = null;
+    try { conhecimento = d.ai.conhecimentoDoApp?.({ ctx, text: falaDoUsuario }) ?? null; } catch { conhecimento = null; }
+    return { tools, blocos: conhecimento?.blocos ?? '', trechos: conhecimento?.trechos ?? [] };
+  } catch { return null; }
+}
+
+/**
+ * A pergunta da Yui que o dono responde agora, no celular (o mesmo que falaAntesDaPergunta, para o peso da lembrança). O app do celular manda só a última fala, então ela sai da
+ * conversa guardada, e só quando a fala de antes foi DIGITADA no celular: a do Desktop pode trazer junto a descrição de uma imagem ou o resumo de uma retomada.
+ */
+function perguntaNoCelular(d, conversa, falaDoUsuario) {
+  const anterior = (conversa?.mensagens ?? []).filter((m) => m.role === 'user').at(-1);
+  if (anterior?.origem !== 'celular' || /\n\n(?:Descrição da\(s\) |\[o usuário mandou )/.test(String(anterior.content ?? ''))) return null;
+  return falaAntesDaPergunta([...d.conversas.historicoDeTexto(conversa), { role: 'user', content: falaDoUsuario }]);
+}
+
+async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, respondendo = null, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false, celular = null }) {
   const { tools, nomes, cauda, contextoApp, escolha, avisos = [], reenvio = false, local = null } = entrada;
   const continuacao = cauda.length > 0 || reenvio;
-  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
+  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}), ...(celular ? { celular: true } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
   // subagente: nada da conversa do dono (nem o fio), memória ou cumprimento; o histórico é o do próprio pedido
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
@@ -1130,6 +1170,10 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const jeito = Boolean(subagente) && programadoraComJeito(d.env);
   try { toolsServidor = d.servidor && escolha !== 'none' && (!subagente || jeito) ? d.servidor.listar(ctx, nomes) : []; } catch { toolsServidor = []; }
   if (subagente) toolsServidor = soAsDaProgramadora(toolsServidor);
+  // celular: a lista já filtrada (ferramentasNoCelular) e o que veio antes desta fala, que a conferência e a pesquisa também olham
+  const antesDaFala = !celular ? [] : conversaId ? d.conversas.mensagensParaOPrompt(conversa) : historico;
+  if (celular) toolsServidor = semPesquisaNaoPedida(celular.tools, { fala: falaDoUsuario, anteriores: antesDaFala });
+  const nomesDaYui = toolsServidor.map((t) => t.function.name);
   if (local) toolsServidor = enxugarFerramentas(toolsServidor, local.toolsYui);
   const guardaTurno = !subagente || toolsServidor.length > 0; // o subagente sem yui_* não usa a memória do turno
   const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
@@ -1155,12 +1199,13 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     if (typeof antes === 'string') promptLocal.agora = antes;
     else d.contextoLocal.gravar(chaveDoCache, [{ role: 'user', content: promptLocal.agora }]);
   }
-  const pedido = { role: 'user', content: `${promptLocal?.agora ?? ''}${semSegredo(fala)}` };
+  const pedido = { role: 'user', content: celular ? falaComConhecimento(celular.blocos, fala) : `${promptLocal?.agora ?? ''}${semSegredo(fala)}` };
+  const pergunta = celular ? perguntaNoCelular(d, conversa, falaDoUsuario) : respondendo;
   const mensagens = [
-    { role: 'system', content: promptLocal ? promptLocal.sistema : subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name) }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
+    { role: 'system', content: promptLocal ? promptLocal.sistema : celular ? montarSistemaDoCelular({ ctx, memoryBlock, cumprimento, nomes: nomesDaYui, agoraTexto: agoraNoFuso(d), ...(d.persona ? { persona: d.persona } : {}) }) : subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name) }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
     // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
     // subagente com a janela própria: o histórico inteiro do pedido, com as ferramentas (os resultados já vêm com os segredos ocultos)
-    ...(conversaId ? d.conversas.mensagensParaOPrompt(conversa) : subagente?.completo ? subagente.completo.map((m) => (m.role === 'tool' ? m : { ...m, content: semSegredo(m.content) })) : historico.map((m) => ({ role: m.role, content: semSegredo(m.content) }))),
+    ...(conversaId ? (celular ? trilhaDoCelular(antesDaFala, nomesDaYui) : d.conversas.mensagensParaOPrompt(conversa)) : subagente?.completo ? subagente.completo.map((m) => (m.role === 'tool' ? m : { ...m, content: semSegredo(m.content) })) : historico.map((m) => ({ role: m.role, content: semSegredo(m.content) }))),
     pedido,
     ...guardados,
     ...cauda,
@@ -1184,19 +1229,23 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const modelo = local
     ? (a) => (d.yuiLocal ?? yuiLocalDoProcesso()).conversar({ env: d.env, tamanho: local, messages: a.messages, tools: a.tools, toolChoice: a.toolChoice, deadlineAt: a.deadlineAt, pedido, fala: pedeParaGuardar(falaDoUsuario) ? '' : falaDoUsuario }) // "anota que ..." é gravado pelo código no fim do turno: ali "anotei" é verdade
     : d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
+  // celular: "anota que ..." é gravado pelo código no fim do turno, então ali "anotei" é verdade; "criei o lembrete" continua sendo conferido
+  const conferir = celular ? criarConferenciaDoCelular(falaDoUsuario, { anteriores: antesDaFala, guarda: pedeParaGuardar(falaDoUsuario) }) : null;
   const doModelo = subagente ? { modelo: MODELO_SUBAGENTE } : local ? { modelo: local.id } : {};
   let norm;
   let usageReal = null;
   let fechado = null;
   let laco = { execucoes: [], novos: [], voltas: 0, diagnostico: null };
-  let consultouFora = false;
+  let consultouFora = Boolean(celular) && Number(extraDaVisao.imagens) > 0; // celular: o que uma imagem mostra pode ter vindo de outra pessoa
+  const quemPede = celular ? { quem: QUEM_PEDE_NO_CELULAR } : {};
   // o andamento do laço (execuções, trilha, voltas): se a IA falhar no meio, depois de ferramentas da Yui, a trilha não se perde
   const parcial = {};
   try {
     laco = await comPrazoDoChat({ ...d, prazoDoChatMs: subagente?.prazoMs ?? local?.prazoMs ?? d.prazoDoChatMs }, (deadlineAt) => executarLaco({
-      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(contexto ? { porModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
+      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: celular && !ferramentas.length ? 'none' : escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(contexto ? { porModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
+      ...(celular ? { conferirTexto: conferir } : {}),
       // pedidoDireto (YUI_APROVACAO_LEVE): o dono pediu agora, no chat; nunca subagente, continuação (resultado de ferramenta) nem depois de pesquisa na web neste turno
       executar: (nome, argumentos, oferecidas) => {
         const direto = !subagente && !continuacao && !consultouFora;
@@ -1205,9 +1254,9 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
         if (nome === 'yui_memoria_salvar') {
           const resumo = Boolean(retomada) || ehResumoDoApp(falaDoUsuario);
           const comImagem = Number(extraDaVisao.imagens) > 0; // (`imagens` é a contagem) turno com imagem: o que ela mostra pode ter vindo de outra pessoa, então nada vale como o dono disse
-          return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto && !resumo && !comImagem, falaDoDono: resumo || falaDoUsuario === SEM_TEXTO ? '' : falaDoUsuario, respondendo: resumo || comImagem ? null : respondendo });
+          return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto && !resumo && !comImagem, falaDoDono: resumo || falaDoUsuario === SEM_TEXTO ? '' : falaDoUsuario, respondendo: resumo || comImagem ? null : pergunta, ...quemPede });
         }
-        return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto });
+        return d.servidor.executar({ ctx, nome, argumentos, oferecidas, sessao: aparelho, pedidoDireto: direto, ...quemPede });
       },
       ajustar: naJanela, deadlineAt,
       // perto do prazo do chat, a última rodada responde o que achou e guarda a trilha (o dono diz "continua"), em vez de estourar o prazo e perder tudo
@@ -1232,6 +1281,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
         diagnostico: { ...(parcial.diagnostico ?? {}), falhaDaIa: String(err?.code || err?.name || 'erro').slice(0, 60) },
       };
       ({ norm, usageReal } = laco);
+    } else if (celular && err instanceof SemRotaDeIA) {
+      return SEM_ROTA_NO_CELULAR; // nada foi respondido nem gravado: o chat comum assume
     } else {
       const esgotou = ehTempoEsgotado(err);
       avisarFalhaDaIA('agente', esgotou, err);
@@ -1287,6 +1338,12 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   let resposta = norm.tipo === 'texto' ? norm.texto : '';
   let gravar = Boolean(resposta) && !subagente; // o subagente nunca grava conversa, fio nem memória
   if (norm.tipo === 'invalido' || norm.tipo === 'nenhuma') { resposta = TEXTO_FERRAMENTA_INVALIDA; gravar = false; }
+  else if (celular) {
+    const conferida = respostaDoCelular(resposta, { conferir, execucoes: laco.execucoes });
+    if (conferida !== resposta.trim()) base.respostaTrocada = true; // só o fato: disse que fez sem ferramenta, ou veio vazia depois de agir
+    resposta = celular.trechos.length ? tirarCodigos(conferida, celular.trechos) : conferida;
+    gravar = Boolean(resposta);
+  }
   if (!resposta) {
     auditar('desktop.chat', ctx, { ...base, resultado: 'inteligencia-indisponivel' });
     return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
@@ -1298,7 +1355,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
     // a ponte: só o turno de conversa comum (sem ferramenta do app nem da Yui: o que veio de arquivo, agenda ou comando não passa para a DM), em texto.
     // `extraDaVisao.imagens` é a CONTAGEM de imagens (número, de resolverVisao), não uma lista: turno com imagem nunca passa.
-    if (ponte && !cauda.length && !guardados.length && !laco.execucoes.length && !(Number(extraDaVisao.imagens) > 0) && fala && falaDoUsuario !== SEM_TEXTO) { try { ponte.registrar({ origem: 'desktop', pergunta: falaDoUsuario, resposta, agora: d.agora().getTime() }); } catch { /* a ponte nunca derruba a conversa */ } }
+    if (ponte && !cauda.length && !guardados.length && !laco.execucoes.length && !(celular && mensagens.some((m) => m.role === 'tool')) && !(Number(extraDaVisao.imagens) > 0) && fala && falaDoUsuario !== SEM_TEXTO) { try { ponte.registrar({ origem: 'desktop', pergunta: falaDoUsuario, resposta, agora: d.agora().getTime() }); } catch { /* a ponte nunca derruba a conversa */ } }
     // se o yui_memoria_salvar já guardou neste turno como o dono disse, a captura das frases do dono ("lembra que...") não grava de novo a mesma coisa com outras palavras;
     // anotação a confirmar, "não mudei nada" ou recusa não contam (a captura continua sendo o caminho do pedido explícito)
     if (!salvouComoDonoNoTurno([...guardados, ...laco.novos])) { try { await d.capturar(ctx, falaDoUsuario); } catch { /* guardar memória nunca derruba a conversa */ } }

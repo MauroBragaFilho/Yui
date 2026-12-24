@@ -604,6 +604,32 @@ export function appReviewReply({ ctx, text, reply, history = [], memoryBlock = '
 }
 
 /**
+ * É um pedido inequívoco de pesquisa ("pesquisa X"), que o chat do app já atende sozinho (a pré-rota, ou a revisão da resposta com `searchIfExplicit`)? Só a pergunta, sem
+ * pesquisar: o chat do celular com ferramentas (YUI_CELULAR_FERRAMENTAS) deixa esses pedidos no caminho de sempre.
+ */
+export function pesquisaPedidaNoApp({ ctx, text } = {}, deps = {}) {
+  try {
+    const cfg = readCfg(deps);
+    return Boolean(cfg.enabled) && appEntry(ctx, text).skipCodeSearch !== true && preRouteDecision(String(text ?? ''), { direct: true }).explicit === true;
+  } catch { return false; }
+}
+
+/**
+ * O conhecimento que acompanha a fala no chat do app: { blocos, trechos }. Os trechos dos guias de jogos (utils/knowledgeBase.js) e os dados do veículo do GTA citado.
+ * Público: não muda o provedor. Códigos [K1] que o modelo escreva saem da resposta (tirarCodigos com `trechos`).
+ */
+export function conhecimentoDoApp({ ctx, text } = {}, deps = {}) {
+  const chave = `app:${ctx?.userId ?? ''}`;
+  const conhecimento = (deps.conhecimento ?? buscarConhecimento)(text, { chave });
+  // os dados do veículo do GTA citado (o mesmo código do /yui): preço e velocidade saem dos dados, nunca inventados; o seguimento ("e a velocidade dele?")
+  // continua no veículo da pergunta anterior desta conversa
+  const veiculo = (deps.veiculo ?? contextoDeVeiculoParaConversa)(text, { gta: /GTA Online/.test(conhecimento?.jogo ?? ''), chave });
+  return { blocos: [conhecimento?.bloco, veiculo?.bloco].filter(Boolean).join('\n\n'), trechos: conhecimento?.trechos ?? [] };
+}
+/** A fala com os blocos de conhecimento na frente (o mesmo jeito em qualquer backend, sem mexer na persona). */
+export const falaComConhecimento = (blocos, prompt) => (blocos ? `${blocos}\n\n[MENSAGEM DO USUÁRIO]:\n${prompt}` : prompt);
+
+/**
  * Um turno de conversa do app (POST /v1/chat): pré-rota -> modelo -> guarda de promessa. Devolve { text, researched, historyLine, kind, guarded }.
  * `historyLine`: o que vai ao histórico em RAM no lugar da resposta quando ela veio de uma pesquisa (linha curta e neutra, nunca o texto da web).
  * `text` é SÓ a fala do usuário (padrão: o próprio prompt).
@@ -611,20 +637,13 @@ export function appReviewReply({ ctx, text, reply, history = [], memoryBlock = '
 export async function chatTurn({ prompt, history = [], ctx, memoryBlock = '', text = prompt, perfil = null } = {}, deps = {}) {
   const routed = await appResearchRoute({ ctx, text }, deps);
   if (routed.handled) return routed;
-  // Conhecimento de jogos (utils/knowledgeBase.js): os trechos dos guias que respondem à fala do autor vão junto da mensagem (o mesmo jeito em qualquer
-  // backend, sem mexer na persona). Público: não muda o provedor. Códigos [K1] que o modelo escreva saem da resposta.
-  const chave = `app:${ctx?.userId ?? ''}`;
-  const conhecimento = (deps.conhecimento ?? buscarConhecimento)(text, { chave });
-  // os dados do veículo do GTA citado (o mesmo código do /yui): preço e velocidade saem dos dados, nunca inventados; o seguimento ("e a velocidade dele?")
-  // continua no veículo da pergunta anterior desta conversa
-  const veiculo = (deps.veiculo ?? contextoDeVeiculoParaConversa)(text, { gta: /GTA Online/.test(conhecimento?.jogo ?? ''), chave });
-  const blocos = [conhecimento?.bloco, veiculo?.bloco].filter(Boolean).join('\n\n');
-  const pedido = blocos ? `${blocos}\n\n[MENSAGEM DO USUÁRIO]:\n${prompt}` : prompt;
+  const { blocos, trechos } = conhecimentoDoApp({ ctx, text }, deps);
+  const pedido = falaComConhecimento(blocos, prompt);
   // `perfil` (etapa 10): o perfil de IA que o cérebro escolheu para esta conversa do app (api/perfilDoApp.js). Sem perfil, nenhum campo novo na chamada.
   const reply = await chat({ prompt: pedido, history, ctx, memoryBlock, ...(perfil ? { perfil } : {}) });
   const out = await appReviewReply({ ctx, text, reply, history, memoryBlock, perfil }, deps);
-  return conhecimento?.trechos?.length && !out?.researched && typeof out?.text === 'string'
-    ? { ...out, text: tirarCodigos(out.text, conhecimento.trechos) }
+  return trechos.length && !out?.researched && typeof out?.text === 'string'
+    ? { ...out, text: tirarCodigos(out.text, trechos) }
     : out;
 }
 
