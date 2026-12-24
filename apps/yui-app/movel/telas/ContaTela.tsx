@@ -6,7 +6,7 @@ import type { YuiEstadoConexao } from '../api/tiposCompartilhados.ts';
 import { textoDaConfirmacao } from '../centralLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
 import { ROTULO_DO_CAMINHO, type CaminhoDaYui } from '../caminhoLogic.ts';
-import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, gravarOpcao, lerOpcao } from '../preferencias.ts';
+import { CHAVE_ABRIR_SOZINHA, CHAVE_ENVIAR_FALA, CHAVE_LER_RESPOSTA, CHAVE_USAR_LOCALIZACAO, gravarOpcao, lerOpcao } from '../preferencias.ts';
 import { conexao, roteador } from '../servicos.ts';
 import { Botao, Cabecalho, Cartao, confirmar, TelaComTeclado, TOQUE } from '../ui.tsx';
 import { CampoChave } from './CampoChave.tsx';
@@ -37,6 +37,10 @@ export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { esta
         <Cartao style={{ gap: spacing.md }}>
           <Opcao chave={CHAVE_ABRIR_SOZINHA} rotulo="Abrir o YouTube Music e o Waze sozinha" dica="Quando você pede uma música ou uma rota, a Yui abre o app. Desligada, ela só mostra o botão." />
           <Opcao chave={CHAVE_USAR_LOCALIZACAO} rotulo="Usar a minha localização para o tempo de rota" dica="A posição é pedida só quando você pergunta o tempo até um lugar, e não fica guardada. A permissão de verdade é a do Android." />
+        </Cartao>
+        <Cartao style={{ gap: spacing.md }}>
+          <Opcao chave={CHAVE_ENVIAR_FALA} rotulo="Enviar a minha fala direto" dica="Ao parar de gravar, a mensagem vai para a Yui. Desligada, o texto fica no campo para você conferir antes." />
+          <Opcao chave={CHAVE_LER_RESPOSTA} rotulo="Ler a resposta em voz alta" dica="Só quando você manda a mensagem por voz. Em qualquer resposta dá para tocar no ícone de som. Longas, ela lê o começo." />
         </Cartao>
         {roteador.temPublico ? <Cartao><CampoChave /></Cartao> : null}
         {erro ? <Text style={[type.body, { color: colors.danger }]} accessibilityRole="alert">{erro}</Text> : null}

@@ -1,7 +1,7 @@
 // Chat (aba principal): lista das conversas do servidor (as do Desktop também), abrir, continuar, nova conversa e apagar.
 // O servidor guarda o texto inteiro de cada conversa; o celular só manda a fala nova com X-Yui-Conversa (sem ferramentas do app).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, FlatList, Keyboard, Linking, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, FlatList, Keyboard, Linking, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
 import type { ConversaResumo } from '../api/conversasCliente.ts';
 import {
@@ -9,15 +9,17 @@ import {
   type BolhaDoChat, type EstadoDoChat, type ItemDaLista,
 } from '../chatLogic.ts';
 import { avisoDeFalhaAoAbrir, pareceRota, type AcaoDaYui } from '../acoesLogic.ts';
+import { destinoDaFala, juntarAoCampo, respostaParaLer, tempoDaGravacao } from '../audioLogic.ts';
 import { textoDaConfirmacao } from '../centralLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
 import { lerPosicao } from '../localizacao.ts';
-import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, lerOpcao } from '../preferencias.ts';
+import { CHAVE_ABRIR_SOZINHA, CHAVE_ENVIAR_FALA, CHAVE_LER_RESPOSTA, CHAVE_USAR_LOCALIZACAO, lerOpcao } from '../preferencias.ts';
 import { conexao, conversasDe, aleatorioSeguro } from '../servicos.ts';
 import { TextoMarkdown } from '../TextoMarkdown.tsx';
 import { tirarMarcas } from '../markdownLogic.ts';
 import { Botao, BotaoIcone, Cabecalho, Carregando, confirmar, Falha, Pensando, TelaComTeclado, TOQUE, Vazio } from '../ui.tsx';
 import { useAtualizarAVista, useLeituras } from '../useAtualizacao.ts';
+import { useMicrofone, useVozDaYui } from '../useVoz.ts';
 
 export function ChatTela({ ativa = true }: { ativa?: boolean }) {
   const [aberta, setAberta] = useState<EstadoDoChat | null>(null);
@@ -138,8 +140,13 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
     return () => sub.remove();
   }, [ativa]);
 
-  const enviarTexto = async (fala: string, base: EstadoDoChat) => {
+  const voz = useVozDaYui({ ativo: ativa, aoAvisar: setErro });
+  const falouPorVoz = useRef(false);
+
+  const enviarTexto = async (fala: string, base: EstadoDoChat, porVoz = false) => {
     setErro(null);
+    voz.parar();
+    falouPorVoz.current = porVoz;
     setChat(aoEnviar(base, fala));
     rolarAoFim();
     // A posição só é lida quando a fala parece pedido de rota e o dono deixou; vai neste pedido e não é guardada.
@@ -163,6 +170,25 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
     setTexto('');
     void enviarTexto(v.texto, chat);
   };
+
+  // O que ela entendeu vai direto, ou fica no campo para conferir (opção na Conta, texto já escrito ou grande demais).
+  const aoEntender = async (dito: string) => {
+    const enviarDireto = await lerOpcao(CHAVE_ENVIAR_FALA);
+    if (!montada.current) return;
+    if (destinoDaFala({ campo: texto, dito, enviarDireto }) === 'enviar' && !chat.pensando) void enviarTexto(dito.trim(), chat, true);
+    else setTexto((t) => juntarAoCampo(t, dito));
+  };
+  const microfone = useMicrofone({ ativo: ativa, aoEntender: (t) => void aoEntender(t), aoAvisar: setErro });
+  const gravar = () => { voz.parar(); Keyboard.dismiss(); void microfone.comecar(); };
+
+  // Perguntou por voz: a resposta é lida, se a opção estiver ligada e a conversa ainda estiver na tela.
+  const ultima = respostaParaLer(chat.bolhas);
+  useEffect(() => {
+    if (chat.pensando || !falouPorVoz.current) return;
+    falouPorVoz.current = false;
+    if (!ultima) return;
+    void lerOpcao(CHAVE_LER_RESPOSTA).then((ler) => { if (ler && montada.current && AppState.currentState === 'active') void voz.falar(ultima.chave, ultima.texto); });
+  }, [chat.pensando, ultima, voz.falar]);
 
   const tentarDeNovo = (b: BolhaDoChat) => void enviarTexto(b.texto, semFalhas(chat));
 
@@ -188,23 +214,37 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={chat.resumo ? <AvisoResumo resumo={chat.resumo} /> : null}
         ListEmptyComponent={<Vazio texto="Diga alguma coisa para a Yui." />}
-        renderItem={({ item }) => <Bolha b={item} abreSozinha={abreSozinha} onTentar={() => tentarDeNovo(item)} onAbrir={(a) => void abrirAcao(a, setErro)} />}
+        renderItem={({ item }) => <Bolha b={item} abreSozinha={abreSozinha} onTentar={() => tentarDeNovo(item)} onAbrir={(a) => void abrirAcao(a, setErro)} som={voz.atual?.chave === item.chave ? (voz.atual.tocando ? 'tocando' : 'preparando') : 'parado'} onSom={() => (voz.atual?.chave === item.chave ? voz.parar() : void voz.falar(item.chave, item.texto))} />}
+        extraData={voz.atual}
         ListFooterComponent={chat.pensando ? <Pensando /> : null}
       />
       {erro ? <Text style={[type.hint, { color: colors.danger, paddingHorizontal: spacing.lg }]} accessibilityRole="alert">{erro}</Text> : null}
-      <View style={estilos.compositor}>
-        <TextInput
-          value={texto}
-          onChangeText={(t) => { setTexto(t); if (erro) setErro(null); }}
-          placeholder="Mensagem para a Yui"
-          placeholderTextColor={colors.muted}
-          accessibilityLabel="Mensagem para a Yui"
-          multiline
-          maxLength={MAX_FALA}
-          style={estilos.campo}
-        />
-        <BotaoIcone icone="enviar" rotulo="Enviar mensagem" onPress={enviar} desabilitado={chat.pensando || !texto.trim()} cor={colors.accentText} />
-      </View>
+      {microfone.estado === 'gravando' || microfone.estado === 'entendendo' ? (
+        <View style={estilos.compositor}>
+          <BotaoIcone icone="apagar" rotulo="Descartar a gravação" onPress={microfone.cancelar} cor={colors.muted} />
+          <View style={estilos.gravando} accessible accessibilityLiveRegion="polite" accessibilityLabel={microfone.estado === 'gravando' ? 'Gravando' : 'Entendendo o que você disse'}>
+            {microfone.estado === 'gravando' ? <View style={estilos.pontoGravando} /> : <ActivityIndicator color={colors.accentText} />}
+            <Text style={[type.body, { color: colors.text }]}>{microfone.estado === 'gravando' ? `Gravando ${tempoDaGravacao(microfone.duracaoMs)}` : 'Entendendo o que você disse…'}</Text>
+          </View>
+          <BotaoIcone icone="enviar" rotulo="Parar de gravar e enviar" onPress={() => void microfone.terminar()} desabilitado={microfone.estado !== 'gravando'} cor={colors.accentText} />
+        </View>
+      ) : (
+        <View style={estilos.compositor}>
+          <TextInput
+            value={texto}
+            onChangeText={(t) => { setTexto(t); if (erro) setErro(null); }}
+            placeholder="Mensagem para a Yui"
+            placeholderTextColor={colors.muted}
+            accessibilityLabel="Mensagem para a Yui"
+            multiline
+            maxLength={MAX_FALA}
+            style={estilos.campo}
+          />
+          {texto.trim()
+            ? <BotaoIcone icone="enviar" rotulo="Enviar mensagem" onPress={enviar} desabilitado={chat.pensando} cor={colors.accentText} />
+            : <BotaoIcone icone="microfone" rotulo="Gravar uma mensagem de voz" onPress={gravar} desabilitado={chat.pensando || microfone.estado !== 'parado'} cor={colors.accentText} />}
+        </View>
+      )}
     </TelaComTeclado>
   );
 }
@@ -234,17 +274,26 @@ async function abrirAcao(acao: AcaoDaYui, avisar: (texto: string) => void): Prom
   }
 }
 
-function Bolha({ b, abreSozinha, onTentar, onAbrir }: { b: BolhaDoChat; abreSozinha: boolean | null; onTentar: () => void; onAbrir: (a: AcaoDaYui) => void }) {
+type SomDaBolha = 'parado' | 'preparando' | 'tocando';
+const ROTULO_DO_SOM: Readonly<Record<SomDaBolha, string>> = { parado: 'Ouvir esta resposta', preparando: 'Cancelar a voz', tocando: 'Parar a voz' };
+
+function Bolha({ b, abreSozinha, onTentar, onAbrir, som, onSom }: {
+  b: BolhaDoChat; abreSozinha: boolean | null; onTentar: () => void; onAbrir: (a: AcaoDaYui) => void; som: SomDaBolha; onSom: () => void;
+}) {
   const minha = b.role === 'user';
   return (
     <View style={{ alignItems: minha ? 'flex-end' : 'flex-start', gap: spacing.xs }}>
-      <View
-        style={[estilos.bolha, minha ? estilos.bolhaMinha : estilos.bolhaYui, b.situacao === 'falhou' && { borderColor: colors.danger, borderWidth: 1 }]}
-        accessible
-        accessibilityLabel={minha ? `Você: ${b.texto}` : `Yui: ${tirarMarcas(b.texto)}`}
-      >
-        {minha ? <Text style={[type.body, { color: colors.btnFg }]} selectable>{b.texto}</Text> : <TextoMarkdown texto={b.texto} cor={colors.text} />}
+      <View style={estilos.bolhaLinha}>
+        <View
+          style={[estilos.bolha, minha ? estilos.bolhaMinha : estilos.bolhaYui, b.situacao === 'falhou' && { borderColor: colors.danger, borderWidth: 1 }]}
+          accessible
+          accessibilityLabel={minha ? `Você: ${b.texto}` : `Yui: ${tirarMarcas(b.texto)}`}
+        >
+          {minha ? <Text style={[type.body, { color: colors.btnFg }]} selectable>{b.texto}</Text> : <TextoMarkdown texto={b.texto} cor={colors.text} />}
+        </View>
+        {minha ? null : <BotaoIcone icone={som === 'parado' ? 'som' : 'parar'} rotulo={ROTULO_DO_SOM[som]} onPress={onSom} cor={som === 'tocando' ? colors.accentText : colors.muted} />}
       </View>
+      {som === 'preparando' ? <Text style={[type.caption, { color: colors.muted }]} accessibilityLiveRegion="polite">Preparando a voz…</Text> : null}
       {b.acao ? <Botao rotulo={b.acao.rotulo} variante="primario" onPress={() => onAbrir(b.acao as AcaoDaYui)} /> : null}
       {b.acao && abreSozinha === false ? <Text style={[type.caption, { color: colors.muted }]}>Toque para abrir</Text> : null}
       {b.situacao === 'enviando' ? <Text style={[type.caption, { color: colors.muted }]}>Enviando…</Text> : null}
@@ -261,9 +310,12 @@ const estilos = StyleSheet.create({
   selo: { color: colors.accentText, backgroundColor: colors.accentLight, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill, overflow: 'hidden' },
   seloCelular: { color: colors.muted, borderColor: colors.border, borderWidth: 1, paddingHorizontal: spacing.sm, paddingVertical: 1, borderRadius: radius.pill, overflow: 'hidden' },
   aviso: { backgroundColor: colors.accentLight, borderRadius: radius.md, padding: spacing.md, gap: spacing.xs, marginBottom: spacing.md, minHeight: TOQUE },
-  bolha: { maxWidth: '88%', borderRadius: radius.lg, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  bolhaLinha: { flexDirection: 'row', alignItems: 'flex-end', maxWidth: '100%' },
+  bolha: { maxWidth: '88%', flexShrink: 1, borderRadius: radius.lg, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   bolhaMinha: { backgroundColor: colors.userBubble },
   bolhaYui: { backgroundColor: colors.yuiBubble },
   compositor: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs, padding: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.bg },
+  gravando: { flex: 1, minHeight: TOQUE, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+  pontoGravando: { width: 12, height: 12, borderRadius: 6, backgroundColor: colors.danger },
   campo: { flex: 1, minHeight: TOQUE, maxHeight: 140, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.md, backgroundColor: colors.inputBg, color: colors.text, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, ...type.input },
 });

@@ -81,6 +81,27 @@ export function Icone({ nome, cor = colors.text, tamanho = 22 }: { nome: NomeDoI
           <View style={{ position: 'absolute', width: traco + 1, height: t * 0.7, backgroundColor: cor, top: t * 0.2 }} />
         </View>
       );
+    case 'microfone':
+      return (
+        <View style={caixa} accessible={false}>
+          <View style={{ position: 'absolute', top: 0, width: t * 0.36, height: t * 0.56, borderRadius: t, backgroundColor: cor }} />
+          <View style={{ position: 'absolute', top: t * 0.32, width: t * 0.66, height: t * 0.42, borderWidth: traco, borderTopWidth: 0, borderBottomLeftRadius: t, borderBottomRightRadius: t, borderColor: cor }} />
+          <View style={{ position: 'absolute', top: t * 0.72, width: traco, height: t * 0.2, backgroundColor: cor }} />
+          <View style={{ position: 'absolute', bottom: 0, width: t * 0.42, height: traco, backgroundColor: cor }} />
+        </View>
+      );
+    case 'som':
+      return (
+        <View style={[caixa, { flexDirection: 'row', gap: Math.max(2, t * 0.1) }]} accessible={false}>
+          {[0.36, 0.72, 1, 0.6, 0.3].map((h, i) => <View key={i} style={{ width: traco, height: t * h * 0.8, borderRadius: traco, backgroundColor: cor }} />)}
+        </View>
+      );
+    case 'parar':
+      return (
+        <View style={caixa} accessible={false}>
+          <View style={{ width: t * 0.58, height: t * 0.58, borderRadius: 3, backgroundColor: cor }} />
+        </View>
+      );
   }
 }
 
