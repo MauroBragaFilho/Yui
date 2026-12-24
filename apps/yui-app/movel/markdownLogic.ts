@@ -203,10 +203,11 @@ export function linkQueAbre(url: string | undefined): string | null {
 
 const textoDe = (t: Trecho[]) => t.map((x) => x.texto).join('');
 
-/** Versão para o leitor de tela: sem marcas, cada item na sua linha, link vira só o texto. */
-export function tirarMarcas(texto: string): string {
+/** Versão para o leitor de tela: sem marcas, cada item na sua linha, link vira só o texto. `semCodigo` tira os blocos de código (leitura em voz alta). */
+export function tirarMarcas(texto: string, { semCodigo = false }: { semCodigo?: boolean } = {}): string {
   try {
     return analisarMarkdown(texto)
+      .filter((b) => !semCodigo || b.tipo !== 'codigo')
       .map((b) => {
         if (b.tipo === 'codigo') return b.texto;
         if (b.tipo === 'numerado') return `${b.marcador} ${textoDe(b.trechos)}`;

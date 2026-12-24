@@ -180,6 +180,10 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
   };
   const microfone = useMicrofone({ ativo: ativa, aoEntender: (t) => void aoEntender(t), aoAvisar: setErro });
   const gravar = () => { voz.parar(); Keyboard.dismiss(); void microfone.comecar(); };
+  // A Yui só fala com o chat na tela e o microfone fechado (senão a voz dela entraria na gravação).
+  const microfoneLivre = microfone.estado === 'parado';
+  const podeFalar = useRef(false);
+  podeFalar.current = ativa && microfoneLivre;
 
   // Perguntou por voz: a resposta é lida, se a opção estiver ligada e a conversa ainda estiver na tela.
   const ultima = respostaParaLer(chat.bolhas);
@@ -187,7 +191,7 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
     if (chat.pensando || !falouPorVoz.current) return;
     falouPorVoz.current = false;
     if (!ultima) return;
-    void lerOpcao(CHAVE_LER_RESPOSTA).then((ler) => { if (ler && montada.current && AppState.currentState === 'active') void voz.falar(ultima.chave, ultima.texto); });
+    void lerOpcao(CHAVE_LER_RESPOSTA).then((ler) => { if (ler && montada.current && podeFalar.current && AppState.currentState === 'active') void voz.falar(ultima.chave, ultima.texto); });
   }, [chat.pensando, ultima, voz.falar]);
 
   const tentarDeNovo = (b: BolhaDoChat) => void enviarTexto(b.texto, semFalhas(chat));
@@ -214,8 +218,8 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={chat.resumo ? <AvisoResumo resumo={chat.resumo} /> : null}
         ListEmptyComponent={<Vazio texto="Diga alguma coisa para a Yui." />}
-        renderItem={({ item }) => <Bolha b={item} abreSozinha={abreSozinha} onTentar={() => tentarDeNovo(item)} onAbrir={(a) => void abrirAcao(a, setErro)} som={voz.atual?.chave === item.chave ? (voz.atual.tocando ? 'tocando' : 'preparando') : 'parado'} onSom={() => (voz.atual?.chave === item.chave ? voz.parar() : void voz.falar(item.chave, item.texto))} />}
-        extraData={voz.atual}
+        renderItem={({ item }) => <Bolha b={item} abreSozinha={abreSozinha} onTentar={() => tentarDeNovo(item)} onAbrir={(a) => void abrirAcao(a, setErro)} som={voz.atual?.chave === item.chave ? (voz.atual.tocando ? 'tocando' : 'preparando') : 'parado'} onSom={microfoneLivre ? () => (voz.atual?.chave === item.chave ? voz.parar() : void voz.falar(item.chave, item.texto)) : null} />}
+        extraData={[voz.atual, microfoneLivre]}
         ListFooterComponent={chat.pensando ? <Pensando /> : null}
       />
       {erro ? <Text style={[type.hint, { color: colors.danger, paddingHorizontal: spacing.lg }]} accessibilityRole="alert">{erro}</Text> : null}
@@ -278,7 +282,7 @@ type SomDaBolha = 'parado' | 'preparando' | 'tocando';
 const ROTULO_DO_SOM: Readonly<Record<SomDaBolha, string>> = { parado: 'Ouvir esta resposta', preparando: 'Cancelar a voz', tocando: 'Parar a voz' };
 
 function Bolha({ b, abreSozinha, onTentar, onAbrir, som, onSom }: {
-  b: BolhaDoChat; abreSozinha: boolean | null; onTentar: () => void; onAbrir: (a: AcaoDaYui) => void; som: SomDaBolha; onSom: () => void;
+  b: BolhaDoChat; abreSozinha: boolean | null; onTentar: () => void; onAbrir: (a: AcaoDaYui) => void; som: SomDaBolha; onSom: (() => void) | null;
 }) {
   const minha = b.role === 'user';
   return (
@@ -293,7 +297,7 @@ function Bolha({ b, abreSozinha, onTentar, onAbrir, som, onSom }: {
         </View>
         {minha ? null : (
           <View style={estilos.somDaBolha}>
-            <BotaoIcone icone={som === 'parado' ? 'som' : 'parar'} rotulo={ROTULO_DO_SOM[som]} onPress={onSom} cor={som === 'tocando' ? colors.accentText : colors.muted} />
+            <BotaoIcone icone={som === 'parado' ? 'som' : 'parar'} rotulo={ROTULO_DO_SOM[som]} onPress={onSom ?? (() => undefined)} desabilitado={!onSom} cor={som === 'tocando' ? colors.accentText : colors.muted} />
           </View>
         )}
       </View>

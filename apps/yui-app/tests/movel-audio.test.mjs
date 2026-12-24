@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 import {
   criarClienteAudio, MSG_AUDIO_SO_EM_CASA, MSG_GRAVACAO_GRANDE, MSG_MUITO_AUDIO, MSG_NADA_A_FALAR, MSG_SEM_FALA, MSG_TRANSCRICAO_FORA, MSG_VOZ_FORA,
 } from '../movel/api/audioCliente.ts';
-import { destinoDaFala, juntarAoCampo, respostaParaLer, tempoDaGravacao, textoParaFalar } from '../movel/audioLogic.ts';
+import {
+  descartaAoSairDaAba, destinoDaFala, juntarAoCampo, respostaParaLer, silencioWav, sobraDeAudio, tempoDaGravacao, textoParaFalar,
+} from '../movel/audioLogic.ts';
 import { MAX_FALA } from '../movel/chatLogic.ts';
 
 const resp = (status, corpo) => ({ status, text: async () => (corpo === undefined ? '' : JSON.stringify(corpo)) });
@@ -74,6 +76,33 @@ test('leitura da resposta: sem as marcas; só a última, da Yui, e nunca a que a
   assert.equal(respostaParaLer([yui(), eu]), null, 'o envio falhou: não lê a resposta antiga');
   assert.equal(respostaParaLer([yui({ acao: { app: 'waze' } })]), null);
   assert.equal(respostaParaLer([]), null);
+});
+
+test('código não é lido em voz alta; resposta só de código não é lida sozinha', () => {
+  assert.equal(textoParaFalar('Roda isto:\n```sh\nnpm test\n```\ne me conta.'), 'Roda isto:\ne me conta.');
+  assert.equal(textoParaFalar('```js\nx = 1\n```'), null);
+  assert.equal(textoParaFalar('```js\nsem fim'), null, 'cerca sem fechar também é código');
+  assert.equal(textoParaFalar('usa o `npm test` aí'), 'usa o npm test aí', 'o trecho curto dentro da frase continua');
+  assert.equal(respostaParaLer([{ chave: 'r', role: 'assistant', texto: '```\nx\n```', em: '', situacao: 'ok' }]), null);
+});
+
+test('trocar de aba descarta a gravação aberta, nunca a mensagem que já foi enviada para entender', () => {
+  assert.deepEqual(['parado', 'pedindo', 'gravando', 'entendendo'].map(descartaAoSairDaAba), [false, true, true, false]);
+});
+
+test('sobras: só os temporários do áudio', () => {
+  for (const n of ['recording-0b8f5c1e-1111-4222-8333-944455556666.m4a', 'yui-fala-12.wav']) assert.equal(sobraDeAudio(n), true, n);
+  for (const n of ['yui-silencio.wav', 'recording-.m4a', 'foto.m4a', 'yui-fala-.wav', 'recording-0b8f5c1e-1111-4222-8333-944455556666.m4a.bak', 'Audio']) assert.equal(sobraDeAudio(n), false, n);
+});
+
+test('silêncio: WAV válido e só com zeros', () => {
+  const b = silencioWav();
+  const v = new DataView(b.buffer);
+  const letras = (i) => String.fromCharCode(...b.slice(i, i + 4));
+  assert.deepEqual([letras(0), letras(8), letras(12), letras(36)], ['RIFF', 'WAVE', 'fmt ', 'data']);
+  assert.equal(v.getUint32(4, true), b.length - 8);
+  assert.equal(v.getUint32(40, true), b.length - 44);
+  assert.ok(b.slice(44).every((x) => x === 0));
 });
 
 test('Android: microfone só com o app na frente (sem gravar nem tocar em segundo plano)', () => {
