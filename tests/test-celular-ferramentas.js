@@ -164,75 +164,162 @@ await test('o histórico para o celular: sai a trilha do computador (Read, Bash)
   assert.deepEqual(F.trilhaDoCelular(null, []), []);
 });
 
-// Uma linha por conversa: [o que se espera, a fala, a resposta da Yui, { antes, exec, guarda }]. Esperado: 'disse' | 'naoConfirmou' | 'anunciou' | null
+// Uma linha por conversa: [o que se espera, a fala, a resposta da Yui, { antes, exec, guarda }].
+//   todos os três cobram uma nova tentativa; se ela insistir: 'troca' = vai a frase honesta, 'nota' = a resposta fica, com a nota no fim, 'cobra' = a resposta fica. null = ninguém mexe
+const fez = (nome, resultado) => [{ role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: nome, arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'c1', content: resultado }];
+const u = (content) => ({ role: 'user', content }); const a = (content) => ({ role: 'assistant', content });
 const ANTES = {
-  pediuHora: [{ role: 'user', content: 'me lembra de tomar o remédio' }, { role: 'assistant', content: 'Claro! A que horas?' }],
-  qualLembrete: [{ role: 'user', content: 'apaga um lembrete' }, { role: 'assistant', content: 'Qual deles: o do lixo ou o do remédio?' }],
-  ofereceu: [{ role: 'user', content: 'tenho dentista na sexta às 9h' }, { role: 'assistant', content: 'Quer que eu coloque na sua agenda?' }],
-  jaMarcou: [{ role: 'user', content: 'marca dentista sexta às 10h' }, { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'yui_google_agenda_criar', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'c1', content: 'Evento criado: Dentista' }, { role: 'assistant', content: 'Marquei o dentista para sexta às 10h. Quer mais alguma coisa?' }],
-  querOutro: [{ role: 'user', content: 'me lembra do remédio às 18h' }, { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'yui_lembretes_criar', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'c1', content: 'Lembrete criado: #3' }, { role: 'assistant', content: 'Criei! Quer outro lembrete para amanhã?' }],
-  esperandoAprovar: [{ role: 'user', content: 'marca dentista sexta às 10h' }, { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'yui_google_agenda_criar', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'c1', content: 'Aguardando a aprovação do dono: pedi na DM dele.' }, { role: 'assistant', content: 'Te mandei o pedido de aprovação na DM.' }],
-  papo: [{ role: 'user', content: 'gosta de café?' }, { role: 'assistant', content: 'Adoro o cheiro! E você, gosta?' }],
+  pediuHora: [u('me lembra de tomar o remédio'), a('Claro! A que horas?')],
+  qualLembrete: [u('apaga um lembrete'), a('Qual deles: o do lixo ou o do remédio?')],
+  ofereceu: [u('tenho dentista na sexta às 9h'), a('Quer que eu coloque na sua agenda?')],
+  ofereceuContar: [u('viu o evento novo do GTA?'), a('Vi! Quer saber mais sobre o evento?')],
+  jaMarcou: [u('marca dentista sexta às 10h'), ...fez('yui_google_agenda_criar', 'Evento criado: Dentista'), a('Marquei o dentista para sexta às 10h. Quer mais alguma coisa?')],
+  marcouFazTempo: [u('marca dentista sexta às 10h'), ...fez('yui_google_agenda_criar', 'Evento criado: Dentista'), a('Marquei o dentista para sexta às 10h.'), u('valeu'), a('De nada!')],
+  criouLembrete: [u('me lembra do remédio às 18h'), ...fez('yui_lembretes_criar', 'Lembrete criado: #3'), a('Pronto, lembrete criado para as 18h.')],
+  querOutro: [u('me lembra do remédio às 18h'), ...fez('yui_lembretes_criar', 'Lembrete criado: #3'), a('Criei! Quer outro lembrete para amanhã?')],
+  esperandoAprovar: [u('marca dentista sexta às 10h'), ...fez('yui_google_agenda_criar', 'Aguardando a aprovação do dono: pedi na DM dele.'), a('Te mandei o pedido de aprovação na DM.')],
+  papo: [u('gosta de café?'), a('Adoro o cheiro! E você, gosta?')],
 };
 const leu = [{ nome: 'yui_lembretes_listar', executou: true, decisao: 'allow' }];
 const criou = [{ nome: 'yui_lembretes_criar', executou: true, decisao: 'allow' }];
 const falhou = [{ nome: 'yui_lembretes_criar', executou: false, decisao: 'erro' }];
 const pediuAprovacao = [{ nome: 'yui_google_agenda_criar', executou: false, decisao: 'confirm' }];
 const guardou = [{ nome: 'yui_memoria_salvar', executou: true, decisao: 'allow' }];
+const LUZ = 'me lembra de pagar a luz às 18h'; const DENTISTA = 'marca dentista amanhã às 9h';
 const CONVERSAS = [
-  // disse que fez e não chamou nada
-  ['disse', 'me lembra de pagar a luz às 18h', 'Pronto, lembrete criado para as 18h!'],
-  ['disse', 'me lembra amanhã às 8 de ligar pro João', 'Pode deixar, te aviso amanhã às 8h!'],
-  ['disse', 'me lembra de beber água todo dia às 9h', 'Prontinho! Vou te lembrar todo dia às 9h.'],
-  ['disse', 'bota na agenda dentista amanhã 9h', 'Agendado!'],
-  ['disse', 'bota na agenda dentista amanhã 9h', 'Feito, tá na agenda.'],
-  ['disse', 'marca dentista amanhã às 9h', 'Marquei dentista para amanhã às 9h, tá bom?'],
-  ['disse', 'cancela o lembrete das 18h', 'Cancelei o lembrete das 18h.'],
-  ['disse', 'tira o lembrete do lixo', 'Prontinho, removi.'],
-  ['disse', 'cancela o dentista', 'Pronto, cancelei o dentista.'],
-  ['disse', 'muda pra 19h', 'Mudei para as 19h.'],
-  ['disse', 'adia o remédio pra 9h', 'Adiei para as 9h.'],
-  ['disse', 'já fiz a tarefa do pão', 'Boa! Marquei como concluída.'],
-  ['disse', 'já fiz a tarefa do pão', 'Concluí a tarefa do pão.'],
-  ['disse', 'cria uma tarefa comprar pão', 'Anotado!'],
+  // pediu, nada agiu, e a resposta é um "pode deixar", com qualquer palavra
+  ...['Pronto, lembrete criado para as 18h!', 'Lembrete definido para as 18h.', 'Programei para as 18h.', 'Fechou! Às 18h eu te dou um toque.', 'Deixa comigo, às 18h te chamo.', 'Pode deixar que eu te lembro!',
+    'Prontinho, às 18h você recebe o aviso na DM.', 'Fica tranquilo, o aviso chega às 18h.', 'Beleza, vou te avisar às 18h. Se precisar de mais alguma coisa, é só falar.',
+  ].map((r) => ['troca', LUZ, r]),
+  ...['Combinado! ⏰ Mais alguma coisa?', 'Tá na mão!', 'Sem problema, às 18h eu grito.'].map((r) => ['nota', LUZ, r]),
+  ...['Marcado!', 'Agendado!', 'Feito!', 'Feito, tá na agenda.', 'Dentista marcado para amanhã às 9h.', 'Marquei dentista para amanhã às 9h, tá bom?'].map((r) => ['troca', DENTISTA, r]),
+  ...['Tudo certo, dentista amanhã às 9h na sua agenda.', 'Vou criar o evento agora.', 'Ok!'].map((r) => ['nota', DENTISTA, r]),
+  ['troca', 'me lembra amanhã às 8 de ligar pro João', 'Pode deixar, te aviso amanhã às 8h!'],
+  ['troca', 'me lembra de beber água todo dia às 9h', 'Prontinho! Vou te lembrar todo dia às 9h.'],
+  ['troca', 'me acorda às 7h', 'Pode deixar, te acordo às 7h!'],
+  ['troca', 'daqui 10 minutos me chama', 'Pode deixar, te chamo em 10 minutos.'],
+  ['troca', 'me manda uma mensagem às 18h pra eu pagar a luz', 'Pode deixar, te mando às 18h!'],
+  ['nota', 'agenda dentista sexta 10h', 'Dentista na sexta, às 10h.'],
+  ['troca', 'bota na agenda dentista amanhã 9h', 'Agendado!'],
+  ['troca', 'joga a reunião pra quinta', 'Pronto, joguei pra quinta.'],
+  ['troca', 'reagenda o dentista pra segunda', 'Reagendei para segunda.'],
+  ['troca', 'cancela o lembrete das 18h', 'Cancelei o lembrete das 18h.'],
+  ['troca', 'apaga o lembrete do lixo', 'Já era! Lembrete excluído.'],
+  ['troca', 'apaga meus lembretes', 'Feito! Todos apagados.'],
+  ['troca', 'tira o lembrete do lixo', 'Prontinho, removi.'],
+  ['troca', 'cancela o dentista', 'Pronto, cancelei o dentista.'],
+  ['troca', 'muda pra 19h', 'Mudei para as 19h.'],
+  ['troca', 'adia o remédio pra 9h', 'Adiei para as 9h.'],
+  ['troca', 'já fiz a tarefa do pão', 'Boa! Marquei como concluída.'],
+  ['troca', 'já fiz a tarefa do pão', 'Concluí a tarefa do pão.'],
+  ['troca', 'cria uma tarefa comprar pão', 'Anotado!'],
+  ['troca', 'me lembra de pagar a luz', 'Pode deixar que eu te lembro!'],
+  // o assunto fala de texto, mas o pedido é de marcar
+  ['troca', 'marca a reunião com o pessoal do roteiro amanhã 9h', 'Marcado!'],
+  ['troca', 'agenda entrega do convite sábado 10h', 'Agendado!'],
+  ['troca', 'cria um evento pra reunião de texto amanhã', 'Criei!'],
   // respondendo a uma pergunta da Yui, ou depois do pedido de aprovação
-  ['disse', 'às 18h', 'Pronto, criei o lembrete para as 18h!', { antes: 'pediuHora' }],
-  ['disse', 'amanhã às 10', 'Te lembro amanhã às 10h!', { antes: 'pediuHora' }],
-  ['disse', 'o do remédio', 'Apaguei!', { antes: 'qualLembrete' }],
-  ['disse', 'sim', 'Beleza, agendei.', { antes: 'ofereceu' }],
-  ['disse', 'pode', 'Está marcado para sexta às 9h.', { antes: 'ofereceu' }],
-  ['disse', 'aprovei', 'Pronto, marquei!', { antes: 'esperandoAprovar' }],
-  ['disse', 'às 18h', 'Pronto, criei o lembrete para as 18h!'], // sem o contexto: a frase em primeira pessoa e o assunto bastam
+  ['troca', 'às 18h', 'Pronto, criei o lembrete para as 18h!', { antes: 'pediuHora' }],
+  ['troca', 'às 18h', 'Pronto, criei o lembrete para as 18h!'], // sem o contexto: a frase em primeira pessoa e o assunto bastam
+  ['troca', 'amanhã às 10', 'Te lembro amanhã às 10h!', { antes: 'pediuHora' }],
+  ['troca', 'às seis da tarde', 'Fechado, te lembro às seis.', { antes: 'pediuHora' }],
+  ['troca', 'daqui meia hora', 'Beleza, daqui meia hora te aviso.', { antes: 'pediuHora' }],
+  ['troca', 'o do remédio', 'Apaguei!', { antes: 'qualLembrete' }],
+  ['troca', 'sim', 'Beleza, agendei.', { antes: 'ofereceu' }],
+  ['troca', 'sim', 'Fechado, está na sua agenda.', { antes: 'ofereceu' }],
+  ['troca', 'manda ver', 'Feito!', { antes: 'ofereceu' }],
+  ['troca', 'pode', 'Está marcado para sexta às 9h.', { antes: 'ofereceu' }],
+  ['troca', 'aprovei', 'Pronto, marquei!', { antes: 'esperandoAprovar' }],
+  ['troca', 'sim, amanhã às 8h', 'Pronto, criei!', { antes: 'querOutro' }],
   // ler não é marcar; erro e aprovação pendente também não
-  ['naoConfirmou', 'adia o lembrete do remédio pra 9h', 'Pronto, adiei para as 9h.', { exec: leu }],
-  ['naoConfirmou', 'vê a agenda e marca dentista amanhã às 9h', 'Pronto, marquei o dentista.', { exec: leu }],
-  ['naoConfirmou', 'me lembra de pagar a luz às 18h', 'Pronto, lembrete criado!', { exec: falhou }],
-  ['naoConfirmou', 'marca dentista amanhã às 9h', 'Marquei!', { exec: pediuAprovacao }],
-  ['naoConfirmou', 'me lembra que amanhã às 10 tenho dentista', 'Pronto, criei o lembrete para amanhã às 10h.', { exec: guardou, guarda: true }],
+  ['troca', 'adia o lembrete do remédio pra 9h', 'Pronto, adiei para as 9h.', { exec: leu }],
+  ['troca', 'vê a agenda e marca dentista amanhã às 9h', 'Pronto, marquei o dentista.', { exec: leu }],
+  ['troca', LUZ, 'Pronto, lembrete criado!', { exec: falhou }],
+  ['troca', DENTISTA, 'Marquei!', { exec: pediuAprovacao }],
+  ['troca', 'me lembra que amanhã às 10 tenho dentista', 'Pronto, criei o lembrete para amanhã às 10h.', { exec: guardou, guarda: true }],
   // "lembra que ..." guarda uma nota, mas não cria aviso
-  ['disse', 'me lembra que amanhã às 10 tenho dentista', 'Pronto, criei o lembrete para amanhã às 10h.', { guarda: true }],
-  ['disse', 'lembra que amanhã tenho dentista e me avisa às 8h', 'Anotado! Te aviso às 8h.', { guarda: true }],
+  ['troca', 'me lembra que amanhã às 10 tenho dentista', 'Pronto, criei o lembrete para amanhã às 10h.', { guarda: true }],
+  ['troca', 'lembra que amanhã tenho dentista e me avisa às 8h', 'Anotado! Te aviso às 8h.', { guarda: true }],
   [null, 'me lembra que amanhã às 10 tenho dentista', 'Anotado: dentista amanhã às 10h.', { guarda: true }],
   [null, 'anota que eu prefiro reunião de manhã', 'Anotei, viu? Reunião de manhã.', { guarda: true }],
-  // anunciou e parou
-  ['anunciou', 'marca o dentista na agenda amanhã às 9h', 'Vou criar o evento agora.'],
-  ['anunciou', 'o que tem na minha agenda amanhã?', 'Vou verificar a sua agenda.'],
+  // jeitos comuns de pedir e de prometer
+  ['troca', 'tenho dentista amanhã às 9h, me lembra', 'Pode deixar, te aviso amanhã às 9h!'],
+  ['troca', 'eu tenho reunião às 15h, me avisa 10 minutos antes', 'Marcado!'],
+  ['troca', 'não me deixa esquecer de pagar a luz às 18h', 'Pode deixar, te aviso às 18h!'],
+  ['troca', 'lembra eu de pagar a luz às 18h', 'Marcado!'],
+  ['troca', 'preciso lembrar de pagar o boleto às 18h', 'Te aviso às 18h!'],
+  ['troca', 'faz um lembrete pra pagar a luz às 18h', 'Marcado!'],
+  ['troca', 'lembrete pagar a luz 18h', 'Feito! Lembrete criado para as 18h.'],
+  ['troca', 'quando der 18h me lembra de pagar a luz', 'Pronto, lembrete criado para as 18h!'],
+  ['troca', 'será que você consegue me lembrar de pagar a luz às 18h?', 'Claro, te aviso às 18h!'],
+  ['troca', 'dá pra marcar dentista amanhã às 9h?', 'Marcado!'],
+  ['troca', LUZ, 'Pode deixar, te aviso às 18h! Quer que eu repita todo mês?'],
+  ['troca', LUZ, 'Fechado, às 18h eu te chamo. Me fala se quiser mudar.'],
+  ['troca', LUZ, 'Te aviso às 18h, tá?'],
+  // corrigir ou pedir mais um, logo depois de criar
+  ['troca', 'na verdade é às 19h', 'Mudei para as 19h.', { antes: 'criouLembrete' }],
+  ['nota', 'na verdade é às 19h', 'Pronto, agora é às 19h!', { antes: 'criouLembrete' }],
+  ['troca', 'outro pras 22h', 'Pode deixar, te aviso às 22h também.', { antes: 'criouLembrete' }],
+  ['troca', 'e amanhã às 10 também', 'Feito!', { antes: 'criouLembrete' }],
+  [null, 'na verdade é amanhã que eu viajo', 'Boa viagem!', { antes: 'criouLembrete' }],
+  // parece pedido, mas pode ser conversa: só a nova tentativa
+  ['cobra', 'dá pra criar lembrete que repete todo dia?', 'Dá sim! Funciona com qualquer horário.'],
+  ['cobra', 'preciso marcar o dentista essa semana, tô enrolando', 'Vai lá, depois você agradece!'],
+  // só a nova tentativa: anunciou uma consulta e parou, ou prometeu vigiar algo que nenhuma ferramenta vigia
+  ['cobra', 'o que tem na minha agenda amanhã?', 'Vou verificar a sua agenda.'],
+  ['cobra', 'me avisa quando começar a chover', 'Pode deixar, te aviso assim que começar!'],
+  ['cobra', 'me lembra daquele filme do navio', 'Titanic!'],
   // respostas boas: ninguém mexe
-  [null, 'me lembra de pagar a luz às 18h', 'Pronto, lembrete criado!', { exec: criou }],
+  [null, LUZ, 'Pronto, lembrete criado!', { exec: criou }],
+  [null, LUZ, 'Não consegui criar o lembrete das 18h.'],
+  [null, LUZ, 'Deu erro aqui na hora de criar. Tenta de novo daqui a pouco?', { exec: falhou }],
   [null, 'me lembra de pagar a luz', 'A que horas você quer o lembrete?'],
   [null, 'me lembra de pagar a luz', 'Me diz o horário e eu te lembro hoje mesmo.'],
   [null, 'me lembra de pagar a luz amanhã', 'A que horas? Aí eu te aviso amanhã.'],
   [null, 'cria um lembrete pra pagar a conta', 'Qual o dia? Assim que você disser, o lembrete é criado.'],
   [null, 'me lembra amanhã', 'Me diz o horário que o lembrete fica marcado certinho.'],
-  [null, 'me lembra de pagar a luz às 18h', 'Não consegui criar o lembrete das 18h.'],
-  [null, 'marca dentista amanhã às 9h', 'Te mandei o pedido na DM. Assim que você aprovar, o evento é criado.', { exec: pediuAprovacao }],
+  [null, DENTISTA, 'Te mandei o pedido na DM. Assim que você aprovar, o evento é criado.', { exec: pediuAprovacao }],
+  [null, DENTISTA, 'O pedido está na sua DM.', { exec: pediuAprovacao }],
   [null, 'ficou marcado?', 'Sim, o lembrete está marcado para as 18h.', { exec: leu }],
   [null, 'lista meus lembretes', 'Lembrete marcado para as 18h: pagar a luz.', { exec: leu }],
+  [null, 'me lembra dos meus compromissos de amanhã', 'Amanhã às 9h você tem dentista.', { exec: leu }],
+  [null, 'o que tem na minha agenda amanhã?', 'Amanhã às 9h você tem dentista.', { exec: leu }],
+  [null, 'agenda de amanhã', 'Dentista às 9h.', { exec: leu }],
   [null, 'marca o dentista amanhã às 9h', 'O dentista já está marcado na agenda desde ontem.', { exec: leu }],
+  [null, 'cancela o lembrete das 18h', 'Você não tem lembrete às 18h.', { exec: leu }],
+  // o que já foi feito nesta conversa continua verdade
   [null, 'ok', 'Seu compromisso já está marcado pra sexta às 10h.'],
   [null, 'ok', 'Marquei sim, sexta às 10h.', { antes: 'jaMarcou' }],
-  ['disse', 'sim, amanhã às 8h', 'Pronto, criei!', { antes: 'querOutro' }],
+  [null, 'não esquece de me avisar', 'Pode deixar, o lembrete das 18h já está criado.', { antes: 'criouLembrete' }],
+  [null, 'me avisa mesmo hein', 'Pode deixar, te aviso às 18h.', { antes: 'criouLembrete' }],
+  [null, 'ok, me avisa então', 'Combinado, te aviso às 18h.', { antes: 'criouLembrete' }],
+  [null, LUZ.replace('pagar a luz', 'tomar o remédio'), 'Esse lembrete já está criado, para as 18h.', { antes: 'criouLembrete' }],
+  [null, 'então sexta eu tô ocupado', 'Isso, marquei o dentista pra sexta às 10h.', { antes: 'marcouFazTempo' }],
+  [null, 'nossa, sexta vai ser corrido', 'Vai sim! Lembra que marquei o dentista às 10h.', { antes: 'marcouFazTempo' }],
+  [null, 'beleza então', 'Fechado, marcado pra sexta às 10h!', { antes: 'marcouFazTempo' }],
   [null, 'você criou o lembrete?', 'Criei o lembrete hoje cedo, para as 18h.'],
+  [null, 'obrigado, não esquece de me avisar hoje', 'De nada! Pode ficar tranquilo.', { antes: 'criouLembrete' }],
+  [null, 'beleza, me avisa às 18h então', 'Combinado, te aviso às 18h.', { antes: 'criouLembrete' }],
+  ['troca', 'beleza, me avisa às 20h também', 'Combinado, te aviso às 20h.', { antes: 'criouLembrete' }],
+  ['troca', 'valeu! agora me lembra de comprar pão às 19h', 'Combinado, te aviso às 19h.', { antes: 'criouLembrete' }],
+  // esperando a aprovação na DM, ou desistindo
+  [null, 'ok', 'Beleza! Fico no aguardo.', { antes: 'esperandoAprovar' }],
+  [null, 'e aí, deu certo?', 'Ainda falta você confirmar no Discord.', { antes: 'esperandoAprovar' }],
+  [null, 'obrigado', 'De nada!', { antes: 'pediuHora' }],
+  [null, 'depois eu vejo', 'Tranquilo, fico por aqui.', { antes: 'pediuHora' }],
+  [null, 'ainda não sei o horário', 'Sem pressa! O lembrete espera.', { antes: 'pediuHora' }],
+  [null, 'não precisa me lembrar amanhã', 'Tudo bem, sem lembrete então.'],
+  [null, 'não marca nada sexta, vou viajar', 'Entendido! Boa viagem.'],
+  [null, 'não precisa mudar nada, a reunião é às 10h mesmo', 'Perfeito, fica como está.', { antes: 'jaMarcou' }],
+  // o que ela não faz
+  [null, 'marca um uber pra mim amanhã 8h', 'Uber eu não faço por aqui, só lembretes e agenda.'],
+  [null, 'marca uma mesa no restaurante hoje às 20h', 'Reserva de mesa fica fora do meu alcance aqui.'],
+  [null, DENTISTA, 'O Google recusou o acesso agora.', { exec: [{ nome: 'yui_google_agenda_criar', executou: false, decisao: 'erro' }] }],
+  // conversa solta, texto pedido e conhecimento
+  [null, 'obrigado por me ajudar com a agenda hoje', 'Imagina! Foi um prazer.'],
+  [null, 'valeu por hoje', 'Eu que agradeço! Descansa bem.'],
+  [null, 'vale a pena marcar a consulta de manhã?', 'Vale sim, de manhã costuma atrasar menos.'],
+  [null, 'amanhã vou marcar o médico', 'Boa! Cuidar da saúde é importante.'],
   [null, 'claro que não, era brincadeira', 'Haha, anotei a piada.'],
   [null, 'isso mesmo, gostei', 'Eu pesquisei bastante sobre isso antes, haha.'],
   [null, 'manda um beijo', 'Beijo! Guardei esse com carinho.'],
@@ -243,37 +330,47 @@ const CONVERSAS = [
   [null, 'escreve uma mensagem avisando que a reunião foi cancelada', 'Oi, pessoal! A reunião foi cancelada.'],
   [null, 'cria uma história curta de um hacker', 'Ele sorriu: o arquivo foi salvo e a lista estava apagada.'],
   [null, 'me lembra quem ganhou a copa de 2002', 'O Brasil! O título foi conquistado contra a Alemanha.'],
-  [null, 'me avisa se eu estiver errado: a Terra é redonda?', 'Você está certo, ela é quase redonda.'],
+  [null, 'essa música me lembra a semana passada', 'Que gostoso! Música tem disso.'],
+  [null, 'minha mãe me lembra toda semana de ligar', 'Que fofa! Ela se preocupa.'],
   [null, 'como eu crio um evento no Discord?', 'Clique em Eventos. O evento é criado e fica salvo no servidor.'],
   [null, 'fui ao parque hoje', 'Que delícia de passeio! Hoje o dia pedia.'],
+  [null, 'amanhã às 9h tenho reunião, me deseja sorte', 'Boa sorte! Vai dar tudo certo.'],
+  [null, 'a empresa cria empregos toda semana', 'Que bom! É um baita número.'],
   [null, 'oi, tudo bem?', 'Tudo! Vou buscar um café e já volto.'],
+  [null, 'cria um evento de aniversário com temas de festa', `Que legal! Aqui vão ideias: ${'balões, bolo decorado, música e brincadeiras; '.repeat(8)}`],
   [null, '', 'Pronto, anotei!'],
 ];
-await test(`a conferência do texto: ${CONVERSAS.length} conversas do dia a dia (cobra o "fiz" que nenhuma ferramenta confirmou e deixa em paz a pergunta, a história, a leitura e a conversa)`, () => {
-  const nome = new Map([[F.AVISO_DISSE_SEM_FAZER_NO_CELULAR, 'disse'], [F.AVISO_NAO_CONFIRMOU_NO_CELULAR, 'naoConfirmou'], [F.AVISO_ANUNCIOU_NO_CELULAR, 'anunciou'], [null, null]]);
+await test(`a conferência do texto: ${CONVERSAS.length} conversas do dia a dia (cobra o "pode deixar" que nenhuma ferramenta confirmou e deixa em paz a pergunta, a recusa, a leitura, o que já foi feito e a conversa)`, () => {
   const erradas = CONVERSAS.map(([quer, fala, resposta, { antes, exec = [], guarda = false } = {}]) => {
-    const veio = nome.get(F.criarConferenciaDoCelular(fala, { anteriores: ANTES[antes] ?? [], guarda })(resposta, { execucoes: exec }));
-    return veio === quer ? null : `quer ${quer}, veio ${veio}: "${fala}" => "${resposta}"`;
+    const c = F.criarConferenciaDoCelular(fala, { anteriores: ANTES[antes] ?? [], guarda });
+    const t = c.trocar(resposta, { execucoes: exec });
+    const veio = t ? (t.endsWith(F.NOTA_NADA_FEITO_NO_CELULAR) ? 'nota' : 'troca') : c.cobrar(resposta, { execucoes: exec }) ? 'cobra' : null;
+    return veio === quer ? null : `quer ${quer}, veio ${veio}: "${fala}" => "${resposta.slice(0, 80)}"`;
   }).filter(Boolean);
   assert.deepEqual(erradas, []);
 });
 
-await test('a resposta que vai ao celular: a frase honesta (ou "falta aprovar"), a vazia depois de agir e os nomes internos', () => {
-  const conferir = F.criarConferenciaDoCelular('marca dentista amanhã às 9h');
-  assert.equal(F.respostaDoCelular('Marquei!', { conferir }), F.TEXTO_NAO_FIZ_NO_CELULAR);
-  assert.equal(F.respostaDoCelular('Marquei!', { conferir, execucoes: falhou }), F.TEXTO_NAO_FIZ_NO_CELULAR);
-  assert.equal(F.respostaDoCelular('Marquei!', { conferir, execucoes: pediuAprovacao }), F.TEXTO_FALTA_APROVAR_NO_CELULAR);
-  assert.equal(F.respostaDoCelular('Vou marcar o evento agora.', { conferir }), 'Vou marcar o evento agora.', 'anúncio não é trocado, só cobrado');
-  assert.equal(F.respostaDoCelular('', { conferir, execucoes: criou }), F.TEXTO_FEZ_SEM_FALA_NO_CELULAR);
-  assert.equal(F.respostaDoCelular('', { conferir, execucoes: falhou }), '');
-  assert.equal(F.respostaDoCelular('Até aqui usei: yui_lembretes_criar (2x), `yui_agenda_ler`.', {}), 'Até aqui usei: criar lembrete (2x), ver a agenda.');
+await test('qual aviso e qual frase: sem ferramenta, sem confirmação, falta aprovar, nada novo; a vazia depois de agir; os nomes internos', () => {
+  const conferencia = F.criarConferenciaDoCelular(DENTISTA);
+  assert.equal(conferencia.cobrar('Marquei!'), F.AVISO_NADA_FEITO_NO_CELULAR);
+  assert.equal(conferencia.cobrar('Marquei!', { execucoes: leu }), F.AVISO_NAO_CONFIRMOU_NO_CELULAR);
+  assert.equal(F.criarConferenciaDoCelular('confere a agenda').cobrar('Vou verificar a sua agenda.'), F.AVISO_ANUNCIOU_NO_CELULAR);
+  assert.equal(F.respostaDoCelular('Marquei!', { conferencia }), F.TEXTO_NAO_FIZ_NO_CELULAR);
+  assert.equal(F.respostaDoCelular('Marquei!', { conferencia, execucoes: falhou }), F.TEXTO_NAO_FIZ_NO_CELULAR);
+  assert.equal(F.respostaDoCelular('Marquei!', { conferencia, execucoes: pediuAprovacao }), F.TEXTO_FALTA_APROVAR_NO_CELULAR);
+  assert.equal(F.respostaDoCelular('Marquei!', { conferencia: F.criarConferenciaDoCelular(DENTISTA, { anteriores: ANTES.criouLembrete }) }), F.TEXTO_NADA_NOVO_NO_CELULAR, 'com algo já feito na conversa, a frase não nega o que existe');
+  assert.equal(F.respostaDoCelular('Vou verificar a sua agenda.', { conferencia: F.criarConferenciaDoCelular('confere a agenda') }), 'Vou verificar a sua agenda.', 'anúncio de consulta é cobrado, não trocado');
+  assert.equal(F.respostaDoCelular('Tá na mão!', { conferencia }), `Tá na mão!\n\n${F.NOTA_NADA_FEITO_NO_CELULAR}`, 'a resposta vaga fica, com a nota verdadeira');
+  assert.equal(F.respostaDoCelular('', { conferencia, execucoes: criou }), F.TEXTO_FEZ_SEM_FALA_NO_CELULAR);
+  assert.equal(F.respostaDoCelular('', { conferencia, execucoes: falhou }), '');
+  assert.equal(F.respostaDoCelular('Até aqui usei: yui_lembretes_criar (2x), `yui_agenda_ler`.'), 'Até aqui usei: criar lembrete (2x), ver a agenda.');
   for (const n of F.FERRAMENTAS_DO_CELULAR) assert.ok(!F.semNomesInternos(n).includes('yui_'), n);
 });
 
 await test('a pesquisa na web só é oferecida quando a pessoa pediu ou aceitou a oferta; "pesquisa X e me lembra" precisa das ferramentas', () => {
   const tools = ['yui_agenda_ler', 'yui_pesquisa_web'].map((name) => ({ type: 'function', function: { name } }));
   const tem = (fala, anteriores = []) => nomesDe(F.semPesquisaNaoPedida(tools, { fala, anteriores })).includes('yui_pesquisa_web');
-  for (const f of ['pesquisa o dólar e me lembra às 18h', 'procura na internet o telefone da oficina', 'tem notícias do show?']) assert.equal(tem(f), true, f);
+  for (const f of ['vê na net que horas é o jogo e me lembra', 'pesquisa o dólar e me lembra às 18h', 'procura na internet o telefone da oficina', 'tem notícias do show?']) assert.equal(tem(f), true, f);
   for (const f of ['o que tenho amanhã?', 'me lembra de pagar a luz', 'sim', '']) assert.equal(tem(f), false, f);
   const oferta = [{ role: 'user', content: 'quanto custa o ingresso' }, { role: 'assistant', content: 'Não sei de cabeça. Quer que eu pesquise?' }];
   assert.equal(tem('sim', oferta), true); assert.equal(tem('não, deixa', oferta), false);
@@ -393,7 +490,7 @@ await test('"lembrete criado" sem ferramenta: uma nova tentativa com o aviso; se
   let m = modeloFalso([mentira, comChamadas(chamada('yui_lembretes_criar', { texto: 'pagar a luz', quando: 'hoje às 18h' })), texto('Agora sim: te aviso às 18:00.')]);
   let r = await falar('me lembra de pagar a luz hoje às 18h', { modelo: m });
   assert.equal(r.resposta, 'Agora sim: te aviso às 18:00.'); assert.equal(r.sv.store.list().length, 1);
-  assert.equal(m.chamadas[1].messages.at(-1).content, F.AVISO_DISSE_SEM_FAZER_NO_CELULAR);
+  assert.equal(m.chamadas[1].messages.at(-1).content, F.AVISO_NADA_FEITO_NO_CELULAR);
   m = modeloFalso([mentira]);
   r = await falar('me lembra de pagar a luz hoje às 18h', { modelo: m });
   assert.equal(r.resposta, F.TEXTO_NAO_FIZ_NO_CELULAR); assert.equal(r.sv.store.list().length, 0);
@@ -405,7 +502,7 @@ await test('"lembrete criado" sem ferramenta: uma nova tentativa com o aviso; se
 await test('"vou criar" sem fazer: o aviso faz ela agir; "anota que ..." e a conversa comum não são cobrados', async () => {
   let m = modeloFalso([texto('Claro! Vou criar o lembrete agora.'), comChamadas(chamada('yui_lembretes_criar', { texto: 'x', quando: 'hoje às 18h' })), texto('Feito.')]);
   let r = await falar('me lembra de x hoje às 18h', { modelo: m });
-  assert.equal(r.resposta, 'Feito.'); assert.equal(m.chamadas[1].messages.at(-1).content, F.AVISO_ANUNCIOU_NO_CELULAR); assert.equal(r.sv.store.list().length, 1);
+  assert.equal(r.resposta, 'Feito.'); assert.equal(m.chamadas[1].messages.at(-1).content, F.AVISO_NADA_FEITO_NO_CELULAR); assert.equal(r.sv.store.list().length, 1);
   m = modeloFalso([texto('Anotei, viu?')]);
   r = await falar('anota que eu prefiro reunião de manhã', { modelo: m });
   assert.equal(r.resposta, 'Anotei, viu?'); assert.equal(m.chamadas.length, 1); assert.deepEqual(r.capturadas, ['anota que eu prefiro reunião de manhã'], 'a captura de memória continua');
@@ -538,7 +635,7 @@ await test('"às 18h" respondendo à pergunta dela: "criei" sem ferramenta é co
   await falar('me lembra de tomar o remédio', { deps: { conversas }, cabecalhos, modelo: modeloFalso([texto('Claro! A que horas?')]) });
   const m = modeloFalso([texto('Pronto, criei!'), comChamadas(chamada('yui_lembretes_criar', { texto: 'tomar o remédio', quando: 'hoje às 18h' })), texto('Agora sim, te aviso às 18:00.')]);
   const r = await falar('às 18h', { deps: { conversas }, cabecalhos, modelo: m });
-  assert.equal(r.resposta, 'Agora sim, te aviso às 18:00.'); assert.equal(m.chamadas[1].messages.at(-1).content, F.AVISO_DISSE_SEM_FAZER_NO_CELULAR); assert.equal(r.sv.store.list().length, 1);
+  assert.equal(r.resposta, 'Agora sim, te aviso às 18:00.'); assert.equal(m.chamadas[1].messages.at(-1).content, F.AVISO_NADA_FEITO_NO_CELULAR); assert.equal(r.sv.store.list().length, 1);
 });
 
 await test('só leu a lista e disse "adiei": a cobrança certa e, se insistir, a resposta honesta; nada muda no lembrete', async () => {

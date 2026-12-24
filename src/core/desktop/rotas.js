@@ -1230,7 +1230,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     ? (a) => (d.yuiLocal ?? yuiLocalDoProcesso()).conversar({ env: d.env, tamanho: local, messages: a.messages, tools: a.tools, toolChoice: a.toolChoice, deadlineAt: a.deadlineAt, pedido, fala: pedeParaGuardar(falaDoUsuario) ? '' : falaDoUsuario }) // "anota que ..." é gravado pelo código no fim do turno: ali "anotei" é verdade
     : d.modeloAgente ?? ((a) => chamarModeloComFerramentas({ ...a, env: envDoModelo }));
   // celular: "anota que ..." é gravado pelo código no fim do turno, então ali "anotei" é verdade; "criei o lembrete" continua sendo conferido
-  const conferir = celular ? criarConferenciaDoCelular(falaDoUsuario, { anteriores: antesDaFala, guarda: pedeParaGuardar(falaDoUsuario) }) : null;
+  const conferencia = celular ? criarConferenciaDoCelular(falaDoUsuario, { anteriores: antesDaFala, guarda: pedeParaGuardar(falaDoUsuario) }) : null;
   const doModelo = subagente ? { modelo: MODELO_SUBAGENTE } : local ? { modelo: local.id } : {};
   let norm;
   let usageReal = null;
@@ -1245,7 +1245,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
       chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: celular && !ferramentas.length ? 'none' : escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(contexto ? { porModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
-      ...(celular ? { conferirTexto: conferir } : {}),
+      ...(celular ? { conferirTexto: conferencia.cobrar } : {}),
       // pedidoDireto (YUI_APROVACAO_LEVE): o dono pediu agora, no chat; nunca subagente, continuação (resultado de ferramenta) nem depois de pesquisa na web neste turno
       executar: (nome, argumentos, oferecidas) => {
         const direto = !subagente && !continuacao && !consultouFora;
@@ -1339,7 +1339,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   let gravar = Boolean(resposta) && !subagente; // o subagente nunca grava conversa, fio nem memória
   if (norm.tipo === 'invalido' || norm.tipo === 'nenhuma') { resposta = TEXTO_FERRAMENTA_INVALIDA; gravar = false; }
   else if (celular) {
-    const conferida = respostaDoCelular(resposta, { conferir, execucoes: laco.execucoes });
+    const conferida = respostaDoCelular(resposta, { conferencia, execucoes: laco.execucoes });
     if (conferida !== resposta.trim()) base.respostaTrocada = true; // só o fato: disse que fez sem ferramenta, ou veio vazia depois de agir
     resposta = celular.trechos.length ? tirarCodigos(conferida, celular.trechos) : conferida;
     gravar = Boolean(resposta);
