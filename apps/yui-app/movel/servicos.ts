@@ -1,6 +1,7 @@
 // Liga a lógica pura ao celular: endereço do build, cofre (SecureStore), aleatório e sha256 (expo-crypto), plataforma.
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
+import { criarClienteAudio } from './api/audioCliente.ts';
 import { criarClienteConversas } from './api/conversasCliente.ts';
 import { baseDoBuild, ENDERECOS_DO_BUILD } from './config.ts';
 import { criarConexaoMovel } from './conexaoLogic.ts';
@@ -38,3 +39,6 @@ export const conexao = criarConexaoMovel({
 
 /** Cliente de conversas do servidor da vez (chamado dentro de `conexao.chamar`, que traz a base e o acesso). */
 export const conversasDe = (base: string) => criarClienteConversas({ base, fetch: roteador.fetch });
+
+/** Cliente do áudio (transcrever a gravação, ouvir a resposta), do mesmo jeito. */
+export const audioDe = (base: string) => criarClienteAudio({ base, fetch: roteador.fetch });
