@@ -1,6 +1,7 @@
 // Peças visuais do app do celular (M1): botão, ícones desenhados com formas (sem emoji), cartão, orbe e avisos.
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, Easing, KeyboardAvoidingView, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, spacing, type } from '../src/theme.ts';
 import { animacaoDoOrbe, FRASE_PENSANDO, ORBE_CORES, type EstadoDoOrbe } from './orbeLogic.ts';
 
@@ -127,6 +128,13 @@ export function BotaoIcone({ icone, rotulo, onPress, cor = colors.text, desabili
 
 export function Cartao({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[estilos.cartao, style]}>{children}</View>;
+}
+
+/** Tela com campo de texto: encolhe até o topo do teclado, para ele nunca cobrir o campo nem o botão.
+ *  O Android não faz isso sozinho, porque o app é desenhado de ponta a ponta. A conta é feita na posição da janela: por isso entra a margem de cima. */
+export function TelaComTeclado({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { top } = useSafeAreaInsets();
+  return <KeyboardAvoidingView style={style} behavior="padding" keyboardVerticalOffset={top}>{children}</KeyboardAvoidingView>;
 }
 
 export function Cabecalho({ titulo, esquerda, direita }: { titulo: string; esquerda?: React.ReactNode; direita?: React.ReactNode }) {

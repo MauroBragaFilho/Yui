@@ -1,6 +1,6 @@
 // Tela de pareamento (M0): nome do aparelho, "Conectar", o código e a instrução da DM; espera a aprovação.
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
 import { formatarCodigo, formatarContagem, instrucaoDeResposta, segundosRestantes } from '../api/gerado/estados.ts';
 import type { YuiEstadoConexao } from '../api/tiposCompartilhados.ts';
@@ -8,7 +8,7 @@ import { FRASE_SEM_TAILSCALE, type BaseDaYui } from '../enderecoLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
 import { avisoDoPrazo, instrucaoFalada, rotuloDoPrazo } from '../pareamentoLogic.ts';
 import { roteador } from '../servicos.ts';
-import { Botao, Cartao, Orbe } from '../ui.tsx';
+import { Botao, Cartao, Orbe, TelaComTeclado } from '../ui.tsx';
 import { CampoChave } from './CampoChave.tsx';
 
 export function PareamentoTela({
@@ -41,7 +41,7 @@ export function PareamentoTela({
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <TelaComTeclado style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView contentContainerStyle={estilos.pagina} keyboardShouldPersistTaps="handled">
         <Text style={estilos.marca} accessibilityRole="header">Yui</Text>
 
@@ -83,7 +83,7 @@ export function PareamentoTela({
         )}
         {base.ok && !pareando && roteador.temPublico ? <Cartao><CampoChave /></Cartao> : null}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </TelaComTeclado>
   );
 }
 

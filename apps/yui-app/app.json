@@ -20,7 +20,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -28,6 +28,7 @@
       "output": "single"
     },
     "plugins": [
+      "./plugins/tema-escuro-android",
       [
         "expo-location",
         {
