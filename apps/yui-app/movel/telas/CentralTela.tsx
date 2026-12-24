@@ -3,34 +3,49 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
 import { AVISO_APROVAR_SO_PELA_DM, linhaDosPedidos, montarCentral, semPendencia, textoDaConfirmacao, type PendenciaVisivel, type VisaoDaCentral } from '../centralLogic.ts';
+import { INTERVALO_CENTRAL_MS } from '../atualizacaoLogic.ts';
 import { textoDoErro } from '../erroLogic.ts';
 import { conexao } from '../servicos.ts';
 import { Botao, Cabecalho, Cartao, Carregando, confirmar, Falha } from '../ui.tsx';
+import { useAtualizarAVista, useLeituras } from '../useAtualizacao.ts';
 
-export function CentralTela() {
+export function CentralTela({ ativa = true }: { ativa?: boolean }) {
   const [visao, setVisao] = useState<VisaoDaCentral | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [atualizando, setAtualizando] = useState(false);
   const [avisoDeRecusa, setAvisoDeRecusa] = useState<string | null>(null);
 
-  const carregar = useCallback(async () => {
-    setErro(null);
+  const leituras = useLeituras();
+
+  // `quieta`: a tela se atualizou sozinha. Aqui a falha SEMPRE aparece: um pedido novo pode estar escondido atrás dela.
+  const carregar = useCallback(async (quieta = false) => {
+    const n = leituras.comecar(quieta);
+    if (n === null) return;
+    if (!quieta) setErro(null);
     const resumo = await conexao.chamarCliente((c, acesso) => c.resumo(acesso));
-    if (!resumo.ok) { setErro(textoDoErro(resumo.erro)); return; }
+    if (!leituras.vale(n)) return;
+    if (!resumo.ok) { leituras.terminar(n); setErro(textoDoErro(resumo.erro)); return; }
     // As aprovações são um complemento: se falharem, a Central aparece mesmo assim.
     const aprovacoes = await conexao.chamarCliente((c, acesso) => c.aprovacoes.listar(acesso));
+    if (!leituras.vale(n)) return;
+    leituras.terminar(n);
+    setErro(null);
     setVisao(montarCentral(resumo.dados, aprovacoes.ok ? aprovacoes.dados : null));
-  }, []);
+  }, [leituras]);
 
   useEffect(() => { void carregar(); }, [carregar]);
+  useAtualizarAVista(ativa, () => void carregar(true), INTERVALO_CENTRAL_MS);
 
   const atualizar = async () => { setAtualizando(true); await carregar(); setAtualizando(false); };
 
   const recusar = (p: PendenciaVisivel) => confirmar(textoDaConfirmacao('recusar-aprovacao'), 'Recusar', async () => {
     setAvisoDeRecusa(null);
     const r = await conexao.chamarCliente((c, acesso) => c.aprovacoes.recusar(acesso, p.id));
-    if (r.ok) setVisao((v) => (v ? semPendencia(v, p.id) : v));
-    else setAvisoDeRecusa(textoDoErro(r.erro));
+    if (r.ok) {
+      const reler = leituras.invalidar();
+      setVisao((v) => (v ? semPendencia(v, p.id) : v));
+      if (reler) void carregar();
+    } else setAvisoDeRecusa(textoDoErro(r.erro));
   });
 
   const pedidos = visao ? linhaDosPedidos(visao) : { tipo: 'lista' as const, texto: '' };

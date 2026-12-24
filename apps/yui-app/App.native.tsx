@@ -73,9 +73,9 @@ function Abas({ estado, margemDeBaixo }: { estado: Extract<YuiEstadoConexao, { e
   return (
     <View style={estilos.raiz}>
       <View style={mostra('chat')}><ChatTela ativa={aba === 'chat'} /></View>
-      <View style={mostra('central')}><CentralTela /></View>
-      <View style={mostra('lembretes')}><LembretesTela /></View>
-      <View style={mostra('memoria')}><MemoriaTela /></View>
+      <View style={mostra('central')}><CentralTela ativa={aba === 'central'} /></View>
+      <View style={mostra('lembretes')}><LembretesTela ativa={aba === 'lembretes'} /></View>
+      <View style={mostra('memoria')}><MemoriaTela ativa={aba === 'memoria'} /></View>
       <View style={mostra('conta')}><ContaTela estado={estado} /></View>
       <View style={[estilos.barra, { paddingBottom: Math.max(spacing.xs, margemDeBaixo) }]} accessibilityRole="tablist">
         {ABAS.map((a) => {

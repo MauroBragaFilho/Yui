@@ -8,7 +8,7 @@ import { textoDoErro } from '../erroLogic.ts';
 import { ROTULO_DO_CAMINHO, type CaminhoDaYui } from '../caminhoLogic.ts';
 import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, gravarOpcao, lerOpcao } from '../preferencias.ts';
 import { conexao, roteador } from '../servicos.ts';
-import { Botao, Cabecalho, Cartao, confirmar, TOQUE } from '../ui.tsx';
+import { Botao, Cabecalho, Cartao, confirmar, TelaComTeclado, TOQUE } from '../ui.tsx';
 import { CampoChave } from './CampoChave.tsx';
 
 export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { estado: 'conectado' }> }) {
@@ -26,7 +26,7 @@ export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { esta
   });
 
   return (
-    <View style={estilos.tela}>
+    <TelaComTeclado style={estilos.tela}>
       <Cabecalho titulo="Conta" />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
         <Cartao style={{ gap: spacing.md }}>
@@ -43,7 +43,7 @@ export function ContaTela({ estado }: { estado: Extract<YuiEstadoConexao, { esta
         <Botao rotulo="Desconectar" variante="perigo" onPress={desconectar} ocupado={saindo} />
         <Text style={[type.hint, { color: colors.muted }]}>Desconectar revoga este aparelho na Yui. Para voltar, você pareia de novo pelo Discord.</Text>
       </ScrollView>
-    </View>
+    </TelaComTeclado>
   );
 }
 

@@ -1,7 +1,7 @@
 // Chat (aba principal): lista das conversas do servidor (as do Desktop também), abrir, continuar, nova conversa e apagar.
 // O servidor guarda o texto inteiro de cada conversa; o celular só manda a fala nova com X-Yui-Conversa (sem ferramentas do app).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, FlatList, Linking, KeyboardAvoidingView, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, BackHandler, FlatList, Keyboard, Linking, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius, spacing, type } from '../../src/theme.ts';
 import type { ConversaResumo } from '../api/conversasCliente.ts';
 import {
@@ -16,7 +16,8 @@ import { CHAVE_ABRIR_SOZINHA, CHAVE_USAR_LOCALIZACAO, lerOpcao } from '../prefer
 import { conexao, conversasDe, aleatorioSeguro } from '../servicos.ts';
 import { TextoMarkdown } from '../TextoMarkdown.tsx';
 import { tirarMarcas } from '../markdownLogic.ts';
-import { Botao, BotaoIcone, Cabecalho, Carregando, confirmar, Falha, Pensando, TOQUE, Vazio } from '../ui.tsx';
+import { Botao, BotaoIcone, Cabecalho, Carregando, confirmar, Falha, Pensando, TelaComTeclado, TOQUE, Vazio } from '../ui.tsx';
+import { useAtualizarAVista, useLeituras } from '../useAtualizacao.ts';
 
 export function ChatTela({ ativa = true }: { ativa?: boolean }) {
   const [aberta, setAberta] = useState<EstadoDoChat | null>(null);
@@ -26,25 +27,32 @@ export function ChatTela({ ativa = true }: { ativa?: boolean }) {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setAberta(null); return true; });
     return () => sub.remove();
   }, [ativa, aberta]);
-  return aberta ? <Conversa inicial={aberta} ativa={ativa} onVoltar={() => setAberta(null)} /> : <Lista onAbrir={setAberta} />;
+  return aberta ? <Conversa inicial={aberta} ativa={ativa} onVoltar={() => setAberta(null)} /> : <Lista ativa={ativa} onAbrir={setAberta} />;
 }
 
 // ───────────────────────── lista ─────────────────────────
 
-function Lista({ onAbrir }: { onAbrir: (c: EstadoDoChat) => void }) {
+function Lista({ ativa, onAbrir }: { ativa: boolean; onAbrir: (c: EstadoDoChat) => void }) {
   const [conversas, setConversas] = useState<ConversaResumo[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [atualizando, setAtualizando] = useState(false);
   const [abrindo, setAbrindo] = useState<string | null>(null);
 
-  const carregar = useCallback(async () => {
-    setErro(null);
+  const leituras = useLeituras();
+
+  // `quieta`: a tela se atualizou sozinha. Se falhar, a lista que já está na tela continua, sem aviso (abrir uma conversa avisa).
+  const carregar = useCallback(async (quieta = false) => {
+    const n = leituras.comecar(quieta);
+    if (n === null) return;
+    if (!quieta) setErro(null);
     const r = await conexao.chamar((acesso, base) => conversasDe(base).listar(acesso));
-    if (r.ok) setConversas(r.dados);
-    else setErro(textoDoErro(r.erro));
-  }, []);
+    if (!leituras.vale(n)) return;
+    leituras.terminar(n);
+    if (r.ok) { setErro(null); setConversas(r.dados); } else if (!quieta) setErro(textoDoErro(r.erro));
+  }, [leituras]);
 
   useEffect(() => { void carregar(); }, [carregar]);
+  useAtualizarAVista(ativa, () => void carregar(true)); // as conversas do computador aparecem ao voltar para cá
 
   const atualizar = async () => { setAtualizando(true); await carregar(); setAtualizando(false); };
 
@@ -55,14 +63,17 @@ function Lista({ onAbrir }: { onAbrir: (c: EstadoDoChat) => void }) {
     if (r.ok) onAbrir(chatDaConversa(r.dados));
     else {
       setErro(textoDoErro(r.erro));
-      if (r.erro.codigo === 'conversa-nao-encontrada') setConversas((atuais) => (atuais ? semConversa(atuais, id) : atuais));
+      if (r.erro.codigo === 'conversa-nao-encontrada') { const reler = leituras.invalidar(); setConversas((atuais) => (atuais ? semConversa(atuais, id) : atuais)); if (reler) void carregar(true); }
     }
   };
 
   const apagar = (item: ItemDaLista) => confirmar(textoDaConfirmacao('apagar-conversa'), 'Apagar', async () => {
     const r = await conexao.chamar((acesso, base) => conversasDe(base).apagar(acesso, item.id));
-    if (r.ok || r.erro.codigo === 'conversa-nao-encontrada') setConversas((atuais) => (atuais ? semConversa(atuais, item.id) : atuais));
-    else setErro(textoDoErro(r.erro));
+    if (r.ok || r.erro.codigo === 'conversa-nao-encontrada') {
+      const reler = leituras.invalidar();
+      setConversas((atuais) => (atuais ? semConversa(atuais, item.id) : atuais));
+      if (reler) void carregar();
+    } else setErro(textoDoErro(r.erro));
   });
 
   const novaConversa = () => onAbrir(chatVazio(novoIdDeConversa(aleatorioSeguro)));
@@ -120,6 +131,12 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
   useEffect(() => () => { montada.current = false; }, []);
 
   const rolarAoFim = () => setTimeout(() => lista.current?.scrollToEnd({ animated: true }), 50);
+  // Com o teclado aberto a conversa encolhe: rola para a última mensagem continuar à vista.
+  useEffect(() => {
+    if (!ativa) return undefined;
+    const sub = Keyboard.addListener('keyboardDidShow', rolarAoFim);
+    return () => sub.remove();
+  }, [ativa]);
 
   const enviarTexto = async (fala: string, base: EstadoDoChat) => {
     setErro(null);
@@ -156,7 +173,7 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
   });
 
   return (
-    <KeyboardAvoidingView style={estilos.tela} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <TelaComTeclado style={estilos.tela}>
       <Cabecalho
         titulo={chat.titulo}
         esquerda={<BotaoIcone icone="voltar" rotulo="Voltar para as conversas" onPress={onVoltar} />}
@@ -188,7 +205,7 @@ function Conversa({ inicial, ativa, onVoltar }: { inicial: EstadoDoChat; ativa: 
         />
         <BotaoIcone icone="enviar" rotulo="Enviar mensagem" onPress={enviar} desabilitado={chat.pensando || !texto.trim()} cor={colors.accentText} />
       </View>
-    </KeyboardAvoidingView>
+    </TelaComTeclado>
   );
 }
 
