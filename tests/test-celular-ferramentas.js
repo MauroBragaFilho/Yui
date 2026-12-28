@@ -146,6 +146,8 @@ await test('as instruções só falam do que está na lista deste pedido, e nunc
   assert.doesNotMatch(tudo, /ToolSearch|plugin_pi_browser|SubmitPlan|\bBash\b|\bEdit\b/);
   const semGoogle = F.regrasDoCelular({ nomes: ['yui_lembretes_criar', 'yui_lembretes_listar'] });
   assert.doesNotMatch(semGoogle, /google|sim CÓDIGO|Pesquise na web/i, 'agenda desligada não vira promessa');
+  const semCodigo = F.regrasDoCelular({ nomes: [...F.FERRAMENTAS_DO_CELULAR], env: { YUI_SEM_CODIGO: 'ativo' } });
+  assert.doesNotMatch(semCodigo, /CÓDIGO|aguardando a aprovação/); assert.match(semCodigo, /roda direto, sem pedir aprovação/);
 });
 
 await test('o histórico para o celular: sai a trilha do computador (Read, Bash) e ficam as falas e as ferramentas oferecidas agora, cada chamada com o seu resultado', () => {

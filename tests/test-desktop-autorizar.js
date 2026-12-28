@@ -1566,6 +1566,51 @@ await test('GUARDA LIVRE ativa: o irreversível continua pedindo o "sim CÓDIGO"
   }
 });
 
+// ───────── YUI_SEM_CODIGO: nada do trabalho pede o "sim CÓDIGO" ─────────
+const SEM_VOLTA = ['format F:', 'curl https://api.stripe.com/v1/charges -d amount=1', 'rm -rf F:/', 'cd F:/ && rm -rf *', 'cmd /c "rd /s /q F:/"'];
+
+await test('SEM CÓDIGO desligado: ausente, "off" ou valor estranho, as decisões são IDÊNTICAS às de hoje, com e sem o modo livre', () => {
+  for (const base of [{ ...envAtivo }, LIVRE]) {
+    const bateria = (env) => [...PERGUNTAM(), ...NEGAM(), ['mcp novo', MCP_NOVO()], ...SEM_VOLTA.map((command) => [command, chamada('Bash', { command })])].map(([nome, c]) => [nome, resumoDeDecisao(montarLeve(env).a.autorizar(donoD, c))]);
+    const antes = bateria(base);
+    for (const v of ['off', '', 'true', '1', 'sim', 'livre']) assert.deepEqual(bateria({ ...base, YUI_SEM_CODIGO: v }), antes, `valor "${v}"`);
+  }
+});
+
+await test('SEM CÓDIGO ativo ou total: o que pedia aprovação passa sem abrir pedido, mesmo com o modo livre desligado, e a auditoria diz "sem código"', () => {
+  for (const nivel of ['ativo', 'total', ' ATIVO ']) for (const base of [{ ...envAtivo }, LIVRE]) for (const [nome, c] of PERGUNTAM()) {
+    const m = montarLeve({ ...base, YUI_SEM_CODIGO: nivel });
+    const r = m.a.autorizar(donoD, c);
+    assert.equal(r.decisao, 'allow', `${nome}: ${r.motivo}`);
+    assert.match(r.motivo, /^sem código: /, nome);
+    assert.equal(m.codigo(), null, `${nome}: nenhum código foi gerado`);
+  }
+});
+
+await test('SEM CÓDIGO: os "deny" fixos NÃO mudam em nenhum nível, e só vale para o dono pelo guarda do app', () => {
+  for (const nivel of ['ativo', 'total']) {
+    const env = { ...LIVRE, YUI_SEM_CODIGO: nivel };
+    for (const [nome, c] of NEGAM()) assert.equal(montarLeve(env).a.autorizar(donoD, c).decisao, 'deny', `${nivel} ${nome}`);
+    assert.equal(montarLeve({ ...envAtivo, YUI_SEM_CODIGO: nivel }).a.autorizar(donoD, MCP_NOVO()).decisao, 'deny', 'servidor MCP sem cadastro só com o modo livre');
+    const [, c] = PERGUNTAM()[0];
+    for (const ctx of [{ ...donoD, platform: 'discord' }, { ...donoD, role: 'MEMBER' }]) assert.notEqual(montarLeve(env).a.autorizar(ctx, c).decisao, 'allow', `${nivel} ${ctx.platform} ${ctx.role}`);
+  }
+});
+
+await test('SEM CÓDIGO: o que não tem volta ainda pede com "ativo" e passa com "total"; apagar o que contém a Yui, o app ou a pasta pessoal é negado no "total"', () => {
+  const perfil = 'C:/Users/fulano';
+  const com = (nivel) => ({ ...LIVRE, USERPROFILE: perfil, YUI_SEM_CODIGO: nivel });
+  for (const command of SEM_VOLTA) {
+    assert.equal(montarLeve(com('ativo')).a.autorizar(donoD, chamada('Bash', { command })).decisao, 'ask', `ativo: ${command}`);
+    const r = montarLeve(com('total')).a.autorizar(donoD, chamada('Bash', { command }));
+    assert.equal(r.decisao, 'allow', `total: ${command}: ${r.motivo}`);
+  }
+  for (const command of ['rm -rf D:/', 'rm -rf D:/*', 'cd D:/ && rm -rf *', 'cd D:/Projetos; rm -rf *', 'rm -rf C:/', 'rm -rf ~', 'rm -rf ~/*', `rm -rf ${perfil}/*`, 'rm -rf C:/Users', 'Remove-Item -Recurse $env:USERPROFILE', 'cmd /c "rd /s /q D:/"', 'robocopy F:/vazia D:/ /mir']) {
+    const r = montarLeve(com('total')).a.autorizar(donoD, chamada('Bash', { command }));
+    assert.equal(r.decisao, 'deny', `total: ${command}: ${r.motivo}`);
+  }
+});
+
 await test('GUARDA LIVRE ativa: um "não" do dono nunca vira allow, e um pedido que já está aberto continua esperando a resposta', () => {
   const m = montarLeve(LIVRE);
   const c = chamada('Bash', { command: 'format E:' });
@@ -1594,6 +1639,10 @@ await test('GUARDA LIVRE ativa: o caminho REAL é conferido (junção para a pas
     assert.match(r.motivo, /caminho real/);
     assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/solta/atalho/x.js` })).decisao, 'deny');
     assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/quebrada/x.js`, content: 'x' })).decisao, 'ask', 'destino que não dá para conferir');
+    // YUI_SEM_CODIGO: a junção para a pasta da Yui segue negada; a quebrada passa
+    const sc = montarLeve({ ...envAtivo, YUI_SEM_CODIGO: 'total' }, yui);
+    assert.equal(sc.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/atalho/x.js`, content: 'x' })).decisao, 'deny');
+    assert.equal(sc.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/quebrada/x.js`, content: 'x' })).decisao, 'allow');
     assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/comum.js`, content: 'x' })).decisao, 'allow');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
@@ -1682,6 +1731,28 @@ await test('pasta nova do app: a scratch da sessão tem a MESMA decisão da scra
         if (modo === 'normal') assert.equal(antes.decisao, esperado, `${quem}: ${antes.motivo}`);
         if (antes.decisao === 'deny') assert.equal(trocar(nova.motivo).toLowerCase(), trocar(antes.motivo).toLowerCase(), quem);
       }
+    }
+  }
+});
+
+await test('pasta nova do app: a cópia do projeto de uma conversa isolada (worktrees/<projeto>/<conversa>) tem a MESMA decisão da antiga; o resto de worktrees e o que sobe dela seguem negados', () => {
+  for (const [modo, extra] of MODOS) {
+    for (const copia of ['worktrees/meu-projeto-1a2b3c4d/0b5c2f6e1a2b', 'worktrees/repo-00ff00ff/0b5c2f6e1a2b-aa11bb22cc33']) {
+      for (const [ferramenta, params, cwd] of PARIDADE) {
+        const pedir = (D) => { const S = `${D}/${copia}`; return autorizarCom(extra, chamada(ferramenta, params(S, D), { cwd: cwd(S, D) })); };
+        const antes = pedir(DADOS_ANTIGOS); const nova = pedir(DADOS_DO_APP);
+        assert.equal(nova.decisao, antes.decisao, `${modo} ${ferramenta} ${JSON.stringify(params('<S>', '<D>'))}: antiga ${antes.decisao} (${antes.motivo}), nova ${nova.decisao} (${nova.motivo})`);
+      }
+      const S = `${DADOS_DO_APP}/${copia}`;
+      const editar = autorizarCom(extra, chamada('Edit', { file_path: `${S}/src/a.js`, old_string: 'a', new_string: 'b' }, { cwd: S }));
+      assert.equal(editar.decisao, 'allow', `${modo}: ${editar.motivo}`);
+      assert.equal(autorizarCom(extra, chamada('Bash', { command: 'npm test' }, { cwd: S })).decisao, 'allow', modo);
+      for (const command of [`cat ${S}/../../../yui.sqlite`, 'cat ../../../yui.sqlite', `cat ${S}/.$z./.$z./.$z./yui.sqlite`, `type ${S}/.env`]) assert.equal(autorizarCom(extra, chamada('Bash', { command }, { cwd: S })).decisao, 'deny', `${modo} ${command}`);
+    }
+    for (const fora of ['worktrees', 'worktrees/meu-projeto-1a2b3c4d', 'worktrees/meu-projeto/0b5c2f6e1a2b', 'worktrees/meu-projeto-1a2b3c4d/0b5c2f6e1a2b.x', 'worktrees-x/meu-projeto-1a2b3c4d/0b5c2f6e1a2b', 'worktrees/../secrets']) {
+      const S = `${DADOS_DO_APP}/${fora}`;
+      assert.equal(autorizarCom(extra, chamada('Read', { file_path: `${S}/a.txt` }, { cwd: PROJETO })).decisao, 'deny', `${modo} ${fora}`);
+      assert.equal(autorizarCom(extra, chamada('Bash', { command: 'dir' }, { cwd: S })).decisao, 'deny', `${modo} cwd ${fora}`);
     }
   }
 });

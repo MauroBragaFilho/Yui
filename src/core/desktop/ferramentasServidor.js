@@ -26,6 +26,7 @@ import { temEscopoDeEscrita } from '../../integrations/google/endpoints.js';
 import { executorDoGoogle, procurarTarefa, TEXTO_SEM_ESCOPO } from '../../integrations/google/escrita.js';
 import { googleDoProcesso } from '../../integrations/google/index.js';
 import { vinculoDaChamada, aprovacaoLeveLigada } from '../orquestracao/desktopAprovacao.js';
+import { semCodigoLigado } from '../orquestracao/semCodigo.js';
 import { imagensDoApp } from '../imagemDoApp.js';
 import { letrasLigado, buscarLetraParaFerramenta, auditarPedidoDeLetra } from '../letras/servico.js';
 import { cortarEmBytes, MAX_RESULTADO_BYTES, nomeLimpo, anunciaAcaoSemFazer } from './agente.js';
@@ -284,7 +285,7 @@ function nomesQueNaoServem(src, conhecidos) {
   return fora.length ? ` Veio também "${fora.join('", "')}", que esta ferramenta não usa.` : '';
 }
 
-/** As escritas do Google que, com YUI_APROVACAO_LEVE=ativo e pedido direto do dono, dispensam o "sim CÓDIGO". */
+/** As escritas do Google que dispensam o "sim CÓDIGO": com YUI_APROVACAO_LEVE=ativo, só no pedido direto do dono; com YUI_SEM_CODIGO, sempre. */
 const GOOGLE_SEM_CODIGO = new Set(['google_agenda_criar', 'google_tarefas_criar', 'google_tarefas_concluir']);
 
 const DESC = 'Roda na Yui (no servidor), NÃO no PC do dono. ';
@@ -305,6 +306,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
   const fusoDoDono = () => fusoDoGoogle(env);
   // Com YUI_GOOGLE_ALTERAR=ativo: mudar horário, cancelar evento e apagar tarefa não são ferramentas daqui; o dono pede direto e o sistema trata com confirmação.
   const dicaAlterar = () => (alterarLigado(env) ? ' Mudar o horário de um evento, cancelar um evento e apagar uma tarefa NÃO são ferramentas daqui: o dono pede direto ("muda o evento X para 15h", "cancela o evento X", "apaga a tarefa X") e o sistema trata com confirmação.' : '');
+  // YUI_SEM_CODIGO: sem a aprovação, a descrição não pode prometer um código que nunca vem
+  const comoAprova = semCodigoLigado(env) ? 'Roda direto, sem pedir aprovação: use só para o que o dono pediu.' : 'PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.';
   const formatarData = (d) => new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(), dateStyle: 'short', timeStyle: 'short' }).format(d);
   const autenticador = () => deps.google?.autenticador ?? (googleLigado(env) ? googleDoProcesso(env).autenticador : null);
 
@@ -499,7 +502,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     },
     // ── escritas no Google (a MESMA ação google.write da DM: SEMPRE com confirmação do dono pelo "sim CÓDIGO") ──
     {
-      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.${dicaAlterar()}`,
+      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. ${comoAprova} "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.${dicaAlterar()}`,
       props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 } }, required: ['titulo', 'inicio'],
       acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
@@ -521,7 +524,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'google_tarefas_criar', descricao: `${DESC}Cria uma tarefa no Google Tarefas do dono. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada. "prazo" opcional: AAAA-MM-DD.`,
+      id: 'google_tarefas_criar', descricao: `${DESC}Cria uma tarefa no Google Tarefas do dono. ${comoAprova} "prazo" opcional: AAAA-MM-DD.`,
       props: { titulo: { type: 'string', maxLength: 300 }, prazo: { type: 'string', maxLength: 10, description: 'AAAA-MM-DD' } }, required: ['titulo'],
       acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NO GOOGLE TAREFAS a tarefa',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
@@ -534,7 +537,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.${dicaAlterar()}`,
+      id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. ${comoAprova}${dicaAlterar()}`,
       props: { titulo: { type: 'string', maxLength: 300 } }, required: ['titulo'],
       acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.concluir', escreve: true, riscoClasse: 4, verbo: 'CONCLUIR NO GOOGLE TAREFAS a tarefa',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
@@ -636,7 +639,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         const rodar = async () => String((await comPrazo(def.toolId ? rodarGoogle(def, prep.params) : def.executar(args, ctx, { pedidoDireto: pedidoDireto === true, falaDoDono: String(falaDoDono ?? ''), respondendo }))) ?? 'Pronto.');
         // YUI_APROVACAO_LEVE=ativo: criar evento, criar tarefa e concluir tarefa NÃO pedem "sim CÓDIGO" quando o próprio dono pediu agora, na conversa ativa (DM ou chat do Desktop).
         // `pedidoDireto` só vem desses dois caminhos, sem tarefa de fundo, plano, automação, subagente nem dado de fora (resultado de ferramenta, web). Cancelar e apagar seguem com código.
-        const semCodigo = d.decisao === 'confirm' && pedidoDireto === true && GOOGLE_SEM_CODIGO.has(def.id) && aprovacaoLeveLigada(env);
+        // YUI_SEM_CODIGO (ativo ou total): nunca pedem, nem depois de uma leitura. Só o dono chega aqui (o resto já saiu como deny) e o laboratório não recebe estas ferramentas.
+        const semCodigo = d.decisao === 'confirm' && GOOGLE_SEM_CODIGO.has(def.id) && (semCodigoLigado(env) || (pedidoDireto === true && aprovacaoLeveLigada(env)));
         if (d.decisao === 'allow' || semCodigo) return out(await rodar(), 'allow', true);
         // ASK: a aprovação do Desktop (DM, "sim CÓDIGO", uso único, vinculada a esta chamada)
         const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');

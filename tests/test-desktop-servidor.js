@@ -1170,6 +1170,35 @@ await test('YUI_APROVACAO_LEVE=ativo: pedido DIRETO do dono cria evento, cria ta
   assert.equal(execGoogle.length, 3);
 });
 
+await test('YUI_SEM_CODIGO: criar evento, criar tarefa e concluir tarefa rodam direto mesmo sem a marca de pedido direto; não-dono segue negado; as descrições e a regra do modelo não falam em código', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const casos = [['yui_google_agenda_criar', { titulo: 'Sem código', inicio: '2026-12-05 10:00' }], ['yui_google_tarefas_criar', { titulo: 'Comprar café' }], ['yui_google_tarefas_concluir', { titulo: 'boleto' }]];
+  for (const nivel of ['ativo', 'total']) {
+    execGoogle.length = 0;
+    const sv = novoServidor({}, { ...ENV_G, YUI_SEM_CODIGO: nivel });
+    const of = new Set(sv.nomes());
+    for (const [nome, argumentos] of casos) {
+      const r = await sv.executar({ ctx: CTX, nome, argumentos, oferecidas: of });
+      assert.equal(r.decisao, 'allow', nome); assert.equal(r.executou, true, nome); assert.equal(r.aprovacao, undefined);
+    }
+    assert.equal(execGoogle.length, 3);
+    const naoDono = await sv.executar({ ctx: { ...CTX, role: 'MEMBER', memoryScope: 'public' }, nome: casos[0][0], argumentos: casos[0][1], oferecidas: of, pedidoDireto: true });
+    assert.equal(naoDono.decisao, 'deny'); assert.equal(execGoogle.length, 3);
+    const doGoogle = sv.listar(CTX, new Set()).filter((t) => casos.some(([n]) => n === t.function.name));
+    assert.equal(doGoogle.length, 3);
+    for (const t of doGoogle) { assert.doesNotMatch(t.function.description, /CÓDIGO|APROVAÇÃO/); assert.match(t.function.description, /Roda direto/); }
+    const regra = A.regrasDoServidor({ nomes: ['yui_google_agenda_criar'], env: { YUI_SEM_CODIGO: nivel } });
+    assert.doesNotMatch(regra, /CÓDIGO|aguardando a aprovação/); assert.match(regra, /roda direto, sem pedir aprovação/);
+  }
+  for (const v of [undefined, 'off', 'sim']) {
+    const env = { ...ENV_G, ...(v === undefined ? {} : { YUI_SEM_CODIGO: v }) };
+    const sv = novoServidor({}, env);
+    const r = await sv.executar({ ctx: CTX, nome: casos[0][0], argumentos: { titulo: `Off ${v}`, inicio: '2026-12-05 10:00' }, oferecidas: new Set(sv.nomes()), pedidoDireto: true });
+    assert.equal(r.decisao, 'confirm', String(v));
+    assert.match(A.regrasDoServidor({ nomes: ['yui_google_agenda_criar'], env }), /sim CÓDIGO/);
+  }
+});
+
 await test('YUI_APROVACAO_LEVE no chat do Desktop: pedido direto cria o evento sem código; depois de pesquisa na web no mesmo turno, ou numa continuação, o código volta', async () => {
   execGoogle.length = 0;
   const leve = { ...ENV_G, YUI_APROVACAO_LEVE: 'ativo' };
