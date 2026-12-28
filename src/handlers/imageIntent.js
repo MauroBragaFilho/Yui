@@ -13,7 +13,7 @@ export const SUBJECT_MAX_CHARS = 200;
 
 // O \b do JavaScript só entende ASCII ("faça" não tem fim de palavra para ele): tudo é comparado SEM acentos.
 // A remoção de acento é 1 para 1 em português, então a posição achada no texto sem acento vale no original.
-function fold(text) {
+export function fold(text) {
     return String(text ?? '').normalize('NFC').normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
@@ -23,6 +23,11 @@ const NOUN_WORDS = ['imagem', 'imagens', 'foto', 'fotos', 'arte', 'artes', 'ilus
 const VERBS = `(?:${VERB_WORDS.join('|')})`;
 const NOUNS = `(?:${NOUN_WORDS.join('|')})`;
 const REQUEST_RE = new RegExp('\\b' + VERBS + '\\b[^.!?\\n]{0,40}?\\b' + NOUNS + '\\b', 'i');
+// Artes melhores (YUI_ARTES=true, src/handlers/artes.js): mais tipos de arte contam como pedido ("faz uma thumbnail", "cria uma capa pro canal").
+// "convite", "ícone" e "emoji" ficam de fora de propósito: "cria um convite" no Discord é outra coisa.
+// Estes nomes também são coisas comuns ("um herói de capa vermelha", "um homem segurando um cartaz"): só contam COLADOS ao verbo ("faz uma capa...").
+const NOUN_WORDS_ARTES = ['posters', 'capa', 'capas', 'thumbnail', 'thumbnails', 'thumb', 'miniatura', 'miniaturas', 'cartaz', 'cartazes', 'flyer', 'flyers', 'figurinha', 'figurinhas'];
+const REQUEST_ARTES_RE = new RegExp('\\b' + VERBS + '\\s+(?:(?:pra|para)\\s+mim\\s+|me\\s+)?(?:(?:um|uma|uns|umas|o|a|os|as|outr[oa]|mais|nov[oa])\\s+){0,3}(?:' + NOUN_WORDS_ARTES.join('|') + ')\\b', 'i');
 // "desenha um dragão" (sem substantivo): desenhar já é pedir imagem.
 const DRAW_RE = /\b(?:desenha|desenhe|desenhar)\b\s+(?!(?:o que|como|quando|onde|por que)\b)\S/i;
 // Quem NÃO deve disparar: pergunta de capacidade/ajuda, negação, edição ou análise de imagem enviada.
@@ -49,7 +54,7 @@ export const CREATIVE_PROMPTS = Object.freeze([
 ]);
 
 /** Remove menção, o nome da Yui e vocativos do começo/fim ("ei yui,", "@yui", "por favor"). */
-function stripAddressing(text) {
+export function stripAddressing(text) {
     let t = String(text ?? '').replace(/<@!?\d+>/g, ' ').replace(/\s+/g, ' ').trim();
     t = t.replace(/^(?:e a[ií]|ei|oi|ol[aá]|opa|fala|salve)[\s,!.]+/i, '');
     t = t.replace(/^@?yui\b[\s,:!.-]*/i, '');
@@ -59,9 +64,9 @@ function stripAddressing(text) {
 }
 
 /** Recorta o assunto ("gera uma imagem de um gato espacial" => "um gato espacial"). `text` é o original; `folded` o sem acento. */
-function extractSubject(text, folded) {
+function extractSubject(text, folded, requestRe = REQUEST_RE) {
     let rest;
-    const m = folded.match(REQUEST_RE);
+    const m = folded.match(requestRe);
     if (m) {
         rest = text.slice(m.index + m[0].length);
     } else {
@@ -82,7 +87,7 @@ function extractSubject(text, folded) {
  * @returns {{explicit:boolean, vague?:boolean, subject?:string, reason:string}}
  */
 export function detectImageRequest(text, ctx = {}) {
-    const { voice = false, direct = false, radioMode = false, disableTools = false, thirdPartyPrompt = false, hasAttachment = false } = ctx;
+    const { voice = false, direct = false, radioMode = false, disableTools = false, thirdPartyPrompt = false, hasAttachment = false, artes = false } = ctx;
     if (typeof text !== 'string' || !text.trim()) return { explicit: false, reason: 'sem texto' };
     if (voice) return { explicit: false, reason: 'voz' };
     if (radioMode) return { explicit: false, reason: 'rádio' };
@@ -95,9 +100,14 @@ export function detectImageRequest(text, ctx = {}) {
     if (clean.length === 0 || clean.length > IMAGE_REQUEST_MAX_CHARS) return { explicit: false, reason: 'tamanho' };
     if (/https?:\/\//i.test(clean)) return { explicit: false, reason: 'tem link' };
     const folded = fold(clean);
-    if (!REQUEST_RE.test(folded) && !DRAW_RE.test(folded)) return { explicit: false, reason: 'não pede imagem' };
+    // artes (YUI_ARTES=true): o tipo de arte colado ao verbo também é pedido, e o assunto começa depois dele ("faz uma capa com uma foto de...").
+    // Só quando ele vem ANTES do pedido de sempre (ou junto): em "faz um banner pra loja que faz capas de celular" quem pede é o banner.
+    const mArtes = artes ? REQUEST_ARTES_RE.exec(folded) : null;
+    const mSempre = mArtes ? REQUEST_RE.exec(folded) : null;
+    const requestRe = mArtes && (!mSempre || mArtes.index <= mSempre.index) ? REQUEST_ARTES_RE : REQUEST_RE;
+    if (!requestRe.test(folded) && !DRAW_RE.test(folded)) return { explicit: false, reason: 'não pede imagem' };
     if (NOT_A_REQUEST_RE.test(folded)) return { explicit: false, reason: 'pergunta, negação ou edição' };
-    const subject = extractSubject(clean, folded);
+    const subject = extractSubject(clean, folded, requestRe);
     if (!subject) return { explicit: true, vague: true, subject: '', reason: 'pedido vago: assunto criativo' };
     return { explicit: true, vague: false, subject, reason: 'pedido com assunto' };
 }

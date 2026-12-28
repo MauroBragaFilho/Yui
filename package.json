@@ -309,6 +309,7 @@
     "test:wavc2pa": "node tests/test-wav-c2pa.js",
     "test:audit": "node tests/test-audit-chained.js",
     "test:imageintent": "node tests/test-image-intent.js",
+    "test:artes": "node tests/test-artes.js",
     "test:imagemapp": "node tests/test-imagem-app.js",
     "test:library": "node tests/test-library-intent.js",
     "test:letras": "node tests/test-letras.js",

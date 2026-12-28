@@ -32,6 +32,9 @@ export const SUITES = [
   // Lacunas do painel, entrega F, item 11: a imagem no Chat do app (YUI_APP_IMAGEM, desligada): política, pré-rota dos dois lados, link curto, filtro, limite,
   // auditoria sem o pedido e a entrega bot -> cérebro pelo canal de verdade (gerador falso, sem rede).
   'test:imagemapp',
+  // Artes melhores (YUI_ARTES, desligada): a fila dos geradores sem a Stability e com os dois identificados (token só para os Spaces oficiais), o formato pelo
+  // tipo de arte, o "refaz" e o "ajusta" e o pedido em frases. Cliente do Gradio e download falsos: sem rede.
+  'test:artes',
   'test:reminders', 'test:remindersapi', 'test:lembretesdono', 'test:fusodono','test:llmsafety', 'test:context', 'test:safefetch', 'test:netdefaults',
   'test:healthreport', 'test:guilddelete', 'test:redditguard', 'test:chromeprofile', 'test:interactionstats',
   'test:dev', 'test:security', 'test:approvals', 'test:routes', 'test:discordguard', 'test:jobguard', 'test:binverify', 'test:aibaseurl', 'test:lockverify',

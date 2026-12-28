@@ -84,14 +84,17 @@ A Yui possui um motor de fallback agressivo para garantir que o usuário receba 
 
 **Ordem de Execução:**
 
-1.  **Stability AI (Ultra/Core):** Se houver uma `STABILITY_API_KEY`. Qualidade fotorealista.
-2.  **Gradio/SDXL-Flash:** Fallback gratuito de alta velocidade.
-3.  **HuggingFace (FLUX.1):** Modelos SOTA rodando em endpoints de inferência.
-4.  **Stable Horde:** Rede descentralizada de GPUs (uso sob demanda).
-5.  **Together AI (FLUX.1-schnell):** Se houver uma `TOGETHER_API_KEY`.
-6.  **Pollinations:** O fallback definitivo para 100% de disponibilidade.
+Com `YUI_ARTES=true` (veja [ENVIRONMENT.md](ENVIRONMENT.md)), dois geradores oficiais do Hugging Face entram na frente, usados com o `HF_TOKEN`: **Z-Image-Turbo** e **FLUX.2 klein**. Eles escrevem texto na arte. Depois deles, ou com a chave desligada, vale a fila de sempre:
 
-No `/yui-imagem` dá para fixar um provedor (menos a Stability, que só entra no modo `Auto`). Pela conversa, "yui, gera uma imagem de..." também gera (veja [Outras funções decididas pelo código](#-outras-funções-decididas-pelo-código-na-conversa)).
+1.  **Gradio/SDXL-Flash:** Gratuito e rápido (anônimo: umas 3 imagens por dia por endereço).
+2.  **HuggingFace (FLUX.1):** Modelos SOTA rodando em endpoints de inferência.
+3.  **Stable Horde:** Rede descentralizada de GPUs (uso sob demanda).
+4.  **Together AI (FLUX.1-schnell):** Se houver uma `TOGETHER_API_KEY`.
+5.  **Pollinations:** O fallback definitivo para 100% de disponibilidade.
+
+A Stability AI saiu da fila em 27/12/2026: a empresa aposentou a API (toda chamada responde HTTP 410).
+
+No `/yui-imagem` dá para fixar um provedor da fila de sempre (os dois geradores novos só entram no modo `Auto`, e ficam de fora quando o comando traz um `negative_prompt`, que eles não aceitam). Pela conversa, "yui, gera uma imagem de..." também gera (veja [Outras funções decididas pelo código](#-outras-funções-decididas-pelo-código-na-conversa)).
 
 ---
 

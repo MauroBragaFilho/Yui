@@ -882,7 +882,7 @@ const evento = {
                         .addFields(
                             { name: '🤖 Modelo', value: `\`${imageData.modelName || 'Desconhecido'}\``, inline: false },
                             { name: '🌱 Seed', value: `\`${imageData.actualSeed}\``, inline: true },
-                            { name: '📐 Resolução', value: `\`${width}x${height}\``, inline: true }
+                            { name: '📐 Resolução', value: `\`${imageData.width || width}x${imageData.height || height}\``, inline: true }
                         )
                         .setFooter({ text: `Prompt: ${prompt.substring(0, 100)} • by oBraga` })
                         .setTimestamp();

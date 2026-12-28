@@ -18,12 +18,12 @@ Como a configuração da Yui é montada em `src/config/index.js`, como funcionam
 
 ## 🔑 1. Rodízio de chaves
 
-Para contornar limites de taxa (Google, Stability), as chaves aceitam **várias entradas separadas por vírgula**.
+Para contornar limites de taxa (Google, Groq), as chaves aceitam **várias entradas separadas por vírgula**.
 
 - **Gemini:** `GEMINI_API_KEYS=key1,key2` ou `GEMINI_API_KEY=key1,key2` (os dois nomes são lidos e somados, sem duplicar). Tenta em ordem; em `429`/cota passa à próxima chave.
   - Os modelos configurados (`GEMINI_MODEL`, `GEMINI_MODEL_FALLBACK`) são validados: modelos **aposentados** (`gemini-1.5-*`, `gemini-2.0-*`...) são trocados por `gemini-flash-lite-latest` / `gemini-flash-latest` (veja `src/utils/geminiModels.js`).
 - **Groq:** `GROQ_API_KEY=key1,key2`. Tenta em ordem, pulando a chave que está em descanso. O Gateway também soma `GROQ_API_KEYS`; a cadeia antiga do `llmHandler.js` lê só `GROQ_API_KEY`.
-- **Stability AI:** `STABILITY_API_KEYS=key1,key2` ou `STABILITY_API_KEY=...`. A chave é **sorteada** a cada requisição (`config.getStabilityKey()`) para distribuir o consumo de créditos.
+- **Stability AI:** sem uso desde 27/12/2026 (a empresa aposentou a API e o provedor saiu da fila de imagens). `STABILITY_API_KEYS` e `STABILITY_API_KEY` continuam aceitas só para não quebrar um `.env` antigo.
 - **RAWG.io:** `RAWG_API_KEY=sua_chave` ([rawg.io/apidocs](https://rawg.io/apidocs)) alimenta `check_game_info`. Sem ela, a Yui busca nota/sinopse via Steam e tempo de jogo via HowLongToBeat, de forma reduzida.
 - **Yui Gateway:** faz seu próprio rodízio de chaves entre provedores, com descanso progressivo em falhas. Veja [Gateway](GATEWAY.md).
 

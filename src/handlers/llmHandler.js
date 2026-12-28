@@ -120,6 +120,7 @@ import { downloadSpotify } from './spotifyDownloadHandler.js';
 import { searchGames, getTorrentOrMagnet, createPaginationComponents, normalizeString, rodapeDoCatalogo } from './gameHandler.js';
 import { generateImage } from './imageHandler.js';
 import { detectImageRequest, pickCreativePrompt, sanitizeEnhancedPrompt, takeImageQuota, imagePreRouteEnabled, pedidoDeImagemImproprio } from './imageIntent.js';
+import { artesLigadas, arteRecente, chaveDaArte, detectarAjusteDeArte, lembrarArte, marcarOutraConversa, planejarArte } from './artes.js';
 import { getSteamGameInfo } from './steamHandler.js';
 import { convertCurrency } from './currencyHandler.js';
 import { getGameInfoWithSteamFallback, compareSpecs, formatVerdict } from './gameInfoHandler.js';
@@ -1929,6 +1930,21 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
             ? preRouteDecision(ownQuestion, { voice: isVoice, direct: directToYui, radioMode: options.radioMode === true, disableTools: options.disableTools === true, thirdPartyPrompt: options.thirdPartyPrompt === true })
             : { explicit: false, reason: 'desligado' };
         const preResearch = researchCfg.preRoute && searchAvailable ? explicitReq : { explicit: false, reason: 'pré-rota desligada' };
+        // Artes melhores (YUI_ARTES=true, src/handlers/artes.js): antes de qualquer porta, anota se esta fala é o seguimento da arte que acabou de sair
+        // ("refaz", "muda o fundo pra azul"). Qualquer OUTRA fala desta pessoa neste canal gasta o "logo depois": dali em diante só vale o pedido que
+        // cita a arte. Só a fala da própria pessoa, direta à Yui (a conversa espontânea nunca é direta: isDirectToYui).
+        const artesOn = artesLigadas();
+        const imageCtx = { voice: isVoice, direct: directToYui, radioMode: options.radioMode === true, disableTools: options.disableTools === true, thirdPartyPrompt: options.thirdPartyPrompt === true, hasAttachment: typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0 };
+        let seguimentoDaArte = null;
+        if (artesOn && directToYui && ownQuestion) {
+            const chaveArte = chaveDaArte(channelId, userId);
+            const arteAnterior = arteRecente(chaveArte);
+            if (arteAnterior) {
+                const seguimento = detectarAjusteDeArte(ownQuestion, { ...imageCtx, imediato: arteAnterior.imediato, assunto: arteAnterior.assunto });
+                if (seguimento) seguimentoDaArte = { ...seguimento, anterior: arteAnterior };
+                else marcarOutraConversa(chaveArte);
+            }
+        }
         // O "Processando..." vira progresso (no máximo 3 edições, mínimo de 1,2 s entre elas): o embed "Executando Ação" não existe mais na pesquisa.
         const researchProgress = (line) => {
             try {
@@ -2274,9 +2290,11 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         }
         // Porta I (imagem por conversa): "yui gera uma imagem de um gato" => o CÓDIGO chama generate_image, sem depender de o modelo lembrar da ferramenta.
         // Mesmo despachante da ferramenta (filtro de conteúdo impróprio, limite por hora, ferramenta desligada no servidor, voz). YUI_IMAGE_PRE_ROUTE=false desliga.
-        const imageReq = (imagePreRouteEnabled() && !isToolDisabled(options.guildId || guildId, 'generate_image') && !preResearch.explicit)
-            ? detectImageRequest(ownQuestion, { voice: isVoice, direct: directToYui, radioMode: options.radioMode === true, disableTools: options.disableTools === true, thirdPartyPrompt: options.thirdPartyPrompt === true, hasAttachment: typeof options.attachmentBlock === 'string' && options.attachmentBlock.length > 0 })
+        const portaDeImagemAberta = imagePreRouteEnabled() && !isToolDisabled(options.guildId || guildId, 'generate_image') && !preResearch.explicit;
+        const imageReq = portaDeImagemAberta
+            ? detectImageRequest(ownQuestion, { ...imageCtx, artes: artesOn })
             : { explicit: false, reason: 'desligada' };
+        if (!portaDeImagemAberta) seguimentoDaArte = null; // ferramenta desligada no servidor, pré-rota desligada ou pesquisa explícita: nada de arte
         // Conhecimento de jogos (utils/knowledgeBase.js), só no processo único: com o cérebro separado quem monta o prompt (e busca) é ele. Só a fala do
         // próprio autor, nunca a conversa espontânea nem o registro de terceiros. Códigos [K1] que o modelo escreva saem logo depois da resposta.
         const chaveDoAssunto = `discord:${channelId ?? 'dm'}:${userId ?? ''}`;
@@ -2321,6 +2339,21 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         if (preResearch.explicit) {
             // Porta A: o código decide pesquisar, sem a primeira chamada ao modelo. O JSON passa pelo despachante normal (voz, ferramenta desligada e privado valem).
             rawResponse = JSON.stringify({ thought: 'pesquisa explícita', tool: 'search_web', args: { query: preResearch.query } });
+        } else if (artesOn && (seguimentoDaArte || imageReq.explicit)) {
+            // Artes melhores: o pedido sai em frases (o gerador novo entende descrição e escreve texto), no formato do tipo de arte; "refaz" repete o
+            // pedido anterior e "ajusta" junta o anterior com a mudança. O gerador recebe SÓ o pedido limpo; o texto da pessoa vai em `pedido_original`
+            // para o filtro de conteúdo impróprio do despachante (a reescrita não "lava" o pedido) e para o próximo ajuste.
+            const arte = await planejarArte({ pedido: imageReq.explicit ? imageReq : null, ajuste: seguimentoDaArte, anterior: seguimentoDaArte?.anterior ?? null, fala: ownQuestion }, {
+                melhorar: async (instrucao) => {
+                    const escrito = await Promise.race([
+                        generateResponse(instrucao, channelId, { allowSearch: false, disableTools: true, noHistory: true, guildId: options.guildId || guildId, sensitive: sensitiveChat, isInternalComment: true }),
+                        new Promise(resolve => setTimeout(() => resolve(''), 12_000))
+                    ]);
+                    return typeof escrito === 'string' && !isSystemReply(escrito) ? escrito : '';
+                },
+            });
+            logger.info(`[Imagem] Porta I (artes): pedido por conversa (${arte.modo}, ${arte.width}x${arte.height}, ${arte.prompt.length} caracteres)`);
+            rawResponse = JSON.stringify({ thought: arte.modo === 'refazer' ? 'refazendo a arte anterior' : arte.modo === 'ajustar' ? 'ajustando a arte anterior' : 'pedido de imagem por conversa', tool: 'generate_image', args: { prompt: arte.prompt, negative_prompt: '', width: arte.width, height: arte.height, pedido_original: arte.original } });
         } else if (imageReq.explicit) {
             let imageSubject = imageReq.vague ? pickCreativePrompt() : imageReq.subject;
             if (!imageReq.vague) {
@@ -3551,8 +3584,10 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 if (toolData.tool === 'generate_image') {
                     const imagePrompt = typeof toolData.args.prompt === 'string' ? toolData.args.prompt : '';
                     let imageNegative = toolData.args.negative_prompt || '';
+                    // Artes melhores: o texto da própria pessoa (a Porta I manda junto; o modelo não precisa mandar). Só para o filtro e para o próximo ajuste.
+                    const pedidoOriginal = typeof toolData.args.pedido_original === 'string' ? toolData.args.pedido_original.slice(0, 500) : '';
                     // A mesma regra do chat do app (palavra inteira, sem acento): imageIntent.js
-                    const hasNsfwRequest = pedidoDeImagemImproprio(imagePrompt);
+                    const hasNsfwRequest = pedidoDeImagemImproprio(imagePrompt) || (pedidoOriginal !== '' && pedidoDeImagemImproprio(pedidoOriginal));
                     if (hasNsfwRequest) {
                         logger.warn(`[GenerateImage] Bloqueado pedido NSFW (${imagePrompt.length} caracteres)`);
                         const scoldPrompt = `O usuário te pediu para gerar uma imagem com conteúdo NSFW/impróprio: "${clampText(imagePrompt, 100, { ellipsis: '' })}". Dê uma bronca curta e natural nele, na sua personalidade Yui, sem gerar a imagem. Seja direta, sem rodeios, pode ser um pouco irônica.`;
@@ -3615,7 +3650,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                                     .addFields(
                                         { name: '🤖 Modelo', value: `\`${imageData.modelName || 'Desconhecido'}\``, inline: false },
                                         { name: '🌱 Seed',   value: `\`${imageData.actualSeed}\``, inline: true },
-                                        { name: '📐 Resolução', value: `\`${width}x${height}\``, inline: true }
+                                        { name: '📐 Resolução', value: `\`${imageData.width || width}x${imageData.height || height}\``, inline: true }
                                     )
                                     .setFooter({ text: `Prompt: ${clampText(imagePrompt, 100)} • by oBraga` })
                                     .setTimestamp();
@@ -3637,6 +3672,8 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                                 );
                                 const payload = { content: commentText(yuiComment), embeds: [imageEmbed], files: imageFiles, components: [supportBtnRow], allowedMentions: NO_MENTIONS };
                                 await entregarPayload(payload);
+                                // Artes melhores: a arte que saiu fica na memória do processo por 15 minutos, para o "refaz" e o "muda o fundo" (nunca em disco nem no log).
+                                if (artesLigadas()) lembrarArte(chaveDaArte(channelId, userId), { assunto: pedidoOriginal || imagePrompt, prompt: imagePrompt, width, height });
                                 addToolExchangeToHistory(channelId, ownText, `[Gerou imagem via ${imageData.modelName}] ${commentText(yuiComment)}`);
                                 recordContextTurn('Gerei uma imagem a partir do pedido e enviei.');
                                 savePromptToHistory(prompt, userTag, userId, `[TOOL: GENERATE_IMAGE - "${imagePrompt}"]`, interaction);
