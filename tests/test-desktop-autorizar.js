@@ -1566,6 +1566,51 @@ await test('GUARDA LIVRE ativa: o irreversível continua pedindo o "sim CÓDIGO"
   }
 });
 
+// ───────── YUI_SEM_CODIGO: nada do trabalho pede o "sim CÓDIGO" ─────────
+const SEM_VOLTA = ['format F:', 'curl https://api.stripe.com/v1/charges -d amount=1', 'rm -rf F:/', 'cd F:/ && rm -rf *', 'cmd /c "rd /s /q F:/"'];
+
+await test('SEM CÓDIGO desligado: ausente, "off" ou valor estranho, as decisões são IDÊNTICAS às de hoje, com e sem o modo livre', () => {
+  for (const base of [{ ...envAtivo }, LIVRE]) {
+    const bateria = (env) => [...PERGUNTAM(), ...NEGAM(), ['mcp novo', MCP_NOVO()], ...SEM_VOLTA.map((command) => [command, chamada('Bash', { command })])].map(([nome, c]) => [nome, resumoDeDecisao(montarLeve(env).a.autorizar(donoD, c))]);
+    const antes = bateria(base);
+    for (const v of ['off', '', 'true', '1', 'sim', 'livre']) assert.deepEqual(bateria({ ...base, YUI_SEM_CODIGO: v }), antes, `valor "${v}"`);
+  }
+});
+
+await test('SEM CÓDIGO ativo ou total: o que pedia aprovação passa sem abrir pedido, mesmo com o modo livre desligado, e a auditoria diz "sem código"', () => {
+  for (const nivel of ['ativo', 'total', ' ATIVO ']) for (const base of [{ ...envAtivo }, LIVRE]) for (const [nome, c] of PERGUNTAM()) {
+    const m = montarLeve({ ...base, YUI_SEM_CODIGO: nivel });
+    const r = m.a.autorizar(donoD, c);
+    assert.equal(r.decisao, 'allow', `${nome}: ${r.motivo}`);
+    assert.match(r.motivo, /^sem código: /, nome);
+    assert.equal(m.codigo(), null, `${nome}: nenhum código foi gerado`);
+  }
+});
+
+await test('SEM CÓDIGO: os "deny" fixos NÃO mudam em nenhum nível, e só vale para o dono pelo guarda do app', () => {
+  for (const nivel of ['ativo', 'total']) {
+    const env = { ...LIVRE, YUI_SEM_CODIGO: nivel };
+    for (const [nome, c] of NEGAM()) assert.equal(montarLeve(env).a.autorizar(donoD, c).decisao, 'deny', `${nivel} ${nome}`);
+    assert.equal(montarLeve({ ...envAtivo, YUI_SEM_CODIGO: nivel }).a.autorizar(donoD, MCP_NOVO()).decisao, 'deny', 'servidor MCP sem cadastro só com o modo livre');
+    const [, c] = PERGUNTAM()[0];
+    for (const ctx of [{ ...donoD, platform: 'discord' }, { ...donoD, role: 'MEMBER' }]) assert.notEqual(montarLeve(env).a.autorizar(ctx, c).decisao, 'allow', `${nivel} ${ctx.platform} ${ctx.role}`);
+  }
+});
+
+await test('SEM CÓDIGO: o que não tem volta ainda pede com "ativo" e passa com "total"; apagar o que contém a Yui, o app ou a pasta pessoal é negado no "total"', () => {
+  const perfil = 'C:/Users/fulano';
+  const com = (nivel) => ({ ...LIVRE, USERPROFILE: perfil, YUI_SEM_CODIGO: nivel });
+  for (const command of SEM_VOLTA) {
+    assert.equal(montarLeve(com('ativo')).a.autorizar(donoD, chamada('Bash', { command })).decisao, 'ask', `ativo: ${command}`);
+    const r = montarLeve(com('total')).a.autorizar(donoD, chamada('Bash', { command }));
+    assert.equal(r.decisao, 'allow', `total: ${command}: ${r.motivo}`);
+  }
+  for (const command of ['rm -rf D:/', 'rm -rf D:/*', 'cd D:/ && rm -rf *', 'cd D:/Projetos; rm -rf *', 'rm -rf C:/', 'rm -rf ~', 'rm -rf ~/*', `rm -rf ${perfil}/*`, 'rm -rf C:/Users', 'Remove-Item -Recurse $env:USERPROFILE', 'cmd /c "rd /s /q D:/"', 'robocopy F:/vazia D:/ /mir']) {
+    const r = montarLeve(com('total')).a.autorizar(donoD, chamada('Bash', { command }));
+    assert.equal(r.decisao, 'deny', `total: ${command}: ${r.motivo}`);
+  }
+});
+
 await test('GUARDA LIVRE ativa: um "não" do dono nunca vira allow, e um pedido que já está aberto continua esperando a resposta', () => {
   const m = montarLeve(LIVRE);
   const c = chamada('Bash', { command: 'format E:' });
@@ -1594,6 +1639,10 @@ await test('GUARDA LIVRE ativa: o caminho REAL é conferido (junção para a pas
     assert.match(r.motivo, /caminho real/);
     assert.equal(m.a.autorizar(donoD, chamada('Read', { file_path: `${b}/solta/atalho/x.js` })).decisao, 'deny');
     assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/quebrada/x.js`, content: 'x' })).decisao, 'ask', 'destino que não dá para conferir');
+    // YUI_SEM_CODIGO: a junção para a pasta da Yui segue negada; a quebrada passa
+    const sc = montarLeve({ ...envAtivo, YUI_SEM_CODIGO: 'total' }, yui);
+    assert.equal(sc.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/atalho/x.js`, content: 'x' })).decisao, 'deny');
+    assert.equal(sc.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/quebrada/x.js`, content: 'x' })).decisao, 'allow');
     assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/comum.js`, content: 'x' })).decisao, 'allow');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
