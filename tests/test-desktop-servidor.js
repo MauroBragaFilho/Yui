@@ -1031,6 +1031,53 @@ await test('yui-programador: sem tools (ausente ou vazio) ou na origem "programa
   assert.equal((await chat(PEDIDO_PROG(), { 'X-Yui-Origem': 'programa' })).status, 400);
 });
 
+// ── o título e os plugins do app com o yui-programador (área "Yui Code") ──
+const TITULO_PROG = (fala, resposta = 'Feito.') => ['Title character budget: 60', '', 'User prompt:', fala, '', 'Assistant response (if available):', resposta].join('\n');
+const SESSAO_PLUGIN_PROG = 'plugin-complete:00000000-0000-4000-8000-000000000000';
+
+await test('yui-programador: título e sugestão do app respondem curto com o nome dele, sem persona, memória, conversa, fio nem turno de agente', async () => {
+  const SEGREDO = `ghp_${'c'.repeat(36)}`;
+  const isoladas = []; const linhas = [];
+  const ia = { ...iaQueNaoDeveSerChamada, isolatedChat: async (a) => { isoladas.push(a); return isoladas.length % 2 ? 'Corrigir o login' : 'Rode os testes'; } };
+  // contadores, e não `explode`: a rota engole a exceção do observador (e de outros ganchos), e o teste ficaria verde
+  const tocados = []; const conta = (quem) => () => { tocados.push(quem); return null; };
+  usar({
+    ai: ia, modeloAgente: explode('modeloAgente'), servidor: null, persona: () => 'PERSONA-DA-YUI-XYZ', registrarSegredos: (l) => linhas.push(l), observador: { iniciar: conta('observador') },
+    conversas: new Proxy({}, { get: (_, k) => conta(`conversas.${String(k)}`) }), fio: { ler: conta('fio.ler'), gravar: conta('fio.gravar'), meta: conta('fio.meta'), esquecer() {} },
+    montarMemoria: conta('montarMemoria'), capturar: conta('capturar'),
+  });
+  for (const stream of [false, true]) {
+    const titulo = await chat({ model: 'Yui-Programador', stream, prompt_cache_key: 'sessao-prog', messages: [{ role: 'system', content: 'Write a concise title.' }, U(TITULO_PROG(`corrija o login com ${SEGREDO}`))] });
+    assert.equal(titulo.status, 200, titulo.texto);
+    const sugestao = await chat({ model: 'yui-programador', stream, prompt_cache_key: SESSAO_PLUGIN_PROG, messages: [{ role: 'system', content: 'INSTRUCAO-DO-PLUGIN' }, U(`User: use ${SEGREDO}`)] });
+    assert.equal(sugestao.status, 200, sugestao.texto);
+    for (const [r, esperado] of [[titulo, 'Corrigir o login'], [sugestao, 'Rode os testes']]) {
+      if (stream) { assert.ok(r.texto.includes(`"content":"${esperado}"`), r.texto); assert.match(r.texto, /"model":"yui-programador"/); assert.doesNotMatch(r.texto, /"model":"yui"/); }
+      else { assert.equal(r.json.model, 'yui-programador'); assert.equal(r.json.choices[0].message.content, esperado); }
+    }
+  }
+  assert.equal(isoladas.length, 4);
+  for (const a of isoladas) {
+    assert.equal(a.sensitive, true);
+    assert.ok(!('history' in a) && !('memoryBlock' in a) && !JSON.stringify(a).includes('PERSONA-DA-YUI-XYZ'));
+    assert.ok(!a.prompt.includes(SEGREDO) && a.prompt.includes('[segredo oculto: github]'), 'o segredo não vai à IA');
+  }
+  assert.match(isoladas[0].system, /títulos curtos/); assert.equal(isoladas[1].system, 'INSTRUCAO-DO-PLUGIN');
+  assert.equal(linhas.length, 4);
+  assert.deepEqual(tocados, [], 'nada de observação, conversa, fio nem memória');
+});
+
+await test('yui-programador: com tools continua sendo turno de agente (mesmo com cara de título); pedido comum sem tools continua 400', async () => {
+  const modelo = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: null, ...duplesProibidos() });
+  const r = await chat({ model: 'yui-programador', prompt_cache_key: 'sessao-prog', messages: [U(TITULO_PROG('corrija o login'))], tools: FERR });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal(modelo.chamadas.length, 1); assert.deepEqual(nomesDe(modelo.chamadas[0].tools), nomesDe(FERR));
+  const comum = await chat({ model: 'yui-programador', prompt_cache_key: 'sessao-prog', messages: [U('corrija o login')] });
+  assert.equal(comum.status, 400, comum.texto); assert.match(comum.json.error.message, /yui-programador.*modo agente/);
+  assert.equal(modelo.chamadas.length, 1);
+});
+
 await test('yui-programador: segredos ocultos nos resultados, cutucada do "anuncia e não faz" e nova tentativa com OUTRO modelo valem igual', async () => {
   const SEGREDO = `ghp_${'a'.repeat(36)}`;
   const m = modeloFalso(() => texto('ok'));
@@ -1489,6 +1536,7 @@ await test('Programadora com o jeito: a personalidade e o jeito de falar da Yui 
   const c = modelo.chamadas[0];
   const sistema = c.messages[0].content;
   assert.match(sistema, /^PERSONALIDADE DA YUI/); assert.match(sistema, /JEITO DE FALAR/); assert.match(sistema, /\[A YUI NA PROGRAMAÇÃO\]/); assert.match(sistema, /CONTEXTO-TECNICO-DO-APP/);
+  assert.match(sistema, /mudar para a "Yui" \(no seletor do app\); nunca invente lembrança/); assert.doesNotMatch(sistema, /trocar o modelo/);
   assert.ok(!/NOME-DO-DONO|PERSONA-DO-DONO-XYZ|subagente programador|MODO AGENTE: YUI DESKTOP/.test(sistema));
   // as regras de trabalho são as mesmas
   for (const linha of A.PROMPT_DO_SUBAGENTE.split('\n').slice(2)) assert.ok(sistema.includes(linha), linha.slice(0, 60));
