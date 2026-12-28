@@ -26,6 +26,7 @@ import {
     setServerLastChannel
 } from '../handlers/llmHandler.js';
 import { generateImage } from '../handlers/imageHandler.js';
+import { avisoDaReserva } from '../handlers/artes.js';
 import { takeImageQuota, imageLimitPerHour, TEXTO_LIMITE_DE_IMAGEM } from '../handlers/imageIntent.js';
 import { ferramentaDoComando, recusaSeDesligada } from '../handlers/ferramentaDesligada.js';
 import {
@@ -878,7 +879,7 @@ const evento = {
                     const drawEmbed = new EmbedBuilder()
                         .setColor(0x7C3AED)
                         .setTitle('🎨 Imagem Gerada')
-                        .setDescription('⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens que já existem.')
+                        .setDescription(`⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens que já existem.${avisoDaReserva(imageData)}`)
                         .addFields(
                             { name: '🤖 Modelo', value: `\`${imageData.modelName || 'Desconhecido'}\``, inline: false },
                             { name: '🌱 Seed', value: `\`${imageData.actualSeed}\``, inline: true },

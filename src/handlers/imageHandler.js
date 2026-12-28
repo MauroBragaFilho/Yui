@@ -11,11 +11,13 @@ dotenv.config();
 // "HTTP nnn:" ou de "content-type inesperado", e esse corpo pode repetir o prompt. No log fica só o motivo, curto: a mensagem só entra se
 // for uma das NOSSAS (começa com o nome do provedor ou da chave) ou um erro de rede conhecido, e sempre cortada antes do corpo; qualquer
 // outra (erro de biblioteca, do Gradio, de JSON) entra só com o nome e o código do erro.
-const OWN_ERROR_RE = /^(?:Prazo esgotado|HF_TOKEN|TOGETHER_API_KEY|URL da imagem|Stable Horde|Together AI|HuggingFace|Pollinations|Gradio download|Space |fetch failed$|The operation was aborted due to timeout$|This operation was aborted$)/;
+const OWN_ERROR_RE = /^(?:Prazo esgotado|HF_TOKEN|TOGETHER_API_KEY|URL da imagem|Stable Horde|Together AI|Pollinations|Gradio download|Space |fetch failed$|The operation was aborted due to timeout$|This operation was aborted$)/;
 function briefError(err) {
     const name = String(err?.name || 'Error').slice(0, 40);
     const msg = String(err?.message ?? err ?? '').slice(0, 2000);
-    if (/ZeroGPU/i.test(msg)) return `${name}: cota do ZeroGPU esgotada`; // a mensagem do Hugging Face fica de fora; só o motivo
+    // A mensagem do Hugging Face fica de fora; só o motivo (falta de cota, ou outro erro do ZeroGPU).
+    if (faltouCota(err)) return `${name}: cota do ZeroGPU esgotada`;
+    if (/ZeroGPU/i.test(msg)) return `${name}: erro do ZeroGPU`;
     if (!OWN_ERROR_RE.test(msg)) return `${name}${err?.code ? ` ${String(err.code).slice(0, 30)}` : ''}`;
     const cut = /^[\s\S]*?(?:\bHTTP \d{3}\b|content-type inesperado)/.exec(msg);
     return `${name}: ${(cut ? cut[0] : msg).slice(0, 100)}`;
@@ -87,7 +89,7 @@ async function tryGradioSDXL(prompt, negativePrompt, width, height) {
 }
 async function tryGradioSDXLInterno(prompt, negativePrompt, width, height, signal) {
     const { Client } = await import('@gradio/client');
-    logger.info('[Image 1/5] Tentando Gradio (SDXL-Flash)...');
+    logger.info('[Image] Tentando Gradio (SDXL-Flash)...');
     const client = await Client.connect('KingNish/SDXL-Flash');
     const result = await client.predict('/run', {
         prompt,
@@ -109,52 +111,12 @@ async function tryGradioSDXLInterno(prompt, negativePrompt, width, height, signa
     const buffer = Buffer.from(await imageResponse.arrayBuffer());
     const filePath = tempImagePath(actualSeed, 'png');
     fs.writeFileSync(filePath, buffer);
-    logger.info(`[Image 1/5] Gradio imagem salva localmente: ${filePath}`);
+    logger.info(`[Image] Gradio imagem salva localmente: ${filePath}`);
     return { imageUrl: null, localFilePath: filePath, actualSeed, modelName: 'SDXL-Flash (Gradio)' };
-}
-async function tryHuggingFace(prompt, negativePrompt, width, height) {
-    const hfToken = config.hfToken;
-    if (!hfToken) throw new Error('HF_TOKEN não configurado');
-    logger.info('[Image 2/5] Tentando HuggingFace (FLUX.1-schnell)...');
-    const model  = 'black-forest-labs/FLUX.1-schnell';
-    const apiUrl = `https://router.huggingface.co/hf-inference/models/${model}`;
-    const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: {
-            'Authorization': `Bearer ${hfToken}`,
-            'Content-Type': 'application/json',
-            'x-wait-for-model': 'true',
-        },
-        body: JSON.stringify({
-            inputs: prompt,
-            parameters: {
-                negative_prompt: negativePrompt,
-                width:  Math.min(width,  1024),
-                height: Math.min(height, 1024),
-                num_inference_steps: 4,
-                guidance_scale: 3.5,
-            }
-        }),
-        signal: AbortSignal.timeout(90_000),
-    });
-    if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(`HuggingFace HTTP ${response.status}: ${errText.substring(0, 200)}`);
-    }
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('image')) {
-        const body = await response.text();
-        throw new Error(`HuggingFace retornou content-type inesperado (${contentType}): ${body.substring(0, 150)}`);
-    }
-    const buffer = Buffer.from(await response.arrayBuffer());
-    const seed = Math.floor(Math.random() * 1e9);
-    const filePath = tempImagePath(seed, 'png');
-    fs.writeFileSync(filePath, buffer);
-    return { imageUrl: null, localFilePath: filePath, actualSeed: seed, modelName: 'FLUX.1-schnell (HuggingFace)' };
 }
 async function tryStableHorde(prompt, negativePrompt, width, height) {
     const apiKey = config.hordeImageApiKey;
-    logger.info('[Image 3/5] Tentando Stable Horde...');
+    logger.info('[Image] Tentando Stable Horde (última reserva)...');
     const submitRes = await fetch('https://stablehorde.net/api/v2/generate/async', {
         method: 'POST',
         headers: {
@@ -187,7 +149,7 @@ async function tryStableHorde(prompt, negativePrompt, width, height) {
     }
     const { id } = await submitRes.json();
     if (!id) throw new Error('Stable Horde não retornou ID de job');
-    logger.info(`[Image 3/5] Stable Horde job ID: ${id} — aguardando geração...`);
+    logger.info(`[Image] Stable Horde job ID: ${id} — aguardando geração...`);
     for (let attempt = 0; attempt < 24; attempt++) { // 24 x 5 s = os 120 s da mensagem de erro (antes eram 60 rodadas, 5 minutos)
         await new Promise(r => setTimeout(r, 5000));
         const checkRes = await fetch(`https://stablehorde.net/api/v2/generate/check/${id}`, { signal: AbortSignal.timeout(PRAZO_PROVEDOR_MS) });
@@ -216,14 +178,14 @@ async function tryStableHorde(prompt, negativePrompt, width, height) {
             throw new Error('Stable Horde não retornou imagem');
         }
         if (checkData.faulted) throw new Error('Stable Horde: job falhou (faulted)');
-        logger.debug(`[Image 3/5] Stable Horde: aguardando... (fila: ${checkData.queue_position || '?'})`);
+        logger.debug(`[Image] Stable Horde: aguardando... (fila: ${checkData.queue_position || '?'})`);
     }
     throw new Error('Stable Horde Timeout (120s)');
 }
 async function tryTogetherAI(prompt, negativePrompt, width, height) {
     const apiKey = config.togetherApiKey;
     if (!apiKey) throw new Error('TOGETHER_API_KEY não configurado');
-    logger.info('[Image 4/5] Tentando Together AI (FLUX.1-schnell)...');
+    logger.info('[Image] Tentando Together AI (FLUX.1-schnell)...');
     const response = await fetch('https://api.together.ai/v1/images/generations', {
         method: 'POST',
         headers: {
@@ -256,7 +218,7 @@ async function tryTogetherAI(prompt, negativePrompt, width, height) {
     return { imageUrl: null, localFilePath: filePath, actualSeed: seed, modelName: 'FLUX.1-schnell (Together AI)' };
 }
 async function tryPollinations(prompt, negativePrompt, width, height) {
-    logger.info('[Image 5/5] Tentando Pollinations AI (último fallback)...');
+    logger.info('[Image] Tentando Pollinations AI...');
     const encodedPrompt   = encodeURIComponent(prompt);
     const encodedNegative = encodeURIComponent(negativePrompt);
     const seed = Math.floor(Math.random() * 1e9);
@@ -378,22 +340,31 @@ async function gerarNoSpace(id, prompt, width, height, { seguro = true, signal =
 }
 const tryZImage = (prompt, _negativo, width, height, extra = {}) => comPrazo('Z-Image-Turbo', (signal) => gerarNoSpace('zimage', prompt, width, height, { ...extra, signal }));
 const tryFlux2Klein = (prompt, _negativo, width, height, extra = {}) => comPrazo('FLUX.2 klein', (signal) => gerarNoSpace('flux2klein', prompt, width, height, { ...extra, signal }));
-/** Faltou cota do ZeroGPU (a da conta ou a anônima)? A mensagem é do Hugging Face e não repete o pedido. */
+/**
+ * Faltou cota do ZeroGPU (a da conta ou a anônima)? A mensagem é do Hugging Face e não repete o pedido.
+ * Só a palavra "ZeroGPU" não basta: o serviço também a usa em erros que não são de cota (duração inválida, falha do worker), e é esta
+ * resposta que pula o outro gerador identificado e põe o aviso de cota no cartão. As duas mensagens reais de cota (28/12/2026):
+ * "You have exceeded your free ZeroGPU quota (60s requested vs. 0s left)" e "You have exceeded your ZeroGPU runs limit".
+ */
 function faltouCota(err) {
-    return /ZeroGPU/i.test(String(err?.message ?? err ?? '').slice(0, 400));
+    const msg = String(err?.message ?? err ?? '').slice(0, 400);
+    return /ZeroGPU/i.test(msg) && /quota|limit|exceeded/i.test(msg);
 }
 // A fila dos provedores. Os identificados entram na frente só com YUI_ARTES=true; o resto é a fila de sempre.
 // (A Stability AI saiu em 27/12/2026: a empresa aposentou a API, que passou a responder HTTP 410 "endpoint_sunset" a todo pedido.)
+// (O FLUX.1-schnell pelo roteador do Hugging Face saiu em 28/12/2026: o provedor hf-inference descontinuou o modelo, HTTP 410 a todo pedido.)
 const PROVEDORES_IDENTIFICADOS = Object.freeze([
     { id: 'zimage', name: 'Z-Image-Turbo', fn: tryZImage, conta: true },
     { id: 'flux2klein', name: 'FLUX.2 klein', fn: tryFlux2Klein, conta: true },
 ]);
+// A ordem das reservas é por tempo de resposta. Sem cota no ZeroGPU, o SDXL-Flash recusa em 2 s; o Together recusa na hora sem a chave dele;
+// o Pollinations entrega em segundos. O Stable Horde fica por último: sem conta, a fila dele passa dos 120 s de espera e quase nunca
+// entrega (em 28/12/2026, com ele na frente do Pollinations, cada arte levou 2 min 40 s quando a cota acabou).
 const PROVEDORES_DE_SEMPRE = Object.freeze([
     { id: 'gradio', name: 'Gradio/SDXL-Flash', fn: tryGradioSDXL },
-    { id: 'huggingface', name: 'HuggingFace/FLUX', fn: tryHuggingFace },
-    { id: 'stablehorde', name: 'StableHorde', fn: tryStableHorde },
     { id: 'together', name: 'Together AI', fn: tryTogetherAI },
     { id: 'pollinations', name: 'Pollinations AI', fn: tryPollinations },
+    { id: 'stablehorde', name: 'StableHorde', fn: tryStableHorde },
 ]);
 /** Os provedores na ordem em que são tentados. `provider` escolhe um só (o /yui-imagem); nome desconhecido = a fila inteira, como sempre. */
 function filaDosProvedores({ artes = false, provider = 'auto' } = {}) {
@@ -423,6 +394,7 @@ async function generateImage(prompt, negativePrompt = '', width = 1024, height =
     const negativoDaPessoa = bypassSafety && String(negativePrompt ?? '').trim() !== '';
     const providersToTry = options.fila ?? filaDosProvedores({ artes: artesLigadas() && !negativoDaPessoa, provider });
     let semCotaNaConta = false; // os identificados dividem a cota da mesma conta: faltou em um, falta no outro
+    let outroErroNaConta = false; // um identificado caiu por outro motivo: a reserva não entregou (só) por falta de cota
     for (const p of providersToTry) {
         if (p.conta && semCotaNaConta) {
             logger.info(`[ImageHandler] ${p.name} pulado: a cota da conta acabou por hoje.`);
@@ -431,11 +403,15 @@ async function generateImage(prompt, negativePrompt = '', width = 1024, height =
         try {
             const result = await p.fn(prompt, finalNegative, width, height, { seguro: !bypassSafety });
             if (result) {
-                logger.info(`[ImageHandler] ✅ Sucesso via ${p.name}`);
-                return result;
+                // A cota dos identificados acabou e quem entregou foi uma reserva: o cartão avisa, para a arte mais simples não parecer defeito.
+                // Se algum identificado caiu por OUTRO motivo, não há aviso: a frase do cartão ("a cota acabou") não seria a causa inteira.
+                const porFaltaDeCota = semCotaNaConta && !outroErroNaConta && !p.conta;
+                logger.info(`[ImageHandler] ✅ Sucesso via ${p.name}${porFaltaDeCota ? ' (reserva: a cota do gerador principal acabou)' : ''}`);
+                return porFaltaDeCota ? { ...result, semCotaNoPrincipal: true } : result;
             }
         } catch (err) {
             if (p.conta && faltouCota(err)) semCotaNaConta = true;
+            else if (p.conta) outroErroNaConta = true;
             logger.warn(`[ImageHandler] ❌ ${p.name} falhou (${briefError(err)})`);
         }
     }

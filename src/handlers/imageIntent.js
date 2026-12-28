@@ -118,9 +118,20 @@ export function pickCreativePrompt(rnd = Math.random) {
     return CREATIVE_PROMPTS[i];
 }
 
+const LINGUAGEM_DA_CERCA = String.raw`(?:[ \t]*[\w+#.-]{0,15}(?:[ \t][\w+#.-]{1,15})?[ \t]*\r?\n)?`;
+const CERCA_RE = new RegExp('(?:^|\\n)```' + LINGUAGEM_DA_CERCA + '([\\s\\S]*?)```');
+const CERCA_ABERTA_RE = new RegExp('^```' + LINGUAGEM_DA_CERCA); // cerca que abre e não fecha
+const RECUSA_RE = /\b(?:n[aã]o posso|n[aã]o consigo|desculpa|desculpe|sorry|i can(?:no|')t|as an ai|como (?:uma )?ia)\b/i;
 /** Limpa a saída do modelo ao "traduzir/melhorar" o assunto: uma linha, sem aspas/JSON/recusa; '' se não serviu. */
 export function sanitizeEnhancedPrompt(raw, maxChars = 320) {
     let t = String(raw ?? '').replace(/\n-# .*$/gm, '').trim();
+    // O modelo às vezes devolve o pedido dentro de uma cerca de código (com ou sem uma frase antes). Sem isto a primeira linha era a
+    // própria cerca: "```" virava vazio e "```text" virava o pedido "text". Vale o conteúdo da primeira cerca que começa uma linha;
+    // na linha da abertura, uma ou duas palavras curtas são o nome da linguagem ("text", "plain text"), e mais que isso já é o pedido.
+    const cerca = t.match(CERCA_RE);
+    // Recusa escrita FORA da cerca ("não posso fazer isso, mas aqui vai outro:"): o que está dentro não é o pedido da pessoa.
+    if (cerca && RECUSA_RE.test(t.replace(cerca[0], ' '))) return '';
+    t = (cerca ? cerca[1] : t.replace(CERCA_ABERTA_RE, '')).trim();
     if (!t) return '';
     const json = t.match(/\{[\s\S]*\}/);
     if (json) {
@@ -131,7 +142,9 @@ export function sanitizeEnhancedPrompt(raw, maxChars = 320) {
     }
     t = t.split(/\n/)[0].replace(/^["'“”`]+|["'“”`]+$/g, '').replace(/^(?:prompt|image prompt)\s*:\s*/i, '').trim();
     if (!t || t.length < 4) return '';
-    if (/\b(?:n[aã]o posso|n[aã]o consigo|desculpa|desculpe|sorry|i can(?:no|')t|as an ai|como (?:uma )?ia)\b/i.test(t)) return '';
+    // A palavra de recusa vale em QUALQUER lugar, mesmo entre aspas: descartar um pedido bom custa pouco (o gerador recebe o texto da
+    // própria pessoa), e aceitar uma recusa que cita o pedido ('"um gato" is something I cannot create') mandaria a recusa ao gerador.
+    if (RECUSA_RE.test(t)) return '';
     if (/tool_code|default_api|"tool"\s*:/i.test(t)) return '';
     return t.slice(0, maxChars);
 }

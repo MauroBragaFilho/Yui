@@ -323,13 +323,13 @@ const allText = (r) => [...r.logs, ...r.consoleCalls.map((c) => c.join(': '))].j
 
 await test('o prompt vai para o logger só como tamanho; nada de console.*', async () => {
   const prompt = `desenhe ${SECRET} num campo de flores`;
-  const r = await runImage({ provider: 'huggingface', prompt, fetchImpl: async () => ({ ok: false, status: 400, text: async () => `detalhe-do-provedor: ${SECRET} foi recusado` }) });
+  const r = await runImage({ provider: 'stablehorde', prompt, fetchImpl: async () => ({ ok: false, status: 400, text: async () => `detalhe-do-provedor: ${SECRET} foi recusado` }) });
   assert.equal(r.result, null, 'todos os provedores falharam: null (como antes)');
   assert.equal(r.consoleCalls.length, 0, `console.* foi usado: ${JSON.stringify(r.consoleCalls)}`);
-  assert.ok(r.logs.some((l) => l.startsWith('info: ') && l.includes(`Prompt: ${prompt.length} caracteres`) && l.includes('huggingface')), r.logs.join(' | '));
+  assert.ok(r.logs.some((l) => l.startsWith('info: ') && l.includes(`Prompt: ${prompt.length} caracteres`) && l.includes('stablehorde')), r.logs.join(' | '));
   assert.ok(!allText(r).includes(SECRET), 'o texto do prompt vazou para o log');
   assert.ok(!allText(r).includes('detalhe-do-provedor'), 'o corpo da resposta do provedor (pode repetir o prompt) vazou para o log');
-  assert.ok(r.logs.some((l) => l.startsWith('warn: ') && l.includes('HuggingFace HTTP 400')), 'o motivo curto continua no log');
+  assert.ok(r.logs.some((l) => l.startsWith('warn: ') && l.includes('Stable Horde submit HTTP 400')), 'o motivo curto continua no log');
   assert.ok(r.logs.some((l) => l.startsWith('error: ') && l.includes('CRITICAL')));
 });
 await test('prompt de 5000 caracteres: só o tamanho (5000) no log', async () => {

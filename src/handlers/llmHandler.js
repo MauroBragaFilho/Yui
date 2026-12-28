@@ -120,7 +120,7 @@ import { downloadSpotify } from './spotifyDownloadHandler.js';
 import { searchGames, getTorrentOrMagnet, createPaginationComponents, normalizeString, rodapeDoCatalogo } from './gameHandler.js';
 import { generateImage } from './imageHandler.js';
 import { detectImageRequest, pickCreativePrompt, sanitizeEnhancedPrompt, takeImageQuota, imagePreRouteEnabled, pedidoDeImagemImproprio } from './imageIntent.js';
-import { artesLigadas, arteRecente, chaveDaArte, detectarAjusteDeArte, lembrarArte, marcarOutraConversa, planejarArte } from './artes.js';
+import { artesLigadas, arteRecente, chaveDaArte, detectarAjusteDeArte, lembrarArte, marcarOutraConversa, planejarArte, avisoDaReserva } from './artes.js';
 import { getSteamGameInfo } from './steamHandler.js';
 import { convertCurrency } from './currencyHandler.js';
 import { getGameInfoWithSteamFallback, compareSpecs, formatVerdict } from './gameInfoHandler.js';
@@ -2352,7 +2352,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     return typeof escrito === 'string' && !isSystemReply(escrito) ? escrito : '';
                 },
             });
-            logger.info(`[Imagem] Porta I (artes): pedido por conversa (${arte.modo}, ${arte.width}x${arte.height}, ${arte.prompt.length} caracteres)`);
+            logger.info(`[Imagem] Porta I (artes): pedido por conversa (${arte.modo}, ${arte.width}x${arte.height}, ${arte.prompt.length} caracteres, reescrita: ${arte.reescrita})`);
             rawResponse = JSON.stringify({ thought: arte.modo === 'refazer' ? 'refazendo a arte anterior' : arte.modo === 'ajustar' ? 'ajustando a arte anterior' : 'pedido de imagem por conversa', tool: 'generate_image', args: { prompt: arte.prompt, negative_prompt: '', width: arte.width, height: arte.height, pedido_original: arte.original } });
         } else if (imageReq.explicit) {
             let imageSubject = imageReq.vague ? pickCreativePrompt() : imageReq.subject;
@@ -3646,7 +3646,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                                 }
                                 const imageEmbed = new EmbedBuilder()
                                     .setColor(0x7C3AED)
-                                    .setDescription('⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens que já existem.')
+                                    .setDescription(`⚠️ **Aviso:** Eu apenas **gero** imagens novas a partir de texto. Eu **não edito** imagens que já existem.${avisoDaReserva(imageData)}`)
                                     .addFields(
                                         { name: '🤖 Modelo', value: `\`${imageData.modelName || 'Desconhecido'}\``, inline: false },
                                         { name: '🌱 Seed',   value: `\`${imageData.actualSeed}\``, inline: true },

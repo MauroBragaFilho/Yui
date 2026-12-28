@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
     artesLigadas, formatoDaArte, formatoDoAjuste, FORMATOS_DA_ARTE, detectarAjusteDeArte, lembrarArte, arteRecente, marcarOutraConversa,
-    esquecerArte, chaveDaArte, planejarArte, instrucaoDaArte, instrucaoDoAjuste, limparPedidoDaArte, ARTE_RECENTE_MS, ARTES_LEMBRADAS_MAX,
+    esquecerArte, chaveDaArte, planejarArte, instrucaoDaArte, instrucaoDoAjuste, limparPedidoDaArte, avisoDaReserva, ARTE_RECENTE_MS, ARTES_LEMBRADAS_MAX,
     __resetArtesForTests,
 } from '../src/handlers/artes.js';
 import { detectImageRequest, pedidoDeImagemImproprio, CREATIVE_PROMPTS } from '../src/handlers/imageIntent.js';
@@ -45,23 +45,38 @@ test('o catálogo do painel: YUI_ARTES é liga/desliga, desligada por padrão, v
 
 // ── A fila dos geradores ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('chave desligada: a fila de sempre, sem a Stability (aposentada) e sem nenhum gerador identificado', () => {
-    assert.deepEqual(filaDosProvedores().map((p) => p.id), ['gradio', 'huggingface', 'stablehorde', 'together', 'pollinations']);
+test('chave desligada: a fila de sempre, sem a Stability e sem o FLUX do roteador (os dois aposentados) e sem nenhum gerador identificado', () => {
+    assert.deepEqual(filaDosProvedores().map((p) => p.id), ['gradio', 'together', 'pollinations', 'stablehorde']);
     assert.deepEqual(filaDosProvedores({ artes: false }).filter((p) => p.conta), []);
     const src = fonte('src/handlers/imageHandler.js');
     assert.ok(!/tryStabilityAI|api\.stability\.ai|getStabilityKey/.test(src), 'nada da Stability no gerador');
+    assert.ok(!/tryHuggingFace|router\.huggingface\.co|FLUX\.1-schnell \(HuggingFace\)/.test(src), 'nada do FLUX pelo roteador do Hugging Face (HTTP 410 desde 28/12/2026)');
+    const comando = fonte('src/commands/slashCommands.js');
+    assert.ok(!comando.includes("value: 'huggingface'"), 'o /yui-imagem não oferece mais o gerador que saiu');
+});
+
+test('a ordem das reservas é pelo tempo de resposta: o Pollinations (segundos) vem antes do Stable Horde (fila de mais de 2 minutos)', () => {
+    for (const artes of [false, true]) {
+        const ids = filaDosProvedores({ artes }).map((p) => p.id);
+        assert.ok(ids.indexOf('pollinations') < ids.indexOf('stablehorde'), `artes=${artes}: ${ids.join(', ')}`);
+        assert.equal(ids.at(-1), 'stablehorde', 'o Stable Horde é o último: só roda se todo o resto falhou');
+        assert.ok(ids.indexOf('together') < ids.indexOf('pollinations'), 'o Together (quando tem chave) vem antes: sem chave ele recusa na hora');
+    }
+    const src = fonte('src/handlers/imageHandler.js');
+    assert.ok(!/\[Image \d\/\d\]/.test(src), 'os rótulos do log não trazem mais uma posição fixa na fila');
 });
 
 test('chave ligada: Z-Image-Turbo e FLUX.2 klein entram na frente; o resto da fila continua igual, como reserva', () => {
-    assert.deepEqual(filaDosProvedores({ artes: true }).map((p) => p.id), ['zimage', 'flux2klein', 'gradio', 'huggingface', 'stablehorde', 'together', 'pollinations']);
+    assert.deepEqual(filaDosProvedores({ artes: true }).map((p) => p.id), ['zimage', 'flux2klein', 'gradio', 'together', 'pollinations', 'stablehorde']);
     assert.deepEqual(filaDosProvedores({ artes: true }).filter((p) => p.conta).map((p) => p.id), ['zimage', 'flux2klein']);
 });
 
 test('provedor escolhido (o /yui-imagem): só ele; nome desconhecido = a fila inteira, como sempre', () => {
     assert.deepEqual(filaDosProvedores({ provider: 'pollinations' }).map((p) => p.id), ['pollinations']);
     assert.deepEqual(filaDosProvedores({ artes: true, provider: 'gradio' }).map((p) => p.id), ['gradio']);
-    assert.equal(filaDosProvedores({ provider: 'stability' }).length, 5, 'a Stability não existe mais: cai na fila inteira');
-    assert.equal(filaDosProvedores({ artes: true, provider: 'nao-existe' }).length, 7);
+    assert.equal(filaDosProvedores({ provider: 'stability' }).length, 4, 'a Stability não existe mais: cai na fila inteira');
+    assert.equal(filaDosProvedores({ provider: 'huggingface' }).length, 4, 'o FLUX do roteador também saiu: quem ainda escolher a opção antiga do comando cai na fila inteira');
+    assert.equal(filaDosProvedores({ artes: true, provider: 'nao-existe' }).length, 6);
 });
 
 test('o token só vai para os dois Spaces oficiais; o SDXL-Flash (Space de uma pessoa) continua anônimo', () => {
@@ -189,7 +204,26 @@ test('faltou cota num identificado: o outro identificado é pulado (é a mesma c
     assert.equal(r.modelName, 'reserva');
     assert.deepEqual(extras, [{ seguro: true }]);
     assert.equal(faltouCota(new Error('You have exceeded your ZeroGPU runs limit.')), true);
+    assert.equal(faltouCota(new Error('You have exceeded your free ZeroGPU quota (60s requested vs. 0s left). Try again in 0:00:00')), true);
     assert.equal(faltouCota(new Error('fetch failed')), false);
+    assert.equal(faltouCota('ZeroGPU quota exceeded'), true, 'aceita texto solto também');
+});
+
+test('erro do ZeroGPU que NÃO é de cota: o outro identificado é tentado e o cartão não ganha o aviso de cota', async () => {
+    for (const msg of ['ZeroGPU worker error', 'ZeroGPU illegal duration! The requested GPU duration (300s) is larger than the maximum allowed', 'GPU task aborted']) {
+        assert.equal(faltouCota(new Error(msg)), false, msg);
+        const chamados = [];
+        const fila = [
+            { id: 'zimage', name: 'Z', conta: true, fn: async () => { chamados.push('zimage'); throw new Error(msg); } },
+            { id: 'flux2klein', name: 'K', conta: true, fn: async () => { chamados.push('flux2klein'); throw new Error('Space fora do ar'); } },
+            { id: 'pollinations', name: 'P', fn: async () => { chamados.push('pollinations'); return { modelName: 'reserva', localFilePath: null, imageUrl: 'x' }; } },
+        ];
+        const r = await generateImage('um gato', '', 1024, 1024, { fila });
+        assert.deepEqual(chamados, ['zimage', 'flux2klein', 'pollinations'], `${msg}: não é cota, o segundo identificado tem de ser tentado`);
+        assert.equal('semCotaNoPrincipal' in r, false, `${msg}: sem aviso de cota`);
+    }
+    const src = fonte('src/handlers/imageHandler.js');
+    assert.ok(src.includes("if (faltouCota(err)) return `${name}: cota do ZeroGPU esgotada`;") && src.includes("return `${name}: erro do ZeroGPU`;"), 'e o log diz qual dos dois foi, sem a mensagem do serviço');
 });
 
 test('o /yui-imagem com negative_prompt: os geradores identificados (sem prompt negativo) ficam de fora e o negativo da pessoa continua valendo', () => {
@@ -220,6 +254,47 @@ test('o prazo estourou durante o download: nada é gravado', async () => {
     const antes = fs.existsSync(dirTemp) ? fs.readdirSync(dirTemp).length : 0;
     await assert.rejects(gerarNoSpace('zimage', 'x', 1024, 1024, { signal: ac.signal, deps: { token: 't', conectar, baixar } }), /Prazo esgotado/);
     assert.equal(fs.existsSync(dirTemp) ? fs.readdirSync(dirTemp).length : 0, antes);
+});
+
+test('a cota do gerador principal acabou e uma reserva entregou: o resultado leva a marca, e só nesse caso', async () => {
+    const semCota = (id) => ({ id, name: id, conta: true, fn: async () => { throw new Error('You have exceeded your free ZeroGPU quota (60s requested vs. 0s left).'); } });
+    const fora = (id, conta) => ({ id, name: id, conta, fn: async () => { throw new Error('Space fora do ar'); } });
+    const entrega = (id, conta = false) => ({ id, name: id, conta, fn: async () => ({ imageUrl: null, localFilePath: 'x.png', actualSeed: 1, modelName: id }) });
+    const comCotaFalhando = await generateImage('um gato', '', 1024, 1024, { fila: [semCota('zimage'), semCota('flux2klein'), fora('gradio', false), entrega('pollinations')] });
+    assert.equal(comCotaFalhando.modelName, 'pollinations');
+    assert.equal(comCotaFalhando.semCotaNoPrincipal, true, 'a reserva entregou porque a cota acabou: o cartão avisa');
+    const principal = await generateImage('um gato', '', 1024, 1024, { fila: [entrega('zimage', true), entrega('pollinations')] });
+    assert.equal(principal.modelName, 'zimage');
+    assert.equal('semCotaNoPrincipal' in principal, false, 'o gerador principal entregou: sem marca');
+    const outroErro = await generateImage('um gato', '', 1024, 1024, { fila: [fora('zimage', true), fora('flux2klein', true), entrega('pollinations')] });
+    assert.equal('semCotaNoPrincipal' in outroErro, false, 'o principal caiu por outro motivo (fora do ar): a marca é só para a falta de cota');
+    const desligada = await generateImage('um gato', '', 1024, 1024, { fila: [fora('gradio', false), entrega('pollinations')] });
+    assert.equal('semCotaNoPrincipal' in desligada, false, 'chave desligada (nenhum identificado na fila): nunca há marca');
+    const segundoIdentificado = await generateImage('um gato', '', 1024, 1024, { fila: [fora('zimage', true), entrega('flux2klein', true)] });
+    assert.equal('semCotaNoPrincipal' in segundoIdentificado, false);
+    // O principal caiu por outro motivo e só o segundo foi recusado por cota (ele reserva mais tempo): a cota não é a causa inteira, sem aviso.
+    const misto = await generateImage('um gato', '', 1024, 1024, { fila: [fora('zimage', true), semCota('flux2klein'), entrega('pollinations')] });
+    assert.equal(misto.modelName, 'pollinations');
+    assert.equal('semCotaNoPrincipal' in misto, false);
+    // Sem cota e a primeira reserva também falha: a marca vai na reserva que entregar. Todas falhando: null, sem cartão.
+    const segundaReserva = await generateImage('um gato', '', 1024, 1024, { fila: [semCota('zimage'), semCota('flux2klein'), fora('gradio', false), fora('together', false), entrega('stablehorde')] });
+    assert.equal(segundaReserva.semCotaNoPrincipal, true);
+    assert.equal(await generateImage('um gato', '', 1024, 1024, { fila: [semCota('zimage'), semCota('flux2klein'), fora('pollinations', false)], bypassSafety: true }), null);
+});
+
+test('o aviso do cartão: só aparece com a marca da reserva, e diz a causa sem alarmar', () => {
+    assert.equal(avisoDaReserva(null), '');
+    assert.equal(avisoDaReserva(undefined), '');
+    assert.equal(avisoDaReserva({ modelName: 'Z-Image-Turbo' }), '');
+    assert.equal(avisoDaReserva({ semCotaNoPrincipal: 'sim' }), '', 'só o valor exato true');
+    const aviso = avisoDaReserva({ semCotaNoPrincipal: true });
+    assert.ok(aviso.startsWith('\n'), 'entra numa linha própria, depois do aviso de sempre');
+    assert.ok(/cota de hoje do gerador principal acabou/.test(aviso) && /gerador reserva/.test(aviso));
+    assert.ok(aviso.length < 200, 'curto: o cartão não vira um texto');
+    for (const [arquivo, trecho] of [
+        ['src/handlers/llmHandler.js', "Eu **não edito** imagens que já existem.${avisoDaReserva(imageData)}`)"],
+        ['src/events/interactionCreate.js', "Eu **não edito** imagens que já existem.${avisoDaReserva(imageData)}`)"],
+    ]) assert.ok(fonte(arquivo).includes(trecho), `${arquivo}: o cartão da arte mostra o aviso`);
 });
 
 test('erro que não é de cota: o outro identificado é tentado; todos falhando, devolve null (como sempre)', async () => {
@@ -553,20 +628,26 @@ test('arte nova: a IA recebe o assunto como dado, o tipo e a composição; o ger
     assert.ok(instrucoes[0].endsWith('Idea: um carro roxo com o texto LIVE HOJE 20H'), 'o texto da pessoa entra no fim, como dado');
     assert.ok(instrucoes[0].includes('Kind of art: promotional banner.') && instrucoes[0].includes('Composition: wide 16:9 composition.'));
     assert.ok(/EXACTLY as the person wrote them/.test(instrucoes[0]), 'o texto da arte fica como a pessoa escreveu');
-    assert.deepEqual(r, { modo: 'nova', prompt: 'A neon purple sports car on a rainy street, with bold text reading "LIVE HOJE 20H"', original: 'um carro roxo com o texto LIVE HOJE 20H', width: 1280, height: 720 });
+    assert.deepEqual(r, { modo: 'nova', prompt: 'A neon purple sports car on a rainy street, with bold text reading "LIVE HOJE 20H"', original: 'um carro roxo com o texto LIVE HOJE 20H', width: 1280, height: 720, reescrita: 'ia' });
 });
 
 test('a IA falhou, demorou, recusou ou devolveu ferramenta: vale o texto da própria pessoa', async () => {
     const pedido = { explicit: true, vague: false, subject: 'um gato de chapéu' };
-    for (const melhorar of [async () => '', async () => { throw new Error('fora do ar'); }, async () => 'Desculpe, não posso ajudar com isso.', async () => '{"tool":"generate_image","args":{}}', async () => null]) {
+    // O segundo item é o que vai para o registro (sem texto): a IA não respondeu ('vazia') ou respondeu e a limpeza não aproveitou ('descartada').
+    for (const [melhorar, reescrita] of [
+        [async () => '', 'vazia'], [async () => { throw new Error('fora do ar'); }, 'vazia'], [async () => null, 'vazia'], [async () => '   ', 'vazia'],
+        [async () => 'Desculpe, não posso ajudar com isso.', 'descartada'], [async () => '{"tool":"generate_image","args":{}}', 'descartada'], [async () => '```\n```', 'descartada'],
+    ]) {
         const r = await planejarArte({ pedido, fala: 'gera uma imagem de um gato de chapéu' }, { melhorar });
         assert.equal(r.prompt, 'um gato de chapéu');
         assert.equal(r.original, 'um gato de chapéu');
         assert.equal(r.modo, 'nova');
+        assert.equal(r.reescrita, reescrita);
     }
     const logo = await planejarArte({ pedido: pedidoDe('faz um logo pra minha padaria'), fala: 'faz um logo pra minha padaria' }, {});
     assert.equal(logo.prompt, 'logo: minha padaria', 'com tipo de arte, o tipo vai na frente (o assunto recortado não diz "logo")');
     assert.equal(logo.original, 'minha padaria');
+    assert.equal(logo.reescrita, 'vazia');
 });
 
 test('pedido vago: assunto criativo do código (sem IA), já no formato do tipo de arte', async () => {
@@ -576,6 +657,7 @@ test('pedido vago: assunto criativo do código (sem IA), já no formato do tipo 
     assert.equal(r.modo, 'vaga');
     assert.equal(r.prompt, CREATIVE_PROMPTS[0]);
     assert.equal(`${r.width}x${r.height}`, '1280x720');
+    assert.equal(r.reescrita, 'nao_pedida', 'pedido vago não passa pela IA');
 });
 
 test('refazer: o MESMO pedido, o mesmo formato, sem chamar a IA', async () => {
@@ -583,7 +665,7 @@ test('refazer: o MESMO pedido, o mesmo formato, sem chamar a IA', async () => {
     const anterior = { assunto: 'um carro roxo', prompt: 'A purple car at night', width: 1280, height: 720, imediato: true };
     const r = await planejarArte({ ajuste: { tipo: 'refazer' }, anterior, fala: 'refaz' }, { melhorar: async () => { chamou++; return 'x'; } });
     assert.equal(chamou, 0);
-    assert.deepEqual(r, { modo: 'refazer', prompt: 'A purple car at night', original: 'um carro roxo', width: 1280, height: 720 });
+    assert.deepEqual(r, { modo: 'refazer', prompt: 'A purple car at night', original: 'um carro roxo', width: 1280, height: 720, reescrita: 'nao_pedida' });
 });
 
 test('ajustar: a IA junta o pedido anterior com a mudança; o original acumula para o filtro e para o próximo ajuste', async () => {
@@ -593,9 +675,10 @@ test('ajustar: a IA junta o pedido anterior com a mudança; o original acumula p
     assert.ok(instrucoes[0].includes('Previous idea: um carro roxo. Change requested: muda o fundo pra praia'));
     assert.ok(instrucoes[0].includes('Previous prompt: A purple car at night.'), 'o pedido que gerou a arte vai junto: é ele que diz o tipo e o estilo');
     assert.ok(instrucoes[0].includes('Composition: wide 16:9 composition.'));
-    assert.deepEqual(r, { modo: 'ajustar', prompt: 'A purple car on a sunny beach', original: 'um carro roxo (muda o fundo pra praia)', width: 1280, height: 720 });
+    assert.deepEqual(r, { modo: 'ajustar', prompt: 'A purple car on a sunny beach', original: 'um carro roxo (muda o fundo pra praia)', width: 1280, height: 720, reescrita: 'ia' });
     const semIA = await planejarArte({ ajuste: { tipo: 'ajustar', pedido: 'mais escuro' }, anterior }, {});
     assert.equal(semIA.prompt, 'A purple car at night. mais escuro', 'sem IA: o pedido anterior com o ajuste no fim');
+    assert.equal(semIA.reescrita, 'vazia');
     const emPe = await planejarArte({ ajuste: { tipo: 'ajustar', pedido: 'agora pra celular' }, anterior }, {});
     assert.equal(`${emPe.width}x${emPe.height}`, '720x1280', 'o ajuste pode trocar o formato');
     const mesmo = await planejarArte({ ajuste: { tipo: 'ajustar', pedido: 'tira o celular da mão dele' }, anterior }, {});
@@ -631,6 +714,30 @@ test('a limpeza da resposta da IA: uma linha, sem JSON, e a aspa do fim é fecha
     assert.equal(limparPedidoDaArte('Prompt: a cat\nexplicação a mais'), 'a cat');
     assert.equal(limparPedidoDaArte(''), '');
     assert.equal(limparPedidoDaArte('{"tool":"x"}'), '');
+    // A resposta dentro de uma cerca de código: vale o que está dentro (antes o gerador recebia "text", ou nada).
+    assert.equal(limparPedidoDaArte('```text\nA purple car at night\n```'), 'A purple car at night');
+    assert.equal(limparPedidoDaArte('```\nA purple car at night\n```'), 'A purple car at night');
+    assert.equal(limparPedidoDaArte('```A purple car at night```'), 'A purple car at night');
+    assert.equal(limparPedidoDaArte('```json\n{"prompt":"A purple car at night"}\n```'), 'A purple car at night');
+    assert.equal(limparPedidoDaArte('``` text\nA purple car at night\n```'), 'A purple car at night', 'espaço antes da linguagem');
+    assert.equal(limparPedidoDaArte('```plain text\r\nA purple car at night\r\n```'), 'A purple car at night', 'linguagem de duas palavras e CRLF');
+    assert.equal(limparPedidoDaArte('Here is the prompt:\n```\nA purple car at night\n```'), 'A purple car at night', 'frase antes da cerca: vale o que está dentro');
+    assert.equal(limparPedidoDaArte('```\n```'), '');
+    assert.equal(limparPedidoDaArte('```text\n```'), '');
+    assert.equal(limparPedidoDaArte('A purple car at night\n```'), 'A purple car at night', 'cerca só no fim: a primeira linha continua valendo');
+    assert.equal(limparPedidoDaArte('```a red fox in the snow\n```'), 'a red fox in the snow', 'o pedido na linha da abertura não é nome de linguagem');
+    assert.equal(limparPedidoDaArte('A car with ```three backticks``` in the middle'), 'A car with ```three backticks``` in the middle', 'crases no meio da frase não são cerca');
+    assert.equal(limparPedidoDaArte('```text\nA purple car at night'), 'A purple car at night', 'cerca que abre e não fecha');
+    // Recusa: a palavra vale em qualquer lugar, MESMO entre aspas. Uma recusa que cita o pedido nunca pode virar o pedido.
+    for (const recusa of [
+        'Sorry, I cannot create "a poster"', 'Desculpe, não posso gerar "isso"',
+        '"A cat" is something I cannot create.', '"Um gato" é algo que não posso gerar.', '"A cat"? Sorry, I will not make that.',
+        'Prompt: "I cannot create that image."', '**"Sorry, I can\'t help with that."**', 'Resposta: "Desculpe, não posso gerar essa imagem."', '- "I can\'t generate that image."',
+        '```\nSorry, I can\'t help with that.\n```',
+        'I can\'t do that, but here is another one:\n```\nA cat\n```', 'Desculpe, não posso. Que tal este?\n```text\nA cat\n```',
+    ]) assert.equal(limparPedidoDaArte(recusa), '', recusa);
+    // Limite conhecido e aceito: um pedido bom com palavra de recusa dentro do texto da arte também é descartado (o gerador recebe o texto da pessoa).
+    assert.equal(limparPedidoDaArte('A greeting card with bold text reading "Desculpa, mãe", soft flowers'), '');
     assert.ok(limparPedidoDaArte('x'.repeat(900)).length <= 480);
     assert.ok(instrucaoDaArte({ assunto: 'a'.repeat(900), formato: FORMATOS_DA_ARTE.quadrado }).length < 900, 'o assunto é cortado');
     assert.ok(instrucaoDoAjuste({ assunto: 'um gato', pedido: 'de noite', formato: null }).includes('Composition: square composition.'));
@@ -655,7 +762,7 @@ test('o texto do pedido não vai para o log: o módulo das artes não escreve lo
     assert.ok(!/logger\.|console\./.test(artes), 'módulo puro: nenhum log');
     assert.ok(!/from '(?:discord\.js|node:fs|node:child_process|node:http)'/.test(artes) && !/\bfetch\(/.test(artes), 'sem Discord, disco ou rede');
     const src = fonte('src/handlers/llmHandler.js');
-    assert.ok(src.includes('logger.info(`[Imagem] Porta I (artes): pedido por conversa (${arte.modo}, ${arte.width}x${arte.height}, ${arte.prompt.length} caracteres)`);'));
+    assert.ok(src.includes('logger.info(`[Imagem] Porta I (artes): pedido por conversa (${arte.modo}, ${arte.width}x${arte.height}, ${arte.prompt.length} caracteres, reescrita: ${arte.reescrita})`);'), 'a reescrita entra como uma de quatro palavras fixas, nunca como texto');
     const handler = fonte('src/handlers/imageHandler.js');
     assert.ok(!/console\.(log|info|warn|error|debug)/.test(handler));
 });
