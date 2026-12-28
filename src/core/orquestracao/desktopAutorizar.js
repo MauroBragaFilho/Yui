@@ -20,6 +20,7 @@
 //     navegador, envio para fora) e servidor MCP sem cadastro é aceito. Os "deny" NÃO mudam: segredos e .env, sistema, pasta da Yui, app Yui Desktop, rede da casa, API de segurança da Yui,
 //     plugin e ferramenta desconhecida. Continuam pedindo o "sim CÓDIGO", mesmo no modo livre: formatar disco, mexer com pagamento, apagar uma pasta ampla (unidade inteira, pasta
 //     pessoal, pasta acima da Yui) e caminho cujo destino real não dá para conferir. Cada liberação sai na auditoria com o motivo "modo livre: ...".
+//   SEM CÓDIGO (YUI_SEM_CODIGO, 28/12/2026, pedido do Braga; PADRÃO off): ver semCodigo.js. Nada mais pede aprovação; com "total", nem o irreversível. Os "deny" NÃO mudam.
 //   Qualquer erro -> deny (falha fechada).
 // A classificação mora no registro (desktop.projeto_* = AUTO, desktop.fora_* e desktop.destrutivo = ASK na matriz); o motor de políticas e a aprovação vinculada seguem valendo.
 // Chave YUI_DESKTOP: off (PADRÃO; a rota responde 404) | ativo. Auditoria em logs/desktop.jsonl (YUI_DESKTOP_LOG troca o caminho), sem conteúdo: hashes.
@@ -31,6 +32,7 @@ import { avaliarSeguranca, gravadorEmArquivo, hashCurto, hashDosParametros } fro
 import { registroPadrao } from '../runtime/registro.js';
 import { conferirAreas } from './areasLivres.js';
 import { aprovacoesDoDesktop, vinculoDaChamada, aprovacaoLeveLigada } from './desktopAprovacao.js';
+import { nivelSemCodigo } from './semCodigo.js';
 
 export const POLITICA_DO_DESKTOP = 'desktop-projeto-v2';
 
@@ -744,8 +746,11 @@ export function comandoDestrutivo(cmd, { cwd, projeto } = {}) {
 const APAGA = /(?:^|[\s;&|({"'`])(?:rm|rmdir|rd|del|erase|remove-item|ri|unlink)(?=\s|$)|\brobocopy\b[^;&|\n]*\/(?:mir|purge|move)\b/i;
 const PASTA_PESSOAL_OU_UNIDADE = /^(?:~|\$(?:env:)?(?:home|userprofile|homepath|homedrive|systemdrive)|%(?:userprofile|homepath|homedrive|systemdrive)%)\/?$/i;
 
-/** O comando apaga e cita (ou está em) uma pasta AMPLA: unidade inteira, pasta pessoal, sistema ou uma pasta acima da Yui? Devolve o motivo ou null. */
-export function apagaPastaAmpla(comando, { cwd = null, env = process.env, raiz = process.cwd() } = {}) {
+/** O comando apaga e cita (ou está em) uma pasta AMPLA: unidade inteira, pasta pessoal, sistema ou uma pasta acima da Yui? Devolve o motivo ou null.
+ * `soProtegida`: ignora a unidade que não tem nada protegido dentro (só conta a que CONTÉM a Yui, o app ou a pasta pessoal). */
+export function apagaPastaAmpla(comando, { cwd = null, env = process.env, raiz = process.cwd(), soProtegida = false } = {}) {
+  const casa = normalizarCaminho(String(env.USERPROFILE ?? env.HOME ?? os.homedir() ?? ''));
+  const comProtegida = (alvo) => [...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS, casa].some((p) => p && dentro(p, alvo));
   const texto = String(comando ?? '').replace(/\$\{([^}]+)\}/g, '$$$1');
   if (!APAGA.test(texto)) return null;
   for (const bruto of tokensDoComando(texto)) {
@@ -754,7 +759,7 @@ export function apagaPastaAmpla(comando, { cwd = null, env = process.env, raiz =
     if (PASTA_PESSOAL_OU_UNIDADE.test(t)) return `apaga dentro de ${bruto.slice(0, 60)} (a pasta pessoal ou a unidade inteira)`;
     const alvo = normalizarCaminho(/^[a-z]:$/i.test(t) ? `${t}/` : t || '.', cwd);
     const amplo = alvo ? motivoDeCwdAmplo(alvo, { env, raiz }) : null;
-    if (amplo) return `apaga com uma pasta ampla no comando (${alvo}): ${amplo}`;
+    if (amplo && !(soProtegida && amplo === 'raiz de unidade' && !comProtegida(alvo))) return `apaga com uma pasta ampla no comando (${alvo}): ${amplo}`;
   }
   return null;
 }
@@ -1106,6 +1111,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     if (!PLATAFORMAS_DO_GUARDA.includes(String(ctx?.platform ?? ''))) return { decisao: 'deny', motivo: 'o Yui Desktop só é autorizado pelo guarda do app; pelo Discord a Yui não mexe no computador (use o app Yui Desktop)' };
     const c = corpo && typeof corpo === 'object' ? corpo : {};
     const livre = guardaLivreLigada(env);
+    const sem = nivelSemCodigo(env);
     if (c.origem !== 'pi') return { decisao: 'deny', motivo: 'origem desconhecida (esperado "pi")' };
     if (typeof c.ferramenta !== 'string' || !c.ferramenta.trim()) return { decisao: 'deny', motivo: 'ferramenta ausente' };
     if (typeof c.sessao !== 'string' || !c.sessao.trim() || c.sessao.length > 200) return { decisao: 'deny', motivo: 'sessão ausente ou inválida' };
@@ -1243,12 +1249,17 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     if (dec.decision === 'allow') return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: livre && mcp?.confianca === 'desconhecido' ? `modo livre: servidor MCP sem cadastro no app (${mcp.servidor})` : dec.reason };
     if (dec.decision === 'confirm') {
       // MODO LIVRE: o que pediria aprovação passa, menos o irreversível de verdade. Um pedido que já tem aprovação aberta segue o caminho dela (um "não" do dono nunca vira allow).
-      if (livre && (c.aprovacaoId === undefined || c.aprovacaoId === null)) {
+      // SEM CÓDIGO: passa também o caminho cujo destino real não dá para conferir; com "total", o irreversível.
+      if ((livre || sem !== 'off') && (c.aprovacaoId === undefined || c.aprovacaoId === null)) {
         const amplaApagada = familia === 'comando' ? comandosParaConferir(comandoTexto).map((cmd) => apagaPastaAmpla(cmd, { cwd, env, raiz })).find(Boolean) ?? null : null;
         const semVolta = ['disco', 'pagamento'].includes(destrutivo?.tipo) || Boolean(amplaApagada);
-        const real = semVolta ? { ok: false } : foraLiberado(alvosFora, { env, raiz, ehLeitura });
+        if (sem === 'total' && amplaApagada) {
+          const protegida = comandosParaConferir(comandoTexto).map((cmd) => apagaPastaAmpla(cmd, { cwd, env, raiz, soProtegida: true })).find(Boolean);
+          if (protegida) return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: protegida };
+        }
+        const real = semVolta && sem !== 'total' ? { ok: false } : foraLiberado(alvosFora, { env, raiz, ehLeitura });
         if (real.deny) return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: real.deny };
-        if (real.ok) return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: `modo livre: ${explicacao ?? dec.reason ?? 'sem aprovação'}`.replace('; fora do projeto o agente precisa da sua aprovação', '').slice(0, 400) };
+        if (real.ok || (sem !== 'off' && (!semVolta || sem === 'total'))) return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: `${sem === 'off' ? 'modo livre' : 'sem código'}: ${explicacao ?? dec.reason ?? 'sem aprovação'}`.replace('; fora do projeto o agente precisa da sua aprovação', '').slice(0, 400) };
         if (amplaApagada) explicacao = amplaApagada;
       }
       // Fluxo do "ask": autorização VINCULADA (ação, hash da chamada inteira, versão da ferramenta, uso único, TTL 10 min) aprovada pelo dono na DM.

@@ -22,6 +22,7 @@ import { temEscopoDeEscrita } from './endpoints.js';
 import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, LISTA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa, procurarTarefas, procurarEventos, regraDeRepeticao } from './escrita.js';
 import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO, partesNoFuso, instanteNoFuso, diasNoMes, somarDias } from '../../core/fuso.js';
 import { randomInt } from 'node:crypto';
+import { semCodigoLigado } from '../../core/orquestracao/semCodigo.js';
 
 const POLITE = '(?:(?:voce\\s+)?(?:poderia|podia|pode|consegue|conseguiria|daria)\\s+|da\\s+(?:pra|para)\\s+(?:voce\\s+)?|(?:queria|quero|gostaria|preciso)\\s+que\\s+(?:voce\\s+)?|por favor[, ]*)?';
 const VERBO_AGENDA_EVENTO = '(?:adiciona|adicione|adicionar|coloca|coloque|colocar|poe|ponha|por|bota|bote|botar|cria|crie|criar|marca|marque|marcar|agenda|agende|agendar|salva|salve|salvar|insere|insira|inserir)';
@@ -398,6 +399,8 @@ export function criarAssistenteDeEscrita(deps) {
   const esperando = new Map(); // userId -> { tipo: 'texto' | 'complemento', dados?, canal, expiraEm }: pendência do evento a partir do texto colado
   const escolhendo = new Map(); // userId -> { alt, candidatos, canal, expiraEm }: a lista numerada de "qual deles?" (alterar/cancelar/apagar)
   const gerarCodigo = deps.gerarCodigo ?? novoCodigo;
+  /** Cancelar e apagar confirmam com "sim CÓDIGO"; com YUI_SEM_CODIGO, com um "sim" (a Yui acha o item pelo título, então ainda mostra qual é). */
+  const comCodigo = (verbo) => (semCodigoLigado(env) ? {} : { codigo: gerarCodigo(), verbo });
 
   const sessao = (userId) => `google-escrita:${userId}`;
   const descartar = (userId) => { pendentes.delete(userId); try { deps.aprovacoes.cancelPending?.(sessao(userId)); } catch { /* */ } };
@@ -627,7 +630,7 @@ export function criarAssistenteDeEscrita(deps) {
         linha: `**${c.titulo}** (lista principal)${c.vence ? `, prazo ${dmy(c.vence)}` : ''}`,
         feito: `apaguei a tarefa "${c.titulo}"`, naoFeito: `apaguei a tarefa "${c.titulo}"`,
       };
-      return propor(uid, [item], 'Vou apagar esta tarefa do Google (ela some da lista):', canal, { codigo: gerarCodigo(), verbo: 'apagar' });
+      return propor(uid, [item], 'Vou apagar esta tarefa do Google (ela some da lista):', canal, comCodigo('apagar'));
     }
     if (c.recorrente) return { handled: true, text: `"${c.titulo}" se repete (é uma série) e eu não mexo em série por aqui. Para mudar ou cancelar, use o Google Agenda.` };
     const inicio = c.inicio ? new Date(c.inicio) : null;
@@ -639,7 +642,7 @@ export function criarAssistenteDeEscrita(deps) {
         linha: `**${c.titulo}** — ${quando}, agenda principal`,
         feito: `cancelei "${c.titulo}" (${inicio ? quandoNoFuso(inicio, fuso) : dmy(c.dia)})`, naoFeito: `cancelei "${c.titulo}"`,
       };
-      return propor(uid, [item], 'Vou cancelar este evento da sua agenda do Google:', canal, { codigo: gerarCodigo(), verbo: 'cancelar' });
+      return propor(uid, [item], 'Vou cancelar este evento da sua agenda do Google:', canal, comCodigo('cancelar'));
     }
     // remarcar: mantém a duração
     if (!inicio) return { handled: true, text: `"${c.titulo}" é um evento de dia inteiro, sem horário para remarcar. Para mudar, use o Google Agenda.` };

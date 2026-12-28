@@ -103,11 +103,11 @@ const section = (t) => console.log(`\n${t}`);
 const LEITURA = [E.ESCOPOS.agenda, E.ESCOPOS.tarefas];
 const ESCRITA = [E.ESCOPOS_DE_ESCRITA.agenda, E.ESCOPOS_DE_ESCRITA.tarefas];
 let nArq = 0;
-function montar({ escopos = ESCRITA, escrita = 'ativo', fuso = 'America/Cuiaba', fetchOverride = null, timeoutMs = undefined, alterar = null } = {}) {
+function montar({ escopos = ESCRITA, escrita = 'ativo', fuso = 'America/Cuiaba', fetchOverride = null, timeoutMs = undefined, alterar = null, semCodigo = null } = {}) {
   const fx = fetchOverride ?? fetchImpl;
   const arquivo = path.join(tmp, `token${++nArq}.json`);
   arq.gravarArquivoDeToken(arquivo, { client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: REFRESH_TOKEN, escopos }, { restringir: () => {} });
-  const env = { YUI_GOOGLE: 'true', YUI_GOOGLE_TOKEN_ARQUIVO: arquivo, YUI_GOOGLE_FUSO: fuso, YUI_FUSO: 'America/Cuiaba', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}), ...(alterar ? { YUI_GOOGLE_ALTERAR: alterar } : {}) };
+  const env = { YUI_GOOGLE: 'true', YUI_GOOGLE_TOKEN_ARQUIVO: arquivo, YUI_GOOGLE_FUSO: fuso, YUI_FUSO: 'America/Cuiaba', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}), ...(alterar ? { YUI_GOOGLE_ALTERAR: alterar } : {}), ...(semCodigo ? { YUI_SEM_CODIGO: semCodigo } : {}) };
   const autenticador = criarAutenticador({ env, hosts, fetchImpl: fx, alertar: async () => true, log: { warn() {} }, restringir: () => {} });
   const aprovacoes = createApprovalManager({ auditFn: () => {}, persistFile: null, env });
   const linhas = [];
@@ -1041,6 +1041,25 @@ await test('cancelar evento: exige "sim CÓDIGO"; "sim" sozinho e código errado
   assert.equal(escritas().length, 1);
 });
 
+await test('YUI_SEM_CODIGO: cancelar evento e apagar tarefa mostram o item e confirmam com "sim"; "não" e outra conversa seguem sem mexer', async () => {
+  for (const semCodigo of ['ativo', 'total']) {
+    limpar();
+    const m = montar({ alterar: 'ativo', semCodigo });
+    novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+    const r = await dizer(m, 'cancela o evento Revisão da Yui (de amanhã)');
+    assert.match(r.text, /^Vou cancelar este evento da sua agenda do Google:\n\*\*Revisão da Yui\*\*/);
+    assert.match(r.text, /Confirma\? Responda \*\*sim\*\*/); assert.doesNotMatch(r.text, /K7QF|código/);
+    assert.equal(escritas().length, 0, 'só mostrou');
+    assert.match((await dizer(m, 'não')).text, /não mexi no Google/);
+    assert.equal(estado.eventos.get('ev1').status, 'confirmed');
+    await dizer(m, 'cancela o evento Revisão da Yui (de amanhã)');
+    assert.match((await dizer(m, 'sim')).text, /^Feito: cancelei "Revisão da Yui"/);
+    assert.equal(estado.eventos.get('ev1').status, 'cancelled');
+    assert.equal(escritas().length, 1);
+    assert.deepEqual(await dizer(m, 'sim'), { handled: false }, 'o "sim" vale uma vez');
+  }
+});
+
 await test('cancelar evento: três códigos errados cancelam o pedido; "não" cancela; outra conversa derruba; o pedido vence em 10 min', async () => {
   limpar();
   const m = montar({ alterar: 'ativo' });
@@ -1233,6 +1252,8 @@ await test('a regra do prompt da conversa só fala em mudar/cancelar/apagar com 
   assert.match(alt, /muda o evento X para 15h/); assert.match(alt, /cancela o evento X/); assert.match(alt, /apaga a tarefa X/); assert.match(alt, /NUNCA diga que só consegue criar/);
   assert.equal(alt.startsWith(base), true, 'só acrescenta no fim');
   assert.equal(agendaGoogleRule({ YUI_GOOGLE_ALTERAR: 'ativo' }), '', 'sem a escrita, nada');
+  assert.match(alt, /com um código/);
+  assert.doesNotMatch(agendaGoogleRule({ YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_ALTERAR: 'ativo', YUI_SEM_CODIGO: 'ativo' }), /código/);
 });
 
 await test('pela rota dos lembretes (DM do dono): o pedido de cancelar vai ao Google, nunca vira lembrete', async () => {
