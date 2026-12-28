@@ -13,6 +13,7 @@
 //     npm install, commit e push NORMAL são rotina (allow).
 //   FORA do projeto: leitura, escrita, edição, remoção e comando = ask (o "sim CÓDIGO" do dono na DM, aprovação vinculada à chamada, uso único).
 //   PROTEGIDOS = deny fixo, nunca ask: segredos e .env, dpapi e config do YuiDesktop, dados do app (PI-Desktop), instalação, yui.guard, o fork, a pasta da Yui, o sistema.
+//     Única exceção dentro de AppData: %APPDATA%/YuiDesktop/perfil/data/scratch/<sessão>/ vale como a scratch antiga (.pi-desktop/scratch/<sessão>).
 //   MCP (liberado): o guarda manda `mcp: { servidor, confianca }` por chamada; autonomo = allow, perguntar = leitura allow e o resto ask, desconhecido/ausente/servidor trocado = deny; plugin_* = deny; ferramenta desconhecida = deny; mexer na API de segurança da própria Yui (/v1/desktop, /v1/admin, /v1/auth) = deny.
 //   DISCORD NUNCA mexe no PC: só vale o token do guarda (plataforma api/desktop); qualquer outro contexto = deny. A DM do dono só APROVA ("sim CÓDIGO") pedidos que o app já abriu.
 //   MODO LIVRE (YUI_DESKTOP_GUARDA_LIVRE=ativo, 16/12/2026, pedido do Braga; PADRÃO off = tudo como acima): o que seria "ask" vira allow (fora do projeto, operação destrutiva, agir no
@@ -78,6 +79,87 @@ export function areasLivres(env = process.env, raiz = process.cwd()) {
 
 const dentro = (alvo, pasta) => alvo === pasta || alvo.startsWith(`${pasta}/`);
 
+// PASTA NOVA DO APP (%APPDATA%/YuiDesktop/perfil/data). Só a scratch de UMA sessão sai das regras de AppData e da pasta YuiDesktop, e passa a valer o
+// mesmo que na scratch antiga (.pi-desktop/scratch/<sessão>). Para as conferências, o trecho até a sessão vira um nome neutro; o resto do caminho continua
+// sendo conferido (.env, chaves, secrets). Tudo o mais em YuiDesktop (config, *.dpapi, perfil/browser, sqlite, secrets, plugins) segue negado.
+const ID_DA_SESSAO = '[a-z0-9_-](?:[a-z0-9._-]*[a-z0-9_-])?'; // nunca vazio, '.' nem '..'; sem ponto no fim (o Windows ignora)
+const DADOS_NOVOS = '[a-z]:/users/[^/;|&<>\\r\\n]+/appdata/roaming/yuidesktop/perfil/data';
+const SCRATCH_NOVA = new RegExp(`(?<![a-z0-9])${DADOS_NOVOS}/scratch/(${ID_DA_SESSAO})(?=$|[/\\s;|&<>(),])(/[^\\s;|&<>()]*)?`, 'g');
+const SOBE_DE_PASTA = /(?<![a-z0-9_.[])\.\.(?![a-z0-9_.])/; // '..' como segmento ou alternativa ({a,..}); não pega a..b nem [...slug]
+
+// Jeitos de o shell ou o glob MONTAREM um '..' que não está escrito: escape, variável ou substituição nos pontos (.\. .^. .$(). .%z%.), segmento de ponto com
+// curinga (.*/ .?/ .[.]/) e chaves ({.,}./). Só conta o que o shell expande de verdade (entre aspas simples, nada; entre aspas duplas, sem curinga nem chaves) e
+// só como pedaço de CAMINHO (colado numa barra, ou o alvo de um cd). Assim '(.*)', '1..$n', 's/.*//' e 'main..$ramo' não são barrados.
+const RECHEIO = '(?:\\$\\{[^}]*\\}|\\$\\([^)]*\\)|\\$(?:[@*#?!$-]|[\\w:]*)|%[^%\\r\\n]*%|![^!\\s]*!|\x60[^\x60]*\x60|[\\^\x60]\\r?\\n?|\\\\\\r?\\n)';
+const INICIO_DE_SEGMENTO = '(?:^|[/\\\\\\s=:,;|&<>(@])';
+const FIM_DE_SEGMENTO = '(?=$|[/\\\\\\s;|&<>,)])';
+const PONTOS = '(?:' + RECHEIO + '{0,12}\\.(?:' + RECHEIO + '|\\\\){1,12}\\.' + RECHEIO + '{0,12}|' + RECHEIO + '{1,12}\\.\\.' + RECHEIO + '{0,12}|\\.\\.' + RECHEIO + '{1,12})'; // teto de 12: sem repetição sem fim
+const PONTOS_MONTADOS = [
+  new RegExp(INICIO_DE_SEGMENTO + PONTOS + '(?=[/\\\\])'),
+  new RegExp('/\\\\?' + PONTOS + FIM_DE_SEGMENTO),
+  new RegExp('(?:^|[\\s;&|(])(?:cd|chdir|pushd|sl|set-location|push-location)\\s+(?:/d\\s+|-\\S+\\s+)*\\\\?' + PONTOS + FIM_DE_SEGMENTO),
+  new RegExp('\\.' + RECHEIO + '{13}|' + RECHEIO + '{13}\\.'),
+  /(?:^|[/\\\s])\.[@+!?*]\([^)]*\)(?=[/\\])/, // extglob: .@(.)/
+];
+const DOIS_PONTOS = /(?:^|[/\\\s=:,;|&<>(@])\.\.(?=[/\\])|[/\\]\.\.(?=$|[\s;|&<>,)])/;
+
+/** O comando como o shell o vê: sem as aspas e, dentro delas, sem o que elas desligam. `escapa`: a barra invertida fora das aspas protege a aspa (bash) ou é só separador (cmd, PowerShell). */
+function semAspas(t, escapa) {
+  const re = escapa ? /\\[\s\S]|"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g : /"([^"]*)"|'([^']*)'/g;
+  const doCmd = /\bcmd\b/.test(t); // no cmd a aspa simples é uma letra qualquer: ^, %x% e !x! continuam valendo dentro dela
+  return t.replace(re, (tudo, duplas, simples) => {
+    if (simples !== undefined) return simples.replace(/\\/g, '/').replace(doCmd ? /[*?[\]{}$\x60]/g : /[*?[\]{}$\x60%!^]/g, 'q');
+    if (duplas !== undefined) return duplas.replace(/\\\r?\n/g, '^').replace(/\$\{[^}]*\}/g, '$q').replace(/\\/g, '/').replace(/[*?[\]{}]/g, 'q');
+    return tudo;
+  }).replace(/["']/g, '');
+}
+
+/** O segmento de caminho com curinga casa com '..'? (o shell exige que o primeiro ponto esteja escrito ou entre colchetes) */
+function curingaSobe(segmento) {
+  if (!/^(?:\.|\[)/.test(segmento) || !/[*?[]/.test(segmento)) return false;
+  const re = segmento.replace(/\[[!^]?\]?[^\]]*\]|[*?]|[^\w]/g, (c) => (c === '*' ? '.*' : c === '?' ? '.' : c.length > 1 ? c.replace(/^\[!/, '[^') : `\\${c}`));
+  try { return new RegExp(`^(?:${re})$`).test('..'); } catch { return true; }
+}
+
+/** As combinações das chaves {a,b} de um pedaço do comando (até 256); acima disso, null. */
+function abrirChaves(pedaco) {
+  let lista = [pedaco];
+  for (let volta = 0; volta < 40; volta += 1) {
+    if (!lista.some((x) => /\{[^{}]*,[^{}]*\}/.test(x))) return lista;
+    lista = lista.flatMap((x) => { const m = /\{([^{}]*,[^{}]*)\}/.exec(x); return m ? m[1].split(',').map((a) => x.slice(0, m.index) + a + x.slice(m.index + m[0].length)) : [x]; });
+    if (lista.length > 256) return null;
+  }
+  return null;
+}
+
+function sobeDisfarcado(v) {
+  if (PONTOS_MONTADOS.some((re) => re.test(v))) return true;
+  for (const pedaco of v.split(/[\s;|&<>()]+/)) {
+    if (/[*?[]/.test(pedaco) && pedaco.split(/[/\\]/).slice(0, -1).some(curingaSobe)) return true;
+    if (!/\{[^{}]*,[^{}]*\}/.test(pedaco)) continue;
+    const abertos = abrirChaves(pedaco);
+    if (abertos ? abertos.some((x) => DOIS_PONTOS.test(x) || PONTOS_MONTADOS.some((re) => re.test(x))) : /\{(?:\.{0,2},|[^{}]*,\.{0,2}(?:[,}]))/.test(pedaco)) return true;
+  }
+  return false;
+}
+
+/** O texto CRU (comando ou padrão de busca, inteiro) tem como montar um '..' disfarçado num caminho? */
+export function montaSubida(cru) {
+  const t = String(cru ?? '').toLowerCase();
+  if (t.length > 4000) return true; // grande demais para conferir (o comando desse tamanho já é negado)
+  if (!t.includes('.') && !t.includes('$\'')) return false;
+  if (/\$'[^']*\\(?:x2e|0?56|u\{?0*2e)/.test(t)) return true; // $'\x2e\x2e' do bash
+  if (/\beval\b/.test(t) && sobeDisfarcado(t.replace(/["']/g, ''))) return true; // eval lê de novo o que estava entre aspas
+  return comandosParaConferir(t).some((c) => sobeDisfarcado(semAspas(c, true)) || sobeDisfarcado(semAspas(c, false)));
+}
+
+/** O texto (minúsculo, '/') sem o trecho da scratch nova. Com '..' não há exceção. `expande`: padrão de busca, onde chaves e curinga montam '..'. */
+export function semPrefixoDaScratchNova(texto, { expande = false } = {}) {
+  const t = String(texto ?? '').toLowerCase().replace(/\\/g, '/');
+  if (SOBE_DE_PASTA.test(t) || (expande && montaSubida(texto))) return t;
+  return t.replace(SCRATCH_NOVA, (tudo, sessao, resto = '') => `yui-scratch/${sessao}${resto}`);
+}
+
 const PASTAS_DO_SISTEMA = ['c:/windows', 'c:/program files', 'c:/program files (x86)', 'c:/programdata', 'c:/$recycle.bin', 'c:/system volume information', '/etc', '/usr', '/bin', '/sbin', '/var', '/root'];
 // Segredos e credenciais: .env (e variantes), chaves, cofres, pastas de credenciais. Vale para qualquer parte do caminho.
 const SEGREDO = /(^|\/)(\.env(\.[^/]*)?|\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.docker|id_rsa[^/]*|id_ed25519[^/]*|[^/]*\.(pem|key|pfx|p12|kdbx)|credentials?(\.[^/]*)?|secrets?(\.[^/]*)?|tokens?\.json|[^/]*cofre[^/]*|notebook_yui[^/]*|appdata)(\/|$)/i;
@@ -93,7 +175,7 @@ const PASTAS_SENSIVEIS_FIXAS = ['d:/projetos/yui desktop'];
 export function conferirCaminho(caminho, { cwd, env = process.env, raiz = process.cwd() } = {}) {
   const alvo = normalizarCaminho(caminho, cwd);
   if (!alvo) return { ok: false, motivo: 'caminho ausente ou inválido' };
-  if (SEGREDO.test(alvo)) return { ok: false, motivo: 'caminho de segredo ou credencial' };
+  if (SEGREDO.test(semPrefixoDaScratchNova(alvo))) return { ok: false, motivo: 'caminho de segredo ou credencial' };
   if (PASTAS_DO_SISTEMA.some((p) => dentro(alvo, p))) return { ok: false, motivo: 'pasta do sistema' };
   if (pastasDaYui(env, raiz).some((p) => dentro(alvo, p) || dentro(p, alvo))) return { ok: false, motivo: 'pasta da Yui (o app nunca mexe na Yui)' };
   return { ok: true, motivo: null, alvo };
@@ -107,11 +189,12 @@ export function motivoDeCwdAmplo(n, { env = process.env, raiz = process.cwd(), a
   if (/^[a-z]:\/users(\/[^/]+)?$/.test(n)) return 'pasta pessoal ou acima';
   const home = normalizarCaminho(String(env.USERPROFILE ?? env.HOME ?? os.homedir() ?? ''));
   if (home && (n === home || dentro(home, n))) return 'pasta pessoal ou acima';
-  if (/(^|\/)appdata(\/|$)/.test(n)) return 'AppData';
+  const semScratch = semPrefixoDaScratchNova(n);
+  if (/(^|\/)appdata(\/|$)/.test(semScratch)) return 'AppData';
   if (PASTAS_DO_SISTEMA.some((p) => dentro(n, p) || dentro(p, n))) return 'pasta do sistema';
   if ([...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS].some((p) => dentro(n, p) || (!area && dentro(p, n)))) return 'a pasta da Yui, de produção ou do app Yui Desktop (ou uma pasta acima delas)';
-  if (SEGREDO.test(n)) return 'pasta de segredos ou credenciais';
-  const t = textoParaProtecao(n);
+  if (SEGREDO.test(semScratch)) return 'pasta de segredos ou credenciais';
+  const t = semPrefixoDaScratchNova(textoParaProtecao(n));
   if (PROTEGIDOS.some(([re]) => re.test(t)) || LEITURA_PROIBIDA.test(t)) return 'dados ou instalação do Yui Desktop';
   return null;
 }
@@ -250,17 +333,27 @@ export function textoParaProtecao(t) {
     .replace(/\/\.(?=\/)/g, '').replace(/\/{2,}/g, '/');
 }
 
+/** textoParaProtecao mais $APPDATA e $LOCALAPPDATA sem "env:". SÓ para as listas de protegido daqui: no resto a variável continua sendo variável (ask). */
+function textoDoProtegido(t) {
+  return textoParaProtecao(t)
+    .replace(/\$\{?localappdata(?![a-z0-9_])\}?/g, 'appdata/local')
+    .replace(/\$\{?appdata(?![a-z0-9_])\}?/g, 'appdata/roaming')
+    .replace(/\/{2,}/g, '/');
+}
+
 /** O alvo toca algo protegido? Devolve o motivo ou null. `ehLeitura`: só a lista de segredos do app vale. */
 export function protecaoDoAlvo({ caminhos = [], comando = null, cwd = null, ehLeitura = false } = {}) {
   const textos = [];
   for (const c of caminhos) {
-    textos.push(textoParaProtecao(c));
-    const r = normalizarCaminho(textoParaProtecao(c), cwd ? textoParaProtecao(cwd) : null);
+    textos.push(textoDoProtegido(c));
+    const r = normalizarCaminho(textoDoProtegido(c), cwd ? textoDoProtegido(cwd) : null);
     if (r) textos.push(r);
   }
-  if (comando) textos.push(textoParaProtecao(comando));
-  if (cwd) textos.push(textoParaProtecao(cwd));
-  for (const t of textos) {
+  if (cwd) textos.push(textoDoProtegido(cwd));
+  if (comando) textos.push(textoDoProtegido(comando));
+  // Comando que pode montar um '..' disfarçado perde a exceção da scratch nova em TUDO (inclusive no cwd, porque o '..' pode ser relativo a ele).
+  const conferidos = comando && montaSubida(comando) ? textos : textos.map((t) => semPrefixoDaScratchNova(t));
+  for (const t of conferidos) {
     if (ehLeitura) { if (LEITURA_PROIBIDA.test(t)) return 'segredo do Yui Desktop (token, aparelho ou configuração): leitura negada'; continue; }
     for (const [re, nome] of PROTEGIDOS) if (re.test(t)) return `caminho protegido: ${nome}; o agente nunca altera isso, nem com aprovação`;
     if (LEITURA_PROIBIDA.test(t)) return 'segredo do Yui Desktop: o agente nunca altera isso, nem com aprovação';
@@ -484,13 +577,14 @@ export function classificarNavegador(parametros = {}) {
 // Colagem do chat: o app salva o texto grande colado em `<dados>/scratch/<sessão>/pasted/` e a mensagem cita o arquivo. SÓ a LEITURA disso
 // é permitida (o resto da pasta de dados continua como está, a escrita também). Sem '..' (nem cru nem depois de normalizar).
 const COLAGEM_DO_APP = /(?:^|\/)(?:\.pi-desktop|appdata\/roaming\/pi-desktop)\/scratch\/[^/]+\/pasted(?:\/(.+))?$/;
+const COLAGEM_DA_PASTA_NOVA = new RegExp(`^${DADOS_NOVOS}/scratch/${ID_DA_SESSAO}/pasted(?:/(.+))?$`);
 /** O caminho é a pasta `pasted` de uma sessão (ou algo dentro dela)? Devolve { alvo, resto } ou null. */
 export function colagemDoApp(caminho, cwd = null) {
   if (typeof caminho !== 'string') return null;
   const t = textoParaProtecao(caminho);
   if (t.includes('..')) return null; // nem segmento '..' nem '{a,..}' de glob
   const alvo = normalizarCaminho(t, cwd ? textoParaProtecao(cwd) : null);
-  const m = alvo ? COLAGEM_DO_APP.exec(alvo) : null;
+  const m = alvo ? COLAGEM_DO_APP.exec(alvo) ?? COLAGEM_DA_PASTA_NOVA.exec(alvo) : null;
   return m ? { alvo, resto: m[1] ?? '' } : null;
 }
 
@@ -569,7 +663,7 @@ export function analisarCaminhosDoComando(cmd, { cwd, projeto, env = process.env
     if (!pareceCaminho) continue;
     const alvo = normalizarCaminho(t, cwd);
     if (!alvo) { if (absoluto || sobe) marcar(`caminho inválido ou fora do padrão (${bruto.slice(0, 60)})`); continue; }
-    if (SEGREDO.test(alvo)) return { negado: 'o comando cita caminho de segredo ou credencial', fora };
+    if (SEGREDO.test(semPrefixoDaScratchNova(alvo))) return { negado: 'o comando cita caminho de segredo ou credencial', fora };
     if (PASTAS_DO_SISTEMA.some((p) => dentro(alvo, p))) return { negado: 'o comando cita pasta do sistema', fora };
     const yui = pastasDaYui(env, raiz);
     if (yui.some((p) => dentro(alvo, p) || (mexe && (absoluto || sobe) && dentro(p, alvo)))) return { negado: 'o comando cita a pasta da Yui (o app nunca mexe na Yui)', fora };
@@ -1052,7 +1146,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
     // O PROJETO é o cwd da sessão (o guarda manda em todo pedido). cwd inválido, segredo, sistema ou DENTRO da pasta da Yui = deny. Amplo/sensível = sem autonomia (ask).
     const cwdN = normalizarCaminho(cwd);
     if (!cwdN) return { decisao: 'deny', motivo: 'cwd: caminho ausente ou inválido' };
-    if (SEGREDO.test(cwdN)) return { decisao: 'deny', motivo: 'cwd: caminho de segredo ou credencial' };
+    if (SEGREDO.test(semPrefixoDaScratchNova(cwdN))) return { decisao: 'deny', motivo: 'cwd: caminho de segredo ou credencial' };
     if (PASTAS_DO_SISTEMA.some((p) => dentro(cwdN, p))) return { decisao: 'deny', motivo: 'cwd: pasta do sistema' };
     if (pastasDaYui(env, raiz).some((p) => dentro(cwdN, p))) return { decisao: 'deny', motivo: 'cwd: pasta da Yui (o app nunca mexe na Yui)' };
     const projeto = projetoDaSessao(cwd, { env, raiz });
@@ -1080,7 +1174,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       const v = parametros[k].replace(/\\/g, '/');
       const colV = ehLeitura && /^[a-z]:\//i.test(v) ? colagemDoApp(v) : null; // padrão absoluto dentro da colagem do chat: só o trecho abaixo de pasted conta para segredo
       if (colV) { if (SEGREDO.test(colV.resto)) return { decisao: 'deny', motivo: 'busca por segredo ou credencial' }; continue; }
-      if (SEGREDO.test(v)) return { decisao: 'deny', motivo: 'busca por segredo ou credencial' };
+      if (SEGREDO.test(semPrefixoDaScratchNova(parametros[k], { expande: true }))) return { decisao: 'deny', motivo: 'busca por segredo ou credencial' };
       if ((k !== 'pattern' || ehGlob) && (v.startsWith('/') || v.includes(':') || v.split('/').includes('..'))) {
         const alvo = normalizarCaminho(v, cwd);
         if (alvo) {
