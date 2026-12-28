@@ -282,7 +282,7 @@ await test('o despachante do Discord (llmHandler) usa a MESMA função do chat d
   assert.ok(!/NSFW_POSITIVE_KEYWORDS/.test(fonte), 'a lista duplicada do llmHandler tem de ter sumido');
   assert.ok(/import \{[^}]*\bpedidoDeImagemImproprio\b[^}]*\} from '\.\/imageIntent\.js'/.test(fonte), 'importa a função de imageIntent.js');
   const bloco = fonte.slice(fonte.indexOf("toolData.tool === 'generate_image'"));
-  assert.ok(/const hasNsfwRequest = pedidoDeImagemImproprio\(imagePrompt\);/.test(bloco.slice(0, 1500)), 'o bloco generate_image chama a função');
+  assert.ok(/const hasNsfwRequest = pedidoDeImagemImproprio\(imagePrompt\)(?:;| \|\| \(pedidoOriginal !== '' && pedidoDeImagemImproprio\(pedidoOriginal\)\);)/.test(bloco.slice(0, 1500)), 'o bloco generate_image chama a função (no pedido final e, com as artes, também no texto original da pessoa)');
   assert.equal(intent.pedidoDeImagemImproprio('um GORE sangrento'), true);
   assert.equal(intent.pedidoDeImagemImproprio('um gato fofo'), false);
 });

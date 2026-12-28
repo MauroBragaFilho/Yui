@@ -59,6 +59,8 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_TAREFAS_COTA_IA_DIA', 'YUI_TAREFAS_CPU_MAX', 'YUI_TAREFAS_ENTREGA', 'YUI_TAREFAS_RAM_MIN_MB', 'YUI_TAREFAS_SIMULTANEAS',
     // entrega F (27/11/2026, item 11): YUI_APP_IMAGEM é lida a cada pedido só pela API (a pré-rota e a ferramenta de imagem do chat); conferida em tests/test-imagem-app.js
     'YUI_APP_IMAGEM',
+    // artes melhores (27/12/2026): YUI_ARTES é lida a cada pedido de imagem só pelo bot (artesLigadas em src/handlers/artes.js); conferida em tests/test-artes.js
+    'YUI_ARTES',
     // entrega F parte 2 (27/11/2026, item 14): YUI_GOOGLE_REAUTORIZAR_PAINEL é lida a cada pedido só pela API (as rotas de reautorizar o Google); conferida em tests/test-painel-google.js
     'YUI_GOOGLE_REAUTORIZAR_PAINEL',
     // Fase H (28/11/2026): YUI_SYNC_OFFLINE é lida a cada pedido só pela API (POST /v1/sync/acoes); conferida em tests/test-sync-offline.js
