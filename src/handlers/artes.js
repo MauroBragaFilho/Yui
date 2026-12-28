@@ -505,14 +505,24 @@ export function limparPedidoDaArte(raw) {
  * @param {{ pedido?: { vague?: boolean, subject?: string }, ajuste?: { tipo: string, pedido?: string }|null, anterior?: object|null, fala?: string }} p
  *   pedido: o resultado do detectImageRequest; ajuste/anterior: o seguimento e a arte lembrada; fala: a frase inteira da pessoa (para o formato).
  * @param {{ melhorar?: (instrucao: string) => Promise<string>, rnd?: () => number }} deps `melhorar` fala com a IA; falhou ou demorou = ''.
- * @returns {Promise<{ modo: 'nova'|'vaga'|'refazer'|'ajustar', prompt: string, original: string, width: number, height: number }>}
+ * @returns {Promise<{ modo: 'nova'|'vaga'|'refazer'|'ajustar', prompt: string, original: string, width: number, height: number, reescrita: 'ia'|'vazia'|'descartada'|'nao_pedida' }>}
  *   prompt: o que vai ao gerador; original: o pedido nas palavras da pessoa (para o filtro de conteúdo e para o próximo ajuste).
  */
 export async function planejarArte({ pedido = null, ajuste: seguimento = null, anterior = null, fala = '' } = {}, { melhorar = async () => '', rnd = Math.random } = {}) {
-    const pedir = async (instrucao) => { try { return limparPedidoDaArte(await melhorar(instrucao)); } catch { return ''; } };
+    // `reescrita` vai para o registro (sem texto nenhum): 'ia' = o gerador recebeu o que a IA escreveu; 'vazia' = a IA falhou, demorou ou não
+    // respondeu; 'descartada' = respondeu, mas a limpeza não aproveitou (recusa, chamada de ferramenta, resposta curta demais);
+    // 'nao_pedida' = "refaz" e pedido vago. Nos casos 'vazia' e 'descartada' o gerador recebe o texto da própria pessoa.
+    let reescrita = 'nao_pedida';
+    const pedir = async (instrucao) => {
+        let bruto = '';
+        try { bruto = await melhorar(instrucao); } catch { bruto = ''; }
+        const limpo = limparPedidoDaArte(bruto);
+        reescrita = limpo ? 'ia' : String(bruto ?? '').trim() ? 'descartada' : 'vazia';
+        return limpo;
+    };
     if (seguimento && anterior) {
         if (seguimento.tipo === 'refazer') {
-            return { modo: 'refazer', prompt: anterior.prompt, original: anterior.assunto, width: anterior.width, height: anterior.height };
+            return { modo: 'refazer', prompt: anterior.prompt, original: anterior.assunto, width: anterior.width, height: anterior.height, reescrita };
         }
         const mudanca = String(seguimento.pedido ?? '').slice(0, AJUSTE_MAX_CHARS);
         const dito = formatoDoAjuste(mudanca);
@@ -521,19 +531,26 @@ export async function planejarArte({ pedido = null, ajuste: seguimento = null, a
         const sufixo = ` (${mudanca})`;
         const original = `${String(anterior.assunto ?? '').slice(0, Math.max(0, ASSUNTO_MAX - sufixo.length))}${sufixo}`;
         const escrito = await pedir(instrucaoDoAjuste({ assunto: anterior.assunto, pedido: mudanca, formato, prompt: anterior.prompt }));
-        return { modo: 'ajustar', prompt: escrito || `${String(anterior.prompt ?? '').slice(0, PROMPT_MAX - mudanca.length - 2)}. ${mudanca}`, original, width: formato.width, height: formato.height };
+        return { modo: 'ajustar', prompt: escrito || `${String(anterior.prompt ?? '').slice(0, PROMPT_MAX - mudanca.length - 2)}. ${mudanca}`, original, width: formato.width, height: formato.height, reescrita };
     }
     const vago = !pedido || pedido.vague || !pedido.subject;
     const formato = formatoDaArte(fala, vago ? '' : pedido.subject);
     if (vago) {
         const criativo = pickCreativePrompt(rnd);
-        return { modo: 'vaga', prompt: criativo, original: criativo, width: formato.width, height: formato.height };
+        return { modo: 'vaga', prompt: criativo, original: criativo, width: formato.width, height: formato.height, reescrita };
     }
     const assunto = String(pedido.subject).slice(0, ASSUNTO_MAX);
     const escrito = await pedir(instrucaoDaArte({ assunto, formato }));
     // IA fora do ar: o texto da própria pessoa, com o tipo da arte na frente ("logo: minha padaria"), que o assunto recortado não tem.
     const reserva = formato.tipo ? `${formato.tipo}: ${assunto}`.slice(0, PROMPT_MAX) : assunto;
-    return { modo: 'nova', prompt: escrito || reserva, original: assunto, width: formato.width, height: formato.height };
+    return { modo: 'nova', prompt: escrito || reserva, original: assunto, width: formato.width, height: formato.height, reescrita };
+}
+
+/** A linha que o cartão ganha quando a arte saiu de um gerador reserva porque a cota do principal acabou ('' quando não é o caso). */
+export function avisoDaReserva(imageData) {
+    return imageData?.semCotaNoPrincipal === true
+        ? '\n⏳ **Cota:** a cota de hoje do gerador principal acabou. Esta arte saiu de um gerador reserva, mais simples, que costuma errar texto escrito.'
+        : '';
 }
 
 function descricaoPeloTamanho(width, height) {

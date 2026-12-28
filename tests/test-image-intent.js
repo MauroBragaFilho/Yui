@@ -64,6 +64,13 @@ test('a saída do modelo ao melhorar o prompt é saneada (recusa, JSON e vazio c
     assert.equal(sanitizeEnhancedPrompt('{"tool":"search_web"}'), '');
     assert.equal(sanitizeEnhancedPrompt(''), '');
     assert.equal(sanitizeEnhancedPrompt('x'.repeat(1000)).length, 320);
+    // Cerca de código em volta da resposta: vale o conteúdo, nunca o nome da linguagem.
+    assert.equal(sanitizeEnhancedPrompt('```text\na red fox in a forest\n```'), 'a red fox in a forest');
+    assert.equal(sanitizeEnhancedPrompt('```\n```'), '');
+    assert.equal(sanitizeEnhancedPrompt('Here it is:\n```\na red fox in a forest\n```'), 'a red fox in a forest');
+    // A recusa vale em qualquer lugar, mesmo citando o pedido entre aspas (uma recusa nunca vira o pedido).
+    assert.equal(sanitizeEnhancedPrompt('"a red fox" is something I cannot create'), '');
+    assert.equal(sanitizeEnhancedPrompt('Prompt: "I can\'t draw that"'), '');
 });
 
 test('limite por hora: o 7º pedido é negado, o dono não tem limite, a janela expira', () => {

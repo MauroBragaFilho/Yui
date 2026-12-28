@@ -106,8 +106,8 @@ Gera imagens usando diversos modelos de difusão.
 - **Prompt:** Descrição detalhada do que você quer.
 - **Negative Prompt:** O que você NÃO quer na imagem.
 - **Width/Height:** Dimensões da imagem (512px a 1280px; padrão 1024).
-- **Provider:** Escolha o gerador: `Auto` (padrão), `Gradio`, `HuggingFace`, `Stable Horde`, `Together AI` ou `Pollinations AI`.
-- **Advanced:** O modo `Auto` tenta os provedores em sequência até um funcionar: com `YUI_ARTES=true` e sem `negative_prompt`, primeiro o Z-Image-Turbo e o FLUX.2 klein (não aparecem na lista de escolha); depois Gradio, HuggingFace, Stable Horde, Together AI e Pollinations.
+- **Provider:** Escolha o gerador: `Auto` (padrão), `Gradio`, `Stable Horde`, `Together AI` ou `Pollinations AI`.
+- **Advanced:** O modo `Auto` tenta os provedores em sequência até um funcionar: com `YUI_ARTES=true` e sem `negative_prompt`, primeiro o Z-Image-Turbo e o FLUX.2 klein (não aparecem na lista de escolha); depois Gradio, Together AI, Pollinations e, por último, Stable Horde (o mais demorado). Quando a cota dos dois primeiros acaba e outro gerador entrega, o cartão avisa.
 - **Pela conversa:** "yui, gera uma imagem de um gato" também gera a imagem, sem comando (Porta I; pedido vago ganha um assunto criativo). Vale o limite de `YUI_IMAGE_PER_HOUR` (6 por pessoa por hora; o dono não tem limite), o mesmo para a conversa, o `/yui-imagem` e o Chat do app. Veja [Conversa e comandos](CONVERSA_E_COMANDOS.md).
 
 ---
@@ -312,7 +312,7 @@ Alguns comandos também funcionam como mensagem de texto começando pelo prefixo
 ## 💡 Dicas de Especialista
 
 - 💡 **Privacidade em Primeiro Lugar:** Use o parâmetro `visibilidade: Privado` no comando `/yui` para tratar de assuntos sensíveis ou evitar poluir o chat com textos longos da IA.
-- 💡 **Qualidade de Imagem:** Ao usar `/yui-imagem`, capriche no `negative_prompt` com termos como `blurry, deformed, low quality` para forçar a IA a gerar resultados mais nítidos.
+- 💡 **Qualidade de Imagem:** Ao usar `/yui-imagem`, capriche no `negative_prompt` com termos como `blurry, deformed, low quality` para forçar a IA a gerar resultados mais nítidos. Com `YUI_ARTES=true` vale o contrário no modo `Auto`: deixe o `negative_prompt` vazio, porque os dois geradores melhores (Z-Image-Turbo e FLUX.2 klein) não aceitam negativo e ficam de fora quando ele é preenchido.
 - 💡 **Multiversidade de IAs:** Se um provedor de imagem estiver lento, experimente trocar o `provider` manualmente. O `Pollinations` é geralmente o mais estável, enquanto o `Together` oferece modelos FLUX de alta fidelidade.
 - 💡 **Histórico de Contexto:** A Yui "lembra" das últimas mensagens do canal. Use isso a seu favor ao pedir resumos ou continuar uma conversa sem precisar repetir tudo.
 
