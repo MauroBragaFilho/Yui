@@ -417,7 +417,7 @@ function textoDaPersistencia(page, d) {
     if (page.persistence === 'env') return `📄 Só no .env (\`${page.envVar}\`): fica fora do painel de propósito, porque o endereço decide para onde vão a chave e a conversa. Para mudar, edite o .env e reinicie a Yui.`;
     const onde = d?.origem === 'painel' ? 'Salvo no cofre: sobrevive ao reinício.' : d?.origem === 'env' ? `Ainda não ajustado no painel: vale o .env (\`${page.chave}\`).` : 'Ainda não ajustado no painel: vale o padrão.';
     const quando = d?.reinicio ? 'Mudança vale depois de reiniciar a Yui.' : 'Mudança vale na hora.';
-    return `🔐 Cofre do painel (o mesmo do painel web, em Configuração). ${onde} ${quando}`;
+    return `🔐 Cofre do painel (o mesmo do painel web, nas configurações da Yui). ${onde} ${quando}`;
 }
 
 // Só as páginas que ainda mudam a memória do bot têm o aviso do .env: nas do cofre o valor salvo vence o .env (e o .env nunca é reescrito).
@@ -475,7 +475,7 @@ function buildHomePage() {
     const embed = new EmbedBuilder()
         .setColor(0x7C3AED)
         .setTitle('⚙️ Central de Configuração — Yui')
-        .setDescription('Painel administrativo das configurações do bot.\nUse as **setas** para navegar ou **Ir Para** para pular direto a uma config.\n\n🔐 Quase tudo aqui grava no **cofre do painel**: o mesmo da aba "Configuração" do painel web. Os dois mostram o mesmo valor e nada se perde no reinício.\n\n**Categorias disponíveis:**')
+        .setDescription('Painel administrativo das configurações do bot.\nUse as **setas** para navegar ou **Ir Para** para pular direto a uma config.\n\n🔐 Quase tudo aqui grava no **cofre do painel**: o mesmo das configurações da Yui no painel web. Os dois mostram o mesmo valor e nada se perde no reinício.\n\n**Categorias disponíveis:**')
         .setFooter({ text: `Página 0/${CONFIG_PAGES.length} • Home • Yui Config • by oBraga` })
         .setTimestamp();
 
@@ -765,7 +765,7 @@ function buildConfirmPayload(idx, { valor, tirar, versao }) {
     const embed = new EmbedBuilder()
         .setColor(0xF59E0B)
         .setTitle(clampText(`⚠️ Confirmar: ${page.label}`, 250))
-        .setDescription(clampText(`${c?.descricao ?? page.description}\n\n${novo}`, 4000))
+        .setDescription(clampText([c?.descricao ?? page.description, c?.detalhe, novo].filter(Boolean).join('\n\n'), 4000))
         .setFooter({ text: `Página ${idx + 1}/${CONFIG_PAGES.length} • ${page.key} • Yui Config • by oBraga` });
     const confirmar = new ButtonBuilder()
         .setCustomId(`${tirar ? `cfgpanel_confirmreset_${idx}` : `cfgpanel_confirm_${idx}_${valor}`}${sufixoDaVersao({ versao })}`)
@@ -1016,7 +1016,7 @@ async function handleConfigIaCommand(interaction) {
         const embed = new EmbedBuilder()
             .setColor(0x7C3AED)
             .setTitle('⚙️ Configurações • Parâmetros de IA')
-            .setDescription('Valores atuais, relidos do cofre do painel (o mesmo do painel web, em Configuração, grupo Inteligência). Para mudar: `/yui-config_ia provider setting value`.');
+            .setDescription('Valores atuais, relidos do cofre do painel (o mesmo do painel web, nas configurações da Yui, grupo Inteligência). Para mudar: `/yui-config_ia provider setting value`.');
         for (const [prov, campos] of Object.entries(VARIAVEIS_DA_CADEIA)) {
             const linhas = Object.entries(campos).map(([campo, variavel]) => `${NOMES_DOS_CAMPOS[campo] ?? campo}: \`${valorDaCadeia(variavel)}\``);
             embed.addFields({ name: NOMES_DOS_PROVEDORES[prov] ?? prov, value: clampText(linhas.join('\n'), 1000), inline: true });

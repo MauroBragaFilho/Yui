@@ -18,6 +18,7 @@ delete process.env.YUI_POLICY_MODE;
 const { criarResumoDaYui, montarResumo, FONTES_DO_RESUMO } = await import('../src/core/api/resumoDaYui.js');
 const { createApiServer, parseTokens } = await import('../src/core/api/server.js');
 const { actionForRoute } = await import('../src/core/security/routeGuard.js');
+const { createAdmin, ehRotina } = await import('../src/core/api/admin.js');
 const { MATRIX } = await import('../src/core/security/permissionMatrix.js');
 
 let passed = 0;
@@ -168,6 +169,36 @@ await test('o servidor registra a negada do membro na auditoria (sem conteúdo)'
   const negada = linhas.find((l) => l.event === 'admin.negado' && l.acao === 'painel.resumo');
   assert.ok(negada, 'admin.negado com a ação painel.resumo');
   assert.equal(negada.status, 403);
+});
+
+await test('atividade recente: só a rotina sai; negação, erro, divergência e mudança aparecem', () => {
+  const politica = (o = {}) => ({ event: 'policy.evaluate', decision: 'AUTO', legacy: 'AUTO', diverges: null, ...o });
+  assert.equal(ehRotina(politica()), true);
+  assert.equal(ehRotina(politica({ effective: 'AUTO', legacy: null })), true);
+  for (const e of [politica({ decision: 'ASK' }), politica({ decision: 'CRITICAL' }), politica({ decision: 'DENY' }), politica({ diverges: 'motor mais restritivo' }), politica({ diverges: 'motor mais permissivo' }), politica({ effective: 'DENY' }), politica({ error: 'x' })]) assert.equal(ehRotina(e), false, JSON.stringify(e));
+  const painel = (o = {}) => ({ event: 'desktop.painel', metodo: 'GET', status: 200, ...o });
+  assert.equal(ehRotina(painel()), true);
+  for (const e of [painel({ status: 403 }), painel({ status: 404 }), painel({ status: 500 }), painel({ metodo: 'POST' }), painel({ metodo: 'PUT' }), painel({ metodo: 'DELETE' })]) assert.equal(ehRotina(e), false, JSON.stringify(e));
+  for (const event of ['desktop.resumo', 'desktop.aprovacoes', 'memory.admin.list']) {
+    assert.equal(ehRotina({ event }), true, event);
+    for (const extra of [{ metodo: 'POST' }, { metodo: 'DELETE' }, { status: 500 }, { error: 'falhou' }]) assert.equal(ehRotina({ event, ...extra }), false, `${event} ${JSON.stringify(extra)}`);
+  }
+  for (const event of ['admin.negado', 'auth.login.fail', 'agent.tool.denied', 'memory.admin.forget', 'api.agent', 'admin.config.set', '']) assert.equal(ehRotina({ event }), false, event);
+  assert.equal(ehRotina(null), false);
+});
+
+await test('atividade recente na Central: olha além das 8 últimas linhas, tira a rotina e manda no máximo 8 úteis', async () => {
+  const auditFile = path.join(tmp, 'atividade.jsonl');
+  const admin = createAdmin({ auditFile, deps: { getBans: () => ({}), hostStats: () => ({}), interactions: () => ({ series: [], total: 0 }) } });
+  const atividade = async (linhas) => {
+    fs.writeFileSync(auditFile, linhas.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    return (await admin.overview({ role: 'OWNER', userId: '111', platform: 'api' })).activity;
+  };
+  const util = (i) => ({ ts: `2026-11-29T10:00:${String(i).padStart(2, '0')}Z`, event: 'admin.config.set', role: 'OWNER', platform: 'api', chave: 'NAO-VAZAR' });
+  const rotina = Array.from({ length: 20 }, () => ({ ts: '2026-11-29T11:00:00Z', event: 'desktop.painel', metodo: 'GET', status: 200 }));
+  assert.deepEqual(await atividade([util(0), ...rotina]), [{ ts: util(0).ts, event: 'admin.config.set', role: 'OWNER', platform: 'api' }]);
+  const muitas = await atividade([...Array.from({ length: 12 }, (_, i) => util(i)), ...rotina]);
+  assert.deepEqual(muitas.map((e) => e.ts).sort(), Array.from({ length: 8 }, (_, i) => util(i + 4).ts));
 });
 
 await test('o resumo foi registrado nas suítes (package.json, run-ci e README_TESTES)', () => {

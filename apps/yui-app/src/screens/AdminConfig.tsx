@@ -84,7 +84,7 @@ function ConfigCard({ item, editable, client, reload, mostrarChave = false }: { 
   const campoTexto = campo.digitado;
   const padrao = textoDoPadrao(item, (v) => mostra(item, v));
   const voltar = editable && item.origem === 'painel' ? (
-    <Button label="Restaurar o padrão" variant="ghost" compact onPress={() => confirmAction('Restaurar o padrão?', `"${item.rotulo}" volta ao valor do .env (ou ao padrão); o valor salvo no painel será apagado.`, removeNow, 'Restaurar')} loading={ocupado === 'desfazer'} disabled={busy} style={styles.smallBtn} testID={`config-remove-${item.chave}`} />
+    <Button label="Restaurar o padrão" variant="ghost" compact onPress={() => confirmAction('Restaurar o padrão?', `"${item.rotulo}" volta ao valor do .env (ou ao padrão); o valor salvo no painel será apagado.${item.confirmar ? `\n\n${[item.descricao, item.detalhe].filter(Boolean).join('\n\n')}` : ''}`, removeNow, 'Restaurar')} loading={ocupado === 'desfazer'} disabled={busy} style={styles.smallBtn} testID={`config-remove-${item.chave}`} />
   ) : null;
 
   return (
@@ -100,6 +100,7 @@ function ConfigCard({ item, editable, client, reload, mostrarChave = false }: { 
       </View>
       {mostrarChave ? <Text selectable testID={`config-chave-${item.chave}`} style={styles.chave}>{item.chave}</Text> : null}
       <Text style={styles.hint}>{item.reinicio ? semReinicio(item.descricao) : item.descricao}</Text>
+      {item.detalhe ? <Text testID={`config-detalhe-${item.chave}`} style={styles.detalhe}>{item.detalhe}</Text> : null}
       {escolhaVisivel ? null : (
         <View style={styles.valueBox}>
           <Icon name={item.secreto ? 'lock' : 'tune'} size={18} color={colors.muted} />
@@ -280,6 +281,7 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: '600', flexShrink: 1 },
   value: { color: colors.text, fontSize: 14, flexShrink: 1 },
   hint: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+  detalhe: { color: colors.muted, fontSize: 12, lineHeight: 17 },
   error: { color: colors.danger, fontSize: 13 },
   ok: { color: colors.success, fontSize: 13 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },

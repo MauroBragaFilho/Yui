@@ -575,6 +575,10 @@ try {
     const pedir = interacao(`cfgpanel_toggle_${idx}_true~v1`);
     await painel.handleConfigButton(pedir);
     assert.ok(idsDe(ultimo(pedir)[1]).includes(`cfgpanel_confirm_${idx}_true~v1`), idsDe(ultimo(pedir)[1]).join(' '));
+    // a confirmação mostra a descrição E o detalhe (é nele que está parte do aviso)
+    const aviso = embedDe(ultimo(pedir)[1]).description;
+    assert.ok(aviso.includes(item(chave).descricao), aviso);
+    assert.match(aviso, /só cresce/);
     cfg.definir(chave, 'false'); // versão 2
     const confirmar = interacao(`cfgpanel_confirm_${idx}_true~v1`);
     await painel.handleConfigButton(confirmar);
@@ -604,6 +608,7 @@ try {
     const tela = fs.readFileSync(path.join(repoRoot, 'apps/yui-app/src/screens/AdminConfig.tsx'), 'utf8');
     assert.ok(tela.includes('client.admin.configSet(item.chave, valor, confirm, item.versao)'));
     assert.ok(tela.includes('client.admin.configRemove(item.chave, Boolean(item.confirmar), item.versao)'));
+    assert.ok(tela.includes("item.confirmar ? `\\n\\n${[item.descricao, item.detalhe].filter(Boolean).join('\\n\\n')}`"), 'o "Restaurar o padrão" de um ajuste protegido mostra a descrição e o detalhe');
     assert.equal((tela.match(/e\.status === 409\) await reload\(\)/g) ?? []).length, 2);
     const cliente = fs.readFileSync(path.join(repoRoot, 'apps/yui-app/src/api/client.ts'), 'utf8');
     assert.ok(cliente.includes("...(typeof versao === 'number' ? { versao } : {})"));

@@ -496,7 +496,7 @@ try {
     assert.deepEqual(item.opcoes, ['off', 'observar', 'ativo']);
     assert.equal(item.padrao, 'off');
     assert.equal(item.reinicio, false, 'vale na hora');
-    assert.match(item.descricao, /usa a IA para entender e responder as consultas de leitura/);
+    assert.match(item.detalhe, /usa a IA para entender e responder as consultas de leitura/);
     assert.match(fs.readFileSync(path.join(repoRoot, '.env_example'), 'utf8'), /YUI_INTERPRETADOR=off/);
     assert.match(fs.readFileSync(path.join(repoRoot, 'docs', 'content_pt', 'ENVIRONMENT.md'), 'utf8'), /`ativo` \(Fase C\)/);
   });

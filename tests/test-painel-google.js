@@ -148,7 +148,7 @@ try {
     const c = cfg.CATALOGO.find((x) => x.chave === 'YUI_GOOGLE_REAUTORIZAR_PAINEL');
     assert.ok(c, 'a chave existe no catálogo');
     assert.deepEqual([c.grupo, c.tipo, c.padrao, c.reinicio, c.confirmar, Boolean(c.soNaSubida), Boolean(c.secreto)], ['Geral', 'bool', 'false', false, ['true'], false, false]);
-    assert.match(c.descricao, /Gmail continua só pelo script/);
+    assert.match(c.detalhe, /Gmail continua só pelo script/);
     assert.equal(cfg.exigeConfirmacao('YUI_GOOGLE_REAUTORIZAR_PAINEL', 'true'), true);
     assert.equal(cfg.exigeConfirmacao('YUI_GOOGLE_REAUTORIZAR_PAINEL', 'false'), false);
     assert.deepEqual(['true', ' TRUE ', 'false', '1', 'sim', '', undefined].map((v) => reautorizacaoPeloPainelLigada({ YUI_GOOGLE_REAUTORIZAR_PAINEL: v })), [true, true, false, false, false, false, false]);
