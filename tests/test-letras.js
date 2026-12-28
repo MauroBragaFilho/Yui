@@ -1124,7 +1124,7 @@ await test('a chave do Genius no catálogo do painel (Desktop > Administração 
   const c = CATALOGO.find((i) => i.chave === 'GENIUS_ACCESS_TOKEN');
   assert.ok(c);
   assert.deepEqual([c.tipo, c.secreto, c.grupo, c.reinicio], ['segredo', true, 'Chaves', false]);
-  assert.match(c.descricao, /genius\.com\/api-clients/);
+  assert.match(c.detalhe, /genius\.com\/api-clients/);
   assert.equal(validarValor(c, TOKEN_TESTE), TOKEN_TESTE);
   const fonte = (f) => fs.readFileSync(path.resolve(import.meta.dirname, '..', f), 'utf8');
   const genius = fonte('src/core/letras/genius.js');

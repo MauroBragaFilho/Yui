@@ -336,7 +336,7 @@ await test('sem o Yui Desktop ligado a rede também desliga; fechar() para o vig
 await test('o catálogo do painel: a chave vale na hora (sem reiniciar)', async () => {
   const { CATALOGO } = await import('../src/core/painelConfig.js');
   const c = CATALOGO.find((x) => x.chave === 'YUI_REDE_DE_CASA');
-  assert.equal(c.reinicio, false); assert.match(c.descricao, /15 segundos/);
+  assert.equal(c.reinicio, false); assert.match(c.detalhe, /15 segundos/);
 });
 
 console.log(`\n${passed} testes OK.`);

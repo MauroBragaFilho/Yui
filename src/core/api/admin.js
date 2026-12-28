@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import * as memory from '../memory/store.js';
 import { listTools } from '../agent/tools.js';
-import { checkToolAccess, isOwnerId, isReadOnlyMode, ROLES } from '../permissions.js';
+import { checkToolAccess, isOwnerId, isReadOnlyMode, POLICY_STATES, ROLES } from '../permissions.js';
 import { isMemoryEnabled } from '../discordAdapter.js';
 import { audit, auditFilePath } from '../audit.js';
 import { conferirAreas } from '../orquestracao/areasLivres.js';
@@ -91,9 +91,9 @@ export const LIMITE_DAS_ENTRADAS = Object.freeze({ max: 10, janelaMs: 60_000 });
 export const LIMITE_DA_REPUBLICACAO = Object.freeze({ janelaMs: 10 * 60_000 });
 export const TIPOS_DA_REPUBLICACAO = Object.freeze(['diario', 'semanal', 'noticia']);
 const NOME_DO_TIPO = Object.freeze({ diario: 'diário', semanal: 'semanal', noticia: 'de notícias' });
-const LIVE_DESLIGADA = 'A live do YouTube está desligada ("Yui na live" em Configuração).';
+const LIVE_DESLIGADA = 'A live do YouTube está desligada ("Yui na live" nas configurações da Yui).';
 // Entrega F, parte 2 (item 14): reautorizar o Google pelo painel (YUI_GOOGLE_REAUTORIZAR_PAINEL; desligada = 404).
-const GOOGLE_PAINEL_DESLIGADO = 'Reautorizar o Google pelo painel está desligado ("Reautorizar o Google pelo painel" em Configuração).';
+const GOOGLE_PAINEL_DESLIGADO = 'Reautorizar o Google pelo painel está desligado ("Reautorizar o Google pelo painel" nas configurações da Yui).';
 const GOOGLE_FORA_DO_PROCESSO = 'Reautorizar o Google só funciona no processo que serve o painel.';
 const LINK_DA_LIVE_INVALIDO = 'Esse link não parece de uma live do YouTube.';
 /** true = passou do limite (e o pedido não conta); false = conta e segue. */
@@ -236,6 +236,26 @@ function tailAudit(file, limit) {
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
+}
+
+/** Quantas linhas da auditoria a "atividade recente" olha para achar 8 úteis. */
+const JANELA_DA_ATIVIDADE = 300;
+/** Eventos que só nascem de uma leitura do app. */
+const LEITURAS_DE_ROTINA = new Set(['desktop.resumo', 'desktop.aprovacoes', 'memory.admin.list']);
+
+/**
+ * Linha de rotina, que fica fora da "atividade recente" (a auditoria completa continua igual). Na dúvida, NÃO é rotina: negação, erro,
+ * divergência e qualquer coisa que não seja leitura aparecem.
+ */
+export function ehRotina(e) {
+  if (!e || e.error) return false;
+  if (e.event === 'policy.evaluate') {
+    return e.decision === POLICY_STATES.AUTO && !e.diverges && (e.effective === undefined || e.effective === POLICY_STATES.AUTO);
+  }
+  const sucesso = (s) => Number(s) >= 200 && Number(s) < 300;
+  if (e.event === 'desktop.painel') return e.metodo === 'GET' && sucesso(e.status);
+  if (LEITURAS_DE_ROTINA.has(e.event)) return (e.metodo === undefined || e.metodo === 'GET') && (e.status === undefined || sucesso(e.status));
+  return false;
 }
 
 /** Conta, nas últimas 24 h da auditoria, os eventos que merecem atenção do dono (sem detalhes, só quantos). */
@@ -593,7 +613,7 @@ export function createAdmin({
         ownerName: String(process.env.YUI_OWNER_NAME || '').trim().slice(0, 40) || null,
         host: deps?.hostStats ? deps.hostStats() : readHostStats(),
         // Atividade recente: só quando, o quê e por qual canal (nunca o conteúdo de mensagens nem os detalhes do evento).
-        activity: tailAudit(auditFile || auditFilePath(), 8).map((e) => ({ ts: e.ts ?? null, event: String(e.event ?? ''), role: e.role ?? null, platform: e.platform ?? null })),
+        activity: tailAudit(auditFile || auditFilePath(), JANELA_DA_ATIVIDADE).filter((e) => !ehRotina(e)).slice(0, 8).map((e) => ({ ts: e.ts ?? null, event: String(e.event ?? ''), role: e.role ?? null, platform: e.platform ?? null })),
         retention: { ownerPermanent: true, othersPermanent: safeIsPermanent(), othersDays: safeRetentionDays() },
         // Respostas da IA por hora nas últimas 24 h (contador gravado em disco, vale desde `since`) e problemas vistos na auditoria no mesmo período.
         interactions: deps?.interactions ? deps.interactions() : interactionSeries(),
@@ -1082,7 +1102,7 @@ export function createAdmin({
 
     async decidirPlano(ctx, id, body = {}) {
       requireOwner(ctx);
-      if (!planosPeloPainel()) throw new AdminError(404, 'Aprovar planos pelo painel está desligado ("Aprovar e recusar planos pelo painel" em Configuração).');
+      if (!planosPeloPainel()) throw new AdminError(404, 'Aprovar planos pelo painel está desligado ("Aprovar e recusar planos pelo painel" nas configurações da Yui).');
       const planoId = String(id ?? '');
       if (!/^[0-9a-f]{6,32}$/.test(planoId)) throw new AdminError(400, 'Plano inválido.');
       const versao = Number(body?.versao);

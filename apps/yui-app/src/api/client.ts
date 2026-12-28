@@ -207,7 +207,7 @@ export interface AiOverview { editable: boolean; providers: AiProvider[]; custom
 export interface AiCustomInput { id: string; label: string; baseUrl: string; models: string; key?: string; first?: boolean; anonymous?: boolean }
 export interface AiTestResult { ok: boolean; ms: number; via?: string | null; error?: string }
 export interface ConfigItem {
-  chave: string; rotulo: string; grupo: string; descricao: string; tipo: 'segredo' | 'bool' | 'int' | 'decimal' | 'enum' | 'texto'; reinicio: boolean;
+  chave: string; rotulo: string; grupo: string; descricao: string; detalhe?: string; tipo: 'segredo' | 'bool' | 'int' | 'decimal' | 'enum' | 'texto'; reinicio: boolean;
   definido: boolean; origem: 'painel' | 'env' | 'padrao'; opcoes?: string[]; confirmar?: string[]; min?: number; max?: number; padrao?: string;
   secreto?: boolean; ultimos4?: string | null; valor?: string | null; alteradoEm?: string | null;
   /** Versão do ajuste no cofre (só cresce). A tela devolve a que viu ao gravar: se o Discord gravou no meio, o servidor responde 409. */

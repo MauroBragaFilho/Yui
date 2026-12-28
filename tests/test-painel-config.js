@@ -65,6 +65,33 @@ await test('os ajustes liberados em 26/11 estão no catálogo; o que ficou de fo
   for (const c of ['YUI_VOZ_UNIFICADA', 'YUI_VOZ_GOOGLE']) assert.match(item(c).descricao, /PRIVACIDADE/, c);
   assert.equal(item('YUI_HISTORICO_COMPARTILHADO').reinicio, false);
 });
+// O aviso que cada ajuste "protegido" precisa mostrar antes de confirmar (descricao + detalhe aparecem juntos nas telas de confirmação).
+const AVISOS_DOS_PROTEGIDOS = {
+  YUI_GOOGLE_REAUTORIZAR_PAINEL: /somente leitura/, YUI_GOOGLE_ESCRITA: /depois do seu "sim"/, YUI_GOOGLE_ALTERAR: /sempre com a sua confirmação/,
+  YUI_CELULAR_APPS: /posição do celular só vai junto no pedido de rota.*nunca é gravada/, YUI_CELULAR_FERRAMENTAS: /Só para o dono/, YUI_VOZ_UNIFICADA: /ATENÇÃO, PRIVACIDADE.*alto-falante/,
+  YUI_VOZ_GOOGLE: /ATENÇÃO, PRIVACIDADE/, YUI_SALVAR_HISTORICO: /ATENÇÃO, PRIVACIDADE.*só cresce/, REQUIRE_TOS: /ATENÇÃO.*nunca aceitaram/, YUI_AUTOMOD_AI_BAN: /ATENÇÃO.*sem passar por você/,
+  YUI_AUTOMOD_PADRAO: /ATENÇÃO.*sem moderação/, YUI_AUTOMOD_MODO_PADRAO: /ATENÇÃO: desligado/, YUI_CONTEXT_ENABLED: /guardadas no computador/, YUI_HISTORICO_COMPARTILHADO: /continua a conversa da sua DM/,
+  YUI_PONTE_DE_CONVERSA: /nunca servidor, voz ou live/, YUI_APP_COMANDOS: /como a sua DM/, YUI_PLANOS: /só começa quando você aprova/, YUI_PLANOS_AUTO: /ATENÇÃO.*sem o botão Aprovar/,
+  YUI_PLANOS_PAINEL: /aprovar e recusar/, YUI_YOUTUBE_LIVE: /ATENÇÃO.*em público/, YUI_LIVE_AMIGOS: /ATENÇÃO.*autorizar amigos/, YUI_LIVE_AMIGOS_LIVE: /nenhuma das opções faz nada ainda/,
+  YUI_LIVE_ENTRADA_AUTO: /ATENÇÃO.*fala em público/, YUI_LIVE_DONO_AUTO: /escreve em público/, YUI_CONTINUIDADE: /sempre perguntando antes/, YUI_HISTORICO_DIAS: /sem prazo/,
+  YUI_MEMORY_ENABLED: /ATENÇÃO: desligado/, YUI_ALERTS: /parar de avisar você/, YUI_ARTES: /token do Hugging Face.*só vai para esses dois/,
+};
+await test('todo o catálogo: frase curta (até 130), sem "Fase X", "Etapa N" nem travessão; o protegido mantém o aviso', () => {
+  for (const c of cfg.CATALOGO) {
+    const tudo = `${c.rotulo} ${c.descricao} ${c.detalhe ?? ''}`;
+    assert.ok(c.descricao.length <= 130, `${c.chave}: descricao com ${c.descricao.length} caracteres`);
+    assert.ok(!/\bfase\s+[a-z0-9]{1,2}\b|\betapa\s+\d|etapa futura/i.test(tudo), `${c.chave}: nome interno de fase ou etapa`);
+    assert.ok(!/[\u2013\u2014]/.test(tudo), `${c.chave}: travessão`);
+  }
+  const protegidos = cfg.CATALOGO.filter((c) => c.confirmar).map((c) => c.chave);
+  assert.deepEqual([...protegidos].sort(), Object.keys(AVISOS_DOS_PROTEGIDOS).sort(), 'todo ajuste protegido tem o aviso conferido aqui');
+  for (const [chave, aviso] of Object.entries(AVISOS_DOS_PROTEGIDOS)) assert.match(`${item(chave).descricao} ${item(chave).detalhe ?? ''}`, aviso, chave);
+});
+await test('a descrição para a tela repassa o detalhe (só em quem tem)', () => {
+  const itens = cfg.descrever().itens;
+  assert.equal(itens.find((i) => i.chave === 'YUI_ARTES').detalhe, item('YUI_ARTES').detalhe);
+  assert.ok(!('detalhe' in itens.find((i) => i.chave === 'YUI_CLIMA_CIDADE_PADRAO')));
+});
 await test('o padrão de cada item passa na própria validação; os tetos de mídia não aceitam 0 (sem limite); alvo e nomes de voz com formato', () => {
   for (const c of cfg.CATALOGO) if (c.padrao) assert.equal(cfg.validarValor(c, c.padrao), c.padrao, c.chave);
   for (const c of ['YUI_DL_MAX_MINUTES', 'YUI_DL_MAX_FILESIZE_MB', 'YUI_DL_MAX_CONCURRENT', 'YUI_IMAGE_PER_HOUR']) assert.throws(() => cfg.validarValor(item(c), 0), cfg.PainelConfigError, c);
