@@ -1686,6 +1686,28 @@ await test('pasta nova do app: a scratch da sessão tem a MESMA decisão da scra
   }
 });
 
+await test('pasta nova do app: a cópia do projeto de uma conversa isolada (worktrees/<projeto>/<conversa>) tem a MESMA decisão da antiga; o resto de worktrees e o que sobe dela seguem negados', () => {
+  for (const [modo, extra] of MODOS) {
+    for (const copia of ['worktrees/meu-projeto-1a2b3c4d/0b5c2f6e1a2b', 'worktrees/repo-00ff00ff/0b5c2f6e1a2b-aa11bb22cc33']) {
+      for (const [ferramenta, params, cwd] of PARIDADE) {
+        const pedir = (D) => { const S = `${D}/${copia}`; return autorizarCom(extra, chamada(ferramenta, params(S, D), { cwd: cwd(S, D) })); };
+        const antes = pedir(DADOS_ANTIGOS); const nova = pedir(DADOS_DO_APP);
+        assert.equal(nova.decisao, antes.decisao, `${modo} ${ferramenta} ${JSON.stringify(params('<S>', '<D>'))}: antiga ${antes.decisao} (${antes.motivo}), nova ${nova.decisao} (${nova.motivo})`);
+      }
+      const S = `${DADOS_DO_APP}/${copia}`;
+      const editar = autorizarCom(extra, chamada('Edit', { file_path: `${S}/src/a.js`, old_string: 'a', new_string: 'b' }, { cwd: S }));
+      assert.equal(editar.decisao, 'allow', `${modo}: ${editar.motivo}`);
+      assert.equal(autorizarCom(extra, chamada('Bash', { command: 'npm test' }, { cwd: S })).decisao, 'allow', modo);
+      for (const command of [`cat ${S}/../../../yui.sqlite`, 'cat ../../../yui.sqlite', `cat ${S}/.$z./.$z./.$z./yui.sqlite`, `type ${S}/.env`]) assert.equal(autorizarCom(extra, chamada('Bash', { command }, { cwd: S })).decisao, 'deny', `${modo} ${command}`);
+    }
+    for (const fora of ['worktrees', 'worktrees/meu-projeto-1a2b3c4d', 'worktrees/meu-projeto/0b5c2f6e1a2b', 'worktrees/meu-projeto-1a2b3c4d/0b5c2f6e1a2b.x', 'worktrees-x/meu-projeto-1a2b3c4d/0b5c2f6e1a2b', 'worktrees/../secrets']) {
+      const S = `${DADOS_DO_APP}/${fora}`;
+      assert.equal(autorizarCom(extra, chamada('Read', { file_path: `${S}/a.txt` }, { cwd: PROJETO })).decisao, 'deny', `${modo} ${fora}`);
+      assert.equal(autorizarCom(extra, chamada('Bash', { command: 'dir' }, { cwd: S })).decisao, 'deny', `${modo} cwd ${fora}`);
+    }
+  }
+});
+
 const disfarces = [
   '\\.\\.', '.\\.', '.^.', '^..', '.""\\.', '.`.', '.`:`.', '.$().', '.$(true).', '.$z.', '.${z}.', '$z..', '${z}..', '..$z', '.%z%.', '%z%..', '.!z!.', "$'\\x2e\\x2e'",
   '.$@.', '.$*.', '.$z$z.', '.?', '.*', '.[.]', '[.][.]', '.@(.)', '{.,}.', '.{.,x}', '.{,a}.', '{,.}.',

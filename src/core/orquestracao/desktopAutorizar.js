@@ -13,7 +13,7 @@
 //     npm install, commit e push NORMAL são rotina (allow).
 //   FORA do projeto: leitura, escrita, edição, remoção e comando = ask (o "sim CÓDIGO" do dono na DM, aprovação vinculada à chamada, uso único).
 //   PROTEGIDOS = deny fixo, nunca ask: segredos e .env, dpapi e config do YuiDesktop, dados do app (PI-Desktop), instalação, yui.guard, o fork, a pasta da Yui, o sistema.
-//     Única exceção dentro de AppData: %APPDATA%/YuiDesktop/perfil/data/scratch/<sessão>/ vale como a scratch antiga (.pi-desktop/scratch/<sessão>).
+//     Únicas exceções dentro de AppData, em %APPDATA%/YuiDesktop/perfil/data: scratch/<sessão>/ e worktrees/<projeto>/<conversa>/ valem como as antigas (.pi-desktop/...).
 //   MCP (liberado): o guarda manda `mcp: { servidor, confianca }` por chamada; autonomo = allow, perguntar = leitura allow e o resto ask, desconhecido/ausente/servidor trocado = deny; plugin_* = deny; ferramenta desconhecida = deny; mexer na API de segurança da própria Yui (/v1/desktop, /v1/admin, /v1/auth) = deny.
 //   DISCORD NUNCA mexe no PC: só vale o token do guarda (plataforma api/desktop); qualquer outro contexto = deny. A DM do dono só APROVA ("sim CÓDIGO") pedidos que o app já abriu.
 //   MODO LIVRE (YUI_DESKTOP_GUARDA_LIVRE=ativo, 16/12/2026, pedido do Braga; PADRÃO off = tudo como acima): o que seria "ask" vira allow (fora do projeto, operação destrutiva, agir no
@@ -84,7 +84,8 @@ const dentro = (alvo, pasta) => alvo === pasta || alvo.startsWith(`${pasta}/`);
 // sendo conferido (.env, chaves, secrets). Tudo o mais em YuiDesktop (config, *.dpapi, perfil/browser, sqlite, secrets, plugins) segue negado.
 const ID_DA_SESSAO = '[a-z0-9_-](?:[a-z0-9._-]*[a-z0-9_-])?'; // nunca vazio, '.' nem '..'; sem ponto no fim (o Windows ignora)
 const DADOS_NOVOS = '[a-z]:/users/[^/;|&<>\\r\\n]+/appdata/roaming/yuidesktop/perfil/data';
-const SCRATCH_NOVA = new RegExp(`(?<![a-z0-9])${DADOS_NOVOS}/scratch/(${ID_DA_SESSAO})(?=$|[/\\s;|&<>(),])(/[^\\s;|&<>()]*)?`, 'g');
+const COPIA_ISOLADA = '[a-z0-9_-]+-[0-9a-f]{8}/[a-z0-9]{1,12}(?:-[a-z0-9]{1,12})?'; // a cópia do projeto de uma conversa isolada: <projeto>-<hash>/<conversa>[-<subagente>], como o app cria
+const SCRATCH_NOVA = new RegExp(`(?<![a-z0-9])${DADOS_NOVOS}/(?:scratch/(${ID_DA_SESSAO})|worktrees/(${COPIA_ISOLADA}))(?=$|[/\\s;|&<>(),])(/[^\\s;|&<>()]*)?`, 'g');
 const SOBE_DE_PASTA = /(?<![a-z0-9_.[])\.\.(?![a-z0-9_.])/; // '..' como segmento ou alternativa ({a,..}); não pega a..b nem [...slug]
 
 // Jeitos de o shell ou o glob MONTAREM um '..' que não está escrito: escape, variável ou substituição nos pontos (.\. .^. .$(). .%z%.), segmento de ponto com
@@ -157,7 +158,7 @@ export function montaSubida(cru) {
 export function semPrefixoDaScratchNova(texto, { expande = false } = {}) {
   const t = String(texto ?? '').toLowerCase().replace(/\\/g, '/');
   if (SOBE_DE_PASTA.test(t) || (expande && montaSubida(texto))) return t;
-  return t.replace(SCRATCH_NOVA, (tudo, sessao, resto = '') => `yui-scratch/${sessao}${resto}`);
+  return t.replace(SCRATCH_NOVA, (tudo, sessao, copia, resto = '') => `yui-scratch/${sessao ?? copia}${resto}`);
 }
 
 const PASTAS_DO_SISTEMA = ['c:/windows', 'c:/program files', 'c:/program files (x86)', 'c:/programdata', 'c:/$recycle.bin', 'c:/system volume information', '/etc', '/usr', '/bin', '/sbin', '/var', '/root'];
