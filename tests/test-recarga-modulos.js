@@ -506,11 +506,11 @@ await test('toda chave religada por uma parte vale sem reiniciar no catálogo, e
   for (const k of new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS])) {
     assert.ok(item(k), `${k} está no catálogo`);
     assert.equal(item(k).reinicio, false, `${k}: vale sem reiniciar`);
-    assert.ok(!/depois de reiniciar/i.test(item(k).descricao), `${k}: a descrição não pode mandar reiniciar`);
+    assert.ok(!/depois de reiniciar/i.test(`${item(k).descricao} ${item(k).detalhe ?? ''}`), `${k}: a descrição não pode mandar reiniciar`);
   }
   assert.equal(new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS]).size, 58);
   assert.deepEqual(cfg.CATALOGO.filter((c) => c.reinicio).map((c) => c.chave).sort(), [...PEDEM_REINICIO].sort());
-  for (const k of tts.CHAVES_DA_VOZ) assert.match(item(k).descricao, /fala em curso terminar/, `${k}: diz que a troca espera a fala`);
+  for (const k of tts.CHAVES_DA_VOZ) assert.match(`${item(k).descricao} ${item(k).detalhe ?? ''}`, /fala em curso terminar/, `${k}: diz que a troca espera a fala`);
 });
 
 for (const [k, v] of Object.entries(antes)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

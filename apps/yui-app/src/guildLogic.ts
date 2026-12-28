@@ -79,8 +79,8 @@ export function mudancaAoAlternarFalas(atual: ChannelConfig['espontaneo']): { pe
 }
 
 /** Texto da confirmação de um ajuste do painel, ou null quando o valor não pede confirmação. */
-export function perguntaDoAjuste(item: Pick<ConfigItem, 'rotulo' | 'descricao' | 'confirmar'>, valor: string): string | null {
-  return item.confirmar?.includes(valor) ? `"${item.rotulo}": ${item.descricao}` : null;
+export function perguntaDoAjuste(item: Pick<ConfigItem, 'rotulo' | 'descricao' | 'detalhe' | 'confirmar'>, valor: string): string | null {
+  return item.confirmar?.includes(valor) ? `"${item.rotulo}": ${[item.descricao, item.detalhe].filter(Boolean).join('\n\n')}` : null;
 }
 
 /** Recarga que falhou com dados antigos na tela: avisa que o que se vê pode estar desatualizado. */

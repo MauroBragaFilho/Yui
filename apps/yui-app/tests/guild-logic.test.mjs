@@ -89,6 +89,7 @@ test('ajustes: confirmação só no valor que afrouxa, e o cliente leva o confir
   const item = { rotulo: 'Avisos', descricao: 'Desligar para.', confirmar: ['false'] };
   assert.match(g.perguntaDoAjuste(item, 'false'), /Avisos/);
   assert.equal(g.perguntaDoAjuste(item, 'true'), null);
+  assert.equal(g.perguntaDoAjuste({ ...item, detalhe: 'Some o aviso.' }, 'false'), '"Avisos": Desligar para.\n\nSome o aviso.', 'a confirmação mostra os dois');
   assert.equal(g.perguntaDoAjuste({ rotulo: 'x', descricao: 'y' }, 'true'), null);
   assert.match(g.avisoDeRecarga(true, 'tempo esgotado'), /desatualizado/);
   assert.equal(g.avisoDeRecarga(true, null), null);
@@ -125,6 +126,7 @@ test('configuração: grupos e busca sem acento em todos os grupos', () => {
   assert.equal(filtrarAjustes(itens, null, '').length, 2);
   assert.equal(filtrarAjustes(itens, 'Voz', 'relatorio')[0].chave, 'YUI_A');
   assert.equal(filtrarAjustes(itens, null, 'nada disso').length, 0);
+  assert.equal(filtrarAjustes([{ ...itens[0], detalhe: 'gasta cota' }], null, 'cota').length, 1, 'a busca olha o detalhe');
 });
 
 test('configuração (lacunas do painel, item 6): número com casas decimais ganha campo e teclado decimal; ligado/desligado e opção não têm campo', () => {
