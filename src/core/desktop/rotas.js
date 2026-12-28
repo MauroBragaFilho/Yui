@@ -500,21 +500,32 @@ const sistemaDoTitulo = (orcamento) => `Você cria títulos curtos para conversa
 const semMarca = (t, max) => String(t ?? '').slice(0, max).replace(/</g, '‹').replace(/>/g, '›');
 const PRAZO_DO_TITULO_MS = 25_000; // o app desiste do pedido em 90 s; o título não espera o prazo inteiro do chat
 
-/** Responde o pedido de título: uma chamada isolada (sem histórico, memória nem persona, privada), ou a 1ª linha quando não dá. Nunca grava nada. */
-async function responderTituloDoApp(ctx, res, d, { titulo, stream, local }) {
+/**
+ * Responde o pedido de título: uma chamada isolada (sem histórico, memória nem persona, privada), ou a 1ª linha quando não dá. Nunca grava nada.
+ * `subagente` (yui-programador): a mesma chamada, com os segredos ocultos como no turno dele, e a resposta diz o nome do modelo dele.
+ */
+async function responderTituloDoApp(ctx, res, d, { titulo, stream, local, subagente = false, sessao = null }) {
   let resposta = tituloSimples(titulo.pedido, titulo.orcamento);
   let via = 'simples';
   // a Yui local promete que nada sai de casa: o título dela nunca vai à IA da nuvem. Passou do limite de IA: também fica a 1ª linha.
   if (!local && typeof d.ai?.isolatedChat === 'function' && !d.limiteDeIA?.(ctx)) {
-    const prompt = `<conversa>\nMensagem do usuário:\n${semMarca(titulo.pedido, 1500)}\n\nResposta:\n${semMarca(titulo.resposta, 1000)}\n</conversa>`;
+    const [pedido, respondido] = subagente ? ocultarDoSubagente(ctx, d, sessao, [titulo.pedido, titulo.resposta]) : [titulo.pedido, titulo.resposta];
+    const prompt = `<conversa>\nMensagem do usuário:\n${semMarca(pedido, 1500)}\n\nResposta:\n${semMarca(respondido, 1000)}\n</conversa>`;
     try {
       const prazo = { ...d, prazoDoChatMs: Math.min(d.prazoDoChatMs ?? PRAZO_DO_TITULO_MS, PRAZO_DO_TITULO_MS) };
       const t = limparTituloDaIA(await comPrazoDoChat(prazo, (deadlineAt) => d.ai.isolatedChat({ prompt, system: sistemaDoTitulo(titulo.orcamento), ctx, sensitive: true, deadlineAt })), titulo.orcamento);
       if (t) { resposta = t; via = 'ia'; }
     } catch { /* o título da 1ª linha serve */ }
   }
-  auditar('desktop.titulo', ctx, { respostaChars: resposta.length, via, stream, ...(local ? { local: local.id } : {}) });
-  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, titulo.pedido.length + titulo.resposta.length, resposta.length) });
+  auditar('desktop.titulo', ctx, { respostaChars: resposta.length, via, stream, ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}) });
+  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, titulo.pedido.length + titulo.resposta.length, resposta.length), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
+}
+
+/** Os textos do título e dos plugins do yui-programador, com os segredos ocultos (ao registro vão só o tipo e a contagem). */
+function ocultarDoSubagente(ctx, d, sessao, textos) {
+  const limpos = textos.map((t) => ocultarSegredos(t));
+  registrarSegredosOcultos(ctx, d, { ocultos: somarOcultos(...limpos.map((l) => l.ocultos)), sessao });
+  return limpos.map((l) => l.texto);
 }
 
 // ───────────────────────── os pedidos dos plugins do app ─────────────────────────
@@ -540,10 +551,10 @@ function pedidoDePluginDoApp(corpo) {
  * Responde o pedido de um plugin: UMA chamada isolada e privada, com a instrução do plugin (sem persona, memória, histórico nem ferramentas), e nada gravado. A Yui local usa só
  * o modelo do PC. Vazio é resposta válida ("nada a sugerir"); uma falha é sempre erro, nunca uma frase com 200, que o plugin mostraria como se fosse a sugestão.
  */
-async function responderPluginDoApp(ctx, res, d, { plugin, stream, local }) {
+async function responderPluginDoApp(ctx, res, d, { plugin, stream, local, subagente = false, sessao = null }) {
   const { instrucao, texto } = plugin;
   if (texto.length > MAX_MENSAGEM) throw entradaInvalida(`A mensagem passa de ${MAX_MENSAGEM} caracteres.`);
-  const base = { chars: texto.length, stream, origem: 'plugin', ...(local ? { local: local.id } : {}) };
+  const base = { chars: texto.length, stream, origem: 'plugin', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}) };
   if (d.limiteDeIA?.(ctx)) {
     auditar('desktop.chat', ctx, { ...base, resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
@@ -552,7 +563,8 @@ async function responderPluginDoApp(ctx, res, d, { plugin, stream, local }) {
   try {
     const prazo = { ...d, prazoDoChatMs: Math.min(d.prazoDoChatMs ?? PRAZO_DO_PLUGIN_MS, PRAZO_DO_PLUGIN_MS) };
     bruto = await comPrazoDoChat(prazo, async (deadlineAt) => {
-      if (!local) return d.ai.isolatedChat({ prompt: texto, system: instrucao, ctx, sensitive: true, deadlineAt });
+      const prompt = subagente ? ocultarDoSubagente(ctx, d, sessao, [texto])[0] : texto;
+      if (!local) return d.ai.isolatedChat({ prompt, system: instrucao, ctx, sensitive: true, deadlineAt });
       const pedido = { role: 'user', content: texto };
       const r = await (d.yuiLocal ?? yuiLocalDoProcesso()).conversar({ env: d.env, tamanho: local, messages: [{ role: 'system', content: instrucao }, pedido], tools: [], deadlineAt, pedido, cru: true });
       return r.message.content;
@@ -568,7 +580,7 @@ async function responderPluginDoApp(ctx, res, d, { plugin, stream, local }) {
   let resposta = stripThinking(String(bruto ?? '')).trim();
   if (isRawToolLeak(resposta)) resposta = '';
   auditar('desktop.chat', ctx, { ...base, respostaChars: resposta.length, resultado: 'ok' });
-  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, instrucao.length + texto.length, resposta.length), ...(local ? { modelo: local.id } : {}) });
+  return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, instrucao.length + texto.length, resposta.length), ...(local ? { modelo: local.id } : subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
 }
 
 /** A resposta do modo agente com tool_calls: JSON (finish_reason "tool_calls") ou SSE no formato OpenAI. */
@@ -888,7 +900,7 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   if (tarefa && origem) throw entradaInvalida('X-Yui-Tarefa não vale na origem "programa".');
   const idDoCabecalho = origem ? null : lerIdDoCabecalho(req.headers); // a origem "programa" nunca usa conversa (o cabeçalho é ignorado)
   const corpo = await lerCorpo(req, MAX_CORPO_DO_CHAT);
-  // o modelo "yui-programador" (subagente do app, sem diferenciar maiúsculas): só no modo agente, sem conversa, fio, memória nem persona
+  // o modelo "yui-programador" (subagente do app ou a área "Yui Code", sem diferenciar maiúsculas): sem conversa, fio nem memória; fora o título e os plugins, só no modo agente
   const ehSubagente = typeof corpo?.model === 'string' && corpo.model.trim().toLowerCase() === MODELO_SUBAGENTE;
   if (ehSubagente && origem) throw entradaInvalida(`O modelo "${MODELO_SUBAGENTE}" não vale na origem "programa".`);
   // "Yui no Orion" (yui-local-*): a mesma Yui, com o modelo do LM Studio de outro PC. Com a chave desligada o pedido segue por aqui e responde a frase clara: nunca vira um "yui" comum.
@@ -906,11 +918,13 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   const reenvio = Boolean(doApp?.reenvio);
   let fala = ultimaFalaDoUsuario(corpo.messages);
   // o pedido de TÍTULO do app não é fala do dono: só o título, sem memória, conversa, fio, ponte, pré-rota, interpretador nem observação da continuidade
-  const pedidoDeTitulo = !origem && !ehSubagente && fala ? pedidoDeTituloDoApp(corpo, fala) : null;
-  if (pedidoDeTitulo) return responderTituloDoApp(ctx, res, d, { titulo: pedidoDeTitulo, stream: corpo.stream === true, local });
+  // (vale também no yui-programador; a ferramenta Task manda um pedido comum, com `tools` e a sessão dela, que não casa com nenhum dos dois formatos)
+  const doPedidoDoApp = { stream: corpo.stream === true, local, subagente: ehSubagente, sessao: hashDaSessao(corpo.prompt_cache_key) };
+  const pedidoDeTitulo = !origem && fala ? pedidoDeTituloDoApp(corpo, fala) : null;
+  if (pedidoDeTitulo) return responderTituloDoApp(ctx, res, d, { titulo: pedidoDeTitulo, ...doPedidoDoApp });
   // idem para os outros pedidos dos plugins do app (a sugestão da próxima mensagem, "melhorar texto")
-  const pedidoDePlugin = !origem && !ehSubagente && fala ? pedidoDePluginDoApp(corpo) : null;
-  if (pedidoDePlugin) return responderPluginDoApp(ctx, res, d, { plugin: pedidoDePlugin, stream: corpo.stream === true, local });
+  const pedidoDePlugin = !origem && fala ? pedidoDePluginDoApp(corpo) : null;
+  if (pedidoDePlugin) return responderPluginDoApp(ctx, res, d, { plugin: pedidoDePlugin, ...doPedidoDoApp });
   if (fala && !origem && !ehSubagente) notarAtividadeDoDono(); // o dono falou pelo app: o assunto na DM espera (só um número em RAM)
   const retomada = fala ? retomadaDoApp(corpo.messages) : null; // última `user` = resumo do app: o pedido real vem de antes, e nunca é conversa nova
   if (!Array.isArray(corpo.messages) || fala === null) throw entradaInvalida('Mande ao menos uma mensagem do usuário em "messages".');
