@@ -1060,6 +1060,25 @@ await test('YUI_SEM_CODIGO: cancelar evento e apagar tarefa mostram o item e con
   }
 });
 
+await test('YUI_SEM_CODIGO pelo cérebro e pela API: o "sim" só vale na MESMA conversa (servidor do Discord, outra DM ou outro aparelho não confirmam)', async () => {
+  const { routeReminders, ondeFoiPedido } = await import('../src/reminders/assistant.js');
+  assert.equal(ondeFoiPedido({ channelId: '1' }), 'discord-dm:1'); assert.equal(ondeFoiPedido({ guildId: '9', channelId: '1' }), 'discord-guild:1'); assert.equal(ondeFoiPedido({}), 'desconhecido');
+  assert.equal(ondeFoiPedido({ canal: 'cerebro' }), 'cerebro');
+  const DM_C = { canal: 'cerebro', channelId: '100' }; const casos = [[DM_C, { canal: 'cerebro', guildId: '9', channelId: '200' }], [DM_C, { canal: 'cerebro', channelId: '101' }], [{ canal: 'api', aparelho: 'celular' }, { canal: 'api', aparelho: 'desktop' }], [{ canal: 'api', aparelho: 'celular' }, DM_C]];
+  for (const [onde, outro] of casos) {
+    limpar();
+    const m = montar({ alterar: 'ativo', semCodigo: 'ativo' });
+    novoEvento('ev1', 'Revisão da Yui', AMANHA_14, AMANHA_16);
+    const falar = (text, lugar) => routeReminders({ text, userId: OWNER, ...lugar }, { env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+    assert.match((await falar('cancela o evento Revisão da Yui', onde)).text, /Confirma\?/);
+    await falar('sim', outro);
+    assert.equal(escritas().length, 0, `${JSON.stringify(outro)} não confirma`);
+    assert.match((await falar('cancela o evento Revisão da Yui', onde)).text, /Confirma\?/);
+    assert.match((await falar('sim', onde)).text, /^Feito: cancelei/);
+    assert.equal(estado.eventos.get('ev1').status, 'cancelled');
+  }
+});
+
 await test('cancelar evento: três códigos errados cancelam o pedido; "não" cancela; outra conversa derruba; o pedido vence em 10 min', async () => {
   limpar();
   const m = montar({ alterar: 'ativo' });

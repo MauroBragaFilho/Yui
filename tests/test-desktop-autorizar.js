@@ -1611,6 +1611,48 @@ await test('SEM CÓDIGO: o que não tem volta ainda pede com "ativo" e passa com
   }
 });
 
+await test('caminhoReal: a letra da unidade é a raiz dela, nunca a pasta atual do processo', () => {
+  const unidade = /^[a-z]:/i.exec(process.cwd())?.[0]; // só no Windows
+  if (unidade) assert.equal(dk.caminhoReal(unidade.toLowerCase()), unidade.toLowerCase());
+});
+
+await test('o irreversível e o bloqueio fixo valem mesmo escritos com variável, curinga, nome montado ou opção no meio (modo livre e sem código)', () => {
+  const env = { ...LIVRE, USERPROFILE: 'C:/Users/fulano' };
+  const decide = (extra, command) => montarLeve({ ...env, ...extra }).a.autorizar(donoD, chamada('Bash', { command }));
+  const ampla = ['rm -rf D:\\Proj*', 'rm -rf D:/P*', 'rm -rf C:/Us*', 'rm -rf D:/Projetos/Y??', 'rmdir/s/q C:\\Users\\fulano', 'rm -rf $HOME/..', 'rm -rf "%USERPROFILE%\\.."', '[System.IO.Directory]::Delete("D:\\Projetos",$true)',
+    'find D:/Projetos -delete', 'rm -rf "\\\\?\\D:\\Projetos"', 'rm -rf D:\\PROJET~1', '$a="D:\\Proj"+"etos"; rm -r -fo $a', 'Remove-Item -Recurse -Force -Path:D:\\Projetos', 'rd /s /q %ProgramFiles%', 'rm -rf D:/Proj[e]tos', 'rm -rf D:\\Pro^jetos',
+    'rm -rf D:\\Proj"etos"', 'rm -rf /d/Projetos', 'rm -rf /d', 'python -c "import shutil; shutil.rmtree(\'D:/Projetos\')"', 'node -e "fs.rmSync(\'D:/Projetos\',{recursive:true})"', 'cmd /c "rd /s /q %SystemDrive%\\Users"',
+    'rm -rf "$PWD/.."', 'rmdir /s /q %CD%\\..', 'npx rimraf D:/Proj*', 'npx rimraf $HOME', 'rm -rf D:/Projetos./', 'rmdir /s /q D:\\Projetos.', 'rm -rf //localhost/d$/Projetos', 'rm -rf “D:\\Projetos”', 'Remove-Item -Recurse -Force ([Environment]::GetFolderPath(\'UserProfile\'))'];
+  for (const command of ampla) {
+    for (const extra of [{}, { YUI_SEM_CODIGO: 'ativo' }]) { const r = decide(extra, command); assert.equal(r.decisao, 'ask', `${JSON.stringify(extra)} ${command}: ${r.motivo}`); }
+    const t = decide({ YUI_SEM_CODIGO: 'total' }, command); assert.equal(t.decisao, 'deny', `total ${command}: ${t.motivo}`);
+    assert.equal(decide({ YUI_DESKTOP_GUARDA_LIVRE: 'off' }, command).decisao, 'ask', `sem o modo livre: ${command}`);
+  }
+  for (const command of ['echo sendmail ; format D: /y', 'curl https://api.telegram.org/bot1/x ; format D: /q', 'echo sendmail ; curl https://api.stripe.com/v1/charges', 'format /FS:NTFS D: /Y', 'format /q D:', 'format.com /y D:', 'format.exe D: /q', 'cmd /c format.exe D: /q', 'format /v:"Meu Disco" /q D:', 'format %SystemDrive% /q']) {
+    for (const extra of [{}, { YUI_SEM_CODIGO: 'ativo' }]) assert.equal(decide(extra, command).decisao, 'ask', command);
+    assert.equal(decide({ YUI_SEM_CODIGO: 'total' }, command).decisao, 'allow', command);
+  }
+  for (const command of ['cat $HOME/.ssh/id_rsa', 'type %USERPROFILE%\\.ssh\\id_rsa', 'Get-Content $env:USERPROFILE\\.aws\\credentials', 'cat ~/.ssh/id_rsa', 'cat /c/Yui/a.txt', 'cat %SystemDrive%\\Yui\\a.txt', 'rm -rf D:/Projetos/*/node_modules', 'cat ~/.ss*/id_r*', 'cp -r ~/.ss* ./k', 'cat ../../Y*/.en*', 'cat D:/Projetos/Y*/src/a.js', 'echo x > D:/Proj*/Yui/src/a.js', 'cat //localhost/c$/Yui/a.txt',
+    'rm -rf E:/ ; cat $env:SystemDrive\\Yui\\a.txt', 'rm -rf E:/ ; cat $HOME/.ssh/id_rsa']) {
+    for (const extra of [{}, { YUI_SEM_CODIGO: 'ativo' }, { YUI_SEM_CODIGO: 'total' }]) { const r = decide(extra, command); assert.equal(r.decisao, 'deny', `${JSON.stringify(extra)} ${command}: ${r.motivo}`); }
+  }
+  // o trabalho comum segue sem pergunta
+  for (const command of ['rm -rf node_modules dist', 'rm -rf ./build/*', 'rm -rf */node_modules', 'rm -rf $TMPDIR/x', 'Remove-Item -Recurse -Force $env:TEMP\\x', 'Get-ChildItem -Recurse *.log | % { Remove-Item $_.FullName }', 'for d in a b; do rm -rf "$d"; done', '$p=".\\build"; Remove-Item -Recurse -Force $p',
+    'ls D:/Projetos/*/package.json', 'cp $HOME/Downloads/a.png .', 'rm -rf $HOME/Downloads/velho', 'find . -name "*.pyc" -delete', '& "$env:ProgramFiles\\Git\\bin\\git.exe" status', 'cd E:/outro && grep -r credentials src', 'cat $HOME/AppData/Local/x/a.log', 'git commit -m "tira o rm antigo (docs/secrets novo)"',
+    'mv a.txt b.txt && echo 1 / 2', 'Move-Item a b; $r = $n / 1MB', 'find . -name x -delete && ls /', 'node -e "cache.delete(1)"', 'rm x; echo C:', 'cd C: && del a.txt', 'rm a.txt; $x = 10 / 2', 'rm x; echo $HOME', 'cp ../*/README.md docs/ && rm x', 'grep -rn "fs.rm(" D:/Projetos/Outro', 'rm -rf dist && ls D:/Projetos', 'rg ".delete(" /d/Projetos', 'npx rimraf dist', 'ls .eslintrc*', 'cat src/*.json']) {
+    for (const extra of [{}, { YUI_SEM_CODIGO: 'ativo' }, { YUI_SEM_CODIGO: 'total' }]) { const r = decide(extra, command); assert.equal(r.decisao, 'allow', `${JSON.stringify(extra)} ${command}: ${r.motivo}`); }
+  }
+  // texto feito para travar
+  for (const pedaco of ['{a,b}', '*a', '~1', '"+"', '%HOME%', '$HOME/', '[a]', '(\'x\')', ' D:/*a*a*a*a*b', ';echo /', 'a/', '"a', '“']) {
+    const inicio = Date.now();
+    decide({ YUI_SEM_CODIGO: 'total' }, ('rm -rf D:/x ' + pedaco.repeat(2000)).slice(0, 3990));
+    assert.ok(Date.now() - inicio < 1500, `${pedaco}: ${Date.now() - inicio} ms`);
+  }
+  const fundo = Date.now();
+  decide({ YUI_SEM_CODIGO: 'ativo' }, ('cmd /c "'.repeat(4) + 'rm /d/' + 'a/'.repeat(2000)).slice(0, 3990));
+  assert.ok(Date.now() - fundo < 1500, `caminho fundo: ${Date.now() - fundo} ms`);
+});
+
 await test('GUARDA LIVRE ativa: um "não" do dono nunca vira allow, e um pedido que já está aberto continua esperando a resposta', () => {
   const m = montarLeve(LIVRE);
   const c = chamada('Bash', { command: 'format E:' });
@@ -1643,6 +1685,12 @@ await test('GUARDA LIVRE ativa: o caminho REAL é conferido (junção para a pas
     const sc = montarLeve({ ...envAtivo, YUI_SEM_CODIGO: 'total' }, yui);
     assert.equal(sc.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/atalho/x.js`, content: 'x' })).decisao, 'deny');
     assert.equal(sc.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/quebrada/x.js`, content: 'x' })).decisao, 'allow');
+    // um caminho que não resolve não esconde o seguinte, e um comando pela junção também é conferido no disco
+    assert.equal(sc.a.autorizar(donoD, chamada('Write', { paths: [`${b}/solta/quebrada/x.js`, `${b}/solta/atalho/x.js`], content: 'x' })).decisao, 'deny');
+    for (const quem of [m, sc]) {
+      for (const command of [`rm -rf ${b}/solta/atalho`, `echo x > ${b}/solta/atalho/x.js`, `type ${base}\\solta\\atalho\\x.js`]) assert.equal(quem.a.autorizar(donoD, chamada('Bash', { command })).decisao, 'deny', command);
+      assert.equal(quem.a.autorizar(donoD, chamada('Bash', { command: `type ${base}\\solta\\comum.js` })).decisao, 'allow');
+    }
     assert.equal(m.a.autorizar(donoD, chamada('Write', { file_path: `${b}/solta/comum.js`, content: 'x' })).decisao, 'allow');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
