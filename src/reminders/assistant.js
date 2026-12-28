@@ -638,9 +638,17 @@ function observarLembrete(texto, userId, env) {
   }).catch(() => {});
 }
 
+/** De onde veio o pedido de escrita no Google. O cérebro recebe a DM e os servidores com o mesmo canal "cerebro", e a API recebe o celular e o Desktop como "api":
+ * a conversa entra junto, senão um "sim" dado em outro lugar confirmaria o pedido. O começo do texto não muda (origemDoCanal olha para ele). */
+export function ondeFoiPedido({ canal = null, guildId = null, channelId = null, aparelho = null } = {}) {
+  if (!canal) return channelId ? `discord-${guildId ? 'guild' : 'dm'}:${channelId}` : 'desconhecido';
+  const onde = channelId ? `${guildId ? `guild:${guildId}` : 'dm'}:${channelId}` : aparelho;
+  return onde ? `${canal}@${onde}` : canal;
+}
+
 export async function routeReminders(pedido = {}, deps = {}) {
   // `privado`: a conversa é só do dono (DM, app): o "o que tenho pra hoje?" também leva a agenda e as tarefas do Google.
-  const { text, userId, authorName = '', canal = null, guildId = null, channelId = null, deModelo = false, privado = false } = pedido ?? {};
+  const { text, userId, authorName = '', canal = null, aparelho = null, guildId = null, channelId = null, deModelo = false, privado = false } = pedido ?? {};
   const { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = deps ?? {};
   if (String(env?.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
@@ -669,7 +677,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
   let notaDoGoogle = null;
   if (ownerView && String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
     const { routeEscritaGoogle } = await import('../integrations/google/assistenteEscrita.js');
-    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, canal: canal ?? (channelId ? `discord-${guildId ? 'guild' : 'dm'}:${channelId}` : 'desconhecido'), now }, { env, assistente: escritaGoogle });
+    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, canal: ondeFoiPedido({ canal, guildId, channelId, aparelho }), now }, { env, assistente: escritaGoogle });
     if (g?.handled) return { handled: true, text: String(g.text ?? ''), researched: true };
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }
