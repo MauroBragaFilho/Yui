@@ -630,6 +630,7 @@ export function comandosParaConferir(cmd) {
 export function analisarCaminhosDoComando(cmd, { cwd, projeto, env = process.env, raiz = process.cwd() } = {}) {
   let fora = null;
   const mexe = /\b(rm|rmdir|rd|del|erase|remove-item|ri|unlink|mv|move|move-item|robocopy|xcopy|format)\b/i.test(String(cmd)); // pasta ACIMA da Yui só é protegida quando o comando apaga ou move
+  const queAgem = mexe ? new Set(tokensDoComando(soOQueAge(cmd, { semLeitura: true }))) : null; // "rm -rf dist && ls D:/Projetos": a listagem não apaga nada
   const marcar = (m) => { fora ??= m; };
   const tokens = tokensDoComando(cmd);
   for (let i = 0; i < tokens.length; i += 1) {
@@ -669,7 +670,7 @@ export function analisarCaminhosDoComando(cmd, { cwd, projeto, env = process.env
     if (SEGREDO.test(semPrefixoDaScratchNova(alvo))) return { negado: 'o comando cita caminho de segredo ou credencial', fora };
     if (PASTAS_DO_SISTEMA.some((p) => dentro(alvo, p))) return { negado: 'o comando cita pasta do sistema', fora };
     const yui = pastasDaYui(env, raiz);
-    if (yui.some((p) => dentro(alvo, p) || (mexe && (absoluto || sobe) && dentro(p, alvo)))) return { negado: 'o comando cita a pasta da Yui (o app nunca mexe na Yui)', fora };
+    if (yui.some((p) => dentro(alvo, p) || (mexe && (absoluto || sobe) && queAgem.has(bruto) && dentro(p, alvo)))) return { negado: 'o comando cita a pasta da Yui (o app nunca mexe na Yui)', fora };
     if ((absoluto || sobe) && !projeto.emProjeto(alvo)) marcar(`o comando cita ${alvo}, fora do projeto`);
   }
   return { negado: null, fora };
@@ -681,7 +682,7 @@ const EXTERNO = [ // o pagamento vem primeiro: não tem volta
   [/discord(?:app)?\.com\/api\/(?:v\d+\/)?(?:webhooks|channels\/\d+\/messages)|hooks\.slack\.com|api\.telegram\.org\/bot|chat\.postmessage|\bsend-mailmessage\b|\bsendmail\b/i, 'envia mensagem em nome do dono', 'uma mensagem enviada não pode ser desfeita e sai com o nome do dono'],
 ];
 export const SEGURANCA_DA_YUI = /\/v1\/(?:desktop|admin|auth|owner)\b/i;
-const DISCO = /\b(?:format(?:\.com)?(?:\s+\/[a-z?][^\s;&|]*)*\s+["']?[a-z]:|format-volume|clear-disk|diskpart|mkfs(?:\.\w+)?|cleanmgr|remove-partition|initialize-disk|dd\s+if=|cipher\s+\/w)/i;
+const DISCO = /\b(?:format(?:\.com|\.exe)?(?:\s+\/[a-z?](?:"[^"]*"|[^\s;&|"])*)*\s+["']?[a-z]:|format-volume|clear-disk|diskpart|mkfs(?:\.\w+)?|cleanmgr|remove-partition|initialize-disk|dd\s+if=|cipher\s+\/w)/i;
 const GIT_SUB = /^(?:sudo )?git(?: -[a-z] \S+| --[a-z-]+(?:=\S+)?)* (push|reset|clean|filter-branch|filter-repo)\b(.*)$/i;
 
 /**
@@ -689,9 +690,9 @@ const GIT_SUB = /^(?:sudo )?git(?: -[a-z] \S+| --[a-z-]+(?:=\S+)?)* (push|reset|
  * Só o que perde trabalho sem volta: apagar a raiz do projeto ou a .git, push forçado, reset --hard, git clean, filter-branch, formatar disco, mensagem/pagamento.
  * Apagar arquivo versionado, editar, criar, build, teste, instalar dependência, commit e push normal NÃO entram.
  */
-export function comandoDestrutivo(cmd, { cwd, projeto } = {}) {
+export function comandoDestrutivo(cmd, { cwd, projeto, env = process.env } = {}) {
   const texto = String(cmd ?? '');
-  if (DISCO.test(texto)) return { tipo: 'disco', motivo: 'formata ou limpa disco', impacto: 'apaga dados do disco sem volta, fora do que o git guarda' };
+  if (DISCO.test(texto) || (/\bformat(?:\.|\s)/i.test(texto) && DISCO.test(comValores(texto, valoresConhecidos(env, cwd).valores)))) return { tipo: 'disco', motivo: 'formata ou limpa disco', impacto: 'apaga dados do disco sem volta, fora do que o git guarda' };
   for (const [re, motivo, impacto, tipo = 'externo'] of EXTERNO) if (re.test(texto)) return { tipo, motivo, impacto };
   for (const parte of texto.split(/[;&|\n]+/)) {
     const st = parte.trim().replace(/\s+/g, ' ');
@@ -744,28 +745,55 @@ export function comandoDestrutivo(cmd, { cwd, projeto } = {}) {
 }
 
 // ───────── Modo livre: o que continua perguntando ─────────
-const APAGA = /(?:^|[\s;&|({"'`])(?:rm|rmdir|rd|del|erase|remove-item|ri|unlink)(?=\s|$)|\brobocopy\b[^;&|\n]*\/(?:mir|purge|move)\b/i;
+const APAGA = /(?:^|[\s;&|({"'`])(?:rm|rmdir|rd|del|erase|remove-item|ri|unlink|rimraf|del-cli)(?=\s|$)|\brobocopy\b[^;&|\n]*\/(?:mir|purge|move)\b/i;
 const PASTA_PESSOAL_OU_UNIDADE = /^(?:~|\$(?:env:)?(?:home|userprofile|homepath|homedrive|systemdrive)|%(?:userprofile|homepath|homedrive|systemdrive)%)\/?$/i;
 
 // ── O que o TEXTO do comando esconde: variável conhecida ($HOME, %SystemDrive%), curinga (D:\Proj*), nome montado ("D:\Proj"+"etos"), /d/pasta do Git Bash e atalho no disco ──
 const ESPACO = '\u0001'; // espaço que faz parte do caminho (não separa palavras)
 const APAGA_DE_VERDADE = new RegExp(`${APAGA.source}|(?:^|[\\s;&|({"'\`])(?:\\/(?:usr\\/)?bin\\/)?(?:rm|rmdir|rd|del|erase)(?:\\.exe)?(?=[\\s/]|$)|\\bfind\\b[^;&|\\n]*\\s-(?:delete|exec(?:dir)?\\s+(?:\\S*\\/)?rm)\\b|(?:\\]::|\\.)delete\\s*\\(|\\brmtree\\s*\\(|\\brm(?:dir)?(?:sync)?\\s*\\(`, 'i');
-const MOVE_OU_APAGA = /\b(?:mv|move|move-item|robocopy|xcopy|ren|rename-item)\b/i;
+const MOVE_OU_APAGA = /\b(?:mv|move|move-item|robocopy|xcopy|ren|rename-item)\b|\bsed\b[^;&|\n]*\s-i/i;
 
-function valoresConhecidos(env) {
+/** O comando sem o que não age: o texto de um echo/Write-Host que não vai para lugar nenhum, e a "/" ou "C:" solta (conta de dividir, impressão) longe do verbo de apagar ou mover.
+ * `semLeitura`: tira também a listagem e a busca (ls, cat, grep), que não apagam nada. */
+const SO_LE = /^\s*(?:ls|ll|dir|cat|type|head|tail|wc|tree|gci|gc|get-childitem|get-content|test-path|grep|rg|findstr|select-string|git\s+(?:log|grep|diff|show|status))(?:\s|$)/i;
+function soOQueAge(comando, { semLeitura = false } = {}) {
+  const partes = String(comando ?? '').replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").split(/(&&|\|\||[;&|\n])/);
+  const relativo = /(?:^|[\s"'])(?:\.?[\\/])?(?:\*|\.(?=\s|$|["']))/;
+  let aberta = false; // aspas abertas num pedaço: o seguinte ainda faz parte dele
+  for (let i = 0; i < partes.length; i += 2) {
+    const p = partes[i];
+    const impar = (((p.match(/"/g) ?? []).length % 2) + ((p.match(/'/g) ?? []).length % 2)) > 0;
+    if (!aberta && !impar && partes[i + 1] !== '|') {
+      if (/^\s*(?:echo|printf|write-output|write-host)\s[^<>()`]*$/i.test(p)) partes[i] = ' ';
+      else if (semLeitura && SO_LE.test(p) && !/`|[$<>]\(|\(\s*(?:rm|rmdir|rd|del|erase|remove-item|ri)\s/i.test(p)) partes[i] = ' ';
+      else if (!APAGA_DE_VERDADE.test(p) && !MOVE_OU_APAGA.test(p) && !(/^\s*(?:cd|chdir|pushd|sl|set-location)\b/i.test(p) && partes.slice(i + 2).some((x) => relativo.test(x)))) partes[i] = p.replace(/(^|[\s=(])(?:[\\/]|[a-z]:)(?=[\s)]|$)/gi, '$1 ');
+    }
+    if (impar) aberta = !aberta;
+  }
+  return partes.join('');
+}
+
+function valoresConhecidos(env, cwd = null) {
+  const aqui = String(cwd ?? '.').replace(/\\/g, '/').replace(/\/+$/, '') || '.';
   const casa = String(env.USERPROFILE ?? env.HOME ?? os.homedir() ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
   const unidade = /^[a-z]:/i.exec(String(env.SystemDrive ?? env.SYSTEMDRIVE ?? casa))?.[0] ?? 'C:';
   const daCasa = /^[a-z]:/i.exec(casa)?.[0] ?? unidade;
-  return { casa, valores: { home: casa, userprofile: casa, homedrive: daCasa, homepath: casa.slice(/^[a-z]:/i.test(casa) ? 2 : 0), systemdrive: unidade, systemroot: `${unidade}/Windows`, windir: `${unidade}/Windows`,
+  return { casa, valores: { pwd: aqui, cd: aqui, home: casa, userprofile: casa, homedrive: daCasa, homepath: casa.slice(/^[a-z]:/i.test(casa) ? 2 : 0), systemdrive: unidade, systemroot: `${unidade}/Windows`, windir: `${unidade}/Windows`,
     programfiles: `${unidade}/Program Files`, programw6432: `${unidade}/Program Files`, 'programfiles(x86)': `${unidade}/Program Files (x86)`, programdata: `${unidade}/ProgramData`, public: `${unidade}/Users/Public` } };
 }
 
+const NOMES_CONHECIDOS = 'home|userprofile|homedrive|homepath|systemdrive|systemroot|windir|programfiles\\(x86\\)|programfiles|programw6432|programdata|public|pwd|cd';
+const VARIAVEL_CONHECIDA = new RegExp(`%(${NOMES_CONHECIDOS})%|!(${NOMES_CONHECIDOS})!|\\$\\{(?:env:)?(${NOMES_CONHECIDOS})(?::[^}]*)?\\}|\\$(?:env:)?(${NOMES_CONHECIDOS})(?![\\w])`, 'gi');
+/** O texto com as variáveis conhecidas trocadas pelo valor (o espaço do valor não separa palavras). */
+const comValores = (texto, valores) => String(texto ?? '')
+  .replace(/\$\(\s*(?:pwd|get-location)\s*\)|\(\s*get-location\s*\)(?:\.path)?|\$pwd\.path\b/gi, '${PWD}')
+  .replace(/\(?\[(?:system\.)?environment\]::getfolderpath\(\s*["']userprofile["']\s*\)\)?/gi, '${HOME}')
+  .replace(/%(\w+):~0,\d+%/g, '%$1%')
+  .replace(VARIAVEL_CONHECIDA, (_, a, b, c, d) => valores[(a ?? b ?? c ?? d).toLowerCase()].replace(/ /g, ESPACO));
+
 /** As palavras do comando como o shell as monta: aspas juntam, ^ e crase somem, "a"+"b" vira ab. Código entre aspas (python -c "...") rende também os textos de dentro. */
 function palavrasDoComando(cmd, { casa, valores }) {
-  const nomes = 'home|userprofile|homedrive|homepath|systemdrive|systemroot|windir|programfiles\\(x86\\)|programfiles|programw6432|programdata|public';
-  const valor = (n) => valores[n.toLowerCase()].replace(/ /g, ESPACO);
-  const texto = String(cmd ?? '').replace(/(["'])\s*\+\s*\1/g, '')
-    .replace(new RegExp(`%(${nomes})%|!(${nomes})!|\\$\\{(?:env:)?(${nomes})(?::[^}]*)?\\}|\\$(?:env:)?(${nomes})(?![\\w])`, 'gi'), (_, a, b, c, d) => valor(a ?? b ?? c ?? d));
+  const texto = comValores(soOQueAge(cmd).replace(/(["'])\s*\+\s*\1/g, ''), valores);
   const lista = new Set(tokensDoComando(texto));
   const fechar = (palavra) => {
     if (!palavra) return;
@@ -787,9 +815,9 @@ function palavrasDoComando(cmd, { casa, valores }) {
   const saida = new Set();
   for (const p of lista) {
     let t = p.replaceAll(ESPACO, ' ').replace(/\\/g, '/');
-    t = (/^-{1,2}[\w-]+:(.+)$/.exec(t)?.[1] ?? t).replace(/^\/\/[?.]\/(?=[a-z]:)/i, '').replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?=\/.)/i, '$1:').replace(/^~(?=\/|$)/, () => casa);
+    t = (/^-{1,2}[\w-]+:(.+)$/.exec(t)?.[1] ?? t).replace(/^\/\/[?.]\/(?=[a-z]:)/i, '').replace(/^\/\/(?:localhost|127\.0\.0\.1|\.|\?)\/([a-z])\$(?=\/|$)/i, '$1:').replace(/([^./\s])[. ]+(?=\/|$)/g, '$1').replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?=\/.)/i, '$1:').replace(/^~(?=\/|$)/, () => casa);
     if (/^[a-z]:$/i.test(t)) t += '/';
-    if (!t || /^-/.test(t) || SEM_CAMINHO.test(t) || /^[a-z][a-z0-9+.-]*:\/\//i.test(t)) continue;
+    if (!t || /^\/+$/.test(t) || /^-/.test(t) || SEM_CAMINHO.test(t) || /^[a-z][a-z0-9+.-]*:\/\//i.test(t)) continue;
     saida.add(t);
   }
   return saida;
@@ -812,12 +840,28 @@ function relacaoComPasta(alvo, pasta) {
   return a.length <= p.length ? 'contem' : 'dentro';
 }
 
+const pastasProtegidas = (deCasa, env, raiz) => {
+  const casa = normalizarCaminho(deCasa);
+  return [casa, ...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS, ...PASTAS_DO_SISTEMA.filter((p) => p.startsWith('c:/')), ...(casa ? [`${casa}/.pi-desktop`, `${casa}/appdata/roaming/yuidesktop`, `${casa}/appdata/local/programs/yui desktop`] : [])].filter(Boolean);
+};
+
+/** Curinga feito para pegar um segredo (~/.ss*, .en*, id_r*)? O nome escrito inteiro já é pego por SEGREDO. */
+const NOMES_DE_SEGREDO = ['.env', '.env.local', '.env.production', '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.azure', 'id_rsa', 'id_ed25519', 'credentials', 'credentials.json', 'secrets', 'tokens.json'];
+function curingaDeSegredo(alvo) {
+  for (const parte of alvo.split('/')) {
+    if (!/[*?[]|~\d/.test(parte)) continue;
+    const letras = parte.replace(/\[[^\]]*\]|~\d+|[*?]/g, '').length;
+    if (letras >= (parte.startsWith('.') ? 2 : 3) && NOMES_DE_SEGREDO.some((n) => nomeBate(parte, n))) return true;
+  }
+  return false;
+}
+
 /** O comando APAGA uma pasta que contém (ou é) a Yui, o app, o sistema ou a pasta pessoal, mesmo escrita com variável, curinga ou nome montado? O motivo ou null. */
 export function apagaProtegida(comando, { cwd = null, env = process.env, raiz = process.cwd() } = {}) {
-  if (!APAGA_DE_VERDADE.test(String(comando ?? ''))) return null;
-  const conhecidos = valoresConhecidos(env);
-  const casa = normalizarCaminho(conhecidos.casa);
-  const pastas = [casa, ...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS, ...PASTAS_DO_SISTEMA.filter((p) => p.startsWith('c:/')), ...(casa ? [`${casa}/.pi-desktop`, `${casa}/appdata/roaming/yuidesktop`, `${casa}/appdata/local/programs/yui desktop`] : [])].filter(Boolean);
+  comando = soOQueAge(comando, { semLeitura: true });
+  if (!APAGA_DE_VERDADE.test(comando)) return null;
+  const conhecidos = valoresConhecidos(env, cwd);
+  const pastas = pastasProtegidas(conhecidos.casa, env, raiz);
   if (/(?:^|[\s;&|(])rm\s+(?:-\S+\s+)*\/[a-z]\/?(?=[\s;&|)]|$)/i.test(comando)) return 'apaga uma unidade inteira';
   for (const bruto of palavrasDoComando(comando, conhecidos)) {
     const alvo = normalizarCaminho(bruto.replace(/(^|\/)\*+(?:\.\*)?$/, '$1') || '.', cwd);
@@ -828,28 +872,36 @@ export function apagaProtegida(comando, { cwd = null, env = process.env, raiz = 
 
 /** O comando chega a um lugar FIXO de negação (segredo, pasta da Yui, app; sistema quando apaga ou move) por variável, curinga ou atalho do disco? O motivo ou null.
  * O caminho escrito por extenso já foi negado antes. AppData por variável segue como sempre foi. */
-function citaProtegidoDisfarcado(comando, { cwd, env, raiz }) {
-  const apaga = APAGA_DE_VERDADE.test(comando);
-  const mexe = apaga || MOVE_OU_APAGA.test(comando);
+function citaProtegidoDisfarcado(comando, { cwd, env, raiz, ampla = false, reais = new Map() }) {
+  const age = soOQueAge(comando);
+  const apaga = APAGA_DE_VERDADE.test(age);
+  const mexe = apaga || MOVE_OU_APAGA.test(age);
+  const conhecidos = valoresConhecidos(env, cwd);
+  // "cp ../*/README.md docs/ && rm x": o curinga aberto só conta no pedaço que apaga ou move (com variável, laço ou pipe, conta no comando inteiro)
+  const trechos = /\$\w+\s*=|\bfor(?:each)?\b|\bxargs\b|\||-exec/i.test(age) ? null : age.split(/&&|[;&\n]/).filter((p) => APAGA_DE_VERDADE.test(p) || MOVE_OU_APAGA.test(p)).join('\n');
+  const mexidas = trechos === null ? null : palavrasDoComando(trechos, conhecidos);
+  const amplas = ampla ? pastasProtegidas(conhecidos.casa, env, raiz) : []; // o que já vai pedir (ou ser negado) como pasta ampla
   const yui = pastasDaYui(env, raiz);
   const literais = new Set(tokensDoComando(comando).map((t) => normalizarCaminho(t, cwd)));
-  const conferir = (alvo, noDisco = false) => {
+  const conferir = (alvo, bruto, noDisco = false) => {
+    if (curingaDeSegredo(alvo)) return 'o comando chega a um segredo ou credencial';
+    const mexeAqui = mexe && (!mexidas || mexidas.has(bruto));
     if (SEGREDO.test(semPrefixoDaScratchNova(alvo).replace(/(^|\/)appdata(?=\/|$)/g, '$1app-data'))) return 'o comando chega a um segredo ou credencial';
-    if (yui.some((p) => { const r = /[*?[]|~\d/.test(alvo) && !mexe ? null : relacaoComPasta(alvo, p); return r === 'dentro' || (r === 'contem' && (alvo === p || (mexe && (noDisco || !apaga)))); })) return 'o comando cita a pasta da Yui (o app nunca mexe na Yui)';
+    if (yui.some((p) => { const r = relacaoComPasta(alvo, p); const ultimo = alvo.split('/')[p.split('/').length - 1] ?? ''; if (r === 'dentro' && !mexeAqui && !ultimo.replace(/\[[^\]]*\]|~\d+|[*?]/g, '')) return false; return r === 'dentro' || (r === 'contem' && (alvo === p || (mexe && (noDisco || !apaga)))); })) return 'o comando cita a pasta da Yui (o app nunca mexe na Yui)';
     if (mexe && PASTAS_DO_SISTEMA.some((p) => relacaoComPasta(alvo, p) === 'dentro')) return 'o comando cita pasta do sistema';
     return protecaoDoAlvo({ caminhos: [alvo], ehLeitura: !mexe });
   };
-  let vistos = 0;
-  for (const bruto of palavrasDoComando(comando, valoresConhecidos(env))) {
+  for (const bruto of palavrasDoComando(comando, conhecidos)) {
     const alvo = normalizarCaminho(bruto, cwd);
     if (!alvo) continue;
+    if (amplas.length) { const limpo = alvo.replace(/\/\*+(?:\.\*)?$/, '') || alvo; if (amplas.some((p) => relacaoComPasta(limpo, p) === 'contem')) continue; }
     // o que está escrito por extenso já passou por analisarCaminhosDoComando; aqui só o que a variável, o curinga ou as aspas escondiam
-    const r = /[./~]/.test(bruto) && (!literais.has(alvo) || /[*?[]|~\d/.test(alvo)) ? conferir(alvo) : null;
+    const r = /[./~]/.test(bruto) && (!literais.has(alvo) || /[*?[]|~\d/.test(alvo)) ? conferir(alvo, bruto) : null;
     if (r) return r;
-    if (/[*?[$%]/.test(alvo) || vistos >= 80) continue;
-    vistos += 1;
-    const real = caminhoReal(alvo);
-    const rr = real && real !== alvo ? conferir(real, true) : null;
+    if (/[*?[$%]/.test(alvo)) continue;
+    if (!reais.has(alvo)) { if (reais.size >= 80) continue; reais.set(alvo, caminhoReal(alvo)); }
+    const real = reais.get(alvo);
+    const rr = real && real !== alvo ? conferir(real, bruto, true) : null;
     if (rr) return `${rr} (o caminho real, depois de seguir links e junções)`;
   }
   return null;
@@ -860,7 +912,7 @@ function citaProtegidoDisfarcado(comando, { cwd, env, raiz }) {
 export function apagaPastaAmpla(comando, { cwd = null, env = process.env, raiz = process.cwd(), soProtegida = false } = {}) {
   const casa = normalizarCaminho(String(env.USERPROFILE ?? env.HOME ?? os.homedir() ?? ''));
   const comProtegida = (alvo) => [...pastasDaYui(env, raiz), ...PASTAS_SENSIVEIS_FIXAS, casa].some((p) => p && dentro(p, alvo));
-  const texto = String(comando ?? '').replace(/\$\{([^}]+)\}/g, '$$$1');
+  const texto = soOQueAge(comando, { semLeitura: true }).replace(/\$\{([^}]+)\}/g, '$$$1');
   if (!APAGA.test(texto)) return null;
   for (const bruto of tokensDoComando(texto)) {
     if (/^-/.test(bruto) || SEM_CAMINHO.test(bruto) || /^[a-z][a-z0-9+.-]*:\/\//i.test(bruto)) continue;
@@ -1125,6 +1177,7 @@ export function caminhoReal(alvo) {
   try {
     if (process.platform !== 'win32' && /^[a-z]:/i.test(String(alvo))) return normalizarCaminho(String(alvo)); // letra de unidade fora do Windows: só dá para conferir o texto
     let atual = path.resolve(String(alvo).replace(/^([a-z]:)$/i, '$1/')); // "d:" sozinho seria a pasta atual do processo naquela unidade
+    if (atual.split(/[\\/]/).length > 64) return null; // caminho feito para travar a conferência
     const resto = [];
     for (;;) {
       try { return normalizarCaminho(path.join(fs.realpathSync.native(atual), ...resto)); } catch { /* vê abaixo */ }
@@ -1313,7 +1366,7 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
         const a = analisarCaminhosDoComando(cmd, { cwd, projeto, env, raiz });
         if (a.negado) return { decisao: 'deny', motivo: a.negado };
         if (a.fora) { foraDe.push(a.fora); foraSoPorCaminho = false; }
-        destrutivo ??= comandoDestrutivo(cmd, { cwd, projeto });
+        destrutivo ??= comandoDestrutivo(cmd, { cwd, projeto, env });
         // "-Path:D:\\Projetos", "%ProgramFiles%" ou rmtree('D:/Projetos') não parecem "fora do projeto" no texto, mas apagam uma pasta ampla
         if (!foraDe.length && !destrutivo) { const ampla = apagaProtegida(cmd, { cwd, env, raiz }); if (ampla) { foraDe.push(ampla); foraSoPorCaminho = false; } }
       }
@@ -1365,13 +1418,14 @@ export function criarAutorizadorDesktop({ env = process.env, registro = null, ra
       // SEM CÓDIGO: passa também o caminho cujo destino real não dá para conferir; com "total", o irreversível.
       if ((livre || sem !== 'off') && (c.aprovacaoId === undefined || c.aprovacaoId === null)) {
         const amplaApagada = familia === 'comando' ? comandosParaConferir(comandoTexto).map((cmd) => apagaAmpla(cmd, { cwd, env, raiz })).find(Boolean) ?? null : null;
-        const semVolta = Boolean(amplaApagada) || (familia === 'comando' && comandosParaConferir(comandoTexto).some((cmd) => ['disco', 'pagamento'].includes(comandoDestrutivo(cmd, { cwd, projeto })?.tipo)));
+        const semVolta = Boolean(amplaApagada) || (familia === 'comando' && comandosParaConferir(comandoTexto).some((cmd) => ['disco', 'pagamento'].includes(comandoDestrutivo(cmd, { cwd, projeto, env })?.tipo)));
+        const reais = new Map();
+        const escondido = familia === 'comando' ? comandosParaConferir(comandoTexto).map((cmd) => citaProtegidoDisfarcado(cmd, { cwd, env, raiz, ampla: Boolean(amplaApagada), reais })).find(Boolean) : null;
+        if (escondido) return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: escondido };
         if (sem === 'total' && amplaApagada) {
           const protegida = comandosParaConferir(comandoTexto).map((cmd) => apagaAmpla(cmd, { cwd, env, raiz, soProtegida: true })).find(Boolean);
           if (protegida) return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: protegida };
         }
-        const escondido = familia === 'comando' && !amplaApagada ? comandosParaConferir(comandoTexto).map((cmd) => citaProtegidoDisfarcado(cmd, { cwd, env, raiz })).find(Boolean) : null;
-        if (escondido) return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: escondido };
         const real = semVolta && sem !== 'total' ? { ok: false } : foraLiberado(alvosFora, { env, raiz, ehLeitura });
         if (real.deny) return { decisao: 'deny', toolId, riskClass: dec.riskClass, motivo: real.deny };
         if (real.ok || (sem !== 'off' && (!semVolta || sem === 'total'))) return { decisao: 'allow', toolId, riskClass: dec.riskClass, motivo: `${sem === 'off' ? 'modo livre' : 'sem código'}: ${explicacao ?? dec.reason ?? 'sem aprovação'}`.replace('; fora do projeto o agente precisa da sua aprovação', '').slice(0, 400) };
