@@ -5,7 +5,12 @@
 
 const MAX_OPCOES = 8;
 
-const palavras = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+// invisíveis e "letras vazias" contam como letra ou partem o nome; o NFKD já transformou U+3164 e U+FFA0 em U+1160
+const VAZIOS = /[\u200B-\u200F\u2060-\u2064\uFEFF\u3164\u115F\u1160\uFFA0\u00AD\u034F\uFE00-\uFE0F]/g;
+// NFKD: nome com letra enfeitada vale como o escrito com letra comum
+// símbolo que viraria letras ("™" vira "TM") só separa; letra dentro de círculo ou quadrado continua letra
+const semSimbolo = (t) => t.replace(/\p{So}/gu, (c) => (/^[\p{L}\p{N}]$/u.test(c.normalize('NFKD')) ? c : ' '));
+const palavras = (t) => semSimbolo(String(t ?? '')).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(VAZIOS, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const digitos = (t) => String(t ?? '').replace(/\D/g, '');
 
 /** Junta a mesma pessoa (mesmo número ou mesmo lid) num item só; prefere o que tem `nome`. Grupo só se junta pelo id. */

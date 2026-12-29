@@ -110,7 +110,7 @@ Sem `YUI_GATEWAY_KEYS` (ou sem nenhum provedor configurado) o servidor **não so
 |------|--------|
 | `GET /health` | Público; só diz que está no ar |
 | `GET /v1/models` | `auto`, `smart`, `fast`, seus combos e todos os `provedor/modelo` |
-| `POST /v1/chat/completions` | Chat, com ou sem `"stream": true` (SSE). Devolve `x_gateway` com o provedor que respondeu |
+| `POST /v1/chat/completions` | Chat, com ou sem `"stream": true` (SSE). Devolve `x_gateway` com o provedor que respondeu e, se algum falhou antes, `failures` (provedor, modelo, código e tipo, sem a mensagem) |
 | `GET /v1/gateway/status` | Saúde de cada provedor e modelo, descansos e contadores (nunca as chaves) |
 
 ```bash

@@ -28,7 +28,9 @@ import { falaComConhecimento } from '../ai/manager.js';
 import { tirarCodigos } from '../../utils/knowledgeBase.js';
 import * as memoriaPadrao from '../memory/store.js';
 import { buildMemoryBlock, captureFromUserText, pedeParaGuardar, isMemoryEnabled } from '../discordAdapter.js';
-import { blocoSobreEla } from '../autoconhecimento/index.js';
+import { blocoSobreEla, fecharSeMudouDeAssunto } from '../autoconhecimento/index.js';
+import { comoPedirWhatsApp } from '../ai/promptConversa.js';
+import { anotarUltimaResposta } from '../ai/ultimaResposta.js';
 import { versaoInstalada } from '../versao.js';
 import { rotearAprendizado, observarAprendizado } from '../memory/aprendizado.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
@@ -1078,6 +1080,8 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     auditar('desktop.chat', ctx, { chars: fala.length, stream, ...(agente ? { modo: 'agente' } : {}), ...(programa ? { origem: 'programa', programa: programa.nome } : {}), resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
   }
+  // outro assunto fecha o "continua" do autoconhecimento, mesmo que uma pré-rota responda
+  if (!programa && !continuacao && !subagente && !retomada) fecharSeMudouDeAssunto({ texto: fala, porta: origemDoAparelho(ctx) === 'celular' && ferramentasDoCelularLigadas(d.env) ? 'celular' : 'desktop' });
   // WhatsApp (YUI_WHATSAPP, padrão off): por código, ANTES do interpretador (ele não vê estes pedidos). Só mensagem nova do dono. A conversa guarda duas linhas neutras.
   if (!programa && !continuacao && !subagente && !retomada && whatsappNaChave(d.env)) {
     const doZap = await rotearWhatsAppDoApp(ctx, d, {
@@ -1181,12 +1185,14 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   const ponte = ponteDoTurno(ctx, d, { programa, retomada: Boolean(retomada) });
   const blocoDaPonte = ponte ? ponte.blocoPara('desktop', d.agora().getTime()) : '';
   const sobreEla = programa || retomada ? '' : await d.sobreEla({ ctx, texto: falaDoUsuario, porta: 'desktop' });
-  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla].filter(Boolean).join('\n\n')}`;
+  const doZap = programa || retomada ? '' : comoPedirWhatsApp(falaDoUsuario, d.env).trim();
+  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla, doZap].filter(Boolean).join('\n\n')}`;
+  let quemRespondeu = null; // { provedor, modelo } de quem escreveu, para "qual modelo você usa?"
   const extraDeAuditoria = { ...(programa ? { origem: 'programa', programa: programa.nome } : {}), ...extraDaVisao };
   let turno;
   let resposta;
   try {
-    turno = await comPrazoDoChat(d, () => d.ai.chatTurn({ prompt: fala, history: [...historico], ctx, memoryBlock, text: falaDoUsuario, ...perfilDoApp(d.selecionarPerfil, { ctx, texto: falaDoUsuario, history: historico }) }));
+    turno = await comPrazoDoChat(d, () => d.ai.chatTurn({ prompt: fala, history: [...historico], ctx, memoryBlock, text: falaDoUsuario, aoResponder: (quem) => { quemRespondeu = quem; }, ...perfilDoApp(d.selecionarPerfil, { ctx, texto: falaDoUsuario, history: historico }) }));
     resposta = String(turno?.text ?? '').trim();
   } catch (err) {
     if (err?.code === 'PERFIL_FECHADO') {
@@ -1209,6 +1215,7 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   // JSON de ferramenta cru nunca é resposta (sem `tools`, o desktop não executa ferramentas nem devolve tool_calls)
   if (isRawToolLeak(resposta)) resposta = 'Desculpe, tive um erro ao montar essa resposta. Pode perguntar de novo?';
   else if (!turno?.fechado && !programa) {
+    if (quemRespondeu) anotarUltimaResposta('desktop', quemRespondeu);
     // a resposta de pesquisa vai ao fio como uma linha neutra (nunca o texto derivado da web); turno que pesquisou nunca entra com a resposta
     // (origem "programa": nada vai ao fio do app e nenhuma memória é capturada)
     if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta: turno?.historyLine ?? resposta });
@@ -1247,6 +1254,16 @@ function registrarSegredosOcultos(ctx, d, { ocultos, sessao }) {
     d.gravadorDoDesktop ??= gravadorEmArquivo({ env: { YUI_FACHADA_LOG: d.env.YUI_DESKTOP_LOG || path.join(process.cwd(), 'logs', 'desktop.jsonl') } });
     Promise.resolve(d.gravadorDoDesktop(linha)).catch(() => {});
   } catch { /* a auditoria nunca muda a resposta */ }
+}
+
+/** { provedor, modelo } do que o modo agente sabe de quem respondeu: `via` é "gateway:<provedor>[:n]" ou "perfil:<nome>", `modelo` é o pedido da lista. */
+function quemRodou({ via, modelo } = {}, local = null) {
+  if (local) return { provedor: 'local', modelo: local.id };
+  const [tipo, nome] = String(via ?? '').split(':');
+  if (tipo === 'perfil') return { provedor: 'perfil', modelo: nome };
+  if (tipo !== 'gateway') return { provedor: null, modelo: null };
+  const pedido = String(modelo ?? '').replace(`${nome}/`, '');
+  return { provedor: nome, modelo: ['auto', 'smart', 'fast'].includes(pedido) ? null : pedido };
 }
 
 /** conversarComFerramentas devolve isto (sem ter respondido) quando o celular pediu e não há rota de IA com ferramentas: quem chamou segue no chat comum. */
@@ -1291,7 +1308,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const blocoDaPonte = ponte ? ponte.blocoPara('desktop', d.agora().getTime()) : '';
   // o que ela sabe de si, quando a fala do dono é sobre ela (nunca na Programadora nem na retomada); no modelo local vai a versão curta
   const sobreEla = subagente || retomada ? '' : await d.sobreEla({ ctx, texto: falaDoUsuario, porta: celular ? 'celular' : 'desktop', curto: Boolean(local) });
-  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla].filter(Boolean).join('\n\n');
+  const doZap = subagente || retomada ? '' : comoPedirWhatsApp(falaDoUsuario, d.env).trim();
+  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla, doZap].filter(Boolean).join('\n\n');
   const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, retomada, conversa });
   const limiteDaJanela = janelaDoAgente(d.env);
   // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.
@@ -1364,6 +1382,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const doModelo = subagente ? { modelo: MODELO_SUBAGENTE } : local ? { modelo: local.id } : {};
   let norm;
   let usageReal = null;
+  let ultimaDoModelo = null; // { via, modelo } da última rodada que respondeu
   let fechado = null;
   let laco = { execucoes: [], novos: [], voltas: 0, diagnostico: null };
   let consultouFora = Boolean(celular) && Number(extraDaVisao.imagens) > 0; // celular: o que uma imagem mostra pode ter vindo de outra pessoa
@@ -1372,7 +1391,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const parcial = {};
   try {
     laco = await comPrazoDoChat({ ...d, prazoDoChatMs: subagente?.prazoMs ?? local?.prazoMs ?? d.prazoDoChatMs }, (deadlineAt) => executarLaco({
-      chamar: (msgs, ferramentas, opcoes = {}) => modelo({ messages: msgs, tools: ferramentas, toolChoice: celular && !ferramentas.length ? 'none' : escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(contexto ? { porModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) }),
+      chamar: async (msgs, ferramentas, opcoes = {}) => (ultimaDoModelo = await modelo({ messages: msgs, tools: ferramentas, toolChoice: celular && !ferramentas.length ? 'none' : escolha, ctx, deadlineAt, ...perfil, ...(subagente ? { env: envDoModelo } : {}), ...(liberarSemPrivado.length ? { liberarSemPrivado } : {}), ...(contexto ? { porModelo } : {}), ...(opcoes.evitar ? { evitar: opcoes.evitar } : {}) })),
       normalizar: normalizarMensagemDoModelo,
       mensagens, toolsApp: tools, nomesApp: nomes, toolsServidor,
       ...(celular ? { conferirTexto: conferencia.cobrar } : {}),
@@ -1479,6 +1498,8 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
     return enviarErro(res, 503, 'inteligencia-indisponivel', 'A inteligência da Yui não respondeu agora. Tente de novo em instantes.');
   }
   if (isRawToolLeak(resposta)) { resposta = 'Desculpe, tive um erro ao montar essa resposta. Pode perguntar de novo?'; gravar = false; }
+  // quem escreveu, para "qual modelo você usa?"; nunca a Programadora, nem o texto fixo de quando a IA falha no meio
+  if (!subagente && ultimaDoModelo && norm.tipo === 'texto' && !diag?.falhaDaIa) anotarUltimaResposta(celular ? 'celular' : 'desktop', quemRodou(ultimaDoModelo, local));
   if (gravar) {
     // a trilha do turno (as yui_* guardadas, a cauda do app e as yui_* novas) vai junto, cada resultado cortado em 8 KB
     if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, trilha: [...guardados, ...cauda, ...laco.novos], resposta });

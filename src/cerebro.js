@@ -46,6 +46,7 @@ import { audit } from './core/audit.js';
 import { contextEnabled, contextFilesExist, initContextStore } from './core/context/contextStore.js';
 import { registerCerebroMethods } from './cerebro/metodos.js';
 import { registerChatMethods } from './cerebro/conversa.js';
+import { fecharSeMudouDeAssunto } from './core/autoconhecimento/index.js';
 import { registerResearchMethods, reservaDaCota } from './cerebro/pesquisa.js';
 import { registerCommentMethods } from './cerebro/comentario.js';
 import { registerTaskMethods } from './cerebro/tarefas.js';
@@ -429,6 +430,7 @@ async function bootstrap() {
         const ORIGENS = ['digitado', 'audio', 'anexo', 'encaminhado', 'outro'];
         channel.handle('whatsapp.comando', async (p) => {
           const userId = String(p?.userId ?? '');
+          if (isOwnerId(userId) || userId === String(ownerId)) fecharSeMudouDeAssunto({ texto: p?.texto, porta: 'dm' }); // o que o WhatsApp responde não passa pela conversa
           const vista = p?.vista?.situacao === 'previa' ? { situacao: 'previa', id: String(p.vista.id ?? '').slice(0, 8) } : { situacao: p?.vista?.situacao === 'desconhecida' ? 'desconhecida' : 'outra' };
           return zap.daDm({ userId, texto: String(p?.texto ?? '').slice(0, 5000), channelId: String(p?.channelId ?? '').slice(0, 40), origem: ORIGENS.includes(p?.origem) ? p.origem : 'outro', vista, ehDono: isOwnerId(userId) || userId === String(ownerId) });
         }, { roles: ['bot'], timeoutMs: 40_000 });

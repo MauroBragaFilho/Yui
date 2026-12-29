@@ -15,7 +15,7 @@ const sempre = () => 'ligado';
 const SIM = ['true', '1', 'on', 'sim', 'yes'];
 /** O Yui Desktop e o app do celular entram pela mesma porta: sem YUI_DESKTOP=ativo nenhum dos dois funciona. */
 const comApp = (env) => valor(env, 'YUI_DESKTOP') === 'ativo';
-const falaNaCall = (env) => ['', 's', ...SIM].includes(valor(env, 'YUI_TTS_ENABLED'));
+export const falaNaCall = (env) => ['', 's', ...SIM].includes(valor(env, 'YUI_TTS_ENABLED'));
 const comGoogle = (env) => SIM.includes(valor(env, 'YUI_GOOGLE'));
 
 // `faz` e `falta` são um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.

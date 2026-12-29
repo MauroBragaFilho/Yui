@@ -804,5 +804,44 @@ await test('C3: log de IA com backend=gateway registra provedor, modelo e tentat
   }
 });
 
+await test('o registro diz por que cada IA falhou: failures sem a mensagem, e a linha [AI] só ganha falhas= quando houve falha', async () => {
+  const router = createRouter({
+    providers: ['alfa', 'beta'].map((id, i) => ({ id, label: id, endpoint: `http://x/${id}`, keys: ['k'], priority: i, headers: {}, anonymous: false, models: [{ id: 'm', tier: 'smart' }] })),
+    fetchImpl: async (url) => (String(url).endsWith('/alfa')
+      ? new Response(JSON.stringify({ error: { message: 'pedido grande demais, texto secreto' } }), { status: 413 })
+      : new Response(JSON.stringify({ choices: [{ message: { content: 'oi' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })),
+  });
+  const r = await router.chat({ model: 'auto', messages: [{ role: 'user', content: 'oi' }] });
+  assert.equal(r.x_gateway.provider, 'beta');
+  assert.deepEqual(r.x_gateway.failures.map((f) => Object.keys(f)), [['provider', 'model', 'status', 'kind']]);
+  assert.equal(r.x_gateway.failures[0].status, 413);
+  assert.ok(!JSON.stringify(r.x_gateway).includes('secreto'));
+  const semFalha = await router.chat({ model: 'beta/m', messages: [{ role: 'user', content: 'oi' }] });
+  assert.ok(!('failures' in semFalha.x_gateway));
+
+  const { registerBackend, setActiveBackend, chat, isolatedChat, initAiManager } = await import('../src/core/ai/manager.js');
+  const { logger } = await import('../src/utils/logger.js');
+  const logs = [];
+  const origInfo = logger.info;
+  logger.info = (m) => { logs.push(String(m)); };
+  try {
+    const falha = { provider: 'groq', model: 'openai/gpt-oss-120b', status: 413, kind: 'client' };
+    registerBackend({ name: 'gateway', async chat({ meta }) {
+      Object.assign(meta, { provider: 'gemini', modelPedido: 'g', modelReportado: 'g', attempts: 6, falhas: [falha, { ...falha, status: null, kind: 'transient', model: 'com espaço' }, falha, falha, falha] });
+      return 'ok';
+    } });
+    setActiveBackend('gateway');
+    await chat({ prompt: 'x' });
+    await isolatedChat({ prompt: 'x' });
+    const um = 'groq/openai/gpt-oss-120b:413:client';
+    const esperado = ` falhas=${um},groq/n/d:-:transient,${um},${um}`;
+    assert.ok(logs[0].endsWith(esperado), logs[0]);
+    assert.ok(logs[1].endsWith(`(sem histórico nem memória)${esperado}`), logs[1]);
+  } finally {
+    logger.info = origInfo;
+    initAiManager();
+  }
+});
+
 console.log(`\n${passed} testes OK`);
 process.exit(0);

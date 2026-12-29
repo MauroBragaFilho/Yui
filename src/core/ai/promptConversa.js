@@ -91,10 +91,28 @@ export function agendaGoogleRule(env = process.env) {
     return "\n[AGENDA DO GOOGLE]: Você CONSEGUE criar eventos na agenda do Google do dono (e tarefas), mas só pelo sistema, com confirmação: se ele pedir \"adiciona esse evento no meu calendário\", peça que cole o TEXTO do anúncio (você não abre links nem posts) com data, horário e local, ou diga o dia e a hora; o sistema monta o evento, mostra título, data, horário e local e só cria depois do \"sim\". NUNCA diga que não consegue inserir eventos nem afirme que criou um evento por conta própria: quem cria é o sistema, depois do \"sim\". Compromisso, evento e qualquer pedido de agenda ou calendário vão para a AGENDA (ela avisa no celular dele); lembrete é só quando ele pede lembrete ou aviso." + alterar;
 }
 
-/** Com o WhatsApp ligado (YUI_WHATSAPP), a conversa comum não pode fingir que leu ou enviou: quem faz é o código. Desligado, a regra não existe e nada muda. */
+const nivelDoZap = (env) => {
+    const v = String(env?.YUI_WHATSAPP ?? '').trim().toLowerCase();
+    return v === 'leitura' || v === 'ativo' ? v : '';
+};
+
+/**
+ * Com o WhatsApp ligado (YUI_WHATSAPP), a conversa comum não pode fingir que leu ou enviou: quem faz é o código. Desligado, a regra não existe e nada muda.
+ * Texto neutro, sem ensinar a pedir: vai também no prompt de servidor e de call, onde pode não ser o dono.
+ */
 export function whatsappRule(env = process.env) {
-    if (!['leitura', 'ativo'].includes(String(env?.YUI_WHATSAPP ?? '').trim().toLowerCase())) return '';
-    return "\n[WHATSAPP]: Você não lê nem envia mensagens de WhatsApp por conta própria: quem faz é o sistema, só para o dono, com prévia e confirmação. NUNCA diga que enviou, vai enviar ou leu uma mensagem de WhatsApp. Se o dono pedir e a conversa chegar até você, diga que não enviou nada e peça para repetir assim: \"manda no WhatsApp para NOME: TEXTO\".";
+    if (!nivelDoZap(env)) return '';
+    return "\n[WHATSAPP]: Quem lê e envia mensagens de WhatsApp é o sistema, só para o dono e só em conversa particular; você não faz isso por conta própria. NUNCA diga que enviou, vai enviar ou leu uma mensagem de WhatsApp.";
+}
+
+/** Só para a conversa particular do dono quando a fala dele cita o WhatsApp e o código não a reconheceu: como pedir, sem negar acesso nem inventar. '' fora disso. */
+export function comoPedirWhatsApp(texto, env = process.env) {
+    const nivel = nivelDoZap(env);
+    if (!nivel) return '';
+    const fala = String(texto ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (!/(?<![a-z0-9])(?:whats ?app|whatsap|whats|zap ?zap|zap|wpp)(?![a-z0-9])/.test(fala)) return '';
+    return "\n\n[WHATSAPP DO DONO]: O sistema lê e resume o WhatsApp do dono quando ele pede de um jeito que reconhece: \"o que chegou no zap?\", \"resume a conversa com NOME no zap\", \"resume o grupo NOME no zap\" ou \"mais do zap\". Se a fala dele chegou até você, nada foi lido nem enviado agora. Nunca diga que você não tem acesso ao WhatsApp nem invente o que chegou; se ele queria ler, sugira uma dessas frases. "
+        + (nivel === 'ativo' ? "Para enviar: \"manda no WhatsApp para NOME: TEXTO\", com prévia e o \"sim\" dele." : "Enviar está desligado.");
 }
 
 /**

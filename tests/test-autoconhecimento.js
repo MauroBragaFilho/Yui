@@ -39,6 +39,8 @@ const Raio = await imp('src/core/autoconhecimento/raiox.js');
 const Ficha = await imp('src/core/autoconhecimento/ficha.js');
 const Retrato = await imp('src/core/autoconhecimento/retrato.js');
 const A = await imp('src/core/autoconhecimento/index.js');
+const Ias = await imp('src/core/autoconhecimento/ias.js');
+const Ultima = await imp('src/core/ai/ultimaResposta.js');
 const conversa = await imp('src/cerebro/conversa.js');
 const { createFakeAiBackend } = await imp('src/cerebro/iaFalsa.js');
 const { despacharRotaDesktop, criarFioDoDesktop, versaoInstalada } = await imp('src/core/desktop/rotas.js');
@@ -47,7 +49,7 @@ await initMemory();
 let passed = 0;
 const falhas = [];
 const test = async (nome, fn) => {
-  try { A._esquecerPerguntas(); Raio._esquecerCodigo(); await fn(); passed += 1; console.log(`  ok   ${nome}`); } catch (err) { falhas.push(nome); console.log(`  FALHA ${nome}\n        ${String(err?.stack ?? err).split('\n').slice(0, 6).join('\n        ')}`); }
+  try { A._esquecerPerguntas(); Ultima._esquecerUltimasRespostas(); Raio._esquecerCodigo(); await fn(); passed += 1; console.log(`  ok   ${nome}`); } catch (err) { falhas.push(nome); console.log(`  FALHA ${nome}\n        ${String(err?.stack ?? err).split('\n').slice(0, 6).join('\n        ')}`); }
 };
 const tipo = (t) => Pedido.detectarPerguntaSobreEla(t)?.tipo ?? null;
 
@@ -159,6 +161,30 @@ await test('o assunto vai limpo; o seguimento curto só como "e a voz?"', () => 
   assert.deepEqual(Pedido.detectarSeguimento('e a voz?'), { tipo: 'funciona', assunto: 'voz' });
   assert.deepEqual(Pedido.detectarSeguimento('e o seu WhatsApp'), { tipo: 'funciona', assunto: 'whatsapp' });
   for (const f of ['e aí?', 'e agora?', 'a voz?', 'e o que eu faço com isso tudo aqui agora então?', 'e o dólar?', 'e o gta?', 'e o jogo de ontem?', 'e o tempo amanhã?', 'e a minha mensagem?', 'e a música que eu pedi?']) assert.equal(Pedido.detectarSeguimento(f), null, f);
+});
+
+await test('as frases que falharam: qual modelo, onde roda, onde entra cada IA, aprovação e voz', () => {
+  for (const [esperado, frases] of Object.entries({
+    origem: ['Qual modelo você está utilizando?', 'qual o seu modelo?', 'qual é o modelo que você usa?', 'você tá usando qual modelo?', 'qual ia você é?', 'que ia está respondendo?', 'com qual modelo você responde?',
+      'você roda no notebook ou no pc?', 'você está na nuvem?', 'em qual máquina você está?', 'você tá hospedada onde?', 'onde você tá hospedada?'],
+    ias: ['em qual parte entra o gemini em você?', 'em qual parte está o gemini em você?', 'onde você usa o gemini?', 'onde você usa o nemotron?', 'você usa o omniroute?', 'quais ias você usa?', 'quais modelos você usa?',
+      'que provedores você usa?', 'quais são as suas ias?', 'pra que serve o groq em você?'],
+    funciona: ['você precisa da minha aprovação?', 'você ainda pede código?', 'você pede o meu código?', 'você precisa do meu código?', 'você precisa de código de aprovação?', 'você consegue fazer as coisas sozinha ou precisa de confirmação?', 'a sua voz está ligada?', 'sua voz já foi ativada?',
+      'você já tem voz?', 'você consegue falar?', 'tá respondendo por texto ou por voz?'],
+  })) for (const f of frases) assert.equal(tipo(f), esperado, f);
+  assert.equal(Pedido.detectarPerguntaSobreEla('onde você usa o gemini?').assunto, 'gemini');
+  assert.equal(Pedido.detectarPerguntaSobreEla('quais ias você usa?').assunto, '');
+  assert.match(Pedido.detectarPerguntaSobreEla('você ainda pede código?').assunto, /aprovacao/);
+  assert.equal(Pedido.detectarPerguntaSobreEla('você já tem voz?').assunto, 'voz');
+  for (const f of ['qual modelo de celular você recomenda?', 'qual modelo de carro é melhor?', 'onde fica o gemini no app do google?', 'em qual parte está o gemini?', 'onde está o meu notebook?', 'a voz do cantor está alta',
+    'me ajuda a escolher um modelo de contrato', 'você pode detalhar esse orçamento?', 'continua o texto', 'pode detalhar o orçamento?', 'explica melhor a segunda guerra', 'pode detalhar', 'continua',
+    'você precisa do código?', 'você precisa de um código?', 'você precisa da minha aprovação no projeto?', 'você tá no servidor?', 'você usa o gemini no seu trabalho da escola?']) assert.equal(tipo(f), null, f);
+});
+await test('pedir mais ou citar uma IA só vale como seguimento, com a lista fechada até o fim da frase', () => {
+  for (const f of ['pode detalhar', 'detalha', 'Por favor, pode detalhar', 'me explica melhor', 'explica isso melhor', 'fala mais sobre isso', 'conta mais sobre isso', 'entendi, continua', 'pode detalhar mais essa parte?', 'pode detalhar pra mim?', 'mais detalhes', 'dá mais detalhes', 'não entendi', 'explica de novo', 'explica melhor', 'fala mais', 'me conta mais', 'continua', 'como assim?', 'por quê?']) assert.deepEqual(Pedido.detectarSeguimento(f), { repetir: true }, f);
+  for (const f of ['em qual parte está o gemini?', 'e o gemini?', 'Em qual parte está o gemini?']) assert.deepEqual(Pedido.detectarSeguimento(f), { tipo: 'ias', assunto: 'gemini' }, f);
+  assert.deepEqual(Pedido.detectarSeguimento('Sim, mas tá sendo resposta de texto ou de voz?'), { tipo: 'funciona', assunto: 'voz' });
+  for (const f of ['continua o texto', 'pode detalhar o orçamento?', 'você pode detalhar esse orçamento?', 'explica melhor a segunda guerra', 'fala mais devagar', 'explica o contrato melhor', 'conta uma piada', 'fala isso', 'não entendi o contrato', 'mais detalhes do contrato', 'explica de novo o contrato', 'por que o céu é azul?', 'como assim ele saiu?', 'e o dólar?']) assert.equal(Pedido.detectarSeguimento(f), null, f);
 });
 
 console.log('B. A leitura do código');
@@ -325,7 +351,7 @@ await test('os marcos estão em ordem e o texto não tem travessão nem nome de 
 });
 
 console.log('D. O retrato');
-const TIPOS = ['quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar', 'origem'];
+const TIPOS = ['quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar', 'origem', 'ias'];
 const LIGADA = { YUI_AUTOCONHECIMENTO: 'ativo', YUI_WHATSAPP: 'leitura', YUI_DESKTOP: 'ativo', YUI_LAB: 'ativo', YUI_MEMORY_ENABLED: 'true' };
 await test('todo tipo cabe no teto, com ou sem o código lido, e sempre leva a regra de como falar de si', () => {
   for (const t of TIPOS) for (const codigo of [real, null]) for (const curto of [false, true]) for (const assunto of ['', 'memoria', 'whatsapp voz']) {
@@ -381,19 +407,118 @@ await test('só o dono, no privado; e só quando a pergunta é sobre ela', async
   assert.equal(await A.blocoSobreEla({ ctx: dono, texto: 'bom dia!' }, deps()), '');
   for (const ctx of [null, {}, buildContext({ platform: 'discord', userId: MEMBRO, isDM: true }), buildContext({ platform: 'discord', userId: DONO, guildId: GUILD, channelId: DM }), { ...dono, guildId: GUILD }]) assert.equal(await A.blocoSobreEla({ ctx, texto: 'quem é você?' }, deps()), '');
 });
-await test('o seguimento vale por 10 minutos e só na mesma conversa', async () => {
+await test('o seguimento vale por 5 minutos e só na mesma conversa', async () => {
   let t = 1_000_000;
   const d = deps({ agora: () => t });
   assert.equal(await A.blocoSobreEla({ ctx: dono, texto: 'e a memória?', porta: 'dm' }, d), '', 'sem pergunta antes, é conversa comum');
   await A.blocoSobreEla({ ctx: dono, texto: 'como você funciona?', porta: 'dm' }, d);
-  t += 9 * 60_000;
+  t += 4 * 60_000;
   assert.match(await A.blocoSobreEla({ ctx: dono, texto: 'e a memória?', porta: 'dm' }, d), /- memória \[ligado\]/);
   assert.equal(await A.blocoSobreEla({ ctx: dono, texto: 'e a memória?', porta: 'desktop' }, d), '');
   await A.blocoSobreEla({ ctx: dono, texto: 'mudando de assunto, qual é o melhor carro do GTA para corrida?', porta: 'dm' }, d);
   assert.equal(await A.blocoSobreEla({ ctx: dono, texto: 'e a memória?', porta: 'dm' }, d), '', 'a conversa mudou de assunto');
   await A.blocoSobreEla({ ctx: dono, texto: 'como você funciona?', porta: 'dm' }, d);
-  t += 11 * 60_000;
+  t += 6 * 60_000;
   assert.equal(await A.blocoSobreEla({ ctx: dono, texto: 'e a memória?', porta: 'dm' }, d), '');
+});
+await test('"pode detalhar" repete a última pergunta com mais fundo; reação curta não fecha a janela e outro assunto fecha', async () => {
+  const d = deps({ codigo: async () => real });
+  const pede = (texto) => A.blocoSobreEla({ ctx: dono, texto, porta: 'dm' }, d);
+  assert.equal(await pede('continua'), '', 'janela fechada');
+  const curta = await pede('se analisa');
+  const mais = await pede('Por favor, pode detalhar');
+  assert.match(mais, /pediu mais detalhes/); assert.match(mais, /nem desligado/);
+  assert.ok(mais.length <= Retrato.TETO && !/pediu mais detalhes/.test(curta));
+  for (const r of ['legal', 'entendi', 'kkkkk', 'sim', 'ok', 'valeu', 'que massa', 'que legal', 'muito bom', 'ah sim', 'perfeito', 'certo, entendi', '👍', '😂😂', 'hmm', 'show de bola', 'massa demais']) assert.equal(await pede(r), '', r);
+  assert.match(await pede('e o gemini?'), /Onde cada IA entra/);
+  assert.equal(await pede('continua o texto'), '', 'não é pedir mais sobre ela');
+  assert.equal(await pede('continua'), '', 'outro assunto fechou a janela');
+  await pede('quem é você?');
+  assert.equal(await pede('vou almoçar'), '');
+  assert.equal(await pede('pode detalhar'), '', 'até uma fala curta de outro assunto fecha');
+});
+await test('uma fala de outro assunto respondida só por código também fecha a janela', async () => {
+  const d = deps({ codigo: async () => real });
+  const pede = (texto, porta = 'dm') => A.blocoSobreEla({ ctx: dono, texto, porta }, d);
+  for (const fica of ['continua', 'legal', 'e a memória?', 'quem é você?']) {
+    await pede('se analisa');
+    A.fecharSeMudouDeAssunto({ texto: fica, porta: 'dm' });
+    assert.match(await pede('pode detalhar'), /pediu mais detalhes/, fica);
+  }
+  await pede('se analisa', 'desktop');
+  A.fecharSeMudouDeAssunto({ texto: 'resume meu zap', porta: 'dm' });
+  assert.equal(await pede('continua'), '');
+  assert.match(await pede('continua', 'desktop'), /pediu mais detalhes/, 'a outra porta não muda');
+  A.fecharSeMudouDeAssunto({ texto: undefined, porta: 'desktop' });
+  assert.equal(await pede('continua', 'desktop'), '');
+});
+await test('a fila das conversas privadas não mostra provedor que não as recebe', async () => {
+  const { resetGateway, getGateway } = await imp('src/gateway/index.js');
+  const env = { ...LIGADA, GROQ_API_KEY: 'gsk_abcdefghijklmnop', NVIDIA_API_KEY: 'nvapi-abcdefghijklmnop' };
+  resetGateway();
+  try {
+    assert.ok(getGateway(env).status().fila.some((id) => id.startsWith('pollinations/')), 'o anônimo está na fila geral');
+    const linha = (await A.blocoSobreEla({ ctx: dono, texto: 'quais ias você usa?' }, deps({ env }))).split('\n').find((l) => l.startsWith('- Conversas privadas'));
+    assert.match(linha, /na ordem: Groq \([^)]*\)\.$/);
+    resetGateway();
+    assert.ok(!/Conversas privadas/.test(await A.blocoSobreEla({ ctx: dono, texto: 'quais ias você usa?' }, deps())), 'só com o anônimo, a linha sai');
+  } finally { resetGateway(); }
+});
+await test('a anotação de quem respondeu: só nomes, por porta, e o que não dá para nomear apaga a anterior', () => {
+  Ultima.anotarUltimaResposta('dm', { provedor: 'groq', modelo: 'openai/gpt-oss-120b' }, 10);
+  assert.deepEqual(Ultima.ultimaResposta('dm'), { provedor: 'groq', modelo: 'openai/gpt-oss-120b', quando: 10 });
+  assert.equal(Ultima.ultimaResposta('desktop'), null);
+  Ultima.anotarUltimaResposta('programadora', { provedor: 'groq' }); assert.equal(Ultima.ultimaResposta('programadora'), null);
+  Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini', modelo: 'https://exemplo.com/x' }, 11); assert.equal(Ultima.ultimaResposta('desktop').modelo, null);
+  Ultima.anotarUltimaResposta('dm', { provedor: null }); assert.equal(Ultima.ultimaResposta('dm'), null);
+});
+await test('"qual modelo?" conta quem escreveu a resposta anterior daquela conversa, só nas últimas 24 horas', async () => {
+  let t = Date.parse('2026-12-29T15:00:00Z');
+  const d = deps({ agora: () => t });
+  const pede = () => A.blocoSobreEla({ ctx: dono, texto: 'qual modelo você está utilizando?', porta: 'dm' }, d);
+  assert.match(await pede(), /NÃO vê qual modelo/);
+  Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini', modelo: 'gemini-x' }, t);
+  assert.match(await pede(), /NÃO vê qual modelo/, 'a de outra conversa não vale');
+  Ultima.anotarUltimaResposta('dm', { provedor: 'groq', modelo: 'openai/gpt-oss-120b' }, t);
+  const b = await pede();
+  assert.match(b, /A última resposta que uma IA escreveu nesta conversa foi de Groq \(openai\/gpt-oss-120b\), às 12:00\./); assert.match(b, /sem certeza/); assert.ok(!/NÃO vê qual modelo/.test(b));
+  t += 25 * 60 * 60_000;
+  assert.match(await pede(), /NÃO vê qual modelo/);
+  Ultima.anotarUltimaResposta('dm', { provedor: 'local' }, t);
+  for (const curto of [false, true]) {
+    const c = Retrato.montarRetrato({ tipo: 'origem', assunto: '' }, { env: LIGADA, codigo: real, curto, ultima: Ultima.ultimaResposta('dm') });
+    assert.match(c, /foi de um modelo local em casa, às/); assert.ok(!/Há mais do que coube/.test(c), 'cabe inteiro');
+  }
+});
+await test('onde cada IA entra: lido dos ajustes, a citada primeiro, sem chave nem endereço', async () => {
+  const env = { ...LIGADA, YUI_TTS_OMNIROUTE: 'true', YUI_DESKTOP_AGENTE_MODELO: 'groq/modelo-a,auto', YUI_DESKTOP_SUBAGENTE_MODELO: 'nvidia/nemotron-x', GROQ_API_KEY: 'gsk_segredo', AI_BASE_URL: 'http://10.0.0.5:1/v1' };
+  const fila = ['groq/openai/gpt-oss-120b', 'groq/openai/gpt-oss-20b', 'gemini/gemini-x', 'omniroute/auto'];
+  const tts = await Ias.configDaVoz(env);
+  const linhas = Ias.linhasDasIas({ env, fila, tts });
+  assert.match(linhas[0], /na ordem: Groq \(openai\/gpt-oss-120b\), Google Gemini \(gemini-x\), OmniRoute \(auto\)\./);
+  const tudo = linhas.join('\n');
+  assert.match(tudo, /Ver imagem: primeiro Google Gemini/); assert.match(tudo, /pelo OmniRoute, modelo google\/gemini-3\.8-flash-tts, voz Leda/); assert.match(tudo, /whisper-large-v3-turbo/); assert.match(tudo, /Resumo do WhatsApp: só a Groq/);
+  assert.match(tudo, /Programadora: nvidia\/nemotron-x/); assert.match(tudo, /ferramentas: groq\/modelo-a, a fila automática/);
+  assert.ok(!/gsk_|10\.0\.0\.5|http/.test(tudo));
+  assert.match(Ias.linhasDasIas({ env: { ...env, YUI_VISION_FIRST: 'groq' }, fila, tts }).join('\n'), /primeiro Groq/);
+  assert.ok(!/Conversas privadas|WhatsApp/.test(Ias.linhasDasIas({ env: {}, fila: null }).join('\n')), 'sem Gateway e sem WhatsApp, as linhas saem');
+  assert.match(Ias.linhasDasIas({ env, fila, assunto: 'nemotron' })[0], /Programadora/);
+  assert.match(Ias.linhasDasIas({ env, fila, assunto: 'claude' })[0], /claude: não aparece/);
+  const curtas = Ias.linhasDasIas({ env, fila, assunto: 'nvidia', curto: true });
+  assert.deepEqual(curtas.map((l) => l.split(':')[0]), ['- Programadora', '- Conversas privadas com o seu dono, na ordem']);
+  const b = await A.blocoSobreEla({ ctx: dono, texto: 'você usa o omniroute?' }, deps({ env, fila: async () => fila }));
+  assert.match(b, /Onde cada IA entra[\s\S]*OmniRoute/);
+});
+await test('a linha de agora sai das chaves de verdade, com até 120 caracteres, e só nos tipos combinados', () => {
+  const linha = (tipo, env, curto) => Retrato.montarRetrato({ tipo, assunto: '' }, { env, curto }).split('\n').find((l) => l.startsWith('- Agora:'));
+  for (const t of ['analise', 'origem', 'comparar', 'quem', 'falta']) assert.ok(linha(t, LIGADA).length <= 120, t);
+  assert.match(linha('quem', { YUI_SEM_CODIGO: 'ativo' }), /age sem pedir código[\s\S]*call ligada[\s\S]*por escrito/);
+  const total = linha('quem', { YUI_SEM_CODIGO: 'total' });
+  assert.match(total, /sem pedir código \(só parear aparelho pede\)/); assert.ok(total.length <= 120);
+  assert.match(linha('quem', { YUI_TTS_ENABLED: 'false' }), /ainda pede o seu código[\s\S]*call desligada/);
+  for (const t of ['faz', 'capaz', 'ligado', 'mudou']) assert.equal(linha(t, LIGADA), undefined, t);
+  for (const t of ['quem', 'falta']) assert.equal(linha(t, LIGADA, true), undefined, t);
+  for (const t of ['analise', 'origem', 'comparar']) assert.ok(linha(t, LIGADA, true), t);
 });
 await test('com a rota privada local ligada vai a versão curta: a longa tiraria a memória do dono do pedido ao modelo pequeno', async () => {
   const b = async (env) => (await A.blocoSobreEla({ ctx: dono, texto: 'como funciona a sua memória?' }, deps({ env: { ...LIGADA, ...env } }))).length;
@@ -413,11 +538,11 @@ const turno = ({ user = DONO, guild = null, texto, call = {}, options = {} }) =>
   call: { entry: 'fila', type: 'mention', mentionsBot: true, hasBotName: false, repliesToBot: false, thirdParty: false, voice: false, voiceInteraction: false, voiceItem: false, chatter: false, contextOptIn: false, ...call },
   ownText: texto, memoryQuery: texto, channel: { serverPrompt: null, channelSettings: null, radioBlock: '', toolsActive: [], toolsDisabled: [], maxTokens: {} }, step: 1, prompt: `user: "${texto}"`, options: { main: true, persona: false, memory: false, ...options },
 });
-function cerebro({ ligada = true } = {}) {
+function cerebro({ ligada = true, ...mais } = {}) {
   const fake = createFakeAiBackend();
   const chamadas = [];
   const brain = conversa.createChatBrain({ ai: { listBackends: () => [{ name: 'falsa', active: true }], async chat(a) { chamadas.push(a); return fake.chat(a); } }, logger: { debug() {}, info() {}, warn() {}, error() {} },
-    env: { ...process.env, ...(ligada ? { YUI_AUTOCONHECIMENTO: 'ativo', YUI_WHATSAPP: 'leitura' } : {}) }, memoryBlock: () => '', context: { enabled: () => false, init: async () => {}, read: () => [], lastAt: () => null, recordOnce: () => ({ recorded: true }) } });
+    env: { ...process.env, ...(ligada ? { YUI_AUTOCONHECIMENTO: 'ativo', YUI_WHATSAPP: 'leitura' } : {}) }, memoryBlock: () => '', context: { enabled: () => false, init: async () => {}, read: () => [], lastAt: () => null, recordOnce: () => ({ recorded: true }) }, ...mais });
   return { chamadas, dizer: (p) => brain.turn(turno(p), { role: 'bot' }) };
 }
 const TEM = /SOBRE VOCÊ MESMA/;
@@ -473,14 +598,75 @@ await test('programa ligado ao Desktop nunca recebe, mesmo usando a conta do don
   const r = await noApp('como você funciona?', { headers: { 'X-Yui-Origem': 'programa', 'X-Yui-Programa': 'teste' } });
   assert.equal(r.status, 200, r.bruto); assert.ok(!TEM.test(JSON.stringify(chat[0])));
 });
+await test('cada porta fecha a janela no começo do turno, antes das respostas por código; só a fala nova do dono conta', async () => {
+  // sobreEla vazio: aqui só o começo do turno pode fechar
+  const sobreEla = async () => '';
+  const d = deps({ codigo: async () => real });
+  const abre = (porta) => A.blocoSobreEla({ ctx: dono, texto: 'se analisa', porta }, d);
+  const aberta = async (porta) => (await A.blocoSobreEla({ ctx: dono, texto: 'continua', porta }, d)) !== '';
+  const outro = 'como está o tempo hoje?';
+  const c = cerebro({ sobreEla });
+  await abre('dm');
+  await c.dizer({ texto: outro, user: MEMBRO }); await c.dizer({ texto: outro, guild: GUILD }); await c.dizer({ texto: outro, options: { main: false } });
+  assert.equal(await aberta('dm'), true);
+  await c.dizer({ texto: outro }); assert.equal(await aberta('dm'), false);
+  await abre('desktop'); await abre('celular');
+  app({ sobreEla });
+  await noApp(outro, { headers: { 'X-Yui-Origem': 'programa', 'X-Yui-Programa': 'teste' } }); assert.equal(await aberta('desktop'), true);
+  assert.equal((await noApp(outro)).status, 200); assert.equal(await aberta('desktop'), false); assert.equal(await aberta('celular'), true);
+  await abre('desktop');
+  app({ sobreEla, ctx: { ...CTX_APP, plataformaDoAparelho: 'android' }, env: { ...process.env, YUI_CELULAR_FERRAMENTAS: 'ativo' } });
+  assert.equal((await noApp(outro)).status, 200); assert.equal(await aberta('celular'), false); assert.equal(await aberta('desktop'), true);
+  assert.match(fs.readFileSync(path.join(RAIZ, 'src/cerebro.js'), 'utf8'), /if \(isOwnerId\(userId\) \|\| userId === String\(ownerId\)\) fecharSeMudouDeAssunto\(\{ texto: p\?\.texto, porta: 'dm' \}\);[\s\S]{0,600}zap\.daDm\(/);
+});
 await test('a porta certa e a versão curta: o celular é "celular"; a Programadora nem pergunta', () => {
   const rotas = fs.readFileSync(path.join(RAIZ, 'src/core/desktop/rotas.js'), 'utf8');
   assert.match(rotas, /const sobreEla = subagente \|\| retomada \? '' : await d\.sobreEla\(\{ ctx, texto: falaDoUsuario, porta: celular \? 'celular' : 'desktop', curto: Boolean\(local\) \}\)/);
   assert.match(rotas, /const sobreEla = programa \|\| retomada \? '' :/);
   assert.equal(versaoInstalada(falsa), 'abcdef1', 'a versão segue saindo por rotas.js');
 });
+await test('a fala do zap que chega à IA leva como pedir: DM, chat e modo agente; nunca programa, Programadora nem chave desligada', async () => {
+  const COMO = /\[WHATSAPP DO DONO\]/;
+  const c = cerebro();
+  await c.dizer({ texto: 'será que tem coisa no zap pra mim' }); await c.dizer({ texto: 'bom dia, tudo certo?' }); await c.dizer({ texto: 'será que tem coisa no zap pra mim', guild: GUILD });
+  assert.match(c.chamadas[0].system, COMO); assert.ok(!COMO.test(c.chamadas[1].system)); assert.ok(!COMO.test(JSON.stringify(c.chamadas[2])));
+  const fala = 'o zap anda estranho ultimamente';
+  const env = { ...process.env, YUI_WHATSAPP: 'leitura' };
+  const chat = app({ env });
+  assert.equal((await noApp(fala)).status, 200); assert.match(chat[0].memoryBlock, COMO);
+  assert.equal((await noApp(fala, { headers: { 'X-Yui-Origem': 'programa', 'X-Yui-Programa': 'teste' } })).status, 200); assert.ok(!COMO.test(JSON.stringify(chat[1])));
+  let visto = '';
+  app({ env, modeloAgente: async (a) => { visto = JSON.stringify(a.messages); return { message: { role: 'assistant', content: 'Ok.' }, usage: null }; } });
+  assert.equal((await noApp(fala, { extra: { tools: TOOLS } })).status, 200); assert.match(visto, COMO);
+  assert.equal((await noApp(fala, { extra: { tools: TOOLS, model: 'yui-programador' } })).status, 200); assert.ok(!COMO.test(visto));
+  const off = app({ env: { ...process.env, YUI_WHATSAPP: 'off' } });
+  await noApp(fala); assert.ok(!COMO.test(off[0].memoryBlock));
+});
+await test('Desktop: anota quem escreveu (chat e modo agente), nunca a Programadora', async () => {
+  app({ ai: { chatTurn: async (a) => { a.aoResponder?.({ provedor: 'gemini', modelo: 'gemini-x' }); return { text: 'Resposta.', researched: false }; } } });
+  assert.equal((await noApp('oi, tudo bem?')).status, 200);
+  assert.equal(Ultima.ultimaResposta('desktop').provedor, 'gemini');
+  Ultima._esquecerUltimasRespostas();
+  app({ modeloAgente: async () => ({ message: { role: 'assistant', content: 'Ok.' }, usage: null, via: 'gateway:groq:2', modelo: 'groq/openai/gpt-oss-120b' }) });
+  assert.equal((await noApp('oi, tudo bem?', { extra: { tools: TOOLS, model: 'yui-programador' } })).status, 200);
+  assert.equal(Ultima.ultimaResposta('desktop'), null, 'a Programadora não conta');
+  assert.equal((await noApp('oi, tudo bem?', { extra: { tools: TOOLS } })).status, 200);
+  assert.deepEqual({ ...Ultima.ultimaResposta('desktop'), quando: 0 }, { provedor: 'groq', modelo: 'openai/gpt-oss-120b', quando: 0 });
+});
+await test('DM: o AI Manager anota só a conversa do dono no privado do Discord, nunca a chamada isolada', async () => {
+  const ai = await imp('src/core/ai/manager.js');
+  ai.registerBackend({ name: 'gateway', async chat({ meta }) { Object.assign(meta, { provider: 'groq', modelPedido: 'pedido-x', modelReportado: null, attempts: 1 }); return 'ok'; } }, { activate: true });
+  ai.setActiveBackend('gateway');
+  try {
+    for (const ctx of [null, buildContext({ platform: 'discord', userId: MEMBRO, isDM: true }), buildContext({ platform: 'discord', userId: DONO, guildId: GUILD, channelId: DM }), buildContext({ platform: 'app', userId: DONO, isDM: true })]) await ai.chat({ prompt: 'oi', ctx });
+    await ai.isolatedChat({ prompt: 'oi', ctx: dono });
+    assert.equal(Ultima.ultimaResposta('dm'), null);
+    await ai.chat({ prompt: 'oi', ctx: dono });
+    assert.deepEqual({ ...Ultima.ultimaResposta('dm'), quando: 0 }, { provedor: 'groq', modelo: 'pedido-x', quando: 0 });
+  } finally { ai.initAiManager(); }
+});
 await test('os módulos não importam o Discord nem gravam nada', () => {
-  for (const f of ['pedido.js', 'raiox.js', 'ficha.js', 'retrato.js', 'index.js']) {
+  for (const f of ['pedido.js', 'raiox.js', 'ficha.js', 'retrato.js', 'ias.js', 'index.js', '../ai/ultimaResposta.js']) {
     const t = fs.readFileSync(path.join(RAIZ, 'src/core/autoconhecimento', f), 'utf8');
     assert.ok(!/discord\.js|from '\.\.\/\.\.\/(?:handlers|discord)/.test(t), f); assert.ok(!/writeFile|appendFile|unlink|rmSync|fetch\(|axios/.test(t), f);
   }

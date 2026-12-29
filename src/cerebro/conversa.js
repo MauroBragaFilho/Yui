@@ -48,7 +48,7 @@ import { buildMemoryBlock } from '../core/discordAdapter.js';
 import { conversaNova, horasDoCumprimento, instrucaoDeCumprimento } from '../core/cumprimento.js';
 import * as defaultAi from '../core/ai/manager.js';
 import {
-  buildConversationSystemPrompt, toolsDefinitionFromNames, loadMcpTools, searchOfferedFor, LIMITS_REACHED_TEXT,
+  buildConversationSystemPrompt, toolsDefinitionFromNames, loadMcpTools, searchOfferedFor, LIMITS_REACHED_TEXT, comoPedirWhatsApp,
 } from '../core/ai/promptConversa.js';
 import {
   contextEnabled, resolveContextTarget, isDirectCall, initContextStore, readContextTurns, readContextLastAt, recordContextExchangeOnce, isUnsafeForContext, isErrorReply,
@@ -98,7 +98,7 @@ import { fusoDoDono } from '../core/fuso.js';
 import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
 import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, NOTA_NADA_MUDOU } from './lacoDaDm.js';
-import { blocoSobreEla } from '../core/autoconhecimento/index.js';
+import { blocoSobreEla, fecharSeMudouDeAssunto } from '../core/autoconhecimento/index.js';
 import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 import { emSombra } from '../core/orquestracao/fachada.js';
 import { doTurnoDoChat } from '../core/orquestracao/adaptadores.js';
@@ -961,6 +961,7 @@ export function createChatBrain(deps = {}) {
     // Vai no bloco da memória pelo mesmo motivo: com ele o provedor nunca é anônimo.
     if (o.main && f.ownText && ehConversaPrivadaDoDono({ ctx, call, o })) {
       try { const sobreEla = await sobreElaPara({ ctx, texto: f.ownText, porta: 'dm' }); if (sobreEla) memoryBlock += `\n\n${sobreEla}`; } catch { /* idem */ }
+      memoryBlock += comoPedirWhatsApp(f.ownText, env); // fala do zap que escapou do código: ela ensina a pedir, em vez de dizer que não tem acesso
     }
     portao('memoria');
     const persona = o.persona ? personaFor(ctx) : undefined;
@@ -1245,6 +1246,8 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       if (f.ctx?.role === 'OWNER' && f.ownText && !f.call?.chatter && !f.call?.thirdParty) notarAtividadeDoDono(now());
       audienciaDoTurno(f, p, meta, stepNo); // voz com a chave ligada: f.audiencia (e, se privado, f.ctx remontado como a DM do dono); senão nada muda
       if (f.audiencia?.invalidada) return Promise.resolve(comAudiencia(f, { text: '', model: 'cérebro', failed: false, usedSearch: false, searchFailure: '', searchRetryAfterMs: 0 }));
+      // outro assunto fecha o "continua" do autoconhecimento, mesmo que esta fala seja respondida só por código
+      if (o.main && f.ownText && ehConversaPrivadaDoDono({ ctx: f.ctx, call: f.call, o })) fecharSeMudouDeAssunto({ texto: f.ownText, porta: 'dm' });
       f.decision = decide(f);
       // B2.6: o mesmo RequestContext da fachada única, em SOMBRA (YUI_FACHADA; padrão off = nada é chamado). Agendado fora da resposta; nunca executa.
       emSombra(() => doTurnoDoChat(f, { meta, prompt, step: stepNo }));

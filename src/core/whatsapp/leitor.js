@@ -13,6 +13,8 @@ export const MAX_CONVERSAS = 12;
 const MAX_MENSAGENS = 500;
 const LITERAL = Object.freeze({ mensagens: 6, caracteres: 800 });
 const DIA_MS = 24 * 60 * 60_000;
+const FOLGA_MS = 10 * 60_000; // mensagem que chega atrasada, com hora de antes do último resumo
+const chaveDe = (m) => `${m.conversa}|${m.id}`;
 
 const MIDIA = Object.freeze({
   foto: 'foto', video: 'vídeo', audio: 'áudio', documento: 'documento', figurinha: 'figurinha', localizacao: 'localização', contato: 'contato', enquete: 'enquete',
@@ -142,8 +144,6 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     };
   }
 
-  // o jeito de pedir o resto tem de ser reconhecido por pedido.js
-  const comoPedir = (c) => (c.grupo ? `resume o grupo ${c.nome} no zap` : `resume as mensagens de ${c.nome} no zap`);
   const contagem = (c) => plural(c.recebidas || c.mensagens.length, 'mensagem', 'mensagens');
 
   async function paraIa(conversas, porId, fuso) {
@@ -159,13 +159,16 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     }
   }
 
-  /** O resumo pronto: pessoas antes de grupos e, dentro, primeiro o que pede resposta. `todas` já vem na ordem de leitura. */
+  /**
+   * O resumo pronto: pessoas antes de grupos e, dentro, primeiro o que pede resposta. `todas` já vem na ordem de leitura.
+   * `feito` diz se a IA respondeu; `fora` são as conversas que não entraram.
+   */
   async function resumo(todas, { cabeca, porId, fuso, max, mais }) {
     const lidas = todas.slice(0, MAX_CONVERSAS);
     const r = await paraIa(lidas, porId, fuso);
     if (!r) {
       const linhas = [...cabeca, FRASES.semResumo, ...todas.map((c) => `${c.titulo}: ${contagem(c)}`)];
-      return caber(linhas, max);
+      return { texto: caber(linhas, max), feito: false, fora: [] };
     }
     const porNumero = new Map(r.itens.map((it) => [it.n, it]));
     const cortadas = new Set(r.cortadas ?? []);
@@ -181,12 +184,14 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     }));
 
     const avisoDeMais = mais && todas.length > 1 ? ['Há mais mensagens do que eu leio de uma vez; li as mais recentes.'] : [];
-    const rodape = (dentro, fora) => (fora.length ? [`Li ${dentro} de ${plural(todas.length, 'conversa', 'conversas')}. Para o resto, peça: ${comoPedir(fora[0])}`] : []);
+    // a frase sugerida tem de ser reconhecida por pedido.js
+    const rodape = (dentro, fora) => (fora.length ? [`Li ${dentro} de ${plural(todas.length, 'conversa', 'conversas')}. Para o resto, peça: mais do zap`] : []);
     let cabem = blocos.length;
     let linhas;
+    let fora;
     do {
       const dentro = blocos.slice(0, cabem);
-      const fora = [...blocos.slice(cabem).map((b) => b.c), ...todas.slice(MAX_CONVERSAS)];
+      fora = [...blocos.slice(cabem).map((b) => b.c), ...todas.slice(MAX_CONVERSAS)];
       linhas = [...cabeca];
       let secao = null;
       for (const b of dentro) {
@@ -198,7 +203,71 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
       linhas.push(...avisoDeMais, ...rodape(dentro.length, fora));
       cabem -= 1;
     } while (linhas.join('\n').length > max && cabem > 0);
-    return caber(linhas, max);
+    return { texto: caber(linhas, max), feito: true, fora };
+  }
+
+  /** As conversas com algo recebido, na ordem de leitura: pessoas antes de grupos, a mais recente primeiro. */
+  function agrupar(mensagens, porId) {
+    const porConversa = new Map();
+    for (const m of mensagens) {
+      const chave = porId.get(m.conversa)?.id ?? m.conversa;
+      if (!porConversa.has(chave)) porConversa.set(chave, []);
+      porConversa.get(chave).push(m);
+    }
+    return [...porConversa].map(([id, lista]) => conversaDe(id, lista, porId)).filter((c) => c.recebidas > 0)
+      .sort((a, b) => Number(a.grupo) - Number(b.grupo) || b.ultima - a.ultima);
+  }
+
+  const contarTudo = (todas) => {
+    const total = todas.reduce((s, c) => s + c.recebidas, 0);
+    return `${plural(todas.length, 'conversa', 'conversas')}, ${plural(total, 'mensagem recebida', 'mensagens recebidas')}.`;
+  };
+
+  // só horas e ids de conversa, só em RAM: nada de conteúdo, e um reinício esquece
+  let marca = null; // o último resumo geral que vale para o "desde então"
+  let vistas = new Set(); // as mensagens dos minutos finais dele: a que chegou atrasada, com hora de antes, não está aqui e ainda entra nas novas
+  let ultimoGeral = null;
+  const pendentes = new Map(); // id da conversa -> { chaves, desde, ate, primeira, em } do que ficou de fora (`primeira`: a hora da mensagem mais antiga)
+
+  /** Junta o que ficou de fora ao que já esperava; sai só o que este resumo cobriu por inteiro. */
+  function anotarFora(todas, fora, desde, ate, t) {
+    const deFora = new Set(fora);
+    for (const c of todas) {
+      const id = c.contato.id;
+      const p = pendentes.get(id);
+      if (deFora.has(c)) {
+        pendentes.set(id, {
+          chaves: new Set([...(p?.chaves ?? []), ...c.mensagens.map((m) => m.conversa)]),
+          desde: Math.min(desde, p?.desde ?? desde), ate: Math.max(ate, p?.ate ?? ate),
+          primeira: Math.min(c.mensagens[0].quando, p?.primeira ?? Infinity), em: t,
+        });
+      } else if (p && desde <= p.primeira && ate >= p.ate) pendentes.delete(id);
+    }
+  }
+
+  /** "mais do zap": só o que o último resumo geral deixou de fora. */
+  async function resto({ porId, fuso, max, cabeca }) {
+    const mensagens = [];
+    let mais = false;
+    for (const p of pendentes.values()) {
+      for (const conversa of p.chaves) {
+        const r = await buscar({ conversa, desde: p.desde, ate: p.ate, limite: MAX_MENSAGENS });
+        mensagens.push(...r.mensagens);
+        mais ||= r.mais;
+      }
+    }
+    const todas = agrupar(mensagens.sort((a, b) => a.quando - b.quando), porId);
+    if (!todas.length) {
+      pendentes.clear();
+      return null;
+    }
+    cabeca.push(`WhatsApp, o que tinha ficado de fora: ${contarTudo(todas)}`);
+    const r = await resumo(todas, { cabeca, porId, fuso, max, mais });
+    if (r.feito) {
+      const faltam = new Set(r.fora.map((c) => c.contato.id));
+      for (const id of [...pendentes.keys()]) if (!faltam.has(id)) pendentes.delete(id);
+    }
+    return r.texto;
   }
 
   async function ler(pedido, superficie) {
@@ -208,6 +277,9 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     const fuso = fusoDoDono(env);
     const t = agora();
     const comAlvo = Boolean(pedido.alvo);
+    for (const [id, p] of pendentes) if (t - p.em > DIA_MS) pendentes.delete(id);
+    // sem resumo recente (ou logo após reiniciar), o "resto" é o pedido geral
+    const soOResto = !comAlvo && pedido.resto === true && ultimoGeral !== null && t - ultimoGeral < DIA_MS;
 
     const estado = await adaptador.estado();
     const caiu = estado?.conectado !== true;
@@ -215,26 +287,43 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     if (caiu && estado?.motivo !== 'esperando' && estado?.motivo !== 'conectando') return semLigacao();
 
     const { juntos, porId } = indexar(await adaptador.contatos());
-    const { desde, ate, nome: periodo } = intervalo(pedido.periodo, comAlvo, t, fuso);
     const cabeca = caiu ? [FRASES.caiu] : [];
+    if (soOResto && pendentes.size) {
+      const texto = await resto({ porId, fuso, max, cabeca });
+      if (texto !== null) return responder(texto);
+    }
+    const qual = soOResto ? 'novas' : pedido.periodo; // nada ficou de fora: "tem mais?" é o que chegou depois
+    const janela = intervalo(qual, comAlvo, t, fuso);
+    const { ate, nome: periodo } = janela;
+    const desdeAMarca = !comAlvo && qual === 'novas' && marca !== null && t - marca < DIA_MS;
+    const desde = desdeAMarca ? marca + 1 - FOLGA_MS : janela.desde;
 
     if (!comAlvo) {
-      const { mensagens, mais } = await buscar({ conversa: null, desde, ate, limite: MAX_MENSAGENS });
-      const porConversa = new Map();
-      for (const m of mensagens) {
-        const chave = porId.get(m.conversa)?.id ?? m.conversa;
-        if (!porConversa.has(chave)) porConversa.set(chave, []);
-        porConversa.get(chave).push(m);
-      }
-      const todas = [...porConversa].map(([id, lista]) => conversaDe(id, lista, porId)).filter((c) => c.recebidas > 0)
-        .sort((a, b) => Number(a.grupo) - Number(b.grupo) || b.ultima - a.ultima);
+      const { mensagens: achadas, mais } = await buscar({ conversa: null, desde, ate, limite: MAX_MENSAGENS });
+      const mensagens = desdeAMarca ? achadas.filter((m) => m.quando > marca || !vistas.has(chaveDe(m))) : achadas;
+      const todas = agrupar(mensagens, porId);
       if (!todas.length) {
         if (caiu && !mensagens.length) return semLigacao();
-        return responder([...cabeca, `Não há mensagens recebidas no WhatsApp ${periodo}.`].join('\n'));
+        const vazio = soOResto ? 'Não ficou nada de fora no último resumo do WhatsApp.' : null;
+        const nada = desdeAMarca
+          ? vazio ?? `Nada de novo no WhatsApp desde o resumo das ${quando(marca, fuso, false)}. Para rever as últimas 24 horas, peça: resume meu zap`
+          : `Não há mensagens recebidas no WhatsApp ${periodo}.`;
+        return responder([...cabeca, nada].join('\n'));
       }
-      const total = todas.reduce((s, c) => s + c.recebidas, 0);
-      cabeca.push(`WhatsApp ${periodo}: ${plural(todas.length, 'conversa', 'conversas')}, ${plural(total, 'mensagem recebida', 'mensagens recebidas')}.`);
-      return responder(await resumo(todas, { cabeca, porId, fuso, max, mais }));
+      cabeca.push(`WhatsApp ${desdeAMarca ? `desde o último resumo, às ${quando(marca, fuso, false)}` : periodo}: ${contarTudo(todas)}`);
+      const r = await resumo(todas, { cabeca, porId, fuso, max, mais });
+      if (r.feito) {
+        ultimoGeral = t;
+        anotarFora(todas, r.fora, desdeAMarca ? Math.min(marca + 1, mensagens[0].quando) : desde, ate, t);
+        // a marca só anda se este resumo começou onde o anterior parou ("hoje" pode deixar a noite de ontem para trás);
+        // com a conexão caída ainda pode chegar mensagem de antes de agora, e ela também não anda
+        const semBuraco = desde <= (marca !== null && t - marca < DIA_MS ? marca - FOLGA_MS : t - DIA_MS) + 1;
+        if (qual !== 'ontem' && semBuraco && !caiu) {
+          marca = t;
+          vistas = new Set(achadas.filter((m) => m.quando > t - FOLGA_MS).map(chaveDe));
+        }
+      }
+      return responder(r.texto);
     }
 
     const achado = procurar(juntos, pedido.alvo, pedido.grupo === true);
@@ -293,7 +382,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     }
     const conversa = { ...conversaDe(contato.id, mensagens, porId), contato, grupo: Boolean(contato.grupo), nome, titulo };
     cabeca.push(`WhatsApp, ${titulo}, ${periodo}:`);
-    return responder(await resumo([conversa], { cabeca, porId, fuso, max, mais }));
+    return responder((await resumo([conversa], { cabeca, porId, fuso, max, mais })).texto);
   }
 
   return async ({ pedido, superficie } = {}) => {
