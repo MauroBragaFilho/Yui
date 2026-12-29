@@ -306,7 +306,7 @@ export function criarAssistenteDoWhatsApp({ env = process.env, adaptador, fachad
       let r = null;
       try { r = await adaptador.apagarGuardado(); } catch { r = null; }
       if (r?.ok !== true) return responder('apagar', TEXTOS.naoApaguei);
-      return responder('apagar', r.mensagens > 0 ? TEXTOS.apaguei : TEXTOS.nadaGuardado);
+      return responder('apagar', r.mensagens > 0 || r.contatos > 0 ? TEXTOS.apaguei : TEXTOS.nadaGuardado);
     }
     if (!pedido.forte) return NAO_TRATADO;
     if (!(await conectado())) return responder('leitura', TEXTOS.desconectado);

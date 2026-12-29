@@ -1,0 +1,586 @@
+// WhatsApp, o programa separado (zap): o registro sem texto, a guarda em laço, os métodos do canal e nada de conteúdo fora da guarda.
+// O canal é o de verdade (neste processo) e o programa roda num processo filho com ligação e proteção de mentira (tests/_zap-falso.js),
+// aberto sob o bloqueio de integração externa e encerrado só pelo handle. Contatos inventados, tudo em pasta temporária. Sem rede, sem WhatsApp e sem IA.
+// Execução: npm run test:whatsappzap   (node tests/test-whatsapp-zap.js)
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { criarRegistro, codigoDoErro } from '../src/core/whatsapp/zap/registro.js';
+import { semLigacao } from '../src/core/whatsapp/zap/ligacao.js';
+import { criarProcessoDoZap } from '../src/core/whatsapp/zap/processo.js';
+import { startChannelServer } from '../src/core/channel/server.js';
+import { acquireOwnerLock } from '../src/database/ownerLock.js';
+import { criarBloqueioTemporario } from './helpers/bloqueioExternoTeste.js';
+
+const RAIZ = path.resolve(import.meta.dirname, '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-whatsapp-zap-'));
+let passed = 0;
+const failures = [];
+const test = async (name, fn) => {
+  try { await fn(); passed += 1; console.log(`  ok   ${name}`); } catch (err) {
+    failures.push(name); console.log(`  FALHA ${name}\n        ${String(err?.stack ?? err).split('\n').slice(0, 8).join('\n        ')}`);
+  } finally {
+    await encerrarTudo();
+  }
+};
+const section = (t) => console.log(`\n${t}`);
+const dormir = (ms) => new Promise((r) => { setTimeout(r, ms); });
+async function ate(fn, oQue, prazoMs = 10_000) {
+  const fim = Date.now() + prazoMs;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > fim) throw new Error(`não aconteceu: ${oQue}`);
+    await dormir(40);
+  }
+}
+
+const ANA = '5500900001234@s.whatsapp.net';
+const BRUNO = '5500900005678@s.whatsapp.net';
+let n = 0;
+const bloqueio = criarBloqueioTemporario({ teste: 'test:whatsappzap' }); // o programa não sai do loopback nem abre outro programa
+
+const vivos = new Set();
+const servidores = new Set();
+const noMesmoProcesso = new Set();
+async function encerrarTudo() {
+  for (const p of [...noMesmoProcesso]) { noMesmoProcesso.delete(p); await p.parar(); }
+  for (const f of [...vivos]) await f.parar().catch(() => {});
+  for (const s of [...servidores]) { servidores.delete(s); await s.close(); }
+}
+
+/** Um cenário: a pasta, o canal de verdade e o jeito de abrir o programa nele. */
+async function cenario() {
+  const raiz = path.join(tmp, `c${++n}`);
+  fs.mkdirSync(raiz, { recursive: true });
+  const logsDoCanal = [];
+  const anota = (t) => logsDoCanal.push(String(t));
+  const segredo = path.join(raiz, 'canal.json');
+  const canal = await startChannelServer({
+    roles: ['bot', 'zap'], port: 0, secretFile: segredo, restrictFile: () => {}, requestTimeoutMs: 20_000,
+    logger: { debug: anota, info: anota, warn: anota, error: anota },
+  });
+  servidores.add(canal);
+  bloqueio.portaDoTeste(canal.port);
+  const pasta = path.join(raiz, 'secrets', 'whatsapp');
+  const arquivoDoRegistro = path.join(raiz, 'logs', 'zap.log');
+  const c = {
+    raiz, pasta, canal, logsDoCanal,
+    banco: path.join(pasta, 'guarda.db'),
+    chave: path.join(pasta, 'guarda.chave'),
+    registro: () => (fs.existsSync(arquivoDoRegistro) ? fs.readFileSync(arquivoDoRegistro, 'utf8') : ''),
+    marcar: (nome) => fs.writeFileSync(path.join(raiz, nome), ''),
+    desmarcar: (nome) => fs.rmSync(path.join(raiz, nome), { force: true }),
+    pedir: (metodo, params = {}) => canal.request('zap', metodo, params),
+    estado: () => canal.request('zap', 'zap.estado', {}),
+    quando: (cond, oQue) => ate(async () => {
+      if (!canal.isConnected('zap')) return null;
+      const e = await c.pedir('zap.estado');
+      return cond(e) ? e : null;
+    }, oQue),
+    async subir({ entrada = 'tests/_zap-falso.js', env = {} } = {}) {
+      const filho = spawn(process.execPath, [...bloqueio.argv, path.join(RAIZ, entrada)], {
+        cwd: raiz, // o que o logger do canal criar cai aqui
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        env: {
+          ...process.env, NODE_ENV: 'test', YUI_WHATSAPP: 'leitura', YUI_EDICAO: '', YUI_CHANNEL_SECRET_FILE: segredo,
+          YUI_DB_OWNER_HEARTBEAT_MS: '100', YUI_DB_OWNER_STALE_MS: '5000', YUI_TESTE_PASTA: raiz, ...bloqueio.env('zap'), ...env,
+        },
+      });
+      const f = { filho, saida: '', erros: '', msgs: [], saiu: null };
+      filho.stdout.on('data', (d) => { f.saida += d; });
+      filho.stderr.on('data', (d) => { f.erros += d; });
+      filho.on('message', (m) => f.msgs.push(m));
+      const fim = new Promise((resolve) => filho.on('close', (code) => { f.saiu = code; vivos.delete(f); resolve(code); }));
+      f.fim = () => fim;
+      f.mandar = (m) => filho.send(m);
+      f.ligacoes = () => f.msgs.filter((m) => m.tipo === 'ligacao').map((m) => m.acao);
+      let seq = 0;
+      f.evento = async (ev, tipo = 'evento') => {
+        const numero = ++seq;
+        f.mandar({ tipo, ev, texto: ev?.texto, n: numero });
+        await ate(() => f.msgs.some((m) => m.tipo === 'entregue' && m.n === numero), 'o evento ser entregue');
+      };
+      f.saude = async () => {
+        const id = `s${++seq}`;
+        f.mandar({ tipo: 'saude', id });
+        return ate(() => f.msgs.find((m) => m.tipo === 'saude' && m.id === id), 'a resposta de saúde');
+      };
+      f.parar = async () => {
+        if (f.saiu !== null) return f.saiu;
+        if (filho.connected) filho.send({ tipo: 'desligar' });
+        const prazo = setTimeout(() => filho.kill(), 8_000); // pelo handle, só o que este teste abriu
+        const code = await fim;
+        clearTimeout(prazo);
+        return code;
+      };
+      vivos.add(f);
+      return f;
+    },
+    async aberto(opcoes) {
+      const f = await c.subir(opcoes);
+      await c.quando((e) => e.guarda === 'aberta' && e.conectado, 'a guarda abrir e a ligação começar');
+      return f;
+    },
+  };
+  return c;
+}
+
+const msg = (id, extra = {}) => ({
+  tipo: 'mensagem', conversa: ANA, id, minha: false, autor: { id: ANA, nome: 'Ana Exemplo' }, quando: Date.now() - 1000, texto: `oi ${id}`, ...extra,
+});
+const contatos = (lista) => ({ tipo: 'contatos', lista });
+const comCodigo = (code) => (e) => e.code === code;
+
+section('Registro');
+await test('só código e números: nada de texto livre, e o erro vira código', () => {
+  const arquivo = path.join(tmp, 'r1', 'logs', 'zap.log');
+  const r = criarRegistro({ arquivo, agora: () => new Date(2026, 11, 28, 21, 0, 5).getTime() });
+  r.anotar('guarda-aberta', { mensagens: 12 });
+  r.anotar('Ana Exemplo disse oi', { nome: 'Ana Exemplo', 'Ana Exemplo': 1, mensagens: Infinity });
+  r.anotar('evento-falhou', { erro: new TypeError('Ana Exemplo') });
+  assert.equal(fs.readFileSync(arquivo, 'utf8'), '2026-12-28 21:00:05 guarda-aberta mensagens=12\n2026-12-28 21:00:05 codigo-invalido\n2026-12-28 21:00:05 evento-falhou erro=TypeError\n');
+  assert.equal(codigoDoErro({ code: 'SQLITE_BUSY' }), 'SQLITE_BUSY');
+  assert.equal(codigoDoErro({ code: 'Ana Exemplo', name: 'Bruno Teste' }), 'DESCONHECIDO');
+  assert.equal(codigoDoErro(null), 'DESCONHECIDO');
+});
+await test('passou do tamanho fica a metade final, em linhas inteiras, e nunca lança', () => {
+  const arquivo = path.join(tmp, 'r2', 'zap.log');
+  const r = criarRegistro({ arquivo, maxBytes: 600 });
+  for (let i = 0; i < 60; i += 1) r.anotar('volta', { i });
+  const texto = fs.readFileSync(arquivo, 'utf8');
+  assert.ok(texto.length <= 600, String(texto.length));
+  assert.match(texto, / volta i=59\n$/);
+  for (const linha of texto.trimEnd().split('\n')) assert.match(linha, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d volta i=\d+$/);
+  assert.doesNotThrow(() => criarRegistro({ arquivo: tmp }).anotar('nada'));
+});
+
+section('Contrato');
+await test('a ligação e o canal não têm marcar como lida, ficar online, grupo nem status', async () => {
+  assert.deepEqual(Object.keys(semLigacao()).sort(), ['enviar', 'estado', 'iniciar', 'parar']);
+  assert.deepEqual(await semLigacao().enviar({}), { estado: 'falhou', motivo: 'sem-conexao' });
+  assert.equal(semLigacao().estado().conectado, false);
+  const metodos = [];
+  const processo = criarProcessoDoZap({
+    pasta: path.join(tmp, 'contrato'), registro: { anotar() {} }, ligacao: semLigacao(),
+    chaveiro: { existe: () => false, criar: async () => { throw Object.assign(new Error('CHAVE_PROTECAO'), { code: 'CHAVE_PROTECAO' }); } },
+    conectarCanal: (opcoes) => {
+      assert.equal(opcoes.role, 'zap');
+      assert.deepEqual(opcoes.logger, {});
+      return { handle: (nome) => metodos.push(nome), onState: () => {}, close: async () => {}, connected: false };
+    },
+  });
+  noMesmoProcesso.add(processo);
+  processo.iniciar();
+  await dormir(50);
+  assert.deepEqual(metodos.sort(), ['zap.apagar', 'zap.contatos', 'zap.enviar', 'zap.estado']);
+  assert.deepEqual(processo.saude(), { ok: true, pronto: true, canal: false, guarda: 'sem-chave', conectado: false, mensagens: 0 });
+});
+await test('o programa só importa o permitido: sem Discord, dotenv, config, memória, IA, gateway ou baileys', () => {
+  const RE = /(?:^|\n)[ \t]*(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|(?:^|\n)[ \t]*import\s*['"]([^'"]+)['"]/g;
+  const permitidos = new Set(['src/core/channel/client.js', 'src/core/channel/secret.js', 'src/core/channel/protocol.js', 'src/database/ownerLock.js',
+    'src/database/owners.js', 'src/operacao/filho.js', 'src/utils/logger.js', 'src/database/snapshot.js']);
+  const pacotes = new Set(['ws', 'winston', 'winston-daily-rotate-file', 'fs', 'path']);
+  const vistos = new Set();
+  const andar = (rel) => {
+    if (vistos.has(rel)) return;
+    vistos.add(rel);
+    assert.ok(rel.startsWith('src/core/whatsapp/zap/') || permitidos.has(rel), `o programa não pode carregar ${rel}`);
+    const codigo = fs.readFileSync(path.join(RAIZ, rel), 'utf8');
+    // import() só interessa no código do próprio programa (o snapshot.js traz um tipo em JSDoc)
+    if (rel.startsWith('src/core/whatsapp/zap/')) assert.ok(!/\bimport\(['"`]/.test(codigo.replace(/\/\*[\s\S]*?\*\//g, '')), `import() em ${rel}`);
+    for (const m of codigo.matchAll(RE)) {
+      const alvo = m[1] ?? m[2];
+      if (alvo.startsWith('.')) andar(path.posix.join(path.posix.dirname(rel), alvo));
+      else assert.ok(alvo.startsWith('node:') || pacotes.has(alvo), `${rel} importa ${alvo}`);
+    }
+  };
+  andar('src/core/whatsapp/zap/index.js');
+  assert.ok(vistos.has('src/core/whatsapp/zap/guarda.js'), 'o grafo foi andado');
+});
+await test('com a chave desligada ou na edição pessoal o programa sai com 0 sem abrir nada', async () => {
+  const c = await cenario();
+  for (const env of [{ YUI_WHATSAPP: '' }, { YUI_WHATSAPP: 'off' }, { YUI_WHATSAPP: 'ativo', YUI_EDICAO: 'pessoal' }]) {
+    const f = await c.subir({ entrada: 'src/core/whatsapp/zap/index.js', env });
+    assert.equal(await f.fim(), 0);
+  }
+  assert.ok(!fs.existsSync(c.pasta));
+  assert.equal(c.canal.isConnected('zap'), false);
+});
+
+section('O programa');
+await test('sobe, abre a guarda, liga, responde estado, contatos em páginas, envio e saúde', async () => {
+  const c = await cenario();
+  const f = await c.aberto();
+  assert.ok(f.msgs.some((m) => m.tipo === 'pronto' && m.papel === 'zap'));
+  assert.deepEqual(await c.estado(), { conectado: true, motivo: 'de-mentira', guarda: 'aberta', mensagens: 0 });
+  assert.ok(fs.existsSync(c.chave) && fs.existsSync(c.banco));
+  await f.evento(msg('a'));
+  await f.evento(contatos(Array.from({ length: 450 }, (_, i) => ({ id: `55009${String(i).padStart(8, '0')}@s.whatsapp.net`, nome: 'Bruno Teste' }))));
+  const um = await c.pedir('zap.contatos', { depois: 0 });
+  assert.equal(um.contatos.length, 400);
+  assert.equal(um.total, 450);
+  const dois = await c.pedir('zap.contatos', { depois: um.proximo });
+  assert.equal(dois.contatos.length, 50);
+  assert.equal(dois.proximo, null);
+  assert.deepEqual(await c.pedir('zap.enviar', { destino: ANA, texto: 'oi', chave: 'ap:1' }), { estado: 'enviado' });
+  assert.deepEqual(await c.pedir('zap.enviar', { destino: ANA, texto: 'ESTRANHO x', chave: 'ap:2' }), { estado: 'incerto' });
+  assert.deepEqual(await c.pedir('zap.enviar', { destino: ANA, texto: 'LANCAR', chave: 'ap:3' }), { estado: 'incerto' });
+  const antes = f.msgs.filter((m) => m.tipo === 'enviou').length;
+  for (const torto of [{ destino: 'status@broadcast' }, { texto: '' }, { texto: 'x'.repeat(1501) }, { texto: 7 }, { chave: 'com espaço' }, { chave: '' }]) {
+    assert.deepEqual(await c.pedir('zap.enviar', { destino: ANA, texto: 'oi', chave: 'ap:4', ...torto }), { estado: 'falhou', motivo: 'invalido' });
+  }
+  assert.equal(f.msgs.filter((m) => m.tipo === 'enviou').length, antes, 'pedido torto não chega à ligação');
+  const s = await f.saude();
+  assert.deepEqual([s.ok, s.pronto, s.canal, s.guarda, s.conectado, s.mensagens], [true, true, true, 'aberta', true, 1]);
+  for (const metodo of ['zap.marcarLida', 'zap.online', 'zap.entrarNoGrupo', 'zap.status']) await assert.rejects(() => c.pedir(metodo), comCodigo('METHOD_NOT_FOUND'), metodo);
+  assert.equal(await f.parar(), 0);
+  assert.deepEqual(f.ligacoes(), ['iniciar', 'parar']);
+  assert.ok(!fs.existsSync(path.join(c.pasta, 'guarda.owner')), 'soltou a trava');
+  assert.match(c.registro(), /canal-ligado/);
+});
+await test('a varredura periódica tira do disco o que venceu', async () => {
+  const c = await cenario();
+  const f = await c.aberto();
+  await f.evento(msg('t', { quando: Date.now(), somePorSegundos: 1 }));
+  const linhas = () => {
+    const db = new DatabaseSync(c.banco, { readOnly: true, timeout: 2000 });
+    try { return db.prepare('SELECT COUNT(*) AS n FROM mensagens').get().n; } finally { db.close(); }
+  };
+  assert.equal(linhas(), 1);
+  await ate(() => linhas() === 0, 'a vencida sair');
+});
+await test('evento que faz a guarda lançar não derruba o programa', async () => {
+  const c = await cenario();
+  const f = await c.aberto();
+  await f.evento({ texto: 'qualquer' }, 'explosivo');
+  await f.evento(msg('depois'));
+  assert.equal((await c.estado()).mensagens, 1);
+  assert.match(c.registro(), /evento-falhou erro=GUARDA_INDISPONIVEL/);
+  assert.equal(f.saiu, null);
+});
+await test('proteção que não abre: fica no ar, não apaga nada e abre depois com o que havia', async () => {
+  const c = await cenario();
+  let f = await c.aberto();
+  await f.evento(msg('a'));
+  await f.evento(msg('b'));
+  await f.parar();
+  const antes = [fs.readFileSync(c.chave), fs.readFileSync(c.banco)];
+  c.marcar('sem-protecao');
+  f = await c.subir();
+  await c.quando((e) => e.guarda === 'sem-chave', 'ficar sem chave');
+  await dormir(400); // várias voltas do laço
+  assert.deepEqual(await c.estado(), { conectado: false, motivo: 'de-mentira', guarda: 'sem-chave', mensagens: 0 });
+  assert.equal((await f.saude()).ok, true);
+  assert.deepEqual(f.ligacoes(), [], 'a ligação não começa sem a guarda');
+  assert.deepEqual(await c.pedir('zap.enviar', { destino: ANA, texto: 'oi', chave: 'ap:1' }), { estado: 'falhou', motivo: 'sem-conexao' });
+  await assert.rejects(() => c.pedir('zap.contatos', { depois: 0 }), comCodigo('GUARDA_FECHADA'));
+  assert.deepEqual([fs.readFileSync(c.chave), fs.readFileSync(c.banco)], antes);
+  assert.equal(c.registro().match(/guarda-sem-chave/g).length, 1, 'anota só quando muda');
+  c.desmarcar('sem-protecao');
+  await c.quando((e) => e.guarda === 'aberta' && e.mensagens === 2, 'abrir com as antigas');
+  assert.doesNotMatch(c.registro(), /guarda-recriada/);
+});
+await test('trava ocupada: espera sem sair; trava perdida: para a ligação, fecha a guarda e volta', async () => {
+  const c = await cenario();
+  const outro = acquireOwnerLock(path.join(c.pasta, 'guarda'), { role: 'limpeza', heartbeatMs: 100, staleMs: 5000 });
+  const f = await c.subir();
+  await c.quando((e) => e.guarda === 'ocupada', 'ver a trava ocupada');
+  await assert.rejects(() => c.pedir('zap.apagar'), comCodigo('GUARDA_OCUPADA'));
+  assert.deepEqual(f.ligacoes(), []);
+  assert.ok(!fs.existsSync(c.chave), 'sem a trava nem a chave é criada');
+  outro.release();
+  await c.quando((e) => e.guarda === 'aberta' && e.conectado, 'assumir quando solta');
+  await f.evento(msg('a'));
+  const trava = path.join(c.pasta, 'guarda.owner');
+  const nossa = JSON.parse(fs.readFileSync(trava, 'utf8'));
+  fs.writeFileSync(trava, JSON.stringify({ ...nossa, pid: process.pid, token: 'de-outro' }));
+  await ate(() => f.ligacoes().includes('parar'), 'a ligação parar');
+  await c.quando((e) => e.guarda === 'ocupada' && !e.conectado && e.mensagens === 0, 'a guarda fechar');
+  fs.rmSync(trava);
+  await c.quando((e) => e.guarda === 'aberta' && e.conectado && e.mensagens === 1, 'voltar');
+  assert.match(c.registro(), /trava-perdida/);
+  assert.deepEqual(f.ligacoes(), ['iniciar', 'parar', 'iniciar']);
+});
+await test('banco estragado e chave ilegível: recria', async () => {
+  for (const [alvo, chaveMuda] of [['banco', false], ['chave', true]]) {
+    const c = await cenario();
+    let f = await c.aberto();
+    await f.evento(msg('a'));
+    await f.parar();
+    const chaveAntes = fs.readFileSync(c.chave, 'utf8');
+    fs.writeFileSync(c[alvo], 'isto não é um arquivo bom '.repeat(100));
+    f = await c.aberto();
+    assert.equal((await c.estado()).mensagens, 0, alvo);
+    assert.match(c.registro(), /guarda-recriada/);
+    assert.equal(fs.readFileSync(c.chave, 'utf8') !== chaveAntes, chaveMuda, alvo);
+    await f.parar();
+  }
+});
+await test('banco ocupado ou que não abre: não apaga', async () => {
+  const c = await cenario();
+  let f = await c.aberto();
+  await f.evento(msg('a'));
+  await f.parar();
+  const chaveAntes = fs.readFileSync(c.chave, 'utf8');
+  const dono = new DatabaseSync(c.banco);
+  dono.exec('BEGIN EXCLUSIVE');
+  f = await c.subir();
+  await c.quando((e) => e.guarda === 'indisponivel', 'ver o banco ocupado');
+  dono.exec('ROLLBACK');
+  dono.close();
+  await c.quando((e) => e.guarda === 'aberta' && e.mensagens === 1, 'abrir com a antiga');
+  await f.parar();
+  // um diretório no lugar do banco faz o papel de "sem permissão": não abre e não é estrago
+  fs.rmSync(c.banco);
+  fs.mkdirSync(c.banco);
+  f = await c.subir();
+  await c.quando((e) => e.guarda === 'indisponivel', 'ver que não abre');
+  await dormir(300);
+  assert.ok(fs.statSync(c.banco).isDirectory());
+  assert.equal(fs.readFileSync(c.chave, 'utf8'), chaveAntes);
+  assert.doesNotMatch(c.registro(), /guarda-recriada/);
+  assert.deepEqual(f.ligacoes(), []);
+});
+
+section('Apagar tudo');
+await test('chave e banco novos, a antiga reentregue não volta, o que chega no meio entra, dois pedidos viram um', async () => {
+  const c = await cenario();
+  const f = await c.aberto();
+  const antiga = msg('velha');
+  await f.evento(antiga);
+  await f.evento(contatos([{ id: BRUNO, nome: 'Bruno Teste' }]));
+  const chaveAntes = fs.readFileSync(c.chave, 'utf8');
+  c.marcar('protecao-lenta');
+  const pedidos = Promise.all([c.pedir('zap.apagar'), c.pedir('zap.apagar')]);
+  await dormir(200); // no meio do apagar (a chave nova demora)
+  await f.evento(msg('no-meio', { quando: Date.now() }));
+  const [um, dois] = await pedidos;
+  assert.deepEqual(um, { ok: true, mensagens: 1, contatos: 1 });
+  assert.deepEqual(dois, um);
+  assert.equal(c.registro().match(/ apagado /g).length, 1);
+  assert.notEqual(fs.readFileSync(c.chave, 'utf8'), chaveAntes);
+  assert.equal((await c.estado()).mensagens, 1, 'o que chegou no meio entrou');
+  await f.evento(antiga);
+  await f.evento({ ...antiga, id: 'outra-velha' });
+  assert.equal((await c.estado()).mensagens, 1, 'nada de antes volta');
+  assert.equal((await c.pedir('zap.contatos', { depois: 0 })).total, 0);
+  assert.deepEqual(f.ligacoes(), ['iniciar'], 'a ligação segue');
+  await f.parar();
+  await c.aberto();
+  assert.equal((await c.estado()).mensagens, 1, 'a chave nova vale depois de reabrir');
+});
+await test('funciona sem a chave abrir; a marca vale na guarda que nascer depois', async () => {
+  const c = await cenario();
+  let f = await c.aberto();
+  const antiga = msg('velha');
+  await f.evento(antiga);
+  await f.parar();
+  c.marcar('sem-protecao');
+  f = await c.subir();
+  await c.quando((e) => e.guarda === 'sem-chave', 'ficar sem chave');
+  assert.deepEqual(await c.pedir('zap.apagar'), { ok: true, mensagens: 1, contatos: 0 });
+  assert.ok(!fs.existsSync(c.banco) && !fs.existsSync(c.chave));
+  c.desmarcar('sem-protecao');
+  await c.quando((e) => e.guarda === 'aberta' && e.conectado, 'abrir a nova');
+  await f.evento(antiga);
+  assert.equal((await c.estado()).mensagens, 0);
+});
+
+section('Fresta por fresta (o programa neste processo, com canal, trava, chave e ligação de mentira)');
+const CHAVE = crypto.randomBytes(32);
+const erroDeChave = () => Object.assign(new Error('CHAVE_PROTECAO'), { code: 'CHAVE_PROTECAO' });
+async function emMemoria({ pasta = path.join(tmp, `m${++n}`), ligacao = {}, chaveiro = {}, tempos = {}, esperar = true } = {}) {
+  const chave = path.join(pasta, 'guarda.chave');
+  const x = { pasta, chave, metodos: {}, registro: [], aoEvento: null, envios: 0, iniciou: 0, parou: 0, perderTrava: null };
+  const l = {
+    iniciar: async ({ aoEvento }) => { x.iniciou += 1; x.aoEvento = aoEvento; },
+    parar: async () => { x.parou += 1; },
+    estado: () => ({ conectado: true }),
+    enviar: async () => { x.envios += 1; return { estado: 'enviado' }; },
+    ...ligacao,
+  };
+  x.p = criarProcessoDoZap({
+    pasta, registro: { anotar: (codigo) => x.registro.push(codigo) }, ligacao: l,
+    chaveiro: {
+      existe: () => fs.existsSync(chave), abrir: async () => CHAVE, criar: async () => { fs.writeFileSync(chave, 'x'); return CHAVE; },
+      apagar: () => fs.rmSync(chave, { force: true }), ...chaveiro,
+    },
+    conectarCanal: () => ({ handle: (nome, fn) => { x.metodos[nome] = fn; }, onState() {}, close: async () => {} }),
+    trava: (_, { onLost }) => { const posse = { held: true, release() {} }; x.perderTrava = () => { posse.held = false; onLost(); }; return posse; },
+    tempos: { esperas: [30], pararLigacaoMs: 100, ...tempos },
+  });
+  x.estado = () => x.metodos['zap.estado']();
+  fs.mkdirSync(pasta, { recursive: true });
+  noMesmoProcesso.add(x.p);
+  x.p.iniciar();
+  if (esperar) await ate(() => x.estado().guarda === 'aberta' && x.aoEvento, 'abrir');
+  return x;
+}
+const contarNoDisco = (pasta) => {
+  const db = new DatabaseSync(path.join(pasta, 'guarda.db'), { readOnly: true });
+  try { return db.prepare('SELECT COUNT(*) AS n FROM mensagens').get().n; } finally { db.close(); }
+};
+
+await test('o histórico em bloco entra inteiro, e o motivo da ligação só passa se for um código', async () => {
+  const x = await emMemoria({ ligacao: { estado: () => ({ conectado: false, motivo: 'Ana Exemplo 5500900001234' }) } });
+  x.aoEvento([msg('a'), msg('b')]);
+  assert.deepEqual(x.estado(), { conectado: false, guarda: 'aberta', mensagens: 2 });
+});
+await test('envio que lança é incerto e a ligação foi chamada uma vez só', async () => {
+  let envios = 0;
+  const x = await emMemoria({ ligacao: { enviar: async () => { envios += 1; throw new Error('caiu depois de mandar'); } } });
+  assert.deepEqual(await x.metodos['zap.enviar']({ destino: ANA, texto: 'oi', chave: 'a:1' }), { estado: 'incerto' });
+  assert.equal(envios, 1);
+});
+await test('erro passageiro ao abrir o banco não apaga a guarda; as vencidas saem já na abertura', async () => {
+  const x = await emMemoria();
+  x.aoEvento([msg('fica'), msg('vence')]);
+  await x.p.parar();
+  const banco = path.join(x.pasta, 'guarda.db');
+  const db = new DatabaseSync(banco);
+  db.exec('UPDATE mensagens SET vence = 1 WHERE rowid = 2');
+  db.close();
+  const antes = fs.readFileSync(banco);
+  const y = await emMemoria({ pasta: x.pasta, chaveiro: { abrir: async () => Buffer.alloc(16) }, esperar: false }); // chave torta: o banco não abre, mas daria para apagar
+  await ate(() => y.estado().guarda === 'indisponivel', 'ver que não abre');
+  await dormir(100);
+  await y.p.parar();
+  assert.deepEqual(fs.readFileSync(banco), antes);
+  await emMemoria({ pasta: x.pasta });
+  assert.equal(contarNoDisco(x.pasta), 1);
+});
+await test('ligação que falha ao começar tenta de novo; a falha atrasada de uma antiga não mexe na que está de pé', async () => {
+  let vezes = 0;
+  let falharPrimeira;
+  const x = await emMemoria({
+    ligacao: {
+      iniciar: () => { vezes += 1; if (vezes === 1) return Promise.reject(new Error('x')); if (vezes === 2) return new Promise((_, r) => { falharPrimeira = r; }); return Promise.resolve(); },
+    },
+    esperar: false,
+  });
+  await ate(() => vezes === 2, 'tentar de novo');
+  x.perderTrava();
+  await ate(() => vezes === 3, 'religar depois da trava');
+  falharPrimeira(new Error('atrasada'));
+  await dormir(150);
+  assert.equal(vezes, 3, 'sem uma segunda ligação por cima');
+  assert.deepEqual(await x.metodos['zap.enviar']({ destino: ANA, texto: 'oi', chave: 'a:1' }), { estado: 'enviado' });
+});
+await test('ligação que não responde à parada não impede a guarda de reabrir', async () => {
+  const x = await emMemoria({ ligacao: { parar: () => new Promise(() => {}) } });
+  x.perderTrava();
+  assert.equal(x.estado().guarda, 'abrindo');
+  await ate(() => x.estado().guarda === 'aberta' && x.iniciou === 2, 'reabrir e religar');
+});
+await test('parada no meio da criação da chave: nada abre nem liga depois', async () => {
+  let soltar;
+  const x = await emMemoria({ chaveiro: { criar: () => new Promise((r) => { soltar = r; }) }, esperar: false });
+  await ate(() => soltar, 'pedir a chave');
+  await x.p.parar();
+  soltar(CHAVE);
+  await dormir(100);
+  assert.equal(x.iniciou, 0);
+  assert.ok(!fs.existsSync(path.join(x.pasta, 'guarda.db')));
+});
+await test('apagar e sair antes de a guarda nova nascer: o apagado não volta pelo histórico na próxima subida', async () => {
+  let falha = false;
+  const x = await emMemoria({ chaveiro: { criar: async () => { if (falha) throw erroDeChave(); return CHAVE; } } });
+  const velha = msg('velha');
+  x.aoEvento(velha);
+  fs.writeFileSync(`${x.chave}.tmp-abc`, 'sobra de uma criação interrompida');
+  falha = true;
+  assert.deepEqual(await x.metodos['zap.apagar'](), { ok: true, mensagens: 1, contatos: 0 });
+  assert.equal(x.parou, 1, 'sem guarda, a ligação para (o que chegasse se perderia)');
+  await x.p.parar();
+  assert.deepEqual(fs.readdirSync(x.pasta), ['apagado-ate']);
+  const y = await emMemoria({ pasta: x.pasta });
+  y.aoEvento([velha, msg('nova', { quando: Date.now() })]);
+  assert.equal(y.estado().mensagens, 1);
+  assert.ok(!fs.existsSync(path.join(x.pasta, 'apagado-ate')));
+});
+await test('apagar que falha no meio avisa, e o que era para sair não volta', async () => {
+  const pasta = path.join(tmp, `m${++n}`);
+  const teimoso = path.join(pasta, 'guarda.db.zz'); // um diretório com o nome do banco faz a apagada dos arquivos lançar
+  const x = await emMemoria({ pasta, chaveiro: { apagar: () => { fs.rmSync(path.join(pasta, 'guarda.chave'), { force: true }); fs.mkdirSync(teimoso, { recursive: true }); } } });
+  const velha = msg('velha');
+  x.aoEvento(velha);
+  await assert.rejects(() => x.metodos['zap.apagar'](), comCodigo('APAGAR_FALHOU'));
+  fs.rmdirSync(teimoso);
+  await ate(() => x.estado().guarda === 'aberta', 'reabrir');
+  x.aoEvento(velha);
+  assert.equal(x.estado().mensagens, 0);
+});
+
+section('Nada de conteúdo fora da guarda');
+await test('texto, nome e número marcados não aparecem em disco, saída, saúde, erro nem log do canal', async () => {
+  const TEXTO = 'ZEBRA-LILAS-4471 o segredo';
+  const NOME = 'Quartzo Exemplo Marcado';
+  const NUMERO = '5500900007777';
+  const conversa = `${NUMERO}@s.whatsapp.net`;
+  const tudo = `${TEXTO} | ${NOME} | ${NUMERO}`;
+  const c = await cenario();
+  const vistos = [];
+  const procurar = (onde) => {
+    const arquivos = fs.readdirSync(c.raiz, { recursive: true }).map((nome) => path.join(c.raiz, nome)).filter((p) => fs.statSync(p).isFile());
+    const alvos = [...arquivos.map((p) => [path.relative(c.raiz, p), fs.readFileSync(p)]), ...onde.map(([nome, texto]) => [nome, Buffer.from(texto)])];
+    for (const [nome, bytes] of alvos) {
+      for (const p of [TEXTO, NOME, NUMERO]) {
+        for (const codificacao of ['utf8', 'utf16le']) assert.ok(!bytes.includes(Buffer.from(p, codificacao)), `"${p}" (${codificacao}) apareceu em ${nome}`);
+      }
+    }
+    return arquivos.map((p) => path.relative(c.raiz, p).replaceAll('\\', '/'));
+  };
+  const semMarca = async (metodo, params) => {
+    try { vistos.push(JSON.stringify(await c.pedir(metodo, params))); } catch (err) { vistos.push(`${err.code} ${err.message} ${JSON.stringify(err)}`); }
+  };
+  const marcada = () => msg('m1', { conversa, autor: { id: conversa, nome: NOME }, texto: TEXTO });
+  const processos = [];
+  const subir = async () => { const f = await c.aberto(); processos.push(f); return f; };
+
+  let f = await subir();
+  await f.evento(marcada());
+  await f.evento(contatos([{ id: conversa, nome: NOME, numero: NUMERO }]));
+  await f.evento({ texto: tudo }, 'explosivo');
+  assert.equal((await c.estado()).mensagens, 1, 'a marcada foi guardada mesmo');
+  await semMarca('zap.enviar', { destino: conversa, texto: `LANCAR ${tudo}`, chave: 'ap:1' });
+  await semMarca('zap.enviar', { destino: conversa, texto: `ESTRANHO ${tudo}`, chave: 'ap:2' });
+  await semMarca('zap.enviar', { destino: tudo, texto: tudo, chave: tudo });
+  await semMarca('zap.estado', {});
+  vistos.push(JSON.stringify(await f.saude()));
+  const nomes = procurar([]);
+  assert.ok(nomes.includes('secrets/whatsapp/guarda.db') && nomes.includes('logs/zap.log'), nomes.join());
+  f.mandar({ tipo: 'lancar', texto: tudo });
+  assert.equal(await f.fim(), 1);
+
+  f = await subir();
+  f.mandar({ tipo: 'rejeitar', texto: tudo });
+  assert.equal(await f.fim(), 1);
+
+  f = await subir();
+  await semMarca('zap.apagar', {});
+  await semMarca('zap.contatos', { depois: 0 });
+  vistos.push(JSON.stringify(await f.saude()));
+  await f.parar();
+
+  assert.match(c.registro(), /erro-grave erro=TypeError/);
+  assert.match(c.registro(), /erro-grave erro=Error/);
+  assert.match(c.registro(), /envio-falhou erro=Error/);
+  procurar([
+    ...processos.flatMap((p, i) => [[`saída ${i}`, p.saida], [`erro ${i}`, p.erros], [`mensagens ${i}`, JSON.stringify(p.msgs)]]),
+    ['respostas e erros do canal', vistos.join('\n')],
+    ['log do canal', c.logsDoCanal.join('\n')],
+  ]);
+  // fora o aviso do próprio Node sobre o node:sqlite, a saída de erro fica vazia
+  for (const p of processos) assert.equal(p.erros.replace(/^.*(ExperimentalWarning|--trace-warnings).*$/gm, '').trim(), '');
+});
+
+await encerrarTudo();
+await test('o bloqueio de integração externa não viu nenhuma tentativa', () => bloqueio.fechar('fim'));
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(`\n${passed} testes ok, ${failures.length} falhas`);
+process.exitCode = failures.length ? 1 : 0;

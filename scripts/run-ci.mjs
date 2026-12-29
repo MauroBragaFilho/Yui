@@ -111,6 +111,10 @@ export const SUITES = [
   'test:whatsapppedido',
   'test:whatsappenvio',
   'test:whatsappportas',
+  // WhatsApp, etapa 2 (tudo desligado): a guarda cifrada, o programa separado (zap) e as pontes com o supervisor, o canal e o cérebro.
+  'test:whatsappguarda',
+  'test:whatsappzap',
+  'test:whatsapppontes',
   'test:desktopestadovivo',
   'test:audiorecebido',
   // Áudio recebido, 05/12: o serviço do núcleo transcreverAudio(bytes, nomeDoArquivo), só a Groq (whisper-large-v3-turbo), com a Groq falsa: formatos, chaves, falhas, nada em disco, log sem texto.

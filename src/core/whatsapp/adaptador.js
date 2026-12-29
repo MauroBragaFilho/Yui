@@ -13,7 +13,7 @@
  * @property {() => Promise<Contato[]>} contatos
  * @property {(p: { destino: string, texto: string, chave: string }) => Promise<{ estado: 'entregue'|'enviado'|'falhou'|'incerto', motivo?: string }>} enviar
  *   `falhou` só com a CERTEZA de que não saiu; na dúvida é `incerto`. `chave` é a mesma para a mesma aprovação (para o adaptador não repetir).
- * @property {() => Promise<{ ok: boolean, mensagens: number }>} apagarGuardado
+ * @property {() => Promise<{ ok: boolean, mensagens: number, contatos?: number }>} apagarGuardado
  */
 
 /** O adaptador de produção desta etapa. @returns {AdaptadorDoWhatsApp} */

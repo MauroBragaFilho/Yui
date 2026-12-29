@@ -12,6 +12,7 @@
 //  C. o comportamento do supervisor SIMULADO (processos falsos): espera crescente, travado, ordem de subida e de parada,
 //     espera das travas do processo morto, Discord fora, modo único igual ao laço de hoje;
 //  D. a política unificada do memory.admin_wipe_user pelo canal de verdade (cérebro de verdade, confirmação do alvo);
+//  W. com YUI_WHATSAPP ligada o supervisor sobe o terceiro programa (zap): a queda dele não toca nos outros e ele para primeiro;
 //  e mede a RAM e a CPU de cada processo (só dos que este teste abriu, pelo próprio processo, via IPC).
 //
 // Isolamento (igual ao test-separacao.js): cópia do código em pasta temporária com node_modules por junção; bancos, segredo,
@@ -62,7 +63,7 @@ BLOQUEIO = criarBloqueio(path.join(T, 'bloqueio'), {
   liberar: {
     ...EXCECOES_DO_CANAL,
     'node:com-bloqueio': 'o supervisor de verdade (src/supervisor.js) abre o cérebro e o bot; os dois continuam com o bloqueio',
-    'programa:powershell': 'a trava de dono lê a hora de início do processo dono (src/database/ownerLock.js: Get-CimInstance, só leitura local, sem rede)',
+    'programa:powershell': 'a trava de dono lê a hora de início do processo dono (src/database/ownerLock.js: Get-CimInstance, só leitura) e o programa do WhatsApp protege a chave da guarda numa pasta temporária (DPAPI do usuário); tudo local, sem rede',
     'programa:git': 'o backup externo empurra para um repositório "bare" LOCAL na pasta temporária, no lugar do GitHub (sem rede)',
   },
 });
@@ -240,6 +241,7 @@ process.on('exit', () => {
 // ── Ajudantes ───────────────────────────────────────────────────────────────────────────────────
 const quietLogger = { debug() {}, info() {}, warn() {}, error() {} };
 const readLock = (dir, name) => { try { return JSON.parse(fs.readFileSync(path.join(dir, `${name}.db.owner`), 'utf8')); } catch { return null; } };
+const ZAP = path.join(APP, 'secrets', 'whatsapp'); // a pasta do programa do WhatsApp, na cópia
 const readDms = (file) => { try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const supLog = () => { try { return fs.readFileSync(path.join(APP, 'logs', 'supervisor.log'), 'utf8'); } catch { return ''; } };
 const outLog = (papel) => { try { return fs.readFileSync(path.join(APP, 'logs', `${papel}-saida.log`), 'utf8'); } catch { return ''; } };
@@ -341,6 +343,9 @@ try {
     assert.match(supLog(), /bot: esperando o cerebro ficar pronto|cerebro: pronto em/);
     assert.doesNotMatch(outLog('cerebro') + outLog('bot'), LOAD_ERRORS);
     assert.match(outLog('bot'), /DISCORD FALSO ligado/);
+    // chave do WhatsApp ausente: nenhum processo novo e nada dele no disco
+    assert.deepEqual(Object.keys(st0.processos), ['cerebro', 'bot']);
+    assert.ok(!fs.existsSync(ZAP), 'com a chave ausente secrets/whatsapp não existe');
     await medirSupervisor('subida', sup);
   });
 
@@ -507,6 +512,38 @@ try {
     assert.ok(!fs.existsSync(path.join(APP, 'logs', 'supervisor.parar')), 'o pedido de parada foi consumido');
     const estado = JSON.parse(fs.readFileSync(path.join(APP, 'logs', 'supervisor-estado.json'), 'utf8'));
     assert.equal(estado.estado, 'parado');
+  });
+
+  // ═════ W. O programa do WhatsApp (terceiro processo) ═════
+  console.log('W. Programa do WhatsApp (chave ligada, sem conexão)');
+  await test('WhatsApp ligado (leitura): três prontos; a queda do zap não toca no cérebro nem no bot; a parada é zap -> bot -> cérebro e solta as travas', async () => {
+    const antes = supLog().length;
+    const z = startProc('supervisor#zap', ['src/supervisor.js'], { ...supEnv(), YUI_WHATSAPP: 'leitura' });
+    const tresProntos = (s) => bothReady(s) && s.processos.zap?.estado === 'pronto';
+    const st = await waitState(z, tresProntos, 60_000, 'os três ficarem prontos');
+    const trava = () => { try { return JSON.parse(fs.readFileSync(path.join(ZAP, 'guarda.owner'), 'utf8')).pid; } catch { return null; } };
+    const zapLog = () => { try { return fs.readFileSync(path.join(APP, 'logs', 'zap.log'), 'utf8'); } catch { return ''; } };
+    // a guarda abre em segundo plano (no Windows a chave passa pelo PowerShell)
+    await waitUntil(() => fs.existsSync(path.join(ZAP, 'guarda.db')) && trava() === st.processos.zap.pid, 60_000, () => `a guarda abrir\n${tail(zapLog())}`);
+    await waitUntil(() => /canal-ligado/.test(zapLog()), 20_000, () => `o zap entrar no canal\n${tail(zapLog())}`);
+
+    z.child.send({ tipo: 'simular-queda', papel: 'zap' });
+    const depois = await waitState(z, (s) => s.processos.zap.estado === 'pronto' && s.processos.zap.pid !== st.processos.zap.pid, 30_000, 'o zap voltar');
+    assert.equal(depois.processos.cerebro.pid, st.processos.cerebro.pid, 'o cérebro não foi tocado');
+    assert.equal(depois.processos.bot.pid, st.processos.bot.pid, 'o bot não foi tocado');
+    assert.equal(depois.processos.zap.religadas, 1);
+    await waitUntil(() => trava() === depois.processos.zap.pid, 30_000, () => `o zap novo retomar a trava da guarda\n${tail(zapLog())}`);
+    assert.ok(!fs.existsSync(path.join(APP, 'logs', 'zap-saida.log')), 'o zap é mudo: nem com YUI_SUPERVISOR_SAIDA=arquivo');
+    assert.doesNotMatch(outLog('cerebro'), /o WhatsApp não subiu/);
+
+    fs.writeFileSync(path.join(APP, 'logs', 'supervisor.parar'), new Date().toISOString());
+    assert.equal((await waitExit(z, 40_000)).code, 0, tail(supLog()));
+    const log = supLog().slice(antes);
+    const [iZap, iBot, iCer] = ['zap: parou', 'bot: parou', 'cerebro: parou'].map((t) => log.lastIndexOf(t));
+    assert.ok(iZap > 0 && iBot > iZap && iCer > iBot, `parada zap -> bot -> cérebro\n${tail(log, 12)}`);
+    assert.doesNotMatch(log, /zap: não saiu em/);
+    assert.deepEqual([...fs.readdirSync(DB), ...fs.readdirSync(ZAP)].filter((f) => f.endsWith('.owner')), [], 'travas de dono soltas');
+    assert.ok(!fs.existsSync(SECRET), 'o segredo do canal saiu junto');
   });
 
   // ═════ B. Idempotência persistente no bot de verdade (o teste faz o papel do cérebro) ═════
@@ -870,6 +907,8 @@ try {
   await test('cérebro de verdade: apagar a memória de alguém exige o dono E a confirmação do alvo; sem ela, nada é apagado', async () => {
     const c = startProc('cerebro-d', ['src/cerebro.js'], childEnv({ DATABASE_DIR: DB_D, YUI_CHANNEL_SECRET_FILE: SECRET_D, YUI_API_ENABLED: 'false' }));
     await waitFor(c, /YuiCerebro pronto/, 60_000);
+    // chave desligada com a guarda vazia deixada pelo cenário W: o cérebro a apaga na subida
+    await waitUntil(() => !fs.existsSync(path.join(ZAP, 'guarda.db')), 15_000, 'a limpeza da guarda parada');
     const { connectChannel } = await import('../src/core/channel/client.js');
     const client = connectChannel({ role: 'bot', secretFile: SECRET_D, logger: quietLogger, minBackoffMs: 50, maxBackoffMs: 300 });
     closers.push(() => client.close());

@@ -1045,6 +1045,25 @@ await test('a sonda de verdade: alvo no próprio computador conecta; porta fecha
   assert.equal(v.status().sondasBloqueadas, 5);
 });
 
+await test('supervisor: o programa do WhatsApp caindo em laço avisa no máximo a cada 6 h e não esconde a queda do bot', async () => {
+  const x = verificador();
+  const religadas = { cerebro: 0, bot: 0, zap: 0 };
+  const passada = async (mudou = {}) => {
+    for (const [papel, n] of Object.entries(mudou)) religadas[papel] += n;
+    x.estado.supervisor = { versao: 1, pid: 100, iniciadoEm: 'x', processos: Object.fromEntries(Object.entries(religadas).map(([papel, n]) => [papel, { religadas: n }])) };
+    await x.v.passada();
+    x.avanca(5 * MIN);
+  };
+  const detalhes = () => x.alertas.map((a) => a.detalhe);
+  await passada();
+  for (let i = 0; i < 71; i += 1) await passada({ zap: 5 });
+  assert.deepEqual(detalhes(), ['O supervisor religou o programa do WhatsApp (5 vezes) depois de uma queda.']);
+  await passada({ bot: 1 });
+  assert.equal(detalhes().at(-1), 'O supervisor religou o bot depois de uma queda.');
+  await passada({ zap: 1 });
+  assert.equal(x.alertas.length, 3, 'passadas as 6 h, avisa de novo');
+});
+
 await test('supervisor: avisa a religada do bot ou do cérebro pela diferença das contagens (só leitura, só papel e número); religar do próprio cérebro na subida avisa uma vez', async () => {
   const arq = (processos, pid = 100) => ({ versao: 1, pid, iniciadoEm: new Date(T0 - DIA).toISOString(), processos });
   const proc = (religadas, iniciadoEm = new Date(T0 - 5 * DIA).toISOString()) => ({ estado: 'rodando', religadas, iniciadoEm, ultimaSaida: { code: 1, stderrTail: 'SEGREDO NO STDERR' } });

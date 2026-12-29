@@ -14,6 +14,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 export const PROTOCOL_VERSION = 1;
 export const CHANNEL_ROLES = Object.freeze(['bot', 'app', 'pc', 'youtube']);
+// O programa do WhatsApp recebe texto de fora: é um papel RESTRITO (só vê e só chama o que o cita em `roles`, e não é ouvido por evento).
+// Fica fora de CHANNEL_ROLES: o canal só o aceita quando o cérebro o pede (YUI_WHATSAPP ligada).
+export const PAPEL_DO_ZAP = 'zap';
+export const PAPEIS_RESTRITOS = new Set([PAPEL_DO_ZAP]);
 export const DEFAULT_CHANNEL_PORT = 3941;
 export const DEFAULT_MAX_FRAME_BYTES = 1024 * 1024;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;

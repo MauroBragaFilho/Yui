@@ -18,7 +18,7 @@ import { WebSocketServer } from 'ws';
 import { logger as defaultLogger } from '../../utils/logger.js';
 import {
   PROTOCOL_VERSION, CHANNEL_ROLES, DEFAULT_MAX_FRAME_BYTES, DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_IDEM_MAX, DEFAULT_IDEM_TTL_MS,
-  MAX_CONNECT_FRAME_BYTES, CLOSE, METHOD_RE, ChannelError, createIdemCache, createPeer, normalizeCapabilities,
+  MAX_CONNECT_FRAME_BYTES, CLOSE, METHOD_RE, PAPEIS_RESTRITOS, ChannelError, createIdemCache, createPeer, normalizeCapabilities,
 } from './protocol.js';
 import {
   channelSecretFilePath, channelPortFromEnv, writeChannelSecretFile, removeChannelSecretFile, restrictFileToOwner,
@@ -97,13 +97,15 @@ export async function startChannelServer({
     try { onViolation?.(type, details); } catch { /* o registro da violação não derruba o canal */ }
   };
 
-  const acceptedFor = (role) => [...handlers].filter(([, h]) => !h.roles || h.roles.has(role)).map(([m]) => m).sort();
+  // método sem `roles` vale para todos, menos para os papéis restritos
+  const podeChamar = (h, role) => (h.roles ? h.roles.has(role) : !PAPEIS_RESTRITOS.has(role));
+  const acceptedFor = (role) => [...handlers].filter(([, h]) => podeChamar(h, role)).map(([m]) => m).sort();
 
   function resolveHandlerFor(role) {
     return (method) => {
       const h = handlers.get(method);
       if (!h) return { error: { code: 'METHOD_NOT_FOUND', message: `O cérebro não tem o método ${method}.` } };
-      if (h.roles && !h.roles.has(role)) return { error: { code: 'METHOD_NOT_ALLOWED', message: `O papel ${role} não pode chamar ${method}.` } };
+      if (!podeChamar(h, role)) return { error: { code: 'METHOD_NOT_ALLOWED', message: `O papel ${role} não pode chamar ${method}.` } };
       return { fn: h.fn, timeoutMs: h.timeoutMs };
     };
   }
@@ -235,6 +237,7 @@ export async function startChannelServer({
       handlerTimeoutMs: requestTimeoutMs,
       maxInFlight,
       onEvent: (event, payload, seq) => {
+        if (PAPEIS_RESTRITOS.has(role)) return;
         for (const fn of eventListeners.get(event) ?? []) {
           try { fn(payload, { role, connectionId, seq }); } catch { /* ouvinte com erro não derruba o canal */ }
         }
@@ -325,11 +328,11 @@ export async function startChannelServer({
       if (!conn) return Promise.reject(new ChannelError('NOT_CONNECTED', `Nenhum adaptador ${role} conectado ao canal.`, { method }));
       return conn.peer.request(method, params, { idem: idemKey, timeoutMs });
     },
-    /** Evento para os adaptadores (todos, ou só o do papel `role`). Devolve quantos receberam. */
+    /** Evento para os adaptadores (todos, ou só o do papel `role`; papel restrito só quando citado). Devolve quantos receberam. */
     emit(event, payload, { role } = {}) {
       let sent = 0;
       for (const conn of byRole.values()) {
-        if (role && conn.role !== role) continue;
+        if (role ? conn.role !== role : PAPEIS_RESTRITOS.has(conn.role)) continue;
         if (conn.peer.emit(event, payload)) sent += 1;
       }
       return sent;

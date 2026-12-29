@@ -77,13 +77,15 @@ function spawnFilho(spec) {
   let stdio;
   let fds = [];
   if (!spec.ipc) stdio = 'inherit'; // modo único: igual ao laço da tarefa (console oculto da tarefa)
+  // mudo SEMPRE, mesmo com YUI_SUPERVISOR_SAIDA: o fim da saída de erro de quem cai vai para o supervisor.log, e um erro pode citar uma mensagem
+  else if (spec.mudo) stdio = ['ignore', 'ignore', 'ignore', 'ipc'];
   else if (saida === 'herdar') stdio = ['ignore', 'inherit', 'inherit', 'ipc'];
   else if (saida === 'arquivo') {
     const fd = fs.openSync(path.join(LOGS, `${spec.papel}-saida.log`), 'a');
     fds = [fd];
     stdio = ['ignore', fd, fd, 'ipc'];
   } else stdio = ['ignore', 'ignore', 'pipe', 'ipc'];
-  const child = spawn(process.execPath, [spec.script], { cwd: RAIZ, env: spec.env, stdio, windowsHide: true });
+  const child = spawn(process.execPath, [...(spec.args ?? []), spec.script], { cwd: RAIZ, env: spec.env, stdio, windowsHide: true });
   for (const fd of fds) { try { fs.closeSync(fd); } catch { /* o filho tem a cópia dele */ } }
   if (child.stderr) {
     let tail = '';
