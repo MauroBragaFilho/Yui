@@ -24,6 +24,7 @@ globalThis.fetch = async () => { naRede++; throw new Error('sem rede no teste');
 const imp = (rel) => import(pathToFileURL(path.resolve(import.meta.dirname, '..', rel)).href);
 const L = await imp('src/core/whatsapp/leitor.js');
 const R = await imp('src/core/whatsapp/resumoIa.js');
+const { datasDeHoje } = await imp('src/core/whatsapp/datasRelativas.js');
 const { reconhecerPedidoDeWhatsApp: reconhecer } = await imp('src/core/whatsapp/pedido.js');
 
 let ok = 0;
@@ -684,6 +685,92 @@ await teste('com mais de 6 conversas as linhas encolhem, as do dono mais', async
 await teste('o sistema pede o que os outros disseram, gíria como está e nada sobre senha', async () => {
   const s = R.sistema(2);
   for (const trecho of [/não comece por "Você enviou"/, /"ban" é banimento \(nunca "banho"\)/, /Não comente que alguém enviou senha/]) assert.match(s, trecho);
+});
+
+// ── "amanhã" escrito ontem ──
+await teste('hoje, amanhã e ontem de outro dia passam a valer para quem lê hoje', async () => {
+  const de = (dia, texto, hoje = '2026-12-29', extra = undefined) => datasDeHoje(texto, dia, hoje, extra);
+  for (const [texto, certo] of [
+    ['amanhã às 19h passo aí', 'hoje (29/12) às 19h passo aí'],
+    ['Amanha cedo, pode ser?', 'hoje (29/12) cedo, pode ser?'],
+    ['te pago até amanhã.', 'te pago até hoje (29/12).'],
+    ['fechado, até amanhã', 'fechado, até hoje (29/12)'],
+    ['hj não dá', 'ontem (28/12) não dá'],
+    ['o técnico vem hoje à tarde', 'o técnico vem ontem (28/12) à tarde'],
+    ['depois de amanhã é a prova', 'amanhã (30/12) é a prova'],
+    ['dps d amanha eu entrego', 'amanhã (30/12) eu entrego'],
+    ['depois, amanhã, eu vejo', 'depois, hoje (29/12), eu vejo'],
+    ['ontem choveu, anteontem não', 'dia 27/12 choveu, dia 26/12 não'],
+    ['antes de ontem, ante ontem e antes d ontem', 'dia 26/12, dia 26/12 e dia 26/12'],
+    ['de hoje pra amanhã', 'de ontem (28/12) pra hoje (29/12)'],
+    ['[áudio] então amanhã eu chego às nove', '[áudio] então hoje (29/12) eu chego às nove'],
+    ['AMANHÃ!!! 🎉', 'hoje (29/12)!!! 🎉'],
+    ['_amanhã_ às 8, *sem falta*', '_hoje (29/12)_ às 8, *sem falta*'],
+    // ponto e barra colados são o jeito de digitar no celular, e não link
+    ['blz...amanhã eu vou', 'blz...hoje (29/12) eu vou'],
+    ['te ligo amanhã.Bjs', 'te ligo hoje (29/12).Bjs'],
+    ['chego amanhã/quinta', 'chego hoje (29/12)/quinta'],
+    ['oi Amanhã eu passo aí', 'oi hoje (29/12) eu passo aí'], // eram duas linhas
+    // até aquele dia: "até ontem" diria que hoje pagou
+    ['até hoje não me pagou', 'até hoje (28/12) não me pagou'],
+    ['me manda até hj às 18h', 'me manda até hj (28/12) às 18h'],
+  ]) assert.equal(de('2026-12-28', texto), certo);
+  assert.equal(de('2026-12-22', 'amanhã eu vejo'), 'dia 23/12 eu vejo');
+  // virada de mês e de ano, e ano bissexto
+  assert.equal(de('2026-12-31', 'amanhã e depois de amanhã', '2027-01-01'), 'hoje (01/01) e amanhã (02/01)');
+  assert.equal(de('2028-02-28', 'amanhã', '2028-02-29'), 'hoje (29/02)');
+  assert.equal(de('2027-02-28', 'amanhã', '2027-03-01'), 'hoje (01/03)');
+  // quem escreve de madrugada ainda não dormiu
+  const noite = { madrugada: true };
+  assert.equal(de('2026-12-29', 'amanhã te ligo', '2026-12-29', noite), 'hoje (29/12) te ligo');
+  assert.equal(de('2026-12-28', 'amanhã te ligo', '2026-12-29', noite), 'ontem (28/12) te ligo');
+  assert.equal(de('2026-12-29', 'depois de amanhã', '2026-12-29', noite), 'amanhã (30/12)');
+});
+await teste('datas: o que fica como está', async () => {
+  for (const texto of [
+    'hoje em dia é assim', 'hj em dia tudo é caro', 'preciso disso pra ontem', 'não nasci ontem', 'ninguém sabe o dia de amanhã', 'nos dias de hoje é difícil',
+    'vamos no Museu do Amanhã', 'vi no Jornal Hoje', 'https://exemplo.com/hoje', '(exemplo.com.br/amanha-tem)', 'veja o ontem.pdf', 'www.hoje.exemplo', '@hoje', '#amanha', 'amanhecer', 'aula_de_hoje.pdf', 'nada de data aqui', '',
+  ]) assert.equal(datasDeHoje(texto, '2026-12-28', '2026-12-29'), texto);
+  // mensagem de hoje, e quem chama sem as chaves
+  for (const [dia, hoje] of [['2026-12-29', '2026-12-29'], [undefined, '2026-12-29'], ['2026-12-28', undefined], ['28/12', '29/12']]) {
+    assert.equal(datasDeHoje('amanhã às 8h', dia, hoje), 'amanhã às 8h');
+  }
+  const inicio = performance.now();
+  // 4 mil caracteres é o máximo que a guarda aceita por mensagem
+  for (const pedaco of ['amanhã.', 'amanhã ', 'depois de ', 'até hoje ', 'a.', ' ', 'dia de ']) datasDeHoje(pedaco.repeat(4000).slice(0, 4000), '2026-12-28', '2026-12-29');
+  assert.ok(performance.now() - inicio < 1000, 'a troca das datas ficou lenta com texto grande');
+});
+await teste('o "amanhã" de ontem chega à IA como hoje, no fuso do dono', async () => {
+  const promptDe = async (mensagens, agora = AGORA) => {
+    const m = resumidor(perfis(), JSON.stringify({ itens: [{ n: 1, resumo: 'ok', pede_resposta: false }] }));
+    await leitor({ mensagens }, { resumir: m.resumir, agora: () => agora }).ler();
+    return m.chamadas[0].prompt;
+  };
+  // 27/12 às 21h e 28/12 às 08h, em São Paulo: em UTC as duas caem no dia 28
+  const cedo = await promptDe([msg(ANA, 'amanhã às 19h passo aí', 12 * H), msg(ANA, 'amanhã tem reunião', H)]);
+  assert.match(cedo, /\[27\/12 21:00\] Ana Exemplo: hoje \(28\/12\) às 19h passo aí/);
+  assert.match(cedo, /\[28\/12 08:00\] Ana Exemplo: amanhã tem reunião/);
+  // lido às 22:30 de 28/12: em UTC já é dia 29, e o "amanhã" da manhã continua amanhã
+  const tarde = await promptDe([msg(ANA, 'amanhã tem reunião', H)], Date.parse('2026-12-29T01:30:00Z'));
+  assert.match(tarde, /\[28\/12 08:00\] Ana Exemplo: amanhã tem reunião/);
+  // 02:59 e 03:00 de 28/12
+  const madrugada = await promptDe([msg(ANA, 'amanhã te ligo', 6 * H + 60_000), msg(ANA, 'amanhã eu vou', 6 * H)]);
+  assert.match(madrugada, /\[28\/12 02:59\] Ana Exemplo: hoje \(28\/12\) te ligo/);
+  assert.match(madrugada, /\[28\/12 03:00\] Ana Exemplo: amanhã eu vou/);
+});
+await teste('o segredo continua escondido ao lado de uma data trocada, e o corte não parte a data', async () => {
+  const linhas = (textos, quantas = 1) => R.repartir(Array.from({ length: quantas }, (_, i) => ({
+    n: i + 1, tipo: 'pessoa', nome: 'Ana', hoje: '2026-12-29', mensagens: textos.map((texto) => ({ quem: 'Ana', quando: '28/12 08:00', dia: '2026-12-26', texto })),
+  })))[0].linhas;
+  const tudo = linhas(['a senha de amanhã é 48213', 'o código vale até amanhã: 771902']).join('\n');
+  assert.ok(!/48213|771902/.test(tudo), tudo);
+  assert.equal(tudo.match(/dia 27\/12/g).length, 2);
+  for (const [quantas, max] of [[1, 400], [7, 250]]) {
+    for (let sobra = 0; sobra < 12; sobra++) {
+      const [linha] = linhas([`${'x'.repeat(max - 7 - sobra)} amanhã${' y'.repeat(20)}`], quantas);
+      assert.match(linha, /dia 27\/12|x amanh…$/, `${quantas} conversa(s), sobra ${sobra}`);
+    }
+  }
 });
 
 await teste('a frase marcada não vai para log nem arquivo, e nada tocou a rede', async () => {
