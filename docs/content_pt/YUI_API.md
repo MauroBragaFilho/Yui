@@ -260,6 +260,7 @@ Em **Admin → IA** o dono pode colar chaves, ligar/desligar provedores, testar 
 | `GET /v1/admin/ai` | Provedores, quantas chaves vêm do `.env` e as do painel (**só os 4 últimos caracteres**), próprios, modelos prontos e se a edição está liberada |
 | `POST /v1/admin/ai/keys` `{ provider, key }` · `DELETE /v1/admin/ai/keys/:provider/:índice` | Adiciona/remove chave do painel (as do `.env` só se mudam no arquivo) |
 | `PUT /v1/admin/ai/cloudflare` `{ accountId }` | ID da conta da Cloudflare |
+| `PUT /v1/admin/ai/ordem` `{ fila, ordem }` | A ordem das IAs. `fila`: `conversa`, `desktop` ou `programadora`; `ordem`: os ids da fila na sequência nova, ou `null` para voltar à normal. Só reordena: id que não está na fila é recusado (409). `GET /v1/admin/ai` devolve as três em `filas` |
 | `POST /v1/admin/ai/providers/:id` `{ enabled }` | Liga/desliga um provedor no Gateway |
 | `POST /v1/admin/ai/custom` · `POST /v1/admin/ai/custom/:id/keys` · `DELETE /v1/admin/ai/custom/:id` | Provedor próprio: `{ id, label, baseUrl, models, key?, first?, anonymous? }` |
 | `POST /v1/admin/ai/custom/:id/options` `{ first?, anonymous?, models? }` | `first: true` coloca o provedor **logo após o LM Studio** (prioridade 5, antes de Groq e Gemini); `anonymous: true` impede que receba **conversas pessoais**; `models` troca a lista de modelos |

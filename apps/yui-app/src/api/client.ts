@@ -161,7 +161,8 @@ export interface GatewayProvider {
   id: string; label: string; anonymous: boolean; priority: number; keys: number; keysCoolingDown: number;
   cooldownSeconds: number; targets: GatewayTarget[];
 }
-export interface GatewayStatus { totals: { requests: number; ok: number; failed: number }; combos: string[]; providers: GatewayProvider[] }
+/** `fila`: os ids dos modelos na ordem em que são tentados. Servidores antigos não mandam (aí vale a ordem de `providers`). */
+export interface GatewayStatus { totals: { requests: number; ok: number; failed: number }; combos: string[]; fila?: string[]; providers: GatewayProvider[] }
 export type IntegrationStatus = 'ok' | 'off' | 'missing';
 export interface IntegrationItem { key: string; name: string; status: IntegrationStatus; detail: string }
 export interface IntegrationGroup { title: string; items: IntegrationItem[] }
@@ -203,7 +204,14 @@ export interface AiCustomProvider {
   enabled: boolean; active: boolean; source: 'panel' | 'env';
 }
 export interface AiTemplate { id: string; label: string; baseUrl: string; models: string[]; needsKey: boolean; first?: boolean; anonymous?: boolean }
-export interface AiOverview { editable: boolean; providers: AiProvider[]; custom: AiCustomProvider[]; templates: AiTemplate[] }
+/** As filas de IA que o dono ordena: as conversas (DM, voz, celular), o chat do Yui Desktop e a Programadora. */
+export type FilaDeIaId = 'conversa' | 'desktop' | 'programadora';
+/** `privado`: pode receber conversas pessoais (null = provedor inativo, não dá para saber). */
+export interface ItemDaFilaDeIa { id: string; provedor: string; rotulo: string; modelo: string; ativo: boolean; privado: boolean | null }
+/** `limite`: quantas tentativas um pedido faz. Lista vazia na Programadora = ela usa a do Desktop. */
+export interface FilaDeIa { id: FilaDeIaId; personalizada: boolean; limite: number; itens: ItemDaFilaDeIa[] }
+/** `filas`: servidores antigos não mandam. */
+export interface AiOverview { editable: boolean; providers: AiProvider[]; custom: AiCustomProvider[]; templates: AiTemplate[]; filas?: FilaDeIa[] }
 export interface AiCustomInput { id: string; label: string; baseUrl: string; models: string; key?: string; first?: boolean; anonymous?: boolean }
 export interface AiTestResult { ok: boolean; ms: number; via?: string | null; error?: string }
 export interface ConfigItem {
@@ -716,6 +724,8 @@ export function createClient(options: ClientOptions) {
       aiRemoveKey: (provider: string, index: number) => request<{ ok: boolean }>('DELETE', `/v1/admin/ai/keys/${provider}/${index}`, undefined, 20_000),
       aiCloudflare: (accountId: string) => request<{ ok: boolean }>('PUT', '/v1/admin/ai/cloudflare', { accountId }, 20_000),
       aiSetEnabled: (provider: string, enabled: boolean) => request<{ ok: boolean }>('POST', `/v1/admin/ai/providers/${provider}`, { enabled }, 20_000),
+      /** A ordem de uma fila de IA: os ids na sequência nova, ou null para voltar à ordem normal. */
+      aiOrdem: (fila: FilaDeIaId, ordem: string[] | null) => request<{ ok: boolean; fila: FilaDeIaId; personalizada: boolean }>('PUT', '/v1/admin/ai/ordem', { fila, ordem }, 20_000),
       aiAddCustom: (input: AiCustomInput) => request<{ ok: boolean }>('POST', '/v1/admin/ai/custom', input, 20_000),
       aiAddCustomKey: (id: string, key: string) => request<{ ok: boolean }>('POST', `/v1/admin/ai/custom/${id}/keys`, { key }, 20_000),
       aiCustomOptions: (id: string, options: { first?: boolean; anonymous?: boolean; models?: string }) => request<{ ok: boolean; first: boolean; anonymous: boolean }>('POST', `/v1/admin/ai/custom/${id}/options`, options, 20_000),

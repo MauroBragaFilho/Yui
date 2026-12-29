@@ -481,6 +481,7 @@ export function createApiServer({
       const body = await readJson(req);
       return admin.aiCloudflare(ctx, body.accountId);
     }
+    if (m === 'PUT' && p === '/v1/admin/ai/ordem') return admin.aiOrdem(ctx, (await readJson(req)) ?? {});
     if ((r = p.match(/^\/v1\/admin\/ai\/providers\/([a-z0-9-]+)$/)) && m === 'POST') {
       const body = await readJson(req);
       return admin.aiSetEnabled(ctx, r[1], body.enabled);

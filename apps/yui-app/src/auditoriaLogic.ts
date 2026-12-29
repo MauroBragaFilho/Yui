@@ -95,6 +95,7 @@ const EXATOS: Record<string, Vista> = {
   'admin.ai.key.add': v('Chave de IA adicionada', 'key'),
   'admin.ai.key.remove': v('Chave de IA removida', 'key'),
   'admin.ai.enabled': v('Provedor de IA ligado ou desligado', 'tune'),
+  'admin.ai.ordem': v('Ordem das IAs alterada', 'tune'),
   'admin.ai.cloudflare': v('Conta do Cloudflare (IA) alterada', 'key'),
   'admin.ai.custom.add': v('Provedor de IA próprio adicionado', 'key'),
   'admin.ai.custom.key': v('Chave do provedor de IA próprio alterada', 'key'),

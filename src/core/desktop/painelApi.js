@@ -81,6 +81,7 @@ export const LISTA_DO_PAINEL = Object.freeze([
   L('POST', '/admin/ai/keys', '/admin/ai/keys'),
   L('DELETE', '/admin/ai/keys/[a-z0-9-]{1,64}/\\d{1,4}', '/admin/ai/keys/:provedor/:indice'),
   L('PUT', '/admin/ai/cloudflare', '/admin/ai/cloudflare'),
+  L('PUT', '/admin/ai/ordem', '/admin/ai/ordem'),
   L('POST', '/admin/ai/providers/[a-z0-9-]{1,64}', '/admin/ai/providers/:provedor'),
   L('POST', '/admin/ai/custom', '/admin/ai/custom'),
   L('POST', '/admin/ai/custom/[a-z0-9-]{1,64}/keys', '/admin/ai/custom/:id/keys'),

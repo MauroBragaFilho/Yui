@@ -47,7 +47,7 @@ await test('rotas que mudam estado mapeiam para ações da matriz; leituras e ro
     ['POST', '/v1/memory', 'memory.write_own'], ['DELETE', '/v1/memory', 'memory.wipe_own'], ['DELETE', '/v1/memory/12', 'memory.forget_item'],
     ['POST', '/v1/admin/bans', 'admin.ban_user'], ['DELETE', '/v1/admin/bans/user/123', 'admin.ban_user'],
     ['DELETE', '/v1/admin/memory/users/123', 'memory.admin_wipe_user'], ['DELETE', '/v1/admin/memory/users/123/9', 'memory.admin_wipe_user'],
-    ['POST', '/v1/admin/ai/keys', 'admin.ai_configure'], ['POST', '/v1/admin/ai/custom', 'admin.ai_configure'], ['DELETE', '/v1/admin/ai/custom/meu', 'admin.ai_configure'],
+    ['POST', '/v1/admin/ai/keys', 'admin.ai_configure'], ['POST', '/v1/admin/ai/custom', 'admin.ai_configure'], ['DELETE', '/v1/admin/ai/custom/meu', 'admin.ai_configure'], ['PUT', '/v1/admin/ai/ordem', 'admin.ai_configure'],
     ['PUT', '/v1/admin/config/YUI_FUSO', 'admin.ai_configure'], ['DELETE', '/v1/admin/config/YUI_FUSO', 'admin.ai_configure'],
     ['POST', '/v1/admin/restart', 'admin.restart'], ['POST', '/v1/admin/bds/purge', 'bds.purge'], ['POST', '/v1/admin/bds/delete', 'bds.delete'],
     ['PUT', '/v1/admin/bds/upload', 'bds.write'], ['GET', '/v1/admin/bds/list', 'bds.read'], ['POST', '/v1/admin/radio/123456789012345', 'radio.play_control'],

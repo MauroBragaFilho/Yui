@@ -37,11 +37,28 @@ Ajustes opcionais:
 ```env
 YUI_GATEWAY_DISABLE=pollinations,together        # desliga provedores
 YUI_GATEWAY_PRIORITY=gemini,groq                 # ordem de preferência (os demais vêm depois)
+YUI_GATEWAY_ORDEM=gemini/gemini-flash-lite-latest,groq  # ordem por modelo; vence a de cima (a escolhida no app vence esta)
 YUI_GATEWAY_COMBOS={"rapido":["groq/openai/gpt-oss-20b","gemini/gemini-flash-lite-latest"]}
 YUI_GATEWAY_CUSTOM=[{"id":"meu","baseUrl":"https://x.com/v1","apiKeyEnv":"MEU_KEY","models":["m1"],"priority":15}]
 ```
 
 Em `YUI_GATEWAY_CUSTOM` a chave **nunca** vai no JSON: só o nome da variável (`apiKeyEnv`) que a contém.
+
+### Mudar a ordem pelo app
+
+No Yui Desktop: **Configurações da Yui → Inteligência → Ordem das IAs**. Arraste e pronto: vale na hora, sem reiniciar. São três filas, porque cada uma tem a sua lista:
+
+| Fila | Onde vale | De onde vem a lista |
+|---|---|---|
+| **Conversas** | DM, servidores, voz, celular e as tarefas da Yui | Os provedores ligados, modelo a modelo |
+| **Chat do Desktop** | O chat da Yui no Yui Desktop | `YUI_DESKTOP_AGENTE_MODELO` (só a ordem muda pelo app) |
+| **Programadora** | A Yui Programadora | `YUI_DESKTOP_SUBAGENTE_MODELO`; sem ela, usa a do Desktop |
+
+- Cada pedido faz até **4 tentativas**, de cima para baixo, pulando quem está descansando. Um provedor com várias chaves gasta uma tentativa por chave.
+- A ordem não muda a privacidade: um provedor anônimo ou sem conversas pessoais continua sem recebê-las, mesmo em primeiro. A única exceção é a de sempre: a NVIDIA atende a Programadora quando `YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo`.
+- Provedor desligado guarda o lugar dele; provedor novo entra no lugar normal, entre os que você não moveu.
+- O que vem **antes** da fila continua vindo antes: os perfis de `YUI_IA_PERFIS`, a rota privada local e um `AI_MODEL` diferente de `auto`.
+- Fica em `secrets/ai-providers.json`. "Voltar para a ordem normal" apaga a escolha.
 
 ---
 

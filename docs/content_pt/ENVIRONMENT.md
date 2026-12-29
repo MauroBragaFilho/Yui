@@ -605,6 +605,7 @@ Como entrar e as rotas: [Yui API](YUI_API.md).
 | `YUI_GATEWAY_HOST` / `YUI_GATEWAY_PORT` | Endereço e porta do servidor (padrão `127.0.0.1` / `20130`) |
 | `YUI_GATEWAY_DISABLE` | Provedores a desligar |
 | `YUI_GATEWAY_PRIORITY` | Ordem dos provedores |
+| `YUI_GATEWAY_ORDEM` | Ordem modelo a modelo (`groq/openai/gpt-oss-120b,gemini`), vence a de cima. A escolhida no Yui Desktop (Inteligência, Ordem das IAs) vence esta. Veja [GATEWAY.md](GATEWAY.md) |
 | `YUI_GATEWAY_COMBOS` | Combos de modelos |
 | `YUI_GATEWAY_CUSTOM` | Provedores personalizados compatíveis com OpenAI |
 | `YUI_GATEWAY_CHECAGEM_RAPIDA` | Checagem rápida de vida dos provedores próprios que estão **fora desta máquina** (nem `127.x`, nem `localhost`, nem `::1`), como um OmniRoute noutro PC da rede. Antes de tentar, o Gateway faz um `GET .../models` sem chave (prazo de 2,5 s; qualquer resposta HTTP vale como vivo) e, sem resposta, pula o provedor e vai ao próximo. O "vivo" vale 30 s; o "fora" vale 30 s, depois 60 s, até 2 min. Se nenhum outro provedor puder ser tentado, ele é tentado assim mesmo. `false` desliga para todos; no cadastro de um provedor, o campo `"checagemRapida": false` (ou `true`) decide só para ele. Padrão `true` |

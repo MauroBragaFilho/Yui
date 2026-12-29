@@ -50,7 +50,7 @@ import { applyAiSettings } from '../core/aiSettings.js';
 import { ultimaAtividadeDoDono } from '../core/atividadeDoDono.js';
 import { recarregarAoVivo } from '../core/painelConfig.js';
 import { definirCofreRemoto } from './cofreRemoto.js';
-import { getGateway, resetGateway } from '../gateway/index.js';
+import { getGateway, reordenarGateway, resetGateway } from '../gateway/index.js';
 import { logger as defaultLogger } from '../utils/logger.js';
 
 export const BOT_CAPABILITIES = Object.freeze(['discord.dm', 'discord.status', 'guild.admin', 'panel.admin']);
@@ -425,8 +425,8 @@ export function applyPanelSettingsChange(logger = defaultLogger, { recarregar = 
   return mudaram;
 }
 
-/** Relê as chaves de IA (secrets/ai-providers.json + .env) e refaz o Gateway deste processo; 'descanso' só zera os descansos. */
-export function applyAiSettingsChange(payload, logger = defaultLogger, { apply = applyAiSettings, gateway = { getGateway, resetGateway }, env = process.env } = {}) {
+/** Relê as chaves de IA (secrets/ai-providers.json + .env) e refaz o Gateway deste processo; 'descanso' só zera os descansos e 'ordem' só reordena. */
+export function applyAiSettingsChange(payload, logger = defaultLogger, { apply = applyAiSettings, gateway = { getGateway, resetGateway, reordenarGateway }, env = process.env } = {}) {
   // Só as variáveis de IA (chaves, provedores, Gateway): na reconexão o Gateway só é refeito se algo mudou (não perde os descansos à toa).
   const snapshot = () => JSON.stringify(Object.entries(env).filter(([k]) => /KEY|TOKEN|GATEWAY|CLOUDFLARE|^AI_/.test(k)).sort());
   try {
@@ -437,6 +437,11 @@ export function applyAiSettingsChange(payload, logger = defaultLogger, { apply =
     }
     const before = snapshot();
     apply();
+    if (payload?.tipo === 'ordem') {
+      gateway.reordenarGateway();
+      logger.info?.('[Cérebro] Ordem das IAs relida (mudança feita no app).');
+      return true;
+    }
     if (payload?.tipo === 'reconexao' && snapshot() === before) return false;
     gateway.resetGateway();
     logger.info?.('[Cérebro] Chaves e provedores de IA relidos (mudança feita no painel).');
