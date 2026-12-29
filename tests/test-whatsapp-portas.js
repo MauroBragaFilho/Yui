@@ -409,6 +409,25 @@ await test('só CITAR a frase da marca não apaga nada: resumo, título e sugest
   assert.equal(s.aoModelo.length, 0);
 });
 
+await test('conversa citada na fala: o trecho com WhatsApp sai inteiro, também da fala de agora; o que vem antes e depois fica', () => {
+  const bloco = (linhas) => `<session_reference name="conversa" session="s1">\nReferenced conversation "x" (s1). 2 messages shown in order, newest last.\n\n${linhas}\n</session_reference>`;
+  const comZap = bloco(`user: resume meu zap\nassistant: o trecho termina com </session_reference> mesmo\nassistant: ${marcas.MARCA_WHATSAPP_APP}\nBruno Teste: ${FRASE}`);
+  const semZap = bloco('user: abra o arquivo\nassistant: aberto');
+  const [texto, partes] = marcas.semWhatsApp([
+    { role: 'user', content: `continua daquela conversa\n\n${semZap}\n\n${comZap}\n\n<file_lines>auth.js</file_lines>` },
+    { role: 'user', content: [{ type: 'text', text: 'e esta' }, { type: 'text', text: comZap }] },
+  ]).map((m) => JSON.stringify(m.content));
+  for (const t of [texto, partes]) assert.doesNotMatch(t, new RegExp(`${FRASE}|Bruno|resume meu zap`));
+  for (const fica of [/^"continua daquela conversa/, /abra o arquivo/, /auth\.js/]) assert.match(texto, fica);
+  // o material da compactação é uma fala só, com a conversa inteira dentro
+  const [material] = marcas.semWhatsApp([{ role: 'user', content: `<conversation>\n[User]: olha\n\n${comZap}\n\n[Assistant]: li o auth.js\n\n[User]: e esta\n\n${comZap}\n</conversation>\n\nFormato: 1. objetivo` }]).map((m) => m.content);
+  assert.doesNotMatch(material, new RegExp(FRASE));
+  assert.match(material, /li o auth\.js[\s\S]*<\/conversation>\n\nFormato: 1\. objetivo$/);
+  assert.match(partes, /e esta/);
+  const comum = [{ role: 'user', content: `continua\n\n${semZap}` }];
+  assert.equal(marcas.semWhatsApp(comum), comum);
+});
+
 await test('a voz do app não leva a resposta do WhatsApp ao serviço de fala; as outras respostas seguem como hoje', async () => {
   const falados = [];
   usar({ deps: { limiteDeFala: () => false, falar: async (t) => { falados.push(t); return { ok: true, wav: Buffer.from('RIFF'), segundos: 1, provedor: 'x' }; } } });
@@ -416,6 +435,11 @@ await test('a voz do app não leva a resposta do WhatsApp ao serviço de fala; a
   const muda = await falar(PREVIA_APP);
   assert.equal(muda.status, 422);
   assert.match(await muda.text(), /nada-a-falar/);
+  // o app do celular tira a formatação antes de pedir a voz
+  const { tirarMarcas } = await import('../apps/yui-app/movel/markdownLogic.ts');
+  const semFormato = tirarMarcas(PREVIA_APP, { semCodigo: true }).trim();
+  assert.ok(!semFormato.startsWith('*'));
+  assert.equal((await falar(semFormato)).status, 422);
   assert.equal((await falar('Bom dia!')).status, 200);
   assert.deepEqual(falados, ['Bom dia!']);
 });
@@ -453,6 +477,58 @@ await test('pedido, prévia, "sim", envio; a conversa gravada, os logs e as apro
   assert.ok(arquivos.length >= 2, 'os arquivos conferidos existem mesmo');
   semVazar([conversaGravada('abababababab2222'), logs.join('\n'), ...arquivos], 'disco ou log');
   assert.deepEqual(falso.proibidas, []);
+});
+
+await test('ler pelo Desktop, celular e DM: a frase da mensagem guardada fica só na resposta, em nada que se guarda ou vai a modelo', async () => {
+  const { iniciarWhatsApp } = await import('../src/core/whatsapp/servico.js');
+  const { criarWhatsAppFalso } = await import('./_whatsapp-falso.js');
+  const { toLogEntries } = await import('../src/events/interactionCreate.js');
+  const guardadas = (quantas, texto) => Array.from({ length: quantas }, (_, i) => ({
+    conversa: 'c1', id: `r${i}`, autor: 'c1', autorNome: null, minha: false, quando: Date.now() - 60_000 + i, texto, midia: null, cortado: false,
+  }));
+  const logs = [];
+  const logger = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((n) => [n, (...x) => logs.push(x.join(' '))]));
+  const originais = {};
+  for (const n of ['log', 'info', 'warn', 'error']) { originais[n] = console[n]; console[n] = (...x) => logs.push(x.join(' ')); }
+  const guardado = [];
+  const aosModelos = [];
+  let conversa = 0;
+  try {
+    // poucas mensagens vão como são; muitas, resumidas: nas duas a frase aparece na resposta
+    for (const [quantas, texto] of [[2, FRASE], [9, 'assunto']]) {
+      const falso = criarWhatsAppFalso({ contatos: [{ ...CONTATO, nomePublico: null, lid: null }], mensagens: guardadas(quantas, texto) });
+      const resumir = async (c) => ({ ok: true, itens: c.map((x) => ({ n: x.n, resumo: `falou de ${FRASE}`, pedeResposta: false })) });
+      const servico = iniciarWhatsApp({ env: process.env, logger, adaptador: falso.adaptador, resumir });
+      for (const plataforma of [null, 'android']) {
+        const id = `cdcdcdcdcdcd${String(++conversa).padStart(4, '0')}`;
+        const cabecalho = { 'x-yui-conversa': id };
+        const d = dubles(servico, { capturar: (...x) => guardado.push(JSON.stringify(x, (k, v) => (k === 'ctx' || k === 'env' ? undefined : v))) });
+        usar(d, ctxDoDono(plataforma));
+        const lida = await chat({ messages: [u('o que a Ana Exemplo disse?')] }, cabecalho);
+        assert.ok(lida.resposta.startsWith(marcas.MARCA_WHATSAPP_APP) && lida.resposta.includes(FRASE), lida.resposta);
+        assert.equal(d.aoModelo.length + d.observadas.length, 0);
+        const historico = [u('o que a Ana Exemplo disse?'), a(lida.resposta)];
+        assert.equal((await chat({ messages: [...historico, u('que dia é hoje?')] }, cabecalho)).resposta, 'resposta da IA');
+        await chat({ messages: [{ role: 'system', content: 'sugira' }, u(`User: oi\nAssistant: ${lida.resposta}`)], prompt_cache_key: `plugin-complete:${id}` });
+        await chat({ messages: [u(`Title character budget: 60\n\nUser prompt:\noi\n\nAssistant response (if available):\n${lida.resposta}`)] });
+        const material = semWhatsAppNoMaterial(`<conversation>\n[User]: o que a Ana Exemplo disse?\n\n[Assistant]: ${lida.resposta}\n\n[User]: siga\n</conversation>`);
+        aosModelos.push(...d.aoModelo);
+        guardado.push(material, conversaGravada(id), JSON.stringify(d.fio.ler(CANAL_DESKTOP)));
+      }
+      const porta = { daDm: (p) => servico.daDm({ ...p, ehDono: true }) };
+      const lida = await rotear(mensagem({ id: 7000 + quantas }), 'o que a Ana Exemplo disse?', porta, { logger });
+      assert.ok(lida.text.startsWith(marcas.MARCA_WHATSAPP_DISCORD) && lida.text.includes(FRASE), lida.text);
+      assert.ok(lida.text.length < 1900, 'uma mensagem só: uma segunda parte sairia sem a marca');
+      const m = (id, content, autor, reference = null) => ({ id, content, author: { id: autor, username: autor, bot: autor === BOT }, reference, createdAt: new Date(0) });
+      guardado.push(JSON.stringify(toLogEntries([m('1', 'o que a Ana Exemplo disse?', DONO), m('2', lida.text, BOT, { messageId: '1' })]).map((e) => e.content)));
+      assert.deepEqual(falso.proibidas, []);
+    }
+  } finally { Object.assign(console, originais); }
+  for (const f of [process.env.YUI_APPROVALS_FILE, process.env.YUI_FACHADA_LOG, process.env.YUI_AUDIT_FILE, process.env.YUI_DESKTOP_LOG]) if (fs.existsSync(f)) guardado.push(fs.readFileSync(f, 'utf8'));
+  for (const [onde, textos] of [['pedido a um modelo', aosModelos], ['disco, memória ou histórico', guardado], ['log', logs]]) {
+    for (const t of textos) assert.ok(!t.includes(FRASE), `a frase foi parar em: ${onde}`);
+  }
+  assert.ok(aosModelos.length >= 4 && logs.some((l) => l.includes('whatsapp: leitura')), 'as conferências têm o que conferir');
 });
 
 await test('pela DM, com o serviço de verdade: a prévia dela é reconhecida no "sim" seguinte e o envio sai uma vez só', async () => {

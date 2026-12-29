@@ -412,7 +412,7 @@ await test('enviado sem confirmação de entrega', async () => {
   assert.match(r.text, /Enviei para Ana Exemplo \(final 1234\)\. O WhatsApp ainda não confirmou a entrega\./);
 });
 await test('"falhou" do adaptador é o único "não enviei" depois de começar', async () => {
-  for (const [motivo, frase] of [['sem-conexao', 'o WhatsApp não está conectado'], ['sem-whatsapp', 'esse número não tem WhatsApp'], ['qualquer', 'o WhatsApp recusou']]) {
+  for (const [motivo, frase] of [['sem-conexao', 'o WhatsApp não está conectado'], ['sem-whatsapp', 'esse número não tem WhatsApp'], ['ocupado', 'havia outra mensagem saindo'], ['erro', 'deu um erro antes de sair'], ['qualquer', 'o WhatsApp recusou']]) {
     const { r } = await ateOSim({ falso: { resultado: 'falhou', motivo } });
     assert.ok(r.text.endsWith(`Não enviei para Ana Exemplo (final 1234): ${frase}.`), r.text);
   }
@@ -479,6 +479,62 @@ await test('dois contatos: pergunta, o número escolhe e ainda vem a prévia', a
   assert.equal((await n.dm('não')).kind, 'cancelada');
   assert.deepEqual(await n.dm('1'), { handled: false });
 });
+await test('"Qual deles?": o nome ou o ordinal sem artigo escolhem, e ainda vem a prévia', async () => {
+  for (const [fala, destino] of [['Bruno Segundo', 'c-bia'], ['o Bruno Teste', 'c-bruno'], ['segundo', 'c-bia'], ['primeiro', 'c-bruno']]) {
+    const m = montar();
+    const lista = await m.dm(`manda pro Bruno que ${TEXTO}`);
+    const p = await m.dm(fala, { vista: depois(lista) });
+    assert.equal(p.kind, 'previa', `${fala}: ${p.text}`);
+    assert.equal(m.f.enviados.length, 0);
+    await m.dm('sim', { vista: depois(p) });
+    assert.deepEqual(m.f.enviados.map((e) => e.destino), [destino], fala);
+  }
+  for (const fala of ['Bruno', 'bom dia']) {
+    const m = montar();
+    await m.dm(`manda pro Bruno que ${TEXTO}`);
+    assert.deepEqual(await m.dm(fala), { handled: false }, fala);
+  }
+  // o nome igual por inteiro ganha de quem só o contém
+  const m = montar({ falso: { contatos: [{ id: 'c-1', nome: 'Ana', numero: '5500900001111' }, { id: 'c-2', nome: 'Ana Paula', numero: '5500900002222' }] } });
+  assert.match((await m.dm('manda pra Ana no zap que oi')).text, /Qual deles\?/);
+  assert.match((await m.dm('a Ana')).text, /\*\*Para:\*\* Ana \(final 1111\)/);
+});
+await test('prévia, correção e "sim": sai o texto corrigido, uma vez', async () => {
+  for (const [correcao, texto] of [['corrige: cheguei', 'Cheguei'], ['não, diz que chego já', 'Chego já']]) {
+    const m = montar();
+    const p = await previa(m);
+    const q = await m.dm(correcao, { vista: depois(p) });
+    assert.equal(q.kind, 'previa', q.text);
+    await m.dm('sim', { vista: depois(q) });
+    assert.deepEqual(m.f.enviados.map((e) => e.texto), [texto]);
+  }
+});
+await test('"troca o texto" pergunta o novo, que ganha prévia; a antiga não vale', async () => {
+  const m = montar();
+  const p = await previa(m);
+  const q = await m.dm('troca o texto', { vista: depois(p) });
+  assert.match(q.text, /O que eu escrevo para Ana Exemplo/);
+  assert.equal(m.tickets.list().length, 0);
+  assert.equal((await m.dm('muda a mensagem', { vista: depois(q) })).kind, 'pergunta', 'o comando não vira o texto');
+  const r = await m.dm('chego já', { vista: depois(q) });
+  assert.equal(bloco(r), 'chego já');
+  assert.equal(m.f.enviados.length, 0);
+  await m.dm('sim', { vista: depois(r) });
+  assert.deepEqual(m.f.enviados.map((e) => e.texto), ['chego já']);
+});
+await test('"sim, envia por favor" envia uma vez só; "sim, mas troca" não envia', async () => {
+  const m = montar();
+  const p = await previa(m);
+  const q = await m.dm('sim, mas troca para 9h', { vista: depois(p) });
+  assert.equal(q.kind, 'previa', q.text);
+  assert.equal(m.f.enviados.length, 0);
+  const r = await m.dm('pode enviar?', { vista: depois(q) });
+  assert.equal(r.kind, 'previa', 'uma pergunta não é um sim');
+  assert.equal(m.f.enviados.length, 0);
+  assert.equal((await m.dm('sim, envia por favor', { vista: depois(r) })).kind, 'enviada');
+  await m.dm('sim, envia por favor', { vista: depois(q) });
+  assert.equal(m.f.enviados.length, 1);
+});
 await test('sem texto: pergunta; a resposta vira o texto e a prévia vem antes de qualquer envio', async () => {
   const m = montar();
   const q = await m.dm('manda mensagem pra Ana');
@@ -490,6 +546,8 @@ await test('sem texto: pergunta; a resposta vira o texto e a prévia vem antes d
   const n = montar();
   await n.dm('manda mensagem pra Ana');
   assert.equal((await n.dm('não')).kind, 'cancelada');
+  await n.dm('manda mensagem pra Ana');
+  assert.equal(bloco(await n.dm('diz que cheguei')), 'cheguei');
   await n.dm('manda mensagem pra Ana');
   assert.equal((await n.dm('o WhatsApp está conectado?')).kind, 'estado', 'outro pedido do WhatsApp não vira texto');
 });
@@ -519,9 +577,64 @@ await test('sem conexão (o adaptador de produção desta etapa) não há prévi
 await test('leitura, estado e apagar com o WhatsApp conectado', async () => {
   const m = montar({ falso: { guardadas: 3 } });
   m.f.receber({ de: 'c-ana', texto: `${FRASE_MARCADA} sim` });
-  assert.match((await m.dm('o que chegou no WhatsApp hoje?')).text, /Ainda não leio nem resumo o WhatsApp/);
+  assert.match((await m.dm('o que chegou no WhatsApp hoje?')).text, /Não há mensagens recebidas no WhatsApp de hoje\./);
   assert.match((await m.dm('o WhatsApp está conectado?')).text, /O WhatsApp está conectado\./);
   assert.match((await m.dm('apaga o que você guardou do WhatsApp')).text, /Apaguei o que eu tinha guardado/);
+});
+
+section('Ler pela conversa');
+/** Mensagens da Ana no relógio falso dos testes. */
+const daAna = (quantas, texto = FRASE_MARCADA) => Array.from({ length: quantas }, (_, i) => ({
+  conversa: 'c-ana', id: `r${i}`, autor: 'c-ana', autorNome: null, minha: false, quando: Date.parse('2026-12-28T11:00:00Z') + i * 1000, texto, midia: null, cortado: false,
+}));
+await test('lê nos dois níveis, com a marca; o pedido fraco só é dela quando há o que ler', async () => {
+  for (const nivel of ['leitura', 'ativo']) {
+    const m = montar({ nivel, falso: { mensagens: daAna(2) } });
+    for (const pedido of ['o que chegou no WhatsApp?', 'o que a Ana disse?']) {
+      const r = await m.dm(pedido);
+      assert.equal(r.kind, 'leitura', `${pedido}: ${r.text}`);
+      assert.ok(r.text.startsWith(`${MARCA_WHATSAPP_DISCORD}\n`), r.text);
+    }
+    assert.ok((await m.app('o que a Ana disse?')).text.includes(`Ana Exemplo: ${FRASE_MARCADA}`));
+    assert.deepEqual(await m.dm('o que o Bruno disse?'), { handled: false });
+    assert.deepEqual(await m.dm('o que a Zulmira disse?'), { handled: false });
+    assert.equal(m.f.enviados.length, 0);
+  }
+  assert.deepEqual(await montar().dm('o que a Ana disse?'), { handled: false });
+});
+await test('conexão caída com mensagens guardadas ainda lê, e o pedido de ler derruba a prévia que esperava', async () => {
+  const caiu = montar({ falso: { conectado: false, motivoDoEstado: 'esperando', mensagens: daAna(1) } });
+  assert.match((await caiu.dm('o que chegou no WhatsApp?')).text, /A conexão do WhatsApp caiu; isto é o que eu tinha\./);
+  const m = montar({ falso: { mensagens: daAna(1) } });
+  const p = await previa(m);
+  assert.equal((await m.dm('o que a Ana disse?', { vista: depois(p) })).kind, 'leitura');
+  assert.match((await m.dm('sim', { vista: depois(p) })).text, /não vale mais/);
+  assert.equal(m.f.enviados.length, 0);
+});
+await test('conversa grande: o resumo passa pelo resumidor; sem rota da Groq não há resumo nem rede', async () => {
+  const falso = { mensagens: daAna(8) };
+  const com = montar({ falso, resumir: async (c) => ({ ok: true, itens: c.map((x) => ({ n: x.n, resumo: 'combinou um horário', pedeResposta: true })) }) });
+  assert.match((await com.dm('resume as mensagens da Ana')).text, /\(8 mensagens, pede resposta\)\ncombinou um horário/);
+  const original = globalThis.fetch;
+  let naRede = 0;
+  globalThis.fetch = async () => { naRede += 1; throw new Error('sem rede'); };
+  try {
+    assert.match((await montar({ falso }).dm('resume as mensagens da Ana')).text, /Não consegui resumir agora\.\nAna Exemplo: 8 mensagens/);
+  } finally { globalThis.fetch = original; }
+  assert.equal(naRede, 0);
+});
+
+await test('sem resumidor de fora, o serviço usa o da Groq com o perfil do ambiente', async () => {
+  const perfil = { modelo: 'openai/gpt-oss-20b', maxTokens: 300, privacidade: 'geral', provedor: 'groq', retencaoZero: true };
+  const m = montar({ falso: { mensagens: daAna(8, 'assunto') }, envExtra: { GROQ_API_KEY: 'chave-de-teste', YUI_IA_PERFIS: JSON.stringify({ interpretar: perfil }) } });
+  const original = globalThis.fetch;
+  const vistos = [];
+  globalThis.fetch = async (url) => {
+    vistos.push(new URL(url).hostname);
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ itens: [{ n: 1, resumo: 'marcou a hora', pede_resposta: false }] }) } }] }) };
+  };
+  try { assert.match((await m.dm('resume as mensagens da Ana')).text, /marcou a hora/); } finally { globalThis.fetch = original; }
+  assert.deepEqual(vistos, ['api.groq.com']);
 });
 
 section('Conectar, desconectar e o estado');
@@ -623,7 +736,7 @@ await test('o estado e o pedido de ler dizem o motivo de não estar conectado', 
   const casos = [
     ['sem-pareamento', /peça "conecta o meu WhatsApp" no Yui Desktop/], ['esperando', /caiu e estou tentando de novo/], ['espere', /Estou esperando/], ['venceu', /venceu/],
     ['desvinculado', /removido no seu celular/], ['recusado', /recusou/], ['substituido', /outra conexão assumiu/], ['desatualizado', /precisa ser atualizada/],
-    ['sessao-perdida', /Perdi a conexão salva/], ['sem-biblioteca', /não está instalada/], ['sem-programa', /não está conectado\./], ['toString', /não está conectado\./],
+    ['sessao-perdida', /Perdi a conexão salva/], ['sem-biblioteca', /não está instalada/], ['sem-programa', /O programa do WhatsApp não respondeu agora/], ['toString', /não está conectado\./],
   ];
   for (const [motivoDoEstado, frase] of casos) {
     const m = montar({ falso: { conectado: false, motivoDoEstado } });

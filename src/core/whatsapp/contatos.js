@@ -53,7 +53,8 @@ const resultado = (achados) => {
   return achados.length ? { tipo: 'varios', contatos: achados.slice(0, MAX_OPCOES), total: achados.length } : { tipo: 'nenhum' };
 };
 
-export function procurarContato(lista, { para, grupo = false } = {}) {
+/** `exato`: o nome igual por inteiro ganha mesmo com uma palavra só. Só para ler: no envio, "Ana" com "Ana Paula" na agenda ainda pergunta. */
+export function procurarContato(lista, { para, grupo = false, exato = false } = {}) {
   const todos = juntarContatos(lista).filter((c) => Boolean(c.grupo) === Boolean(grupo));
   const texto = String(para ?? '').trim();
   if (/^[+\d\s().-]+$/.test(texto) && digitos(texto).length >= 8) return resultado(grupo ? [] : porNumero(todos, texto));
@@ -66,7 +67,7 @@ export function procurarContato(lista, { para, grupo = false } = {}) {
   if (!achados.length) {
     return !grupo && todos.some((c) => !c.nome && c.nomePublico && contem(c.nomePublico)) ? { tipo: 'fora-da-agenda' } : { tipo: 'nenhum' };
   }
-  if (pedido.length >= 2) {
+  if (exato || pedido.length >= 2) {
     const iguais = achados.filter((c) => palavras(nomeDe(c)).join(' ') === pedido.join(' '));
     if (iguais.length === 1) return { tipo: 'um', contato: iguais[0] };
   }

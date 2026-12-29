@@ -17,7 +17,7 @@ Como a Yui roda hoje, como reiniciá-la, onde ficam os logs e os dados e o que f
 9. [Problemas comuns](#-9-problemas-comuns)
 10. [Checklist de segurança](#-10-checklist-de-segurança)
 11. [Checklist da fala (TTS)](#-11-checklist-da-fala-tts)
-12. [WhatsApp (só leitura)](#-12-whatsapp-só-leitura)
+12. [WhatsApp](#-12-whatsapp)
 
 ---
 
@@ -562,9 +562,9 @@ Se algo der errado, desligue com `YUI_TTS_ENABLED=false` e reinicie: tudo volta 
 
 ---
 
-## 💬 12. WhatsApp (só leitura)
+## 💬 12. WhatsApp
 
-Desligado por padrão (`YUI_WHATSAPP`, [variáveis](ENVIRONMENT.md)). A Yui entra como um aparelho vinculado ao seu WhatsApp e só lê. Ligar é por sua conta: usar um aparelho não oficial pode fazer o WhatsApp restringir o número.
+Desligado por padrão (`YUI_WHATSAPP`, [variáveis](ENVIRONMENT.md)). A Yui entra como um aparelho vinculado ao seu WhatsApp. Ela lê e resume quando você pede; não envia, não marca como lido e não responde ninguém. Ligar é por sua conta: usar um aparelho não oficial pode fazer o WhatsApp restringir o número.
 
 ### Instalar a biblioteca
 
@@ -584,6 +584,14 @@ O primeiro comando precisa terminar em "package-lock OK". Depois ponha `YUI_WHAT
 3. No celular: WhatsApp > Aparelhos conectados > Conectar um aparelho, e aponte para o código.
 
 A página se atualiza sozinha e o link vale 5 minutos. Se o código vencer, peça de novo. Para saber como está, pergunte "como está o WhatsApp?". O link usa o mesmo endereço pelo qual o app fala com o servidor; pela rede de casa ou pela porta pública ele não abre.
+
+### Ler e resumir
+
+Peça, por exemplo, "o que chegou no zap?", "alguém me chamou no WhatsApp?", "o que falaram no grupo da família hoje?" ou "resume as mensagens da Ana de ontem". Sem período, o geral olha as últimas 24 horas e uma conversa olha os 7 dias guardados.
+
+- Poucas mensagens de uma pessoa ou grupo (até 6, somando até 800 caracteres) aparecem como são, sem IA.
+- Acima disso, o texto e os nomes das conversas pedidas vão à Groq, só na hora do resumo, e só com a retenção zero que você declarou no perfil de IA ([variáveis](ENVIRONMENT.md)). Sem isso, ou se falhar, ela diz que não conseguiu resumir.
+- Na DM do Discord, o que ela responder (mensagens ou resumo) fica na conversa do Discord, até você apagar lá.
 
 ### Desconectar
 

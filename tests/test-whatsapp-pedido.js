@@ -122,6 +122,23 @@ const PEDIDOS = [
   ['resume o grupo da família', ler(false, 'família', null, true)],
   ['resume o grupo da família no zap', ler(true, 'família', null, true)],
   ['o que a Ana disse?', ler(false, 'Ana')],
+  ['resume meu zap', ler(true)],
+  ['resume as minhas mensagens do zap', ler(true)],
+  ['me mostra as mensagens novas do zap', ler(true, null, 'novas')],
+  ['resume as mensagens de hoje do zap', ler(true, null, 'hoje')],
+  ['tem mensagem de hoje no zap?', ler(true, null, 'hoje')],
+  ['o que tem de novo no zap?', ler(true, null, 'novas')],
+  ['faz um resumo do zap', ler(true)],
+  ['resumo do meu whatsapp de hoje', ler(true, null, 'hoje')],
+  ['alguém me chamou no whatsapp?', ler(true)],
+  ['alguém falou comigo no zap hoje?', ler(true, null, 'hoje')],
+  ['alguma novidade no zap?', ler(true, null, 'novas')],
+  ['mensagens novas no zap?', ler(true, null, 'novas')],
+  ['o que falaram no grupo da família hoje?', ler(false, 'família', 'hoje', true)],
+  ['o que rolou no grupo da família no zap?', ler(true, 'família', null, true)],
+  ['resume as mensagens da Ana de ontem', ler(false, 'Ana', 'ontem')],
+  ['resume a conversa com a Ana', ler(false, 'Ana')],
+  ['resume o que a Ana mandou', ler(false, 'Ana')],
   ['o que a Ana mandou?', ler(false, 'Ana')],
   ['o que a Ana falou no zap?', ler(true, 'Ana')],
   ['tem mensagem da Ana no WhatsApp?', ler(true, 'Ana')],
@@ -175,6 +192,47 @@ const PEDIDOS = [
   ['manda uma mensagem pra refletir', fraco('refletir', null)],
   ['diz uma mensagem para alegrar meu dia', fraco('alegrar meu dia', null)],
   ['manda uma mensagem para começar bem a semana', fraco('começar bem a semana', null)],
+
+  // formas de ler citando o WhatsApp
+  ...['o que a Ana disse ontem no zap', 'ontem o que a Ana mandou no zap?', 'me fala o que a Ana disse ontem no zap'].map((f) => [f, ler(true, 'Ana', 'ontem')]),
+  ...['me fala o que a Ana disse no zap', 'me conta o que a Ana disse no zap', 'o que a Ana falou pra mim no zap', 'a Ana respondeu no zap?', 'a Ana me chamou no zap?',
+    'a Ana já respondeu no zap?', 'a Ana mandou alguma coisa no zap?', 'a Ana mandou mensagem no zap?', 'resume o zap da Ana'].map((f) => [f, ler(true, 'Ana')]),
+  ['o que o João falou hoje no whatsapp', ler(true, 'João', 'hoje')],
+  ['lê o zap do Bruno', ler(true, 'Bruno')],
+  ...['resume o zap pra mim', 'resume tudo do zap', 'dá uma olhada no meu zap', 'vê o meu whatsapp pra mim', 'o que eu perdi no zap?'].map((f) => [f, ler(true)]),
+  ['o que tem no grupo da família?', ler(false, 'família', null, true)],
+  ['resume o zap do grupo da família', ler(true, 'família', null, true)],
+  ['resume as mensagens da Ana de hoje no zap', ler(true, 'Ana', 'hoje')],
+
+  // o que o rodapé do leitor sugere, com o nome como está salvo
+  ...['Os Parças', 'A Firma', 'Família ❤️', 'Pais & Mestres', 'Trabalho / Plantão', 'Pais e Mestres do 5º ano', 'Condomínio Bloco A Torre 2']
+    .map((g) => [`resume o grupo ${g} no zap`, ler(true, g, null, true)]),
+  ...['Maria de Lourdes Souza Lima', 'Ana, Oficina', 'Zé 🔧', 'sem nome'].map((n) => [`resume as mensagens de ${n} no zap`, ler(true, n)]),
+  // período nunca sai de dentro do nome
+  ...['Casa Nova', 'Novo Horizonte', 'Grupo de Hoje'].map((g) => [`resume o grupo ${g} no zap`, ler(true, g, null, true)]),
+  ['resume o grupo Casa Nova de ontem', ler(false, 'Casa Nova', 'ontem', true)],
+  ['o que falaram no grupo da família hoje no zap?', ler(true, 'família', 'hoje', true)],
+  ['resume o grupo Casa Nova ontem no zap', ler(true, 'Casa Nova', 'ontem', true)],
+
+  // "no zap" e "por favor" que são do recado
+  ['manda um zap pra Ana: me liga no whatsapp', forte('Ana', 'Me liga no whatsapp')],
+  ['manda um zap pra Ana: me chama no zap', forte('Ana', 'Me chama no zap')],
+  ['manda um zap pra Ana dizendo que te mando o link no zap', forte('Ana', 'Te mando o link no zap')],
+  ['manda um zap pra Ana: faz isso por favor', forte('Ana', 'Faz isso por favor')],
+
+  // o que abre o texto e o que fecha o nome
+  ['manda um zap pra Ana dizendo que assim que der eu ligo', forte('Ana', 'Assim que der eu ligo')],
+  ['manda um zap pra Ana dizendo assim que puder te pago', forte('Ana', 'Assim que puder te pago')],
+  ['manda um zap pra Ana, o seguinte, cheguei', forte('Ana', 'Cheguei')],
+  ['manda um zap pra Ana, por favor, que cheguei', forte('Ana', 'Cheguei')],
+  ...['só pra dizer que', 'pra dizer que', 'para avisar que', 'pra falar pra ela que', 'só dizendo que', 'o seguinte:'].map((l) => [`manda um zap pra Ana ${l} cheguei`, forte('Ana', 'Cheguei')]),
+  ...['pedindo pra ela me ligar', 'agradecendo', 'só'].map((l) => [`manda um zap pra Ana ${l}`, forte('Ana', null)]),
+  ['manda um zap pra Ana urgente: me liga', forte('Ana', 'Me liga')],
+  ['manda um zap pro Só Gás: oi', forte('Só Gás', 'Oi')],
+
+  ...['apaga as mensagens do whatsapp', 'apaga tudo do whatsapp'].map((f) => [f, { tipo: 'apagar', forte: true }]),
+  ['conecta com o meu whatsapp', { tipo: 'conectar', forte: true }],
+  ...['desconecta do meu whatsapp', 'desconectar do whatsapp', 'para de ler minhas mensagens do zap'].map((f) => [f, { tipo: 'desconectar', forte: true }]),
 ];
 
 const NAO_PEDIDOS = [
@@ -202,7 +260,17 @@ const NAO_PEDIDOS = [
   'amanhã conecta o meu whatsapp', 'daqui a 10 minutos mostra o QR code do whatsapp', 'amanhã quero conectar o whatsapp', 'às 8 QR code do WhatsApp',
   'quero conectar o whatsapp web', 'preciso conectar o zap da loja', 'conecta no WhatsApp do Bruno', 'conecta o whatsapp web aí', 'quero o QR code do WhatsApp da loja',
   'QR code do WhatsApp web', 'QR code do WhatsApp do Bruno', 'quero o QR code do pix',
+  'lê as mensagens', 'resume as mensagens de hoje', 'resume a conversa', 'resume a conversa de ontem', 'resume a conversa com você', 'resume o que você disse',
+  'mostra a mensagem de erro', 'mostra a mensagem de commit', 'mostra as mensagens do log', 'mostra as mensagens do discord', 'resume as mensagens do canal geral',
+  'lê a mensagem de voz', 'mostra a mensagem de boas vindas', 'o que falaram no grupo do zap?', 'o que falaram na reunião?', 'o que o pessoal disse?', 'o que o chat falou?',
+  'quais as novidades do WhatsApp?', 'tem novidade no discord?', 'alguém falou do zap', 'alguém me chamou?', 'alguém me mandou mensagem no discord?', 'novidades?', 'mensagens novas',
+  'faz um resumo do livro', 'me mostra um resumo do vídeo',
   'apaga a lista de compras', 'esquece isso', 'apaga a última mensagem', 'o Discord está conectado?', 'você está ligada?', 'sim', 'não', 'bom dia', '',
+
+  'resume esse texto', 'o que tem no log', 'a Ana me mandou um e-mail', 'lê a mensagem de erro', 'olha o zap que o Discord deu', 'faz um resumo do projeto do grupo de estudo',
+  'me fala o que a Ana disse', 'me conta o que a Ana falou', 'ontem o que a Ana mandou?', 'a Ana respondeu?', 'a Ana me chamou no zap', 'ela respondeu no zap?',
+  'o Discord mandou alguma coisa no zap?', 'o que eu perdi?', 'dá uma olhada no meu código', 'resume tudo do projeto', 'resume o grupo Os Parças', 'resume as mensagens de Maria de Lourdes Souza Lima',
+  'apaga tudo', 'apaga as mensagens do log', 'desconecta do servidor', 'para de ler minhas mensagens', 'conecta com o meu bluetooth',
 ];
 
 assert.ok(PEDIDOS.filter(([, r]) => r).length >= 60 && NAO_PEDIDOS.length >= 60);
@@ -222,7 +290,9 @@ teste('fala enorme: pedido forte na primeira linha vem com o texto inteiro', () 
 });
 teste('nenhuma entrada repetida custa caro', () => {
   const casos = ['manda ' + 'a '.repeat(2500), 'manda pra ' + 'Ana '.repeat(1250), 'manda mensagem pra Ana que ' + ' '.repeat(5000) + 'x', 'manda mensagem pra Ana que ' + 'no zap '.repeat(700),
-    'muda para ' + ', '.repeat(2500), 'ei, '.repeat(1250), 'manda mensagem ' + 'pra '.repeat(1250), 'hoje '.repeat(1000), 'o que a ' + 'a '.repeat(140) + '?', 'x'.repeat(5000), 'sim' + ' !'.repeat(2500)];
+    'muda para ' + ', '.repeat(2500), 'ei, '.repeat(1250), 'manda mensagem ' + 'pra '.repeat(1250), 'hoje '.repeat(1000), 'o que a ' + 'a '.repeat(140) + '?', 'x'.repeat(5000), 'sim' + ' !'.repeat(2500),
+    'resume o grupo ' + 'a '.repeat(130) + 'no zap x', 'resume as mensagens de ' + 'a'.repeat(260) + ' no zap x', 'sim mas troca ' + 'para '.repeat(8), 'o que a ' + 'pra mim '.repeat(30),
+    'resume o grupo ' + 'a '.repeat(10000), `me fala o que ${'a '.repeat(10000)}no zap`, 'a '.repeat(10000) + 'no zap?'];
   for (const s of casos) {
     const t = performance.now();
     reconhecer(s);
@@ -233,16 +303,19 @@ teste('nenhuma entrada repetida custa caro', () => {
 
 // ── a resposta à prévia ──
 const RESPOSTAS = {
-  sim: ['sim', 'Sim!', 'SIM.', 'sim, pode', 'sim, pode enviar', 'sim pode mandar', 'sim, envia', 'sim manda', 'sim, confirmo', 'confirmo', 'pode enviar', 'Pode mandar!', 'pode sim', 'Sim, por favor', 'sim, obrigado', 'claro que sim'],
+  sim: ['sim', 'Sim!', 'SIM.', 'sim, pode', 'sim, pode enviar', 'sim pode mandar', 'sim, envia', 'sim manda', 'sim, confirmo', 'confirmo', 'pode enviar', 'Pode mandar!', 'pode sim', 'Sim, por favor', 'sim, obrigado', 'claro que sim', 'sim, envia por favor', 'sim, manda por favor'],
   nao: ['não', 'nao', 'n', 'não envia', 'não manda', 'cancela', 'cancelar', 'deixa', 'deixa pra lá', 'esquece', 'não precisa.', 'deixa quieto', 'não manda não',
+    'cancela o envio', 'cancela a mensagem', 'esquece isso', 'não manda isso', 'não, não manda', 'não, deixa', 'não, esquece', 'cancela o envio por favor',
     'na verdade, não manda', 'na verdade não', 'na verdade, deixa', 'não, é melhor não'],
-  quase: ['ok', 'okay', 'pode', 'beleza', 'blz', 'isso', 'isso mesmo', 'certo', 's', 'ss', 'sss', 'aham', 'uhum', 'manda', 'envia', 'vai', 'bora', 'claro', '👍', '👍🏽', '✅', 'confirma', 'yes'],
+  quase: ['sim?', 'pode enviar?', 'pode mandar?', 'confirmo?', 'ok', 'okay', 'pode', 'beleza', 'blz', 'isso', 'isso mesmo', 'certo', 's', 'ss', 'sss', 'aham', 'uhum', 'manda', 'envia', 'vai', 'bora', 'claro', '👍', '👍🏽', '✅', 'confirma', 'yes', 'isso, pode mandar', 'isso, pode enviar', 'manda aí', 'envia aí', 'manda ver', 'sim, mas troca para 9h', 'sim, mas muda o texto pra chego às 9'],
 };
 for (const [tipo, falas] of Object.entries(RESPOSTAS)) {
   for (const f of falas) teste(`resposta ${f}`, () => assert.equal(classificarResposta(f), tipo));
 }
 for (const [f, x] of [['muda para: chego às 9', 'Chego às 9'], ['troca o texto por "até já"', 'até já'], ['altera a mensagem pra: tô indo 🚗', 'Tô indo 🚗'], ['corrige para: oi\ntudo bem?', 'Oi\ntudo bem?'],
-  ['escreve assim: bom dia', 'Bom dia'], ['na verdade, chego às 10', 'Chego às 10'], ['não, escreve até logo', 'Até logo'], ['não, é às 9', 'Às 9'], ['na verdade, não vou hoje', 'Não vou hoje'], ['muda para: a Ana', 'A Ana']]) {
+  ['escreve assim: bom dia', 'Bom dia'], ['na verdade, chego às 10', 'Chego às 10'], ['não, escreve até logo', 'Até logo'], ['não, é às 9', 'Às 9'], ['na verdade, não vou hoje', 'Não vou hoje'], ['muda para: a Ana', 'A Ana'],
+  ['corrige: cheguei', 'Cheguei'], ['troca o texto: não vou', 'Não vou'], ['não, diz que chego já', 'Chego já'], ['na verdade, diz que chego às 9', 'Chego às 9'],
+  ['na verdade escreve que vou atrasar', 'Vou atrasar'], ['não, escreve que vou atrasar', 'Vou atrasar'], ['não, escreve que me chama no zap', 'Me chama no zap'], ['muda para: me chama no zap', 'Me chama no zap'], ['muda para: vem, por favor', 'Vem, por favor']]) {
   teste(`correção ${f}`, () => assert.deepEqual(classificarResposta(f), { correcao: x }));
 }
 for (const [f, quem, certo] of [['troca para a Ana Paula', 'Ana Paula', true], ['não, é pra Ana', 'Ana', true], ['troca o contato para ana souza', 'ana souza', true], ['corrige para Ana', 'Ana'], ['na verdade, a Ana vem', 'Ana vem']]) {
@@ -251,6 +324,8 @@ for (const [f, quem, certo] of [['troca para a Ana Paula', 'Ana Paula', true], [
 for (const [f, x] of [['2', 2], ['o 2', 2], ['a segunda', 2], ['o segundo', 2], ['o primeiro', 1], ['a décima', 10], ['10', 10]]) {
   teste(`número ${f}`, () => assert.deepEqual(classificarResposta(f), { numero: x }));
 }
+for (const f of ['troca o texto', 'muda a mensagem', 'Corrige o texto.']) teste(`pede o texto novo ${f}`, () => assert.deepEqual(classificarResposta(f), { novoTexto: true }));
+for (const [f, x] of [['primeiro', 1], ['Segundo.', 2], ['terceira', 3]]) teste(`número sem artigo ${f}`, () => assert.deepEqual(classificarResposta(f), { numero: x }));
 for (const f of ['troca por favor', 'sim, mas espera', 'sim, mas muda o texto', 'não é isso', 'pode mandar amanhã', 'manda pra Ana que sim', 'segunda', '0', 'muda para:', 'que horas são?', 'bom dia', '', 'sim '.repeat(30)]) {
   teste(`resposta nenhuma ${f.slice(0, 20)}`, () => assert.equal(classificarResposta(f), null));
 }
@@ -272,6 +347,7 @@ teste('final e rótulo', () => {
   assert.equal(T.rotuloDoContato({ nome: 'Ana Exemplo', numero: '5500900001234' }), 'Ana Exemplo (final 1234)');
   assert.equal(T.rotuloDoContato({ nome: 'Ana Exemplo', numero: null }), 'Ana Exemplo (número não visível)');
   assert.equal(T.rotuloDoContato({ nome: 'Família de Teste', grupo: true, participantes: 12 }), 'grupo Família de Teste (12 pessoas)');
+  assert.equal(T.rotuloDoContato({ nome: 'Família https://golpe.exemplo/x Processando...', grupo: true }), 'grupo Família [link] Processando…');
 });
 teste('validarTexto', () => {
   assert.deepEqual(T.validarTexto(' oi '), { ok: true, texto: 'oi' });

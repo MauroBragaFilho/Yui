@@ -1,5 +1,5 @@
 /**
- * A conversa do WhatsApp: conectar e desconectar o aparelho, e do pedido à prévia e do "sim" ao envio. NADA sai sem o "sim" válido do dono.
+ * A conversa do WhatsApp: conectar e desconectar o aparelho, ler (pelo leitor), e do pedido à prévia e do "sim" ao envio. NADA sai sem o "sim" válido do dono.
  *
  * A pendência (uma por dono, só em RAM) é consumida por QUALQUER fala, de forma síncrona e antes de qualquer await: dois "sim" ao mesmo tempo
  * acham uma só, e uma fala nova sempre derruba o que esperava. O envio passa pela fachada, com o ticket do approvalManager preso ao destino e ao
@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import { nivelDoWhatsApp } from './modo.js';
 import { validarTexto, limparNome, rotuloDoContato, montarPrevia, MAX_TEXTO } from './texto.js';
-import { reconhecerPedidoDeWhatsApp, classificarResposta } from './pedido.js';
+import { reconhecerPedidoDeWhatsApp, classificarResposta, semODiz } from './pedido.js';
 import { procurarContato } from './contatos.js';
 import { ORIGINS } from '../security/permissionMatrix.js';
 import { finalValido } from './adaptador.js';
@@ -35,7 +35,6 @@ export const TEXTOS = Object.freeze({
   desconectei: 'Desconectei o WhatsApp e parei de ler. As mensagens somem em até 7 dias; contatos e grupos ficam até você pedir "apaga o WhatsApp".',
   esqueci: 'Esqueci a conexão deste lado, mas não consegui avisar o WhatsApp. No celular, em Aparelhos conectados, remova o aparelho Yui.',
   naoDesconectei: 'Não consegui desconectar agora. Tente de novo.',
-  semLeitor: 'Ainda não leio nem resumo o WhatsApp.',
   proprio: 'Para você mesmo eu respondo por aqui.',
   varios: 'Mando para uma pessoa por vez. Para quem primeiro?',
   agendado: 'Ainda não agendo mensagem do WhatsApp. Se quiser mandar agora, peça sem o horário.',
@@ -69,7 +68,7 @@ const DESFECHOS = Object.freeze({
   desconhecida: 'Essa prévia não vale mais. Agora não enviei nada; na dúvida, confira no WhatsApp.',
 });
 
-const MOTIVOS = Object.freeze({ 'sem-conexao': 'o WhatsApp não está conectado', 'sem-whatsapp': 'esse número não tem WhatsApp', 'so-leitura': 'por enquanto eu só leio' });
+const MOTIVOS = Object.freeze({ 'sem-conexao': 'o WhatsApp não está conectado', 'sem-whatsapp': 'esse número não tem WhatsApp', 'so-leitura': 'por enquanto eu só leio', ocupado: 'havia outra mensagem saindo', erro: 'deu um erro antes de sair' });
 const ESTADOS = ['entregue', 'enviado', 'falhou', 'incerto'];
 
 // o que dizer quando não está conectado, pelo motivo que o programa informou (o resto: só "não está conectado")
@@ -87,18 +86,29 @@ const POR_MOTIVO = Object.freeze({
   desatualizado: 'Parei porque o WhatsApp não aceita mais esta versão. A Yui precisa ser atualizada antes de conectar de novo.',
   'sessao-perdida': 'Perdi a conexão salva do WhatsApp. Para ler o QR code de novo, peça "conecta o meu WhatsApp" no Yui Desktop.',
   'sem-biblioteca': TEXTOS.semBiblioteca,
+  'sem-programa': TEXTOS.semPrograma,
 });
 
 const comFinal = (final) => (finalValido(final) ? ` (número com final ${final})` : '');
 
 /** A frase sobre a conexão: a do "como está" e a do pedido de ler sem conexão. */
-function fraseDoEstado(e) {
+export function fraseDoEstado(e) {
   if (e?.conectado === true) return `O WhatsApp está conectado${comFinal(e.final)}.`;
   return Object.hasOwn(POR_MOTIVO, e?.motivo) ? POR_MOTIVO[e.motivo] : TEXTOS.desconectado;
 }
 
 // sem sessão ou com o QR ainda por ler, não há aparelho no celular para mandar remover
 const SEM_APARELHO = new Set(['sem-pareamento', 'venceu', 'desvinculado', 'abrindo', 'qr']);
+
+/** A resposta ao "Qual deles?" pelo nome: só quando aponta UMA das opções. */
+function escolhaPeloNome(contatos, fala) {
+  // primeiro como veio: há nome que começa com artigo ("A Firma")
+  for (const para of [fala, fala.trim().replace(/^[oa]\s+/iu, '')]) {
+    const achado = procurarContato(contatos, { para, grupo: Boolean(contatos[0].grupo), exato: true });
+    if (achado.tipo === 'um') return achado.contato;
+  }
+  return null;
+}
 
 // O que o executor viu, por objeto de parâmetros: é a prova de que o envio começou (ou não), mesmo que a fachada se perca depois.
 const diario = new WeakMap();
@@ -130,10 +140,10 @@ const responder = (kind, text) => ({ handled: true, kind, text });
 /**
  * @param {{ env?: object, adaptador: object, fachada: { pedirAutorizacao: Function, conduzir: Function }, aprovacoes: object,
  *           contexto: (userId: string, superficie: string) => object, pagina?: { abrir: () => string }, agora?: () => number, gerarId?: () => string, logger?: object,
- *           limites?: { porHora?: number, porDia?: number }, leitor?: Function|null }} deps
+ *           limites?: { porHora?: number, porDia?: number }, leitor: Function }} deps  `leitor`: o de criarLeitor (leitor.js)
  * O prazo do envio é do executor (`criarExecutorDeEnvio`), que quem monta a fachada passa a ela.
  */
-export function criarAssistenteDoWhatsApp({ env = process.env, adaptador, fachada, aprovacoes, contexto, pagina = null, agora = Date.now, gerarId = idAleatorio, logger = null, limites = null, leitor = null }) {
+export function criarAssistenteDoWhatsApp({ env = process.env, adaptador, fachada, aprovacoes, contexto, pagina = null, agora = Date.now, gerarId = idAleatorio, logger = null, limites = null, leitor }) {
   const lim = { ...LIMITES, ...limites };
   const pendentes = new Map(); // userId -> { tipo: 'previa'|'texto'|'escolha', id, conversa, expiraEm, contato, texto, params, ticketId, avisos }
   const desfechos = new Map(); // `${userId}:${id}` -> chave de DESFECHOS (só as últimas)
@@ -274,14 +284,16 @@ export function criarAssistenteDoWhatsApp({ env = process.env, adaptador, fachad
       encerrar(f.uid, p);
       if (resp === 'nao') { lembrarFim(f, p); return responder('cancelada', TEXTOS.naoEnviei); }
       if (resp?.correcao) return corrigir(f, p, resp);
+      if (resp?.novoTexto) return pedirTexto(f, p.contato);
       return null;
     }
     if (!mesma || !viva) return null;
     if (resp === 'nao') return responder('cancelada', TEXTOS.naoEnviei);
-    if (p.tipo === 'texto') return reconhecerPedidoDeWhatsApp(f.texto) ? null : abrirPrevia(f, p.contato, f.texto);
-    if (!resp?.numero) return null;
-    const contato = p.contatos[resp.numero - 1];
+    if (p.tipo === 'texto' && resp?.novoTexto) return pedirTexto(f, p.contato);
+    if (p.tipo === 'texto') return reconhecerPedidoDeWhatsApp(f.texto) ? null : abrirPrevia(f, p.contato, semODiz(f.texto));
+    const contato = resp?.numero ? p.contatos[resp.numero - 1] : escolhaPeloNome(p.contatos, f.texto);
     if (!contato) {
+      if (!resp?.numero) return null;
       pendentes.set(f.uid, p);
       return responder('pergunta', `Não tem o número ${resp.numero}. Responda um número de 1 a ${p.contatos.length} (ou não para cancelar).`);
     }
@@ -379,11 +391,9 @@ export function criarAssistenteDoWhatsApp({ env = process.env, adaptador, fachad
       if (r?.ok !== true) return responder('apagar', TEXTOS.naoApaguei);
       return responder('apagar', r.mensagens > 0 || r.contatos > 0 ? TEXTOS.apaguei : TEXTOS.nadaGuardado);
     }
-    if (!pedido.forte) return NAO_TRATADO;
-    const e = await adaptador.estado();
-    if (e?.conectado !== true) return responder('leitura', fraseDoEstado(e));
-    const lido = leitor ? await leitor({ userId: f.uid, pedido }) : null;
-    return responder('leitura', lido || TEXTOS.semLeitor);
+    // ler: quem confere a conexão e se o pedido fraco é nosso é o leitor (core/whatsapp/leitor.js)
+    const lido = await leitor({ pedido, superficie: f.superficie });
+    return lido.tratado ? responder('leitura', lido.texto) : NAO_TRATADO;
   }
 
   function tratar({ userId, texto, superficie, conversa, origem = 'outro', vista = null, endereco = null }) {

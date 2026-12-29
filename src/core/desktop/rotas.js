@@ -324,7 +324,7 @@ const whatsappNaChave = (env) => ['leitura', 'ativo'].includes(String(env?.YUI_W
 /** O que a conversa guardada recebe no lugar do pedido e da resposta (o arquivo de conversas vai para o backup). */
 const GRAVADO_DO_WHATSAPP = Object.freeze({ fala: '[pedido sobre o WhatsApp]', resposta: '[resposta sobre o WhatsApp, fora desta conversa]' });
 /** A marca no COMEÇO de uma resposta, na conversa que o app manda como texto ("Assistant: ..."). Só citar a frase não conta. */
-const temRespostaDoWhatsApp = (texto) => String(texto).split('\n').some((l) => ehRespostaDoWhatsApp(l.replace(/^\s*(?:\[?Assistant\]?: *)?/, '')));
+const temRespostaDoWhatsApp = (texto) => String(texto).split('\n').some((l) => ehRespostaDoWhatsApp(l.replace(/^\s*(?:\[?Assistant\]?: *)?/i, '')));
 /** O app desenha markdown, onde uma quebra simples some: quebra forte fora do bloco de código (o texto a enviar, dentro dele, não muda). */
 const quebrasForaDoBloco = (texto) => String(texto).split('```').map((p, i) => (i % 2 ? p : p.replace(/([^\n])\n(?=[^\n])/g, '$1  \n'))).join('```');
 

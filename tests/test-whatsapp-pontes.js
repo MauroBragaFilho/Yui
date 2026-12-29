@@ -361,6 +361,29 @@ await test('contatos: no máximo 20 páginas, "proximo" que não anda para o la�
   }
 });
 
+await test('mensagens: confere campo a campo, descarta a torta e não repassa o que sobra', async () => {
+  const boa = { conversa: '5500900001234@s.whatsapp.net', id: 'A1', autor: '5500900001234@s.whatsapp.net', autorNome: null, minha: false, quando: 1000, texto: 'oi', midia: null, cortado: false };
+  const minha = { ...boa, id: 'A2', autor: 'eu', minha: true, texto: '', midia: 'audio', autorNome: 'Ana Exemplo' };
+  const tortas = [null, 7, { ...boa, conversa: 'status@broadcast' }, { ...boa, id: 5 }, { ...boa, autor: 'alguém' }, { ...boa, autorNome: 'x'.repeat(101) },
+    { ...boa, minha: 'sim' }, { ...boa, quando: -1 }, { ...boa, quando: '1000' }, { ...boa, texto: null }, { ...boa, texto: 'x'.repeat(4001) }, { ...boa, midia: 'virus' }, { ...boa, cortado: 0 }];
+  const { a, chamadas } = comCanal(() => ({ mensagens: [{ ...boa, segredo: 'sobra' }, ...tortas, minha], mais: true }));
+  assert.deepEqual(await a.mensagens({ conversa: boa.conversa, desde: 1, ate: 2000, limite: 500 }), { mensagens: [boa, minha], mais: true });
+  assert.deepEqual(chamadas[0], { papel: 'zap', metodo: 'zap.mensagens', params: { conversa: boa.conversa, desde: 1, ate: 2000, limite: 500 }, opcoes: { timeoutMs: 8_000 } });
+});
+
+await test('mensagens: resposta torta ou erro do canal lançam só com código fixo; sem programa vem vazio', async () => {
+  const casos = [[falha('GUARDA_FECHADA'), 'GUARDA_FECHADA'], [() => ({}), 'RESPOSTA_INVALIDA'], [() => ({ mensagens: [] }), 'RESPOSTA_INVALIDA'],
+    [() => ({ mensagens: {}, mais: false }), 'RESPOSTA_INVALIDA'], [() => ({ mensagens: Array(501).fill(null), mais: false }), 'RESPOSTA_INVALIDA'],
+    [() => { throw new Error('5500900001234'); }, 'ZAP_FALHOU']];
+  for (const [responder, esperado] of casos) {
+    const e = await comCanal(responder).a.mensagens({}).then(() => null, (err) => err);
+    assert.equal(e?.code, esperado);
+    assert.equal(e.message, esperado);
+  }
+  const { semConexao } = await imp('src/core/whatsapp/adaptador.js');
+  assert.deepEqual(await semConexao().mensagens({}), { mensagens: [], mais: false });
+});
+
 await test('"apaguei" também quando só havia contatos guardados', () => {
   assert.match(ler('src/core/whatsapp/assistente.js'), /r\.mensagens > 0 \|\| r\.contatos > 0 \? TEXTOS\.apaguei : TEXTOS\.nadaGuardado/);
 });
