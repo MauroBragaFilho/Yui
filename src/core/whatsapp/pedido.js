@@ -5,6 +5,7 @@
  * recortados do original nas mesmas posições. As expressões são presas ao ponto onde se está (flag y): o custo não explode.
  */
 import { limparTexto } from './texto.js';
+import { ouveAudio } from './modo.js';
 
 const MAX_FALA = 3000;
 const MAX_PALAVRAS_DO_NOME = 8;
@@ -398,8 +399,23 @@ const NAO_E_O_DO_DONO = /^(?:empresa|loja|golpe)(?: d[aeo] .+)?$/; // "o zap da 
 // "zap?", "e no zap?": sem verbo só com "?" e só "zap"/"wpp" ("e o whatsapp?" costuma seguir outro assunto)
 const SO_O_ZAP = /^ *(?:(?:oi )?yui[ ,:!]+)?(?:e (?:o |no )?)?(?:zap ?zap|zap|wpp) ?\?[ .!?]*$/;
 
+// "transcreve o áudio da Ana": o que foi dito, palavra por palavra
+const VOZ = '(?:ultim[oa]s? )?(?:audios?|mensage(?:m|ns) de voz)';
+const TRANSCREVE = `(?:me )?(?:transcreve|transcreva|transcrever|ouve|ouca|ouvir|escuta|escute|escutar|${VER})(?: me)?(?: pra mim)?(?: (?:o|a|os|as|esse|essa|esses|essas|meus|minhas))? ${VOZ}`;
+const GRAVOU = '(?: (?:me )?(?:mandou|enviou|gravou|deixou))?';
+const DE_ALGUEM = `(?: (?:do|no) (?:meu )?${WA})? (?:da|do|de|que a|que o|que) ${MEU}`;
+const NAO_E_QUEM_GRAVOU = /^(?:chegou|chegaram|recebi|mandei|enviei|gravei|mandaram|enviaram)(?![a-z])|^(?:eu|me) /; // "o áudio que chegou"
+
 const LER = [
-  // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo, pergunta (só com "?"), livre (nome sem veto), resto, veto }]
+  // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo, pergunta (só com "?"), livre (nome sem veto), resto, veto, audio, varios }]
+  { re: inteira(`${TRANSCREVE} (?:do|no) (?:meu )?${WA}${QUANDO}`), audio: true },
+  { re: inteira(`${TRANSCREVE} que (?:chegou|chegaram|(?:eu )?recebi|me mandaram)${QUANDO}${NO_WA}${QUANDO}`), audio: true },
+  // de uma pessoa dentro de um grupo: os do grupo, com o nome de quem falou
+  { re: inteira(`${TRANSCREVE}${DE_ALGUEM}${NOME}${GRAVOU} no grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 2, wa: 3, grupo: true, fraca: true, audio: true, varios: true },
+  { re: inteira(`${TRANSCREVE} (?:do|no) grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true, audio: true },
+  { re: inteira(`${TRANSCREVE}${DE_ALGUEM}${NOME}${GRAVOU}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true, veto: NAO_E_QUEM_GRAVOU },
+  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) (?:e que )?(?:(?:a|o) )?${MEU}${NOME} (?:me )?${DIZER} n[oa]s? ${VOZ}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true },
+  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) (?:diz|tem|fala) n?[oa]s? ${VOZ} (?:da|do|de) ${MEU}${NOME}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true },
   // o que o resumo anterior deixou de fora
   { re: inteira(`(?:(?:me )?${VER} )?(?:(?:o )?resto|(?:as )?outras (?:conversas|mensagens)|mais) (?:do|no) (?:meu )?${WA}(?: (?:agora|ai|de novo|pra mim|para mim))*`), resto: true },
   { re: inteira(`(?:continua(?: com)?(?: o)?(?: resumo do)?(?: meu)? ${WA}|(?:ainda )?tem mais(?: (?:coisa|algo|alguma|alguma coisa|mensagem|mensagens))? no (?:meu )?${WA}|o que mais (?:tem|chegou) no (?:meu )?${WA})(?: (?:ai|pra mim|para mim))*`), resto: true },
@@ -437,7 +453,7 @@ function miolo(n) {
   return { ini: ab.i, s: n.slice(ab.i, fim), cita: ab.cita, agendado: ab.agendado };
 }
 
-function lerOutros(o, n) {
+function lerOutros(o, n, comAudio) {
   if (n.length > 300 || n.includes('\n')) return null;
   const m0 = miolo(n);
   const { cita, agendado } = m0;
@@ -452,6 +468,7 @@ function lerOutros(o, n) {
   if (APAGAR.test(s)) return { tipo: 'apagar', forte: true };
   if (SO_O_ZAP.test(n)) return { tipo: 'ler', forte: true, alvo: null, grupo: false, periodo: null };
   for (const r of LER) {
+    if (r.audio && !comAudio) continue;
     const m = r.re.exec(s);
     if (!m || (r.pergunta && !/\?[ .!]*$/.test(n))) continue;
     let alvo = null;
@@ -471,30 +488,31 @@ function lerOutros(o, n) {
     const agora = alvo === null && /(?<![a-z])agora(?![a-z])/.test(s);
     semONome = semONome.replace(OUTRA_VEZ, ' ');
     const periodo = r.resto ? null : /(?<![a-z])ontem(?![a-z])/.test(semONome) ? 'ontem' : /(?<![a-z])hoje(?![a-z])/.test(semONome) ? 'hoje' : agora ? 'novas' : r.periodo ?? (/(?<![a-z])nov[ao]s?(?![a-z])/.test(semONome) ? 'novas' : null);
-    return { tipo: 'ler', forte, alvo, grupo: r.pessoa ? !m[r.pessoa] : Boolean(r.grupo), periodo, ...(r.resto ? { resto: true } : {}) };
+    return { tipo: 'ler', forte, alvo, grupo: r.pessoa ? !m[r.pessoa] : Boolean(r.grupo), periodo, ...(r.resto ? { resto: true } : {}), ...(r.audio ? { audio: /^(?:me )?resum/.test(s) ? 'resumo' : r.varios || /(?<![a-z])(?:audios|mensagens de voz)(?![a-z])/.test(semONome) ? 'varios' : 'um' } : {}) };
   }
   return null;
 }
 
-function reconhecer(fala) {
+function reconhecer(fala, comAudio) {
   const n = normal(fala);
-  return lerOutros(fala, n) ?? lerEnvio(fala, n);
+  return lerOutros(fala, n, comAudio) ?? lerEnvio(fala, n);
 }
 
 /**
+ * `audio`: os áudios viram texto? Sem isso, o pedido de transcrever não é do WhatsApp.
  * @returns null | { tipo:'enviar', forte, para, grupo, texto, agendado?, varios?, naoTexto?, proprio? }
- *   | { tipo:'ler', forte, alvo, grupo, periodo, resto? } | { tipo:'apagar'|'estado'|'conectar'|'desconectar', forte:true }
+ *   | { tipo:'ler', forte, alvo, grupo, periodo, resto?, audio?: 'um'|'varios'|'resumo' } | { tipo:'apagar'|'estado'|'conectar'|'desconectar', forte:true }
  */
-export function reconhecerPedidoDeWhatsApp(texto) {
+export function reconhecerPedidoDeWhatsApp(texto, { audio = ouveAudio() } = {}) {
   if (typeof texto !== 'string') return null;
   const fala = limparTexto(texto);
   if (!fala) return null;
-  if (fala.length <= MAX_FALA) return reconhecer(fala);
+  if (fala.length <= MAX_FALA) return reconhecer(fala, audio);
   // fala enorme: só o pedido forte logo na primeira linha (quem chama recusa por tamanho e avisa)
   const primeira = fala.slice(0, MAX_FALA).split('\n')[0];
-  const r = reconhecer(primeira);
+  const r = reconhecer(primeira, audio);
   if (r?.tipo !== 'enviar' || !r.forte) return null;
-  return reconhecer(fala);
+  return reconhecer(fala, audio);
 }
 
 // ── a resposta à prévia ──

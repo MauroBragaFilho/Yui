@@ -212,8 +212,10 @@ await test('o programa só importa o permitido: sem Discord, dotenv, config, mem
     // import() só interessa no código do próprio programa (o snapshot.js traz um tipo em JSDoc)
     if (rel.startsWith('src/core/whatsapp/zap/')) {
       const dinamicos = [...codigo.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/\bimport\(['"`]([^'"`]*)/g)].map((m) => m[1]);
-      // a única exceção: a biblioteca, carregada só com sessão ou pedido de conexão
-      assert.deepEqual(dinamicos, rel === 'src/core/whatsapp/zap/conexao.js' ? ['../../../../zap-lib/index.js'] : [], `import() em ${rel}`);
+      // as exceções: a biblioteca, carregada só com sessão ou pedido de conexão, e os áudios, só com YUI_WHATSAPP_AUDIO=local
+      const esperados = { 'src/core/whatsapp/zap/conexao.js': ['../../../../zap-lib/index.js'], 'src/core/whatsapp/zap/index.js': ['./audio.js', './transcritor.js'] };
+      assert.deepEqual(dinamicos, esperados[rel] ?? [], `import() em ${rel}`);
+      if (rel === 'src/core/whatsapp/zap/index.js') for (const d of dinamicos) andar(path.posix.join(path.posix.dirname(rel), d));
     }
     for (const m of codigo.matchAll(RE)) {
       const alvo = m[1] ?? m[2];
@@ -222,7 +224,7 @@ await test('o programa só importa o permitido: sem Discord, dotenv, config, mem
     }
   };
   andar('src/core/whatsapp/zap/index.js');
-  for (const nome of ['guarda', 'conexao', 'sessao', 'traducao', 'ritmo']) assert.ok(vistos.has(`src/core/whatsapp/zap/${nome}.js`), `o grafo passa por ${nome}.js`);
+  for (const nome of ['guarda', 'conexao', 'sessao', 'traducao', 'ritmo', 'audio', 'transcritor']) assert.ok(vistos.has(`src/core/whatsapp/zap/${nome}.js`), `o grafo passa por ${nome}.js`);
 });
 await test('fora o envio confirmado, num lugar só, nenhum nome que mude o que os outros veem existe no código do WhatsApp', () => {
   const PROIBIDOS = /\b(readMessages|sendReceipt|sendPresenceUpdate|presenceSubscribe|chatModify|relayMessage|rejectCall|groupMetadata|groupFetchAllParticipating|fetchMessageHistory|fetchLatest\w*|requestPairingCode|onWhatsApp|getLIDForPN)\b/;

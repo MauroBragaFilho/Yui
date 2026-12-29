@@ -12,6 +12,9 @@ export function nivelDoWhatsApp(env = process.env) {
 
 export const whatsappLigado = (env) => nivelDoWhatsApp(env) !== 'off';
 
+/** Os áudios viram texto neste PC? (YUI_WHATSAPP_AUDIO=local; qualquer outro valor é não.) */
+export const ouveAudio = (env = process.env) => whatsappLigado(env) && String(env?.YUI_WHATSAPP_AUDIO ?? '').trim().toLowerCase() === 'local';
+
 /** Quem pode: só o dono, em conversa só dele. superficie: 'dm' | 'desktop' | 'celular'. */
 export function podeWhatsApp({ ctx, superficie } = {}, env = process.env) {
   if (!whatsappLigado(env)) return false;

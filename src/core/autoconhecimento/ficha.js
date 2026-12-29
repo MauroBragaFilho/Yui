@@ -31,9 +31,9 @@ export const CAPACIDADES = Object.freeze([
   { id: 'google', nome: 'Google Agenda e Tarefas', termos: 'google agenda calendario evento tarefa tarefas compromisso', chaves: ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR'],
     estado: (env) => (!comGoogle(env) ? 'desligado' : valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' ? 'ligado' : 'só leitura'), codigo: 'src/integrations/google/escrita.js',
     faz: (env) => (valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco e cancelo compromissos; crio, concluo e apago tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'), falta: 'sugerir horários e organizar a semana sozinha; ler e-mail está escrito, mas travado até eu ter uma rota privada de IA' },
-  { id: 'whatsapp', nome: 'WhatsApp', termos: 'whatsapp zap wpp mensagem mensagens', chaves: ['YUI_WHATSAPP'],
+  { id: 'whatsapp', nome: 'WhatsApp', termos: 'whatsapp zap wpp mensagem mensagens audio', chaves: ['YUI_WHATSAPP', 'YUI_WHATSAPP_AUDIO'],
     estado: (env) => ({ leitura: 'só leitura', ativo: 'ligado' }[valor(env, 'YUI_WHATSAPP')] ?? 'desligado'), codigo: 'src/core/whatsapp/leitor.js',
-    faz: (env) => `leio e resumo as mensagens do dono quando ele pede, sem marcar como lida e sem guardar na memória${valor(env, 'YUI_WHATSAPP') === 'ativo' ? '; envio texto depois do "sim" dele' : '; enviar está pronto, mas desligado'}`, falta: 'ouvir áudios de lá e falar com mais de uma pessoa por vez' },
+    faz: (env) => `leio e resumo as mensagens do dono quando ele pede, sem marcar como lida e sem guardar na memória${valor(env, 'YUI_WHATSAPP_AUDIO') === 'local' ? '; os áudios eu passo para texto neste computador' : ''}${valor(env, 'YUI_WHATSAPP') === 'ativo' ? '; envio texto depois do "sim" dele' : '; enviar está pronto, mas desligado'}`, falta: (env) => `${valor(env, 'YUI_WHATSAPP_AUDIO') === 'local' ? '' : 'ouvir áudios de lá (está pronto, mas desligado) e '}falar com mais de uma pessoa por vez` },
   { id: 'desktop', nome: 'Yui Desktop', termos: 'desktop computador pc arquivo arquivos programa pasta comando', chaves: ['YUI_DESKTOP'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/desktop/rotas.js',
     faz: 'no computador do dono leio e edito arquivos, rodo comandos e navego na web, com uma guarda que nega o perigoso', falta: 'ver a tela e usar o mouse e o teclado em qualquer programa' },
   { id: 'programadora', nome: 'Programadora (Yui Code)', termos: 'programadora programar codigo projeto bug', chaves: ['YUI_DESKTOP'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/desktop/agente.js',
@@ -93,7 +93,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-17', 'passei a responder também por um modelo que roda em casa'],
   ['2026-12-19', 'minha voz ficou mais natural e comecei a avisar sobre a agenda do dono'],
   ['2026-12-28', 'melhorei nas artes, o Desktop ficou enxuto e o código de aprovação saiu de quase tudo'],
-  ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop'],
+  ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
@@ -105,7 +105,7 @@ export const COMPARACAO = Object.freeze([
   ['iniciativa', 3, 5, 5, 3, 'agir, e não só avisar'],
   ['uso do computador', 4, 5, 5, 2, 'ver a tela e usar qualquer programa'],
   ['programar e criar projetos', 3, 5, 3, 0, 'levar um projeto inteiro até o fim'],
-  ['mensagens e contatos', 2, 4, 3, 3, 'ligar, abrir o e-mail e ouvir os áudios do WhatsApp'],
+  ['mensagens e contatos', 2, 4, 3, 3, 'ligar, abrir o e-mail e falar com várias pessoas de uma vez'],
   ['visão', 2, 5, 5, 1, 'olhar a tela e a câmera'],
   ['casa e aparelhos', 0, 5, 5, 3, 'tudo: não controlo nenhum aparelho'],
   ['conhecer a si mesma', 3, 4, 5, 0, 'testar e publicar a própria melhoria'],

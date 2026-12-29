@@ -94,8 +94,8 @@ export function zapLigado(env = process.env) {
 }
 
 const DO_SISTEMA = new Set(['PATH', 'PATHEXT', 'SystemRoot', 'windir', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA',
-  'LOCALAPPDATA', 'ProgramData', 'SystemDrive', 'USERNAME', 'USERDOMAIN', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'LANG', 'TZ'].map((k) => k.toLowerCase()));
-const DA_YUI = new Set(['NODE_ENV', 'YUI_WHATSAPP', 'YUI_EDICAO', 'YUI_CHANNEL_SECRET_FILE', 'YUI_DB_OWNER_HEARTBEAT_MS', 'YUI_DB_OWNER_STALE_MS']);
+  'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramW6432', 'SystemDrive', 'USERNAME', 'USERDOMAIN', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'LANG', 'TZ'].map((k) => k.toLowerCase()));
+const DA_YUI = new Set(['NODE_ENV', 'YUI_WHATSAPP', 'YUI_WHATSAPP_AUDIO', 'YUI_WHISPER_PASTA', 'FFMPEG_PATH', 'YUI_EDICAO', 'YUI_CHANNEL_SECRET_FILE', 'YUI_DB_OWNER_HEARTBEAT_MS', 'YUI_DB_OWNER_STALE_MS']);
 
 /** O ambiente do programa que recebe texto de fora: lista FECHADA, sem token do Discord, chave de IA nem o resto do .env. */
 export function ambienteDoZap(env = process.env) {

@@ -7,7 +7,7 @@
 
 /**
  * @typedef {object} Ligacao
- * @property {(p: { aoEvento: (ev: object | object[]) => void, aoAviso?: () => void }) => Promise<void>} iniciar  `aoEvento` recebe um evento neutro (regras.js) ou uma lista deles
+ * @property {(p: { aoEvento: (ev: object | object[]) => void, aoAviso?: () => void, faltaTexto?: (chave: { conversa: string, id: string }) => boolean }) => Promise<void>} iniciar  `aoEvento` recebe um evento neutro (regras.js) ou uma lista deles; `faltaTexto` diz se a guarda ainda espera o texto deste áudio
  * @property {() => Promise<void>} parar
  * @property {() => { conectado: boolean, motivo?: string, final?: string }} estado  `final`: os 4 últimos dígitos do número do próprio dono
  * @property {(p: { destino: string, texto: string, chave: string }) => Promise<{ estado: 'entregue'|'enviado'|'falhou'|'incerto', motivo?: string }>} enviar

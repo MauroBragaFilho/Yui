@@ -12,6 +12,7 @@ export const MAX_NO_APP = 6000;
 export const MAX_CONVERSAS = 12;
 const MAX_MENSAGENS = 500;
 const LITERAL = Object.freeze({ mensagens: 6, caracteres: 800 });
+const MAX_AUDIOS = 5;
 const DIA_MS = 24 * 60 * 60_000;
 const FOLGA_MS = 10 * 60_000; // mensagem que chega atrasada, com hora de antes do último resumo
 const chaveDe = (m) => `${m.conversa}|${m.id}`;
@@ -151,7 +152,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     try {
       const r = await resumir(conversas.map((c, i) => ({
         n: i + 1, tipo: c.grupo ? 'grupo' : 'pessoa', nome: c.nome,
-        mensagens: c.mensagens.map((m) => ({ quem: quemEscreveu(m, porId), quando: quando(m.quando, fuso, true), texto: corpo(m) })),
+        mensagens: c.mensagens.map((m) => ({ quem: quemEscreveu(m, porId), quando: quando(m.quando, fuso, true), texto: corpo(m), ...(m.midia === 'audio' && m.texto ? { audio: true } : {}) })),
       })));
       return r?.ok === true && Array.isArray(r.itens) ? r : null;
     } catch {
@@ -204,6 +205,28 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
       cabem -= 1;
     } while (linhas.join('\n').length > max && cabem > 0);
     return { texto: caber(linhas, max), feito: true, fora };
+  }
+
+  /** "transcreve o áudio da Ana": o que foi dito, sem IA. O texto que não cabe é cortado, nunca a mensagem inteira. null = não há áudio. */
+  function osAudios(mensagens, { quantos, cabeca, porId, fuso, max, t, geral }) {
+    const audios = mensagens.filter((m) => m.midia === 'audio' && !m.minha).slice(-quantos);
+    if (!audios.length) return null;
+    const comDia = chaveDoDia(audios[0].quando, fuso) !== chaveDoDia(t, fuso);
+    const inicios = audios.map((m) => {
+      const grupo = geral && String(m.conversa).endsWith('@g.us') ? porId.get(m.conversa) : null;
+      const onde = grupo ? ` (grupo ${nomeSeguro(grupo.nome || grupo.nomePublico)})` : '';
+      return `[${quando(m.quando, fuso, comDia)}] ${quemEscreveu(m, porId)}${onde}: `;
+    });
+    // cada áudio com a mesma parte do que sobra; os 2 são a reticência e a quebra de linha
+    const espaco = Math.floor((max - [...cabeca, FRASES.cortado, ...inicios].join('\n').length) / audios.length) - 2;
+    let cortou = false;
+    const linhas = audios.map((m, i) => {
+      const dito = m.texto ? neutralizar(m.texto) : '(áudio ainda sem texto)';
+      const cabe = dito.length <= espaco;
+      cortou ||= !cabe || m.cortado;
+      return `${inicios[i]}${cabe ? dito : `${dito.slice(0, espaco).trimEnd()}…`}`;
+    });
+    return caber([...cabeca, ...linhas, ...(cortou ? [FRASES.cortado] : [])], max);
   }
 
   /** As conversas com algo recebido, na ordem de leitura: pessoas antes de grupos, a mais recente primeiro. */
@@ -277,6 +300,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     const fuso = fusoDoDono(env);
     const t = agora();
     const comAlvo = Boolean(pedido.alvo);
+    const soAudios = pedido.audio === 'um' || pedido.audio === 'varios'; // "resume os áudios" é o resumo de sempre, que já os conta
     for (const [id, p] of pendentes) if (t - p.em > DIA_MS) pendentes.delete(id);
     // sem resumo recente (ou logo após reiniciar), o "resto" é o pedido geral
     const soOResto = !comAlvo && pedido.resto === true && ultimoGeral !== null && t - ultimoGeral < DIA_MS;
@@ -295,11 +319,15 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     const qual = soOResto ? 'novas' : pedido.periodo; // nada ficou de fora: "tem mais?" é o que chegou depois
     const janela = intervalo(qual, comAlvo, t, fuso);
     const { ate, nome: periodo } = janela;
-    const desdeAMarca = !comAlvo && qual === 'novas' && marca !== null && t - marca < DIA_MS;
+    const desdeAMarca = !comAlvo && !soAudios && qual === 'novas' && marca !== null && t - marca < DIA_MS;
     const desde = desdeAMarca ? marca + 1 - FOLGA_MS : janela.desde;
 
     if (!comAlvo) {
       const { mensagens: achadas, mais } = await buscar({ conversa: null, desde, ate, limite: MAX_MENSAGENS });
+      if (soAudios) {
+        const audios = osAudios(achadas, { quantos: MAX_AUDIOS, cabeca: [...cabeca, `WhatsApp, áudios ${periodo}:`], porId, fuso, max, t, geral: true });
+        return responder(audios ?? [...cabeca, `Não há áudio recebido no WhatsApp ${periodo}.`].join('\n'));
+      }
       const mensagens = desdeAMarca ? achadas.filter((m) => m.quando > marca || !vistas.has(chaveDe(m))) : achadas;
       const todas = agrupar(mensagens, porId);
       if (!todas.length) {
@@ -372,6 +400,11 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     }
 
     const { mensagens, mais } = lidas;
+    if (soAudios) {
+      const audios = osAudios(mensagens, { quantos: pedido.audio === 'um' ? 1 : MAX_AUDIOS, cabeca: [...cabeca, `WhatsApp, ${titulo}, ${periodo}:`], porId, fuso, max, t, geral: false });
+      if (audios) return responder(audios);
+      return fraco ? NAO : responder([...cabeca, `Não há áudio ${contato.grupo ? 'no' : 'de'} ${titulo} ${periodo} no que eu guardei.`].join('\n'));
+    }
     const soma = mensagens.reduce((s, m) => s + String(m.texto ?? '').length, 0);
     if (!mais && mensagens.length <= LITERAL.mensagens && soma <= LITERAL.caracteres) {
       const comDia = chaveDoDia(mensagens[0].quando, fuso) !== chaveDoDia(t, fuso);

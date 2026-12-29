@@ -76,8 +76,8 @@ await test('ambienteDoZap: lista fechada (nenhum segredo nem NODE_OPTIONS fora d
     DISCORD_TOKEN: 'x', OPENAI_API_KEY: 'x', GEMINI_API_KEY: 'x', GROQ_API_KEY: 'x', YUI_API_TOKENS: 'x=1', YUI_BACKUP_KEY: 'x', YUI_OWNER_ID: '1', GOOGLE_CLIENT_SECRET: 'x',
     DATABASE_DIR: 'x', NODE_OPTIONS: '--inspect', YUI_TESTE_IA_FALSA: 'true', YUI_DB_OWNER_ROLE: 'bot', PSModulePath: 'x',
   };
-  const sistema = { Path: 'p', SYSTEMROOT: 'r', windir: 'w', ComSpec: 'c', temp: 't', UserProfile: 'u', APPDATA: 'a', LocalAppData: 'l', USERNAME: 'n', OS: 'o', TZ: 'z', PathExt: 'e' };
-  const daYui = { YUI_WHATSAPP: 'ativo', YUI_EDICAO: '', YUI_CHANNEL_SECRET_FILE: 's', YUI_DB_OWNER_HEARTBEAT_MS: '1', YUI_DB_OWNER_STALE_MS: '2' };
+  const sistema = { Path: 'p', SYSTEMROOT: 'r', windir: 'w', ComSpec: 'c', temp: 't', UserProfile: 'u', APPDATA: 'a', LocalAppData: 'l', USERNAME: 'n', OS: 'o', TZ: 'z', PathExt: 'e', ProgramFiles: 'pf', ProgramW6432: 'pw' };
+  const daYui = { YUI_WHATSAPP: 'ativo', YUI_WHATSAPP_AUDIO: 'local', YUI_WHISPER_PASTA: 'w', FFMPEG_PATH: 'f', YUI_EDICAO: '', YUI_CHANNEL_SECRET_FILE: 's', YUI_DB_OWNER_HEARTBEAT_MS: '1', YUI_DB_OWNER_STALE_MS: '2' };
   assert.deepEqual(ambienteDoZap({ ...segredos, ...sistema, ...daYui, NODE_ENV: 'production' }), { ...sistema, ...daYui, NODE_ENV: 'production' });
   assert.deepEqual(ambienteDoZap({ ...segredos, ...sistema }), sistema, 'sem NODE_ENV também não passa');
   assert.deepEqual(ambienteDoZap({ ...segredos, NODE_ENV: 'test' }), { NODE_ENV: 'test', NODE_OPTIONS: '--inspect', YUI_TESTE_IA_FALSA: 'true' }, 'só em teste');
