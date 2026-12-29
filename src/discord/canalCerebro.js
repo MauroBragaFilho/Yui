@@ -354,6 +354,12 @@ export function startBotChannel({ getClient, logger = defaultLogger, connect = c
     })).catch(() => { /* sem porta: a aprovação do Desktop só expira */ });
   }
   // Live dos amigos (etapa 1): o serviço mora no cérebro; o bot só encaminha (sempre, mesmo com YUI_LIVE_AMIGOS desligado: revogar e apagar nunca param).
+  // WhatsApp (YUI_WHATSAPP, padrão off): o serviço mora no cérebro. Import dinâmico: com a chave desligada nada de src/core/whatsapp/ carrega.
+  if (['leitura', 'ativo'].includes(String(process.env.YUI_WHATSAPP ?? '').trim().toLowerCase())) {
+    import('../core/whatsapp/porta.js').then(({ definirPortaDoWhatsApp }) => definirPortaDoWhatsApp({
+      daDm: ({ userId, texto, channelId, origem, vista, idem }) => channel.request('whatsapp.comando', { userId, texto, channelId, origem, vista }, { idem: idem ? `whatsapp.comando:${idem}` : effect('whatsapp.comando'), timeoutMs: 45_000 }),
+    })).catch((err) => logger.warn(`[Canal] o WhatsApp não ligou no bot (${String(err?.code ?? err?.name ?? 'erro').slice(0, 40)}).`));
+  }
   definirPortaLiveAmigos({
     comando: ({ userId, texto, idem }) => channel.request('liveamigos.comando', { userId, texto }, { idem: idem ? `liveamigos.comando:${idem}` : effect('liveamigos.comando'), timeoutMs: 30_000 }),
     botao: ({ userId, customId, idem }) => channel.request('liveamigos.botao', { userId, customId }, { idem: idem ? `liveamigos.botao:${idem}` : effect('liveamigos.botao'), timeoutMs: 30_000 }),

@@ -107,6 +107,10 @@ export const SUITES = [
   // Visão e áudio (03/12): imagem no chat do app (data URL, cache na continuação do agente, origem programa e subagente ignoram), POST /v1/desktop/audio/transcricao (limites, 422, 429, 503, auditoria sem texto, fora do Funnel), o módulo de áudio recebido e o sttService com o formato real, e o áudio na DM do Discord (mensagem de voz, arquivo de áudio, falha). Tudo com dublês, nenhum provedor real.
   'test:desktopvisaoaudio',
   'test:desktopfala',
+  // WhatsApp do dono, etapa 1 (YUI_WHATSAPP, desligado): o pedido e os textos (puro), o envio com o "sim" (dublê, nada conecta) e as portas (DM, Desktop, celular, histórico).
+  'test:whatsapppedido',
+  'test:whatsappenvio',
+  'test:whatsappportas',
   'test:desktopestadovivo',
   'test:audiorecebido',
   // Áudio recebido, 05/12: o serviço do núcleo transcreverAudio(bytes, nomeDoArquivo), só a Groq (whisper-large-v3-turbo), com a Groq falsa: formatos, chaves, falhas, nada em disco, log sem texto.

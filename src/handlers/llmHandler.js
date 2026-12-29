@@ -1968,6 +1968,27 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return '';
             }
         };
+        // Porta W (WhatsApp, YUI_WHATSAPP, padrão off): só o dono, na DM. Antes das outras confirmações: um "sim" daqui não pode valer nelas. O que ela trata não
+        // vai ao histórico, ao contexto nem à memória. Passa também sem texto ou com anexo: a pergunta pendente tem de cair. Chave desligada: nada carrega.
+        if (['leitura', 'ativo'].includes(String(process.env.YUI_WHATSAPP || '').trim().toLowerCase()) && !guildId && !options.guildId && isOwnerId(userId)
+            && !isVoice && interaction?.isVoice !== true && options.radioMode !== true && options.thirdPartyPrompt !== true) {
+            let zap = null;
+            try {
+                const [{ rotearWhatsAppDaDm }, { portaDoWhatsApp }] = await Promise.all([import('../discord/whatsappDaDm.js'), import('../core/whatsapp/porta.js')]);
+                zap = await rotearWhatsAppDaDm({ interaction, type, options, userId, ownQuestion, directToYui, porta: portaDoWhatsApp(), botId: interaction?.client?.user?.id ?? getDiscordClient()?.user?.id ?? null, logger });
+            } catch (_) {
+                logger.warn('[WHATSAPP] a porta da DM falhou; segue o fluxo atual.');
+            }
+            if (zap?.handled) {
+                // as outras perguntas que esperavam um "sim" caem
+                descartarContinuidade(userId, 'dm'); descartarAprendizado(userId, 'dm'); clearForgetAllPending(userId);
+                if (String(process.env.YUI_FASE_D || '').trim().toLowerCase() === 'ativo') {
+                    try { (await import('../core/orquestracao/acoesLocais.js')).faseDPadrao().descartar(userId); } catch (_) { /* nunca segura a resposta */ }
+                }
+                await unifiedReply(zap.text);
+                return;
+            }
+        }
         // Continuidade (YUI_CONTINUIDADE, padrão desligado): projetos e decisões do dono, só na DM e em texto, com confirmação antes de gravar. Roda ANTES das
         // outras portas porque qualquer outra mensagem descarta a proposta pendente. Nada vai ao histórico, ao contexto nem à captura automática de memória.
         if (continuidadeLigada() && !guildId && !options.guildId && directToYui && !isVoice && interaction?.isVoice !== true && options.radioMode !== true && options.thirdPartyPrompt !== true) {

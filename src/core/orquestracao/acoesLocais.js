@@ -472,7 +472,15 @@ export function criarFaseD({ env = process.env, adaptadores = null, aprovacoes =
     return iniciar(ctx, p);
   }
 
-  return { processar, executarComTicket, montarCtx, registro: reg, _estado: { pendentes, desfazeres } };
+  /** Outra porta respondeu (WhatsApp): o que esperava um "sim" ou uma resposta cai, e o ticket é recusado. */
+  function descartar(userId) {
+    const u = String(userId);
+    const antes = pendentes.get(u);
+    if (antes?.tipo === 'confirmacao') try { am().decide(antes.ticketId, { approve: false, approverId: u, approverRole: ROLES.OWNER }); } catch { /* já decidido ou vencido */ }
+    pendentes.delete(u);
+  }
+
+  return { processar, executarComTicket, descartar, montarCtx, registro: reg, _estado: { pendentes, desfazeres } };
 }
 
 let padrao = null;

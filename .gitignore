@@ -103,3 +103,6 @@ Projeto Jarvis/
 # B2.5: segredo local do HMAC (auditoria e autorizacoes)
 database/.segredo-local
 database/autorizacoes.json
+
+# Conversas do Yui Desktop e do app (texto pessoal do dono)
+database/desktop-conversas/

@@ -1,5 +1,6 @@
 ﻿import { EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, PermissionFlagsBits, MessageFlags } from 'discord.js';
 import { ehResultadoDePlano } from '../core/planos/pedido.js';
+import { ehRespostaDoWhatsApp } from '../core/marcasDoHistorico.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import config from '../config.js';
@@ -178,7 +179,10 @@ export function extractAiComment(rawComment) {
 
 /** Mensagens do Discord (em ordem cronológica) no formato do buildChatLog: { time, user, content }. */
 export function toLogEntries(messages) {
-    return (Array.isArray(messages) ? messages : []).filter((msg) => !(msg?.author?.bot && ehResultadoDePlano(msg.content))).map((msg) => ({
+    const lista = Array.isArray(messages) ? messages : [];
+    // WhatsApp: a resposta marcada e a mensagem a que ela respondeu ficam fora do resumo (nada disso vai à IA)
+    const doZap = new Set(lista.filter((msg) => msg?.author?.bot && ehRespostaDoWhatsApp(msg.content)).flatMap((msg) => [msg, msg.reference?.messageId && lista.find((m) => m?.id === msg.reference.messageId)]).filter(Boolean));
+    return lista.filter((msg) => !doZap.has(msg) && !(msg?.author?.bot && ehResultadoDePlano(msg.content))).map((msg) => ({
         time: msg && msg.createdAt ? msg.createdAt.toLocaleString('pt-BR', { timeZone: fusoDoDono() }) : '',
         user: msg && msg.author ? msg.author.username : '',
         content: msg ? msg.content : ''

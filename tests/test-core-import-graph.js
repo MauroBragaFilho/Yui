@@ -15,7 +15,7 @@ let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log(`  ✔ ${name}`); };
 
 // ── O que é "do bot" ──────────────────────────────────────────────────────────────────────────
-const FORBIDDEN_PACKAGES = ['discord.js', '@discordjs/voice', '@discordjs/opus', '@discordjs/ws', '@discordjs/rest', 'prism-media', 'opusscript', 'msedge-tts', 'puppeteer', '@gradio/client'];
+const FORBIDDEN_PACKAGES = ['discord.js', '@discordjs/voice', '@discordjs/opus', '@discordjs/ws', '@discordjs/rest', 'prism-media', 'opusscript', 'msedge-tts', 'puppeteer', '@gradio/client', 'baileys', '@whiskeysockets/baileys'];
 const FORBIDDEN_DIRS = ['src/discord/', 'src/events/', 'src/music/', 'src/services/tts/', 'src/engines/', 'src/handlers/', 'src/scheduler/', 'src/commands/'];
 const FORBIDDEN_FILES = ['src/services/sttService.js', 'src/index.js'];
 // Módulos dentro das pastas do bot que são PUROS (sem Discord, sem voz): o Core pode usar. Cada um é conferido abaixo.
@@ -226,6 +226,15 @@ const show = (vs) => vs.map((v) => `${v.from} -> ${v.to} (${v.dynamic ? 'dinâmi
 // Núcleo do cérebro: todo src/core menos a API (que tem a lista de dívidas) + o Gateway.
 const CORE_ENTRIES = [...listJs('src/core').filter((f) => !f.startsWith('src/core/api/')), ...listJs('src/gateway')];
 const API_ENTRIES = listJs('src/core/api');
+
+await test('o WhatsApp só entra por import() dinâmico: fora dele, nenhum arquivo de src/ importa core/whatsapp/ nem whatsappDaDm de forma estática', () => {
+  const dele = (f) => f.startsWith('src/core/whatsapp/') || f === 'src/discord/whatsappDaDm.js'; // a versão pessoal é empacotada sem essa pasta
+  const achados = [];
+  for (const f of listJs('src').filter((x) => !dele(x))) {
+    for (const e of edgesOf(path.join(root, f)).edges) if (!e.dynamic && dele(String(e.to))) achados.push(`${f} -> ${e.to}`);
+  }
+  assert.deepEqual(achados, []);
+});
 
 console.log('Núcleo do cérebro (src/core sem a API, e o Gateway)');
 await test('nenhum import estático alcança Discord, voz, rádio, motores ou handlers do bot', () => {

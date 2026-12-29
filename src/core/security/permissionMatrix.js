@@ -135,6 +135,7 @@ const ROWS = [
   ['live_amigos.acessar_dados', false, 'AAAAA', true],
   ['live_amigos.informar', false, 'AAAAA', true],
   ['google.write', false, 'SSSDD', true],          // Fase 4: escrever na Agenda e nas Tarefas do Google (classe 4, ação externa como live.chat_send): só o dono, sempre com confirmação
+  ['whatsapp.send', false, 'SSSDD', true],          // mandar mensagem no WhatsApp do dono (classe 4, ação externa): só o dono, sempre com confirmação
   // Yui Desktop (prova de conceito): ferramentas do PI-Desktop pedidas pela API (coluna OWNER_REMOTE); o autorizador ainda nega caminho fora dos projetos, segredo e bash fora da inspeção.
   ['desktop.read', false, 'AADDD', true],
   // 29/11/2026 (Braga, autonomia por TAREFA, aprovação só por EXCEÇÃO). A causa dos "sim" repetidos era a CLASSIFICAÇÃO: write/edit/mcp/subagente = 'SSDDD' (ASK sempre) e bash 'CDDDD'.
