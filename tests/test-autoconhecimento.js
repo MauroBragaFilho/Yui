@@ -76,6 +76,58 @@ await test('conversa comum, pedido e pergunta sobre outra coisa ficam fora', () 
     'você consegue ver isso?', 'qual a versão do Windows mais nova?', 'como funciona a memória RAM?', 'como funciona o golpe do cassino?', 'toca a trilha do Jarvis', 'quem é o Jarvis?', 'o que falta para eu terminar o projeto?',
     'seu lembrete não tocou', 'se analisar bem, dá pra ir de ônibus', 'o que mudou no GTA essa semana?', 'me lembra de olhar o código amanhã', 'lê o meu zap', 'o que você sabe sobre mim?', 'você sabe que horas são?',
     'olha https://exemplo.com e me diz o que você sabe fazer', `${'texto colado '.repeat(40)} quem é você?`]) assert.equal(tipo(f), null, f);
+  // da segunda revisão: jeito de falar no chat, e o que só parece ser sobre ela
+  for (const [t, l] of Object.entries({
+    faz: [
+      'o q vc sabe fazer', 'oque vc sabe fazer', 'o q vc faz?', 'o que vc sabe fazer hein', 'o que vc sabe fazer kkk', 'o que vc sabe fazer mano',
+      'o que vc faz de bom', 'do que vc é capaz?', 'no que vc pode me ajudar?', 'com o que vc me ajuda?', 'o que eu posso te pedir?', 'quais recursos vc tem',
+      'quais sao suas funcionalidades', 'me mostra suas habilidades', 'em que você pode ajudar?',
+    ],
+    mudou: [
+      'oque mudou em vc', 'o que vc tem de novo?', 'tem novidade em vc?', 'como foi sua evolução desde o começo', 'vc foi atualizada?',
+    ],
+    funciona: [
+      'como q vc funciona', 'como é q tu funciona', 'como vc lembra das coisas?', 'como vc lembra de mim?', 'onde fica salva sua memoria?', 'onde vc guarda minhas conversas?',
+      'como funciona sua memória de longo prazo?',
+    ],
+    quem: [
+      'quem é você kkkk', 'quem é vc mano',
+    ],
+    codigo: [
+      'seu codigo tem quantas linhas', 'seu codigo ta organizado?', 'me fala do seu codigo', 'da uma olhada no seu codigo', 'em que arquivo do seu codigo fica a voz?', 'vc tem acesso ao seu codigo?',
+      'vc consegue ler seu proprio codigo?', 'olha o seu código', 'lê o seu código e me diz como funciona a memória', 'onde no seu código fica a parte do whatsapp?', 'o que tem no seu código sobre a agenda?', 'como é o seu código por dentro?',
+      'quem cuida da voz no seu código?',
+    ],
+    capaz: [
+      'vc consegue mandar mensagem no whatsapp', 'vc consegue mandar mensagens no whatsapp', 'vc consegue me ouvir?', 'vc consegue me ligar?',
+    ],
+    comparar: [
+      'vc ta mais pra jarvis', 'você se parece com a cortana?', 'falta muito pra ser um jarvis?', 'vc ta longe do jarvis ainda?', 'o que falta em você pra virar uma cortana?',
+    ],
+    origem: [
+      'qual modelo de ia vc usa?', 'que modelo vc ta usando', 'qual ia ta por tras de vc', 'vc é o chatgpt?', 'vc usa o gemini?', 'quem te criou?',
+      'quem te fez', 'quem te programou?', 'vc roda onde?', 'em que computador vc roda?', 'em que linguagem vc foi feita?', 'onde você mora?',
+      'quem é o seu criador?',
+    ],
+    analise: [
+      'quais são os seus problemas?', 'quais seus pontos fracos hein', 'quais os seus defeitos?',
+    ],
+  })) for (const f of l) assert.equal(tipo(f), t, f);
+  for (const f of [
+    'o seu codigo travou aqui', 'como rodo o seu codigo?', 'onde colo o seu codigo?', 'por que o seu codigo nao salva o arquivo',
+    'no seu codigo faltou o import', 'mostra o seu codigo completo', 'revisa seu codigo, ta faltando ponto e virgula', 'o seu codigo ta lindo, manda pro github',
+    'olha o seu codigo, ta dando exception', 'qual seu código postal', 'qual o seu codigo de amizade no nintendo', 'no seu codigo a lista nao aparece',
+    'muda a cor no seu codigo', 'o seu código é em python ou js?', 'como funciona o seu plano de estudos', 'como funciona a sua lista de compras',
+    'como funciona a sua ideia de modelo de negocio', 'como funciona o seu sistema de pontos que vc propos', 'como vc ve a conversa que eu tive com meu chefe', 'como vc entende a letra dessa musica',
+    'como vc acessa a internet no linux', 'falta muito pra chegar na fase do jarvis', 'quanto falta pra terminar o filme da cortana', 'a gente ta longe de chegar na parte do jarvis',
+    'o que falta pra chegar no jarvis do gta', 'vc ta com o jarvis aberto?', 'finge que vc é o jarvis', 'qual é o seu problema?',
+    'qual seu problema mano', 'onde vc guarda as chaves do carro no gta?', 'quem te contou isso?', 'quem te falou do gta?',
+    'que modelo de carro vc recomenda?', 'qual modelo vc acha melhor?', 'que modelo de celular vc usa no gta?', 'onde vc fica no mapa do gta?',
+    'vc usa o gemini pra traduzir isso?', 'que ia vc recomenda pra editar video?', 'quem criou o gta?', 'onde eu guardo minhas conversas do whatsapp?',
+    'como vc sabe que é verdade?', 'o que eu posso pedir no ifood?', 'no que vc está pensando?', 'você consegue me ligar o pc?',
+    'o que vc tem de novo no gta?', 'vc é o cara', 'novidades do gta?', 'tem novidade no servidor?',
+    'foi atualizada a lista?', 'e o plano de estudos?', 'como funciona o seu guia de armas',
+  ]) assert.equal(tipo(f), null, f);
   // da revisão: pedidos, opinião, o código que ELA escreveu para o dono, versões e limites de outra coisa
   for (const f of [
     'como você cria um bot no discord?', 'como você sabe disso?', 'como você fala isso em inglês?', 'como você decide qual é o melhor carro do gta?',
@@ -204,7 +256,7 @@ await test('o estado bate com a função que a própria capacidade usa, ligada e
   const reais = {
     google: (e) => (!g.googleLigado(e) ? 'desligado' : g.escritaLigada(e) ? 'ligado' : 'só leitura'),
     whatsapp: (e) => ({ off: 'desligado', leitura: 'só leitura', ativo: 'ligado' }[nivelDoWhatsApp(e)]),
-    laboratorio: (e) => on(labLigado(e)), modos: (e) => on(modosLigado(e)), voz: (e) => on(getTtsConfig(e).enabled), lembretes: (e) => on(String(e.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() !== 'false'), visao: (e) => on(visionSettings(e).enabled), iniciativa: (e) => on(dmAssuntoLigado(e)),
+    laboratorio: (e) => on(labLigado(e)), modos: (e) => on(modosLigado(e)), voz: (e) => on(getTtsConfig(e).enabled || e.YUI_DESKTOP?.trim().toLowerCase() === 'ativo'), lembretes: (e) => on(String(e.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() !== 'false'), visao: (e) => on(visionSettings(e).enabled), iniciativa: (e) => on(dmAssuntoLigado(e)),
     live: (e) => on(youtubeLigado(e)), confirmacao: (e) => on(semCodigoLigado(e)), automelhoria: (e) => (modoAutomelhoria(e) === 'propor' ? 'só propõe' : 'desligado'),
   };
   for (const [id, daFuncao] of Object.entries(reais)) {
@@ -215,6 +267,13 @@ await test('o estado bate com a função que a própria capacidade usa, ligada e
     }
   }
   assert.equal(Ficha.CAPACIDADES.find((c) => c.id === 'google').estado({ YUI_GOOGLE: 'true' }), 'só leitura');
+  // o modelo de casa: a chave sem um endereço aceito não conta como ligada
+  const { configDoLocal } = await imp('src/core/desktop/yuiLocal.js');
+  const local = Ficha.CAPACIDADES.find((c) => c.id === 'local');
+  for (const url of [undefined, '', 'nada', 'http://exemplo.com:1234', 'http://127.0.0.1:1234', 'http://aparelho.local:1234']) for (const k of [undefined, 'off', 'ativo']) {
+    const e = { YUI_DESKTOP: 'ativo', YUI_DESKTOP_LOCAL: k, YUI_DESKTOP_LOCAL_URL: url };
+    assert.equal(local.estado(e), on(configDoLocal(e).ligada), JSON.stringify(e)); assert.equal(local.estado({ ...e, YUI_DESKTOP: 'off' }), 'desligado');
+  }
 });
 await test('o que ela diz que faz também depende das chaves: a parte desligada não é contada como feita', async () => {
   const { alterarLigado } = await imp('src/integrations/google/config.js');
@@ -225,7 +284,25 @@ await test('o que ela diz que faz também depende das chaves: a parte desligada 
   const { entregaAtiva } = await imp('src/core/tarefas/orquestrador.js');
   const { planosLigados } = await imp('src/core/planos/pedido.js');
   const { nivelDoWhatsApp } = await imp('src/core/whatsapp/modo.js');
-  const faz = (id, e) => Retrato.capacidadesAgora(e).find((c) => c.id === id).faz;
+  const { modoDaEntradaDoDono } = await imp('src/core/live/entradaAutoDono.js');
+  const { modoDaEntradaAuto } = await imp('src/core/liveAmigos/modo.js');
+  const { getTtsConfig } = await imp('src/services/tts/config.js');
+  const falta = (id, e) => Retrato.capacidadesAgora(e).find((c) => c.id === id).falta;
+  for (const v of [undefined, 'off', 'observar', 'ligado', 'ativo', 'true']) {
+    assert.equal(/na do dono/.test(faz('live', { YUI_LIVE_DONO_AUTO: v })), modoDaEntradaDoDono({ YUI_LIVE_DONO_AUTO: v }) === 'ligado', String(v));
+    const amigos = modoDaEntradaAuto({ YUI_LIVE_ENTRADA_AUTO: v }) === 'ligado';
+    assert.equal(/de amigos/.test(faz('live', { YUI_LIVE_ENTRADA_AUTO: v })), amigos, String(v)); assert.equal(/pronto, mas desligado/.test(falta('live', { YUI_LIVE_ENTRADA_AUTO: v })), !amigos, String(v));
+    // sem a porta do Desktop, nem ele nem o celular são contados
+    const semApp = { YUI_DESKTOP: v, YUI_CELULAR_FERRAMENTAS: 'ativo', YUI_GOOGLE: 'true' }; const temApp = v === 'ativo';
+    assert.equal(/Desktop/.test(faz('conversa', semApp)), temApp); assert.equal(/Desktop/.test(faz('voz', semApp)), temApp);
+    assert.equal(Retrato.capacidadesAgora(semApp).find((c) => c.id === 'celular').estado, temApp ? 'ligado' : 'desligado');
+    assert.equal(/ouvir a minha resposta/.test(faz('voz', { YUI_DESKTOP: 'ativo', YUI_TTS_OMNIROUTE: v })), getTtsConfig({ YUI_TTS_OMNIROUTE: v }).omniroute === true, String(v));
+    assert.equal(/respondo falando/.test(faz('voz', { YUI_TTS_ENABLED: v })), getTtsConfig({ YUI_TTS_ENABLED: v }).enabled, String(v));
+  }
+  assert.ok(!/agenda/.test(faz('celular', { YUI_CELULAR_FERRAMENTAS: 'ativo' })), 'sem o Google não há agenda para ver');
+  assert.ok(!/lembrete/.test(faz('celular', { YUI_CELULAR_FERRAMENTAS: 'ativo', YUI_DESKTOP_FERRAMENTAS_SERVIDOR: 'off' })));
+  assert.ok(!/remarco[^;]*tarefas/.test(faz('google', { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_ALTERAR: 'ativo' })), 'tarefa não se remarca');
+  function faz(id, e) { return Retrato.capacidadesAgora(e).find((c) => c.id === id).faz; }
   for (const a of [undefined, 'off', 'ativo', 'true']) for (const b of [undefined, 'off', 'ativo', 'true']) {
     const g = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: a, YUI_GOOGLE_ALTERAR: b };
     assert.equal(/cancelo/.test(faz('google', g)), alterarLigado(g), JSON.stringify(g)); assert.equal(/crio/.test(faz('google', g)), a === 'ativo');
@@ -237,7 +314,7 @@ await test('o que ela diz que faz também depende das chaves: a parte desligada 
     assert.equal(/letra/.test(faz('musica', { YUI_LETRAS: a })), letrasLigado({ YUI_LETRAS: a })); assert.equal(/refaço/.test(faz('artes', { YUI_ARTES: b })), artesLigadas({ YUI_ARTES: b }));
     assert.equal(/envio texto/.test(faz('whatsapp', { YUI_WHATSAPP: a })), nivelDoWhatsApp({ YUI_WHATSAPP: a }) === 'ativo');
   }
-  assert.match(faz('confirmacao', { YUI_SEM_CODIGO: 'ativo' }), /formatar disco[\s\S]*ainda pedem/); assert.match(faz('confirmacao', { YUI_SEM_CODIGO: 'total' }), /sem pedir código em nada/);
+  assert.match(faz('confirmacao', { YUI_SEM_CODIGO: 'ativo' }), /formatar disco[\s\S]*ainda pedem/); assert.match(faz('confirmacao', { YUI_SEM_CODIGO: 'total' }), /parear aparelho novo[\s\S]*ainda pedem/);
 });
 await test('os marcos estão em ordem e o texto não tem travessão nem nome de ninguém', () => {
   const dias = Ficha.HISTORIA.map(([d]) => d);
@@ -248,7 +325,7 @@ await test('os marcos estão em ordem e o texto não tem travessão nem nome de 
 });
 
 console.log('D. O retrato');
-const TIPOS = ['quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar'];
+const TIPOS = ['quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar', 'origem'];
 const LIGADA = { YUI_AUTOCONHECIMENTO: 'ativo', YUI_WHATSAPP: 'leitura', YUI_DESKTOP: 'ativo', YUI_LAB: 'ativo', YUI_MEMORY_ENABLED: 'true' };
 await test('todo tipo cabe no teto, com ou sem o código lido, e sempre leva a regra de como falar de si', () => {
   for (const t of TIPOS) for (const codigo of [real, null]) for (const curto of [false, true]) for (const assunto of ['', 'memoria', 'whatsapp voz']) {
@@ -277,6 +354,12 @@ await test('a explicação começa pelo arquivo principal da parte, e o que só 
   assert.match(trechos(b({}, false))[0], /memory\/store\.js[\s\S]*busca por/); assert.match(trechos(b({}, true))[0], /memory\/store\.js/);
   for (const l of trechos(b({}, false)).filter((x) => /YUI_MEMORIA_V2=ativo/.test(x))) assert.match(l, /DESLIGADO agora/);
   assert.ok(!/DESLIGADO agora/.test(b({ YUI_MEMORIA_V2: 'ativo' }, false)));
+});
+await test('quem a criou, onde roda e que modelo usa: ela não chuta o nome do modelo que está respondendo', () => {
+  for (const curto of [false, true]) {
+    const b = Retrato.montarRetrato({ tipo: 'origem', assunto: '' }, { env: LIGADA, curto });
+    assert.match(b, /quem te criou foi o seu dono/i); assert.match(b, /NÃO vê qual modelo/); assert.ok(!/gemini|gpt|claude|llama|nemotron|groq/i.test(b)); assert.ok(!/Há mais do que coube/.test(b), 'cabe inteiro');
+  }
 });
 await test('a versão curta cita tudo o que ela tem, e um texto cortado avisa que há mais', () => {
   const b = Retrato.montarRetrato({ tipo: 'faz', assunto: '' }, { env: LIGADA, curto: true });

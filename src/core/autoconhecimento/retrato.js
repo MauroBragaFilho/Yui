@@ -26,7 +26,7 @@ function duracao(segundos) {
 
 /** Cada capacidade com o estado de AGORA. Um estado que falhe vira "não sei" (nunca derruba a resposta). */
 export function capacidadesAgora(env = process.env) {
-  return CAPACIDADES.map((c) => { let estado; try { estado = c.estado(env); } catch { estado = 'não sei'; } let faz; try { faz = typeof c.faz === 'function' ? c.faz(env) : c.faz; } catch { faz = c.nome; } return { ...c, estado, faz }; });
+  return CAPACIDADES.map((c) => { let estado; try { estado = c.estado(env); } catch { estado = 'não sei'; } let faz; let falta; try { faz = typeof c.faz === 'function' ? c.faz(env) : c.faz; falta = typeof c.falta === 'function' ? c.falta(env) : c.falta; } catch { faz = c.nome; falta = ''; } return { ...c, estado, faz, falta }; });
 }
 
 /** As capacidades de que o assunto fala, da mais parecida para a menos. */
@@ -113,6 +113,11 @@ function corpo({ tipo, assunto }, { capacidades, codigo, curto, env }) {
   }
   if (tipo === 'faz' && curto) return [`Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`, ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), ...ligadas.slice(0, 3).map((c) => linhaDaCapacidade(c, { falta: false }))];
   if (tipo === 'faz') return [...ligadas.map((c) => linhaDaCapacidade(c, { falta: false })), ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), ...(curto ? [] : naoTem())];
+  if (tipo === 'origem') {
+    return [`Quem te criou foi o seu dono; a primeira versão é de ${dataBr(HISTORIA[0][0])}. Você é um programa em JavaScript (Node.js) que roda num computador dele, não na nuvem.`,
+      'Para pensar, você usa modelos de IA de outras empresas, por um roteador que troca de modelo quando um falha, e um modelo dentro de casa quando ele escolhe no Desktop. A sua memória, o seu jeito e o que você pode fazer não são do modelo: são do seu código.',
+      'Você NÃO vê qual modelo está escrevendo esta resposta: se perguntarem, diga isso em vez de chutar um nome. No Desktop, o seletor da conversa mostra só qual versão sua foi escolhida (Yui, Programadora ou a de casa).'];
+  }
   // quem
   return [`Você nasceu em ${dataBr(HISTORIA[0][0])}. Os últimos passos:`, ...historia(curto ? 3 : 6), `Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`, ...naoTem()];
 }

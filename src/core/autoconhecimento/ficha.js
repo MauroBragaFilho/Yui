@@ -4,6 +4,8 @@
 //
 // O repositório é público: nada de nome, endereço, aparelho ou projeto de ninguém aqui.
 
+import { validarUrlLocalPrivada } from '../ai/localPrivada.js';
+
 const valor = (env, chave) => String(env?.[chave] ?? '').trim().toLowerCase();
 /** Liga só com um destes valores (padrão desligado). */
 const quando = (chave, ...valores) => (env) => (valores.includes(valor(env, chave)) ? 'ligado' : 'desligado');
@@ -11,20 +13,24 @@ const quando = (chave, ...valores) => (env) => (valores.includes(valor(env, chav
 const menosSe = (chave) => (env) => (['off', 'false', '0', 'no', 'nao', 'não', 'desligado', 'desligada'].includes(valor(env, chave)) ? 'desligado' : 'ligado');
 const sempre = () => 'ligado';
 const SIM = ['true', '1', 'on', 'sim', 'yes'];
+/** O Yui Desktop e o app do celular entram pela mesma porta: sem YUI_DESKTOP=ativo nenhum dos dois funciona. */
+const comApp = (env) => valor(env, 'YUI_DESKTOP') === 'ativo';
+const falaNaCall = (env) => ['', 's', ...SIM].includes(valor(env, 'YUI_TTS_ENABLED'));
+const comGoogle = (env) => SIM.includes(valor(env, 'YUI_GOOGLE'));
 
-// `faz` é um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
+// `faz` e `falta` são um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
 export const CAPACIDADES = Object.freeze([
-  { id: 'conversa', nome: 'conversa', termos: 'conversa chat discord persona jeito personalidade', chaves: [], estado: sempre, codigo: 'src/cerebro/conversa.js',
-    faz: 'converso no Discord, no Yui Desktop e no celular com a mesma personalidade e lembro das últimas horas de cada conversa', falta: 'entender sempre um pedido dito de um jeito muito diferente do comum' },
+  { id: 'conversa', nome: 'conversa', termos: 'conversa chat discord persona jeito personalidade', chaves: ['YUI_DESKTOP'], estado: sempre, codigo: 'src/cerebro/conversa.js',
+    faz: (env) => `converso no Discord${comApp(env) ? ', no Yui Desktop e no celular' : ''} com a mesma personalidade e lembro das últimas horas de cada conversa`, falta: 'entender sempre um pedido dito de um jeito muito diferente do comum' },
   { id: 'memoria', nome: 'memória', termos: 'memoria lembranca lembra guarda aprende esquece', chaves: ['YUI_MEMORY_ENABLED'], estado: quando('YUI_MEMORY_ENABLED', 'true'), codigo: 'src/core/memory/store.js',
     faz: 'guardo o que o dono pede, com a memória dele separada da dos outros, e corrijo ou apago quando ele manda', falta: 'achar uma lembrança pelo sentido; hoje procuro pelas palavras' },
-  { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED'], estado: (env) => (['', 's', ...SIM].includes(valor(env, 'YUI_TTS_ENABLED')) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
-    faz: 'ouço e respondo falando na call do Discord, e gravo e leio respostas no Desktop e no celular', falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
+  { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_DESKTOP'], estado: (env) => (falaNaCall(env) || comApp(env) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
+    faz: (env) => [falaNaCall(env) ? 'ouço e respondo falando na call do Discord' : 'na call do Discord a minha fala está desligada', comApp(env) ? `no Desktop e no celular o dono pode gravar a fala${['s', ...SIM].includes(valor(env, 'YUI_TTS_OMNIROUTE')) ? ' e ouvir a minha resposta' : ''}` : ''].filter(Boolean).join('; '), falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
   { id: 'lembretes', nome: 'lembretes e listas', termos: 'lembrete lembretes lista listas avisa alarme', chaves: ['YUI_REMINDERS_ENABLED'], estado: (env) => (valor(env, 'YUI_REMINDERS_ENABLED') === 'false' ? 'desligado' : 'ligado'), codigo: 'src/reminders/assistant.js',
     faz: 'marco lembretes em português, com repetição e adiamento, e cuido de listas', falta: 'lembrar por lugar (quando o dono chegar em algum canto)' },
   { id: 'google', nome: 'Google Agenda e Tarefas', termos: 'google agenda calendario evento tarefa tarefas compromisso', chaves: ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR'],
-    estado: (env) => (!SIM.includes(valor(env, 'YUI_GOOGLE')) ? 'desligado' : valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' ? 'ligado' : 'só leitura'), codigo: 'src/integrations/google/escrita.js',
-    faz: (env) => (valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco e cancelo compromissos e tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'), falta: 'sugerir horários e organizar a semana sozinha' },
+    estado: (env) => (!comGoogle(env) ? 'desligado' : valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' ? 'ligado' : 'só leitura'), codigo: 'src/integrations/google/escrita.js',
+    faz: (env) => (valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco e cancelo compromissos; crio, concluo e apago tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'), falta: 'sugerir horários e organizar a semana sozinha; ler e-mail está escrito, mas travado até eu ter uma rota privada de IA' },
   { id: 'whatsapp', nome: 'WhatsApp', termos: 'whatsapp zap wpp mensagem mensagens', chaves: ['YUI_WHATSAPP'],
     estado: (env) => ({ leitura: 'só leitura', ativo: 'ligado' }[valor(env, 'YUI_WHATSAPP')] ?? 'desligado'), codigo: 'src/core/whatsapp/leitor.js',
     faz: (env) => `leio e resumo as mensagens do dono quando ele pede, sem marcar como lida e sem guardar na memória${valor(env, 'YUI_WHATSAPP') === 'ativo' ? '; envio texto depois do "sim" dele' : '; enviar está pronto, mas desligado'}`, falta: 'ouvir áudios de lá e falar com mais de uma pessoa por vez' },
@@ -37,10 +43,10 @@ export const CAPACIDADES = Object.freeze([
   { id: 'automelhoria', nome: 'automelhoria', termos: 'automelhoria melhora melhorar aprender erros erro', chaves: ['YUI_AUTOMELHORIA'],
     estado: (env) => (['propor', 'ativo'].includes(valor(env, 'YUI_AUTOMELHORIA')) ? 'só propõe' : 'desligado'), codigo: 'src/core/automelhoria/servico.js',
     faz: 'leio os meus registros de erro e proponho o que consertar', falta: 'me consertar sozinha; eu só proponho' },
-  { id: 'local', nome: 'modelo local', termos: 'local orion privado privacidade offline internet modelo', chaves: ['YUI_DESKTOP_LOCAL'], estado: quando('YUI_DESKTOP_LOCAL', 'ativo'), codigo: 'src/core/desktop/yuiLocal.js',
+  { id: 'local', nome: 'modelo local', termos: 'local orion privado privacidade offline internet modelo', chaves: ['YUI_DESKTOP_LOCAL', 'YUI_DESKTOP_LOCAL_URL', 'YUI_DESKTOP'], estado: (env) => (comApp(env) && valor(env, 'YUI_DESKTOP_LOCAL') === 'ativo' && validarUrlLocalPrivada(env?.YUI_DESKTOP_LOCAL_URL).ok ? 'ligado' : 'desligado'), codigo: 'src/core/desktop/yuiLocal.js',
     faz: 'posso responder por um modelo que roda em casa, sem mandar a conversa para a nuvem', falta: 'fazer tudo sem internet; a voz e as conversas comuns ainda usam a nuvem' },
-  { id: 'celular', nome: 'app do celular', termos: 'celular android app waze rota musica carro', chaves: ['YUI_CELULAR_FERRAMENTAS', 'YUI_CELULAR_APPS'], estado: sempre, codigo: 'src/core/celular/ferramentas.js',
-    faz: (env) => `no Android converso${valor(env, 'YUI_CELULAR_FERRAMENTAS') === 'ativo' ? ', crio lembrete e vejo a agenda' : ''}${valor(env, 'YUI_CELULAR_APPS') === 'ativo' ? ', e abro música e rota' : ''}`, falta: 'avisar por notificação e funcionar sem as mãos no carro' },
+  { id: 'celular', nome: 'app do celular', termos: 'celular android app waze rota musica carro', chaves: ['YUI_DESKTOP', 'YUI_CELULAR_FERRAMENTAS', 'YUI_CELULAR_APPS'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/celular/ferramentas.js',
+    faz: (env) => `no Android converso${valor(env, 'YUI_CELULAR_FERRAMENTAS') === 'ativo' && menosSe('YUI_DESKTOP_FERRAMENTAS_SERVIDOR')(env) === 'ligado' ? `, crio lembrete${comGoogle(env) ? ', vejo a agenda' : ''}` : ''}${valor(env, 'YUI_CELULAR_APPS') === 'ativo' ? ', e abro música e rota' : ''}`, falta: 'avisar por notificação e funcionar sem as mãos no carro' },
   { id: 'visao', nome: 'visão', termos: 'visao imagem imagens foto ver enxerga olhar print', chaves: ['YUI_VISION'], estado: menosSe('YUI_VISION'), codigo: 'src/services/vision.js',
     faz: 'vejo as imagens que me mandam', falta: 'ver a tela ou a câmera por conta própria, ler PDF anexado e editar uma imagem pronta' },
   { id: 'artes', nome: 'artes', termos: 'arte artes desenho imagem gerar logo', chaves: ['YUI_ARTES'], estado: sempre, codigo: 'src/handlers/artes.js',
@@ -55,17 +61,18 @@ export const CAPACIDADES = Object.freeze([
     faz: 'abro de uma vez os programas e sites de cada tipo de trabalho', falta: 'cuidar de luz, tomada e outros aparelhos da casa' },
   { id: 'musica', nome: 'música e letras', termos: 'musica radio letra letras tocar deezer spotify', chaves: ['YUI_LETRAS'], estado: sempre, codigo: 'src/core/letras/servico.js',
     faz: (env) => `toco rádio na call e baixo música${menosSe('YUI_LETRAS')(env) === 'ligado' ? ', e busco a letra' : ''}`, falta: 'controlar o tocador de música do computador' },
-  { id: 'live', nome: 'live do YouTube', termos: 'live youtube transmissao', chaves: ['YUI_YOUTUBE_LIVE'], estado: quando('YUI_YOUTUBE_LIVE', 'true'), codigo: 'src/adaptadores/youtube/adaptador.js',
-    faz: 'converso no chat da live', falta: 'entrar sozinha nas lives de amigos' },
+  { id: 'live', nome: 'live do YouTube', termos: 'live youtube transmissao', chaves: ['YUI_YOUTUBE_LIVE', 'YUI_LIVE_DONO_AUTO', 'YUI_LIVE_ENTRADA_AUTO'], estado: quando('YUI_YOUTUBE_LIVE', 'true'), codigo: 'src/adaptadores/youtube/adaptador.js',
+    faz: (env) => `converso no chat da live${valor(env, 'YUI_LIVE_DONO_AUTO') === 'ligado' ? ', entro sozinha na do dono' : ''}${valor(env, 'YUI_LIVE_ENTRADA_AUTO') === 'ligado' ? ' e entro sozinha nas dos canais de amigos registrados' : ''}`,
+    falta: (env) => (valor(env, 'YUI_LIVE_ENTRADA_AUTO') === 'ligado' ? '' : 'entrar sozinha nas lives de amigos, que está pronto, mas desligado') },
   { id: 'comunidade', nome: 'servidores do Discord', termos: 'servidor moderacao ban gta semanal twitch', chaves: [], estado: sempre, codigo: 'src/engines/gtao/index.js',
     faz: 'ajudo na moderação, aviso de vídeos e lives e publico o semanal do GTA Online', falta: '' },
   { id: 'confirmacao', nome: 'trabalho sem código de aprovação', termos: 'seguranca codigo aprovacao confirmacao sim trava guarda', chaves: ['YUI_SEM_CODIGO'], estado: quando('YUI_SEM_CODIGO', 'ativo', 'total'), codigo: 'src/core/orquestracao/semCodigo.js',
-    faz: (env) => (valor(env, 'YUI_SEM_CODIGO') === 'total' ? 'trabalho direto quando o dono pede, sem pedir código em nada; apagar uma pasta protegida é negado' : 'trabalho direto quando o dono pede; só formatar disco, pagamento e apagar pasta ampla ainda pedem o código'), falta: 'reconhecer pela voz quem está falando' },
+    faz: (env) => (valor(env, 'YUI_SEM_CODIGO') === 'total' ? 'trabalho direto quando o dono pede, até no que não tem volta; parear aparelho novo e os modos marcados com confirmação ainda pedem o código, e apagar uma pasta protegida é negado' : 'trabalho direto quando o dono pede; formatar disco, pagamento, apagar pasta ampla, parear aparelho novo e os modos marcados com confirmação ainda pedem o código'), falta: 'reconhecer pela voz quem está falando' },
 ]);
 
 /** O que não existe em mim, nem desligado. */
 export const AINDA_NAO = Object.freeze([
-  'controlar luz, tomada, TV ou outro aparelho da casa', 'ouvir o meu nome fora do Discord e conversar sem as mãos', 'ver a tela ou uma câmera sozinha', 'ligar, mandar SMS ou ler e-mail',
+  'controlar luz, tomada, TV ou outro aparelho da casa', 'ouvir o meu nome fora do Discord e conversar sem as mãos', 'ver a tela ou uma câmera sozinha', 'ligar ou mandar SMS',
   'publicar uma mudança no meu próprio código', 'continuar de pé se o computador onde eu moro desligar',
 ]);
 
@@ -75,7 +82,8 @@ export const HISTORIA = Object.freeze([
   ['2026-07-28', 'passei a ouvir na call e a tocar música'],
   ['2026-08-25', 'virei Yui e aprendi GTA Online'],
   ['2026-09-01', 'ganhei voz e comecei a responder falando'],
-  ['2026-11-11', 'ganhei memória de verdade, a DM do dono e os lembretes'],
+  ['2026-11-06', 'passei a conversar na DM, só com o dono'],
+  ['2026-11-11', 'ganhei memória de verdade e os lembretes'],
   ['2026-11-18', 'meu cérebro virou um processo separado do Discord'],
   ['2026-11-19', 'aprendi a ler a agenda do Google e a ver o clima'],
   ['2026-11-26', 'entrei no chat das lives do YouTube'],
@@ -97,8 +105,8 @@ export const COMPARACAO = Object.freeze([
   ['iniciativa', 3, 5, 5, 3, 'agir, e não só avisar'],
   ['uso do computador', 4, 5, 5, 2, 'ver a tela e usar qualquer programa'],
   ['programar e criar projetos', 3, 5, 3, 0, 'levar um projeto inteiro até o fim'],
-  ['mensagens e contatos', 2, 4, 3, 3, 'ligar, ler e-mail e ouvir os áudios do WhatsApp'],
-  ['visão', 2, 5, 5, 0, 'olhar a tela e a câmera'],
+  ['mensagens e contatos', 2, 4, 3, 3, 'ligar, abrir o e-mail e ouvir os áudios do WhatsApp'],
+  ['visão', 2, 5, 5, 1, 'olhar a tela e a câmera'],
   ['casa e aparelhos', 0, 5, 5, 3, 'tudo: não controlo nenhum aparelho'],
   ['conhecer a si mesma', 3, 4, 5, 0, 'testar e publicar a própria melhoria'],
   ['estar sempre de pé', 2, 5, 3, 4, 'uma segunda máquina'],

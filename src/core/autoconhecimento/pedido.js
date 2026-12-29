@@ -4,6 +4,7 @@
 // retrato fora de hora atrapalha ("você pode abrir o Spotify?" é um pedido; "o seu código deu erro" é do script que ela escreveu; "como você cria um bot?" é sobre bots). Na dúvida, fica fora.
 //
 //   quem      "quem é você?", "me fala sobre você", "você tem consciência?"
+//   origem    "quem te criou?", "onde você roda?", "que modelo você usa?"
 //   faz       "o que você sabe fazer?", "quais são as suas funções?"
 //   capaz     "você consegue ver imagens?"                      (com o assunto)
 //   funciona  "como funciona a sua memória?", "como você ouve na call?" (com o assunto)
@@ -28,25 +29,31 @@ const SEU = '(?:seu|seus|sua|suas|teu|teus|tua|tuas)';
 const DELA = `(?:${VOCE}|ti|contigo|a yui|na yui|da yui)`;
 const SABE = '(?:sabe|sabes|consegue|consegues|pode|podes|faz|fazes|e capaz)';
 // o que pode vir depois da pergunta sem mudar o assunto dela
-const FIM = '(?: (?:ai|agora|hoje|yui|mesma|mesmo|exatamente|por dentro|de verdade|afinal|ultimamente|recentemente|essa semana|esta semana|esse mes|este mes|nos ultimos dias|desde ontem|ontem|ate agora|no geral|em geral|atualmente|ainda|e me (?:diz|fala|conta|explica|mostra)\\b.*))*$';
+const FIM = '(?: (?:hein|heim|ne|mano|cara|entao|vei|viu|k{2,}|(?:rs)+|(?:ha){2,}|por favor|pfv|desde o (?:comeco|inicio)|ai|agora|hoje|yui|mesma|mesmo|exatamente|por dentro|de verdade|afinal|ultimamente|recentemente|essa semana|esta semana|esse mes|este mes|nos ultimos dias|desde ontem|ontem|ate agora|no geral|em geral|atualmente|ainda|e me (?:diz|fala|conta|explica|mostra)\\b.*))*$';
 // o que pode vir antes
-const COMECO = /^(?:(?:oi|ola|ei|hey|e ai|yui|alo|bom dia|boa tarde|boa noite|entao|mas|e|ah|me diz|me diga|me fala|me fale|me conta|me conte|me explica|me explique|explica|conta|diz|queria saber|quero saber|pode me dizer|pode me falar|voce pode me dizer|uma pergunta|serio|so|ta|beleza|legal|tem como|alice) )+/;
+const COMECO = /^(?:(?:oi|ola|ei|hey|e ai|yui|alo|bom dia|boa tarde|boa noite|entao|mas|e|ah|me diz|me diga|me fala|me fale|me conta|me conte|me explica|me explique|explica|conta|diz|queria saber|quero saber|pode me dizer|pode me falar|voce pode me dizer|uma pergunta|serio|so|ta|beleza|legal|tem como|me mostra|alice) )+/;
+/** As abreviações do chat que mudam a pergunta: "oq vc faz", "oque mudou", "como q vc funciona". */
+const porExtenso = (t) => t.replace(/\b(?:oq|oque)\b/g, 'o que').replace(/\bq\b/g, 'que').replace(/\bpq\b/g, 'por que');
 
 /** As partes dela, em palavras de gente: "como funciona a sua X", "e a X?". */
 const PARTES = new Set(('memoria memorias lembranca lembrancas voz fala audio audios call escuta audicao whatsapp zap wpp agenda calendario lembrete lembretes tarefa tarefas lista listas desktop code guarda laboratorio lab programadora '
   + 'visao imagem imagens foto fotos arte artes pesquisa pesquisas busca web internet musica musicas radio letra letras live lives moderacao seguranca aprovacao aprovacoes cerebro persona personalidade automelhoria autoconhecimento '
   + 'iniciativa objetivo objetivos plano planos monitores modos backup supervisor modelo modelos contexto conversa conversas historico interpretador celular app codigo sistema funcionamento avisos orion inteligencia testes ferramentas canal').split(' '));
 /** O que se pergunta se ela consegue ("você consegue ver imagens?"). */
-const COISAS = '(?:imagem|imagens|foto|fotos|print|prints|video|videos|audio|audios|documento|documentos|pdf|pdfs|planilhas?|arquivos?|mensagens?|whatsapp|zap|agenda|calendario|emails?|e mails?|tela|camera|codigo|codigos|musicas?|letras?|luz|luzes|casa|tomadas?|tv|celular|computador|pc|'
+const COISAS = '(?:imagem|imagens|foto|fotos|print|prints|video|videos|audio|audios|documento|documentos|pdf|pdfs|planilhas?|arquivos?|mensage(?:m|ns)|whatsapp|zap|agenda|calendario|emails?|e mails?|tela|camera|codigo|codigos|musicas?|letras?|luz|luzes|casa|tomadas?|tv|celular|computador|pc|'
   + 'internet|web|sites?|desktop|discord|youtube|lives?|call|gta|desenhos?|artes?|lembretes?|voz|sozinha)';
 const CAPAZ = re(`^${VOCE} (?:ja |ainda )?(?:consegue|sabe|tem como|e capaz de) (?:ver|enxergar|ouvir|escutar|ler|gerar|criar|fazer|desenhar|editar|controlar|acessar|usar|mexer|entrar|mandar|enviar|programar|pesquisar|navegar|falar|tocar|baixar|ligar|desligar|lembrar|aprender|abrir|entender|moderar)`
   + `(?: (?:em|no|na|nos|nas|com|por|pelo|pela|de|do|da|o|a|os|as|meu|minha|meus|minhas))*(?: ${COISAS})(?: (?:no|na|do|da|pelo|pela|de|em)(?: (?:meu|minha))? ${COISAS})?${FIM}`);
+const CAPAZ_ME = re(`^${VOCE} (?:ja |ainda )?(?:consegue|sabe) me (?:ouvir|escutar|ver|enxergar|ligar)${FIM}`);
 // reclamação ou conserto do código que ela ESCREVEU para ele, e outros "códigos"
-const CODIGO_DE_OUTRA_COISA = /\b(?:erro|erros|nao (?:funciona|funcionou|rodou|roda|compila|compilou|deu|serve)|errad[oa]|quebr\w+|bug\w*|que (?:voce|vc|tu) (?:mandou|fez|escreveu|gerou|criou|passou)|meu|minha|script|testa|testar|arruma\w*|corrig\w+|conserta\w*|amigo|promocional|desconto|cupom|verificacao|convite|steam|esse|este|desse|nesse)\b/;
+const CODIGO_DE_OUTRA_COISA = /\b(?:erro|erros|nao (?:funciona|funcionou|rodou|roda|compila|compilou|deu|serve)|errad[oa]|quebr\w+|bug\w*|que (?:voce|vc|tu) (?:mandou|fez|escreveu|gerou|criou|passou)|meu|minha|script|testa|testar|arruma\w*|corrig\w+|conserta\w*|amigo|promocional|desconto|cupom|verificacao|convite|steam|esse|este|desse|nesse|trav\w+|falt\w+|exception|erro|rod[aeo]\w*|col[aeo]r?|complet[oa]|de novo|postal|amizade|github|html|css|python|javascript|import|excel|planilha)\b/;
 
 const VAZIAS = new Set(('a o as os um uma uns umas de do da dos das em no na nos nas por pra para pro com sem e ou que se ao aos seu seus sua suas teu teus tua tuas voce vc ce tu yui proprio propria '
   + 'dentro isso isto ai la aqui ja ainda bem mais muito so tambem funciona funcionam codigo codigos fonte me explica explicar mostra mostrar conta olha olhar le ler analisa analisar parte sobre como qual quais '
   + 'hoje agora tudo coisa coisas jeito forma vez quando onde voces cuida diz fala').split(' '));
+const MIUDEZAS = new Set('longo curto prazo discord yui desktop pc celular computador carro noite casa nuvem pesquisar procurar buscar responder falar ouvir usar gerar criar fazer lembrar guardar decide sozinha minha minhas meu meus'.split(' '));
+/** O trecho fala SÓ de uma parte dela? "memória de longo prazo" sim; "plano de estudos", "lista de compras" e "letra dessa música" são coisas do dono. */
+const soDeParte = (texto) => { const p = String(texto ?? '').split(' ').filter(Boolean); return p.some((x) => PARTES.has(x)) && p.every((x) => PARTES.has(x) || VAZIAS.has(x) || MIUDEZAS.has(x)); };
 /** O assunto da pergunta, sem as palavras vazias ("a sua memoria por dentro" -> "memoria"). */
 const assuntoDe = (texto) => String(texto ?? '').split(' ').filter((p) => p && !VAZIAS.has(p)).join(' ').slice(0, 120);
 const falaDeParte = (texto) => String(texto ?? '').split(' ').some((p) => PARTES.has(p));
@@ -54,8 +61,8 @@ const falaDeParte = (texto) => String(texto ?? '').split(' ').some((p) => PARTES
 const HEROI = '(?:jarvis|cortana)';
 const COMPARAR = [
   // só palavras de ligação entre "você" e o nome: "você já tá parecida com o jarvis?"; nunca "você pode desativar a cortana?"
-  re(`\\b${VOCE} (?:(?:ja|ainda|nao|ta|esta|e|eh|seria|parece|fica|vai|se acha|se parece|se considera|virou|quer|ser|virar|ficar|muito|mais|bem|quase|igual|parecida|melhor|pior|tipo|como|que nem|perto|longe|diferente|o|a|um|uma|com|ao|do|da|que|de|no nivel) )*${HEROI}\\b`),
-  re(`\\b(?:falta|faltam|longe|perto|distante)\\b(?: [a-z0-9]+){0,7} (?:ser|virar|chegar|ficar|do|da)(?: [a-z0-9]+){0,4} ${HEROI}\\b`),
+  re(`\\b${VOCE} (?:(?:ja|ainda|nao|ta|esta|e|eh|seria|parece|fica|vai|se acha|se parece|se considera|virou|quer|ser|virar|ficar|muito|mais|bem|quase|igual|parecida|melhor|pior|tipo|como|que nem|perto|longe|diferente|parecid[ao] com|parece com|se parece com|pra|pro|o|a|um|uma|ao|do|da|que|de|no nivel) )*${HEROI}\\b`),
+  re(`\\b(?:falta|faltam)\\b(?: [a-z0-9]+){0,7} (?:ser|virar|ficar)(?: (?:o|a|um|uma|tipo|como|igual|ao|que|nem|parecida|com|seu|meu|proprio))* ${HEROI}\\b`), re(`\\b(?:longe|perto|distante)(?: ${VOCE} (?:esta|ta|ja esta|ja ta))? (?:do|da|de (?:ser|virar)(?: (?:o|a|um|uma))?) ${HEROI}\\b`),
   re(`\\b(?:se compara|compara ${VOCE}|compare ${VOCE}|se compare|te comparar?|diferencas? (?:entre|de) ${VOCE})\\b.*\\b${HEROI}\\b`),
 ];
 const ANALISE = [
@@ -65,7 +72,7 @@ const ANALISE = [
   re(`^(?:(?:${VOCE}|a yui|yui) )?(?:(?:pode|poderia|consegue|sabe|quero que|queria que) )?(?:(?:${VOCE}|a yui|yui) )?se (?:auto ?)?(?:analis|examin|avali)(?:ar|asse|e)(?: em codigo| no codigo| sozinha| por dentro| pelo codigo| (?:pra|para) (?:ela|${VOCE}|si) mesma)*${FIM}`),
   re(`^(?:faz|faca|fazer|roda|quero|queria)(?: uma)? auto ?(?:analise|avaliacao)(?: (?:sua|completa|de ${VOCE}|do seu codigo|em ${VOCE}))*${FIM}`),
   re(`\\b${VOCE} (?:tem|sabe fazer|consegue fazer)(?: uma)? auto ?(?:analise|consciencia|conhecimento|avaliacao)${FIM}`),
-  re(`\\b${SEU} (?:(?:maiores|principais) )?(?:pontos? fracos?|defeitos?|fraquezas?|problemas?)${FIM}`),
+  re(`\\b${SEU} (?:(?:maiores|principais) )?(?:pontos? fracos?|defeitos?|fraquezas?)${FIM}`), re(`^quais (?:sao )?(?:os )?${SEU} (?:(?:maiores|principais) )?problemas${FIM}`),
   re(`\\bo que (?:da|daria) (?:pra|para) melhorar em ${DELA}${FIM}`),
 ];
 const FALTA = [
@@ -74,8 +81,8 @@ const FALTA = [
   re(`\\b(?:quais (?:sao )?(?:os |as )?)?${SEU} (?:limites|limitacoes)${FIM}`),
 ];
 const MUDOU = [
-  re(`\\bo que(?: que)? (?:mudou|mudaram|melhorou|tem de novo|ha de novo|teve de novo) (?:em ${VOCE}|contigo|com ${VOCE}|na yui)${FIM}`), re(`\\bo que mudou na ${SEU} ultima atualizacao${FIM}`),
-  re(`\\b(?:o que|oq)(?: que)? ${VOCE} (?:ganhou de novo|aprendeu(?: de novo)?)${FIM}`),
+  re(`\\bo que(?: que)? (?:mudou|mudaram|melhorou|tem de novo|ha de novo|teve de novo) (?:em ${VOCE}|contigo|com ${VOCE}|na yui)${FIM}`), re(`\\b(?:tem|teve|alguma) novidades? (?:em ${VOCE}|na yui)${FIM}`), re(`^${VOCE} (?:foi|esta sendo) atualizada${FIM}`), re(`\\bo que mudou na ${SEU} ultima atualizacao${FIM}`),
+  re(`\\b(?:o que|oq)(?: que)? ${VOCE} (?:ganhou de novo|tem de novo|aprendeu(?: de novo)?)${FIM}`),
   re(`\\b${SEU} (?:(?:ultima|ultimas|nova|novas) )?(?:novidades?|atualizac(?:ao|oes)|mudancas?|evolucao|historia|origem)${FIM}`),
   re(`\\b(?:como|quando) (?:foi que )?${VOCE} (?:nasceu|surgiu|evoluiu|foi (?:criada|feita))${FIM}`),
 ];
@@ -85,13 +92,41 @@ const LIGADO = [
   re(`\\b(?:quais|que) (?:das )?(?:${SEU} )?funcoes(?: ${SEU})? (?:estao|tao) (?:ligadas|desligadas|ativas)${FIM}`),
 ];
 const CODIGO = [
-  re(`^(?:olha|olhe|le|leia|ve|veja|abre|consulta|mostra|revisa|examina|estuda|analisa|analise|resume)(?: (?:pra|para|no|o|em|dentro|do))* ${SEU} (?:proprio )?codigo\\b`), re(`^(?:como|o que|qual|quais|quantas|quantos|onde|quem|por que|${SEU}|sobre|o|no)\\b.*\\b${SEU} (?:proprio )?codigo\\b`),
-  re(`\\bcodigo(?: fonte)? (?:da yui|de ${VOCE})\\b`), re(`^quant[ao]s (?:linhas(?: de codigo)?|arquivos|testes|ferramentas|comandos) ${VOCE} tem${FIM}`), re(`^quant[ao]s linhas (?:de codigo )?tem ${VOCE}${FIM}`),
+  re(`\\bcodigo(?: fonte)? (?:da yui|de ${VOCE})\\b`), re(`^${VOCE} (?:(?:consegue|sabe|pode) )?(?:ler?|ver?|acessar?|tem acesso)(?: (?:o|a|ao))? ${SEU} (?:proprio )?codigo${FIM}`), re(`^quant[ao]s (?:linhas(?: de codigo)?|arquivos|testes|ferramentas|comandos) ${VOCE} tem${FIM}`), re(`^quant[ao]s linhas (?:de codigo )?tem ${VOCE}${FIM}`),
+];
+// "o seu código": só o que vem antes E o que vem depois dizem se é o dela. "olha o seu código e me explica a voz" é; "o seu código travou aqui" é o que ela escreveu para ele.
+const SEU_CODIGO = re(`^(.*?)(?:^| )${SEU} (?:proprio )?codigo(?: fonte)?(?: (.*))?$`);
+const ANTES_DO_CODIGO = re(`^(?:(?:(?:olha|olhe|le|leia|ve|veja|abre|consulta|mostra|revisa|examina|estuda|analisa|analise|resume|da uma (?:olhada|lida)|fala|sobre|segundo|de acordo com)(?: (?:pra|para|no|o|em|dentro|do|na|sobre))*|(?:do|no|o|sobre o|pelo)|(?:como|o que|qual|quem|onde|quantas|quantos|que|em que|em qual)(?: (?:e|esta|ta|foi feito|funciona|parte|arquivo|arquivos|linhas|tem|ha|existe|fica|cuida|faz|dentro|do|da|de|no|o|em|voz|testes|a|que))*)?)$`);
+const DEPOIS_DO_CODIGO = [
+  re(`^${FIM.replace('(?: ', '(?:(?:^| )')}`), /^(?:e |pra |para )?(?:me |se )?(?:explica|explicar|explique|mostra|mostrar|conta|contar|diz|diga|dizer|fala|falar|ve|descobre|descobrir|entender|resume|resumir)\b/,
+  /^(?:tem|e|esta|ta) (?:quant[ao]s|organizado|bem|grande|enorme|feito|escrito|dividido|como|dificil|bom|limpo|bagunc\w+|em que)\b/, /^(?:funciona|tem linhas|por dentro)\b/,
+];
+const PARTE_NO_CODIGO = /^(?:e )?(?:que |quem |o que |onde |qual (?:parte|arquivo) )?(?:cuida|trata|fala|falam|faz|fica|mexe|controla|guarda|responde|manda|da|do|de|sobre|pra|para)\b/;
+function falaDoCodigoDela(t) {
+  const m = SEU_CODIGO.exec(t);
+  if (!m || !ANTES_DO_CODIGO.test(m[1].trim())) return false;
+  const depois = (m[2] ?? '').trim();
+  return !depois || DEPOIS_DO_CODIGO.some((r) => r.test(depois)) || (PARTE_NO_CODIGO.test(depois) && falaDeParte(depois));
+}
+// quem a criou, onde ela roda, que modelo de IA ela usa
+const ORIGEM = [
+  re(`^quem (?:foi que )?(?:te|${VOCE}) (?:criou|fez|programou|inventou|desenvolveu)${FIM}`), re(`^quem (?:e|foi) (?:o |a )?${SEU} (?:criador|criadora|dono|desenvolvedor|programador)${FIM}`), re(`^por quem ${VOCE} foi (?:criada|feita|programada)${FIM}`),
+  re(`^(?:qual|que)(?: e)?(?: o| a)? (?:modelo|ia|llm|inteligencia artificial)(?: de (?:ia|linguagem|inteligencia artificial))?(?: que)? (?:${VOCE} (?:usa|esta usando|ta usando|roda|e)|(?:esta|ta) (?:por tras de ${VOCE}|respondendo))${FIM}`),
+  re(`^${VOCE} (?:e|usa|roda)(?: (?:o|a|no|na))? (?:chatgpt|gpt|gemini|claude|llama|copilot|deepseek|openai|nemotron)${FIM}`),
+  re(`^(?:onde|aonde|em que (?:computador|pc|maquina|lugar|servidor)|em qual (?:computador|pc|maquina|servidor)) (?:e que )?${VOCE} (?:roda|esta rodando|ta rodando|mora|vive|fica|funciona|esta hospedada)${FIM}`), re(`^${VOCE} (?:roda|mora|vive|fica) (?:onde|aonde|em que (?:computador|pc|maquina|servidor))${FIM}`),
+  re(`^(?:em )?que linguagem (?:de programacao )?${VOCE} (?:foi|e) (?:feita|escrita|programada)${FIM}`),
+];
+// onde ela guarda, e como ela lembra
+const ONDE_GUARDA = [
+  re(`^onde (?:e que )?(?:fica|ficam|esta|estao)(?: (?:salva|salvas|guardada|guardadas))?(?: (?:a|as))? ${SEU} (?:memoria|memorias|lembrancas|conversas)${FIM}`),
+  re(`^onde (?:e que )?${VOCE} (?:guarda|salva|armazena)(?: (?:a|as|o|os|minha|minhas|nossas|tudo que eu|suas|sua))* (?:memoria|memorias|lembrancas|conversas|mensagens|digo|falo)${FIM}`),
+  re(`^como (?:e )?(?:que )?${VOCE} (?:lembra|se lembra|guarda|sabe)(?: (?:das? coisas?|as coisas|de mim|de tudo|do que eu (?:digo|falo|falei)|o que eu (?:digo|falo|falei)))${FIM}`),
 ];
 const FAZ = [
-  re(`^(?:o que|oq|que)(?: e)?(?: mais)?(?: que)?(?: mais)? ${VOCE} (?:ja |mais )?${SABE}(?: de)?(?: fazer)?(?: (?:sozinha|aqui|por mim|pra mim|para mim|no (?:meu )?(?:pc|computador|celular)|no desktop|no discord|tudo|com ia))*${FIM.replace('hoje|', '').replace('agora|', '')}`),
-  re(`^(?:quais (?:sao )?(?:as |os )?|(?:lista|liste|mostra|fala|diz|cita) (?:as |os |todas as )?|sobre as )${SEU} (?:funcoes|capacidades|habilidades|recursos|ferramentas|poderes)${FIM}`),
-  re(`^(?:que|quais) (?:funcoes|capacidades|habilidades|ferramentas|poderes) (?:que )?${VOCE} tem${FIM}`), re(`^(?:pra|para) que (?:e que )?${VOCE} serve${FIM}`), re(`^(?:tudo|de tudo|sobre tudo|do) (?:o )?que ${VOCE} (?:sabe|consegue|pode|e capaz de) ?(?:fazer)?${FIM}`),
+  re(`^(?:o que|oq|que)(?: e)?(?: mais)?(?: que)?(?: mais)? ${VOCE} (?:ja |mais )?${SABE}(?: de)?(?: fazer)?(?: (?:sozinha|aqui|por mim|pra mim|para mim|no (?:meu )?(?:pc|computador|celular)|no desktop|no discord|tudo|com ia|de bom|de legal))*${FIM.replace('hoje|', '').replace('agora|', '')}`),
+  re(`^(?:quais (?:sao )?(?:as |os )?|(?:me )?(?:lista|liste|mostra|fala|diz|cita) (?:as |os |todas as )?|sobre as |as |os )?${SEU} (?:funcoes|funcionalidades|capacidades|habilidades|recursos|ferramentas|poderes)${FIM}`),
+  re(`^(?:d?o|n?o|em|com o|do|no) que (?:e que )?${VOCE} (?:e capaz(?: de fazer)?|(?:me )?(?:pode |consegue )?(?:me )?(?:ajuda|ajudar))${FIM}`), re(`^o que (?:e que )?(?:eu )?(?:posso|consigo|da pra) (?:te |lhe )?pedir(?: (?:pra|para) ${VOCE})?${FIM}`),
+  re(`^(?:que|quais) (?:funcoes|funcionalidades|recursos|capacidades|habilidades|ferramentas|poderes) (?:que )?${VOCE} tem${FIM}`), re(`^(?:pra|para) que (?:e que )?${VOCE} serve${FIM}`), re(`^(?:tudo|de tudo|sobre tudo|do) (?:o )?que ${VOCE} (?:sabe|consegue|pode|e capaz de) ?(?:fazer)?${FIM}`),
 ];
 const QUEM = [
   re(`^(?:quem|o que) (?:e|eh|es) (?:mesmo )?${VOCE}${FIM}`), re(`^(?:quem|o que) ${VOCE} (?:e|eh|es)${FIM}`), re(`^${VOCE} (?:e|eh|es) (?:quem|o que)${FIM}`), re(`^se apresent[ae](?: (?:pra|para) \\w+(?: \\w+)?)?${FIM}`),
@@ -113,23 +148,26 @@ const OUTRO_ASSUNTO = /\b(?:isso|isto|disso|disto|esse|essa|esses|essas|este|est
 export function detectarPerguntaSobreEla(texto) {
   const bruto = String(texto ?? '').trim();
   if (!bruto || bruto.length > MAX_CARACTERES || /https?:\/\//i.test(bruto)) return null;
-  const t = normalizar(bruto).replace(COMECO, '');
+  const t = porExtenso(normalizar(bruto)).replace(COMECO, '');
   if (!t) return null;
   const um = (lista) => lista.some((r) => r.test(t));
   const de = (tipo, assunto = '') => ({ tipo, assunto: assuntoDe(assunto) });
 
-  if (um(COMPARAR)) return de('comparar');
+  if (um(COMPARAR) && !/\b(?:finge|imagina|faz de conta|brinca\w*|imita|fala como|aberto|aberta)\b/.test(t)) return de('comparar');
   if (um(ANALISE)) return de('analise');
   if (um(FALTA)) return de('falta');
   if (um(MUDOU)) return de('mudou');
   if (um(LIGADO)) return de('ligado');
-  if (um(CODIGO) && !CODIGO_DE_OUTRA_COISA.test(t)) return de('codigo', t.replace(/\bquant[ao]s (?:linhas|arquivos|testes|ferramentas|comandos)\b.*$/, ''));
-  for (const r of COMO_FUNCIONA) { const m = r.exec(t); if (m && falaDeParte(m[1]) && !OUTRO_ASSUNTO.test(m[1])) return de('funciona', m[1]); }
+  if (um(ORIGEM)) return de('origem');
+  if (um(ONDE_GUARDA)) return de('funciona', 'memoria');
+  if ((um(CODIGO) || falaDoCodigoDela(t)) && !CODIGO_DE_OUTRA_COISA.test(t)) return de('codigo', t.replace(/\bquant[ao]s (?:linhas|arquivos|testes|ferramentas|comandos)\b.*$/, ''));
+  for (const r of COMO_FUNCIONA) { const m = r.exec(t); if (m && soDeParte(m[1]) && !OUTRO_ASSUNTO.test(m[1])) return de('funciona', m[1]); }
   if (COMO_VOCE_E.test(t)) return de('funciona');
   const m = COMO_VOCE_FAZ.exec(t);
-  if (m && falaDeParte(m[2]) && !OUTRO_ASSUNTO.test(m[2])) return de('funciona', `${m[1]} ${m[2]}`);
+  if (m && soDeParte(m[2]) && !OUTRO_ASSUNTO.test(m[2])) return de('funciona', `${m[1]} ${m[2]}`);
   if (um(FAZ)) return de('faz');
   if (um(QUEM)) return de('quem');
+  if (CAPAZ_ME.test(t)) return de('capaz', t.replace(/^.* me /, ''));
   if (CAPAZ.test(t)) return de('capaz', t.replace(re(`^${VOCE} (?:ja |ainda )?(?:consegue|sabe|tem como|e capaz de) `), ''));
   return null;
 }
@@ -139,5 +177,5 @@ export function detectarSeguimento(texto) {
   const bruto = String(texto ?? '').trim();
   if (!bruto || bruto.length > 80) return null;
   const m = /^e (?:quanto a |sobre |como fica )?(?:a|o|as|os|na|no|da|do|pela|pelo) (?:sua |seu |suas |seus )?([a-z]+(?: [a-z]+)?)$/.exec(normalizar(bruto));
-  return m && falaDeParte(m[1]) && !OUTRO_ASSUNTO.test(m[1]) ? { tipo: 'funciona', assunto: assuntoDe(m[1]) } : null;
+  return m && soDeParte(m[1]) && !OUTRO_ASSUNTO.test(m[1]) ? { tipo: 'funciona', assunto: assuntoDe(m[1]) } : null;
 }
