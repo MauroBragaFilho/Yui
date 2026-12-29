@@ -101,6 +101,8 @@ const ROUTES = [
   // modos de trabalho (Frente 3, src/core/modos/): o aparelho declara os presets, busca as ordens e informa o resultado; só o dono, só com YUI_MODOS_TRABALHO=ativo
   ['GET', /^\/v1\/desktop\/modos(\/ordens)?$/, 'desktop.modos'],
   ['POST', /^\/v1\/desktop\/modos\/(declarar|resultado)$/, 'desktop.modos'],
+  // a tela do WhatsApp (src/core/whatsapp/tela.js): só o que muda alguma coisa; o estado e o QR são consultados a cada poucos segundos e encheriam a auditoria
+  ['POST', /^\/v1\/desktop\/whatsapp\/(conectar|desconectar|apagar)$/, 'desktop.whatsapp'],
   // o estado ao vivo do cérebro (src/core/desktop/estadoVivo.js; SSE): leitura do dono pelo aparelho, só com YUI_DESKTOP_ESTADO_VIVO=ativo; fora da lista pública (conexão longa)
   ['GET', /^\/v1\/desktop\/estado$/, 'desktop.estado'],
   // laboratório da Yui (src/core/laboratorio/): as propostas, só o dono pelo aparelho; fora da lista pública do Funnel nesta fase

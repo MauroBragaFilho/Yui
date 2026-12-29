@@ -579,11 +579,12 @@ O primeiro comando precisa terminar em "package-lock OK". Depois ponha `YUI_WHAT
 
 ### Conectar
 
-1. No Yui Desktop, no computador, peça "conecta o meu WhatsApp".
-2. Abra o link **Abrir o QR code**.
-3. No celular: WhatsApp > Aparelhos conectados > Conectar um aparelho, e aponte para o código.
+1. No Yui Desktop, no computador, abra **Configurações da Yui > WhatsApp** e clique em **Conectar**. O QR code aparece ali mesmo.
+2. No celular: WhatsApp > Aparelhos conectados > Conectar um aparelho, e aponte para o código.
 
-A página se atualiza sozinha e o link vale 5 minutos. Se o código vencer, peça de novo. Para saber como está, pergunte "como está o WhatsApp?". O link usa o mesmo endereço pelo qual o app fala com o servidor; pela rede de casa ou pela porta pública ele não abre.
+A tela mostra quando conectou. Se o código vencer, clique em **Conectar de novo**.
+
+Também dá para pedir "conecta o meu WhatsApp" na conversa do Yui Desktop: ela responde com o link **Abrir o QR code**, que vale 5 minutos. O link usa o mesmo endereço pelo qual o app fala com o servidor; pela rede de casa ou pela porta pública ele não abre. Para saber como está, pergunte "como está o WhatsApp?" ou veja a mesma tela.
 
 ### Ler e resumir
 
@@ -595,7 +596,7 @@ Peça, por exemplo, "o que chegou no zap?", "alguém me chamou no WhatsApp?", "o
 
 ### Desconectar
 
-Peça "desconecta o meu WhatsApp". A Yui sai dos Aparelhos conectados e para de ler. As mensagens guardadas somem em até 7 dias; os contatos e grupos ficam até você pedir "apaga o WhatsApp", que apaga tudo na hora. Se ela disser que não conseguiu avisar o WhatsApp, remova o aparelho Yui no celular.
+Peça "desconecta o meu WhatsApp" ou use a tela **Configurações da Yui > WhatsApp**. A Yui sai dos Aparelhos conectados e para de ler. As mensagens guardadas somem em até 7 dias; os contatos e grupos ficam até você pedir "apaga o WhatsApp" (na tela, **Apagar o que ela guardou**), que apaga tudo na hora. Se ela disser que não conseguiu avisar o WhatsApp, remova o aparelho Yui no celular.
 
 Com a chave em `off`, o que sobrou em `secrets/whatsapp/` é limpo sozinho: as mensagens quando vencem (depois delas sai o resto do guardado, com contatos e grupos), e a sessão do aparelho depois de 30 dias parada.
 

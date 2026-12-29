@@ -15,6 +15,7 @@ import { semConexao } from './adaptador.js';
 import { criarAssistenteDoWhatsApp, criarExecutorDeEnvio, fraseDoEstado, TEXTOS } from './assistente.js';
 import { criarLeitor } from './leitor.js';
 import { criarResumidor } from './resumoIa.js';
+import { criarTelaDoWhatsApp } from './tela.js';
 import { criarPaginaDoQr } from './paginaDoQr.js';
 import { reconhecerPedidoDeWhatsApp, classificarResposta } from './pedido.js';
 
@@ -28,7 +29,7 @@ export const FERRAMENTA_DE_ENVIO = Object.freeze(ferr({
 }));
 
 /**
- * null com a chave off; senão { daDm(p), doApp(p), descartar(userId), responderQr(codigo) }.
+ * null com a chave off; senão { daDm(p), doApp(p), descartar(userId), responderQr(codigo), tela }.
  * `fachada`, quando vem de fora, já traz o executor dela. `resumir` troca o resumidor (nos testes: nada de IA de verdade).
  */
 export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = semConexao(), agora = Date.now, aprovacoes = null, fachada = null, limites = null, descartarOutras = null, prazoDoEnvioMs = undefined, resumir = null } = {}) {
@@ -81,6 +82,8 @@ export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = 
       return tratar({ userId: String(ctx.userId), texto, superficie, conversa, origem, vista, endereco }, MARCA_WHATSAPP_APP);
     },
     descartar: (userId) => assistente.descartar(userId),
+    /** As rotas da tela do Yui Desktop (quem pode é conferido nelas). */
+    tela: criarTelaDoWhatsApp({ adaptador, env }),
     /** A página do QR, para a rota pública da API: o código do link é a credencial. */
     responderQr: (codigo) => pagina.responder(codigo),
   };
