@@ -10,6 +10,7 @@
  * Ajustes opcionais no .env:
  *   YUI_GATEWAY_DISABLE=pollinations,together     desliga provedores
  *   YUI_GATEWAY_PRIORITY=groq,gemini              ordem de preferência (os demais seguem depois)
+ *   YUI_GATEWAY_ORDEM=groq/openai/gpt-oss-120b,gemini  ordem por modelo (a do Yui Desktop entra aqui; vence a de cima)
  *   YUI_GATEWAY_CUSTOM=[{...}]                    provedores extras (veja loadCustomProviders)
  *   (NVIDIA: NVIDIA_API_KEY / NVIDIA_API_KEYS, NVIDIA_API_URL, NVIDIA_MODEL; nunca recebe conversa sensível)
  *   YUI_GATEWAY_COMBOS={"rapido":["groq/openai/gpt-oss-20b","gemini/gemini-2.5-flash-lite"]}

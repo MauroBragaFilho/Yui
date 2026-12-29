@@ -93,7 +93,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-17', 'passei a responder também por um modelo que roda em casa'],
   ['2026-12-19', 'minha voz ficou mais natural e comecei a avisar sobre a agenda do dono'],
   ['2026-12-28', 'melhorei nas artes, o Desktop ficou enxuto e o código de aprovação saiu de quase tudo'],
-  ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono e a ler o meu próprio código'],
+  ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */

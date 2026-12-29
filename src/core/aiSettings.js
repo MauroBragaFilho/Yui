@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { MIN_KEY_LENGTH } from '../gateway/providers.js';
+import { MIN_KEY_LENGTH, loadCombos, loadProviders } from '../gateway/providers.js';
+import { MAX_TENTATIVAS } from '../gateway/router.js';
+import { MAX_ITENS_DA_ORDEM, enxugarOrdem, guardarAusentes, lerOrdem, ordenarIds } from '../gateway/ordem.js';
 
 /**
  * Chaves e provedores de IA configurados pelo painel (somente o dono).
@@ -52,18 +54,40 @@ const MODEL_RE = /^[\w.:@/-]{1,120}$/;
 /** Prioridade de provedor próprio marcado como "primeiro": antes do Groq (10) e do Gemini (20). */
 const FIRST_PRIORITY = 5;
 
+/**
+ * As filas de IA que o dono ordena no Yui Desktop. Cada uma tem a variável que o resto da Yui já lê na hora do pedido:
+ *  - conversa: DM, servidores, voz, celular e as tarefas dela (a fila do Gateway, modelo a modelo);
+ *  - desktop: o chat da Yui no Yui Desktop;
+ *  - programadora: a Yui Programadora (sem lista própria, ela usa a do Desktop).
+ * Nas duas últimas a lista vem do .env e aqui só muda a ORDEM dela: nenhum modelo entra nem sai.
+ */
+export const FILAS = Object.freeze({ conversa: 'YUI_GATEWAY_ORDEM', desktop: 'YUI_DESKTOP_AGENTE_MODELO', programadora: 'YUI_DESKTOP_SUBAGENTE_MODELO' });
+const FILAS_DE_LISTA = Object.freeze(['desktop', 'programadora']);
+/** Quantos modelos da lista o modo agente usa (core/desktop/agente.js, modelosDoAgente). */
+export const LIMITE_DA_LISTA = 4;
+
 const settingsFile = () => process.env.YUI_AI_SETTINGS_FILE || path.join(process.cwd(), 'secrets', 'ai-providers.json');
 
 export function isEditEnabled(env = process.env) {
   return String(env.YUI_PANEL_AI_EDIT ?? 'true').toLowerCase() !== 'false';
 }
 
-const empty = () => ({ version: 1, keys: {}, cloudflareAccountId: '', disabled: [], custom: [] });
+const empty = () => ({ version: 1, keys: {}, cloudflareAccountId: '', disabled: [], custom: [], ordem: {} });
+
+/** Só as filas conhecidas e com itens; arquivo mexido à mão nunca derruba a leitura das chaves. */
+function lerOrdens(bruto) {
+  const out = {};
+  for (const fila of Object.keys(FILAS)) {
+    const lista = Array.isArray(bruto?.[fila]) ? lerOrdem(bruto[fila]) : [];
+    if (lista.length) out[fila] = lista;
+  }
+  return out;
+}
 
 export function loadSettings() {
   try {
     const raw = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    return { ...empty(), ...raw, keys: { ...(raw.keys || {}) }, disabled: [...(raw.disabled || [])], custom: [...(raw.custom || [])] };
+    return { ...empty(), ...raw, keys: { ...(raw.keys || {}) }, disabled: [...(raw.disabled || [])], custom: [...(raw.custom || [])], ordem: lerOrdens(raw.ordem) };
   } catch {
     return empty();
   }
@@ -80,7 +104,7 @@ function saveSettings(s) {
 // ── Mistura com o .env ───────────────────────────────────────────
 
 const MANAGED_ENV = [
-  ...new Set([...CATALOG.flatMap((c) => c.envKeys), ...CATALOG.map((c) => c.target), 'CLOUDFLARE_ACCOUNT_ID', 'YUI_GATEWAY_DISABLE', 'YUI_GATEWAY_CUSTOM']),
+  ...new Set([...CATALOG.flatMap((c) => c.envKeys), ...CATALOG.map((c) => c.target), 'CLOUDFLARE_ACCOUNT_ID', 'YUI_GATEWAY_DISABLE', 'YUI_GATEWAY_CUSTOM', ...Object.values(FILAS)]),
 ];
 let base = null;
 
@@ -135,6 +159,12 @@ export function applyAiSettings() {
       return { id: c.id, label: c.label, baseUrl: c.baseUrl, models: c.models, anonymous: Boolean(c.anonymous), ...(c.keys?.length ? { apiKeyEnv: keyVar } : {}), priority: c.first ? FIRST_PRIORITY : 25, ...(typeof c.checagemRapida === 'boolean' ? { checagemRapida: c.checagemRapida } : {}) };
     });
     set('YUI_GATEWAY_CUSTOM', JSON.stringify([...envCustom, ...entries]));
+  }
+
+  // A ordem das IAs escolhida no app. Sem escolha, fica o que o .env diz (ou nada).
+  if (s.ordem.conversa) set(FILAS.conversa, s.ordem.conversa.join(','));
+  for (const fila of FILAS_DE_LISTA) {
+    if (s.ordem[fila] && b[FILAS[fila]]) set(FILAS[fila], ordenarIds(csv(b[FILAS[fila]]), s.ordem[fila]).join(','));
   }
 }
 
@@ -250,6 +280,52 @@ export function setEnabled(providerId, enabled) {
   return { ok: true };
 }
 
+/** Os ids de uma fila na ordem de sempre: a prioridade dos provedores, ou a lista do .env. */
+function idsNormais(fila) {
+  if (fila !== 'conversa') return [...new Set(csv(baseEnv()[FILAS[fila]]))];
+  return [...new Set(loadProviders(process.env).providers.flatMap((p) => p.models.map((m) => `${p.id}/${m.id}`)))];
+}
+
+/** Os ids de uma fila na ordem que vale agora. */
+const idsDaFila = (fila) => ordenarIds(idsNormais(fila), lerOrdem(process.env[FILAS[fila]]));
+
+/**
+ * Guarda a ordem de uma fila (`null` = voltar à normal). Só reordena: id que não está na fila é recusado, e quem ficou de fora do pedido
+ * vai para o fim. Guarda só o que saiu do lugar normal. O que cada provedor pode receber (conversas pessoais ou não) não muda com a ordem.
+ */
+export function setOrdem(fila, ordem) {
+  const nome = String(fila ?? '');
+  if (!Object.hasOwn(FILAS, nome)) throw new AiSettingsError(404, 'Essa fila não existe.');
+  const s = loadSettings();
+  if (ordem === null) {
+    delete s.ordem[nome];
+    commit(s);
+    return { fila: nome, personalizada: false };
+  }
+  if (!Array.isArray(ordem) || !ordem.length || ordem.length > MAX_ITENS_DA_ORDEM || !ordem.every((id) => typeof id === 'string' && id.trim())) {
+    throw new AiSettingsError(400, 'Informe a ordem como uma lista de modelos.');
+  }
+  if (new Set(ordem).size !== ordem.length) throw new AiSettingsError(400, 'Há um modelo repetido na ordem.');
+  const hoje = idsDaFila(nome);
+  if (ordem.some((id) => !hoje.includes(id))) throw new AiSettingsError(409, 'A lista de IAs mudou. Atualize a tela e ordene de novo.');
+  const completa = guardarAusentes(ordenarIds(hoje, ordem), s.ordem[nome], hoje).filter((id) => !id.includes(','));
+  const mexida = enxugarOrdem(completa, idsNormais(nome));
+  if (mexida.length) s.ordem[nome] = mexida;
+  // voltou à ordem de sempre: não há o que guardar (salvo se o .env traz uma ordem própria, que esta precisa vencer)
+  else if (nome === 'conversa' && baseEnv()[FILAS.conversa]) s.ordem[nome] = completa;
+  else delete s.ordem[nome];
+  commit(s);
+  return { fila: nome, personalizada: Boolean(s.ordem[nome]) };
+}
+
+/** "Logo após o LM Studio" com uma ordem escolhida: os modelos do provedor vão para o começo dela (ou saem dela e voltam ao lugar normal). */
+function moverNaOrdem(s, c, paraOComeco) {
+  if (!s.ordem.conversa) return;
+  const resto = s.ordem.conversa.filter((id) => !id.startsWith(`${c.id}/`));
+  s.ordem.conversa = paraOComeco ? [...c.models.map((m) => `${c.id}/${m}`), ...resto] : resto;
+  if (!s.ordem.conversa.length) delete s.ordem.conversa;
+}
+
 export function addCustom({ id, label, baseUrl, models, key, anonymous = false, first = false } = {}) {
   const cid = String(id ?? '').trim().toLowerCase();
   if (!ID_RE.test(cid)) throw new AiSettingsError(400, 'ID inválido: use letras minúsculas, números e hífen (até 31 caracteres).');
@@ -268,6 +344,7 @@ export function addCustom({ id, label, baseUrl, models, key, anonymous = false, 
   if (s.custom.length >= 10) throw new AiSettingsError(400, 'Limite de 10 provedores próprios.');
   const entry = { id: cid, label: String(label || cid).trim().slice(0, 60), baseUrl: url, models: list, keys, anonymous: Boolean(anonymous) || (!keys.length), first: Boolean(first) };
   s.custom.push(entry);
+  if (entry.first) moverNaOrdem(s, entry, true);
   commit(s);
   return { id: cid };
 }
@@ -305,6 +382,7 @@ export function setCustomOptions(id, { first, anonymous, models } = {}) {
     }
     c.anonymous = anonymous;
   }
+  if (first !== undefined) moverNaOrdem(s, c, first);
   commit(s);
   return { first: Boolean(c.first), anonymous: Boolean(c.anonymous), models: c.models };
 }
@@ -315,6 +393,7 @@ export function removeCustom(id) {
   s.custom = s.custom.filter((c) => c.id !== id);
   if (s.custom.length === before) throw new AiSettingsError(404, 'Provedor próprio não encontrado.');
   s.disabled = s.disabled.filter((x) => x !== id);
+  moverNaOrdem(s, { id, models: [] }, false);
   commit(s);
   return { ok: true };
 }
@@ -322,6 +401,38 @@ export function removeCustom(id) {
 // ── Leitura para o painel (nunca devolve chaves) ─────────────────
 
 const hint = (k) => `…${k.slice(-4)}`;
+
+const MODELOS_VIRTUAIS = new Set(['auto', 'smart', 'fast']);
+
+/** As três filas para a tela: cada item com o provedor, o modelo, se está ativo e se pode receber conversas pessoais. */
+function descreverOrdem(s) {
+  const ativos = new Map(loadProviders(process.env).providers.map((p) => [p.id, p]));
+  const rotulos = new Map([...CATALOG, ...s.custom].map((c) => [c.id, c.label]));
+  const nvidiaLiberada = String(process.env.YUI_DESKTOP_SUBAGENTE_NVIDIA ?? '').trim().toLowerCase() === 'ativo';
+  const { combos } = loadCombos(process.env);
+  const modelo = (fila) => (id) => {
+    const provedor = id.split('/')[0];
+    const p = ativos.get(provedor);
+    return {
+      id, provedor, rotulo: p?.label ?? rotulos.get(provedor) ?? provedor, modelo: id.slice(provedor.length + 1) || id, ativo: Boolean(p),
+      privado: p ? !p.anonymous && (!p.semPrivado || (fila === 'programadora' && p.id === 'nvidia' && nvidiaLiberada)) : null,
+    };
+  };
+  const item = (fila) => (id) => {
+    if (MODELOS_VIRTUAIS.has(id.toLowerCase())) return { id, provedor: id, rotulo: 'Automático (a fila das conversas)', modelo: id, ativo: true, privado: true };
+    const combo = combos[id.toLowerCase()];
+    if (!combo) return modelo(fila)(id);
+    // um combo do Gateway: vale o que os modelos dele permitem (um combo dentro de outro não existe no roteador)
+    const partes = combo.map(modelo(fila));
+    return { id, provedor: id, rotulo: 'Combo', modelo: id, ativo: partes.some((x) => x.ativo), privado: partes.some((x) => x.privado) };
+  };
+  return Object.keys(FILAS).map((fila) => ({
+    id: fila,
+    personalizada: Boolean(s.ordem[fila]),
+    limite: fila === 'conversa' ? MAX_TENTATIVAS : LIMITE_DA_LISTA,
+    itens: idsDaFila(fila).map(item(fila)),
+  }));
+}
 
 export function describeAi({ gateway = null, env = process.env } = {}) {
   const s = loadSettings();
@@ -357,5 +468,5 @@ export function describeAi({ gateway = null, env = process.env } = {}) {
   } catch {
     /* JSON inválido no .env: o Gateway já avisa no log */
   }
-  return { editable: isEditEnabled(env), providers, custom: [...envCustom, ...custom], templates: TEMPLATES };
+  return { editable: isEditEnabled(env), providers, custom: [...envCustom, ...custom], templates: TEMPLATES, filas: descreverOrdem(s) };
 }

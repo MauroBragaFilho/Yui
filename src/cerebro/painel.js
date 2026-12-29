@@ -198,7 +198,7 @@ export function createCerebroAdmin({ channel, timeoutMs = 20_000, base = null, d
     if (typeof original !== 'function') continue;
     wrapped[name] = async (...args) => {
       const out = await original(...args);
-      notifyBot(name === 'gatewayReset' ? 'descanso' : 'chaves');
+      notifyBot(name === 'gatewayReset' ? 'descanso' : name === 'aiOrdem' ? 'ordem' : 'chaves');
       return out;
     };
   }
@@ -218,4 +218,4 @@ export function createCerebroAdmin({ channel, timeoutMs = 20_000, base = null, d
 }
 
 /** Métodos do createAdmin que mudam a configuração de IA (o bot precisa saber). */
-export const AI_SETTINGS_METHODS = Object.freeze(['aiAddKey', 'aiRemoveKey', 'aiCloudflare', 'aiSetEnabled', 'aiAddCustom', 'aiAddCustomKey', 'aiCustomOptions', 'aiRemoveCustom', 'gatewayReset']);
+export const AI_SETTINGS_METHODS = Object.freeze(['aiAddKey', 'aiRemoveKey', 'aiCloudflare', 'aiSetEnabled', 'aiOrdem', 'aiAddCustom', 'aiAddCustomKey', 'aiCustomOptions', 'aiRemoveCustom', 'gatewayReset']);

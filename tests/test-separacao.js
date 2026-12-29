@@ -463,12 +463,13 @@ try {
     const { applyAiSettingsChange } = await import('../src/discord/canalCerebro.js');
     const seen = [];
     const env = { GROQ_API_KEY: 'a' };
-    const gateway = { getGateway: () => ({ reset: () => seen.push('reset') }), resetGateway: () => seen.push('rebuild') };
+    const gateway = { getGateway: () => ({ reset: () => seen.push('reset') }), resetGateway: () => seen.push('rebuild'), reordenarGateway: () => seen.push('reordena') };
     assert.equal(applyAiSettingsChange({ tipo: 'descanso' }, quietLogger, { apply: () => seen.push('apply'), gateway, env }), true);
     assert.equal(applyAiSettingsChange({ tipo: 'chaves' }, quietLogger, { apply: () => seen.push('apply'), gateway, env }), true);
+    assert.equal(applyAiSettingsChange({ tipo: 'ordem' }, quietLogger, { apply: () => seen.push('apply'), gateway, env }), true);
     assert.equal(applyAiSettingsChange({ tipo: 'reconexao' }, quietLogger, { apply: () => seen.push('apply'), gateway, env }), false, 'nada mudou: o Gateway não é refeito');
     assert.equal(applyAiSettingsChange({ tipo: 'reconexao' }, quietLogger, { apply: () => { env.GROQ_API_KEY = 'b'; }, gateway, env }), true);
-    assert.deepEqual(seen, ['reset', 'apply', 'rebuild', 'apply', 'rebuild']);
+    assert.deepEqual(seen, ['reset', 'apply', 'rebuild', 'apply', 'reordena', 'apply', 'rebuild'], 'mudar a ordem só reordena: não refaz o Gateway nem zera os descansos');
   });
 
   console.log('Travas de dono');

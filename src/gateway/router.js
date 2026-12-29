@@ -1,3 +1,5 @@
+import { ordenarIds } from './ordem.js';
+
 /**
  * Roteador do Yui Gateway (o "cérebro" estilo OmniRoute).
  *
@@ -13,6 +15,7 @@
  *  - Quem chama pode pedir `descansoPorModelo` (o modo agente, YUI_AGENTE_RESERVAS): passar do prazo descansa só AQUELE modelo, e os outros
  *    do mesmo provedor (o OmniRoute tem vários por trás) seguem valendo. Dois modelos lentos ao mesmo tempo = o provedor inteiro descansa.
  *  - Modelos virtuais: `auto`, `smart`, `fast`, combos seus e `provedor/modelo`.
+ *  - Ordem escolhida pelo dono (`ordem`, ou `reordenar` com o roteador no ar): só muda a sequência das tentativas, por modelo.
  *  - Conversas sensíveis (contexto pessoal) NUNCA vão a provedores anônimos.
  *  - Nada de prompt ou chave em log/erro: mensagens passam por `scrub`.
  *  - Checagem rápida de vida (só provedor com `checagemRapida: true`: os próprios fora desta máquina): um GET curto antes de tentar; sem
@@ -38,6 +41,9 @@ class UpstreamError extends Error {
     this.prazoEsgotado = prazoEsgotado; // foi o NOSSO relógio que cortou a tentativa (o provedor não respondeu de erro)
   }
 }
+
+/** Quantas tentativas (modelo e chave) um pedido faz, no máximo. */
+export const MAX_TENTATIVAS = 4;
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -95,8 +101,9 @@ export function createRouter({
   now = () => Date.now(),
   attemptTimeoutMs: attemptTimeoutPadrao = 25_000,
   deadlineMs: deadlinePadrao = 60_000,
-  maxAttempts = 4,
+  maxAttempts = MAX_TENTATIVAS,
   maxTokensCap = 8192,
+  ordem = [],
 } = {}) {
   const scrub = makeScrubber(providers.flatMap((p) => p.keys || []));
 
@@ -106,6 +113,15 @@ export function createRouter({
     p.models.forEach((m, order) => targets.push({ id: `${p.id}/${m.id}`, provider: p, model: m, order }));
   }
   const providerById = new Map(providers.map((p) => [p.id, p]));
+  const ordemNormal = targets.map((t) => t.id);
+
+  /** Troca a sequência das tentativas (lista vazia = a normal). Não mexe em descansos nem em contadores. */
+  function reordenar(nova) {
+    const lugar = new Map();
+    ordenarIds(ordemNormal, nova).forEach((id, i) => { if (!lugar.has(id)) lugar.set(id, i); });
+    targets.sort((a, b) => lugar.get(a.id) - lugar.get(b.id));
+  }
+  reordenar(ordem);
 
   // ── estado de saúde ──
   const health = new Map();          // alvo.id -> { failures, cooldownUntil, ok, fail, lastError, lastOkAt }
@@ -474,7 +490,9 @@ export function createRouter({
     return {
       totals: { ...totals },
       combos: Object.keys(combos),
-      providers: providers.map((p) => ({
+      // a fila de verdade, modelo a modelo (a ordem escolhida pode intercalar provedores)
+      fila: [...new Set(targets.map((t) => t.id))],
+      providers: [...new Set(targets.map((t) => t.provider))].map((p) => ({
         id: p.id,
         label: p.label,
         anonymous: Boolean(p.anonymous),
@@ -517,6 +535,7 @@ export function createRouter({
     models,
     status,
     reset,
+    reordenar,
     resolve,
     hasTargets: () => targets.length > 0,
     anyAvailable: () => targets.some(targetAvailable),

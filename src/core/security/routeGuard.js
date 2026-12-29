@@ -71,7 +71,7 @@ const ROUTES = [
   ['GET', /^\/v1\/desktop\/aparelhos$/, 'desktop.aparelhos_listar'],
   ['DELETE', /^\/v1\/desktop\/aparelhos\/[\w-]{1,64}$/, 'desktop.aparelhos_revogar'],
   ['POST', /^\/v1\/admin\/ai\/(keys|providers\/[\w-]+|custom(\/[\w-]+\/(keys|options))?)$/, 'admin.ai_configure'],
-  ['PUT', /^\/v1\/admin\/ai\/cloudflare$/, 'admin.ai_configure'],
+  ['PUT', /^\/v1\/admin\/ai\/(cloudflare|ordem)$/, 'admin.ai_configure'],
   ['DELETE', /^\/v1\/admin\/ai\/(keys\/[\w-]+\/\d+|custom\/[\w-]+)$/, 'admin.ai_configure'],
   ['POST', /^\/v1\/admin\/ai\/test\/[\w-]+$/, 'admin.ai_configure'],
   // Configuração e chaves pelo painel (cofre de src/core/painelConfig.js): a mesma política das chaves de IA (no PC pede confirmação; remoto, a matriz decide).

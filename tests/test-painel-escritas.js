@@ -106,6 +106,7 @@ const TABELA = {
   aiRemoveKey: ['DELETE', '/v1/admin/ai/keys/gemini/0', ['gemini', 0], 'idempotente'],
   aiCloudflare: ['PUT', '/v1/admin/ai/cloudflare', ['conta'], 'idempotente'],
   aiSetEnabled: ['POST', '/v1/admin/ai/providers/gemini', ['gemini', true], 'idempotente'],
+  aiOrdem: ['PUT', '/v1/admin/ai/ordem', [{ fila: 'conversa', ordem: null }], 'idempotente'],
   aiAddCustom: ['POST', '/v1/admin/ai/custom', [{ id: 'x' }], 'duplicata'],
   aiAddCustomKey: ['POST', '/v1/admin/ai/custom/x/keys', ['x', 'chave-falsa'], 'duplicata'],
   aiCustomOptions: ['POST', '/v1/admin/ai/custom/x/options', ['x', {}], 'idempotente'],

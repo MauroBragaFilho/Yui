@@ -106,6 +106,7 @@ Decisão do Braga (30/11/2026): tudo o que o painel web faz passa a ser feito pe
 | POST | `/admin/ai/keys` | `POST /v1/admin/ai/keys` |  |
 | DELETE | `/admin/ai/keys/:provedor/:indice` | `DELETE /v1/admin/ai/keys/:provedor/:indice` |  |
 | PUT | `/admin/ai/cloudflare` | `PUT /v1/admin/ai/cloudflare` |  |
+| PUT | `/admin/ai/ordem` | `PUT /v1/admin/ai/ordem` | a ordem das IAs, por fila |
 | POST | `/admin/ai/providers/:provedor` | `POST /v1/admin/ai/providers/:provedor` |  |
 | POST | `/admin/ai/custom` | `POST /v1/admin/ai/custom` |  |
 | POST | `/admin/ai/custom/:id/keys` | `POST /v1/admin/ai/custom/:id/keys` |  |

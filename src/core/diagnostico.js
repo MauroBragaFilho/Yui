@@ -110,8 +110,12 @@ function secaoIa(fontes) {
       ultimoOkHaSegundos: inteiroOuNull(t?.lastOkSecondsAgo),
     })),
   })).filter((p) => p.id);
-  // o primeiro provedor (na ordem de prioridade do roteador) que tem um modelo disponível: o que responderia agora
-  const atual = [...provedores].sort((a, b) => (a.prioridade ?? 999) - (b.prioridade ?? 999)).find((p) => p.alvos.some((t) => t.disponivel === true));
+  // o provedor do primeiro modelo disponível na fila do roteador (que segue a ordem escolhida pelo dono): o que responderia agora
+  const donoDoAlvo = new Map((Array.isArray(g?.status?.providers) ? g.status.providers : []).flatMap((p) => (Array.isArray(p?.targets) ? p.targets : []).filter((t) => t?.available === true).map((t) => [t.id, identificador(p.id)])));
+  const primeiro = (Array.isArray(g?.status?.fila) ? g.status.fila : []).find((id) => donoDoAlvo.has(id));
+  const atual = primeiro !== undefined
+    ? { id: donoDoAlvo.get(primeiro) }
+    : [...provedores].sort((a, b) => (a.prioridade ?? 999) - (b.prioridade ?? 999)).find((p) => p.alvos.some((t) => t.disponivel === true));
   return {
     backendAtivo: backends.find((b) => b.ativo)?.nome ?? null,
     backends,

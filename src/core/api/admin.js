@@ -27,7 +27,7 @@ import * as memoriaV2 from '../memory/v2/memoriaV2.js';
 import { memoriaV2Ligada } from '../memory/v2/politica.js';
 import { criarPedidoDeVerificacao } from '../ai/verificacaoRotaPrivada.js';
 import { portaDoCanal } from '../../integrations/youtube/index.js';
-import { addCustom, addCustomKey, setCustomOptions, addKey, AiSettingsError, describeAi, isEditEnabled, removeCustom, removeKey, setCloudflareAccount, setEnabled } from '../aiSettings.js';
+import { addCustom, addCustomKey, setCustomOptions, addKey, AiSettingsError, describeAi, isEditEnabled, removeCustom, removeKey, setCloudflareAccount, setEnabled, setOrdem } from '../aiSettings.js';
 
 /**
  * Administração da Yui pelo painel (somente o DONO).
@@ -302,7 +302,8 @@ async function explainAiFailure(e, id, deps) {
   return msg.slice(0, 200);
 }
 
-async function aiChange(ctx, event, meta, fn) {
+/** Troca nos ajustes de IA. `aplicar` diz como o Gateway fica sabendo: por padrão ele é refeito no próximo uso (os descansos e contadores zeram). */
+async function aiChange(ctx, event, meta, fn, aplicar = (g) => g.resetGateway()) {
   requireOwner(ctx);
   if (!isEditEnabled()) throw new AdminError(403, 'A edição de IA pelo painel está desligada (YUI_PANEL_AI_EDIT=false no .env).');
   let out;
@@ -312,8 +313,7 @@ async function aiChange(ctx, event, meta, fn) {
     if (e instanceof AiSettingsError) throw new AdminError(e.status, e.message);
     throw e;
   }
-  const { resetGateway } = await import('../../gateway/index.js');
-  resetGateway();
+  aplicar(await import('../../gateway/index.js'));
   audit(event, ctx, meta);
   return { ok: true, ...out };
 }
@@ -1538,6 +1538,14 @@ export function createAdmin({
     async aiSetEnabled(ctx, providerId, enabled) {
       if (typeof enabled !== 'boolean') throw new AdminError(400, 'Informe enabled: true ou false.');
       return aiChange(ctx, 'admin.ai.enabled', { provider: String(providerId), enabled }, () => setEnabled(String(providerId), enabled));
+    },
+    /** A ordem das IAs, por fila. Vale na hora e não zera a saúde dos provedores (só a sequência das tentativas muda). */
+    async aiOrdem(ctx, body = {}) {
+      const ordem = body.ordem ?? null;
+      return aiChange(ctx, 'admin.ai.ordem', { fila: String(body.fila ?? '').slice(0, 30), itens: Array.isArray(ordem) ? ordem.length : 0 }, () => {
+        if (body.ordem === undefined) throw new AdminError(400, 'Informe a ordem (ou null para voltar à normal).');
+        return setOrdem(body.fila, ordem);
+      }, (g) => g.reordenarGateway());
     },
     async aiAddCustom(ctx, body = {}) {
       return aiChange(ctx, 'admin.ai.custom.add', { id: String(body.id ?? '') }, () => addCustom(body));

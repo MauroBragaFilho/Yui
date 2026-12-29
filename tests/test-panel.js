@@ -651,6 +651,20 @@ console.log('Painel de administração');
     assert.equal((await adm('POST', '/ai/custom/omniroute/options', { models: 'a b' })).status, 400);
     assert.equal((await adm('POST', '/ai/custom/inexistente/options', { first: true })).status, 404);
 
+    // a ordem das IAs pela rota: vale na hora, aparece na leitura, fica na auditoria e volta ao normal
+    const fila = async () => (await adm('GET', '/ai')).json.filas.find((f) => f.id === 'conversa');
+    const normal = (await fila()).itens.map((i) => i.id);
+    const nova = [...normal].reverse();
+    assert.deepEqual((await adm('PUT', '/ai/ordem', { fila: 'conversa', ordem: nova })).json, { ok: true, fila: 'conversa', personalizada: true });
+    assert.deepEqual((await fila()).itens.map((i) => i.id), nova);
+    assert.deepEqual((await adm('GET', '/gateway')).json.fila, nova, 'o roteador no ar já segue a ordem nova');
+    assert.equal((await adm('PUT', '/ai/ordem', { fila: 'conversa', ordem: ['groq/nao-existe'] })).status, 409);
+    assert.equal((await adm('PUT', '/ai/ordem', { fila: 'conversa' })).status, 400, 'sem a ordem não volta ao normal sem querer');
+    assert.equal((await adm('PUT', '/ai/ordem', { fila: 'x', ordem: null })).status, 404);
+    assert.ok((await adm('GET', '/audit?limit=50')).json.events.some((e) => e.event === 'admin.ai.ordem'));
+    assert.equal((await adm('PUT', '/ai/ordem', { fila: 'conversa', ordem: null })).json.personalizada, false);
+    assert.deepEqual((await fila()).itens.map((i) => i.id), normal);
+
     // conversas pessoais: provedor "sem conversas pessoais" (anonymous) nunca as recebe
     assert.equal((await adm('POST', '/ai/custom/omniroute/options', { anonymous: true })).json.anonymous, true);
     assert.equal(loadProviders(process.env).providers.find((x) => x.id === 'omniroute').anonymous, true);
@@ -677,6 +691,7 @@ console.log('Painel de administração');
     try {
       assert.equal((await adm('GET', '/ai')).json.editable, false);
       assert.equal((await adm('POST', '/ai/keys', { provider: 'groq', key: 'gsk_nao_deve_entrar_123456' })).status, 403);
+      assert.equal((await adm('PUT', '/ai/ordem', { fila: 'conversa', ordem: null })).status, 403);
       assert.equal((await adm('POST', '/ai/custom', { id: 'x', baseUrl: 'http://127.0.0.1:1/v1', models: ['m'] })).status, 403);
       assert.equal((await adm('POST', '/ai/providers/groq', { enabled: false })).status, 403);
     } finally {

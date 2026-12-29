@@ -1,6 +1,7 @@
 import { logger } from '../utils/logger.js';
 import { loadProviders, loadCombos } from './providers.js';
 import { createRouter } from './router.js';
+import { lerOrdem } from './ordem.js';
 import { createGatewayServer, parseGatewayKeys } from './server.js';
 import { registrarRecarga } from '../core/recargaAoVivo.js';
 
@@ -21,8 +22,10 @@ function build() {
   const { providers, warnings } = loadProviders(singletonEnv);
   const { combos, errors } = loadCombos(singletonEnv);
   for (const w of [...warnings, ...errors]) logger.warn(`[Gateway] ${w}`);
-  const router = createRouter({ providers, combos });
+  const ordem = lerOrdem(singletonEnv.YUI_GATEWAY_ORDEM);
+  const router = createRouter({ providers, combos, ordem });
   logger.info(`[Gateway] ${providers.length} provedor(es) ativo(s): ${providers.map((p) => p.id).join(', ') || 'nenhum'}`);
+  if (ordem.length) logger.info(`[Gateway] Ordem escolhida pelo dono: ${router.status().fila.join(', ') || 'nenhum'}`);
   return router;
 }
 
@@ -47,6 +50,11 @@ export function getGateway(env = process.env) {
 /** Descarta o roteador (testes e recarga de configuração): o próximo uso lê o ambiente de novo. */
 export function resetGateway() {
   singleton = null;
+}
+
+/** Aplica a ordem do ambiente ao roteador que já está no ar, sem perder descansos nem contadores (sem roteador, o próximo uso já nasce com ela). */
+export function reordenarGateway(env = process.env) {
+  singleton?.reordenar(lerOrdem(env.YUI_GATEWAY_ORDEM));
 }
 
 /** As chaves do painel que mudam os provedores do Gateway. Ao mudar (recarga sem reinício), o roteador é refeito no próximo uso com o valor novo. */
