@@ -208,7 +208,7 @@ await test('cérebro e bot: a porta só liga com a chave, por import dinâmico; 
   const cerebro = ler('src/cerebro.js');
   const i = cerebro.indexOf('// WhatsApp (YUI_WHATSAPP');
   const bloco = cerebro.slice(i, cerebro.indexOf('// Yui Desktop (YUI_DESKTOP', i));
-  assert.match(bloco, /\['leitura', 'ativo'\]\.includes[\s\S]*await import\('\.\/core\/whatsapp\/servico\.js'\)/);
+  assert.match(bloco, /if \(zapLigado\(process\.env\)\) \{[\s\S]*await import\('\.\/core\/whatsapp\/servico\.js'\)/);
   assert.match(bloco, /channel\.handle\('whatsapp\.comando'[\s\S]*ehDono: isOwnerId\(userId\) \|\| userId === String\(ownerId\)[\s\S]*roles: \['bot'\], timeoutMs: 40_000/);
   assert.doesNotMatch(bloco, /ehDono: p/);
   assert.match(bloco, /descartarSugestaoPendente\(\)[\s\S]*descartarContinuidade\(userId, 'desktop'\); descartarAprendizado\(userId, 'desktop'\)[\s\S]*escritaLigada\(process\.env\)/);

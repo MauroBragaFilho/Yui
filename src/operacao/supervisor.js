@@ -19,6 +19,8 @@
 //    aceito, motivo }. Aceito, ele espera `reinicioAtrasoMs` (a resposta HTTP sai antes), PARA o bot e depois o cérebro (cada um pelo pedido
 //    limpo; só se não saírem no prazo, pelo handle) e SOBE de novo na ordem de sempre (o cérebro, depois o bot quando ele ficar pronto).
 //    Não é queda: não conta como queda seguida nem usa a espera crescente. Nada reinicia sem este pedido e nada é encontrado por PID.
+//  - Com o WhatsApp ligado (YUI_WHATSAPP) há um TERCEIRO processo, o "zap": acessório (fora da conta de máquina lenta), mudo (nenhuma
+//    saída vai para log), com o ambiente reduzido a uma lista fechada e prazo de parada próprio.
 // Modo "unico" (sem a chave): sobe só `node src/index.js`, sem IPC, e religa 15 s depois de qualquer saída: exatamente o laço
 // da tarefa YuiBot de hoje (`while ($true) { node src/index.js; Start-Sleep 15 }`).
 //
@@ -85,15 +87,39 @@ export function calcularEspera(quedas, tempos = TEMPOS_PADRAO) {
   return Math.min(tempos.esperaMaxMs, tempos.esperaMinMs * 2 ** Math.min(n - 1, 30));
 }
 
+/** O programa do WhatsApp sobe? Só com a chave ligada; na edição pessoal nunca (ela é empacotada sem o código). */
+export function zapLigado(env = process.env) {
+  const nivel = String(env?.YUI_WHATSAPP ?? '').trim().toLowerCase();
+  return (nivel === 'leitura' || nivel === 'ativo') && String(env?.YUI_EDICAO ?? '').trim().toLowerCase() !== 'pessoal';
+}
+
+const DO_SISTEMA = new Set(['PATH', 'PATHEXT', 'SystemRoot', 'windir', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA',
+  'LOCALAPPDATA', 'ProgramData', 'SystemDrive', 'USERNAME', 'USERDOMAIN', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'LANG', 'TZ'].map((k) => k.toLowerCase()));
+const DA_YUI = new Set(['NODE_ENV', 'YUI_WHATSAPP', 'YUI_EDICAO', 'YUI_CHANNEL_SECRET_FILE', 'YUI_DB_OWNER_HEARTBEAT_MS', 'YUI_DB_OWNER_STALE_MS']);
+
+/** O ambiente do programa que recebe texto de fora: lista FECHADA, sem token do Discord, chave de IA nem o resto do .env. */
+export function ambienteDoZap(env = process.env) {
+  const teste = String(env?.NODE_ENV ?? '').trim().toLowerCase() === 'test'; // o bloqueio de rede dos testes precisa chegar nele
+  return Object.fromEntries(Object.entries(env ?? {}).filter(([k]) => DA_YUI.has(k) || DO_SISTEMA.has(k.toLowerCase())
+    || (teste && (k === 'NODE_OPTIONS' || k.startsWith('YUI_TESTE_')))));
+}
+
 /** Os processos de cada modo, na ordem de subida (a parada é na ordem inversa). */
 export function especificacoes(modo, { env = process.env, bancos = {} } = {}) {
   if (modo === 'unico') return [{ papel: 'yui', script: 'src/index.js', ipc: false, env: { ...env }, bancos: [] }];
   const base = { ...env };
   delete base.YUI_DB_OWNER_ROLE; // cada entrada define o próprio papel
-  return [
+  const specs = [
     { papel: 'cerebro', script: 'src/cerebro.js', ipc: true, env: { ...base }, bancos: bancos.cerebro ?? [] },
     { papel: 'bot', script: 'src/index.js', ipc: true, env: { ...base, YUI_CEREBRO_EXTERNO: 'true' }, bancos: bancos.bot ?? [], depende: 'cerebro' },
   ];
+  if (zapLigado(base)) {
+    specs.push({
+      papel: 'zap', script: 'src/core/whatsapp/zap/index.js', args: ['--max-old-space-size=256'], ipc: true, env: ambienteDoZap(base), bancos: [],
+      depende: 'cerebro', acessorio: true, mudo: true, paradaMs: 8_000,
+    });
+  }
+  return specs;
 }
 
 const noop = () => {};
@@ -439,8 +465,9 @@ export function createSupervisor({
     salvar();
     if (slot.spec.ipc && proc.connected !== false) {
       try { proc.send({ tipo: 'desligar', motivo }); } catch { /* canal já caiu */ }
-      if (await esperarSaida(slot, t.paradaMs)) return true;
-      log('aviso', `${slot.spec.papel}: não saiu em ${Math.round(t.paradaMs / 1000)} s depois do pedido limpo; encerrando pelo handle (o processo que este supervisor abriu).`);
+      const prazo = slot.spec.paradaMs ?? t.paradaMs;
+      if (await esperarSaida(slot, prazo)) return true;
+      log('aviso', `${slot.spec.papel}: não saiu em ${Math.round(prazo / 1000)} s depois do pedido limpo; encerrando pelo handle (o processo que este supervisor abriu).`);
     }
     try { proc.kill(); } catch { /* já saiu */ }
     if (await esperarSaida(slot, 5_000)) return true;
@@ -537,7 +564,8 @@ export function createSupervisor({
     try {
       const respostas = (await Promise.all([...slots.values()].map((s) => perguntarSlot(s).catch((err) => { log('aviso', `${s.spec.papel}: falha na verificação (${err?.message})`); return null; })))).filter(Boolean);
       // Máquina lenta: o relógio do supervisor atrasou (graça) ou todos os processos prontos ficaram mudos nesta rodada.
-      const prontos = respostas.filter((x) => x.slot.estado === 'pronto');
+      // o acessório fica fora da conta: um zap respondendo não pode fazer a máquina lenta religar o cérebro e o bot
+      const prontos = respostas.filter((x) => x.slot.estado === 'pronto' && !x.slot.spec.acessorio);
       const todosMudos = prontos.length >= 2 && prontos.every((x) => (!x.r || x.r.ok !== true) && !pedidoDeReligar(x.r)); // quem respondeu (mesmo pedindo para religar) não está mudo
       lentasSeguidas = todosMudos ? lentasSeguidas + 1 : 0;
       const lenta = graca > 0 || (todosMudos && lentasSeguidas <= t.rodadasLentasMax);

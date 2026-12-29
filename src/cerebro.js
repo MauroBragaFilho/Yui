@@ -14,6 +14,7 @@
 // Este arquivo e src/cerebro/ NÃO podem alcançar o Discord, nem por import dinâmico (tests/test-core-import-graph.js).
 import './utils/netDefaultsBoot.js'; // prazo padrão de rede (fetch e axios): precisa vir antes de tudo
 import './core/painelConfigBoot.js'; // valores salvos no painel (secrets/painel-config.json) por cima do .env, antes de a configuração ser lida
+import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config/index.js';
 import { logger } from './utils/logger.js';
@@ -32,6 +33,8 @@ import { startApi } from './core/api/server.js';
 import { ownerUserId } from './core/api/auth.js';
 import { startGatewayServer } from './gateway/index.js';
 import { startChannelServer } from './core/channel/server.js';
+import { CHANNEL_ROLES, PAPEL_DO_ZAP } from './core/channel/protocol.js';
+import { zapLigado } from './operacao/supervisor.js';
 import { criarAgrupador, iniciarResumoAgrupado } from './core/avisos/agrupar.js';
 import { observarAviso } from './core/avisos/observar.js';
 import { perguntasDosConflitos } from './core/memory/v2/memoriaV2.js';
@@ -258,6 +261,8 @@ async function bootstrap() {
 
   // 3. Canal local com o bot (127.0.0.1, segredo em arquivo restrito).
   channel = await startChannelServer({
+    // o papel do programa do WhatsApp só existe no canal com a chave ligada
+    ...(zapLigado(process.env) ? { roles: [...CHANNEL_ROLES, PAPEL_DO_ZAP] } : {}),
     onViolation: (type) => { try { audit('channel.violation', null, { type }); } catch { /* */ } },
     onConnect: ({ role }) => {
       if (role !== 'bot') return;
@@ -405,9 +410,10 @@ async function bootstrap() {
   } catch (err) { live = null; logger.error(`[Cérebro] a live não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ela.`); }
   // WhatsApp (YUI_WHATSAPP, padrão off): com off nada de src/core/whatsapp/ é carregado. O serviço mora aqui; o bot pede pelo canal e o app fala com ele pela porta.
   try {
-    if (['leitura', 'ativo'].includes(String(process.env.YUI_WHATSAPP ?? '').trim().toLowerCase())) {
+    if (zapLigado(process.env)) {
       const { iniciarWhatsApp } = await import('./core/whatsapp/servico.js');
       const { definirPortaDoWhatsApp } = await import('./core/whatsapp/porta.js');
+      const { peloZap } = await import('./core/whatsapp/adaptadorDoZap.js');
       // quando o WhatsApp responde, as outras perguntas que esperavam um "sim" caem
       const descartarOutras = async (userId) => {
         descartarSugestaoPendente();
@@ -415,7 +421,7 @@ async function bootstrap() {
         const { assistenteDoProcesso, escritaLigada } = await import('./integrations/google/assistenteEscrita.js');
         if (escritaLigada(process.env)) (await assistenteDoProcesso()).descartar(userId);
       };
-      const zap = iniciarWhatsApp({ env: process.env, logger, descartarOutras });
+      const zap = iniciarWhatsApp({ env: process.env, logger, descartarOutras, adaptador: peloZap({ canal: channel }) });
       if (zap) {
         definirPortaDoWhatsApp(zap);
         // quem é o dono é decidido aqui, nunca pelo bot; origem e vista só com valores conhecidos
@@ -428,6 +434,11 @@ async function bootstrap() {
       }
     }
   } catch (err) { logger.error(`[Cérebro] o WhatsApp não subiu (${err?.code ?? err?.name ?? 'erro'}); o resto segue sem ele.`); }
+  // Chave desligada não pode deixar mensagem guardada para sempre: só com a pasta no disco; sem ela, nada de src/core/whatsapp/ é carregado.
+  try {
+    const pasta = path.join(import.meta.dirname, '..', 'secrets', 'whatsapp');
+    if (!zapLigado(process.env) && fs.existsSync(pasta)) (await import('./core/whatsapp/limpeza.js')).iniciarLimpezaDaGuarda({ pasta });
+  } catch (err) { logger.warn(`[Cérebro] a limpeza do WhatsApp não rodou (${err?.code ?? err?.name ?? 'erro'}).`); }
   // Yui Desktop (YUI_DESKTOP, padrão off): o "ask" do /v1/desktop/autorizar avisa o dono por DM; a resposta seguinte dele chega do bot por desktop.resposta.
   try {
     const { desktopLigado } = await import('./core/orquestracao/desktopAutorizar.js');

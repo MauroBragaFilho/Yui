@@ -16,6 +16,7 @@
 // Cada tipo de evento tem o SEU intervalo de repetição (`COOLDOWN_EVENTOS_MIN`): a condição pode durar horas, e o aviso não repete a cada conferência (5 min) nem a cada
 // 30 min (o intervalo geral do alertOwner). O intervalo vale no próprio verificador e vai também ao alertOwner (`cooldownMinutes`); recomeça se o cérebro reinicia.
 // O aviso do supervisor não tem intervalo próprio: ele já é um fato novo a cada religada (a diferença das contagens), e o alertOwner o limita em 1 a cada 30 min.
+// A exceção é a queda só do programa do WhatsApp: em laço, avisaria a cada 30 min e esconderia a queda do bot; sozinho, avisa no máximo a cada 6 h.
 // Chave: YUI_ALERTAS_EVENTOS_MS (padrão 5 min) = de quanto em quanto tempo olha. Tudo injetável para teste.
 // Recarga sem reinício (etapa 2): os limites (disco, RAM, minutos e o alvo da internet) são lidos a cada passada; ligar, desligar e o intervalo
 // religam só este laço (`eventosComRecarga`, avisado pelo core/recargaAoVivo.js quando o painel muda a chave).
@@ -37,6 +38,7 @@ const MIN = 60_000;
 export const SONDAS_SEGUIDAS = 3;
 /** O intervalo mínimo (em minutos) entre dois avisos do MESMO tipo de evento. A volta da internet é um fato novo (um aviso curto, não repete a "fora"). */
 export const COOLDOWN_EVENTOS_MIN = Object.freeze({ 'evento:disco': 720, 'evento:ram': 180, 'evento:internet': 120, 'evento:internet-voltou': 5 });
+const SO_ZAP_MS = 6 * 60 * MIN;
 /** Quanto tempo o arquivo do supervisor pode ficar sem renovar (ele renova a cada 30 s) para ainda valer como "supervisor vivo". */
 const SUPERVISOR_VIVO_MS = 3 * MIN;
 /** A saída de um processo até este tempo depois do pedido de reinício controlado foi causada por ele (a parada limpa dos dois leva segundos). */
@@ -108,7 +110,7 @@ export function lerEstadoDoSupervisor(arquivo = path.join(RAIZ, 'logs', 'supervi
   }
 }
 
-const NOME_DO_PROCESSO = { cerebro: 'o cérebro', bot: 'o bot' };
+const NOME_DO_PROCESSO = { cerebro: 'o cérebro', bot: 'o bot', zap: 'o programa do WhatsApp' };
 const fmt = (n, casas = 1) => Number(n).toFixed(casas).replace('.', ',');
 
 /** O arquivo descreve um supervisor VIVO e ESTE cérebro? (renovado há pouco, em "rodando" e, se traz o pid do cérebro, é o deste processo; sem o campo, vale) */
@@ -246,6 +248,10 @@ export function criarVerificador({
     const partes = Object.entries(delta).map(([papel, d]) => `${NOME_DO_PROCESSO[papel] ?? 'um processo'}${d > 1 ? ` (${d} vezes)` : ''}`);
     if (!partes.length) return;
     contadores.religadasVistas += Object.values(delta).reduce((s, d) => s + d, 0);
+    if (Object.keys(delta).every((papel) => papel === 'zap')) {
+      if (t - (estado.zapAvisadoEm ?? -Infinity) < SO_ZAP_MS) { contadores.alertasSuprimidos += 1; return; }
+      estado.zapAvisadoEm = t;
+    }
     pedir(saida, 'evento:supervisor', 'O supervisor religou a Yui', `O supervisor religou ${partes.join(' e ')} depois de uma queda.`);
   }
 
