@@ -539,6 +539,16 @@ await test('o áudio longo é cortado para caber na DM, e avisa', async () => {
   assert.ok(doGrupo.texto.length <= MAX_NA_DM, String(doGrupo.texto.length));
   assert.equal(doGrupo.texto.match(/: \d palavra/g).length, 5, 'nome comprido não derruba o mais novo');
 });
+await test('áudio de uma pessoa dentro do grupo: só os dela; sem nenhum, diz de quem', async () => {
+  const doBruno = Array.from({ length: 5 }, (_, i) => recebida(GRUPO, `do Bruno ${i}`, i * 60_000, { autor: BRUNO }));
+  const ler = leitor([recebida(GRUPO, 'o antigo da Ana', 3 * H, { autor: ANA }), recebida(GRUPO, 'o da Ana', H, { autor: ANA }), ...doBruno]);
+  const um = (await ler('transcreve o áudio da Ana no grupo Vendas')).texto;
+  assert.match(um, /Ana Exemplo: o da Ana$/);
+  assert.ok(!/Bruno|antigo/.test(um));
+  assert.match((await ler('transcreve os áudios que a Ana mandou no grupo Vendas no zap')).texto, /o antigo da Ana\n.*o da Ana$/);
+  assert.match((await ler('transcreve os áudios do grupo Vendas')).texto, /Bruno Teste: do Bruno 0$/);
+  assert.match((await ler('o que a Carla disse no áudio do grupo Vendas?')).texto, /Não há áudio de "Carla" no grupo Vendas/);
+});
 await test('no resumo a fala transcrita vai marcada, com espaço maior que o da mensagem escrita', async () => {
   let vistas = null;
   const muitas = [recebida(ANA, 'fala '.repeat(300), H), ...Array.from({ length: 8 }, (_, i) => recebida(ANA, `linha ${i}`, H + i, { midia: null })), recebida(ANA, null, H * 2)];
@@ -553,20 +563,30 @@ await test('no resumo a fala transcrita vai marcada, com espaço maior que o da 
 
 section('O pedido, a chave e a senha ditada');
 await test('as frases de áudio, com a pessoa, o grupo e o período', () => {
+  // [fala, alvo, grupo, audio, periodo, forte, de]
   const casos = [
     ['transcreve o áudio da Ana', 'Ana', false, 'um', null, false], ['transcreve os áudios da Ana no zap', 'Ana', false, 'varios', null, true],
     ['Yui, o que a Ana falou no áudio?', 'Ana', false, 'um', null, false], ['o que diz o último áudio do Bruno?', 'Bruno', false, 'um', null, false],
     ['me lê a mensagem de voz da minha mãe', 'mãe', false, 'um', null, false], ['transcreve o áudio que a Ana mandou', 'Ana', false, 'um', null, false],
     ['ouve os áudios do grupo Vendas de hoje', 'Vendas', true, 'varios', 'hoje', false], ['transcreve os áudios do zap', null, false, 'varios', null, true],
     ['resume os áudios da Ana no whatsapp', 'Ana', false, 'resumo', null, true], ['transcreve o áudio do zap da Ana', 'Ana', false, 'um', null, true],
-    ['transcreve os áudios que chegaram hoje no zap', null, false, 'varios', 'hoje', true], ['transcreve o áudio que a Ana mandou no grupo Futebol', 'Futebol', true, 'varios', null, false],
-    ['ouve o áudio da Ana no grupo da Família no zap', 'Família', true, 'varios', null, true],
+    ['transcreve os áudios que chegaram hoje no zap', null, false, 'varios', 'hoje', true], ['transcreve o áudio que a Ana mandou no grupo Futebol', 'Futebol', true, 'um', null, false, 'Ana'],
+    ['ouve o áudio da Ana no grupo da Família no zap', 'Família', true, 'um', null, true, 'Ana'], ['o que a Ana disse nos áudios do grupo da Família hoje?', 'Família', true, 'varios', 'hoje', false, 'Ana'],
+    ['transcreve o áudio que ele mandou no grupo Futebol', 'Futebol', true, 'um', null, false], ['transcreve os áudios que mandaram no grupo Futebol', 'Futebol', true, 'varios', null, false],
+    ['o que tem no áudio do grupo da família no zap', 'família', true, 'um', null, true], ['o que falaram nos áudios do grupo Família no zap?', 'Família', true, 'varios', null, true],
+    ['transcreve o áudio da Ana que chegou no zap', 'Ana', false, 'um', null, true], ['o que diz o áudio que a Ana me mandou ontem?', 'Ana', false, 'um', 'ontem', false],
+    ['ouve os meus áudios do zap', null, false, 'varios', null, true], ['transcreve todos os áudios do zap', null, false, 'varios', null, true],
+    ['transcreve os áudios de hoje do zap', null, false, 'varios', 'hoje', true], ['transcreve aí o áudio da Ana no zap', 'Ana', false, 'um', null, true],
+    ['transcreve o áudio de hoje da Ana no zap', 'Ana', false, 'um', 'hoje', true], ['o que falaram nos áudios do zap hoje?', null, false, 'varios', 'hoje', true],
+    ['passa o áudio da Ana pra texto', 'Ana', false, 'um', null, false], ['passa pra texto os áudios do zap', null, false, 'varios', null, true],
+    ['me lê o áudio da Ana em texto', 'Ana', false, 'um', null, false], ['o que diz o áudio da Ana no grupo Futebol?', 'Futebol', true, 'um', null, false, 'Ana'],
   ];
-  for (const [fala, alvo, grupo, audioDoPedido, periodo, forte] of casos) {
-    assert.deepEqual(reconhecerPedidoDeWhatsApp(fala, { audio: true }), { tipo: 'ler', forte, alvo, grupo, periodo, audio: audioDoPedido }, fala);
+  for (const [fala, alvo, grupo, audioDoPedido, periodo, forte, de] of casos) {
+    assert.deepEqual(reconhecerPedidoDeWhatsApp(fala, { audio: true }), { tipo: 'ler', forte, alvo, grupo, periodo, audio: audioDoPedido, ...(de ? { de } : {}) }, fala);
     assert.equal(reconhecerPedidoDeWhatsApp(fala, { audio: false }), null, `desligada: ${fala}`);
   }
-  for (const fala of ['transcreve o áudio', 'transcreve esse áudio', 'ouve essa música', 'manda um áudio pra Ana', 'escuta o áudio que eu mandei', 'transcreve o áudio de ontem', 'transcreve o áudio que chegou', 'transcreve o áudio que mandei no zap']) assert.equal(reconhecerPedidoDeWhatsApp(fala, { audio: true })?.audio, undefined, fala);
+  for (const fala of ['transcreve o áudio', 'transcreve esse áudio', 'ouve essa música', 'manda um áudio pra Ana', 'escuta o áudio que eu mandei', 'transcreve o áudio de ontem', 'transcreve o áudio que chegou', 'transcreve o áudio que mandei no zap', 'transcreve o áudio que te mandei no zap',
+    'transcreve o áudio do vídeo que a Ana mandou no zap', 'transcreve o áudio que eu mandei no grupo Futebol', 'passa o áudio da Ana', 'passa o áudio da Ana pro Bruno']) assert.equal(reconhecerPedidoDeWhatsApp(fala, { audio: true })?.audio, undefined, fala);
 });
 await test('só "local", com o WhatsApp ligado, liga os áudios; sem dizer nada, vale a chave', () => {
   for (const [w, a, quer] of [['leitura', 'local', true], ['ativo', ' Local ', true], ['off', 'local', false], ['', 'local', false], ['leitura', 'off', false], ['leitura', 'ativo', false], ['leitura', undefined, false]]) {

@@ -400,22 +400,30 @@ const NAO_E_O_DO_DONO = /^(?:empresa|loja|golpe)(?: d[aeo] .+)?$/; // "o zap da 
 const SO_O_ZAP = /^ *(?:(?:oi )?yui[ ,:!]+)?(?:e (?:o |no )?)?(?:zap ?zap|zap|wpp) ?\?[ .!?]*$/;
 
 // "transcreve o áudio da Ana": o que foi dito, palavra por palavra
-const VOZ = '(?:ultim[oa]s? )?(?:audios?|mensage(?:m|ns) de voz)';
-const TRANSCREVE = `(?:me )?(?:transcreve|transcreva|transcrever|ouve|ouca|ouvir|escuta|escute|escutar|${VER})(?: me)?(?: pra mim)?(?: (?:o|a|os|as|esse|essa|esses|essas|meus|minhas))? ${VOZ}`;
-const GRAVOU = '(?: (?:me )?(?:mandou|enviou|gravou|deixou))?';
+const VOZ = '(?:ultim[oa]s? )?(?:audios?|mensage(?:m|ns) de voz)(?: (?:de hoje|de ontem|nov[oa]s?))?';
+const EM_TEXTO = '(?:pra|para|em|por) texto';
+const PASSA = '(?:passa|passe|passar|converte|converta|converter|transforma|transforme|transformar|coloca|coloque|bota)'; // só com "em texto": "passa o áudio pro Bruno" é outra coisa
+const TRANSCREVE = `(?:me )?(?:transcreve|transcreva|transcrever|ouve|ouca|ouvir|escuta|escute|escutar|${PASSA}(?: ${EM_TEXTO})?|${VER})(?: me)?(?: ai)?(?: pra mim)?(?: tod[oa]s?)?(?: (?:o|a|os|as|esse|essa|esses|essas))?(?: (?:meu|minha|meus|minhas))? ${VOZ}`;
+const GRAVOU = '(?:(?: que)?(?: (?:ela|ele))?(?: ja)?(?: me)? (?:mandou|enviou|gravou|deixou|chegou|chegaram))?';
+const NO_GRUPO = '(?:do|no) grupo(?: (?:da|do|de))?';
+const FALARAM = '(?:diz|dizem|tem|fala|falam|disseram|falaram|mandaram|contaram)';
 const DE_ALGUEM = `(?: (?:do|no) (?:meu )?${WA})? (?:da|do|de|que a|que o|que) ${MEU}`;
-const NAO_E_QUEM_GRAVOU = /^(?:chegou|chegaram|recebi|mandei|enviei|gravei|mandaram|enviaram)(?![a-z])|^(?:eu|me) /; // "o áudio que chegou"
+// "o áudio que chegou", "que eu mandei", "do vídeo que a Ana mandou"
+const NAO_E_QUEM_GRAVOU = /^(?:chegou|chegaram|recebi|mandei|enviei|gravei|mandaram|enviaram|videos?|musicas?|filme|live|discord|youtube|podcast)(?![a-z])|^(?:eu|me|te) |(?<![a-z])que(?![a-z])/;
 
 const LER = [
-  // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo, pergunta (só com "?"), livre (nome sem veto), resto, veto, audio, varios }]
+  // [expressão, { grupo, nome (índice da captura), de (índice de quem falou no grupo), fraca (pode valer sem citar), periodo, pergunta (só com "?"), livre (nome sem veto), resto, veto, audio }]
   { re: inteira(`${TRANSCREVE} (?:do|no) (?:meu )?${WA}${QUANDO}`), audio: true },
-  { re: inteira(`${TRANSCREVE} que (?:chegou|chegaram|(?:eu )?recebi|me mandaram)${QUANDO}${NO_WA}${QUANDO}`), audio: true },
-  // de uma pessoa dentro de um grupo: os do grupo, com o nome de quem falou
-  { re: inteira(`${TRANSCREVE}${DE_ALGUEM}${NOME}${GRAVOU} no grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 2, wa: 3, grupo: true, fraca: true, audio: true, varios: true },
-  { re: inteira(`${TRANSCREVE} (?:do|no) grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true, audio: true },
+  { re: inteira(`${TRANSCREVE} que (?:chegou|chegaram|(?:eu )?recebi|(?:me )?mandaram)${QUANDO}${NO_WA}${QUANDO}`), audio: true },
+  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) ${FALARAM} n?[oa]s? ${VOZ} (?:do|no) (?:meu )?${WA}${QUANDO}`), audio: true },
+  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) ${FALARAM} n?[oa]s? ${VOZ} ${NO_GRUPO} ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true, audio: true },
+  // de uma pessoa dentro de um grupo
+  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) (?:e que )?(?:(?:a|o) )?${MEU}${NOME} (?:me )?(?:${DIZER}|diz|fala) n[oa]s? ${VOZ} ${NO_GRUPO} ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), de: 1, nome: 2, wa: 3, grupo: true, fraca: true, audio: true },
+  { re: inteira(`(?:${TRANSCREVE}|(?:(?:me )?${VER} )?(?:o que|que) ${FALARAM} n?[oa]s? ${VOZ})${DE_ALGUEM}${NOME}${GRAVOU}${QUANDO} ${NO_GRUPO} ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), de: 1, nome: 2, wa: 3, grupo: true, fraca: true, audio: true },
+  { re: inteira(`${TRANSCREVE}(?: que (?:chegou|chegaram|(?:eu )?recebi|(?:me )?mandaram))?${QUANDO} ${NO_GRUPO} ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true, audio: true },
   { re: inteira(`${TRANSCREVE}${DE_ALGUEM}${NOME}${GRAVOU}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true, veto: NAO_E_QUEM_GRAVOU },
-  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) (?:e que )?(?:(?:a|o) )?${MEU}${NOME} (?:me )?${DIZER} n[oa]s? ${VOZ}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true },
-  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) (?:diz|tem|fala) n?[oa]s? ${VOZ} (?:da|do|de) ${MEU}${NOME}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true },
+  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) (?:e que )?(?:(?:a|o) )?${MEU}${NOME} (?:me )?(?:${DIZER}|diz|fala) n[oa]s? ${VOZ}${GRAVOU}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true, veto: NAO_E_QUEM_GRAVOU },
+  { re: inteira(`(?:(?:me )?${VER} )?(?:o que|que) (?:diz|tem|fala) n?[oa]s? ${VOZ}${DE_ALGUEM}${NOME}${GRAVOU}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true, audio: true, veto: NAO_E_QUEM_GRAVOU },
   // o que o resumo anterior deixou de fora
   { re: inteira(`(?:(?:me )?${VER} )?(?:(?:o )?resto|(?:as )?outras (?:conversas|mensagens)|mais) (?:do|no) (?:meu )?${WA}(?: (?:agora|ai|de novo|pra mim|para mim))*`), resto: true },
   { re: inteira(`(?:continua(?: com)?(?: o)?(?: resumo do)?(?: meu)? ${WA}|(?:ainda )?tem mais(?: (?:coisa|algo|alguma|alguma coisa|mensagem|mensagens))? no (?:meu )?${WA}|o que mais (?:tem|chegou) no (?:meu )?${WA})(?: (?:ai|pra mim|para mim))*`), resto: true },
@@ -467,11 +475,15 @@ function lerOutros(o, n, comAudio) {
   if (!agendado && DESCONECTAR.test(s)) return { tipo: 'desconectar', forte: true };
   if (APAGAR.test(s)) return { tipo: 'apagar', forte: true };
   if (SO_O_ZAP.test(n)) return { tipo: 'ler', forte: true, alvo: null, grupo: false, periodo: null };
+  // "passa o áudio da Ana pra texto"; sem o "texto", passar é outra coisa
+  const semTexto = s.replace(new RegExp(` ${EM_TEXTO}$`), '');
+  const passa = new RegExp(`^(?:me )?${PASSA} (?!${EM_TEXTO}(?![a-z]))`).test(s) && semTexto === s;
   for (const r of LER) {
-    if (r.audio && !comAudio) continue;
-    const m = r.re.exec(s);
+    if (r.audio && (!comAudio || passa)) continue;
+    const m = r.re.exec(r.audio ? semTexto : s);
     if (!m || (r.pergunta && !/\?[ .!]*$/.test(n))) continue;
     let alvo = null;
+    let de = null;
     let semONome = n; // "Casa Nova" e "Grupo de Hoje" não são período
     if (r.nome) {
       const [a, b] = m.indices[r.nome];
@@ -482,13 +494,21 @@ function lerOutros(o, n, comAudio) {
       if (r.veto?.test(quem)) continue;
       if (r.fraca && (OUTRO_DESTINO.test(quem) || (!r.grupo && VARIOS_DE_UMA_VEZ.test(quem)))) continue;
       alvo = o.slice(ini + a, ini + b);
+      if (r.de) {
+        const [c, d] = m.indices[r.de];
+        const falou = s.slice(c, d);
+        if (NAO_E_QUEM_GRAVOU.test(falou) || NAO_E_ALVO.test(falou)) continue;
+        // "que ele mandou no grupo" não diz quem: ficam os do grupo
+        if (!NAO_E_PESSOA.test(falou) && !VARIOS_DE_UMA_VEZ.test(falou)) de = o.slice(ini + c, ini + d);
+        semONome = n.slice(0, ini + c) + n.slice(ini + d, ini + a) + n.slice(ini + b);
+      }
     }
     const forte = !r.fraca || cita || Boolean(r.wa && m[r.wa]) || citaNaFala;
     // "o que chegou agora" sem alvo é o que ainda não vi; o "agora" que abre a fala ("agora resume...") já saiu de `s`
     const agora = alvo === null && /(?<![a-z])agora(?![a-z])/.test(s);
     semONome = semONome.replace(OUTRA_VEZ, ' ');
     const periodo = r.resto ? null : /(?<![a-z])ontem(?![a-z])/.test(semONome) ? 'ontem' : /(?<![a-z])hoje(?![a-z])/.test(semONome) ? 'hoje' : agora ? 'novas' : r.periodo ?? (/(?<![a-z])nov[ao]s?(?![a-z])/.test(semONome) ? 'novas' : null);
-    return { tipo: 'ler', forte, alvo, grupo: r.pessoa ? !m[r.pessoa] : Boolean(r.grupo), periodo, ...(r.resto ? { resto: true } : {}), ...(r.audio ? { audio: /^(?:me )?resum/.test(s) ? 'resumo' : r.varios || /(?<![a-z])(?:audios|mensagens de voz)(?![a-z])/.test(semONome) ? 'varios' : 'um' } : {}) };
+    return { tipo: 'ler', forte, alvo, grupo: r.pessoa ? !m[r.pessoa] : Boolean(r.grupo), periodo, ...(r.resto ? { resto: true } : {}), ...(r.audio ? { audio: /^(?:me )?resum/.test(s) ? 'resumo' : /(?<![a-z])(?:audios|mensagens de voz)(?![a-z])/.test(semONome) ? 'varios' : 'um' } : {}), ...(de ? { de } : {}) };
   }
   return null;
 }
@@ -501,7 +521,7 @@ function reconhecer(fala, comAudio) {
 /**
  * `audio`: os áudios viram texto? Sem isso, o pedido de transcrever não é do WhatsApp.
  * @returns null | { tipo:'enviar', forte, para, grupo, texto, agendado?, varios?, naoTexto?, proprio? }
- *   | { tipo:'ler', forte, alvo, grupo, periodo, resto?, audio?: 'um'|'varios'|'resumo' } | { tipo:'apagar'|'estado'|'conectar'|'desconectar', forte:true }
+ *   | { tipo:'ler', forte, alvo, grupo, periodo, resto?, audio?: 'um'|'varios'|'resumo', de? (quem falou, dentro do grupo) } | { tipo:'apagar'|'estado'|'conectar'|'desconectar', forte:true }
  */
 export function reconhecerPedidoDeWhatsApp(texto, { audio = ouveAudio() } = {}) {
   if (typeof texto !== 'string') return null;

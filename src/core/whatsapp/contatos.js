@@ -58,6 +58,13 @@ const resultado = (achados) => {
   return achados.length ? { tipo: 'varios', contatos: achados.slice(0, MAX_OPCOES), total: achados.length } : { tipo: 'nenhum' };
 };
 
+/** O nome tem todas as palavras pedidas? */
+export function temNoNome(nome, pedido) {
+  const p = palavras(nome);
+  const quer = palavras(pedido);
+  return quer.length > 0 && quer.every((w) => p.includes(w));
+}
+
 /** `exato`: o nome igual por inteiro ganha mesmo com uma palavra só. Só para ler: no envio, "Ana" com "Ana Paula" na agenda ainda pergunta. */
 export function procurarContato(lista, { para, grupo = false, exato = false } = {}) {
   const todos = juntarContatos(lista).filter((c) => Boolean(c.grupo) === Boolean(grupo));

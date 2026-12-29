@@ -4,7 +4,7 @@
  * As respostas saem SEM a marca: quem põe é o serviço. Nada daqui vai para log.
  */
 import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, chaveDoDia } from '../fuso.js';
-import { juntarContatos, procurarContato } from './contatos.js';
+import { juntarContatos, procurarContato, temNoNome } from './contatos.js';
 import { limparTexto, limparNome, rotuloDoContato, finalDoNumero } from './texto.js';
 
 export const MAX_NA_DM = 1800;
@@ -208,8 +208,8 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
   }
 
   /** "transcreve o áudio da Ana": o que foi dito, sem IA. O texto que não cabe é cortado, nunca a mensagem inteira. null = não há áudio. */
-  function osAudios(mensagens, { quantos, cabeca, porId, fuso, max, t, geral }) {
-    const audios = mensagens.filter((m) => m.midia === 'audio' && !m.minha).slice(-quantos);
+  function osAudios(mensagens, { quantos, cabeca, porId, fuso, max, t, geral, de = null }) {
+    const audios = mensagens.filter((m) => m.midia === 'audio' && !m.minha && (!de || temNoNome(quemEscreveu(m, porId), de))).slice(-quantos);
     if (!audios.length) return null;
     const comDia = chaveDoDia(audios[0].quando, fuso) !== chaveDoDia(t, fuso);
     const inicios = audios.map((m) => {
@@ -224,7 +224,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
       const dito = m.texto ? neutralizar(m.texto) : '(áudio ainda sem texto)';
       const cabe = dito.length <= espaco;
       cortou ||= !cabe || m.cortado;
-      return `${inicios[i]}${cabe ? dito : `${dito.slice(0, espaco).trimEnd()}…`}`;
+      return `${inicios[i]}${cabe ? dito : `${dito.slice(0, espaco).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…`}`;
     });
     return caber([...cabeca, ...linhas, ...(cortou ? [FRASES.cortado] : [])], max);
   }
@@ -401,9 +401,10 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
 
     const { mensagens, mais } = lidas;
     if (soAudios) {
-      const audios = osAudios(mensagens, { quantos: pedido.audio === 'um' ? 1 : MAX_AUDIOS, cabeca: [...cabeca, `WhatsApp, ${titulo}, ${periodo}:`], porId, fuso, max, t, geral: false });
+      const deQuem = pedido.de ? `de "${nomeSeguro(pedido.de)}" ` : '';
+      const audios = osAudios(mensagens, { quantos: pedido.audio === 'um' ? 1 : MAX_AUDIOS, cabeca: [...cabeca, `WhatsApp, ${titulo}, ${periodo}:`], porId, fuso, max, t, geral: false, de: pedido.de });
       if (audios) return responder(audios);
-      return fraco ? NAO : responder([...cabeca, `Não há áudio ${contato.grupo ? 'no' : 'de'} ${titulo} ${periodo} no que eu guardei.`].join('\n'));
+      return fraco && !mensagens.some((m) => m.midia === 'audio') ? NAO : responder([...cabeca, `Não há áudio ${deQuem}${contato.grupo ? 'no' : 'de'} ${titulo} ${periodo} no que eu guardei.`].join('\n'));
     }
     const soma = mensagens.reduce((s, m) => s + String(m.texto ?? '').length, 0);
     if (!mais && mensagens.length <= LITERAL.mensagens && soma <= LITERAL.caracteres) {
