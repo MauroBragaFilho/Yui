@@ -187,7 +187,13 @@ function edgesOf(file) {
   cache.set(file, out);
   return out;
 }
+// A biblioteca do WhatsApp mora à parte (zap-lib/). Ninguém a alcança, com UMA exceção: o import() do programa do WhatsApp,
+// que só roda com sessão salva ou pedido de conexão. A aresta não é seguida.
+const ZAP_LIB = 'zap-lib/index.js';
+const QUEM_CARREGA_A_ZAP_LIB = 'src/core/whatsapp/zap/conexao.js';
+const excecaoDaZapLib = (de, e) => e.to === ZAP_LIB && e.dynamic && de === QUEM_CARREGA_A_ZAP_LIB;
 const forbiddenReason = (edge) => {
+  if (edge.to === ZAP_LIB) return 'biblioteca do WhatsApp';
   if (edge.pkg) return FORBIDDEN_PACKAGES.includes(edge.pkg) ? `pacote do bot (${edge.pkg})` : null;
   if (!edge.file) return null;
   if (Object.hasOwn(PURE_EXCEPTIONS, edge.to)) return null;
@@ -211,6 +217,7 @@ function walk(entries, { followDynamic = true, stopAt = () => false } = {}) {
     for (const e of edges) {
       if (e.dynamic && !followDynamic) continue;
       if (e.dynamic && Object.hasOwn(INJECTED_DYNAMIC_EDGES, `${rel(f)} -> ${e.to}`)) continue;
+      if (excecaoDaZapLib(rel(f), e)) continue;
       const why = forbiddenReason(e);
       if (why) { violations.push({ from: rel(f), to: e.to, dynamic: e.dynamic, why }); continue; }
       if (e.file && !stopAt(e.to)) queue.push(e.file);
@@ -234,6 +241,20 @@ await test('o WhatsApp só entra por import() dinâmico: fora dele, nenhum arqui
     for (const e of edgesOf(path.join(root, f)).edges) if (!e.dynamic && dele(String(e.to))) achados.push(`${f} -> ${e.to}`);
   }
   assert.deepEqual(achados, []);
+});
+
+await test('a biblioteca do WhatsApp só entra por UM import() do programa do WhatsApp; qualquer outro caminho é violação', () => {
+  const quemCita = listJs('src').filter((f) => edgesOf(path.join(root, f)).edges.some((e) => e.to === ZAP_LIB));
+  assert.deepEqual(quemCita, [QUEM_CARREGA_A_ZAP_LIB]);
+  assert.deepEqual(edgesOf(path.join(root, QUEM_CARREGA_A_ZAP_LIB)).edges.filter((e) => e.to === ZAP_LIB).map((e) => e.dynamic), [true]);
+  // caso negativo: o mesmo import() noutro arquivo, um estático e o pacote direto são pegos
+  const tmp = path.join(root, 'tests', '.tmp-import-graph-zap.js');
+  fs.writeFileSync(tmp, "import * as a from '../zap-lib/index.js';\nconst b = await import('../zap-lib/index.js');\nconst c = await import('baileys');\n");
+  try {
+    cache.delete(tmp);
+    const vistas = walk([tmp]).violations.map((v) => `${v.to} ${v.dynamic}`);
+    assert.deepEqual(vistas, [`${ZAP_LIB} false`, `${ZAP_LIB} true`, 'pacote baileys true']);
+  } finally { fs.rmSync(tmp, { force: true }); cache.delete(tmp); }
 });
 
 console.log('Núcleo do cérebro (src/core sem a API, e o Gateway)');

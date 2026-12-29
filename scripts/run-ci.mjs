@@ -115,6 +115,11 @@ export const SUITES = [
   'test:whatsappguarda',
   'test:whatsappzap',
   'test:whatsapppontes',
+  // WhatsApp, etapa 3 (tudo desligado): a sessão cifrada, a tradução dos eventos, a conexão só leitura e a página do QR. Biblioteca real de zap-lib (npm ci lá antes), nada conecta.
+  'test:whatsappsessao',
+  'test:whatsapptraducao',
+  'test:whatsappconexao',
+  'test:whatsappqr',
   'test:desktopestadovivo',
   'test:audiorecebido',
   // Áudio recebido, 05/12: o serviço do núcleo transcreverAudio(bytes, nomeDoArquivo), só a Groq (whisper-large-v3-turbo), com a Groq falsa: formatos, chaves, falhas, nada em disco, log sem texto.

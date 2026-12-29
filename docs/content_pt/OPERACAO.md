@@ -17,6 +17,7 @@ Como a Yui roda hoje, como reiniciá-la, onde ficam os logs e os dados e o que f
 9. [Problemas comuns](#-9-problemas-comuns)
 10. [Checklist de segurança](#-10-checklist-de-segurança)
 11. [Checklist da fala (TTS)](#-11-checklist-da-fala-tts)
+12. [WhatsApp (só leitura)](#-12-whatsapp-só-leitura)
 
 ---
 
@@ -558,3 +559,53 @@ A fala da Yui na call passou em todos os testes automáticos, mas **nunca foi te
 - [ ] Recursos: o processo da voz (um `powershell.exe`, uns 130 a 150 MB) some sozinho depois de 10 minutos sem falar e ao reiniciar a Yui. No notebook (4 GB de RAM, divididos com os outros serviços), confira em **Admin → Geral** que a memória não fica no limite durante a fala.
 
 Se algo der errado, desligue com `YUI_TTS_ENABLED=false` e reinicie: tudo volta a ser só texto. Depois do teste, atualize a pendência 16 em [Assistente pessoal](ASSISTENTE_PESSOAL.md#-pendências).
+
+---
+
+## 💬 12. WhatsApp (só leitura)
+
+Desligado por padrão (`YUI_WHATSAPP`, [variáveis](ENVIRONMENT.md)). A Yui entra como um aparelho vinculado ao seu WhatsApp e só lê. Ligar é por sua conta: usar um aparelho não oficial pode fazer o WhatsApp restringir o número.
+
+### Instalar a biblioteca
+
+A biblioteca não vem no `npm install` da Yui. Na pasta onde a Yui roda (pode ser com ela ligada):
+
+```powershell
+node scripts/verificar-lock.mjs zap-lib/package-lock.json
+npm ci --prefix zap-lib --ignore-scripts --no-audit --no-fund
+```
+
+O primeiro comando precisa terminar em "package-lock OK". Depois ponha `YUI_WHATSAPP=leitura` no `.env` e reinicie a Yui. O atualizador não instala nem apaga essa pasta: se o `zap-lib/package-lock.json` mudar numa atualização, pare a Yui, rode os dois comandos de novo e ligue. Se a Yui já tinha respondido que a parte do WhatsApp não está instalada, reinicie depois de instalar.
+
+### Conectar
+
+1. No Yui Desktop, no computador, peça "conecta o meu WhatsApp".
+2. Abra o link **Abrir o QR code**.
+3. No celular: WhatsApp > Aparelhos conectados > Conectar um aparelho, e aponte para o código.
+
+A página se atualiza sozinha e o link vale 5 minutos. Se o código vencer, peça de novo. Para saber como está, pergunte "como está o WhatsApp?". O link usa o mesmo endereço pelo qual o app fala com o servidor; pela rede de casa ou pela porta pública ele não abre.
+
+### Desconectar
+
+Peça "desconecta o meu WhatsApp". A Yui sai dos Aparelhos conectados e para de ler. As mensagens guardadas somem em até 7 dias; os contatos e grupos ficam até você pedir "apaga o WhatsApp", que apaga tudo na hora. Se ela disser que não conseguiu avisar o WhatsApp, remova o aparelho Yui no celular.
+
+Com a chave em `off`, o que sobrou em `secrets/whatsapp/` é limpo sozinho: as mensagens quando vencem (depois delas sai o resto do guardado, com contatos e grupos), e a sessão do aparelho depois de 30 dias parada.
+
+### Dois limites
+
+- "Limpar conversa" no celular não chega à Yui: as mensagens continuam guardadas até vencer. Use "Apagar conversa" ou peça "apaga o WhatsApp", que apaga tudo o que ela guardou.
+- Se você apagar uma conversa com a Yui desligada, o que chegou nela antes de a Yui voltar também não é guardado.
+
+### Se ela parar
+
+Quando a conexão é encerrada de vez, a Yui avisa na sua DM e **não tenta de novo sozinha**. Queda de rede ela resolve sozinha, esperando cada vez mais entre as tentativas.
+
+| O aviso diz | O que fazer |
+|---|---|
+| O aparelho Yui foi removido no seu celular | Se foi você, nada. Para voltar, peça para conectar e leia o QR code |
+| O WhatsApp recusou a conexão | Veja no celular se há aviso do WhatsApp. Não insista no mesmo dia |
+| Outra conexão assumiu o lugar | Confira os Aparelhos conectados e remova o que não reconhecer antes de conectar |
+| O WhatsApp não aceita mais a versão | A Yui precisa ser atualizada (biblioteca de `zap-lib/`) |
+| Não consegui abrir a conexão salva | Peça para conectar e leia o QR code de novo |
+
+Os códigos do programa ficam em `logs/zap.log` (sem texto, nome nem número). Para desligar tudo, desconecte e ponha `YUI_WHATSAPP=off`.

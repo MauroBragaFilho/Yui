@@ -28,7 +28,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            zap-lib/package-lock.json
       - run: npm ci
+      # A biblioteca do WhatsApp fica à parte; as suítes dela a carregam, sem conectar em nada.
+      - run: npm ci --prefix zap-lib --ignore-scripts --no-audit --no-fund
       - name: Suítes offline
         # Direto no node: o npm do PowerShell engole o `--` que separa os argumentos.
         run: node scripts/run-ci.mjs --parte=${{ matrix.parte }}/3

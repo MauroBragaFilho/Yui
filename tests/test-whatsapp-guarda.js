@@ -507,6 +507,89 @@ await test('erro no meio de um lote desfaz tudo, inclusive o apelido aprendido, 
   assert.equal(g.mensagens()[0].conversa, ANA_LID);
 });
 
+section('Gente desconhecida e quem some');
+const nomes = (g) => g.contatos().contatos.map((c) => c.id).sort();
+const contatos = (lista, soConhecidos) => ({ tipo: 'contatos', lista, ...(soConhecidos ? { soConhecidos } : {}) });
+await test('nome solto do histórico não cria nem apelida desconhecido; completa quem já existe, pelo id ou pelo lid', () => {
+  const { g } = montar();
+  g.aplicar(msg('x', { conversa: ANA_LID, autor: { id: ANA_LID } }));
+  g.aplicar(contatos([{ id: ANA, lid: ANA_LID, nomePublico: 'aninha' }, { id: BRUNO, nomePublico: 'bru' }], true));
+  assert.deepEqual(nomes(g), []);
+  assert.equal(g.mensagens()[0].conversa, ANA_LID, 'sem apelido');
+  g.aplicar(contatos([{ id: ANA_LID }, { id: BRUNO, nome: 'Bruno Teste' }]));
+  g.aplicar(contatos([{ id: ANA, lid: ANA_LID, nomePublico: 'aninha' }, { id: BRUNO, nomePublico: 'bru' }], true));
+  assert.deepEqual(nomes(g), [BRUNO, ANA].sort());
+  assert.equal(g.mensagens()[0].conversa, ANA, 'o conhecido pelo lid ganha o número');
+  assert.equal(g.contatos().contatos.find((c) => c.id === BRUNO).nomePublico, 'bru');
+  // quem já é apelido de um número não serve de porta para criar outro contato
+  g.aplicar(contatos([{ id: '5500900009999@s.whatsapp.net', lid: ANA_LID }], true));
+  assert.equal(g.contatos().total, 2);
+});
+await test('sem nome de agenda sai 7 dias depois da última aparição, com os apelidos; agenda e grupo ficam', () => {
+  const { g, pasta, relogio } = montar();
+  const volta = '5500900007777@s.whatsapp.net';
+  g.aplicar(contatos([{ id: ANA, lid: ANA_LID, nomePublico: 'aninha' }, { id: BRUNO, nome: 'Bruno Teste' }, { id: FAMILIA }, { id: volta }]));
+  g.limpar();
+  relogio.t = AGORA + 6 * DIA;
+  g.aplicar(contatos([{ id: volta }], true));
+  relogio.t = AGORA + RETENCAO_MS;
+  g.aplicar(msg('nova', { conversa: BRUNO, autor: { id: BRUNO }, quando: relogio.t }));
+  assert.equal(g.limpar(), 0, 'o retorno continua o número de mensagens');
+  assert.deepEqual(nomes(g), [BRUNO, FAMILIA, volta].sort());
+  g.aplicar(msg('depois', { conversa: ANA_LID, autor: { id: ANA_LID }, quando: relogio.t }));
+  assert.equal(g.mensagens({ conversa: ANA_LID }).at(-1).conversa, ANA_LID, 'o apelido saiu da memória');
+  g.fechar();
+  const { g: h } = montar({ pasta, t: relogio.t });
+  assert.deepEqual(h.mensagens({ conversa: ANA }), []);
+});
+await test('a varredura dos contatos roda na primeira vez e depois só uma vez por dia', () => {
+  const { g, relogio } = montar();
+  g.aplicar(contatos([{ id: ANA }]));
+  relogio.t = AGORA + RETENCAO_MS - 60 * MIN;
+  g.limpar();
+  relogio.t = AGORA + RETENCAO_MS + 22 * 60 * MIN;
+  g.limpar();
+  assert.equal(g.contatos().total, 1, 'menos de um dia desde a última varredura');
+  relogio.t = AGORA + RETENCAO_MS + 23 * 60 * MIN;
+  g.limpar();
+  assert.equal(g.contatos().total, 0);
+});
+/** Regrava o contato sem o `visto`, como ficava antes. */
+function semVisto(pasta) {
+  const sub = (uso) => Buffer.from(crypto.hkdfSync('sha256', CHAVE, Buffer.alloc(0), `yui-zap-${uso}`, 32));
+  const db = new DatabaseSync(path.join(pasta, NOME_DO_BANCO));
+  for (const { ref, dados } of db.prepare('SELECT ref, dados FROM contatos').all()) {
+    const aad = Buffer.from(`contato:${Buffer.from(ref).toString('hex')}`);
+    const b = Buffer.from(dados);
+    const d = crypto.createDecipheriv('aes-256-gcm', sub('cifra'), b.subarray(0, 12));
+    d.setAAD(aad);
+    d.setAuthTag(b.subarray(12, 28));
+    const { visto, ...resto } = JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]));
+    assert.equal(visto, AGORA);
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', sub('cifra'), iv);
+    c.setAAD(aad);
+    const corpo = Buffer.concat([c.update(JSON.stringify(resto)), c.final()]);
+    db.prepare('UPDATE contatos SET dados = ? WHERE ref = ?').run(Buffer.concat([iv, c.getAuthTag(), corpo]), ref);
+  }
+  db.close();
+}
+await test('contato de antes, sem a data, conta a partir da primeira varredura', () => {
+  const { g, pasta } = montar();
+  g.aplicar(contatos([{ id: ANA }]));
+  g.fechar();
+  semVisto(pasta);
+  const { g: h, relogio } = montar({ pasta, t: AGORA + 30 * DIA });
+  h.limpar();
+  assert.equal(h.contatos().total, 1);
+  relogio.t += RETENCAO_MS - MIN;
+  h.limpar();
+  assert.equal(h.contatos().total, 1);
+  relogio.t += DIA;
+  h.limpar();
+  assert.equal(h.contatos().total, 0);
+});
+
 section('A limpeza com a chave desligada');
 /** Guarda fechada com uma mensagem que vence em 1 h, uma que dura e arquivos alheios. */
 function parada({ dura = true } = {}) {
@@ -580,6 +663,76 @@ await test('a limpeza periódica roda já na partida e para quando mandam', () =
   db.close();
   iniciarLimpezaDaGuarda({ pasta }).parar();
   assert.deepEqual(fs.readdirSync(pasta), ['sessao.txt']);
+});
+
+section('A sessão do aparelho parada há 30 dias');
+const PARADA = 30 * DIA;
+const DA_SESSAO = ['sessao.db', 'sessao.db-journal', 'sessao.chave', 'sessao.chave.tmp-abc', 'ligacao.json', 'ligacao.json.tmp'];
+/** Arquivos com a data que se quiser, em relação a AGORA. */
+function comSessao(arquivos = DA_SESSAO, { pasta = novaPasta(), idades = {} } = {}) {
+  fs.mkdirSync(pasta, { recursive: true });
+  for (const nome of arquivos) {
+    fs.writeFileSync(path.join(pasta, nome), 'x');
+    const quando = new Date(AGORA - (idades[nome] ?? 0));
+    fs.utimesSync(path.join(pasta, nome), quando, quando);
+  }
+  return pasta;
+}
+const em = (ms) => () => AGORA + ms;
+await test('aos 30 dias sai tudo da sessão, mesmo sem guarda; antes disso, nada', () => {
+  const pasta = comSessao([...DA_SESSAO, 'outra.txt']);
+  anotados.length = 0;
+  assert.deepEqual(limparGuardaParada({ pasta, agora: em(PARADA - MIN), registro }), { situacao: 'nada', saiu: 0 });
+  assert.equal(fs.readdirSync(pasta).length, DA_SESSAO.length + 1);
+  assert.deepEqual(limparGuardaParada({ pasta, agora: em(PARADA), registro }), { situacao: 'nada', saiu: 0 });
+  assert.deepEqual(fs.readdirSync(pasta), ['outra.txt']);
+  assert.deepEqual(anotados, [['sessao-apagada', undefined]]);
+});
+await test('vale a data do banco da sessão; sem ele, a mais nova entre a situação e a chave', () => {
+  const usada = comSessao(DA_SESSAO, { idades: { 'sessao.chave': 90 * DIA, 'ligacao.json': 90 * DIA } });
+  limparGuardaParada({ pasta: usada, agora: em(PARADA - MIN) });
+  assert.equal(fs.readdirSync(usada).length, DA_SESSAO.length, 'o banco é recente');
+  const velha = comSessao(DA_SESSAO, { idades: { 'sessao.db': 90 * DIA } });
+  limparGuardaParada({ pasta: velha, agora: em(0) });
+  assert.deepEqual(fs.readdirSync(velha), []);
+  for (const sobra of [['ligacao.json'], ['sessao.chave'], ['ligacao.json', 'sessao.chave']]) {
+    const pasta = comSessao(sobra);
+    limparGuardaParada({ pasta, agora: em(PARADA - MIN) });
+    assert.equal(fs.readdirSync(pasta).length, sobra.length);
+    limparGuardaParada({ pasta, agora: em(PARADA) });
+    assert.deepEqual(fs.readdirSync(pasta), [], sobra.join());
+  }
+  const misto = comSessao(['ligacao.json', 'sessao.chave'], { idades: { 'sessao.chave': 90 * DIA } });
+  limparGuardaParada({ pasta: misto, agora: em(0) });
+  assert.equal(fs.readdirSync(misto).length, 2);
+});
+await test('com a guarda ao lado as duas limpezas rodam; a trava ocupada protege também a sessão', () => {
+  const pasta = comSessao(DA_SESSAO, { pasta: parada() });
+  const trava = acquireOwnerLock(path.join(pasta, 'guarda'), { role: 'zap' });
+  try {
+    assert.equal(limparGuardaParada({ pasta, agora: em(PARADA) }).situacao, 'em-uso');
+    assert.ok(DA_SESSAO.every((nome) => fs.existsSync(path.join(pasta, nome))));
+  } finally { trava.release(); }
+  assert.deepEqual(limparGuardaParada({ pasta, agora: em(PARADA) }), { situacao: 'apagada', saiu: 2 });
+  assert.deepEqual(fs.readdirSync(pasta), ['sessao.txt']);
+});
+await test('sessão que não sai não impede a varredura da guarda, e o registro que falha não derruba', () => {
+  const pasta = parada();
+  fs.mkdirSync(path.join(pasta, 'sessao.db'));
+  fs.utimesSync(path.join(pasta, 'sessao.db'), new Date(AGORA), new Date(AGORA));
+  anotados.length = 0;
+  assert.equal(limparGuardaParada({ pasta, agora: em(PARADA), registro }).situacao, 'apagada');
+  assert.equal(anotados[0][0], 'limpeza-falhou');
+  assert.ok(!fs.existsSync(path.join(pasta, NOME_DO_BANCO)));
+  const outra = comSessao();
+  assert.equal(limparGuardaParada({ pasta: outra, agora: em(PARADA), registro: { anotar: () => { throw new Error('x'); } } }).situacao, 'nada');
+  assert.deepEqual(fs.readdirSync(outra), []);
+});
+await test('a limpeza não carrega a biblioteca do WhatsApp', () => {
+  for (const arquivo of ['limpeza.js', 'zap/sessao.js', 'zap/guarda.js']) {
+    const codigo = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'core', 'whatsapp', arquivo), 'utf8');
+    assert.doesNotMatch(codigo, /baileys|zap-lib|\bimport\(['"`]/, arquivo);
+  }
 });
 
 for (const g of abertas) g.fechar();

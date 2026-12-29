@@ -10,15 +10,19 @@ export const CONTATOS = Object.freeze([
   { id: 'g-fam', nome: 'Família de Teste', nomePublico: null, numero: null, lid: null, grupo: true, participantes: 12 },
 ]);
 
-export function criarWhatsAppFalso({ contatos = CONTATOS, conectado = true, resultado = 'entregue', motivo, demoraMs = 0, lancar = false, guardadas = 0 } = {}) {
+export function criarWhatsAppFalso({ contatos = CONTATOS, conectado = true, resultado = 'entregue', motivo, demoraMs = 0, lancar = false, guardadas = 0,
+  final, motivoDoEstado, fase = 'qr', qr = { fase: 'qr', lado: 21, bits: '10'.repeat(220) + '1' }, desconexao = { ok: true, noCelular: true } } = {}) {
   const enviados = [];
   const chamadas = [];
   const proibidas = [];
   const recebidas = [];
-  const estado = { contatos: contatos.map((c) => ({ ...c })), conectado, resultado, motivo, demoraMs, lancar, guardadas };
+  const estado = { contatos: contatos.map((c) => ({ ...c })), conectado, resultado, motivo, demoraMs, lancar, guardadas, final, motivoDoEstado, fase, qr, desconexao };
   const esperar = () => (estado.demoraMs ? new Promise((r) => setTimeout(r, estado.demoraMs)) : null);
   const contrato = {
-    estado: async () => ({ conectado: estado.conectado }),
+    estado: async () => ({ conectado: estado.conectado, ...(estado.final ? { final: estado.final } : {}), ...(estado.motivoDoEstado ? { motivo: estado.motivoDoEstado } : {}) }),
+    parear: async () => ({ fase: estado.fase }),
+    qr: async () => ({ ...estado.qr }),
+    desconectar: async () => ({ ...estado.desconexao }),
     contatos: async () => estado.contatos.map((c) => ({ ...c })),
     enviar: async ({ destino, texto, chave }) => {
       enviados.push({ destino, texto, chave });

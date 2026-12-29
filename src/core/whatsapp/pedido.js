@@ -354,10 +354,21 @@ const DIZER = '(?:disse|mandou|falou|escreveu|respondeu)';
 const NAO_E_PESSOA = /^(?:eu|voce|vc|ele|ela|eles|elas|a gente|gente|nos|isso|que|quem|yui)(?![a-z])/;
 
 const inteira = (fonte) => new RegExp(`^(?:${fonte})$`, 'd');
-const ESTADO = inteira(`(?:(?:o |meu )?${WA} (?:ta|esta|continua|ficou) (?:conectado|ligado|funcionando|online|on)(?: ai| agora| ainda)?`
+const ESTADO = inteira(`(?:(?:o |meu )?${WA} (?:(?:ta|esta|continua|ficou) (?:conectado|desconectado|ligado|funcionando|online|on)|caiu)(?: ai| agora| ainda)?`
   + `|como (?:esta|ta|anda) (?:o |a conexao do )${WA}|(?:voce |vc )?(?:ta|esta) conectad[ao] (?:no|ao) ${WA})`);
 const APAGAR = inteira(`${APAGA} (?:(?:tudo )?(?:o )?que (?:voce |vc )?(?:guardou|salvou|tem guardado|tem salvo) (?:do|no|sobre o) (?:meu )?${WA}`
   + `|(?:a |as |o )?(?:copia|cache|historico|mensagens guardadas|mensagens salvas) do (?:meu )?${WA}|(?:o |meu )?${WA})`);
+
+// conectar e desconectar o aparelho (o QR code): só o WhatsApp do próprio dono, sem nada depois ("web", "da loja" e "do Bruno" ficam fora)
+const MEU_WA = `(?:o |a |ao )?(?:meu )?${WA}`;
+const MAIS = '(?: (?:de novo|agora|ai|aqui|na yui|pra mim|me|por favor|pfv))*';
+const QUERO = '(?:eu )?(?:quero|queria|preciso)';
+const QR_DO_ZAP = `(?:qr ?code|qr|codigo qr) (?:do|pro|para o) (?:meu )?${WA}`;
+const CONECTAR = inteira(`(?:${QUERO} )?(?:me )?(?:conecta|conecte|conectar|reconecta|reconecte|reconectar|pareia|pareie|parear|vincula|vincule|vincular) (?:no )?${MEU_WA}${MAIS}`
+  + `|(?:${QUERO}|(?:me )?(?:mostra|mostre|mostrar|manda|mande|mandar|envia|envie|gera|gere|gerar|cade)(?: me)?)(?: (?:o|um))?(?: novo)? ${QR_DO_ZAP}${MAIS}`
+  // o pedido sem verbo: só "QR code", que "o QR do zap" solto pode ser outro assunto
+  + `|(?:qr ?code|codigo qr) (?:do|pro|para o) (?:meu )?${WA}${MAIS}`);
+const DESCONECTAR = inteira(`(?:me )?(?:(?:desconecta|desconecte|desconectar|desvincula|desvincule|desvincular)|(?:para|pare|parar) de ler) ${MEU_WA}${MAIS}`);
 
 const LER = [
   // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo }]
@@ -379,13 +390,16 @@ function miolo(n) {
   const rabo = /(?<![a-z])(?:por favor|pfv)$/.exec(n.slice(Math.max(ab.i, fim - 12), fim));
   if (rabo) fim -= rabo[0].length;
   while (fim > ab.i && ' ,'.includes(n[fim - 1])) fim--;
-  return { ini: ab.i, s: n.slice(ab.i, fim), cita: ab.cita };
+  return { ini: ab.i, s: n.slice(ab.i, fim), cita: ab.cita, agendado: ab.agendado };
 }
 
 function lerOutros(o, n) {
   if (n.length > 300 || n.includes('\n')) return null;
-  const { ini, s, cita } = miolo(n);
+  const { ini, s, cita, agendado } = miolo(n);
   if (ESTADO.test(s)) return { tipo: 'estado', forte: true };
+  // com horário na frente não vale: não agendo, e desconectar agora seria o contrário do pedido
+  if (!agendado && CONECTAR.test(s)) return { tipo: 'conectar', forte: true };
+  if (!agendado && DESCONECTAR.test(s)) return { tipo: 'desconectar', forte: true };
   if (APAGAR.test(s)) return { tipo: 'apagar', forte: true };
   for (const r of LER) {
     const m = r.re.exec(s);
@@ -410,7 +424,7 @@ function reconhecer(fala) {
 
 /**
  * @returns null | { tipo:'enviar', forte, para, grupo, texto, agendado?, varios?, naoTexto?, proprio? }
- *   | { tipo:'ler', forte, alvo, grupo, periodo } | { tipo:'apagar', forte:true } | { tipo:'estado', forte:true }
+ *   | { tipo:'ler', forte, alvo, grupo, periodo } | { tipo:'apagar'|'estado'|'conectar'|'desconectar', forte:true }
  */
 export function reconhecerPedidoDeWhatsApp(texto) {
   if (typeof texto !== 'string') return null;

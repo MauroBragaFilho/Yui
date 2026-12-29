@@ -37,6 +37,7 @@ export const TABELA = Object.freeze({
   'ia-perfil-privado-fechado': IMPORTANTE,
   'media:opus': IMPORTANTE,
   'memory-purge': IMPORTANTE,
+  'whatsapp-parou': IMPORTANTE, // a conexão parou de vez e precisa do dono (src/core/whatsapp/avisoDoZap.js)
   'tarefa:impedimento': IMPORTANTE, // uma tarefa parou ou falhou (src/core/tarefas)
   'weekly-publish': IMPORTANTE,
   'weekly-atraso': IMPORTANTE, // a semana do GTA virou há mais de 24 h e nada saiu

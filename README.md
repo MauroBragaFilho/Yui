@@ -120,6 +120,7 @@ apps/yui-app/  App Android e web (Expo / React Native)
 database/      Bancos SQLite (sql.js)
 docs/          Documentação
 tests/         Testes
+zap-lib/       Biblioteca do WhatsApp, instalada à parte (só com YUI_WHATSAPP ligada)
 scripts/       Utilitários (servidor de desenvolvimento, senha do painel, backup da memória,
                atualizador diário, instalação offline, SSH e otimização do notebook)
 ```

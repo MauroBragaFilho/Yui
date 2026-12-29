@@ -2,6 +2,7 @@
  * O adaptador do WhatsApp no cérebro: o mesmo contrato de adaptador.js, falando pelo canal com o programa separado (papel zap).
  * É lá que chega texto de fora, então tudo o que volta é conferido campo a campo, e os erros que sobem só têm código fixo.
  */
+import { conferirQr, finalValido } from './adaptador.js';
 import { idDeConversa } from './zap/regras.js';
 
 const PAPEL = 'zap';
@@ -41,9 +42,27 @@ export function peloZap({ canal, prazoMs = 8_000, prazoDoEnvioMs = 20_000 }) {
     async estado() {
       try {
         const r = await pedir('zap.estado', {});
-        if (typeof r?.conectado === 'boolean') return { conectado: r.conectado, ...(MOTIVO_RE.test(r.motivo ?? '') ? { motivo: r.motivo } : {}) };
+        if (typeof r?.conectado === 'boolean') {
+          return { conectado: r.conectado, ...(MOTIVO_RE.test(r.motivo ?? '') ? { motivo: r.motivo } : {}), ...(finalValido(r.final) ? { final: r.final } : {}) };
+        }
       } catch { /* cai no "sem programa" */ }
       return { conectado: false, motivo: 'sem-programa' };
+    },
+    async parear() {
+      try {
+        // o prazo longo: parear cria a chave da sessão, que no Windows passa pelo PowerShell
+        return { fase: conferirQr(await pedir('zap.parear', {}, { timeoutMs: prazoDoEnvioMs })).fase };
+      } catch { return { fase: 'sem-programa' }; }
+    },
+    async qr() {
+      try { return conferirQr(await pedir('zap.qr', {})); } catch { return { fase: 'sem-programa' }; }
+    },
+    async desconectar() {
+      try {
+        const r = await pedir('zap.desconectar', {}, { timeoutMs: prazoDoEnvioMs });
+        if (r?.ok === true) return { ok: true, noCelular: r.noCelular === true };
+      } catch { /* cai no "não consegui" */ }
+      return { ok: false, noCelular: false };
     },
     async contatos() {
       const todos = [];

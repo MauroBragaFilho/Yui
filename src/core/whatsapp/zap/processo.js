@@ -22,6 +22,9 @@ const FILA_MAX = 1000;
 const ESTADOS = ['entregue', 'enviado', 'falhou', 'incerto'];
 const MOTIVO_RE = /^[a-z][a-z0-9-]{0,40}$/;
 const CHAVE_DE_ENVIO_RE = /^[\w:-]{1,100}$/;
+const FINAL_RE = /^\d{4}$/;
+const AVISO_MS = 60_000;
+const SOLTAS_MAX = 20; // promessas soltas por minuto
 const NOME_DA_CHAVE = 'guarda.chave';
 const NOME_DO_CORTE = 'apagado-ate';
 
@@ -44,6 +47,8 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
   let tentativa = 0; // qual `ligacao.iniciar` vale: a resposta de uma antiga não mexe na nova
   let apagando = null;
   let parando = null;
+  let avisando = false;
+  let relogioDoAviso = null;
 
   // abrir e apagar mexem nos mesmos arquivos e têm esperas no meio: um de cada vez
   let corrente = Promise.resolve();
@@ -75,12 +80,33 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
     if (fila) { if (fila.length < FILA_MAX) fila.push(ev); } else if (guarda) aplicar(ev);
   }
 
+  /** O dono precisa saber que a conexão parou. Fica pendente na ligação até o cérebro confirmar. */
+  async function avisar() {
+    if (avisando || parado || !canal?.connected) return; // o canal ao abrir chama de novo
+    clearTimeout(relogioDoAviso);
+    avisando = true;
+    try {
+      for (;;) {
+        const codigo = ligacao.avisoPendente?.();
+        if (!codigo || !MOTIVO_RE.test(codigo)) break;
+        const r = await canal.request('zap.aviso', { codigo });
+        if (r?.ok !== true) throw erro('AVISO_RECUSADO');
+        if (ligacao.avisoPendente() === codigo) ligacao.avisoEntregue(); // senão parou de novo por outro motivo: avisa esse
+      }
+    } catch (err) {
+      registro.anotar('aviso-falhou', { erro: err });
+      relogioDoAviso = setTimeout(avisar, tempos.avisoMs ?? AVISO_MS);
+      relogioDoAviso.unref();
+    }
+    avisando = false;
+  }
+
   function ligar() {
     if (ligada || parado || !guarda) return;
     ligada = true;
     tentativa += 1;
     const esta = tentativa;
-    Promise.resolve().then(() => ligacao.iniciar({ aoEvento })).catch((err) => {
+    Promise.resolve().then(() => ligacao.iniciar({ aoEvento, aoAviso: avisar })).catch((err) => {
       registro.anotar('ligacao-falhou', { erro: err });
       if (esta !== tentativa) return;
       ligada = false;
@@ -244,6 +270,8 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
       throw erro('APAGAR_FALHOU');
     }
     registro.anotar('apagado', tinha);
+    // sem esperar: abrir a chave da sessão pode demorar, e o pedido tem prazo
+    Promise.resolve().then(() => ligacao.esquecer?.()).catch((err) => registro.anotar('esquecer-falhou', { erro: err }));
     try {
       const chave = await chaveiro.criar();
       if (parado || !posse?.held) agendar();
@@ -259,7 +287,11 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
   function estadoDaLigacao() {
     try {
       const e = ligacao.estado();
-      return { conectado: e?.conectado === true, ...(MOTIVO_RE.test(e?.motivo ?? '') ? { motivo: e.motivo } : {}) };
+      return {
+        conectado: e?.conectado === true,
+        ...(MOTIVO_RE.test(e?.motivo ?? '') ? { motivo: e.motivo } : {}),
+        ...(FINAL_RE.test(e?.final ?? '') ? { final: e.final } : {}),
+      };
     } catch {
       return { conectado: false, motivo: 'erro' };
     }
@@ -280,6 +312,40 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
     }
   }
 
+  const fase = (r) => (MOTIVO_RE.test(r?.fase ?? '') ? r.fase : 'erro');
+
+  async function parear() {
+    if (!ligada) return { fase: 'sem-conexao' };
+    try { return { fase: fase(await ligacao.parear()) }; } catch (err) {
+      registro.anotar('parear-falhou', { erro: err });
+      return { fase: 'erro' };
+    }
+  }
+
+  function qr() {
+    if (!ligada) return { fase: 'sem-conexao' };
+    try {
+      const r = ligacao.qr();
+      const { lado, bits, final } = r ?? {};
+      const desenho = Number.isInteger(lado) && lado >= 21 && lado <= 177 && typeof bits === 'string' && bits.length === lado * lado && /^[01]+$/.test(bits);
+      return { fase: fase(r), ...(desenho ? { lado, bits } : {}), ...(FINAL_RE.test(final ?? '') ? { final } : {}) };
+    } catch (err) {
+      registro.anotar('qr-falhou', { erro: err });
+      return { fase: 'erro' };
+    }
+  }
+
+  async function desconectar() {
+    if (!ligada) return { ok: false, noCelular: false };
+    try {
+      const r = await ligacao.desconectar();
+      return { ok: r?.ok === true, noCelular: r?.noCelular === true };
+    } catch (err) {
+      registro.anotar('desconectar-falhou', { erro: err });
+      return { ok: false, noCelular: false };
+    }
+  }
+
   const metodos = {
     'zap.estado': () => ({ ...estadoDaLigacao(), guarda: situacao, mensagens: contarMensagens() }),
     'zap.contatos': (p) => {
@@ -287,6 +353,9 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
       try { return guarda.contatos({ depois: p?.depois }); } catch (err) { throw erro(err.code ?? 'GUARDA_INDISPONIVEL'); }
     },
     'zap.enviar': (p) => enviar(p ?? {}),
+    'zap.parear': () => parear(),
+    'zap.qr': () => qr(),
+    'zap.desconectar': () => desconectar(),
     'zap.apagar': () => {
       apagando ??= emOrdem(apagarTudo).finally(() => { apagando = null; });
       return apagando;
@@ -301,6 +370,7 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
         const agoraLigado = state === 'open';
         if (agoraLigado !== ligado) registro.anotar(agoraLigado ? 'canal-ligado' : 'canal-caiu');
         ligado = agoraLigado;
+        if (agoraLigado) avisar();
       });
       for (const [nome, fn] of Object.entries(metodos)) canal.handle(nome, fn, { timeoutMs: PRAZO_LONGO_MS });
     } catch (err) {
@@ -312,6 +382,7 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
   async function encerrar() {
     parado = true;
     clearTimeout(relogio);
+    clearTimeout(relogioDoAviso);
     relogio = null;
     const fim = Date.now() + PRAZO_DA_PARADA_MS;
     // cada passo tem o que sobrar do prazo: um que trave não deixa os seguintes por fazer
@@ -341,7 +412,7 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
 }
 
 /** A parte de "programa": supervisor, sinais e erros graves. O dublê dos testes passa por aqui também. */
-export function rodarPrograma({ pasta, arquivoDoRegistro, ligacao, protetor, restringir, tempos }) {
+export function rodarPrograma({ pasta, arquivoDoRegistro, ligacao, protetor, restringir, tempos, relogioDasSoltas = Date.now }) {
   const registro = criarRegistro({ arquivo: arquivoDoRegistro });
   // nada na saída de erro: ela iria para o log do supervisor, e um erro pode citar uma mensagem
   const grave = (err) => {
@@ -349,7 +420,14 @@ export function rodarPrograma({ pasta, arquivoDoRegistro, ligacao, protetor, res
     process.exit(1);
   };
   process.on('uncaughtException', grave);
-  process.on('unhandledRejection', grave);
+  // a biblioteca solta promessas ao fechar; sair por uma faria reconectar à toa. Uma enxurrada já é defeito.
+  let soltas = [];
+  process.on('unhandledRejection', (err) => {
+    const t = relogioDasSoltas();
+    soltas = [...soltas.filter((x) => t - x < 60_000), t];
+    if (soltas.length > SOLTAS_MAX) grave(err);
+    else registro.anotar('promessa-solta', { erro: err });
+  });
   const chaveiro = criarChaveiro({ arquivo: path.join(pasta, NOME_DA_CHAVE), protetor, restringir });
   const processo = criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, tempos });
   const desligar = () => { processo.parar().then(() => process.exit(0)); };

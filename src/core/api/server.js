@@ -717,6 +717,25 @@ export function createApiServer({
         return res.end(achada.buffer);
       }
 
+      // ── A página do QR code do WhatsApp: o código do link é a credencial (5 min, só na RAM). Com YUI_WHATSAPP off a rota não existe ──
+      // O caminho leva o código: não vai para log nem para auditoria. Pela porta pública não passa.
+      if (req.method === 'GET' && url.pathname.startsWith('/v1/whatsapp/qr/') && !ehPedidoPublico(req)
+        && ['leitura', 'ativo'].includes(String(process.env.YUI_WHATSAPP ?? '').trim().toLowerCase())) {
+        const porta = (await import('../whatsapp/porta.js')).portaDoWhatsApp();
+        if (porta?.responderQr) {
+          const pagina = await porta.responderQr(url.pathname.slice('/v1/whatsapp/qr/'.length));
+          res.writeHead(pagina.status, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+            'X-Frame-Options': 'DENY',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          });
+          return res.end(pagina.corpo);
+        }
+      }
+
       // ── Login por usuário e senha (públicas) ──
       if (route === 'GET /v1/auth/status') {
         return send(res, 200, { passwordLogin: panel.enabled, discordKey: discordKeyEnabled });

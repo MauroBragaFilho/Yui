@@ -134,6 +134,15 @@ const PEDIDOS = [
   ['o zap tá ligado?', { tipo: 'estado', forte: true }],
   ['o WhatsApp está funcionando?', { tipo: 'estado', forte: true }],
   ['como está o WhatsApp?', { tipo: 'estado', forte: true }],
+  ['o WhatsApp está desconectado?', { tipo: 'estado', forte: true }],
+  ['o zap caiu?', { tipo: 'estado', forte: true }],
+
+  ...['conecta o meu WhatsApp', 'Yui, conecta o WhatsApp', 'reconecta o zap', 'pareia o meu WhatsApp', 'vincula o WhatsApp na Yui', 'você pode conectar o meu WhatsApp, por favor?',
+    'conecta meu whats de novo', 'mostra o QR code do WhatsApp', 'me mostra o qr code do whatsapp', 'manda o QR code do zap', 'gera o QR code do WhatsApp de novo',
+    'cadê o QR code do WhatsApp?', 'cadê o QR do meu WhatsApp agora?',
+    'quero conectar o meu WhatsApp', 'eu queria conectar o whats', 'preciso conectar o zap', 'conecta no meu WhatsApp', 'conecta o WhatsApp aí', 'conecta o meu zap aqui',
+    'quero o QR code do WhatsApp', 'QR code do WhatsApp', 'código QR do meu zap'].map((f) => [f, { tipo: 'conectar', forte: true }]),
+  ...['desconecta o meu WhatsApp', 'desvincula o meu WhatsApp', 'para de ler o meu WhatsApp', 'Yui, pare de ler o meu zap, por favor', 'desconecta o WhatsApp'].map((f) => [f, { tipo: 'desconectar', forte: true }]),
 
   // o "?" é do pedido, não do recado; com dois-pontos ou aspas ele fica
   ['pode mandar um zap pra mãe dizendo que tô indo?', forte('mãe', 'Tô indo')],
@@ -186,6 +195,13 @@ const NAO_PEDIDOS = [
   'manda uma mensagem de bom dia para eu postar', 'manda uma mensagem bonita pra eu mandar pro Lucas', 'manda uma mensagem de commit para essas mudanças',
   'envia uma mensagem de boas vindas para novos membros', 'manda uma mensagem pro futuro', 'manda um textinho pra legenda da foto', 'manda a mensagem para inglês',
   'pergunta pro chat o que é isso', 'e a Ana?', 'agora me fala sobre a Ana', 'então me manda o link',
+  'como conectar o whatsapp?', 'como faço para conectar o WhatsApp?', 'conecta o whatsapp da loja', 'conecta o WhatsApp da empresa', 'conecta o whatsapp do Bruno',
+  'conecta o whatsapp web', 'manda o código do whatsapp', 'liga o whatsapp', 'desliga o whatsapp', 'conecta o spotify', 'conecta o bluetooth', 'QR code do pix',
+  'manda o QR code do pix', 'mostra o QR code do WhatsApp da loja', 'desconecta o whatsapp do Bruno', 'desconecta o whatsapp web', 'para de ler', 'desconecta o discord',
+  'amanhã desconecta o whatsapp', 'me lembra de conectar o whatsapp',
+  'amanhã conecta o meu whatsapp', 'daqui a 10 minutos mostra o QR code do whatsapp', 'amanhã quero conectar o whatsapp', 'às 8 QR code do WhatsApp',
+  'quero conectar o whatsapp web', 'preciso conectar o zap da loja', 'conecta no WhatsApp do Bruno', 'conecta o whatsapp web aí', 'quero o QR code do WhatsApp da loja',
+  'QR code do WhatsApp web', 'QR code do WhatsApp do Bruno', 'quero o QR code do pix',
   'apaga a lista de compras', 'esquece isso', 'apaga a última mensagem', 'o Discord está conectado?', 'você está ligada?', 'sim', 'não', 'bom dia', '',
 ];
 
