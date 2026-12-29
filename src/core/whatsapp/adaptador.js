@@ -14,6 +14,8 @@
  * @property {() => Promise<{ fase: string, lado?: number, bits?: string, final?: string }>} qr  a matriz do QR code em 0 e 1, linha por linha
  * @property {() => Promise<{ ok: boolean, noCelular: boolean }>} desconectar  `noCelular`: o WhatsApp foi avisado e o aparelho saiu da lista
  * @property {() => Promise<Contato[]>} contatos
+ * @property {(p: { conversa?: string|null, desde?: number, ate?: number, limite?: number }) => Promise<{ mensagens: object[], mais: boolean }>} mensagens
+ *   as mais recentes do intervalo, em ordem de tempo: { conversa, id, autor, autorNome, minha, quando, texto, midia, cortado }. `mais`: há outras.
  * @property {(p: { destino: string, texto: string, chave: string }) => Promise<{ estado: 'entregue'|'enviado'|'falhou'|'incerto', motivo?: string }>} enviar
  *   `falhou` só com a CERTEZA de que não saiu; na dúvida é `incerto`. `chave` é a mesma para a mesma aprovação (para o adaptador não repetir).
  * @property {() => Promise<{ ok: boolean, mensagens: number, contatos?: number }>} apagarGuardado
@@ -40,6 +42,7 @@ export function semConexao() {
     qr: async () => ({ fase: 'sem-programa' }),
     desconectar: async () => ({ ok: false, noCelular: false }),
     contatos: async () => [],
+    mensagens: async () => ({ mensagens: [], mais: false }),
     enviar: async () => ({ estado: 'falhou', motivo: 'sem-conexao' }),
     apagarGuardado: async () => ({ ok: true, mensagens: 0 }),
   });

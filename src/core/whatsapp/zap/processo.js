@@ -27,6 +27,8 @@ const AVISO_MS = 60_000;
 const SOLTAS_MAX = 20; // promessas soltas por minuto
 const NOME_DA_CHAVE = 'guarda.chave';
 const NOME_DO_CORTE = 'apagado-ate';
+const MENSAGENS_MAX = 500;
+const RESPOSTA_MAX_BYTES = 600_000; // o quadro do canal é de 1 MiB
 
 /** `expose: false`: a mensagem de um erro atravessa o canal. */
 const erro = (code) => Object.assign(new Error(code), { code, expose: false });
@@ -285,6 +287,7 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
   }
 
   function estadoDaLigacao() {
+    if (!ligada) return { conectado: false, motivo: 'sem-programa' }; // ainda subindo: não dá para dizer que não há aparelho
     try {
       const e = ligacao.estado();
       return {
@@ -310,6 +313,28 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
       registro.anotar('envio-falhou', { erro: err });
       return { estado: 'incerto' };
     }
+  }
+
+  /** As mais recentes do intervalo, em ordem de tempo. `mais`: ficaram outras para trás, pelo limite ou pelo tamanho. */
+  function mensagens({ conversa = null, desde = null, ate = null, limite = null }) {
+    const id = conversa === null ? null : idDeConversa(conversa);
+    const hora = (v) => v === null || (Number.isFinite(v) && v >= 0);
+    const max = limite ?? MENSAGENS_MAX;
+    if ((conversa !== null && !id) || !hora(desde) || !hora(ate) || !Number.isInteger(max) || max < 1 || max > MENSAGENS_MAX) throw erro('BAD_PARAMS');
+    if (!guarda) throw erro('GUARDA_FECHADA');
+    let lidas;
+    try {
+      lidas = guarda.mensagens({ conversa: id, desde: desde ?? 0, ate: ate ?? Infinity, limite: max + 1 }); // uma a mais só para saber do `mais`
+    } catch (err) { throw erro(err.code ?? 'GUARDA_INDISPONIVEL'); }
+    // da mais nova para a mais antiga: quando não cabe, quem sai é a antiga
+    let bytes = Buffer.byteLength('{"mensagens":[],"mais":false}');
+    let primeira = lidas.length;
+    while (primeira > 0 && lidas.length - primeira < max) {
+      bytes += Buffer.byteLength(JSON.stringify(lidas[primeira - 1])) + 1;
+      if (bytes > RESPOSTA_MAX_BYTES) break;
+      primeira -= 1;
+    }
+    return { mensagens: lidas.slice(primeira), mais: primeira > 0 };
   }
 
   const fase = (r) => (MOTIVO_RE.test(r?.fase ?? '') ? r.fase : 'erro');
@@ -352,6 +377,7 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
       if (!guarda) throw erro('GUARDA_FECHADA');
       try { return guarda.contatos({ depois: p?.depois }); } catch (err) { throw erro(err.code ?? 'GUARDA_INDISPONIVEL'); }
     },
+    'zap.mensagens': (p) => mensagens(p ?? {}),
     'zap.enviar': (p) => enviar(p ?? {}),
     'zap.parear': () => parear(),
     'zap.qr': () => qr(),

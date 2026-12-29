@@ -72,11 +72,16 @@ const PALAVRA = cola('[^ \\n,:;"“”«»!?]+');
 const FIM_DO_NOME = cola(`(?:que|q|dizendo|falando|avisando|perguntando|(?:falar|dizer|avisar|de) que|assim|sobre|pra|para|pro|se|quando|onde|como|porque|e (?:pra|para|pro|a|ao|avisa|avise|diz|diga|fala|fale|pergunta|pergunte))${FIM}`);
 // "ela/ele" entre a ligação e o recado ("avisando ela que", "perguntando pra ela se") é a própria pessoa: sai junto
 const PRA_ELA = '(?:(?:pra|para|a) )?(?:ela|ele)';
+const ASSIM = `assim(?! que${FIM})`; // "assim que der eu ligo" é do recado
 const LIGACAO = cola(`(?:,? *e (?:avisa|avise|diz|diga|fala|fale)(?: ${PRA_ELA})? que${FIM}|,? *e (pergunta|pergunte)(?: ${PRA_ELA})? se${FIM}`
-  + `|,? *(?:dizendo|falando|avisando)(?: (?:pra|para|a) (?:ela|ele)| (?:ela|ele)(?= que${FIM}))?(?: que)?(?: assim)?${FIM}`
-  + `|,? *(perguntando)(?: ${PRA_ELA}(?= se${FIM}))?(?: se)?${FIM}|,? *(?:(?:falar|dizer|avisar|de) )?(?:que|q|assim)${FIM}) *:?|,? *:|\\n`);
+  + `|,? *(?:so )?(?:pra|para) (?:dizer|avisar|falar)(?: ${PRA_ELA})? (?:que|q)${FIM} *:?|,? *o seguinte${FIM} *,?`
+  + `|,? *(?:so )?(?:dizendo|falando|avisando)(?: (?:pra|para|a) (?:ela|ele)| (?:ela|ele)(?= que${FIM}))?(?: que)?(?: ${ASSIM})?${FIM}`
+  + `|,? *(perguntando)(?: ${PRA_ELA}(?= se${FIM}))?(?: se)?${FIM}|,? *(?:(?:falar|dizer|avisar|de) )?(?:que|q|${ASSIM})${FIM}) *:?|,?(?: *urgente)? *:|\\n`);
+const CORTESIA = cola(`,? *(?:por favor|pfv)${FIM} *,? *`);
 const QUE_DO_TEXTO = cola(`,? *(?=que (?:horas?|dia|tal)${FIM})`); // "que horas você chega?": esse "que" é do recado
 const SEPARADOR = cola(',|[-–—] ');
+// fecham o nome, mas não na primeira palavra: há contato que começa com "Só"
+const FECHA_DEPOIS_DO_NOME = cola(`(?:so|pedindo|urgente|agradecendo|o seguinte)${FIM}`);
 const ABREVIADO = /^(?:\p{L}{1,2}|dra|sra|srta|prof|profa|eng|adv)\.$/iu; // "Dr. Bruno": o ponto não fecha o nome
 const SE = cola(`se${FIM} *`);
 const MAIS_UM = cola(',? *e (?:(?:pra|para|pro|ao|a) )|, *(?:pra|para|pro) ');
@@ -90,15 +95,18 @@ const NAO_E_NOME = /^(?:frente|cima|baixo|la|ca|aqui|ali|fora|dentro|isso|esse|e
 
 const ASPAS = { '"': '"', "'": "'", '“': '”', '‘': '’', '«': '»' };
 
-/** Tira do fim "no WhatsApp" e "por favor", guardando a pontuação. Olha só o rabo do texto (custo fixo). */
-function semRabo(texto, pedindo = false) {
+/**
+ * Tira do fim "no WhatsApp" e "por favor", guardando a pontuação. Olha só o rabo do texto (custo fixo).
+ * Com o WhatsApp já citado antes, o "no zap" é do recado; depois de dois-pontos, o "por favor" também.
+ */
+function semRabo(texto, { pedindo = false, jaCitou = false, doisPontos = false } = {}) {
   let s = texto;
   let citou = false;
   for (let volta = 0; volta < 4; volta++) {
     const corte = Math.max(0, s.length - 48);
     const rabo = normal(s.slice(corte));
     const m = new RegExp(`(?<![a-z0-9])(?:((?:no|pelo) ${WA})|por favor|pfv)([ .!?…]{0,6})$`).exec(rabo);
-    if (!m) break;
+    if (!m || (m[1] ? jaCitou : doisPontos)) break;
     const i = corte + m.index;
     if (i > 0 && !/[ ,;.!?\n]/.test(s[i - 1])) break;
     if (m[1]) citou = true;
@@ -111,8 +119,8 @@ function semRabo(texto, pedindo = false) {
 }
 
 /** As regras do texto a enviar: aspas = literal; fora delas, primeira maiúscula e sem o "no zap"/"por favor" do fim. */
-function textoAEnviar(bruto, { pergunta = false, pedindo = false } = {}) {
-  const { texto: s, citou } = semRabo(String(bruto).trim(), pedindo);
+function textoAEnviar(bruto, { pergunta = false, ...rabo } = {}) {
+  const { texto: s, citou } = semRabo(String(bruto).trim(), rabo);
   const fecha = ASPAS[s[0]];
   if (fecha) {
     let fim = s.length;
@@ -260,6 +268,7 @@ function lerEnvio(o, n) {
     const e = em(ENCHE, n, i);
     if (e) { fechado = true; i += e[0].length; continue; }
     if (fechado || nome.length >= MAX_PALAVRAS_DO_NOME || em(FIM_DO_NOME, n, i) || em(SEPARADOR, n, i)) break;
+    if (nome.length && em(FECHA_DEPOIS_DO_NOME, n, i)) break;
     const p = em(PALAVRA, n, i);
     if (!p) break;
     nome.push(o.slice(i, i + p[0].length));
@@ -279,6 +288,8 @@ function lerEnvio(o, n) {
   let ligou = false;
   let varios = false;
   i = pula(n, i);
+  const cortesia = em(CORTESIA, n, i)?.[0].length; // "pra Ana, por favor, que cheguei"
+  if (cortesia && em(LIGACAO, n, i + cortesia)) i += cortesia;
   let solto = false; // a ligação é um "que": o "?" do fim pode ser do pedido
   const doTexto = em(QUE_DO_TEXTO, n, i);
   if (ponto) bruto = o.slice(i); // só vale nos pedidos fortes, como a vírgula
@@ -308,7 +319,8 @@ function lerEnvio(o, n) {
   let texto = null;
   if (bruto !== null) {
     const pedindo = /(?<![a-z])(?:pode|poderia|consegue|conseguiria|da pra|da para|tem como)(?![a-z])/.test(n.slice(0, ab.i));
-    const r = textoAEnviar(bruto, { pergunta, pedindo });
+    const doisPontos = /: *$/.test(o.slice(0, o.length - bruto.length));
+    const r = textoAEnviar(bruto, { pergunta, pedindo, jaCitou: cita, doisPontos });
     texto = r.texto;
     // "você pode avisar a Ana que cheguei?": o "?" é do pedido
     if (texto && solto && pedindo && !ASPAS[bruto.trim()[0]]) texto = texto.replace(/\s*\?+$/, '') || null;
@@ -348,38 +360,54 @@ function lerEnvio(o, n) {
 // ── ler, apagar e estado: a fala INTEIRA tem de casar ──
 const NOME = "((?:[a-z0-9¤'.-]+)(?: [a-z0-9¤'.-]+){0,3}?)";
 const NO_WA = `(?: (?:no|pelo|do|na) (?:meu )?${WA})`;
-const QUANDO = '(?: (?:hoje|ontem|agora|ai|de novo|de hoje|de ontem))*';
+const QUANDO = '(?: (?:hoje|ontem|agora|ai|de novo|de hoje|de ontem|pra mim|para mim))*';
+const NO_MEIO = '(?:(?<! de) (?:hoje|ontem))?'; // entre o nome do grupo e o "no zap"; "de hoje" pode ser do nome
 const APAGA = '(?:apaga|apague|apagar|limpa|limpe|limpar|esquece|esqueca|esquecer|deleta|delete)';
 const DIZER = '(?:disse|mandou|falou|escreveu|respondeu)';
 const NAO_E_PESSOA = /^(?:eu|voce|vc|ele|ela|eles|elas|a gente|gente|nos|isso|que|quem|yui)(?![a-z])/;
+// "a conversa de ontem", "a mensagem de erro", "o grupo do zap": ali não há o nome de ninguém
+const NAO_E_ALVO = /^(?:um|uma|o|a|os|as|esse|essa|este|esta|aquele|aquela|nosso|nossa|hoje|ontem|amanha|agora|erro|logs?|commit|aviso|bom|boa|boas|voz|audio|sistema|console|terminal|whats ?app|whatsap|whats|zap ?zap|zap|wpp|wats)(?![a-z0-9])/;
+const VARIOS_DE_UMA_VEZ = /^(?:pessoal|galera|povo|turma|alguem|todo mundo|todos)(?![a-z])/; // só vale como nome de grupo
+const MEU = '(?:(?:minha|meu) )?';
+const NELE = `(?: (?:no|pelo) (?:meu )?${WA})`; // sem "do": "as novidades do WhatsApp" são as do aplicativo
 
 const inteira = (fonte) => new RegExp(`^(?:${fonte})$`, 'd');
 const ESTADO = inteira(`(?:(?:o |meu )?${WA} (?:(?:ta|esta|continua|ficou) (?:conectado|desconectado|ligado|funcionando|online|on)|caiu)(?: ai| agora| ainda)?`
   + `|como (?:esta|ta|anda) (?:o |a conexao do )${WA}|(?:voce |vc )?(?:ta|esta) conectad[ao] (?:no|ao) ${WA})`);
 const APAGAR = inteira(`${APAGA} (?:(?:tudo )?(?:o )?que (?:voce |vc )?(?:guardou|salvou|tem guardado|tem salvo) (?:do|no|sobre o) (?:meu )?${WA}`
-  + `|(?:a |as |o )?(?:copia|cache|historico|mensagens guardadas|mensagens salvas) do (?:meu )?${WA}|(?:o |meu )?${WA})`);
+  + `|(?:a |as |o )?(?:copia|cache|historico|mensagens guardadas|mensagens salvas) do (?:meu )?${WA}|(?:tudo|as mensagens) do (?:meu )?${WA}|(?:o |meu )?${WA})`);
 
 // conectar e desconectar o aparelho (o QR code): só o WhatsApp do próprio dono, sem nada depois ("web", "da loja" e "do Bruno" ficam fora)
 const MEU_WA = `(?:o |a |ao )?(?:meu )?${WA}`;
 const MAIS = '(?: (?:de novo|agora|ai|aqui|na yui|pra mim|me|por favor|pfv))*';
 const QUERO = '(?:eu )?(?:quero|queria|preciso)';
 const QR_DO_ZAP = `(?:qr ?code|qr|codigo qr) (?:do|pro|para o) (?:meu )?${WA}`;
-const CONECTAR = inteira(`(?:${QUERO} )?(?:me )?(?:conecta|conecte|conectar|reconecta|reconecte|reconectar|pareia|pareie|parear|vincula|vincule|vincular) (?:no )?${MEU_WA}${MAIS}`
+const CONECTAR = inteira(`(?:${QUERO} )?(?:me )?(?:conecta|conecte|conectar|reconecta|reconecte|reconectar|pareia|pareie|parear|vincula|vincule|vincular) (?:(?:no|do|com) )?${MEU_WA}${MAIS}`
   + `|(?:${QUERO}|(?:me )?(?:mostra|mostre|mostrar|manda|mande|mandar|envia|envie|gera|gere|gerar|cade)(?: me)?)(?: (?:o|um))?(?: novo)? ${QR_DO_ZAP}${MAIS}`
   // o pedido sem verbo: só "QR code", que "o QR do zap" solto pode ser outro assunto
   + `|(?:qr ?code|codigo qr) (?:do|pro|para o) (?:meu )?${WA}${MAIS}`);
-const DESCONECTAR = inteira(`(?:me )?(?:(?:desconecta|desconecte|desconectar|desvincula|desvincule|desvincular)|(?:para|pare|parar) de ler) ${MEU_WA}${MAIS}`);
+const DESCONECTAR = inteira(`(?:me )?(?:(?:desconecta|desconecte|desconectar|desvincula|desvincule|desvincular) (?:(?:no|do|com) )?`
+  + `|(?:para|pare|parar) de ler (?:(?:as )?minhas mensagens d[oe] )?)${MEU_WA}${MAIS}`);
 
 const LER = [
-  // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo }]
-  { re: inteira(`(?:(?:me )?(?:resume|resuma|mostra|conta|fala|diz)(?: me)? )?(?:o que|que|quais mensagens) (?:e que )?(?:chegou|chegaram|tem|entrou|rolou)(?: de novo| de mensagem)?${QUANDO}${NO_WA}${QUANDO}`) },
-  { re: inteira(`(?:me )?(?:resume|resumir|resuma|le|ler|leia|mostra|ve|veja|olha|olhe|confere|checa)(?: (?:o|a|as|os|meu|minha|minhas|meus))?(?: (?:ultimas )?(?:mensagens|conversas?) (?:do|no|da))?(?: meu)? ${WA}${QUANDO}`) },
-  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra)(?: (?:o|as mensagens do|a conversa do))? grupo(?: (?:da|do|de))? ${NOME}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true },
-  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra|ve)(?: (?:as|a))? (?:mensagens|mensagem|conversa) (?:da|do|de|com a|com o|com) ${NOME}${NO_WA}${QUANDO}`), nome: 1 },
+  // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo, pergunta (só com "?"), livre (nome sem veto) }]
+  { re: inteira(`(?:(?:me )?(?:resume|resuma|mostra|conta|fala|diz)(?: me)? )?(?:o que|que|quais mensagens) (?:e que )?(?:chegou|chegaram|tem|entrou|rolou|(?:eu )?perdi)(?: de novo| de mensagem)?${QUANDO}${NO_WA}${QUANDO}`) },
+  { re: inteira(`(?:me )?(?:resume|resumir|resuma|le|ler|leia|mostra|ve|veja|olha|olhe|confere|checa|da uma olhada n[oa]s?)(?: tudo(?: (?:do|no))?)?(?: (?:o|a|as|os|meu|minha|minhas|meus))*(?: (?:ultimas )?(?:mensagens|conversas?)(?: (?:novas|de hoje|de ontem))? (?:do|no|da))?(?: meu)? ${WA}${QUANDO}`) },
+  { re: inteira(`(?:(?:me )?(?:faz|faca|da|de) )?(?:um )?resumo (?:do|no) (?:meu )?${WA}${QUANDO}`) },
+  { re: inteira(`alguem (?:me )?(?:chamou|mandou|escreveu|falou|respondeu)(?: (?:mensagem|msg|comigo|algo|alguma coisa))?${QUANDO}${NELE}${QUANDO}`) },
+  { re: inteira(`(?:tem )?(?:alguma )?(?:novidades?|mensage(?:m|ns) novas?)${QUANDO}${NELE}${QUANDO}`), periodo: 'novas' },
+  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra)(?: (?:o|as mensagens do|a conversa do))?(?: ${WA} do)? grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true },
+  { re: inteira(`(?:o que|que) (?:e que )?(?:falaram|mandaram|disseram|escreveram|rolou|esta rolando|ta rolando|estao falando|tao falando|tem(?: de novo)?)${QUANDO} no grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true },
+  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra|ve)(?: (?:as|a))?(?: ultimas)? (?:mensagens|mensagem|conversa) (?:da|do|de|com a|com o|com) ${MEU}${NOME}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true },
+  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra|ve)(?: o)? ${WA} (?:da|do|de) ${MEU}(?!grupo )${NOME}${QUANDO}`), nome: 1, fraca: true },
   { re: inteira(`(?:tem|chegou|chegaram|recebi|tenho)(?: (?:alguma|algum|uma|um))?(?: (?:mensagem|mensagens|msg|msgs|coisa|algo|novidade))?(?: (?:nova|novas|novo))?${QUANDO}${NO_WA}${QUANDO}`), periodo: 'novas' },
   { re: inteira(`(?:tem|chegou) (?:(?:alguma|uma) )?(?:mensagem|msg) (?:da|do|de) ${NOME}${NO_WA}${QUANDO}`), nome: 1 },
   { re: inteira(`quem (?:me )?(?:mandou|chamou|escreveu|enviou|falou)(?: (?:mensagem|msg|comigo|algo))?${QUANDO}${NO_WA}${QUANDO}`) },
-  { re: inteira(`(?:o que|que) (?:e que )?(?:(?:a|o) )?${NOME} (?:me )?${DIZER}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true },
+  { re: inteira(`(?:(?:me )?(?:resume|resuma|mostra) |me (?:fala|conta) (?=.* ${WA}))?(?:o que|que) (?:e que )?(?:(?:a|o) )?${MEU}${NOME} (?:me )?${DIZER}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true },
+  // sem o "?" é o dono contando ("a Ana me chamou no zap")
+  { re: inteira(`(?:(?:a|o) )?${MEU}${NOME}(?: ja)? (?:(?:me )?(?:respondeu|chamou)|(?:me )?mandou (?:alguma coisa|algo|(?:alguma |uma )?(?:mensagem|msg)))${QUANDO}${NO_WA}${QUANDO}`), nome: 1, fraca: true, pergunta: true },
+  // o que o rodapé do leitor sugere, com o nome do jeito que estiver salvo
+  { re: inteira(`(?:me )?(?:resume|resuma) (?:o grupo|as mensagens (de)) ((?:[^ ]+ ){0,7}?[^ ]+)${NELE}${QUANDO}`), nome: 2, pessoa: 1, livre: true },
 ];
 
 /** A fala sem a abertura e sem o ponto do fim, para os pedidos que precisam casar inteiros. */
@@ -395,7 +423,12 @@ function miolo(n) {
 
 function lerOutros(o, n) {
   if (n.length > 300 || n.includes('\n')) return null;
-  const { ini, s, cita, agendado } = miolo(n);
+  const m0 = miolo(n);
+  const { cita, agendado } = m0;
+  let { ini, s } = m0;
+  const citaNaFala = new RegExp(`(?<![a-z])${WA}`).test(n);
+  // "ontem o que a Ana mandou no zap"
+  if (citaNaFala && s.startsWith('ontem ')) { ini += 6; s = s.slice(6); }
   if (ESTADO.test(s)) return { tipo: 'estado', forte: true };
   // com horário na frente não vale: não agendo, e desconectar agora seria o contrário do pedido
   if (!agendado && CONECTAR.test(s)) return { tipo: 'conectar', forte: true };
@@ -403,16 +436,20 @@ function lerOutros(o, n) {
   if (APAGAR.test(s)) return { tipo: 'apagar', forte: true };
   for (const r of LER) {
     const m = r.re.exec(s);
-    if (!m) continue;
+    if (!m || (r.pergunta && !/\?[ .!]*$/.test(n))) continue;
     let alvo = null;
+    let semONome = n; // "Casa Nova" e "Grupo de Hoje" não são período
     if (r.nome) {
       const [a, b] = m.indices[r.nome];
-      if (NAO_E_PESSOA.test(s.slice(a, b))) continue;
+      const quem = s.slice(a, b);
+      semONome = n.slice(0, ini + a) + n.slice(ini + b);
+      if (!r.livre && (NAO_E_PESSOA.test(quem) || NAO_E_ALVO.test(quem))) continue;
+      if (r.fraca && (OUTRO_DESTINO.test(quem) || (!r.grupo && VARIOS_DE_UMA_VEZ.test(quem)))) continue;
       alvo = o.slice(ini + a, ini + b);
     }
-    const forte = !r.fraca || cita || Boolean(r.wa && m[r.wa]) || new RegExp(`(?<![a-z])${WA}`).test(n);
-    const periodo = /(?<![a-z])ontem(?![a-z])/.test(n) ? 'ontem' : /(?<![a-z])hoje(?![a-z])/.test(n) ? 'hoje' : r.periodo ?? (/(?<![a-z])nov[ao]s?(?![a-z])/.test(s) ? 'novas' : null);
-    return { tipo: 'ler', forte, alvo, grupo: Boolean(r.grupo), periodo };
+    const forte = !r.fraca || cita || Boolean(r.wa && m[r.wa]) || citaNaFala;
+    const periodo = /(?<![a-z])ontem(?![a-z])/.test(semONome) ? 'ontem' : /(?<![a-z])hoje(?![a-z])/.test(semONome) ? 'hoje' : r.periodo ?? (/(?<![a-z])nov[ao]s?(?![a-z])/.test(semONome) ? 'novas' : null);
+    return { tipo: 'ler', forte, alvo, grupo: r.pessoa ? !m[r.pessoa] : Boolean(r.grupo), periodo };
   }
   return null;
 }
@@ -441,17 +478,18 @@ export function reconhecerPedidoDeWhatsApp(texto) {
 // ── a resposta à prévia ──
 const SIM = new Set(['sim', 'sim pode', 'sim pode enviar', 'sim pode mandar', 'sim envia', 'sim manda', 'sim confirmo', 'confirmo', 'pode enviar', 'pode mandar',
   'sim por favor', 'sim pfv', 'sim obrigado', 'sim obrigada', 'sim yui', 'sim sim', 'sim envie', 'sim mande', 'pode sim', 'manda sim', 'envia sim', 'pode mandar sim', 'pode enviar sim', 'claro que sim',
-  'confirmado', 'ok pode mandar', 'ok pode enviar', 'pode mandar por favor', 'pode enviar por favor']);
+  'confirmado', 'ok pode mandar', 'ok pode enviar', 'pode mandar por favor', 'pode enviar por favor', 'sim envia por favor', 'sim manda por favor']);
 const NAO = new Set(['nao', 'n', 'nao envia', 'nao manda', 'cancela', 'cancelar', 'deixa', 'deixa pra la', 'esquece', 'nao precisa',
-  'melhor nao', 'e melhor nao', 'nao manda nao', 'nao envia nao', 'nao mande', 'nao envie', 'nao quero', 'nao cancela', 'nao obrigado', 'nao obrigada', 'cancela isso', 'pode cancelar', 'deixa quieto']);
-const QUASE = new Set(['ok', 'okay', 'pode', 'beleza', 'blz', 'isso', 'isso mesmo', 'certo', 's', 'ss', 'sss', 'aham', 'uhum', 'manda', 'envia', 'vai', 'bora', 'claro', 'confirma', 'yes', 'pode ser', 'ok manda', 'ok envia']);
+  'melhor nao', 'e melhor nao', 'nao manda nao', 'nao envia nao', 'nao mande', 'nao envie', 'nao quero', 'nao cancela', 'nao obrigado', 'nao obrigada', 'cancela isso', 'pode cancelar', 'deixa quieto',
+  'cancela o envio', 'cancela a mensagem', 'esquece isso', 'nao manda isso', 'nao nao manda', 'nao deixa', 'nao esquece']);
+const QUASE = new Set(['ok', 'okay', 'pode', 'beleza', 'blz', 'isso', 'isso mesmo', 'certo', 's', 'ss', 'sss', 'aham', 'uhum', 'manda', 'envia', 'vai', 'bora', 'claro', 'confirma', 'yes', 'pode ser', 'ok manda', 'ok envia', 'isso pode mandar', 'isso pode enviar', 'manda ai', 'envia ai', 'manda ver']);
 const ORDINAIS = ['primeir', 'segund', 'terceir', 'quart', 'quint', 'sext', 'setim', 'oitav', 'non', 'decim'];
 const CORRECOES = [
-  cola('(?:muda|mude|troca|troque|altera|altere|corrige|corrija)(?: (?:o texto|a mensagem|(o contato|a pessoa|o destinatario)))? (?:para|pra|por)(?! favor)(?![a-z]) *:?'),
+  cola('(?:muda|mude|troca|troque|altera|altere|corrige|corrija)(?: (?:o texto|a mensagem|(o contato|a pessoa|o destinatario)))?(?: (?:para|pra|por)(?! favor)(?![a-z]) *:?| *:)'),
   cola('na verdade(?![a-z]) *[,:]?'),
   cola('nao *, *e(?![a-z]) *:?'),
   cola('escreve assim(?![a-z]) *:?'), // daqui para baixo, só texto
-  cola('nao *, *escreve(?![a-z]) *:?'),
+  cola('nao *, *(?:escreve(?: que(?! (?:horas?|dia|tal)(?![a-z])))?|(?:diz|fala) que)(?![a-z]) *:?'),
 ];
 
 const semPonto = (n) => n.replace(/[\s,]+/g, ' ').replace(/^[ .!?…]+|[ .!?…]+$/g, '');
@@ -468,7 +506,10 @@ function outroDestinatario(x, { troca, contato }) {
   return { quem: nome.join(' '), certo: contato || (comArtigo && maiusculo) };
 }
 
-/** @returns {'sim'|'nao'|'quase'|{ correcao: string, quem?: string, certo?: true }|{ numero: number }|null} */
+/** Tira o "diz que" que abre o recado. */
+export const semODiz = (t) => t.replace(/^\s*(?:diz|manda|escreve|fala) que\s+(?!(?:horas?|dia|tal)(?![a-z]))/iu, '');
+
+/** @returns {'sim'|'nao'|'quase'|{ correcao: string, quem?: string, certo?: true }|{ novoTexto: true }|{ numero: number }|null} */
 export function classificarResposta(texto) {
   if (typeof texto !== 'string') return null;
   const fala = limparTexto(texto);
@@ -479,12 +520,16 @@ export function classificarResposta(texto) {
     let fim = n.length;
     while (fim > 0 && ' .!?…,\n'.includes(n[fim - 1])) fim--;
     const s = n.slice(0, fim).replace(/[\s,]+/g, ' ');
-    if (SIM.has(s)) return 'sim';
-    if (NAO.has(s)) return 'nao';
+    if (SIM.has(s)) return n.slice(fim).includes('?') ? 'quase' : 'sim'; // "pode enviar?" é pergunta
+    if (/^(?:troca|muda|altera|corrige) (?:o texto|a mensagem)$/.test(s)) return { novoTexto: true };
+    // o dono quer mudar algo: a prévia volta, nada sai
+    if (/^sim mas (?:troca|muda|altera|corrige)(?![a-z]).* (?:para|pra) /.test(s)) return 'quase';
+    if (NAO.has(s.replace(/ (?:por favor|pfv)$/, ''))) return 'nao';
     if (QUASE.has(s)) return 'quase';
     const num = /^(?:(?:o|a|numero|o numero) )?(\d{1,2})$/.exec(s);
     if (num && Number(num[1]) > 0) return { numero: Number(num[1]) };
-    const ord = /^[oa] ([a-z]+)[oa]$/.exec(s);
+    // sem o artigo, "segunda" e "quarta" a "sexta" são dias da semana
+    const ord = /^(?:[oa] |(?!(?:segunda|quarta|quinta|sexta)$))([a-z]+)[oa]$/.exec(s);
     if (ord && ORDINAIS.includes(ord[1])) return { numero: ORDINAIS.indexOf(ord[1]) + 1 };
   }
   for (const [i, re] of CORRECOES.entries()) {
@@ -492,9 +537,10 @@ export function classificarResposta(texto) {
     if (!m) continue;
     const x = fala.slice(m[0].length);
     if (NAO.has(semPonto(normal(x)))) return 'nao'; // "na verdade, não manda"
-    const { texto: novo } = textoAEnviar(x);
+    const doisPontos = m[0].trimEnd().endsWith(':');
+    const { texto: novo } = textoAEnviar(semODiz(x), { jaCitou: true, doisPontos });
     if (!novo) return null;
-    const outro = i > 2 || m[0].trimEnd().endsWith(':') ? null : outroDestinatario(x, { troca: i === 0, contato: Boolean(m[1]) });
+    const outro = i > 2 || doisPontos ? null : outroDestinatario(x, { troca: i === 0, contato: Boolean(m[1]) });
     return { correcao: novo, ...(outro ? { quem: outro.quem } : {}), ...(outro?.certo ? { certo: true } : {}) };
   }
   return null;

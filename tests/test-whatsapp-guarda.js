@@ -327,6 +327,14 @@ await test('aprendido depois, mensagens, autores, lápides e marcas mudam para o
   assert.equal(h.aplicar({ tipo: 'editada', conversa: FAMILIA, id: 'grupo', por: ANA, texto: 'eu mesma' }), 'editada');
   assert.equal(h.aplicar(apagada('so-numero', ANA_LID, { conversa: ANA_LID })), 'apagada');
 });
+await test('o limite fica com as mais recentes do intervalo, e o número acha o que chega pelo lid depois do par', () => {
+  const { g } = montar();
+  g.aplicar(aprender());
+  // fora de ordem, para a resposta não depender de quem entrou primeiro
+  g.aplicarVarios([3, 1, 5, 2, 4].map((i) => msg(`m${i}`, { conversa: i % 2 ? ANA_LID : ANA, autor: { id: i % 2 ? ANA_LID : ANA, nome: null }, quando: AGORA - (10 - i) * MIN })));
+  for (const conversa of [ANA, ANA_LID]) assert.deepEqual(g.mensagens({ conversa, limite: 2 }).map((m) => [m.id, m.conversa]), [['m4', ANA], ['m5', ANA]]);
+  assert.deepEqual(g.mensagens({ desde: AGORA - 9 * MIN, ate: AGORA - 6 * MIN, limite: 2 }).map((m) => m.id), ['m3', 'm4']);
+});
 await test('o lid que já tem dono não troca, e o apelido vale depois de um segundo lid', () => {
   const { g, pasta } = montar();
   g.aplicar(aprender());

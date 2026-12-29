@@ -3,10 +3,11 @@
  * É lá que chega texto de fora, então tudo o que volta é conferido campo a campo, e os erros que sobem só têm código fixo.
  */
 import { conferirQr, finalValido } from './adaptador.js';
-import { idDeConversa } from './zap/regras.js';
+import { idDeConversa, idDeMensagem, MAX_TEXTO_GUARDADO, MIDIAS } from './zap/regras.js';
 
 const PAPEL = 'zap';
 const PAGINAS_MAX = 20;
+const MENSAGENS_MAX = 500;
 const ESTADOS = ['entregue', 'enviado', 'falhou', 'incerto'];
 /** Recusas do canal em que o envio com certeza não chegou a executar. */
 const NUNCA_EXECUTOU = new Set(['NOT_CONNECTED', 'METHOD_NOT_FOUND', 'BAD_PARAMS', 'FRAME_TOO_LARGE', 'BUSY']);
@@ -33,6 +34,17 @@ function conferirContato(c) {
     id, nome: nome ?? null, nomePublico: nomePublico ?? null, numero: numero ?? null, lid: lid ?? null, grupo: grupo ?? id.endsWith('@g.us'),
     ...(inteiro(participantes) ? { participantes } : {}),
   };
+}
+
+/** A mensagem só com os campos do contrato; torta = null (as outras seguem). */
+function conferirMensagem(m) {
+  if (!m || typeof m !== 'object') return null;
+  const { conversa, id, autor, autorNome, minha, quando, texto, midia, cortado } = m;
+  if (!idDeConversa(conversa) || !idDeMensagem(id) || !(autor === 'eu' || idDeConversa(autor))) return null;
+  if (!textoOuNada(autorNome, 100) || typeof minha !== 'boolean' || !inteiro(quando) || typeof cortado !== 'boolean') return null;
+  if (typeof texto !== 'string' || texto.length > MAX_TEXTO_GUARDADO) return null;
+  if (midia !== undefined && midia !== null && !MIDIAS.includes(midia)) return null;
+  return { conversa, id, autor, autorNome: autorNome ?? null, minha, quando, texto, midia: midia ?? null, cortado };
 }
 
 /** @param {{ canal: { request: Function }, prazoMs?: number, prazoDoEnvioMs?: number }} opcoes @returns {import('./adaptador.js').AdaptadorDoWhatsApp} */
@@ -76,6 +88,12 @@ export function peloZap({ canal, prazoMs = 8_000, prazoDoEnvioMs = 20_000 }) {
         depois = r.proximo;
       }
       return todos;
+    },
+    async mensagens({ conversa = null, desde, ate, limite = MENSAGENS_MAX } = {}) {
+      let r;
+      try { r = await pedir('zap.mensagens', { conversa, desde, ate, limite }); } catch (e) { throw erro(e?.code); }
+      if (!Array.isArray(r?.mensagens) || r.mensagens.length > MENSAGENS_MAX || typeof r.mais !== 'boolean') throw erro('RESPOSTA_INVALIDA');
+      return { mensagens: r.mensagens.map(conferirMensagem).filter(Boolean), mais: r.mais };
     },
     // nunca tenta de novo: na dúvida é "incerto"
     async enviar({ destino, texto, chave }) {

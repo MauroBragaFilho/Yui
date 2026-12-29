@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { criarRegistro, codigoDoErro } from '../src/core/whatsapp/zap/registro.js';
 import { semLigacao } from '../src/core/whatsapp/zap/ligacao.js';
 import { criarProcessoDoZap } from '../src/core/whatsapp/zap/processo.js';
+import { peloZap } from '../src/core/whatsapp/adaptadorDoZap.js';
 import { startChannelServer } from '../src/core/channel/server.js';
 import { acquireOwnerLock } from '../src/database/ownerLock.js';
 import { NOME_DA_CHAVE_DA_SESSAO } from '../src/core/whatsapp/zap/sessao.js';
@@ -194,7 +195,7 @@ await test('a ligação e o canal não têm marcar como lida, ficar online, grup
   noMesmoProcesso.add(processo);
   processo.iniciar();
   await dormir(50);
-  assert.deepEqual(metodos.sort(), ['zap.apagar', 'zap.contatos', 'zap.desconectar', 'zap.enviar', 'zap.estado', 'zap.parear', 'zap.qr']);
+  assert.deepEqual(metodos.sort(), ['zap.apagar', 'zap.contatos', 'zap.desconectar', 'zap.enviar', 'zap.estado', 'zap.mensagens', 'zap.parear', 'zap.qr']);
   assert.deepEqual(processo.saude(), { ok: true, pronto: true, canal: false, guarda: 'sem-chave', conectado: false, mensagens: 0 });
 });
 await test('o programa só importa o permitido: sem Discord, dotenv, config, memória, IA ou gateway; a biblioteca só no conexao.js', () => {
@@ -310,7 +311,7 @@ await test('proteção que não abre: fica no ar, não apaga nada e abre depois 
   f = await c.subir();
   await c.quando((e) => e.guarda === 'sem-chave', 'ficar sem chave');
   await dormir(400); // várias voltas do laço
-  assert.deepEqual(await c.estado(), { conectado: false, motivo: 'de-mentira', guarda: 'sem-chave', mensagens: 0 });
+  assert.deepEqual(await c.estado(), { conectado: false, motivo: 'sem-programa', guarda: 'sem-chave', mensagens: 0 }, 'sem a guarda não diz que falta parear');
   assert.equal((await f.saude()).ok, true);
   assert.deepEqual(f.ligacoes(), [], 'a ligação não começa sem a guarda');
   assert.deepEqual(await c.pedir('zap.enviar', { destino: ANA, texto: 'oi', chave: 'ap:1' }), { estado: 'falhou', motivo: 'sem-conexao' });
@@ -383,6 +384,63 @@ await test('banco ocupado ou que não abre: não apaga', async () => {
   assert.deepEqual(f.ligacoes(), []);
 });
 
+section('Mensagens');
+const RESPOSTA_MAX = 600_000;
+const ANA_LID = '999000111222@lid';
+const idsDe = (r) => r.mensagens.map((m) => m.id);
+const bytesDe = (r) => Buffer.byteLength(JSON.stringify(r));
+
+await test('pelo canal: as mais recentes do intervalo, `mais`, e o número acha o que veio pelo LID', async () => {
+  const c = await cenario();
+  const f = await c.aberto();
+  const base = Date.now() - 60_000;
+  await f.evento([1, 2, 3, 4, 5].map((i) => msg(`m${i}`, { quando: base + i })));
+  await f.evento(msg('pelo-lid', { conversa: ANA_LID, autor: { id: ANA_LID, nome: null }, quando: base + 6 }));
+  await f.evento(msg('do-bruno', { conversa: BRUNO, autor: { id: BRUNO, nome: 'Bruno Teste' }, quando: base + 7 }));
+  assert.deepEqual(idsDe(await c.pedir('zap.mensagens', { conversa: ANA })), ['m1', 'm2', 'm3', 'm4', 'm5']);
+  await f.evento(contatos([{ id: ANA, lid: ANA_LID }]));
+  for (const conversa of [ANA, ANA_LID, ANA.replace('@', ':3@')]) {
+    const r = await c.pedir('zap.mensagens', { conversa, limite: 2 });
+    assert.deepEqual([idsDe(r), r.mais], [['m5', 'pelo-lid'], true], conversa);
+  }
+  const intervalo = await c.pedir('zap.mensagens', { desde: base + 2, ate: base + 5, limite: 3 });
+  assert.deepEqual([idsDe(intervalo), intervalo.mais], [['m3', 'm4', 'm5'], true]);
+  const justo = await c.pedir('zap.mensagens', { desde: base + 3, ate: base + 5, limite: 3 });
+  assert.deepEqual([idsDe(justo), justo.mais], [['m3', 'm4', 'm5'], false], 'exatamente o limite não é `mais`');
+  const tudo = await c.pedir('zap.mensagens');
+  assert.deepEqual([tudo.mensagens.length, tudo.mais], [7, false]);
+  assert.deepEqual(tudo.mensagens[5], { conversa: ANA, id: 'pelo-lid', autor: ANA, autorNome: null, minha: false, quando: base + 6, texto: 'oi pelo-lid', midia: null, cortado: false });
+  await assert.rejects(() => c.pedir('zap.mensagens', { limite: 501 }), comCodigo('BAD_PARAMS'));
+});
+await test('o adaptador do cérebro entende o programa de verdade: o mesmo intervalo, com e sem os campos', async () => {
+  const c = await cenario();
+  const f = await c.aberto();
+  const base = Date.now() - 60_000;
+  await f.evento([1, 2, 3].map((i) => msg(`m${i}`, { quando: base + i })));
+  const a = peloZap({ canal: c.canal });
+  const bruto = await c.pedir('zap.mensagens', { conversa: ANA });
+  assert.equal(bruto.mensagens.length, 3);
+  assert.deepEqual(await a.mensagens({ conversa: ANA }), bruto);
+  assert.deepEqual(await a.mensagens(), bruto);
+  const duas = await a.mensagens({ conversa: ANA, desde: base, ate: Date.now(), limite: 2 });
+  assert.deepEqual([idsDe(duas), duas.mais], [['m2', 'm3'], true]);
+});
+await test('com mensagens no limite de tamanho a resposta cabe em 600 KB e saem as mais antigas', async () => {
+  const c = await cenario();
+  const f = await c.aberto();
+  const base = Date.now() - 60_000;
+  // 4.000 caracteres é o máximo guardado; de 3 bytes cada, contar caracteres no lugar de bytes estouraria
+  const cheia = (i) => msg(`g${String(i).padStart(2, '0')}`, { quando: base + i, texto: '€'.repeat(4000) });
+  await f.evento(Array.from({ length: 60 }, (_, i) => cheia(i)));
+  const r = await c.pedir('zap.mensagens', { conversa: ANA });
+  assert.equal(r.mais, true);
+  assert.ok(bytesDe(r) <= RESPOSTA_MAX, String(bytesDe(r)));
+  assert.ok(bytesDe(r) + Buffer.byteLength(JSON.stringify(r.mensagens[0])) + 1 > RESPOSTA_MAX, 'não cortou mais do que precisava');
+  assert.deepEqual(idsDe(r), Array.from({ length: r.mensagens.length }, (_, i) => cheia(60 - r.mensagens.length + i).id));
+  assert.ok(r.mensagens.every((m) => m.texto.length === 4000 && !m.cortado));
+  const poucas = await c.pedir('zap.mensagens', { limite: 10 });
+  assert.deepEqual([idsDe(poucas)[0], idsDe(poucas).at(-1), poucas.mensagens.length, poucas.mais], ['g50', 'g59', 10, true]);
+});
 section('Apagar tudo');
 await test('chave e banco novos, a antiga reentregue não volta, o que chega no meio entra, dois pedidos viram um', async () => {
   const c = await cenario();
@@ -552,6 +610,25 @@ await test('apagar que falha no meio avisa, e o que era para sair não volta', a
   assert.equal(x.estado().mensagens, 0);
 });
 
+await test('sem limite vêm 500; parâmetro torto é BAD_PARAMS e guarda fechada é GUARDA_FECHADA', async () => {
+  const x = await emMemoria();
+  const base = Date.now() - 60_000;
+  x.aoEvento(Array.from({ length: 501 }, (_, i) => msg(`n${i}`, { quando: base + i })));
+  const pedir = x.metodos['zap.mensagens'];
+  for (const p of [undefined, null, {}, { conversa: null, desde: null, ate: null, limite: null }, { limite: 500 }]) {
+    const r = pedir(p);
+    assert.deepEqual([r.mensagens.length, r.mensagens[0].id, r.mensagens.at(-1).id, r.mais], [500, 'n1', 'n500', true]);
+  }
+  for (const torto of [{ limite: 0 }, { limite: 501 }, { limite: 1.5 }, { limite: '10' }, { conversa: 'status@broadcast' }, { conversa: '' }, { conversa: 7 },
+    { desde: '1' }, { desde: -1 }, { desde: NaN }, { ate: Infinity }, { ate: {} }]) {
+    assert.throws(() => pedir(torto), comCodigo('BAD_PARAMS'), JSON.stringify(torto));
+  }
+  await x.p.parar();
+  const fechada = await emMemoria({ chaveiro: { criar: async () => { throw erroDeChave(); } }, esperar: false });
+  await ate(() => fechada.estado().guarda === 'sem-chave', 'sem chave');
+  assert.throws(() => fechada.metodos['zap.mensagens']({}), comCodigo('GUARDA_FECHADA'));
+});
+
 section('Parear, QR, desconectar e o aviso');
 const FASE_SEM_GUARDA = { fase: 'sem-conexao' };
 await test('sem a guarda aberta não pareia nem desconecta; com ela, só passam campos conferidos', async () => {
@@ -676,6 +753,8 @@ await test('texto, nome e número marcados não aparecem em disco, saída, saúd
   await semMarca('zap.enviar', { destino: conversa, texto: `ESTRANHO ${tudo}`, chave: 'ap:2' });
   await semMarca('zap.enviar', { destino: tudo, texto: tudo, chave: tudo });
   await semMarca('zap.estado', {});
+  assert.equal((await c.pedir('zap.mensagens', {})).mensagens[0].texto, TEXTO); // a resposta leva o texto; os logs, conferidos abaixo, não
+  await semMarca('zap.mensagens', { conversa: tudo });
   vistos.push(JSON.stringify(await f.saude()));
   const nomes = procurar([]);
   assert.ok(nomes.includes('secrets/whatsapp/guarda.db') && nomes.includes('logs/zap.log'), nomes.join());

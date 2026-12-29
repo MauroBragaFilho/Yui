@@ -12,7 +12,9 @@ import { getApprovalManager } from '../security/approvalManager.js';
 import { MARCA_WHATSAPP_DISCORD, MARCA_WHATSAPP_APP } from '../marcasDoHistorico.js';
 import { whatsappLigado, podeWhatsApp } from './modo.js';
 import { semConexao } from './adaptador.js';
-import { criarAssistenteDoWhatsApp, criarExecutorDeEnvio, TEXTOS } from './assistente.js';
+import { criarAssistenteDoWhatsApp, criarExecutorDeEnvio, fraseDoEstado, TEXTOS } from './assistente.js';
+import { criarLeitor } from './leitor.js';
+import { criarResumidor } from './resumoIa.js';
 import { criarPaginaDoQr } from './paginaDoQr.js';
 import { reconhecerPedidoDeWhatsApp, classificarResposta } from './pedido.js';
 
@@ -27,9 +29,9 @@ export const FERRAMENTA_DE_ENVIO = Object.freeze(ferr({
 
 /**
  * null com a chave off; senão { daDm(p), doApp(p), descartar(userId), responderQr(codigo) }.
- * `fachada`, quando vem de fora, já traz o executor dela.
+ * `fachada`, quando vem de fora, já traz o executor dela. `resumir` troca o resumidor (nos testes: nada de IA de verdade).
  */
-export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = semConexao(), agora = Date.now, aprovacoes = null, fachada = null, limites = null, descartarOutras = null, prazoDoEnvioMs = undefined } = {}) {
+export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = semConexao(), agora = Date.now, aprovacoes = null, fachada = null, limites = null, descartarOutras = null, prazoDoEnvioMs = undefined, resumir = null } = {}) {
   if (!whatsappLigado(env)) return null;
   const tickets = aprovacoes ?? getApprovalManager();
   let porta = fachada;
@@ -43,7 +45,8 @@ export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = 
     { canal: { dm: 'discord', celular: 'android' }[superficie] ?? 'desktop', authLevel: superficie === 'dm' ? 'discord-session' : 'bearer', agora },
   );
   const pagina = criarPaginaDoQr({ adaptador, agora });
-  const assistente = criarAssistenteDoWhatsApp({ env, adaptador, fachada: porta, aprovacoes: tickets, contexto, pagina, agora, logger, limites });
+  const leitor = criarLeitor({ adaptador, resumir: resumir ?? criarResumidor({ env }), agora, env, fraseDoEstado });
+  const assistente = criarAssistenteDoWhatsApp({ env, adaptador, fachada: porta, aprovacoes: tickets, contexto, pagina, agora, logger, limites, leitor });
 
   async function tratar(pedido, marca) {
     // lido antes: se algo quebrar, é o que diz como responder

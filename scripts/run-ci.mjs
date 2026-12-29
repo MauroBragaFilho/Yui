@@ -120,6 +120,8 @@ export const SUITES = [
   'test:whatsapptraducao',
   'test:whatsappconexao',
   'test:whatsappqr',
+  // WhatsApp, etapa 4 (tudo desligado): ler e resumir (adaptador e IA falsos). Nada conecta, sem rede.
+  'test:whatsappleitura',
   'test:desktopestadovivo',
   'test:audiorecebido',
   // Áudio recebido, 05/12: o serviço do núcleo transcreverAudio(bytes, nomeDoArquivo), só a Groq (whisper-large-v3-turbo), com a Groq falsa: formatos, chaves, falhas, nada em disco, log sem texto.

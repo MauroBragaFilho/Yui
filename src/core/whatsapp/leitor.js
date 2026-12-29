@@ -1,0 +1,307 @@
+/**
+ * Ler e resumir o WhatsApp: escolhe o período e a conversa e monta a resposta. Cabeçalhos, nomes, contagens e ordem são daqui; a IA só
+ * devolve o texto de cada conversa. O que veio de fora (e o que a IA escreveu) é neutralizado antes de aparecer.
+ * As respostas saem SEM a marca: quem põe é o serviço. Nada daqui vai para log.
+ */
+import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, chaveDoDia } from '../fuso.js';
+import { juntarContatos, procurarContato } from './contatos.js';
+import { limparTexto, limparNome, rotuloDoContato, finalDoNumero } from './texto.js';
+
+export const MAX_NA_DM = 1800;
+export const MAX_NO_APP = 6000;
+export const MAX_CONVERSAS = 12;
+const MAX_MENSAGENS = 500;
+const LITERAL = Object.freeze({ mensagens: 6, caracteres: 800 });
+const DIA_MS = 24 * 60 * 60_000;
+
+const MIDIA = Object.freeze({
+  foto: 'foto', video: 'vídeo', audio: 'áudio', documento: 'documento', figurinha: 'figurinha', localizacao: 'localização', contato: 'contato', enquete: 'enquete',
+});
+
+const PERIODOS = Object.freeze({ hoje: 'de hoje', ontem: 'de ontem', dia: 'das últimas 24 horas', semana: 'dos últimos 7 dias' });
+
+export const FRASES = Object.freeze({
+  falha: 'Não consegui ler o WhatsApp agora. Tente de novo em um minuto.',
+  semResumo: 'Não consegui resumir agora.',
+  caiu: 'A conexão do WhatsApp caiu; isto é o que eu tinha.',
+  cortado: '(Não coube tudo aqui.)',
+});
+
+/** Texto de fora numa linha: não abre bloco de código, não marca ninguém, não esconde link e não passa por aviso de progresso na DM. */
+export function neutralizar(texto) {
+  return limparTexto(texto)
+    .replace(/\s+/g, ' ')
+    .replace(/`{2,}/g, "'")
+    .replace(/@(?=everyone|here)/gi, '@\u200B')
+    .replace(/<(?=[@#:/!&a-z])/gi, '‹')
+    .replace(/\]\s*\(/g, '] (')
+    .replace(/Processando\.\.\./g, 'Processando…');
+}
+
+/** O resumo é texto de IA sobre texto de terceiros: nele não passa link nenhum. */
+export function semLink(texto) {
+  return neutralizar(String(texto ?? '')
+    .replace(/!?\[([^\]]*)\]\s*\([^)]*\)/g, '$1')
+    .replace(/\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:)\S+/gi, '[link]')
+    .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu, '[e-mail]'))
+    .replace(/^(?:-#|[#>])[#> -]*/, '')
+    // no resumo da programadora "[User]:" no começo da linha abre outra fala, e o resto sairia sem a marca
+    .replace(/^\[(?= *(?:user|assistant|tool))/i, '(');
+}
+
+// quem se chama "Você" passaria pelo dono, aqui e para a IA
+const nomeSeguro = (n) => (String(n ?? '').normalize('NFKD').replace(/\P{L}/gu, '').toLowerCase() === 'voce' ? 'alguém de nome "Você"' : semLink(limparNome(n)));
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+/** O intervalo no fuso do dono. Sem período: uma conversa mostra tudo o que há; o geral, o último dia. */
+function intervalo(periodo, comAlvo, agora, fuso) {
+  const p = partesNoFuso(agora, fuso);
+  const meiaNoite = ({ ano, mes, dia }) => inicioDoDia(ano, mes, dia, fuso).getTime();
+  if (periodo === 'hoje') return { desde: meiaNoite(p), ate: agora, nome: PERIODOS.hoje };
+  if (periodo === 'ontem') return { desde: meiaNoite(somarDias(p, -1)), ate: meiaNoite(p) - 1, nome: PERIODOS.ontem };
+  if (periodo === 'novas' || !comAlvo) return { desde: agora - DIA_MS, ate: agora, nome: PERIODOS.dia };
+  return { desde: agora - 7 * DIA_MS, ate: agora, nome: PERIODOS.semana };
+}
+
+/** Os contatos juntados, achados por qualquer endereço da pessoa. */
+function indexar(lista) {
+  const juntos = juntarContatos(lista);
+  const porId = new Map();
+  const chaves = (c) => [c.id, c.lid, c.numero && !c.grupo ? `${c.numero}@s.whatsapp.net` : null].filter(Boolean);
+  for (const c of juntos) for (const k of chaves(c)) porId.set(k, c);
+  for (const c of lista) {
+    const junto = chaves(c).map((k) => porId.get(k)).find(Boolean);
+    if (junto) porId.set(c.id, junto);
+  }
+  return { juntos, porId };
+}
+
+/** Para LER vale também quem não está na agenda, pelo nome que a própria pessoa escolheu; o da agenda tem a vez. */
+function procurar(juntos, alvo, grupo) {
+  const pedido = { para: alvo, grupo, exato: true };
+  const naAgenda = procurarContato(juntos, pedido);
+  if (naAgenda.tipo === 'um' || naAgenda.tipo === 'varios') return naAgenda;
+  return procurarContato(juntos.map((c) => ({ ...c, nome: c.nome || c.nomePublico })), pedido);
+}
+
+/**
+ * @param {{ adaptador: object, resumir?: Function, agora?: () => number, env?: object, fraseDoEstado?: (estado: object) => string }} deps
+ * @returns async ({ pedido, superficie }) => ({ tratado: boolean, texto: string })
+ */
+export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env = process.env, fraseDoEstado = () => 'O WhatsApp não está conectado.' }) {
+  const NAO = Object.freeze({ tratado: false, texto: '' });
+
+  const buscar = async (p) => {
+    const r = await adaptador.mensagens(p);
+    return { mensagens: [...r.mensagens].sort((a, b) => a.quando - b.quando), mais: r.mais === true };
+  };
+
+  /** Corta em linha inteira e avisa. */
+  function caber(linhas, max) {
+    const tudo = linhas.join('\n');
+    if (tudo.length <= max) return tudo;
+    const sobram = [];
+    let usado = FRASES.cortado.length;
+    for (const l of linhas) {
+      if (usado + l.length + 1 > max) break;
+      sobram.push(l);
+      usado += l.length + 1;
+    }
+    return [...sobram, FRASES.cortado].join('\n');
+  }
+
+  function quando(ms, fuso, comDia) {
+    const p = partesNoFuso(ms, fuso);
+    const dois = (n) => String(n).padStart(2, '0');
+    const hora = `${dois(p.hora)}:${dois(p.minuto)}`;
+    return comDia ? `${dois(p.dia)}/${dois(p.mes)} ${hora}` : hora;
+  }
+
+  const corpo = (m) => [m.midia ? `[${MIDIA[m.midia] ?? 'anexo'}]` : '', m.texto ?? ''].filter(Boolean).join(' ');
+
+  function quemEscreveu(m, porId) {
+    if (m.minha) return 'Você';
+    const c = porId.get(m.autor);
+    const fim = finalDoNumero(c?.numero ?? String(m.autor).split('@')[0]);
+    return nomeSeguro(c?.nome || m.autorNome || c?.nomePublico || (fim && !String(m.autor).endsWith('@lid') ? `final ${fim}` : 'alguém'));
+  }
+
+  /** Uma conversa com o que o código sabe dela: o contato (ou o que as mensagens dizem) e as contagens. */
+  function conversaDe(id, mensagens, porId) {
+    const grupo = String(id).endsWith('@g.us');
+    const contato = porId.get(id) ?? {
+      id, grupo, nome: null, numero: grupo || String(id).endsWith('@lid') ? null : String(id).split('@')[0],
+      nomePublico: grupo ? null : mensagens.find((m) => !m.minha && m.autorNome)?.autorNome ?? null,
+    };
+    const nome = nomeSeguro(contato.nome || contato.nomePublico);
+    return {
+      contato, grupo, mensagens, nome,
+      titulo: grupo ? `grupo ${nome}` : nome,
+      recebidas: mensagens.filter((m) => !m.minha).length,
+      ultima: mensagens[mensagens.length - 1].quando,
+    };
+  }
+
+  // o jeito de pedir o resto tem de ser reconhecido por pedido.js
+  const comoPedir = (c) => (c.grupo ? `resume o grupo ${c.nome} no zap` : `resume as mensagens de ${c.nome} no zap`);
+  const contagem = (c) => plural(c.recebidas || c.mensagens.length, 'mensagem', 'mensagens');
+
+  async function paraIa(conversas, porId, fuso) {
+    if (!resumir) return null;
+    try {
+      const r = await resumir(conversas.map((c, i) => ({
+        n: i + 1, tipo: c.grupo ? 'grupo' : 'pessoa', nome: c.nome,
+        mensagens: c.mensagens.map((m) => ({ quem: quemEscreveu(m, porId), quando: quando(m.quando, fuso, true), texto: corpo(m) })),
+      })));
+      return r?.ok === true && Array.isArray(r.itens) ? r : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** O resumo pronto: pessoas antes de grupos e, dentro, primeiro o que pede resposta. `todas` já vem na ordem de leitura. */
+  async function resumo(todas, { cabeca, porId, fuso, max, mais }) {
+    const lidas = todas.slice(0, MAX_CONVERSAS);
+    const r = await paraIa(lidas, porId, fuso);
+    if (!r) {
+      const linhas = [...cabeca, FRASES.semResumo, ...todas.map((c) => `${c.titulo}: ${contagem(c)}`)];
+      return caber(linhas, max);
+    }
+    const porNumero = new Map(r.itens.map((it) => [it.n, it]));
+    const cortadas = new Set(r.cortadas ?? []);
+    const itens = lidas.map((c, i) => ({ c, it: porNumero.get(i + 1), cortada: cortadas.has(i + 1) }))
+      .sort((a, b) => Number(a.c.grupo) - Number(b.c.grupo) || Number(b.it?.pedeResposta === true) - Number(a.it?.pedeResposta === true));
+    const blocos = itens.map(({ c, it, cortada }) => ({
+      c,
+      linhas: [
+        `**${c.titulo}** (${contagem(c)}${it?.pedeResposta ? ', pede resposta' : ''})`,
+        (it && semLink(it.resumo)) || 'Sem resumo desta.',
+        ...(cortada || (mais && todas.length === 1) ? ['Li só as mensagens mais recentes desta.'] : []),
+      ],
+    }));
+
+    const avisoDeMais = mais && todas.length > 1 ? ['Há mais mensagens do que eu leio de uma vez; li as mais recentes.'] : [];
+    const rodape = (dentro, fora) => (fora.length ? [`Li ${dentro} de ${plural(todas.length, 'conversa', 'conversas')}. Para o resto, peça: ${comoPedir(fora[0])}`] : []);
+    let cabem = blocos.length;
+    let linhas;
+    do {
+      const dentro = blocos.slice(0, cabem);
+      const fora = [...blocos.slice(cabem).map((b) => b.c), ...todas.slice(MAX_CONVERSAS)];
+      linhas = [...cabeca];
+      let secao = null;
+      for (const b of dentro) {
+        const nova = b.c.grupo ? '**Grupos**' : '**Pessoas**';
+        if (todas.length > 1 && nova !== secao) linhas.push('', nova);
+        secao = nova;
+        linhas.push(...b.linhas);
+      }
+      linhas.push(...avisoDeMais, ...rodape(dentro.length, fora));
+      cabem -= 1;
+    } while (linhas.join('\n').length > max && cabem > 0);
+    return caber(linhas, max);
+  }
+
+  async function ler(pedido, superficie) {
+    const fraco = pedido.forte !== true;
+    const responder = (texto) => ({ tratado: true, texto });
+    const max = superficie === 'dm' ? MAX_NA_DM : MAX_NO_APP;
+    const fuso = fusoDoDono(env);
+    const t = agora();
+    const comAlvo = Boolean(pedido.alvo);
+
+    const estado = await adaptador.estado();
+    const caiu = estado?.conectado !== true;
+    const semLigacao = () => (fraco ? NAO : responder(fraseDoEstado(estado)));
+    if (caiu && estado?.motivo !== 'esperando' && estado?.motivo !== 'conectando') return semLigacao();
+
+    const { juntos, porId } = indexar(await adaptador.contatos());
+    const { desde, ate, nome: periodo } = intervalo(pedido.periodo, comAlvo, t, fuso);
+    const cabeca = caiu ? [FRASES.caiu] : [];
+
+    if (!comAlvo) {
+      const { mensagens, mais } = await buscar({ conversa: null, desde, ate, limite: MAX_MENSAGENS });
+      const porConversa = new Map();
+      for (const m of mensagens) {
+        const chave = porId.get(m.conversa)?.id ?? m.conversa;
+        if (!porConversa.has(chave)) porConversa.set(chave, []);
+        porConversa.get(chave).push(m);
+      }
+      const todas = [...porConversa].map(([id, lista]) => conversaDe(id, lista, porId)).filter((c) => c.recebidas > 0)
+        .sort((a, b) => Number(a.grupo) - Number(b.grupo) || b.ultima - a.ultima);
+      if (!todas.length) {
+        if (caiu && !mensagens.length) return semLigacao();
+        return responder([...cabeca, `Não há mensagens recebidas no WhatsApp ${periodo}.`].join('\n'));
+      }
+      const total = todas.reduce((s, c) => s + c.recebidas, 0);
+      cabeca.push(`WhatsApp ${periodo}: ${plural(todas.length, 'conversa', 'conversas')}, ${plural(total, 'mensagem recebida', 'mensagens recebidas')}.`);
+      return responder(await resumo(todas, { cabeca, porId, fuso, max, mais }));
+    }
+
+    const achado = procurar(juntos, pedido.alvo, pedido.grupo === true);
+    if (achado.tipo !== 'um' && achado.tipo !== 'varios') {
+      return fraco ? NAO : responder(`Não achei "${nomeSeguro(pedido.alvo)}" ${pedido.grupo ? 'nos seus grupos' : 'nos seus contatos'} do WhatsApp.`);
+    }
+
+    // "tem mensagem guardada" olha os 7 dias; "no período" é o que o pedido quer
+    const temEm = async (c, de, para) => {
+      for (const conversa of [c.id, c.lid].filter(Boolean)) {
+        if ((await buscar({ conversa, desde: de, ate: para, limite: 1 })).mensagens.length) return true;
+      }
+      return false;
+    };
+    const algumGuardado = async (lista) => {
+      for (const c of lista) if (await temEm(c, t - 7 * DIA_MS, t)) return true;
+      return false;
+    };
+
+    let contato = achado.contato ?? null;
+    if (!contato) {
+      const comMensagem = [];
+      for (const c of achado.contatos) if (await temEm(c, desde, ate)) comMensagem.push(c);
+      const todosVistos = achado.total === achado.contatos.length;
+      if (todosVistos && comMensagem.length === 1) [contato] = comMensagem;
+      else {
+        if (fraco && !(await algumGuardado(achado.contatos))) return NAO;
+        if (caiu && !(await algumGuardado(achado.contatos))) return semLigacao();
+        const opcoes = comMensagem.length > 1 ? comMensagem : achado.contatos;
+        return responder([
+          ...cabeca, `Achei mais de um "${nomeSeguro(pedido.alvo)}". Peça de novo com o nome mais completo:`,
+          ...opcoes.map((c) => `- ${semLink(rotuloDoContato(c))}`),
+        ].join('\n'));
+      }
+    }
+
+    let lidas = await buscar({ conversa: contato.id, desde, ate, limite: MAX_MENSAGENS });
+    if (!lidas.mensagens.length && contato.lid) lidas = await buscar({ conversa: contato.lid, desde, ate, limite: MAX_MENSAGENS });
+    const nome = nomeSeguro(contato.nome || contato.nomePublico);
+    const titulo = contato.grupo ? `grupo ${nome}` : nome;
+    if (!lidas.mensagens.length) {
+      const guardado = await temEm(contato, t - 7 * DIA_MS, t);
+      if (fraco && !guardado) return NAO;
+      if (caiu && !guardado) return semLigacao();
+      return responder([...cabeca, `Não há mensagens ${contato.grupo ? 'no' : 'de'} ${titulo} ${periodo} no que eu guardei.`].join('\n'));
+    }
+
+    const { mensagens, mais } = lidas;
+    const soma = mensagens.reduce((s, m) => s + String(m.texto ?? '').length, 0);
+    if (!mais && mensagens.length <= LITERAL.mensagens && soma <= LITERAL.caracteres) {
+      const comDia = chaveDoDia(mensagens[0].quando, fuso) !== chaveDoDia(t, fuso);
+      return responder(caber([
+        ...cabeca, `WhatsApp, ${titulo}, ${periodo}:`,
+        ...mensagens.map((m) => `[${quando(m.quando, fuso, comDia)}] ${quemEscreveu(m, porId)}: ${neutralizar(corpo(m))}${m.cortado ? ' (cortada)' : ''}`),
+      ], max));
+    }
+    const conversa = { ...conversaDe(contato.id, mensagens, porId), contato, grupo: Boolean(contato.grupo), nome, titulo };
+    cabeca.push(`WhatsApp, ${titulo}, ${periodo}:`);
+    return responder(await resumo([conversa], { cabeca, porId, fuso, max, mais }));
+  }
+
+  return async ({ pedido, superficie } = {}) => {
+    try {
+      return await ler(pedido, superficie);
+    } catch {
+      // pedido fraco que falha segue a conversa de sempre; o erro pode trazer conteúdo e não sai daqui
+      return pedido?.forte === true ? { tratado: true, texto: FRASES.falha } : NAO;
+    }
+  };
+}

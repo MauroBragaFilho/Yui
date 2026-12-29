@@ -1,5 +1,5 @@
 // O WhatsApp FALSO dos testes: guarda o que foi "enviado" e denuncia qualquer método fora do contrato (core/whatsapp/adaptador.js). Sem rede.
-// Os contatos são inventados. `receber` guarda mensagens de terceiros que NENHUM fluxo desta etapa pode ler.
+// Os contatos são inventados. `mensagens` é o que a guarda teria, para o pedido de ler. `receber` é o que chega de terceiros e nunca vira fala do dono.
 export const FRASE_MARCADA = 'ZEBRA-LILAS-4471';
 
 export const CONTATOS = Object.freeze([
@@ -10,13 +10,13 @@ export const CONTATOS = Object.freeze([
   { id: 'g-fam', nome: 'Família de Teste', nomePublico: null, numero: null, lid: null, grupo: true, participantes: 12 },
 ]);
 
-export function criarWhatsAppFalso({ contatos = CONTATOS, conectado = true, resultado = 'entregue', motivo, demoraMs = 0, lancar = false, guardadas = 0,
+export function criarWhatsAppFalso({ contatos = CONTATOS, conectado = true, resultado = 'entregue', motivo, demoraMs = 0, lancar = false, guardadas = 0, mensagens = [],
   final, motivoDoEstado, fase = 'qr', qr = { fase: 'qr', lado: 21, bits: '10'.repeat(220) + '1' }, desconexao = { ok: true, noCelular: true } } = {}) {
   const enviados = [];
   const chamadas = [];
   const proibidas = [];
   const recebidas = [];
-  const estado = { contatos: contatos.map((c) => ({ ...c })), conectado, resultado, motivo, demoraMs, lancar, guardadas, final, motivoDoEstado, fase, qr, desconexao };
+  const estado = { contatos: contatos.map((c) => ({ ...c })), conectado, resultado, motivo, demoraMs, lancar, guardadas, final, motivoDoEstado, fase, qr, desconexao, mensagens };
   const esperar = () => (estado.demoraMs ? new Promise((r) => setTimeout(r, estado.demoraMs)) : null);
   const contrato = {
     estado: async () => ({ conectado: estado.conectado, ...(estado.final ? { final: estado.final } : {}), ...(estado.motivoDoEstado ? { motivo: estado.motivoDoEstado } : {}) }),
@@ -29,6 +29,10 @@ export function criarWhatsAppFalso({ contatos = CONTATOS, conectado = true, resu
       await esperar();
       if (estado.lancar) throw new Error(`falha ao mandar "${texto}" para ${destino}`); // o erro traz conteúdo de propósito: não pode vazar
       return { estado: estado.resultado, ...(estado.motivo ? { motivo: estado.motivo } : {}) };
+    },
+    mensagens: async ({ conversa = null, desde = 0, ate = Infinity, limite = 500 } = {}) => {
+      const todas = estado.mensagens.filter((m) => (conversa === null || m.conversa === conversa) && m.quando >= desde && m.quando <= ate).sort((a, b) => a.quando - b.quando);
+      return { mensagens: todas.slice(-limite).map((m) => ({ ...m })), mais: todas.length > limite };
     },
     apagarGuardado: async () => ({ ok: true, mensagens: estado.guardadas }),
   };

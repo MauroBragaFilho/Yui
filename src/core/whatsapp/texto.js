@@ -39,7 +39,8 @@ export function finalDoNumero(numero) {
 }
 
 export function rotuloDoContato(c) {
-  const nome = limparNome(c?.nome || c?.nomePublico);
+  // o nome do grupo é de quem o criou: não vira link, nem passa por aviso de progresso na DM (que não sairia)
+  const nome = limparNome(c?.nome || c?.nomePublico).replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+/gi, '[link]').replace(/Processando\.\.\./g, 'Processando…');
   if (c?.grupo) {
     const n = Number(c.participantes);
     return `grupo ${nome}${Number.isInteger(n) && n > 0 ? ` (${n} ${n === 1 ? 'pessoa' : 'pessoas'})` : ''}`;
