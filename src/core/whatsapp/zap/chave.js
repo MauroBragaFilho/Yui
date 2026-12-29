@@ -7,16 +7,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { restrictFileToOwner } from '../../channel/secret.js';
+import { PREPARO_DPAPI } from '../../dpapi.js';
 
 const TAMANHO = 32;
 
-// os bytes vão em base64 pela ENTRADA PADRÃO (nunca na linha de comando); assíncrono para o programa seguir respondendo à saúde.
-// Sem nenhum comando de módulo (nem Add-Type): para achar um, o PowerShell pode vasculhar todos os módulos da máquina, e passa do prazo.
-const SYSTEM_SECURITY = 'System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a';
+// os bytes vão em base64 pela ENTRADA PADRÃO (nunca na linha de comando); assíncrono para o programa seguir respondendo à saúde
 function dpapi(metodo, buf) {
   const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const script = `$ErrorActionPreference = 'Stop'; $PSModuleAutoLoadingPreference = 'None'; [void][Reflection.Assembly]::Load('${SYSTEM_SECURITY}'); `
-    + '$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); '
+  const script = `${PREPARO_DPAPI}$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); `
     + `[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${metodo}($b, $null, 'CurrentUser'))`;
   return new Promise((resolve, reject) => {
     const filho = execFile(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 20_000 }, (err, saida) => {

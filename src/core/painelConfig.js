@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { PREPARO_DPAPI } from './dpapi.js';
 import { conferirAreas, mensagemDeRecusa } from './orquestracao/areasLivres.js';
 import { avisarMudancas } from './recargaAoVivo.js';
 
@@ -265,9 +266,9 @@ const ESCOPO_DPAPI = 'CurrentUser';
 const windowsPowerShell = () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 function dpapi(modo, entrada) {
   // O texto vai pela ENTRADA PADRÃO do PowerShell (nunca na linha de comando nem no ambiente); a saída é só base64 (proteger) ou o texto (abrir).
-  const script = modo === 'proteger'
-    ? "Add-Type -AssemblyName System.Security; $b = [Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b, $null, '" + ESCOPO_DPAPI + "'))"
-    : "Add-Type -AssemblyName System.Security; $b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($b, $null, '" + ESCOPO_DPAPI + "'))";
+  const script = PREPARO_DPAPI + (modo === 'proteger'
+    ? "$b = [Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b, $null, '" + ESCOPO_DPAPI + "'))"
+    : "$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($b, $null, '" + ESCOPO_DPAPI + "'))");
   return execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], { input: entrada, encoding: 'utf8', windowsHide: true, timeout: 20_000, stdio: ['pipe', 'pipe', 'ignore'] }).trim();
 }
 /** O protetor padrão (DPAPI, só no Windows). Injetável para teste: { proteger(texto) -> texto, abrir(texto) -> texto }. */
