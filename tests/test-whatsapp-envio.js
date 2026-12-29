@@ -524,6 +524,115 @@ await test('leitura, estado e apagar com o WhatsApp conectado', async () => {
   assert.match((await m.dm('apaga o que você guardou do WhatsApp')).text, /Apaguei o que eu tinha guardado/);
 });
 
+section('Conectar, desconectar e o estado');
+const ENDERECO = 'https://yui.exemplo.ts.net';
+/** Fala no app com o endereço por onde ele chegou (o que o rotas.js passa). */
+async function noApp(m, texto, { superficie = 'desktop', endereco = ENDERECO, origem = 'digitado' } = {}) {
+  const ctx = Object.freeze({ ...buildContext({ platform: 'desktop', userId: OWNER, isDM: true }), principal: { tipo: 'aparelho', aparelhoId: 'ap-1', userId: OWNER }, canal: 'desktop:owner' });
+  return m.servico.doApp({ ctx, texto, conversa: 'app:ap-1:qr', superficie, origem, vista: { situacao: 'desconhecida' }, endereco });
+}
+const CONECTA = 'conecta o meu WhatsApp';
+const linkDe = (r) => /\]\((https:\/\/yui\.exemplo\.ts\.net\/v1\/whatsapp\/qr\/[A-Za-z0-9_-]{32})\)/.exec(r.text)?.[1] ?? null;
+
+await test('no Desktop: o link da página do QR, os passos e a validade; pedir de novo dá o mesmo link; também no nível leitura', async () => {
+  for (const nivel of ['leitura', 'ativo']) {
+    const m = montar({ nivel, falso: { conectado: false } });
+    const r = await noApp(m, CONECTA);
+    assert.equal(r.kind, 'conectar');
+    const link = linkDe(r);
+    assert.ok(link, r.text);
+    assert.match(r.text, /\[Abrir o QR code\]/);
+    assert.match(r.text, /Aparelhos conectados > Conectar um aparelho/);
+    assert.match(r.text, /se atualiza sozinha e vale 5 minutos\./);
+    assert.equal(linkDe(await noApp(m, 'mostra o QR code do WhatsApp')), link);
+    m.relogio.t += 5 * MIN;
+    assert.notEqual(linkDe(await noApp(m, CONECTA)), link);
+    const pagina = await m.servico.responderQr(link.split('/').at(-1));
+    assert.equal(pagina.status, 404, 'o link antigo venceu');
+  }
+});
+await test('DM e celular: manda pedir no Desktop, sem começar pareamento nem mostrar link', async () => {
+  const m = montar({ falso: { conectado: false } });
+  for (const r of [await m.dm(CONECTA), await noApp(m, CONECTA, { superficie: 'celular' })]) {
+    assert.match(r.text, /Peça no Yui Desktop, no computador: o QR code aparece lá/);
+    assert.ok(!r.text.includes('http'), r.text);
+  }
+  assert.ok(!m.f.chamadas.includes('parear'));
+});
+await test('já conectado: só o final, em qualquer superfície, sem parear', async () => {
+  const m = montar({ falso: { conectado: true, final: '1234' } });
+  for (const r of [await m.dm(CONECTA), await noApp(m, CONECTA), await noApp(m, CONECTA, { superficie: 'celular' })]) {
+    assert.match(r.text, /\nO WhatsApp já está conectado \(número com final 1234\)\.$/);
+  }
+  assert.ok(!m.f.chamadas.includes('parear'));
+  assert.match((await noApp(montar({ falso: { final: '5500900001234' } }), CONECTA)).text, /já está conectado\.$/, 'um "final" que não são 4 dígitos não aparece');
+});
+await test('sem endereço que abra o link, não começa o pareamento', async () => {
+  const m = montar({ falso: { conectado: false } });
+  assert.match((await noApp(m, CONECTA, { endereco: null })).text, /o link do QR code não abre/);
+  assert.ok(!m.f.chamadas.includes('parear'));
+});
+await test('cada fase do parear vira uma frase, e só abrindo e qr mostram o link', async () => {
+  const casos = [
+    ['abrindo', /Abrir o QR code/], ['qr', /Abrir o QR code/], ['conectando', /voltando a conectar/], ['esperando', /voltando a conectar/], ['conectado', /já está conectado/],
+    ['espere', /para o WhatsApp não estranhar/], ['sem-biblioteca', /não está instalada/], ['sem-programa', /não respondeu/], ['sem-conexao', /não respondeu/],
+    ['recusado', /Não consegui começar/], ['erro', /Não consegui começar/], ['<b>x</b>', /Não consegui começar/],
+  ];
+  for (const [fase, frase] of casos) {
+    const r = await noApp(montar({ falso: { conectado: false, fase } }), CONECTA);
+    assert.match(r.text, frase, fase);
+    assert.equal(r.text.includes('http'), fase === 'abrindo' || fase === 'qr', fase);
+    assert.ok(!r.text.includes('<b>'));
+  }
+});
+await test('desconectar: as três respostas, sem parear e em qualquer superfície', async () => {
+  const casos = [
+    [{ ok: true, noCelular: true }, /Desconectei o WhatsApp e parei de ler\. As mensagens somem em até 7 dias; contatos e grupos ficam até você pedir "apaga o WhatsApp"\./],
+    [{ ok: true, noCelular: false }, /não consegui avisar o WhatsApp\. No celular, em Aparelhos conectados, remova o aparelho Yui\./],
+    [{ ok: false, noCelular: false }, /Não consegui desconectar agora/],
+  ];
+  for (const [desconexao, frase] of casos) {
+    const m = montar({ falso: { desconexao } });
+    assert.match((await m.dm('desconecta o meu WhatsApp')).text, frase);
+    assert.match((await noApp(m, 'para de ler o meu WhatsApp')).text, frase);
+  }
+  assert.match((await montar({ adaptador: semConexao() }).dm('desvincula o meu WhatsApp')).text, /Não consegui desconectar/);
+});
+await test('desconectar sem aparelho no celular: diz que não está conectado, mas ainda chama o desconectar (cancela o QR)', async () => {
+  for (const [motivoDoEstado, semAparelho] of [['sem-pareamento', true], ['venceu', true], ['desvinculado', true], ['abrindo', true], ['qr', true],
+    ['conectando', false], ['esperando', false], ['recusado', false], ['substituido', false], [undefined, false]]) {
+    const m = montar({ falso: { conectado: false, motivoDoEstado, desconexao: { ok: true, noCelular: false } } });
+    const r = await m.dm('desconecta o meu WhatsApp');
+    assert.match(r.text, semAparelho ? /\nO WhatsApp não está conectado\.$/ : /não consegui avisar o WhatsApp/, String(motivoDoEstado));
+    assert.ok(m.f.chamadas.includes('desconectar'), String(motivoDoEstado));
+  }
+  const avisou = montar({ falso: { conectado: false, motivoDoEstado: 'qr', desconexao: { ok: true, noCelular: true } } });
+  assert.match((await avisou.dm('desconecta o meu WhatsApp')).text, /Desconectei o WhatsApp/);
+  const falhou = montar({ falso: { conectado: false, motivoDoEstado: 'sem-pareamento', desconexao: { ok: false, noCelular: false } } });
+  assert.match((await falhou.dm('desconecta o meu WhatsApp')).text, /Não consegui desconectar agora/);
+});
+await test('o que não é digitado nem falado pelo dono não conecta nem desconecta', async () => {
+  const m = montar({ falso: { conectado: false } });
+  for (const origem of ['anexo', 'encaminhado', 'outro']) {
+    assert.deepEqual(await noApp(m, CONECTA, { origem }), { handled: false });
+    assert.deepEqual(await m.dm('desconecta o meu WhatsApp', { origem }), { handled: false });
+  }
+  assert.deepEqual(m.f.chamadas, []);
+});
+await test('o estado e o pedido de ler dizem o motivo de não estar conectado', async () => {
+  const casos = [
+    ['sem-pareamento', /peça "conecta o meu WhatsApp" no Yui Desktop/], ['esperando', /caiu e estou tentando de novo/], ['espere', /Estou esperando/], ['venceu', /venceu/],
+    ['desvinculado', /removido no seu celular/], ['recusado', /recusou/], ['substituido', /outra conexão assumiu/], ['desatualizado', /precisa ser atualizada/],
+    ['sessao-perdida', /Perdi a conexão salva/], ['sem-biblioteca', /não está instalada/], ['sem-programa', /não está conectado\./], ['toString', /não está conectado\./],
+  ];
+  for (const [motivoDoEstado, frase] of casos) {
+    const m = montar({ falso: { conectado: false, motivoDoEstado } });
+    assert.match((await m.dm('o WhatsApp está conectado?')).text, frase, motivoDoEstado);
+    assert.match((await m.dm('o que chegou no WhatsApp hoje?')).text, frase, motivoDoEstado);
+  }
+  assert.match((await montar({ falso: { final: '1234' } }).dm('o WhatsApp caiu?')).text, /O WhatsApp está conectado \(número com final 1234\)\./);
+});
+
 section('A ferramenta, a chave e a porta');
 await test('a ferramenta fica fora do catálogo central; a matriz só deixa o dono, com confirmação', async () => {
   assert.equal(FERRAMENTA_DE_ENVIO.riskClass, 4);

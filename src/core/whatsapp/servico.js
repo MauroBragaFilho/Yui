@@ -13,6 +13,7 @@ import { MARCA_WHATSAPP_DISCORD, MARCA_WHATSAPP_APP } from '../marcasDoHistorico
 import { whatsappLigado, podeWhatsApp } from './modo.js';
 import { semConexao } from './adaptador.js';
 import { criarAssistenteDoWhatsApp, criarExecutorDeEnvio, TEXTOS } from './assistente.js';
+import { criarPaginaDoQr } from './paginaDoQr.js';
 import { reconhecerPedidoDeWhatsApp, classificarResposta } from './pedido.js';
 
 const INDISPONIVEL = 'O WhatsApp da Yui está indisponível agora. Não enviei nada.';
@@ -25,7 +26,7 @@ export const FERRAMENTA_DE_ENVIO = Object.freeze(ferr({
 }));
 
 /**
- * null com a chave off; senão { daDm(p), doApp(p), descartar(userId) }.
+ * null com a chave off; senão { daDm(p), doApp(p), descartar(userId), responderQr(codigo) }.
  * `fachada`, quando vem de fora, já traz o executor dela.
  */
 export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = semConexao(), agora = Date.now, aprovacoes = null, fachada = null, limites = null, descartarOutras = null, prazoDoEnvioMs = undefined } = {}) {
@@ -41,7 +42,8 @@ export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = 
     { userId, role: 'OWNER', memoryScope: 'personal', channelKind: 'dm' },
     { canal: { dm: 'discord', celular: 'android' }[superficie] ?? 'desktop', authLevel: superficie === 'dm' ? 'discord-session' : 'bearer', agora },
   );
-  const assistente = criarAssistenteDoWhatsApp({ env, adaptador, fachada: porta, aprovacoes: tickets, contexto, agora, logger, limites });
+  const pagina = criarPaginaDoQr({ adaptador, agora });
+  const assistente = criarAssistenteDoWhatsApp({ env, adaptador, fachada: porta, aprovacoes: tickets, contexto, pagina, agora, logger, limites });
 
   async function tratar(pedido, marca) {
     // lido antes: se algo quebrar, é o que diz como responder
@@ -70,11 +72,13 @@ export function iniciarWhatsApp({ env = process.env, logger = null, adaptador = 
       return tratar({ userId: String(userId), texto, superficie: 'dm', conversa: `discord-dm:${channelId}`, origem, vista }, MARCA_WHATSAPP_DISCORD);
     },
     /** Desktop e celular: o ctx é o que o servidor montou para o aparelho pareado. */
-    async doApp({ ctx, texto, conversa, superficie, origem, vista } = {}) {
+    async doApp({ ctx, texto, conversa, superficie, origem, vista, endereco } = {}) {
       if (superficie !== 'desktop' && superficie !== 'celular') return { handled: false };
       if (!conversa || !podeWhatsApp({ ctx, superficie }, env)) return { handled: false };
-      return tratar({ userId: String(ctx.userId), texto, superficie, conversa, origem, vista }, MARCA_WHATSAPP_APP);
+      return tratar({ userId: String(ctx.userId), texto, superficie, conversa, origem, vista, endereco }, MARCA_WHATSAPP_APP);
     },
     descartar: (userId) => assistente.descartar(userId),
+    /** A página do QR, para a rota pública da API: o código do link é a credencial. */
+    responderQr: (codigo) => pagina.responder(codigo),
   };
 }

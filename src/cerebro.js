@@ -414,6 +414,7 @@ async function bootstrap() {
       const { iniciarWhatsApp } = await import('./core/whatsapp/servico.js');
       const { definirPortaDoWhatsApp } = await import('./core/whatsapp/porta.js');
       const { peloZap } = await import('./core/whatsapp/adaptadorDoZap.js');
+      const { criarTratadorDoAviso } = await import('./core/whatsapp/avisoDoZap.js');
       // quando o WhatsApp responde, as outras perguntas que esperavam um "sim" caem
       const descartarOutras = async (userId) => {
         descartarSugestaoPendente();
@@ -431,6 +432,8 @@ async function bootstrap() {
           const vista = p?.vista?.situacao === 'previa' ? { situacao: 'previa', id: String(p.vista.id ?? '').slice(0, 8) } : { situacao: p?.vista?.situacao === 'desconhecida' ? 'desconhecida' : 'outra' };
           return zap.daDm({ userId, texto: String(p?.texto ?? '').slice(0, 5000), channelId: String(p?.channelId ?? '').slice(0, 40), origem: ORIGENS.includes(p?.origem) ? p.origem : 'outro', vista, ehDono: isOwnerId(userId) || userId === String(ownerId) });
         }, { roles: ['bot'], timeoutMs: 40_000 });
+        // o programa do WhatsApp avisa que parou, só com um código; o texto ao dono é montado aqui
+        channel.handle('zap.aviso', criarTratadorDoAviso(), { roles: ['zap'] });
       }
     }
   } catch (err) { logger.error(`[Cérebro] o WhatsApp não subiu (${err?.code ?? err?.name ?? 'erro'}); o resto segue sem ele.`); }

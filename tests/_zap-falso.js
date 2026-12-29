@@ -20,9 +20,14 @@ const protetor = {
   },
 };
 
+let salto = 0; // adianta o relógio da conta de promessas soltas
 let entregar = null;
+let parou = null; // o aoAviso
+let pendente = marca('aviso-pendente') ? 'desvinculado' : null;
 const ligacao = {
-  async iniciar({ aoEvento }) { entregar = aoEvento; avisar({ tipo: 'ligacao', acao: 'iniciar' }); },
+  async iniciar({ aoEvento, aoAviso }) { entregar = aoEvento; parou = aoAviso; avisar({ tipo: 'ligacao', acao: 'iniciar' }); },
+  avisoPendente: () => pendente,
+  avisoEntregue() { pendente = null; avisar({ tipo: 'aviso-entregue' }); },
   async parar() { entregar = null; avisar({ tipo: 'ligacao', acao: 'parar' }); },
   estado: () => ({ conectado: Boolean(entregar), motivo: 'de-mentira' }),
   async enviar({ destino, texto }) {
@@ -44,7 +49,11 @@ process.on('message', (m) => {
   } else if (m?.tipo === 'lancar') {
     setImmediate(() => { throw Object.assign(new TypeError(m.texto), { detalhe: m.texto }); });
   } else if (m?.tipo === 'rejeitar') {
-    Promise.reject(new Error(m.texto));
+    salto += m.salto ?? 0;
+    for (let i = 0; i < (m.vezes ?? 1); i += 1) Promise.reject(new Error(m.texto));
+  } else if (m?.tipo === 'parou') {
+    pendente = 'recusado';
+    parou?.();
   }
 });
 
@@ -54,5 +63,6 @@ rodarPrograma({
   ligacao,
   protetor,
   restringir: () => {},
-  tempos: { esperas: [100], varreduraMs: 200 },
+  relogioDasSoltas: () => Date.now() + salto,
+  tempos: { esperas: [100], varreduraMs: 200, avisoMs: 100 },
 });

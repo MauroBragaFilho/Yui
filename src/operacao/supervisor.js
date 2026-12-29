@@ -115,7 +115,7 @@ export function especificacoes(modo, { env = process.env, bancos = {} } = {}) {
   ];
   if (zapLigado(base)) {
     specs.push({
-      papel: 'zap', script: 'src/core/whatsapp/zap/index.js', args: ['--max-old-space-size=256'], ipc: true, env: ambienteDoZap(base), bancos: [],
+      papel: 'zap', script: 'src/core/whatsapp/zap/index.js', args: ['--max-old-space-size=512'], ipc: true, env: ambienteDoZap(base), bancos: [],
       depende: 'cerebro', acessorio: true, mudo: true, paradaMs: 8_000,
     });
   }

@@ -64,7 +64,7 @@ await test('chave ligada: um terceiro item, acessório, mudo, com memória limit
     assert.deepEqual([c, b], deHoje(env));
     assert.equal(resto.length, 0);
     assert.deepEqual(z, {
-      papel: 'zap', script: 'src/core/whatsapp/zap/index.js', args: ['--max-old-space-size=256'], ipc: true, env: { YUI_WHATSAPP: nivel }, bancos: [],
+      papel: 'zap', script: 'src/core/whatsapp/zap/index.js', args: ['--max-old-space-size=512'], ipc: true, env: { YUI_WHATSAPP: nivel }, bancos: [],
       depende: 'cerebro', acessorio: true, mudo: true, paradaMs: 8_000,
     });
   }
@@ -291,6 +291,52 @@ await test('estado e apagar: o programa fora ou a resposta torta nunca viram "si
 
 const ana = { id: '5500900001234@s.whatsapp.net', nome: 'Ana Exemplo', nomePublico: null, numero: '5500900001234', lid: '123456@lid', grupo: false };
 const familia = { id: '5500900005678-1@g.us', nome: 'Família de Teste', grupo: true, participantes: 4 };
+await test('estado: o final só passa com 4 dígitos', async () => {
+  assert.deepEqual(await comCanal(() => ({ conectado: true, final: '1234' })).a.estado(), { conectado: true, final: '1234' });
+  for (const final of ['123', '12345', 1234, '12a4', '5500900001234']) assert.deepEqual(await comCanal(() => ({ conectado: true, final })).a.estado(), { conectado: true }, String(final));
+});
+
+await test('parear, qr e desconectar: conferidos campo a campo; o canal fora vira "sem-programa"', async () => {
+  const bits = '10'.repeat(220) + '1';
+  const { a, chamadas } = comCanal((m) => ({ 'zap.parear': { fase: 'qr', bits: 'sobra' }, 'zap.qr': { fase: 'qr', lado: 21, bits, texto: 'segredo' }, 'zap.desconectar': { ok: true, noCelular: true, sobra: 1 } })[m]);
+  assert.deepEqual(await a.parear(), { fase: 'qr' });
+  assert.deepEqual(await a.qr(), { fase: 'qr', lado: 21, bits });
+  assert.deepEqual(await a.desconectar(), { ok: true, noCelular: true });
+  assert.deepEqual(chamadas.map((c) => [c.metodo, c.opcoes.timeoutMs]), [['zap.parear', 20_000], ['zap.qr', 8_000], ['zap.desconectar', 20_000]]);
+  const qr = (r) => comCanal(() => r).a.qr();
+  for (const torto of [{ lado: 20, bits: '1'.repeat(400) }, { lado: 178, bits: '1'.repeat(178 * 178) }, { lado: 21, bits: bits.slice(1) }, { lado: 21, bits: `2${bits.slice(1)}` },
+    { lado: '21', bits }, { lado: 21.5, bits }, { lado: 21, bits: [bits] }, { lado: 21 }, { bits }]) {
+    assert.deepEqual(await qr({ fase: 'qr', ...torto }), { fase: 'qr' }, JSON.stringify(torto).slice(0, 60));
+  }
+  assert.deepEqual(await qr({ fase: 'conectado', final: '1234' }), { fase: 'conectado', final: '1234' });
+  for (const r of [null, {}, { fase: '<script>' }, { fase: 'QR' }]) assert.deepEqual(await qr(r), { fase: 'erro' });
+  for (const responder of [falha('NOT_CONNECTED'), falha('TIMEOUT'), falha('METHOD_NOT_FOUND')]) {
+    const c = comCanal(responder).a;
+    assert.deepEqual([await c.parear(), await c.qr(), await c.desconectar()], [{ fase: 'sem-programa' }, { fase: 'sem-programa' }, { ok: false, noCelular: false }]);
+  }
+  for (const r of [null, { ok: 'sim' }, { ok: false, noCelular: true }]) assert.deepEqual(await comCanal(() => r).a.desconectar(), { ok: false, noCelular: false });
+  assert.deepEqual(await comCanal(() => ({ ok: true, noCelular: 'sim' })).a.desconectar(), { ok: true, noCelular: false });
+});
+
+await test('zap.aviso: só códigos da lista, texto montado no cérebro, só o zap chama', async () => {
+  const { criarTratadorDoAviso, AVISOS_DO_ZAP } = await imp('src/core/whatsapp/avisoDoZap.js');
+  const { classeDaChave } = await imp('src/core/avisos/regras.js');
+  const avisos = [];
+  const parados = [];
+  const tratar = criarTratadorDoAviso({ alertar: (...a) => { const n = avisos.push(a); return () => parados.push(n); } });
+  for (const p of [undefined, null, {}, { codigo: 'x' }, { codigo: 'toString' }, { codigo: '__proto__' }, { codigo: 'Ligue 5500900001234' }, { codigo: 7 }]) {
+    assert.deepEqual(await tratar(p), { ok: false });
+  }
+  assert.equal(avisos.length, 0);
+  assert.deepEqual(Object.keys(AVISOS_DO_ZAP).sort(), ['desatualizado', 'desvinculado', 'recusado', 'sessao-perdida', 'substituido']);
+  for (const codigo of Object.keys(AVISOS_DO_ZAP)) assert.deepEqual(await tratar({ codigo, texto: 'ZEBRA', titulo: 'ZEBRA' }), { ok: true });
+  assert.ok(avisos.every(([chave, titulo, detalhe]) => chave === 'whatsapp-parou' && !`${titulo}${detalhe}`.includes('ZEBRA') && !detalhe.includes('—')));
+  assert.match(AVISOS_DO_ZAP.recusado, /^O WhatsApp recusou a conexão da Yui e eu parei por completo/);
+  assert.deepEqual(parados, [1, 2, 3, 4], 'um aviso novo encerra as tentativas do anterior');
+  assert.equal(classeDaChave('whatsapp-parou'), 'importante');
+  assert.match(ler('src/cerebro.js'), /if \(zapLigado\(process\.env\)\) \{[\s\S]*channel\.handle\('zap\.aviso', criarTratadorDoAviso\(\), \{ roles: \['zap'\] \}\);[\s\S]*catch \(err\) \{ logger\.error\(`\[Cérebro\] o WhatsApp não subiu/);
+});
+
 await test('contatos: junta as páginas, confere campo a campo e descarta o torto', async () => {
   const tortos = [
     null, 'x', { ...ana, id: 'status@broadcast' }, { ...ana, id: 7 }, { ...ana, nome: 7 }, { ...ana, nome: 'x'.repeat(101) }, { ...ana, numero: '+55 00' },

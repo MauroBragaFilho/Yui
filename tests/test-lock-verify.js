@@ -55,6 +55,21 @@ await test('link local e pacote embutido não são tratados como violação', ()
   assert.deepEqual(r.errors, []);
 });
 
+await test('a biblioteca do WhatsApp mora em zap-lib/, com versão exata e lock conferido; a raiz não a traz', () => {
+  const ler = (f) => JSON.parse(fs.readFileSync(path.join(root, f), 'utf8'));
+  const lockDela = ler('zap-lib/package-lock.json');
+  assert.deepEqual(checkLock(lockDela, lockDela).errors, []);
+  const deps = ler('zap-lib/package.json').dependencies;
+  assert.deepEqual(Object.keys(deps).sort(), ['baileys', 'qrcode-generator']);
+  for (const [nome, versao] of Object.entries(deps)) {
+    assert.match(versao, /^\d+\.\d+\.\d+$/, `${nome} sem versão exata`);
+    assert.equal(lockDela.packages[`node_modules/${nome}`].version, versao, `${nome} no lock`);
+  }
+  const raiz = ler('package.json');
+  const daRaiz = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((k) => Object.keys(raiz[k] ?? {}));
+  assert.deepEqual(daRaiz.filter((n) => /whatsapp|baileys/i.test(n)), []);
+});
+
 console.log('Comando (é o que o atualizador roda)');
 await test('código de saída 0 para lock bom e 2 para lock recusado; 2 também para arquivo ilegível', () => {
   const bom = write('bom.json', lock({ 'node_modules/a': good('a') }));

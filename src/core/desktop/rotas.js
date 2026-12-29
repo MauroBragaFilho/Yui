@@ -341,8 +341,17 @@ function vistaNoApp(messages, idDaPrevia) {
   return messages.slice(0, Math.max(atual, 0)).some((m) => m?.role === 'assistant') ? { situacao: 'outra' } : { situacao: 'desconhecida' };
 }
 
+/** Por onde o app chegou aqui, para o link do QR code abrir no mesmo computador; null quando o link não abriria. */
+function enderecoDoPedido(req, ctx) {
+  // pela porta pública e pela rede de casa (a única com TLS neste processo) só passa /v1/desktop/*
+  if (ctx?.via === 'publico' || req.socket?.encrypted) return null;
+  const host = String(req.headers.host ?? '');
+  if (!/^[a-z0-9.-]{1,253}(:\d{1,5})?$/i.test(host)) return null;
+  return `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${host}`;
+}
+
 /** O texto da resposta quando o pedido é do WhatsApp; null = segue o chat de sempre. Nunca lança. */
-async function rotearWhatsAppDoApp(ctx, d, { texto, conversa, semId, origem, messages }) {
+async function rotearWhatsAppDoApp(ctx, d, { texto, conversa, semId, origem, messages, endereco }) {
   let vista = { situacao: 'desconhecida' };
   try {
     const { idDaPreviaNoTexto } = await import('../whatsapp/texto.js');
@@ -351,7 +360,7 @@ async function rotearWhatsAppDoApp(ctx, d, { texto, conversa, semId, origem, mes
     if (semId && vista.situacao === 'desconhecida') vista = { situacao: 'outra' };
     const zap = d.whatsapp ?? (await import('../whatsapp/porta.js')).portaDoWhatsApp();
     if (!zap) throw new Error('sem-porta');
-    const r = await zap.doApp({ ctx, texto, conversa, superficie: origemDoAparelho(ctx), origem, vista });
+    const r = await zap.doApp({ ctx, texto, conversa, superficie: origemDoAparelho(ctx), origem, vista, endereco });
     if (r?.handled === false) return null;
     if (r?.handled !== true || typeof r.text !== 'string' || !r.text) throw new Error('resposta-estranha');
     return r.text;
@@ -1064,6 +1073,7 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
       texto: fala, conversa: `app:${chaveDoAparelho}:${conversaId ?? sessao ?? 'fio'}`, semId: !(conversaId ?? sessao),
       origem: urlsDeImagem.length || imagensDaUltimaFala(originais).length ? 'anexo' : 'digitado',
       messages: separarAvisosDoApp(originais)?.messages ?? originais,
+      endereco: enderecoDoPedido(req, ctx),
     });
     if (doZap) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasForaDoBloco(doZap), conversaId, sessao, agente, via: 'whatsapp', gravado: GRAVADO_DO_WHATSAPP });
   }

@@ -12,6 +12,7 @@ export const NOME_DO_BANCO = 'guarda.db';
 const VERSAO = 1;
 const PROVA = 'yui-guarda';
 const UNIVERSAL = Buffer.alloc(0); // lápide que vale para qualquer autor
+const DIA_MS = 24 * 60 * 60_000;
 
 const erro = (code) => Object.assign(new Error(code), { code });
 
@@ -21,7 +22,7 @@ export function idDoErroDoBanco(err) {
   return primario === 11 || primario === 26 ? 'GUARDA_ESTRAGADA' : 'GUARDA_INDISPONIVEL';
 }
 
-function transacao(db, fn) {
+export function transacao(db, fn) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const r = fn();
@@ -135,6 +136,7 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
         gravarContato: 'INSERT INTO contatos (ref, dados) VALUES (?, ?) ON CONFLICT DO UPDATE SET dados = excluded.dados',
         tirarContato: 'DELETE FROM contatos WHERE ref = ?',
         contarContatos: 'SELECT COUNT(*) AS n FROM contatos',
+        todosContatos: 'SELECT ref, dados FROM contatos',
         pagina: 'SELECT ordem, ref, dados FROM contatos WHERE ordem > ? ORDER BY ordem LIMIT ?',
       };
       for (const [nome, texto] of Object.entries(sql)) q[nome] = db.prepare(texto);
@@ -180,7 +182,8 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
     if (junta) q.tirarDaConversa.run(para, junta.vence - RETENCAO_MS);
   }
 
-  function guardarContato(bruto) {
+  /** `soConhecidos` (nomes soltos do histórico) só completa quem já está na guarda: gente desconhecida não entra. */
+  function guardarContato(bruto, soConhecidos) {
     const c = prepararContato(bruto);
     if (!c) return;
     const id = principal(c.id);
@@ -190,7 +193,7 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
     const atual = lerContato(ref);
     const novoApelido = Boolean(lid) && !apelidos.has(lid);
     const doLid = novoApelido ? lerContato(hmac('c', lid)) : null;
-    if (!q.contato.get(ref) && !doLid && q.contarContatos.get().n >= maxContatos) return;
+    if (!q.contato.get(ref) && !doLid && (soConhecidos || q.contarContatos.get().n >= maxContatos)) return;
     // o que já se sabia pelo lid completa o que falta; o do número vale mais
     const junto = { nome: null, nomePublico: null, numero: null, lid: null, participantes: undefined, lids: [] };
     for (const fonte of [doLid, atual]) {
@@ -199,6 +202,7 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
     for (const [k, v] of Object.entries(c)) if (k !== 'lid') junto[k] = v;
     if (lid !== undefined) junto.lid = lid;
     junto.id = id;
+    junto.visto = agora();
     junto.grupo = id.endsWith('@g.us');
     if (lid) junto.lids = [...new Set([...junto.lids, lid])];
     if (novoApelido) {
@@ -207,6 +211,19 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
       juntarEnderecos(lid, id);
     }
     q.gravarContato.run(ref, cifrar(aadDoContato(ref), junto));
+  }
+
+  /** Quem não está na agenda nem é grupo, e não aparece há 7 dias, sai com os apelidos: as mensagens dele já venceram. */
+  function varrerContatos() {
+    for (const { ref, dados } of q.todosContatos.all()) {
+      const c = decifrar(aadDoContato(ref), dados);
+      if (!c || c.nome || c.grupo) continue;
+      if (!c.visto) q.gravarContato.run(ref, cifrar(aadDoContato(ref), { ...c, visto: agora() })); // de antes do `visto`: conta daqui
+      else if (c.visto <= agora() - RETENCAO_MS) {
+        q.tirarContato.run(ref);
+        for (const lid of c.lids ?? []) if (apelidos.get(lid) === c.id) apelidos.delete(lid);
+      }
+    }
   }
 
   function guardarMensagem(ev) {
@@ -281,7 +298,7 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
       case 'conversa-apagada': return apagarConversa(ev);
       case 'contatos':
         if (!Array.isArray(ev.lista)) return 'ignorada';
-        for (const c of ev.lista) guardarContato(c);
+        for (const c of ev.lista) guardarContato(c, ev.soConhecidos === true);
         return 'contatos';
       default: return 'ignorada';
     }
@@ -311,6 +328,8 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
   }
 
   const positivo = (n, padrao) => (Number.isInteger(n) && n > 0 ? n : padrao);
+
+  let contatosVarridos = -Infinity; // uma vez por dia basta, e a varredura abre contato por contato
 
   return {
     aplicar: (ev) => gravando(() => um(ev)),
@@ -357,7 +376,14 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
 
     numeros: () => seguro(() => ({ mensagens: q.contarVivas.get(agora()).n, contatos: q.contarContatos.get().n, ilegiveis: ilegiveis.size })),
 
-    limpar: () => seguro(() => varrerVencidas(db, agora())),
+    limpar() {
+      const saiu = seguro(() => varrerVencidas(db, agora()));
+      if (agora() - contatosVarridos >= DIA_MS) {
+        gravando(varrerContatos);
+        contatosVarridos = agora();
+      }
+      return saiu;
+    },
 
     /** Depois de apagar tudo: nada anterior a `ms` volta a entrar, nem pelo histórico. */
     marcarApagadoAte: (ms) => gravando(() => {
