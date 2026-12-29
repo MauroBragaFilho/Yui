@@ -51,32 +51,50 @@ let n = 0;
 const novaPasta = () => { const p = path.join(tmp, `p${++n}`); fs.mkdirSync(p, { recursive: true }); return p; };
 
 section('Rodar um programa');
-const no = (codigo, opcoes = {}) => rodar(process.execPath, ['-e', codigo], { prazoMs: 20_000, maxSaida: 1000, ...opcoes });
+/** Um processo de mentira (a CI barra os de verdade): `faz(filho)` diz o que ele faz depois de abrir. Sem `pid`, a prioridade não toca em ninguém. */
+function processo(faz = () => {}) {
+  const abertos = [];
+  const abrir = (exe, args, opcoes) => {
+    const filho = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stdin: new EventEmitter(), recebeu: undefined, mortes: 0, opcoes });
+    filho.stdin.end = (dados) => { filho.recebeu = dados; };
+    filho.kill = () => { filho.mortes += 1; setImmediate(() => filho.emit('close', null)); };
+    abertos.push(filho);
+    setImmediate(() => faz(filho));
+    return filho;
+  };
+  return { abertos, rodar: (opcoes = {}) => rodar('programa.exe', ['-x'], { prazoMs: 5000, maxSaida: 1000, abrir, ...opcoes }) };
+}
 await test('entra e sai por pipe; código diferente de zero é "falhou"; programa que não existe, "nao-abriu"', async () => {
-  const r = await no('process.stdin.pipe(process.stdout)', { entrada: Buffer.from('olá') });
-  assert.deepEqual([r.ok, r.saida.toString()], [true, 'olá']);
-  assert.deepEqual(await no('process.exit(3)', { entrada: Buffer.alloc(500_000) }), { ok: false, motivo: 'falhou' });
-  assert.deepEqual(await rodar(path.join(tmp, 'nao-existe.exe'), [], { prazoMs: 5000, maxSaida: 10 }), { ok: false, motivo: 'nao-abriu' });
+  const eco = processo((f) => { f.stdout.emit('data', f.recebeu.subarray(0, 2)); f.stdout.emit('data', f.recebeu.subarray(2)); f.emit('close', 0); });
+  const r = await eco.rodar({ entrada: Buffer.from('olá') });
+  assert.deepEqual([r.ok, r.saida.toString(), eco.abertos[0].mortes], [true, 'olá', 0]);
+  assert.deepEqual([eco.abertos[0].opcoes.stdio, eco.abertos[0].opcoes.windowsHide, eco.abertos[0].opcoes.shell], [['pipe', 'pipe', 'ignore'], true, undefined]);
+  // saiu sem ler a entrada toda: o erro do pipe não derruba nada
+  assert.deepEqual(await processo((f) => { f.stdin.emit('error', new Error('EPIPE')); f.emit('close', 3); }).rodar({ entrada: Buffer.alloc(500_000) }), { ok: false, motivo: 'falhou' });
+  assert.deepEqual(await processo((f) => { f.emit('error', new Error('ENOENT')); }).rodar(), { ok: false, motivo: 'nao-abriu' });
+  assert.deepEqual(await processo().rodar({ abrir: () => { throw new Error('EPERM'); } }), { ok: false, motivo: 'nao-abriu' });
 });
 await test('prazo, saída grande demais e cancelar encerram o programa', async () => {
-  const filhos = [];
-  const { spawn } = await import('node:child_process');
-  const abrir = (...a) => { const f = spawn(...a); filhos.push(f); return f; };
-  const parado = 'setInterval(() => {}, 1000)';
-  assert.deepEqual(await no(parado, { prazoMs: 100, abrir }), { ok: false, motivo: 'prazo' });
-  assert.deepEqual(await no("process.stdout.write('x'.repeat(5000)); setInterval(() => {}, 1000)", { abrir }), { ok: false, motivo: 'grande' });
+  const parado = processo();
+  assert.deepEqual(await parado.rodar({ prazoMs: 30 }), { ok: false, motivo: 'prazo' });
+  const falador = processo((f) => { f.stdout.emit('data', Buffer.alloc(600)); f.stdout.emit('data', Buffer.alloc(600)); });
+  assert.deepEqual(await falador.rodar(), { ok: false, motivo: 'grande' });
   const c = new AbortController();
-  setTimeout(() => c.abort(), 100);
-  assert.deepEqual(await no(parado, { sinal: c.signal, abrir }), { ok: false, motivo: 'cancelado' });
-  assert.deepEqual(await no(parado, { sinal: c.signal, abrir }), { ok: false, motivo: 'cancelado' });
-  assert.equal(filhos.length, 3, 'já cancelado: nem abre');
-  await ate(() => filhos.every((f) => f.exitCode !== null || f.signalCode !== null), 'os três saírem');
+  setTimeout(() => c.abort(), 30);
+  assert.deepEqual(await parado.rodar({ sinal: c.signal }), { ok: false, motivo: 'cancelado' });
+  assert.deepEqual(await parado.rodar({ sinal: c.signal }), { ok: false, motivo: 'cancelado' });
+  assert.equal(parado.abertos.length, 2, 'já cancelado: nem abre');
+  assert.deepEqual([...parado.abertos, ...falador.abertos].map((f) => f.mortes), [1, 1, 1]);
 });
 await test('o programa não recebe nada da Yui nem do Node no ambiente', async () => {
   process.env.YUI_SEGREDO_DE_TESTE = FRASE;
-  const r = await no("process.stdout.write(Object.keys(process.env).filter((k) => /^(YUI_|NODE_)/i.test(k)).join())");
+  const p = processo((f) => f.emit('close', 0));
+  await p.rodar();
   delete process.env.YUI_SEGREDO_DE_TESTE;
-  assert.deepEqual([r.ok, r.saida.toString()], [true, '']);
+  const { env } = p.abertos[0].opcoes;
+  assert.ok(Object.keys(env).length > 0);
+  assert.deepEqual(Object.keys(env).filter((k) => /^(YUI_|NODE_)/i.test(k)), []);
+  assert.ok(!JSON.stringify(env).includes(FRASE));
 });
 
 section('O som e o texto');
