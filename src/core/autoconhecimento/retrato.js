@@ -1,5 +1,6 @@
 // AUTOCONHECIMENTO, parte 4: o RETRATO, o texto que entra no bloco pessoal da resposta. Puro: recebe a pergunta reconhecida, o ambiente, a leitura do código (ou null) e a versão.
 // Só os trechos que a pergunta pede, com teto de tamanho: numa resposta comum ele nem existe.
+import { FUSO_PADRAO } from '../fuso.js';
 import { CAPACIDADES, AINDA_NAO, HISTORIA, COMPARACAO } from './ficha.js';
 import { normalizar } from './pedido.js';
 import { areasDoCodigo, mudancasPorDia, procurarNoCodigo } from './raiox.js';
@@ -117,7 +118,7 @@ function corpo({ tipo, assunto }, { capacidades, codigo, curto, env }) {
 }
 
 /** O retrato em texto, com teto. O que passar do teto cai do fim do meio (o começo e a regra de como falar ficam sempre). */
-export function montarRetrato(pergunta, { env = process.env, codigo = null, versao = null, versaoEm = null, dePe = null, processos = '', fuso = 'America/Sao_Paulo', curto = false } = {}) {
+export function montarRetrato(pergunta, { env = process.env, codigo = null, versao = null, versaoEm = null, dePe = null, processos = '', fuso = FUSO_PADRAO, curto = false } = {}) {
   const teto = curto ? TETO_CURTO : TETO;
   const topo = [ABRE, ...cabeca({ versao, versaoEm, dePe, codigo, processos, fuso })];
   const meio = corpo(pergunta, { capacidades: capacidadesAgora(env), codigo, curto, env });

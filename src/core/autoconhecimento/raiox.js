@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ocultarSegredos } from '../desktop/segredos.js';
+import { FUSO_PADRAO } from '../fuso.js';
 import { normalizar } from './pedido.js';
 
 export const LIMITES_DO_RAIOX = Object.freeze({ arquivos: 3000, bytesPorArquivo: 2 * 1024 * 1024, descricao: 1400, exportacoes: 40, lote: 12 });
@@ -90,7 +91,7 @@ async function listar(fsp, raiz, dir, saida) {
 const diaLocal = (ms, fuso) => new Intl.DateTimeFormat('en-CA', { timeZone: fuso, dateStyle: 'short' }).format(new Date(ms));
 
 /** Lê o código de `raiz`/src: { arquivos: [{ caminho, area, linhas, descricao, exporta, dia }], linhas, testes, em }. */
-export async function lerCodigo({ raiz = process.cwd(), fsp = fs.promises, fuso = 'America/Sao_Paulo', agora = Date.now() } = {}) {
+export async function lerCodigo({ raiz = process.cwd(), fsp = fs.promises, fuso = FUSO_PADRAO, agora = Date.now() } = {}) {
   const nomes = (await listar(fsp, raiz, 'src', [])).sort();
   const arquivos = [];
   for (let i = 0; i < nomes.length; i += LIMITES_DO_RAIOX.lote) {
