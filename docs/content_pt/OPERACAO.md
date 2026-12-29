@@ -594,6 +594,26 @@ Peça, por exemplo, "o que chegou no zap?", "alguém me chamou no WhatsApp?", "o
 - Acima disso, o texto e os nomes das conversas pedidas vão à Groq, só na hora do resumo, e só com a retenção zero que você declarou no perfil de IA ([variáveis](ENVIRONMENT.md)). Sem isso, ou se falhar, ela diz que não conseguiu resumir.
 - Na DM do Discord, o que ela responder (mensagens ou resumo) fica na conversa do Discord, até você apagar lá.
 
+### Áudios (só com `YUI_WHATSAPP_AUDIO=local`)
+
+As mensagens de voz que chegarem viram texto neste PC, na placa de vídeo, e entram no resumo. Para ver o que foi dito, peça "transcreve o áudio da Ana", "o que a Ana falou no áudio?" ou "transcreve os áudios do zap". O som não sai do PC nem fica gravado.
+
+1. Ponha numa pasta o `whisper-cli` do whisper.cpp (versão CUDA, com as DLLs) e o modelo com o nome `modelo.bin`, e aponte `YUI_WHISPER_PASTA` para ela. O ffmpeg precisa estar no PATH ou em `FFMPEG_PATH`.
+2. No `.env`, `YUI_WHATSAPP_AUDIO=local`. Reinicie a Yui.
+3. Confira em `logs/zap.log`: `audio-ligado` e, a cada áudio, `audio-transcrito`.
+
+| O registro diz | O que é |
+|---|---|
+| `audio-sem-programa` | Falta o `whisper-cli` ou o `modelo.bin` na pasta |
+| `audio-placa-ocupada` | Um jogo ou outra IA está usando a placa: os áudios esperam |
+| `audio-sem-placa` | A placa NVIDIA não respondeu ao `nvidia-smi` |
+| `audio-sem-fala` | Silêncio ou ruído: continua `[áudio]` |
+| `audio-nao-abriu` | O ffmpeg ou o `whisper-cli` não foi encontrado ou não abre |
+| `audio-formato` | O arquivo não é um áudio de voz que o ffmpeg entenda |
+| `audio-sumiu` | O WhatsApp já apagou o arquivo |
+
+O texto pode ter palavra errada, ainda mais com barulho no fundo. Áudio de antes de ligar a chave, visualização única e música encaminhada continuam `[áudio]`.
+
 ### Enviar (só com `ativo`)
 
 Peça "manda no zap pra Ana que chego às 8". Ela mostra para quem vai e o texto exato. Só sai com o seu "sim" por escrito na mensagem seguinte, em até 5 minutos. Se ela disser que não sabe se saiu, confira no WhatsApp antes de pedir de novo: ela não repete sozinha.

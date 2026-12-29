@@ -26,6 +26,10 @@ const SOLTO = re(`(${GATILHO}(?:${DE_QUE}|${QUAL}){0,4}${SEPARA})${VALOR}`);
 const UM_CODIGO = re(`(${CODIGO}${LIVRE}${ENFEITE}(?:${LIGA}){1,6}(?:${QUAL}){0,2} ?${ENFEITE})${VALOR}`);
 const CHEGOU_O_CODIGO = re(`(${ANTES}(?:chegou|recebi|manda|passa|segue) (?:(?:[oa]|um|seu|meu|teu) ){0,2}c[oó]digo )(\\d{4,8})(?![\\p{L}\\p{N}]|[.,:/-]\\d| d[oae]s? )`);
 const NUMERO_ANTES = re(`(?<![\\p{L}\\p{N}.,/]|\\d-)(?:\\d{3}[ -]\\d{3}|\\d{4,8})(?= (?:(?:é|eh|e|como) (?:[oa]s? )?(?:(?:seu|sua|teu|tua|meu|minha|nosso|nossa) )?|de )(?:senha|c[oó]digo|pin|token)${DEPOIS})`);
+// só na fala transcrita, que chega como "[áudio] texto": nela o segredo vem ditado, algarismo por algarismo: "a senha é 1, 2, 3, 4" ou "um, dois, três"
+const ALGARISMO = '(?:\\d{1,4}|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|meia|sete|oito|nove|zero)';
+const DITADO = re(`${ANTES}${ALGARISMO}(?:(?:, ?|\\. | e | |-)${ALGARISMO}){2,20}${DEPOIS}`);
+const PEDE_SEGREDO = new RegExp(`(?:${GATILHO}|${CODIGO}|${ANTES}(?:cpf|cart[aã]o)${DEPOIS})`, 'iu');
 const NUMERO_COLADO = /(\[oculto\]) \d{2,8}[#*!]?(?![\p{L}\p{N}]|[:/.,-]\d)/giu; // "a senha é: casa 1234"
 const PEDACO = /\d{2,4}(?:[ -]\d{2,4}){1,3}(?![\p{L}\p{N}:/-])|[^\s,;()]+/gu;
 
@@ -106,7 +110,8 @@ const PERTO_DE_CODIGO = re(CODIGO);
 
 /** O texto de uma mensagem (já numa linha só) sem o que parece segredo. */
 export function semSegredo(texto) {
-  let t = String(texto ?? '')
+  const bruto = String(texto ?? '');
+  let t = (bruto.startsWith('[áudio] ') ? bruto.replace(DITADO, (tudo, onde, inteiro) => (PEDE_SEGREDO.test(inteiro.slice(Math.max(0, onde - 60), onde)) && !MEDIDA.test(inteiro.slice(onde + tudo.length, onde + tudo.length + 20)) ? OCULTO : tudo)) : bruto)
     .replace(CPF, OCULTO).replace(CPF_NA_FALA, `$1${OCULTO}`)
     .replace(CARTAO, OCULTO).replace(CARTAO_NA_FALA, `$1${OCULTO}`)
     .replace(CARTAO_CORRIDO, (n, onde, tudo) => (valeOLuhn(n) && !NAO_E_CARTAO.test(tudo.slice(Math.max(0, onde - 30), onde)) ? OCULTO : n))

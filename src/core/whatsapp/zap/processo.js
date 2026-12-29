@@ -82,6 +82,11 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
     if (fila) { if (fila.length < FILA_MAX) fila.push(ev); } else if (guarda) aplicar(ev);
   }
 
+  /** A fila dos áudios pergunta antes de baixar. Guarda fechada ou com defeito: não vale. */
+  function faltaTexto(chave) {
+    try { return guarda?.faltaTexto(chave) === true; } catch { return false; }
+  }
+
   /** O dono precisa saber que a conexão parou. Fica pendente na ligação até o cérebro confirmar. */
   async function avisar() {
     if (avisando || parado || !canal?.connected) return; // o canal ao abrir chama de novo
@@ -108,7 +113,7 @@ export function criarProcessoDoZap({ pasta, registro, ligacao, chaveiro, conecta
     ligada = true;
     tentativa += 1;
     const esta = tentativa;
-    Promise.resolve().then(() => ligacao.iniciar({ aoEvento, aoAviso: avisar })).catch((err) => {
+    Promise.resolve().then(() => ligacao.iniciar({ aoEvento, aoAviso: avisar, faltaTexto })).catch((err) => {
       registro.anotar('ligacao-falhou', { erro: err });
       if (esta !== tentativa) return;
       ligada = false;

@@ -1,6 +1,7 @@
 /**
  * Dos eventos da biblioteca para os eventos neutros de regras.js (puro). A biblioteca chega por parâmetro. Lê só os campos da tabela:
- * citação, link, chave de mídia, coordenada e vcard não têm por onde passar. Nunca muda o objeto recebido nem lança: o torto é ignorado.
+ * citação, link, coordenada e vcard não têm por onde passar. A chave de mídia só sai por `fonteDoAudio`, com a transcrição ligada, e nunca
+ * no evento. Nunca muda o objeto recebido nem lança: o torto é ignorado.
  */
 import { RETENCAO_MS, idDeConversa, idDeMensagem } from './regras.js';
 
@@ -9,6 +10,7 @@ const MAX_DURACOES = 2000;
 const MAX_NOS = 5000; // campos olhados por mensagem atrás de visualização única
 const HISTORICOS = [0, 3, 4, 5];
 const MAX_BYTES_DO_HISTORICO = 30 * 1024 * 1024;
+export const MAX_BYTES_DO_AUDIO = 8 * 1024 * 1024;
 
 // tipos de protocolMessage
 const APAGAR = [0, 32];
@@ -73,10 +75,11 @@ function examinar(mensagem) {
   return { unica: false, temporaria };
 }
 
-export function criarTradutor({ lib, meu, agora = Date.now }) {
+export function criarTradutor({ lib, meu, agora = Date.now, comAudio = false }) {
   const duracoes = new Map(); // conversa -> segundos
   const outroEndereco = new Map(); // número <-> LID: a duração chega por um e o envio pode ir pelo outro
   const originais = new WeakMap(); // mensagem da biblioteca -> como chegou, antes de ela escrever por cima
+  const fontes = new WeakMap(); // evento -> de onde baixar o áudio: fora do evento, que segue para a guarda
 
   function lembrarOriginal(m) {
     try {
@@ -204,6 +207,15 @@ export function criarTradutor({ lib, meu, agora = Date.now }) {
     return visivel || midia ? { texto: visivel, midia } : null;
   }
 
+  /** O que a biblioteca precisa para baixar uma mensagem de voz, ou null. Música encaminhada não é fala. */
+  function fonteDe(audio) {
+    const { mediaKey, directPath, url, mimetype, ptt, fileLength } = audio ?? {};
+    if (ptt !== true && !/^audio\/ogg/i.test(texto(mimetype))) return null;
+    if (!(mediaKey instanceof Uint8Array) || mediaKey.length !== 32 || !texto(directPath).startsWith('/') || directPath.length > 2000) return null;
+    if (numerico(fileLength ?? 0) > MAX_BYTES_DO_AUDIO) return null;
+    return { mediaKey, directPath, url: texto(url) };
+  }
+
   /** Conversa e autor pelo ENVELOPE: é o único que diz quem mandou de verdade. */
   function envelope(m) {
     const { key } = m;
@@ -262,10 +274,13 @@ export function criarTradutor({ lib, meu, agora = Date.now }) {
     const nome = minha ? null : texto(m.pushName) || texto(m.verifiedBizName) || null;
     // o nome público só de quem tem mensagem que ainda cabe na guarda: o histórico não gasta o teto de contatos à toa
     saida.contatos([par, nome && quando > agora() - RETENCAO_MS ? { id: autor, nomePublico: nome } : null]);
-    saida.eventos.push({
+    const ev = {
       tipo: 'mensagem', conversa, id: env.id, minha, autor: { id: autor, nome }, quando, texto: c.texto, midia: c.midia,
       ...(some > 0 ? { somePorSegundos: some } : {}),
-    });
+    };
+    saida.eventos.push(ev);
+    const fonte = comAudio && !doHistorico && c.midia === 'audio' ? fonteDe(aberto.audioMessage) : null;
+    if (fonte) fontes.set(ev, fonte);
   }
 
   /** Um contato da biblioteca no formato neutro. `nome` só quando a propriedade veio: a ausência não apaga o que já se sabia. */
@@ -345,6 +360,7 @@ export function criarTradutor({ lib, meu, agora = Date.now }) {
   return {
     historico,
     lembrarOriginal,
+    fonteDoAudio: (ev) => fontes.get(ev) ?? null,
 
     /** Os segundos das mensagens temporárias da conversa, ou null. */
     duracao(jid) {

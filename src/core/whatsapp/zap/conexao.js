@@ -17,6 +17,7 @@ const PARADA_MS = 4_000; // o programa dá 5 s à parada inteira
 const ENVIO_MS = 15_000; // o cérebro desiste em 20 s
 const ENTREGA_MS = 6_000;
 const ENVIADAS = 50;
+const AUDIO_MS = 60_000;
 const ACEITE = 'CB:ack,class:message'; // o "servidor aceitou" de uma mensagem comum não vira evento em `ev`
 // o grupo antigo tem hífen no endereço
 const DESTINO_RE = /^(\d+@(s\.whatsapp\.net|lid)|\d+(-\d+)?@g\.us)$/;
@@ -64,7 +65,7 @@ async function comPrazo(promessa, ms) {
 /** @returns {import('./ligacao.js').Ligacao} */
 export function criarConexao({
   pasta, registro, chaveiro, carregar = () => import('../../../../zap-lib/index.js'), agora = Date.now, tempos = {}, sorteio = Math.random,
-  sessoes = sessaoReal, traducao = traducaoReal, podeEnviar = false,
+  sessoes = sessaoReal, traducao = traducaoReal, podeEnviar = false, audio = null,
 }) {
   const situacao = criarSituacao({ arquivo: path.join(pasta, NOME_DA_LIGACAO), agora });
   const calcularEspera = tempos.espera ?? esperaDaVez;
@@ -102,7 +103,33 @@ export function criarConexao({
   };
 
   function entregar() {
-    try { aoEvento?.(fila.splice(0, LOTE)); } catch (err) { anotar('evento-falhou', err); }
+    const lote = fila.splice(0, LOTE);
+    try { aoEvento?.(lote); } catch (err) { anotar('evento-falhou', err); }
+    if (!audio) return;
+    // só depois de a mensagem estar na guarda: a fila dos áudios pergunta por ela antes de baixar
+    for (const ev of lote) {
+      const fonte = tradutor?.fonteDoAudio(ev);
+      if (fonte) audio.pedir(ev, fonte);
+    }
+  }
+
+  /** Os bytes de uma mensagem de voz, direto do servidor do WhatsApp. É só um download: ninguém fica sabendo, e ela não vira "ouvida". */
+  async function baixarAudio(fonte, sinal) {
+    const pedacos = [];
+    let total = 0;
+    try {
+      const corrente = await lib.downloadContentFromMessage(fonte, 'audio', { options: { signal: AbortSignal.any([sinal, AbortSignal.timeout(tempos.audioMs ?? AUDIO_MS)]) } });
+      for await (const p of corrente) {
+        total += p.length;
+        if (total > traducaoReal.MAX_BYTES_DO_AUDIO) throw Object.assign(new Error('AUDIO_GRANDE'), { code: 'AUDIO_GRANDE' });
+        pedacos.push(p);
+      }
+    } catch (err) {
+      const status = err?.output?.statusCode; // 400 é da biblioteca: endereço ou conteúdo que não confere
+      const code = err?.code === 'AUDIO_GRANDE' ? err.code : [400, 403, 404, 410].includes(status) ? 'AUDIO_SUMIU' : 'AUDIO_FALHOU';
+      throw Object.assign(new Error(code), { code }); // o erro da biblioteca cita o endereço do arquivo
+    }
+    return Buffer.concat(pedacos);
   }
 
   // uma fila só, com folga entre os lotes: o histórico é grande e a saúde precisa responder
@@ -122,7 +149,7 @@ export function criarConexao({
 
   async function carregarLib() {
     lib ??= await carregar();
-    tradutor ??= traducao.criarTradutor({ lib, agora, meu: () => (sessao?.creds.me?.id ? { id: sessao.creds.me.id, lid: sessao.creds.me.lid } : null) });
+    tradutor ??= traducao.criarTradutor({ lib, agora, comAudio: Boolean(audio), meu: () => (sessao?.creds.me?.id ? { id: sessao.creds.me.id, lid: sessao.creds.me.lid } : null) });
   }
 
   function fecharSessao(s = sessao) {
@@ -482,6 +509,7 @@ export function criarConexao({
   return Object.freeze({
     async iniciar(ouvintes) {
       ({ aoEvento, aoAviso } = ouvintes);
+      audio?.ligar({ falta: ouvintes.faltaTexto ?? (() => false), baixar: baixarAudio, pronto: (ev) => emitir([ev]) });
       if (emCurso()) return;
       cancelar();
       if (!sessoes.existeSessao(pasta)) { fase = 'sem-pareamento'; return; }
@@ -493,6 +521,7 @@ export function criarConexao({
     async parar() {
       cancelar();
       interromper?.();
+      audio?.pausar();
       enviadas.clear();
       clearTimeout(estavel);
       matriz = null;
@@ -544,6 +573,7 @@ export function criarConexao({
       sock = null;
       largar(); // antes do logout: o fechamento que ele provoca não é queda nem gera aviso
       fila.length = 0;
+      audio?.esquecer();
       enviadas.clear();
       let noCelular = false;
       if (velho) {
@@ -564,6 +594,7 @@ export function criarConexao({
     /** No "apagar tudo": o que está na fila e os segredos das mensagens saem; o pareamento fica. */
     async esquecer() {
       fila.length = 0;
+      audio?.esquecer();
       enviadas.clear();
       try {
         if (sessao) return sessao.esquecerMensagens();

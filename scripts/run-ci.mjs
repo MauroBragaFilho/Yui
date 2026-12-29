@@ -122,6 +122,7 @@ export const SUITES = [
   'test:whatsappqr',
   // WhatsApp, etapa 4 (tudo desligado): ler e resumir (adaptador e IA falsos) e as rotas da tela do Desktop. Nada conecta, sem rede.
   'test:whatsappleitura',
+  'test:whatsappaudio',
   'test:whatsapptela',
   // Autoconhecimento (YUI_AUTOCONHECIMENTO, desligado): a pergunta sobre ela, a leitura do próprio código, a ficha conferida contra as funções de verdade e as portas. Sem rede e sem IA.
   'test:autoconhecimento',

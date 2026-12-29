@@ -260,6 +260,29 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
     return 'editada';
   }
 
+  /** O áudio guardado que ainda não tem texto: { ic, im, linha, dados }, ou null. */
+  function audioSemTexto({ conversa: c, id: i }) {
+    const conversa = idDeConversa(c);
+    const id = idDeMensagem(i);
+    if (!conversa || !id) return null;
+    const ic = hmac('c', principal(conversa));
+    const im = hmac('m', id);
+    const linha = q.uma.get(ic, im);
+    if (!linha || linha.vence <= agora()) return null;
+    const dados = decifrar(aadDaMensagem(linha.linha), linha.dados);
+    return dados?.midia === 'audio' && !dados.texto ? { ic, im, linha, dados } : null;
+  }
+
+  /** O texto do áudio entra na própria mensagem: vence e é apagado junto com ela. */
+  function transcrever(ev) {
+    const achado = typeof ev.texto === 'string' && ev.texto ? audioSemTexto(ev) : null;
+    if (!achado) return 'ignorada';
+    const { ic, im, linha, dados } = achado;
+    const texto = cortar(ev.texto, MAX_TEXTO_GUARDADO);
+    q.editar.run(cifrar(aadDaMensagem(linha.linha), { ...dados, texto, cortado: ev.cortado === true || texto.length < ev.texto.length }), ic, im);
+    return 'editada';
+  }
+
   function apagar(ev, paraMim) {
     const conversa = idDeConversa(ev.conversa);
     const id = idDeMensagem(ev.id);
@@ -293,6 +316,7 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
     switch (ev?.tipo) {
       case 'mensagem': return guardarMensagem(ev);
       case 'editada': return editar(ev);
+      case 'transcrita': return transcrever(ev);
       case 'apagada': return apagar(ev, false);
       case 'apagada-para-mim': return apagar(ev, true);
       case 'conversa-apagada': return apagarConversa(ev);
@@ -373,6 +397,9 @@ export function abrirGuarda({ pasta, chave, agora = Date.now, limites } = {}) {
       }
       return saida;
     }),
+
+    /** Ainda vale transcrever este áudio? Apagado, vencido, desconhecido ou já com texto: não. */
+    faltaTexto: (chave) => seguro(() => audioSemTexto(chave) !== null),
 
     numeros: () => seguro(() => ({ mensagens: q.contarVivas.get(agora()).n, contatos: q.contarContatos.get().n, ilegiveis: ilegiveis.size })),
 

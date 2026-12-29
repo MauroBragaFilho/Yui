@@ -16,13 +16,24 @@ if (pessoal || (nivel !== 'leitura' && nivel !== 'ativo')) process.exit(0);
 const raiz = path.resolve(import.meta.dirname, '..', '..', '..', '..');
 const pasta = path.join(raiz, 'secrets', 'whatsapp');
 const arquivoDoRegistro = path.join(raiz, 'logs', 'zap.log');
+const registro = criarRegistro({ arquivo: arquivoDoRegistro });
+
+/** Os áudios só com a chave: sem ela nada daqui é carregado nem baixado. */
+async function filaDeAudio() {
+  if (String(process.env.YUI_WHATSAPP_AUDIO ?? '').trim().toLowerCase() !== 'local') return null;
+  const { criarFilaDeAudio } = await import('./audio.js');
+  const { criarTranscritor } = await import('./transcritor.js');
+  return criarFilaDeAudio({ registro, transcritor: criarTranscritor({ pasta: String(process.env.YUI_WHISPER_PASTA ?? '').trim() }) });
+}
+
 rodarPrograma({
   pasta,
   arquivoDoRegistro,
   ligacao: criarConexao({
     pasta,
     podeEnviar: nivel === 'ativo',
-    registro: criarRegistro({ arquivo: arquivoDoRegistro }),
+    registro,
+    audio: await filaDeAudio(),
     chaveiro: criarChaveiro({ arquivo: path.join(pasta, NOME_DA_CHAVE_DA_SESSAO) }), // chave própria: apagar as mensagens não desfaz o pareamento
   }),
 });

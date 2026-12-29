@@ -78,6 +78,7 @@
     "test:whatsappconexao": "node tests/test-whatsapp-conexao.js",
     "test:whatsappqr": "node tests/test-whatsapp-qr.js",
     "test:whatsappleitura": "node tests/test-whatsapp-leitura.js",
+    "test:whatsappaudio": "node tests/test-whatsapp-audio.js",
     "test:whatsapptela": "node tests/test-whatsapp-tela.js",
     "test:autoconhecimento": "node tests/test-autoconhecimento.js",
     "test:desktopestadovivo": "node tests/test-desktop-estado-vivo.js",
