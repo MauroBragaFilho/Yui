@@ -583,6 +583,11 @@ await test('leitura, estado e apagar com o WhatsApp conectado', async () => {
 });
 
 section('Ler pela conversa');
+await test('o serviço expõe a tela do Desktop, com o mesmo adaptador e o nível de agora', async () => {
+  const m = montar({ nivel: 'leitura', falso: { final: '1234' } });
+  const e = await m.servico.tela.estado();
+  assert.deepEqual([e.nivel, e.conectado, e.final], ['leitura', true, '1234']);
+});
 /** Mensagens da Ana no relógio falso dos testes. */
 const daAna = (quantas, texto = FRASE_MARCADA) => Array.from({ length: quantas }, (_, i) => ({
   conversa: 'c-ana', id: `r${i}`, autor: 'c-ana', autorNome: null, minha: false, quando: Date.parse('2026-12-28T11:00:00Z') + i * 1000, texto, midia: null, cortado: false,

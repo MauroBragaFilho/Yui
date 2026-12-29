@@ -791,6 +791,11 @@ const CONHECIDAS = [
   { m: 'GET', c: '/v1/desktop/estado', pub: false }, // o estado ao vivo (SSE, 13/12): conexão de até 30 min, não cabe nos 8 pedidos simultâneos e no prazo de 125 s da porta pública; só pelo Tailscale
   { m: 'GET', c: '/v1/desktop/modos', pub: false }, // modos de trabalho (Frente 3, 14/12): só o dono pelo aparelho, fora da porta pública
   { m: 'POST', c: '/v1/desktop/modos/declarar', pub: false },
+  { m: 'GET', c: '/v1/desktop/whatsapp', pub: false }, // a tela do WhatsApp: o QR code vale o pareamento, só pelo Tailscale ou pela rede de casa
+  { m: 'GET', c: '/v1/desktop/whatsapp/qr', pub: false },
+  { m: 'POST', c: '/v1/desktop/whatsapp/conectar', pub: false },
+  { m: 'POST', c: '/v1/desktop/whatsapp/desconectar', pub: false },
+  { m: 'POST', c: '/v1/desktop/whatsapp/apagar', pub: false },
   { m: 'POST', c: '/v1/desktop/autorizar', pub: false },
   { m: 'GET', c: '/v1/desktop/autorizacao/' + UUID, pub: false },
   { m: 'GET', c: '/v1/desktop/aparelhos', pub: false },

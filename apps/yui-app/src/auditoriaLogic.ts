@@ -215,6 +215,7 @@ const EXATOS: Record<string, Vista> = {
   'desktop.fala': v('Resposta falada da Yui no Yui Desktop', 'computer'),
   'desktop.estado': v('Indicador de estado ao vivo aberto no Yui Desktop', 'computer'),
   'desktop.modos': v('Modo de trabalho visto ou declarado pelo Yui Desktop', 'computer'),
+  'desktop.whatsapp': v('WhatsApp conectado, desconectado ou apagado pelo Yui Desktop', 'chat_bubble'),
   'desktop.lab': v('Propostas do laboratório vistas ou decididas no Yui Desktop', 'build'),
   'desktop.lab.github': v('Acesso do laboratório ao GitHub configurado no Yui Desktop', 'lock'),
   'desktop.lab.copias': v('Cópia de projeto enviada, vista ou removida do laboratório pelo Yui Desktop', 'build'),

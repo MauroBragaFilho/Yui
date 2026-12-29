@@ -175,6 +175,8 @@ const ROWS = [
   // modos de trabalho (Frente 3): pedir um modo (rotas /v1/desktop/modos* e a ferramenta yui_modo_trabalho). Só o dono em contexto privado: o Desktop pareado (OWNER_REMOTE ou OWNER_LOCAL)
   // ou a DM dele. Servidor (administrador ou membro) e qualquer contexto desconhecido = NEGADO. `modifies`: o somente leitura nega, porque a ordem manda o PC mudar de estado.
   ['desktop.modos', true, 'AAADD', true],
+  // a tela do WhatsApp (conectar, desconectar e apagar o que está guardado): o dono mexendo no que é dele, só pelo aparelho
+  ['desktop.whatsapp', false, 'AADDD', true],
   // ouvir e assistir junto (30/11/2026): o comentário solto da Yui sobre a música ou o vídeo do momento; a mesma classe do chat (gasta IA, só o dono pelo aparelho)
   ['desktop.midia.comentario', false, 'AADDD', true],
   ['desktop.aprovacoes.listar', false, 'AAADD', true],

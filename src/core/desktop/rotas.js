@@ -11,6 +11,7 @@
 //   GET  /v1/desktop/lab/copias                   POST /v1/desktop/lab/copias/<projeto>/(abrir|parte|fechar)   DELETE /v1/desktop/lab/copias/<projeto>   (cópia na hora: o Desktop envia a cópia filtrada em partes e tira a cópia do laboratório; só com YUI_LAB_COPIA_NA_HORA=true, senão 404)
 //   GET  /v1/desktop/estado                       (o estado ao vivo do cérebro por SSE: enum fechado + rótulo fixo; chave YUI_DESKTOP_ESTADO_VIVO, nasce off; src/core/desktop/estadoVivo.js; só pelo Tailscale)
 //   GET  /v1/desktop/conversas?limite=&arquivadas=1&q=   GET/PUT/DELETE /v1/desktop/conversas/<id>   (PUT: renomear, fixar, arquivar, projeto; as conversas por conversa e a compactação: src/core/desktop/conversas.js)
+//   GET  /v1/desktop/whatsapp  GET .../qr         POST .../(conectar|desconectar|apagar)   (a tela do WhatsApp: src/core/whatsapp/tela.js; só com YUI_WHATSAPP ligada e no computador; só pelo Tailscale ou pela rede de casa)
 //
 // Regras que valem para TODAS (e que os testes de tests/test-desktop-rotas.js seguram):
 //  - o servidor (server.js) já AUTENTICOU o pedido (S1: token de aparelho) e o ctx traz o dono; aqui só se confere o papel (OWNER) e, qualquer falha, nega;
@@ -124,8 +125,12 @@ const PRAZO_DO_COMENTARIO_MS = 30_000; // o comentário solto de música/vídeo:
 const LETRA_COM_ARQUIVO = /\b(?:arquivos?|pastas?|documentos?|planilhas?|txt|docx?|pdf|bloco de notas|area de trabalho)\b/;
 
 const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab|estado|modos)(\/|$)/;
-/** O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora. */
-export const ehRotaDesktopS2 = (pathname) => RE_PREFIXO.test(String(pathname ?? ''));
+const RE_WHATSAPP = /^\/v1\/desktop\/whatsapp(\/|$)/;
+/**
+ * O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora.
+ * A do WhatsApp só existe com a chave ligada: desligada, o caminho responde como qualquer outro desconhecido.
+ */
+export const ehRotaDesktopS2 = (pathname, env = process.env) => RE_PREFIXO.test(String(pathname ?? '')) || (RE_WHATSAPP.test(String(pathname ?? '')) && temTelaDoWhatsApp(env));
 
 // ───────────────────────── respostas ─────────────────────────
 
@@ -321,6 +326,8 @@ async function servicoDeAprovacoes(d) {
 // Aqui ficam só a chave, o que está logo antes da fala e a rede de segurança; quem decide é src/core/whatsapp/ (import dinâmico: com a chave off nada carrega).
 
 const whatsappNaChave = (env) => ['leitura', 'ativo'].includes(String(env?.YUI_WHATSAPP ?? '').trim().toLowerCase());
+// a versão pessoal é empacotada sem src/core/whatsapp/: nela a tela não existe
+const temTelaDoWhatsApp = (env) => whatsappNaChave(env) && String(env?.YUI_EDICAO ?? '').trim().toLowerCase() !== 'pessoal';
 /** O que a conversa guardada recebe no lugar do pedido e da resposta (o arquivo de conversas vai para o backup). */
 const GRAVADO_DO_WHATSAPP = Object.freeze({ fala: '[pedido sobre o WhatsApp]', resposta: '[resposta sobre o WhatsApp, fora desta conversa]' });
 /** A marca no COMEÇO de uma resposta, na conversa que o app manda como texto ("Assistant: ..."). Só citar a frase não conta. */
@@ -2150,6 +2157,32 @@ async function modosRota(ctx, req, res, d, metodo, parte) {
   return enviarJson(res, r.status, r.body);
 }
 
+// ───────────────────────── a tela do WhatsApp ─────────────────────────
+
+const ROTAS_DA_TELA_DO_WHATSAPP = Object.freeze({
+  'GET /v1/desktop/whatsapp': 'estado',
+  'POST /v1/desktop/whatsapp/conectar': 'conectar',
+  'GET /v1/desktop/whatsapp/qr': 'qr',
+  'POST /v1/desktop/whatsapp/desconectar': 'desconectar',
+  'POST /v1/desktop/whatsapp/apagar': 'apagar',
+});
+
+/** Só o dono no computador (o celular é quem lê o QR code). As consultas não são auditadas: a do QR vem a cada 2 s. */
+async function whatsappRota(ctx, res, d, route) {
+  if (!Object.hasOwn(ROTAS_DA_TELA_DO_WHATSAPP, route)) return enviarErro(res, 404, 'rota-inexistente', 'Essa rota não existe.');
+  const acao = ROTAS_DA_TELA_DO_WHATSAPP[route];
+  const { podeWhatsApp } = await import('../whatsapp/modo.js');
+  if (origemDoAparelho(ctx) !== 'desktop' || !podeWhatsApp({ ctx, superficie: 'desktop' }, d.env)) {
+    auditar('desktop.negado', ctx, { rota: '/v1/desktop/whatsapp' });
+    return enviarErro(res, 403, 'escopo-negado', 'O WhatsApp só abre no Yui Desktop do dono.');
+  }
+  const tela = (d.whatsapp ?? (await import('../whatsapp/porta.js')).portaDoWhatsApp())?.tela;
+  if (!tela) throw new ErroDeRota(503, 'whatsapp-indisponivel', 'O WhatsApp da Yui está indisponível agora.');
+  const r = await tela[acao]();
+  if (acao !== 'estado' && acao !== 'qr') auditar('desktop.whatsapp', ctx, { acao, resultado: r.ok === false ? 'falhou' : 'ok' });
+  return enviarJson(res, 200, r);
+}
+
 // ───────────────────────── o despachante ─────────────────────────
 
 /**
@@ -2164,7 +2197,7 @@ async function modosRota(ctx, req, res, d, metodo, parte) {
  */
 export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {} }) {
   const caminho = String(url?.pathname ?? '');
-  if (!ehRotaDesktopS2(caminho)) return false;
+  if (!ehRotaDesktopS2(caminho, deps.env ?? process.env)) return false;
   const d = carregarDeps(deps);
   try {
     if (!d.ligado()) { enviarErro(res, 404, 'desktop-desligado', 'O Yui Desktop está desligado neste servidor.'); return true; }
@@ -2204,6 +2237,8 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await memoria(ctx, res, d, metodo, m[1] ?? null, url);
     } else if ((m = /^\/v1\/desktop\/conversas(?:\/([^/]{1,64}))?$/.exec(caminho))) {
       await conversasRota(ctx, req, res, d, metodo, m[1] ?? null, url);
+    } else if (RE_WHATSAPP.test(caminho)) {
+      await whatsappRota(ctx, res, d, route);
     } else if ((m = /^\/v1\/desktop\/modos(?:\/(ordens|declarar|resultado))?$/.exec(caminho))) {
       await modosRota(ctx, req, res, d, metodo, m[1] ?? null);
     } else if (caminho === '/v1/desktop/lab/github') {
