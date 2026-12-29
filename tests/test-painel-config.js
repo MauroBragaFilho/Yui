@@ -301,7 +301,7 @@ await test('chave fora do catálogo = 404; remover o que não está salvo = 404;
 });
 
 section('C2. Proteção em repouso, falha segura e datas (parecer da Liz)');
-// Um protetor FALSO e reversível (só para provar o fluxo; a DPAPI de verdade só roda no Windows e fora do CI).
+// Um protetor FALSO e reversível (só para provar o fluxo; a DPAPI de verdade tem o teste dela, só no Windows).
 const falso = { rotulo: 'falso-teste', proteger: (s) => 'PROT:' + Buffer.from(s, 'utf8').toString('base64'), abrir: (s) => { if (!s.startsWith('PROT:')) throw new Error('não abre'); return Buffer.from(s.slice(5), 'base64').toString('utf8'); } };
 await test('com YUI_PAINEL_CONFIG_DPAPI=true o arquivo e o .bak NÃO têm o segredo em texto; o cofre continua legível por quem pode abrir', () => {
   limpar();
@@ -323,6 +323,23 @@ await test('com YUI_PAINEL_CONFIG_DPAPI=true o arquivo e o .bak NÃO têm o segr
     assert.equal(cfg.carregar().valores.AZURE_SPEECH_KEY, SEGREDO, 'nada se perdeu na troca de formato');
   } finally { cfg.usarProtetorParaTeste(null); }
 });
+if (process.platform === 'win32') {
+  await test('a DPAPI de verdade protege e abre o cofre, com acento, e o que não é dela não abre', () => {
+    limpar();
+    const env = { YUI_PAINEL_CONFIG_DPAPI: 'true' };
+    cfg.definir('AZURE_SPEECH_KEY', SEGREDO, env);
+    cfg.definir('YUI_CLIMA_CIDADE_PADRAO', 'São João', env);
+    const bruto = JSON.parse(fs.readFileSync(ARQ, 'utf8'));
+    assert.equal(bruto.protecao, 'dpapi-currentuser');
+    assert.ok(!Buffer.from(bruto.dados, 'base64').includes(SEGREDO));
+    cfg.esquecerParaTeste();
+    const { valores } = cfg.carregar();
+    assert.deepEqual([valores.AZURE_SPEECH_KEY, valores.YUI_CLIMA_CIDADE_PADRAO], [SEGREDO, 'São João']);
+    fs.writeFileSync(ARQ, JSON.stringify({ ...bruto, dados: Buffer.from('de outra conta').toString('base64') }));
+    cfg.esquecerParaTeste();
+    assert.throws(() => cfg.definir('YUI_FUSO', 'America/Cuiaba', env), { status: 409 });
+  });
+}
 await test('falha na proteção: nada é gravado (nem o arquivo, nem o .bak) e a variável não muda', () => {
   limpar();
   cfg.usarProtetorParaTeste({ rotulo: 'quebrado', proteger: () => { throw new Error('DPAPI indisponível'); }, abrir: () => '{}' });

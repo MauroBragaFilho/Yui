@@ -182,7 +182,7 @@ await test('a ligação e o canal não têm marcar como lida, ficar online, grup
 });
 await test('o programa só importa o permitido: sem Discord, dotenv, config, memória, IA, gateway ou baileys', () => {
   const RE = /(?:^|\n)[ \t]*(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|(?:^|\n)[ \t]*import\s*['"]([^'"]+)['"]/g;
-  const permitidos = new Set(['src/core/channel/client.js', 'src/core/channel/secret.js', 'src/core/channel/protocol.js', 'src/database/ownerLock.js',
+  const permitidos = new Set(['src/core/channel/client.js', 'src/core/channel/secret.js', 'src/core/channel/protocol.js', 'src/core/dpapi.js', 'src/database/ownerLock.js',
     'src/database/owners.js', 'src/operacao/filho.js', 'src/utils/logger.js', 'src/database/snapshot.js']);
   const pacotes = new Set(['ws', 'winston', 'winston-daily-rotate-file', 'fs', 'path']);
   const vistos = new Set();
