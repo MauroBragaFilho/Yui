@@ -276,6 +276,9 @@ export const CAMINHOS_SENSIVEIS = Object.freeze([
   'src/database/ownerlock.js',
   'src/database/owners.js',
   'src/core/permissions.js',
+  // o WhatsApp do dono: quem confirma o envio e o que sai para fora
+  'src/core/whatsapp/',
+  'src/discord/whatsappdadm.js',
   // os filtros de privacidade da IA (pedido do Braga e parecer da Asuna, 21/12/2026): para onde um dado privado pode ir
   'src/core/politicaaudiencia.js', // quem é tratado como conversa privada (memória e contexto pessoais)
   'src/core/ai/manager.js', // onde a chamada vira "privada" e a falha fechada não segue para a nuvem

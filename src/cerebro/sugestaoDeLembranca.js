@@ -278,6 +278,8 @@ export function criarSugestaoDeLembranca({
   return {
     passada,
     ouvir,
+    /** Outra porta respondeu: a pergunta que esperava o "sim" cai, sem contar como recusa. */
+    descartar() { pendente = null; vencida = 0; },
     /** O dono mandou esquecer tudo: some o que está em RAM e o resumo do que ele recusou. */
     esquecer() { geracao += 1; falas = []; pendente = null; vencida = 0; if (estado.recusados.length) { estado.recusados = []; salvar(); } },
     /** Há uma pergunta esperando o "sim"? (o assunto na DM espera a vez dele) */
@@ -289,6 +291,7 @@ export function criarSugestaoDeLembranca({
 // ───────────────────────────── a conversa: só o dono, só a DM digitada por ele ─────────────────────────────
 let servicoDoProcesso = null; // { servico, ownerId } o cérebro instala; a conversa usa
 export const definirServicoDaSugestao = (s, ownerId = null) => { servicoDoProcesso = s ? { servico: s, ownerId: String(ownerId ?? '') } : null; };
+export const descartarSugestaoPendente = () => { try { servicoDoProcesso?.servico.descartar(); } catch { /* */ } };
 export const sugestaoEsperando = () => { try { return servicoDoProcesso?.servico.esperando() === true; } catch { return false; } };
 aoEsquecerTudo((userId) => { if (servicoDoProcesso && String(userId) === servicoDoProcesso.ownerId) servicoDoProcesso.servico.esquecer(); });
 

@@ -8,6 +8,7 @@
 // em canal público a lista de lembranças NÃO é exibida (só a contagem): o conteúdo só aparece na DM ou no comando efêmero.
 
 import { NOTA_DAS_COPIAS } from '../core/memory/copiasAntigas.js';
+import { ehRespostaDoWhatsApp } from '../core/marcasDoHistorico.js';
 
 export const CHAT_INTENT_MAX_CHARS = 300;
 const PENDING_MS = 2 * 60 * 1000;
@@ -245,7 +246,7 @@ export function takeSummaryQuota(userId, { isOwner = false, now = Date.now() } =
  * @param {Array} messagesAsc mensagens em ordem cronológica
  */
 export function pickMessagesToSummarize(messagesAsc, { requesterId, amount = SUMMARY_DEFAULT } = {}) {
-    const list = (Array.isArray(messagesAsc) ? messagesAsc : []).filter(m => m && !(m.author?.bot && /processando/i.test(String(m.content ?? ''))));
+    const list = (Array.isArray(messagesAsc) ? messagesAsc : []).filter(m => m && !(m.author?.bot && /processando/i.test(String(m.content ?? '')) && !ehRespostaDoWhatsApp(m.content))); // a do WhatsApp fica: é por ela que o toLogEntries tira o pedido
     for (let i = list.length - 1; i >= 0; i--) {
         const m = list[i];
         if (String(m.author?.id) === String(requesterId)) {

@@ -19,7 +19,7 @@ import { notarAtividadeDoDono } from '../core/atividadeDoDono.js';
 import { fusoDoDono } from '../core/fuso.js';
 import { describeImages, imageMimeOf } from '../services/vision.js';
 import { ehResultadoDePlano } from '../core/planos/pedido.js';
-import { ehMensagemSecreta } from '../core/marcasDoHistorico.js';
+import { ehMensagemSecreta, ehRespostaDoWhatsApp } from '../core/marcasDoHistorico.js';
 import { portaA } from '../discord/liveAmigosDiscord.js';
 import {
     transcreverAudioDaMensagem, estadoDoAudio, listaDeAnexos, audiosDaMensagem, textoComVoz, blocoDoArquivoDeAudio,
@@ -515,6 +515,34 @@ export function isForeignDirectMessage(message, isOwner = isOwnerId, everyone = 
     return !everyone && !message?.guildId && !isOwner(message?.author?.id);
 }
 
+/** O que reconhece o pedido de WhatsApp na DM do dono. null com YUI_WHATSAPP desligada (nada é carregado) ou fora da DM dele. */
+async function pedidoDeWhatsAppNaDm(message) {
+    if (!['leitura', 'ativo'].includes(String(process.env.YUI_WHATSAPP || '').trim().toLowerCase()) || message.guildId || !isOwnerId(message.author.id)) return null;
+    try {
+        const [{ reconhecerPedidoDeWhatsApp }, { idDaPreviaNoTexto }] = await Promise.all([import('../core/whatsapp/pedido.js'), import('../core/whatsapp/texto.js')]);
+        // a fala logo depois de uma prévia ou de "O que eu escrevo para Ana?" também é do WhatsApp
+        const perguntou = (m) => ehRespostaDoWhatsApp(m?.content) && (/\?\s*$/.test(m.content) || idDaPreviaNoTexto(m.content) !== null);
+        return (texto, anterior) => Boolean(reconhecerPedidoDeWhatsApp(texto)) || perguntou(anterior);
+    } catch (_) { return null; }
+}
+/**
+ * O que é do WhatsApp numa janela do canal (em ordem): a resposta marcada da Yui e a mensagem a que ela respondeu. Com `reconhecer`, também o pedido que ainda
+ * não teve resposta: ele espera na fila, e esta mensagem o levaria à IA.
+ */
+function idsDoWhatsApp(mensagens, yuiId, reconhecer = null) {
+    const ids = new Set();
+    const respondidas = new Set();
+    for (const m of mensagens) {
+        if (m.author.id !== yuiId) continue;
+        if (m.reference?.messageId) respondidas.add(m.reference.messageId);
+        if (!ehRespostaDoWhatsApp(m.content)) continue;
+        ids.add(m.id);
+        if (m.reference?.messageId) ids.add(m.reference.messageId);
+    }
+    if (reconhecer) mensagens.forEach((m, i) => { if (m.author.id !== yuiId && !respondidas.has(m.id) && reconhecer(textoLembradoDoAudio(m.id) || m.content, mensagens[i - 1]?.author.id === yuiId ? mensagens[i - 1] : null)) ids.add(m.id); });
+    return ids;
+}
+
 export default {
     name: 'messageCreate',
     once: false,
@@ -658,8 +686,10 @@ export default {
                 const sortedMessages = [...messageMap.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
                 // A mensagem respondida e a última do mesmo autor (ex.: uma lista colada) vão quase inteiras; as demais seguem em 500.
                 const longIds = longContextIds(sortedMessages, { repliedId: repliedMessage?.id ?? null, authorId: message.author.id });
+                const doZap = idsDoWhatsApp(sortedMessages, client.user.id, await pedidoDeWhatsAppNaDm(message));
                 for (const msg of sortedMessages) {
                     const isBot = msg.author.id === client.user.id;
+                    if (doZap.has(msg.id)) continue; // o que é do WhatsApp não vai à IA
                     if (isBot && (ehResultadoDePlano(msg.content) || ehMensagemSecreta(msg.content))) continue; // dados lidos por um plano e segredos (chave do acesso público) não vão à IA
                     const authorName = isBot ? 'Yui' : msg.author.username;
                     let content = resolveMentions((!isBot && textoLembradoDoAudio(msg.id)) || msg.content, client);
@@ -741,8 +771,10 @@ export default {
                         const recentMessages = await message.channel.messages.fetch({ limit: 5, before: message.id });
                         const orderedRecent = [...recentMessages.values()].reverse();
                         const longIds = longContextIds(orderedRecent, { authorId: message.author.id });
+                        const doZap = idsDoWhatsApp(orderedRecent, client.user.id, await pedidoDeWhatsAppNaDm(message));
                         orderedRecent.forEach(msg => {
                             const isBot = msg.author.id === client.user.id;
+                            if (doZap.has(msg.id)) return;
                             if (isBot && (ehResultadoDePlano(msg.content) || ehMensagemSecreta(msg.content))) return;
                             const authorName = isBot ? 'Yui' : msg.author.username;
                             let content = resolveMentions(msg.content, client);

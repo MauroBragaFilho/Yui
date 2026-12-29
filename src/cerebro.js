@@ -67,7 +67,9 @@ import { registrarLiveAmigos } from './cerebro/liveAmigos.js';
 import { iniciarRetencaoDaAuditoria } from './core/auditRetencao.js';
 import { iniciarMonitores } from './cerebro/monitores/index.js';
 import { iniciarDmAssunto, dmAssuntoLigado, definirServicoDoAssunto } from './cerebro/dmAssunto.js';
-import { iniciarSugestaoDeLembranca, sugestaoLigada, definirServicoDaSugestao } from './cerebro/sugestaoDeLembranca.js';
+import { iniciarSugestaoDeLembranca, sugestaoLigada, definirServicoDaSugestao, descartarSugestaoPendente } from './cerebro/sugestaoDeLembranca.js';
+import { descartarContinuidade } from './core/continuidade.js';
+import { descartarAprendizado } from './core/memory/aprendizado.js';
 import { eventosComRecarga } from './cerebro/eventos.js';
 import { activateFakeAi } from './cerebro/iaFalsa.js';
 import { ligarAoSupervisor } from './operacao/filho.js';
@@ -401,6 +403,31 @@ async function bootstrap() {
       live.avisarReinicio();
     }
   } catch (err) { live = null; logger.error(`[Cérebro] a live não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ela.`); }
+  // WhatsApp (YUI_WHATSAPP, padrão off): com off nada de src/core/whatsapp/ é carregado. O serviço mora aqui; o bot pede pelo canal e o app fala com ele pela porta.
+  try {
+    if (['leitura', 'ativo'].includes(String(process.env.YUI_WHATSAPP ?? '').trim().toLowerCase())) {
+      const { iniciarWhatsApp } = await import('./core/whatsapp/servico.js');
+      const { definirPortaDoWhatsApp } = await import('./core/whatsapp/porta.js');
+      // quando o WhatsApp responde, as outras perguntas que esperavam um "sim" caem
+      const descartarOutras = async (userId) => {
+        descartarSugestaoPendente();
+        descartarContinuidade(userId, 'desktop'); descartarAprendizado(userId, 'desktop');
+        const { assistenteDoProcesso, escritaLigada } = await import('./integrations/google/assistenteEscrita.js');
+        if (escritaLigada(process.env)) (await assistenteDoProcesso()).descartar(userId);
+      };
+      const zap = iniciarWhatsApp({ env: process.env, logger, descartarOutras });
+      if (zap) {
+        definirPortaDoWhatsApp(zap);
+        // quem é o dono é decidido aqui, nunca pelo bot; origem e vista só com valores conhecidos
+        const ORIGENS = ['digitado', 'audio', 'anexo', 'encaminhado', 'outro'];
+        channel.handle('whatsapp.comando', async (p) => {
+          const userId = String(p?.userId ?? '');
+          const vista = p?.vista?.situacao === 'previa' ? { situacao: 'previa', id: String(p.vista.id ?? '').slice(0, 8) } : { situacao: p?.vista?.situacao === 'desconhecida' ? 'desconhecida' : 'outra' };
+          return zap.daDm({ userId, texto: String(p?.texto ?? '').slice(0, 5000), channelId: String(p?.channelId ?? '').slice(0, 40), origem: ORIGENS.includes(p?.origem) ? p.origem : 'outro', vista, ehDono: isOwnerId(userId) || userId === String(ownerId) });
+        }, { roles: ['bot'], timeoutMs: 40_000 });
+      }
+    }
+  } catch (err) { logger.error(`[Cérebro] o WhatsApp não subiu (${err?.code ?? err?.name ?? 'erro'}); o resto segue sem ele.`); }
   // Yui Desktop (YUI_DESKTOP, padrão off): o "ask" do /v1/desktop/autorizar avisa o dono por DM; a resposta seguinte dele chega do bot por desktop.resposta.
   try {
     const { desktopLigado } = await import('./core/orquestracao/desktopAutorizar.js');

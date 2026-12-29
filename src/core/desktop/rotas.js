@@ -40,6 +40,7 @@ import { describeImageDataUrls, visionSettings } from '../../services/vision.js'
 import { transcreverAudio, audioSettings, FORMATOS_DE_ENTRADA } from '../audio/transcreverAudio.js';
 import { falarTexto } from '../audio/falarTexto.js';
 import { imagensDaUltimaFala, temParteDeImagem, criarCacheDaVisao, resolverVisao, SEM_TEXTO } from './imagensDoChat.js';
+import { semWhatsApp, ehRespostaDoWhatsApp, MARCA_WHATSAPP_APP } from '../marcasDoHistorico.js';
 import { montarResumo, contarDecisoesDeHoje } from './resumo.js';
 import { ocultarSegredos, somarOcultos, totalDeOcultos, resumoDeOcultos } from './segredos.js';
 import { gravadorEmArquivo, hashCurto } from '../orquestracao/fachada.js';
@@ -290,6 +291,8 @@ function carregarDeps(deps = {}) {
     genius: deps.genius ?? null,
     // o canal do YouTube do dono no chat (integrations/youtube): null = o do processo, só com YUI_CANAL_YOUTUBE=ativo; os testes passam um falso
     canal: deps.canal ?? null,
+    // o WhatsApp do dono (src/core/whatsapp): null = a porta do processo, só com YUI_WHATSAPP ligada; os testes passam um falso
+    whatsapp: deps.whatsapp ?? null,
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -312,6 +315,75 @@ async function lembretesDoDono(d) {
 async function servicoDeAprovacoes(d) {
   if (d.aprovacoes) return d.aprovacoes;
   return (await import('../orquestracao/desktopAprovacao.js')).aprovacoesDoDesktop();
+}
+
+// ───────────────────────── o WhatsApp no chat do app ─────────────────────────
+// Aqui ficam só a chave, o que está logo antes da fala e a rede de segurança; quem decide é src/core/whatsapp/ (import dinâmico: com a chave off nada carrega).
+
+const whatsappNaChave = (env) => ['leitura', 'ativo'].includes(String(env?.YUI_WHATSAPP ?? '').trim().toLowerCase());
+/** O que a conversa guardada recebe no lugar do pedido e da resposta (o arquivo de conversas vai para o backup). */
+const GRAVADO_DO_WHATSAPP = Object.freeze({ fala: '[pedido sobre o WhatsApp]', resposta: '[resposta sobre o WhatsApp, fora desta conversa]' });
+/** A marca no COMEÇO de uma resposta, na conversa que o app manda como texto ("Assistant: ..."). Só citar a frase não conta. */
+const temRespostaDoWhatsApp = (texto) => String(texto).split('\n').some((l) => ehRespostaDoWhatsApp(l.replace(/^\s*(?:\[?Assistant\]?: *)?/, '')));
+/** O app desenha markdown, onde uma quebra simples some: quebra forte fora do bloco de código (o texto a enviar, dentro dele, não muda). */
+const quebrasForaDoBloco = (texto) => String(texto).split('```').map((p, i) => (i % 2 ? p : p.replace(/([^\n])\n(?=[^\n])/g, '$1  \n'))).join('```');
+
+/** O que está LOGO ANTES da fala de agora, pelo que o app mandou. */
+function vistaNoApp(messages, idDaPrevia) {
+  let atual = messages.length - 1;
+  while (atual >= 0 && messages[atual]?.role !== 'user') atual -= 1;
+  let j = atual - 1;
+  while (j >= 0 && ['tool', 'system', 'developer'].includes(messages[j]?.role)) j -= 1;
+  if (messages[j]?.role === 'assistant') {
+    const id = idDaPrevia(textoDaMensagem(messages[j]));
+    return id ? { situacao: 'previa', id } : { situacao: 'outra' };
+  }
+  return messages.slice(0, Math.max(atual, 0)).some((m) => m?.role === 'assistant') ? { situacao: 'outra' } : { situacao: 'desconhecida' };
+}
+
+/** O texto da resposta quando o pedido é do WhatsApp; null = segue o chat de sempre. Nunca lança. */
+async function rotearWhatsAppDoApp(ctx, d, { texto, conversa, semId, origem, messages }) {
+  let vista = { situacao: 'desconhecida' };
+  try {
+    const { idDaPreviaNoTexto } = await import('../whatsapp/texto.js');
+    vista = vistaNoApp(messages, idDaPreviaNoTexto);
+    // sem o id da conversa, duas conversas parecem a mesma: aí só vale a prévia vista no histórico
+    if (semId && vista.situacao === 'desconhecida') vista = { situacao: 'outra' };
+    const zap = d.whatsapp ?? (await import('../whatsapp/porta.js')).portaDoWhatsApp();
+    if (!zap) throw new Error('sem-porta');
+    const r = await zap.doApp({ ctx, texto, conversa, superficie: origemDoAparelho(ctx), origem, vista });
+    if (r?.handled === false) return null;
+    if (r?.handled !== true || typeof r.text !== 'string' || !r.text) throw new Error('resposta-estranha');
+    return r.text;
+  } catch (err) {
+    // só o código: a mensagem do erro pode trazer o texto ou o número
+    try { logger.warn(`[WHATSAPP] sem resposta do serviço (${String(err?.code ?? err?.name ?? 'erro').slice(0, 40)}).`); } catch { /* o log nunca muda a resposta */ }
+    try {
+      const { classificarResposta, reconhecerPedidoDeWhatsApp } = await import('../whatsapp/pedido.js');
+      if (vista.situacao === 'previa' && classificarResposta(texto) === 'sim') return `${MARCA_WHATSAPP_APP}\nNão sei se a mensagem saiu. Confira no WhatsApp antes de pedir de novo; eu não repito sozinha.`;
+      if (reconhecerPedidoDeWhatsApp(texto)?.forte) return `${MARCA_WHATSAPP_APP}\nO WhatsApp da Yui está indisponível agora. Não enviei nada.`;
+    } catch { /* sem o módulo, segue o chat de sempre */ }
+    return null;
+  }
+}
+
+/** O título de uma conversa que começou no WhatsApp não vai à IA: o pedido traz o contato e o texto. */
+async function tituloEhDoWhatsApp(d, titulo) {
+  if (ehRespostaDoWhatsApp(titulo.resposta)) return true;
+  if (!whatsappNaChave(d.env)) return false;
+  try { return (await import('../whatsapp/pedido.js')).reconhecerPedidoDeWhatsApp(titulo.pedido)?.forte === true; } catch { return false; }
+}
+
+/** O material do resumo da programadora é um texto só ("[User]: ...", "[Assistant]: ..."): os trechos do WhatsApp saem dele também. */
+export function semWhatsAppNoMaterial(material) {
+  if (!temRespostaDoWhatsApp(material)) return material;
+  const partes = String(material).split(/(?=^\[(?:User|Assistant|Tool)[^\]\n]*\]:|^<\/conversation>)/m);
+  for (let i = 0; i < partes.length; i += 1) {
+    if (!partes[i].startsWith('[Assistant]: ') || !ehRespostaDoWhatsApp(partes[i].slice('[Assistant]: '.length))) continue;
+    partes[i] = `[Assistant]: ${GRAVADO_DO_WHATSAPP.resposta}\n\n`;
+    if (i > 0 && partes[i - 1].startsWith('[User')) partes[i - 1] = `[User]: ${GRAVADO_DO_WHATSAPP.fala}\n\n`;
+  }
+  return partes.join('');
 }
 
 // ───────────────────────── chat ─────────────────────────
@@ -378,7 +450,7 @@ export function falaAntesDaPergunta(messages) {
   const pergunta = resposta?.role === 'assistant' ? textoDaMensagem(resposta) : '';
   if (!pergunta.includes('?')) return null;
   const antes = messages[anteriorA(atual, 'user')];
-  if (!antes || temParteDeImagem([antes])) return null;
+  if (!antes || temParteDeImagem([antes]) || ehRespostaDoWhatsApp(pergunta)) return null; // o que veio do WhatsApp nunca conta como dito pelo dono
   const anterior = textoDaMensagem(antes);
   return !anterior || ehResumoDoApp(anterior) ? null : { anterior, pergunta };
 }
@@ -508,7 +580,9 @@ async function responderTituloDoApp(ctx, res, d, { titulo, stream, local, subage
   let resposta = tituloSimples(titulo.pedido, titulo.orcamento);
   let via = 'simples';
   // a Yui local promete que nada sai de casa: o título dela nunca vai à IA da nuvem. Passou do limite de IA: também fica a 1ª linha.
-  if (!local && typeof d.ai?.isolatedChat === 'function' && !d.limiteDeIA?.(ctx)) {
+  const doZap = await tituloEhDoWhatsApp(d, titulo);
+  if (doZap) resposta = 'WhatsApp';
+  if (!doZap && !local && typeof d.ai?.isolatedChat === 'function' && !d.limiteDeIA?.(ctx)) {
     const [pedido, respondido] = subagente ? ocultarDoSubagente(ctx, d, sessao, [titulo.pedido, titulo.resposta]) : [titulo.pedido, titulo.resposta];
     const prompt = `<conversa>\nMensagem do usuário:\n${semMarca(pedido, 1500)}\n\nResposta:\n${semMarca(respondido, 1000)}\n</conversa>`;
     try {
@@ -555,6 +629,11 @@ async function responderPluginDoApp(ctx, res, d, { plugin, stream, local, subage
   const { instrucao, texto } = plugin;
   if (texto.length > MAX_MENSAGEM) throw entradaInvalida(`A mensagem passa de ${MAX_MENSAGEM} caracteres.`);
   const base = { chars: texto.length, stream, origem: 'plugin', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}) };
+  // a sugestão recebe a conversa como texto: com algo do WhatsApp no meio, nada vai à IA (resposta vazia = nada a sugerir)
+  if (temRespostaDoWhatsApp(texto)) {
+    auditar('desktop.chat', ctx, { ...base, resultado: 'fora-do-whatsapp' });
+    return responderTexto(res, d, { resposta: '', stream, usage: usoDoTurno(null, texto.length, 0), ...(subagente ? { modelo: MODELO_SUBAGENTE } : {}) });
+  }
   if (d.limiteDeIA?.(ctx)) {
     auditar('desktop.chat', ctx, { ...base, resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
@@ -826,7 +905,7 @@ async function compactarDoSubagente(ctx, res, d, { corpo, prazoMs = d.prazoDoCha
   }
   const material = ultimaFalaDoUsuario(corpo.messages);
   if (!material) throw entradaInvalida('Mande em "messages" o texto a resumir.');
-  const limpo = ocultarSegredos(material);
+  const limpo = ocultarSegredos(semWhatsAppNoMaterial(material));
   registrarSegredosOcultos(ctx, d, { ocultos: somarOcultos(limpo.ocultos), sessao: hashDaSessao(corpo.prompt_cache_key) });
   const contexto = contextoDoSubagente(d.env);
   const usuario = caberNaJanela(limpo.texto, contexto ? contexto * 4 : janelaDoAgente(d.env));
@@ -900,6 +979,10 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   if (tarefa && origem) throw entradaInvalida('X-Yui-Tarefa não vale na origem "programa".');
   const idDoCabecalho = origem ? null : lerIdDoCabecalho(req.headers); // a origem "programa" nunca usa conversa (o cabeçalho é ignorado)
   const corpo = await lerCorpo(req, MAX_CORPO_DO_CHAT);
+  // o que é do WhatsApp sai ANTES de tudo: nada dele vai ao modelo, à programadora, à Yui local, ao programa ou à compactação (vale mesmo com a chave off).
+  // A porta do WhatsApp, abaixo, ainda olha as mensagens originais para saber o que está logo antes da fala.
+  const originais = corpo.messages;
+  if (Array.isArray(originais)) corpo.messages = semWhatsApp(originais);
   // o modelo "yui-programador" (subagente do app ou a área "Yui Code", sem diferenciar maiúsculas): sem conversa, fio nem memória; fora o título e os plugins, só no modo agente
   const ehSubagente = typeof corpo?.model === 'string' && corpo.model.trim().toLowerCase() === MODELO_SUBAGENTE;
   if (ehSubagente && origem) throw entradaInvalida(`O modelo "${MODELO_SUBAGENTE}" não vale na origem "programa".`);
@@ -974,6 +1057,15 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   if (passou) {
     auditar('desktop.chat', ctx, { chars: fala.length, stream, ...(agente ? { modo: 'agente' } : {}), ...(programa ? { origem: 'programa', programa: programa.nome } : {}), resultado: 'muitas-requisicoes' });
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
+  }
+  // WhatsApp (YUI_WHATSAPP, padrão off): por código, ANTES do interpretador (ele não vê estes pedidos). Só mensagem nova do dono. A conversa guarda duas linhas neutras.
+  if (!programa && !continuacao && !subagente && !retomada && whatsappNaChave(d.env)) {
+    const doZap = await rotearWhatsAppDoApp(ctx, d, {
+      texto: fala, conversa: `app:${chaveDoAparelho}:${conversaId ?? sessao ?? 'fio'}`, semId: !(conversaId ?? sessao),
+      origem: urlsDeImagem.length || imagensDaUltimaFala(originais).length ? 'anexo' : 'digitado',
+      messages: separarAvisosDoApp(originais)?.messages ?? originais,
+    });
+    if (doZap) return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasForaDoBloco(doZap), conversaId, sessao, agente, via: 'whatsapp', gravado: GRAVADO_DO_WHATSAPP });
   }
   // o interpretador observa só a mensagem NOVA do dono: nunca a continuação do agente, o subagente, a origem "programa" nem a retomada depois de compactar
   // (e nunca a Yui local: ele manda a mensagem a um modelo da nuvem)
@@ -1386,9 +1478,10 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
  * As pré-rotas do chat do app ("para de comentar o que eu ouço" / "pode comentar as músicas" e o pedido de letra): respondem pelo código, sem IA, e gravam
  * a troca como as outras. `via`: 'midia' ou 'letra' (só na auditoria).
  */
-function responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta, conversaId, sessao, agente, via = 'midia', extra = {} }) {
-  if (conversaId) gravarNaConversa(ctx, d, conversaId, { fala, resposta });
-  else d.fio.gravar(CANAL_DESKTOP, fala, resposta, { sessao, em: d.agora().getTime() });
+function responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta, conversaId, sessao, agente, via = 'midia', extra = {}, gravado = null }) {
+  const guardado = gravado ?? { fala, resposta }; // `gravado`: o que fica na conversa e no fio quando não pode ser o que a pessoa viu
+  if (conversaId) gravarNaConversa(ctx, d, conversaId, guardado);
+  else d.fio.gravar(CANAL_DESKTOP, guardado.fala, guardado.resposta, { sessao, em: d.agora().getTime() });
   auditar('desktop.chat', ctx, { chars: fala.length, respostaChars: resposta.length, stream, ...(agente ? { modo: 'agente' } : {}), resultado: 'ok', via });
   return responderTexto(res, d, { resposta, stream, usage: usoDoTurno(null, fala.length, resposta.length), extra });
 }
@@ -1544,6 +1637,11 @@ async function falaDoApp(ctx, req, res, d) {
   if (!texto.trim() || texto.length > MAX_TEXTO_DA_FALA) {
     auditar('desktop.fala', ctx, { chars: texto.length, resultado: 'entrada-invalida' });
     throw entradaInvalida(`"texto" precisa ter de 1 a ${MAX_TEXTO_DA_FALA} caracteres.`);
+  }
+  // a voz é um serviço de fora: a resposta do WhatsApp (nome, final do número) não vai para ela. O app fica em silêncio
+  if (ehRespostaDoWhatsApp(texto)) {
+    auditar('desktop.fala', ctx, { chars: texto.length, resultado: 'nada-a-falar', motivo: 'whatsapp' });
+    return enviarErro(res, 422, 'nada-a-falar', 'Não há o que falar nessa resposta.');
   }
   const r = await comEstado(d.estado, 'speaking', 'speaking', () => comPrazo(Promise.resolve().then(() => d.falar(texto)), d.prazoDoChatMs, { ok: false, reason: 'falhou' }));
   if (r?.ok && Buffer.isBuffer(r.wav) && r.wav.length) {
