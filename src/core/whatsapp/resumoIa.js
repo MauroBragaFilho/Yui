@@ -8,6 +8,7 @@ import { corpoDoPedido } from '../ai/rotaPerfil.js';
 import { stripThinking } from '../ai/limpezaResposta.js';
 import { limparTexto, limparNome } from './texto.js';
 import { semSegredoNaConversa } from './segredo.js';
+import { datasDeHoje } from './datasRelativas.js';
 
 export const ORCAMENTO = 15_000; // a cota gratuita é de 8 mil tokens por minuto
 export const MAX_POR_MENSAGEM = 400;
@@ -108,11 +109,11 @@ function encurtar(t) {
 
 const encolher = (t, max) => (Array.from(t).length > max ? `${cortar(t, max - 1)}…` : t);
 
-/** Com muitas conversas cada linha encolhe, a do dono mais (é só contexto). O segredo sai antes do corte, que o partiria. */
-function linhaDaMensagem(m, texto, muitas) {
+/** Com muitas conversas cada linha encolhe, a do dono mais (é só contexto). O segredo sai antes do corte, que o partiria; a data entra depois, pelo mesmo motivo. */
+function linhaDaMensagem(m, texto, muitas, hoje) {
   const dosOutros = m.audio ? MAX_DO_AUDIO_EM_MUITAS : MAX_DOS_OUTROS_EM_MUITAS;
   const curto = muitas ? encolher(texto, m.quem === 'Você' ? MAX_DO_DONO_EM_MUITAS : dosOutros) : cortar(texto, m.audio ? MAX_POR_AUDIO : MAX_POR_MENSAGEM);
-  return `[${umaLinha(m.quando)}] ${limparNome(m.quem)}: ${curto}`;
+  return `[${umaLinha(m.quando)}] ${limparNome(m.quem)}: ${datasDeHoje(curto, m.dia, hoje, m)}`;
 }
 
 /**
@@ -122,7 +123,7 @@ function linhaDaMensagem(m, texto, muitas) {
 export function repartir(conversas, orcamento = ORCAMENTO) {
   const itens = conversas.map((conversa) => {
     const textos = semSegredoNaConversa(conversa.mensagens.map((m) => umaLinha(m.texto)));
-    const todas = conversa.mensagens.map((m, i) => linhaDaMensagem(m, textos[i], conversas.length > MUITAS_CONVERSAS));
+    const todas = conversa.mensagens.map((m, i) => linhaDaMensagem(m, textos[i], conversas.length > MUITAS_CONVERSAS, conversa.hoje));
     return { conversa, todas, precisa: todas.reduce((s, l) => s + l.length + 1, 0), parte: 0 };
   });
   let sobra = orcamento;
@@ -171,7 +172,7 @@ export function lerResposta(texto, numeros) {
 
 /**
  * @param {{ env?: object, chamar?: typeof chamarGroq, prazoMs?: number }} [deps]
- * @returns async (conversas: [{ n, tipo: 'pessoa'|'grupo', nome, mensagens: [{ quem, quando, texto, audio? }] }]) =>
+ * @returns async (conversas: [{ n, tipo: 'pessoa'|'grupo', nome, hoje?, mensagens: [{ quem, quando, dia?, madrugada?, texto, audio? }] }]) =>
  *   { ok: true, itens: [{ n, resumo, pedeResposta }], cortadas: [n] } | { ok: false, motivo }
  */
 export function criarResumidor({ env = process.env, chamar = chamarGroq, prazoMs = PRAZO_MS } = {}) {

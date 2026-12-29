@@ -15,6 +15,7 @@ const LITERAL = Object.freeze({ mensagens: 6, caracteres: 800 });
 const MAX_AUDIOS = 5;
 const DIA_MS = 24 * 60 * 60_000;
 const FOLGA_MS = 10 * 60_000; // mensagem que chega atrasada, com hora de antes do último resumo
+const ATE_DORMIR = 3; // antes das 3h, "amanhã" é depois de dormir
 const chaveDe = (m) => `${m.conversa}|${m.id}`;
 
 const MIDIA = Object.freeze({
@@ -147,12 +148,12 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
 
   const contagem = (c) => plural(c.recebidas || c.mensagens.length, 'mensagem', 'mensagens');
 
-  async function paraIa(conversas, porId, fuso) {
+  async function paraIa(conversas, porId, fuso, t) {
     if (!resumir) return null;
     try {
       const r = await resumir(conversas.map((c, i) => ({
-        n: i + 1, tipo: c.grupo ? 'grupo' : 'pessoa', nome: c.nome,
-        mensagens: c.mensagens.map((m) => ({ quem: quemEscreveu(m, porId), quando: quando(m.quando, fuso, true), texto: corpo(m), ...(m.midia === 'audio' && m.texto ? { audio: true } : {}) })),
+        n: i + 1, tipo: c.grupo ? 'grupo' : 'pessoa', nome: c.nome, hoje: chaveDoDia(t, fuso),
+        mensagens: c.mensagens.map((m) => ({ quem: quemEscreveu(m, porId), quando: quando(m.quando, fuso, true), dia: chaveDoDia(m.quando, fuso), madrugada: partesNoFuso(m.quando, fuso).hora < ATE_DORMIR, texto: corpo(m), ...(m.midia === 'audio' && m.texto ? { audio: true } : {}) })),
       })));
       return r?.ok === true && Array.isArray(r.itens) ? r : null;
     } catch {
@@ -164,9 +165,9 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
    * O resumo pronto: pessoas antes de grupos e, dentro, primeiro o que pede resposta. `todas` já vem na ordem de leitura.
    * `feito` diz se a IA respondeu; `fora` são as conversas que não entraram.
    */
-  async function resumo(todas, { cabeca, porId, fuso, max, mais }) {
+  async function resumo(todas, { cabeca, porId, fuso, max, mais, t }) {
     const lidas = todas.slice(0, MAX_CONVERSAS);
-    const r = await paraIa(lidas, porId, fuso);
+    const r = await paraIa(lidas, porId, fuso, t);
     if (!r) {
       const linhas = [...cabeca, FRASES.semResumo, ...todas.map((c) => `${c.titulo}: ${contagem(c)}`)];
       return { texto: caber(linhas, max), feito: false, fora: [] };
@@ -269,7 +270,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
   }
 
   /** "mais do zap": só o que o último resumo geral deixou de fora. */
-  async function resto({ porId, fuso, max, cabeca }) {
+  async function resto({ porId, fuso, max, cabeca, t }) {
     const mensagens = [];
     let mais = false;
     for (const p of pendentes.values()) {
@@ -285,7 +286,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
       return null;
     }
     cabeca.push(`WhatsApp, o que tinha ficado de fora: ${contarTudo(todas)}`);
-    const r = await resumo(todas, { cabeca, porId, fuso, max, mais });
+    const r = await resumo(todas, { cabeca, porId, fuso, max, mais, t });
     if (r.feito) {
       const faltam = new Set(r.fora.map((c) => c.contato.id));
       for (const id of [...pendentes.keys()]) if (!faltam.has(id)) pendentes.delete(id);
@@ -313,7 +314,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     const { juntos, porId } = indexar(await adaptador.contatos());
     const cabeca = caiu ? [FRASES.caiu] : [];
     if (soOResto && pendentes.size) {
-      const texto = await resto({ porId, fuso, max, cabeca });
+      const texto = await resto({ porId, fuso, max, cabeca, t });
       if (texto !== null) return responder(texto);
     }
     const qual = soOResto ? 'novas' : pedido.periodo; // nada ficou de fora: "tem mais?" é o que chegou depois
@@ -339,7 +340,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
         return responder([...cabeca, nada].join('\n'));
       }
       cabeca.push(`WhatsApp ${desdeAMarca ? `desde o último resumo, às ${quando(marca, fuso, false)}` : periodo}: ${contarTudo(todas)}`);
-      const r = await resumo(todas, { cabeca, porId, fuso, max, mais });
+      const r = await resumo(todas, { cabeca, porId, fuso, max, mais, t });
       if (r.feito) {
         ultimoGeral = t;
         anotarFora(todas, r.fora, desdeAMarca ? Math.min(marca + 1, mensagens[0].quando) : desde, ate, t);
@@ -416,7 +417,7 @@ export function criarLeitor({ adaptador, resumir = null, agora = Date.now, env =
     }
     const conversa = { ...conversaDe(contato.id, mensagens, porId), contato, grupo: Boolean(contato.grupo), nome, titulo };
     cabeca.push(`WhatsApp, ${titulo}, ${periodo}:`);
-    return responder((await resumo([conversa], { cabeca, porId, fuso, max, mais })).texto);
+    return responder((await resumo([conversa], { cabeca, porId, fuso, max, mais, t })).texto);
   }
 
   return async ({ pedido, superficie } = {}) => {
