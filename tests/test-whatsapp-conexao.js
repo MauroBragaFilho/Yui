@@ -1135,4 +1135,4 @@ await test('a duração das temporárias sai da tradução, pelo número ou pelo
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${passed} testes ok, ${failures.length} falhas`);
-process.exitCode = failures.length ? 1 : 0;
+process.exit(failures.length ? 1 : 0); // a biblioteca real deixa consultas de 60 s esperando uma conexão que aqui não existe
