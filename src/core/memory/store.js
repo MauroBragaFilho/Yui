@@ -1,3 +1,8 @@
+// A MEMÓRIA da Yui: guardar, procurar, corrigir e apagar lembranças. São dois bancos SQLite: um só do dono (memory-personal) e um dos usuários do Discord (memory-discord); um nunca lê o outro.
+// Como ela lembra: a cada fala, `recall` procura as lembranças DAQUELA pessoa que têm alguma palavra da fala e escolhe até 8, pelas palavras em comum, pela importância e por serem recentes. É busca por
+// palavra, não por sentido: "o que eu gosto de comer?" não acha "adoro pizza" (para isso as lembranças curtas do dono podem ir sempre: lembrancasCurtas.js).
+// Como ela guarda: `remember` grava o que a pessoa pediu para lembrar; o mesmo texto só renova a data. A do dono nunca expira; a dos outros some depois de um tempo sem conversa (MEMORY_RETENTION_DAYS).
+// Só o cérebro abre estes bancos; o bot do Discord pede por facade.js.
 import { apagarPlanosDe } from '../planos/store.js';
 import { apagarVinculoDe } from '../liveAmigos/porta.js';
 import { initDatabase, getDbWrapper, getDatabaseEngine } from '../../database/db.js';

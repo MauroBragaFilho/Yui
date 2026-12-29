@@ -98,6 +98,7 @@ import { fusoDoDono } from '../core/fuso.js';
 import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
 import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, NOTA_NADA_MUDOU } from './lacoDaDm.js';
+import { blocoSobreEla } from '../core/autoconhecimento/index.js';
 import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 import { emSombra } from '../core/orquestracao/fachada.js';
 import { doTurnoDoChat } from '../core/orquestracao/adaptadores.js';
@@ -325,6 +326,8 @@ export function createChatBrain(deps = {}) {
     return r?.handled ? { handled: true, text: r.text } : null;
   });
   const memoryBlockFor = deps.memoryBlock ?? ((ctx, query) => buildMemoryBlock(ctx, query));
+  // O que ela sabe de si (YUI_AUTOCONHECIMENTO, padrão off): só na DM do dono, quando ele pergunta sobre ela. Injetável para teste.
+  const sobreElaPara = deps.sobreEla ?? ((pedido) => blocoSobreEla(pedido, { env }));
   const personaFor = deps.persona ?? ((ctx) => buildPersonaPrompt(ctx));
   // O conhecimento de jogos (utils/knowledgeBase.js): os trechos dos guias que respondem à fala do autor. Injetável para teste.
   const conhecimentoPara = deps.conhecimento ?? ((texto, opcoes) => buscarConhecimento(texto, opcoes));
@@ -954,6 +957,10 @@ export function createChatBrain(deps = {}) {
     // memória (o provedor nunca é anônimo com ela, abaixo). Só RAM: nada daqui vai a disco.
     if (o.main && ponteLigada(env) && ehConversaPrivadaDoDono({ ctx, call, o })) {
       try { memoryBlock += blocoDaPonte('dm', now()); } catch { /* a ponte nunca derruba a resposta */ }
+    }
+    // Vai no bloco da memória pelo mesmo motivo: com ele o provedor nunca é anônimo.
+    if (o.main && f.ownText && ehConversaPrivadaDoDono({ ctx, call, o })) {
+      try { const sobreEla = await sobreElaPara({ ctx, texto: f.ownText, porta: 'dm' }); if (sobreEla) memoryBlock += `\n\n${sobreEla}`; } catch { /* idem */ }
     }
     portao('memoria');
     const persona = o.persona ? personaFor(ctx) : undefined;

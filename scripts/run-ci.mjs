@@ -123,6 +123,8 @@ export const SUITES = [
   // WhatsApp, etapa 4 (tudo desligado): ler e resumir (adaptador e IA falsos) e as rotas da tela do Desktop. Nada conecta, sem rede.
   'test:whatsappleitura',
   'test:whatsapptela',
+  // Autoconhecimento (YUI_AUTOCONHECIMENTO, desligado): a pergunta sobre ela, a leitura do próprio código, a ficha conferida contra as funções de verdade e as portas. Sem rede e sem IA.
+  'test:autoconhecimento',
   'test:desktopestadovivo',
   'test:audiorecebido',
   // Áudio recebido, 05/12: o serviço do núcleo transcreverAudio(bytes, nomeDoArquivo), só a Groq (whisper-large-v3-turbo), com a Groq falsa: formatos, chaves, falhas, nada em disco, log sem texto.
