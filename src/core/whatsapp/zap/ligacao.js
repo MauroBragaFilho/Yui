@@ -1,5 +1,5 @@
 /**
- * A ligação com o WhatsApp. A de verdade é a de conexao.js (só leitura); `semLigacao()` não conecta nada e o dublê mora em tests/.
+ * A ligação com o WhatsApp. A de verdade é a de conexao.js (só envia no nível `ativo`); `semLigacao()` não conecta nada e o dublê mora em tests/.
  *
  * O contrato NÃO tem "marcar como lida", "ficar online", "entrar em grupo" nem "publicar status", de propósito (o mesmo motivo de
  * ../adaptador.js): qualquer um mudaria o que os OUTROS veem do dono sem ele ter pedido, e o que não existe aqui não tem como ser chamado.

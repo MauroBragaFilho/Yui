@@ -224,12 +224,14 @@ await test('o programa só importa o permitido: sem Discord, dotenv, config, mem
   andar('src/core/whatsapp/zap/index.js');
   for (const nome of ['guarda', 'conexao', 'sessao', 'traducao', 'ritmo']) assert.ok(vistos.has(`src/core/whatsapp/zap/${nome}.js`), `o grafo passa por ${nome}.js`);
 });
-await test('só leitura: nenhum nome que mude o que os outros veem existe no código do WhatsApp', () => {
-  const PROIBIDOS = /\b(readMessages|sendReceipt|sendPresenceUpdate|presenceSubscribe|sendMessage|chatModify|relayMessage|rejectCall|groupMetadata|groupFetchAllParticipating|fetchMessageHistory|fetchLatest\w*|requestPairingCode|onWhatsApp|getLIDForPN)\b/;
+await test('fora o envio confirmado, num lugar só, nenhum nome que mude o que os outros veem existe no código do WhatsApp', () => {
+  const PROIBIDOS = /\b(readMessages|sendReceipt|sendPresenceUpdate|presenceSubscribe|chatModify|relayMessage|rejectCall|groupMetadata|groupFetchAllParticipating|fetchMessageHistory|fetchLatest\w*|requestPairingCode|onWhatsApp|getLIDForPN)\b/;
   const pasta = path.join(RAIZ, 'src', 'core', 'whatsapp');
   const arquivos = fs.readdirSync(pasta, { recursive: true }).filter((nome) => nome.endsWith('.js'));
   assert.ok(arquivos.length > 10);
   for (const nome of arquivos) assert.equal(PROIBIDOS.exec(fs.readFileSync(path.join(pasta, nome), 'utf8'))?.[0], undefined, nome);
+  const envios = arquivos.flatMap((nome) => [...fs.readFileSync(path.join(pasta, nome), 'utf8').matchAll(/\bsendMessage\b/g)].map(() => nome.replaceAll('\\', '/')));
+  assert.deepEqual(envios, ['zap/conexao.js']);
   // o logout desvincula o aparelho: uma chamada só, a do "desconectar" pedido pelo dono
   const chamadas = arquivos.flatMap((nome) => [...fs.readFileSync(path.join(pasta, nome), 'utf8').matchAll(/\.logout\(/g)].map(() => nome.replaceAll('\\', '/')));
   assert.deepEqual(chamadas, ['zap/conexao.js']);

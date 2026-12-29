@@ -1,9 +1,10 @@
-// WhatsApp, a conexão: o que se faz a cada fechamento, o teto de aberturas, o QR, o desconectar e a presença. NADA conecta: a
+// WhatsApp, a conexão: o que se faz a cada fechamento, o teto de aberturas, o QR, o desconectar, a presença e o envio. NADA conecta: a
 // biblioteca é de mentira (um socket que acusa qualquer chamada fora do permitido) ou é a real com o connect() trocado.
 // Contatos inventados, tudo em pasta temporária. Sem rede, sem WhatsApp e sem IA.
 // Execução: npm run test:whatsappconexao   (node tests/test-whatsapp-conexao.js)
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import * as real from '../zap-lib/index.js';
 import { criarConexao } from '../src/core/whatsapp/zap/conexao.js';
 import { classificarQueda, esperaDaVez, criarSituacao, ESPERAS, NOME_DA_LIGACAO } from '../src/core/whatsapp/zap/ritmo.js';
 import { abrirSessao, existeSessao } from '../src/core/whatsapp/zap/sessao.js';
+import { criarTradutor } from '../src/core/whatsapp/zap/traducao.js';
 import { abrirGuarda } from '../src/core/whatsapp/zap/guarda.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-whatsapp-conexao-'));
@@ -38,13 +40,15 @@ const novaPasta = () => path.join(tmp, `p${++n}`);
 const comCodigo = (code) => Object.assign(new Error(`5500900001234 ${code}`), { code });
 const MEU = '5500900001234:3@s.whatsapp.net';
 
-const PERMITIDO = new Set(['ev', 'connect', 'destroy', 'logout', 'ws']);
+const PERMITIDO = new Set(['ev', 'connect', 'destroy', 'logout', 'ws', 'sendMessage']);
 const proibidos = [];
 
 /** A biblioteca de mentira: só o que a conexão usa. */
-function libFalsa({ destruir, sair, conectar } = {}) {
+function libFalsa({ destruir, sair, conectar, enviar } = {}) {
   const sockets = [];
+  let ids = 0;
   const lib = {
+    generateMessageIDV2: () => `3EB0FALSO${++ids}`,
     Browsers: { windows: (nome) => ['Windows', nome, '10'] },
     qrcode: () => {
       let t = '';
@@ -52,15 +56,23 @@ function libFalsa({ destruir, sair, conectar } = {}) {
     },
     makeWASocket: (opcoes) => {
       const ouvintes = new Map();
-      const s = { opcoes, conectou: 0, destruido: 0, saiu: 0 };
+      const s = { opcoes, conectou: 0, destruido: 0, saiu: 0, enviados: [] };
       s.ev = {
         on: (nome, f) => { if (!ouvintes.has(nome)) ouvintes.set(nome, []); ouvintes.get(nome).push(f); },
-        emit: (nome, dado) => { for (const f of ouvintes.get(nome) ?? []) f(dado); return true; },
+        emit: (nome, dado) => { for (const f of [...(ouvintes.get(nome) ?? [])]) f(dado); return true; },
+        off: (nome, f) => { const l = ouvintes.get(nome) ?? []; if (l.includes(f)) l.splice(l.indexOf(f), 1); },
+      };
+      s.quantosOuvem = (nome) => (ouvintes.get(nome) ?? []).length;
+      // como na biblioteca: assíncrona, resolve quando escreve, com a mensagem montada
+      s.sendMessage = async (destino, conteudo, o) => {
+        s.enviados.push({ destino, conteudo, opcoes: o });
+        if (enviar) await enviar(s, destino, conteudo, o);
+        return { key: { remoteJid: destino, id: o.messageId, fromMe: true }, message: { extendedTextMessage: { text: conteudo.text, montada: true } } };
       };
       s.connect = async () => { s.conectou += 1; if (conectar) await conectar(); };
       s.destroy = async () => { s.destruido += 1; if (destruir) await destruir(); };
       s.logout = async () => { s.saiu += 1; if (sair) await sair(s); };
-      s.ws = {};
+      s.ws = new EventEmitter();
       s.abrir = () => s.ev.emit('connection.update', { connection: 'open' });
       s.cair = (statusCode) => s.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode }, message: '5500900001234' } } });
       sockets.push(s);
@@ -109,6 +121,7 @@ const traducaoFalsa = {
   ignorarJid: () => false,
   criarTradutor: ({ meu }) => new Proxy({}, {
     get: (_, metodo) => (dado) => {
+      if (metodo === 'duracao') return dado?.startsWith('5500900007777') ? 86_400 : null;
       if (dado === 'explode') throw new Error('5500900001234');
       return Array.isArray(dado) ? dado : [{ metodo, dado, meu: meu() }];
     },
@@ -631,7 +644,231 @@ await test('esquecer apaga os segredos das mensagens, com a sessão aberta ou fe
   assert.deepEqual(await c.conexao.enviar({ destino: MEU, texto: 'oi', chave: 'a:1' }), { estado: 'falhou', motivo: 'so-leitura' });
   assert.equal(c.ultimo().saiu, 0);
 });
-await test('o socket nunca foi usado fora de ev, connect, destroy, logout e ws', () => assert.deepEqual(proibidos, []));
+section('Envio');
+const ACEITE = 'CB:ack,class:message';
+const ANA = '5500900005678@s.whatsapp.net';
+const FAMILIA = '5500900001234-1600000000@g.us';
+const idDe = (s, i = s.enviados.length - 1) => s.enviados[i].opcoes.messageId;
+const aceitar = (s, extra = {}, i) => s.ws.emit(ACEITE, { tag: 'ack', attrs: { class: 'message', id: idDe(s, i), from: '999@lid', ...extra } });
+const recibo = (s, status, extra = {}) => s.ev.emit('messages.update', [{ key: { remoteJid: ANA, id: idDe(s), fromMe: true, ...extra }, update: { status } }]);
+const INCERTO = { estado: 'incerto' };
+const ENVIADO = { estado: 'enviado' };
+const ENTREGUE = { estado: 'entregue' };
+const falha = (motivo) => ({ estado: 'falhou', motivo });
+
+async function paraEnviar({ tempos, ...opcoes } = {}) {
+  return conectada({ podeEnviar: true, tempos: { envioMs: 300, entregaMs: 40, ...tempos }, ...opcoes });
+}
+/** Começa um envio e espera a biblioteca ser chamada. */
+async function comecar(c, destino = ANA, texto = 'oi') {
+  const s = c.ultimo();
+  const antes = s.enviados.length;
+  let resposta = null;
+  const promessa = c.conexao.enviar({ destino, texto, chave: 'a:1' }).then((r) => { resposta = r; return r; });
+  await ate(() => s.enviados.length === antes + 1, 'chamar a biblioteca');
+  return { s, promessa, pronta: () => resposta };
+}
+const semOuvintes = (s) => assert.deepEqual([s.ws.listenerCount(ACEITE), s.quantosOuvem('messages.update'), s.quantosOuvem('messages.upsert')], [0, 1, 1], 'os ouvintes do envio saem');
+
+await test('só leitura, sem conexão e destino torto: nada é chamado', async () => {
+  const leitura = await conectada();
+  assert.deepEqual(await leitura.conexao.enviar({ destino: ANA, texto: 'oi' }), falha('so-leitura'));
+  const c = await paraEnviar({ tempos: { espera: () => 60_000 } });
+  for (const destino of [undefined, '', 'status@broadcast', '5500900005678', '5500900005678:2@s.whatsapp.net', 'ana@s.whatsapp.net', 'x@g.us', '1@newsletter', `${ANA} `]) {
+    assert.deepEqual(await c.conexao.enviar({ destino, texto: 'oi' }), falha('recusado'), String(destino));
+  }
+  assert.deepEqual(c.ultimo().enviados, []);
+  c.ultimo().cair(428);
+  for (const destino of [ANA, 'torto']) assert.deepEqual(await c.conexao.enviar({ destino, texto: 'oi' }), falha('sem-conexao'), destino);
+  const vazia = cena({ podeEnviar: true });
+  await vazia.iniciar();
+  assert.deepEqual(await vazia.conexao.enviar({ destino: ANA, texto: 'oi' }), falha('sem-conexao'));
+  assert.deepEqual([...leitura.ultimo().enviados, ...c.ultimo().enviados], []);
+});
+await test('o que vai para a biblioteca: texto sem prévia de link, id próprio e a duração das temporárias', async () => {
+  const c = await paraEnviar();
+  for (const [destino, extra] of [[ANA, {}], ['5500900007777@s.whatsapp.net', { ephemeralExpiration: 86_400 }], ['111222333@lid', {}]]) {
+    const e = await comecar(c, destino, 'veja https://exemplo.com');
+    const { opcoes, ...resto } = e.s.enviados.at(-1);
+    assert.deepEqual(resto, { destino, conteudo: { text: 'veja https://exemplo.com', linkPreview: null } });
+    assert.match(opcoes.messageId, /^3EB0/);
+    assert.deepEqual(opcoes, { messageId: opcoes.messageId, ...extra });
+    aceitar(e.s);
+    await e.promessa;
+  }
+});
+await test('aceite cru antes e depois de a chamada resolver; grupo responde na hora, pessoa espera a entrega', async () => {
+  const cedo = await paraEnviar({ falsa: libFalsa({ enviar: async (s) => { aceitar(s); await dormir(30); } }) });
+  assert.deepEqual(await cedo.conexao.enviar({ destino: FAMILIA, texto: 'oi' }), ENVIADO);
+  semOuvintes(cedo.ultimo());
+
+  const c = await paraEnviar({ tempos: { envioMs: 5000, entregaMs: 80 } });
+  const grupo = await comecar(c, FAMILIA);
+  await dormir(20);
+  assert.equal(grupo.pronta(), null, 'escrito no socket não é aceito pelo servidor');
+  const t = Date.now();
+  aceitar(grupo.s);
+  assert.deepEqual(await grupo.promessa, ENVIADO);
+  assert.ok(Date.now() - t < 60, 'grupo não espera entrega');
+
+  const pessoa = await comecar(c);
+  aceitar(pessoa.s);
+  await dormir(30);
+  assert.equal(pessoa.pronta(), null, 'espera a entrega');
+  assert.deepEqual(await pessoa.promessa, ENVIADO);
+  semOuvintes(pessoa.s);
+});
+await test('entrega e leitura, também antes do aceite; o recibo de outro aparelho do dono e o de outra mensagem não contam', async () => {
+  const c = await paraEnviar({ tempos: { envioMs: 150 } });
+  for (const status of [3, 4, 5]) {
+    const e = await comecar(c);
+    recibo(e.s, status);
+    assert.deepEqual(await e.promessa, ENTREGUE, String(status));
+    aceitar(e.s);
+    semOuvintes(e.s);
+  }
+  const e = await comecar(c);
+  recibo(e.s, 3, { fromMe: false });
+  recibo(e.s, 3, { id: 'OUTRA' });
+  e.s.ws.emit(ACEITE, { attrs: { id: 'OUTRA' } });
+  e.s.ev.emit('messages.upsert', { messages: [{ key: { id: idDe(e.s), fromMe: true }, status: 1 }] }); // o eco, ainda pendente
+  e.s.ev.emit('messages.upsert', { messages: [{ key: { id: idDe(e.s), fromMe: true }, status: 0 }] });
+  assert.deepEqual(await e.promessa, INCERTO);
+  const junto = await comecar(c);
+  junto.s.ev.emit('messages.upsert', { messages: [{ key: { id: idDe(junto.s), fromMe: true }, status: 3 }] });
+  assert.deepEqual(await junto.promessa, ENTREGUE);
+});
+await test('status 2 vale como enviado; status 0 e aceite com erro são recusa', async () => {
+  const c = await paraEnviar();
+  const dois = await comecar(c);
+  recibo(dois.s, 2);
+  assert.deepEqual(await dois.promessa, ENVIADO);
+  const zero = await comecar(c);
+  recibo(zero.s, 0);
+  assert.deepEqual(await zero.promessa, falha('recusado'));
+  for (const error of ['463', '479', '500']) {
+    const e = await comecar(c);
+    aceitar(e.s, { error });
+    assert.deepEqual(await e.promessa, falha('recusado'), error);
+    assert.equal(await e.s.opcoes.getMessage({ id: idDe(e.s) }), undefined, 'o recusado não é reenviado');
+    semOuvintes(e.s);
+  }
+  const restrita = await comecar(c);
+  aceitar(restrita.s, { error: '463' });
+  restrita.s.ev.emit('connection.update', { reachoutTimeLock: { isActive: true } });
+  assert.deepEqual(await restrita.promessa, falha('recusado'));
+  assert.equal(c.motivo(), 'recusado');
+});
+await test('recusa depois do aceite (um reenvio que falhou) não desmente o envio', async () => {
+  const c = await paraEnviar();
+  for (const recusa of [(s) => aceitar(s, { error: '479' }), (s) => recibo(s, 0)]) {
+    const e = await comecar(c);
+    aceitar(e.s);
+    recusa(e.s);
+    assert.deepEqual(await e.promessa, ENVIADO);
+  }
+});
+await test('silêncio: incerto no prazo, sem repetir', async () => {
+  const c = await paraEnviar({ tempos: { envioMs: 120 } });
+  const t = Date.now();
+  const e = await comecar(c);
+  assert.deepEqual(await e.promessa, INCERTO);
+  assert.ok(Date.now() - t >= 100 && Date.now() - t < 1000);
+  assert.equal(e.s.enviados.length, 1);
+  semOuvintes(e.s);
+  const preso = await paraEnviar({ tempos: { envioMs: 80 }, falsa: libFalsa({ enviar: () => new Promise(() => {}) }) });
+  assert.deepEqual(await preso.conexao.enviar({ destino: ANA, texto: 'oi' }), INCERTO);
+});
+await test('erro depois de chamar é incerto, mesmo "conexão fechada"; erro antes de chamar é falha certa', async () => {
+  for (const enviar of [
+    async () => { throw Object.assign(new Error('Connection Closed 5500900001234'), { output: { statusCode: 428 } }); },
+    async () => { await dormir(10); throw new Error('5500900001234'); },
+  ]) {
+    const c = await paraEnviar({ falsa: libFalsa({ enviar }), tempos: { envioMs: 5000 } });
+    const t = Date.now();
+    assert.deepEqual(await c.conexao.enviar({ destino: ANA, texto: 'oi' }), INCERTO);
+    assert.ok(Date.now() - t < 1000, 'não espera o prazo');
+    assert.equal(c.ultimo().enviados.length, 1, 'não repete');
+    assert.ok(c.anotado.includes('envio-falhou'));
+    semOuvintes(c.ultimo());
+  }
+  const falsa = libFalsa();
+  falsa.lib.generateMessageIDV2 = () => { throw new Error('5500900001234'); };
+  const c = await paraEnviar({ falsa });
+  assert.deepEqual(await c.conexao.enviar({ destino: ANA, texto: 'oi' }), falha('erro'));
+  assert.deepEqual(c.ultimo().enviados, []);
+});
+await test('um por vez: o segundo só sai quando o primeiro termina; sem tempo de confirmar, nem sai', async () => {
+  const c = await paraEnviar({ tempos: { envioMs: 5000 } });
+  const um = await comecar(c);
+  const dois = c.conexao.enviar({ destino: FAMILIA, texto: 'dois' });
+  await dormir(30);
+  assert.equal(um.s.enviados.length, 1);
+  aceitar(um.s);
+  assert.deepEqual(await um.promessa, ENVIADO);
+  await ate(() => um.s.enviados.length === 2, 'sair o segundo');
+  aceitar(um.s);
+  assert.deepEqual(await dois, ENVIADO);
+
+  const lento = await paraEnviar({ tempos: { envioMs: 150 } });
+  const primeiro = lento.conexao.enviar({ destino: ANA, texto: 'um' });
+  const segundo = lento.conexao.enviar({ destino: ANA, texto: 'dois' });
+  const t = Date.now();
+  assert.deepEqual(await Promise.all([primeiro, segundo]), [INCERTO, falha('ocupado')]);
+  assert.ok(Date.now() - t < 280, 'o prazo conta a espera na fila');
+  assert.equal(lento.ultimo().enviados.length, 1);
+});
+await test('queda, desconectar e parar no meio: ninguém fica pendurado e o da fila não sai', async () => {
+  for (const [nome, derrubar] of [
+    ['queda', (c) => c.ultimo().cair(428)], ['desconectar', (c) => c.conexao.desconectar()], ['parar', (c) => c.conexao.parar()], ['parada de vez', (c) => c.ultimo().cair(403)],
+  ]) {
+    for (const aceito of [false, true]) {
+      const c = await paraEnviar({ tempos: { envioMs: 5000, entregaMs: 5000, espera: () => 60_000 } });
+      const um = await comecar(c);
+      const dois = c.conexao.enviar({ destino: ANA, texto: 'dois' });
+      if (aceito) aceitar(um.s);
+      const t = Date.now();
+      await derrubar(c);
+      assert.deepEqual(await um.promessa, aceito ? ENVIADO : INCERTO, nome);
+      assert.deepEqual(await dois, falha('sem-conexao'), nome);
+      assert.ok(Date.now() - t < 1000, nome);
+      assert.equal(um.s.enviados.length, 1, nome);
+    }
+  }
+});
+await test('getMessage: as 50 últimas enviadas por aqui; desconectar, esquecer e parar esvaziam', async () => {
+  const falsa = libFalsa({ enviar: async (s) => { aceitar(s); } });
+  const c = await paraEnviar({ falsa });
+  const s = c.ultimo();
+  const pedir = (i) => s.opcoes.getMessage({ remoteJid: '999@lid', fromMe: true, id: idDe(s, i) });
+  for (let i = 0; i < 51; i += 1) assert.deepEqual(await c.conexao.enviar({ destino: FAMILIA, texto: `t${i}` }), ENVIADO);
+  assert.equal(await pedir(0), undefined);
+  assert.deepEqual(await pedir(1), { extendedTextMessage: { text: 't1', montada: true } });
+  assert.deepEqual(await pedir(50), { extendedTextMessage: { text: 't50', montada: true } });
+  assert.equal(await s.opcoes.getMessage({ id: 'DE-OUTRO' }), undefined);
+  for (const [nome, limpar] of [['esquecer', (x) => x.conexao.esquecer()], ['parar', (x) => x.conexao.parar()], ['desconectar', (x) => x.conexao.desconectar()]]) {
+    const x = await paraEnviar({ falsa: libFalsa({ enviar: async (y) => { aceitar(y); } }) });
+    await x.conexao.enviar({ destino: FAMILIA, texto: 'oi' });
+    const y = x.ultimo();
+    assert.ok(await y.opcoes.getMessage({ id: idDe(y) }), nome);
+    await limpar(x);
+    assert.equal(await y.opcoes.getMessage({ id: idDe(y) }), undefined, nome);
+  }
+});
+await test('antes de a chamada resolver, o pedido de reenvio já acha o texto', async () => {
+  let visto = null;
+  const c = await paraEnviar({ falsa: libFalsa({ enviar: async (s) => { visto = await s.opcoes.getMessage({ id: idDe(s) }); aceitar(s); } }) });
+  await c.conexao.enviar({ destino: FAMILIA, texto: 'oi' });
+  assert.deepEqual(visto, { extendedTextMessage: { text: 'oi' } });
+});
+await test('o envio existe uma vez só no código, e o programa só o libera no nível ativo', () => {
+  const pasta = path.join(import.meta.dirname, '..', 'src', 'core', 'whatsapp');
+  const achados = fs.readdirSync(pasta, { recursive: true }).filter((nome) => nome.endsWith('.js'))
+    .flatMap((nome) => [...fs.readFileSync(path.join(pasta, nome), 'utf8').matchAll(/sendMessage\(/g)].map(() => nome.replaceAll('\\', '/')));
+  assert.deepEqual(achados, ['zap/conexao.js']);
+  assert.match(fs.readFileSync(path.join(pasta, 'zap', 'index.js'), 'utf8'), /podeEnviar: nivel === 'ativo',/);
+});
+await test('o socket nunca foi usado fora de ev, connect, destroy, logout, ws e o envio', () => assert.deepEqual(proibidos, []));
 
 section('Com a biblioteca, a sessão e a tradução de verdade (sem conectar)');
 const chave = crypto.randomBytes(32);
@@ -724,7 +961,7 @@ await test('QR desenhado pela biblioteca do QR; mensagem chega traduzida; descon
 });
 
 /** A conexão com a tradução de verdade e o buffer de eventos da biblioteca, que junta a edição na original antes de soltar. */
-async function comBuffer() {
+async function comBuffer(opcoesDaConexao = {}) {
   const falsa = libFalsa();
   let ev = null;
   const makeWASocket = (opcoes) => {
@@ -735,7 +972,7 @@ async function comBuffer() {
   };
   const pasta = sessaoPareada();
   const eventos = [];
-  const conexao = criarConexao({ pasta, registro: { anotar() {} }, chaveiro: chaveiroDeTeste(pasta), carregar: async () => ({ ...real, ...falsa.lib, makeWASocket }) });
+  const conexao = criarConexao({ pasta, registro: { anotar() {} }, chaveiro: chaveiroDeTeste(pasta), carregar: async () => ({ ...real, ...falsa.lib, makeWASocket }), ...opcoesDaConexao });
   vivas.add(conexao);
   await conexao.iniciar({ aoEvento: (l) => eventos.push(...l) });
   await ate(() => ev, 'criar o socket');
@@ -800,6 +1037,102 @@ await test('parar com o buffer da biblioteca cheio: o destroy descarrega e a men
   assert.equal(c.eventos.filter((e) => e.tipo === 'mensagem').length, 1);
 });
 
+await test('biblioteca real: linkPreview null não abre o link; id e duração das opções valem na mensagem montada', async () => {
+  let buscas = 0;
+  const opcoes = { getUrlInfo: async () => { buscas += 1; return undefined; } };
+  await real.generateWAMessageContent({ text: 'veja https://exemplo.com' }, opcoes);
+  assert.equal(buscas, 1, 'a biblioteca mudou: este teste não prova mais nada');
+  await real.generateWAMessageContent({ text: 'veja https://exemplo.com', linkPreview: null }, opcoes);
+  assert.equal(buscas, 1);
+  const messageId = real.generateMessageIDV2(MEU);
+  const m = await real.generateWAMessage(AUTORA, { text: 'oi', linkPreview: null }, { ...opcoes, userJid: MEU, messageId, ephemeralExpiration: 86_400 });
+  assert.equal(m.key.id, messageId);
+  assert.equal(m.message.extendedTextMessage.contextInfo.expiration, 86_400);
+});
+
+await test('biblioteca real, socket sem conectar: os ouvintes entram e saem, e a chamada de verdade termina em incerto', async () => {
+  const pasta = sessaoPareada();
+  let sock = null;
+  const anotado = [];
+  const conexao = criarConexao({
+    pasta, podeEnviar: true, registro: { anotar: (c) => anotado.push(c) }, chaveiro: chaveiroDeTeste(pasta), tempos: { envioMs: 400 },
+    carregar: async () => ({ ...real, makeWASocket: (o) => { sock = real.makeWASocket(o); sock.connect = async () => {}; return sock; } }),
+  });
+  vivas.add(conexao);
+  await conexao.iniciar({ aoEvento: () => {} });
+  await ate(() => sock, 'criar o socket');
+  const daBiblioteca = sock.ws.listenerCount('CB:ack,class:message');
+  assert.equal(daBiblioteca, 1, 'a biblioteca mudou o nome do aviso de aceite');
+  sock.ev.emit('connection.update', { connection: 'open' });
+  const daVerdade = sock.sendMessage;
+  let naChamada = null;
+  sock.sendMessage = (...a) => { naChamada = sock.ws.listenerCount('CB:ack,class:message'); return daVerdade(...a); };
+  assert.deepEqual(await conexao.enviar({ destino: AUTORA, texto: 'oi' }), { estado: 'incerto' });
+  assert.equal(naChamada, 2, 'o ouvinte existe antes de a mensagem sair');
+  assert.equal(sock.ws.listenerCount('CB:ack,class:message'), daBiblioteca);
+  assert.ok(anotado.includes('envio-falhou'), 'sem rede, a biblioteca rejeita');
+});
+
+await test('o eco do que sai por aqui entra na guarda como do dono, e o recibo juntado nele conta como entrega', async () => {
+  for (const [destino, recibo] of [[AUTORA, true], [GRUPO, false]]) {
+    const c = await comBuffer({ podeEnviar: true, tempos: { envioMs: 3000, entregaMs: 30 } });
+    // como na biblioteca: monta, escreve e, na volta seguinte, emite o próprio envio pelo buffer
+    c.socket.sendMessage = async (jid, conteudo, o) => {
+      const m = await real.generateWAMessage(jid, conteudo, { ...o, userJid: MEU });
+      process.nextTick(() => {
+        c.ev.buffer();
+        c.ev.emit('messages.upsert', { messages: [m], type: 'append' });
+        if (recibo) c.ev.emit('messages.update', [{ key: { remoteJid: jid, id: o.messageId, fromMe: true }, update: { status: 3 } }]);
+        c.ev.flush();
+      });
+      setTimeout(() => c.socket.ws.emit('CB:ack,class:message', { attrs: { id: o.messageId } }), 10);
+      return m;
+    };
+    c.socket.abrir = () => c.ev.emit('connection.update', { connection: 'open' });
+    c.socket.abrir();
+    assert.deepEqual(await c.conexao.enviar({ destino, texto: 'saiu pela Yui' }), { estado: recibo ? 'entregue' : 'enviado' });
+    await ate(() => c.eventos.some((e) => e.tipo === 'mensagem'), 'o eco chegar');
+    const guarda = abrirGuarda({ pasta: novaPasta(), chave });
+    guarda.aplicarVarios(c.eventos);
+    assert.deepEqual(guarda.mensagens().map((m) => [m.conversa, m.autor, m.minha, m.texto]), [[destino, 'eu', true, 'saiu pela Yui']]);
+    guarda.fechar();
+    await c.conexao.parar();
+  }
+});
+
+await test('a recusada não fica na guarda como enviada, chegue o eco antes ou depois da recusa', async () => {
+  for (const ecoAntes of [true, false]) {
+    const c = await comBuffer({ podeEnviar: true, tempos: { envioMs: 3000, entregaMs: 30 } });
+    c.socket.sendMessage = async (jid, conteudo, o) => {
+      const m = await real.generateWAMessage(jid, conteudo, { ...o, userJid: MEU });
+      const eco = () => c.ev.emit('messages.upsert', { messages: [m], type: 'append' });
+      const recusa = () => c.socket.ws.emit('CB:ack,class:message', { attrs: { id: o.messageId, error: '463' } });
+      setTimeout(ecoAntes ? eco : recusa, 5);
+      setTimeout(ecoAntes ? recusa : eco, 30);
+      return m;
+    };
+    c.socket.abrir = () => c.ev.emit('connection.update', { connection: 'open' });
+    c.socket.abrir();
+    assert.deepEqual(await c.conexao.enviar({ destino: AUTORA, texto: 'não chegou' }), { estado: 'falhou', motivo: 'recusado' });
+    await ate(() => ['mensagem', 'apagada'].every((t) => c.eventos.some((e) => e.tipo === t)), 'o eco e a retirada');
+    const guarda = abrirGuarda({ pasta: novaPasta(), chave });
+    guarda.aplicarVarios(c.eventos);
+    assert.deepEqual(guarda.mensagens(), [], `eco antes: ${ecoAntes}`);
+    guarda.fechar();
+    await c.conexao.parar();
+  }
+});
+
+await test('a duração das temporárias sai da tradução, pelo número ou pelo LID, e desligar vale para os dois', () => {
+  const t = criarTradutor({ lib: real, meu: () => ({ id: MEU }) });
+  assert.equal(t.duracao(AUTORA), null);
+  t.par({ lid: '111222333@lid', pn: AUTORA });
+  t.conversas([{ id: '111222333@lid', ephemeralExpiration: 604_800 }]);
+  assert.deepEqual([t.duracao(AUTORA), t.duracao('111222333@lid'), t.duracao(OUTRO), t.duracao('torto')], [604_800, 604_800, null, null]);
+  t.conversas([{ id: AUTORA, ephemeralExpiration: 0 }]);
+  assert.deepEqual([t.duracao(AUTORA), t.duracao('111222333@lid')], [null, null]);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${passed} testes ok, ${failures.length} falhas`);
-process.exitCode = failures.length ? 1 : 0;
+process.exit(failures.length ? 1 : 0); // a biblioteca real deixa consultas de 60 s esperando uma conexão que aqui não existe

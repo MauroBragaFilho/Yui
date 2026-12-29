@@ -75,6 +75,7 @@ function examinar(mensagem) {
 
 export function criarTradutor({ lib, meu, agora = Date.now }) {
   const duracoes = new Map(); // conversa -> segundos
+  const outroEndereco = new Map(); // número <-> LID: a duração chega por um e o envio pode ir pelo outro
   const originais = new WeakMap(); // mensagem da biblioteca -> como chegou, antes de ela escrever por cima
 
   function lembrarOriginal(m) {
@@ -108,6 +109,10 @@ export function criarTradutor({ lib, meu, agora = Date.now }) {
     const pn = dois.find((x) => x?.endsWith('@s.whatsapp.net'));
     if (!lid || !pn || ehMeu(lid) !== ehMeu(pn)) return null;
     const numero = pn.split('@')[0];
+    for (const [de, para] of [[pn, lid], [lid, pn]]) {
+      outroEndereco.set(de, para);
+      if (outroEndereco.size > 2 * MAX_DURACOES) outroEndereco.delete(outroEndereco.keys().next().value);
+    }
     return { id: pn, lid, ...(/^\d+$/.test(numero) ? { numero } : {}) };
   }
 
@@ -115,6 +120,7 @@ export function criarTradutor({ lib, meu, agora = Date.now }) {
     if (!conversa) return;
     const s = numerico(segundos);
     duracoes.delete(conversa);
+    duracoes.delete(outroEndereco.get(conversa));
     if (!(s > 0 && Number.isFinite(s))) return;
     duracoes.set(conversa, s);
     if (duracoes.size > MAX_DURACOES) duracoes.delete(duracoes.keys().next().value);
@@ -339,6 +345,12 @@ export function criarTradutor({ lib, meu, agora = Date.now }) {
   return {
     historico,
     lembrarOriginal,
+
+    /** Os segundos das mensagens temporárias da conversa, ou null. */
+    duracao(jid) {
+      const id = endereco(jid);
+      return id ? duracoes.get(id) ?? duracoes.get(outroEndereco.get(id)) ?? null : null;
+    },
 
     mensagens: (ev) => traduzir((saida) => cada(ev.messages, (m) => daConversa(saida, m))),
 

@@ -97,7 +97,7 @@ npm run test:whatsappzap  # WhatsApp, etapa 2: o programa separado (zap) com uma
 npm run test:whatsapppontes  # WhatsApp, etapa 2: chave off igual a hoje, ambiente fechado do zap, papel restrito no canal, supervisor com o terceiro processo e o adaptador do cérebro (simulados, sem rede)
 npm run test:whatsappsessao  # WhatsApp, etapa 3: a sessão do aparelho cifrada; pasta temporária, sem rede (antes: npm ci --prefix zap-lib --ignore-scripts)
 npm run test:whatsapptraducao  # WhatsApp, etapa 3: a tradução dos eventos da biblioteca real, sem conectar (usa zap-lib)
-npm run test:whatsappconexao  # WhatsApp, etapa 3: a conexão só leitura, com biblioteca de mentira e a real sem conectar (usa zap-lib)
+npm run test:whatsappconexao  # WhatsApp, etapa 3: a conexão e o envio (só com podeEnviar), com biblioteca de mentira e a real sem conectar (usa zap-lib)
 npm run test:whatsappqr  # WhatsApp, etapa 3: a página e a rota do QR code e o link no Desktop; só dublês, servidor em 127.0.0.1
 npm run test:whatsappleitura  # WhatsApp, etapa 4: ler e resumir (períodos no fuso, contato, o pedido fraco, texto como é ou resumo, só a Groq com retenção zero); adaptador e IA falsos, sem rede
 npm run test:whatsapptela  # WhatsApp: as rotas da tela do Yui Desktop (formato das respostas, quem pode, chave desligada); WhatsApp falso, servidor em 127.0.0.1
@@ -464,11 +464,11 @@ node tests/test-weekly-combined-embed.js   # composição de todas as páginas
 | `test:whatsappenvio` | 60 | WhatsApp: a prévia com "sim" (uso único, 5 minutos, mesma conversa), o ticket, os limites, o incerto, conectar e desconectar pela conversa e nenhum conteúdo em log, aprovações ou auditoria; só o WhatsApp falso |
 | `test:whatsappportas` | 29 | WhatsApp nas portas: origem e vista na DM, falha do canal, Desktop e celular (só linhas neutras gravadas), modelos sem as mensagens marcadas, ordem das portas e chave off |
 | `test:whatsappguarda` | 49 | WhatsApp: regras do que é guardado, chave, guarda cifrada (apagada, editada, vencida, apelido), contatos só conhecidos e que saem sozinhos, e limpeza (inclusive da sessão parada) |
-| `test:whatsappzap` | 35 | WhatsApp: o programa separado (registro, guarda em laço, métodos do canal, pareamento, aviso), em processo filho com ligação de mentira; só leitura conferida no código |
+| `test:whatsappzap` | 35 | WhatsApp: o programa separado (registro, guarda em laço, métodos do canal, pareamento, aviso), em processo filho com ligação de mentira; o envio num lugar só, conferido no código |
 | `test:whatsapppontes` | 21 | WhatsApp: supervisor, canal restrito, ambiente e adaptador do cérebro para o programa separado |
 | `test:whatsappsessao` | 21 | WhatsApp: a sessão do aparelho cifrada (ida e volta com os tipos da biblioteca real, nada legível no arquivo, chave errada, adulteração, falha fechada) |
 | `test:whatsapptraducao` | 42 | WhatsApp: dos eventos da biblioteca para os neutros (visualização única, apagar, editar, par LID e número, temporária, histórico, lixo) e ponta a ponta com a guarda |
-| `test:whatsappconexao` | 42 | WhatsApp: a conexão só leitura com biblioteca de mentira (quedas, esperas, teto, QR, desconectar, parada) e o alarme da presença com o socket real sem conectar |
+| `test:whatsappconexao` | 60 | WhatsApp: a conexão com biblioteca de mentira (quedas, esperas, teto, QR, desconectar, parada, e o envio só no nível `ativo`: aceite, recusa, silêncio e fila) e o alarme da presença com o socket real sem conectar |
 | `test:whatsappqr` | 9 | WhatsApp: a página do QR code, a rota pública (inexistente com a chave off) e o link que o Desktop recebe |
 | `test:whatsappleitura` | 31 | WhatsApp: o leitor (períodos, contato ambíguo, pedido fraco, conexão caída, texto como é, ordem e tamanho do resumo, texto de fora neutralizado) e o resumidor (rota só da Groq com retenção zero, orçamento, corte, sem nada em log) |
 | `test:whatsapptela` | 15 | WhatsApp: a tela do Desktop (`/v1/desktop/whatsapp`): formato exato para o app, só o dono no computador, chave desligada igual a rota desconhecida, nenhuma frase manda pedir por conversa |

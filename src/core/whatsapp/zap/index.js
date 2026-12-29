@@ -21,6 +21,7 @@ rodarPrograma({
   arquivoDoRegistro,
   ligacao: criarConexao({
     pasta,
+    podeEnviar: nivel === 'ativo',
     registro: criarRegistro({ arquivo: arquivoDoRegistro }),
     chaveiro: criarChaveiro({ arquivo: path.join(pasta, NOME_DA_CHAVE_DA_SESSAO) }), // chave própria: apagar as mensagens não desfaz o pareamento
   }),
