@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { logger } from '../../utils/logger.js';
+import { anotarUltimaResposta } from './ultimaResposta.js';
 import { recordInteraction } from '../interactionStats.js';
 import { buildPersonaPrompt } from '../persona.js';
 // Agente de pesquisa (módulos PUROS, sem rede nem Discord, agora no Core): a pesquisa fora da fila usa o MESMO agente da fila (ver "Pesquisa na web" abaixo).
@@ -131,11 +132,24 @@ function montarLogBackend(backendName, meta, ms, extra = '') {
   return `${base} ${ms}ms${extraSuffix}`;
 }
 
+/** Por que cada IA antes da que respondeu falhou (só ids, código e tipo; no máximo 4). Sem falha, nada: a linha fica como sempre. */
+const falhasNoLog = (meta) => (Array.isArray(meta?.falhas) && meta.falhas.length
+  ? ` falhas=${meta.falhas.slice(0, 4).map((f) => `${formatarIdentificador(f?.provider)}/${formatarIdentificador(f?.model)}:${Number.isInteger(f?.status) ? f.status : '-'}:${formatarIdentificador(f?.kind)}`).join(',')}`
+  : '');
+
+/** Quem escreveu a última resposta da DM do dono (só provedor e modelo, em RAM): é o que ela conta quando ele pergunta qual modelo. */
+function anotarRespostaDaDm(ctx, provedor, modelo) {
+  if (ctx?.platform !== 'discord' || ctx.role !== 'OWNER' || ctx.memoryScope !== 'personal' || ctx.guildId) return;
+  anotarUltimaResposta('dm', { provedor, modelo }, Date.now());
+}
+
 /** O fim da linha de log quando a resposta veio cortada pelo limite de tokens (só números; nada quando ela veio inteira). */
 const corteNoLog = (r) => (r?.cortada === true ? ` cortada=sim continuacoes=${Number(r.continuacoes) || 0} final=${r.incompleta === true ? 'incompleta' : 'completa'}` : '');
 
-export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = true, backendName = null }) {
+export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = true, backendName = null, aoResponder = null }) {
   const backend = activeBackendFor(ctx, backendName);
+  // `aoResponder` (opcional): recebe só { provedor, modelo } de quem escreveu (o chat do Desktop anota por aqui)
+  const respondeu = (provedor, modelo) => { anotarRespostaDaDm(ctx, provedor, modelo); try { aoResponder?.({ provedor, modelo }); } catch { /* anotar nunca derruba a resposta */ } };
 
   // Personalidade decidida pelo backend a partir do contexto (papel + canal).
   const persona = system || buildPersonaPrompt(ctx);
@@ -146,6 +160,7 @@ export async function chat({ prompt, system = '', history = [], ctx, memoryBlock
   if (local !== null) {
     logger.info(`[AI] rota=local-privada ${Date.now() - started}ms`);
     recordInteraction();
+    respondeu('local', null);
     return local;
   }
   if (perfil) {
@@ -153,13 +168,16 @@ export async function chat({ prompt, system = '', history = [], ctx, memoryBlock
     if (via) {
       logger.info(`[AI] perfil=${via.nome} combo=${via.combo} ${Date.now() - started}ms${corteNoLog(via)}`);
       recordInteraction();
+      respondeu('perfil', via.nome);
       return via.texto;
     }
   }
   const meta = {};
   const text = await backend.chat({ prompt, system: persona, history, ctx, memoryBlock, ...(deadlineAt ? { deadlineAt } : {}), ...(sensitive === true ? { sensitive: true } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === false ? { continuar: false } : {}), ...(backend.name === 'gateway' ? { meta } : {}) });
-  logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started)}${corteNoLog(meta)}`);
+  logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started)}${corteNoLog(meta)}${falhasNoLog(meta)}`);
   recordInteraction();
+  if (backend.name === 'gateway') respondeu(meta.provider, meta.modelReportado || meta.modelPedido);
+  else respondeu(backend.name, backend.name === 'openai-compatible' ? process.env.AI_MODEL : null);
   return text;
 }
 
@@ -241,7 +259,7 @@ export async function isolatedChat({ prompt, system = '', ctx = null, sensitive 
     prompt, system: system || buildPersonaPrompt(ctx), history: [], ctx, memoryBlock: '',
     sensitive: sensitive === true, isolated: true, ...(deadlineAt ? { deadlineAt } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === true ? { continuar: true } : {}), ...(backend.name === 'gateway' ? { meta } : {}),
   });
-  logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started, '(sem histórico nem memória)')}${corteNoLog(meta)}`);
+  logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started, '(sem histórico nem memória)')}${corteNoLog(meta)}${falhasNoLog(meta)}`);
   return text;
 }
 
@@ -634,13 +652,13 @@ export const falaComConhecimento = (blocos, prompt) => (blocos ? `${blocos}\n\n[
  * `historyLine`: o que vai ao histórico em RAM no lugar da resposta quando ela veio de uma pesquisa (linha curta e neutra, nunca o texto da web).
  * `text` é SÓ a fala do usuário (padrão: o próprio prompt).
  */
-export async function chatTurn({ prompt, history = [], ctx, memoryBlock = '', text = prompt, perfil = null } = {}, deps = {}) {
+export async function chatTurn({ prompt, history = [], ctx, memoryBlock = '', text = prompt, perfil = null, aoResponder = null } = {}, deps = {}) {
   const routed = await appResearchRoute({ ctx, text }, deps);
   if (routed.handled) return routed;
   const { blocos, trechos } = conhecimentoDoApp({ ctx, text }, deps);
   const pedido = falaComConhecimento(blocos, prompt);
   // `perfil` (etapa 10): o perfil de IA que o cérebro escolheu para esta conversa do app (api/perfilDoApp.js). Sem perfil, nenhum campo novo na chamada.
-  const reply = await chat({ prompt: pedido, history, ctx, memoryBlock, ...(perfil ? { perfil } : {}) });
+  const reply = await chat({ prompt: pedido, history, ctx, memoryBlock, ...(perfil ? { perfil } : {}), ...(aoResponder ? { aoResponder } : {}) });
   const out = await appReviewReply({ ctx, text, reply, history, memoryBlock, perfil }, deps);
   return trechos.length && !out?.researched && typeof out?.text === 'string'
     ? { ...out, text: tirarCodigos(out.text, trechos) }
@@ -739,6 +757,7 @@ function registerGateway() {
         meta.modelPedido = via?.model ?? null;
         meta.modelReportado = result?.model ?? null; // o campo model da resposta: o que o provedor DIZ ter usado (não prova qual modelo executou a inferência)
         meta.attempts = via?.attempts ?? null;
+        if (via?.failures?.length) meta.falhas = via.failures;
       }
       const text = result?.choices?.[0]?.message?.content;
       if (!text || !String(text).trim()) throw new Error('Resposta vazia do gateway');

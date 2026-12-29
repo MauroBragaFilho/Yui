@@ -301,6 +301,64 @@ teste('nenhuma entrada repetida custa caro', () => {
   }
 });
 
+// ── mais jeitos de pedir ──
+const resto = { ...ler(true), resto: true };
+const MAIS_JEITOS = [
+  // infinitivo e mais verbos
+  ...['quero ver o zap', 'pode olhar meu whatsapp?', 'dá pra conferir o zap?', 'consegue ver o que chegou no zap?', 'queria checar o meu zap', 'pode me mostrar o zap?', 'consegue resumir o zap?', 'me conta o que chegou no zap', 'Yui, pode ler meu zap?'].map((f) => [f, ler(true)]),
+  // abrir só com alvo de conversa no WhatsApp
+  ['abre a conversa com a Ana no zap', ler(true, 'Ana')],
+  ['abre as mensagens do Bruno no zap', ler(true, 'Bruno')],
+  ['pode abrir a conversa do grupo Vendas no zap?', ler(true, 'Vendas', null, true)],
+  // grupo
+  ['quero ver o grupo Vendas no zap', ler(true, 'Vendas', null, true)],
+  ['pode olhar o grupo Vendas?', ler(false, 'Vendas', null, true)],
+  ['a conversa do grupo Vendas', ler(false, 'Vendas', null, true)],
+  ['as mensagens do grupo Vendas no zap', ler(true, 'Vendas', null, true)],
+  ['ver as mensagens do grupo Vendas', ler(false, 'Vendas', null, true)],
+  ['o que rolou no grupo Vendas?', ler(false, 'Vendas', null, true)],
+  ['me conta o que rolou no grupo Vendas no zap', ler(true, 'Vendas', null, true)],
+  ['tem mensagem do grupo Vendas no zap?', ler(true, 'Vendas', null, true)],
+  ['ver a conversa com a Ana', ler(false, 'Ana')],
+  // sem verbo
+  ...['zap?', 'e o zap?', 'e no zap?', 'Yui, e o zap?', 'algo no zap?', 'nada no zap?', 'alguma coisa no whatsapp?'].map((f) => [f, ler(true)]),
+  // o resto
+  ...['mais do zap', 'o resto do zap', 'me mostra o resto do whatsapp', 'as outras conversas do zap', 'continua o zap', 'tem mais no zap?', 'ainda tem mais no zap?', 'o que mais tem no zap?', 'tem mais alguma no zap?', 'Yui, mais do zap, por favor'].map((f) => [f, resto]),
+  // "agora"
+  ['o que chegou agora no zap', ler(true, null, 'novas')],
+  ['o que chegou no zap agora?', ler(true, null, 'novas')],
+  ['o que chegou agora no zap de hoje', ler(true, null, 'hoje')],
+  ['agora resume meu zap', ler(true)],
+  ['o que a Ana mandou agora no zap', ler(true, 'Ana')],
+  // "de novo": repetir não é pedir só a novidade
+  ...['resume meu zap de novo', 'me mostra o zap de novo', 'o que chegou no zap de novo'].map((f) => [f, ler(true)]),
+  ['resume meu zap de hoje de novo', ler(true, null, 'hoje')],
+  ...['algo de novo no zap?', 'tem algo de novo no zap?', 'o que há de novo no zap?', 'o que chegou de novo no zap?', 'o que rolou de novo no zap', 'o que entrou de novo no zap', 'o que eu perdi de novo no zap'].map((f) => [f, ler(true, null, 'novas')]),
+];
+for (const [fala, esperado] of MAIS_JEITOS) teste(`mais jeitos ${JSON.stringify(fala)}`, () => assert.deepEqual(reconhecer(fala), esperado));
+
+const NAO_SAO = [
+  'abre o zap', 'abre o whatsapp pra mim', 'pode abrir o zap?', 'abre o zap no pc', 'quero abrir o zap', 'abre o grupo Vendas no zap', 'abre a conversa com a Ana', 'abre o zap da Ana',
+  'whats?', 'whatsapp?', 'e o whatsapp?', 'zap', 'e o zap', 'algo no zap', 'nada no zap',
+  'o que o povo pediu no zap?', 'o que o cliente quer no zap?', 'resume o zap da empresa', 'ver o zap da loja', 'olha o zap do golpe',
+  'quero ver um vídeo no whatsapp web', 'como faço backup do zap?', 'o zap é melhor que o telegram?', 'baixa o whatsapp', 'ver o preço do zap business', 'quero ver a loja',
+  'resto do bolo', 'mais tarde eu vejo o zap', 'o que você acha do zap?', 'o zap caiu pra todo mundo?', 'continua o texto', 'mais do mesmo', 'tem mais no bolo?',
+];
+for (const fala of NAO_SAO) teste(`não é pedido ${JSON.stringify(fala)}`, () => assert.equal(reconhecer(fala), null));
+teste('grupo que só parece grupo nunca é forte', () => assert.notEqual(reconhecer('olha o grupo de risco da gripe')?.forte, true));
+teste('"grupo X" nunca vira nome de pessoa', () => {
+  for (const f of ['ver a conversa do grupo Vendas', 'o que o grupo Vendas mandou no zap?', 'o grupo Vendas me chamou no zap?']) assert.ok(!reconhecer(f)?.alvo?.toLowerCase().startsWith('grupo'), f);
+});
+teste('as regras novas também não custam caro', () => {
+  const casos = ['quero ver '.repeat(30), 'ver o grupo ' + 'a '.repeat(140) + 'x', 'abre a conversa com ' + 'a '.repeat(135) + 'x', 'zap?' + ' !'.repeat(2500), ' '.repeat(5000) + 'zap?', 'yui '.repeat(1000) + 'zap?',
+    'me mostra o resto ' + 'agora '.repeat(40) + 'x', 'mais do zap ' + 'ai '.repeat(80) + 'x', 'ver o que rolou no grupo ' + 'de '.repeat(90) + 'x'];
+  for (const s of casos) {
+    const t = performance.now();
+    reconhecer(s);
+    assert.ok(performance.now() - t < 100, `demorou com ${s.slice(0, 30)}`);
+  }
+});
+
 // ── a resposta à prévia ──
 const RESPOSTAS = {
   sim: ['sim', 'Sim!', 'SIM.', 'sim, pode', 'sim, pode enviar', 'sim pode mandar', 'sim, envia', 'sim manda', 'sim, confirmo', 'confirmo', 'pode enviar', 'Pode mandar!', 'pode sim', 'Sim, por favor', 'sim, obrigado', 'claro que sim', 'sim, envia por favor', 'sim, manda por favor'],

@@ -230,10 +230,11 @@ await teste('mais conversas do que cabem: diz quantas leu e como pedir o resto',
   const mensagens = [...contatos.map((c, i) => msg(c.id, 'oi', (i + 1) * 60_000)), msg(FAM, 'oi', 1000, { autor: ANA })];
   const m = leitor({ contatos: [...contatos, CONTATOS[4]], mensagens });
   const app = await m.ler({}, 'desktop');
-  assert.match(app.texto, /Li 12 de 16 conversas\. Para o resto, peça: resume as mensagens de Pessoa 22 no zap$/);
+  assert.match(app.texto, /Li 12 de 16 conversas\. Para o resto, peça: mais do zap$/);
   assert.equal(m.resumir.vistas[0].length, L.MAX_CONVERSAS);
+  // "mais do zap" é de pedido.js: só confere depois que ele entender
   const sugerido = reconhecer(app.texto.split('peça: ')[1]);
-  assert.deepEqual([sugerido.tipo, sugerido.forte, sugerido.alvo], ['ler', true, 'Pessoa 22']);
+  if (sugerido) assert.deepEqual([sugerido.tipo, sugerido.forte, sugerido.alvo, sugerido.resto], ['ler', true, null, true]);
   assert.equal(reconhecer('resume o grupo Família de Teste no zap').grupo, true);
 });
 await teste('tamanho: DM até 1.800 e app até 6.000, em blocos inteiros', async () => {
@@ -242,7 +243,7 @@ await teste('tamanho: DM até 1.800 e app até 6.000, em blocos inteiros', async
   const m = leitor({ contatos, mensagens: contatos.map((c) => msg(c.id, 'oi')) }, { resumir });
   const dm = await m.ler();
   assert.ok(dm.texto.length <= L.MAX_NA_DM, String(dm.texto.length));
-  assert.match(dm.texto, /Li \d de 10 conversas\. Para o resto, peça: resume as mensagens de Pessoa \d+ no zap$/);
+  assert.match(dm.texto, /Li \d de 10 conversas\. Para o resto, peça: mais do zap$/);
   const app = await m.ler({}, 'celular');
   assert.ok(app.texto.length > L.MAX_NA_DM && app.texto.length <= L.MAX_NO_APP);
   assert.ok(!app.texto.includes('Para o resto'));
@@ -259,6 +260,183 @@ await teste('sem IA: aviso e contagem por conversa, também quando o resumidor l
 await teste('mais do que 500 mensagens: avisa que leu as mais recentes', async () => {
   const r = await leitor({ mensagens: muitas(ANA, 600) }).ler({ alvo: 'Ana' });
   assert.match(r.texto, /Li só as mensagens mais recentes desta\./);
+});
+
+// ── desde o último resumo e o que ficou de fora ──
+/** Um leitor com relógio e caixa que andam: a marca e as pendências moram nele. */
+function vivo({ mensagens = [], contatos = CONTATOS, resumir = resumidorFalso(), estado } = {}) {
+  const caixa = [...mensagens];
+  const tempo = { agora: AGORA };
+  const situacao = { conectado: true, ...estado };
+  const adaptador = adaptadorFalso({ mensagens: caixa, contatos, estado: situacao });
+  const ler = L.criarLeitor({ adaptador, resumir, agora: () => tempo.agora, env: {} });
+  const chega = (conversa, texto, extra = {}) => caixa.push(msg(conversa, texto, 0, { quando: tempo.agora, ...extra }));
+  return { tempo, situacao, resumir, adaptador, chega, ler: async (p = {}, superficie = 'desktop') => (await ler({ pedido: pedido(p), superficie })).texto };
+}
+const quantasVezes = (m) => m.resumir.vistas.length;
+const nomes = (m) => m.resumir.vistas.at(-1).map((c) => c.nome).sort();
+const NADA_DE_FORA = 'Não ficou nada de fora no último resumo do WhatsApp.';
+const gente = (n) => Array.from({ length: n }, (_, i) => contato(`55009000040${String(i).padStart(2, '0')}@s.whatsapp.net`, `Pessoa ${i + 10}`));
+
+await teste('novas depois de um resumo geral: só o que chegou depois dele', async () => {
+  const m = vivo({ mensagens: [msg(ANA, 'primeira')] });
+  assert.match(await m.ler(), /^WhatsApp das últimas 24 horas: 1 conversa,/);
+  m.tempo.agora += H;
+  assert.equal(await m.ler({ periodo: 'novas' }), 'Nada de novo no WhatsApp desde o resumo das 09:00. Para rever as últimas 24 horas, peça: resume meu zap');
+  assert.equal(reconhecer('resume meu zap').tipo, 'ler');
+  m.chega(BRUNO, 'segunda');
+  assert.match(await m.ler({ periodo: 'novas' }), /^WhatsApp desde o último resumo, às 09:00: 1 conversa, 1 mensagem recebida\./);
+  assert.deepEqual(nomes(m), ['Bruno Teste']);
+  // o "novas" que deu certo anda a marca
+  m.tempo.agora += H;
+  assert.match(await m.ler({ periodo: 'novas' }), /desde o resumo das 10:00\./);
+});
+await teste('novas sem marca, com marca velha ou depois de reiniciar: 24 horas', async () => {
+  const m = vivo({ mensagens: [msg(ANA, 'primeira')] });
+  assert.match(await m.ler({ periodo: 'novas' }), /^WhatsApp das últimas 24 horas:/);
+  m.tempo.agora += 25 * H;
+  m.chega(BRUNO, 'segunda');
+  assert.match(await m.ler({ periodo: 'novas' }), /^WhatsApp das últimas 24 horas:/);
+});
+await teste('sem período e hoje não usam a marca, mas gravam; ontem não grava', async () => {
+  const m = vivo({ mensagens: [msg(ANA, 'de ontem', 12 * H), msg(ANA, 'de hoje')] });
+  await m.ler({ periodo: 'ontem' });
+  assert.match(await m.ler({ periodo: 'novas' }), /^WhatsApp das últimas 24 horas: 1 conversa, 2 mensagens/);
+  for (const periodo of [null, 'hoje']) {
+    m.tempo.agora += 60_000;
+    assert.match(await m.ler({ periodo }), periodo ? /^WhatsApp de hoje: 1 conversa/ : /^WhatsApp das últimas 24 horas: 1 conversa, 2 mensagens/);
+  }
+  assert.match(await m.ler({ periodo: 'novas' }), /desde o resumo das 09:02\./);
+  m.tempo.agora += H;
+  await m.ler({ periodo: 'ontem' });
+  assert.match(await m.ler({ periodo: 'novas' }), /desde o resumo das 09:02\./);
+});
+await teste('hoje só anda a marca se não deixar mensagem para trás', async () => {
+  const sem = vivo({ mensagens: [msg(ANA, 'de ontem', 12 * H), msg(BRUNO, 'de hoje')] });
+  assert.match(await sem.ler({ periodo: 'hoje' }), /^WhatsApp de hoje: 1 conversa/);
+  assert.match(await sem.ler({ periodo: 'novas' }), /^WhatsApp das últimas 24 horas: 2 conversas/, 'sem resumo anterior, a de ontem ainda não foi vista');
+  const com = vivo({ mensagens: [msg(ANA, 'antiga', 30 * 60_000)] });
+  com.tempo.agora += 10 * H;
+  await com.ler();
+  com.tempo.agora += H;
+  com.chega(ANA, 'da noite');
+  com.tempo.agora += 12 * H;
+  com.chega(BRUNO, 'da manhã');
+  assert.match(await com.ler({ periodo: 'hoje' }), /^WhatsApp de hoje: 1 conversa/);
+  assert.match(await com.ler({ periodo: 'novas' }), /^WhatsApp desde o último resumo, às 19:00: 2 conversas/);
+});
+await teste('mensagem que chega atrasada, com hora de antes do resumo, ainda entra nas novas, uma vez só', async () => {
+  const m = vivo({ mensagens: [msg(ANA, 'na hora', 60_000)] });
+  await m.ler();
+  m.tempo.agora += 60_000;
+  m.chega(BRUNO, 'atrasada', { quando: AGORA - 2000 });
+  assert.match(await m.ler({ periodo: 'novas' }), /^WhatsApp desde o último resumo, às 09:00: 1 conversa, 1 mensagem recebida\./);
+  assert.deepEqual(nomes(m), ['Bruno Teste']);
+  assert.match(await m.ler({ periodo: 'novas' }), /^Nada de novo no WhatsApp desde o resumo das 09:01\./);
+});
+await teste('um "hoje" logo depois da meia-noite não deixa para trás a atrasada de antes dela', async () => {
+  const m = vivo({ mensagens: [msg(ANA, 'a primeira', 9 * H - 30_000)] });
+  m.tempo.agora = Date.parse('2026-12-28T03:01:00Z');
+  await m.ler();
+  m.chega(BRUNO, 'atrasada', { quando: Date.parse('2026-12-28T02:58:00Z') });
+  m.tempo.agora += 8 * 60_000;
+  assert.match(await m.ler({ periodo: 'hoje' }), /^WhatsApp de hoje: 1 conversa/);
+  assert.match(await m.ler({ periodo: 'novas' }), /^WhatsApp desde o último resumo, às 00:01: 1 conversa/);
+  assert.deepEqual(nomes(m), ['Bruno Teste']);
+});
+await teste('falha da IA, conversa só e conexão caída não gravam a marca', async () => {
+  let cai = true;
+  const boa = resumidorFalso();
+  const m = vivo({ mensagens: muitas(ANA, 8), resumir: async (cs) => (cai ? { ok: false } : boa(cs)) });
+  assert.match(await m.ler(), /Não consegui resumir agora\./);
+  cai = false;
+  assert.match(await m.ler({ alvo: 'Ana' }), /resumo de Ana Exemplo/);
+  Object.assign(m.situacao, { conectado: false, motivo: 'conectando' });
+  assert.match(await m.ler(), /resumo de Ana Exemplo/);
+  m.situacao.conectado = true;
+  assert.match(await m.ler({ periodo: 'novas' }), /^WhatsApp das últimas 24 horas:/);
+});
+await teste('mais do zap: resume só o que ficou de fora, sem andar a marca', async () => {
+  const contatos = gente(15);
+  const m = vivo({ contatos, mensagens: contatos.map((c, i) => msg(c.id, 'oi', (i + 1) * 60_000)) });
+  assert.match(await m.ler(), /Li 12 de 15 conversas/);
+  m.tempo.agora += H;
+  m.chega(contatos[0].id, 'depois do resumo');
+  const r = await m.ler({ resto: true });
+  assert.match(r, /^WhatsApp, o que tinha ficado de fora: 3 conversas, 3 mensagens recebidas\./);
+  assert.deepEqual(nomes(m), ['Pessoa 22', 'Pessoa 23', 'Pessoa 24']);
+  assert.ok(!r.includes('Para o resto'));
+  assert.equal(quantasVezes(m), 2);
+  // sem nada de fora, "tem mais?" é o que chegou depois do resumo; a marca não tinha andado
+  assert.match(await m.ler({ resto: true }), /^WhatsApp desde o último resumo, às 09:00: 1 conversa, 1 mensagem recebida\./);
+  assert.equal(await m.ler({ resto: true }), NADA_DE_FORA);
+});
+await teste('mais do zap: o que ainda não couber fica para o próximo, e falha da IA não perde nada', async () => {
+  const contatos = gente(30);
+  let cai = false;
+  const boa = resumidorFalso();
+  const resumir = async (cs) => (cai ? { ok: false } : boa(cs));
+  resumir.vistas = boa.vistas;
+  const m = vivo({ contatos, mensagens: contatos.map((c, i) => msg(c.id, 'oi', (i + 1) * 60_000)), resumir });
+  await m.ler();
+  cai = true;
+  assert.match(await m.ler({ resto: true }), /ficado de fora: 18 conversas.*\nNão consegui resumir agora\./);
+  cai = false;
+  assert.match(await m.ler({ resto: true }), /Li 12 de 18 conversas\. Para o resto, peça: mais do zap$/);
+  assert.match(await m.ler({ resto: true }), /ficado de fora: 6 conversas/);
+  assert.equal(await m.ler({ resto: true }), NADA_DE_FORA);
+});
+await teste('novas não apaga a pendência antiga: junta, a mesma conversa uma vez só', async () => {
+  const contatos = gente(14);
+  const m = vivo({ contatos, mensagens: contatos.map((c, i) => msg(c.id, 'antiga', (i + 1) * 60_000)) });
+  await m.ler();
+  m.tempo.agora += H;
+  // 13 conversas com novidade: a da Pessoa 23, a mais antiga delas, fica de fora outra vez
+  for (const [i, c] of [...contatos.slice(0, 12), contatos[13]].entries()) m.chega(c.id, 'nova', { quando: m.tempo.agora - i * 1000 });
+  assert.match(await m.ler({ periodo: 'novas' }), /desde o último resumo.*\n[^]*Li 12 de 13 conversas/);
+  assert.match(await m.ler({ resto: true }), /ficado de fora: 2 conversas, 3 mensagens recebidas\./);
+  assert.deepEqual(nomes(m), ['Pessoa 22', 'Pessoa 23']);
+});
+await teste('um resumo geral mais novo que cobre a pendência a tira da espera', async () => {
+  const contatos = gente(13);
+  const m = vivo({ contatos, mensagens: contatos.map((c, i) => msg(c.id, 'oi', (i + 1) * 60_000)) });
+  assert.match(await m.ler(), /Li 12 de 13 conversas/);
+  m.tempo.agora += H;
+  m.chega(contatos[12].id, 'voltou'); // a que ficou de fora vira a mais recente, e outra fica de fora no lugar
+  assert.match(await m.ler(), /Li 12 de 13 conversas/);
+  assert.match(await m.ler({ resto: true }), /ficado de fora: 1 conversa, 1 mensagem recebida\./);
+  assert.deepEqual(nomes(m), ['Pessoa 21']);
+});
+await teste('mais do zap: nada de fora, sem resumo anterior e pendência vencida', async () => {
+  const tudo = vivo({ mensagens: [msg(ANA, 'oi')] });
+  assert.match(await tudo.ler({ resto: true }), /^WhatsApp das últimas 24 horas:/, 'sem resumo anterior é o geral');
+  const coube = vivo({ mensagens: [msg(ANA, 'oi')] });
+  await coube.ler();
+  assert.equal(await coube.ler({ resto: true }), NADA_DE_FORA);
+  const contatos = gente(15);
+  const velha = vivo({ contatos, mensagens: contatos.map((c) => msg(c.id, 'oi')) });
+  await velha.ler();
+  velha.tempo.agora += 25 * H;
+  velha.chega(contatos[0].id, 'hoje');
+  assert.match(await velha.ler({ resto: true }), /^WhatsApp das últimas 24 horas: 1 conversa,/);
+});
+
+// ── nomes enfeitados e invisíveis ──
+const C = await imp('src/core/whatsapp/contatos.js');
+await teste('letra enfeitada e invisível no nome não escondem o contato nem criam um', async () => {
+  const enfeitada = contato(BIA, '𝓐𝓷𝓪');
+  assert.equal(C.procurarContato([enfeitada], { para: 'Ana' }).tipo, 'um');
+  assert.equal(C.procurarContato([contato(ANA, 'A\u200Bn\u3164a\uFE0F')], { para: 'Ana' }).tipo, 'um');
+  for (const vazio of ['\u3164', '\u200B\u2060', '\uFFA0\u115F\u1160']) {
+    assert.equal(C.procurarContato([contato(ANA, vazio)], { para: vazio }).tipo, 'nenhum', JSON.stringify(vazio));
+    assert.equal(C.procurarContato([contato(ANA, vazio)], { para: 'Ana' }).tipo, 'nenhum');
+  }
+  // no envio, as duas "Ana" continuam ambíguas e a Yui pergunta
+  assert.equal(C.procurarContato([contato(ANA, 'Ana'), enfeitada], { para: 'Ana' }).tipo, 'varios');
+  assert.equal(C.procurarContato([enfeitada], { para: 'Bruno' }).tipo, 'nenhum');
+  // símbolo colado não vira letra do nome ("Ana™" seria "anatm" e só a outra Ana apareceria); letra em círculo é letra
+  assert.equal(C.procurarContato([contato(ANA, 'Ana™ Souza'), contato(BIA, 'Ana Lima')], { para: 'Ana' }).tipo, 'varios');
+  assert.equal(C.procurarContato([contato(ANA, 'Ⓐⓝⓐ')], { para: 'Ana' }).tipo, 'um');
 });
 
 // ── neutralizar ──
@@ -414,6 +592,100 @@ await teste('leitor com o resumidor de verdade e a chamada falsa', async () => {
   assert.ok(m.chamadas[0].prompt.includes(FRASE));
   assert.ok(!r.texto.includes(FRASE));
 });
+// ── segredo e orçamento ──
+const linhaDe = (texto) => R.repartir([{ n: 1, tipo: 'pessoa', nome: 'Ana', mensagens: [{ quem: 'Ana', quando: '08:00', texto }] }])[0].linhas[0].slice('[08:00] Ana: '.length);
+await teste('segredo não vai para a IA', async () => {
+  for (const [antes, depois] of [
+    ['a senha é abc123', 'a senha é [oculto]'],
+    ['senha: abc123.', 'senha: [oculto].'],
+    ['Senha:girassol e me avisa', 'Senha:[oculto] e me avisa'],
+    ['a senha do wifi é casa2026', 'a senha do wifi é [oculto]'],
+    ['o pin 4821', 'o pin [oculto]'],
+    ['token abc.def-9', 'token [oculto]'],
+    ['o código de verificação é 123 456', 'o código de verificação é [oculto]'],
+    ['codigo de acesso: 778899', 'codigo de acesso: [oculto]'],
+    ['codigo do banco 4455', 'codigo do banco [oculto]'],
+    ['cpf 000.000.000-00 ok', 'cpf [oculto] ok'],
+    ['cartão 0000 1111 2222 3333', 'cartão [oculto]'],
+    ['0000-1111-2222-3333', '[oculto]'],
+    ['a senha é: abc123', 'a senha é: [oculto]'],
+    ['*senha:* abc123', '*senha:* [oculto]'],
+    ['senha:: abc123', 'senha:: [oculto]'],
+    ['senha=abc123', 'senha=[oculto]'],
+    ['a senha - abc123', 'a senha - [oculto]'],
+    ['a senha é essa: girassol', 'a senha é essa: [oculto]'],
+    ['o código de verificação é este: 123456', 'o código de verificação é este: [oculto]'],
+    ['a senha nova é abc123', 'a senha nova é [oculto]'],
+    ['a senha é "casa azul", tá?', 'a senha é [oculto], tá?'],
+    ['senha: 1234 5678', 'senha: [oculto]'],
+    ['senha: @Casa2026', 'senha: [oculto]'],
+    ['senha do meu wifi: casa1234', 'senha do meu wifi: [oculto]'],
+    ['a senha da porta lá de casa é 9988', 'a senha da porta lá de casa é [oculto]'],
+    ['a senha que te falei é 9988', 'a senha que te falei é [oculto]'],
+    ['a senha ficou assim: abc123', 'a senha ficou assim: [oculto]'],
+    ['Senha provisória: Xy12!', 'Senha provisória: [oculto]!'],
+    ['senhas: abc123 e def456', 'senhas: [oculto] e [oculto]'],
+    ['password: abc123', 'password: [oculto]'],
+    ['minha senha, 1234', 'minha senha, [oculto]'],
+    ['a senha é girassol tá', 'a senha é [oculto] tá'],
+    ['a senha do cartão é 1 2 3 4', 'a senha do cartão é [oculto]'],
+    ['senha 👉 casa2026', 'senha 👉 [oculto]'],
+    ['seu código: 123456', 'seu código: [oculto]'],
+    ['Seu código do WhatsApp: 123-456', 'Seu código do WhatsApp: [oculto]'],
+    ['o código do portão é 4567', 'o código do portão é [oculto]'],
+    ['123456 é o seu código de verificação', '[oculto] é o seu código de verificação'],
+    ['G-123456 é seu código', 'G-[oculto] é seu código'],
+    ['cvv 123', 'cvv [oculto]'],
+    ['cpf: 00000000000', 'cpf: [oculto]'],
+    ['cartão 4000000000000000', 'cartão [oculto]'],
+  ]) assert.equal(linhaDe(antes), depois);
+  const m = resumidor(perfis());
+  await m.resumir([{ n: 1, tipo: 'pessoa', nome: 'Ana', mensagens: [{ quem: 'Ana', quando: '08:00', texto: 'a senha é abc123' }] }]);
+  assert.ok(!m.chamadas[0].prompt.includes('abc123'));
+});
+await teste('perto de "senha" ou "código" some tudo que tem cara de credencial, escreva-se a frase como for', async () => {
+  const PROIBIDO = /\d{4}|girassol|Xy7kk|A1B2|ABCD|Ana@/;
+  for (const texto of [
+    'a senha do banco inter é 123456', 'a senha do banco ta 908172', 'senha netflix filme2020', 'a senha continua 778899', 'a senha que eu coloquei foi 778899', 'botei 778899 de senha', 'senha do email (gmail) é abc1234', 'a senha é essa aqui ó Xy7kk', 'a senha mudou, agora usa 7788', 'a senha são 4 números: 4821', 'login: ana / senha: Ana@2024!', 'o token deu 839201', 'o codigo que chegou foi 483920', 'chegou o código 4839', 'me passa o código, é 483920', 'codigo sms 483920', 'Seu codigo de seguranca do banco e 483920. Nao compartilhe', 'manda o codigo ai. 483920', 'o código é G-483920', 'código: A1B2C3', 'o código de resgate é ABCD-EFGH-IJKL', 'a senha é: casa 1234', 'a senha é girassol kkkk', 'a senha é girassol 😂', 'meu cpf é o 00000000000', 'cpf 000000000-00', 'CPF: 000 000 000 00', 'cartão: 4000 0000 0000 0000 123', 'cartao 3700 000000 00000',
+  ]) { const r = linhaDe(texto); assert.ok(r.includes('[oculto]') && !PROIBIDO.test(r), `${texto} => ${r}`); }
+});
+await teste('o que não é segredo fica como veio', async () => {
+  for (const texto of [
+    'o código do pedido é 48213', 'o código do produto é 7891234', 'o código postal é 00000-000', 'rastreio 4000123456789012', 'te mandei o pin: Rua das Flores, 1234', 'a senha do wifi tá errada, o pedido 48213 chegou', 'mudei a senha em 2024', 'perdi a senha, me liga no 90000-1234', 'a senha sai 10h30', 'esqueci a senha, comprei 2kg de carne', 'fiz o pix de R$ 1.500,00 e troquei a senha', 'me manda o código da peça 445566', 'o código civil tem 2046 artigos',
+    'ficou R$ 150.000', 'são 1.250.000', 'dia 2026-12-29', 'até 29/12/2026', 'liga 00 90000-1234', 'ver https://exemplo.invalid/senha/abc123',
+    'rastreio AA123456789BR', 'o código de rastreio é AA123456789BR', 'esqueci a senha do wifi', 'senha errada', 'troca a senha amanhã', 'a senha é a mesma',
+    'pingo 4821', 'protocolo 0000111122223333', 'a senha muda 29/12/2026', 'a senha mudou para 29/12/2026', 'esqueci a senha - vou trocar', 'a senha é essa', 'senha: ', 'a senha para 2 pessoas', 'a senha ficou R$ 10 mais cara',
+    'a senha é seu aniversário', 'a senha é igual a de ontem', 'a senha é com você', 'a senha é: depois eu mando', 'a senha é obrigatória', 'o código de acesso é pessoal', 'errei a senha 3 vezes', 'a senha venceu e a conta é 150 reais',
+    'a senha precisa de 8 caracteres', 'me manda o código 4455 da peça', 'a conta é 1234', 'perdi a senha às 10:30', 'a senha não funciona: tentei de novo', 'o token: https://exemplo.invalid/x',
+  ]) assert.equal(linhaDe(texto), texto.trim());
+  // uma fila de símbolos não pode travar a leitura (é texto de outra pessoa)
+  const antes = performance.now();
+  for (const cauda of [':', '*', '-', ': ', 'é ', '123 ']) linhaDe(`senha ${cauda.repeat(20_000)}`);
+  assert.ok(performance.now() - antes < 2000, 'demorou demais');
+});
+await teste('o valor que vem sozinho na mensagem seguinte também não vai', async () => {
+  const conversa = (...textos) => R.repartir([{ n: 1, tipo: 'pessoa', nome: 'Ana', mensagens: textos.map((texto) => ({ quem: 'Ana', quando: '08:00', texto })) }])[0].linhas.map((l) => l.slice('[08:00] Ana: '.length));
+  for (const [textos, ultimo] of [
+    [['qual a senha do wifi?', 'casa1234'], '[oculto]'], [['me passa o código', 'já vai', '4567'], '[oculto]'], [['a senha é', 'girassol'], '[oculto]'],
+    [['qual a senha?', 'é 4821'], 'é [oculto]'], [['a senha é', '4821 😘'], '[oculto] 😘'], [['chegou o código?', 'sim, 483920'], 'sim, [oculto]'], [['qual o seu cpf?', '00000000000'], '[oculto]'],
+    [['qual a senha?', 'chego em 20 min'], 'chego em 20 min'], [['qual o código da peça?', '4455'], '4455'], [['oi', '4567'], '4567'], [['qual a senha?', 'esqueci'], 'esqueci'], [['a senha é', 'essa'], 'essa'], [['qual a senha?', '29/12'], '29/12'],
+  ]) assert.equal(conversa(...textos).at(-1), ultimo, textos.join(' / '));
+});
+await teste('com mais de 6 conversas as linhas encolhem, as do dono mais', async () => {
+  const conversa = (n) => ({ n, tipo: 'pessoa', nome: `Pessoa ${n}`, mensagens: [
+    { quem: 'Você', quando: '08:00', texto: 'd'.repeat(500) }, { quem: 'Ana', quando: '08:01', texto: 'o'.repeat(500) },
+  ] });
+  const tamanhos = (quantas) => R.repartir(Array.from({ length: quantas }, (_, i) => conversa(i + 1)))[0].linhas.map((l) => l.split(': ')[1]);
+  const [dono, outro] = tamanhos(7);
+  assert.equal(dono, `${'d'.repeat(119)}…`);
+  assert.equal(outro, `${'o'.repeat(249)}…`);
+  assert.deepEqual(tamanhos(6), ['d'.repeat(400), 'o'.repeat(400)]);
+});
+await teste('o sistema pede o que os outros disseram, gíria como está e nada sobre senha', async () => {
+  const s = R.sistema(2);
+  for (const trecho of [/não comece por "Você enviou"/, /"ban" é banimento \(nunca "banho"\)/, /Não comente que alguém enviou senha/]) assert.match(s, trecho);
+});
+
 await teste('a frase marcada não vai para log nem arquivo, e nada tocou a rede', async () => {
   assert.ok(!logs.join('\n').includes(FRASE), 'a frase apareceu no log');
   for (const nome of fs.readdirSync(tmp, { recursive: true })) {

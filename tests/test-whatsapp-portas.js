@@ -320,6 +320,39 @@ await test('a regra do prompt (nunca fingir que enviou) só existe com a chave l
   } finally { if (antes === undefined) delete process.env.YUI_WHATSAPP; else process.env.YUI_WHATSAPP = antes; }
 });
 
+await test('a regra neutra não ensina a pedir: vai também no servidor e na call', async () => {
+  const { whatsappRule } = await import('../src/core/ai/promptConversa.js');
+  const r = whatsappRule({ YUI_WHATSAPP: 'ativo' });
+  assert.match(r, /só para o dono e só em conversa particular/);
+  assert.doesNotMatch(r, /para NOME|peça para repetir|no zap/);
+});
+
+await test('como pedir: só com a chave ligada e a fala citando o WhatsApp', async () => {
+  const { comoPedirWhatsApp } = await import('../src/core/ai/promptConversa.js');
+  const { reconhecerPedidoDeWhatsApp } = await import('../src/core/whatsapp/pedido.js');
+  const lendo = { YUI_WHATSAPP: 'leitura' };
+  const ativo = { YUI_WHATSAPP: ' Ativo ' };
+  for (const v of [undefined, '', 'off', 'sim']) assert.equal(comoPedirWhatsApp('cadê meu zap', { YUI_WHATSAPP: v }), '');
+  for (const f of ['você tem acesso ao meu WhatsApp?', 'e o Whats', 'queria saber do zapzap', 'olha o wpp aí', 'ZAP?']) assert.match(comoPedirWhatsApp(f, lendo), /^\n\n\[WHATSAPP DO DONO\]:/, f);
+  for (const f of ['como uso o zapier?', 'que zapeada', 'bom dia', '', null, undefined]) assert.equal(comoPedirWhatsApp(f, ativo), '', String(f));
+  for (const env of [lendo, ativo]) {
+    const bloco = comoPedirWhatsApp('meu zap', env);
+    assert.ok(bloco.length <= 700, String(bloco.length));
+    assert.match(bloco, /nada foi lido nem enviado agora/);
+    assert.match(bloco, /Nunca diga que você não tem acesso ao WhatsApp/);
+    // o que o bloco sugere o código tem de reconhecer
+    for (const [, frase] of bloco.matchAll(/"([^"]+)"/g)) if (/zap/.test(frase)) assert.equal(reconhecerPedidoDeWhatsApp(frase.replace('NOME', 'Ana'))?.tipo, 'ler', frase);
+  }
+  assert.match(comoPedirWhatsApp('meu zap', lendo), /Enviar está desligado/);
+  assert.doesNotMatch(comoPedirWhatsApp('meu zap', lendo), /manda no WhatsApp para/);
+  assert.match(comoPedirWhatsApp('meu zap', ativo), /manda no WhatsApp para NOME: TEXTO/);
+  const antes = process.env.YUI_WHATSAPP;
+  try {
+    process.env.YUI_WHATSAPP = 'leitura';
+    assert.ok(comoPedirWhatsApp('meu zap'), 'sem o env, vale o do processo');
+  } finally { if (antes === undefined) delete process.env.YUI_WHATSAPP; else process.env.YUI_WHATSAPP = antes; }
+});
+
 await test('a vista no app (ignorando tool): prévia, outra mensagem no meio, e o celular', async () => {
   const porta = portaFalsa();
   usar(dubles(porta), ctxDoDono('android'));

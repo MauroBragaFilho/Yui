@@ -5,6 +5,7 @@
 //
 //   quem      "quem é você?", "me fala sobre você", "você tem consciência?"
 //   origem    "quem te criou?", "onde você roda?", "que modelo você usa?"
+//   ias       "em qual parte entra o gemini em você?", "quais IAs você usa?"    (com a IA citada)
 //   faz       "o que você sabe fazer?", "quais são as suas funções?"
 //   capaz     "você consegue ver imagens?"                      (com o assunto)
 //   funciona  "como funciona a sua memória?", "como você ouve na call?" (com o assunto)
@@ -108,13 +109,49 @@ function falaDoCodigoDela(t) {
   const depois = (m[2] ?? '').trim();
   return !depois || DEPOIS_DO_CODIGO.some((r) => r.test(depois)) || (PARTE_NO_CODIGO.test(depois) && falaDeParte(depois));
 }
+// onde cada IA entra nela. Sem "você"/"seu" a frase pode ser sobre o app de outra empresa: aí só vale como seguimento.
+const IA = '(gemini|groq|omniroute|nvidia|nemotron|openrouter|cloudflare|chatgpt|gpt|claude|llama|deepseek|whisper)';
+const EM_ELA = `(?:(?:em|no|na) ${VOCE}|(?:no|na) ${SEU} (?:sistema|codigo|cerebro|funcionamento))`;
+const USA = '(?:usa|utiliza|esta usando|ta usando|esta utilizando|ta utilizando)';
+const IAS = [
+  re(`^(?:em )?(?:qual|que) parte (?:e que )?(?:entra|esta|ta|fica|vai) (?:o |a )?${IA} ${EM_ELA}${FIM}`),
+  re(`^onde (?:e que )?(?:entra|esta|fica) (?:o |a )?${IA} ${EM_ELA}${FIM}`),
+  re(`^(?:(?:em )?onde|em que|pra que|para que) (?:e que )?${VOCE} ${USA} (?:o |a )?${IA}${FIM}`),
+  re(`^(?:pra|para) que (?:e que )?serve (?:o |a )?${IA} ${EM_ELA}${FIM}`),
+  // gemini, chatgpt e afins sozinhos ("você usa o gemini?") continuam em origem
+  re(`^${VOCE} ${USA} (?:o |a )?(omniroute|groq|nvidia|openrouter|cloudflare|whisper)${FIM}`),
+  re(`^(?:quais|que)(?: sao)?(?: as| os)? (?:ias|modelos|provedores|inteligencias artificiais)(?: de (?:ia|linguagem))?(?: que)? ${VOCE} (?:${USA}|tem)${FIM}`),
+  re(`^quais (?:sao )?(?:as |os )?${SEU} (?:ias|modelos|provedores)(?: de ia)?${FIM}`),
+];
+// "você ainda pede código?" e "sua voz está ligada?": capacidades perguntadas sem o "como funciona"
+const APROVACAO = '(?:aprovacao|confirmacao|permissao|codigo)';
+const PRA_TUDO = '(?: (?:pra tudo|para tudo|pra agir|pra fazer as coisas))?';
+const CONFIRMACAO = [
+  re(`^${VOCE} (?:ainda )?(?:precisa|pede)(?: (?:da|de|do|um|o))?(?: minha)? (?:aprovacao|confirmacao|permissao|codigo de (?:aprovacao|confirmacao))(?: minha)?${PRA_TUDO}${FIM}`),
+  // "você precisa do código?" é sobre o código de um programa: aqui só o que ela pede, ou o meu
+  re(`^${VOCE} (?:ainda )?(?:pede(?: (?:um|o|meu|o meu))?|precisa (?:do|de) meu) codigo${PRA_TUDO}${FIM}`),
+  re(`^${VOCE} (?:ja )?(?:consegue|pode) fazer (?:as )?coisas (?:sozinha|sem (?:a )?(?:minha )?${APROVACAO})(?: ou (?:ainda )?precisa (?:da |de )?(?:minha )?${APROVACAO})?${FIM}`),
+];
+const VOZ = [
+  re(`^(?:a )?${SEU} voz (?:ja )?(?:esta|ta|foi) (?:ligada|ativa|ativada|funcionando)${FIM}`),
+  re(`^${VOCE} (?:ja )?(?:tem voz|consegue falar|sabe falar)${FIM}`),
+  re(`^(?:(?:${VOCE} )?(?:esta |ta )?respondendo )(?:por|de|em) texto ou (?:(?:por|de|em) )?voz${FIM}`),
+];
+const MAQUINA = '(?:notebook|note|pc|computador|nuvem)';
 // quem a criou, onde ela roda, que modelo de IA ela usa
 const ORIGEM = [
   re(`^quem (?:foi que )?(?:te|${VOCE}) (?:criou|fez|programou|inventou|desenvolveu)${FIM}`), re(`^quem (?:e|foi) (?:o |a )?${SEU} (?:criador|criadora|dono|desenvolvedor|programador)${FIM}`), re(`^por quem ${VOCE} foi (?:criada|feita|programada)${FIM}`),
-  re(`^(?:qual|que)(?: e)?(?: o| a)? (?:modelo|ia|llm|inteligencia artificial)(?: de (?:ia|linguagem|inteligencia artificial))?(?: que)? (?:${VOCE} (?:usa|esta usando|ta usando|roda|e)|(?:esta|ta) (?:por tras de ${VOCE}|respondendo))${FIM}`),
-  re(`^${VOCE} (?:e|usa|roda)(?: (?:o|a|no|na))? (?:chatgpt|gpt|gemini|claude|llama|copilot|deepseek|openai|nemotron)${FIM}`),
-  re(`^(?:onde|aonde|em que (?:computador|pc|maquina|lugar|servidor)|em qual (?:computador|pc|maquina|servidor)) (?:e que )?${VOCE} (?:roda|esta rodando|ta rodando|mora|vive|fica|funciona|esta hospedada)${FIM}`), re(`^${VOCE} (?:roda|mora|vive|fica) (?:onde|aonde|em que (?:computador|pc|maquina|servidor))${FIM}`),
+  re(`^(?:qual|que)(?: e)?(?: o| a)? (?:modelo|ia|llm|inteligencia artificial)(?: de (?:ia|linguagem|inteligencia artificial))?(?: que)? (?:${VOCE} (?:${USA}|roda|e)|(?:esta|ta) (?:por tras de ${VOCE}|respondendo))${FIM}`),
+  re(`^qual (?:e )?(?:o )?${SEU} modelo(?: de (?:ia|linguagem))?${FIM}`),
+  re(`^${VOCE} ${USA} (?:qual|que) (?:modelo|ia|llm)(?: de (?:ia|linguagem))?${FIM}`),
+  re(`^com (?:qual|que) (?:modelo|ia) ${VOCE} (?:responde|esta respondendo|ta respondendo)${FIM}`),
+  re(`^${VOCE} (?:e|usa|utiliza|roda)(?: (?:o|a|no|na))? (?:chatgpt|gpt|gemini|claude|llama|copilot|deepseek|openai|nemotron)${FIM}`),
+  re(`^(?:onde|aonde|em que (?:computador|pc|maquina|lugar|servidor)|em qual (?:computador|pc|maquina|servidor)) (?:e que )?${VOCE} (?:roda|esta rodando|ta rodando|mora|vive|fica|funciona|esta hospedada|ta hospedada)${FIM}`), re(`^${VOCE} (?:roda|mora|vive|fica) (?:onde|aonde|em que (?:computador|pc|maquina|servidor))${FIM}`),
   re(`^(?:em )?que linguagem (?:de programacao )?${VOCE} (?:foi|e) (?:feita|escrita|programada)${FIM}`),
+  // com o nome da máquina: "você roda no notebook ou no pc?"
+  re(`^${VOCE} (?:roda|esta rodando|ta rodando|esta|ta|mora|fica|vive|funciona|esta hospedada|ta hospedada) (?:no|na|em um|num|numa) (?:(?:meu|seu) )?${MAQUINA}(?: (?:ou|e)(?: (?:no|na|em))?(?: (?:meu|seu))? ${MAQUINA})?${FIM}`),
+  re(`^em (?:qual|que) (?:maquina|computador|pc) ${VOCE} (?:esta|ta)${FIM}`),
+  re(`^${VOCE} (?:esta|ta) (?:hospedada|rodando) (?:onde|aonde)${FIM}`),
 ];
 // onde ela guarda, e como ela lembra
 const ONDE_GUARDA = [
@@ -158,6 +195,9 @@ export function detectarPerguntaSobreEla(texto) {
   if (um(FALTA)) return de('falta');
   if (um(MUDOU)) return de('mudou');
   if (um(LIGADO)) return de('ligado');
+  for (const r of IAS) { const m = r.exec(t); if (m) return { tipo: 'ias', assunto: m[1] ?? '' }; }
+  if (um(CONFIRMACAO)) return { tipo: 'funciona', assunto: 'aprovacao confirmacao' };
+  if (um(VOZ)) return { tipo: 'funciona', assunto: 'voz' };
   if (um(ORIGEM)) return de('origem');
   if (um(ONDE_GUARDA)) return de('funciona', 'memoria');
   if ((um(CODIGO) || falaDoCodigoDela(t)) && !CODIGO_DE_OUTRA_COISA.test(t)) return de('codigo', t.replace(/\bquant[ao]s (?:linhas|arquivos|testes|ferramentas|comandos)\b.*$/, ''));
@@ -172,10 +212,22 @@ export function detectarPerguntaSobreEla(texto) {
   return null;
 }
 
-/** "e a voz?", "e o whatsapp?": o seguimento curto de uma pergunta sobre ela, só com uma parte dela (só vale se a anterior, há pouco, foi sobre ela). @returns {{tipo: string, assunto: string} | null} */
+// pedir mais do mesmo: a lista é fechada até o fim da frase ("continua o texto" e "pode detalhar o orçamento?" ficam fora)
+const MAIS_DISSO = /^(?:(?:sim|mas|ok|e|entao|ah|yui|por favor|pfv|legal|entendi|certo|beleza|nossa|hum) )*(?:(?:voce |vc )?(?:pode|consegue) )?(?:me )?(?:detalha|detalhar|detalhe|continua|continuar|como assim|por que|porque|nao entendi|(?:(?:da|dar|quero|queria|manda) )?mais (?:um pouco de )?detalhes?|(?:explica|explicar|fala|falar|conta|contar)(?=.* (?:melhor|mais|de novo)(?: |$)))(?: (?:melhor|mais|isso|disso|sobre isso|essa parte|esse ponto|um pouco|de novo|direito|bem|pra mim|para mim|ai|por favor|pfv|hein|yui))*$/;
+const TEXTO_OU_VOZ = /^(?:(?:sim|mas|ok|e) )*(?:(?:ta|esta) )?(?:(?:sendo|respondendo) )?(?:(?:uma )?resposta )?(?:de|por|em) texto ou (?:(?:de|por|em) )?voz$/;
+const E_A_IA = [re(`^e (?:o|a) ${IA}$`), re(`^(?:e )?(?:em )?(?:(?:qual|que) parte|onde) (?:e que )?(?:entra|esta|ta|fica|vai|${VOCE} usa) (?:o |a )?${IA}$`)];
+
+/**
+ * O seguimento curto de uma pergunta sobre ela (só vale se a anterior, há pouco, foi sobre ela): "e a voz?", "e o gemini?", "tá sendo texto ou voz?" ou pedir mais
+ * ("pode detalhar", "como assim?"), que volta { repetir: true }. @returns {{tipo: string, assunto: string} | {repetir: true} | null}
+ */
 export function detectarSeguimento(texto) {
   const bruto = String(texto ?? '').trim();
   if (!bruto || bruto.length > 80) return null;
+  const t = porExtenso(normalizar(bruto));
+  if (MAIS_DISSO.test(t)) return { repetir: true };
+  if (TEXTO_OU_VOZ.test(t)) return { tipo: 'funciona', assunto: 'voz' };
+  for (const r of E_A_IA) { const ia = r.exec(t); if (ia) return { tipo: 'ias', assunto: ia[1] }; }
   const m = /^e (?:quanto a |sobre |como fica )?(?:a|o|as|os|na|no|da|do|pela|pelo) (?:sua |seu |suas |seus )?([a-z]+(?: [a-z]+)?)$/.exec(normalizar(bruto));
   return m && soDeParte(m[1]) && !OUTRO_ASSUNTO.test(m[1]) ? { tipo: 'funciona', assunto: assuntoDe(m[1]) } : null;
 }

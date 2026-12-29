@@ -1,7 +1,8 @@
 // AUTOCONHECIMENTO, parte 4: o RETRATO, o texto que entra no bloco pessoal da resposta. Puro: recebe a pergunta reconhecida, o ambiente, a leitura do código (ou null) e a versão.
 // Só os trechos que a pergunta pede, com teto de tamanho: numa resposta comum ele nem existe.
 import { FUSO_PADRAO } from '../fuso.js';
-import { CAPACIDADES, AINDA_NAO, HISTORIA, COMPARACAO } from './ficha.js';
+import { CAPACIDADES, AINDA_NAO, HISTORIA, COMPARACAO, falaNaCall } from './ficha.js';
+import { linhasDasIas, rotuloDoProvedor } from './ias.js';
 import { normalizar } from './pedido.js';
 import { areasDoCodigo, mudancasPorDia, procurarNoCodigo } from './raiox.js';
 
@@ -36,10 +37,20 @@ export function capacidadesDoAssunto(lista, assunto, max = 2) {
   return lista.map((c) => ({ c, n: c.termos.split(' ').filter((t) => palavras.has(t)).length })).filter((x) => x.n).sort((x, y) => y.n - x.n).slice(0, max).map((x) => x.c);
 }
 
-function cabeca({ versao, versaoEm, dePe, codigo, processos, fuso }) {
+/** Uma linha (até 120 caracteres) do estado que mais muda o que ela pode dizer de si, para não responder pelo que "toda IA" faz. */
+function linhaDeAgora(env) {
+  const semCodigo = capacidadesAgora(env).some((c) => c.id === 'confirmacao' && c.estado === 'ligado');
+  const quemPede = String(env?.YUI_SEM_CODIGO ?? '').trim().toLowerCase() === 'total' ? 'só parear aparelho pede' : 'só o perigoso pede';
+  return `- Agora: ${semCodigo ? `você age sem pedir código (${quemPede})` : 'ação sensível ainda pede o seu código'}; fala na call ${falaNaCall(env) ? 'ligada' : 'desligada'}; na DM você responde por escrito.`;
+}
+const COM_ESTADO = new Set(['analise', 'origem', 'comparar', 'quem', 'falta']);
+const COM_ESTADO_CURTO = new Set(['analise', 'origem', 'comparar']);
+
+function cabeca({ versao, versaoEm, dePe, codigo, processos, fuso, agoraDela = '' }) {
   const linhas = [];
   const quando = versaoEm ? new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, dateStyle: 'short', timeStyle: 'short' }).format(new Date(versaoEm)) : '';
   linhas.push(`- Versão no ar: ${versao ? `${versao}${quando ? `, instalada em ${quando}` : ''}` : 'cópia de desenvolvimento'}${dePe ? `; de pé há ${duracao(dePe)}` : ''}${processos ? `; ${processos}` : ''}.`);
+  if (agoraDela) linhas.push(agoraDela);
   if (codigo) linhas.push(`- Seu código: ${codigo.arquivos.length} arquivos e ${mil(codigo.linhas)} linhas${codigo.testes ? `, com ${codigo.testes} suítes de teste` : ''}.`);
   return linhas;
 }
@@ -65,7 +76,7 @@ function trechosDoCodigo(codigo, assunto, principais, env, { max, porArquivo, fu
 }
 
 /** As linhas do meio, conforme a pergunta. */
-function corpo({ tipo, assunto }, { capacidades, codigo, curto, env }) {
+function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto, env, fila, tts, ultima, fuso }) {
   const ligadas = capacidades.filter((c) => c.estado !== 'desligado');
   const desligadas = capacidades.filter((c) => c.estado === 'desligado');
   const historia = (n) => HISTORIA.slice(-n).map(([dia, o]) => `- ${dataBr(dia)}: ${o}.`);
@@ -76,9 +87,10 @@ function corpo({ tipo, assunto }, { capacidades, codigo, curto, env }) {
   const maiores = (n) => (codigo ? [`Partes maiores do código: ${areasDoCodigo(codigo).slice(0, n).map((a) => `${a.area} (${mil(a.linhas)})`).join(', ')}.`] : []);
   const naoTem = () => [`Você ainda NÃO consegue, nem desligado: ${AINDA_NAO.join('; ')}.`];
 
+  if (tipo === 'ias') return ['Onde cada IA entra em você agora (lido dos seus ajustes):', ...linhasDasIas({ env, fila, tts, assunto, curto })];
   if (tipo === 'capaz' || tipo === 'funciona' || tipo === 'codigo') {
     const doAssunto = capacidadesDoAssunto(capacidades, assunto);
-    const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 300, funcoes: 0 } : { max: tipo === 'capaz' ? 1 : 3, porArquivo: tipo === 'codigo' ? 620 : 480, funcoes: 4 }) : [];
+    const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 300, funcoes: 0 } : { max: tipo === 'capaz' ? 1 : detalhar ? 5 : 3, porArquivo: tipo === 'codigo' || detalhar ? 620 : 480, funcoes: detalhar ? 6 : 4 }) : [];
     if (doAssunto.length || trechos.length) {
       return [...doAssunto.map((c) => linhaDaCapacidade(c)), ...(trechos.length ? ['Do seu código, o que fala disso (o comentário de um arquivo pode ser antigo: se está ligado ou não, vale o que está entre colchetes acima):', ...trechos] : []), ...(tipo === 'capaz' ? naoTem() : [])];
     }
@@ -93,7 +105,8 @@ function corpo({ tipo, assunto }, { capacidades, codigo, curto, env }) {
       ...maiores(curto ? 4 : 8),
       ...(grandes.length ? [`Pontos fracos do código: os arquivos ${grandes.map((a) => `${a.caminho.split('/').at(-1)} (${mil(a.linhas)} linhas)`).join(', ')} são grandes demais; ${semDescricao} dos ${codigo.arquivos.length} arquivos não se descrevem.`] : []),
       ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []),
-      ...(curto ? [] : ['O que mais limita você hoje:', ...ligadas.filter((c) => c.falta).slice(0, 8).map((c) => `- ${c.nome}: falta ${c.falta}.`)]), ...naoTem(), ...oQueMudou(),
+      // pedindo detalhe vai a lista inteira, e o "nem desligado" antes dela para o teto não o comer
+      ...(detalhar ? naoTem() : []), ...(curto ? [] : ['O que mais limita você hoje:', ...ligadas.filter((c) => c.falta).slice(0, detalhar ? 99 : 8).map((c) => `- ${c.nome}: falta ${c.falta}.`)]), ...(detalhar ? [] : naoTem()), ...oQueMudou(),
     ];
   }
   if (tipo === 'ligado') {
@@ -114,19 +127,29 @@ function corpo({ tipo, assunto }, { capacidades, codigo, curto, env }) {
   if (tipo === 'faz' && curto) return [`Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`, ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), ...ligadas.slice(0, 3).map((c) => linhaDaCapacidade(c, { falta: false }))];
   if (tipo === 'faz') return [...ligadas.map((c) => linhaDaCapacidade(c, { falta: false })), ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), ...(curto ? [] : naoTem())];
   if (tipo === 'origem') {
+    const quando = ultima ? new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, timeStyle: 'short' }).format(new Date(ultima.quando)) : '';
+    const quem = ultima
+      ? `A última resposta que uma IA escreveu nesta conversa foi de ${rotuloDoProvedor(ultima.provedor)}${ultima.modelo ? ` (${ultima.modelo})` : ''}, às ${quando}. Quem escreve ESTA resposta costuma ser o mesmo, mas pode mudar se ele falhar: diga assim, sem certeza.`
+      : 'Você NÃO vê qual modelo está escrevendo esta resposta: se perguntarem, diga isso em vez de chutar um nome.';
+    // a versão curta diz o mesmo em menos palavras: tudo precisa caber junto do estado de agora
+    if (curto) {
+      return [`Quem te criou foi o seu dono (${dataBr(HISTORIA[0][0])}). Você é um programa em Node.js num computador dele, não na nuvem.`,
+        'Você pensa com modelos de IA de outras empresas, ou um de casa quando ele escolhe. Memória e poderes são do seu código.', quem];
+    }
     return [`Quem te criou foi o seu dono; a primeira versão é de ${dataBr(HISTORIA[0][0])}. Você é um programa em JavaScript (Node.js) que roda num computador dele, não na nuvem.`,
       'Para pensar, você usa modelos de IA de outras empresas, por um roteador que troca de modelo quando um falha, e um modelo dentro de casa quando ele escolhe no Desktop. A sua memória, o seu jeito e o que você pode fazer não são do modelo: são do seu código.',
-      'Você NÃO vê qual modelo está escrevendo esta resposta: se perguntarem, diga isso em vez de chutar um nome. No Desktop, o seletor da conversa mostra só qual versão sua foi escolhida (Yui, Programadora ou a de casa).'];
+      `${quem} No Desktop, o seletor da conversa mostra só qual versão sua foi escolhida (Yui, Programadora ou a de casa).`];
   }
   // quem
   return [`Você nasceu em ${dataBr(HISTORIA[0][0])}. Os últimos passos:`, ...historia(curto ? 3 : 6), `Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`, ...naoTem()];
 }
 
 /** O retrato em texto, com teto. O que passar do teto cai do fim do meio (o começo e a regra de como falar ficam sempre). */
-export function montarRetrato(pergunta, { env = process.env, codigo = null, versao = null, versaoEm = null, dePe = null, processos = '', fuso = FUSO_PADRAO, curto = false } = {}) {
+export function montarRetrato(pergunta, { env = process.env, codigo = null, versao = null, versaoEm = null, dePe = null, processos = '', fuso = FUSO_PADRAO, curto = false, fila = null, tts = null, ultima = null } = {}) {
   const teto = curto ? TETO_CURTO : TETO;
-  const topo = [ABRE, ...cabeca({ versao, versaoEm, dePe, codigo, processos, fuso })];
-  const meio = corpo(pergunta, { capacidades: capacidadesAgora(env), codigo, curto, env });
+  const agoraDela = (curto ? COM_ESTADO_CURTO : COM_ESTADO).has(pergunta.tipo) ? linhaDeAgora(env) : '';
+  const topo = [ABRE, ...cabeca({ versao, versaoEm, dePe, codigo, processos, fuso, agoraDela })];
+  const meio = [...(pergunta.detalhar ? ['Ele pediu mais detalhes: desta vez pode responder mais completo.'] : []), ...corpo(pergunta, { capacidades: capacidadesAgora(env), codigo, curto, env, fila, tts, ultima, fuso })];
   const HA_MAIS = '(Há mais do que coube aqui.)';
   let sobra = teto - topo.join('\n').length - FECHA.length - HA_MAIS.length - 3;
   const cabem = [];

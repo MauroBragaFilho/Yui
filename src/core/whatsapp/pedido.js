@@ -50,7 +50,7 @@ const ABERTURA = [
   cola('(?:oi|ola|ei|hey|opa|entao|agora|ok|beleza|blz|ah)[,!] *'),
   cola('(?:entao|agora|ai|e) +(?!ai )'),
   cola(`(?:voce|vc|tu) +(?=(?:manda|envia|avisa|fala|diz|responde|pergunta)${FIM})`),
-  cola(`(?:eu )?(?:quero|queria|preciso) +(?=(?:mandar|enviar|avisar|responder)${FIM})`),
+  cola(`(?:eu )?(?:quero|queria|preciso) +(?=(?:mandar|enviar|avisar|responder|ver|olhar|conferir|checar|mostrar|contar|resumir|ler|abrir)${FIM})`),
   cola(`(?:me )?(?:faz|faca|fazer) (?:o |um )?favor${FIM}(?: de${FIM})?[ ,:]*`),
   cola(`(?:por favor|por gentileza|pfv|pf)${FIM}[ ,]*`),
   cola(`(?:(?:voce|vc) )?(?:pode|poderia|consegue|conseguiria|da pra|da para|tem como)${FIM}(?: (?:voce|vc)${FIM})?[ ,]*`),
@@ -367,6 +367,7 @@ const DIZER = '(?:disse|mandou|falou|escreveu|respondeu)';
 const NAO_E_PESSOA = /^(?:eu|voce|vc|ele|ela|eles|elas|a gente|gente|nos|isso|que|quem|yui)(?![a-z])/;
 // "a conversa de ontem", "a mensagem de erro", "o grupo do zap": ali não há o nome de ninguém
 const NAO_E_ALVO = /^(?:um|uma|o|a|os|as|esse|essa|este|esta|aquele|aquela|nosso|nossa|hoje|ontem|amanha|agora|erro|logs?|commit|aviso|bom|boa|boas|voz|audio|sistema|console|terminal|whats ?app|whatsap|whats|zap ?zap|zap|wpp|wats)(?![a-z0-9])/;
+const OUTRA_VEZ = /(?<!(?:tem|teve|ha|algo|nada|coisa|chegou|chegaram|veio|rolou|entrou|perdi|apareceu) )de novo(?![a-z])/g; // "resume de novo" repete; "o que tem de novo" é novidade
 const VARIOS_DE_UMA_VEZ = /^(?:pessoal|galera|povo|turma|alguem|todo mundo|todos)(?![a-z])/; // só vale como nome de grupo
 const MEU = '(?:(?:minha|meu) )?';
 const NELE = `(?: (?:no|pelo) (?:meu )?${WA})`; // sem "do": "as novidades do WhatsApp" são as do aplicativo
@@ -389,18 +390,33 @@ const CONECTAR = inteira(`(?:${QUERO} )?(?:me )?(?:conecta|conecte|conectar|reco
 const DESCONECTAR = inteira(`(?:me )?(?:(?:desconecta|desconecte|desconectar|desvincula|desvincule|desvincular) (?:(?:no|do|com) )?`
   + `|(?:para|pare|parar) de ler (?:(?:as )?minhas mensagens d[oe] )?)${MEU_WA}${MAIS}`);
 
+// pedir para ver: imperativo e infinitivo. "abrir" fica de fora: sozinho é abrir o programa (o Desktop faz), nunca ler
+const VER = '(?:resume|resuma|resumir|le|leia|ler|mostra|mostre|mostrar|ve|veja|ver|olha|olhe|olhar|confere|confira|conferir|checa|cheque|checar|conta|contar)';
+const ABRE = '(?:abre|abra|abrir)';
+const DA_CONVERSA = `(?: (?:as|a))?(?: ultimas)? (?:mensagens|mensagem|conversa) (?:da|do|de|com a|com o|com) ${MEU}`;
+const NAO_E_O_DO_DONO = /^(?:empresa|loja|golpe)(?: d[aeo] .+)?$/; // "o zap da loja" é o número de outro, não uma conversa dele
+// "zap?", "e no zap?": sem verbo só com "?" e só "zap"/"wpp" ("e o whatsapp?" costuma seguir outro assunto)
+const SO_O_ZAP = /^ *(?:(?:oi )?yui[ ,:!]+)?(?:e (?:o |no )?)?(?:zap ?zap|zap|wpp) ?\?[ .!?]*$/;
+
 const LER = [
-  // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo, pergunta (só com "?"), livre (nome sem veto) }]
-  { re: inteira(`(?:(?:me )?(?:resume|resuma|mostra|conta|fala|diz)(?: me)? )?(?:o que|que|quais mensagens) (?:e que )?(?:chegou|chegaram|tem|entrou|rolou|(?:eu )?perdi)(?: de novo| de mensagem)?${QUANDO}${NO_WA}${QUANDO}`) },
-  { re: inteira(`(?:me )?(?:resume|resumir|resuma|le|ler|leia|mostra|ve|veja|olha|olhe|confere|checa|da uma olhada n[oa]s?)(?: tudo(?: (?:do|no))?)?(?: (?:o|a|as|os|meu|minha|minhas|meus))*(?: (?:ultimas )?(?:mensagens|conversas?)(?: (?:novas|de hoje|de ontem))? (?:do|no|da))?(?: meu)? ${WA}${QUANDO}`) },
+  // [expressão, { grupo, nome (índice da captura), fraca (pode valer sem citar), periodo, pergunta (só com "?"), livre (nome sem veto), resto, veto }]
+  // o que o resumo anterior deixou de fora
+  { re: inteira(`(?:(?:me )?${VER} )?(?:(?:o )?resto|(?:as )?outras (?:conversas|mensagens)|mais) (?:do|no) (?:meu )?${WA}(?: (?:agora|ai|de novo|pra mim|para mim))*`), resto: true },
+  { re: inteira(`(?:continua(?: com)?(?: o)?(?: resumo do)?(?: meu)? ${WA}|(?:ainda )?tem mais(?: (?:coisa|algo|alguma|alguma coisa|mensagem|mensagens))? no (?:meu )?${WA}|o que mais (?:tem|chegou) no (?:meu )?${WA})(?: (?:ai|pra mim|para mim))*`), resto: true },
+  { re: inteira(`(?:algo|nada|alguma coisa)(?: (?:novo|de novo))?${NELE}${QUANDO}`), pergunta: true },
+  { re: inteira(`(?:(?:me )?(?:${VER}|fala|diz)(?: me)? )?(?:o que|que|quais mensagens) (?:e que )?(?:chegou|chegaram|tem|ha|teve|entrou|rolou|(?:eu )?perdi)(?: de novo| de mensagem)?${QUANDO}${NO_WA}${QUANDO}`) },
+  { re: inteira(`(?:me )?(?:${VER}|da uma olhada n[oa]s?)(?: tudo(?: (?:do|no))?)?(?: (?:o|a|as|os|meu|minha|minhas|meus))*(?: (?:ultimas )?(?:mensagens|conversas?)(?: (?:novas|de hoje|de ontem))? (?:do|no|da))?(?: meu)? ${WA}${QUANDO}`) },
   { re: inteira(`(?:(?:me )?(?:faz|faca|da|de) )?(?:um )?resumo (?:do|no) (?:meu )?${WA}${QUANDO}`) },
   { re: inteira(`alguem (?:me )?(?:chamou|mandou|escreveu|falou|respondeu)(?: (?:mensagem|msg|comigo|algo|alguma coisa))?${QUANDO}${NELE}${QUANDO}`) },
   { re: inteira(`(?:tem )?(?:alguma )?(?:novidades?|mensage(?:m|ns) novas?)${QUANDO}${NELE}${QUANDO}`), periodo: 'novas' },
-  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra)(?: (?:o|as mensagens do|a conversa do))?(?: ${WA} do)? grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true },
-  { re: inteira(`(?:o que|que) (?:e que )?(?:falaram|mandaram|disseram|escreveram|rolou|esta rolando|ta rolando|estao falando|tao falando|tem(?: de novo)?)${QUANDO} no grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true },
-  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra|ve)(?: (?:as|a))?(?: ultimas)? (?:mensagens|mensagem|conversa) (?:da|do|de|com a|com o|com) ${MEU}${NOME}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true },
-  { re: inteira(`(?:me )?(?:resume|resuma|le|leia|mostra|ve)(?: o)? ${WA} (?:da|do|de) ${MEU}(?!grupo )${NOME}${QUANDO}`), nome: 1, fraca: true },
+  { re: inteira(`(?:(?:me )?${VER}(?: (?:o|as mensagens do|a conversa do))?(?: ${WA} do)?|(?:(?:me )?${ABRE} )?(?:as mensagens|a conversa) do) grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true },
+  { re: inteira(`(?:(?:me )?${VER}(?: me)? )?(?:o que|que) (?:e que )?(?:falaram|mandaram|disseram|escreveram|rolou|esta rolando|ta rolando|estao falando|tao falando|tem(?: de novo)?)${QUANDO} no grupo(?: (?:da|do|de))? ${NOME}${NO_MEIO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, grupo: true, fraca: true },
+  { re: inteira(`(?:me )?${VER}${DA_CONVERSA}${NOME}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true },
+  // abrir uma conversa só é ler quando ele diz que é no WhatsApp
+  { re: inteira(`(?:me )?${ABRE}${DA_CONVERSA}${NOME}${QUANDO}(${NO_WA})${QUANDO}`), nome: 1, wa: 2, fraca: true },
+  { re: inteira(`(?:me )?${VER}(?: o)? ${WA} (?:da|do|de) ${MEU}(?!grupo )${NOME}${QUANDO}`), nome: 1, fraca: true, veto: NAO_E_O_DO_DONO },
   { re: inteira(`(?:tem|chegou|chegaram|recebi|tenho)(?: (?:alguma|algum|uma|um))?(?: (?:mensagem|mensagens|msg|msgs|coisa|algo|novidade))?(?: (?:nova|novas|novo))?${QUANDO}${NO_WA}${QUANDO}`), periodo: 'novas' },
+  { re: inteira(`(?:tem|chegou) (?:(?:alguma|uma) )?(?:mensagem|mensagens|msg) (?:no|do) grupo(?: (?:da|do|de))? ${NOME}${NO_WA}${QUANDO}`), nome: 1, grupo: true },
   { re: inteira(`(?:tem|chegou) (?:(?:alguma|uma) )?(?:mensagem|msg) (?:da|do|de) ${NOME}${NO_WA}${QUANDO}`), nome: 1 },
   { re: inteira(`quem (?:me )?(?:mandou|chamou|escreveu|enviou|falou)(?: (?:mensagem|msg|comigo|algo))?${QUANDO}${NO_WA}${QUANDO}`) },
   { re: inteira(`(?:(?:me )?(?:resume|resuma|mostra) |me (?:fala|conta) (?=.* ${WA}))?(?:o que|que) (?:e que )?(?:(?:a|o) )?${MEU}${NOME} (?:me )?${DIZER}${QUANDO}(${NO_WA})?${QUANDO}`), nome: 1, wa: 2, fraca: true },
@@ -434,6 +450,7 @@ function lerOutros(o, n) {
   if (!agendado && CONECTAR.test(s)) return { tipo: 'conectar', forte: true };
   if (!agendado && DESCONECTAR.test(s)) return { tipo: 'desconectar', forte: true };
   if (APAGAR.test(s)) return { tipo: 'apagar', forte: true };
+  if (SO_O_ZAP.test(n)) return { tipo: 'ler', forte: true, alvo: null, grupo: false, periodo: null };
   for (const r of LER) {
     const m = r.re.exec(s);
     if (!m || (r.pergunta && !/\?[ .!]*$/.test(n))) continue;
@@ -444,12 +461,17 @@ function lerOutros(o, n) {
       const quem = s.slice(a, b);
       semONome = n.slice(0, ini + a) + n.slice(ini + b);
       if (!r.livre && (NAO_E_PESSOA.test(quem) || NAO_E_ALVO.test(quem))) continue;
+      if (!r.livre && !r.grupo && quem.startsWith('grupo ')) continue; // grupo não é nome de pessoa
+      if (r.veto?.test(quem)) continue;
       if (r.fraca && (OUTRO_DESTINO.test(quem) || (!r.grupo && VARIOS_DE_UMA_VEZ.test(quem)))) continue;
       alvo = o.slice(ini + a, ini + b);
     }
     const forte = !r.fraca || cita || Boolean(r.wa && m[r.wa]) || citaNaFala;
-    const periodo = /(?<![a-z])ontem(?![a-z])/.test(semONome) ? 'ontem' : /(?<![a-z])hoje(?![a-z])/.test(semONome) ? 'hoje' : r.periodo ?? (/(?<![a-z])nov[ao]s?(?![a-z])/.test(semONome) ? 'novas' : null);
-    return { tipo: 'ler', forte, alvo, grupo: r.pessoa ? !m[r.pessoa] : Boolean(r.grupo), periodo };
+    // "o que chegou agora" sem alvo é o que ainda não vi; o "agora" que abre a fala ("agora resume...") já saiu de `s`
+    const agora = alvo === null && /(?<![a-z])agora(?![a-z])/.test(s);
+    semONome = semONome.replace(OUTRA_VEZ, ' ');
+    const periodo = r.resto ? null : /(?<![a-z])ontem(?![a-z])/.test(semONome) ? 'ontem' : /(?<![a-z])hoje(?![a-z])/.test(semONome) ? 'hoje' : agora ? 'novas' : r.periodo ?? (/(?<![a-z])nov[ao]s?(?![a-z])/.test(semONome) ? 'novas' : null);
+    return { tipo: 'ler', forte, alvo, grupo: r.pessoa ? !m[r.pessoa] : Boolean(r.grupo), periodo, ...(r.resto ? { resto: true } : {}) };
   }
   return null;
 }
@@ -461,7 +483,7 @@ function reconhecer(fala) {
 
 /**
  * @returns null | { tipo:'enviar', forte, para, grupo, texto, agendado?, varios?, naoTexto?, proprio? }
- *   | { tipo:'ler', forte, alvo, grupo, periodo } | { tipo:'apagar'|'estado'|'conectar'|'desconectar', forte:true }
+ *   | { tipo:'ler', forte, alvo, grupo, periodo, resto? } | { tipo:'apagar'|'estado'|'conectar'|'desconectar', forte:true }
  */
 export function reconhecerPedidoDeWhatsApp(texto) {
   if (typeof texto !== 'string') return null;

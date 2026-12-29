@@ -469,6 +469,8 @@ export function createRouter({
     // Resposta cortada pelo limite de tokens: repassa o aviso (só quando acontece; o finish_reason já segue em choices[0]).
     const cut = /^(length|max_tokens)$/i.test(String(json?.choices?.[0]?.finish_reason ?? ''));
     json.x_gateway = { provider: out.target.provider.id, model: out.target.model.id, attempts: out.attempts, latency_ms: out.latencyMs, ...(cut ? { finish_reason: 'length', truncated: true } : {}), ...(typeof opts.maxTokensFor === 'function' ? { max_tokens: out.maxTokens } : {}) };
+    // quem falhou antes de este responder, para o registro dizer por quê (nunca a mensagem do erro)
+    if (out.log.length) json.x_gateway.failures = out.log.map(({ provider, model, status, kind }) => ({ provider, model, status, kind }));
     return json;
   }
 
