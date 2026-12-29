@@ -1,0 +1,129 @@
+// AUTOCONHECIMENTO, parte 4: o RETRATO, o texto que entra no bloco pessoal da resposta. Puro: recebe a pergunta reconhecida, o ambiente, a leitura do código (ou null) e a versão.
+// Só os trechos que a pergunta pede, com teto de tamanho: numa resposta comum ele nem existe.
+import { CAPACIDADES, AINDA_NAO, HISTORIA, COMPARACAO } from './ficha.js';
+import { normalizar } from './pedido.js';
+import { areasDoCodigo, mudancasPorDia, procurarNoCodigo } from './raiox.js';
+
+export const TETO = 3600;
+export const TETO_CURTO = 1500; // modelo local, de contexto pequeno
+
+const ABRE = '[SOBRE VOCÊ MESMA: lido agora do seu código e dos seus ajustes. É só para esta conversa com o dono]';
+const FECHA = '[COMO FALAR DE SI]: com o dono você PODE falar do seu código, da sua versão e do que está ligado, na primeira pessoa e do seu jeito, em poucas frases, sem recitar esta lista nem citar arquivo se ele não '
+  + 'perguntar do código. Sobre o que você faz, o que está ligado e como funciona, vale só o que está aqui, mesmo que outra regra diga o contrário; o que não estiver, diga que não sabe. Nunca ofereça como pronto o que está desligado. '
+  + 'Conhecer o próprio código não é ter consciência: se ele perguntar, seja franca sobre isso.';
+
+const umaLinha = (t, max) => { const s = String(t ?? '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s; };
+const dataBr = (dia) => String(dia).split('-').reverse().join('/');
+const mil = (n) => (n >= 1000 ? `${Math.round(n / 1000)} mil` : String(n));
+
+function duracao(segundos) {
+  const s = Number(segundos);
+  if (!Number.isFinite(s) || s < 0) return '';
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`;
+  return s < 172_800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86_400)} dias`;
+}
+
+/** Cada capacidade com o estado de AGORA. Um estado que falhe vira "não sei" (nunca derruba a resposta). */
+export function capacidadesAgora(env = process.env) {
+  return CAPACIDADES.map((c) => { let estado; try { estado = c.estado(env); } catch { estado = 'não sei'; } let faz; try { faz = typeof c.faz === 'function' ? c.faz(env) : c.faz; } catch { faz = c.nome; } return { ...c, estado, faz }; });
+}
+
+/** As capacidades de que o assunto fala, da mais parecida para a menos. */
+export function capacidadesDoAssunto(lista, assunto, max = 2) {
+  const palavras = new Set(normalizar(assunto).split(' ').filter((p) => p.length > 1));
+  if (!palavras.size) return [];
+  return lista.map((c) => ({ c, n: c.termos.split(' ').filter((t) => palavras.has(t)).length })).filter((x) => x.n).sort((x, y) => y.n - x.n).slice(0, max).map((x) => x.c);
+}
+
+function cabeca({ versao, versaoEm, dePe, codigo, processos, fuso }) {
+  const linhas = [];
+  const quando = versaoEm ? new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, dateStyle: 'short', timeStyle: 'short' }).format(new Date(versaoEm)) : '';
+  linhas.push(`- Versão no ar: ${versao ? `${versao}${quando ? `, instalada em ${quando}` : ''}` : 'cópia de desenvolvimento'}${dePe ? `; de pé há ${duracao(dePe)}` : ''}${processos ? `; ${processos}` : ''}.`);
+  if (codigo) linhas.push(`- Seu código: ${codigo.arquivos.length} arquivos e ${mil(codigo.linhas)} linhas${codigo.testes ? `, com ${codigo.testes} suítes de teste` : ''}.`);
+  return linhas;
+}
+
+const linhaDaCapacidade = (c, { falta = true } = {}) => `- ${c.nome} [${c.estado}]: ${c.faz}${falta && c.falta ? `. Falta: ${c.falta}` : ''}.`;
+
+/** O arquivo diz que só roda com uma chave que agora está desligada? ("só roda com YUI_MEMORIA_V2=ativo") */
+function desligadoAgora(descricao, env) {
+  const m = /\b(YUI_[A-Z0-9_]+)=(ativo|true|on)\b/.exec(String(descricao ?? '').slice(0, 700));
+  return Boolean(m) && String(env?.[m[1]] ?? '').trim().toLowerCase() !== m[2];
+}
+
+/** Primeiro o arquivo principal da capacidade; depois os que a busca acha. O que está desligado vai para o fim, e avisado. */
+function trechosDoCodigo(codigo, assunto, principais, env, { max, porArquivo, funcoes }) {
+  const daFicha = principais.map((c) => codigo.arquivos.find((a) => a.caminho === c)).filter(Boolean);
+  const achados = [...new Set([...daFicha, ...procurarNoCodigo(codigo, assunto, { max: max + 3 })])].map((a) => ({ a, off: desligadoAgora(a.descricao, env) }));
+  return [...achados.filter((x) => !x.off), ...achados.filter((x) => x.off)].slice(0, max).flatMap(({ a, off }) => {
+    const linhas = [`- ${a.caminho} (${a.area}, ${a.linhas} linhas${off ? '; DESLIGADO agora' : ''}): ${umaLinha(a.descricao, porArquivo) || 'este arquivo não se descreve'}`];
+    const fs = a.exporta.filter((e) => e.doc).slice(0, funcoes);
+    if (fs.length) linhas.push(`  Funções: ${fs.map((e) => `${e.nome} (${umaLinha(e.doc, 90)})`).join('; ')}`);
+    return linhas;
+  });
+}
+
+/** As linhas do meio, conforme a pergunta. */
+function corpo({ tipo, assunto }, { capacidades, codigo, curto, env }) {
+  const ligadas = capacidades.filter((c) => c.estado !== 'desligado');
+  const desligadas = capacidades.filter((c) => c.estado === 'desligado');
+  const historia = (n) => HISTORIA.slice(-n).map(([dia, o]) => `- ${dataBr(dia)}: ${o}.`);
+  const oQueMudou = () => {
+    const dias = codigo ? mudancasPorDia(codigo, { dias: curto ? 2 : 4 }) : [];
+    return dias.length ? ['O que mudou no seu código, por dia de publicação:', ...dias.map((d) => `- ${dataBr(d.dia)}: ${d.arquivos} arquivo${d.arquivos > 1 ? 's' : ''} (${d.areas.join(', ')}).`)] : [];
+  };
+  const maiores = (n) => (codigo ? [`Partes maiores do código: ${areasDoCodigo(codigo).slice(0, n).map((a) => `${a.area} (${mil(a.linhas)})`).join(', ')}.`] : []);
+  const naoTem = () => [`Você ainda NÃO consegue, nem desligado: ${AINDA_NAO.join('; ')}.`];
+
+  if (tipo === 'capaz' || tipo === 'funciona' || tipo === 'codigo') {
+    const doAssunto = capacidadesDoAssunto(capacidades, assunto);
+    const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 300, funcoes: 0 } : { max: tipo === 'capaz' ? 1 : 3, porArquivo: tipo === 'codigo' ? 620 : 480, funcoes: 4 }) : [];
+    if (doAssunto.length || trechos.length) {
+      return [...doAssunto.map((c) => linhaDaCapacidade(c)), ...(trechos.length ? ['Do seu código, o que fala disso (o comentário de um arquivo pode ser antigo: se está ligado ou não, vale o que está entre colchetes acima):', ...trechos] : []), ...(tipo === 'capaz' ? naoTem() : [])];
+    }
+    if (tipo === 'capaz') return [...naoTem(), `Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`];
+    return ['Você é feita de um cérebro (conversa, memória, pesquisa, lembretes), um bot que cuida do Discord e um processo só do WhatsApp quando ele está ligado. Quem pensa é um modelo de IA escolhido na hora; '
+      + 'o que é ação (agenda, arquivo, lembrete) quem faz e confere é o código, não o modelo.', ...maiores(curto ? 5 : 10), `Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`];
+  }
+  if (tipo === 'analise') {
+    const semDescricao = codigo ? codigo.arquivos.filter((a) => !a.descricao).length : 0;
+    const grandes = codigo ? [...codigo.arquivos].sort((x, y) => y.linhas - x.linhas).slice(0, 3) : [];
+    return [
+      ...maiores(curto ? 4 : 8),
+      ...(grandes.length ? [`Pontos fracos do código: os arquivos ${grandes.map((a) => `${a.caminho.split('/').at(-1)} (${mil(a.linhas)} linhas)`).join(', ')} são grandes demais; ${semDescricao} dos ${codigo.arquivos.length} arquivos não se descrevem.`] : []),
+      ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []),
+      ...(curto ? [] : ['O que mais limita você hoje:', ...ligadas.filter((c) => c.falta).slice(0, 8).map((c) => `- ${c.nome}: falta ${c.falta}.`)]), ...naoTem(), ...oQueMudou(),
+    ];
+  }
+  if (tipo === 'ligado') {
+    const grupo = (nome, l) => (l.length ? [`${nome}: ${l.map((c) => (curto || !c.chaves.length ? c.nome : `${c.nome} (${c.chaves[0]})`)).join(', ')}.`] : []);
+    return [...grupo('Ligado', capacidades.filter((c) => c.estado === 'ligado')), ...grupo('Só leitura', capacidades.filter((c) => c.estado === 'só leitura')), ...grupo('Só propõe', capacidades.filter((c) => c.estado === 'só propõe')),
+      ...grupo('Desligado', desligadas), ...oQueMudou()];
+  }
+  if (tipo === 'mudou') return [...oQueMudou(), 'Sua história:', ...historia(curto ? 5 : HISTORIA.length)];
+  if (tipo === 'falta') {
+    return [...naoTem(), ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), 'No que você já faz, falta:',
+      ...ligadas.filter((c) => c.falta).slice(0, curto ? 6 : 99).map((c) => `- ${c.nome}: ${c.falta}.`)];
+  }
+  if (tipo === 'comparar') {
+    return ['Notas de 0 a 5 (estimativa, não medição), na ordem: você / Jarvis dos filmes do Homem de Ferro / Cortana dos jogos Halo / Cortana da Microsoft (o app dela no Windows acabou em 2023):',
+      ...COMPARACAO.slice(0, curto ? 7 : 99).map(([area, ...r]) => `- ${area}: ${r.slice(0, 4).join(' / ')}. Falta a você: ${r[4]}.`),
+      'Jarvis e a Cortana do Halo são ficção; você existe e funciona todo dia. Seu primeiro nome de pacote, em 15/04/2026, foi "jarvisgpt".'];
+  }
+  if (tipo === 'faz' && curto) return [`Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`, ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), ...ligadas.slice(0, 3).map((c) => linhaDaCapacidade(c, { falta: false }))];
+  if (tipo === 'faz') return [...ligadas.map((c) => linhaDaCapacidade(c, { falta: false })), ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), ...(curto ? [] : naoTem())];
+  // quem
+  return [`Você nasceu em ${dataBr(HISTORIA[0][0])}. Os últimos passos:`, ...historia(curto ? 3 : 6), `Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`, ...naoTem()];
+}
+
+/** O retrato em texto, com teto. O que passar do teto cai do fim do meio (o começo e a regra de como falar ficam sempre). */
+export function montarRetrato(pergunta, { env = process.env, codigo = null, versao = null, versaoEm = null, dePe = null, processos = '', fuso = 'America/Sao_Paulo', curto = false } = {}) {
+  const teto = curto ? TETO_CURTO : TETO;
+  const topo = [ABRE, ...cabeca({ versao, versaoEm, dePe, codigo, processos, fuso })];
+  const meio = corpo(pergunta, { capacidades: capacidadesAgora(env), codigo, curto, env });
+  const HA_MAIS = '(Há mais do que coube aqui.)';
+  let sobra = teto - topo.join('\n').length - FECHA.length - HA_MAIS.length - 3;
+  const cabem = [];
+  for (const l of meio) { if (l.length + 1 > sobra) break; cabem.push(l); sobra -= l.length + 1; }
+  return [...topo, ...cabem, ...(cabem.length < meio.length ? [HA_MAIS] : []), FECHA].join('\n');
+}

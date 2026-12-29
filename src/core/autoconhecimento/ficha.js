@@ -1,0 +1,105 @@
+// AUTOCONHECIMENTO, parte 3: a FICHA dela. O que está escrito à mão é só o que o código não conta sozinho: o nome de cada capacidade em palavras de gente, o que ainda falta e
+// os marcos da história. O ESTADO nunca é escrito à mão: cada capacidade diz qual chave olhar, e ela é lida na hora da pergunta (o que o dono mudou no painel vale igual).
+// tests/test-autoconhecimento.js confere que toda chave e todo arquivo citados aqui existem no código e que cada estado bate com a função que a própria capacidade usa.
+//
+// O repositório é público: nada de nome, endereço, aparelho ou projeto de ninguém aqui.
+
+const valor = (env, chave) => String(env?.[chave] ?? '').trim().toLowerCase();
+/** Liga só com um destes valores (padrão desligado). */
+const quando = (chave, ...valores) => (env) => (valores.includes(valor(env, chave)) ? 'ligado' : 'desligado');
+/** Ligado por padrão: só um "não" claro desliga. */
+const menosSe = (chave) => (env) => (['off', 'false', '0', 'no', 'nao', 'não', 'desligado', 'desligada'].includes(valor(env, chave)) ? 'desligado' : 'ligado');
+const sempre = () => 'ligado';
+const SIM = ['true', '1', 'on', 'sim', 'yes'];
+
+// `faz` é um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
+export const CAPACIDADES = Object.freeze([
+  { id: 'conversa', nome: 'conversa', termos: 'conversa chat discord persona jeito personalidade', chaves: [], estado: sempre, codigo: 'src/cerebro/conversa.js',
+    faz: 'converso no Discord, no Yui Desktop e no celular com a mesma personalidade e lembro das últimas horas de cada conversa', falta: 'entender sempre um pedido dito de um jeito muito diferente do comum' },
+  { id: 'memoria', nome: 'memória', termos: 'memoria lembranca lembra guarda aprende esquece', chaves: ['YUI_MEMORY_ENABLED'], estado: quando('YUI_MEMORY_ENABLED', 'true'), codigo: 'src/core/memory/store.js',
+    faz: 'guardo o que o dono pede, com a memória dele separada da dos outros, e corrijo ou apago quando ele manda', falta: 'achar uma lembrança pelo sentido; hoje procuro pelas palavras' },
+  { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED'], estado: (env) => (['', 's', ...SIM].includes(valor(env, 'YUI_TTS_ENABLED')) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
+    faz: 'ouço e respondo falando na call do Discord, e gravo e leio respostas no Desktop e no celular', falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
+  { id: 'lembretes', nome: 'lembretes e listas', termos: 'lembrete lembretes lista listas avisa alarme', chaves: ['YUI_REMINDERS_ENABLED'], estado: (env) => (valor(env, 'YUI_REMINDERS_ENABLED') === 'false' ? 'desligado' : 'ligado'), codigo: 'src/reminders/assistant.js',
+    faz: 'marco lembretes em português, com repetição e adiamento, e cuido de listas', falta: 'lembrar por lugar (quando o dono chegar em algum canto)' },
+  { id: 'google', nome: 'Google Agenda e Tarefas', termos: 'google agenda calendario evento tarefa tarefas compromisso', chaves: ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR'],
+    estado: (env) => (!SIM.includes(valor(env, 'YUI_GOOGLE')) ? 'desligado' : valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' ? 'ligado' : 'só leitura'), codigo: 'src/integrations/google/escrita.js',
+    faz: (env) => (valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco e cancelo compromissos e tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'), falta: 'sugerir horários e organizar a semana sozinha' },
+  { id: 'whatsapp', nome: 'WhatsApp', termos: 'whatsapp zap wpp mensagem mensagens', chaves: ['YUI_WHATSAPP'],
+    estado: (env) => ({ leitura: 'só leitura', ativo: 'ligado' }[valor(env, 'YUI_WHATSAPP')] ?? 'desligado'), codigo: 'src/core/whatsapp/leitor.js',
+    faz: (env) => `leio e resumo as mensagens do dono quando ele pede, sem marcar como lida e sem guardar na memória${valor(env, 'YUI_WHATSAPP') === 'ativo' ? '; envio texto depois do "sim" dele' : '; enviar está pronto, mas desligado'}`, falta: 'ouvir áudios de lá e falar com mais de uma pessoa por vez' },
+  { id: 'desktop', nome: 'Yui Desktop', termos: 'desktop computador pc arquivo arquivos programa pasta comando', chaves: ['YUI_DESKTOP'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/desktop/rotas.js',
+    faz: 'no computador do dono leio e edito arquivos, rodo comandos e navego na web, com uma guarda que nega o perigoso', falta: 'ver a tela e usar o mouse e o teclado em qualquer programa' },
+  { id: 'programadora', nome: 'Programadora (Yui Code)', termos: 'programadora programar codigo projeto bug', chaves: ['YUI_DESKTOP'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/desktop/agente.js',
+    faz: 'tenho um lado só para programar, que aguenta projeto grande', falta: 'terminar uma tarefa longa sozinha, do começo ao fim' },
+  { id: 'laboratorio', nome: 'laboratório', termos: 'laboratorio lab teste copia proposta', chaves: ['YUI_LAB'], estado: quando('YUI_LAB', 'ativo'), codigo: 'src/core/laboratorio/servico.js',
+    faz: 'estudo e altero cópias dos projetos numa conta sem internet e entrego a mudança pronta para o dono aprovar', falta: 'publicar sem ele, e isso é de propósito' },
+  { id: 'automelhoria', nome: 'automelhoria', termos: 'automelhoria melhora melhorar aprender erros erro', chaves: ['YUI_AUTOMELHORIA'],
+    estado: (env) => (['propor', 'ativo'].includes(valor(env, 'YUI_AUTOMELHORIA')) ? 'só propõe' : 'desligado'), codigo: 'src/core/automelhoria/servico.js',
+    faz: 'leio os meus registros de erro e proponho o que consertar', falta: 'me consertar sozinha; eu só proponho' },
+  { id: 'local', nome: 'modelo local', termos: 'local orion privado privacidade offline internet modelo', chaves: ['YUI_DESKTOP_LOCAL'], estado: quando('YUI_DESKTOP_LOCAL', 'ativo'), codigo: 'src/core/desktop/yuiLocal.js',
+    faz: 'posso responder por um modelo que roda em casa, sem mandar a conversa para a nuvem', falta: 'fazer tudo sem internet; a voz e as conversas comuns ainda usam a nuvem' },
+  { id: 'celular', nome: 'app do celular', termos: 'celular android app waze rota musica carro', chaves: ['YUI_CELULAR_FERRAMENTAS', 'YUI_CELULAR_APPS'], estado: sempre, codigo: 'src/core/celular/ferramentas.js',
+    faz: (env) => `no Android converso${valor(env, 'YUI_CELULAR_FERRAMENTAS') === 'ativo' ? ', crio lembrete e vejo a agenda' : ''}${valor(env, 'YUI_CELULAR_APPS') === 'ativo' ? ', e abro música e rota' : ''}`, falta: 'avisar por notificação e funcionar sem as mãos no carro' },
+  { id: 'visao', nome: 'visão', termos: 'visao imagem imagens foto ver enxerga olhar print', chaves: ['YUI_VISION'], estado: menosSe('YUI_VISION'), codigo: 'src/services/vision.js',
+    faz: 'vejo as imagens que me mandam', falta: 'ver a tela ou a câmera por conta própria, ler PDF anexado e editar uma imagem pronta' },
+  { id: 'artes', nome: 'artes', termos: 'arte artes desenho imagem gerar logo', chaves: ['YUI_ARTES'], estado: sempre, codigo: 'src/handlers/artes.js',
+    faz: (env) => (valor(env, 'YUI_ARTES') === 'true' ? 'crio imagens, com o formato certo para cada uso, e refaço com ajustes' : 'crio imagens'), falta: 'mais imagens boas por dia; a cota gratuita é curta' },
+  { id: 'pesquisa', nome: 'pesquisa na web', termos: 'pesquisa web internet busca buscar procurar noticia fonte', chaves: [], estado: sempre, codigo: 'src/core/ai/researchAgent.js',
+    faz: 'pesquiso na web, leio as páginas e cito a fonte', falta: 'pesquisa longa, de muitos passos' },
+  { id: 'iniciativa', nome: 'iniciativa', termos: 'iniciativa assunto sozinha proativa avisar aviso', chaves: ['YUI_DM_ASSUNTO', 'YUI_DM_ASSUNTO_PESSOAL'], estado: quando('YUI_DM_ASSUNTO', 'ativo'), codigo: 'src/cerebro/dmAssunto.js',
+    faz: 'puxo assunto e aviso na DM, com limite por dia e silêncio à noite', falta: 'perceber o que o dono está fazendo e agir, em vez de só avisar' },
+  { id: 'objetivos', nome: 'objetivos e planos', termos: 'objetivo objetivos plano planos acompanha preco', chaves: ['YUI_TAREFAS', 'YUI_PLANOS', 'YUI_TAREFAS_ENTREGA'], estado: (env) => (valor(env, 'YUI_TAREFAS') === 'ativo' || valor(env, 'YUI_PLANOS') === 'true' ? 'ligado' : 'desligado'), codigo: 'src/core/tarefas/comandos.js',
+    faz: (env) => [valor(env, 'YUI_TAREFAS') === 'ativo' ? `acompanho um assunto em segundo plano${valor(env, 'YUI_TAREFAS_ENTREGA') === 'ativo' ? ' e conto a novidade' : ''}` : '', valor(env, 'YUI_PLANOS') === 'true' ? 'monto planos de vários passos' : ''].filter(Boolean).join('; ') || 'acompanho um assunto em segundo plano', falta: 'planos que façam coisas; os de hoje quase só leem' },
+  { id: 'modos', nome: 'modos de trabalho', termos: 'modo modos trabalho programas volume abrir', chaves: ['YUI_MODOS_TRABALHO'], estado: quando('YUI_MODOS_TRABALHO', 'ativo'), codigo: 'src/core/modos/servico.js',
+    faz: 'abro de uma vez os programas e sites de cada tipo de trabalho', falta: 'cuidar de luz, tomada e outros aparelhos da casa' },
+  { id: 'musica', nome: 'música e letras', termos: 'musica radio letra letras tocar deezer spotify', chaves: ['YUI_LETRAS'], estado: sempre, codigo: 'src/core/letras/servico.js',
+    faz: (env) => `toco rádio na call e baixo música${menosSe('YUI_LETRAS')(env) === 'ligado' ? ', e busco a letra' : ''}`, falta: 'controlar o tocador de música do computador' },
+  { id: 'live', nome: 'live do YouTube', termos: 'live youtube transmissao', chaves: ['YUI_YOUTUBE_LIVE'], estado: quando('YUI_YOUTUBE_LIVE', 'true'), codigo: 'src/adaptadores/youtube/adaptador.js',
+    faz: 'converso no chat da live', falta: 'entrar sozinha nas lives de amigos' },
+  { id: 'comunidade', nome: 'servidores do Discord', termos: 'servidor moderacao ban gta semanal twitch', chaves: [], estado: sempre, codigo: 'src/engines/gtao/index.js',
+    faz: 'ajudo na moderação, aviso de vídeos e lives e publico o semanal do GTA Online', falta: '' },
+  { id: 'confirmacao', nome: 'trabalho sem código de aprovação', termos: 'seguranca codigo aprovacao confirmacao sim trava guarda', chaves: ['YUI_SEM_CODIGO'], estado: quando('YUI_SEM_CODIGO', 'ativo', 'total'), codigo: 'src/core/orquestracao/semCodigo.js',
+    faz: (env) => (valor(env, 'YUI_SEM_CODIGO') === 'total' ? 'trabalho direto quando o dono pede, sem pedir código em nada; apagar uma pasta protegida é negado' : 'trabalho direto quando o dono pede; só formatar disco, pagamento e apagar pasta ampla ainda pedem o código'), falta: 'reconhecer pela voz quem está falando' },
+]);
+
+/** O que não existe em mim, nem desligado. */
+export const AINDA_NAO = Object.freeze([
+  'controlar luz, tomada, TV ou outro aparelho da casa', 'ouvir o meu nome fora do Discord e conversar sem as mãos', 'ver a tela ou uma câmera sozinha', 'ligar, mandar SMS ou ler e-mail',
+  'publicar uma mudança no meu próprio código', 'continuar de pé se o computador onde eu moro desligar',
+]);
+
+/** Os marcos, do primeiro ao último: [dia, o que aconteceu]. As datas são as dos commits. */
+export const HISTORIA = Object.freeze([
+  ['2026-04-15', 'nasci com o nome Hikari IA, num pacote chamado "jarvisgpt": conversa, imagens e moderação no Discord'],
+  ['2026-07-28', 'passei a ouvir na call e a tocar música'],
+  ['2026-08-25', 'virei Yui e aprendi GTA Online'],
+  ['2026-09-01', 'ganhei voz e comecei a responder falando'],
+  ['2026-11-11', 'ganhei memória de verdade, a DM do dono e os lembretes'],
+  ['2026-11-18', 'meu cérebro virou um processo separado do Discord'],
+  ['2026-11-19', 'aprendi a ler a agenda do Google e a ver o clima'],
+  ['2026-11-26', 'entrei no chat das lives do YouTube'],
+  ['2026-11-30', 'cheguei ao computador (Yui Desktop) e ao celular'],
+  ['2026-12-01', 'ganhei um laboratório para estudar código e um lado Programadora'],
+  ['2026-12-15', 'comecei a puxar assunto sozinha e a abrir os modos de trabalho'],
+  ['2026-12-17', 'passei a responder também por um modelo que roda em casa'],
+  ['2026-12-19', 'minha voz ficou mais natural e comecei a avisar sobre a agenda do dono'],
+  ['2026-12-28', 'melhorei nas artes, o Desktop ficou enxuto e o código de aprovação saiu de quase tudo'],
+  ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono e a ler o meu próprio código'],
+]);
+
+/** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
+export const COMPARACAO = Object.freeze([
+  ['conversa e jeito próprio', 4, 5, 5, 2, 'ironia no tempo certo e entender qualquer pedido solto'],
+  ['memória do dono', 4, 5, 5, 3, 'lembrar pelo sentido e aprender a rotina sozinha'],
+  ['agenda, tarefas e lembretes', 4, 4, 1, 4, 'organizar a semana sem ele pedir'],
+  ['voz em qualquer lugar', 2, 5, 5, 4, 'atender pelo nome fora do Discord e responder na hora'],
+  ['iniciativa', 3, 5, 5, 3, 'agir, e não só avisar'],
+  ['uso do computador', 4, 5, 5, 2, 'ver a tela e usar qualquer programa'],
+  ['programar e criar projetos', 3, 5, 3, 0, 'levar um projeto inteiro até o fim'],
+  ['mensagens e contatos', 2, 4, 3, 3, 'ligar, ler e-mail e ouvir os áudios do WhatsApp'],
+  ['visão', 2, 5, 5, 0, 'olhar a tela e a câmera'],
+  ['casa e aparelhos', 0, 5, 5, 3, 'tudo: não controlo nenhum aparelho'],
+  ['conhecer a si mesma', 3, 4, 5, 0, 'testar e publicar a própria melhoria'],
+  ['estar sempre de pé', 2, 5, 3, 4, 'uma segunda máquina'],
+]);

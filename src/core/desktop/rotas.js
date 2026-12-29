@@ -28,6 +28,8 @@ import { falaComConhecimento } from '../ai/manager.js';
 import { tirarCodigos } from '../../utils/knowledgeBase.js';
 import * as memoriaPadrao from '../memory/store.js';
 import { buildMemoryBlock, captureFromUserText, pedeParaGuardar, isMemoryEnabled } from '../discordAdapter.js';
+import { blocoSobreEla } from '../autoconhecimento/index.js';
+import { versaoInstalada } from '../versao.js';
 import { rotearAprendizado, observarAprendizado } from '../memory/aprendizado.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
 import { audit } from '../audit.js';
@@ -230,6 +232,8 @@ function carregarDeps(deps = {}) {
     memoria: deps.memoria ?? memoriaPadrao,
     memoriaLigada: deps.memoriaLigada ?? isMemoryEnabled,
     montarMemoria: deps.montarMemoria ?? buildMemoryBlock,
+    // o que ela sabe de si (YUI_AUTOCONHECIMENTO, padrão off): só quando o dono pergunta sobre ela
+    sobreEla: deps.sobreEla ?? ((pedido) => blocoSobreEla(pedido, { env })),
     capturar: deps.capturar ?? captureFromUserText,
     selecionarPerfil: deps.selecionarPerfil ?? null,
     observador: deps.observador ?? (deps.env ? observadorDoEnv(deps.env) : observadorPadrao()), // YUI_INTERPRETADOR off (padrão): `iniciar` devolve null, nada roda
@@ -1176,7 +1180,8 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   const letraDoMomento = await letraParaOChat({ ouvindo, fala: falaDoUsuario, env: d.env }, { cliente: d.letras });
   const ponte = ponteDoTurno(ctx, d, { programa, retomada: Boolean(retomada) });
   const blocoDaPonte = ponte ? ponte.blocoPara('desktop', d.agora().getTime()) : '';
-  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim()].filter(Boolean).join('\n\n')}`;
+  const sobreEla = programa || retomada ? '' : await d.sobreEla({ ctx, texto: falaDoUsuario, porta: 'desktop' });
+  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla].filter(Boolean).join('\n\n')}`;
   const extraDeAuditoria = { ...(programa ? { origem: 'programa', programa: programa.nome } : {}), ...extraDaVisao };
   let turno;
   let resposta;
@@ -1284,7 +1289,9 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const letraDoMomento = subagente ? { bloco: '' } : await letraParaOChat({ ouvindo, fala: falaDoUsuario, env: d.env }, { cliente: d.letras });
   const ponte = ponteDoTurno(ctx, d, { subagente, retomada });
   const blocoDaPonte = ponte ? ponte.blocoPara('desktop', d.agora().getTime()) : '';
-  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim()].filter(Boolean).join('\n\n');
+  // o que ela sabe de si, quando a fala do dono é sobre ela (nunca na Programadora nem na retomada); no modelo local vai a versão curta
+  const sobreEla = subagente || retomada ? '' : await d.sobreEla({ ctx, texto: falaDoUsuario, porta: celular ? 'celular' : 'desktop', curto: Boolean(local) });
+  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla].filter(Boolean).join('\n\n');
   const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, retomada, conversa });
   const limiteDaJanela = janelaDoAgente(d.env);
   // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.
@@ -1694,13 +1701,7 @@ function estadoAoVivo(ctx, req, res, d) {
 
 // ───────────────────────── resumo ─────────────────────────
 
-/** A cópia de produção não é um repositório: quem publica grava o commit inteiro em .versao-instalada. @returns {string | null} 7 letras, ou null (não é a cópia de produção) */
-export function versaoInstalada(raiz = process.cwd()) {
-  try {
-    const instalada = fs.readFileSync(path.join(raiz, '.versao-instalada'), 'utf8').trim();
-    return /^[0-9a-f]{7,40}$/i.test(instalada) ? instalada.slice(0, 7) : null;
-  } catch { return null; }
-}
+export { versaoInstalada }; // mora em ../versao.js (o autoconhecimento também lê)
 
 function versaoCurta(d) {
   if (typeof d.versao === 'function') { try { return d.versao(); } catch { return null; } }
