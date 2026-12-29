@@ -1,7 +1,7 @@
 /**
- * A conexão de verdade, SÓ LEITURA. É o único arquivo que carrega a biblioteca do WhatsApp, e só com sessão salva ou pedido do
- * dono. Nada daqui marca como lida, envia, muda presença ou consulta alguém. Erro e estado levam apenas códigos fixos: a mensagem
- * da biblioteca pode citar número ou conversa.
+ * A conexão de verdade. É o único arquivo que carrega a biblioteca do WhatsApp, e só com sessão salva ou pedido do dono. Nada daqui
+ * marca como lida, muda presença ou consulta alguém. Só envia com `podeEnviar`, um texto por vez, e nunca repete. Erro e estado
+ * levam apenas códigos fixos: a mensagem da biblioteca pode citar número ou conversa.
  */
 import path from 'node:path';
 import * as sessaoReal from './sessao.js';
@@ -14,6 +14,12 @@ const PAREAMENTO_MS = 210_000;
 const ESTAVEL_MS = 10 * 60_000;
 const LOGOUT_MS = 8_000;
 const PARADA_MS = 4_000; // o programa dá 5 s à parada inteira
+const ENVIO_MS = 15_000; // o cérebro desiste em 20 s
+const ENTREGA_MS = 6_000;
+const ENVIADAS = 50;
+const ACEITE = 'CB:ack,class:message'; // o "servidor aceitou" de uma mensagem comum não vira evento em `ev`
+// o grupo antigo tem hífen no endereço
+const DESTINO_RE = /^(\d+@(s\.whatsapp\.net|lid)|\d+(-\d+)?@g\.us)$/;
 const PERDIDA = new Set(['SESSAO_ILEGIVEL', 'CHAVE_ILEGIVEL', 'CHAVE_AUSENTE']);
 const ATIVAS = new Set(['abrindo', 'qr', 'conectando', 'conectado']);
 const EVENTOS = [
@@ -58,7 +64,7 @@ async function comPrazo(promessa, ms) {
 /** @returns {import('./ligacao.js').Ligacao} */
 export function criarConexao({
   pasta, registro, chaveiro, carregar = () => import('../../../../zap-lib/index.js'), agora = Date.now, tempos = {}, sorteio = Math.random,
-  sessoes = sessaoReal, traducao = traducaoReal,
+  sessoes = sessaoReal, traducao = traducaoReal, podeEnviar = false,
 }) {
   const situacao = criarSituacao({ arquivo: path.join(pasta, NOME_DA_LIGACAO), agora });
   const calcularEspera = tempos.espera ?? esperaDaVez;
@@ -82,6 +88,9 @@ export function criarConexao({
   let aoAviso = null;
   const fila = [];
   let marcada = null;
+  const enviadas = new Map(); // id -> conteúdo: o aparelho da outra pessoa pode pedir de novo
+  let filaDeEnvio = Promise.resolve();
+  let interromper = null; // encerra o envio que está esperando confirmação
 
   const anotar = (codigo, err) => registro.anotar(codigo, { erro: err });
 
@@ -133,6 +142,7 @@ export function criarConexao({
   }
 
   function largar() {
+    interromper?.();
     geracao += 1;
     clearTimeout(estavel);
     matriz = null;
@@ -263,7 +273,7 @@ export function criarConexao({
         shouldIgnoreJid: traducao.ignorarJid,
         browser: lib.Browsers.windows('Yui'),
         countryCode: 'BR',
-        getMessage: async () => undefined,
+        getMessage: async (key) => enviadas.get(key?.id),
       });
       sock = novo;
       antesDaBiblioteca(novo, sessao.creds, lembrar);
@@ -378,6 +388,97 @@ export function criarConexao({
     return { fase };
   }
 
+  const falhou = (motivo) => ({ estado: 'falhou', motivo });
+
+  /**
+   * Depois de a biblioteca ser chamada, a mensagem pode ter saído: sem resposta clara é "incerto". A chamada resolve quando o texto é
+   * escrito no socket, sem esperar o servidor: quem confirma são os avisos abaixo, que podem chegar antes de ela resolver.
+   */
+  function enviarUm(destino, texto, fim, total) {
+    if (fase !== 'conectado' || !sock) return falhou('sem-conexao');
+    const resta = fim - performance.now();
+    if (resta < total / 3) return falhou('ocupado'); // esperou demais na fila: sem tempo de confirmar, nem sai
+    const atual = sock;
+    return new Promise((resolver) => {
+      let id = null;
+      let aceito = false;
+      let acabou = false;
+      let prazo = null;
+      let entrega = null;
+
+      const fechar = (r) => {
+        if (acabou) return;
+        acabou = true;
+        clearTimeout(prazo);
+        clearTimeout(entrega);
+        interromper = null;
+        try {
+          atual.ws.off(ACEITE, noAceite);
+          atual.ev.off('messages.update', noUpdate);
+          atual.ev.off('messages.upsert', noUpsert);
+        } catch (err) { anotar('envio-falhou', err); }
+        if (r.estado === 'falhou') {
+          enviadas.delete(id);
+          // a biblioteca devolve o eco ao escrever, antes da recusa: sem isto ela ficaria na guarda como enviada
+          if (id) emitir([{ tipo: 'apagada', conversa: destino, id, por: 'eu' }]);
+        }
+        resolver(r);
+      };
+      const semMais = () => fechar({ estado: aceito ? 'enviado' : 'incerto' });
+      const aceitou = () => {
+        if (acabou || aceito) return;
+        aceito = true;
+        if (destino.endsWith('@g.us')) fechar({ estado: 'enviado' });
+        else entrega = setTimeout(semMais, tempos.entregaMs ?? ENTREGA_MS);
+      };
+      // depois do aceite, a recusa é a de um reenvio pedido por outro aparelho da pessoa: a primeira já foi
+      const recusou = () => { if (!aceito) fechar(falhou('recusado')); };
+      const noStatus = (status) => {
+        if (status === 0) recusou();
+        else if (status >= 3) fechar({ estado: 'entregue' });
+        else if (status === 2) aceitou();
+      };
+      // só o id: o `from` pode vir com o outro endereço da pessoa
+      function noAceite(no) {
+        if (no?.attrs?.id !== id) return;
+        if (no.attrs.error) recusou();
+        else aceitou();
+      }
+      // `fromMe: false` é o recibo de outro aparelho do próprio dono: não quer dizer que chegou à outra pessoa
+      function noUpdate(lista) {
+        for (const u of lista ?? []) if (u?.key?.id === id && u.key.fromMe !== false) noStatus(u.update?.status);
+      }
+      // com o eco ainda segurado, a biblioteca junta o recibo nele e não emite a atualização
+      function noUpsert(dado) {
+        for (const m of dado?.messages ?? []) if (m?.key?.id === id && m.status >= 3) noStatus(m.status);
+      }
+
+      let opcoes;
+      try {
+        id = lib.generateMessageIDV2(sessao.creds.me.id);
+        const segundos = tradutor.duracao(destino);
+        opcoes = { messageId: id, ...(segundos ? { ephemeralExpiration: segundos } : {}) };
+        atual.ws.on(ACEITE, noAceite);
+        atual.ev.on('messages.update', noUpdate);
+        atual.ev.on('messages.upsert', noUpsert);
+      } catch (err) { // nada foi chamado ainda: com certeza não saiu
+        anotar('envio-falhou', err);
+        fechar(falhou('erro'));
+        return;
+      }
+      enviadas.delete(id);
+      enviadas.set(id, { extendedTextMessage: { text: texto } });
+      if (enviadas.size > ENVIADAS) enviadas.delete(enviadas.keys().next().value);
+      prazo = setTimeout(semMais, resta);
+      interromper = semMais;
+      // `linkPreview: null`: sem ele a biblioteca abre o link que estiver no texto
+      new Promise((r) => { r(sock.sendMessage(destino, { text: texto, linkPreview: null }, opcoes)); }).then(
+        (m) => { if (m?.message && enviadas.has(id)) enviadas.set(id, m.message); },
+        (err) => { anotar('envio-falhou', err); semMais(); },
+      );
+    });
+  }
+
   return Object.freeze({
     async iniciar(ouvintes) {
       ({ aoEvento, aoAviso } = ouvintes);
@@ -391,6 +492,8 @@ export function criarConexao({
 
     async parar() {
       cancelar();
+      interromper?.();
+      enviadas.clear();
       clearTimeout(estavel);
       matriz = null;
       const velho = sock;
@@ -412,7 +515,16 @@ export function criarConexao({
       return { conectado: true, ...(final ? { final } : {}) };
     },
 
-    enviar: async () => ({ estado: 'falhou', motivo: 'so-leitura' }),
+    async enviar({ destino, texto } = {}) {
+      if (!podeEnviar) return falhou('so-leitura');
+      if (fase !== 'conectado') return falhou('sem-conexao');
+      if (typeof destino !== 'string' || !DESTINO_RE.test(destino)) return falhou('recusado');
+      const total = tempos.envioMs ?? ENVIO_MS;
+      const fim = performance.now() + total; // a espera na fila conta no prazo
+      const r = filaDeEnvio.then(() => enviarUm(destino, texto, fim, total));
+      filaDeEnvio = r.catch((err) => anotar('envio-falhou', err));
+      return r;
+    },
 
     parear() {
       pedido ??= pedirPareamento().finally(() => { pedido = null; });
@@ -432,6 +544,7 @@ export function criarConexao({
       sock = null;
       largar(); // antes do logout: o fechamento que ele provoca não é queda nem gera aviso
       fila.length = 0;
+      enviadas.clear();
       let noCelular = false;
       if (velho) {
         if (conectado) {
@@ -451,6 +564,7 @@ export function criarConexao({
     /** No "apagar tudo": o que está na fila e os segredos das mensagens saem; o pareamento fica. */
     async esquecer() {
       fila.length = 0;
+      enviadas.clear();
       try {
         if (sessao) return sessao.esquecerMensagens();
         if (!sessoes.existeSessao(pasta)) return undefined;

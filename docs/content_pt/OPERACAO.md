@@ -564,7 +564,7 @@ Se algo der errado, desligue com `YUI_TTS_ENABLED=false` e reinicie: tudo volta 
 
 ## 💬 12. WhatsApp
 
-Desligado por padrão (`YUI_WHATSAPP`, [variáveis](ENVIRONMENT.md)). A Yui entra como um aparelho vinculado ao seu WhatsApp. Ela lê e resume quando você pede; não envia, não marca como lido e não responde ninguém. Ligar é por sua conta: usar um aparelho não oficial pode fazer o WhatsApp restringir o número.
+Desligado por padrão (`YUI_WHATSAPP`, [variáveis](ENVIRONMENT.md)). A Yui entra como um aparelho vinculado ao seu WhatsApp. Com `leitura` ela lê e resume quando você pede; com `ativo` ela também envia texto, só depois do seu "sim". Ela não marca como lido e não responde ninguém sozinha. Ligar é por sua conta: usar um aparelho não oficial pode fazer o WhatsApp restringir o número.
 
 ### Instalar a biblioteca
 
@@ -593,6 +593,10 @@ Peça, por exemplo, "o que chegou no zap?", "alguém me chamou no WhatsApp?", "o
 - Poucas mensagens de uma pessoa ou grupo (até 6, somando até 800 caracteres) aparecem como são, sem IA.
 - Acima disso, o texto e os nomes das conversas pedidas vão à Groq, só na hora do resumo, e só com a retenção zero que você declarou no perfil de IA ([variáveis](ENVIRONMENT.md)). Sem isso, ou se falhar, ela diz que não conseguiu resumir.
 - Na DM do Discord, o que ela responder (mensagens ou resumo) fica na conversa do Discord, até você apagar lá.
+
+### Enviar (só com `ativo`)
+
+Peça "manda no zap pra Ana que chego às 8". Ela mostra para quem vai e o texto exato. Só sai com o seu "sim" por escrito na mensagem seguinte, em até 5 minutos. Se ela disser que não sabe se saiu, confira no WhatsApp antes de pedir de novo: ela não repete sozinha.
 
 ### Desconectar
 
