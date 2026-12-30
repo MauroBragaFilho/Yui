@@ -470,6 +470,8 @@ try {
     await brain.turn(turnParams({ user: MEMBER, guild: GUILD, channel: CHAN, text: 'oi', call: { chatter: true } }), META);
     const offered = ai.calls.map((c) => /\*\*search_web\*\*/.test(c.system));
     assert.deepEqual(offered, [false, true, false]);
+    // a chave paga do Gemini (30/12/2026): ninguém a chamou, então a conversa espontânea nunca a usa
+    assert.deepEqual(ai.calls.map((c) => c.pago), [undefined, undefined, false]);
   });
 
   await test('/yui: lê o fio e só grava a resposta pública (a privada só lê)', async () => {

@@ -146,7 +146,8 @@ function anotarRespostaDaDm(ctx, provedor, modelo) {
 /** O fim da linha de log quando a resposta veio cortada pelo limite de tokens (só números; nada quando ela veio inteira). */
 const corteNoLog = (r) => (r?.cortada === true ? ` cortada=sim continuacoes=${Number(r.continuacoes) || 0} final=${r.incompleta === true ? 'incompleta' : 'completa'}` : '');
 
-export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = true, backendName = null, aoResponder = null }) {
+export async function chat({ prompt, system = '', history = [], ctx, memoryBlock = '', deadlineAt = null, sensitive = false, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = true, backendName = null, aoResponder = null, pago = true }) {
+  // `pago: false`: ela falou sem ninguém chamar (a conversa espontânea num servidor): a chave paga do Gemini não é usada
   const backend = activeBackendFor(ctx, backendName);
   // `aoResponder` (opcional): recebe só { provedor, modelo } de quem escreveu (o chat do Desktop anota por aqui)
   const respondeu = (provedor, modelo) => { anotarRespostaDaDm(ctx, provedor, modelo); try { aoResponder?.({ provedor, modelo }); } catch { /* anotar nunca derruba a resposta */ } };
@@ -173,7 +174,7 @@ export async function chat({ prompt, system = '', history = [], ctx, memoryBlock
     }
   }
   const meta = {};
-  const text = await backend.chat({ prompt, system: persona, history, ctx, memoryBlock, ...(deadlineAt ? { deadlineAt } : {}), ...(sensitive === true ? { sensitive: true } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === false ? { continuar: false } : {}), ...(backend.name === 'gateway' ? { meta } : {}) });
+  const text = await backend.chat({ prompt, system: persona, history, ctx, memoryBlock, ...(deadlineAt ? { deadlineAt } : {}), ...(sensitive === true ? { sensitive: true } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === false ? { continuar: false } : {}), ...(backend.name === 'gateway' ? { meta, ...(pago === false ? { pago: false } : {}) } : {}) });
   logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started)}${corteNoLog(meta)}${falhasNoLog(meta)}`);
   recordInteraction();
   if (backend.name === 'gateway') respondeu(meta.provider, meta.modelReportado || meta.modelPedido);

@@ -55,7 +55,7 @@ export function ordenarIds(ids, ordem) {
 
 /**
  * A ordem nova sem esquecer os provedores que hoje estão fora (desligados ou sem chave): cada modelo deles continua logo depois de quem
- * vinha antes, para voltar ao mesmo lugar. O modelo antigo de um provedor que está no ar já foi trocado: esse é esquecido.
+ * vinha antes (ou, se esse trocou de modelo, depois do provedor dele), para voltar ao mesmo lugar. O modelo antigo de um provedor que está no ar já foi trocado: esse é esquecido.
  */
 export function guardarAusentes(nova, anterior, existentes) {
   const saida = lerOrdem(nova);
@@ -65,7 +65,7 @@ export function guardarAusentes(nova, anterior, existentes) {
     if (saida.includes(id) || noAr.has(provedorDe(id))) return;
     let onde = 0;
     for (let j = i - 1; j >= 0; j -= 1) {
-      const k = saida.indexOf(antes[j]);
+      const k = saida.includes(antes[j]) ? saida.indexOf(antes[j]) : saida.findLastIndex((x) => provedorDe(x) === provedorDe(antes[j]));
       if (k >= 0) { onde = k + 1; break; }
     }
     saida.splice(onde, 0, id);

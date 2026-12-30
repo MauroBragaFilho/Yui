@@ -208,6 +208,11 @@ await test('a conversa de verdade (AI Manager) pede a paga; a chave não aparece
     assert.equal(criarGastoPago().resumo().conversas, 1);
     gw.resetGateway();
     assert.equal(await ai.isolatedChat({ ...isolada, pago: true }), 'resposta da paga');
+    // a conversa espontânea num servidor (ninguém a chamou) também não
+    gw.resetGateway();
+    await assert.rejects(ai.chat({ prompt: 'oi', system: 'teste', history: [], ctx: { memoryScope: 'personal' }, memoryBlock: '', sensitive: true, pago: false }));
+    assert.equal(criarGastoPago().resumo().conversas, 2);
+    assert.match(fs.readFileSync(new URL('../src/handlers/llmHandler.js', import.meta.url), 'utf8'), /options\.chatter === true \|\| options\.isInternalComment === true \? \{ pago: false \}/);
     for (const arq of ['cerebro/pesquisa.js', 'cerebro/conversa.js']) assert.match(fs.readFileSync(new URL(`../src/${arq}`, import.meta.url), 'utf8'), /ai\.isolatedChat\([^\n]*pago: true/, arq);
     for (const arq of ['core/live/ponte.js', 'cerebro/comentario.js', 'cerebro/dmAssuntoLigacoes.js', 'cerebro/sugestaoDeLembrancaLigacoes.js', 'cerebro/tarefas.js']) assert.ok(!/pago: true/.test(fs.readFileSync(new URL(`../src/${arq}`, import.meta.url), 'utf8')), arq);
     assert.ok(!JSON.stringify(gw.getGateway().status()).includes(PAGA));

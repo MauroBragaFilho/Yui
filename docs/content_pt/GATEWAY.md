@@ -51,8 +51,8 @@ Uma chave de um projeto do Google **com cobrança** não deve entrar em `GEMINI_
 1. No Yui Desktop, **Inteligência → Provedores e chaves → Google Gemini (chave paga)**: cole a chave.
 2. Em **Configurações → Inteligência**, ligue **Chave paga do Gemini** (`YUI_GEMINI_PAGO`). O **teto por mês** (`YUI_GEMINI_PAGO_TETO`, em dólares; padrão 10) fica nas **Opções avançadas**.
 
-- Quem usa: as conversas (DM, servidores, voz e celular), as pesquisas e a leitura de imagens, só quando as gratuitas não respondem: ela é a última da fila. Para ela responder antes, mude a Ordem das IAs.
-- Quem não usa: o chat público da live, o que a Yui faz por conta própria (iniciativa, comentários, tarefas de fundo), o chat do Desktop com ferramentas, a Programadora e o laboratório. Os três últimos só a usam se você escrever `gemini-pago/...` na lista deles.
+- Quem usa: as conversas (DM, servidores e voz), as pesquisas e a leitura de imagens, só quando as gratuitas não respondem: ela é a última da fila. Para ela responder antes, mude a Ordem das IAs.
+- Quem não usa: o chat público da live, o que a Yui faz por conta própria (iniciativa, conversa espontânea num servidor, comentários, tarefas de fundo), a Programadora, o laboratório e as conversas com ferramentas do Desktop, do celular e da DM. Estas usam a lista `YUI_DESKTOP_AGENTE_MODELO` e só gastam se você escrever `gemini-pago/...` nela. Na DM, quando essa lista falha, a conversa comum responde, e ela sim pode usar a chave paga.
 - Ela ganha uma tentativa além das 4 de sempre, para ser alcançada mesmo quando as gratuitas gastam todas.
 - O gasto é uma **estimativa** pelos tokens de cada resposta, com a tabela de preços em `src/gateway/gastoPago.js`. Aparece no nome da chave na tela e quando você pergunta "quanto já gastei do Gemini?". Se o arquivo da conta não puder ser lido, a chave paga para. O saldo de verdade fica no AI Studio: ponha um teto lá também.
 
