@@ -677,7 +677,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
   let notaDoGoogle = null;
   if (ownerView && String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
     const { routeEscritaGoogle } = await import('../integrations/google/assistenteEscrita.js');
-    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, canal: ondeFoiPedido({ canal, guildId, channelId, aparelho }), now }, { env, assistente: escritaGoogle });
+    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, canal: ondeFoiPedido({ canal, guildId, channelId, aparelho }), privado: privado === true, now }, { env, assistente: escritaGoogle });
     if (g?.handled) return { handled: true, text: String(g.text ?? ''), researched: true };
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }

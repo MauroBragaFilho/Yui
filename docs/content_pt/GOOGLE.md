@@ -2,6 +2,8 @@
 
 A Yui pode **ler** a Agenda e as Tarefas do Google de quem a opera (o dono) e responder perguntas como "o que tenho hoje na agenda?". Tudo isso exige a **rota privada de IA validada** (o [portão](#-7-o-portão-da-rota-privada-de-ia)): sem ela a Yui não lê nada do Google. O código do Gmail também existe, mas fica **travado** do mesmo jeito, **sem exceção possível**, e hoje a rota privada não está ligada.
 
+> **Escrever** na agenda e nas tarefas é outra chave (`YUI_GOOGLE_ESCRITA`, desligada; veja [Variáveis de ambiente](ENVIRONMENT.md)). Este guia trata da leitura e do "organiza minha semana", que precisa das duas.
+
 > **Resumo:** tudo **desligado por padrão** (`YUI_GOOGLE=false`). Só **leitura** (os escopos são todos `readonly`). Só o **dono**, e só em **conversa privada** (DM ou canal privado configurado). Sem a chave, a Yui se comporta exatamente como antes e nunca fala com o Google. Com a chave, ainda é preciso a **rota privada de IA validada**: os dados pessoais do Google não vão a um provedor de IA público ou gratuito só porque a conversa é privada. Uma **exceção explícita do dono** (`YUI_GOOGLE_SEM_ROTA_PRIVADA=true`, desligada por padrão) dispensa essa exigência só para a Agenda e as Tarefas, nunca para o Gmail.
 
 ---
@@ -40,6 +42,26 @@ Uma pergunta sobre a **sua** agenda, tarefas ou aniversários que a Yui não ent
 Os dias são os do **fuso** configurado (`YUI_GOOGLE_FUSO`, ou o do dono, `YUI_FUSO`, se a primeira não existir), não os do servidor. A Yui lê só o necessário: título, hora, local e dia inteiro dos eventos; título e prazo das tarefas. Notas, convidados e outras listas ficam de fora.
 
 Ficam **fora** da agenda: os eventos cancelados, os **convites que o dono recusou** e os eventos de **dia inteiro de outro dia** (o Google decide o dia inteiro pelo fuso da agenda, então a Yui confere as datas por conta própria; o fim de um evento de dia inteiro é exclusivo). Quando há mais coisas do que cabe numa resposta do Google, a Yui **segue as páginas** (até 5 de eventos e 10 de tarefas) antes de ordenar e cortar a lista.
+
+### 🗓️ "Organiza minha semana" (`YUI_GOOGLE_SEMANA=ativo`)
+
+Desligado por padrão, e só com a escrita na agenda ligada (`YUI_GOOGLE_ESCRITA=ativo`). O dono pede, a Yui lê os compromissos e as tarefas abertas e responde com:
+
+- os **compromissos que se cruzam** no período, se houver (ela só avisa);
+- **um horário para cada tarefa**, na ordem do prazo: as atrasadas primeiro, depois as que vencem antes, depois as sem prazo;
+- o que **ficou de fora** e por quê (tarefa que já está na agenda, dia ocupado por um evento de dia inteiro, o que não coube).
+
+Nada é criado antes do **"sim"**. Dá para escolher: "só 1 e 3", "menos a 2". O que já existe na agenda nunca é mudado nem apagado, e a tarefa continua aberta no Google Tarefas até ser concluída.
+
+| Regra | Padrão | Como pedir diferente |
+|-------|--------|----------------------|
+| Período | os próximos 7 dias | "organiza meu dia de amanhã", "organiza minha quinta", "planeja a semana que vem" |
+| Dias | segunda a sexta, menos os feriados nacionais | "com o fim de semana"; para um feriado, peça o dia ("organiza minha sexta") |
+| Horário | das 9h às 12h e das 14h às 18h | "de manhã", "à tarde", "à noite", "das 8 às 12" |
+| Duração | 1 hora, ou a que o nome da tarefa diz ("Ligar para o banco 15 min", "Estudar (2h)") | "30 minutos cada" |
+| Quantidade | até 3 por dia (5 quando é um dia só) e 7 por pedido, com 15 minutos de folga entre um compromisso e outro | peça de novo depois do "sim": o que já está na agenda não se repete |
+
+Um convite ainda sem resposta e o tempo de foco contam como ocupado; o que está marcado como "disponível" na agenda não conta. Só a agenda e a lista de tarefas principais são lidas. As contas são feitas por código: nenhuma IA participa.
 
 **Resumo diário:** com a chave ligada, o portão aberto e conectado, o relatório matinal que a Yui manda ao dono **por mensagem privada** ganha a seção "Agenda e tarefas de hoje". Sem a chave, com o portão fechado ou sem conexão, o relatório é idêntico ao de sempre (e nada é consultado no Google). O botão "enviar relatório agora" do painel também leva a seção (ele manda por mensagem privada). A prévia do relatório na tela do painel e o "resumo do dia" pedido numa conversa (que pode aparecer num canal) nunca levam a agenda do Google.
 

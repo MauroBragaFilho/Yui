@@ -302,7 +302,7 @@ await test('o estado bate com a função que a própria capacidade usa, ligada e
   }
 });
 await test('o que ela diz que faz também depende das chaves: a parte desligada não é contada como feita', async () => {
-  const { alterarLigado } = await imp('src/integrations/google/config.js');
+  const { alterarLigado, semanaLigada } = await imp('src/integrations/google/config.js');
   const { ferramentasDoCelularLigadas } = await imp('src/core/celular/ferramentas.js');
   const { celularLigado } = await imp('src/core/celular/apps.js');
   const { letrasLigado } = await imp('src/core/letras/servico.js');
@@ -332,6 +332,8 @@ await test('o que ela diz que faz também depende das chaves: a parte desligada 
   for (const a of [undefined, 'off', 'ativo', 'true']) for (const b of [undefined, 'off', 'ativo', 'true']) {
     const g = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: a, YUI_GOOGLE_ALTERAR: b };
     assert.equal(/cancelo/.test(faz('google', g)), alterarLigado(g), JSON.stringify(g)); assert.equal(/crio/.test(faz('google', g)), a === 'ativo');
+    const s = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: a, YUI_GOOGLE_SEMANA: b };
+    assert.equal(/organiza minha semana/.test(faz('google', s)), semanaLigada(s), JSON.stringify(s)); assert.equal(/pronto, mas desligado/.test(falta('google', s)), !semanaLigada(s), JSON.stringify(s));
     const c = { YUI_CELULAR_FERRAMENTAS: a, YUI_CELULAR_APPS: b };
     assert.equal(/lembrete/.test(faz('celular', c)), ferramentasDoCelularLigadas(c)); assert.equal(/rota/.test(faz('celular', c)), celularLigado(c));
     const t = { YUI_TAREFAS: a, YUI_TAREFAS_ENTREGA: b };

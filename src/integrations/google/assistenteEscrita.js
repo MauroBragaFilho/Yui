@@ -10,6 +10,9 @@
 // ALTERAR (YUI_GOOGLE_ALTERAR=ativo, também por código e só com a escrita ligada): "muda o evento X para 15h" (mantém a duração), "cancela o evento X" e "apaga a tarefa X".
 // Acha pelo título (sem caixa, acento nem [etiqueta]); vários = lista numerada; remarcar pede "sim", cancelar e apagar pedem "sim CÓDIGO"; série que se repete nunca é mexida.
 //
+// ORGANIZAR A SEMANA (YUI_GOOGLE_SEMANA=ativo): "organiza minha semana" lê a agenda e as tarefas abertas, propõe um horário para cada (semana.js, puro) e só
+// marca depois do "sim" (todos ou "só 1 e 3"). Só na conversa particular.
+//
 // Com a chave off: `routeEscritaGoogle` devolve { handled: false } sem olhar o texto (o comportamento de hoje fica igual).
 // Escrita ativa mas sem o escopo (ou o Google desligado): um pedido de AGENDA segue para os lembretes da Yui como hoje, com a `nota` de que a agenda do
 // Google ainda não está liberada; um pedido de TAREFA responde que é preciso reconectar a conta pelo painel.
@@ -17,10 +20,13 @@ import { parseReminderRequest } from '../../reminders/assistant.js';
 import { normChars, parseWhen, describeRepeat } from '../../reminders/when.js';
 import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
 import { lerPedidoDeTarefa, tirarSobrasDoTitulo } from './pedidoDeTarefa.js';
-import { escritaLigada, alterarLigado, googleLigado, fusoDoGoogle } from './config.js';
+import { escritaLigada, alterarLigado, semanaLigada, googleLigado, fusoDoGoogle } from './config.js';
+import { listarEventos } from './agenda.js';
+import { listarTarefas } from './tarefas.js';
+import { formatarDia, formatarHora } from './fuso.js';
 import { temEscopoDeEscrita } from './endpoints.js';
 import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, LISTA_PADRAO, TEXTO_SEM_ESCOPO, executorDoGoogle, procurarTarefa, procurarTarefas, procurarEventos, regraDeRepeticao } from './escrita.js';
-import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO, partesNoFuso, instanteNoFuso, diasNoMes, somarDias } from '../../core/fuso.js';
+import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO, partesNoFuso, instanteNoFuso, inicioDoDia, diasNoMes, somarDias } from '../../core/fuso.js';
 import { randomInt } from 'node:crypto';
 import { semCodigoLigado } from '../../core/orquestracao/semCodigo.js';
 
@@ -387,6 +393,14 @@ const FALHAS = Object.freeze({
 });
 const textoDaFalha = (motivo) => FALHAS[motivo] ?? 'deu um erro ao falar com o Google';
 
+// ── organizar a semana ──
+const TEXTO_SEMANA_SO_PRIVADO = 'Isso eu só faço na conversa particular. Me chama na DM.';
+const TEXTO_SEMANA_SEM_ESCOPO = 'A agenda do Google ainda não está liberada para eu escrever: é preciso reconectar a conta pelo painel.';
+const TEXTO_SEMANA_CHEIA = 'Sua agenda tem compromissos demais nesse período para eu planejar com segurança. Peça um dia só, como “organiza minha quinta”.';
+const TEXTO_SEMANA_INCERTA = 'Não sei se todos os horários foram marcados. Confira na agenda antes de pedir de novo.';
+// a ligação do bot com o cérebro espera 30 s, e um item pode levar 20 s (criar e conferir, 10 s cada): depois deste tempo nenhum começa. O pedido novo não repete o que já está na agenda
+const PRAZO_DO_LOTE_MS = 8_000;
+
 /**
  * Cria o assistente (um por processo; tudo injetável para teste).
  * @param {{ env?: object, agora?: () => number, fachada: { pedirAutorizacao: Function, conduzir: Function }, aprovacoes: object, autenticador?: object,
@@ -413,29 +427,49 @@ export function criarAssistenteDeEscrita(deps) {
     return est.escopos ?? null;
   }
 
-  /** `codigo`: a confirmação exige "sim CÓDIGO" (cancelar e apagar); `verbo`: o que a pergunta diz ("cancelar", "apagar"). */
-  function propor(userId, itens, cabecalho, canal, { codigo = null, verbo = null } = {}) {
+  const recusar = (userId, tickets, canal) => { for (const a of tickets) try { deps.aprovacoes.decide(a.ticketId, { approve: false, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(canal) }); } catch { /* */ } };
+
+  /**
+   * `codigo`: a confirmação exige "sim CÓDIGO" (cancelar e apagar); `verbo`: o que a pergunta diz ("cancelar", "apagar").
+   * Organizar a semana: `rodape` entre a lista e a pergunta; `escolher` aceita "só 1 e 3"; `resumido` encurta a resposta do "sim".
+   */
+  function propor(userId, itens, cabecalho, canal, { codigo = null, verbo = null, rodape = '', escolher = false, resumido = false } = {}) {
     descartar(userId);
     escolhendo.delete(userId);
     const ctx = deps.contexto(userId);
     const abertos = [];
     for (const it of itens) {
       const r = deps.fachada.pedirAutorizacao(ctx, { toolId: it.toolId, params: it.params, resumo: it.linha.slice(0, 300), previa: it.linha, sessionId: sessao(userId) });
-      if (!r.ok) { for (const a of abertos) try { deps.aprovacoes.decide(a.ticketId, { approve: false, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(canal) }); } catch { /* */ } return { handled: true, text: `Não posso fazer isso agora (${r.motivo}).` }; }
+      if (!r.ok) { recusar(userId, abertos, canal); return { handled: true, text: `Não posso fazer isso agora (${r.motivo}).` }; }
       abertos.push({ ...it, ticketId: r.ticket.id, expiraEm: r.ticket.expiresAt });
     }
-    pendentes.set(userId, { itens: abertos, canal: String(canal ?? 'desconhecido'), expiraEm: Math.min(...abertos.map((a) => a.expiraEm)), ...(codigo ? { codigo, verbo, tentativas: 0 } : {}) });
+    pendentes.set(userId, { itens: abertos, canal: String(canal ?? 'desconhecido'), expiraEm: Math.min(...abertos.map((a) => a.expiraEm)), ...(codigo ? { codigo, verbo, tentativas: 0 } : {}), ...(escolher ? { escolher } : {}), ...(resumido ? { resumido } : {}) });
     const lista = abertos.map((a, i) => (abertos.length > 1 ? `${i + 1}. ${a.linha}` : a.linha)).join('\n');
     let pergunta = abertos.length > 1 ? `Confirma os ${abertos.length}? Responda **sim** para fazer todos ou **não** para cancelar (vale por 10 minutos).` : 'Confirma? Responda **sim** para fazer ou **não** para cancelar (vale por 10 minutos).';
+    if (escolher && abertos.length > 1) pergunta = `Confirma os ${abertos.length}? Responda **sim** para marcar todos, **${abertos.length > 2 ? 'só 1 e 3' : 'só a 1'}** para escolher, ou **não** para cancelar (vale por 10 minutos).`;
     if (codigo) pergunta = `Para ${verbo}, responda: sim ${codigo} (vale por 10 minutos, uma vez só; sem o código não vale). Para desistir, responda não.`;
-    return { handled: true, text: `${cabecalho}\n${lista}\n${pergunta}`, proposta: abertos.map((a) => ({ toolId: a.toolId, params: a.params })) };
+    return { handled: true, text: `${cabecalho}\n${lista}\n${rodape ? `\n${rodape}\n` : ''}${pergunta}`, proposta: abertos.map((a) => ({ toolId: a.toolId, params: a.params })) };
   }
 
   async function confirmar(userId, p) {
     pendentes.delete(userId);
+    if (!p.resumido) return executarLote(userId, p);
+    // depois do "sim" o erro não pode virar conversa comum, que não sabe o que foi marcado
+    try { return await executarLote(userId, p); } catch { return { handled: true, text: TEXTO_SEMANA_INCERTA }; }
+  }
+
+  async function executarLote(userId, p) {
     const ctx = deps.contexto(userId);
     const linhas = [];
-    for (const it of p.itens) {
+    const marcados = []; // só no resumido
+    const comeco = agora();
+    for (const [i, it] of p.itens.entries()) {
+      if (p.resumido && agora() - comeco >= (deps.prazoDoLoteMs ?? PRAZO_DO_LOTE_MS)) {
+        const faltam = p.itens.slice(i);
+        recusar(userId, faltam, p.canal);
+        linhas.push(`Não deu tempo de marcar: ${faltam.map((f) => f.params.titulo).join(', ')}. Peça de novo que eu continuo.`);
+        break;
+      }
       try {
         deps.aprovacoes.decide(it.ticketId, { approve: true, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(p.canal) });
       } catch {
@@ -444,10 +478,14 @@ export function criarAssistenteDeEscrita(deps) {
       }
       const out = await deps.fachada.conduzir(ctx, { ponto: 'google.escrita', intencao: { id: it.toolId, fonte: 'rule' }, params: it.params, aprovacaoId: it.ticketId, idempotencyKey: `google-escrita:${it.ticketId}` }, { modo: 'ativo' });
       const r = out?.resultado;
-      if (out?.executou && r?.ok === true && r.verificado === true) linhas.push(`Feito: ${it.feito}${r.link ? ` — ${r.link}` : ''}`);
+      if (out?.executou && r?.ok === true && r.verificado === true) {
+        if (p.resumido) marcados.push(`- ${it.curto}`);
+        else linhas.push(`Feito: ${it.feito}${r.link ? ` — ${r.link}` : ''}`);
+      }
       else if (r?.motivo === 'criado-nao-conferido') linhas.push(`Criei, mas não consegui conferir: ${it.feito.replace(/^criei /, '')}. Olhe na agenda; se pedir de novo, não crio outro.`);
       else linhas.push(`Não ${it.naoFeito}: ${r?.motivo ? textoDaFalha(r.motivo) : out?.autorizacao && out.autorizacao !== 'consumida' ? out.autorizacao : 'a execução foi recusada'}.`);
     }
+    if (marcados.length) linhas.unshift(`Pronto, marquei ${marcados.length} na sua agenda:`, ...marcados);
     return { handled: true, text: linhas.join('\n') };
   }
 
@@ -667,33 +705,114 @@ export function criarAssistenteDeEscrita(deps) {
     return propor(uid, [item], 'Vou remarcar este evento na sua agenda do Google:', canal);
   }
 
+  /** A mensagem seguinte a uma proposta: confirma, escolhe ou recusa. null = era outro assunto (a proposta cai). */
+  async function responderPendencia(uid, p, norm, canal) {
+    // A proposta vale só para a PRÓXIMA mensagem do dono e só no MESMO canal: qualquer outra coisa (ou outro canal) a descarta.
+    const mesmoCanal = p.canal === String(canal);
+    const vivo = agora() < p.expiraEm && mesmoCanal;
+    if (p.codigo) {
+      // cancelar e apagar: só "sim CÓDIGO" confirma. "sim" sozinho pede o código; código errado não faz nada (3 erros cancelam o pedido).
+      const c = SIM_CODIGO_RE.exec(norm);
+      if (vivo && c) {
+        if (c[1].toUpperCase() === p.codigo) return confirmar(uid, p);
+        p.tentativas += 1;
+        if (p.tentativas >= 3) { descartar(uid); return { handled: true, text: 'Esse código não é o do pedido. Cancelei o pedido: nada foi feito no Google.' }; }
+        return { handled: true, text: `Esse código não é o do pedido, então não fiz nada. Para ${p.verbo}, responda: sim ${p.codigo}` };
+      }
+      if (vivo && SIM_RE.test(norm)) return { handled: true, text: `Para ${p.verbo} preciso do código: responda sim ${p.codigo} (ou não para desistir).` };
+      if (!vivo && c && c[1].toUpperCase() === p.codigo) { descartar(uid); return { handled: true, text: 'Esse pedido já venceu (vale por 10 minutos) e nada foi feito no Google. Peça de novo.' }; }
+    } else if (vivo && SIM_RE.test(norm)) return confirmar(uid, p);
+    let recusou = vivo && NAO_RE.test(norm);
+    if (vivo && p.escolher) {
+      const { escolhaDaLista } = await import('./semana.js');
+      const e = escolhaDaLista(norm, p.itens.length);
+      const n = p.itens.length;
+      const opcoes = `**sim**${n > 1 ? `, **${n > 2 ? 'só 1 e 3' : 'só a 1'}**` : ''} ou **não**`;
+      if (e && e.invalido !== undefined) return { handled: true, text: `Não tem o número ${e.invalido} na lista. Responda ${opcoes}.` };
+      if (e?.ambiguo) return { handled: true, text: `Não sei se “${e.ambiguo}” é um número da lista ou o dia da semana, então não marquei nada. Responda com os números, ou ${opcoes}.` };
+      if (e?.duvida) return { handled: true, text: `Ainda não marquei nada${e.duvida === 'mudar' ? ', e não consigo mudar um item da lista' : ''}. Responda ${opcoes}.` };
+      if (e?.indices.length) {
+        recusar(uid, p.itens.filter((_, i) => !e.indices.includes(i)), p.canal);
+        return confirmar(uid, { ...p, itens: e.indices.map((i) => p.itens[i]) });
+      }
+      if (e) recusou = true;
+    }
+    descartar(uid);
+    return recusou ? { handled: true, text: 'Tudo bem, não mexi no Google.' } : null;
+  }
+
+  /** "Organiza minha semana": lê a agenda e as tarefas abertas e propõe um horário para cada. Nada é escrito aqui. */
+  async function tratarSemana(uid, pedido, canal, fuso, now, privado) {
+    esperando.delete(uid); escolhendo.delete(uid); // pedido novo
+    if (privado !== true) return { handled: true, text: TEXTO_SEMANA_SO_PRIVADO };
+    if (!temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEMANA_SEM_ESCOPO };
+    descartar(uid);
+    const S = await import('./semana.js');
+    const quando = now.getTime();
+    const janela = S.janelaDaSemana(pedido, { agora: quando, fuso });
+    // lê de hoje até pelo menos 14 dias: o que já está marcado fora da janela também não se repete
+    const hoje = partesNoFuso(quando, fuso);
+    const longe = somarDias(hoje, 14);
+    const de = new Date(Math.min(janela.de.getTime(), inicioDoDia(hoje.ano, hoje.mes, hoje.dia, fuso).getTime()));
+    const ate = new Date(Math.max(janela.ate.getTime(), inicioDoDia(longe.ano, longe.mes, longe.dia, fuso).getTime()));
+    const leitura = { autenticador: deps.autenticador, env, fetchImpl: deps.fetchImpl, hosts: deps.hosts, estadoDaRota: deps.estadoDaRota };
+    const [agenda, tarefas] = await Promise.all([
+      listarEventos({ ...leitura, fuso, comDisponibilidade: true, paraPlanejar: true, maxEventos: 250, janela: { de, ate, dias: janela.dias, rotulo: 'a semana' } }),
+      listarTarefas({ ...leitura, maxTarefas: 200 }),
+    ]);
+    if (!agenda.ok || !tarefas.ok) {
+      const { fraseDaFalha } = await import('./google.js');
+      return { handled: true, text: agenda.ok ? fraseDaFalha(tarefas.motivo, 'tarefas') : fraseDaFalha(agenda.motivo, 'agenda') };
+    }
+    const ultimo = agenda.eventos.at(-1);
+    if (agenda.truncado && (!ultimo || (ultimo.diaInteiro ? ultimo.inicio < chaveDoDia(janela.ate, fuso) : Date.parse(ultimo.inicio) < janela.ate.getTime()))) return { handled: true, text: TEXTO_SEMANA_CHEIA };
+    const plano = S.planejarSemana({ eventos: agenda.eventos, tarefas: tarefas.tarefas, janela, agora: quando, fuso, pedido });
+    if (!plano.propostas.length) {
+      const motivo = !tarefas.tarefas.length ? 'sem-tarefas' : plano.semVaga.length ? 'sem-vaga' : plano.paraDepois ? 'prazo-longe' : plano.jaMarcadas.length ? 'ja-na-agenda' : 'sem-tarefas';
+      return { handled: true, text: S.semTarefas(plano, { janela, fuso, agora: quando, motivo }) };
+    }
+    const itens = plano.propostas.map((x) => {
+      const inicio = `${formatarDia(x.inicio, fuso)}, ${formatarHora(x.inicio, fuso)}`;
+      return {
+        toolId: 'google.agenda.criar', params: { titulo: x.titulo, inicio: x.inicio.toISOString(), duracaoMin: x.duracaoMin, agenda: AGENDA_PADRAO, fuso },
+        linha: S.linhaDaProposta(x, { fuso, agora: quando }), curto: `${inicio}: ${x.titulo}`,
+        feito: `criei "${x.titulo}" na agenda (${quandoNoFuso(x.inicio, fuso)})`, naoFeito: `criei "${x.titulo}"`,
+      };
+    });
+    return propor(uid, itens, S.cabecalhoDaSemana(plano, { janela, fuso, agora: quando }), canal, { rodape: S.rodapeDaSemana(plano, { fuso }), escolher: true, resumido: true });
+  }
+
+  /** O "organiza minha semana" do chat do Yui Desktop, que não passa pelo `rotear`: só a proposta da semana deste canal e o pedido novo. */
+  async function rotearSemana({ text, userId, isOwner, canal = 'desconhecido', privado = false, now = new Date(agora()) }) {
+    if (!semanaLigada(env) || !isOwner) return { handled: false };
+    const uid = String(userId);
+    const p = pendentes.get(uid);
+    if (p?.escolher && p.canal === String(canal)) {
+      const r = await responderPendencia(uid, p, normChars(String(text ?? '').trim()).trim(), canal);
+      if (r) return r;
+    }
+    const { pedidoDeSemana } = await import('./semana.js');
+    const s = pedidoDeSemana(text);
+    return s ? tratarSemana(uid, s, canal, fusoDoGoogle(env), now, privado) : { handled: false };
+  }
+
   /**
    * @param {{ text: string, userId: string, isOwner: boolean, now?: Date }} p
    * @returns {Promise<{ handled: boolean, text?: string, nota?: string }>}
    */
-  async function rotear({ text, userId, isOwner, canal = 'desconhecido', now = new Date(agora()) }) {
+  async function rotear({ text, userId, isOwner, canal = 'desconhecido', privado = false, now = new Date(agora()) }) {
     if (!escritaLigada(env) || !isOwner) return { handled: false };
     const uid = String(userId);
     const norm = normChars(String(text ?? '').trim()).trim();
     const p = pendentes.get(uid);
     if (p) {
-      // A proposta vale só para a PRÓXIMA mensagem do dono e só no MESMO canal: qualquer outra coisa (ou outro canal) a descarta.
-      const mesmoCanal = p.canal === String(canal);
-      const vivo = agora() < p.expiraEm && mesmoCanal;
-      if (p.codigo) {
-        // cancelar e apagar: só "sim CÓDIGO" confirma. "sim" sozinho pede o código; código errado não faz nada (3 erros cancelam o pedido).
-        const c = SIM_CODIGO_RE.exec(norm);
-        if (vivo && c) {
-          if (c[1].toUpperCase() === p.codigo) return confirmar(uid, p);
-          p.tentativas += 1;
-          if (p.tentativas >= 3) { descartar(uid); return { handled: true, text: 'Esse código não é o do pedido. Cancelei o pedido: nada foi feito no Google.' }; }
-          return { handled: true, text: `Esse código não é o do pedido, então não fiz nada. Para ${p.verbo}, responda: sim ${p.codigo}` };
-        }
-        if (vivo && SIM_RE.test(norm)) return { handled: true, text: `Para ${p.verbo} preciso do código: responda sim ${p.codigo} (ou não para desistir).` };
-        if (!vivo && c && c[1].toUpperCase() === p.codigo) { descartar(uid); return { handled: true, text: 'Esse pedido já venceu (vale por 10 minutos) e nada foi feito no Google. Peça de novo.' }; }
-      } else if (vivo && SIM_RE.test(norm)) return confirmar(uid, p);
-      descartar(uid);
-      if (vivo && NAO_RE.test(norm)) return { handled: true, text: 'Tudo bem, não mexi no Google.' };
+      const r = await responderPendencia(uid, p, norm, canal);
+      if (r) return r;
+    }
+    if (semanaLigada(env)) {
+      const { pedidoDeSemana } = await import('./semana.js');
+      const s = pedidoDeSemana(text);
+      if (s) return tratarSemana(uid, s, canal, fusoDoGoogle(env), now, privado);
     }
     const fuso = fusoDoGoogle(env);
     const alterar = alterarLigado(env);
@@ -754,7 +873,7 @@ export function criarAssistenteDeEscrita(deps) {
     return propor(uid, [{ toolId: 'google.tarefas.concluir', params: { tarefaId: t.id, titulo: t.titulo, lista: '@default' }, linha: `**${t.titulo}** (lista principal) → concluída`, feito: `concluí a tarefa "${t.titulo}"`, naoFeito: `concluí a tarefa "${t.titulo}"` }], 'Vou marcar como concluída esta tarefa do Google:', canal);
   }
 
-  return { rotear, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); descartar(userId); } };
+  return { rotear, rotearSemana, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); descartar(userId); } };
 }
 
 let doProcesso = null;
@@ -776,11 +895,22 @@ export async function assistenteDoProcesso(env = process.env) {
 export function reiniciarAssistenteParaTeste() { doProcesso = null; }
 
 /** Ponto de uso do routeReminders: com a chave off devolve { handled: false } NA HORA, sem carregar nada. */
-export async function routeEscritaGoogle({ text, userId, isOwner, canal, now }, { env = process.env, assistente = null } = {}) {
+export async function routeEscritaGoogle({ text, userId, isOwner, canal, privado, now }, { env = process.env, assistente = null } = {}) {
   if (!escritaLigada(env) || !isOwner) return { handled: false };
   try {
     const a = assistente ?? (await assistenteDoProcesso(env));
-    return await a.rotear({ text, userId, isOwner, canal, now });
+    return await a.rotear({ text, userId, isOwner, canal, privado, now });
+  } catch {
+    return { handled: false };
+  }
+}
+
+/** Ponto de uso do chat do Yui Desktop (só a semana); com a chave off devolve { handled: false } na hora. O erro depois do "sim" é tratado no lote. */
+export async function routeSemanaGoogle({ text, userId, isOwner, canal, privado, now }, { env = process.env, assistente = null } = {}) {
+  if (!semanaLigada(env) || !isOwner) return { handled: false };
+  try {
+    const a = assistente ?? (await assistenteDoProcesso(env));
+    return await a.rotearSemana({ text, userId, isOwner, canal, privado, now });
   } catch {
     return { handled: false };
   }

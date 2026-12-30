@@ -30,9 +30,7 @@ export function diaInteiroDentroDaJanela(e, diaDe, diaAte) {
   const inicio = e?.start?.date;
   if (e?.start?.dateTime || typeof inicio !== 'string' || !DATA_RE.test(inicio)) return true;
   const fimBruto = e?.end?.date;
-  let fim = typeof fimBruto === 'string' && DATA_RE.test(fimBruto) && fimBruto > inicio ? fimBruto : null;
-  if (!fim) { const [a, m, d] = inicio.split('-').map(Number); const n = somarDias({ ano: a, mes: m, dia: d }, 1); fim = `${n.ano}-${String(n.mes).padStart(2, '0')}-${String(n.dia).padStart(2, '0')}`; }
-  return inicio < diaAte && fim > diaDe;
+  return inicio < diaAte && ateDiaDe(inicio, fimBruto) > diaDe;
 }
 
 /** Um evento do Google em dado enxuto, ou null (cancelado ou sem horário). */
@@ -54,11 +52,21 @@ export function eventoEnxuto(e) {
  * Só com `comDisponibilidade` (os avisos pessoais na DM): `livre` = o dono marcou o horário como livre, ou não é um compromisso (foco, local de trabalho, aniversário);
  * `semResposta` = convite que ele ainda não respondeu (qualquer um manda convite: não conta como compromisso dele); `serie` = uma das vezes de um compromisso que se repete.
  */
-export function disponibilidade(item) {
+export function disponibilidade(item, { paraPlanejar = false } = {}) {
   const tipo = typeof item?.eventType === 'string' ? item.eventType : 'default';
+  // Para planejar a semana: tempo de foco e fora do escritório não são compromisso, mas o horário está tomado.
+  const bloqueia = paraPlanejar && ['focusTime', 'outOfOffice'].includes(tipo) && item?.transparency !== 'transparent';
   const livre = item?.transparency === 'transparent' || !['default', 'fromGmail'].includes(tipo);
   const semResposta = Array.isArray(item?.attendees) && item.attendees.some((a) => a && typeof a === 'object' && a.self === true && a.responseStatus === 'needsAction');
-  return { ...(livre ? { livre: true } : {}), ...(semResposta ? { semResposta: true } : {}), ...(item?.recurringEventId ? { serie: true } : {}) };
+  return { ...(livre ? { livre: true } : {}), ...(bloqueia ? { bloqueia: true } : {}), ...(semResposta ? { semResposta: true } : {}), ...(item?.recurringEventId ? { serie: true } : {}) };
+}
+
+/** O fim (exclusivo) de um evento de dia inteiro; sem `end.date` válido, o dia seguinte ao do início. */
+function ateDiaDe(inicio, fimBruto) {
+  if (typeof fimBruto === 'string' && DATA_RE.test(fimBruto) && fimBruto > inicio) return fimBruto;
+  const [a, m, d] = inicio.split('-').map(Number);
+  const n = somarDias({ ano: a, mes: m, dia: d }, 1);
+  return `${n.ano}-${String(n.mes).padStart(2, '0')}-${String(n.dia).padStart(2, '0')}`;
 }
 
 /**
@@ -68,7 +76,7 @@ export function disponibilidade(item) {
  * @param {{ autenticador: object, periodo?: 'hoje'|'amanha'|'semana', agora?: () => number, fuso?: string, fetchImpl?: Function, hosts?: () => object, maxEventos?: number, env?: object, estadoDaRota?: Function, tamanhoDaPagina?: number, maxPaginas?: number }} p
  * @returns {Promise<{ ok: true, eventos: object[], janela: object, fuso: string, truncado: boolean, portao: string } | { ok: false, motivo: string }>}
  */
-export async function listarEventos({ autenticador, periodo = 'hoje', janela: janelaPronta = null, comDisponibilidade = false, agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
+export async function listarEventos({ autenticador, periodo = 'hoje', janela: janelaPronta = null, comDisponibilidade = false, paraPlanejar = false, agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
   // O PORTÃO da rota privada (portao.js) ANTES de qualquer chamada ao Google, inclusive a renovação do token: sem ele, nada é baixado.
   const portao = portaoDoRecurso({ recurso: 'agenda', env, estadoDaRota });
   if (!portao.liberado) return { ok: false, motivo: portao.motivo };
@@ -93,7 +101,9 @@ export async function listarEventos({ autenticador, periodo = 'hoje', janela: ja
     for (const item of itens) {
       if (recusadoPeloDono(item) || !diaInteiroDentroDaJanela(item, diaDe, diaAte)) continue;
       const e = eventoEnxuto(item);
-      if (e) todos.push(comDisponibilidade ? { ...e, ...disponibilidade(item) } : e);
+      if (!e) continue;
+      if (paraPlanejar && e.diaInteiro) e.ateDia = ateDiaDe(e.inicio, item.end?.date);
+      todos.push(comDisponibilidade ? { ...e, ...disponibilidade(item, { paraPlanejar }) } : e);
     }
     paginas += 1;
     pagina = typeof r.json?.nextPageToken === 'string' && r.json.nextPageToken && r.json.nextPageToken.length <= 2000 ? r.json.nextPageToken : null;
