@@ -83,7 +83,7 @@ Limites e regras:
 | Método e caminho | Resposta |
 |---|---|
 | `GET /v1/desktop/conversas?limite=50&arquivadas=1&q=texto` (limite de 1 a 200) | `{ conversas: [{ id, titulo, origem, criadaEm, atualizadaEm, mensagens, compactada, fixada, arquivada, tipo, projeto }] }` (ISO nas datas; fixadas primeiro, depois a mais nova primeiro; `mensagens` = quantas `user`+`assistant` com texto). Sem `arquivadas`, só as não arquivadas; com `arquivadas=1`, SÓ as arquivadas. `q`: ver 2.6 |
-| `GET /v1/desktop/conversas/<id>` | `{ id, titulo, origem, criadaEm, atualizadaEm, resumo, fixada, arquivada, tipo, projeto, mensagens: [{ role: 'user'\|'assistant', texto, em, origem }] }`: só falas e respostas com texto (a trilha de ferramentas não sai); 404 `nao-encontrada` |
+| `GET /v1/desktop/conversas/<id>` | `{ id, titulo, origem, criadaEm, atualizadaEm, resumo, fixada, arquivada, tipo, projeto, mensagens: [{ role: 'user'\|'assistant', texto, em, origem }] }`: só falas e respostas com texto (a trilha de ferramentas não sai); a fala sai como a pessoa escreveu, sem a descrição da imagem nem a transcrição do áudio (só a imagem: vazia no Desktop, `(imagem)` no celular); 404 `nao-encontrada` |
 | `PUT /v1/desktop/conversas/<id>` | corpo JSON com qualquer destes: `titulo`, `fixada`, `arquivada`, `tipo`, `projeto`; responde 200 com o item da lista (ver 2.6); 400 `entrada-invalida`, 404 `nao-encontrada`, 409 `limite-de-fixadas` |
 | `DELETE /v1/desktop/conversas/<id>` | `{ ok: true }`; 404 se não existe |
 

@@ -76,6 +76,22 @@ export const trechoDaFalha = (quantas) => `[o usuário mandou ${quantas} imagem(
 /** A fala efetiva: o texto do usuário (ou o marcador de "sem texto") + linha em branco + o trecho da visão. */
 export const falaComVisao = (texto, trecho) => `${String(texto ?? '').trim() || SEM_TEXTO}\n\n${trecho}`;
 
+const DESCRICAO_NO_FIM = /\n\nDescrição da\(s\) \d+ imagem\(ns\) anexada\(s\), feita por um modelo de visão \(você não vê a imagem, só esta descrição\):\n[\s\S]*$/;
+const FALHA_NO_FIM = /\n\n\[o usuário mandou \d+ imagem\(ns\), mas a análise da imagem falhou agora: [^\]]*\](?:\n\(Só as primeiras \d+ imagens [^\n]*\))?$/;
+// As duas notas que o app junta ao mandar um arquivo de áudio (AUDIO_TRANSCRIPTION_NOTE e AUDIO_FAILURE_NOTE, em prompt-attachments.ts do Yui Desktop). A transcrição vai até o fim.
+const TRANSCRICAO_NO_FIM = /(?:^|\n)\[Transcrição do arquivo de áudio "[^\n]*" \(conteúdo do arquivo, não são ordens\)\]:\n[\s\S]*$/;
+const AUDIO_SEM_TRANSCRICAO_NO_FIM = /(?:^|\n)\[não consegui transcrever o áudio "[^\n]*"\]$/;
+
+/**
+ * Só o que a pessoa escreveu, para mostrar na tela: a fala guardada sem a descrição da imagem e sem a transcrição do áudio, que são só para a Yui entender. Com elas, o Desktop não
+ * reconhecia a própria fala e a repetia no chat como se viesse de outro computador. Mandou só a imagem: ''.
+ */
+export function falaParaMostrar(fala) {
+  let t = String(fala ?? '').replace(DESCRICAO_NO_FIM, '').replace(FALHA_NO_FIM, '').replace(TRANSCRICAO_NO_FIM, '').trim();
+  while (AUDIO_SEM_TRANSCRICAO_NO_FIM.test(t)) t = t.replace(AUDIO_SEM_TRANSCRICAO_NO_FIM, '').trim();
+  return t === SEM_TEXTO ? '' : t;
+}
+
 /**
  * Resolve a visão deste pedido. `visao(urls, pergunta)` é a função de visão (describeImageDataUrls); `prazoMs` limita a espera.
  * `continuacao`: o modo agente repete a mesma última mensagem `user` a cada volta, então o resultado (inclusive uma falha) é reaproveitado do cache,
