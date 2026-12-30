@@ -508,7 +508,7 @@ await test('toda chave religada por uma parte vale sem reiniciar no catálogo, e
     assert.equal(item(k).reinicio, false, `${k}: vale sem reiniciar`);
     assert.ok(!/depois de reiniciar/i.test(`${item(k).descricao} ${item(k).detalhe ?? ''}`), `${k}: a descrição não pode mandar reiniciar`);
   }
-  assert.equal(new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS]).size, 59);
+  assert.equal(new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS]).size, 61);
   assert.deepEqual(cfg.CATALOGO.filter((c) => c.reinicio).map((c) => c.chave).sort(), [...PEDEM_REINICIO].sort());
   for (const k of tts.CHAVES_DA_VOZ) assert.match(`${item(k).descricao} ${item(k).detalhe ?? ''}`, /fala em curso terminar/, `${k}: diz que a troca espera a fala`);
 });

@@ -449,7 +449,7 @@ function rotuloDaChavePaga(c, temChave, env) {
   if (String(env.YUI_GEMINI_PAGO ?? '').trim().toLowerCase() !== 'true') return `${c.label}: desligada nas Configurações`;
   const g = criarGastoPago({ env }).resumo();
   if (g.ilegivel) return `${c.label}: parada, a conta do mês não pôde ser lida`;
-  return `${c.label}: ${emDolar(g.usd)} de ${emDolar(g.teto)} no mês`;
+  return `${c.label}: ${emDolar(g.usd)} de ${emDolar(g.teto)} no mês${g.falas ? ` (voz: ${emDolar(g.usdVoz)} de ${emDolar(g.tetoVoz)})` : ''}`;
 }
 
 export function describeAi({ gateway = null, env = process.env } = {}) {

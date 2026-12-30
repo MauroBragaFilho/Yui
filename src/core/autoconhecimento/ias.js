@@ -8,7 +8,7 @@ const ROTULOS = Object.freeze({
   groq: 'Groq', gemini: 'Google Gemini', 'gemini-pago': 'Google Gemini com a chave paga', huggingface: 'Hugging Face', openrouter: 'OpenRouter', cloudflare: 'Cloudflare Workers AI', together: 'Together AI', nvidia: 'NVIDIA', pollinations: 'Pollinations',
   omniroute: 'OmniRoute', freellmapi: 'FreeLLMAPI', local: 'um modelo local em casa', perfil: 'um perfil de IA',
 });
-const VOZES = Object.freeze({ omniroute: 'OmniRoute', azure: 'Azure (Microsoft)', edge: 'Edge (Microsoft)', sapi: 'a voz do Windows' });
+const VOZES = Object.freeze({ gemini: 'o Google direto, com a chave paga', omniroute: 'OmniRoute', azure: 'Azure (Microsoft)', edge: 'Edge (Microsoft)', sapi: 'a voz do Windows' });
 
 /** Um nome que pode ir ao texto, ou '' (nada que pareça endereço). */
 const nome = (v) => { const s = String(v ?? '').trim(); return s.length <= 80 && /^[\w.:\/@ +-]+$/.test(s) && !/:\/\/|\d{1,3}(\.\d{1,3}){3}|localhost|\.local\b/i.test(s) ? s : ''; };
@@ -38,7 +38,7 @@ function linhaDaVisao(env) {
 /** A chave paga do Gemini: se vale agora e quanto gastou no mês (a conta dela; o saldo de verdade só o Google sabe). */
 export function linhasDoGasto(env = process.env) {
   const g = criarGastoPago({ env }).resumo();
-  const conta = `${emDolar(g.usd)} de um teto de ${emDolar(g.teto)}, em ${g.pedidos} pedido${g.pedidos === 1 ? '' : 's'} (${g.conversas} de conversa e ${g.imagens} de imagem)`;
+  const conta = `${emDolar(g.usd)} de um teto de ${emDolar(g.teto)}, em ${g.pedidos} pedido${g.pedidos === 1 ? '' : 's'} (${g.falas ? `${g.conversas} de conversa, ${g.imagens} de imagem e ${g.falas} de voz, que gastou ${emDolar(g.usdVoz)} do teto dela, de ${emDolar(g.tetoVoz)}` : `${g.conversas} de conversa e ${g.imagens} de imagem`})`;
   const ligada = g.ilegivel ? 'ligada, mas parada: a conta do mês não pôde ser lida' : g.usd >= g.teto ? 'ligada, mas no teto: descansa até o mês virar' : 'ligada';
   const estado = { ligada, desligada: 'desligada', 'sem-chave': 'ligada nas Configurações, mas sem chave cadastrada', 'provedor-desligado': 'com o provedor desligado em Provedores e chaves' }[estadoDaChavePaga(env)];
   return [`- Chave paga do Gemini: ${estado}. Neste mês: ${conta}.`,
@@ -53,11 +53,13 @@ export async function configDaVoz(env = process.env) {
 function linhaDaVoz(env, t) {
   if (!t) return '';
   const app = String(env?.YUI_DESKTOP ?? '').trim().toLowerCase() === 'ativo';
-  if (!t.enabled && !(app && t.omniroute)) return '- Voz (a sua fala): a fala na call do Discord está desligada.';
+  const direto = t.gemini && t.providers[0] === 'gemini' && criarGastoPago({ env }).pode('voz') && chavesPagasDoGemini(env).length > 0;
+  if (!t.enabled && !(app && (t.omniroute || direto))) return '- Voz (a sua fala): a fala na call do Discord está desligada.';
   const onde = t.enabled ? '' : ', só no app (na call está desligada)';
-  const reservas = t.providers.filter((p) => !(t.omniroute && p === 'omniroute')).map((p) => VOZES[p]).filter(Boolean).join(', ');
-  if (t.omniroute && t.providers[0] === 'omniroute') return `- Voz (a sua fala): pelo OmniRoute, modelo ${t.omnirouteModel}, voz ${t.omnirouteVoice}${reservas ? `; reserva: ${reservas}` : ''}${onde}.`;
-  return `- Voz (a sua fala): ${t.providers.map((p) => VOZES[p]).filter(Boolean).join(', ') || 'nenhum provedor'}${onde}.`;
+  const reservas = t.providers.filter((p) => p !== 'gemini' && (direto || !(t.omniroute && p === 'omniroute'))).map((p) => VOZES[p]).filter(Boolean).join(', ');
+  if (direto) return `- Voz (a sua fala): direto no Google com a chave paga, modelo ${t.geminiModel}, voz ${t.geminiVoice}${reservas ? `; reserva: ${reservas}` : ''}${onde}.`;
+  if (t.omniroute && t.providers.find((p) => p !== 'gemini') === 'omniroute') return `- Voz (a sua fala): pelo OmniRoute, modelo ${t.omnirouteModel}, voz ${t.omnirouteVoice}${reservas ? `; reserva: ${reservas}` : ''}${onde}.`;
+  return `- Voz (a sua fala): ${t.providers.filter((p) => p !== 'gemini').map((p) => VOZES[p]).filter(Boolean).join(', ') || 'nenhum provedor'}${onde}.`;
 }
 
 /**

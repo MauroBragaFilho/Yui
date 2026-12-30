@@ -232,6 +232,18 @@ async function explicar(extra) {
 }
 
 console.log('\n── A conta e o teto ──');
+await test('carregar a conta do gasto (ou a voz que a usa) não carrega o registrador de logs, que cria a pasta de logs: ele só entra quando há um aviso', () => {
+  const raiz = path.resolve(import.meta.dirname, '..', 'src');
+  const vistos = new Set();
+  const seguir = (arquivo) => {
+    if (vistos.has(arquivo)) return;
+    vistos.add(arquivo);
+    for (const [, alvo] of fs.readFileSync(arquivo, 'utf8').matchAll(/^(?:import|export)\b[^;]*?from '(\.[^']+)'/gm)) seguir(path.resolve(path.dirname(arquivo), alvo));
+  };
+  seguir(path.join(raiz, 'services', 'tts', 'providers', 'gemini.js'));
+  assert.ok(vistos.has(path.join(raiz, 'gateway', 'gastoPago.js')) && vistos.has(path.join(raiz, 'core', 'channel', 'idemPersistente.js')), 'a busca seguiu os arquivos');
+  assert.ok(!vistos.has(path.join(raiz, 'utils', 'logger.js')));
+});
 await test('o preço por modelo, com o raciocínio contado como saída e o desconhecido no mais caro', () => {
   const perto = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} x ${b}`);
   perto(custoDoPedido({ modelo: 'gemini-flash-lite-latest', uso: { prompt_tokens: 1e6, completion_tokens: 0 } }), 0.30);
@@ -253,7 +265,7 @@ await test('soma no arquivo, só números, e sobrevive ao reinício', async () =
   const r = rede({ paga: 'segredo da resposta' });
   await roteador(envPago(), r).chat({ model: GEMINI_PAGO, messages: [{ role: 'user', content: 'segredo do pedido' }] });
   const texto = fs.readFileSync(ARQ, 'utf8');
-  assert.deepEqual(Object.keys(JSON.parse(texto)).sort(), ['conversas', 'imagens', 'mes', 'pedidos', 'usd', 'version']);
+  assert.deepEqual(Object.keys(JSON.parse(texto)).sort(), ['conversas', 'falas', 'imagens', 'mes', 'pedidos', 'usd', 'usdVoz', 'version']);
   assert.ok(!/segredo|falsa/.test(texto));
   esquecerGastoParaTeste();
   const g = criarGastoPago({ env: envPago(), agora: () => JANEIRO });

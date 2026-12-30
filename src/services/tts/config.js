@@ -54,7 +54,7 @@ function list(env, name, def) {
 }
 
 /** Provedores que existem nesta versão. Os demais nomes são ignorados com aviso. */
-export const KNOWN_PROVIDERS = Object.freeze(['sapi', 'edge', 'azure', 'omniroute']);
+export const KNOWN_PROVIDERS = Object.freeze(['sapi', 'edge', 'azure', 'omniroute', 'gemini']);
 
 /** Padrão de quanto a fala espera pela 1ª frase (output.js) e base do orçamento de nuvem do motor (engine.js). */
 export const FIRST_SENTENCE_WAIT_MS = 20_000;
@@ -69,6 +69,8 @@ export const DEFAULT_OMNIROUTE_MODEL = 'google/gemini-3.8-flash-tts';
 export const DEFAULT_OMNIROUTE_VOICE = 'Leda';
 /** O estilo padrão (em inglês: o Gemini TTS entende melhor), usado só com um modelo do Gemini e sem YUI_TTS_OMNIROUTE_ESTILO. */
 export const DEFAULT_OMNIROUTE_STYLE = 'Say in a warm, natural and slightly playful tone, in Brazilian Portuguese';
+/** Os modelos de voz do Google que a chave paga pode usar (o primeiro é o padrão). */
+export const GEMINI_TTS_MODELS = Object.freeze(['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']);
 const OMNIROUTE_NAME_RE = /^[A-Za-z0-9][\w.:@/-]{0,119}$/;
 const OMNIROUTE_VOICE_RE = /^[A-Za-z0-9][\w.:@/-]{0,79}$/;
 
@@ -102,13 +104,15 @@ export function cleanOmnirouteStyle(value) {
 
 export function getTtsConfig(env = process.env) {
   const omniroute = bool(env, 'YUI_TTS_OMNIROUTE', false);
+  const gemini = bool(env, 'YUI_TTS_GEMINI', false);
   const cloudProviders = bool(env, 'YUI_TTS_CLOUD', false) ? (String(env.AZURE_SPEECH_KEY || '').trim() ? ['azure', 'edge', 'sapi'] : ['edge', 'sapi']) : ['sapi'];
   return {
     enabled: masterSwitch(env, 'YUI_TTS_ENABLED', true),
     // Com a nuvem ligada (YUI_TTS_CLOUD=true) a voz neural vem primeiro e o SAPI fica de reserva.
     // Nuvem + chave do Azure: azure (oficial) > edge > SAPI. A chave nunca entra neste objeto: só se ela EXISTE.
-    // Com YUI_TTS_OMNIROUTE=true o omniroute vai na frente de tudo (omniroute > azure > edge > SAPI); uma lista escrita em YUI_TTS_PROVIDERS vale como está.
-    providers: list(env, 'YUI_TTS_PROVIDERS', omniroute ? ['omniroute', ...cloudProviders] : cloudProviders),
+    // Com YUI_TTS_OMNIROUTE=true o omniroute vai na frente (omniroute > azure > edge > SAPI), e com YUI_TTS_GEMINI=true a chave paga vai na frente de todos;
+    // uma lista escrita em YUI_TTS_PROVIDERS vale como está.
+    providers: list(env, 'YUI_TTS_PROVIDERS', [...(gemini ? ['gemini'] : []), ...(omniroute ? ['omniroute'] : []), ...cloudProviders]),
     cloud: bool(env, 'YUI_TTS_CLOUD', false),
     voiceTools: bool(env, 'YUI_VOICE_TOOLS', false),
 
@@ -157,6 +161,15 @@ export function getTtsConfig(env = process.env) {
     edgeMaxCharsPerDay: int(env, 'YUI_TTS_EDGE_MAX_CHARS_PER_DAY', 100000, 1000, 2000000),
     edgeTimeoutMs: int(env, 'YUI_TTS_EDGE_TIMEOUT_MS', 8000, 2000, 30000),
     edgeColdTimeoutMs: int(env, 'YUI_TTS_EDGE_COLD_TIMEOUT_MS', 12000, 3000, 60000),
+
+    // Voz direto no Google, com a chave paga (providers/gemini.js; a chave NÃO está aqui). A voz e a regra do texto sensível são as do OmniRoute: o destino é o
+    // mesmo. Os prazos têm folga: a maior frase medida (130 caracteres) chegou inteira em 2,2 s, e passar deles é cair no OmniRoute.
+    gemini,
+    geminiModel: GEMINI_TTS_MODELS.includes(String(env.YUI_TTS_GEMINI_MODELO ?? '').trim()) ? String(env.YUI_TTS_GEMINI_MODELO).trim() : GEMINI_TTS_MODELS[0],
+    geminiVoice: safeOmnirouteVoice(env.YUI_TTS_OMNIROUTE_VOZ),
+    geminiSensitive: bool(env, 'YUI_TTS_OMNIROUTE_SENSIVEL', false),
+    geminiTimeoutMs: 6000,
+    geminiColdTimeoutMs: 6000, // a 1ª frase também: se o Google travar, sobra prazo para o OmniRoute acordar e falar com a mesma voz
 
     // Voz pelo OmniRoute (o endereço e a chave NÃO estão aqui: vêm do provedor "omniroute" que a Yui já usa para a IA, em src/gateway/providers.js).
     // Desligado por padrão. `omnirouteSensitive`: texto sensível (conversa privada) só vai ao OmniRoute com YUI_TTS_OMNIROUTE_SENSIVEL=true.

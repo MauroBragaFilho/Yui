@@ -24,7 +24,7 @@
  *    existe?). O helper residente (~150 MB) nasce na 1ª fala ou em `warmupTts()`.
  *
  * Provedores: `sapi` (voz do Windows, local), `edge` e `azure` (nuvem da Microsoft) e `omniroute` (nuvem, pelo gateway de IA: a Leda do Gemini TTS;
- * providers/omniroute.js). O Piper ficou para depois (T1b §1).
+ * providers/omniroute.js) e `gemini` (a mesma Leda direto no Google, com a chave paga: providers/gemini.js). O Piper ficou para depois (T1b §1).
  *
  * Contrato de `deps` (todas SÍNCRONAS): isEnabled(guildId), isBanned(userId, guildId),
  * isBot(userId, guildId) (só `false` EXATO prova humano; `undefined`/`null`/desconhecido = bot),
@@ -45,6 +45,7 @@ import { createSapiProvider, getPowerShellPath } from './providers/sapi.js';
 import { createEdgeProvider } from './providers/edge.js';
 import { createAzureProvider } from './providers/azure.js';
 import { createOmnirouteProvider } from './providers/omniroute.js';
+import { createGeminiProvider } from './providers/gemini.js';
 import { checkSpeakableText, createLimiter, decideSpeak, findPii, isBlockedSpeech } from './policy.js';
 import { createSpeakerManager } from './output.js';
 import { registrarRecarga } from '../../core/recargaAoVivo.js';
@@ -238,7 +239,7 @@ let lastInit = { enabled: false, reason: 'not-initialized' };
 // da subida (`initTts`); a Yui continua na call (a conexão é do voiceHandler; a voz só solta o player dela). Os contadores dos tetos (falas do dia no OmniRoute,
 // caracteres do mês no Azure e do dia no Edge) passam para a voz nova: mudar um ajuste não zera o teto.
 export const CHAVES_DA_VOZ = Object.freeze([
-  'YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_CLOUD', 'YUI_TTS_OMNIROUTE_KEEPALIVE_MINUTES', 'YUI_TTS_ESPERA_429_S', 'YUI_TTS_OMNIROUTE_ESTILO',
+  'YUI_TTS_ENABLED', 'YUI_TTS_GEMINI', 'YUI_TTS_GEMINI_MODELO', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_CLOUD', 'YUI_TTS_OMNIROUTE_KEEPALIVE_MINUTES', 'YUI_TTS_ESPERA_429_S', 'YUI_TTS_OMNIROUTE_ESTILO',
   'YUI_TTS_OMNIROUTE_MODELO', 'YUI_TTS_OMNIROUTE_VOZ', 'YUI_TTS_OMNIROUTE_TETO_DIA', 'YUI_TTS_OMNIROUTE_TIMEOUT_MS', 'YUI_TTS_AZURE_VOICE', 'YUI_TTS_EDGE_VOICE',
   'YUI_TTS_SAPI_RATE', 'YUI_TTS_MAX_CHARS', 'YUI_TTS_MAX_SENTENCES', 'YUI_TTS_MAX_SENTENCE_CHARS', 'YUI_TTS_MAX_SECONDS', 'YUI_TTS_USER_GAP_SECONDS',
   'YUI_TTS_USER_PER_MIN', 'YUI_TTS_GUILD_PER_MIN', 'YUI_TTS_GLOBAL_PER_MIN', 'YUI_TTS_BARGE_IN', 'YUI_TTS_BARGE_IN_MS', 'AZURE_SPEECH_KEY', 'AZURE_SPEECH_REGION',
@@ -311,6 +312,9 @@ function buildProviders(cfg, overrides, log, now, usos = novosUsos()) {
       // Nuvem pelo OmniRoute: a chave própria (YUI_TTS_OMNIROUTE) e o texto sensível (YUI_TTS_OMNIROUTE_SENSIVEL) são decididos pela porta do próprio
       // provedor (engine.js); o endereço e a chave são os do provedor "omniroute" da IA, lidos do ambiente a cada fala.
       out.push(createOmnirouteProvider({ config: cfg, env: overrides.env ?? process.env, logger: log, now, usage: usos.omniroute }));
+    } else if (name === 'gemini') {
+      // Nuvem direto no Google: YUI_TTS_GEMINI, a chave paga e os tetos são conferidos pela porta do próprio provedor, a cada fala.
+      out.push(createGeminiProvider({ config: cfg, env: overrides.env ?? process.env, logger: log, now }));
     } else if (name === 'edge') {
       // Nuvem: o motor só a usa com YUI_TTS_CLOUD=true e texto não sensível (porta de privacidade do engine.js).
       out.push(createEdgeProvider({ config: cfg, logger: log, now, usage: usos.edge }));
@@ -448,8 +452,9 @@ export async function initTts(options) {
     }
     log.info(
       `[TTS] Pronto: provedores=${cfg.providers.map((n) => tag(n)).join(',')}, nuvem=${cfg.cloud ? 'ligada' : 'desligada'}, ` +
-        `${cfg.omniroute ? 'omniroute=ligado, ' : ''}limite=${cfg.maxChars} caracteres/${cfg.maxSentences} frases/${cfg.maxSeconds}s.`,
+        `${cfg.gemini && cfg.providers.includes('gemini') ? `gemini=ligado (${modelTag(cfg.geminiModel)}), ` : ''}${cfg.omniroute ? 'omniroute=ligado, ' : ''}limite=${cfg.maxChars} caracteres/${cfg.maxSentences} frases/${cfg.maxSeconds}s.`,
     );
+    if (cfg.gemini && !cfg.providers.includes('gemini')) log.warn('[TTS] YUI_TTS_GEMINI=true, mas "gemini" não está em YUI_TTS_PROVIDERS: a voz com a chave paga não será usada.');
     if (cfg.omniroute) {
       if (cfg.providers.includes('omniroute')) {
         log.info(

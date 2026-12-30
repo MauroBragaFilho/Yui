@@ -138,9 +138,10 @@ Quando ela deixa de falar, **o texto continua no chat**: só a fala é cortada.
 | Variável | Para que serve | Padrão |
 |----------|----------------|--------|
 | `YUI_TTS_ENABLED` | Chave mestra. `false` = nunca fala e nem sobe o processo da voz. Um valor que ela não reconhece (por exemplo `falso`) também desliga | `true` |
-| `YUI_TTS_PROVIDERS` | Provedores de voz, em ordem. Existem `sapi` (voz do Windows), `edge` e `azure` (nuvem); `piper` ainda não existe e é ignorado com um aviso no log | `sapi` (com `YUI_TTS_CLOUD=true`: `edge,sapi`, ou `azure,edge,sapi` se houver `AZURE_SPEECH_KEY`) |
+| `YUI_TTS_PROVIDERS` | Provedores de voz, em ordem. Existem `sapi` (voz do Windows), `edge`, `azure`, `omniroute` e `gemini` (nuvem); `piper` ainda não existe e é ignorado com um aviso no log | `sapi` (com `YUI_TTS_CLOUD=true`: `edge,sapi`, ou `azure,edge,sapi` se houver `AZURE_SPEECH_KEY`) |
 | `YUI_TTS_CLOUD` | `true` liga a voz neural da nuvem (o texto falado sai para a Microsoft; só resposta não sensível). Veja o [passo 9b](#-9b-azure-speech-oficial-como-criar-a-chave) e o [passo 10](#-10-uma-voz-melhor-no-futuro) | `false` |
-| `YUI_TTS_OMNIROUTE` | `true` liga a voz pelo **OmniRoute** (a Leda do Gemini TTS, pelo gateway de IA), na frente de todas as outras. Veja o [passo 9c](#-9c-voz-pelo-omniroute-gemini-tts) | `false` |
+| `YUI_TTS_OMNIROUTE` | `true` liga a voz pelo **OmniRoute** (a Leda do Gemini TTS, pelo gateway de IA), na frente das outras (só a voz com a chave paga vem antes). Veja o [passo 9c](#-9c-voz-pelo-omniroute-gemini-tts) | `false` |
+| `YUI_TTS_GEMINI` | `true` fala com a Leda direto no Google, com a sua **chave paga** do Gemini, antes do OmniRoute. Veja o [passo 9d](#-9d-voz-com-a-chave-paga-do-gemini) | `false` |
 | `YUI_TTS_SAPI_VOICE` | Nome (ou parte do nome) de outra voz instalada | primeira voz pt-BR |
 | `YUI_TTS_SAPI_RATE` | Velocidade da fala, de `-10` (lenta) a `10` (rápida) | `0` |
 | `YUI_TTS_MAX_CHARS` | Quanto ela fala por resposta, em caracteres (60 a 600) | `220` |
@@ -274,6 +275,22 @@ A voz padrão pode vir do **OmniRoute** (o gateway de IA que a Yui já usa): a Y
 - **Cada uso da exceção fica registrado**: um contador (no diagnóstico da fala, bloco `omniroute`: `sensitiveSent`) e uma linha de log `fala sensível enviada ao OmniRoute (total=N)`. O log nunca leva o texto, trecho dele, tamanho nem hash.
 - **Credenciais nunca vão à síntese**, nem com a exceção ligada: texto com cara de chave de API, token (inclusive de bot do Discord), `Bearer`, hexadecimal longo ou senha, ou que contenha o valor de uma variável de segredo, passa pelo mascaramento de segredos da Yui e é falado **só pelo provedor local** (que não sai do computador); o evento é contado (`secretBlocked`, no mesmo diagnóstico) e o log leva só um número. Vale para o OmniRoute, o Azure e o Edge.
 - Esta chave só escolhe para onde o texto pode ir: a regra de nunca falar conteúdo sensível numa call pública (passo 5) continua valendo à parte.
+
+## ⚡ 9d. Voz com a chave paga do Gemini
+
+A mesma **Leda**, direto no Google e sem passar pelo OmniRoute. Resolve duas coisas: a cota gratuita, que acaba depois de poucas falas por dia, e parte da espera. Medido em 30/12/2026, com três frases por modo: a frase completa chegou em 1,7 s, contra 3,0 s do pedido feito do jeito antigo.
+
+1. Tenha a [chave paga do Gemini](GATEWAY.md#chave-paga-do-gemini) cadastrada e ligada.
+2. Em **Configurações → Voz**, ligue **Voz com a chave paga** (`YUI_TTS_GEMINI`). Só a voz é religada, depois de a fala em curso terminar.
+3. O teto dela (`YUI_TTS_GEMINI_TETO`, 5 dólares por mês, dentro do teto da chave paga) fica nas **Opções avançadas**. Cinco dólares dão umas três horas de fala no Flash.
+
+- **Se você escreveu `YUI_TTS_PROVIDERS` à mão**, ponha `gemini` no começo da lista (por exemplo `gemini,omniroute,sapi`). Fora dela, a chave paga não é usada, e o log avisa.
+- **Quem usa:** a fala na call do Discord e o botão de ouvir a resposta no Yui Desktop e no celular.
+- **Se falhar ou chegar ao teto**, o OmniRoute assume (se ele estiver ligado, [passo 9c](#-9c-voz-pelo-omniroute-gemini-tts)). Como a voz é a mesma, isso vale até no meio de uma resposta. Os outros provedores (voz diferente) só entram na resposta seguinte.
+- **Modelo** (`YUI_TTS_GEMINI_MODELO`): o Flash é a voz de sempre; o Flash-Lite começou ainda mais rápido na medição (frase completa em 1,1 s) e custa um terço a menos.
+- **A voz** é a de `YUI_TTS_OMNIROUTE_VOZ`. A instrução de estilo (`YUI_TTS_OMNIROUTE_ESTILO`) não se aplica: este modelo lê o texto ao pé da letra.
+- **O gasto** é uma estimativa, pelos números que o Google devolve e pela tabela de `src/gateway/gastoPago.js`. Fala interrompida ou que passou do prazo conta como cheia.
+- **Privacidade:** as mesmas regras do passo 9c, com a mesma chave para o texto sensível (`YUI_TTS_OMNIROUTE_SENSIVEL`). O pedido vai com `store: false`, para o Google não guardar a conversa.
 
 ---
 

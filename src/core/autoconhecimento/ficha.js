@@ -5,6 +5,7 @@
 // O repositório é público: nada de nome, endereço, aparelho ou projeto de ninguém aqui.
 
 import { validarUrlLocalPrivada } from '../ai/localPrivada.js';
+import { chavesPagasDoGemini } from '../../gateway/providers.js';
 
 const valor = (env, chave) => String(env?.[chave] ?? '').trim().toLowerCase();
 /** Liga só com um destes valores (padrão desligado). */
@@ -16,6 +17,8 @@ const SIM = ['true', '1', 'on', 'sim', 'yes'];
 /** O Yui Desktop e o app do celular entram pela mesma porta: sem YUI_DESKTOP=ativo nenhum dos dois funciona. */
 const comApp = (env) => valor(env, 'YUI_DESKTOP') === 'ativo';
 export const falaNaCall = (env) => ['', 's', ...SIM].includes(valor(env, 'YUI_TTS_ENABLED'));
+/** A voz pela chave paga: ligada, com a chave cadastrada e valendo, e na frente da ordem das vozes. O teto do mês é dito na própria frase. */
+const vozPaga = (env) => ['s', ...SIM].includes(valor(env, 'YUI_TTS_GEMINI')) && chavesPagasDoGemini(env).length > 0 && /^(gemini\b|$)/.test(valor(env, 'YUI_TTS_PROVIDERS'));
 const comGoogle = (env) => SIM.includes(valor(env, 'YUI_GOOGLE'));
 const comSemana = (env) => comGoogle(env) && valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' && valor(env, 'YUI_GOOGLE_SEMANA') === 'ativo';
 
@@ -25,8 +28,8 @@ export const CAPACIDADES = Object.freeze([
     faz: (env) => `converso no Discord${comApp(env) ? ', no Yui Desktop e no celular' : ''} com a mesma personalidade e lembro das últimas horas de cada conversa`, falta: 'entender sempre um pedido dito de um jeito muito diferente do comum' },
   { id: 'memoria', nome: 'memória', termos: 'memoria lembranca lembra guarda aprende esquece', chaves: ['YUI_MEMORY_ENABLED'], estado: quando('YUI_MEMORY_ENABLED', 'true'), codigo: 'src/core/memory/store.js',
     faz: 'guardo o que o dono pede, com a memória dele separada da dos outros, e corrijo ou apago quando ele manda', falta: 'achar uma lembrança pelo sentido; hoje procuro pelas palavras' },
-  { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_DESKTOP'], estado: (env) => (falaNaCall(env) || comApp(env) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
-    faz: (env) => [falaNaCall(env) ? 'ouço e respondo falando na call do Discord' : 'na call do Discord a minha fala está desligada', comApp(env) ? `no Desktop e no celular o dono pode gravar a fala${['s', ...SIM].includes(valor(env, 'YUI_TTS_OMNIROUTE')) ? ' e ouvir a minha resposta' : ''}` : ''].filter(Boolean).join('; '), falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
+  { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_GEMINI', 'YUI_GEMINI_PAGO', 'YUI_DESKTOP'], estado: (env) => (falaNaCall(env) || comApp(env) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
+    faz: (env) => [falaNaCall(env) ? 'ouço e respondo falando na call do Discord' : 'na call do Discord a minha fala está desligada', comApp(env) ? `no Desktop e no celular o dono pode gravar a fala${['s', ...SIM].includes(valor(env, 'YUI_TTS_OMNIROUTE')) || vozPaga(env) ? ' e ouvir a minha resposta' : ''}` : '', vozPaga(env) ? 'falo mais depressa pela chave paga do dono, até o teto da voz no mês' : ''].filter(Boolean).join('; '), falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
   { id: 'lembretes', nome: 'lembretes e listas', termos: 'lembrete lembretes lista listas avisa alarme', chaves: ['YUI_REMINDERS_ENABLED'], estado: (env) => (valor(env, 'YUI_REMINDERS_ENABLED') === 'false' ? 'desligado' : 'ligado'), codigo: 'src/reminders/assistant.js',
     faz: 'marco lembretes em português, com repetição e adiamento, e cuido de listas', falta: 'lembrar por lugar (quando o dono chegar em algum canto)' },
   { id: 'google', nome: 'Google Agenda e Tarefas', termos: 'google agenda calendario evento tarefa tarefas compromisso', chaves: ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR', 'YUI_GOOGLE_SEMANA'],
@@ -53,8 +56,8 @@ export const CAPACIDADES = Object.freeze([
     faz: 'vejo as imagens que me mandam', falta: 'ver a tela ou a câmera por conta própria, ler PDF anexado e editar uma imagem pronta' },
   { id: 'artes', nome: 'artes', termos: 'arte artes desenho imagem gerar logo', chaves: ['YUI_ARTES'], estado: sempre, codigo: 'src/handlers/artes.js',
     faz: (env) => (valor(env, 'YUI_ARTES') === 'true' ? 'crio imagens, com o formato certo para cada uso, e refaço com ajustes' : 'crio imagens'), falta: 'mais imagens boas por dia; a cota gratuita é curta' },
-  { id: 'pago', nome: 'chave paga do Gemini', termos: 'paga pago gasto credito creditos teto', chaves: ['YUI_GEMINI_PAGO', 'YUI_GEMINI_PAGO_TETO'], estado: quando('YUI_GEMINI_PAGO', 'true'), codigo: 'src/gateway/gastoPago.js',
-    faz: 'quando as IAs gratuitas não respondem, uso a chave paga do dono de reserva e faço a conta do gasto, até o teto do mês', falta: 'usar a chave paga também na voz e nas artes' },
+  { id: 'pago', nome: 'chave paga do Gemini', termos: 'paga pago gasto credito creditos teto', chaves: ['YUI_GEMINI_PAGO', 'YUI_GEMINI_PAGO_TETO', 'YUI_TTS_GEMINI', 'YUI_TTS_GEMINI_TETO'], estado: quando('YUI_GEMINI_PAGO', 'true'), codigo: 'src/gateway/gastoPago.js',
+    faz: 'quando as IAs gratuitas não respondem, uso a chave paga do dono de reserva e faço a conta do gasto, até o teto do mês', falta: (env) => (vozPaga(env) ? 'usar a chave paga também nas artes' : 'usar a chave paga também na voz e nas artes') },
   { id: 'pesquisa', nome: 'pesquisa na web', termos: 'pesquisa web internet busca buscar procurar noticia fonte', chaves: [], estado: sempre, codigo: 'src/core/ai/researchAgent.js',
     faz: 'pesquiso na web, leio as páginas e cito a fonte', falta: 'pesquisa longa, de muitos passos' },
   { id: 'iniciativa', nome: 'iniciativa', termos: 'iniciativa assunto sozinha proativa avisar aviso', chaves: ['YUI_DM_ASSUNTO', 'YUI_DM_ASSUNTO_PESSOAL'], estado: quando('YUI_DM_ASSUNTO', 'ativo'), codigo: 'src/cerebro/dmAssunto.js',

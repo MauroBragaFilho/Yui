@@ -19,7 +19,7 @@
  *  - Disjuntor por provedor: 3 falhas em 2 min abrem por 60 s (local) ou 10 min (nuvem);
  *    depois entra 1 tentativa de meia-abertura.
  *  - "Sticky": o chamador cria um objeto `{}` por resposta. O provedor da 1ª síntese fala
- *    a resposta inteira; se ele cair no meio, devolve null (sem trocar de voz).
+ *    a resposta inteira; se ele cair no meio, só continua quem vem depois na ordem com a MESMA voz (`voz` do provedor); sem ninguém assim, devolve null.
  *  - Mutex global: uma síntese por vez (RAM e CPU do PC são apertados). Quem espera
  *    respeita o `signal`.
  *
@@ -41,7 +41,7 @@ const MAX_TEXT_CHARS = 1000;
 const LOG_THROTTLE_MS = 10 * 60_000;
 
 /** Códigos de falha que significam "limite de uso do provedor" (429): o disjuntor abre na hora (ver recordFailure). */
-const RATE_LIMIT_CODES = new Set(['OMNIROUTE_RATE', 'RATE_LIMIT']);
+const RATE_LIMIT_CODES = new Set(['OMNIROUTE_RATE', 'GEMINI_RATE', 'RATE_LIMIT']);
 
 const BREAKER_DEFAULTS = Object.freeze({
   threshold: 3,
@@ -446,8 +446,12 @@ export function createEngine({ providers = [], config, logger, now, timers, env 
         chain = chain.filter(isLocal);
       }
       const stuck = sticky && typeof sticky === 'object' ? sticky.provider : undefined;
-      // Sticky: a resposta inteira usa o mesmo provedor. Se ele não está disponível, não troca de voz.
-      if (stuck) chain = chain.filter((p) => p.name === stuck);
+      // Sticky: a resposta inteira usa o mesmo provedor. Se ele cair, só segue por outro com a mesma voz (e que venha depois dele na ordem).
+      if (stuck) {
+        const at = configured.findIndex((p) => p.name === stuck);
+        const voz = configured[at]?.voz;
+        chain = chain.filter((p) => p.name === stuck || (voz && p.voz === voz && configured.indexOf(p) > at));
+      }
       if (!chain.length) {
         logThrottled('empty-chain', 'warn', '[TTS] Nenhum provedor disponível para esta síntese.');
         return null;
@@ -482,7 +486,7 @@ export function createEngine({ providers = [], config, logger, now, timers, env 
           if (r.ok) {
             trialOwner = null;
             recordSuccess(p);
-            if (sticky && typeof sticky === 'object' && !sticky.provider) sticky.provider = p.name;
+            if (sticky && typeof sticky === 'object') sticky.provider = p.name;
             const v = r.value;
             return { pcm: toBuffer(v.pcm), sampleRate: Number(v.sampleRate), channels: Number(v.channels), provider: p.name };
           }
