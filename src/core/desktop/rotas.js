@@ -32,7 +32,7 @@ import { blocoSobreEla, fecharSeMudouDeAssunto } from '../autoconhecimento/index
 import { comoPedirWhatsApp } from '../ai/promptConversa.js';
 import { anotarUltimaResposta } from '../ai/ultimaResposta.js';
 import { versaoInstalada } from '../versao.js';
-import { rotearAprendizado, observarAprendizado } from '../memory/aprendizado.js';
+import { rotearAprendizado, observarAprendizado, descartarAprendizado } from '../memory/aprendizado.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
 import { audit } from '../audit.js';
 import { logger } from '../../utils/logger.js';
@@ -75,7 +75,8 @@ import { ferramentasDoCelularLigadas, soAsDoCelular, montarSistemaDoCelular, tri
 import { criarObservador, observadorPadrao } from '../inteligencia/observador.js';
 import { comEstado, estadoVivoLigado, estadoVivoDoProcesso, fluxoDeEstadoDoProcesso } from './estadoVivo.js';
 import { criarFerramentasDoServidor, executarLaco, criarMemoriaDoTurno, chaveDoTurno, RESERVA_DA_ULTIMA_RODADA_MS, TEXTO_DA_FALHA_NO_MEIO, trilhaCompleta, memoriaSalvarLigada, chatDoDesktopDoDono, ehLembrancaDoDono } from './ferramentasServidor.js';
-import { continuidadeLigada, rotearContinuidade, observarMensagem } from '../continuidade.js';
+import { continuidadeLigada, rotearContinuidade, observarMensagem, descartarContinuidade } from '../continuidade.js';
+import { semanaLigada } from '../../integrations/google/config.js';
 import { criarPropostas, labLigado, ID_DE_PROPOSTA, RAMO_VALIDO, NOME_DE_PROJETO } from '../laboratorio/servico.js';
 import { copiaNaHoraLigada, ErroDeCopia, gestorDeCopiasDoProcesso } from '../laboratorio/copias.js';
 import { MENSAGEM_INCERTA, MENSAGEM_INDISPONIVEL } from '../laboratorio/clienteWorker.js';
@@ -304,6 +305,8 @@ function carregarDeps(deps = {}) {
     canal: deps.canal ?? null,
     // o WhatsApp do dono (src/core/whatsapp): null = a porta do processo, só com YUI_WHATSAPP ligada; os testes passam um falso
     whatsapp: deps.whatsapp ?? null,
+    // "organiza minha semana" (src/integrations/google/assistenteEscrita.js): null = o assistente do processo; os testes passam o deles
+    semana: deps.semana ?? null,
   };
 }
 /** As ferramentas do servidor no chat do Desktop: ligadas, salvo YUI_DESKTOP_FERRAMENTAS_SERVIDOR=off (ou false, 0, nao). */
@@ -1082,6 +1085,19 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   }
   // outro assunto fecha o "continua" do autoconhecimento, mesmo que uma pré-rota responda
   if (!programa && !continuacao && !subagente && !retomada) fecharSeMudouDeAssunto({ texto: fala, porta: origemDoAparelho(ctx) === 'celular' && ferramentasDoCelularLigadas(d.env) ? 'celular' : 'desktop' });
+  // "Organiza minha semana" (YUI_GOOGLE_SEMANA, padrão off): por código, ANTES do WhatsApp (o "sim" logo depois da proposta é dela, e qualquer outra fala a descarta).
+  // Com imagem não há pedido: só cai a proposta desta conversa.
+  if (!programa && !continuacao && !subagente && !retomada && semanaLigada(d.env) && chatDoDesktopDoDono(ctx)) {
+    const temImagem = imagensDaUltimaFala(corpo.messages).length || imagensDaUltimaFala(originais).length;
+    const { routeSemanaGoogle } = await import('../../integrations/google/assistenteEscrita.js');
+    const semana = await routeSemanaGoogle({ text: temImagem ? '' : fala, userId: String(ctx.userId), isOwner: true, canal: `app:${chaveDoAparelho}:${conversaId ?? sessao ?? 'fio'}`, privado: true, now: d.agora() }, { env: d.env, assistente: d.semana });
+    if (semana.handled) {
+      descartarContinuidade(ctx.userId, 'desktop'); // uma proposta anterior não fica esperando o mesmo "sim"
+      descartarAprendizado(ctx.userId, 'desktop');
+      if (whatsappNaChave(d.env)) (d.whatsapp ?? (await import('../whatsapp/porta.js')).portaDoWhatsApp())?.descartar?.(ctx.userId);
+      return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasForaDoBloco(semana.text), conversaId, sessao, agente, via: 'semana' });
+    }
+  }
   // WhatsApp (YUI_WHATSAPP, padrão off): por código, ANTES do interpretador (ele não vê estes pedidos). Só mensagem nova do dono. A conversa guarda duas linhas neutras.
   if (!programa && !continuacao && !subagente && !retomada && whatsappNaChave(d.env)) {
     const doZap = await rotearWhatsAppDoApp(ctx, d, {

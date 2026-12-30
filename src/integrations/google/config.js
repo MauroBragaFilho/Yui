@@ -60,6 +60,12 @@ export const escritaLigada = (env = process.env) => modoDeEscrita(env) === 'ativ
  */
 export const alterarLigado = (env = process.env) => escritaLigada(env) && String(env?.YUI_GOOGLE_ALTERAR ?? '').trim().toLowerCase() === 'ativo';
 
+/**
+ * "Organiza minha semana" (YUI_GOOGLE_SEMANA = off (padrão) | ativo): encaixa as tarefas abertas nos horários livres da agenda, com o "sim". Só vale com a
+ * escrita (YUI_GOOGLE_ESCRITA=ativo) também ligada. Desligada, nada reconhece o pedido e o semana.js nem é carregado. Lida a cada uso.
+ */
+export const semanaLigada = (env = process.env) => escritaLigada(env) && String(env?.YUI_GOOGLE_SEMANA ?? '').trim().toLowerCase() === 'ativo';
+
 /** O caminho do arquivo da autorização. */
 export function arquivoDoToken(env = process.env) {
   const configurado = String(env?.YUI_GOOGLE_TOKEN_ARQUIVO ?? '').trim();
