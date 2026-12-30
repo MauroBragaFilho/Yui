@@ -31,7 +31,7 @@ export const CAPACIDADES = Object.freeze([
     faz: 'marco lembretes em português, com repetição e adiamento, e cuido de listas', falta: 'lembrar por lugar (quando o dono chegar em algum canto)' },
   { id: 'google', nome: 'Google Agenda e Tarefas', termos: 'google agenda calendario evento tarefa tarefas compromisso', chaves: ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR', 'YUI_GOOGLE_SEMANA'],
     estado: (env) => (!comGoogle(env) ? 'desligado' : valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' ? 'ligado' : 'só leitura'), codigo: 'src/integrations/google/escrita.js',
-    faz: (env) => `${valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco e cancelo compromissos; crio, concluo e apago tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'}${comSemana(env) ? '; quando o dono pede "organiza minha semana", acho um horário livre para cada tarefa e marco depois do "sim"' : ''}`,
+    faz: (env) => `${valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco, mudo a cor e cancelo compromissos; crio, concluo e apago tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'}${comSemana(env) ? '; quando o dono pede "organiza minha semana", acho um horário livre para cada tarefa e marco depois do "sim"' : ''}`,
     falta: (env) => `${comSemana(env) ? 'organizar a semana sem ele pedir' : 'organizar a semana, que está pronto, mas desligado'}; ler e-mail está escrito, mas travado até eu ter uma rota privada de IA` },
   { id: 'whatsapp', nome: 'WhatsApp', termos: 'whatsapp zap wpp mensagem mensagens audio', chaves: ['YUI_WHATSAPP', 'YUI_WHATSAPP_AUDIO'],
     estado: (env) => ({ leitura: 'só leitura', ativo: 'ligado' }[valor(env, 'YUI_WHATSAPP')] ?? 'desligado'), codigo: 'src/core/whatsapp/leitor.js',
@@ -96,7 +96,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-19', 'minha voz ficou mais natural e comecei a avisar sobre a agenda do dono'],
   ['2026-12-28', 'melhorei nas artes, o Desktop ficou enxuto e o código de aprovação saiu de quase tudo'],
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
-  ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz'],
+  ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; e aprendi a mudar a cor dos compromissos'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */

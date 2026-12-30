@@ -12,6 +12,7 @@ import { hostsDoGoogle, temEscopoDeEscrita } from './endpoints.js';
 import { pedirJson } from './http.js';
 import { lerDoGoogle } from './cliente.js';
 import { escritaLigada, fusoDoGoogle, PRAZO_DA_CHAMADA_MS } from './config.js';
+import { COR_VALIDA } from './cor.js';
 
 export const DURACAO_PADRAO_MIN = 60;
 export const AGENDA_PADRAO = 'primary';
@@ -66,14 +67,15 @@ export function regraDeRepeticao(r) {
   return null;
 }
 
-/** O corpo do evento: título, início e fim (início + duração) com o fuso do dono, e a repetição, se houver. */
-export function corpoDoEvento({ titulo, inicio, duracaoMin = DURACAO_PADRAO_MIN, fuso, local = '', repete = null }) {
+/** O corpo do evento: título, início e fim (início + duração) com o fuso do dono, e a repetição e a cor, se houver. */
+export function corpoDoEvento({ titulo, inicio, duracaoMin = DURACAO_PADRAO_MIN, fuso, local = '', repete = null, cor = null }) {
   const ms = Date.parse(inicio);
   const dur = Number.isInteger(duracaoMin) && duracaoMin > 0 && duracaoMin <= 24 * 60 ? duracaoMin : DURACAO_PADRAO_MIN;
   return {
     summary: textoLimpo(titulo),
     ...(textoLimpo(local) ? { location: textoLimpo(local) } : {}),
     ...(repete ? { recurrence: [repete] } : {}),
+    ...(cor ? { colorId: cor } : {}),
     start: { dateTime: new Date(ms).toISOString(), timeZone: fuso },
     end: { dateTime: new Date(ms + dur * 60_000).toISOString(), timeZone: fuso },
   };
@@ -113,6 +115,7 @@ async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, h
   if (textoLimpo(e.summary) !== esperado.summary) return null;
   if (Date.parse(e.start?.dateTime ?? '') !== Date.parse(esperado.start.dateTime)) return null;
   if (conferirFim && Date.parse(e.end?.dateTime ?? '') !== Date.parse(esperado.end.dateTime)) return null;
+  if (esperado.colorId && String(e.colorId ?? '') !== esperado.colorId) return null;
   // com repetição: o Google tem de devolver a mesma frequência (o texto da regra ele pode reescrever)
   const freq = esperado.recurrence ? REGRA_RE.exec(esperado.recurrence[0])?.[1] : null;
   if (freq && !(Array.isArray(e.recurrence) && e.recurrence.some((x) => String(x).includes(`FREQ=${freq}`)))) return null;
@@ -126,9 +129,9 @@ async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, h
 export const EXECUTORES = Object.freeze({
   async 'google.agenda.criar'(p, d) {
     const fuso = p.fuso || fusoDoGoogle(d.env);
-    if (!p.titulo || Number.isNaN(Date.parse(p.inicio ?? '')) || (p.repete && !REGRA_RE.test(p.repete))) return falha('parametros');
+    if (!p.titulo || Number.isNaN(Date.parse(p.inicio ?? '')) || (p.repete && !REGRA_RE.test(p.repete)) || (p.cor && (!COR_VALIDA.test(p.cor) || p.cor === 'padrao'))) return falha('parametros');
     const agenda = agendaOk(p.agenda);
-    const corpo = corpoDoEvento({ titulo: p.titulo, inicio: p.inicio, duracaoMin: p.duracaoMin, fuso, local: p.local, repete: p.repete });
+    const corpo = corpoDoEvento({ titulo: p.titulo, inicio: p.inicio, duracaoMin: p.duracaoMin, fuso, local: p.local, repete: p.repete, cor: p.cor });
     // já criado numa tentativa cuja conferência falhou: NÃO cria de novo, só tenta conferir o mesmo evento
     const chave = chaveDoPedido(agenda, corpo);
     const antes = criadosSemConferir.get(chave);
@@ -169,6 +172,19 @@ export const EXECUTORES = Object.freeze({
     const lido = await conferirEvento({ ...d, agenda, id: p.eventoId, esperado: corpo, conferirFim: true });
     if (!lido) return falha('nao-verificado');
     return { ok: true, id: p.eventoId, link: linkSeguro(lido.htmlLink), verificado: true };
+  },
+  /** Só a cor (`cor`: 1 a 11, ou "padrao" para tirar): o nome, o dia e a hora nem vão no pedido, então vale também para o evento que se repete e o de dia inteiro. */
+  async 'google.agenda.colorir'(p, d) {
+    const agenda = agendaOk(p.agenda);
+    if (!p.eventoId || !ID_RE.test(p.eventoId) || !COR_VALIDA.test(p.cor ?? '')) return falha('parametros');
+    const url = `${d.hosts().agenda}/calendars/${encodeURIComponent(agenda)}/events/${encodeURIComponent(p.eventoId)}`;
+    const colorId = p.cor === 'padrao' ? null : p.cor; // null apaga o campo: o evento volta à cor da agenda
+    const w = await escreverNoGoogle({ ...d, recurso: 'agenda', metodo: 'PATCH', url, corpo: { colorId } });
+    if (!w.ok) return w;
+    const r = await lerDoGoogle({ autenticador: d.autenticador, recurso: 'agenda', url, fetchImpl: d.fetchImpl, timeoutMs: d.timeoutMs });
+    if (r.ok && r.json?.status === 'cancelled') return falha('nao-encontrado');
+    if (!r.ok || (r.json?.colorId || null) !== colorId) return falha('nao-verificado');
+    return { ok: true, id: p.eventoId, link: linkSeguro(r.json?.htmlLink), verificado: true };
   },
   async 'google.agenda.cancelar'(p, d) {
     const agenda = agendaOk(p.agenda);
@@ -277,14 +293,15 @@ export function casarTitulo(itens, pedido, tituloDe = (i) => i.titulo) {
 
 /**
  * Procura eventos da agenda pelo título na janela [de, ate) (`qualquer`: todos, para quem escolhe pelo horário). Só leitura. Uma série que se repete aparece UMA vez (recorrente: true).
- * { ok: true, eventos: [{ id, titulo, inicio, fim, dia, recorrente }], truncado } ou { ok: false, motivo }.
+ * { ok: true, eventos: [{ id, titulo, inicio, fim, dia, recorrente, serie, cor, excecao? }], truncado } ou { ok: false, motivo }.
+ * `comSerie`: lê o nome de cada série achada e marca `excecao` na repetição que tem um nome só dela ("Live especial" numa série de "Live"): o que se pede dela não vale para a série. Sem conseguir ler, também marca.
  */
-export async function procurarEventos({ autenticador, titulo, qualquer = false, de, ate, agenda = AGENDA_PADRAO, fetchImpl, hosts = hostsDoGoogle, timeoutMs, maxPaginas = 4 }) {
+export async function procurarEventos({ autenticador, titulo, qualquer = false, comSerie = false, de, ate, agenda = AGENDA_PADRAO, fetchImpl, hosts = hostsDoGoogle, timeoutMs, maxPaginas = 4 }) {
   if (!qualquer && !semEtiquetas(titulo)) return { ok: true, eventos: [], truncado: false };
   const todos = [];
   let pagina = null; let paginas = 0;
   do {
-    const q = new URLSearchParams({ timeMin: de.toISOString(), timeMax: ate.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250', fields: 'nextPageToken,items(id,summary,start,end,status,recurringEventId,recurrence)' });
+    const q = new URLSearchParams({ timeMin: de.toISOString(), timeMax: ate.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250', fields: 'nextPageToken,items(id,summary,start,end,status,recurringEventId,recurrence,colorId)' });
     if (pagina) q.set('pageToken', pagina);
     const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/${encodeURIComponent(agendaOk(agenda))}/events?${q}`, fetchImpl, timeoutMs });
     if (!r.ok) return r;
@@ -294,13 +311,26 @@ export async function procurarEventos({ autenticador, titulo, qualquer = false, 
       const dia = !inicio && typeof e.start?.date === 'string' && DIA_RE.test(e.start.date) ? e.start.date : null;
       if (!inicio && !dia) continue;
       const fim = typeof e.end?.dateTime === 'string' && !Number.isNaN(Date.parse(e.end.dateTime)) ? e.end.dateTime : null;
-      todos.push({ id: e.id, titulo: textoLimpo(e.summary) || '(sem título)', inicio, fim, dia, recorrente: Boolean(e.recurringEventId || e.recurrence), serie: typeof e.recurringEventId === 'string' ? e.recurringEventId : e.id });
+      todos.push({ id: e.id, titulo: textoLimpo(e.summary) || '(sem título)', inicio, fim, dia, recorrente: Boolean(e.recurringEventId || e.recurrence), serie: typeof e.recurringEventId === 'string' ? e.recurringEventId : e.id, cor: /^\d{1,2}$/.test(e.colorId ?? '') ? e.colorId : null });
     }
     paginas += 1;
     pagina = typeof r.json?.nextPageToken === 'string' && r.json.nextPageToken && r.json.nextPageToken.length <= 2000 ? r.json.nextPageToken : null;
   } while (pagina && paginas < maxPaginas);
+  let casados = qualquer ? todos : casarTitulo(todos, titulo);
+  if (comSerie) {
+    const nomes = new Map(await Promise.all([...new Set(casados.filter((e) => e.recorrente && ID_RE.test(e.serie)).map((e) => e.serie))].slice(0, 20).map(async (serie) => {
+      const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/${encodeURIComponent(agendaOk(agenda))}/events/${encodeURIComponent(serie)}?fields=id,summary`, fetchImpl, timeoutMs });
+      return [serie, r.ok ? textoLimpo(r.json?.summary) || '(sem título)' : null];
+    })));
+    casados = casados.map((e) => (e.recorrente && nomes.get(e.serie) !== e.titulo ? { ...e, excecao: true } : e));
+  }
+  const comNome = new Set(casados.filter((e) => e.recorrente && !e.excecao).map((e) => e.serie));
   const vistas = new Set();
-  const eventos = (qualquer ? todos : casarTitulo(todos, titulo)).filter((e) => { if (!e.recorrente) return true; if (vistas.has(e.serie)) return false; vistas.add(e.serie); return true; });
+  const eventos = casados.filter((e) => {
+    if (!e.recorrente || (e.excecao && !comNome.has(e.serie))) return true;
+    if (e.excecao || vistas.has(e.serie)) return false;
+    vistas.add(e.serie); return true;
+  });
   return { ok: true, eventos, truncado: Boolean(pagina) };
 }
 

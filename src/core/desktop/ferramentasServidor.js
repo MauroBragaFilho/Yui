@@ -22,6 +22,7 @@ import { cleanReminderText } from '../../reminders/store.js';
 import { instanteNoFuso } from '../fuso.js';
 import { portaoDoRecurso, fraseDoPortaoFechado } from '../../integrations/google/portao.js';
 import { escritaLigada, alterarLigado, googleLigado, fusoDoGoogle } from '../../integrations/google/config.js';
+import { lerCor, nomeDaCor, LISTA_DE_CORES, TEXTO_CORES } from '../../integrations/google/cor.js';
 import { temEscopoDeEscrita } from '../../integrations/google/endpoints.js';
 import { executorDoGoogle, procurarTarefa, TEXTO_SEM_ESCOPO } from '../../integrations/google/escrita.js';
 import { googleDoProcesso } from '../../integrations/google/index.js';
@@ -118,7 +119,7 @@ export const FICAM_DE_FORA = Object.freeze([
   'commands.run', 'commands.list', 'projects.open', 'apps.open', 'files.search', 'system.info', // agem sobre um computador (no Desktop: só as do app)
   'download_audio', 'download_video', 'search_and_download_music', 'media.download', // downloads para o computador da Yui
   'ia_automod', 'moderation', 'join_voice_call', 'leave_voice_call', 'voice_tts', 'radio', // Discord: moderação, voz e música
-  'gmail', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.alterar', 'google.tarefas.apagar', // mudar e apagar são da DM (mudancasDoGoogle.js), com o antes e o depois na tela
+  'gmail', 'google.agenda.alterar', 'google.agenda.colorir', 'google.agenda.cancelar', 'google.tarefas.alterar', 'google.tarefas.apagar', // mudar e apagar são da DM (mudancasDoGoogle.js), com o antes e o depois na tela
 ]);
 
 const falha = (m, extra = {}) => Object.assign(new Error(m), { expor: true, ...extra });
@@ -306,7 +307,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
   const fusoDoDono = () => fusoDoGoogle(env);
   // Com YUI_GOOGLE_ALTERAR=ativo: mudar horário, cancelar evento e apagar tarefa não são ferramentas daqui; o dono pede na DM, que mostra e confirma. A dica fala a verdade: sem isto o
   // modelo prometia uma confirmação que nunca chegava. O laço da DM, que tem as próprias ferramentas para isso, pede a lista sem a dica (`dicas: false`).
-  const dicaAlterar = () => (alterarLigado(env) ? ' Mudar o horário de um evento, cancelar um evento e apagar uma tarefa NÃO são ferramentas daqui: diga ao dono para pedir na DM da Yui ("muda o evento X para 15h", "cancela o evento X", "apaga a tarefa X"). Nunca diga que mudou, cancelou ou apagou, nem que uma confirmação vai chegar.' : '');
+  const dicaAlterar = () => (alterarLigado(env) ? ' Mudar o horário ou a cor de um evento, cancelar um evento e apagar uma tarefa NÃO são ferramentas daqui: diga ao dono para pedir na DM da Yui ("muda o evento X para 15h", "pinta o evento X de verde", "cancela o evento X", "apaga a tarefa X"). Nunca diga que mudou, cancelou ou apagou, nem que uma confirmação vai chegar.' : '');
   // YUI_SEM_CODIGO: sem a aprovação, a descrição não pode prometer um código que nunca vem
   const comoAprova = semCodigoLigado(env) ? 'Roda direto, sem pedir aprovação: use só para o que o dono pediu.' : 'PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.';
   const formatarData = (d) => new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(), dateStyle: 'short', timeStyle: 'short' }).format(d);
@@ -503,8 +504,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     },
     // ── escritas no Google (a MESMA ação google.write da DM: SEMPRE com confirmação do dono pelo "sim CÓDIGO") ──
     {
-      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. ${comoAprova} "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`, dica: dicaAlterar,
-      props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 } }, required: ['titulo', 'inicio'],
+      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. ${comoAprova} "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono. "cor" só se ele pedir uma: ${LISTA_DE_CORES}.`, dica: dicaAlterar,
+      props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 }, cor: { type: 'string', maxLength: 40 } }, required: ['titulo', 'inicio'],
       acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
       async preparar(a) {
@@ -521,8 +522,10 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         checarEscopo('agenda');
         const titulo = semControle(a.titulo, 300);
         if (!titulo) throw falha('Falta o título.');
-        const params = { titulo, inicio: ini.toISOString(), duracaoMin, agenda: 'primary', fuso, ...(a.local ? { local: semControle(a.local, 300) } : {}) };
-        return { params, alvo: `"${titulo}" em ${formatarData(ini)} (${duracaoMin} min${params.local ? `, local: ${params.local}` : ''}, agenda principal)` };
+        const cor = a.cor ? lerCor(a.cor) : null;
+        if (a.cor && !cor?.id) throw falha(`O Google Agenda não tem a cor pedida. ${TEXTO_CORES}`);
+        const params = { titulo, inicio: ini.toISOString(), duracaoMin, agenda: 'primary', fuso, ...(a.local ? { local: semControle(a.local, 300) } : {}), ...(cor?.google ? { cor: cor.id } : {}) };
+        return { params, alvo: `"${titulo}" em ${formatarData(ini)} (${duracaoMin} min${params.local ? `, local: ${params.local}` : ''}${params.cor ? `, cor ${nomeDaCor(cor)}` : ''}, agenda principal)` };
       },
     },
     {

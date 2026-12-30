@@ -88,7 +88,7 @@ VOCÊ DEVE ADERIR A ESSA NOVA PERSONA ACIMA DE TUDO.\n`;
 export function agendaGoogleRule(env = process.env) {
     if (String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() !== 'ativo') return '';
     const alterar = String(env?.YUI_GOOGLE_ALTERAR ?? '').trim().toLowerCase() === 'ativo'
-        ? " O dono também pode pedir direto \"muda o evento X para 15h\", \"cancela o evento X\" e \"apaga a tarefa X\": o sistema acha o item, mostra o que vai mudar e só faz depois da confirmação" + (semCodigoLigado(env) ? "" : " (cancelar e apagar pedem \"sim\" com um código)") + ". NUNCA diga que só consegue criar, nem afirme que mudou, cancelou ou apagou algo por conta própria: quem faz é o sistema."
+        ? " O dono também pode pedir direto \"muda o evento X para 15h\", \"pinta o evento X de verde\", \"cancela o evento X\" e \"apaga a tarefa X\": o sistema acha o item e faz; mudar horário, cancelar e apagar ele mostra antes e só faz depois da confirmação" + (semCodigoLigado(env) ? "" : " (cancelar e apagar pedem \"sim\" com um código)") + ". NUNCA diga que só consegue criar, nem afirme que mudou, cancelou ou apagou algo por conta própria: quem faz é o sistema."
         : '';
     const semFingir = " NUNCA escreva você mesma a confirmação (\"Confirma? Responda sim\") nem prometa que o sistema vai mandar uma: se a confirmação do sistema não apareceu na conversa, nada foi feito e o \"sim\" não tem efeito.";
     const semana = semanaLigada(env) ? " Para organizar a semana, o dono pede \"organiza minha semana\": o sistema acha os horários livres, sugere um para cada tarefa aberta e só marca depois do \"sim\"." : '';

@@ -3,13 +3,14 @@
 // O caso: na DM, o modelo não tinha ferramenta para mudar nem cancelar um evento. As frases exatas ("cancela o evento X") eram do código; nas outras ("cancela a das 10h", "isso, muda")
 // ele prometia "o sistema vai te mandar a confirmação" e, depois do "sim", dizia "Feito!" sem nada ter acontecido.
 //
-// Aqui o modelo ganha três ferramentas que só PREPARAM: acham o item no Google e guardam a mudança. Quem escreve a proposta e executa é o assistente da escrita
+// Aqui o modelo ganha as ferramentas que só PREPARAM (mudar, mudar a cor, cancelar e apagar): acham o item no Google e guardam a mudança. Quem escreve a proposta e executa é o assistente da escrita
 // (assistenteEscrita.js), o MESMO das frases exatas: uma proposta com o antes e o depois, o "sim" do dono, a política, a execução pela fachada e a releitura no Google.
 // Existem só na DM do dono (não entram nas ferramentas do Desktop nem do celular) e só com YUI_GOOGLE_ESCRITA, YUI_GOOGLE_ALTERAR e a leitura do Google liberada (portao.js), porque
 // o nome dos eventos parecidos vai ao modelo para ele saber qual é.
 import { escritaLigada, alterarLigado, googleLigado, fusoDoGoogle } from '../integrations/google/config.js';
 import { portaoDoRecurso } from '../integrations/google/portao.js';
 import { assistenteDoProcesso, lerDia } from '../integrations/google/assistenteEscrita.js';
+import { lerCor, LISTA_DE_CORES, TEXTO_CORES } from '../integrations/google/cor.js';
 
 const DIA = { type: 'string', maxLength: 20, description: 'AAAA-MM-DD' };
 const HORA = { type: 'string', maxLength: 8, description: 'HH:MM' };
@@ -22,6 +23,11 @@ const FERRAMENTAS = Object.freeze({
     recurso: 'agenda', required: ['titulo'],
     descricao: `Muda o dia, o horário ou a duração de um evento que JÁ está na Agenda do Google do dono. Use também quando ele disser que algo está no horário errado ou em cima de outra coisa. ${ONDE_ESTA} "novo_dia", "nova_hora" e "nova_duracao_min": para onde vai (mande só o que muda). ${SO_PREPARA}`,
     props: { titulo: TITULO, dia: DIA, hora: HORA, novo_dia: DIA, nova_hora: HORA, nova_duracao_min: { type: 'integer', minimum: 5, maximum: 1440 } },
+  },
+  yui_google_agenda_cor: {
+    recurso: 'agenda', required: ['titulo', 'cor'],
+    descricao: `Muda a cor de um evento que JÁ está na Agenda do Google do dono. "cor": ${LISTA_DE_CORES}, ou "padrão" para tirar a cor. ${ONDE_ESTA} Num evento que se repete, a cor vale só para o "dia" mandado; para mudar todas as repetições, mande "repeticoes" = "todas". ${SO_PREPARA}`,
+    props: { titulo: TITULO, cor: { type: 'string', maxLength: 40 }, dia: DIA, hora: HORA, repeticoes: { type: 'string', enum: ['so_esta', 'todas'], sinonimos: { 'so esta': 'so_esta', toda: 'todas', todos: 'todas', serie: 'todas' } } },
   },
   yui_google_agenda_cancelar: {
     recurso: 'agenda', required: [],
@@ -38,6 +44,12 @@ export const FERRAMENTAS_DE_MUDANCA = Object.freeze(Object.keys(FERRAMENTAS));
 
 const falha = (texto) => ({ ok: false, conteudo: `Nada foi preparado. ${texto}`, texto });
 const normal = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+/** Alguns modelos mandam "repeticoes": true, e o esquema só tem texto. */
+const repeticoesEmTexto = (argumentos) => {
+  let a = argumentos;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return argumentos; } }
+  return typeof a?.repeticoes === 'boolean' ? { ...a, repeticoes: a.repeticoes ? 'todas' : 'so_esta' } : argumentos;
+};
 /** "10:00", "10h", "10h30", "10" -> { h, m }; null = não é uma hora. */
 export function lerHora(texto) {
   const m = /^(\d{1,2})(?:(?::|h)(\d{2})?)?(?:\s*h(?:oras?)?)?$/.exec(normal(texto));
@@ -75,6 +87,10 @@ export function criarMudancasDoGoogle({ lerArgumentos, env = process.env, assist
       if (!a.titulo && !horas.hora) return { erro: 'Falta o nome do evento, ou o dia e a hora em que ele começa.' };
       return { tipo: 'cancelar-evento', ...onde, ...(a.titulo ? {} : { semTitulo: true }) };
     }
+    if (nome === 'yui_google_agenda_cor') {
+      const cor = lerCor(a.cor);
+      return cor?.id ? { tipo: 'cor', ...onde, cor, ...(a.repeticoes ? { serie: a.repeticoes === 'todas' } : {}) } : { erro: `O Google Agenda não tem a cor "${a.cor.slice(0, 40)}". ${TEXTO_CORES}` };
+    }
     const novo = lerDiaDoModelo(a.novo_dia, fuso);
     if (novo.erro) return novo;
     if (!novo.dia && !horas.nova_hora && !a.nova_duracao_min) return { erro: 'Falta para onde mudar: mande "novo_dia", "nova_hora" ou "nova_duracao_min".' };
@@ -98,13 +114,13 @@ export function criarMudancasDoGoogle({ lerArgumentos, env = process.env, assist
       const f = FERRAMENTAS[nome];
       if (!f) return falha('Essa ferramenta não existe.');
       let alt;
-      try { alt = pedidoDe(nome, lerArgumentos(f.props, f.required, argumentos)); } catch (err) { return falha(err?.expor ? err.message : 'Os argumentos não servem.'); }
+      try { alt = pedidoDe(nome, lerArgumentos(f.props, f.required, repeticoesEmTexto(argumentos))); } catch (err) { return falha(err?.expor ? err.message : 'Os argumentos não servem.'); }
       if (alt.erro) return falha(alt.erro);
       try {
         const r = await (await pegar()).prepararMudanca(alt, agora());
         if (!r.ok) return { ...falha(r.texto), conteudo: `Nada foi preparado. ${r.texto}\nSe a lista acima mostra o certo, chame de novo com o nome, o dia e a hora dele; se não der para saber, pergunte ao dono.` };
         const { item, rotulo } = r.mudanca;
-        return { ok: true, chave: String(item.params.eventoId ?? item.params.tarefaId), mudanca: r.mudanca, conteudo: `Preparado, ainda NÃO feito. ${rotulo}: ${item.linha.replace(/\*\*/g, '"')}. O sistema mostra a confirmação ao dono junto da sua resposta. Falta outra mudança? Prepare agora.` };
+        return { ok: true, chave: `${item.params.eventoId ?? item.params.tarefaId}${nome === 'yui_google_agenda_cor' ? '#cor' : ''}`, mudanca: r.mudanca, conteudo: `Preparado, ainda NÃO feito. ${rotulo}: ${item.linha.replace(/\*\*/g, '"')}. O sistema mostra a confirmação ao dono junto da sua resposta. Falta outra mudança? Prepare agora.` };
       } catch { return falha('Não consegui ler o Google agora.'); }
     },
     /** A proposta única das mudanças preparadas (confirma com "sim"). @returns {Promise<{ text: string, proposta?: object[] }>} */
