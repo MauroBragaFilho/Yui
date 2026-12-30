@@ -129,10 +129,9 @@ function abrirDm({ semCodigo = 'ativo', alterar = 'ativo' } = {}) {
   ]);
   const store = createReminderStore({ file: path.join(tmp, `lembretes-${nCall}.json`), now: () => relogio });
   const servidor = S.criarFerramentasDoServidor({ env, deps: { plano, lembretes: { store }, memoriaLigada: () => false, agora, google: { autenticador, fetchImpl: fetchGoogle }, executorGoogle: executar } });
-  const mudancas = M.criarMudancasDoGoogle({ env, assistente, agora });
   let passos = []; const doLaco = []; const daConversa = []; let respostaDaConversa = null;
   const modelo = async (a) => { doLaco.push(structuredClone(a.messages)); const r = passos.length > 1 ? passos.shift() : passos[0]; if (r instanceof Error) throw r; assert.ok(r, 'o laço não devia ter sido chamado'); return { message: r, usage: null, modelo: 'falso' }; };
-  const laco = L.criarLacoDaDm({ env, logger: QUIETO, audit: () => {}, servidor, modelo, mudancas, esperar: async () => {}, agoraTexto: () => 'quarta, 09:00', aprovacoes: { registrarDecisao() {}, avisarDono: async () => {} } }); // o prazo do laço é do relógio de verdade
+  const laco = L.criarLacoDaDm({ env, logger: QUIETO, audit: () => {}, servidor, modelo, mudancas: { assistente, agora }, esperar: async () => {}, agoraTexto: () => 'quarta, 09:00', aprovacoes: { registrarDecisao() {}, avisarDono: async () => {} } }); // o prazo do laço é do relógio de verdade
   const historico = [];
   const ai = { listBackends: () => [{ name: 'falsa', active: true }], async chat(a) { daConversa.push(a); assert.ok(respostaDaConversa !== null, 'a conversa comum não devia ter respondido'); return respostaDaConversa; } };
   const cerebro = conversa.createChatBrain({ ai, logger: QUIETO, env, memoryBlock: () => '', lacoDaDm: laco, google: async () => null,
@@ -416,7 +415,7 @@ await test('"cancela o dentista", sem dia nem a palavra evento, chega às ferram
 });
 await test('mudar, cancelar e apagar existem só na DM do dono, e só com as chaves e a leitura liberadas; o Desktop e o celular não as recebem', async () => {
   const d = abrirDm();
-  const nomes = async (env) => (await M.criarMudancasDoGoogle({ env, assistente: d.assistente }).definicoes()).map((t) => t.function.name);
+  const nomes = async (env) => (await M.criarMudancasDoGoogle({ env, assistente: d.assistente, lerArgumentos: S.lerArgumentos }).definicoes()).map((t) => t.function.name);
   assert.deepEqual(await nomes(d.env), [...M.FERRAMENTAS_DE_MUDANCA]);
   for (const [k, v] of [['YUI_GOOGLE_ALTERAR', 'off'], ['YUI_GOOGLE_ESCRITA', 'off'], ['YUI_GOOGLE', 'false'], ['YUI_GOOGLE_SEM_ROTA_PRIVADA', 'false']]) assert.deepEqual(await nomes({ ...d.env, [k]: v }), [], k);
   assert.ok(M.FERRAMENTAS_DE_MUDANCA.every((n) => L.FERRAMENTAS_DA_DM.includes(n) && !d.servidor.nomes().includes(n)));
@@ -429,7 +428,7 @@ await test('os argumentos do modelo: horas e dias em várias formas; o que não 
   assert.deepEqual(['10:00', '10h', '10h30', '7', '19 horas', '25h', 'cedo', ''].map((x) => { const h = M.lerHora(x); return h && `${h.h}:${h.m}`; }), ['10:0', '10:0', '10:30', '7:0', '19:0', null, null, null]);
   const d = abrirDm();
   evento('Gravar podcast', as(10), as(11));
-  const m = M.criarMudancasDoGoogle({ env: d.env, assistente: d.assistente, agora: () => new Date(relogio) });
+  const m = M.criarMudancasDoGoogle({ env: d.env, assistente: d.assistente, lerArgumentos: S.lerArgumentos, agora: () => new Date(relogio) });
   assert.equal((await m.preparar('yui_google_agenda_alterar', { titulo: 'podcast', dia: 'hoje', nova_hora: '19h' })).ok, true);
   for (const [nome, args, re] of [
     ['yui_google_agenda_alterar', { titulo: 'podcast' }, /para onde mudar/], ['yui_google_agenda_alterar', { titulo: 'podcast', nova_hora: 'cedo' }, /Não entendi a hora/], ['yui_google_agenda_alterar', { nova_hora: '19:00' }, /Falta o argumento "titulo"/],

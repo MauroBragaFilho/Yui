@@ -10,7 +10,6 @@
 import { escritaLigada, alterarLigado, googleLigado, fusoDoGoogle } from '../integrations/google/config.js';
 import { portaoDoRecurso } from '../integrations/google/portao.js';
 import { assistenteDoProcesso, lerDia } from '../integrations/google/assistenteEscrita.js';
-import { lerArgumentos } from '../core/desktop/ferramentasServidor.js';
 
 const DIA = { type: 'string', maxLength: 20, description: 'AAAA-MM-DD' };
 const HORA = { type: 'string', maxLength: 8, description: 'HH:MM' };
@@ -48,9 +47,10 @@ export function lerHora(texto) {
 }
 
 /**
- * @param {{ env?: object, assistente?: object, agora?: () => Date, portao?: Function }} [deps]  `assistente`: o de criarAssistenteDeEscrita (padrão: o do processo)
+ * @param {{ lerArgumentos: Function, env?: object, assistente?: object, agora?: () => Date, portao?: Function }} deps  `lerArgumentos`: o das ferramentas do servidor, entregue pelo laço
+ *   (no cérebro só ele importa aquele arquivo); `assistente`: o de criarAssistenteDeEscrita (padrão: o do processo)
  */
-export function criarMudancasDoGoogle({ env = process.env, assistente = null, agora = () => new Date(), portao = portaoDoRecurso } = {}) {
+export function criarMudancasDoGoogle({ lerArgumentos, env = process.env, assistente = null, agora = () => new Date(), portao = portaoDoRecurso } = {}) {
   const pegar = async () => assistente ?? assistenteDoProcesso(env);
   const liberado = (recurso) => escritaLigada(env) && googleLigado(env) && portao({ recurso, env }).liberado === true;
 

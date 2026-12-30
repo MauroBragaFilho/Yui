@@ -323,7 +323,7 @@ function chamadaEscrita(texto) {
  * @param {{ env?: object, logger?: object, audit?: Function, agora?: () => number, servidor?: object, modelo?: Function, aprovacoes?: object, avisarDono?: Function,
  *           esperar?: (ms: number) => Promise<void>, agoraTexto?: () => string, mudancas?: object }} [deps]
  *   `servidor`: o de criarFerramentasDoServidor. `modelo`: a assinatura de chamarModeloComFerramentas. `aprovacoes`: o serviço de desktopAprovacao.js.
- *   `mudancas`: o de criarMudancasDoGoogle (mudancasDoGoogle.js).
+ *   `mudancas`: o que muda nas dependências de criarMudancasDoGoogle (mudancasDoGoogle.js).
  */
 export function criarLacoDaDm(deps = {}) {
   const env = deps.env ?? process.env;
@@ -335,7 +335,7 @@ export function criarLacoDaDm(deps = {}) {
   const recentes = new Map(); // userId -> { em, trocas }: só RAM, para "e apaga o outro" logo depois
   const aprovaveis = new Map(); // id da aprovação -> { em, ctx, nome, argumentos }
   let servidorPronto = deps.servidor ?? null;
-  let mudancasProntas = deps.mudancas ?? null;
+  let mudancasProntas = null;
   let ganchoLigado = false;
 
   async function servidor() {
@@ -347,7 +347,10 @@ export function criarLacoDaDm(deps = {}) {
   }
   /** null = sem o módulo (o laço segue só com as outras ferramentas). */
   async function mudancas() {
-    if (!mudancasProntas) try { mudancasProntas = (await import('./mudancasDoGoogle.js')).criarMudancasDoGoogle({ env }); } catch { return null; }
+    if (!mudancasProntas) try {
+      const [{ criarMudancasDoGoogle }, { lerArgumentos }] = await Promise.all([import('./mudancasDoGoogle.js'), import('../core/desktop/ferramentasServidor.js')]);
+      mudancasProntas = criarMudancasDoGoogle({ env, lerArgumentos, ...deps.mudancas });
+    } catch { return null; }
     return mudancasProntas;
   }
   async function servicoDeAprovacoes() {
