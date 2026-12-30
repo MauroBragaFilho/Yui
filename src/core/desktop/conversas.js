@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ocultarSegredos } from './segredos.js';
+import { falaParaMostrar } from './imagensDoChat.js';
 
 // ───────────────────────── limites do contrato ─────────────────────────
 export const ID_CONVERSA_RE = /^[0-9a-f]{12,32}$/;
@@ -236,8 +237,14 @@ export function montarPedidoDeResumo({ resumoAnterior = '', mensagens = [] } = {
 
 const emVoo = new Map(); // `${pasta}|${id}` -> Promise da compactação em andamento (uma por conversa de cada vez, entre todas as instâncias do processo)
 
-/** O título: a primeira fala, numa linha, até 60 caracteres. */
-const tituloDe = (fala) => String(fala ?? '').replace(/\s+/g, ' ').trim().slice(0, TITULO_MAX);
+const emUmaLinha = (fala) => String(fala ?? '').replace(/\s+/g, ' ').trim().slice(0, TITULO_MAX);
+/** O título: a primeira fala (só o que a pessoa escreveu), numa linha, até 60 caracteres. */
+const tituloDe = (fala) => emUmaLinha(falaParaMostrar(fala));
+/** O título na tela. O automático de até 29/12/2026 podia levar o começo da descrição da imagem; o que a pessoa deu fica como está. */
+function tituloParaMostrar(c) {
+  const primeira = c.mensagens?.find((m) => m.role === 'user')?.content;
+  return primeira && c.titulo === emUmaLinha(primeira) ? tituloDe(primeira) : c.titulo;
+}
 
 /**
  * Cria o armazenamento das conversas.
@@ -548,17 +555,20 @@ function bateComBusca(c, busca) {
 /** Um item da lista para as telas. */
 export function itemDaLista(c) {
   return {
-    id: c.id, titulo: c.titulo, origem: c.origem, criadaEm: dataIso(c.criadaEm), atualizadaEm: dataIso(c.atualizadaEm),
+    id: c.id, titulo: tituloParaMostrar(c), origem: c.origem, criadaEm: dataIso(c.criadaEm), atualizadaEm: dataIso(c.atualizadaEm),
     mensagens: contarFalas(c), compactada: (c.compactacoes ?? 0) > 0 || Boolean(c.resumo), ...organizacaoDe(c),
   };
 }
 
-/** O que a rota de leitura devolve: só falas e respostas com texto; a trilha de ferramentas não sai. */
-export function visaoDaConversa(c) {
+/**
+ * O que a rota de leitura devolve: só falas e respostas com texto; a trilha de ferramentas não sai, nem a descrição de imagem e a transcrição de áudio que foram junto da fala.
+ * `soImagem` é o texto da fala que era só uma imagem: vazio para o Desktop, que não repete no chat uma fala vazia.
+ */
+export function visaoDaConversa(c, { soImagem = '' } = {}) {
   const iso = dataIso;
   return {
-    id: c.id, titulo: c.titulo, origem: c.origem, criadaEm: iso(c.criadaEm), atualizadaEm: iso(c.atualizadaEm), resumo: c.resumo ?? null, ...organizacaoDe(c),
+    id: c.id, titulo: tituloParaMostrar(c), origem: c.origem, criadaEm: iso(c.criadaEm), atualizadaEm: iso(c.atualizadaEm), resumo: c.resumo ?? null, ...organizacaoDe(c),
     mensagens: c.mensagens.filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.tool_calls?.length && typeof m.content === 'string' && m.content)
-      .map((m) => ({ role: m.role, texto: m.content, em: iso(m.em), origem: m.origem ?? c.origem })),
+      .map((m) => ({ role: m.role, texto: m.role === 'user' ? falaParaMostrar(m.content) || soImagem : m.content, em: iso(m.em), origem: m.origem ?? c.origem })),
   };
 }

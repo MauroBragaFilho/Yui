@@ -2000,7 +2000,7 @@ async function conversasRota(ctx, req, res, d, metodo, id, url) {
       const c = d.conversas.obter(id);
       if (!c) throw new ErroDeRota(404, 'nao-encontrada', 'Conversa não encontrada.');
       auditar('desktop.conversa', ctx, { acao: 'abrir', id });
-      return enviarJson(res, 200, visaoDaConversa(c));
+      return enviarJson(res, 200, visaoDaConversa(c, { soImagem: origemDoAparelho(ctx) === 'celular' ? '(imagem)' : '' }));
     }
     if (!d.conversas.apagar(id)) throw new ErroDeRota(404, 'nao-encontrada', 'Conversa não encontrada.');
     auditar('desktop.conversa', ctx, { acao: 'apagar', id });
