@@ -163,7 +163,7 @@ await test('a ordem de verdade do bot: objetivos, depois listas, depois lembrete
   const fonte = fs.readFileSync(path.join(repoRoot, 'src/handlers/llmHandler.js'), 'utf8');
   const pos = ['portaDeTarefas()', 'await routeLists(', 'await routeReminders('].map((x) => fonte.indexOf(x));
   assert.ok(pos.every((p) => p > 0) && pos[0] < pos[1] && pos[1] < pos[2], `ordem: ${pos}`);
-  assert.match(fonte, /privado: coreCtx\.memoryScope === 'personal' \}, \{ report:/, 'o resumo do dia sabe se a conversa é privada');
+  assert.match(fonte, /privado: coreCtx\.memoryScope === 'personal', conversa: true \}, \{ report:/, 'o resumo do dia sabe se a conversa é privada, e a dúvida de um pedido tem a conversa para resolver');
 });
 await test('"minhas tarefas" e "mostra as tarefas" passam pelos objetivos, pelas listas e pelos lembretes e são do Google', () => {
   for (const t of ['minhas tarefas', 'Minhas tarefas?', 'mostra as tarefas', 'lista as tarefas', 'lista tarefas']) {

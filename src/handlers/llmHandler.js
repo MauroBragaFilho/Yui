@@ -1249,7 +1249,7 @@ async function generateThroughCerebro(turn, prompt, channelId, options = {}) {
     }
     const model = out.model || 'cérebro';
     if (typeof options.onMeta === 'function') {
-        try { options.onMeta({ provider: 'cerebro', model, finishReason: 'n/d', continuations: 0, nativeTools: false, truncated: false, usedSearch: out.usedSearch === true, searchFailure: out.searchFailure || '', searchRetryAfterMs: out.searchRetryAfterMs || 0 }); } catch (_) { /* só telemetria */ }
+        try { options.onMeta({ provider: 'cerebro', model, finishReason: 'n/d', continuations: 0, nativeTools: false, truncated: false, usedSearch: out.usedSearch === true, searchFailure: out.searchFailure || '', acaoConferida: out.acaoConferida === true, searchRetryAfterMs: out.searchRetryAfterMs || 0 }); } catch (_) { /* só telemetria */ }
     }
     // Rodapé como o do generateResponse: o modelo (quando mudou no canal) e o "🔎 Search" (a resposta veio da web: o contexto não a guarda).
     if (!out.failed) {
@@ -2126,7 +2126,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 await unifiedReply(remOff);
                 return;
             }
-            const remRouted = await routeReminders({ text: restoreMentionIds(ownQuestion, interaction?.mentions?.users), userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', privado: coreCtx.memoryScope === 'personal' }, { report: async (o) => (await import('../reminders/service.js')).resumoDoDiaPedido(o) });
+            const remRouted = await routeReminders({ text: restoreMentionIds(ownQuestion, interaction?.mentions?.users), userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', privado: coreCtx.memoryScope === 'personal', conversa: true }, { report: async (o) => (await import('../reminders/service.js')).resumoDoDiaPedido(o) });
             if (remRouted.handled) {
                 await unifiedReply(remRouted.text);
                 return;
@@ -4040,9 +4040,9 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                     processedResponse = guarded.text;
                 }
             }
-            processedResponse = applyPromiseNotice(processedResponse, { savedSomething: savedMemories > 0 });
+            processedResponse = applyPromiseNotice(processedResponse, { savedSomething: savedMemories > 0 || genMeta?.acaoConferida === true });
             // Trava anti-alucinação: "mandei no chat", "agendei"... sem nenhuma ferramenta neste turno vira a correção honesta (limpezaResposta.js).
-            if (!toolRan && !options.radioMode) processedResponse = corrigirAfirmacaoSemAcao(processedResponse, { acaoExecutada: false });
+            if (!toolRan && !options.radioMode) processedResponse = corrigirAfirmacaoSemAcao(processedResponse, { acaoExecutada: genMeta?.acaoConferida === true });
             noteProcessando('entregando');
             // Voz unificada: a ÚLTIMA porta. Recontagem da call AGORA (revalidar); se mudou ou venceu o prazo, só a frase fixa (ou nada) e sem commit.
             if (await portaDeEntregaVoz()) return;

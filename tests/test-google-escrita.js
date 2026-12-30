@@ -103,11 +103,11 @@ const section = (t) => console.log(`\n${t}`);
 const LEITURA = [E.ESCOPOS.agenda, E.ESCOPOS.tarefas];
 const ESCRITA = [E.ESCOPOS_DE_ESCRITA.agenda, E.ESCOPOS_DE_ESCRITA.tarefas];
 let nArq = 0;
-function montar({ escopos = ESCRITA, escrita = 'ativo', fuso = 'America/Cuiaba', fetchOverride = null, timeoutMs = undefined, alterar = null, semCodigo = null } = {}) {
+function montar({ escopos = ESCRITA, escrita = 'ativo', fuso = 'America/Cuiaba', fetchOverride = null, timeoutMs = undefined, alterar = null, semCodigo = null, laco = null } = {}) {
   const fx = fetchOverride ?? fetchImpl;
   const arquivo = path.join(tmp, `token${++nArq}.json`);
   arq.gravarArquivoDeToken(arquivo, { client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: REFRESH_TOKEN, escopos }, { restringir: () => {} });
-  const env = { YUI_GOOGLE: 'true', YUI_GOOGLE_TOKEN_ARQUIVO: arquivo, YUI_GOOGLE_FUSO: fuso, YUI_FUSO: 'America/Cuiaba', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}), ...(alterar ? { YUI_GOOGLE_ALTERAR: alterar } : {}), ...(semCodigo ? { YUI_SEM_CODIGO: semCodigo } : {}) };
+  const env = { YUI_GOOGLE: 'true', YUI_GOOGLE_TOKEN_ARQUIVO: arquivo, YUI_GOOGLE_FUSO: fuso, YUI_FUSO: 'America/Cuiaba', ...(escrita ? { YUI_GOOGLE_ESCRITA: escrita } : {}), ...(alterar ? { YUI_GOOGLE_ALTERAR: alterar } : {}), ...(semCodigo ? { YUI_SEM_CODIGO: semCodigo } : {}), ...(laco ? { YUI_LACO_DM: laco } : {}) };
   const autenticador = criarAutenticador({ env, hosts, fetchImpl: fx, alertar: async () => true, log: { warn() {} }, restringir: () => {} });
   const aprovacoes = createApprovalManager({ auditFn: () => {}, persistFile: null, env });
   const linhas = [];
@@ -1304,6 +1304,369 @@ await test('pela rota dos lembretes (DM do dono): o pedido de cancelar vai ao Go
   const r2 = await routeReminders({ text: 'cancela o evento Revisão da Yui', userId: OWNER }, { ...dep, env: off.env, escritaGoogle: off.assistente });
   assert.doesNotMatch(String(r2.text ?? ''), /Vou cancelar este evento/);
   assert.equal(estado.pedidos.length, antes);
+});
+
+section('N. criar direto e mudar pela conversa (caso real de 30/12)');
+const HOJE = (h, m = 0) => new Date(Date.UTC(2026, 10, 28, h + 4, m)).toISOString(); // horário de Cuiabá, no sábado do teste
+const direto = (o = {}) => montar({ semCodigo: 'ativo', alterar: 'ativo', laco: 'on', ...o });
+const dm = (m, text, extra = {}) => dizer(m, text, { privado: true, conversa: true, ...extra });
+
+await test('YUI_SEM_CODIGO na conversa particular: "coloca na agenda" e "cria uma tarefa" fazem na hora, relêem e contam tudo que ficou marcado', async () => {
+  limpar();
+  const m = direto();
+  const r = await dm(m, 'coloca na agenda amanhã às 19h gravar o podcast');
+  assert.equal(r.handled, true);
+  assert.match(r.text, /^Feito: criei "Gravar o podcast" na agenda: domingo, 29 de novembro de 2026 às 19:00, duração 1 h — https:\/\/www\.google\.com\/calendar\/event\?eid=ev\d+$/);
+  assert.equal(r.feito, true); assert.equal(r.proposta, undefined);
+  assert.deepEqual([...estado.eventos.values()].map((e) => [e.summary, e.start.dateTime]), [['Gravar o podcast', '2026-11-29T23:00:00.000Z']]);
+  assert.ok(estado.pedidos.some((p) => p.metodo === 'GET' && /\/events\/ev/.test(p.caminho)), 'releu');
+  assert.equal(m.aprovacoes.list({ status: 'PENDING' }).length, 0);
+  const t = await dm(m, 'cria uma tarefa: pagar a conta de luz até terça');
+  assert.match(t.text, /^Feito: criei a tarefa "Pagar a conta de luz", prazo 01\/12\/2026 — https/);
+  const s = await dm(m, 'cria uma tarefa: comprar pilhas');
+  assert.match(s.text, /^Feito: criei a tarefa "Comprar pilhas", sem prazo — https/);
+  const c = await dm(m, 'conclui a tarefa comprar pilhas');
+  assert.match(c.text, /^Feito: concluí a tarefa "Comprar pilhas"/);
+  assert.equal(m.assistente.pendente(OWNER), false, 'nada fica esperando "sim"');
+  assert.equal((await dm(m, 'sim')).handled, false, 'um "sim" solto depois não faz nada');
+});
+await test('dois eventos numa frase: cria os dois na hora, uma linha "Feito" para cada', async () => {
+  limpar();
+  const r = await dm(direto(), CASO_REAL);
+  assert.equal((r.text.match(/^Feito: criei /gm) ?? []).length, 2, r.text);
+  assert.equal(estado.eventos.size, 2);
+});
+await test('o que CONTINUA pedindo "sim": sem a chave, fora da conversa particular, anúncio colado, mudar, cancelar e apagar', async () => {
+  limpar();
+  const FRASE = 'coloca na agenda amanhã às 19h gravar o podcast';
+  assert.match((await dm(montar({ alterar: 'ativo' }), FRASE)).text, /^Vou criar este evento[^]*Responda \*\*sim\*\*/, 'sem YUI_SEM_CODIGO');
+  assert.match((await dizer(direto(), FRASE)).text, /^Vou criar este evento/, 'sem dizer que é particular (servidor, ferramenta do modelo)');
+  assert.match((await dizer(direto(), FRASE, { privado: 'true' })).text, /^Vou criar este evento/, 'só o true de verdade');
+  assert.equal(escritas().length, 0);
+  novoEvento('ev1', 'Gravar podcast', HOJE(19), HOJE(20)); novaTarefa('t1', 'Pagar a luz');
+  const m = direto();
+  for (const [frase, re] of [['muda o evento gravar podcast para 20h', /^Vou remarcar/], ['cancela o evento gravar podcast', /^Vou cancelar/], ['apaga a tarefa pagar a luz', /^Vou apagar/],
+    ['Adiciona esse evento no meu calendário:\nFeira do Livro\nData: 05/12/2026\nHorário: 14h às 18h\nLocal: Praça Central', /^Vou criar este evento/]]) {
+    const r = await dm(m, frase);
+    assert.match(r.text, re, frase); assert.match(r.text, /Responda \*\*sim\*\*/, frase);
+  }
+  assert.equal(escritas().length, 0);
+});
+await test('o dia que faltava ("qual dia e horário?") também cria na hora quando vem', async () => {
+  limpar();
+  const m = direto();
+  const p = await dm(m, 'coloca na agenda dentista');
+  assert.equal(p.handled, true); assert.match(p.text, /dia/);
+  const r = await dm(m, 'amanhã às 10h');
+  assert.match(r.text, /^Feito: criei "Dentista" na agenda: domingo, 29 de novembro de 2026 às 10:00/);
+});
+await test('criar direto e o Google falha ou não confirma: diz a verdade, nada de "Feito", e nunca vira conversa comum depois de escrever', async () => {
+  limpar();
+  estado.falharPost = true;
+  const r = await dm(direto(), 'coloca na agenda amanhã às 19h gravar o podcast');
+  assert.equal(r.handled, true); assert.doesNotMatch(r.text, /^Feito/m); assert.match(r.text, /^Não criei/); assert.equal(r.feito, undefined);
+  limpar();
+  estado.mentirNaReleitura = true;
+  const q = await dm(direto(), 'coloca na agenda amanhã às 19h gravar o podcast');
+  assert.equal(q.handled, true); assert.doesNotMatch(q.text, /^Feito/m);
+  limpar();
+  const m = direto();
+  m.fachada.conduzir = async () => { throw new Error('caiu no meio'); };
+  const x = await dm(m, 'coloca na agenda amanhã às 19h gravar o podcast');
+  assert.deepEqual([x.handled, x.text], [true, 'Não sei se isso ficou gravado no Google. Confira antes de pedir de novo.']);
+});
+await test('dois pedidos numa frase ("coloca X às 19h e cancela a das 10h"): nunca vira um evento "Cancela" nem um lembrete; quem separa é a conversa', async () => {
+  limpar();
+  const m = direto();
+  const store = createReminderStore({ file: path.join(tmp, 'lemb-composta.json') });
+  for (const t of ['coloca na agenda podcast hoje às 19h e cancela o das 10h', 'marca dentista amanhã às 10h e muda a reunião para 15h', 'cria uma tarefa: pagar a luz e cancela a de ontem', 'coloca na agenda treino amanhã às 7h, depois apaga o evento corrida',
+    'na agenda, joga o podcast de hoje mais pra noite, 19h', 'coloca o podcast mais cedo hoje, 14h30, na agenda', 'coloca na agenda podcast hoje às 19h em vez das 14h', 'na agenda, cria treino hoje às 18h e tira o podcast']) {
+    assert.deepEqual(await dm(m, t), { handled: false, paraConversa: true }, t);
+    const r = await routeReminders({ text: t, userId: OWNER, privado: true, conversa: true, channelId: '777' }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+    assert.equal(r.handled, false, t);
+  }
+  assert.equal(store.list().length, 0); assert.equal(escritas().length, 0);
+  // o que só PARECE um segundo pedido continua sendo o nome do evento
+  for (const t of ['coloca na agenda amanhã às 9h reunião para cancelar o contrato', 'coloca na agenda amanhã às 9h levar o carro e passar no mercado', 'coloca na agenda amanhã às 9h mudança da Ana e almoço']) assert.equal(ass.trazOutroComando(t), false, t);
+});
+await test('criar na hora só com a frase lida por inteiro: a que sobra algo vai para a conversa, a data que pulou de mês pede o "sim", a clara sai direto', async () => {
+  const CONVERSA = [
+    // desistiu, pôs condição, deu opinião
+    'coloca na agenda amanhã às 10h dentista... mentira, deixa pra lá', 'coloca na agenda amanhã às 10h dentista, ou melhor não', 'marca dentista amanhã às 10h, não, pera', 'cria uma tarefa: pagar a luz. não, esquece',
+    'se o Pedro confirmar, coloca na agenda reunião amanhã às 15h', 'coloca na agenda amanhã às 10h dentista, mas só se ele confirmar',
+    // o dia que o leitor de datas não entende
+    'coloca na agenda dentista sábado que vem às 15h', 'coloca na agenda dentista semana que vem às 10h', 'coloca na agenda dentista no fim de semana às 10h', 'coloca na agenda dentista daqui a um mês às 15h', 'poe na agenda dentista amnha às 10h',
+    // a hora que não entrou no evento
+    'coloca na agenda reunião amanhã entre 14h e 16h', 'coloca na agenda reunião amanhã às 14h por 2 horas', 'coloca na agenda dentista amanhã às 3', 'coloca na agenda dentista daqui 3 dias às 14h', 'coloca na agenda reunião amanhã 10h até meio dia',
+    // dois pedidos
+    'coloca na agenda dentista amanhã às 10h e cria uma tarefa: levar exames', 'coloca na agenda dentista amanhã às 10h e me lembra uma hora antes', 'coloca na agenda live amanhã às 20h e cancela reunião', 'coloca na agenda live amanhã às 20h, a das 19h pode apagar', 'cria uma tarefa: ligar pro João amanhã, Maria sexta',
+    // uma referência à conversa, ou conversa mesmo
+    'cria uma tarefa disso aí', 'cria uma tarefa igual aquela de ontem', 'coloca na agenda isso amanhã às 10h', 'cria uma tarefa é fácil, difícil é fazer', 'cria uma tarefa no google é melhor que no papel?',
+  ];
+  for (const t of CONVERSA) { limpar(); assert.deepEqual(await dm(direto(), t), { handled: false, paraConversa: true }, t); assert.equal(escritas().length, 0, t); }
+  for (const t of ['coloca na agenda dentista dia 28 às 8h', 'cria uma tarefa: conferir o extrato de 12/11', 'coloca na agenda festa amanhã à meia-noite']) {
+    limpar();
+    const r = await dm(direto(), t);
+    assert.match(String(r.text), /^Vou criar[^]*Responda \*\*sim\*\*/, t); assert.equal(escritas().length, 0, t);
+  }
+  for (const [t, nome] of [['coloca na agenda reunião amanhã às 10h pfv obrigado', 'Reunião'], ['coloca na agenda amanhã às 10h reunião com o Pedro, tá bom?', 'Reunião com o Pedro'], ['cria um evento amanhã 10h chamado Dentista', 'Dentista'], ['coloca na agenda reunião amanhã lá pelas 15h', 'Reunião'],
+    ['marca pra mim dentista amanhã 10h', 'Dentista'], ['coloca na agenda jantar hoje às 8 da noite', 'Jantar'], ['coloca na agenda amanhã às 10h estudar mais para a prova', 'Estudar mais para a prova'], ['coloca na agenda reunião amanhã das 14 às 16h', 'Reunião'], ['coloca na agenda natal 25 de dezembro às 20h', 'Natal']]) {
+    limpar();
+    const r = await dm(direto(), t);
+    assert.match(String(r.text), /^Feito: criei /, t); assert.deepEqual([...estado.eventos.values()].map((e) => e.summary), [nome], t);
+  }
+  for (const [t, nome] of [['cria uma tarefa: estudar mais para a prova', 'Estudar mais para a prova'], ['cria uma tarefa: cancelar a assinatura', 'Cancelar a assinatura'], ['cria uma tarefa: acordar mais cedo', 'Acordar mais cedo'], ['cria uma tarefa: pagar a luz e tirar o lixo', 'Pagar a luz e tirar o lixo']]) {
+    limpar();
+    assert.match(String((await dm(direto(), t)).text), /^Feito: criei a tarefa /, t); assert.deepEqual([...estado.tarefas.values()].map((e) => e.title), [nome], t);
+  }
+});
+await test('os jeitos comuns de dizer data, hora e repetição entram certos na agenda, na hora', async () => {
+  const CASOS = [ // [frase, nome, começo em Cuiabá (UTC-4) em UTC, minutos, regra]
+    ['coloca na agenda dentista sex 10h', 'Dentista', '2026-12-04T14:00', 60], ['coloca na agenda dentista essa quinta às 10h', 'Dentista', '2026-12-03T14:00', 60], ['coloca na agenda natação amanhã 15hrs', 'Natação', '2026-11-29T19:00', 60],
+    ['coloca na agenda natação amanhã às 9 e meia', 'Natação', '2026-11-29T13:30', 60], ['coloca na agenda almoço amanhã meio dia e meia', 'Almoço', '2026-11-29T16:30', 60], ['coloca na agenda natação amanhã às 10 e quinze', 'Natação', '2026-11-29T14:15', 60],
+    ['coloca na agenda natação amanhã às três da tarde', 'Natação', '2026-11-29T19:00', 60], ['coloca na agenda ensaio quinta 20h às 22h', 'Ensaio', '2026-12-04T00:00', 120], ['coloca na agenda ensaio amanhã 9 às 11h', 'Ensaio', '2026-11-29T13:00', 120],
+    ['coloca na agenda ensaio amanhã das 10 ao meio dia', 'Ensaio', '2026-11-29T14:00', 120], ['coloca na agenda ensaio quinta de 10 a 12', 'Ensaio', '2026-12-03T14:00', 120],
+    ['coloca na agenda aluguel todo mês dia 5 às 9h', 'Aluguel', '2026-12-05T13:00', 60, 'FREQ=MONTHLY;BYMONTHDAY=5'], ['coloca na agenda terapia toda semana quinta 18h', 'Terapia', '2026-12-03T22:00', 60, 'FREQ=WEEKLY;BYDAY=TH'],
+    ['coloca na agenda natação às quartas 10h', 'Natação', '2026-12-02T14:00', 60, 'FREQ=WEEKLY;BYDAY=WE'], ['coloca na agenda natação cada segunda 9h', 'Natação', '2026-11-30T13:00', 60, 'FREQ=WEEKLY;BYDAY=MO'], ['coloca na agenda remédio todo dia 8h', 'Remédio', '2026-11-29T12:00', 60, 'FREQ=DAILY'],
+    ['coloca na agenda amanhã às 10h chamada com a Bia', 'Chamada com a Bia', '2026-11-29T14:00', 60], ['coloca na agenda sexta às 14h salão de beleza', 'Salão de beleza', '2026-12-04T18:00', 60], ['coloca na agenda amanhã às 10h reunião no bloco A', 'Reunião no bloco A', '2026-11-29T14:00', 60],
+    ['coloca na agenda dentista sexta às 14h no centro', 'Dentista no centro', '2026-12-04T18:00', 60], ['coloca na agenda reunião 1º de fevereiro 19h', 'Reunião', '2027-02-01T23:00', 60], ['coloca na agenda reunião 15 de jan 10h', 'Reunião', '2027-01-15T14:00', 60],
+    ['coloca na agenda academia sabados 9h', 'Academia', '2026-12-05T13:00', 60, 'FREQ=WEEKLY;BYDAY=SA'], ['coloca na agenda reunião amanhã 10h em ponto', 'Reunião', '2026-11-29T14:00', 60], ['coloca na agenda viagem com Nessa e Bia sábado 8h', 'Viagem com Nessa e Bia', '2026-12-05T12:00', 60],
+    ['coloca na agenda ensaio às 19h', 'Ensaio', '2026-11-28T23:00', 60], ['coloca na agenda 22/12 | 10h | ensaio', 'Ensaio', '2026-12-22T14:00', 60], ['coloca na agenda amanhã 10h sem falta reunião', 'Reunião', '2026-11-29T14:00', 60], ['coloca na agenda pra mim dentista amanhã 10h', 'Dentista', '2026-11-29T14:00', 60],
+  ];
+  for (const [t, nome, inicio, minutos, regra] of CASOS) {
+    limpar();
+    assert.match(String((await dm(direto(), t)).text), /^Feito: criei /, t);
+    const [e, outro] = [...estado.eventos.values()];
+    assert.equal(outro, undefined, t);
+    assert.deepEqual([e.summary, new Date(e.start.dateTime).toISOString().slice(0, 16), (new Date(e.end.dateTime) - new Date(e.start.dateTime)) / 60_000, e.recurrence?.[0]?.replace('RRULE:', '')], [nome, inicio, minutos, regra], t);
+  }
+  limpar();
+  await dm(direto(), 'coloca na agenda natação toda seg e qua às 7h');
+  assert.deepEqual([...estado.eventos.values()].map((e) => [e.summary, e.recurrence[0]]), [['Natação', 'RRULE:FREQ=WEEKLY;BYDAY=MO'], ['Natação', 'RRULE:FREQ=WEEKLY;BYDAY=WE']], 'uma série por dia');
+});
+await test('tarefas: o prazo dito entra, o nome fica inteiro e a hora (que o Google Tarefas não guarda) é avisada', async () => {
+  for (const [t, nome, prazo] of [['cria uma tarefa: lavar o carro hoje', 'Lavar o carro', '2026-11-28'], ['cria uma tarefa: lavar o carro hj', 'Lavar o carro', '2026-11-28'], ['cria uma tarefa: lavar o carro sex', 'Lavar o carro', '2026-12-04'],
+    ['cria uma tarefa: título de eleitor', 'Título de eleitor', null], ['cria uma tarefa: pagar a água e a LUZ', 'Pagar a água e a LUZ', null], ['cria uma tarefa: ver se o pacote chegou', 'Ver se o pacote chegou', null],
+    ['cria uma tarefa: buscar a segunda via da conta', 'Buscar a segunda via da conta', null], ['cria uma tarefa: enviar o orçamento, prazo 22/12', 'Enviar o orçamento', '2026-12-22'], ['cria uma tarefa: enviar o orçamento (até sexta)', 'Enviar o orçamento', '2026-12-04'],
+    ['cria uma tarefa: lavar o carro, por favor, Yui', 'Lavar o carro', null], ['cria uma tarefa: lavar 3 tapetes dia 20', 'Lavar 3 tapetes', '2026-12-20'], ['cria uma tarefa: entregar o projeto em 3 dias', 'Entregar o projeto', '2026-12-01']]) {
+    limpar();
+    assert.match(String((await dm(direto(), t)).text), /^Feito: criei a tarefa /, t);
+    assert.deepEqual([...estado.tarefas.values()].map((x) => [x.title, x.due ? x.due.slice(0, 10) : null]), [[nome, prazo]], t);
+  }
+  limpar();
+  assert.match((await dm(direto(), 'cria uma tarefa: lavar o carro amanhã às 10h')).text, /^Feito: criei a tarefa [^]*guarda só o dia, não a hora[^]*10:00/);
+});
+await test('sobrou uma palavra que ela não entendeu: não cria, e a conversa resolve', async () => {
+  for (const t of [
+    // mudou de ideia ou se corrigiu no meio
+    'coloca na agenda dentista amanhã às 10h, pensando bem não', 'coloca na agenda dentista amanhã às 10h, digo, 11h', 'coloca na agenda dentista amanhã às 10h, quer dizer, na sexta', 'cria uma tarefa: lavar o carro, desisti', 'cria uma tarefa: lavar o carro sqn',
+    // dias e prazos que ela não lê
+    'coloca na agenda dentista dia vinte às 10h', 'coloca na agenda dentista na outra sexta às 10h', 'coloca na agenda ceia no natal às 20h', 'coloca na agenda natação toda manhã às 7h só esse mês', 'cria uma tarefa: lavar o carro até quinze de janeiro', 'cria uma tarefa: lavar o carro antes do natal', 'cria uma tarefa: estudar 2 horas de inglês',
+    'coloca na agenda dentista semana q vem 10h', 'coloca na agenda dentista fevereiro dia 2 10h', 'coloca na agenda show amanhã às 12 da noite', 'coloca na agenda reunião amanhã 10h de Brasília', 'coloca na agenda sábado 20h 15 anos da Bia', 'coloca na agenda remédio 8h e 20h todo dia', 'coloca na agenda amanhã do meio dia às 2 oficina',
+    'coloca na agenda aniversário da Nessa sexta às 20h',
+    // o número é do nome, não da data; a palavra que ligava o nome ao dia; um prazo para todas
+    'cria uma tarefa: ler os capítulos 3 a 5', 'cria uma tarefa: tomar vitamina de 6 em 6 horas', 'cria uma tarefa: correr 5 km em 30 min', 'cria uma tarefa: revisar a proposta antes de sexta', 'cria as tarefas: lavar o carro, varrer a casa, tudo para amanhã', 'cria uma tarefa: lavar o carro e mostra minhas tarefas',
+    // um segundo pedido, na mesma linha ou na de baixo
+    'coloca na agenda dentista amanhã às 10h e marca o pediatra', 'cria uma tarefa: lavar o carro e outra tarefa: lavar a moto', 'cria duas tarefas: lavar o carro e varrer a casa', 'coloca na agenda ensaio sexta às 19h\ne cancela o treino', 'cria uma tarefa: lavar o carro e me cobra amanhã',
+    // falta o nome, ou é uma referência
+    'cria uma tarefa sem prazo', 'cria uma tarefa com o que eu falei', 'coloca na agenda sobre esse assunto amanhã às 10h',
+    // uma pergunta junto
+    'coloca na agenda dentista sexta às 10h, dá conflito com algo?',
+  ]) { limpar(); assert.equal((await dm(direto(), t)).handled, false, t); assert.equal(escritas().length, 0, t); }
+  // sem um dia entendido, o que lembra uma data no nome pede um olhar (cairia em hoje)
+  for (const t of ['coloca na agenda dentista 2ª 10h', 'coloca na agenda 18h dentista amanhaa', 'coloca na agenda dentista em março 18h', 'coloca na agenda 18h dentista dom', 'coloca na agenda jantar com o Dom às 20h', 'coloca na agenda reunião quinzenal sexta 10h', 'coloca na agenda festa da vó todo ano 5/01 10h']) {
+    limpar(); assert.match(String((await dm(direto(), t)).text), /^Vou criar[^]*Responda \*\*sim\*\*/, t); assert.equal(escritas().length, 0, t);
+  }
+  limpar();
+  assert.match(String((await dm(direto(), 'coloca na agenda dentista sexta de manhã')).text), /Vou criar|horário|horas/, 'a hora é um palpite: mostra antes'); assert.equal(escritas().length, 0);
+});
+await test('fora da DM (o app, /yui no servidor) não há conversa com ferramentas: a frase duvidosa vira a proposta com o "sim"', async () => {
+  for (const onde of [{ canal: 'api', aparelho: 'celular' }, { channelId: '777' }, { canal: 'cerebro', channelId: '777', guildId: '888' }]) {
+    limpar();
+    const m = direto();
+    const store = createReminderStore({ file: path.join(tmp, 'lemb-app.json') });
+    const r = await routeReminders({ text: 'cria uma tarefa disso aí', userId: OWNER, privado: true, ...onde }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+    assert.match(String(r.text), /^Vou criar[^]*Responda \*\*sim\*\*/); assert.equal(escritas().length, 0);
+  }
+});
+await test('só a mensagem comum da DM diz ao roteador que há conversa depois dela (bot -> cérebro)', () => {
+  const ler = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+  assert.match(ler('src/handlers/llmHandler.js'), /privado: coreCtx\.memoryScope === 'personal', conversa: true \}/);
+  assert.match(ler('src/reminders/assistant.js'), /conversa === true \? \{ conversa: true \} : \{\}/);
+  assert.match(ler('src/cerebro/metodos.js'), /conversa: p\?\.conversa === true/);
+  assert.doesNotMatch(ler('src/discord/commands/ask.js'), /conversa: true/); assert.doesNotMatch(ler('src/core/api/preRotas.js'), /conversa: true/);
+});
+await test('leituraDuvidosa: toda hora dita tem de estar no evento lido (no começo ou no fim)', async () => {
+  const { leituraDuvidosa, soQuando } = await import('../src/integrations/google/leituraLimpa.js');
+  const ler = (texto, h, extra = {}) => leituraDuvidosa({ texto, itens: [{ titulo: 'Reunião', inicio: new Date(Date.UTC(2026, 10, 29, h + 4)), ...extra }], agora: AGORA, fuso: 'America/Cuiaba' });
+  assert.equal(ler('reunião amanhã às 15h', 15), null); assert.equal(ler('reunião amanhã às 3 da tarde', 15), null);
+  assert.equal(ler('reunião amanhã das 14h às 16h', 14, { duracaoMin: 120 }), null);
+  assert.equal(ler('reunião amanhã às 15h ou 16h', 15), 'conversa'); assert.equal(ler('reunião amanhã das 14h às 16h', 14), 'conversa', 'o fim não entrou');
+  assert.equal(ler('reunião amanhã às 15h30', 15), 'conversa', 'os minutos não entraram');
+  assert.equal(ler('reunião daqui 2 horas', 14), null, 'tempo relativo não é um horário');
+  for (const t of ['', 'às', 'pode ser', ', por favor']) assert.equal(soQuando(t), true, t);
+  for (const t of ['não vai dar pra ser', 'eu te falo', 'não dá']) assert.equal(soQuando(t), false, t);
+});
+await test('leituraDuvidosa, peça por peça: palavra fora do pedido, ponta do nome, dia trocado, comando na outra linha', async () => {
+  const { leituraDuvidosa } = await import('../src/integrations/google/leituraLimpa.js');
+  const ev = (texto, titulo, dia = 29) => leituraDuvidosa({ texto, itens: [{ titulo, inicio: new Date(Date.UTC(2026, 10, dia, 14)) }], agora: AGORA, fuso: 'America/Cuiaba' });
+  assert.equal(ev('coloca na agenda dentista amanhã às 10h', 'Dentista'), null);
+  assert.equal(ev('coloca na agenda dentista amanhã às 10h rapidinho', 'Dentista'), 'conversa', 'uma palavra que não é do pedido');
+  assert.equal(ev('coloca na agenda amanhã às 10h dentista e o', 'Dentista'), 'conversa', 'a ponta que sobrou');
+  assert.equal(ev('coloca na agenda dentista amanhã às 10h', 'Dentista', 30), 'conversa', 'o dia lido não é o dito');
+  assert.equal(ev('coloca na agenda dentista toda semana amanhã às 10h', 'Dentista'), 'conversa', 'a repetição dita não entrou');
+  assert.equal(ev('coloca na agenda dentista amanhã às 10h', 'Médico'), 'conversa', 'o nome não está na frase');
+  assert.equal(ass.trazOutroComando('coloca na agenda ensaio sexta às 19h\ne cancela o treino'), true, 'o comando na linha de baixo');
+});
+await test('sem o laço da DM não há quem resolva a dúvida: sai a proposta com o "sim", como sempre', async () => {
+  for (const t of ['coloca na agenda amanhã às 10h dentista... mentira, deixa pra lá', 'coloca na agenda reunião amanhã às 14h por 2 horas', 'coloca na agenda live amanhã às 20h e cancela a das 19h', 'cria uma tarefa disso aí']) {
+    limpar();
+    assert.match(String((await dm(direto({ laco: null }), t)).text), /^Vou criar[^]*Responda \*\*sim\*\*/, t); assert.equal(escritas().length, 0, t);
+  }
+  assert.match((await dm(direto({ laco: null }), 'coloca na agenda dentista amanhã às 10h')).text, /^Feito: /, 'a frase clara continua direta');
+});
+await test('"qual é o dia e o horário?": só a resposta que é um dia e uma hora cria; "sexta às 15h não dá" não é resposta', async () => {
+  for (const t of ['não vai dar pra ser amanhã às 10h', 'daqui 5 minutos eu te falo', 'o que eu tenho amanhã às 10h?', 'sexta às 15h não dá', 'amanhã às 10h ou às 11h', 'esquece, amanhã às 9h tenho prova']) {
+    limpar();
+    const m = direto();
+    assert.match((await dm(m, 'coloca na agenda o dentista')).text, /preciso do dia e do horário/);
+    assert.deepEqual(await dm(m, t), { handled: false, paraConversa: true }, t); assert.equal(escritas().length, 0, t);
+  }
+  for (const t of ['amanhã às 10h', 'pode ser amanhã às 10h', 'amanhã, às 10h, por favor']) {
+    limpar();
+    const m = direto();
+    await dm(m, 'coloca na agenda o dentista');
+    assert.match(String((await dm(m, t)).text), /^Feito: criei "O dentista" na agenda: domingo, 29 de novembro de 2026 às 10:00/, t);
+  }
+});
+await test('respondeu só o dia: ela pergunta a hora em vez de inventar 9h, e guarda o dia', async () => {
+  limpar();
+  const m = direto();
+  await dm(m, 'coloca na agenda o dentista');
+  assert.equal((await dm(m, 'sexta')).text, 'Que horas é "O dentista", dia 04/12/2026?'); assert.equal(escritas().length, 0);
+  assert.match(String((await dm(m, 'às 15h')).text), /^Feito: criei "O dentista" na agenda: sexta-feira, 4 de dezembro de 2026 às 15:00/);
+});
+await test('pedir duas vezes o mesmo evento não cria dois; em outro horário, cria', async () => {
+  limpar();
+  const m = direto();
+  await dm(m, 'coloca na agenda amanhã às 19h gravar o podcast');
+  assert.equal((await dm(m, 'coloca na agenda amanhã às 19h gravar o podcast')).text, '"Gravar o podcast" já está na sua agenda (domingo, 29 de novembro de 2026 às 19:00). Não criei outro.');
+  assert.equal(estado.eventos.size, 1);
+  assert.match((await dm(m, 'coloca na agenda amanhã às 21h gravar o podcast')).text, /^Feito: /);
+  assert.equal(estado.eventos.size, 2);
+});
+await test('"não, às 20h" depois de criar um evento não mexe no lembrete que veio antes', async () => {
+  for (const pedido of ['coloca na agenda amanhã às 19h gravar o podcast', 'cria uma tarefa: pagar a luz']) {
+    limpar();
+    const m = direto();
+    const store = createReminderStore({ file: path.join(tmp, `lemb-antes-${pedido.length}.json`) });
+    const diz = (text) => routeReminders({ text, userId: OWNER, privado: true, conversa: true, channelId: '777' }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+    assert.equal((await diz('me lembra amanhã às 8h de tomar remédio')).handled, true);
+    const antes = JSON.stringify(store.list());
+    assert.match((await diz(pedido)).text, /^Feito: /);
+    assert.equal((await diz('não, às 20h')).handled, false, pedido);
+    assert.equal(JSON.stringify(store.list()), antes, pedido);
+  }
+});
+await test('"muda o compromisso das 10h para as 15h": acha pelo horário, sem nome; dois pedidos juntos vão para a conversa', async () => {
+  limpar();
+  novoEvento('ev1', 'Dentista', '2026-11-29T14:00:00.000Z', '2026-11-29T15:00:00.000Z');
+  const m = direto();
+  const r = await dm(m, 'muda o compromisso das 10h de amanhã para as 15h');
+  assert.match(r.text, /^Vou remarcar[^]*\*\*Dentista\*\*[^]*10:00–11:00 → [^]*15:00–16:00/);
+  assert.match((await dm(m, 'sim')).text, /^Feito: /);
+  assert.equal(estado.eventos.get('ev1').start.dateTime, '2026-11-29T19:00:00.000Z');
+  assert.equal((await dm(m, 'muda o evento dentista para 19h e cancela a natação')).handled, false);
+});
+await test('reconhece a hora do evento no fim ("das 10h", "de hoje às 10h"), sem a palavra "evento"; e deixa os outros assuntos em paz', () => {
+  const r = (t) => ass.reconhecerAlteracao(t, new Date('2026-11-28T12:00:00Z'), 'America/Cuiaba'); // 8h em Cuiabá
+  const v = (t) => { const x = r(t); return x && [x.tipo, x.titulo, x.dia ?? null, x.hora ? `${x.hora.h}:${x.hora.m}` : null, x.livre === true]; };
+  assert.deepEqual(v('cancela o evento gravar podcast das 10h'), ['cancelar-evento', 'gravar podcast', null, '10:0', false]);
+  assert.deepEqual(v('cancela o podcast das 10h'), ['cancelar-evento', 'podcast', null, '10:0', true]);
+  assert.deepEqual(v('Cancela a gravação de hoje às 10:30'), ['cancelar-evento', 'gravação', '2026-11-28', '10:30', true]);
+  assert.deepEqual(v('apaga o treino das 7 da noite de amanhã'), ['cancelar-evento', 'treino', '2026-11-29', '19:0', true]);
+  assert.deepEqual(v('desmarca a consulta'), ['cancelar-evento', 'consulta', null, null, true]);
+  assert.deepEqual(v('muda o podcast das 10h para 19h'), ['remarcar', 'podcast', null, '10:0', true]);
+  assert.deepEqual(v('passa a gravação para 19h'), ['remarcar', 'gravação', null, null, true]);
+  assert.deepEqual([r('cancela o evento das 9h de amanhã').semTitulo, r('cancela o evento das 9h de amanhã').dia, r('cancela o evento das 9h de amanhã').hora.h], [true, '2026-11-29', 9]);
+  assert.equal(r('muda o almoço para 12h e o podcast para 19h').livre, true, 'dois destinos: só vale se existir um evento com o nome inteiro');
+  for (const t of ['cancela a música das 10h', 'cancela o download', 'cancela o lembrete das 10h', 'cancela a assinatura da revista amanhã', 'apaga a mensagem de ontem', 'cancela o monitor 2', 'cancela isso', 'cancela o das 9h', 'apaga o arquivo das 10h', 'tira a foto de hoje', 'passa no mercado às 10h', 'cancela a tarefa agendada do windows'])
+    assert.equal(r(t), null, t);
+  assert.equal(ass.ehPedidoDeAlteracao('cancela o podcast das 10h'), false, 'só é da agenda se existir: a Fase D não reserva a frase');
+  assert.equal(ass.ehPedidoDeAlteracao('cancela o evento podcast das 10h'), true);
+});
+await test('cancelar pelo horário: acha o das 10h entre dois iguais; sem nenhum nesse horário, mostra os outros e nunca escolhe sozinha', async () => {
+  limpar();
+  novoEvento('ev1', 'Gravar podcast', HOJE(14), HOJE(15)); novoEvento('ev2', 'Gravar podcast', HOJE(19), HOJE(20));
+  const m = direto();
+  const r = await dm(m, 'cancela o podcast das 14h');
+  assert.match(r.text, /^Vou cancelar este evento da sua agenda do Google:\n\*\*Gravar podcast\*\* — sábado, 28 de novembro de 2026 às 14:00/);
+  assert.match((await dm(m, 'sim')).text, /^Feito: cancelei "Gravar podcast"/);
+  assert.deepEqual([estado.eventos.get('ev1').status, estado.eventos.get('ev2').status], ['cancelled', 'confirmed']);
+  const outra = await dm(m, 'cancela o evento gravar podcast das 10h');
+  assert.match(outra.text, /^Não achei evento com "gravar podcast" às 10:00 nos próximos \d+ dias na sua agenda do Google\. Com esse nome achei em outro horário\. É este\? Responda o número/);
+  assert.match((await dm(m, '1')).text, /^Vou cancelar este evento[^]*19:00/);
+  assert.equal(estado.eventos.get('ev2').status, 'confirmed', 'mostrou, mas só o "sim" cancela');
+  assert.equal((await dm(m, 'cancela o podcast das 11h')).handled, false, 'sem a palavra "evento" e sem achar: a conversa segue');
+  novoEvento('ev3', 'Reunião das 10h', HOJE(16), HOJE(17));
+  assert.match((await dm(m, 'cancela o evento Reunião das 10h')).text, /^Vou cancelar este evento[^]*\*\*Reunião das 10h\*\*/, 'a hora pode ser do nome');
+  assert.match((await dm(m, 'cancela o evento das 16h')).text, /^Vou cancelar este evento[^]*\*\*Reunião das 10h\*\*/, 'só o horário: o de hoje');
+  assert.match((await dm(m, 'cancela o evento das 13h')).text, /^Não achei evento às 13:00 no dia 28\/11\/2026/);
+});
+await test('prepararMudanca só lê; proporMudancas junta tudo em UMA proposta e o "sim" faz todas', async () => {
+  limpar();
+  novoEvento('ev1', 'Gravar podcast', HOJE(14), HOJE(15)); novoEvento('ev2', 'Pagar o boleto', HOJE(16), HOJE(17)); novaTarefa('t1', 'Comprar pilhas');
+  const m = direto();
+  const a = await m.assistente.prepararMudanca({ tipo: 'remarcar', titulo: 'podcast', dia: null, destino: { dia: null, hora: { h: 19, m: 0 } } }, AGORA);
+  const b = await m.assistente.prepararMudanca({ tipo: 'cancelar-evento', titulo: '', semTitulo: true, dia: null, hora: { h: 16, m: 0 } }, AGORA);
+  const c = await m.assistente.prepararMudanca({ tipo: 'apagar-tarefa', titulo: 'pilhas' }, AGORA);
+  assert.deepEqual([a.ok, b.ok, c.ok], [true, true, true]);
+  assert.equal(escritas().length, 0); assert.equal(m.assistente.pendente(OWNER), false, 'preparar não propõe');
+  const p = m.assistente.proporMudancas(OWNER, [a.mudanca, b.mudanca, c.mudanca], DM);
+  assert.match(p.text, /^Vou fazer estas 3 mudanças no seu Google:\n1\. Remarcar: \*\*Gravar podcast\*\* — [^\n]*14:00–15:00 → 19:00–20:00[^\n]*\n2\. Cancelar: \*\*Pagar o boleto\*\*[^\n]*\n3\. Apagar a tarefa: \*\*Comprar pilhas\*\*/);
+  assert.match(p.text, /Confirma os 3\? Responda \*\*sim\*\*/);
+  const ok = await dm(m, 'sim');
+  assert.equal((ok.text.match(/^Feito: /gm) ?? []).length, 3, ok.text);
+  assert.deepEqual([estado.eventos.get('ev1').start.dateTime, estado.eventos.get('ev2').status, estado.tarefas.has('t1')], [HOJE(19), 'cancelled', false]);
+  // sem YUI_SEM_CODIGO, um lote com cancelamento pede o código
+  const com = montar({ alterar: 'ativo' });
+  novoEvento('ev5', 'Aula de violão', HOJE(18), HOJE(19));
+  const v = await com.assistente.prepararMudanca({ tipo: 'cancelar-evento', titulo: 'violão', dia: null }, AGORA);
+  assert.match(com.assistente.proporMudancas(OWNER, [v.mudanca, a.mudanca], DM).text, /Para confirmar, responda: sim K7QF/);
+});
+await test('prepararMudanca: vários, nenhum, série, dia inteiro, desligado e sem escopo viram um texto honesto; a duração nova vale', async () => {
+  limpar();
+  novoEvento('ev1', 'Gravar podcast', HOJE(14), HOJE(15)); novoEvento('ev2', 'Gravar podcast', HOJE(19), HOJE(20));
+  novoEvento('ev3', 'Aula', HOJE(15), HOJE(16), { recurringEventId: 'serie1' });
+  const m = direto();
+  const cancelar = (titulo, extra = {}) => m.assistente.prepararMudanca({ tipo: 'cancelar-evento', titulo, dia: null, ...extra }, AGORA);
+  const varios = await cancelar('podcast');
+  assert.equal(varios.ok, false); assert.match(varios.texto, /^Achei 2 com esse nome[^]*14:00[^]*19:00/);
+  assert.match((await cancelar('podcast', { hora: { h: 10, m: 0 } })).texto, /^Não achei evento com "podcast" às 10:00[^]*em outro horário:[^]*14:00/);
+  assert.match((await cancelar('natação')).texto, /^Não achei evento com "natação"/);
+  assert.match((await cancelar('aula')).texto, /se repete/);
+  novoEvento('ev4', 'Gravar podcast', HOJE(19), HOJE(20));
+  const iguais = await cancelar('podcast', { hora: { h: 19, m: 0 } });
+  assert.equal(iguais.ok, true, 'dois idênticos: vale o primeiro');
+  const dur = await m.assistente.prepararMudanca({ tipo: 'remarcar', titulo: 'podcast', dia: null, hora: { h: 14, m: 0 }, destino: { dia: null, hora: null }, duracaoMin: 120 }, AGORA);
+  assert.equal(dur.mudanca.item.params.duracaoMin, 120); assert.match(dur.mudanca.item.linha, /14:00–15:00 → 14:00–16:00/);
+  assert.equal((await montar({ semCodigo: 'ativo' }).assistente.prepararMudanca({ tipo: 'cancelar-evento', titulo: 'podcast', dia: null }, AGORA)).ok, false, 'YUI_GOOGLE_ALTERAR off');
+  assert.match((await direto({ escopos: LEITURA }).assistente.prepararMudanca({ tipo: 'cancelar-evento', titulo: 'podcast', dia: null }, AGORA)).texto, /reconecte a conta/);
+  assert.equal(escritas().length, 0);
+});
+await test('mesmoNomeNoDia acha o repetido só naquele dia; trocas guarda 3 por canal, só o que foi respondido aqui', async () => {
+  limpar();
+  novoEvento('ev1', 'Editar o vídeo', AMANHA_14, AMANHA_16);
+  const m = direto();
+  assert.deepEqual(await m.assistente.mesmoNomeNoDia('editar o video', '2026-11-29', AGORA), [{ titulo: 'Editar o vídeo', hora: '14:00' }]);
+  assert.deepEqual(await m.assistente.mesmoNomeNoDia('editar o video', '2026-11-30', AGORA), []);
+  await dm(m, 'oi, tudo bem?');
+  assert.equal(m.assistente.trocas(OWNER, DM).length, 0, 'conversa não entra');
+  for (const n of [1, 2, 3, 4]) await dm(m, `cria uma tarefa: item ${n}`);
+  const t = m.assistente.trocas(OWNER, DM);
+  assert.deepEqual([t.length, t[0].fala, t[2].feito], [3, 'cria uma tarefa: item 2', true]);
+  assert.equal(m.assistente.trocas(OWNER, 'discord-dm:2').length, 0, 'outra conversa não vê');
+  assert.equal(m.assistente.trocas('222222222222222222', DM).length, 0);
 });
 
 section('I. Gmail nunca');

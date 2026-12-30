@@ -7,8 +7,12 @@
 // aprovado e EXECUTADO PELA FACHADA (consume confere tudo de novo) -> o executor relê pela API -> só então "feito" com o link.
 // Um pedido novo substitui a proposta pendente (os tickets antigos são recusados): mudou qualquer campo = nova confirmação.
 //
-// ALTERAR (YUI_GOOGLE_ALTERAR=ativo, também por código e só com a escrita ligada): "muda o evento X para 15h" (mantém a duração), "cancela o evento X" e "apaga a tarefa X".
-// Acha pelo título (sem caixa, acento nem [etiqueta]); vários = lista numerada; remarcar pede "sim", cancelar e apagar pedem "sim CÓDIGO"; série que se repete nunca é mexida.
+// CRIAR DIRETO (YUI_SEM_CODIGO, só na conversa particular): a frase direta do dono ("cria uma tarefa: ...", "coloca na agenda ...", "conclui a tarefa ...") é feita na hora, com as
+// mesmas autorizações e a mesma releitura, e a resposta diz tudo que ficou marcado. O anúncio colado, a semana, mudar, cancelar e apagar continuam mostrando antes e pedindo "sim".
+//
+// ALTERAR (YUI_GOOGLE_ALTERAR=ativo, também por código e só com a escrita ligada): "muda o evento X para 15h" (mantém a duração), "cancela o evento X (das 10h)", "cancela a live das 10h"
+// e "apaga a tarefa X". Acha pelo título (sem caixa, acento nem [etiqueta]) e pelo dia e horário ditos; vários = lista numerada; remarcar pede "sim", cancelar e apagar pedem
+// "sim CÓDIGO"; série que se repete nunca é mexida. O laço da DM usa `prepararMudanca` e `proporMudancas` (mudancasDoGoogle.js): a proposta é sempre esta, nunca texto da IA.
 //
 // ORGANIZAR A SEMANA (YUI_GOOGLE_SEMANA=ativo): "organiza minha semana" lê a agenda e as tarefas abertas, propõe um horário para cada (semana.js, puro) e só
 // marca depois do "sim" (todos ou "só 1 e 3"). Só na conversa particular.
@@ -29,6 +33,8 @@ import { DURACAO_PADRAO_MIN, AGENDA_PADRAO, LISTA_PADRAO, TEXTO_SEM_ESCOPO, exec
 import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO, partesNoFuso, instanteNoFuso, inicioDoDia, diasNoMes, somarDias } from '../../core/fuso.js';
 import { randomInt } from 'node:crypto';
 import { semCodigoLigado } from '../../core/orquestracao/semCodigo.js';
+import { lacoDaDmLigado } from '../../core/orquestracao/lacoLigado.js';
+import { leituraDuvidosa, soQuando, padronizar, umPorDia, horaDita } from './leituraLimpa.js';
 
 const POLITE = '(?:(?:voce\\s+)?(?:poderia|podia|pode|consegue|conseguiria|daria)\\s+|da\\s+(?:pra|para)\\s+(?:voce\\s+)?|(?:queria|quero|gostaria|preciso)\\s+que\\s+(?:voce\\s+)?|por favor[, ]*)?';
 const VERBO_AGENDA_EVENTO = '(?:adiciona|adicione|adicionar|coloca|coloque|colocar|poe|ponha|por|bota|bote|botar|cria|crie|criar|marca|marque|marcar|agenda|agende|agendar|salva|salve|salvar|insere|insira|inserir)';
@@ -54,13 +60,28 @@ export const TEXTO_SEM_LIBERACAO = 'A agenda do Google ainda não está liberada
 
 const limparCabeca = (t) => String(t ?? '').normalize('NFC').split(/\r?\n/)[0].slice(0, 600).replace(/^\s*@?yui[\s,:;!-]+/i, '').trim();
 const maiuscula = (t) => (t ? t[0].toLocaleUpperCase('pt-BR') + t.slice(1) : t);
-const limparTitulo = (t) => maiuscula(tirarSobrasDoTitulo(String(t ?? '').replace(/^(?:de|do|da|para|pra|que)\s+/i, '')).trim()).slice(0, 300);
+// "reunião pfv obrigado", "reunião com o Pedro, tá bom?", "festa sábado à" (meia-noite), "vou gravar podcast": o que é do pedido, não do nome
+const GENTILEZA_NO_FIM = /(?:[\s,.;]+(?:por favor|pfvr?|pf|obrigad[oa]|valeu|vlw|ok|okay|t[aá] bom|t[aá]|beleza|blz|viu|k{3,}|rs+|l[aá]|a[ií]|mano|sem falta|(?:pra|para) mim|[àáa]s?))+\s*[?!.,]*$/i;
+const RESTO_ABERTO = /(?:^|\s)(?:de|d[aeo]s?|nas?|nos?|em|com|ao?|e|para|pra|pro|por|sem|sobre)$/i; // "salão de" beleza, "bloco" A: a palavra era do nome
+const COMECO_DO_PEDIDO = /^(?:(?:(?:para|pra) )?mim(?=\s)|a[ií](?=\s+(?:o|a|os|as|uma?)\s)|vou(?=\s+\p{L}+r\b)|t[ií]tulo:|com (?:o )?(?:nome|t[ií]tulo)(?: de)?|(?:de|do|da|para|pra|que)(?=\s))\s+(?=\S)/iu;
+const semGentileza = (s) => {
+  const fim = GENTILEZA_NO_FIM.exec(s);
+  if (!fim || (/\p{Ll}/u.test(s) && /(?:^|\s)(?:A|PF|OK)\s*[?!.,]*$/.test(s))) return s; // "reunião no bloco A", "declarar o imposto PF"
+  const resto = s.slice(0, fim.index).trim();
+  return resto && !RESTO_ABERTO.test(resto) ? resto : s;
+};
+const limparTitulo = (t) => {
+  return maiuscula(semGentileza(tirarSobrasDoTitulo(String(t ?? '').replace(COMECO_DO_PEDIDO, '').replace(COMECO_DO_PEDIDO, '')).trim()).replace(/^[\s|]+|[\s|]+$/g, '')).slice(0, 300);
+};
 
 /**
  * Reconhece um pedido de escrita. null = não é. Pura (sem rede).
  * @returns {null | { tipo: 'agenda', itens: Array<{ titulo: string, inicio: Date, repete?: object, duracaoMin?: number }> } | { tipo: 'agenda-sem-horario', titulo?: string, aviso?: string } | { tipo: 'tarefa', titulo: string, prazo: string|null } | { tipo: 'concluir', titulo: string }}
  */
-export function reconhecerPedido(texto, now = new Date(), fuso = FUSO_PADRAO) {
+export function reconhecerPedido(dito, now = new Date(), fuso = FUSO_PADRAO) {
+  const texto = padronizar(dito);
+  const porDia = umPorDia(texto)?.map((t) => reconhecerPedido(t, now, fuso)); // "toda segunda e quarta": uma série por dia
+  if (porDia?.every((p) => p?.tipo === 'agenda' && p.itens.length === 1 && p.itens[0].repete)) return { tipo: 'agenda', itens: porDia.map((p) => p.itens[0]) };
   const original = limparCabeca(texto);
   const head = normChars(original).trim();
   if (!head) return null;
@@ -274,21 +295,32 @@ const VERBO_MUDAR_EVENTO = '(?:muda|mude|mudar|altera|altere|alterar|remarca|rem
 const VERBO_APAGAR = '(?:cancela|cancele|cancelar|apaga|apague|apagar|exclui|exclua|excluir|remove|remova|remover|deleta|delete|deletar|desmarca|desmarque|desmarcar|tira|tire|tirar)';
 const RE_ALTERAR = {
   remarcar: new RegExp(`^${POLITE}${VERBO_MUDAR_EVENTO}\\s+(?:o\\s+|um\\s+)?(?:evento|compromisso)\\b[:,]?\\s*(.*)$`),
-  remarcarLivre: new RegExp(`^${POLITE}${VERBO_MUDAR}\\s+(?:o\\s+|a\\s+)?(.+)$`),
+  remarcarLivre: new RegExp(`^${POLITE}(?:${VERBO_MUDAR}|(?:passa|passe|passar|joga|jogue|jogar)(?=\\s+(?:o|a|meu|minha)\\s))\\s+(?:o\\s+|a\\s+)?(.+)$`),
+  cancelarLivre: new RegExp(`^${POLITE}(${VERBO_APAGAR})\\s+(?:(?:o|a|os|as|meu|minha|esse|essa|aquele|aquela)\\s+)?(.+)$`),
   cancelarEvento: new RegExp(`^${POLITE}${VERBO_APAGAR}\\s+(?:o\\s+|um\\s+)?(?:evento|compromisso)\\b[:,]?\\s*(.*)$`),
   apagarTarefa: new RegExp(`^${POLITE}${VERBO_APAGAR}\\s+(?:a\\s+|uma\\s+)?tarefa\\b[:,]?\\s*(.*)$`),
 };
 // o que parece "muda X para 15h" mas é de outro assunto
 const OBJETO_DE_OUTRO_ASSUNTO = /^(?:(?:o|a|os|as)\s+)?(?:lembretes?|alarmes?|avisos?|despertador|timer|tarefas?|listas?|musicas?|volume|voz|idioma|modo|nome|apelido|persona|senha|canal|servidor|config\w*|chave|tema|foto|imagem|video|audio|arquivos?|pasta|texto|resposta|prompt|radio|som|brilho|data|hora|horario)\b/;
+// "cancela X das 10h" sem a palavra "evento": o que é claramente de outro assunto (o resto só vira proposta se existir na agenda um evento com esse nome, nesse dia ou horário)
+const CANCELAR_OUTRO_ASSUNTO = /^(?:downloads?|monitor\w*|objetivos?|acompanhamentos?|assinaturas?|pedidos?|envios?|mensagen?s?|posts?|postagen?s?|notificac\w*|lembrancas?|memorias?|notas?|contexto|historico|conversas?|chat|usuarios?|cargos?|bot|tudo|isso|isto|aquilo|todos?|todas?|d[aeo]s?|as)\b/;
+// um segundo comando na mesma frase ("... e cancela a das 10h", "... e muda a reunião para 15h"): sem isto, "Cancela" viraria o nome de um evento
+const SEGUNDO_COMANDO = /(?:[,;.]\s*|\be\s+)(?:(?:depois|tambem|ja|ai)\s+)*(?:cancela|cancele|desmarca|desmarque|apaga|apague|exclui|exclua|remove|remova|muda|mude|altera|altere|remarca|remarque|reagenda|reagende|adia|adie|antecipa|antecipe|tira|tire|(?:passa|passe)(?=\s+[oa]s?\s.*\b(?:para|pra)\b))\s+(?:[oa]s?|meu|minha|ess[ea]|aquel[ea])\b|(?:[,;.]\s*|\be\s+)(?:(?:depois|tambem|ja|ai)\s+)*(?:cancela|cancele|desmarca|desmarque|conclui|conclua|finaliza|(?:cria|crie|coloca|coloque|marca|marque|adiciona|adicione|bota|bote|poe|ponha|anota|anote)\s+(?:[a-z]+\s+){0,4}?(?:agenda|calendario|tarefas?|lembretes?|eventos?|compromissos?))\b|(?:[,;.]\s*|\be\s+)(?:me\s+)?(?:lembra|lembre|avisa|avise)\b|\bpode (?:apagar|cancelar|desmarcar|tirar|remover)\b/;
+// "joga o treino de hoje mais pra noite, 19h", "coloca a aula às 18h no lugar do treino": tem verbo de criar, mas fala de um evento que já existe
+const MUDANCA_DISFARCADA = /\bmais (?:cedo|tarde|(?:para|pra|pro) (?:[ao] )?(?:noite|tarde|frente|fim|final|cedo))\b|\b(?:no lugar|em vez|ao inves) d[aeo]s?\b/;
+const CRIAR_DEPOIS = /(?:[,;.]\s*|\be\s+)(?:(?:depois|tambem|ja|ai)\s+)*(?:cria|crie|coloca|coloque|marca|marque|adiciona|adicione|agenda|agende|bota|bote|poe|ponha)\b/;
+const DOIS_DESTINOS = /\b(?:para|pra)\b.*\be\b.*\b(?:para|pra)\b/;
 const TAREFA_DE_OUTRO_ASSUNTO = /^(?:(?:agendada|automatica|recorrente|de fundo)\b|(?:no|do|na|da)\s+(?:windows|agendador|pc|computador|notebook|servidor|sistema|yui)\b|#?\d+\s*[.!?]*$)/;
 const COMECO_RE = /\b(?:comecar|comecando|comeca|iniciar|iniciando|inicia|ficar|fique|ser|seja)\b/g;
 const SEM_DESTINO = 'Para quando devo mudar? Diga o dia e/ou o horário (ex.: "muda o evento X para 15h" ou "remarca o evento X para sexta às 10h").';
 // "... de amanhã", "... da sexta", "... dia 15", "... 15/12" no fim do título: o dia em que o evento está
 const DIA_NO_FIM_RE = /\s+(?:(?:de|do|da|para|pra|no|na|em)\s+)?(hoje|amanha|depois de amanha|(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:\s*-?\s*feira)?(?:\s+(?:que vem|proxima|passada))?|dia\s+\d{1,2}(?:\s+de\s+[a-z]+)?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)[\s.!?]*$/;
+// "... das 10h", "... às 14:30", "... das 7 da noite" no fim do título: a hora em que o evento começa
+const HORA_NO_FIM_RE = /\s+(?:(?:d[ae]s?|as|a|pelas)\s+(\d{1,2})(?::(\d{2})|\s*h(\d{2})?|\s+horas?)|(?:das|as|pelas)\s+(\d{1,2}))(?:\s+da\s+(manha|tarde|noite))?[\s.!?]*$/;
 const SOBRA_DO_TITULO = /\s+(?:(?:da|na|no|do|em)\s+(?:minha\s+)?(?:agenda|calendario)(?:\s+do\s+google)?|do\s+google)[\s.!?]*$/;
 
 /** O dia ("amanhã", "sexta", "dia 15", "15/12") em AAAA-MM-DD no fuso do dono; { erro: 'passado' } se já passou; null se não for um dia. */
-function lerDia(fragmento, now, fuso) {
+export function lerDia(fragmento, now, fuso) {
   const w = parseWhen(`${fragmento} as 23:59`, now, { fuso });
   if (!w.ok) return w.reason === 'passado' ? { erro: 'passado' } : null;
   return w.hasDay && !w.repeat ? { dia: chaveDoDia(w.at, fuso) } : null;
@@ -309,30 +341,52 @@ function lerDestino(tail, now, fuso) {
   return dia || hora ? { dia, hora } : null;
 }
 
-/** "Revisão da Yui de amanhã" -> { titulo: "Revisão da Yui", dia: "2026-11-29", tituloInteiro } (sem dia dito: dia null). */
+/** A hora no fim do título. @returns {null | { index: number, hora: { h: number, m: number } }} */
+function lerHoraNoFim(n) {
+  const m = HORA_NO_FIM_RE.exec(n);
+  if (!m) return null;
+  let h = Number(m[1] ?? m[4]);
+  const min = Number(m[2] ?? m[3] ?? 0);
+  if ((m[5] === 'tarde' || m[5] === 'noite') && h >= 1 && h < 12) h += 12;
+  return h <= 23 && min <= 59 ? { index: m.index, hora: { h, m: min } } : null;
+}
+
+/** "Revisão da Yui de amanhã às 10h" -> { titulo: "Revisão da Yui", dia: "2026-11-29", hora: { h: 10, m: 0 }, tituloInteiro } (sem dia dito: dia null; sem hora: sem o campo). */
 function separarTituloEDia(texto, now, fuso) {
   const o = String(texto ?? '').replace(/^["“'‘]+|["”'’]+$/g, '').trim();
   const n = normChars(o);
   const sobra = SOBRA_DO_TITULO.exec(n);
   const semSobra = sobra ? o.slice(0, sobra.index).trim() : o;
-  const m = DIA_NO_FIM_RE.exec(normChars(semSobra));
   const limpo = (t) => t.replace(/^(?:o|a|um|uma)\s+/i, '').replace(/[\s,;:.!?-]+$/, '').replace(/^["“'‘]+|["”'’]+$/g, '').trim().slice(0, 300);
-  if (m) {
-    const d = lerDia(m[1], now, fuso);
+  let corpo = semSobra; let dia = null; let hora = null;
+  for (let i = 0; i < 3; i += 1) { // o dia e a hora vêm em qualquer ordem: "de amanhã às 10h", "das 10h de amanhã"
+    const nc = normChars(corpo);
+    const m = dia ? null : DIA_NO_FIM_RE.exec(nc);
+    const d = m ? lerDia(m[1], now, fuso) : null;
     if (d?.erro) return { erro: d.erro };
-    const titulo = limpo(semSobra.slice(0, m.index));
-    if (d?.dia && titulo) return { titulo, dia: d.dia, tituloInteiro: limpo(semSobra) };
+    if (d?.dia && limpo(corpo.slice(0, m.index))) { dia = d.dia; corpo = corpo.slice(0, m.index); continue; }
+    const f = hora ? null : lerHoraNoFim(nc);
+    if (f && limpo(corpo.slice(0, f.index))) { hora = f.hora; corpo = corpo.slice(0, f.index); continue; }
+    break;
   }
-  return { titulo: limpo(semSobra), dia: null };
+  return { titulo: limpo(corpo), dia, ...(hora ? { hora } : {}), ...(dia || hora ? { tituloInteiro: limpo(semSobra) } : {}) };
+}
+/** O que `separarTituloEDia` achou além do título, para o pedido. */
+const alvoLido = (r) => ({ titulo: r.titulo, dia: r.dia, ...(r.hora ? { hora: r.hora } : {}), ...(r.tituloInteiro ? { tituloInteiro: r.tituloInteiro } : {}) });
+/** "cancela o evento das 10h (de amanhã)": sem nome, só com a hora. @returns {null | { dia: string|null, hora: object }} */
+function soHorario(texto, now, fuso) {
+  const r = separarTituloEDia(`x ${String(texto ?? '')}`, now, fuso);
+  return !r.erro && r.titulo === 'x' && r.hora ? { dia: r.dia, hora: r.hora } : null;
 }
 
 /**
  * Reconhece "muda o evento X para 15h", "cancela o evento X (de amanhã)", "apaga a tarefa X". Pura (sem rede). null = não é.
  * @returns {null
- *   | { tipo: 'remarcar', titulo: string, dia: string|null, destino: { dia: string|null, hora: { h: number, m: number }|null }, livre: boolean }
- *   | { tipo: 'cancelar-evento', titulo: string, dia: string|null }
+ *   | { tipo: 'remarcar', titulo: string, dia: string|null, hora?: { h: number, m: number }, destino: { dia: string|null, hora: { h: number, m: number }|null }, semTitulo?: boolean, livre: boolean }
+ *   | { tipo: 'cancelar-evento', titulo: string, dia: string|null, hora?: { h: number, m: number }, semTitulo?: boolean, livre?: boolean }
  *   | { tipo: 'apagar-tarefa', titulo: string }
  *   | { tipo: 'aviso', texto: string }}
+ * `dia` e `hora`: onde o evento está HOJE na agenda. `livre`: dito sem a palavra "evento" (ou com dois pedidos juntos): sem achar o item, a conversa segue.
  */
 export function reconhecerAlteracao(texto, now = new Date(), fuso = FUSO_PADRAO) {
   const original = limparCabeca(texto).replace(/[()]/g, ' ');
@@ -346,9 +400,21 @@ export function reconhecerAlteracao(texto, now = new Date(), fuso = FUSO_PADRAO)
     return { tipo: 'apagar-tarefa', titulo };
   }
   if ((m = RE_ALTERAR.cancelarEvento.exec(head))) {
+    const semNome = soHorario(corpo(m), now, fuso);
+    if (semNome) return { tipo: 'cancelar-evento', titulo: '', semTitulo: true, ...semNome };
     const r = separarTituloEDia(corpo(m), now, fuso);
     if (r.erro) return { tipo: 'aviso', texto: 'Essa data já passou; só mexo em eventos de hoje em diante.' };
-    return r.titulo ? { tipo: 'cancelar-evento', titulo: r.titulo, dia: r.dia, ...(r.tituloInteiro ? { tituloInteiro: r.tituloInteiro } : {}) } : { tipo: 'aviso', texto: 'Qual evento devo cancelar? Diga o título (ex.: "cancela o evento Revisão da Yui").' };
+    if (r.titulo && (SEGUNDO_COMANDO.test(m[1]) || CRIAR_DEPOIS.test(m[1]))) return { tipo: 'cancelar-evento', ...alvoLido(r), livre: true };
+    return r.titulo ? { tipo: 'cancelar-evento', ...alvoLido(r) } : { tipo: 'aviso', texto: 'Qual evento devo cancelar? Diga o título (ex.: "cancela o evento Revisão da Yui").' };
+  }
+  if ((m = RE_ALTERAR.cancelarLivre.exec(head))) {
+    // "cancela a live das 10h", "desmarca a reunião": só com o dia ou a hora (ou "desmarca", que é sempre de agenda), e só vale se o evento existir
+    const resto = original.slice(head.length - m[2].length).trim();
+    const nr = normChars(resto);
+    if (OBJETO_DE_OUTRO_ASSUNTO.test(nr) || CANCELAR_OUTRO_ASSUNTO.test(nr)) return null;
+    const r = separarTituloEDia(resto, now, fuso);
+    if (r.erro || !r.titulo || (r.titulo.match(/\p{L}/gu) ?? []).length < 2 || (!r.dia && !r.hora && !m[1].startsWith('desmar'))) return null;
+    return { tipo: 'cancelar-evento', ...alvoLido(r), livre: true };
   }
   let livre = false;
   m = RE_ALTERAR.remarcar.exec(head);
@@ -366,18 +432,24 @@ export function reconhecerAlteracao(texto, now = new Date(), fuso = FUSO_PADRAO)
     const destino = lerDestino(nr.slice(p.index + p[0].length), now, fuso);
     if (!destino) continue;
     if (destino.erro) return { tipo: 'aviso', texto: 'Esse horário já passou; escolha um horário de agora em diante.' };
+    const semNome = soHorario(rest.slice(0, p.index), now, fuso); // "muda o compromisso das 10h para as 15h"
+    if (semNome) return { tipo: 'remarcar', titulo: '', semTitulo: true, ...semNome, destino, livre };
     const r = separarTituloEDia(rest.slice(0, p.index), now, fuso);
     if (r.erro) return { tipo: 'aviso', texto: 'Essa data já passou; só mexo em eventos de hoje em diante.' };
     if (!r.titulo) return livre ? null : { tipo: 'aviso', texto: 'Qual evento devo mudar? Diga o título (ex.: "muda o evento Revisão da Yui para 15h").' };
-    return { tipo: 'remarcar', titulo: r.titulo, dia: r.dia, destino, livre, ...(r.tituloInteiro ? { tituloInteiro: r.tituloInteiro } : {}) };
+    return { tipo: 'remarcar', ...alvoLido(r), destino, livre: livre || DOIS_DESTINOS.test(nr) || SEGUNDO_COMANDO.test(nr) || CRIAR_DEPOIS.test(nr) };
   }
-  return livre ? null : { tipo: 'aviso', texto: SEM_DESTINO };
+  return livre || SEGUNDO_COMANDO.test(nr) || CRIAR_DEPOIS.test(nr) ? null : { tipo: 'aviso', texto: SEM_DESTINO }; // "muda X para 19h e cancela Y": é com a conversa
 }
 
 /** A frase é um pedido de alterar/cancelar evento ou apagar tarefa? Só leitura do texto (a Fase D usa para não tomar o pedido). */
 export function ehPedidoDeAlteracao(texto, now = new Date()) {
-  return reconhecerAlteracao(texto, now) !== null;
+  const a = reconhecerAlteracao(texto, now);
+  return a !== null && !(a.tipo === 'cancelar-evento' && a.livre); // "cancela X das 10h" só é da agenda se o evento existir, e isso só a leitura diz
 }
+
+/** Um pedido de criar que traz junto uma mudança ("coloca a live às 19h e cancela a das 10h"): quem separa as partes é a conversa, com as ferramentas. */
+export const trazOutroComando = (texto, { tarefa = false } = {}) => { const n = normChars(limparCabeca(String(texto ?? '').replace(/\s*\n\s*/g, ' ; '))); return SEGUNDO_COMANDO.test(n) || (!tarefa && MUDANCA_DISFARCADA.test(n)); };
 
 const FALHAS = Object.freeze({
   'sem-escopo-escrita': TEXTO_SEM_ESCOPO,
@@ -400,6 +472,9 @@ const TEXTO_SEMANA_CHEIA = 'Sua agenda tem compromissos demais nesse período pa
 const TEXTO_SEMANA_INCERTA = 'Não sei se todos os horários foram marcados. Confira na agenda antes de pedir de novo.';
 // a ligação do bot com o cérebro espera 30 s, e um item pode levar 20 s (criar e conferir, 10 s cada): depois deste tempo nenhum começa. O pedido novo não repete o que já está na agenda
 const PRAZO_DO_LOTE_MS = 8_000;
+const TEXTO_INCERTO = 'Não sei se isso ficou gravado no Google. Confira antes de pedir de novo.';
+/** Por quanto tempo uma resposta daqui ainda é o assunto da conversa (o laço da DM usa para entender "isso", "e a outra?"). Só em RAM. */
+const TROCA_VALE_MS = 10 * 60_000;
 
 /**
  * Cria o assistente (um por processo; tudo injetável para teste).
@@ -427,22 +502,50 @@ export function criarAssistenteDeEscrita(deps) {
     return est.escopos ?? null;
   }
 
+  // O que o dono pediu aqui e o que a Yui respondeu (as respostas do código não entram no histórico da conversa): as 3 últimas por pessoa, só do mesmo canal.
+  const trocasDe = new Map(); // userId -> [{ em, canal, fala, resposta, feito }]
+  function anotarTroca(uid, canal, fala, r) {
+    if (r?.handled !== true || typeof r.text !== 'string') return;
+    trocasDe.set(uid, [...(trocasDe.get(uid) ?? []), { em: agora(), canal: String(canal), fala: String(fala ?? '').slice(0, 500), resposta: r.text.slice(0, 1500), feito: r.feito === true }].slice(-3));
+    while (trocasDe.size > 20) trocasDe.delete(trocasDe.keys().next().value);
+  }
+
+  /** Criar e concluir sem perguntar: com YUI_SEM_CODIGO e só na conversa particular (no servidor continua a proposta com "sim"). */
+  const criaDireto = (privado) => privado === true && semCodigoLigado(env);
+  /** Na DM do dono com o laço ligado (YUI_LACO_DM), a conversa tem as ferramentas de criar e mudar: é ela que resolve a frase que o código não leu por inteiro. */
+  const conversaResolve = (conversa) => conversa === true && lacoDaDmLigado(env); // `conversa`: a DM comum; o /yui, o app e o servidor não têm as ferramentas
+
   const recusar = (userId, tickets, canal) => { for (const a of tickets) try { deps.aprovacoes.decide(a.ticketId, { approve: false, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(canal) }); } catch { /* */ } };
 
-  /**
-   * `codigo`: a confirmação exige "sim CÓDIGO" (cancelar e apagar); `verbo`: o que a pergunta diz ("cancelar", "apagar").
-   * Organizar a semana: `rodape` entre a lista e a pergunta; `escolher` aceita "só 1 e 3"; `resumido` encurta a resposta do "sim".
-   */
-  function propor(userId, itens, cabecalho, canal, { codigo = null, verbo = null, rodape = '', escolher = false, resumido = false } = {}) {
+  /** Uma autorização vinculada por item (a fachada e a política decidem). O que estava pendente cai. */
+  function abrirAutorizacoes(userId, itens, canal) {
     descartar(userId);
     escolhendo.delete(userId);
     const ctx = deps.contexto(userId);
     const abertos = [];
     for (const it of itens) {
       const r = deps.fachada.pedirAutorizacao(ctx, { toolId: it.toolId, params: it.params, resumo: it.linha.slice(0, 300), previa: it.linha, sessionId: sessao(userId) });
-      if (!r.ok) { recusar(userId, abertos, canal); return { handled: true, text: `Não posso fazer isso agora (${r.motivo}).` }; }
+      if (!r.ok) { recusar(userId, abertos, canal); return { recusa: { handled: true, text: `Não posso fazer isso agora (${r.motivo}).` } }; }
       abertos.push({ ...it, ticketId: r.ticket.id, expiraEm: r.ticket.expiresAt });
     }
+    return { abertos };
+  }
+
+  /** O pedido direto do dono já é a autorização: abre, aprova, executa pela fachada e relê no Google, tudo agora. A resposta diz tudo que ficou marcado. */
+  async function fazerAgora(userId, itens, canal) {
+    const { abertos, recusa } = abrirAutorizacoes(userId, itens, canal);
+    if (recusa) return recusa;
+    // um erro aqui não pode virar conversa comum, que não sabe o que foi gravado
+    try { return await executarLote(userId, { itens: abertos, canal: String(canal ?? 'desconhecido'), direto: true }); } catch { return { handled: true, text: TEXTO_INCERTO }; }
+  }
+
+  /**
+   * `codigo`: a confirmação exige "sim CÓDIGO" (cancelar e apagar); `verbo`: o que a pergunta diz ("cancelar", "apagar").
+   * Organizar a semana: `rodape` entre a lista e a pergunta; `escolher` aceita "só 1 e 3"; `resumido` encurta a resposta do "sim".
+   */
+  function propor(userId, itens, cabecalho, canal, { codigo = null, verbo = null, rodape = '', escolher = false, resumido = false } = {}) {
+    const { abertos, recusa } = abrirAutorizacoes(userId, itens, canal);
+    if (recusa) return recusa;
     pendentes.set(userId, { itens: abertos, canal: String(canal ?? 'desconhecido'), expiraEm: Math.min(...abertos.map((a) => a.expiraEm)), ...(codigo ? { codigo, verbo, tentativas: 0 } : {}), ...(escolher ? { escolher } : {}), ...(resumido ? { resumido } : {}) });
     const lista = abertos.map((a, i) => (abertos.length > 1 ? `${i + 1}. ${a.linha}` : a.linha)).join('\n');
     let pergunta = abertos.length > 1 ? `Confirma os ${abertos.length}? Responda **sim** para fazer todos ou **não** para cancelar (vale por 10 minutos).` : 'Confirma? Responda **sim** para fazer ou **não** para cancelar (vale por 10 minutos).';
@@ -462,12 +565,14 @@ export function criarAssistenteDeEscrita(deps) {
     const ctx = deps.contexto(userId);
     const linhas = [];
     const marcados = []; // só no resumido
+    let feitos = 0;
     const comeco = agora();
     for (const [i, it] of p.itens.entries()) {
-      if (p.resumido && agora() - comeco >= (deps.prazoDoLoteMs ?? PRAZO_DO_LOTE_MS)) {
+      if ((p.resumido || p.direto) && agora() - comeco >= (deps.prazoDoLoteMs ?? PRAZO_DO_LOTE_MS)) {
         const faltam = p.itens.slice(i);
         recusar(userId, faltam, p.canal);
-        linhas.push(`Não deu tempo de marcar: ${faltam.map((f) => f.params.titulo).join(', ')}. Peça de novo que eu continuo.`);
+        const nomes = faltam.map((f) => f.params.titulo).join(', ');
+        linhas.push(p.direto ? `Não deu tempo de fazer: ${nomes}. Peça de novo só ${faltam.length > 1 ? 'esses' : 'esse'}.` : `Não deu tempo de marcar: ${nomes}. Peça de novo que eu continuo.`);
         break;
       }
       try {
@@ -479,14 +584,15 @@ export function criarAssistenteDeEscrita(deps) {
       const out = await deps.fachada.conduzir(ctx, { ponto: 'google.escrita', intencao: { id: it.toolId, fonte: 'rule' }, params: it.params, aprovacaoId: it.ticketId, idempotencyKey: `google-escrita:${it.ticketId}` }, { modo: 'ativo' });
       const r = out?.resultado;
       if (out?.executou && r?.ok === true && r.verificado === true) {
+        feitos += 1;
         if (p.resumido) marcados.push(`- ${it.curto}`);
-        else linhas.push(`Feito: ${it.feito}${r.link ? ` — ${r.link}` : ''}`);
+        else linhas.push(`Feito: ${(p.direto && it.feitoDireto) || it.feito}${r.link ? ` — ${r.link}` : ''}`);
       }
       else if (r?.motivo === 'criado-nao-conferido') linhas.push(`Criei, mas não consegui conferir: ${it.feito.replace(/^criei /, '')}. Olhe na agenda; se pedir de novo, não crio outro.`);
       else linhas.push(`Não ${it.naoFeito}: ${r?.motivo ? textoDaFalha(r.motivo) : out?.autorizacao && out.autorizacao !== 'consumida' ? out.autorizacao : 'a execução foi recusada'}.`);
     }
     if (marcados.length) linhas.unshift(`Pronto, marquei ${marcados.length} na sua agenda:`, ...marcados);
-    return { handled: true, text: linhas.join('\n') };
+    return { handled: true, text: linhas.join('\n'), ...(feitos ? { feito: true } : {}) };
   }
 
   /** Junta o que foi lido; o que faltar vira UMA pergunta; com tudo, abre a proposta de sempre (autorização vinculada). */
@@ -534,8 +640,8 @@ export function criarAssistenteDeEscrita(deps) {
     return /[a-z]{3,}/.test(sobra);
   }
 
-  /** Abre a proposta dos eventos (um ticket por evento) e espera o "sim". */
-  function proporEventos(uid, lista, canal, fuso) {
+  /** Os eventos do pedido (um ticket por evento): criados na hora no pedido direto (`criaDireto`), ou a proposta que espera o "sim". */
+  function proporEventos(uid, lista, canal, fuso, direto, now) {
     esperando.delete(uid);
     const itens = lista.map((i) => {
       const regra = i.repete ? regraDeRepeticao(i.repete) : null;
@@ -546,13 +652,29 @@ export function criarAssistenteDeEscrita(deps) {
         toolId: 'google.agenda.criar', params,
         linha: `**${i.titulo}** — ${quando} (${rotuloDoFuso(fuso)}), duração ${duracaoTexto(duracaoMin)}, agenda principal`,
         feito: `criei "${i.titulo}" na agenda (${quando})`, naoFeito: `criei "${i.titulo}"`,
+        feitoDireto: `criei "${i.titulo}" na agenda: ${quando}, duração ${duracaoTexto(duracaoMin)}`,
       };
     });
+    if (direto) return criarSemRepetir(uid, itens, lista, canal, fuso, now);
     return propor(uid, itens, itens.length > 1 ? `Vou criar ${itens.length} eventos na sua agenda do Google:` : 'Vou criar este evento na sua agenda do Google:', canal);
   }
 
+  /** Cria na hora, menos o que já está lá com o mesmo nome, no mesmo dia e horário (pedir de novo não vira um segundo evento). */
+  async function criarSemRepetir(uid, itens, lista, canal, fuso, now) {
+    const igual = (s) => normChars(s).replace(/\s+/g, ' ').trim();
+    const jaTem = await Promise.all(lista.map(async (i) => {
+      if (i.repete) return false;
+      const eventos = await mesmoNomeNoDia(i.titulo, chaveDoDia(i.inicio, fuso), now).catch(() => []);
+      return eventos.some((e) => e.hora === dataEHoraNoFuso(i.inicio, fuso).time && igual(e.titulo) === igual(i.titulo));
+    }));
+    const repetidos = lista.filter((_, n) => jaTem[n]).map((i) => `"${i.titulo}" já está na sua agenda (${quandoNoFuso(i.inicio, fuso)}). Não criei outro.`);
+    if (repetidos.length === itens.length) return { handled: true, text: repetidos.join('\n') };
+    const r = await fazerAgora(uid, itens.filter((_, n) => !jaTem[n]), canal);
+    return repetidos.length ? { ...r, text: [r.text, ...repetidos].join('\n') } : r;
+  }
+
   /** Pedido de evento com o texto do anúncio (na mesma mensagem ou na seguinte) e as respostas às perguntas do que faltou. null = não é com este fluxo. */
-  function tratarEventoColado(uid, text, canal, fuso, agoraD, norm) {
+  function tratarEventoColado(uid, text, canal, fuso, agoraD, norm, privado, conversa) {
     const esp = esperando.get(uid);
     const vivo = esp && agora() < esp.expiraEm && esp.canal === String(canal);
     if (esp && !vivo) esperando.delete(uid);
@@ -590,7 +712,18 @@ export function criarAssistenteDeEscrita(deps) {
         const dmy = esp.dia.split('-').reverse().join('/');
         w = [`${dmy} às ${resposta.replace(/^(?:às|as|ás)\s+/i, '')}`, `${dmy} ${resposta}`].map((t) => parseWhen(t, agoraD)).find((x) => x?.ok && x.hasTime && !x.text) ?? null;
       }
-      return w?.ok && w.at instanceof Date ? proporEventos(uid, [{ titulo: esp.titulo, inicio: w.at, ...(w.repeat ? { repete: w.repeat } : {}) }], canal, fuso) : null;
+      if (!(w?.ok && w.at instanceof Date)) return null;
+      // "sexta às 15h não dá", "daqui 5 minutos eu te falo": cita uma hora, mas não é (só) a resposta
+      const itens = [{ titulo: esp.titulo, inicio: w.at, ...(w.repeat ? { repete: w.repeat } : {}) }];
+      const so = soQuando(w.text) && !resposta.includes('?');
+      if (so && w.hasDay && !w.hasTime && !w.repeat) { // "sexta": falta a hora, que não vira 9h calada
+        esperando.set(uid, { ...esp, dia: chaveDoDia(w.at, fuso), expiraEm: agora() + JANELA_MS });
+        return { handled: true, text: `Que horas é "${esp.titulo}", dia ${chaveDoDia(w.at, fuso).split('-').reverse().join('/')}?`, pergunta: true };
+      }
+      const duvida = so ? leituraDuvidosa({ texto: resposta, itens, agora: agoraD, fuso, resposta: true, diaSabido: Boolean(esp.dia) }) : 'conversa';
+      const limpa = duvida === null;
+      if (duvida === 'conversa' && conversaResolve(conversa)) return { handled: false, paraConversa: true };
+      return proporEventos(uid, itens, canal, fuso, limpa && criaDireto(privado), agoraD);
     }
     const lido = extrairEvento(text, agoraD, fuso);
     if (esp.tipo === 'texto') {
@@ -624,43 +757,108 @@ export function criarAssistenteDeEscrita(deps) {
     return [now, new Date(now.getTime() + JANELA_BUSCA_DIAS * 86_400_000)];
   }
 
+  const horaTxt = (h) => `${dois(h.h)}:${dois(h.m)}`;
+  const comecaAs = (e, hora, fuso) => { if (!e.inicio) return false; const p = partesNoFuso(new Date(e.inicio), fuso); return p.hora === hora.h && p.minuto === hora.m; };
+  const quandoDoCandidato = (alt, c, fuso) => (alt.tipo === 'apagar-tarefa' ? (c.vence ? `prazo ${dmy(c.vence)}` : 'sem prazo') : `${c.inicio ? quandoNoFuso(new Date(c.inicio), fuso) : `dia inteiro, ${dmy(c.dia)}`}${c.recorrente ? ' (repete)' : ''}`);
+
+  /**
+   * Acha o evento (pelo título, no dia e na hora ditos) ou a tarefa pendente. Só leitura.
+   * `outraHora`: os que têm o nome mas começam em outro horário (só quando nenhum começa no horário dito).
+   * @returns {Promise<{ falha: string } | { candidatos: object[], outraHora: object[], naoAchei: string }>}
+   */
+  async function acharAlvo(alt, fuso, now) {
+    if (alt.tipo === 'apagar-tarefa') {
+      const r = await procurarTarefas({ autenticador: deps.autenticador, titulo: alt.titulo, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
+      return r.ok ? { candidatos: r.tarefas, outraHora: [], naoAchei: `Não achei tarefa pendente com "${alt.titulo}" no Google.` } : { falha: r.motivo };
+    }
+    const hoje = chaveDoDia(now, fuso);
+    const tentativas = [{ titulo: alt.titulo, dia: alt.dia ?? (alt.semTitulo ? hoje : null), hora: alt.hora ?? null }]; // só o horário ("cancela o evento das 10h") = hoje
+    if (alt.tituloInteiro) tentativas.push({ titulo: alt.tituloInteiro, dia: null, hora: null }); // "Aula de sexta" pode ser o título inteiro
+    const [pedida] = tentativas; // a leitura do pedido (com o dia dito) é a que a resposta "não achei" cita
+    let candidatos = []; let outraHora = [];
+    for (const t of tentativas) {
+      const [de, ate] = janelaDeBusca(t.dia, now, fuso);
+      const r = await procurarEventos({ autenticador: deps.autenticador, titulo: t.titulo, qualquer: alt.semTitulo === true, de, ate, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
+      if (!r.ok) return { falha: r.motivo };
+      candidatos = t.hora ? r.eventos.filter((e) => comecaAs(e, t.hora, fuso)) : r.eventos;
+      if (candidatos.length) break;
+      if (t === pedida && !alt.semTitulo) outraHora = r.eventos;
+    }
+    const onde = pedida.dia ? `no dia ${dmy(pedida.dia)}` : `nos próximos ${JANELA_BUSCA_DIAS} dias`;
+    return { candidatos, outraHora: candidatos.length ? [] : outraHora, naoAchei: `Não achei evento${pedida.titulo ? ` com "${pedida.titulo}"` : ''}${pedida.hora ? ` às ${horaTxt(pedida.hora)}` : ''} ${onde} na sua agenda do Google.` };
+  }
+
   /** Acha o alvo e, com UM só, abre a proposta; com vários, a lista numerada; com nenhum, diz que não achou. null = deixa a conversa seguir (pedido "livre" sem alvo). */
   async function tratarAlteracao(uid, alt, canal, fuso, now) {
     if (alt.tipo === 'aviso') return { handled: true, text: alt.texto };
     const precisa = alt.tipo === 'apagar-tarefa' ? 'tarefas' : 'agenda';
     if (!temEscopoDeEscrita(escoposDeEscrita(), precisa)) return alt.livre ? null : { handled: true, text: TEXTO_SEM_ESCOPO };
     descartar(uid); esperando.delete(uid); escolhendo.delete(uid); // pedido novo: o anterior cai
-    const falhou = (motivo) => (alt.livre ? null : { handled: true, text: `Não consegui ler ${precisa === 'tarefas' ? 'as tarefas' : 'a agenda'} do Google: ${textoDaFalha(motivo)}.` });
-    let candidatos = [];
-    let naoAchei;
-    if (alt.tipo === 'apagar-tarefa') {
-      const r = await procurarTarefas({ autenticador: deps.autenticador, titulo: alt.titulo, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
-      if (!r.ok) return falhou(r.motivo);
-      candidatos = r.tarefas;
-      naoAchei = `Não achei tarefa pendente com "${alt.titulo}" no Google.`;
-    } else {
-      const tentativas = [{ titulo: alt.titulo, dia: alt.dia }];
-      if (alt.dia && alt.tituloInteiro) tentativas.push({ titulo: alt.tituloInteiro, dia: null }); // "Aula de sexta" pode ser o título inteiro
-      const ultima = tentativas[0]; // a leitura do pedido (com o dia dito) é a que a resposta "não achei" cita
-      for (const t of tentativas) {
-        const [de, ate] = janelaDeBusca(t.dia, now, fuso);
-        const r = await procurarEventos({ autenticador: deps.autenticador, titulo: t.titulo, de, ate, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
-        if (!r.ok) return falhou(r.motivo);
-        if (r.eventos.length) { candidatos = r.eventos; break; }
-      }
-      naoAchei = `Não achei evento com "${ultima.titulo}" ${ultima.dia ? `no dia ${dmy(ultima.dia)}` : `nos próximos ${JANELA_BUSCA_DIAS} dias`} na sua agenda do Google.`;
-    }
+    const alvo = await acharAlvo(alt, fuso, now);
+    if (alvo.falha) return alt.livre ? null : { handled: true, text: `Não consegui ler ${precisa === 'tarefas' ? 'as tarefas' : 'a agenda'} do Google: ${textoDaFalha(alvo.falha)}.` };
+    const { naoAchei } = alvo;
+    // com o horário dito e nenhum evento nele, os de mesmo nome em outro horário viram a lista (nunca se escolhe um deles sozinho)
+    const candidatos = alvo.candidatos.length || alt.livre ? alvo.candidatos : alvo.outraHora;
     if (!candidatos.length) return alt.livre ? null : { handled: true, text: naoAchei };
-    if (candidatos.length === 1) return proporAlteracao(uid, alt, candidatos[0], canal, fuso, now);
+    if (alvo.candidatos.length === 1) return proporAlteracao(uid, alt, candidatos[0], canal, fuso, now);
     const oQue = alt.tipo === 'apagar-tarefa' ? 'tarefas pendentes' : 'eventos';
-    if (candidatos.length > MAX_NA_LISTA) return { handled: true, text: `Achei ${candidatos.length} ${oQue} com "${alt.titulo}"; diga mais do nome${alt.tipo === 'apagar-tarefa' ? '' : ' ou o dia'} para eu achar só um.` };
+    const comNome = alt.titulo ? ` com "${alt.titulo}"` : ` às ${horaTxt(alt.hora)}`;
+    if (candidatos.length > MAX_NA_LISTA) return { handled: true, text: `Achei ${candidatos.length} ${oQue}${comNome}; diga mais do nome${alt.tipo === 'apagar-tarefa' ? '' : ' ou o dia'} para eu achar só um.` };
     escolhendo.set(uid, { alt, candidatos, canal: String(canal), expiraEm: agora() + JANELA_MS });
-    const linhas = candidatos.map((c, i) => `${i + 1}. **${c.titulo}** — ${alt.tipo === 'apagar-tarefa' ? (c.vence ? `prazo ${dmy(c.vence)}` : 'sem prazo') : c.inicio ? `${quandoNoFuso(new Date(c.inicio), fuso)}${c.recorrente ? ' (repete)' : ''}` : `dia inteiro, ${dmy(c.dia)}${c.recorrente ? ' (repete)' : ''}`}`);
-    return { handled: true, text: `Achei ${candidatos.length} ${oQue} com "${alt.titulo}". Qual ${alt.tipo === 'apagar-tarefa' ? 'delas' : 'deles'}? Responda o número (ou não para desistir):\n${linhas.join('\n')}`, pergunta: true };
+    const linhas = candidatos.map((c, i) => `${i + 1}. **${c.titulo}** — ${quandoDoCandidato(alt, c, fuso)}`);
+    const abre = alvo.candidatos.length ? `Achei ${candidatos.length} ${oQue}${comNome}. Qual ${alt.tipo === 'apagar-tarefa' ? 'delas' : 'deles'}?` : `${naoAchei} Com esse nome achei em outro horário. É ${candidatos.length > 1 ? 'algum destes' : 'este'}?`;
+    return { handled: true, text: `${abre} Responda o número (ou não para desistir):\n${linhas.join('\n')}`, pergunta: true };
   }
 
-  /** Com o alvo escolhido, monta a proposta: remarcar (antes -> depois, confirma com "sim"), cancelar e apagar (confirmam com "sim CÓDIGO"). */
+  /** A proposta de UMA mudança, com o alvo já escolhido. */
   function proporAlteracao(uid, alt, c, canal, fuso, now) {
+    const r = itemDaMudanca(alt, c, fuso, now);
+    return r.erro ? { handled: true, text: r.erro } : proporMudancas(uid, [r], canal);
+  }
+
+  /** Abre UMA proposta com uma ou várias mudanças (de `itemDaMudanca`): remarcar confirma com "sim"; cancelar e apagar, com "sim CÓDIGO" (ou "sim", com YUI_SEM_CODIGO). */
+  function proporMudancas(userId, mudancas, canal) {
+    const uid = String(userId);
+    esperando.delete(uid);
+    const verbos = [...new Set(mudancas.map((m) => m.verbo).filter(Boolean))];
+    const confirmacao = verbos.length ? comCodigo(mudancas.length === 1 ? verbos[0] : 'confirmar') : {};
+    if (mudancas.length === 1) return propor(uid, [mudancas[0].item], mudancas[0].cabecalho, canal, confirmacao);
+    return propor(uid, mudancas.map((m) => ({ ...m.item, linha: `${m.rotulo}: ${m.item.linha}` })), `Vou fazer estas ${mudancas.length} mudanças no seu Google:`, canal, confirmacao);
+  }
+
+  /**
+   * O laço da DM (mudancasDoGoogle.js): acha o alvo do pedido e devolve a mudança pronta para `proporMudancas`. Nada é escrito nem proposto aqui.
+   * @returns {Promise<{ ok: true, mudanca: object } | { ok: false, texto: string }>}
+   */
+  async function prepararMudanca(alt, now = new Date(agora())) {
+    if (!escritaLigada(env) || !alterarLigado(env)) return { ok: false, texto: 'Mudar e cancelar no Google está desligado.' };
+    if (!temEscopoDeEscrita(escoposDeEscrita(), alt.tipo === 'apagar-tarefa' ? 'tarefas' : 'agenda')) return { ok: false, texto: TEXTO_SEM_ESCOPO };
+    const fuso = fusoDoGoogle(env);
+    const alvo = await acharAlvo(alt, fuso, now);
+    if (alvo.falha) return { ok: false, texto: `Não consegui ler o Google: ${textoDaFalha(alvo.falha)}.` };
+    const lista = (l) => l.slice(0, MAX_NA_LISTA).map((c) => `- "${c.titulo}": ${quandoDoCandidato(alt, c, fuso)}`).join('\n');
+    const { candidatos } = alvo;
+    if (!candidatos.length) return { ok: false, texto: alvo.outraHora.length ? `${alvo.naoAchei} Com esse nome, em outro horário:\n${lista(alvo.outraHora)}` : alvo.naoAchei };
+    // dois iguais de verdade (mesmo nome e mesmo horário) são a mesma escolha: vale o primeiro
+    const iguais = candidatos.every((c) => c.titulo === candidatos[0].titulo && c.inicio === candidatos[0].inicio && c.fim === candidatos[0].fim && c.dia === candidatos[0].dia && c.vence === candidatos[0].vence);
+    if (candidatos.length > 1 && !iguais) return { ok: false, texto: `Achei ${candidatos.length} com esse nome e não sei qual é:\n${lista(candidatos)}` };
+    const r = itemDaMudanca(alt, candidatos[0], fuso, now);
+    return r.erro ? { ok: false, texto: r.erro } : { ok: true, mudanca: r };
+  }
+
+  /** Os eventos com esse nome no mesmo dia (AAAA-MM-DD), para não criar um repetido sem perceber. Sem conseguir ler: lista vazia (não impede criar). */
+  async function mesmoNomeNoDia(titulo, dia, now = new Date(agora())) {
+    const fuso = fusoDoGoogle(env);
+    const [de, ate] = janelaDeBusca(dia, now, fuso);
+    const r = await procurarEventos({ autenticador: deps.autenticador, titulo, de, ate, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
+    return r.ok ? r.eventos.map((e) => ({ titulo: e.titulo, hora: e.inicio ? dataEHoraNoFuso(new Date(e.inicio), fuso).time : null })) : [];
+  }
+
+  /**
+   * Com o alvo escolhido, a mudança pronta: remarcar (antes -> depois), cancelar o evento ou apagar a tarefa.
+   * @returns {{ erro: string } | { item: object, cabecalho: string, rotulo: string, verbo: 'cancelar'|'apagar'|null }}
+   */
+  function itemDaMudanca(alt, c, fuso, now) {
     const rotuloFuso = rotuloDoFuso(fuso);
     if (alt.tipo === 'apagar-tarefa') {
       const item = {
@@ -668,9 +866,9 @@ export function criarAssistenteDeEscrita(deps) {
         linha: `**${c.titulo}** (lista principal)${c.vence ? `, prazo ${dmy(c.vence)}` : ''}`,
         feito: `apaguei a tarefa "${c.titulo}"`, naoFeito: `apaguei a tarefa "${c.titulo}"`,
       };
-      return propor(uid, [item], 'Vou apagar esta tarefa do Google (ela some da lista):', canal, comCodigo('apagar'));
+      return { item, cabecalho: 'Vou apagar esta tarefa do Google (ela some da lista):', rotulo: 'Apagar a tarefa', verbo: 'apagar' };
     }
-    if (c.recorrente) return { handled: true, text: `"${c.titulo}" se repete (é uma série) e eu não mexo em série por aqui. Para mudar ou cancelar, use o Google Agenda.` };
+    if (c.recorrente) return { erro: `"${c.titulo}" se repete (é uma série) e eu não mexo em série por aqui. Para mudar ou cancelar, use o Google Agenda.` };
     const inicio = c.inicio ? new Date(c.inicio) : null;
     const fim = c.fim ? new Date(c.fim) : null;
     if (alt.tipo === 'cancelar-evento') {
@@ -680,29 +878,31 @@ export function criarAssistenteDeEscrita(deps) {
         linha: `**${c.titulo}** — ${quando}, agenda principal`,
         feito: `cancelei "${c.titulo}" (${inicio ? quandoNoFuso(inicio, fuso) : dmy(c.dia)})`, naoFeito: `cancelei "${c.titulo}"`,
       };
-      return propor(uid, [item], 'Vou cancelar este evento da sua agenda do Google:', canal, comCodigo('cancelar'));
+      return { item, cabecalho: 'Vou cancelar este evento da sua agenda do Google:', rotulo: 'Cancelar', verbo: 'cancelar' };
     }
-    // remarcar: mantém a duração
-    if (!inicio) return { handled: true, text: `"${c.titulo}" é um evento de dia inteiro, sem horário para remarcar. Para mudar, use o Google Agenda.` };
+    // remarcar: mantém a duração, a não ser que o pedido traga outra
+    if (!inicio) return { erro: `"${c.titulo}" é um evento de dia inteiro, sem horário para remarcar. Para mudar, use o Google Agenda.` };
     const duracaoMin = fim && fim > inicio ? Math.round((fim.getTime() - inicio.getTime()) / 60_000) : DURACAO_PADRAO_MIN;
     const fimAntes = new Date(inicio.getTime() + duracaoMin * 60_000);
+    const novaDuracao = alt.duracaoMin ?? duracaoMin;
     const pa = partesNoFuso(inicio, fuso);
     const [ano, mes, dia] = alt.destino.dia ? alt.destino.dia.split('-').map(Number) : [pa.ano, pa.mes, pa.dia];
     const novo = instanteNoFuso(ano, mes, dia, alt.destino.hora?.h ?? pa.hora, alt.destino.hora?.m ?? pa.minuto, fuso);
-    if (novo.getTime() <= now.getTime()) return { handled: true, text: 'Esse horário já passou; escolha um horário de agora em diante. Não mexi no Google.' };
-    if (novo.getTime() === inicio.getTime()) return { handled: true, text: `"${c.titulo}" já está nesse horário. Não mexi no Google.` };
-    const novoFim = new Date(novo.getTime() + duracaoMin * 60_000);
+    const mesmoInicio = novo.getTime() === inicio.getTime();
+    if (mesmoInicio && novaDuracao === duracaoMin) return { erro: `"${c.titulo}" já está nesse horário. Não mexi no Google.` };
+    const novoFim = new Date(novo.getTime() + novaDuracao * 60_000);
+    if ((mesmoInicio ? novoFim : novo).getTime() <= now.getTime()) return { erro: 'Esse horário já passou; escolha um horário de agora em diante. Não mexi no Google.' };
     const horaDe = (d) => dataEHoraNoFuso(d, fuso).time;
     const mesmoDia = chaveDoDia(inicio, fuso) === chaveDoDia(novo, fuso) && chaveDoDia(inicio, fuso) === chaveDoDia(fimAntes, fuso) && chaveDoDia(novo, fuso) === chaveDoDia(novoFim, fuso);
     const mudanca = mesmoDia
       ? `${dataEHoraNoFuso(inicio, fuso).day}: ${horaDe(inicio)}–${horaDe(fimAntes)} → ${horaDe(novo)}–${horaDe(novoFim)}`
       : `${faixaTxt(inicio, fimAntes, fuso)} → ${faixaTxt(novo, novoFim, fuso)}`;
     const item = {
-      toolId: 'google.agenda.alterar', params: { eventoId: c.id, titulo: c.titulo, inicio: novo.toISOString(), duracaoMin, agenda: AGENDA_PADRAO, fuso },
+      toolId: 'google.agenda.alterar', params: { eventoId: c.id, titulo: c.titulo, inicio: novo.toISOString(), duracaoMin: novaDuracao, agenda: AGENDA_PADRAO, fuso },
       linha: `**${c.titulo}** — ${mudanca} (${rotuloFuso}), agenda principal`,
       feito: `remarquei "${c.titulo}" para ${faixaTxt(novo, novoFim, fuso)}`, naoFeito: `remarquei "${c.titulo}"`,
     };
-    return propor(uid, [item], 'Vou remarcar este evento na sua agenda do Google:', canal);
+    return { item, cabecalho: 'Vou remarcar este evento na sua agenda do Google:', rotulo: 'Remarcar', verbo: null };
   }
 
   /** A mensagem seguinte a uma proposta: confirma, escolhe ou recusa. null = era outro assunto (a proposta cai). */
@@ -798,9 +998,16 @@ export function criarAssistenteDeEscrita(deps) {
 
   /**
    * @param {{ text: string, userId: string, isOwner: boolean, now?: Date }} p
-   * @returns {Promise<{ handled: boolean, text?: string, nota?: string }>}
+   * @returns {Promise<{ handled: boolean, text?: string, nota?: string, feito?: boolean, paraConversa?: boolean }>}
+   *   `feito`: algo foi gravado e relido no Google; `paraConversa`: a frase traz dois pedidos e quem os separa é a conversa (nem lembrete ela vira)
    */
-  async function rotear({ text, userId, isOwner, canal = 'desconhecido', privado = false, now = new Date(agora()) }) {
+  async function rotear(p) {
+    const r = await rotearPedido(p);
+    if (p.isOwner) anotarTroca(String(p.userId), p.canal ?? 'desconhecido', p.text, r);
+    return r;
+  }
+
+  async function rotearPedido({ text, userId, isOwner, canal = 'desconhecido', privado = false, conversa = false, now = new Date(agora()) }) {
     if (!escritaLigada(env) || !isOwner) return { handled: false };
     const uid = String(userId);
     const norm = normChars(String(text ?? '').trim()).trim();
@@ -839,9 +1046,15 @@ export function criarAssistenteDeEscrita(deps) {
       }
     }
     const pedido = reconhecerPedido(text, now, fuso);
+    // Lida pela metade, a frase não vira evento: com o laço da DM, a conversa resolve; sem ele, sai a proposta de sempre, com o "sim".
+    const eDeCriar = pedido?.itens?.length > 0 || pedido?.tipo === 'tarefa';
+    const outroPedido = pedido !== null && alterar && trazOutroComando(text, { tarefa: !pedido.tipo.startsWith('agenda') });
+    const duvida = outroPedido ? 'conversa' : eDeCriar && criaDireto(privado) ? leituraDuvidosa({ texto: text, itens: pedido.itens ?? [pedido], agora: now, fuso }) : null;
+    if (duvida === 'conversa' && conversaResolve(conversa)) return { handled: false, paraConversa: true };
+    const direto = criaDireto(privado) && duvida === null;
     if (!pedido || pedido.tipo === 'agenda-sem-horario') {
       // Pedido de evento com o texto do anúncio (ou à espera dele): "adiciona esse evento no meu calendário" + o post colado.
-      const colado = tratarEventoColado(uid, String(text ?? ''), canal, fuso, now, norm);
+      const colado = await tratarEventoColado(uid, String(text ?? ''), canal, fuso, now, norm, privado, conversa);
       if (colado) return colado;
     }
     if (!pedido) return { handled: false };
@@ -850,12 +1063,13 @@ export function criarAssistenteDeEscrita(deps) {
       if (!temEscopoDeEscrita(escopos, 'agenda')) return { handled: false, nota: TEXTO_SEM_LIBERACAO };
       if (pedido.aviso) return { handled: true, text: pedido.aviso };
       if (pedido.tipo === 'agenda-sem-horario' && pedido.titulo) {
+        if (criaDireto(privado) && conversaResolve(conversa) && leituraDuvidosa({ texto: text, itens: [{ titulo: pedido.titulo }], agora: now, fuso }) === 'conversa') return { handled: false, paraConversa: true };
         esperando.set(uid, { tipo: 'quando', titulo: pedido.titulo, ...(pedido.dia ? { dia: chaveDoDia(pedido.dia, fuso) } : {}), canal: String(canal), expiraEm: agora() + JANELA_MS });
         if (pedido.dia) return { handled: true, text: `Que horas é "${pedido.titulo}", dia ${chaveDoDia(pedido.dia, fuso).split('-').reverse().join('/')}?`, pergunta: true };
         return { handled: true, text: `Para colocar "${pedido.titulo}" na agenda do Google preciso do dia e do horário. Qual é?`, pergunta: true };
       }
       if (pedido.tipo === 'agenda-sem-horario' || !pedido.itens.length) return { handled: true, text: 'Para colocar na agenda do Google preciso do dia e do horário (ex.: "coloca na agenda amanhã às 18h reunião").' };
-      return proporEventos(uid, pedido.itens, canal, fuso);
+      return proporEventos(uid, pedido.itens, canal, fuso, direto, now);
     }
     if (!temEscopoDeEscrita(escopos, 'tarefas')) return { handled: true, text: TEXTO_SEM_ESCOPO };
     if (pedido.tipo === 'tarefa' || pedido.tipo === 'tarefas') {
@@ -863,17 +1077,28 @@ export function criarAssistenteDeEscrita(deps) {
         toolId: 'google.tarefas.criar', params: { titulo, lista: '@default', ...(prazo ? { prazo } : {}) },
         linha: `**${titulo}**${prazo ? ` — prazo ${prazo.split('-').reverse().join('/')}` : ' — sem prazo'}, lista principal`,
         feito: `criei a tarefa "${titulo}"`, naoFeito: `criei a tarefa "${titulo}"`,
+        feitoDireto: `criei a tarefa "${titulo}", ${prazo ? `prazo ${dmy(prazo)}` : 'sem prazo'}`,
       }));
+      const hora = direto ? horaDita(text, (pedido.itens ?? [pedido]).map((i) => i.titulo)) : null;
+      if (direto) { const r = await fazerAgora(uid, itens, canal); return hora ? { ...r, text: `${r.text}\nA tarefa do Google guarda só o dia, não a hora. Se quiser um aviso às ${hora}, me peça um lembrete.` } : r; }
       return propor(uid, itens, itens.length > 1 ? `Vou criar ${itens.length} tarefas no Google:` : 'Vou criar esta tarefa no Google:', canal);
     }
     const achada = await procurarTarefa({ autenticador: deps.autenticador, titulo: pedido.titulo, fetchImpl: deps.fetchImpl, hosts: deps.hosts });
     if (!achada.ok) return { handled: true, text: `Não consegui ler as tarefas do Google: ${textoDaFalha(achada.motivo)}.` };
     if (!achada.tarefa) return { handled: true, text: achada.varias ? `Achei mais de uma tarefa pendente com "${pedido.titulo}"; diga o nome completo.` : `Não achei tarefa pendente com "${pedido.titulo}" no Google.` };
     const t = achada.tarefa;
-    return propor(uid, [{ toolId: 'google.tarefas.concluir', params: { tarefaId: t.id, titulo: t.titulo, lista: '@default' }, linha: `**${t.titulo}** (lista principal) → concluída`, feito: `concluí a tarefa "${t.titulo}"`, naoFeito: `concluí a tarefa "${t.titulo}"` }], 'Vou marcar como concluída esta tarefa do Google:', canal);
+    const concluir = { toolId: 'google.tarefas.concluir', params: { tarefaId: t.id, titulo: t.titulo, lista: '@default' }, linha: `**${t.titulo}** (lista principal) → concluída`, feito: `concluí a tarefa "${t.titulo}"`, naoFeito: `concluí a tarefa "${t.titulo}"` };
+    if (direto) return fazerAgora(uid, [concluir], canal);
+    return propor(uid, [concluir], 'Vou marcar como concluída esta tarefa do Google:', canal);
   }
 
-  return { rotear, rotearSemana, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); descartar(userId); } };
+  /** As últimas trocas daqui com esta pessoa neste canal (até 10 min), da mais antiga para a mais nova. */
+  const trocas = (userId, canal) => (trocasDe.get(String(userId)) ?? []).filter((t) => t.canal === String(canal) && agora() - t.em <= TROCA_VALE_MS);
+
+  /** A conta está conectada e pode escrever na agenda (ou nas tarefas)? */
+  const podeEscrever = (recurso) => temEscopoDeEscrita(escoposDeEscrita(), recurso) === true;
+
+  return { rotear, rotearSemana, podeEscrever, prepararMudanca, proporMudancas, mesmoNomeNoDia, trocas, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); descartar(userId); } };
 }
 
 let doProcesso = null;
@@ -895,11 +1120,11 @@ export async function assistenteDoProcesso(env = process.env) {
 export function reiniciarAssistenteParaTeste() { doProcesso = null; }
 
 /** Ponto de uso do routeReminders: com a chave off devolve { handled: false } NA HORA, sem carregar nada. */
-export async function routeEscritaGoogle({ text, userId, isOwner, canal, privado, now }, { env = process.env, assistente = null } = {}) {
+export async function routeEscritaGoogle({ text, userId, isOwner, canal, privado, conversa, now }, { env = process.env, assistente = null } = {}) {
   if (!escritaLigada(env) || !isOwner) return { handled: false };
   try {
     const a = assistente ?? (await assistenteDoProcesso(env));
-    return await a.rotear({ text, userId, isOwner, canal, privado, now });
+    return await a.rotear({ text, userId, isOwner, canal, privado, conversa: conversa === true, now });
   } catch {
     return { handled: false };
   }

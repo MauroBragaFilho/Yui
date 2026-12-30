@@ -314,6 +314,8 @@ export function createRemoteTurn(facts) {
         // etapa 6: a busca automática do passo rodou no cérebro (usedSearch) ou foi tentada e não deu certo (searchFailure)
         usedSearch: out?.usedSearch === true, searchFailure: typeof out?.searchFailure === 'string' ? out.searchFailure : '',
         searchRetryAfterMs: Number(out?.searchRetryAfterMs) || 0,
+        // o laço da DM gravou algo e releu, ou deixou uma proposta de verdade esperando o "sim": as travas de "não fiz nada" do bot não valem para esta resposta
+        acaoConferida: out?.acaoConferida === true,
         // Contrato B (só com a chave ligada): o que o cérebro decidiu para o turno. Faltando ou fora de forma = público (falha fechado).
         ...(medir ? { audiencia: audienciaDoResultado(out?.audiencia) } : {}),
       };

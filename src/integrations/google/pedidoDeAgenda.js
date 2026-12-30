@@ -60,7 +60,7 @@ export function tituloDoPedido(texto) {
   let t = limpar(texto);
   t = t.replace(/^(?:(?:um|uma)\s+)?(?:novo\s+)?(?:evento|compromisso|agendamento|lembrete)\s*(?::|,|-|\b(?:de|para|pra)\b)\s*/i, '');
   t = t.replace(/^(?:(?:eu\s+)?(?:tenho|terei|vou ter|tem)\s+)/i, '').replace(/^(?:o|a|os|as|um|uma)\s+/i, '');
-  t = t.replace(/\s+(?:de|do|da|em|no|na|para|pra|com|e|o|a|as|às)$/i, '');
+  t = t.replace(/\s+(?:de|do|da|em|no|na|para|pra|com|e|o|a|as|às)$/i, (m) => (/\p{Lu}/u.test(m) && /\p{Ll}/u.test(t) ? m : '')); // "reunião no bloco A" fica
   return t.trim();
 }
 

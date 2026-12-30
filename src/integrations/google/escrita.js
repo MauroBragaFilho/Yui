@@ -276,11 +276,11 @@ export function casarTitulo(itens, pedido, tituloDe = (i) => i.titulo) {
 }
 
 /**
- * Procura eventos da agenda pelo título na janela [de, ate). Só leitura. Uma série que se repete aparece UMA vez (recorrente: true).
+ * Procura eventos da agenda pelo título na janela [de, ate) (`qualquer`: todos, para quem escolhe pelo horário). Só leitura. Uma série que se repete aparece UMA vez (recorrente: true).
  * { ok: true, eventos: [{ id, titulo, inicio, fim, dia, recorrente }], truncado } ou { ok: false, motivo }.
  */
-export async function procurarEventos({ autenticador, titulo, de, ate, agenda = AGENDA_PADRAO, fetchImpl, hosts = hostsDoGoogle, timeoutMs, maxPaginas = 4 }) {
-  if (!semEtiquetas(titulo)) return { ok: true, eventos: [], truncado: false };
+export async function procurarEventos({ autenticador, titulo, qualquer = false, de, ate, agenda = AGENDA_PADRAO, fetchImpl, hosts = hostsDoGoogle, timeoutMs, maxPaginas = 4 }) {
+  if (!qualquer && !semEtiquetas(titulo)) return { ok: true, eventos: [], truncado: false };
   const todos = [];
   let pagina = null; let paginas = 0;
   do {
@@ -300,7 +300,7 @@ export async function procurarEventos({ autenticador, titulo, de, ate, agenda = 
     pagina = typeof r.json?.nextPageToken === 'string' && r.json.nextPageToken && r.json.nextPageToken.length <= 2000 ? r.json.nextPageToken : null;
   } while (pagina && paginas < maxPaginas);
   const vistas = new Set();
-  const eventos = casarTitulo(todos, titulo).filter((e) => { if (!e.recorrente) return true; if (vistas.has(e.serie)) return false; vistas.add(e.serie); return true; });
+  const eventos = (qualquer ? todos : casarTitulo(todos, titulo)).filter((e) => { if (!e.recorrente) return true; if (vistas.has(e.serie)) return false; vistas.add(e.serie); return true; });
   return { ok: true, eventos, truncado: Boolean(pagina) };
 }
 

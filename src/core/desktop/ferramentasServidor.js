@@ -118,7 +118,7 @@ export const FICAM_DE_FORA = Object.freeze([
   'commands.run', 'commands.list', 'projects.open', 'apps.open', 'files.search', 'system.info', // agem sobre um computador (no Desktop: só as do app)
   'download_audio', 'download_video', 'search_and_download_music', 'media.download', // downloads para o computador da Yui
   'ia_automod', 'moderation', 'join_voice_call', 'leave_voice_call', 'voice_tts', 'radio', // Discord: moderação, voz e música
-  'gmail', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.alterar', 'google.tarefas.apagar', // sem caminho por conversa na DM
+  'gmail', 'google.agenda.alterar', 'google.agenda.cancelar', 'google.tarefas.alterar', 'google.tarefas.apagar', // mudar e apagar são da DM (mudancasDoGoogle.js), com o antes e o depois na tela
 ]);
 
 const falha = (m, extra = {}) => Object.assign(new Error(m), { expor: true, ...extra });
@@ -304,8 +304,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
   const aprovacoes = async () => (typeof deps.aprovacoes === 'function' ? deps.aprovacoes() : deps.aprovacoes ?? (await import('../orquestracao/desktopAprovacao.js')).aprovacoesDoDesktop());
 
   const fusoDoDono = () => fusoDoGoogle(env);
-  // Com YUI_GOOGLE_ALTERAR=ativo: mudar horário, cancelar evento e apagar tarefa não são ferramentas daqui; o dono pede direto e o sistema trata com confirmação.
-  const dicaAlterar = () => (alterarLigado(env) ? ' Mudar o horário de um evento, cancelar um evento e apagar uma tarefa NÃO são ferramentas daqui: o dono pede direto ("muda o evento X para 15h", "cancela o evento X", "apaga a tarefa X") e o sistema trata com confirmação.' : '');
+  // Com YUI_GOOGLE_ALTERAR=ativo: mudar horário, cancelar evento e apagar tarefa não são ferramentas daqui; o dono pede na DM, que mostra e confirma. A dica fala a verdade: sem isto o
+  // modelo prometia uma confirmação que nunca chegava. O laço da DM, que tem as próprias ferramentas para isso, pede a lista sem a dica (`dicas: false`).
+  const dicaAlterar = () => (alterarLigado(env) ? ' Mudar o horário de um evento, cancelar um evento e apagar uma tarefa NÃO são ferramentas daqui: diga ao dono para pedir na DM da Yui ("muda o evento X para 15h", "cancela o evento X", "apaga a tarefa X"). Nunca diga que mudou, cancelou ou apagou, nem que uma confirmação vai chegar.' : '');
   // YUI_SEM_CODIGO: sem a aprovação, a descrição não pode prometer um código que nunca vem
   const comoAprova = semCodigoLigado(env) ? 'Roda direto, sem pedir aprovação: use só para o que o dono pediu.' : 'PEDE A APROVAÇÃO do dono pela DM ("sim CÓDIGO"); depois que ele aprovar, repita a MESMA chamada.';
   const formatarData = (d) => new Intl.DateTimeFormat('pt-BR', { timeZone: fusoDoDono(), dateStyle: 'short', timeStyle: 'short' }).format(d);
@@ -502,7 +503,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     },
     // ── escritas no Google (a MESMA ação google.write da DM: SEMPRE com confirmação do dono pelo "sim CÓDIGO") ──
     {
-      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. ${comoAprova} "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.${dicaAlterar()}`,
+      id: 'google_agenda_criar', descricao: `${DESC}Cria um evento na Agenda do Google do dono (avisa no celular dele): é a escolha para compromisso, evento e qualquer pedido de agenda ou calendário. ${comoAprova} "inicio" no formato AAAA-MM-DD HH:MM, no horário do dono.`, dica: dicaAlterar,
       props: { titulo: { type: 'string', maxLength: 300 }, inicio: { type: 'string', maxLength: 16, description: 'AAAA-MM-DD HH:MM' }, duracao_min: { type: 'integer', minimum: 5, maximum: 1440 }, local: { type: 'string', maxLength: 300 } }, required: ['titulo', 'inicio'],
       acao: 'google.write', legado: 'ask', toolId: 'google.agenda.criar', escreve: true, riscoClasse: 4, verbo: 'CRIAR NA AGENDA DO GOOGLE o evento',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
@@ -514,11 +515,12 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         const fuso = fusoDoDono();
         const ini = instanteNoFuso(ano, mes, dia, h, mi, fuso);
         if (Number.isNaN(ini.getTime())) throw falha('"inicio" não é uma data e hora válidas.');
-        if (ini.getTime() < agora().getTime() - 60_000) throw falha('Essa data e hora já passaram.');
+        const duracaoMin = a.duracao_min ?? 60;
+        // o que já começou e ainda não terminou pode entrar na agenda ("trabalho das 8h às 17h", dito às 9h)
+        if (ini.getTime() < agora().getTime() - 60_000 && ini.getTime() + duracaoMin * 60_000 <= agora().getTime()) throw falha('Essa data e hora já passaram.');
         checarEscopo('agenda');
         const titulo = semControle(a.titulo, 300);
         if (!titulo) throw falha('Falta o título.');
-        const duracaoMin = a.duracao_min ?? 60;
         const params = { titulo, inicio: ini.toISOString(), duracaoMin, agenda: 'primary', fuso, ...(a.local ? { local: semControle(a.local, 300) } : {}) };
         return { params, alvo: `"${titulo}" em ${formatarData(ini)} (${duracaoMin} min${params.local ? `, local: ${params.local}` : ''}, agenda principal)` };
       },
@@ -537,7 +539,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. ${comoAprova}${dicaAlterar()}`,
+      id: 'google_tarefas_concluir', descricao: `${DESC}Marca como concluída uma tarefa pendente do Google Tarefas do dono, pelo título. ${comoAprova}`, dica: dicaAlterar,
       props: { titulo: { type: 'string', maxLength: 300 } }, required: ['titulo'],
       acao: 'google.write', legado: 'ask', toolId: 'google.tarefas.concluir', escreve: true, riscoClasse: 4, verbo: 'CONCLUIR NO GOOGLE TAREFAS a tarefa',
       disponivel: () => escritaLigada(env) && googleLigado(env) && Boolean(autenticador()),
@@ -596,7 +598,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     /** A ferramenta muda alguma coisa (cria, altera, apaga)? Só leitura ou desconhecida = false. */
     escreve: (nome) => porNome.get(nome)?.escreve === true,
     /** As ferramentas disponíveis AGORA, no formato OpenAI (nome com prefixo), sem as que colidem com um nome do app (o do app vence). */
-    listar(ctx, nomesDoApp = new Set()) {
+    listar(ctx, nomesDoApp = new Set(), { dicas = true } = {}) {
       const out = [];
       for (const [nome, d] of porNome) {
         if (nomesDoApp.has(nome)) continue;
@@ -606,7 +608,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         // `raw`, `permitirVazio`, `alias` e `sinonimos` são marcas internas da leitura dos argumentos: o esquema que vai ao modelo não as leva
         const propsDoModelo = d.propsDinamicas ? (() => { try { return { ...d.props, ...d.propsDinamicas(ctx) }; } catch { return d.props; } })() : d.props;
         const props = Object.fromEntries(Object.entries(propsDoModelo).map(([k, { raw, permitirVazio, alias, sinonimos, ...resto }]) => [k, resto]));
-        out.push({ type: 'function', function: { name: nome, description: d.descricao, parameters: { type: 'object', properties: props,...(d.required.length ? { required: d.required } : {}), additionalProperties: false } } });
+        out.push({ type: 'function', function: { name: nome, description: `${d.descricao}${dicas && d.dica ? d.dica() : ''}`, parameters: { type: 'object', properties: props,...(d.required.length ? { required: d.required } : {}), additionalProperties: false } } });
       }
       return out;
     },
@@ -615,7 +617,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
      * @param {{ ctx: object, nome: string, argumentos: string|object, oferecidas: Set<string>, sessao?: string, quem?: string }} p  `quem`: quem pede, no aviso de aprovação (padrão "Desktop")
      * `repetivel` (só em 'erro'): a falha pode ser passageira E tentar de novo não arrisca repetir um efeito. Leitura, ou lembrete (que, se falha, não grava nada);
      * nunca uma escrita no Google (pode ter gravado antes de falhar) nem um pedido que está errado ("lembrete não encontrado").
-     * `aprovacao` (só em 'confirm'): { id, codigo } do pedido aberto na DM.
+     * `aprovacao` (só em 'confirm'): { id, codigo } do pedido aberto na DM. `alvo` (só na escrita do Google que deu certo): o que ficou gravado, em uma frase.
      * @returns {Promise<{ conteudo: string, decisao: 'allow'|'confirm'|'deny'|'erro'|'desconhecida'|'argumentos', executou: boolean, repetivel?: boolean, aprovacao?: { id: string, codigo: string } }>}
      */
     async executarSemEstado({ ctx, nome, argumentos, oferecidas, sessao = 'desktop', quem = undefined, pedidoDireto = false, falaDoDono = '', respondendo = null }) {
@@ -640,8 +642,9 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         // YUI_APROVACAO_LEVE=ativo: criar evento, criar tarefa e concluir tarefa NÃO pedem "sim CÓDIGO" quando o próprio dono pediu agora, na conversa ativa (DM ou chat do Desktop).
         // `pedidoDireto` só vem desses dois caminhos, sem tarefa de fundo, plano, automação, subagente nem dado de fora (resultado de ferramenta, web). Cancelar e apagar seguem com código.
         // YUI_SEM_CODIGO (ativo ou total): nunca pedem, nem depois de uma leitura. Só o dono chega aqui (o resto já saiu como deny) e o laboratório não recebe estas ferramentas.
+        const feito = def.toolId ? { alvo: String(prep.alvo ?? '') } : {};
         const semCodigo = d.decisao === 'confirm' && GOOGLE_SEM_CODIGO.has(def.id) && (semCodigoLigado(env) || (pedidoDireto === true && aprovacaoLeveLigada(env)));
-        if (d.decisao === 'allow' || semCodigo) return out(await rodar(), 'allow', true);
+        if (d.decisao === 'allow' || semCodigo) return out(await rodar(), 'allow', true, feito);
         // ASK: a aprovação do Desktop (DM, "sim CÓDIGO", uso único, vinculada a esta chamada)
         const aparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
         const toolId = `yui.${def.toolId ?? def.id}`;
@@ -657,7 +660,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
             const c = serv.conferir({ id: aberta.ticketId, toolId, toolVersion: VERSAO_DA_FERRAMENTA, vinculo });
             pendentes.delete(chave);
             if (!c.ok) return out(`A aprovação não vale mais (${c.motivo}). Nada foi feito.`, 'deny');
-            return out(await rodar(), 'allow', true);
+            return out(await rodar(), 'allow', true, feito);
           }
           pendentes.delete(chave); // expirada ou já usada: pede de novo abaixo
         }
