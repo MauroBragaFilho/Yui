@@ -95,9 +95,9 @@ import { criarObservador } from '../core/inteligencia/observador.js';
 // Fase C (YUI_INTERPRETADOR=ativo, padrão off): o interpretador decide as LEITURAS (agenda, tarefas, lembretes, listas, memória, clima) pelos mesmos caminhos das pré-rotas.
 import { decidirLeitura, pedidoDoGoogle, textoDeConsultaDeLista, textoDeConsultaDeLembretes, textoDeConsultaDeClima } from '../core/inteligencia/leitura.js';
 import { fusoDoDono } from '../core/fuso.js';
-import { routeReminders, parseReminderRequest } from '../reminders/assistant.js';
+import { routeReminders, parseReminderRequest, ondeFoiPedido } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
-import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, NOTA_NADA_MUDOU } from './lacoDaDm.js';
+import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, fingeConfirmacao, NOTA_NADA_MUDOU } from './lacoDaDm.js';
 import { blocoSobreEla, fecharSeMudouDeAssunto } from '../core/autoconhecimento/index.js';
 import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 import { emSombra } from '../core/orquestracao/fachada.js';
@@ -1080,8 +1080,9 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     // O laço da DM do dono: só o pedido com cara de tarefa; null = nada foi feito lá e a chamada de sempre (abaixo) responde.
     const laco = lacoDm();
     const lacoPode = Boolean(laco) && laco.elegivel({ ctx, call, o, fala: f.ownText, dadosDeFora: Boolean(google?.prompt || skill?.bloco || usedSearch || dadosDoClima || porIntencao || searchFailure || localPrivada?.privada) });
-    const pedirAoLaco = () => laco.responder({ ctx, system, history, prompt: finalPrompt, fala: f.ownText, ferramentasDoBot: ofereceFerramentas ? channel.toolsActive.filter((n) => !channel.toolsDisabled.includes(n)) : [], perfil, deadlineAt: o.deadlineAt });
-    const pelaTarefa = lacoPode && laco.atende(ctx.userId, f.ownText);
+    const canalDaDm = lacoPode ? ondeFoiPedido({ canal: 'cerebro', channelId: f.realChannelId }) : '';
+    const pedirAoLaco = () => laco.responder({ ctx, system, history, prompt: finalPrompt, fala: f.ownText, ferramentasDoBot: ofereceFerramentas ? channel.toolsActive.filter((n) => !channel.toolsDisabled.includes(n)) : [], perfil, deadlineAt: o.deadlineAt, canal: canalDaDm });
+    const pelaTarefa = lacoPode && await laco.atende(ctx.userId, f.ownText, { history, canal: canalDaDm });
     // 21/12/2026: o conhecimento dos pedidos seguintes deste passo (anti-repetição, recusa refeita); sem a letra se ela derrubou a 1a chamada
     let conhecimentoDosPedidos = blocoDoConhecimento;
     let doLaco = pelaTarefa ? await pedirAoLaco() : null;
@@ -1124,8 +1125,9 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       }
     }
     portao('ia'); // a resposta foi gerada com contexto privado: se a audiência mudou durante a espera, ela é descartada (nunca entregue)
-    // A conversa comum afirmou que criou/apagou algo sem ter ferramenta nenhuma: o pedido ganha a vez do laço; sem ele, a resposta sai com o aviso de que nada mudou.
-    if (lacoPode && !doLaco && !/^\s*(?:```(?:json)?\s*)?\{/.test(text) && afirmaTerFeito(text, { fala: f.ownText, estrito: true })) {
+    // A conversa comum afirmou que criou/apagou algo (ou escreveu uma confirmação de mentira) sem ter ferramenta nenhuma: o pedido ganha a vez do laço; sem ele, a resposta sai com o
+    // aviso de que nada mudou.
+    if (lacoPode && !doLaco && !/^\s*(?:```(?:json)?\s*)?\{/.test(text) && (afirmaTerFeito(text, { fala: f.ownText, estrito: true }) || fingeConfirmacao(text, { fala: f.ownText, estrito: true }))) {
       doLaco = pelaTarefa ? null : await pedirAoLaco(); // (se o laço já desistiu neste passo, não insiste)
       text = doLaco ? doLaco.texto : `${text}\n${NOTA_NADA_MUDOU}`;
     }
@@ -1173,7 +1175,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     // Códigos [K1] que o modelo escreva saem da resposta (a fonte não aparece: se perguntarem, a Yui diz que é do guia dela).
     if (conhecimento?.trechos?.length) text = tirarCodigos(text, conhecimento.trechos);
     portao('entrega'); // por último: nada gerado com contexto privado sai se a audiência mudou
-    return { text, model: `cérebro (${backend})`, failed: false, usedSearch, searchFailure, searchRetryAfterMs, ...(dadosDoClima ? { usedClima: true } : {}) };
+    return { text, model: `cérebro (${backend})`, failed: false, usedSearch, searchFailure, searchRetryAfterMs, ...(dadosDoClima ? { usedClima: true } : {}), ...(doLaco?.acaoConferida === true ? { acaoConferida: true } : {}) };
   }
 
   /** chat.commit: grava o que o turno deixou, UMA vez, onde o cérebro decide. */

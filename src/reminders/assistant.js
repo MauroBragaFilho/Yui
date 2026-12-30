@@ -648,7 +648,7 @@ export function ondeFoiPedido({ canal = null, guildId = null, channelId = null, 
 
 export async function routeReminders(pedido = {}, deps = {}) {
   // `privado`: a conversa é só do dono (DM, app): o "o que tenho pra hoje?" também leva a agenda e as tarefas do Google.
-  const { text, userId, authorName = '', canal = null, aparelho = null, guildId = null, channelId = null, deModelo = false, privado = false } = pedido ?? {};
+  const { text, userId, authorName = '', canal = null, aparelho = null, guildId = null, channelId = null, deModelo = false, privado = false, conversa = false } = pedido ?? {}; // `conversa`: a mensagem comum da DM, que tem a conversa com ferramentas logo depois daqui
   const { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null } = deps ?? {};
   if (String(env?.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
@@ -659,7 +659,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
   if (remindersRemote && !store) {
     // Cérebro separado: ele interpreta e grava. Fora do ar: se a frase É um pedido de lembrete, avisa; senão segue a conversa.
     try {
-      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? ''), ...(privado === true ? { privado: true } : {}), ...(guildId ? { guildId: String(guildId) } : {}), ...(channelId ? { channelId: String(channelId) } : {}) });
+      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? ''), ...(privado === true ? { privado: true } : {}), ...(conversa === true ? { conversa: true } : {}), ...(guildId ? { guildId: String(guildId) } : {}), ...(channelId ? { channelId: String(channelId) } : {}) });
       return out && typeof out === 'object' && out.handled === true ? { handled: true, text: String(out.text ?? ''), researched: true } : { handled: false };
     } catch {
       return parseReminderRequest(text, now) ? { handled: true, text: REMINDERS_UNAVAILABLE_TEXT, researched: true } : { handled: false };
@@ -677,8 +677,12 @@ export async function routeReminders(pedido = {}, deps = {}) {
   let notaDoGoogle = null;
   if (ownerView && String(env?.YUI_GOOGLE_ESCRITA ?? '').trim().toLowerCase() === 'ativo') {
     const { routeEscritaGoogle } = await import('../integrations/google/assistenteEscrita.js');
-    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, canal: ondeFoiPedido({ canal, guildId, channelId, aparelho }), privado: privado === true, now }, { env, assistente: escritaGoogle });
-    if (g?.handled) return { handled: true, text: String(g.text ?? ''), researched: true };
+    const g = await routeEscritaGoogle({ text: String(text ?? ''), userId: String(userId), isOwner: true, canal: ondeFoiPedido({ canal, guildId, channelId, aparelho }), privado: privado === true, conversa: conversa === true && privado === true, now }, { env, assistente: escritaGoogle });
+    if (g?.handled) { // o assunto agora é o evento (ou a tarefa): "não, às 20h" não pode mudar um lembrete de antes
+      ultimosLembretes.delete(String(userId)); correcoesPendentes.delete(String(userId)); escolhasPendentes.delete(String(userId));
+      return { handled: true, text: String(g.text ?? ''), researched: true };
+    }
+    if (g?.paraConversa === true) return { handled: false }; // dois pedidos numa frase só ("coloca X às 19h e cancela o Y"): é com a conversa, nunca um lembrete
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }
   const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, privado: privado === true, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo, onCriado: (r) => registrarUltimoLembrete(String(userId), r, now, conv) });

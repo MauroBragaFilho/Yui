@@ -337,11 +337,13 @@ await test('a chamada yui_* escrita como JSON no texto vale; a ferramenta do Dis
 });
 await test('continuação curta logo depois de usar ferramenta entra no laço com a troca anterior; outra pessoa não herda', async () => {
   const m = montar({ passos: [usa(chamada('yui_lembretes_criar', CRIAR)), texto('Criei o lembrete.'), texto('Ok.')] });
-  assert.equal(m.laco.atende(DONO, 'e muda pra dez'), false);
+  assert.equal(await m.laco.atende(DONO, 'e muda pra dez'), false);
   await m.pedir('me lembra de ligar para o contador amanhã às 9h');
-  assert.equal(m.laco.atende(DONO, 'e muda pra dez'), true);
-  assert.equal(m.laco.atende(MEMBRO, 'e muda pra dez'), false);
-  assert.equal(m.laco.atende(DONO, 'x'.repeat(400)), false);
+  assert.equal(await m.laco.atende(DONO, 'e muda pra dez'), true);
+  assert.equal(await m.laco.atende(MEMBRO, 'e muda pra dez'), false);
+  assert.equal(await m.laco.atende(DONO, 'x'.repeat(401)), false);
+  // um pedido claro da agenda chega às ferramentas mesmo sem o dia nem a palavra "evento"; a partida de um jogo, não
+  for (const [t, v] of [['cancela o dentista', true], ['não vou mais no dentista', true], ['cancela a partida', false], ['muda o tom desse texto', false]]) assert.equal(await m.laco.atende(MEMBRO, t), v, t);
   await m.pedir('e muda pra dez');
   assert.deepEqual(m.modelo.chamadas.at(-1).messages.slice(1, 3).map((x) => x.content), ['me lembra de ligar para o contador amanhã às 9h', 'Criei o lembrete.']);
 });

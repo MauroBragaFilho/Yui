@@ -47,12 +47,14 @@ const semMarcador = (l) => l.replace(/^\s*(?:[-*•–]|\d{1,2}[.)])\s+/, '').tr
 const PONTA_SOLTA = /^[\s,;:.!?\-–—"'“”‘’`]+|[\s,;:.!?\-–—"'“”‘’`]+$/g;
 const RECIPIENTE_NO_FIM = /\s+(?:nas?|nos?|em)\s+(?:(?:minhas?|meus?|nossas?|nossos?)\s+)?(?:tarefas?|agenda|calend[aá]rio|lista)(?:\s+(?:de|do|da|para|pra))?$/i;
 const LIGACAO_NO_FIM = /\s+(?:para|pra|pro|no|na|nos|nas|em|de|do|da|dos|das|a|o|às|as|ao|e|com|dia)$/i;
+// "reunião no bloco A", "pagar o MEI e o DAS": em maiúsculas, no meio de um texto que não é todo assim, é do nome
+const DO_NOME = (s, achado) => /^\s+\p{Lu}+$/u.test(achado) && /\p{Ll}/u.test(s);
 export function tirarSobrasDoTitulo(bruto) {
   let s = String(bruto ?? '').replace(PONTA_SOLTA, '');
   for (let i = 0; i < 12; i += 1) {
     const antes = s;
     for (const re of [RECIPIENTE_NO_FIM, LIGACAO_NO_FIM]) {
-      const cortado = s.replace(re, '').replace(PONTA_SOLTA, '');
+      const cortado = s.replace(re, (m) => (DO_NOME(s, m) ? m : '')).replace(PONTA_SOLTA, '');
       if (cortado && /\S\s+\S|\S/.test(cortado)) s = cortado;
     }
     if (s === antes) break;
@@ -66,6 +68,8 @@ function limparTitulo(t) {
     const antes = s;
     s = s.replace(/^[\s:;,.–—-]+/, '').replace(/[\s:;,.!?–—-]+$/, '');
     s = s.replace(/^(?:pra|para)\s+mim\b[\s:,]*/i, '').replace(/^(?:pra|para)\s+eu\s+/i, '').replace(/^(?:de|do|da|para|pra|que|por favor)\s+/i, '').replace(/\s+(?:por favor|pf|pfv)$/i, '');
+    // "pagar a luz, obrigada", "enviar o orçamento, prazo" (22/12), "enviar o orçamento ()"
+    s = s.replace(/\s*,\s*(?:por favor|pfvr?|obrigad[oa]|valeu|vlw|ok|okay|blz|beleza|viu|yui|t[aá](?: bom)?)$/i, '').replace(/\s*\(\s*\)$/, '').replace(/\s*[,(]\s*(?:com )?(?:o )?(?:prazo|data limite|vencimento|vence)$/i, '');
     s = s.replace(/^["“'](.+)["”']$/, '$1');
     if (s === antes) break;
   }
@@ -77,7 +81,9 @@ function lerItem(bruto, now, fuso, prazoDito = null) {
   const corpo = String(bruto ?? '').replace(/^(?:pra|para)\s+(?=amanh|hoje|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|dia\s)/i, '').trim();
   const n = normChars(corpo).trim().replace(/[\s.!?]+$/, '');
   if (letras(n) < 2 || RE_VAGO.test(n) || RE_OUTRO_ASSUNTO.test(n)) return null;
-  const w = parseWhen(corpo, now, { fuso });
+  let w = parseWhen(corpo, now, { fuso });
+  // "pagar o cartão hoje": numa tarefa, só o dia já basta ("ler o jornal de hoje" é o nome)
+  if (!w.ok && w.reason === 'sem-horario' && /^hoje\b|(?<!\b(?:de|do|da)\s)\bhoje$/.test(n)) w = parseWhen(`${corpo.replace(/[\s.!?]+$/, '')} às 23:59`, now, { fuso });
   if (w.ok && w.at instanceof Date && !w.repeat && letras(limparTitulo(w.text)) >= 2) return { titulo: limparTitulo(w.text), prazo: prazoDito ?? chaveDoDia(w.at, fuso) };
   const titulo = limparTitulo(corpo);
   return letras(titulo) >= 2 && !RE_VAGO.test(normChars(titulo).trim()) ? { titulo, prazo: prazoDito } : null;
