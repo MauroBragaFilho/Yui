@@ -504,6 +504,18 @@ await test('a tarefa dita do jeito que a pessoa fala: criar e concluir, com o pr
   };
   for (const [t, esperado] of Object.entries(casos)) assert.deepEqual(ler(t), esperado, t);
 });
+await test('"até sexta", "com prazo sexta" e "sexta que vem": o prazo sai certo e a ligação não sobra no nome da tarefa nem do evento', () => {
+  const ler = (t) => ass.reconhecerPedido(t, AGORA, 'America/Cuiaba');
+  for (const quando of ['até sexta', 'até a sexta', 'até sexta-feira', 'ate sexta', 'para sexta', 'com prazo sexta', 'com prazo para sexta', 'com o prazo até sexta', 'que vence sexta', 'no máximo até sexta', 'até sexta no máximo', 'sexta que vem', 'até 04/12', 'até o dia 4']) {
+    assert.deepEqual(ler(`cria uma tarefa: pagar o boleto ${quando}`), { tipo: 'tarefa', titulo: 'Pagar o boleto', prazo: '2026-12-04' }, quando);
+  }
+  assert.deepEqual(ler('cria uma tarefa: até sexta pagar o boleto'), { tipo: 'tarefa', titulo: 'Pagar o boleto', prazo: '2026-12-04' });
+  assert.deepEqual(ler('anota na lista de tarefas: pagar o boleto até sexta, comprar pão até amanhã'), { tipo: 'tarefas', itens: [{ titulo: 'Pagar o boleto', prazo: '2026-12-04' }, { titulo: 'Comprar pão', prazo: '2026-11-29' }] });
+  // sem data para tirar, a frase fica inteira
+  assert.deepEqual(ler('cria uma tarefa: ler até o capítulo 5'), { tipo: 'tarefa', titulo: 'Ler até o capítulo 5', prazo: null });
+  assert.deepEqual(ler('cria uma tarefa: revisar o contrato com prazo'), { tipo: 'tarefa', titulo: 'Revisar o contrato com prazo', prazo: null });
+  assert.deepEqual(ler('coloca na agenda: entregar o roteiro até sexta às 18h').itens.map((i) => [i.titulo, i.inicio.toISOString()]), [['Entregar o roteiro', '2026-12-04T22:00:00.000Z']]);
+});
 await test('conversa, consulta e assunto parecido não viram tarefa', () => {
   for (const t of ['minhas tarefas', 'mostra minha lista de tarefas', 'quais tarefas eu tenho', 'cria uma tarefa', 'cria uma tarefa?', 'coloca isso nas minhas tarefas', 'cria uma tarefa agendada no windows',
     'cria uma tarefa no agendador', 'coloca as minhas tarefas em ordem', 'cria um lembrete para as tarefas da escola', 'coloca um lembrete nas tarefas', 'põe café na lista do mercado', 'fiz a tarefa de casa',

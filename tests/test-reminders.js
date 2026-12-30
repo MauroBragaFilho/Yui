@@ -165,6 +165,21 @@ eq(p('me lembra amanhã às 9h de pagar a conta').text, 'pagar a conta');
 eq(p('Yui, me lembra daqui a 2 horas de tomar remédio').text, 'tomar remédio');
 eq(p('me avisa em 10 minutos que o arroz está pronto').text, 'o arroz está pronto');
 eq(p('cria um lembrete: ligar pro dentista sexta às 10h').text, 'ligar pro dentista');
+// a palavra que liga o assunto à data sai junto com ela ("pagar o boleto ATÉ sexta" virava "pagar o boleto até")
+for (const quando of ['até sexta às 10h', 'até a sexta às 10h', 'ate sexta às 10h', 'até às 18h de sexta', 'às 18h de sexta', 'até 18h', 'até o dia 20 às 10h', 'até daqui a 3 dias', 'no máximo até sexta', 'até sexta no máximo',
+  'com prazo sexta', 'com o prazo até sexta', 'com prazo para sexta às 10h', 'que vence sexta', 'que vence na sexta', ', vence sexta', 'para amanhã', 'para as 18h', 'sexta que vem', 'sexta que vem às 10h', 'até sexta que vem', '- vence dia 20']) {
+  eq([p(`me lembra de pagar o boleto ${quando}`).action, p(`me lembra de pagar o boleto ${quando}`).text], ['add', 'pagar o boleto'], quando);
+}
+eq(p('me lembra até sexta às 10h de pagar o boleto').text, 'pagar o boleto');
+eq(p('me lembra sexta que vem de pagar o boleto').text, 'pagar o boleto');
+eq(p('me lembra de pagar o boleto até às 18h de sexta').at, L(2026, 11, 13, 18, 0), 'tirar a palavra não muda a data nem a hora');
+eq(p('lembrete pra amanhã às 9h').action, 'ask-text', 'só a data: pergunta o assunto, não cria um lembrete chamado "pra"');
+// o que não está colado na data é do assunto e fica
+eq(p('me lembra amanhã às 9h de ler até o capítulo 5').text, 'ler até o capítulo 5');
+eq(p('me lembra amanhã às 9h de revisar o contrato com prazo').text, 'revisar o contrato com prazo');
+eq(p('me lembra amanhã às 9h de comprar no máximo 3 pães').text, 'comprar no máximo 3 pães');
+eq(p('me lembra amanhã no máximo 3 pães').text, 'no máximo 3 pães');
+eq(p('me lembra sexta que vem o técnico').text, 'vem o técnico');
 eq(p('me lembra de pagar a conta').action, 'ask-when');
 eq(p('me lembra ontem de x').action, 'error');
 // conversa normal nunca é capturada

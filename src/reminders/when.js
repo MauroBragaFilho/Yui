@@ -203,7 +203,7 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
   }
   if (relative) {
     if (relative.getTime() - now.getTime() > MAX_AHEAD_DAYS * 86400000) return fail('invalido', 'Isso é longe demais (o limite é 2 anos).');
-    return { ok: true, at: relative, repeat: null, text: stripSpans(original, spans), hasDay: true, hasTime: true };
+    return { ok: true, at: relative, repeat: null, text: stripSpans(original, comLigacao(n, spans)), hasDay: true, hasTime: true };
   }
 
   // ── 3) dia (hoje, amanhã, dia da semana, dia 15, 15/11) ──
@@ -289,7 +289,7 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
   }
 
   // ── 5) juntar ──
-  const rest = stripSpans(original, spans);
+  const rest = stripSpans(original, comLigacao(n, spans)); // os `spans` sem a ligação continuam valendo para a pergunta de conflito, abaixo
   if (repeat) {
     if (!hasTime) { h = defaultHour; min = 0; }
     const r = { ...repeat, hour: h, minute: min };
@@ -382,6 +382,17 @@ function outraData({ n, original, spans, at, pn, fz, dayLabel }) {
   const segunda = com(diferente.label, diferente.parts);
   return `Você disse ${primeira} e também ${segunda}: qual vale?`;
 }
+
+// O que liga o assunto à data e não diz nada sem ela: "pagar o boleto ATÉ sexta", "NO MÁXIMO amanhã", "COM PRAZO para sexta", "QUE VENCE dia 5", ", VENCE sexta",
+// "PARA amanhã", "às 18h DE sexta". Só vale colado num trecho que foi tirado: "ler até o capítulo 5" e "revisar o contrato com prazo" ficam inteiros.
+const PREP = '(?:para|pra|pro|de|da|do|em|na|no)';
+const RE_LIGACAO_ANTES = new RegExp(`(?:(?<=^|[\\s,;(])(?:no maximo(?: ate)?|ate(?: no maximo)?|com (?:o )?(?:prazo|vencimento)(?: (?:ate|${PREP}))?|que vence(?: (?:ate|${PREP}))?|${PREP})`
+  + `|[,;–—-] ?vence(?: ${PREP})?)(?: (?:o|a|as))? $`);
+// "sexta QUE VEM", "sexta NO MÁXIMO". Em "sexta que vem o técnico" o "vem" é do assunto e fica.
+const RE_LIGACAO_DEPOIS = /^(?: que vem(?=\s*(?:[,.;:!?)]|$)|\s+(?:a|as|ao|ate|de|para|pra|no|na|em|\d|\p{L}+r\b)))?(?: no maximo(?=\s*(?:[,.;:!?)]|$)))?/u;
+
+/** Os trechos de data e hora com a ligação junto (os índices são os de `n`, que tem o tamanho do original). */
+const comLigacao = (n, spans) => spans.map(([a, b]) => [RE_LIGACAO_ANTES.exec(n.slice(0, a))?.index ?? a, b + RE_LIGACAO_DEPOIS.exec(n.slice(b))[0].length]);
 
 /** Remove os trechos já lidos (índices do texto normalizado, que valem no original) e arruma os espaços. */
 function stripSpans(original, spans) {
