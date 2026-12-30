@@ -333,6 +333,17 @@ await test('confirm: escrever no Google abre a MESMA aprovação do Desktop (DM 
   assert.match(resultadosDeFerramenta(modelo3.chamadas[1].messages)[0], /Aguardando a aprovação do dono/);
 });
 
+await test('criar na agenda já com a cor: a cor vai no pedido; a que o Google não tem volta ao modelo, e a padrão é não dizer cor', async () => {
+  execGoogle.length = 0; const sv = novoServidor(); const of = new Set(sv.nomes());
+  const cria = (cor) => sv.executar({ ctx: CTX, nome: 'yui_google_agenda_criar', argumentos: { titulo: `Ensaio ${cor}`, inicio: '2026-12-05 19:00', cor }, oferecidas: of, sessao: 's' });
+  const ruim = await cria('marrom'); assert.notEqual(ruim.decisao, 'confirm'); assert.match(ruim.conteudo, /não tem a cor pedida/);
+  for (const [cor, id] of [['verde', '10'], ['padrão', undefined]]) {
+    const r = await cria(cor); assert.equal(r.decisao, 'confirm', r.conteudo); assert.equal(avisos.at(-1).includes('cor'), id !== undefined, avisos.at(-1));
+    assert.equal(aprov.responder({ texto: `sim ${codigoDoUltimoAviso()}`, canal: 'discord_dm', ehDono: true }).decisao, 'aprovada');
+    await cria(cor); assert.equal(execGoogle.at(-1)?.params?.cor, id, JSON.stringify(execGoogle.at(-1)));
+  }
+  execGoogle.length = 0;
+});
 await test('confirm: o dono NEGA ("não CÓDIGO") = o resultado diz que foi negado e nada executa; mudar um campo da chamada = pedido novo (a aprovação é vinculada)', async () => {
   execGoogle.length = 0;
   const sv = novoServidor();

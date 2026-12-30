@@ -10,6 +10,7 @@
 //                             'mostrar': a leitura faz sentido, mas merece um olhar antes (a data foi parar no mês seguinte, a hora não foi dita): vale a proposta com o "sim"
 import { normChars } from '../../reminders/when.js';
 import { partesNoFuso, chaveDoDia, somarDias } from '../../core/fuso.js';
+import { PALAVRA_DE_COR } from './cor.js';
 
 const DIA_MS = 86_400_000;
 const SEMANA = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
@@ -145,6 +146,8 @@ const RE_QUE_VEM = new RegExp(`\\b(?:${DIAS})(?:[\\s-]*feira)? que vem\\b|\\bpro
 const RE_HORA_NO_NOME = new RegExp(`\\b\\d{1,2}\\s?h(?:\\d{2})?\\b|\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}-\\d{1,2}\\b|\\b\\d{1,3}\\s?(?:min|minutos?|horas?|hrs?|hs)\\b|\\be (?:meia|\\d{2})\\b|\\bduracao\\b|\\bate\\b|\\bas (?:${NUM})\\b|\\b(?:\\d{1,2}|${NUM})$|\\b(?:entre|das|as|umas|daqui|por|por volta|la pelas|antes|depois|a partir|agora|matina|cedo|ess[ea]|est[ea]|outr[oa]|proxim[oa])$|(?<!\\bcafe )\\bda (?:manha|tarde|noite|madrugada)$`);
 // o que não é nome de evento: outra pergunta ou outro pedido junto, "de novo", "que foi adiado" (pode já existir na agenda), "de cada mês"
 const RE_NAO_E_NOME = /\b(?:o que|qual|quais|cade)\b|\be me\b|\bde novo$|\bque (?:mudou|foi|era|estava)\b|\bsem ser\b|\b[oa] outr[oa]\b|\bcada (?:dia|semana|mes|ano)\b/;
+// "dentista na cor verde amanhã às 10h": a cor dita no meio ficou no nome (no fim da frase, ela já saiu: cor.js)
+const RE_COR_NO_NOME = new RegExp(`\\b(?:na|com a|de) cor\\b|\\bem ${PALAVRA_DE_COR}$`);
 const COMANDO = '(?:cancel[ae]|desmarca|desmarque|apag(?:a|ue)|exclu[ia]|remov[ae]|mud[ae]|alter[ae]|remarca|remarque|reagend[ae]|adi[ae]|antecip[ae]|tir[ae]|cri[ae]|coloca|coloque|marca|marque|adicion[ae]|bot[ae]|poe|ponha|anot[ae]|avis[ae]|mand[ae]|lembr[ae]|convid[ae]|confirm[ae]|lig(?:a|ue)|conclu[ia])';
 const RE_COMANDO_NO_COMECO = new RegExp(`^${COMANDO}\\b`);
 const RE_COMANDO_NO_MEIO = new RegExp(`(?:\\be|[,;.!])\\s+(?:(?:depois|tambem|ja|ai|me)\\s+)*${COMANDO}\\b|\\b(?:outra|nova) tarefa\\b|\\b(?:outro|novo) (?:evento|compromisso)\\b`);
@@ -244,7 +247,7 @@ export function leituraDuvidosa({ texto, itens, agora, fuso, resposta = false, d
       if (nomes.indexOf(nomes[n]) === n && !marcarNome(ditas, nome, dono, n, { emDois: !eTarefa[n] })) return 'conversa';
       if (nome.every((p) => FORA_DO_NOME.test(p))) return 'conversa'; // "cria uma tarefa sem prazo", "cria uma tarefa para amanhã": falta o nome
       if (RE_REFERENCIA.test(nomes[n]) || RE_COMANDO_NO_MEIO.test(nomes[n]) || RE_DIA_NO_NOME.test(nomes[n])) return 'conversa';
-      if (!eTarefa[n] && (RE_HORA_NO_NOME.test(nomes[n]) || RE_NAO_E_NOME.test(nomes[n]) || RE_COMANDO_NO_COMECO.test(nomes[n]))) return 'conversa';
+      if (!eTarefa[n] && (RE_HORA_NO_NOME.test(nomes[n]) || RE_NAO_E_NOME.test(nomes[n]) || RE_COR_NO_NOME.test(nomes[n]) || RE_COMANDO_NO_COMECO.test(nomes[n]))) return 'conversa';
       if (RE_OUTRO_RECADO.test(nomes[n]) || RE_PONTA_DE_PRAZO.test(nomes[n]) || RE_TODAS_JUNTAS.test(nomes[n]) || (eTarefa[n] && RE_PRAZO_NO_FIM.test(nomes[n])) || (!eTarefa[n] && /\b(?:seg|qua|qui|sex|sab)\b|^(?:as|ate|das) \d|\bem diante$/.test(nomes[n]))) return 'conversa';
       if (/,[^,]+\?\s*$/.test(t) && /,[^,]+$/.test(nomes[n]) && t.replace(/[\s?!.]+$/, '').endsWith(nomes[n].split(',').pop().trim())) return 'conversa'; // "dentista sexta às 10h, dá conflito?"
       if (eTarefa[n]) condicao = condicao.replace(nomes[n].split(/[,;.!?]/)[0], ' ');

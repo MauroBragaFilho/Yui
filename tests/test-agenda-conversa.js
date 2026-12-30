@@ -79,7 +79,7 @@ async function fetchGoogle(url, o = {}) {
       const [de, ate] = ['timeMin', 'timeMax'].map((k) => Date.parse(u.searchParams.get(k) ?? ''));
       return json(200, { items: [...google.eventos.values()].filter((e) => e.status !== 'cancelled' && Date.parse(e.start.dateTime) >= de && Date.parse(e.start.dateTime) < ate) });
     }
-    if (!id) { const ev = { id: `ev${++google.seq}`, status: 'confirmed', summary: corpo.summary, start: corpo.start, end: corpo.end, htmlLink: `https://calendar.google.com/evento/ev${google.seq}` }; google.eventos.set(ev.id, ev); return json(200, ev); }
+    if (!id) { const ev = { id: `ev${++google.seq}`, status: 'confirmed', summary: corpo.summary, start: corpo.start, end: corpo.end, ...(corpo.colorId ? { colorId: corpo.colorId } : {}), htmlLink: `https://calendar.google.com/evento/ev${google.seq}` }; google.eventos.set(ev.id, ev); return json(200, ev); }
     const ev = google.eventos.get(id);
     if (!ev) return json(404, { error: 'not_found' });
     if (metodo === 'PATCH') Object.assign(ev, corpo);
@@ -412,6 +412,49 @@ await test('a um pedido claro da agenda sem nada feito, só passa pergunta, recu
 await test('"cancela o dentista", sem dia nem a palavra evento, chega às ferramentas; "cancela a partida" não', async () => {
   for (const t of ['cancela o dentista', 'adia o dentista uma hora', 'põe mais meia hora no ensaio', 'não vou mais no dentista', 'o dentista tá errado, é às 16h']) assert.equal(L.pedeNaAgenda(t) || t.startsWith('não vou'), true, t);
   for (const t of ['cancela a partida', 'muda o tom desse texto', 'como cancelo a netflix?', 'cancela, esquece a piada', 'marca os erros desse parágrafo']) assert.equal(L.pedeNaAgenda(t), false, t);
+});
+await test('a cor pela conversa: a ferramenta prepara, a proposta sai pelo código e só o "sim" muda', async () => {
+  const d = abrirDm(); const id = evento('Gravar podcast', as(19), as(20)); const id2 = evento('Academia', as(7, 0, 17), as(8, 0, 17));
+  let r = await d.diz('muda a cor do podcast e da academia para laranja', { laco: [
+    fala('Prontinho, os dois agora estão em laranja na sua agenda!'), usa(['yui_google_agenda_cor', { titulo: 'podcast', dia: '2026-12-16', cor: 'laranja' }], ['yui_google_agenda_cor', { titulo: 'academia', cor: 'laranja' }]), fala('Pintei!'),
+  ] });
+  assert.equal(r.via, 'laco'); assert.match(avisoDe(r) ?? '', /nenhuma ferramenta confirmou/);
+  assert.match(r.texto, /^Vou fazer estas 2 mudanças no seu Google:\n1\. Mudar a cor: \*\*Gravar podcast\*\* — [^\n]*19:00: para laranja \(Tangerina\)\n2\. Mudar a cor: \*\*Academia\*\*[^\n]*\nConfirma os 2\? Responda \*\*sim\*\*/);
+  assert.equal(google.escritas.length, 0); assert.match((await d.diz('sim')).texto, /^Feito: mudei a cor de "Gravar podcast"/); assert.deepEqual([id, id2].map((x) => google.eventos.get(x).colorId), ['6', '6']);
+  // o horário e a cor do mesmo evento são duas mudanças, numa confirmação só
+  r = await d.diz('joga o podcast pra 20h e bota ele em roxo', { laco: [usa(['yui_google_agenda_alterar', { titulo: 'podcast', nova_hora: '20:00' }], ['yui_google_agenda_cor', { titulo: 'podcast', cor: 'roxo' }]), fala('ok')] });
+  assert.match(r.texto, /^Vou fazer estas 2 mudanças no seu Google:\n1\. Remarcar: [^\n]*\n2\. Mudar a cor: \*\*Gravar podcast\*\*[^\n]*de laranja \(Tangerina\) para roxo \(Uva\)/);
+  await d.diz('sim'); assert.deepEqual([google.eventos.get(id).colorId, agenda()[0]], ['3', '16/12 20:00 Gravar podcast']);
+  // a cor que o Google não tem volta ao modelo com as que existem, e nada muda
+  const n = google.escritas.length;
+  r = await d.diz('e se ele ficasse marrom?', { laco: [usa(['yui_google_agenda_cor', { titulo: 'podcast', cor: 'marrom' }]), fala('O Google não tem marrom. Pode ser laranja ou vermelho?')] });
+  assert.match(JSON.stringify(r.chamadas.at(-1)), /não tem a cor \\+"marrom/); assert.match(r.texto, /Pode ser laranja ou vermelho\?$/); assert.equal(google.escritas.length, n);
+});
+await test('a cor do que se repete: só o dia pedido, ou a série toda; e criar já com a cor', async () => {
+  const d = abrirDm(); const m = M.criarMudancasDoGoogle({ env: d.env, assistente: d.assistente, lerArgumentos: S.lerArgumentos, agora: () => new Date(relogio) });
+  for (const dia of [17, 18]) { const e = google.eventos.get(evento('Academia', as(8, 0, dia), as(9, 0, dia))); e.recurringEventId = 'serie1'; }
+  let p = await m.preparar('yui_google_agenda_cor', { titulo: 'academia', dia: '2026-12-17', cor: 'verde' }); assert.equal(p.ok, true, p.texto); assert.match(p.mudanca.item.linha, /só este dia/); assert.notEqual(p.mudanca.item.params.eventoId, 'serie1');
+  p = await m.preparar('yui_google_agenda_cor', { titulo: 'academia', dia: '2026-12-17', cor: 'verde', repeticoes: 'todas' }); assert.equal(p.ok, true, p.texto); assert.match(p.mudanca.item.linha, /todas as repetições/); assert.equal(p.mudanca.item.params.eventoId, 'serie1');
+  for (const args of [{ titulo: 'academia', dia: '2026-12-17', cor: 'verde', repeticoes: true }, '{"titulo":"academia","dia":"2026-12-17","cor":"verde","repeticoes":true}']) { p = await m.preparar('yui_google_agenda_cor', args); assert.equal(p.mudanca?.item.params.eventoId, 'serie1', p.texto); }
+  p = await m.preparar('yui_google_agenda_cor', { titulo: 'academia', cor: 'vermelho (Tomate)', repeticoes: 'so_esta' }); assert.match(p.mudanca?.item.linha ?? p.texto, /17 de dezembro[^:]*às 08:00, só este dia: para vermelho/); // sem o dia: só a próxima, nunca a série
+  assert.equal((await m.preparar('yui_google_agenda_cor', { titulo: 'academia' })).ok, false, 'sem a cor'); assert.equal(google.escritas.length, 0);
+  const r = await d.diz('marca pra mim um ensaio na cor verde, amanhã, 19h', { laco: [usa(['yui_google_agenda_criar', { titulo: 'Ensaio', inicio: '2026-12-17 19:00', cor: 'verde' }]), fala('Criei o ensaio de amanhã às 19h, em verde.')] });
+  assert.equal(r.texto, 'Criei o ensaio de amanhã às 19h, em verde.'); assert.equal(google.eventos.get(`ev${google.seq}`).colorId, '10');
+});
+await test('"ficou vermelha" sem ter mudado não passa; falar de cor em outro assunto passa', () => {
+  const pede = 'muda a cor da live de hoje para vermelho';
+  for (const t of ['Prontinho, pintei a live de vermelho!', 'Agora a live está em vermelho.', 'Ficou vermelha!', 'A live já está na cor vermelha.', 'Mudei a cor da live.', 'Cor alterada!']) assert.equal(L.afirmaTerFeito(t, { fala: pede, solta: true }), true, t);
+  for (const f of ['deixa a live de hoje em vermelho', 'pinta o evento live de vermelho', 'troca a live de sexta pra vermelho', 'muda a cor da live para vermelho']) for (const t of ['A live agora está vermelha.', 'Agora a live está em vermelho.', 'Feito! A live ficou vermelha.']) assert.equal(L.afirmaTerFeito(t, { fala: f, estrito: !L.emPauta(f) }), true, `${f} -> ${t}`);
+  assert.equal(L.afirmaTerFeito('Agora a live está em vermelho.', { fala: 'vermelho', solta: true }), true, 'a resposta ao "que cor?", no laço');
+  assert.equal(L.emPauta('pinta a live de hoje de verde'), true); assert.equal(L.emPauta('pinta um gato de azul'), false);
+  // sem dia nem "evento", quem decidiu que não é da agenda foi a própria agenda: a conversa segue, menos o "pintei" de mentira
+  for (const f of ['pinta a live de vermelho', 'a live, pinta de vermelho', 'muda a live para a cor vermelha']) for (const t of ['Pronto, pintei de vermelho.', 'Mudei a cor da live para vermelho!']) assert.equal(L.afirmaTerFeito(t, { fala: f, estrito: true }), true, `${f} -> ${t}`);
+  for (const t of ['Que cor você quer?', 'Não consegui mudar a cor da live.', 'Quer que eu deixe a live em vermelho?']) assert.equal(L.afirmaTerFeito(t, { fala: pede, solta: true }), false, t);
+  for (const [f, t] of [['qual a cor da bandeira do Japão?', 'Ela é branca com um círculo vermelho no meio.'], ['o céu tá bonito', 'Agora ele está laranja, né? Pôr do sol é assim.'],
+    ['pinta um gato de azul', 'Aqui está: um gato azul.'], ['me diz a cor do mar', 'O mar fica azul porque a água absorve o vermelho.'], ['me fala as cores da bandeira do Japão', 'A bandeira é branca, com um sol que fica em vermelho no centro.'], ['to pensando em pintar a sala', 'Boa! Sala fica linda em azul claro.'],
+    ['gostei da cor do carro dele', 'Ficou lindo mesmo em vermelho.'], ['quero saber quem usa camisa de amarelo', 'O Brasil está de amarelo.'], ['mudei de ideia, quero pizza de banana hoje', 'Anotado, pizza de banana é ousada!'], ['destaca o trecho em amarelo', 'Aqui está o trecho em amarelo: **amor**.'],
+    ['coloca vermelho na roleta', 'Agora está no vermelho, boa sorte!'], ['troca o sinal pra verde', 'Agora está verde, pode ir.'], ['muda o meu time pra azul', 'Agora você está no time azul!'], ['coloca azul na playlist', 'Coloquei azul na playlist!'], ['deixa a mesa verde', 'Pronto, a mesa ficou verde!'],
+    ['pinta o Pikachu de vermelho', 'Claro! Deixei o Pikachu vermelho.'], ['pinta o sete hoje', 'Hoje está tudo azul pra isso!'], ['pinta a casa de azul', 'Pronto, ficou azul.']]) assert.equal(L.afirmaTerFeito(t, { fala: f, estrito: !L.emPauta(f) }), false, `${f} -> ${t}`);
 });
 await test('mudar, cancelar e apagar existem só na DM do dono, e só com as chaves e a leitura liberadas; o Desktop e o celular não as recebem', async () => {
   const d = abrirDm();
