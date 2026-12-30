@@ -54,6 +54,10 @@ Toda a IA de texto da Yui passa pelo **Yui Gateway** (`src/gateway/`, via AI Man
 | `LOCAL_LLM_MODEL` | Modelo local |
 | `LM_STUDIO_API_KEY` | Chave do servidor local (se exigir) |
 | `GEMINI_API_KEYS` / `GEMINI_API_KEY` | Uma ou várias chaves separadas por vírgula (rodízio). Ambos os nomes funcionam e são somados. [Google AI Studio](https://aistudio.google.com/app/apikey) |
+| `YUI_GEMINI_PAGO` | `true` usa a chave **paga** do Gemini de reserva, nas conversas, nas pesquisas e nas imagens. Padrão `false`. Também no painel (grupo Inteligência); vale na hora. Veja [GATEWAY.md](GATEWAY.md#chave-paga-do-gemini) |
+| `YUI_GEMINI_PAGO_TETO` | Teto de gasto por mês com a chave paga, em dólares inteiros (1 a 100; padrão `10`; `0` não gasta nada). Alcançado, ela descansa até o mês virar |
+| `GEMINI_PAID_API_KEYS` / `GEMINI_PAID_API_KEY` | A chave de um projeto com cobrança. Cadastre pelo app (Inteligência, Provedores e chaves, "Google Gemini (chave paga)"). Nunca a ponha em `GEMINI_API_KEYS`: lá ela seria gasta no rodízio das gratuitas |
+| `YUI_GEMINI_GASTO_FILE` | Onde fica a conta do gasto (padrão `secrets/gasto-gemini.json`; só números) |
 | `GEMINI_MODEL` | Modelo principal (use `gemini-flash-lite-latest` ou `gemini-flash-latest`). Também no painel web e no do Discord (grupo Inteligência; pede reinício, como os outros modelos abaixo: `GEMINI_MODEL_FALLBACK`, `GROQ_MODEL`, `HF_MODEL` e `LOCAL_LLM_MODEL`) |
 | `GEMINI_MODEL_FALLBACK` | Modelo reserva |
 | `GEMINI_URL` | URL compatível com OpenAI do Gemini |

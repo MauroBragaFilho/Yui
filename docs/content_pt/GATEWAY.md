@@ -44,6 +44,18 @@ YUI_GATEWAY_CUSTOM=[{"id":"meu","baseUrl":"https://x.com/v1","apiKeyEnv":"MEU_KE
 
 Em `YUI_GATEWAY_CUSTOM` a chave **nunca** vai no JSON: só o nome da variável (`apiKeyEnv`) que a contém.
 
+### Chave paga do Gemini
+
+Uma chave de um projeto do Google **com cobrança** não deve entrar em `GEMINI_API_KEYS`: o rodízio a gastaria junto com as gratuitas. Ela é um provedor à parte, o `gemini-pago`:
+
+1. No Yui Desktop, **Inteligência → Provedores e chaves → Google Gemini (chave paga)**: cole a chave.
+2. Em **Configurações → Inteligência**, ligue **Chave paga do Gemini** (`YUI_GEMINI_PAGO`). O **teto por mês** (`YUI_GEMINI_PAGO_TETO`, em dólares; padrão 10) fica nas **Opções avançadas**.
+
+- Quem usa: as conversas (DM, servidores, voz e celular), as pesquisas e a leitura de imagens, só quando as gratuitas não respondem: ela é a última da fila. Para ela responder antes, mude a Ordem das IAs.
+- Quem não usa: o chat público da live, o que a Yui faz por conta própria (iniciativa, comentários, tarefas de fundo), o chat do Desktop com ferramentas, a Programadora e o laboratório. Os três últimos só a usam se você escrever `gemini-pago/...` na lista deles.
+- Ela ganha uma tentativa além das 4 de sempre, para ser alcançada mesmo quando as gratuitas gastam todas.
+- O gasto é uma **estimativa** pelos tokens de cada resposta, com a tabela de preços em `src/gateway/gastoPago.js`. Aparece no nome da chave na tela e quando você pergunta "quanto já gastei do Gemini?". Se o arquivo da conta não puder ser lido, a chave paga para. O saldo de verdade fica no AI Studio: ponha um teto lá também.
+
 ### Mudar a ordem pelo app
 
 No Yui Desktop: **Configurações da Yui → Inteligência → Ordem das IAs**. Arraste e pronto: vale na hora, sem reiniciar. São três filas, porque cada uma tem a sua lista:

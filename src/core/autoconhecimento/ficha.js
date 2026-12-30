@@ -53,6 +53,8 @@ export const CAPACIDADES = Object.freeze([
     faz: 'vejo as imagens que me mandam', falta: 'ver a tela ou a câmera por conta própria, ler PDF anexado e editar uma imagem pronta' },
   { id: 'artes', nome: 'artes', termos: 'arte artes desenho imagem gerar logo', chaves: ['YUI_ARTES'], estado: sempre, codigo: 'src/handlers/artes.js',
     faz: (env) => (valor(env, 'YUI_ARTES') === 'true' ? 'crio imagens, com o formato certo para cada uso, e refaço com ajustes' : 'crio imagens'), falta: 'mais imagens boas por dia; a cota gratuita é curta' },
+  { id: 'pago', nome: 'chave paga do Gemini', termos: 'paga pago gasto credito creditos teto', chaves: ['YUI_GEMINI_PAGO', 'YUI_GEMINI_PAGO_TETO'], estado: quando('YUI_GEMINI_PAGO', 'true'), codigo: 'src/gateway/gastoPago.js',
+    faz: 'quando as IAs gratuitas não respondem, uso a chave paga do dono de reserva e faço a conta do gasto, até o teto do mês', falta: 'usar a chave paga também na voz e nas artes' },
   { id: 'pesquisa', nome: 'pesquisa na web', termos: 'pesquisa web internet busca buscar procurar noticia fonte', chaves: [], estado: sempre, codigo: 'src/core/ai/researchAgent.js',
     faz: 'pesquiso na web, leio as páginas e cito a fonte', falta: 'pesquisa longa, de muitos passos' },
   { id: 'iniciativa', nome: 'iniciativa', termos: 'iniciativa assunto sozinha proativa avisar aviso', chaves: ['YUI_DM_ASSUNTO', 'YUI_DM_ASSUNTO_PESSOAL'], estado: quando('YUI_DM_ASSUNTO', 'ativo'), codigo: 'src/cerebro/dmAssunto.js',
@@ -96,7 +98,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-19', 'minha voz ficou mais natural e comecei a avisar sobre a agenda do dono'],
   ['2026-12-28', 'melhorei nas artes, o Desktop ficou enxuto e o código de aprovação saiu de quase tudo'],
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
-  ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; e aprendi a mudar a cor dos compromissos'],
+  ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; aprendi a mudar a cor dos compromissos e a usar uma chave paga do Gemini de reserva, com teto por mês'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */

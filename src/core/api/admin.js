@@ -27,6 +27,7 @@ import * as memoriaV2 from '../memory/v2/memoriaV2.js';
 import { memoriaV2Ligada } from '../memory/v2/politica.js';
 import { criarPedidoDeVerificacao } from '../ai/verificacaoRotaPrivada.js';
 import { portaDoCanal } from '../../integrations/youtube/index.js';
+import { estadoDaChavePaga, GEMINI_PAGO } from '../../gateway/providers.js';
 import { addCustom, addCustomKey, setCustomOptions, addKey, AiSettingsError, describeAi, isEditEnabled, removeCustom, removeKey, setCloudflareAccount, setEnabled, setOrdem } from '../aiSettings.js';
 
 /**
@@ -282,13 +283,21 @@ function requireTextChannel(guild, value) {
   return id;
 }
 
+const POR_QUE_A_PAGA_NAO_VALE = Object.freeze({
+  desligada: 'A chave paga está guardada, mas desligada: ligue "Chave paga do Gemini" em Configurações, Inteligência.',
+  'provedor-desligado': 'Este provedor está desligado aqui na tela: ligue-o para a chave paga valer.',
+  'sem-chave': 'Falta a chave (ou ela é curta demais).',
+});
+
 /** Mensagem útil quando o teste falha: o erro real do provedor (sem chaves) ou o motivo de estar inativo. */
-async function explainAiFailure(e, id, deps) {
+export async function explainAiFailure(e, id, deps) {
   const msg = String(e?.message ?? 'falhou');
   if (deps?.aiChat) return msg.slice(0, 200);
   try {
     const { getGateway } = await import('../../gateway/index.js');
     const st = getGateway().status().providers.find((p) => p.id === id);
+    if (!st && id === GEMINI_PAGO) return POR_QUE_A_PAGA_NAO_VALE[estadoDaChavePaga()] ?? 'A chave paga ainda não está valendo.';
+    if (st?.noTeto) return 'A chave paga chegou ao teto do mês. Ela volta quando o mês virar, ou se você aumentar o teto.';
     if (!st) return 'Provedor inativo: falta chave (ou a chave é curta demais), está desligado ou o ID da conta não foi informado.';
     if (st.cooldownSeconds > 0) {
       const last = st.targets.map((t) => t.lastError).find(Boolean);

@@ -35,7 +35,7 @@ const comPrazo = (promessa, ms) => new Promise((resolve) => {
 
 /** A fila de verdade das conversas privadas (sem provedor anônimo nem de retenção não confirmada), ou null (a linha das conversas sai). */
 async function filaDoGateway(env) {
-  try { const { getGateway } = await import('../../gateway/index.js'); return getGateway(env).resolve('auto', { sensitive: true }).map((t) => t.id); } catch { return null; }
+  try { const { getGateway } = await import('../../gateway/index.js'); return getGateway(env).resolve('auto', { sensitive: true, pago: true }).map((t) => t.id); } catch { return null; }
 }
 
 const processosDe = (env) => {

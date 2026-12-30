@@ -238,8 +238,10 @@ function activeBackendFor(ctx, backendName = null) {
  * UMA chamada ao backend ativo SEM histórico e SEM memória: a síntese da pesquisa do Core (core/ai/research.js) recebe só o prompt
  * (pergunta + evidência cercada como dado não confiável) e o `system`. `sensitive: true` = nunca provedor anônimo. Não conta no gráfico
  * de interações (quem conta é a resposta entregue do turno, como na síntese do bot). AI_PRIVATE_LOCAL_ONLY vale como no chat().
+ * `pago: true`: a chamada faz parte de um pedido de alguém (a pesquisa) e pode usar a chave paga do Gemini de reserva, como o chat(). O padrão é não:
+ * a iniciativa, os comentários soltos, as tarefas de fundo e o chat público da live nunca gastam dinheiro do dono.
  */
-export async function isolatedChat({ prompt, system = '', ctx = null, sensitive = false, deadlineAt = null, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = false, backendName = null } = {}) {
+export async function isolatedChat({ prompt, system = '', ctx = null, sensitive = false, deadlineAt = null, tokensPorProvedor = false, perfil = null, localPrivada = null, continuar = false, backendName = null, pago = false } = {}) {
   const backend = activeBackendFor(ctx, backendName);
   const started = Date.now();
   const local = await tentarRotaLocalPrivada({ backend, sensitive, ctx, localPrivada, persona: system || buildPersonaPrompt(ctx), memoryBlock: '', history: [], prompt, deadlineAt });
@@ -257,7 +259,7 @@ export async function isolatedChat({ prompt, system = '', ctx = null, sensitive 
   const meta = {};
   const text = await backend.chat({
     prompt, system: system || buildPersonaPrompt(ctx), history: [], ctx, memoryBlock: '',
-    sensitive: sensitive === true, isolated: true, ...(deadlineAt ? { deadlineAt } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === true ? { continuar: true } : {}), ...(backend.name === 'gateway' ? { meta } : {}),
+    sensitive: sensitive === true, isolated: true, ...(deadlineAt ? { deadlineAt } : {}), ...pedidoDeLimite(tokensPorProvedor), ...(continuar === true ? { continuar: true } : {}), ...(backend.name === 'gateway' ? { meta, pago: pago === true } : {}),
   });
   logger.info(`${montarLogBackend(backend.name, meta, Date.now() - started, '(sem histórico nem memória)')}${corteNoLog(meta)}${falhasNoLog(meta)}`);
   return text;
@@ -731,7 +733,7 @@ function registerGateway() {
   registerBackend({
     name: 'gateway',
     local: false,
-    async chat({ prompt, system, history, ctx, memoryBlock, sensitive, tokensPorProvedor, meta, deadlineAt, isolated, continuar = isolated !== true }) {
+    async chat({ prompt, system, history, ctx, memoryBlock, sensitive, tokensPorProvedor, meta, deadlineAt, isolated, continuar = isolated !== true, pago = isolated !== true }) {
       const { getGateway } = await import('../../gateway/index.js');
       // O cérebro (tokensPorProvedor, etapa 6): cada provedor recebe o limite DELE (a configuração do canal do Discord, com o ajuste do
       // painel; a capacidade; o teto global). O app (sem o pedido): o AI_MAX_TOKENS, cortado pela capacidade de cada provedor e pelo teto
@@ -748,7 +750,7 @@ function registerGateway() {
         model: process.env.AI_MODEL || 'auto',
         messages: mensagens,
         max_tokens: porProvedor ? tetoGlobal(process.env) : Math.min(aiMaxTokens(process.env), tetoGlobal(process.env)),
-      }, { sensitive: sensitive === true || ctx?.memoryScope === 'personal', maxTokensFor: porProvedor ? limitePorProvedor(process.env, { canal, minimo }) : limitePorProvedorNoApp(process.env), ...extra });
+      }, { sensitive: sensitive === true || ctx?.memoryScope === 'personal', maxTokensFor: porProvedor ? limitePorProvedor(process.env, { canal, minimo }) : limitePorProvedorNoApp(process.env), pago, ...extra });
       // Uma resposta grande (`minimo`) demora mais para ser escrita: sem isto, um provedor lento seria cortado aos 25 s e descansaria como se tivesse caído.
       const result = await pedir(messages, minimo === null ? {} : { attemptTimeoutMs: RESPOSTA_GRANDE_MS, ...(deadlineAt ? { deadlineMs: deadlineAt - Date.now() } : {}) });
       if (meta && typeof meta === 'object') {

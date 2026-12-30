@@ -1,9 +1,11 @@
 // AUTOCONHECIMENTO: ONDE cada IA entra nela, lido dos ajustes na hora da pergunta. Só nomes de provedor, modelo e voz: nunca chave, endereço nem IP.
 import { visionSettings } from '../../services/vision.js';
 import { MODELO_DA_TRANSCRICAO } from '../audio/transcreverAudio.js';
+import { chavesPagasDoGemini, estadoDaChavePaga } from '../../gateway/providers.js';
+import { criarGastoPago, emDolar } from '../../gateway/gastoPago.js';
 
 const ROTULOS = Object.freeze({
-  groq: 'Groq', gemini: 'Google Gemini', huggingface: 'Hugging Face', openrouter: 'OpenRouter', cloudflare: 'Cloudflare Workers AI', together: 'Together AI', nvidia: 'NVIDIA', pollinations: 'Pollinations',
+  groq: 'Groq', gemini: 'Google Gemini', 'gemini-pago': 'Google Gemini com a chave paga', huggingface: 'Hugging Face', openrouter: 'OpenRouter', cloudflare: 'Cloudflare Workers AI', together: 'Together AI', nvidia: 'NVIDIA', pollinations: 'Pollinations',
   omniroute: 'OmniRoute', freellmapi: 'FreeLLMAPI', local: 'um modelo local em casa', perfil: 'um perfil de IA',
 });
 const VOZES = Object.freeze({ omniroute: 'OmniRoute', azure: 'Azure (Microsoft)', edge: 'Edge (Microsoft)', sapi: 'a voz do Windows' });
@@ -30,7 +32,17 @@ function linhaDaVisao(env) {
   if (!v.enabled) return '- Ver imagem: desligado.';
   const ordem = [`Google Gemini (${nome(v.geminiModel)})`, `Groq (${nome(v.groqModel)})`];
   if (String(env?.YUI_VISION_FIRST ?? '').trim().toLowerCase() === 'groq') ordem.reverse();
-  return `- Ver imagem: primeiro ${ordem[0]}; de reserva, ${ordem[1]}.`;
+  return `- Ver imagem: primeiro ${ordem[0]}; de reserva, ${ordem[1]}${chavesPagasDoGemini(env).length ? ' e, por último, o Gemini com a chave paga' : ''}.`;
+}
+
+/** A chave paga do Gemini: se vale agora e quanto gastou no mês (a conta dela; o saldo de verdade só o Google sabe). */
+export function linhasDoGasto(env = process.env) {
+  const g = criarGastoPago({ env }).resumo();
+  const conta = `${emDolar(g.usd)} de um teto de ${emDolar(g.teto)}, em ${g.pedidos} pedido${g.pedidos === 1 ? '' : 's'} (${g.conversas} de conversa e ${g.imagens} de imagem)`;
+  const ligada = g.ilegivel ? 'ligada, mas parada: a conta do mês não pôde ser lida' : g.usd >= g.teto ? 'ligada, mas no teto: descansa até o mês virar' : 'ligada';
+  const estado = { ligada, desligada: 'desligada', 'sem-chave': 'ligada nas Configurações, mas sem chave cadastrada', 'provedor-desligado': 'com o provedor desligado em Provedores e chaves' }[estadoDaChavePaga(env)];
+  return [`- Chave paga do Gemini: ${estado}. Neste mês: ${conta}.`,
+    '- Essa conta é uma estimativa sua, pelos tokens das respostas. O saldo e os créditos de verdade ficam no AI Studio do Google, e você não os vê. As outras IAs que você usa são gratuitas e não entram nela.'];
 }
 
 /** A configuração da voz, por import() na hora: nenhum arquivo do TTS entra na subida da API. null = não deu para ler (a linha sai). */
@@ -60,6 +72,7 @@ export function linhasDasIas({ env = process.env, fila = null, tts = null, assun
     daConversa,
     linhaDaVisao(env),
     linhaDaVoz(env, tts),
+    chavesPagasDoGemini(env).length ? linhasDoGasto(env)[0] : '',
     `- Transcrever áudio: Groq (${MODELO_DA_TRANSCRICAO}) na DM e no app; na call, a Groq primeiro e outros de reserva.`,
     ['leitura', 'ativo'].includes(valor('YUI_WHATSAPP')) ? '- Resumo do WhatsApp: só a Groq, com retenção zero.' : '',
   ];

@@ -736,7 +736,7 @@ export function createChatBrain(deps = {}) {
       // etapa 9: o otimizador é uma chamada sensível por desenho (nunca provedor anônimo): com o perfil privado declarado, ela segue por ele
       const perfil = campoPerfil(escolherPerfil({ ponto: 'otimizador-busca', privada: true }));
       const call = typeof ai.isolatedChat === 'function'
-        ? ai.isolatedChat({ prompt: p, system, ctx: optimizerCtx, sensitive: true, tokensPorProvedor, ...perfil })
+        ? ai.isolatedChat({ prompt: p, system, ctx: optimizerCtx, sensitive: true, tokensPorProvedor, pago: true, ...perfil })
         : ai.chat({ prompt: p, system, history: [], ctx: optimizerCtx, memoryBlock: '', sensitive: true, tokensPorProvedor, ...perfil });
       return { text: String((await call) ?? '') };
     };

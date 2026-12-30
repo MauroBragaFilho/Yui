@@ -83,7 +83,9 @@ await test('a lista das chaves que valem na hora é fechada; privacidade de voz 
     'YUI_CELULAR_FERRAMENTAS', // lida a cada pedido do chat do celular (ferramentasNoCelular em desktop/rotas.js); conferida em tests/test-celular-ferramentas.js
     'TOMTOM_API_KEY', 'YUI_CELULAR_APPS', 'YUI_CELULAR_ROTAS_POR_HORA', // as duas chaves do celular são lidas a cada pedido (d.env em desktop/rotas.js e rotasPorHora)
     // letras num canal de servidor (12/12/2026): YUI_LETRAS_SERVIDOR é lida a cada pedido de letra pela porta do Discord (bot); conferida em tests/test-letras.js
-    'YUI_LETRAS_SERVIDOR'], ...IA,
+    'YUI_LETRAS_SERVIDOR',
+    // chave paga do Gemini (30/12/2026): YUI_GEMINI_PAGO refaz o roteador do Gateway (CHAVES_DO_GATEWAY) e é lida a cada imagem; o teto é lido a cada pedido; conferidas em tests/test-gemini-pago.js
+    'YUI_GEMINI_PAGO', 'YUI_GEMINI_PAGO_TETO'], ...IA,
     'YUI_AUTOMOD_MODO_PADRAO', 'YUI_AUTOMOD_PADRAO', 'YUI_CANAL_APELACOES', 'YUI_MUSICA_MANTER_CARTAO', 'YUI_SALVAR_HISTORICO', ...ETAPA2].sort());
   assert.ok(cfg.CATALOGO.filter((c) => c.chave.startsWith('YUI_VOZ_') && c.chave !== 'YUI_VOZ_REENTRAR' && c.chave !== 'YUI_VOZ_DSP').every((c) => c.reinicio));
   for (const chave of ['YUI_CONTEXT_TTL_HOURS', 'YUI_CONTEXT_MAX_CHARS', 'YUI_CONTEXT_MAX_TURNS']) assert.match(cfg.CATALOGO.find((c) => c.chave === chave).descricao, /apaga de vez/);
