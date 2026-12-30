@@ -51,7 +51,7 @@ export const MAX_TEXT_CHARS = 500;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_PCM_BYTES = 20 * 1024 * 1024;
 const FALLBACK_SAMPLE_RATE = 24000; // a taxa da saída do ffmpeg (MP3 -> PCM)
-const SILENT_PEAK = 66; // ~ -54 dBFS: abaixo disso o áudio é "nada" (o mesmo piso do audio.js)
+export const SILENT_PEAK = 66; // ~ -54 dBFS: abaixo disso o áudio é "nada" (o mesmo piso do audio.js)
 const CACHE_MAX_ENTRIES = 40;
 const CACHE_MAX_BYTES = 12 * 1024 * 1024;
 const CACHE_TTL_MS = 10 * 60_000;
@@ -164,7 +164,7 @@ export function detectAudioFormat(contentType, buf) {
 }
 
 /** O pico (|amostra|) de um PCM s16le. */
-function peakOf(pcm) {
+export function peakOf(pcm) {
   let peak = 0;
   for (let i = 0; i + 1 < pcm.length; i += 2) {
     const a = Math.abs(pcm.readInt16LE(i));
@@ -385,6 +385,8 @@ export function createOmnirouteProvider({ config = {}, env = process.env, logger
   return {
     name: 'omniroute',
     local: false,
+    /** A Leda do Gemini daqui e a do provedor "gemini" são a mesma voz: um continua a resposta do outro (engine.js). */
+    voz: gemini ? `gemini:${voice}` : undefined,
 
     /** A porta PRÓPRIA (lida pelo motor a cada seleção): ligado, sem estourar o teto e com o provedor "omniroute" da IA cadastrado. */
     gate: {

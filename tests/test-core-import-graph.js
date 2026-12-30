@@ -27,6 +27,7 @@ const PURE_EXCEPTIONS = {
   'src/handlers/chatIntents.js': 'memória por conversa, sem imports, usada pelo chat do app',
   'src/handlers/imageIntent.js': 'pedido de imagem por conversa, filtro de conteúdo e limite por hora, sem imports, usado pela imagem do chat do app (core/imagemDoApp.js)',
   'src/services/tts/providers/omniroute.js': 'a voz Leda pelo OmniRoute (só crypto, child_process do ffmpeg e os puros abaixo), usada pela fala do app (core/audio/falarTexto.js)',
+  'src/services/tts/providers/gemini.js': 'a mesma Leda direto no Google com a chave paga (fetch, os puros abaixo e o src/gateway), usada pela fala do app',
   'src/services/tts/audio.js': 'leitor e escritor de WAV com o corte do C2PA (só node:stream), usado pela fala do app',
   'src/services/tts/secretGuard.js': 'filtro de segredos da voz (só o policy.js e o mascarador do painel), usado pela fala do app',
   'src/services/tts/policy.js': 'política da voz (só fs e o config.js), puxada pelo secretGuard',
