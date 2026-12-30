@@ -82,6 +82,7 @@ await test('quem está desligado guarda o lugar para quando voltar', () => {
   assert.deepEqual(guardarAusentes(['c', 'a'], ['a', 'fora', 'c'], ['a', 'c']), ['c', 'a', 'fora'], 'logo depois de quem vinha antes dele');
   assert.deepEqual(guardarAusentes(['c', 'a'], ['fora', 'a', 'c'], ['a', 'c']), ['fora', 'c', 'a'], 'era o primeiro: continua primeiro');
   assert.deepEqual(guardarAusentes(['c', 'a'], ['a', 'c'], ['a', 'c']), ['c', 'a']);
+  assert.deepEqual(guardarAusentes(['q/1', 'p/novo1', 'p/novo2'], ['p/velho1', 'p/velho2', 'fora/1', 'q/1'], ['p/novo1', 'p/novo2', 'q/1']), ['q/1', 'p/novo1', 'p/novo2', 'fora/1'], 'quem vinha antes trocou de modelo: depois do provedor dele, nunca no topo');
   assert.deepEqual(guardarAusentes(['p/novo', 'q/1'], ['p/velho', 'q/1'], ['p/novo', 'q/1']), ['p/novo', 'q/1'], 'modelo trocado de um provedor que está no ar é esquecido');
 });
 await test('só fica guardado o que saiu do lugar normal', () => {

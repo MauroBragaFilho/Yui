@@ -40,7 +40,7 @@ export const LIMITES_PADRAO_CADEIA = Object.freeze({
  * fica com CAPACIDADE_DESCONHECIDA.
  */
 export const CAPACIDADE_PADRAO = Object.freeze({
-  groq: 8192, gemini: 8192, huggingface: 4096, openrouter: 4096, cloudflare: 2048, together: 4096, pollinations: 4096,
+  groq: 8192, gemini: 8192, 'gemini-pago': 8192, huggingface: 4096, openrouter: 4096, cloudflare: 2048, together: 4096, pollinations: 4096,
 });
 export const CAPACIDADE_DESCONHECIDA = 4096;
 
@@ -48,7 +48,7 @@ export const CAPACIDADE_DESCONHECIDA = 4096;
  * O provedor do gateway e o provedor equivalente da cadeia do bot (para o padrão e para o ajuste do painel). Os demais (OpenRouter, Together,
  * os próprios do YUI_GATEWAY_CUSTOM) usam o do "gateway" do bot. O "local" (LM Studio) não tem equivalente no Gateway.
  */
-export const EQUIVALENTE_NA_CADEIA = Object.freeze({ groq: 'groq', gemini: 'gemini', huggingface: 'hf', cloudflare: 'cloudflare', pollinations: 'pollinations' });
+export const EQUIVALENTE_NA_CADEIA = Object.freeze({ groq: 'groq', gemini: 'gemini', 'gemini-pago': 'gemini', huggingface: 'hf', cloudflare: 'cloudflare', pollinations: 'pollinations' });
 
 export const TETO_PADRAO = 4096;
 const TETO_MIN = 256;

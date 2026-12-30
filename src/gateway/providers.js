@@ -12,6 +12,7 @@
  *   YUI_GATEWAY_PRIORITY=groq,gemini              ordem de preferência (os demais seguem depois)
  *   YUI_GATEWAY_ORDEM=groq/openai/gpt-oss-120b,gemini  ordem por modelo (a do Yui Desktop entra aqui; vence a de cima)
  *   YUI_GATEWAY_CUSTOM=[{...}]                    provedores extras (veja loadCustomProviders)
+ *   YUI_GEMINI_PAGO=true + GEMINI_PAID_API_KEYS   a chave PAGA do Gemini, separada das gratuitas (reserva das conversas e das imagens, com teto: gastoPago.js)
  *   (NVIDIA: NVIDIA_API_KEY / NVIDIA_API_KEYS, NVIDIA_API_URL, NVIDIA_MODEL; nunca recebe conversa sensível)
  *   YUI_GATEWAY_COMBOS={"rapido":["groq/openai/gpt-oss-20b","gemini/gemini-2.5-flash-lite"]}
  */
@@ -30,6 +31,20 @@ export function splitKeys(...values) {
 }
 
 const model = (id, tier = 'smart') => ({ id, tier });
+
+/** O provedor da chave paga do Gemini. */
+export const GEMINI_PAGO = 'gemini-pago';
+const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+
+/** 'ligada' | 'desligada' (YUI_GEMINI_PAGO) | 'provedor-desligado' (em "Provedores e chaves") | 'sem-chave'. */
+export function estadoDaChavePaga(env = process.env) {
+  if (String(env?.YUI_GEMINI_PAGO ?? '').trim().toLowerCase() !== 'true') return 'desligada';
+  if (csv(env.YUI_GATEWAY_DISABLE).some((id) => id.toLowerCase() === GEMINI_PAGO)) return 'provedor-desligado';
+  return splitKeys(env.GEMINI_PAID_API_KEYS, env.GEMINI_PAID_API_KEY).length ? 'ligada' : 'sem-chave';
+}
+
+/** As chaves pagas do Gemini que valem agora ([] quando ela não está ligada). */
+export const chavesPagasDoGemini = (env = process.env) => (estadoDaChavePaga(env) === 'ligada' ? splitKeys(env.GEMINI_PAID_API_KEYS, env.GEMINI_PAID_API_KEY) : []);
 
 const csv = (value) => String(value ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -98,6 +113,7 @@ export function loadProviders(env = process.env) {
   const warnings = [];
   const list = [];
   const add = (p) => { if (p.noAuth || p.keys.length) list.push({ headers: {}, anonymous: false, ...p }); };
+  const modelosDoGemini = () => [model(currentGeminiModel(env.GEMINI_MODEL, GEMINI_FAST), 'fast'), model(currentGeminiModel(env.GEMINI_MODEL_FALLBACK, GEMINI_SMART), 'smart')];
 
   add({
     id: 'groq', label: 'Groq', priority: 10,
@@ -108,9 +124,18 @@ export function loadProviders(env = process.env) {
 
   add({
     id: 'gemini', label: 'Google Gemini', priority: 20,
-    endpoint: env.GEMINI_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    endpoint: env.GEMINI_URL || GEMINI_ENDPOINT,
     keys: splitKeys(env.GEMINI_API_KEYS, env.GEMINI_API_KEY),
-    models: [model(currentGeminiModel(env.GEMINI_MODEL, GEMINI_FAST), 'fast'), model(currentGeminiModel(env.GEMINI_MODEL_FALLBACK, GEMINI_SMART), 'smart')],
+    models: modelosDoGemini(),
+  });
+
+  // A chave paga nunca entra no rodízio das gratuitas: é um provedor à parte, depois de TODOS os outros (só a ordem escolhida pelo dono a adianta).
+  // `pago`: o roteador só a usa para quem pede (as conversas) ou quando o modelo é citado pelo nome, e enquanto couber no teto do mês.
+  add({
+    id: GEMINI_PAGO, label: 'Google Gemini (chave paga)', priority: 1000, pago: true,
+    endpoint: env.GEMINI_URL || GEMINI_ENDPOINT,
+    keys: chavesPagasDoGemini(env),
+    models: modelosDoGemini(),
   });
 
   add({

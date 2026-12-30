@@ -2,7 +2,7 @@
 // Só os trechos que a pergunta pede, com teto de tamanho: numa resposta comum ele nem existe.
 import { FUSO_PADRAO } from '../fuso.js';
 import { CAPACIDADES, AINDA_NAO, HISTORIA, COMPARACAO, falaNaCall } from './ficha.js';
-import { linhasDasIas, rotuloDoProvedor } from './ias.js';
+import { linhasDasIas, linhasDoGasto, rotuloDoProvedor } from './ias.js';
 import { normalizar } from './pedido.js';
 import { areasDoCodigo, mudancasPorDia, procurarNoCodigo } from './raiox.js';
 
@@ -88,6 +88,7 @@ function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto
   const naoTem = () => [`Você ainda NÃO consegue, nem desligado: ${AINDA_NAO.join('; ')}.`];
 
   if (tipo === 'ias') return ['Onde cada IA entra em você agora (lido dos seus ajustes):', ...linhasDasIas({ env, fila, tts, assunto, curto })];
+  if (tipo === 'gasto') return ['O gasto com IA paga (lido agora):', ...linhasDoGasto(env)];
   if (tipo === 'capaz' || tipo === 'funciona' || tipo === 'codigo') {
     const doAssunto = capacidadesDoAssunto(capacidades, assunto);
     const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 300, funcoes: 0 } : { max: tipo === 'capaz' ? 1 : detalhar ? 5 : 3, porArquivo: tipo === 'codigo' || detalhar ? 620 : 480, funcoes: detalhar ? 6 : 4 }) : [];

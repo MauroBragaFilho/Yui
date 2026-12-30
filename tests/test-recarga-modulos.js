@@ -425,7 +425,7 @@ await test('os modelos e as chaves do config são lidos na hora; o Gateway de IA
   assert.ok(nomes(recarga.avisarMudancas(['GROQ_MODEL'], { env })).includes('gateway-ia'));
   assert.ok(temModelo('groq/modelo-b') && !temModelo('groq/modelo-a'), 'refeito com o modelo novo');
   resetGateway();
-  assert.deepEqual([...CHAVES_DO_GATEWAY].sort(), ['GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'NVIDIA_API_KEY']);
+  assert.deepEqual([...CHAVES_DO_GATEWAY].sort(), ['GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'NVIDIA_API_KEY', 'YUI_GEMINI_PAGO']);
 });
 
 console.log('Twitch (src/handlers/twitchApiHandler.js)');
@@ -492,7 +492,7 @@ await test('a fala do app refaz o provedor quando a voz muda no painel, com o me
 });
 
 console.log('O catálogo diz a verdade');
-// As 58 chaves que deixaram de pedir reinício (12/12/2026; eram 59 com a do AI Horde de texto, aposentado). A: já eram lidas a cada uso. B: religadas por uma parte registrada ou lidas a cada uso (conferido acima).
+// As 58 chaves que deixaram de pedir reinício (12/12/2026; eram 59 com a do AI Horde de texto, aposentado) e a da chave paga do Gemini (30/12/2026). A: já eram lidas a cada uso. B: religadas por uma parte registrada ou lidas a cada uso (conferido acima).
 const GRUPO_A = ['BRAVE_API_KEY', 'TAVILY_API_KEY', 'YUI_FACHADA', 'YUI_APRENDIZADO', 'YUI_LACO_DM'];
 const LIDAS_A_CADA_USO = ['YTDLP_UPDATE_HOUR', 'YUI_ALERTS_COOLDOWN_MINUTES', 'YUI_ALERTA_DISCO_GB', 'YUI_ALERTA_RAM_MB', 'YUI_ALERTA_RAM_MIN', 'YUI_ALERTA_INTERNET_ALVO',
   'LOCAL_LLM_MODEL', 'YOUTUBE_API_KEY', 'TWITCH_CLIENT_SECRET', 'REQUIRE_TOS'];
@@ -508,7 +508,7 @@ await test('toda chave religada por uma parte vale sem reiniciar no catálogo, e
     assert.equal(item(k).reinicio, false, `${k}: vale sem reiniciar`);
     assert.ok(!/depois de reiniciar/i.test(`${item(k).descricao} ${item(k).detalhe ?? ''}`), `${k}: a descrição não pode mandar reiniciar`);
   }
-  assert.equal(new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS]).size, 58);
+  assert.equal(new Set([...GRUPO_A, ...LIDAS_A_CADA_USO, ...RELIGADAS]).size, 59);
   assert.deepEqual(cfg.CATALOGO.filter((c) => c.reinicio).map((c) => c.chave).sort(), [...PEDEM_REINICIO].sort());
   for (const k of tts.CHAVES_DA_VOZ) assert.match(`${item(k).descricao} ${item(k).detalhe ?? ''}`, /fala em curso terminar/, `${k}: diz que a troca espera a fala`);
 });

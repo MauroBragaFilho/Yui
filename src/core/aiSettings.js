@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { MIN_KEY_LENGTH, loadCombos, loadProviders } from '../gateway/providers.js';
+import { GEMINI_PAGO, MIN_KEY_LENGTH, loadCombos, loadProviders } from '../gateway/providers.js';
+import { criarGastoPago, emDolar } from '../gateway/gastoPago.js';
 import { MAX_TENTATIVAS } from '../gateway/router.js';
 import { MAX_ITENS_DA_ORDEM, enxugarOrdem, guardarAusentes, lerOrdem, ordenarIds } from '../gateway/ordem.js';
 
@@ -33,6 +34,8 @@ export class AiSettingsError extends Error {
 export const CATALOG = [
   { id: 'groq', label: 'Groq', target: 'GROQ_API_KEY', envKeys: ['GROQ_API_KEY', 'GROQ_API_KEYS'], url: 'https://console.groq.com/keys', gateway: true },
   { id: 'gemini', label: 'Google Gemini', target: 'GEMINI_API_KEYS', envKeys: ['GEMINI_API_KEYS', 'GEMINI_API_KEY'], url: 'https://aistudio.google.com/app/apikey', gateway: true },
+  // a chave de um projeto com cobrança: separada das gratuitas para nunca entrar no rodízio delas (só vale com YUI_GEMINI_PAGO ligada)
+  { id: GEMINI_PAGO, label: 'Google Gemini (chave paga)', target: 'GEMINI_PAID_API_KEYS', envKeys: ['GEMINI_PAID_API_KEYS', 'GEMINI_PAID_API_KEY'], url: 'https://aistudio.google.com/app/apikey', gateway: true },
   { id: 'huggingface', label: 'Hugging Face', target: 'HF_TOKEN', envKeys: ['HF_TOKEN'], url: 'https://huggingface.co/settings/tokens', gateway: true },
   { id: 'openrouter', label: 'OpenRouter', target: 'OPENROUTER_API_KEY', envKeys: ['OPENROUTER_API_KEY'], url: 'https://openrouter.ai/keys', gateway: true },
   { id: 'cloudflare', label: 'Cloudflare Workers AI', target: 'CLOUDFLARE_API_TOKEN', envKeys: ['CLOUDFLARE_API_TOKEN'], url: 'https://dash.cloudflare.com/profile/api-tokens', gateway: true, needsAccount: true },
@@ -242,6 +245,12 @@ export function addKey(providerId, key) {
   const list = s.keys[c.id] || [];
   const inEnv = c.envKeys.flatMap((n) => csv(baseEnv()[n]));
   if (list.includes(k) || inEnv.includes(k)) throw new AiSettingsError(409, 'Essa chave já está cadastrada.');
+  // a mesma chave do Gemini nos dois lugares seria gasta no rodízio das gratuitas
+  const par = c.id === GEMINI_PAGO ? 'gemini' : c.id === 'gemini' ? GEMINI_PAGO : null;
+  if (par) {
+    const outro = provider(par);
+    if ([...(s.keys[par] || []), ...outro.envKeys.flatMap((n) => csv(baseEnv()[n]))].includes(k)) throw new AiSettingsError(409, `Essa chave já está em "${outro.label}". Remova de lá antes: a paga e as gratuitas não podem se misturar.`);
+  }
   if (list.length >= 10) throw new AiSettingsError(400, 'Limite de 10 chaves por provedor.');
   s.keys[c.id] = [...list, k];
   commit(s);
@@ -434,13 +443,22 @@ function descreverOrdem(s) {
   }));
 }
 
+/** O nome da chave paga na tela já diz se ela vale e quanto gastou no mês (o app mostra o rótulo que vem daqui). */
+function rotuloDaChavePaga(c, temChave, env) {
+  if (!temChave) return c.label;
+  if (String(env.YUI_GEMINI_PAGO ?? '').trim().toLowerCase() !== 'true') return `${c.label}: desligada nas Configurações`;
+  const g = criarGastoPago({ env }).resumo();
+  if (g.ilegivel) return `${c.label}: parada, a conta do mês não pôde ser lida`;
+  return `${c.label}: ${emDolar(g.usd)} de ${emDolar(g.teto)} no mês`;
+}
+
 export function describeAi({ gateway = null, env = process.env } = {}) {
   const s = loadSettings();
   const b = baseEnv();
   const activeIds = new Set((gateway?.providers || []).map((p) => p.id));
   const providers = CATALOG.map((c) => ({
     id: c.id,
-    label: c.label,
+    label: c.id === GEMINI_PAGO ? rotuloDaChavePaga(c, (s.keys[c.id] || []).length > 0 || c.envKeys.some((n) => csv(b[n]).length > 0), env) : c.label,
     url: c.url,
     needsAccount: Boolean(c.needsAccount),
     accountConfigured: c.needsAccount ? Boolean(b.CLOUDFLARE_ACCOUNT_ID || s.cloudflareAccountId) : null,

@@ -17,6 +17,8 @@ import { ordenarIds } from './ordem.js';
  *  - Modelos virtuais: `auto`, `smart`, `fast`, combos seus e `provedor/modelo`.
  *  - Ordem escolhida pelo dono (`ordem`, ou `reordenar` com o roteador no ar): só muda a sequência das tentativas, por modelo.
  *  - Conversas sensíveis (contexto pessoal) NUNCA vão a provedores anônimos.
+ *  - Provedor `pago` (a chave paga do Gemini): fora de `auto`, `smart` e `fast` para quem não pede (`opts.pago`), nunca em fluxo (sem a conta dos tokens) e só
+ *    enquanto o `gasto` do mês couber no teto. É a última reserva: ganha UMA tentativa além do máximo quando as gratuitas gastaram todas.
  *  - Nada de prompt ou chave em log/erro: mensagens passam por `scrub`.
  *  - Checagem rápida de vida (só provedor com `checagemRapida: true`: os próprios fora desta máquina): um GET curto antes de tentar; sem
  *    resposta, o provedor inteiro é pulado em vez de segurar o pedido até o prazo da tentativa.
@@ -104,6 +106,7 @@ export function createRouter({
   maxAttempts = MAX_TENTATIVAS,
   maxTokensCap = 8192,
   ordem = [],
+  gasto = null,
 } = {}) {
   const scrub = makeScrubber(providers.flatMap((p) => p.keys || []));
 
@@ -145,6 +148,7 @@ export function createRouter({
     const t0 = now();
     if (h(t.id).cooldownUntil > t0) return false;
     if ((providerCooldown.get(t.provider.id) || 0) > t0) return false;
+    if (t.provider.pago && gasto && !gasto.pode()) return false;
     return keysAvailable(t.provider).length > 0;
   }
 
@@ -153,6 +157,7 @@ export function createRouter({
     const t0 = now();
     let best = Infinity;
     for (const t of candidates) {
+      if (t.provider.pago && gasto && !gasto.pode()) continue; // no teto: só volta com o mês
       const keys = t.provider.noAuth ? [0] : t.provider.keys.map((_, i) => keyUntil(t.provider, i));
       const keyWait = t.provider.noAuth ? 0 : Math.min(...keys) - t0;
       const wait = Math.max(h(t.id).cooldownUntil - t0, (providerCooldown.get(t.provider.id) || 0) - t0, keyWait, 0);
@@ -187,14 +192,15 @@ export function createRouter({
     return [];
   }
 
-  function resolve(name, { sensitive = false, liberarSemPrivado = null } = {}) {
+  function resolve(name, { sensitive = false, liberarSemPrivado = null, pago = false } = {}) {
     const requested = String(name ?? '').trim() || 'auto';
     const lower = requested.toLowerCase();
+    const daFila = pago === true ? targets : targets.filter((t) => !t.provider.pago);
     let list;
-    if (lower === 'auto') list = targets.slice();
+    if (lower === 'auto') list = daFila.slice();
     else if (lower === 'smart' || lower === 'fast') {
-      const tier = targets.filter((t) => t.model.tier === lower);
-      list = tier.length ? tier : targets.slice();
+      const tier = daFila.filter((t) => t.model.tier === lower);
+      list = tier.length ? tier : daFila.slice();
     } else if (combos[lower]) {
       list = combos[lower].flatMap(resolveOne);
     } else {
@@ -203,6 +209,8 @@ export function createRouter({
     // sem repetição, preservando a ordem
     const seen = new Set();
     list = list.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+    // só há a chave paga, e quem pediu não a usa: falta provedor, não é um nome errado
+    if (!list.length && targets.length && !daFila.length && ['auto', 'smart', 'fast'].includes(lower)) throw new GatewayError(503, 'Nenhum provedor disponível para este pedido.', { retryAfter: 60 });
     if (!list.length) throw new GatewayError(404, `Modelo "${requested}" desconhecido. Use auto, smart, fast, um combo ou provedor/modelo.`);
     if (sensitive) {
       // anônimo (Pollinations...) nunca recebe conversa sensível. `semPrivado` (NVIDIA: retenção não confirmável) também não, SALVO quando quem chama libera
@@ -332,12 +340,16 @@ export function createRouter({
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const headers = { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json', ...(t.provider.headers || {}) };
     if (keyIdx !== null) headers.Authorization = `Bearer ${t.provider.keys[keyIdx]}`;
+    // a conta da chave paga. Cortado pelo prazo, o Google pode ter cobrado sem nos dizer quanto: conta como uma resposta cheia (3 caracteres por token)
+    const cobrar = (uso, saida) => { if (t.provider.pago) gasto?.registrar({ modelo: t.model.id, uso, caracteres: { entrada: JSON.stringify(payload.messages).length, saida } }); };
+    const cortado = () => { cobrar(null, payload.max_tokens * 3); return new UpstreamError(undefined, 'tempo esgotado', { prazoEsgotado: true }); };
     try {
       let res;
       try {
         res = await fetchImpl(t.provider.endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal });
       } catch (e) {
-        throw new UpstreamError(undefined, controller.signal.aborted ? 'tempo esgotado' : `falha de rede: ${e.message}`, { prazoEsgotado: controller.signal.aborted });
+        if (controller.signal.aborted) throw cortado();
+        throw new UpstreamError(undefined, `falha de rede: ${e.message}`, { prazoEsgotado: false });
       }
       if (!res.ok) {
         let detail = '';
@@ -366,10 +378,12 @@ export function createRouter({
         json = JSON.parse(await res.text());
       } catch {
         // o corpo que ainda chegava foi cortado pelo nosso relógio: é prazo esgotado, não resposta inválida
-        if (controller.signal.aborted) throw new UpstreamError(undefined, 'tempo esgotado', { prazoEsgotado: true });
+        if (controller.signal.aborted) throw cortado();
         throw new UpstreamError(502, 'resposta inválida (não é JSON)');
       }
       const msg = json?.choices?.[0]?.message;
+      // antes de conferir o texto: resposta vazia (o modelo só pensou) também é cobrada
+      cobrar(json?.usage, String(msg?.content ?? '').length);
       const hasText = typeof msg?.content === 'string' && msg.content.trim().length > 0;
       const hasTools = Array.isArray(msg?.tool_calls) && msg.tool_calls.length > 0;
       if (!hasText && !hasTools) {
@@ -387,7 +401,7 @@ export function createRouter({
     if (!Array.isArray(request?.messages) || !request.messages.length) throw new GatewayError(400, 'O campo "messages" é obrigatório.');
     totals.requests += 1;
     const started = now();
-    const candidates = resolve(request.model, opts);
+    const candidates = resolve(request.model, opts).filter((t) => !(stream && t.provider.pago));
     const available = candidates.filter(targetAvailable);
     if (!available.length) {
       totals.failed += 1;
@@ -402,6 +416,8 @@ export function createRouter({
     const log = [];
     const skipProviders = new Set(); // provedor que falhou como um todo: não tenta outros modelos dele nesta requisição
     let tried = 0;
+    let pagoTentado = false;
+    const semVaga = (t) => tried >= maxAttempts + (t.provider.pago && !pagoTentado ? 1 : 0);
     // A checagem não conta como tentativa. Os alvos pulados por ela vão para o FIM da fila: se nenhum outro responder, são tentados assim mesmo
     // (um falso "fora", por exemplo um servidor lento para acordar, nunca deixa o pedido sem resposta só por causa da checagem).
     const fila = [...available];
@@ -415,7 +431,8 @@ export function createRouter({
     };
     for (let i = 0; i < fila.length; i += 1) {
       const target = fila[i];
-      if (tried >= maxAttempts || now() - started >= deadlineMs) break;
+      if (now() - started >= deadlineMs) break;
+      if (semVaga(target)) continue; // ainda pode haver a reserva paga mais adiante
       if (skipProviders.has(target.provider.id)) { juntarPulados(i); continue; }
       if (target.provider.checagemRapida && !ultimoRecurso && !(await estaVivo(target.provider))) {
         pulados.push(target);
@@ -424,8 +441,10 @@ export function createRouter({
       }
       let lastKind = null;
       for (const keyIdx of keyOrder(target.provider)) {
-        if (tried >= maxAttempts || now() - started >= deadlineMs) break;
+        if (semVaga(target) || now() - started >= deadlineMs) break;
+        if (target.provider.pago && gasto && !gasto.pode()) break; // a tentativa anterior pode ter alcançado o teto
         tried += 1;
+        if (target.provider.pago) pagoTentado = true;
         const t0 = now();
         const timeout = Math.max(1000, Math.min(attemptTimeoutMs, deadlineMs - (t0 - started)));
         try {
@@ -499,6 +518,7 @@ export function createRouter({
         label: p.label,
         anonymous: Boolean(p.anonymous),
         semPrivado: Boolean(p.semPrivado),
+        ...(p.pago ? { pago: true, noTeto: Boolean(gasto && !gasto.pode()) } : {}),
         priority: p.priority,
         keys: p.noAuth ? 0 : p.keys.length,
         keysCoolingDown: p.noAuth ? 0 : p.keys.filter((_, i) => keyUntil(p, i) > t0).length,

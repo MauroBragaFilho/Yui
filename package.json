@@ -226,6 +226,7 @@
     "test:fase2": "node tests/test-fase2.js",
     "test:gatewaychecagem": "node tests/test-gateway-checagem.js",
     "test:ordemias": "node tests/test-ordem-das-ias.js",
+    "test:geminipago": "node tests/test-gemini-pago.js",
     "test:hybrid": "node tests/test-hybrid-tools.js",
     "panel:password": "node scripts/panel-password.mjs",
     "tts:testar": "node scripts/tts-testar.mjs",

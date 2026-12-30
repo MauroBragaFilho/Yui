@@ -6,6 +6,7 @@
 //   quem      "quem é você?", "me fala sobre você", "você tem consciência?"
 //   origem    "quem te criou?", "onde você roda?", "que modelo você usa?"
 //   ias       "em qual parte entra o gemini em você?", "quais IAs você usa?"    (com a IA citada)
+//   gasto     "quanto já gastei do gemini este mês?", "a chave paga está ligada?"
 //   faz       "o que você sabe fazer?", "quais são as suas funções?"
 //   capaz     "você consegue ver imagens?"                      (com o assunto)
 //   funciona  "como funciona a sua memória?", "como você ouve na call?" (com o assunto)
@@ -123,6 +124,20 @@ const IAS = [
   re(`^(?:quais|que)(?: sao)?(?: as| os)? (?:ias|modelos|provedores|inteligencias artificiais)(?: de (?:ia|linguagem))?(?: que)? ${VOCE} (?:${USA}|tem)${FIM}`),
   re(`^quais (?:sao )?(?:as |os )?${SEU} (?:ias|modelos|provedores)(?: de ia)?${FIM}`),
 ];
+// o gasto com a chave paga do Gemini. Só com o Gemini ou a chave paga citados: "quanto gastei no mercado?" é da vida dele
+const SO_A_PAGA = '(?:(?:o |a )?(?:seu |sua |minha |meu )?(?:gemini pago|(?:chave|api|ia) paga(?: do (?:gemini|google))?))';
+const A_PAGA = `(?:${SO_A_PAGA}|(?:o |a |os )?(?:seu |sua |seus |minha |meu |meus )?(?:gemini|(?:chave|api|creditos?|saldo|teto) (?:do|da|de) (?:gemini|google|chave paga|api do gemini)))`;
+const NO_MES = '(?: (?:ja|no mes|do mes|esse mes|este mes|nesse mes|neste mes|ate agora|por mes))*';
+const GASTO = [
+  re(`^quanto (?:e que )?(?:(?:${VOCE}|eu|a gente|nos|ja) )*(?:gast(?:ou|ei|amos|a|o)|(?:esta|ta|estou|to|estamos|tamos|vem) (?:gastando|consumindo)|us(?:ou|ei|amos)|consumi(?:u|mos)?|custou)${NO_MES} (?:do |da |de |com |no |na |dos )?${A_PAGA}${NO_MES}${FIM}`),
+  re(`^quanto (?:(?:ja|ainda) )*(?:sobrou|sobra|resta|falta|tem|custou|foi)${NO_MES} (?:gasto )?(?:pro |para o |de |do |da |dos |no |na )?${A_PAGA}${NO_MES}${FIM}`),
+  re(`^(?:(?:qual|quais|como|quanto) (?:(?:e|foi|sao|esta|ta|estao|tao|anda) )?)?(?:(?:o|os|meu|meus|seu|seus) )?(?:gastos?|consumo|custos?|uso|teto|saldo)${NO_MES} (?:do |da |de |com |com o |com a |no |na )${A_PAGA}${NO_MES}${FIM}`),
+  re(`^(?:(?:${VOCE}|a gente|eu|ja) )*(?:bat(?:eu|emos|i)|cheg(?:ou|amos|uei)|estour(?:ou|amos|ei)|pass(?:ou|amos|ei)|ating(?:iu|imos|i)) (?:o |no |ao |do )?teto (?:do |da |no |na |com o |com a )${A_PAGA}${NO_MES}${FIM}`),
+  re(`^${A_PAGA} (?:ja )?(?:(?:esta|ta) no|(?:chegou|bateu) (?:o|no|ao)|passou do|estourou o) teto${NO_MES}${FIM}`),
+  // ligada ou não: só com "paga" dito. "o gemini está funcionando?" é sobre o gratuito
+  re(`^${SO_A_PAGA} (?:ja )?(?:esta|ta|foi) (?:ligada|ligado|ativa|ativo|funcionando|valendo|desligada|desligado|sendo usad[ao]|em uso)${FIM}`),
+  re(`^(?:${VOCE} )?(?:ja )?(?:${USA}|ligou) ${SO_A_PAGA}${FIM}`),
+];
 // "você ainda pede código?" e "sua voz está ligada?": capacidades perguntadas sem o "como funciona"
 const APROVACAO = '(?:aprovacao|confirmacao|permissao|codigo)';
 const PRA_TUDO = '(?: (?:pra tudo|para tudo|pra agir|pra fazer as coisas))?';
@@ -196,6 +211,7 @@ export function detectarPerguntaSobreEla(texto) {
   if (um(MUDOU)) return de('mudou');
   if (um(LIGADO)) return de('ligado');
   for (const r of IAS) { const m = r.exec(t); if (m) return { tipo: 'ias', assunto: m[1] ?? '' }; }
+  if (um(GASTO)) return { tipo: 'gasto', assunto: '' };
   if (um(CONFIRMACAO)) return { tipo: 'funciona', assunto: 'aprovacao confirmacao' };
   if (um(VOZ)) return { tipo: 'funciona', assunto: 'voz' };
   if (um(ORIGEM)) return de('origem');

@@ -6,6 +6,7 @@
  * aceitar imagem.
  *
  * Ordem: Gemini (GEMINI_VISION_MODEL) e depois Groq (GROQ_VISION_MODEL, padrão Qwen 3.8); YUI_VISION_FIRST=groq inverte. Cada um roda com todas as chaves configuradas.
+ * Por último, a chave paga do Gemini (YUI_GEMINI_PAGO), se ela couber no teto do mês.
  * Nunca lança: devolve { ok:false, reason } e quem chama segue sem a imagem.
  *
  * Ajustes no .env: YUI_VISION=false desliga; GROQ_VISION_MODEL; GEMINI_VISION_MODEL; YUI_VISION_MAX_MB (padrão 4, máx. 15);
@@ -15,6 +16,8 @@
 import config from '../config.js';
 import { logger } from '../utils/logger.js';
 import { currentGeminiModel, GEMINI_FAST } from '../utils/geminiModels.js';
+import { chavesPagasDoGemini, GEMINI_PAGO } from '../gateway/providers.js';
+import { criarGastoPago } from '../gateway/gastoPago.js';
 
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
 const IMAGE_EXTS = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
@@ -98,7 +101,7 @@ function userContent(question, dataUrls) {
   ];
 }
 
-async function callOpenAiStyle({ endpoint, key, model, question, dataUrls, timeoutMs = 45_000 }) {
+async function callOpenAiStyle({ endpoint, key, model, question, dataUrls, timeoutMs = 45_000, aoGastar = null }) {
   const res = await visionDeps.fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
@@ -118,6 +121,7 @@ async function callOpenAiStyle({ endpoint, key, model, question, dataUrls, timeo
   }
   const data = await res.json();
   const text = String(data?.choices?.[0]?.message?.content ?? '').trim();
+  aoGastar?.({ modelo: model, uso: data?.usage, caracteres: { entrada: 6000 * dataUrls.length, saida: text.length }, origem: 'imagem' });
   if (!text) throw new Error('resposta vazia');
   return text;
 }
@@ -128,14 +132,19 @@ async function runProviders(dataUrls, question, s, env) {
   const groq = config.groqApiKeys.map((key) => ({ provider: 'groq', endpoint: config.groqApiUrl, key, model: s.groqModel }));
   const gemini = config.geminiApiKeys.map((key) => ({ provider: 'gemini', endpoint: config.geminiUrl, key, model: s.geminiModel }));
   attempts.push(...(String(env?.YUI_VISION_FIRST ?? '').trim().toLowerCase() === 'groq' ? [...groq, ...gemini] : [...gemini, ...groq]));
+  const gasto = criarGastoPago({ env });
+  attempts.push(...chavesPagasDoGemini(env).map((key) => ({ provider: GEMINI_PAGO, endpoint: config.geminiUrl, key, model: s.geminiModel, aoGastar: gasto.registrar })));
   if (attempts.length === 0) return { ok: false, reason: 'no-provider' };
 
   for (const a of attempts) {
+    if (a.aoGastar && !gasto.pode()) continue;
     try {
       const text = await callOpenAiStyle({ ...a, question, dataUrls });
       logger.info(`[Visão] ${dataUrls.length} imagem(ns) analisada(s) via ${a.provider} (${a.model}).`);
       return { ok: true, text, provider: a.provider, model: a.model, count: dataUrls.length };
     } catch (err) {
+      // cortada pelo prazo, pode ter sido cobrada: conta como uma resposta cheia
+      if (err?.name === 'TimeoutError') a.aoGastar?.({ modelo: a.model, caracteres: { entrada: 6000 * dataUrls.length, saida: 2100 }, origem: 'imagem' });
       logger.warn(`[Visão] ${a.provider} falhou (${String(err?.status ?? err?.message ?? err).slice(0, 60)}).`);
     }
   }

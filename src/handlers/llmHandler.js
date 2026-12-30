@@ -1411,6 +1411,7 @@ async function generateViaGateway(prompt, channelId = null, options = {}) {
                 // O texto do bot nunca oferece ferramentas: um JSON de ferramenta vindo do modelo local privado não vale como resposta;
                 // com memória no prompt, o modelo local pequeno recebe a versão SEM a memória quando ela não cabe.
                 localPrivada: { ferramentas: false, ...(options.memoryBlock ? { sistemaLeve: withoutMemory } : {}) },
+                ...(options.chatter === true || options.isInternalComment === true ? { pago: false } : {}), // ninguém a chamou: não gasta a chave paga
                 ...(researchDeadline !== null ? { deadlineAt: researchDeadline } : {}), backendName: 'gateway',
             });
         }

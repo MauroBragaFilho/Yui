@@ -1,6 +1,7 @@
 import { logger } from '../utils/logger.js';
 import { loadProviders, loadCombos } from './providers.js';
 import { createRouter } from './router.js';
+import { criarGastoPago } from './gastoPago.js';
 import { lerOrdem } from './ordem.js';
 import { createGatewayServer, parseGatewayKeys } from './server.js';
 import { registrarRecarga } from '../core/recargaAoVivo.js';
@@ -23,7 +24,7 @@ function build() {
   const { combos, errors } = loadCombos(singletonEnv);
   for (const w of [...warnings, ...errors]) logger.warn(`[Gateway] ${w}`);
   const ordem = lerOrdem(singletonEnv.YUI_GATEWAY_ORDEM);
-  const router = createRouter({ providers, combos, ordem });
+  const router = createRouter({ providers, combos, ordem, gasto: criarGastoPago({ env: singletonEnv }) });
   logger.info(`[Gateway] ${providers.length} provedor(es) ativo(s): ${providers.map((p) => p.id).join(', ') || 'nenhum'}`);
   if (ordem.length) logger.info(`[Gateway] Ordem escolhida pelo dono: ${router.status().fila.join(', ') || 'nenhum'}`);
   return router;
@@ -58,7 +59,7 @@ export function reordenarGateway(env = process.env) {
 }
 
 /** As chaves do painel que mudam os provedores do Gateway. Ao mudar (recarga sem reinício), o roteador é refeito no próximo uso com o valor novo. */
-export const CHAVES_DO_GATEWAY = Object.freeze(['GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'NVIDIA_API_KEY']);
+export const CHAVES_DO_GATEWAY = Object.freeze(['GEMINI_MODEL', 'GEMINI_MODEL_FALLBACK', 'GROQ_MODEL', 'HF_MODEL', 'NVIDIA_API_KEY', 'YUI_GEMINI_PAGO']);
 registrarRecarga('gateway-ia', CHAVES_DO_GATEWAY, () => { resetGateway(); });
 
 /** O gateway tem ao menos um provedor com chave? (os alertas de provedor parado e o painel usam). */
