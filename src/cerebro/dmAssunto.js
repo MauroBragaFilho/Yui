@@ -12,6 +12,9 @@
 //  - com YUI_DM_ASSUNTO_PESSOAL=ativo, os AVISOS PESSOAIS do dono (avisosPessoais.js): compromissos que se cruzam, tarefa de hoje ainda aberta, lembrete adiado várias vezes. Passam na
 //    frente das notícias, com a frase montada por código: nunca vão à IA. Dividem o teto do dia, o intervalo, o silêncio e o sossego. Até as 18h uma das mensagens do dia fica guardada
 //    para eles. Notícia sem resposta não segura um aviso pessoal, e aviso pessoal sem resposta não conta como "sem resposta" (ele se lê e pronto).
+//  - com YUI_GOOGLE_SEMANA_SOZINHA=ativo, A SEMANA SEM ELE PEDIR (../integrations/google/semanaSozinha.js): uma vez por semana, a proposta do "organiza minha semana". Também sem IA.
+//    Passa na frente de tudo e não espera o teto do dia, mas respeita o intervalo, o silêncio e o sossego. É a única daqui que espera um "sim": o estado guarda a proposta aberta
+//    (datas e assinaturas, nunca um título), e ela se fecha na primeira fala dele na DM que não for a resposta, numa notícia nova ou no fim da segunda-feira.
 //
 // A MENSAGEM: uma chamada à IA pelo caminho do cérebro (persona única da Yui), até 280 caracteres. O CÓDIGO valida (tamanho, sem @, sem link nem convite escrito
 // pela IA) e é ele quem acrescenta o endereço do próprio acontecimento no fim. IA falhou ou frase inválida = não manda nada (sem modelo fixo).
@@ -34,6 +37,8 @@ import { ROLES } from '../core/permissions.js';
 import { dirigidaAYui } from './monitores/rota.js';
 import { sugestaoEsperando } from './sugestaoDeLembranca.js';
 import { avisosPessoaisLigados } from './avisosPessoais.js';
+import { semanaSozinhaLigada } from '../integrations/google/config.js';
+import { definirGuardaDaSemana } from '../integrations/google/semanaSozinha.js';
 
 export const MENSAGEM_MAX = 280;
 export const POR_DIA_PADRAO = 2;
@@ -57,6 +62,10 @@ export const TEXTO_VOLTEI = 'Beleza, volto a puxar assunto de vez em quando.';
 export const TEXTO_PESSOAL_DESLIGADO = 'Os avisos sobre a sua agenda, tarefas e lembretes estão desligados (YUI_DM_ASSUNTO_PESSOAL).';
 export const TEXTO_PESSOAL_PAUSEI = 'Combinado, paro de avisar sobre a sua agenda, tarefas e lembretes adiados. O relatório da manhã e os lembretes continuam como estão. Para voltar, diga “pode avisar da minha agenda de novo”.';
 export const TEXTO_PESSOAL_VOLTEI = 'Beleza, volto a avisar quando algo na sua agenda, nas tarefas ou nos lembretes pedir atenção.';
+
+export const TEXTO_SEMANA_DESLIGADA = 'Montar a sua semana sem você pedir depende do assunto na DM, que está desligado (YUI_DM_ASSUNTO). Quando quiser, é só dizer “organiza minha semana”.';
+export const TEXTO_SEMANA_PAUSEI = 'Combinado, não monto mais a sua semana sem você pedir. Quando quiser, diga “organiza minha semana”. Para voltar ao automático: “pode organizar minha semana sozinha”.';
+export const TEXTO_SEMANA_VOLTEI = 'Combinado: todo domingo, no fim da tarde, eu monto a sua semana e te mando aqui. Só marco na agenda depois do seu “sim”.';
 
 // ───────────────────────────── chaves (lidas a cada uso) ─────────────────────────────
 export const dmAssuntoLigado = (env = process.env) => String(env?.YUI_DM_ASSUNTO ?? 'off').trim().toLowerCase() === 'ativo';
@@ -172,7 +181,15 @@ export function semanalParaAssunto(linha) {
 
 // ───────────────────────────── o serviço ─────────────────────────────
 // gtaBase: a primeira semana do GTA vista já foi marcada? (se a semana não era conhecida na linha de base, a primeira que aparecer só é marcada, nunca enviada)
-const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0, pessoalPausado: false, pessoalHoje: 0 });
+const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0, pessoalPausado: false, pessoalHoje: 0, semanaModo: '', semana: null });
+
+/** A proposta da semana aberta, conferida: só datas e assinaturas. */
+function semanaGuardada(s) {
+  const data = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
+  if (!s || typeof s.id !== 'string' || !data(s.de) || !data(s.ate) || !Number.isFinite(s.valeAte) || !Number.isFinite(s.em)) return null;
+  if (!Array.isArray(s.itens) || !s.itens.length || s.itens.length > 20 || !s.itens.every((x) => typeof x === 'string' && /^[0-9a-f]{20}$/.test(x))) return null;
+  return { id: s.id.slice(0, 40), em: s.em, de: s.de, ate: s.ate, valeAte: s.valeAte, itens: [...s.itens] };
+}
 
 function reidratar(b) {
   const e = estadoVazio();
@@ -184,21 +201,22 @@ function reidratar(b) {
     aguardando: b.aguardando && Number.isFinite(b.aguardando.em) ? { em: b.aguardando.em, dia: String(b.aguardando.dia ?? '') } : null,
     usados: Array.isArray(b.usados) ? b.usados.map(String).slice(-USADOS_MAX) : [],
     envio: b.envio && typeof b.envio.chave === 'string' ? { chave: b.envio.chave.slice(0, 120), desde: String(b.envio.desde ?? ''), ...(b.envio.pessoal === true ? { pessoal: true } : {}) } : null,
-    pessoalPausado: b.pessoalPausado === true, pessoalHoje: n(b.pessoalHoje),
+    pessoalPausado: b.pessoalPausado === true, pessoalHoje: n(b.pessoalHoje), semanaModo: ['pausada', 'ligada'].includes(b.semanaModo) ? b.semanaModo : '', semana: semanaGuardada(b.semana),
   };
 }
 
 /**
  * @param {object} o  tudo injetável para teste (sem rede): env, agora, ownerId, enviar(texto, {chave, reconciliar, desde}), ia(prompt), lerSemanal(), registrarNoHistorico(texto),
- *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa?), pessoal (criarAvisosPessoais), arquivo, arquivoPresenca, audit, logger
+ *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa?), pessoal (criarAvisosPessoais), semana (criarFonteDaSemana), arquivo, arquivoPresenca, audit, logger
  */
 export function criarDmAssunto({
   env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, ia = null, lerSemanal = null, registrarNoHistorico = () => false,
-  atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, pessoal = null, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
+  atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, pessoal = null, semana = null, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
 } = {}) {
   let estado = (() => { try { return reidratar(JSON.parse(fs.readFileSync(arquivo, 'utf8'))); } catch { return estadoVazio(); } })();
   let emCurso = null;
   let pendente = null; // { texto, chave, historico } só em RAM: o texto nunca vai a disco
+  let textoDaSemana = null; // { id, texto } da proposta aberta, também só em RAM
   const falhasDaIa = new Map();
   const falhasDaEntrega = new Map();
   let ultimoSalvoDaAtividade = 0;
@@ -206,7 +224,10 @@ export function criarDmAssunto({
   const hoje = () => { try { return chaveDoDia(agora(), fusoDoDono(env)); } catch { return new Date(agora()).toISOString().slice(0, 10); } };
 
   /** Os campos dos avisos pessoais só vão para o arquivo quando dizem algo: sem eles em uso, o estado fica como sempre foi. */
-  const paraODisco = () => { const { pessoalPausado, pessoalHoje, ...resto } = estado; return { ...resto, ...(pessoalPausado ? { pessoalPausado } : {}), ...(pessoalHoje ? { pessoalHoje } : {}) }; };
+  const paraODisco = () => {
+    const { pessoalPausado, pessoalHoje, semanaModo, semana: aberta, ...resto } = estado;
+    return { ...resto, ...(pessoalPausado ? { pessoalPausado } : {}), ...(pessoalHoje ? { pessoalHoje } : {}), ...(semanaModo ? { semanaModo } : {}), ...(aberta ? { semana: aberta } : {}) };
+  };
   function salvar() {
     try { gravarJsonSeguro(arquivo, paraODisco()); return true; } catch (err) {
       logger?.warn?.(`[DmAssunto] não consegui gravar o estado (${String(err?.code ?? err?.message ?? 'erro').slice(0, 60)}).`);
@@ -224,6 +245,19 @@ export function criarDmAssunto({
       if (a - ultimoSalvoDaAtividade >= 60_000) { ultimoSalvoDaAtividade = a; salvar(); }
     }
     return Math.max(a, estado.atividadeEm);
+  }
+
+  /** A semana sozinha segue as pausas gerais, a não ser que ele tenha falado dela: 'pausada' (só ela parou) ou 'ligada' (ele pediu de volta: vale mesmo com o resto pausado). */
+  const podeMontarSemana = () => estado.semanaModo === 'ligada' || (estado.semanaModo !== 'pausada' && !estado.pausado && !estado.pessoalPausado);
+  /** Uma pausa geral depois do pedido também para a semana. */
+  const pausaGeral = () => { if (estado.semanaModo === 'ligada') estado.semanaModo = ''; };
+
+  const esquecerSemana = () => { estado.semana = null; textoDaSemana = null; };
+  /** A proposta da semana deixa de esperar o "sim". Só grava se havia uma. */
+  function fecharSemana() {
+    const havia = Boolean(estado.semana);
+    esquecerSemana();
+    if (havia) salvar();
   }
 
   async function semanal() {
@@ -251,6 +285,7 @@ export function criarDmAssunto({
     if (!pendente || velho) {
       // sem o texto (reinício): o texto nunca foi a disco, então não há como reenviar; conta como entregue (nunca em dobro) e segue
       estado.envio = null;
+      if (!e.pessoal || e.chave === `assunto:${estado.semana?.id}`) esquecerSemana(); // sem saber se a proposta chegou, um "sim" não pode valer para ela; e uma notícia que talvez tenha chegado fica com o "sim"
       salvar();
       registrar('dm_assunto.envio_sem_texto', {});
       return { resultado: 'envio-descartado' };
@@ -284,11 +319,12 @@ export function criarDmAssunto({
     falhasDaEntrega.set(id, n);
     estado.hoje = Math.max(0, estado.hoje - 1);
     estado.ultimoEm = estado.anteriorEm ?? 0;
+    if (estado.semana?.id === id) esquecerSemana(); // a proposta não chegou a sair
     if (estado.envio?.pessoal) estado.pessoalHoje = Math.max(0, estado.pessoalHoje - 1); // o aviso pessoal não mexe na espera da última notícia
     else estado.aguardando = null;
     estado.envio = null;
     if (conversando) estado.atividadeEm = Math.max(estado.atividadeEm, agora());
-    if (n < TENTATIVAS_DA_ENTREGA) estado.usados = estado.usados.filter((u) => u !== id);
+    if (n < TENTATIVAS_DA_ENTREGA || id.startsWith('semana:')) estado.usados = estado.usados.filter((u) => u !== id);
     delete estado.anteriorEm;
     pendente = null;
     salvar();
@@ -298,7 +334,7 @@ export function criarDmAssunto({
   }
 
   /** Conta, grava e pede a DM. O estado é gravado ANTES do pedido: um reinício no meio sabe que precisa reconciliar. */
-  async function entregar({ id, texto, historico = null, pessoal: doDono = false, t }) {
+  async function entregar({ id, texto, historico = null, pessoal: doDono = false, guardar = null, t }) {
     const chave = `assunto:${id}`;
     estado.anteriorEm = estado.ultimoEm;
     marcarUsado(id);
@@ -306,14 +342,17 @@ export function criarDmAssunto({
     estado.ultimoEm = t;
     if (doDono) estado.pessoalHoje += 1;
     else estado.aguardando = { em: t, dia: estado.dia };
+    if (guardar) { estado.semana = guardar; textoDaSemana = { id, texto }; }
     estado.envio = { chave, desde: new Date(t).toISOString(), ...(doDono ? { pessoal: true } : {}) };
-    if (!salvar()) return { resultado: 'adiado' };
+    if (!salvar()) return guardar ? reverter(chave, { code: 'ESTADO' }) : { resultado: 'adiado' };
     pendente = { texto, chave, historico };
     let resposta = null;
     try { resposta = await enviar(texto, { chave, reconciliar: false, desde: estado.envio.desde, quietoMs: quietoNoBotMs(env) }); } catch (err) {
       if (NADA_SAIU.has(err?.code)) return reverter(chave, err);
+      if (!doDono) fecharSemana();
       return { resultado: 'a-confirmar' };
     }
+    if (!doDono) fecharSemana(); // a notícia termina com uma pergunta: o "sim" passa a ser dela
     if (resposta?.sent === true || resposta?.repetido === true) { delete estado.anteriorEm; return concluir(historico ?? texto); }
     return { resultado: resposta?.incerto ? 'incerto' : 'a-confirmar' };
   }
@@ -326,10 +365,19 @@ export function criarDmAssunto({
       virouODia();
       if (!estado.base) return linhaDeBase();
       if (estado.envio) { const r = await resolverEnvioPendente(); if (r) return r; }
-      if (estado.pausado) return { resultado: 'pausado' };
+      const montaSemana = Boolean(semana) && semanaSozinhaLigada(env) && podeMontarSemana();
+      if (estado.pausado && !montaSemana) return { resultado: 'pausado' };
       if (!ownerId || !enviar || !ia) return { resultado: 'sem-destino' };
       if (emSilencio(t, lerSilencio(env.YUI_SILENCIO), fusoDoDono(env))) return { resultado: 'silencio' };
       if (outraPergunta()) return { resultado: 'outra-pergunta' }; // um assunto no meio faria o "sim" dele valer para a coisa errada
+      // a semana do dono, montada sem ele pedir: uma vez por semana, com a frase pronta do código
+      if (montaSemana && !(estado.ultimoEm && t - estado.ultimoEm < intervaloMs(env))) {
+        const falou = atividadeDoDono();
+        const s = falou && t - falou < sossegoMs(env) ? null
+          : await semana.proxima({ agora: t, usado: (id) => estado.usados.includes(id), primeira: !estado.usados.some((id) => id.startsWith('semana:')) });
+        if (s) return entregar({ ...s, pessoal: true, t });
+      }
+      if (estado.pausado) return { resultado: 'pausado' };
       if (estado.hoje >= porDia(env)) return { resultado: 'teto' };
       if (estado.ultimoEm && t - estado.ultimoEm < intervaloMs(env)) return { resultado: 'intervalo' };
       const fala = atividadeDoDono();
@@ -384,11 +432,17 @@ export function criarDmAssunto({
   return {
     passada,
     /** Pausa pelo chat (do dono): gravada no estado e sobrevive a reinício. */
-    pausar() { const ja = estado.pausado; estado.pausado = true; salvar(); return { ja }; },
+    pausar() { const ja = estado.pausado; estado.pausado = true; pausaGeral(); salvar(); return { ja }; },
     retomar() { const ja = !estado.pausado; estado.pausado = false; salvar(); return { ja }; },
     /** Só os avisos pessoais (agenda, tarefas, lembretes adiados): as notícias seguem. */
-    pausarPessoal() { estado.pessoalPausado = true; salvar(); },
+    pausarPessoal() { estado.pessoalPausado = true; pausaGeral(); salvar(); },
     retomarPessoal() { estado.pessoalPausado = false; salvar(); },
+    /** Só a semana montada sem ele pedir. */
+    pausarSemana() { estado.semanaModo = 'pausada'; esquecerSemana(); salvar(); },
+    retomarSemana() { estado.semanaModo = 'ligada'; salvar(); },
+    /** A proposta da semana que ainda espera a resposta dele, com o texto se ele ainda está em RAM; senão null. */
+    semanaAberta() { const s = estado.semana; return s && agora() < s.valeAte ? { ...s, texto: textoDaSemana?.id === s.id ? textoDaSemana.texto : null } : null; },
+    fecharSemana,
     /** Quantos assuntos hoje (para "quantos assuntos você puxou hoje?"). */
     hojeContagem() { virouODia(); return estado.hoje; },
     status: () => ({ ligado: dmAssuntoLigado(env), base: estado.base, pausado: estado.pausado, hoje: estado.hoje, total: estado.total, usados: estado.usados.length, aguardando: Boolean(estado.aguardando), envio: Boolean(estado.envio), pessoal: Boolean(pessoal) && avisosPessoaisLigados(env) && !estado.pessoalPausado, pessoalHoje: estado.pessoalHoje }),
@@ -402,7 +456,12 @@ const SOBRE = '(?:da|das|sobre a|sobre as|sobre os|dos) (?:minha |minhas |meus )
 const RE_PESSOAL_PARA = new RegExp(`^(?:para de|pare de|chega de|nao precisa|nao precisa mais|nao quero que voce) (?:me )?(?:avisar|avise|aviso|avisos) (?:mais )?${SOBRE}(?: mais)?$`);
 const RE_PESSOAL_VOLTA = new RegExp(`^(?:pode|volta a|volte a|pode voltar a) (?:me )?avisar ${SOBRE}(?: de novo| outra vez| novamente)?$`);
 
-/** Reconhece a frase: 'pausar' | 'retomar' | 'quantos' | 'pausar-pessoal' | 'retomar-pessoal' | null. Só frase curta e inteira. */
+const MONTAR = '(?:organizar|organize|organiza|montar|monte|monta|planejar|planeje|planeja)';
+const SEM_PEDIR = '(?: (?:sozinh[ao]|sem eu pedir|automaticamente|(?:todo|no|aos|todos os) domingos?|toda semana))';
+const RE_SEMANA_PARA = new RegExp(`^(?:(?:pode |podia )?(?:para|pare|parar) de|chega de|nao|nao precisa(?: mais)?(?: de)?|nao quero(?: mais)?(?: que (?:voce|vc))?) (?:mais )?${MONTAR} (?:mais )?(?:minha|a|a minha) semana(?: mais)?${SEM_PEDIR}*(?: mais)?$`);
+const RE_SEMANA_VOLTA = new RegExp(`^(?:(?:volta a|volte a|pode voltar a) ${MONTAR} (?:a )?minha semana${SEM_PEDIR}*|(?:(?:pode|quero que voce) )?${MONTAR} (?:a )?minha semana${SEM_PEDIR}+)(?: de novo| outra vez| novamente)?$`);
+
+/** Reconhece a frase: 'pausar' | 'retomar' | 'quantos' | 'pausar-pessoal' | 'retomar-pessoal' | 'pausar-semana' | 'retomar-semana' | null. Só frase curta e inteira. */
 export function reconhecerFrase(texto) {
   const t = semAcento(texto).replace(/^(yui |alice )/, '').replace(/ (por favor|pf|ta|ok)$/, '');
   if (!t || t.length > 70) return null;
@@ -412,12 +471,19 @@ export function reconhecerFrase(texto) {
   if (/^quantos assuntos (voce )?(ja )?puxou( hoje)?$/.test(t)) return 'quantos';
   if (RE_PESSOAL_PARA.test(t)) return 'pausar-pessoal';
   if (RE_PESSOAL_VOLTA.test(t)) return 'retomar-pessoal';
+  // "não, organiza minha semana" é uma correção, não um pedido para parar: o "não" antes da vírgula fica de fora
+  const s = t.replace(/^por favor /, ''); const semNao = /^(?:[^a-z0-9]*(?:yui|alice))?[^a-z0-9]*nao\s*[,.;:!?]/.test(String(texto ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()) ? s.replace(/^nao /, '') : s;
+  if (RE_SEMANA_PARA.test(semNao)) return 'pausar-semana';
+  if (RE_SEMANA_VOLTA.test(semNao)) return 'retomar-semana';
   return null;
 }
 
 /** O serviço do processo (o cérebro instala; a conversa usa). */
 let servicoDoProcesso = null;
-export const definirServicoDoAssunto = (s) => { servicoDoProcesso = s ?? null; };
+export const definirServicoDoAssunto = (s) => {
+  servicoDoProcesso = s ?? null;
+  definirGuardaDaSemana(s ? { aberta: () => s.semanaAberta(), fechar: () => s.fecharSemana() } : null); // o assistente do Google pergunta aqui se o "sim" é para ela
+};
 
 /**
  * A pré-rota do chat. Só o dono, só mensagem dirigida à Yui. Chave desligada: a frase diz que está desligada (sem criar nada). Devolve { handled, text } ou { handled: false }.
@@ -427,8 +493,18 @@ export function rotearDmAssunto({ ctx, call, texto } = {}, { env = process.env, 
   const NAO = { handled: false };
   try {
     if (!ctx || ctx.role !== ROLES.OWNER || !dirigidaAYui(call, ctx)) return NAO;
+    if (!ctx.guildId) servico?.fecharSemana?.(); // chegou até aqui na DM: não era a resposta à proposta da semana
     const acao = reconhecerFrase(texto);
     if (!acao) return NAO;
+    if (acao.endsWith('-semana')) {
+      if (!semanaSozinhaLigada(env)) return NAO;
+      if (!dmAssuntoLigado(env)) return { handled: true, text: TEXTO_SEMANA_DESLIGADA };
+      if (!servico) return NAO;
+      const parar = acao === 'pausar-semana';
+      if (parar) servico.pausarSemana(); else servico.retomarSemana();
+      registrarAuditoria(parar ? 'dm_assunto.semana_pausada' : 'dm_assunto.semana_retomada');
+      return { handled: true, text: parar ? TEXTO_SEMANA_PAUSEI : TEXTO_SEMANA_VOLTEI };
+    }
     const doPessoal = acao.endsWith('-pessoal');
     if (doPessoal && !(dmAssuntoLigado(env) && avisosPessoaisLigados(env))) return { handled: true, text: TEXTO_PESSOAL_DESLIGADO };
     if (!dmAssuntoLigado(env)) return { handled: true, text: TEXTO_DESLIGADO };
@@ -463,6 +539,6 @@ export function iniciarDmAssunto({ channel, logger = null, ownerId = null, env =
   primeira.unref?.();
   const timer = setInterval(() => { rodar('agenda'); }, tick);
   timer.unref?.();
-  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal). Avisos pessoais ${avisosPessoaisLigados(env) ? 'ligados' : 'desligados'}.`);
+  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal). Avisos pessoais ${avisosPessoaisLigados(env) ? 'ligados' : 'desligados'}; a semana sem pedir ${semanaSozinhaLigada(env) ? 'ligada' : 'desligada'}.`);
   return { ...servico, parar() { clearTimeout(primeira); clearInterval(timer); } };
 }

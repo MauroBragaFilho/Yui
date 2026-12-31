@@ -1,7 +1,7 @@
 // AUTOCONHECIMENTO, parte 4: o RETRATO, o texto que entra no bloco pessoal da resposta. Puro: recebe a pergunta reconhecida, o ambiente, a leitura do código (ou null) e a versão.
 // Só os trechos que a pergunta pede, com teto de tamanho: numa resposta comum ele nem existe.
 import { FUSO_PADRAO } from '../fuso.js';
-import { CAPACIDADES, AINDA_NAO, HISTORIA, COMPARACAO, falaNaCall } from './ficha.js';
+import { CAPACIDADES, AINDA_NAO, HISTORIA, comparacaoAgora, falaNaCall } from './ficha.js';
 import { linhasDasIas, linhasDoGasto, rotuloDoProvedor } from './ias.js';
 import { normalizar } from './pedido.js';
 import { areasDoCodigo, mudancasPorDia, procurarNoCodigo } from './raiox.js';
@@ -122,7 +122,7 @@ function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto
   }
   if (tipo === 'comparar') {
     return ['Notas de 0 a 5 (estimativa, não medição), na ordem: você / Jarvis dos filmes do Homem de Ferro / Cortana dos jogos Halo / Cortana da Microsoft (o app dela no Windows acabou em 2023):',
-      ...COMPARACAO.slice(0, curto ? 7 : 99).map(([area, ...r]) => `- ${area}: ${r.slice(0, 4).join(' / ')}. Falta a você: ${r[4]}.`),
+      ...comparacaoAgora(env).slice(0, curto ? 7 : 99).map(([area, ...r]) => `- ${area}: ${r.slice(0, 4).join(' / ')}. Falta a você: ${r[4]}.`),
       'Jarvis e a Cortana do Halo são ficção; você existe e funciona todo dia. Seu primeiro nome de pacote, em 15/04/2026, foi "jarvisgpt".'];
   }
   if (tipo === 'faz' && curto) return [`Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`, ...(desligadas.length ? [`Pronto, mas desligado: ${desligadas.map((c) => c.nome).join(', ')}.`] : []), ...ligadas.slice(0, 3).map((c) => linhaDaCapacidade(c, { falta: false }))];

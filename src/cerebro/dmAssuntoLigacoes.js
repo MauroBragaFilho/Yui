@@ -10,10 +10,11 @@ import { MARCADOR_NO_HISTORICO } from './dmAssunto.js';
 import { criarAvisosPessoais } from './avisosPessoais.js';
 import { dadosParaAvisosPessoais } from '../integrations/google/index.js';
 import { getReminderStore } from '../reminders/assistant.js';
+import { criarFonteDaSemana } from '../integrations/google/semanaSozinha.js';
 
 /**
  * @param {{ ownerId: string, env?: object, ai?: object, agora?: () => number }} o
- * @returns {{ ia: (prompt: string) => Promise<string>, registrarNoHistorico: (texto: string) => boolean, pessoal: object }}
+ * @returns {{ ia: (prompt: string) => Promise<string>, registrarNoHistorico: (texto: string) => boolean, pessoal: object, semana: object }}
  * (O semanal do GTA NÃO vem daqui: o banco gta-semanal é do bot e o cérebro não o abre; o assunto lê a semana do estado da presença viva, que o bot grava.)
  */
 export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, agora = () => Date.now() }) {
@@ -45,5 +46,11 @@ export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, 
     lerLembretes: () => getReminderStore().list(),
   });
 
-  return { ia, registrarNoHistorico, pessoal };
+  /** A semana sem ele pedir (YUI_GOOGLE_SEMANA_SOZINHA): também só é consultada com a chave ligada. Quem lê o Google é o assistente que depois recebe o "sim". */
+  const semana = criarFonteDaSemana({
+    env,
+    montar: async (o) => (await (await import('../integrations/google/assistenteEscrita.js')).assistenteDoProcesso(env)).montarSemanaSozinha(o),
+  });
+
+  return { ia, registrarNoHistorico, pessoal, semana };
 }

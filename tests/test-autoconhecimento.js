@@ -333,7 +333,7 @@ await test('o que ela diz que faz também depende das chaves: a parte desligada 
     const g = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: a, YUI_GOOGLE_ALTERAR: b };
     assert.equal(/cancelo/.test(faz('google', g)), alterarLigado(g), JSON.stringify(g)); assert.equal(/crio/.test(faz('google', g)), a === 'ativo');
     const s = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: a, YUI_GOOGLE_SEMANA: b };
-    assert.equal(/organiza minha semana/.test(faz('google', s)), semanaLigada(s), JSON.stringify(s)); assert.equal(/pronto, mas desligado/.test(falta('google', s)), !semanaLigada(s), JSON.stringify(s));
+    assert.equal(/organiza minha semana/.test(faz('google', s)), semanaLigada(s), JSON.stringify(s)); assert.equal(/organizar a semana, que está pronto, mas desligado/.test(falta('google', s)), !semanaLigada(s), JSON.stringify(s));
     const c = { YUI_CELULAR_FERRAMENTAS: a, YUI_CELULAR_APPS: b };
     assert.equal(/lembrete/.test(faz('celular', c)), ferramentasDoCelularLigadas(c)); assert.equal(/rota/.test(faz('celular', c)), celularLigado(c));
     const t = { YUI_TAREFAS: a, YUI_TAREFAS_ENTREGA: b };
@@ -350,6 +350,13 @@ await test('os marcos estão em ordem e o texto não tem travessão nem nome de 
   for (const d of dias) assert.match(d, /^2026-\d\d-\d\d$/);
   assert.ok(!/\u2014|\d+\.\d+\.\d+\.\d+|@|https?:/.test(JSON.stringify([Ficha.CAPACIDADES, Ficha.AINDA_NAO, Ficha.HISTORIA, Ficha.COMPARACAO])));
   for (const [area, ...r] of Ficha.COMPARACAO) { assert.equal(r.length, 5, area); for (const n of r.slice(0, 4)) assert.ok(Number.isInteger(n) && n >= 0 && n <= 5, area); }
+  assert.deepEqual(Ficha.comparacaoAgora({}), [...Ficha.COMPARACAO]);
+});
+await test('a semana sem ele pedir só é contada com todas as chaves dela ligadas', () => {
+  const todas = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_SEMANA: 'ativo', YUI_GOOGLE_SEMANA_SOZINHA: 'ativo', YUI_DM_ASSUNTO: 'ativo' };
+  const google = (env) => { const c = Ficha.CAPACIDADES.find((x) => x.id === 'google'); return `${c.faz(env)} | ${c.falta(env)} | ${Ficha.comparacaoAgora(env).find(([a]) => /^agenda/.test(a))[5]}`; };
+  assert.match(google(todas), /monto a semana sem ele pedir[^|]*\| remarcar sozinha[^|]*\| remarcar sozinha/);
+  for (const k of Object.keys(todas)) assert.match(google({ ...todas, [k]: '' }), /^(?!.*monto a semana sem ele pedir).*\| organizar a semana sem ele pedir$/, k);
 });
 
 console.log('D. O retrato');
