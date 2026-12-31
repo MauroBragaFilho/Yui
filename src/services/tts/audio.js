@@ -313,6 +313,95 @@ export function toDiscordPcm({ pcm, sampleRate, channels } = {}) {
   return int16ToBuffer(out);
 }
 
+/**
+ * O toDiscordPcm de um áudio que ainda está chegando (só PCM s16le 24 kHz mono, a voz com a chave paga): mesmas bordas, mesma cauda, mesmo quadro fechado.
+ *
+ * O que só se sabe no fim fica retido: o silêncio depois da última amostra com voz e os 70 ms que podem virar a descida final. O volume NÃO é normalizado (o
+ * pico da frase só existe no fim). Não faz falta: o Gemini já chega a no máximo ~1 dB do alvo (medido em 30/12/2026, com e sem o acabamento).
+ *
+ * @returns {{ juntar: (pcm: Buffer) => Buffer, fechar: () => Buffer }}  o que já pode tocar; `fechar` devolve o resto (vazio se nunca houve som)
+ */
+export function criarConversorAosPoucos() {
+  const amostras = (ms) => Math.round((ms / 1000) * DISCORD_SAMPLE_RATE);
+  let solto = Buffer.alloc(0); // um byte sem par, no corte entre dois pedaços
+  let ultima = null; // espera a próxima para o ponto do meio entre as duas (24 -> 48 kHz)
+  let preso = new Float32Array(0); // já em 48 kHz, ainda não entregue
+  let comVoz = -1; // em `preso`, a última amostra que é som
+  let pico = 0;
+  let comecou = false;
+  let entregues = 0;
+
+  const entrar = (novas) => {
+    const antes = preso.length;
+    const junto = new Float32Array(antes + novas.length);
+    junto.set(preso);
+    junto.set(novas, antes);
+    preso = junto;
+    for (let i = antes; i < preso.length; i++) {
+      const a = Math.abs(preso[i]);
+      if (a > pico) pico = a;
+      if (a >= SILENCE_CEIL) {
+        if (!comecou) {
+          comecou = true;
+          const corte = Math.max(0, i - amostras(LEAD_KEEP_MS));
+          preso = preso.slice(corte);
+          i -= corte;
+        }
+        comVoz = i;
+      }
+    }
+  };
+
+  /** Entrega as `n` primeiras presas, com as descidas nas pontas, e `quadros` ao todo (o que passar de `n` é silêncio). */
+  const sair = (n, { subida = amostras(FADE_MS), descida = 0, quadros = n } = {}) => {
+    const out = new Int16Array(quadros * DISCORD_CHANNELS);
+    for (let i = 0; i < n; i++) {
+      let v = preso[i];
+      if (entregues + i < subida) v *= (entregues + i) / subida;
+      if (n - 1 - i < descida) v *= (n - 1 - i) / descida;
+      out[i * 2] = out[i * 2 + 1] = Math.max(-32768, Math.min(32767, Math.round(v * 32768)));
+    }
+    preso = preso.slice(n);
+    comVoz -= n;
+    entregues += quadros;
+    return int16ToBuffer(out);
+  };
+
+  return {
+    juntar(pcm) {
+      const buf = solto.length ? Buffer.concat([solto, pcm]) : pcm;
+      const n = buf.length >> 1;
+      solto = buf.subarray(n * 2);
+      if (!n) return Buffer.alloc(0);
+      const novas = new Float32Array(n * 2 - (ultima === null ? 1 : 0));
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const v = buf.readInt16LE(i * 2) / 32768;
+        if (ultima !== null) novas[k++] = (ultima + v) / 2;
+        novas[k++] = v;
+        ultima = v;
+      }
+      entrar(novas);
+      const pode = comVoz + 1 - amostras(ABRUPT_FADE_MS);
+      if (pode > 0) return sair(pode);
+      if (!comecou) preso = preso.slice(-amostras(LEAD_KEEP_MS)); // silêncio do começo: só interessa a ponta
+      return Buffer.alloc(0);
+    },
+    fechar() {
+      if (ultima !== null) entrar(Float32Array.of(ultima)); // a última amostra vale por duas
+      if (!comecou) return Buffer.alloc(0);
+      const n = Math.min(preso.length, comVoz + 1 + amostras(TRAIL_KEEP_MS));
+      const metade = (entregues + n) >> 1;
+      let soma = 0;
+      const janela = Math.min(n, amostras(10));
+      for (let i = n - janela; i < n; i++) soma += preso[i] * preso[i];
+      const cortado = Math.sqrt(soma / janela) > pico * ABRUPT_END_RATIO; // terminou com a voz ainda alta (ver toDiscordPcm)
+      const quadros = Math.ceil((entregues + n + amostras(TAIL_MS)) / FRAME_SAMPLES) * FRAME_SAMPLES - entregues;
+      return sair(n, { subida: Math.min(amostras(FADE_MS), metade), descida: Math.min(amostras(cortado ? ABRUPT_FADE_MS : FADE_MS), metade), quadros });
+    },
+  };
+}
+
 // ── Entrega ao codificador ────────────────────────────────────────────
 
 /**

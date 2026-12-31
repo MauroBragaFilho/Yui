@@ -423,11 +423,12 @@ export function createEngine({ providers = [], config, logger, now, timers, env 
   /**
    * Sintetiza UMA frase. Nunca lança: devolve null se nada pôde falar.
    * @param {string} text
-   * @param {{ sensitive?: boolean, signal?: AbortSignal, sticky?: object }} [opts]
+   * @param {{ sensitive?: boolean, signal?: AbortSignal, sticky?: object, aoChegar?: (pcm: Buffer, provider: string) => void }} [opts]
    *        `sensitive` ausente conta como SENSÍVEL (padrão fechado): só quem afirma `false` pode usar a nuvem.
+   *        `aoChegar` recebe os pedaços do provedor que sabe entregá-los (`aosPoucos`), antes de o resultado sair. Se ele falhar no meio, o resultado vem de OUTRO.
    * @returns {Promise<{ pcm: Buffer, sampleRate: number, channels: number, provider: string } | null>}
    */
-  async function synthesize(text, { sensitive = true, signal, sticky } = {}) {
+  async function synthesize(text, { sensitive = true, signal, sticky, aoChegar = null } = {}) {
     try {
       if (disposed || signal?.aborted) return null;
       const clean = sanitizeForSynthesis(text);
@@ -482,7 +483,10 @@ export function createEngine({ providers = [], config, logger, now, timers, env 
           if (!breakerAllow(p)) continue;
           if (halfOpen) trialOwner = p;
 
-          const r = await runBounded((sig) => p.synth(clean, { signal: sig, sensitive: sensitive !== false, timeoutMs: ms }), ms, signal, audioProblem);
+          let valendo = true; // pedaço que chega depois do prazo ou do cancelamento não vai mais a lugar nenhum
+          const pedacos = aoChegar && p.aosPoucos === true ? { aoChegar: (pcm) => { if (valendo) aoChegar(pcm, p.name); } } : {};
+          const r = await runBounded((sig) => p.synth(clean, { signal: sig, sensitive: sensitive !== false, timeoutMs: ms, ...pedacos }), ms, signal, audioProblem);
+          valendo = false;
           if (r.ok) {
             trialOwner = null;
             recordSuccess(p);

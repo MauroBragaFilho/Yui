@@ -148,6 +148,7 @@
     "test:pilotoapp": "node tests/test-piloto-app.js",
     "test:reinicioprocessos": "node tests/test-reinicio-processos.js",
     "test:ttsgemini": "node tests/test-tts-gemini.js",
+    "test:ttsaospoucos": "node tests/test-tts-aos-poucos.js",
     "test:ttsomniroute": "node tests/test-tts-omniroute.js",
     "test:ttsomnirouteint": "node tests/test-tts-omniroute-integracao.js",
     "test:tts429": "node tests/test-tts-espera-429.js",

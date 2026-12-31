@@ -53,6 +53,11 @@ export function valorInvalidoDsp(env) {
   return v.slice(0, 20).replace(/[^a-z0-9_-]/g, '_');
 }
 
+const argumentosDoDsp = (filtro, sampleRate, channels) => ['-hide_banner', '-nostdin', '-loglevel', 'error',
+  '-f', 's16le', '-ar', String(sampleRate), '-ac', String(channels), '-i', 'pipe:0',
+  '-af', filtro,
+  '-f', 's16le', '-ar', String(sampleRate), '-ac', String(channels), 'pipe:1'];
+
 /** O vocabulário fixo dos motivos de fallback. */
 const MOTIVOS = Object.freeze(['entrada', 'sem-ffmpeg', 'falhou', 'tempo', 'saida']);
 
@@ -85,10 +90,7 @@ export async function aplicarDsp(audio, { perfil, ffmpegPath, spawn = spawnPadra
   if (typeof ffmpegPath !== 'string' || !ffmpegPath) return falha('sem-ffmpeg');
 
   const { pcm, sampleRate, channels } = audio;
-  const args = ['-hide_banner', '-nostdin', '-loglevel', 'error',
-    '-f', 's16le', '-ar', String(sampleRate), '-ac', String(channels), '-i', 'pipe:0',
-    '-af', filtro,
-    '-f', 's16le', '-ar', String(sampleRate), '-ac', String(channels), 'pipe:1'];
+  const args = argumentosDoDsp(filtro, sampleRate, channels);
 
   return new Promise((resolve, reject) => {
     let filho = null;
@@ -156,6 +158,53 @@ export async function aplicarDsp(audio, { perfil, ffmpegPath, spawn = spawnPadra
       filho.stdin?.end?.(pcm);
     } catch { /* o código de saída decide */ }
   });
+}
+
+/**
+ * O mesmo acabamento, para o áudio que ainda está chegando (YUI_VOZ_AOS_POUCOS): entra aos pedaços e sai aos pedaços, com os mesmos bytes do `aplicarDsp`.
+ * Nunca lança. Se o FFmpeg falhar, `aoFalhar(motivo)` é chamado uma vez e nada mais sai: quem chama segue com o áudio cru dali em diante.
+ * @returns {{ escrever: (pcm: Buffer) => void, fechar: () => Promise<void>, matar: () => void }}
+ */
+export function abrirDsp({ perfil, ffmpegPath, spawn = spawnPadrao, sampleRate, channels, aoSair, aoFalhar, timeoutMs = PRAZO_DSP_MS }) {
+  let filho = null;
+  let acabou = false;
+  let entrouTudo = false;
+  let avisarFim;
+  const fim = new Promise((r) => { avisarFim = r; });
+  const encerrar = (motivo) => {
+    if (acabou) return;
+    acabou = true;
+    if (motivo) aoFalhar(motivo);
+    avisarFim();
+  };
+  const matar = () => { encerrar(null); try { filho?.kill(); } catch { /* o processo já terminou */ } };
+  const falhar = (motivo) => { encerrar(motivo); matar(); };
+
+  if (typeof ffmpegPath !== 'string' || !ffmpegPath) falhar('sem-ffmpeg');
+  else {
+    try {
+      filho = spawn(ffmpegPath, argumentosDoDsp(PERFIS_DSP[perfil], sampleRate, channels), { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      filho.on('error', (err) => falhar(err?.code === 'ENOENT' ? 'sem-ffmpeg' : 'falhou'));
+      filho.on('close', (codigo) => encerrar(codigo === 0 && entrouTudo ? null : 'falhou'));
+      for (const canal of [filho.stdin, filho.stdout, filho.stderr]) canal.on('error', () => {}); // quem decide é o código de saída
+      filho.stderr.on('data', () => {}); // descartada, nunca logada: só para o processo não travar
+      filho.stdout.on('data', (pedaco) => { if (!acabou) aoSair(pedaco); });
+    } catch (err) {
+      falhar(err?.code === 'ENOENT' ? 'sem-ffmpeg' : 'falhou');
+    }
+  }
+  return {
+    escrever: (pcm) => { if (!acabou) try { filho.stdin.write(pcm); } catch { falhar('falhou'); } },
+    async fechar() {
+      if (acabou) return;
+      entrouTudo = true;
+      const prazo = setTimeout(() => falhar('tempo'), timeoutMs);
+      try { filho.stdin.end(); } catch { falhar('falhou'); }
+      await fim;
+      clearTimeout(prazo);
+    },
+    matar,
+  };
 }
 
 /**

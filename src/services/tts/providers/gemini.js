@@ -2,7 +2,7 @@
  * Provedor GEMINI (a Leda direto no Google, com a CHAVE PAGA do dono, NUVEM) para o TTS da Yui.
  *
  * É a mesma voz do provedor "omniroute", por um caminho mais curto: POST /v1beta/interactions com `stream: true`. Medido em 30/12/2026 com a chave paga: a frase
- * completa chega em 1,7 s, contra 3,0 s do pedido sem fluxo. Aqui o áudio ainda é juntado inteiro antes de tocar.
+ * completa chega em 1,7 s, contra 3,0 s do pedido sem fluxo. O áudio volta inteiro; com `aoChegar`, cada pedaço também é entregue assim que chega (aosPoucos.js).
  *
  *   YUI_TTS_GEMINI         liga (padrão desligado). Precisa também da chave paga ligada (YUI_GEMINI_PAGO) e cadastrada.
  *   YUI_TTS_GEMINI_MODELO  gemini-3.8-flash-tts (padrão) ou gemini-3.8-flash-lite-tts (mais rápido e mais barato)
@@ -44,7 +44,7 @@ async function lerFluxo(corpo, aoChegar) {
       const b = Buffer.from(ev.delta.data, 'base64');
       partes.push(b);
       bytes += b.length;
-      aoChegar(bytes);
+      aoChegar(bytes, b);
       if (bytes > MAX_PCM_BYTES) throw falha('GEMINI_TOO_BIG', 'áudio grande demais');
     }
     if (ev?.event_type === 'interaction.completed') {
@@ -84,6 +84,8 @@ export function createGeminiProvider({ config = {}, env = process.env, logger = 
     local: false,
     /** Quem fala com a mesma voz pode continuar a resposta se este cair no meio (engine.js). */
     voz: `gemini:${voice}`,
+    /** Entrega o áudio enquanto ele chega (`aoChegar` do synth): PCM s16le 24 kHz mono. */
+    aosPoucos: true,
 
     gate: {
       enabled: () => config.gemini === true && chavesPagasDoGemini(env).length > 0 && gasto.pode('voz'),
@@ -94,11 +96,12 @@ export function createGeminiProvider({ config = {}, env = process.env, logger = 
       return { ok: true, detail: `Google direto, ${model}, voz ${voice} (chave paga; rede só na 1ª fala)` };
     },
 
-    async synth(text, { signal, sensitive = true, timeoutMs = config.geminiTimeoutMs } = {}) {
+    async synth(text, { signal, sensitive = true, timeoutMs = config.geminiTimeoutMs, aoChegar = null } = {}) {
       const t0 = now();
       let status = null;
       let bytes = 0;
       let primeiroMs = null;
+      let cru = null; // o 1º pedaço diz se vem PCM puro; com cabeçalho WAV, só o áudio inteiro serve
       try {
         if (findSecret(text, env)) throw falha('GEMINI_SECRET', 'texto com cara de segredo não é enviado');
         const { text: fala, tooLong } = prepareOmnirouteText(text, { maxChars: MAX_TEXT_CHARS });
@@ -144,7 +147,12 @@ export function createGeminiProvider({ config = {}, env = process.env, logger = 
 
         let lido;
         try {
-          lido = await lerFluxo(res.body, (n) => { bytes = n; primeiroMs ??= now() - t0; });
+          lido = await lerFluxo(res.body, (n, pedaco) => {
+            bytes = n;
+            primeiroMs ??= now() - t0;
+            cru ??= pedaco.toString('latin1', 0, 4) !== 'RIFF';
+            if (cru) aoChegar?.(pedaco);
+          });
         } catch (err) {
           cobrar(null);
           throw typeof err?.code === 'string' && err.code.startsWith('GEMINI_') ? err : caiu();
