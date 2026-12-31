@@ -509,6 +509,7 @@ await test('"até sexta", "com prazo sexta" e "sexta que vem": o prazo sai certo
   for (const quando of ['até sexta', 'até a sexta', 'até sexta-feira', 'ate sexta', 'para sexta', 'com prazo sexta', 'com prazo para sexta', 'com o prazo até sexta', 'que vence sexta', 'no máximo até sexta', 'até sexta no máximo', 'sexta que vem', 'até 04/12', 'até o dia 4']) {
     assert.deepEqual(ler(`cria uma tarefa: pagar o boleto ${quando}`), { tipo: 'tarefa', titulo: 'Pagar o boleto', prazo: '2026-12-04' }, quando);
   }
+  for (const q of ['até quinze de janeiro', 'até 15 de janeiro']) assert.equal(ler(`cria uma tarefa: lavar o carro ${q}`).prazo, '2027-01-15', q);
   assert.deepEqual(ler('cria uma tarefa: até sexta pagar o boleto'), { tipo: 'tarefa', titulo: 'Pagar o boleto', prazo: '2026-12-04' });
   assert.deepEqual(ler('anota na lista de tarefas: pagar o boleto até sexta, comprar pão até amanhã'), { tipo: 'tarefas', itens: [{ titulo: 'Pagar o boleto', prazo: '2026-12-04' }, { titulo: 'Comprar pão', prazo: '2026-11-29' }] });
   // sem data para tirar, a frase fica inteira
@@ -1395,9 +1396,9 @@ await test('criar na hora só com a frase lida por inteiro: a que sobra algo vai
     'coloca na agenda amanhã às 10h dentista... mentira, deixa pra lá', 'coloca na agenda amanhã às 10h dentista, ou melhor não', 'marca dentista amanhã às 10h, não, pera', 'cria uma tarefa: pagar a luz. não, esquece',
     'se o Pedro confirmar, coloca na agenda reunião amanhã às 15h', 'coloca na agenda amanhã às 10h dentista, mas só se ele confirmar',
     // o dia que o leitor de datas não entende
-    'coloca na agenda dentista sábado que vem às 15h', 'coloca na agenda dentista semana que vem às 10h', 'coloca na agenda dentista no fim de semana às 10h', 'coloca na agenda dentista daqui a um mês às 15h', 'poe na agenda dentista amnha às 10h',
+    'coloca na agenda dentista semana que vem às 10h', 'coloca na agenda dentista no fim de semana às 10h', 'coloca na agenda dentista daqui a um mês às 15h', 'poe na agenda dentista amnha às 10h',
     // a hora que não entrou no evento
-    'coloca na agenda reunião amanhã entre 14h e 16h', 'coloca na agenda reunião amanhã às 14h por 2 horas', 'coloca na agenda dentista amanhã às 3', 'coloca na agenda dentista daqui 3 dias às 14h', 'coloca na agenda reunião amanhã 10h até meio dia',
+    'coloca na agenda reunião amanhã entre 14h e 16h', 'coloca na agenda reunião amanhã às 14h por 2 horas', 'coloca na agenda dentista amanhã às 3', 'coloca na agenda reunião amanhã 10h até meio dia',
     // dois pedidos
     'coloca na agenda dentista amanhã às 10h e cria uma tarefa: levar exames', 'coloca na agenda dentista amanhã às 10h e me lembra uma hora antes', 'coloca na agenda live amanhã às 20h e cancela reunião', 'coloca na agenda live amanhã às 20h, a das 19h pode apagar', 'cria uma tarefa: ligar pro João amanhã, Maria sexta',
     // uma referência à conversa, ou conversa mesmo
@@ -1409,7 +1410,7 @@ await test('criar na hora só com a frase lida por inteiro: a que sobra algo vai
     const r = await dm(direto(), t);
     assert.match(String(r.text), /^Vou criar[^]*Responda \*\*sim\*\*/, t); assert.equal(escritas().length, 0, t);
   }
-  for (const [t, nome] of [['coloca na agenda reunião amanhã às 10h pfv obrigado', 'Reunião'], ['coloca na agenda amanhã às 10h reunião com o Pedro, tá bom?', 'Reunião com o Pedro'], ['cria um evento amanhã 10h chamado Dentista', 'Dentista'], ['coloca na agenda reunião amanhã lá pelas 15h', 'Reunião'],
+  for (const [t, nome] of [['coloca na agenda reunião amanhã às 10h pfv obrigado', 'Reunião'], ['coloca na agenda amanhã às 10h reunião com o Pedro, tá bom?', 'Reunião com o Pedro'], ['cria um evento amanhã 10h chamado Dentista', 'Dentista'], ['coloca na agenda dentista sábado que vem às 15h', 'Dentista'], ['coloca na agenda dentista daqui 3 dias às 14h', 'Dentista'], ['coloca na agenda reunião amanhã lá pelas 15h', 'Reunião'], ['coloca na agenda dentista dia vinte às 10h', 'Dentista'], ['coloca na agenda dentista amanhã às 9 e meia', 'Dentista'],
     ['marca pra mim dentista amanhã 10h', 'Dentista'], ['coloca na agenda jantar hoje às 8 da noite', 'Jantar'], ['coloca na agenda amanhã às 10h estudar mais para a prova', 'Estudar mais para a prova'], ['coloca na agenda reunião amanhã das 14 às 16h', 'Reunião'], ['coloca na agenda natal 25 de dezembro às 20h', 'Natal']]) {
     limpar();
     const r = await dm(direto(), t);
@@ -1461,11 +1462,11 @@ await test('sobrou uma palavra que ela não entendeu: não cria, e a conversa re
     // mudou de ideia ou se corrigiu no meio
     'coloca na agenda dentista amanhã às 10h, pensando bem não', 'coloca na agenda dentista amanhã às 10h, digo, 11h', 'coloca na agenda dentista amanhã às 10h, quer dizer, na sexta', 'cria uma tarefa: lavar o carro, desisti', 'cria uma tarefa: lavar o carro sqn',
     // dias e prazos que ela não lê
-    'coloca na agenda dentista dia vinte às 10h', 'coloca na agenda dentista na outra sexta às 10h', 'coloca na agenda ceia no natal às 20h', 'coloca na agenda natação toda manhã às 7h só esse mês', 'cria uma tarefa: lavar o carro até quinze de janeiro', 'cria uma tarefa: lavar o carro antes do natal', 'cria uma tarefa: estudar 2 horas de inglês',
-    'coloca na agenda dentista semana q vem 10h', 'coloca na agenda dentista fevereiro dia 2 10h', 'coloca na agenda show amanhã às 12 da noite', 'coloca na agenda reunião amanhã 10h de Brasília', 'coloca na agenda sábado 20h 15 anos da Bia', 'coloca na agenda remédio 8h e 20h todo dia', 'coloca na agenda amanhã do meio dia às 2 oficina',
+    'coloca na agenda dentista na outra sexta às 10h', 'coloca na agenda ceia no natal às 20h', 'coloca na agenda natação toda manhã às 7h só esse mês', 'cria uma tarefa: lavar o carro antes do natal',
+    'coloca na agenda dentista semana q vem 10h', 'coloca na agenda dentista em março 18h', 'coloca na agenda dentista fevereiro dia 2 10h', 'coloca na agenda show amanhã às 12 da noite', 'coloca na agenda reunião amanhã 10h de Brasília', 'coloca na agenda sábado 20h 15 anos da Bia', 'coloca na agenda remédio 8h e 20h todo dia', 'coloca na agenda amanhã do meio dia às 2 oficina',
     'coloca na agenda aniversário da Nessa sexta às 20h',
     // o número é do nome, não da data; a palavra que ligava o nome ao dia; um prazo para todas
-    'cria uma tarefa: ler os capítulos 3 a 5', 'cria uma tarefa: tomar vitamina de 6 em 6 horas', 'cria uma tarefa: correr 5 km em 30 min', 'cria uma tarefa: revisar a proposta antes de sexta', 'cria as tarefas: lavar o carro, varrer a casa, tudo para amanhã', 'cria uma tarefa: lavar o carro e mostra minhas tarefas',
+    'cria uma tarefa: tomar vitamina de 6 em 6 horas', 'cria uma tarefa: correr 5 km em 30 min', 'cria uma tarefa: revisar a proposta antes de sexta', 'cria as tarefas: lavar o carro, varrer a casa, tudo para amanhã', 'cria uma tarefa: lavar o carro e mostra minhas tarefas',
     // um segundo pedido, na mesma linha ou na de baixo
     'coloca na agenda dentista amanhã às 10h e marca o pediatra', 'cria uma tarefa: lavar o carro e outra tarefa: lavar a moto', 'cria duas tarefas: lavar o carro e varrer a casa', 'coloca na agenda ensaio sexta às 19h\ne cancela o treino', 'cria uma tarefa: lavar o carro e me cobra amanhã',
     // falta o nome, ou é uma referência
@@ -1473,8 +1474,10 @@ await test('sobrou uma palavra que ela não entendeu: não cria, e a conversa re
     // uma pergunta junto
     'coloca na agenda dentista sexta às 10h, dá conflito com algo?',
   ]) { limpar(); assert.equal((await dm(direto(), t)).handled, false, t); assert.equal(escritas().length, 0, t); }
+  // o número que não é a hora do relógio ("2 horas" é quanto dura; "3 a 5", os capítulos) não deixa dúvida: a tarefa sai certa, com o nome inteiro
+  for (const nome of ['estudar 2 horas de inglês', 'ler os capítulos 3 a 5']) { limpar(); assert.match(String((await dm(direto(), `cria uma tarefa: ${nome}`)).text), new RegExp(`criei a tarefa "${nome[0].toUpperCase()}${nome.slice(1)}", sem prazo`)); }
   // sem um dia entendido, o que lembra uma data no nome pede um olhar (cairia em hoje)
-  for (const t of ['coloca na agenda dentista 2ª 10h', 'coloca na agenda 18h dentista amanhaa', 'coloca na agenda dentista em março 18h', 'coloca na agenda 18h dentista dom', 'coloca na agenda jantar com o Dom às 20h', 'coloca na agenda reunião quinzenal sexta 10h', 'coloca na agenda festa da vó todo ano 5/01 10h']) {
+  for (const t of ['coloca na agenda dentista 2ª 10h', 'coloca na agenda 18h dentista amanhaa', 'coloca na agenda 18h dentista dom', 'coloca na agenda jantar com o Dom às 20h', 'coloca na agenda reunião quinzenal sexta 10h', 'coloca na agenda festa da vó todo ano 5/01 10h']) {
     limpar(); assert.match(String((await dm(direto(), t)).text), /^Vou criar[^]*Responda \*\*sim\*\*/, t); assert.equal(escritas().length, 0, t);
   }
   limpar();
@@ -1487,6 +1490,41 @@ await test('fora da DM (o app, /yui no servidor) não há conversa com ferrament
     const store = createReminderStore({ file: path.join(tmp, 'lemb-app.json') });
     const r = await routeReminders({ text: 'cria uma tarefa disso aí', userId: OWNER, privado: true, ...onde }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
     assert.match(String(r.text), /^Vou criar[^]*Responda \*\*sim\*\*/); assert.equal(escritas().length, 0);
+  }
+});
+await test('o período sem o dia ("semana que vem às 10h") não vira evento nem lembrete: fora da conversa ela pergunta o dia, na DM a conversa resolve', async () => {
+  const DIAS_DITOS = [/^Feito: criei "Dentista"[^]*terça-feira, 1 de dezembro de 2026 às 10:00/, /^Feito: criei "Reunião"[^]*domingo, 29 de novembro de 2026 às 10:00/, /^Feito: criei "Dentista"[^]*10 de dezembro de 2026 às 09:00/]; // hoje é sábado, 28/11
+  for (const t of ['coloca na agenda dentista semana que vem às 10h', 'agenda uma reunião no fim de semana às 10h', 'adiciona dentista mês que vem às 9h no calendário']) {
+    limpar();
+    const m = direto();
+    const store = createReminderStore({ file: path.join(tmp, 'lemb-dia.json') });
+    const fora = await routeReminders({ text: t, userId: OWNER, privado: true, canal: 'api', aparelho: 'celular' }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+    assert.match(String(fora.text), /^Ainda não coloquei na agenda: falta o dia\./, t); assert.equal(escritas().length, 0, t); assert.equal(store.list().length, 0, t);
+    // a resposta curta é lida junto com o período ("terça" é a da semana que vem) e o evento sai no dia certo
+    const resp = await routeReminders({ text: /mês/.test(t) ? 'dia 10' : /fim/.test(t) ? 'domingo' : 'terça', userId: OWNER, privado: true, canal: 'api', aparelho: 'celular' }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+    assert.match(String(resp.text), /mês/.test(t) ? DIAS_DITOS[2] : /fim/.test(t) ? DIAS_DITOS[1] : DIAS_DITOS[0], `${t}: ${resp.text}`); assert.equal(store.list().length, 0, t);
+    limpar();
+    assert.deepEqual(await dm(direto(), t), { handled: false, paraConversa: true }, t); assert.equal(escritas().length, 0, t);
+  }
+  { // um dia que sozinho não fecha a data pergunta de novo; o "não" desiste; o que se repete pede a frase inteira
+    limpar(); const m = direto(); const store = createReminderStore({ file: path.join(tmp, 'lemb-dia2.json') });
+    const diz = (text) => routeReminders({ text, userId: OWNER, privado: true, canal: 'api', aparelho: 'celular' }, { store, env: m.env, now: AGORA, isOwner: () => true, escritaGoogle: m.assistente });
+    await diz('coloca na agenda reunião no quinto dia útil às 9h');
+    assert.match(String((await diz('sexta')).text), /o dia e o mês/); assert.equal(escritas().length, 0);
+    assert.match(String((await diz('07/12')).text), /^Feito: criei "Reunião"[^]*7 de dezembro de 2026 às 09:00/);
+    limpar(); await diz('coloca na agenda dentista semana que vem às 10h'); assert.equal((await diz('não')).text, 'Tudo bem, não mexi no Google.'); assert.equal(escritas().length, 0);
+    const r = await diz('coloca na agenda natação todo fim de semana às 10h'); assert.match(String(r.text), /falta o dia/); assert.doesNotMatch(String(r.text), /só o dia/); assert.equal(escritas().length, 0);
+    assert.equal(store.list().length, 0);
+    // a resposta como a pessoa fala; só a hora muda a hora e continua faltando o dia; o que não fecha a data nunca é lido solto (cairia na terça desta semana)
+    const pede = async (r, t = 'coloca na agenda dentista semana que vem às 10h') => { limpar(); await diz(t); return String((await diz(r)).text ?? '(outro assunto)'); };
+    for (const [r, quer] of [['terça, às 15h', /^Feito: criei "Dentista"[^]*terça-feira, 1 de dezembro de 2026 às 15:00/], ['terça pode ser', /^Feito: criei "Dentista"[^]*1 de dezembro de 2026 às 10:00/], ['sexta que vem', /^Feito: criei "Dentista"[^]*4 de dezembro de 2026 às 10:00/], ['na verdade é quinta', /^Feito: criei "Dentista"[^]*3 de dezembro de 2026 às 10:00/]]) assert.match(await pede(r), quer, r);
+    assert.match(await pede('às 15h'), /^Às 15:00, então\. Em que dia/); assert.equal(escritas().length, 0);
+    assert.match(String((await diz('terça')).text), /^Feito: criei "Dentista"[^]*1 de dezembro de 2026 às 15:00/);
+    assert.match(await pede('dia 20'), /^O dia 20\/12 não cai aí\./); assert.equal(escritas().length, 0);
+    for (const r of ['terça ou quarta', 'sexta eu te falo', 'tanto faz']) { assert.equal(await pede(r), '(outro assunto)', r); assert.equal(escritas().length, 0, r); }
+    // a duração do pedido vale para o evento criado com a resposta; dois horários num pedido só pedem a frase inteira (a resposta curta criaria um evento só)
+    for (const t of ['coloca na agenda reunião semana que vem das 14h às 16h', 'adiciona reunião semana que vem das 14h às 16h na agenda']) assert.match(await pede('terça', t), /^Feito: criei "Reunião"[^]*1 de dezembro de 2026 às 14:00[^]*duração 2 h/, t);
+    for (const t of ['coloca na agenda reunião semana que vem às 9h e academia às 18h', 'adiciona reunião semana que vem às 9h e às 18h na agenda']) { limpar(); assert.match(String((await diz(t)).text), /falta o dia[^]*pedido inteiro de novo/, t); assert.equal((await diz('terça')).handled, false, t); assert.equal(escritas().length, 0, t); }
   }
 });
 await test('só a mensagem comum da DM diz ao roteador que há conversa depois dela (bot -> cérebro)', () => {

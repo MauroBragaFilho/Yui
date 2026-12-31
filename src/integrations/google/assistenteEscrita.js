@@ -20,7 +20,7 @@
 // Com a chave off: `routeEscritaGoogle` devolve { handled: false } sem olhar o texto (o comportamento de hoje fica igual).
 // Escrita ativa mas sem o escopo (ou o Google desligado): um pedido de AGENDA segue para os lembretes da Yui como hoje, com a `nota` de que a agenda do
 // Google ainda não está liberada; um pedido de TAREFA responde que é preciso reconectar a conta pelo painel.
-import { parseReminderRequest } from '../../reminders/assistant.js';
+import { parseReminderRequest, lerDiaQueFaltava, perguntaDoDia } from '../../reminders/assistant.js';
 import { normChars, parseWhen, describeRepeat } from '../../reminders/when.js';
 import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
 import { lerPedidoDeTarefa, tirarSobrasDoTitulo } from './pedidoDeTarefa.js';
@@ -92,11 +92,11 @@ export function reconhecerPedido(dito, now = new Date(), fuso = FUSO_PADRAO) {
     const body = corpo(m);
     // a lista nas linhas de baixo ("coloca na agenda amanhã:" + "09:00 dentista" + "12:00 almoço") vale como o resto do pedido
     const linhas = String(texto ?? '').normalize('NFC').split(/\r?\n/).slice(1).map((l) => l.trim()).filter(Boolean).slice(0, 12);
-    let r = null;
+    let r = null; let duracaoMin = null;
     for (const tentativa of linhas.length ? [`${body}\n${linhas.join('\n')}`, body] : [body]) {
       const faixa = separarFaixa(tentativa.trim());
       if (!faixa.texto) continue;
-      r = parseReminderRequest(`lembrete: ${faixa.texto}`, now);
+      r = parseReminderRequest(`lembrete: ${faixa.texto}`, now); duracaoMin = faixa.duracaoMin;
       const itens = r?.target ? null : r?.action === 'add' ? [{ ...r, duracaoMin: faixa.duracaoMin }] : r?.action === 'add-multiple' ? r.items : null;
       if (!itens || itens.some((i) => !(i.at instanceof Date))) continue;
       if (itens.length === 1 && !itens[0].repeat) { // só o dia, sem hora dita: não vira 9h calado, pergunta o horário
@@ -105,6 +105,7 @@ export function reconhecerPedido(dito, now = new Date(), fuso = FUSO_PADRAO) {
       }
       return { tipo: 'agenda', itens: itens.map(itemDaAgenda).filter((i) => i.titulo) };
     }
+    if (r?.action === 'ask-day') return faltaODia(r.falta, r.text, { duracaoMin, maisDeUm: r.maisDeUm || r.varios });
     if (r?.action === 'ask-when') return { tipo: 'agenda-sem-horario', titulo: limparTitulo(r.text) }; // só falta dizer quando
     return { tipo: 'agenda-sem-horario', ...(r?.message ? { aviso: String(r.message) } : {}) }; // "esse horário já passou", duas datas diferentes...
   }
@@ -126,10 +127,16 @@ export function reconhecerPedido(dito, now = new Date(), fuso = FUSO_PADRAO) {
   if (pedidoDeEventoColado(texto)) return null;
   const livre = lerPedidoDeAgenda(texto, now);
   if (livre?.itens) return { tipo: 'agenda', itens: livre.itens.map(itemDaAgenda).filter((i) => i.titulo) };
+  if (livre?.faltaDia) return faltaODia(livre.faltaDia, livre.titulo, livre);
   if (livre?.semHorario) return { tipo: 'agenda-sem-horario', titulo: limparTitulo(livre.titulo), ...(livre.dia ? { dia: livre.dia } : {}) };
   return null;
 }
 
+/** "coloca na agenda dentista semana que vem às 10h": na DM a conversa resolve; sem ela, a pergunta sai daqui, e a resposta pode ser só o dia ("terça"). */
+const faltaODia = (falta, texto, { duracaoMin = null, maisDeUm = false } = {}) => {
+  const titulo = limparTitulo(texto ?? ''); const curta = Boolean(titulo) && !falta.repete && !maisDeUm; // o que se repete, não tem nome ou são dois precisa da frase inteira
+  return { tipo: 'agenda-sem-horario', faltaDia: falta, ...(curta ? { tituloSemDia: titulo, ...(duracaoMin ? { duracaoMin } : {}) } : {}), aviso: `Ainda não coloquei na agenda: falta o dia. ${curta ? perguntaDoDia(falta) : `${falta.pergunta} Manda o pedido inteiro de novo com o dia, por exemplo “${falta.completo}”.`}` };
+};
 const itemDaAgenda = (i) => ({ titulo: limparTitulo(i.text), inicio: i.at, ...(i.repeat ? { repete: i.repeat } : {}), ...(i.duracaoMin ? { duracaoMin: i.duracaoMin } : {}) });
 
 /** A frase é um pedido de pôr algo na AGENDA (por qualquer dos caminhos)? Só leitura do texto. Quem usa: a Fase D, para não tomar o pedido como lembrete. */
@@ -748,6 +755,10 @@ export function criarAssistenteDeEscrita(deps) {
     if (esp.tipo === 'quando') { // a resposta ao "qual é o dia e o horário?"
       if (ehPedidoNovo(norm)) return null; // outro comando com outro assunto: a pergunta cai e o pedido segue
       const resposta = String(text).trim();
+      const dito = esp.falta ? lerDiaQueFaltava(resposta, esp.falta, agoraD) : null; // "terça", depois de "em que dia da semana que vem?"
+      if (dito?.falta) { esperando.set(uid, { ...esp, falta: dito.falta }); return { handled: true, text: dito.text, pergunta: true }; }
+      if (esp.falta && !dito) return null; // outro assunto: nunca lida solta, que daria a terça desta semana
+      if (dito) return proporEventos(uid, [{ titulo: esp.titulo, inicio: dito.at, ...(esp.duracaoMin ? { duracaoMin: esp.duracaoMin } : {}), ...(esp.cor ? { cor: esp.cor } : {}) }], canal, fuso, criaDireto(privado), agoraD);
       let w = resposta.length <= 80 ? parseWhen(resposta, agoraD) : null;
       if (esp.dia && resposta.length <= 80 && !w?.hasDay) { // o dia já foi dito no pedido ("reunião dia 12"): a resposta "às 14h" é a hora daquele dia
         const dmy = esp.dia.split('-').reverse().join('/');
@@ -1157,7 +1168,7 @@ export function criarAssistenteDeEscrita(deps) {
     // "coloca na agenda ensaio amanhã às 19h na cor verde": a cor sai da frase antes de ler o resto
     const semCor = tirarCorDaCriacao(text);
     const comCor = semCor.cor ? reconhecerPedido(semCor.texto, now, fuso) : null;
-    const cor = comCor?.itens?.length && comCor.tipo === 'agenda' || (comCor?.tipo === 'agenda-sem-horario' && comCor.titulo) ? semCor.cor : null;
+    const cor = comCor?.itens?.length && comCor.tipo === 'agenda' || (comCor?.tipo === 'agenda-sem-horario' && (comCor.titulo || comCor.tituloSemDia)) ? semCor.cor : null;
     const frase = cor ? semCor.texto : text;
     const pedido = cor ? { ...comCor, ...(comCor.itens ? { itens: comCor.itens.map((i) => ({ ...i, cor })) } : {}) } : reconhecerPedido(text, now, fuso);
     // Lida pela metade, a frase não vira evento: com o laço da DM, a conversa resolve; sem ele, sai a proposta de sempre, com o "sim".
@@ -1166,6 +1177,7 @@ export function criarAssistenteDeEscrita(deps) {
     const duvida = outroPedido ? 'conversa' : eDeCriar && criaDireto(privado) ? leituraDuvidosa({ texto: frase, itens: pedido.itens ?? [pedido], agora: now, fuso }) : null;
     if (duvida === 'conversa' && conversaResolve(conversa)) return { handled: false, paraConversa: true };
     const direto = criaDireto(privado) && duvida === null;
+    if (pedido?.faltaDia && conversaResolve(conversa)) return { handled: false, paraConversa: true };
     if (!pedido || pedido.tipo === 'agenda-sem-horario') {
       // Pedido de evento com o texto do anúncio (ou à espera dele): "adiciona esse evento no meu calendário" + o post colado.
       const colado = await tratarEventoColado(uid, String(text ?? ''), canal, fuso, now, norm, privado, conversa);
@@ -1175,7 +1187,8 @@ export function criarAssistenteDeEscrita(deps) {
     const escopos = escoposDeEscrita();
     if (pedido.tipo === 'agenda' || pedido.tipo === 'agenda-sem-horario') {
       if (!temEscopoDeEscrita(escopos, 'agenda')) return { handled: false, nota: TEXTO_SEM_LIBERACAO };
-      if (pedido.aviso) return { handled: true, text: pedido.aviso };
+      if (pedido.tituloSemDia) esperando.set(uid, { tipo: 'quando', titulo: pedido.tituloSemDia, falta: pedido.faltaDia, ...(pedido.duracaoMin ? { duracaoMin: pedido.duracaoMin } : {}), ...(cor ? { cor } : {}), canal: String(canal), expiraEm: agora() + JANELA_MS });
+      if (pedido.aviso) return { handled: true, text: pedido.aviso, ...(pedido.tituloSemDia ? { pergunta: true } : {}) };
       if (pedido.tipo === 'agenda-sem-horario' && pedido.titulo) {
         if (criaDireto(privado) && conversaResolve(conversa) && leituraDuvidosa({ texto: frase, itens: [{ titulo: pedido.titulo }], agora: now, fuso }) === 'conversa') return { handled: false, paraConversa: true };
         esperando.set(uid, { tipo: 'quando', titulo: pedido.titulo, ...(cor ? { cor } : {}), ...(pedido.dia ? { dia: chaveDoDia(pedido.dia, fuso) } : {}), canal: String(canal), expiraEm: agora() + JANELA_MS });

@@ -3,6 +3,7 @@
  *
  *   parseWhen(texto, agora)  -> { ok: true, at: Date, repeat: null | {...}, text, hasDay, hasTime }   (text = o que sobrou da frase, sem a parte de tempo)
  *                            -> { ok: false, reason: 'sem-horario' | 'passado' | 'invalido' | 'conflito', message }
+ *                            -> { ok: false, reason: 'dia-vago', message, pergunta, exemplo, completo, repete, trecho, hour, minute, text }   ("semana que vem às 9h": falta o dia)
  *   nextOccurrence(repeat, depois)  -> Date da próxima vez que a repetição cai
  *   describeWhen(at, agora) / describeRepeat(repeat)  -> texto curto para mostrar ("amanhã às 09:00", "toda segunda às 08:00")
  *
@@ -11,15 +12,18 @@
  * Entende: "daqui a 30 minutos", "em 2 horas", "em uma hora e meia", "hoje às 18:30", "amanhã às 9h", "depois de amanhã",
  * "sexta às 10h", "dia 15 às 14h", "15/11 às 10h", "às 15h", "meio-dia", "9 da noite", e repetições: "todo dia às 8h",
  * "de segunda a sexta às 8h", "toda segunda às 9h", "todo dia 5 às 10h", "toda semana".
+ * Período sem o dia ("semana que vem às 9h", "no fim do mês às 10h") nunca vira hoje nem amanhã: volta 'dia-vago', com a pergunta (periodoSemDia.js).
  */
 
 import { fusoDoDono, partesNoFuso, instanteNoFuso, inicioDoDia, somarDias, diasNoMes, diasDeDiferenca, chaveDoDia } from '../core/fuso.js';
+import { acharPeriodo, periodoEhQuando, periodoDoAssunto, periodoCompletaOAssunto, ligados } from './periodoSemDia.js';
+import { acharHora, COISAS } from './horaDita.js';
 
 export const DEFAULT_HOUR = 9;
 
 const WEEKDAYS = { domingo: 0, segunda: 1, terca: 2, quarta: 3, quinta: 4, sexta: 5, sabado: 6 };
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
-const NUMS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, quinze: 15, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, meia: 0.5, meio: 0.5 };
+const NUMS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, meia: 0.5, meio: 0.5 };
 const MESES = { janeiro: 0, fevereiro: 1, marco: 2, abril: 3, maio: 4, junho: 5, julho: 6, agosto: 7, setembro: 8, outubro: 9, novembro: 10, dezembro: 11 };
 const MESES_RE = Object.keys(MESES).join('|');
 const MAX_AHEAD_DAYS = 366 * 2;
@@ -115,34 +119,60 @@ export function describeAbsoluto(at, fz = fusoDoDono()) {
 function numberOf(tok) {
   if (tok === undefined || tok === null) return null;
   if (/^\d+(?:[.,]\d+)?$/.test(tok)) return Number(tok.replace(',', '.'));
-  return NUMS[tok] ?? null;
+  const [dezena, resto] = tok.split(/\s+e\s+/); // "vinte e cinco"
+  return NUMS[dezena] === undefined ? null : NUMS[dezena] + (resto ? NUMS[resto] ?? 0 : 0);
 }
 
 const UNIT_MS = { segundo: 1000, minuto: 60_000, min: 60_000, hora: 3_600_000, h: 3_600_000, hr: 3_600_000, dia: 86_400_000, semana: 604_800_000 };
 function unitOf(u) { return UNIT_MS[u.replace(/s$/, '')] ?? null; }
+const DIA_MS = UNIT_MS.dia;
+const UNIDADE_NUM = 'um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove';
+const NUM_RE = `\\d+(?:[.,]\\d+)?|(?:vinte|trinta|quarenta|cinquenta) e (?:${UNIDADE_NUM})|${UNIDADE_NUM}|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|meia|meio`;
+const RE_DURACAO = new RegExp(`(?<!\\bde (?:\\d{1,3}|meia|uma?|dois|duas|tres|quatro|cinco|seis|sete|oito|dez|doze) )\\b(?:d(?:a(?:qu|k)|qu)i(?: a| ha)?|de aqui a|(?:de )?hoje a(?= \\S+ (?:dias?|semanas?|mes(?:es)?|anos?)\\b)|em|dentro de)\\s+(?:(?:uns|umas|mais|cerca de)\\s+)?(${NUM_RE})\\s*(segundos?|minutos?|min|horas?|hrs?|h|dias?|semanas?|mes(?:es)?|anos?)\\b(?:\\s+e\\s+(mei[ao]\\b|\\d{1,2}\\s*(?:minutos?|min)|(?:${NUM_RE})\\s+dias?\\b))?`);
 
+// "daqui 1h30", "em 2h15": no formato da expressão de cima
+const duracaoColada = (n) => { const m = /\b(?:d(?:a(?:qu|k)|qu)i(?: a| ha)?|em|dentro de)\s+(\d{1,2})h(\d{2})(?:\s?min)?\b/.exec(n); return m && { index: m.index, 0: m[0], 1: m[1], 2: 'h', 3: `${m[2]} min` }; };
+/** "daqui a 2 horas", "em uma semana e meia", "daqui a um mês": { at, dias (a duração é contada em dias, semanas, meses ou anos) } ou null (não deu para ler). */
+function lerDuracao(rel, now, pn, fz) {
+  const qty = numberOf(rel[1]);
+  if (qty === null) return null;
+  const meia = /^mei[ao]$/.test(rel[3] ?? '') ? 0.5 : 0;
+  const mais = /dias?$/.test(rel[3] ?? '') ? numberOf(rel[3].replace(/\s*dias?$/, '')) * DIA_MS : rel[3] && !meia ? Number(rel[3].replace(/\D+/g, '')) * 60_000 : 0;
+  if (/^(?:mes|ano)/.test(rel[2])) { // o mesmo dia do mês; se o mês não tem esse dia, o último dele ("daqui a um mês" em 31/01 é 28/02)
+    const meses = (qty + meia) * (/^ano/.test(rel[2]) ? 12 : 1);
+    const idx = pn.mes - 1 + Math.floor(meses); const ano = pn.ano + Math.floor(idx / 12); const mes = idx % 12;
+    if (ano > pn.ano + 100) return { at: new Date(now.getTime() + 100 * 366 * DIA_MS), dias: true }; // longe demais: quem chama recusa
+    const dia = dayAt(ano, mes, Math.min(pn.dia, daysInMonth(ano, mes)), fz, pn.hora, pn.minuto);
+    return { at: new Date(dia.getTime() + Math.round((meses % 1) * 30) * DIA_MS + mais), dias: true };
+  }
+  const unit = unitOf(rel[2]);
+  return unit && { at: new Date(now.getTime() + (qty + meia) * unit + mais), dias: unit >= DIA_MS && (qty + meia) * unit >= DIA_MS };
+}
+
+// "toda terça e quinta", "seg e qua 7h": um lembrete guarda um dia da semana só
+const DIA_CURTO_SO = 'seg|ter|qua|qta|qui|sex|sab|dom';
+const RE_DOIS_DIAS = new RegExp(`\\b(?:tod[oa]s? (?:as? |os )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|${DIA_CURTO_SO})s?(?:[- ]feira)?(?:\\s*,\\s*|\\s+e\\s+)(?:tod[oa]s? )?(?:n?[ao]s? |os )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|${DIA_CURTO_SO})s?|(?:${DIA_CURTO_SO})(?:\\s*,\\s*|\\s+(?:e|ou|a|ate)\\s+)(?:${DIA_CURTO_SO}))\\b`);
 // "segunda parcela", "quarta vez", "sexta temporada": aqui "segunda" é ordem, não dia da semana. Só nomes em que isso é claro; "segunda-feira" é sempre o dia.
 const ORDINAL_DE = 'vez|vezes|via|parte|opcao|etapa|fase|temporada|rodada|tentativa|edicao|mao|guerra|pessoa|parcela|prestacao|mensalidade|dose|metade|versao|cota|divisao|posicao|colocacao';
-const RE_DIA_DA_SEMANA = new RegExp(`\\b(?:(?:no|na|nesta|nessa|neste|nesse|proxim[oa]|o|a|para|pra)\\s+)*(segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira\\b|\\b(?!-feira|\\s+(?:${ORDINAL_DE})\\b))`);
-const RE_DIA_E_MES = new RegExp(`\\b(?:no |em |para |pra )?(?:dia )?(\\d{1,2}) de (${MESES_RE})(?: de (\\d{4}))?\\b`);
+// "sab 7h", "2a feira às 9h": a abreviação só vale antes da hora, "ter" (que também é verbo) só no começo ou depois de "na", e "Dom" é também nome de gente: só no começo
+const DIA_CURTO = '(?:seg|qua|qta|qui|sex|sab|(?<=(?:^|[,;(] ?|^no ))dom|(?<=(?:^|[,;(] ?|\\b(?:na|proxima) ))ter)(?=[\\s,.]+(?:as? \\d|\\d{1,2}\\s*(?:h|:\\d)))|[2-6] ?[aª](?=[- ]feira\\b)';
+const diaDaSemana = (tok) => (/^\d/.test(tok) ? Number(tok[0]) - 1 : { seg: 1, ter: 2, qua: 3, qta: 4, qui: 4, sex: 5, sab: 6, dom: 0 }[tok] ?? WEEKDAYS[tok]);
+const RE_DIA_DA_SEMANA = new RegExp(`\\b(?:(?:no|na|nesta|nessa|neste|nesse|proxim[oa]|o|a|para|pra)\\s+)*(segunda|terca|quarta|quinta|sexta|sabado|domingo|${DIA_CURTO})(?:[- ]feira\\b|\\b(?![- ]feira|\\s+(?:${ORDINAL_DE})\\b)(?:(?<=\\b(?:seg|ter|qua|qta|qui|sex|sab|dom))\\.)?)`);
+// "dia 15", "1º de maio", "dia primeiro", "vinte de abril"; "rua 15 de novembro" é endereço
+const DIA_EXTENSO = 'primeiro|trinta e um|trinta|vinte e (?:um|dois|tres|quatro|cinco|seis|sete|oito|nove)|vinte|dezenove|dezoito|dezessete|dezesseis|quinze|quatorze|catorze|treze|doze|onze|dez|nove|oito|sete|seis|cinco|quatro|tres|dois';
+const NUM_DO_DIA = `1[º°o]|\\d{1,2}|${DIA_EXTENSO}`;
+const FORA_DE_ENDERECO = '(?<!\\b(?:rua|avenida|av|praca|largo) )';
+const diaDito = (tok) => (/^\d/.test(tok) ? parseInt(tok, 10) : tok === 'primeiro' ? 1 : numberOf(tok));
+const RE_DIA_E_MES = new RegExp(`${FORA_DE_ENDERECO}\\b(?:no |em |para |pra )?(?:dia )?(${NUM_DO_DIA})(?: de |(?<=\\d) )(${MESES_RE})(?: de (\\d{4}))?\\b`);
 const RE_DD_MM = /\b(?:no |em |para |pra )?(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/;
-const RE_DIA_N = /\b(?:no |em |para |pra )?dia (\d{1,2})\b(?!\s*(?:de|do|da)\s+(?:semana))/;
+const RE_DIA_N = new RegExp(`\\b(?:no |em |para |pra )?(?:proximo )?dia (${NUM_DO_DIA}|um)(?![\\p{L}\\d])(?!\\s*(?:de|do|da)\\s+(?:semana))`, 'u');
+// um dia dito com todas as letras: serve para saber se a duração ("em 3 dias") que vem depois é o quando ou o assunto
+const RE_DIA_DITO = new RegExp(`\\b(?:depois de amanha|amanha|hoje|(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?!\\s+(?:${ORDINAL_DE})\\b)|\\d{1,2}\\/\\d{1,2}|dia (?:${NUM_DO_DIA}|um)|(?:${NUM_DO_DIA}) de (?:${MESES_RE}))\\b`);
 // o período dito logo depois do dia: "amanhã de manhã às 8h", "amanhã cedo", "hoje à noite"
 const RE_PERIODO_DO_DIA = /^\s+(?:bem |logo )?(?:de |da |a |pela )?(manha|tarde|noite|cedo|cedinho)\b(?:\s+(?:bem )?cedo\b)?/;
+// o que sai do texto junto com a hora: "às", "das", "lá pelas", "por volta das", "antes das"
+const RE_ANTES_DA_HORA = /(?:(?:^|\s)(?:as|a|(?:(?:umas|mais ou menos|quase|la por)\s*)+|pelas|das|ate as|(?:la )?(?:por volta|perto|cerca|em torno|antes|depois|a partir) d[aeo]s?)\s+)?$/;
 const HORA_DO_PERIODO = { manha: 8, cedo: 8, cedinho: 8, tarde: 15, noite: 20 };
-
-/** A expressão de hora da frase: { m (o trecho), h, min, per } ou null. */
-function acharHora(n) {
-  let m;
-  if ((m = /\bmeio[- ]?dia\b/.exec(n))) return { m, fixa: 12 };
-  if ((m = /\bmeia[- ]?noite\b/.exec(n))) return { m, fixa: 0 };
-  // Três jeitos de dizer a hora: com preposição ("às 9", "às 9h30"), com marca ("9h", "9:30") ou com o período ("9 da noite").
-  const withPrep = /\b(?:as|a|pelas|ate as)\s+(\d{1,2})(?:\s*(?::|h|horas?)(?:\s?(\d{2})(?![\d/]|\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))?)?\b(?:\s+(?:da |de )?(manha|tarde|noite|madrugada))?/.exec(n);
-  const withMark = /\b(\d{1,2})\s*(?::|h|horas?)(?:\s?(\d{2})(?![\d/]|\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))?\b(?:\s+(?:da |de )?(manha|tarde|noite|madrugada))?/.exec(n);
-  const withPeriod = /\b(\d{1,2})()\s+(?:da |de )?(manha|tarde|noite|madrugada)\b/.exec(n);
-  const t = [withPrep, withMark, withPeriod].filter(Boolean).sort((a, b) => a.index - b.index || b[0].length - a[0].length)[0];
-  return t ? { m: t } : null;
-}
 
 /**
  * A frase tem dia da semana E data ("sexta dia 20 às 10h", "sexta às 9h de pagar o boleto do dia 20"): qual é o QUANDO? A data explícita, a não ser que o
@@ -152,7 +182,7 @@ function diaDaSemanaVence({ n, semana, data, hora }) {
   const pontos = (m) => {
     const ini = m.index; const fim = ini + m[0].length;
     if (hora) {
-      const hi = hora.m.index; const hf = hi + hora.m[0].length;
+      const hi = hora.ini; const hf = hora.fim;
       const gap = fim <= hi ? n.slice(fim, hi) : ini >= hf ? n.slice(hf, ini) : 'x';
       if (/^(?:[\s,;:.()–—-]|\b(?:de|da|do|a|as|pela|pelas|e|manha|tarde|noite|cedo)\b)*$/.test(gap)) return 2;
     }
@@ -178,65 +208,96 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
   // ── 1) repetição ──
   let repeat = null;
   let m;
-  if ((m = /\b(?:de segunda a sexta|dias uteis|todo dia util|todos os dias uteis)\b/.exec(n))) { take(m); repeat = { kind: 'weekdays' }; }
-  else if ((m = /\b(?:todos os dias|todo dia(?! \d)|diariamente|todo santo dia)\b/.exec(n))) { take(m); repeat = { kind: 'daily' }; }
-  else if ((m = /\btod[oa]s? (?:as? |os )?(segunda|terca|quarta|quinta|sexta|sabado|domingo)s?(?:-feira)?\b/.exec(n))) { take(m); repeat = { kind: 'weekly', weekday: WEEKDAYS[m[1]] }; }
-  else if ((m = /\btodo dia (\d{1,2})\b/.exec(n))) { take(m); repeat = { kind: 'monthly', day: Number(m[1]) }; }
+  const uteis = /\b(?:(?:de |toda )?seg(?:unda)?(?:[- ]feira)? a sex(?:ta)?(?:[- ]feira)?|dias uteis|todo dia util|todos os dias uteis)\b/.exec(n);
+  if (!uteis && RE_DOIS_DIAS.test(n)) return fail('conflito', 'Ainda não sei guardar mais de um dia da semana no mesmo lembrete. Me pede um para cada dia, por exemplo: “toda terça às 19h…” e depois “toda quinta às 19h…”.');
+  if (uteis) { take(uteis); repeat = { kind: 'weekdays' }; }
+  else if ((m = /\b(?:todos os dias|todo dia(?= \d{1,2}(?:\s*(?:h|:\d)|\s+(?:e (?:meia|quinze|trinta|\d{2})|pras? |em ponto|da (?:manha|tarde|noite)))|(?! \d| primeiro\b))|diariamente|todo santo dia)\b/.exec(n))) { take(m); repeat = { kind: 'daily' }; }
+  else if ((m = /\btod[oa]s? (?:as? |os )?(segunda|terca|quarta|quinta|sexta|sabado|domingo)s?(?:[- ]feira)?\b/.exec(n))) { take(m); repeat = { kind: 'weekly', weekday: WEEKDAYS[m[1]] }; }
+  else if ((m = /\btodo dia (\d{1,2}|primeiro)\b/.exec(n))) { take(m); repeat = { kind: 'monthly', day: diaDito(m[1]) }; }
   else if ((m = /\btodo mes\b/.exec(n))) { take(m); repeat = { kind: 'monthly', day: pn.dia }; }
   else if ((m = /\btoda semana\b/.exec(n))) { take(m); repeat = { kind: 'weekly', weekday: pn.semana }; }
   if (repeat?.kind === 'monthly' && (repeat.day < 1 || repeat.day > 31)) return fail('invalido', 'Esse dia do mês não existe.');
 
-  // ── 2) duração relativa ("daqui a 2 horas", "em meia hora", "em uma hora e meia") ──
+  // ── 2) duração relativa ("daqui a 2 horas", "em meia hora", "em uma hora e meia", "daqui a 3 dias às 10h") ──
   let relative = null;
+  let day = null; // { date: Date (meia-noite), kind: 'hoje'|'amanha'|'semana'|'data'|'relativo', ... }
+  let hora = null;
+  let semDuracao = n; // a frase com a duração em branco: "2 horas" e "meio dia" de dentro dela não são o relógio
   if (!repeat) {
-    const rel = /\b(?:daqui a|daqui|de aqui a|em|dentro de)\s+(\d+(?:[.,]\d+)?|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|meia|meio)\s*(segundos?|minutos?|min|horas?|hrs?|h|dias?|semanas?)\b(?:\s+e\s+(meia|\d{1,2}\s*(?:minutos?|min)))?/.exec(n);
+    const rel = RE_DURACAO.exec(n) ?? duracaoColada(n);
     if (rel) {
-      let qty = numberOf(rel[1]);
-      const unit = unitOf(rel[2]);
-      if (qty !== null && unit) {
-        let ms = qty * unit;
-        if (rel[3]) ms += rel[3] === 'meia' ? unit / 2 : Number(rel[3].replace(/\D+/g, '')) * 60_000;
-        if (ms < 30_000) return fail('invalido', 'O menor prazo é 1 minuto.');
-        take(rel); relative = new Date(now.getTime() + ms);
+      const lida = lerDuracao(rel, now, pn, fz);
+      const fimRel = rel.index + rel[0].length;
+      semDuracao = n.slice(0, rel.index) + ' '.repeat(rel[0].length) + n.slice(fimRel);
+      hora = acharHora(semDuracao, original, { duracao: [rel.index, fimRel] });
+      // "amanhã às 9h de fazer a prova em 2 horas", "sexta de entregar o que vence em 3 dias": o dia já foi dito antes, a duração é do assunto
+      const dito = RE_DIA_DITO.exec(n.slice(0, rel.index));
+      const doAssunto = dito && !ligados(n, [dito.index, dito.index + dito[0].length], [rel.index, fimRel]) && (lida?.dias || acharHora(semDuracao, original));
+      if (lida && !doAssunto) {
+        if (lida.at.getTime() - now.getTime() < 30_000) return fail('invalido', 'O menor prazo é 1 minuto.');
+        take(rel); relative = lida.at;
+        if (lida.dias && (hora || RE_PERIODO_DO_DIA.test(n.slice(fimRel)))) day = { date: atTime(relative, 0, 0, fz), kind: 'relativo' }; // "daqui a 3 dias às 10h": o dia é da duração, a hora é a dita
       }
-    } else if ((m = /\b(?:daqui a|em|dentro de)\s+meia hora\b/.exec(n))) { take(m); relative = new Date(now.getTime() + 30 * 60_000); }
+    } else if ((m = /\b(?:da(?:qu|k)i(?: a| ha)?|em|dentro de)\s+meia hora\b/.exec(n))) { take(m); relative = new Date(now.getTime() + 30 * 60_000); }
   }
-  if (relative) {
+  if (relative && !day) {
     if (relative.getTime() - now.getTime() > MAX_AHEAD_DAYS * 86400000) return fail('invalido', 'Isso é longe demais (o limite é 2 anos).');
     return { ok: true, at: relative, repeat: null, text: stripSpans(original, comLigacao(n, spans)), hasDay: true, hasTime: true };
   }
 
   // ── 3) dia (hoje, amanhã, dia da semana, dia 15, 15/11) ──
-  let day = null; // { date: Date (meia-noite), kind: 'hoje'|'amanha'|'semana'|'data', ... }
   let semanaColada = null;
-  const hora = acharHora(n);
-  if (/\b(?:ontem|anteontem)\b/.test(n)) return fail('passado', 'Isso já passou.');
-  if ((m = /\bdepois de amanha\b/.exec(n))) { take(m); day = { date: addDays(atTime(now, 0, 0, fz), 2, fz), kind: 'amanha' }; }
+  hora ??= day ? null : acharHora(semDuracao, original);
+  const horaSpan = hora && [hora.ini, hora.fim];
+  // "semana que vem", "fim do mês", "no carnaval": com o dia junto, diz de qual semana ou mês ele é; sem o dia, é uma pergunta (abaixo)
+  const periodo = repeat || day ? null : acharPeriodo(semDuracao, original);
+  const doPeriodo = (m) => Boolean(periodo) && !periodo.nomeSolto && !(m.index < periodo.fim && periodo.ini < m.index + m[0].length) && ligados(n, [periodo.ini, periodo.fim], [m.index, m.index + m[0].length], horaSpan)
+    && !(m.index >= periodo.fim && periodoDoAssunto(periodo, n)) // "montar a escala da semana que vem na sexta": a sexta é a que chega
+    // "sexta às 9h, semana que vem tem prova": outra frase ("dia 17, semana que vem, às 9h" é a mesma)
+    && !(m.index < periodo.ini && /[a-z0-9]\s*,\s*(?:(?:no|na|nos|nas|em)\s+)?$/.test(n.slice(0, periodo.ini)) && !/^\s*(?:$|[,;.)]|(?:as|a|pelas)\s+\d|\d{1,2}\s*[h:]|de\s)/.test(n.slice(periodo.fim)));
+  let periodoUsado = false;
+  if (day) { const s = RE_DIA_DA_SEMANA.exec(n); if (s && partesNoFuso(day.date, fz).semana === diaDaSemana(s[1])) semanaColada = s; } // "daqui a 3 dias, sexta, às 10h"
+  else if (/\b(?:ontem|anteontem)\b/.test(n)) return fail('passado', 'Isso já passou.');
+  else if ((m = /\bdepois de amanha\b/.exec(n))) { take(m); day = { date: addDays(atTime(now, 0, 0, fz), 2, fz), kind: 'amanha' }; }
   else if ((m = /\bamanha\b/.exec(n))) { take(m); day = { date: addDays(atTime(now, 0, 0, fz), 1, fz), kind: 'amanha' }; }
-  else if ((m = /\bhoje\b/.exec(n))) { take(m); day = { date: atTime(now, 0, 0, fz), kind: 'hoje' }; }
+  else if ((m = /\b(?:hoje|hj)\b/.exec(n))) { take(m); day = { date: atTime(now, 0, 0, fz), kind: 'hoje' }; }
   else {
-    const semana = repeat ? null : RE_DIA_DA_SEMANA.exec(n);
+    let semana = repeat ? null : RE_DIA_DA_SEMANA.exec(n);
+    if (semana && periodo) { // o dia da semana que está junto do período vale mais que o do assunto ("a escala de sábado na segunda da semana que vem")
+      const todos = [...n.matchAll(new RegExp(RE_DIA_DA_SEMANA.source, 'g'))].filter((x) => x.index + x[0].length <= periodo.ini || x.index >= periodo.fim);
+      semana = todos.find(doPeriodo) ?? todos[0] ?? null;
+    }
     const diaEMes = RE_DIA_E_MES.exec(n); const ddMm = diaEMes ? null : RE_DD_MM.exec(n); const diaN = diaEMes || ddMm ? null : RE_DIA_N.exec(n);
     const data = diaEMes ?? ddMm ?? diaN;
     const lerSemana = (w) => {
-      const wd = WEEKDAYS[w[1]];
-      const proxima = /proxim[oa]/.test(w[0]);
+      const wd = diaDaSemana(w[1]);
+      const fimDoDia = w.index + w[0].length;
+      let proxima = /proxim[oa]/.test(w[0]) || /^ (?:que|q) vem/.test(RE_LIGACAO_DEPOIS.exec(n.slice(fimDoDia))[0]); // "terça que vem" dita numa terça: a outra
       let delta = (wd - pn.semana + 7) % 7;
+      if (doPeriodo(w)) {
+        const seg = (d) => (d + 6) % 7; // a semana começa na segunda (a mesma conta de src/core/inteligencia/periodo.js)
+        if (periodo.tipo === 'semana-que-vem') { periodoUsado = true; return { date: addDays(atTime(now, 0, 0, fz), 7 - seg(pn.semana) + seg(wd), fz), kind: 'semana', weekday: wd }; }
+        if (periodo.tipo === 'semana-atual') { periodoUsado = true; return { date: addDays(atTime(now, 0, 0, fz), seg(wd) - seg(pn.semana), fz), kind: 'semana', weekday: wd }; }
+        if (periodo.tipo === 'fim-de-semana' && (wd === 0 || wd === 6)) { periodoUsado = true; proxima ||= periodo.proximo; }
+        if (periodo.tipo === 'poucos-dias' || /^(?:fim|final|finalzinho|comeco|comecinho|inicio|meio|meados) da semana$/.test(periodo.trecho) || (periodo.tipo === 'feriado' && !periodo.nomeado)) periodoUsado = true; // "no feriado, sexta às 9h"
+      }
       if (delta === 0 && proxima) delta = 7;
       return { date: addDays(atTime(now, 0, 0, fz), delta, fz), kind: 'semana', weekday: wd, delta };
     };
     if (semana && (!data || diaDaSemanaVence({ n, semana, data, hora }))) { take(semana); day = lerSemana(semana); }
     else if (diaEMes) {
       m = take(diaEMes);
-      const mo = MESES[m[2]]; const dd = Number(m[1]);
-      const y = m[3] ? Number(m[3]) : pn.ano;
+      const mo = MESES[m[2]]; const dd = diaDito(m[1]);
+      const doAno = doPeriodo(m); periodoUsado = doAno;
+      const y = m[3] ? Number(m[3]) : pn.ano + (doAno ? periodo.anoRel : 0); // "10 de janeiro do ano que vem"
       if (dd < 1 || dd > daysInMonth(y, mo)) return fail('invalido', 'Essa data não existe.');
       let date = dayAt(y, mo, dd, fz);
       if (!m[3] && date < atTime(now, 0, 0, fz)) date = dayAt(y + 1, mo, dd, fz);
       day = { date, kind: 'data' };
     } else if (ddMm) {
       m = take(ddMm);
-      let y = m[3] ? Number(m[3]) : pn.ano;
+      const doAno = doPeriodo(m); periodoUsado = doAno;
+      let y = m[3] ? Number(m[3]) : pn.ano + (doAno ? periodo.anoRel : 0);
       if (y < 100) y += 2000;
       const mo = Number(m[2]) - 1; const dd = Number(m[1]);
       if (mo < 0 || mo > 11 || dd < 1 || dd > daysInMonth(y, mo)) return fail('invalido', 'Essa data não existe.');
@@ -245,17 +306,26 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
       day = { date, kind: 'data' };
     } else if (diaN) {
       m = take(diaN);
-      const dd = Number(m[1]);
+      const dd = diaDito(m[1]);
       if (dd < 1 || dd > 31) return fail('invalido', 'Esse dia do mês não existe.');
       let y = pn.ano; let mo = pn.mes - 1;
-      if (dd < pn.dia) { mo += 1; if (mo > 11) { mo = 0; y += 1; } }
+      const doMes = doPeriodo(m) && !periodo.nomeado && !(periodo.anoRel && periodo.mes === null); periodoUsado = doMes;
+      if (doMes && periodo.mes !== null) { y = periodo.ano ?? pn.ano + (periodo.anoRel || (periodo.mes < mo || (periodo.mes === mo && dd < pn.dia) ? 1 : 0)); mo = periodo.mes; } // "em janeiro, dia 10"
+      else if (doMes && periodo.mesRel) { mo += 1; if (mo > 11) { mo = 0; y += 1; } } // "dia 10 do mês que vem": o do mês que vem, mesmo que o deste mês não tenha passado
+      else if (doMes && periodo.tipo === 'mes-atual') { if (dd < pn.dia) return fail('passado', 'Esse dia já passou.'); }
+      else if (dd < pn.dia) { mo += 1; if (mo > 11) { mo = 0; y += 1; } }
       if (dd > daysInMonth(y, mo)) return fail('invalido', `O mês ${pad(mo + 1)} não tem dia ${dd}.`);
-      day = { date: dayAt(y, mo, dd, fz), kind: 'data', fromDayWord: true };
+      day = { date: dayAt(y, mo, dd, fz), kind: 'data', fromDayWord: !(doMes && (periodo.mes !== null || periodo.mesRel || periodo.tipo === 'mes-atual')), diaSolto: true };
     }
     // "sexta dia 18 às 10h": o dia da semana colado na data, e certo, não sobra no texto (se for outro dia, a pergunta de conflito resolve)
-    if (day?.kind === 'data' && semana && partesNoFuso(day.date, fz).semana === WEEKDAYS[semana[1]]) semanaColada = semana;
+    if (day?.kind === 'data' && semana && partesNoFuso(day.date, fz).semana === diaDaSemana(semana[1])) semanaColada = semana;
   }
 
+  // "no natal às 20h": tem data certa
+  if (!day && periodo?.tipo === 'natal' && periodoEhQuando(periodo, { n, hora: horaSpan })) {
+    const dd = /^vespera/.test(periodo.trecho) ? 24 : 25; const deste = dayAt(pn.ano, 11, dd, fz);
+    take({ index: periodo.ini, 0: periodo.trecho }); day = { date: deste < atTime(now, 0, 0, fz) ? dayAt(pn.ano + 1, 11, dd, fz) : deste, kind: 'data' };
+  }
   const dayIdx = day ? spans.length - 1 : -1; // o trecho do dia é o último lido até aqui
   let periodoDoDia = null;
   if (day) {
@@ -267,24 +337,22 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
       if (/^[\s,;()–—-]*$/.test(entre)) spans.push([Math.min(a, df), Math.max(b, di)]);
     }
   }
+  if (periodoUsado) spans.push([periodo.ini, periodo.fim]); // "segunda DA SEMANA QUE VEM": já foi lido, não sobra no texto
 
   // ── 4) hora do dia ──
   let h = null; let min = 0; let hasTime = false;
-  if (hora?.fixa !== undefined) { take(hora.m); h = hora.fixa; hasTime = true; }
-  else if (hora) {
-    const t = hora.m;
-    let hh = Number(t[1]); const mm = t[2] ? Number(t[2]) : 0; const per = t[3];
-    if (per === 'tarde' || per === 'noite') { if (hh < 12) hh += 12; if (per === 'noite' && hh === 24) hh = 0; }
-    if (per === 'madrugada' && hh === 12) hh = 0;
-    if (!per && ((periodoDoDia === 'tarde' && hh >= 1 && hh <= 7) || (periodoDoDia === 'noite' && hh >= 5 && hh <= 11))) hh += 12; // "hoje à noite às 8h"
-    if (hh > 23 || mm > 59) return fail('invalido', 'Esse horário não existe.');
-    // leva junto a preposição que vem logo antes ("às"), para ela não sobrar no texto do lembrete
-    const before = /(?:^|\s)(?:as|a|pelas|ate as)\s+$/.exec(n.slice(0, t.index));
-    spans.push([before ? t.index - before[0].replace(/^\s/, '').length : t.index, t.index + t[0].length]);
-    h = hh; min = mm; hasTime = true;
+  if (hora) {
+    const { per } = hora; h = hora.h; min = hora.min;
+    if (per === 'tarde' || per === 'noite') { if (h < 12) h += 12; else if (per === 'noite' && h === 12) h = 0; }
+    if (per === 'madrugada' && h === 12) h = 0;
+    if (!per && !hora.fixa && ((periodoDoDia === 'tarde' && h >= 1 && h <= 7) || (periodoDoDia === 'noite' && h >= 5 && h <= 11))) h += 12; // "hoje à noite às 8h"
+    if (h > 23 || min > 59) return fail('invalido', 'Esse horário não existe.');
+    // leva junto o que vem logo antes ("às", "por volta das"), para não sobrar no texto do lembrete; o intervalo ("reunião das 14h às 16h") fica inteiro nele
+    if (!hora.faixa) spans.push([(hora.prep === 'pelas' ? /(?:(?:^|\s)la\s+)?$/ : RE_ANTES_DA_HORA).exec(n.slice(0, hora.ini)).index, hora.fim]);
+    hasTime = true;
   } else if (periodoDoDia) { h = HORA_DO_PERIODO[periodoDoDia]; hasTime = true; } // "amanhã de manhã", "amanhã cedo", "hoje à noite": horários padrão
   else if (day) {
-    const per = /\b(?:de |pela |a |à )?(manha|tarde|noite)\b/.exec(n);
+    const per = /(?<!\bmais )\b(?:de |pela |a |à )?(manha|tarde|noite)\b/.exec(n); // "hoje mais tarde" não diz a hora
     if (per) { take(per); h = HORA_DO_PERIODO[per[1]]; hasTime = true; }
   }
 
@@ -298,6 +366,16 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     return { ok: true, at, repeat: r, text: rest, hasDay: true, hasTime: true };
   }
   if (!day && !hasTime) return fail('sem-horario', 'Não achei quando.');
+  if (periodo?.pergunta && !periodoUsado) {
+    const lido = day && { ini: spans[dayIdx][0], fim: spans[dayIdx][1], exato: day.kind !== 'semana' && !day.diaSolto, junto: doPeriodo({ index: spans[dayIdx][0], 0: n.slice(...spans[dayIdx]) }) };
+    if (periodoEhQuando(periodo, { n, hora: horaSpan, dia: lido })) {
+      const completo = `${periodo.exemploInteiro} às ${hasTime ? hm(h, min) : '09:00'}`;
+      return {
+        ...fail('dia-vago', `${periodo.pergunta} Diga o dia, por exemplo: “${completo}”.`), pergunta: periodo.pergunta, exemplo: periodo.exemplo, completo, repete: periodo.repete, trecho: original.slice(periodo.ini, periodo.fim),
+        hour: hasTime ? h : null, minute: min, text: stripSpans(original, comLigacao(n, [...spans.filter((_, i) => i !== dayIdx), ...(periodoCompletaOAssunto(periodo, n) ? [] : [[periodo.ini, periodo.fim]])])),
+      };
+    }
+  }
   let at;
   if (day) {
     if (!hasTime) {
@@ -322,10 +400,12 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
   // Conflito: sobrou no texto outra data que NÃO é a que foi lida ("amanhã às 19h ... 04/12"): não grava, pergunta qual vale.
   if (day) {
     const dayLabel = dayIdx >= 0 ? original.slice(...spans[dayIdx]).replace(/^(?:no|na|em|para|pra|o|a)\s+/i, '').trim() : '';
-    const outra = outraData({ n, original, spans, at, pn, fz, dayLabel });
+    const outra = outraData({ n, original, spans, at, pn, fz, dayLabel, diaSpan: spans[dayIdx] });
     if (outra) return fail('conflito', outra);
   }
-  return { ok: true, at, repeat: null, text: rest, hasDay: Boolean(day), hasTime };
+  // de qual período é o dia ("terça da semana que vem"): quem corrige depois ("não, é quarta") fala da mesma semana ou do mesmo mês
+  const doPeriodoDito = periodoUsado && (periodo.tipo === 'semana-que-vem' ? 'semana' : day?.diaSolto && (periodo.mesRel || periodo.mes !== null) ? 'mes' : null);
+  return { ok: true, at, repeat: null, text: rest, hasDay: Boolean(day), hasTime, ...(doPeriodoDito ? { doPeriodo: doPeriodoDito } : {}) };
 }
 
 const SEM_DIA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'];
@@ -333,7 +413,8 @@ const SEM_DIA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'dom
  * Procura, no que sobrou do texto (sem os trechos já lidos), outra data diferente da escolhida. Devolve a pergunta pronta ou null.
  * Entende dd/mm[/aa[aa]], "dia N de <mês> [de AAAA]", "hoje"/"amanhã"/"depois de amanhã" e dia da semana.
  */
-function outraData({ n, original, spans, at, pn, fz, dayLabel }) {
+const RE_OUTRO_DIA = new RegExp(`^[\\s,]*(?:ou|e)\\s+(?:dia\\s+)?(\\d{1,2})(?![\\d/:]|\\s*h|${COISAS}|\\s+de\\s+(?:${MESES_RE}))`);
+function outraData({ n, original, spans, at, pn, fz, dayLabel, diaSpan }) {
   const mask = n.split('');
   for (const [a, b] of spans) for (let i = a; i < b && i < mask.length; i++) mask[i] = ' ';
   const nm = mask.join('');
@@ -358,13 +439,16 @@ function outraData({ n, original, spans, at, pn, fz, dayLabel }) {
     if (!m[3] && dayAt(y, mo, dd, fz) < hojeMeiaNoite) y += 1;
     achados.push({ i: m.index, j: m.index + m[0].length, label: original.slice(m.index, m.index + m[0].length), parts: ymd(y, mo + 1, dd) });
   }
-  const reMes = new RegExp(`\\b(?:dia )?(\\d{1,2}) de (${MESES_RE})(?: de (\\d{4}))?\\b`, 'g');
+  const reMes = new RegExp(`${FORA_DE_ENDERECO}\\b(?:dia )?(\\d{1,2}) de (${MESES_RE})(?: de (\\d{4}))?\\b`, 'g');
   while ((m = reMes.exec(nm))) {
     const mo = MESES[m[2]]; const dd = Number(m[1]); let y = m[3] ? Number(m[3]) : pn.ano;
     if (dd < 1 || dd > daysInMonth(y, mo)) continue;
     if (!m[3] && dayAt(y, mo, dd, fz) < hojeMeiaNoite) y += 1;
     achados.push({ i: m.index, j: m.index + m[0].length, label: original.slice(m.index, m.index + m[0].length), parts: ymd(y, mo + 1, dd) });
   }
+  // "dia 15 ou 16 às 9h", "dia 15 e 16": dois dias num pedido só
+  const outroDia = /\bdia \d{1,2}$/.test(n.slice(...diaSpan)) && RE_OUTRO_DIA.exec(n.slice(diaSpan[1]));
+  if (outroDia) return `Você disse ${dayLabel} e também dia ${outroDia[1]}: qual vale?`;
   const palavras = [[/\bdepois de amanha\b/g, 2], [/\bamanha\b(?!\s+(?:de |a )?(?:manha|cedo))/g, 1], [/\bhoje\b/g, 0]];
   for (const [re, k] of palavras) {
     while ((m = re.exec(nm))) { const d = somarDias(pn, k); achados.push({ i: m.index, j: m.index + m[0].length, label: original.slice(m.index, m.index + m[0].length), parts: ymd(d.ano, d.mes, d.dia) }); }
@@ -389,7 +473,7 @@ const PREP = '(?:para|pra|pro|de|da|do|em|na|no)';
 const RE_LIGACAO_ANTES = new RegExp(`(?:(?<=^|[\\s,;(])(?:no maximo(?: ate)?|ate(?: no maximo)?|com (?:o )?(?:prazo|vencimento)(?: (?:ate|${PREP}))?|que vence(?: (?:ate|${PREP}))?|${PREP})`
   + `|[,;–—-] ?vence(?: ${PREP})?)(?: (?:o|a|as))? $`);
 // "sexta QUE VEM", "sexta NO MÁXIMO". Em "sexta que vem o técnico" o "vem" é do assunto e fica.
-const RE_LIGACAO_DEPOIS = /^(?: que vem(?=\s*(?:[,.;:!?)]|$)|\s+(?:a|as|ao|ate|de|para|pra|no|na|em|\d|\p{L}+r\b)))?(?: no maximo(?=\s*(?:[,.;:!?)]|$)))?/u;
+const RE_LIGACAO_DEPOIS = /^(?: (?:que|q) vem(?=\s*(?:[,.;:!?)]|$)|\s+(?:a|as|ao|ate|pelas|por|meio|meia|de|para|pra|no|na|em|\d|\p{L}+r\b)))?(?: no maximo(?=\s*(?:[,.;:!?)]|$)))?/u;
 
 /** Os trechos de data e hora com a ligação junto (os índices são os de `n`, que tem o tamanho do original). */
 const comLigacao = (n, spans) => spans.map(([a, b]) => [RE_LIGACAO_ANTES.exec(n.slice(0, a))?.index ?? a, b + RE_LIGACAO_DEPOIS.exec(n.slice(b))[0].length]);
