@@ -779,6 +779,346 @@ console.log('Garantias da correção do último lembrete');
   }
 }
 
+// ───────────────────────── o dia certo: duração com hora, "que vem", semana e mês que vem, e a pergunta quando o dia não foi dito ─────────────────────────
+console.log('O dia certo, ou a pergunta');
+{
+  // agora: quarta-feira, 11/11/2026, 14:30
+  const CERTOS = [
+    // a duração diz o dia e a hora dita vale (antes ficava a hora de agora)
+    ['daqui a 3 dias às 10h de regar', L(2026, 11, 14, 10, 0), 'de regar'], ['às 10h daqui a 3 dias de regar', L(2026, 11, 14, 10, 0), 'de regar'], ['daqui a uma semana às 10h de regar', L(2026, 11, 18, 10, 0), 'de regar'],
+    ['em 2 semanas às 9h de regar', L(2026, 11, 25, 9, 0), 'de regar'], ['daqui a 2 dias de manhã de regar', L(2026, 11, 13, 8, 0), 'de regar'], ['daqui a 2 dias à noite de regar', L(2026, 11, 13, 20, 0), 'de regar'],
+    ['daqui a 1 semana e 3 dias às 9h de regar', L(2026, 11, 21, 9, 0), 'de regar'], ['daqui a vinte e cinco dias às 9h de regar', L(2026, 12, 6, 9, 0), 'de regar'], ['daqui a treze dias às 9h de regar', L(2026, 11, 24, 9, 0), 'de regar'],
+    ['daqui a uns 3 dias às 9h de regar', L(2026, 11, 14, 9, 0), 'de regar'], ['daqui a 2 dias, sexta, às 10h de regar', L(2026, 11, 13, 10, 0), ', de regar'],
+    // mês e ano: o mesmo dia, lá na frente (e sem hora, a hora de agora, como nos dias)
+    ['daqui a um mês às 9h de regar', L(2026, 12, 11, 9, 0), 'de regar'], ['daqui a 2 meses às 9h de regar', L(2027, 1, 11, 9, 0), 'de regar'], ['em 6 meses de regar', L(2027, 5, 11, 14, 30), 'de regar'],
+    ['daqui a um ano às 9h de regar', L(2027, 11, 11, 9, 0), 'de regar'], ['daqui a um ano e meio às 9h de regar', L(2028, 5, 11, 9, 0), 'de regar'],
+    // a duração que faz parte do assunto não troca o dia que já foi dito
+    ['amanhã às 9h de fazer a prova em 2 horas', L(2026, 11, 12, 9, 0), 'de fazer a prova em 2 horas'], ['hoje às 18h de pagar o boleto que vence em 3 dias', L(2026, 11, 11, 18, 0), 'de pagar o boleto que vence em 3 dias'],
+    ['hoje de ligar daqui a 2 horas', L(2026, 11, 11, 16, 30), 'hoje de ligar'],
+    // "quarta que vem" dita numa quarta é a outra; "sexta que vem" continua a que chega
+    ['quarta que vem às 18h de regar', L(2026, 11, 18, 18, 0), 'de regar'], ['quarta q vem às 18h de regar', L(2026, 11, 18, 18, 0), 'de regar'], ['quarta às 18h de regar', L(2026, 11, 11, 18, 0), 'de regar'], ['sexta que vem às 9h de regar', L(2026, 11, 13, 9, 0), 'de regar'],
+    ['quinta feira às 9h de regar', L(2026, 11, 12, 9, 0), 'de regar'],
+    // o dia da semana DA SEMANA QUE VEM (segunda a domingo), em qualquer ordem, e nada disso sobra no texto
+    ['sexta da semana que vem às 9h de regar', L(2026, 11, 20, 9, 0), 'de regar'], ['segunda da semana que vem às 9h de regar', L(2026, 11, 16, 9, 0), 'de regar'], ['domingo da próxima semana às 9h de regar', L(2026, 11, 22, 9, 0), 'de regar'],
+    ['semana que vem na sexta às 9h de regar', L(2026, 11, 20, 9, 0), 'de regar'], ['sexta às 9h da semana que vem de regar', L(2026, 11, 20, 9, 0), 'de regar'], ['de regar na sexta da semana que vem às 9h', L(2026, 11, 20, 9, 0), 'de regar'],
+    ['sexta desta semana às 9h de regar', L(2026, 11, 13, 9, 0), 'de regar'], ['no fim de semana, sábado às 10h de regar', L(2026, 11, 14, 10, 0), ', de regar'],
+    // o dia DO MÊS QUE VEM, mesmo que o deste mês ainda não tenha passado
+    ['dia 20 do mês que vem às 9h de regar', L(2026, 12, 20, 9, 0), 'de regar'], ['mês que vem, dia 20, às 9h de regar', L(2026, 12, 20, 9, 0), ',, de regar'], ['dia 5 do mês que vem às 9h de regar', L(2026, 12, 5, 9, 0), 'de regar'],
+    ['em março, dia 10, às 9h de regar', L(2027, 3, 10, 9, 0), ',, de regar'], ['20 de novembro do ano que vem às 9h de regar', L(2027, 11, 20, 9, 0), 'de regar'], ['no fim do mês, dia 28, às 9h de regar', L(2026, 11, 28, 9, 0), ',, de regar'],
+    ['no natal às 20h de ligar', L(2026, 12, 25, 20, 0), 'de ligar'],
+    // o período é do ASSUNTO: a data dita (ou só a hora) continua valendo, e o texto fica inteiro
+    ['amanhã às 9h de planejar a semana que vem', L(2026, 11, 12, 9, 0), 'de planejar a semana que vem'], ['às 9h de planejar a semana que vem', L(2026, 11, 12, 9, 0), 'de planejar a semana que vem'],
+    ['de planejar a semana que vem às 9h', L(2026, 11, 12, 9, 0), 'de planejar a semana que vem'], ['amanhã às 9h de marcar a consulta na semana que vem', L(2026, 11, 12, 9, 0), 'de marcar a consulta na semana que vem'],
+    ['às 18h de comprar carne pro fim de semana', L(2026, 11, 11, 18, 0), 'de comprar carne pro fim de semana'], ['sexta às 9h, semana que vem tem prova', L(2026, 11, 13, 9, 0), ', semana que vem tem prova'],
+    ['às 18h que semana que vem tem prova', L(2026, 11, 11, 18, 0), 'que semana que vem tem prova'], ['sexta às 10h de pagar a fatura do mês que vem', L(2026, 11, 13, 10, 0), 'de pagar a fatura do mês que vem'],
+    ['às 18h de comprar o presente de natal', L(2026, 11, 11, 18, 0), 'de comprar o presente de natal'], ['às 18h de fechar essa semana', L(2026, 11, 11, 18, 0), 'de fechar essa semana'], ['às 18h de ligar para Marco', L(2026, 11, 11, 18, 0), 'de ligar para Marco'],
+    ['natal, 25 de dezembro às 20h', L(2026, 12, 25, 20, 0), 'natal,'],
+  ];
+  for (const [frase, quando, texto] of CERTOS) { r = when(frase); eq([r.ok, r.ok ? r.at.toString() : r.message, r.text], [true, quando.toString(), texto], frase); }
+  // 31/01 + um mês: o último dia de fevereiro, nunca 3 de março
+  eq(when('daqui a um mês às 9h x', L(2027, 1, 31, 14, 0)).at, L(2027, 2, 28, 9, 0)); eq(when('dia 5 do mês que vem às 9h x', L(2026, 12, 29, 9, 0)).at, L(2027, 1, 5, 9, 0), 'dezembro vira janeiro do outro ano');
+  // no domingo, a semana que vem começa na segunda seguinte
+  eq(when('segunda da semana que vem às 9h x', L(2026, 11, 15, 10, 0)).at, L(2026, 11, 16, 9, 0)); eq(when('domingo da semana que vem às 9h x', L(2026, 11, 15, 10, 0)).at, L(2026, 11, 22, 9, 0));
+
+  // sem o dia, ela PERGUNTA: nunca hoje nem amanhã
+  const PERGUNTAS = [
+    ['semana que vem às 9h de regar', 'Em que dia da semana que vem?'], ['de regar na semana que vem às 9h', 'Em que dia da semana que vem?'], ['às 9h de regar na semana que vem', 'Em que dia da semana que vem?'], ['na próxima semana às 9h de regar', 'Em que dia da semana que vem?'],
+    ['semana que vem às 9h de confirmar o voo de sexta', 'Em que dia da semana que vem?'], ['no fim de semana às 10h de regar', 'Sábado ou domingo?'], ['fds às 10h de regar', 'Sábado ou domingo?'], ['mês que vem às 9h de regar', 'Em que dia do mês que vem?'],
+    ['sexta do mês que vem às 9h de regar', 'Em que dia do mês que vem?'], ['em março às 9h de regar', 'Em que dia de março?'], ['no fim do mês às 9h de regar', 'Em que dia, exatamente?'], ['no começo do ano que vem às 9h de regar', 'Em que dia, exatamente?'],
+    ['ano que vem às 9h de regar', 'Em que dia do ano que vem?'], ['no quinto dia útil às 9h de regar', 'Em que data cai esse dia?'], ['na primeira segunda do mês que vem às 9h de regar', 'Em que data cai esse dia?'], ['na segunda quinzena às 9h de regar', 'Em que dia, exatamente?'],
+    ['no carnaval às 9h de regar', 'Em que data cai?'], ['na terça de carnaval às 9h de regar', 'Em que data cai?'], ['na sexta-feira santa às 9h de regar', 'Em que data cai?'], ['daqui a uns dias às 9h de regar', 'Em que dia, exatamente?'], ['essa semana às 9h de regar', 'Em que dia desta semana?'],
+  ];
+  for (const [frase, pergunta] of PERGUNTAS) { r = when(frase); eq([r.ok, r.reason, r.pergunta], [false, 'dia-vago', pergunta], frase); ok(r.message.startsWith(pergunta) && r.message.includes(r.completo), frase); }
+  // o exemplo que ela dá, dito de volta, é entendido
+  for (const [frase] of PERGUNTAS) { const e = when(frase).completo; eq(when(e).ok, true, `${frase} -> ${e}`); }
+  r = when('semana que vem às 9h15 de regar'); eq([r.hour, r.minute, r.trecho, r.text], [9, 15, 'semana que vem', 'de regar']);
+  eq(when('daqui a 2 dias, na quinta, às 10h de regar').reason, 'conflito', 'daqui a 2 dias é sexta: pergunta qual vale');
+  eq([when('segunda desta semana às 9h x').reason, when('dia 3 deste mês às 9h x').reason, when('dia 31 do mês que vem às 9h x', L(2027, 1, 5, 9, 0)).reason], ['passado', 'passado', 'invalido']);
+  eq(when('semana que vem de regar').reason, 'sem-horario', 'sem hora nenhuma, segue como era: a conversa pergunta');
+  eq(when('daqui a 5 anos x').reason, 'invalido', 'longe demais');
+
+  // no pedido: a pergunta sai pronta e não grava; pergunta com "?" é da conversa; dois pedidos juntos não viram um pela metade
+  eq(p('me lembra semana que vem às 9h de regar').action, 'ask-day'); eq(p('me lembra semana que vem às 9h de regar').text, 'regar'); eq(p('Yui, pelo amor de tudo me lembra semana que vem às 9h de regar').action, 'ask-day');
+  eq(p('me lembra o que marcamos na semana que vem às 9h?'), null); eq(p('me lembra semana que vem de regar'), null);
+  eq(p('me lembra amanhã às 9h de regar e semana que vem às 14h de podar').action, 'ask-day');
+  const DATAS = (t) => p(t).items.map((i) => i.at.toString());
+  eq(DATAS('me lembra quarta que vem às 9h de regar e às 14h de podar'), [L(2026, 11, 18, 9, 0).toString(), L(2026, 11, 18, 14, 0).toString()], 'o segundo é no mesmo dia do primeiro');
+  eq(DATAS('me lembra daqui a 3 dias às 9h de regar e às 14h de podar'), [L(2026, 11, 14, 9, 0).toString(), L(2026, 11, 14, 14, 0).toString()]);
+  eq(DATAS('me lembra amanhã às 9h de regar e sexta às 14h de podar'), [L(2026, 11, 12, 9, 0).toString(), L(2026, 11, 13, 14, 0).toString()], 'cada um com o seu dia');
+  // Os achados da revisão: o que é do ASSUNTO ("a escala da semana que vem", "o simulado de 4 horas", "ovo de páscoa") não muda o dia nem a hora, e o nome sai inteiro.
+  const A = L(2026, 3, 9, 10, 0); const B = L(2026, 10, 13, 10, 0); const C = L(2026, 12, 31, 10, 0); // segunda, terça e quinta
+  const curto = (d) => { const q = new Date(d); const z2 = (x) => String(x).padStart(2, '0'); return `${z2(q.getDate())}/${z2(q.getMonth() + 1)}${q.getFullYear() !== 2026 ? `/${q.getFullYear()}` : ''} ${z2(q.getHours())}:${z2(q.getMinutes())}`; };
+  for (const [agora, t, quer, assunto] of [
+ [A, 'sexta de comprar ovo de páscoa às 17h', '13/03 17:00', 'de comprar ovo de páscoa'], [A, 'amanhã de comprar os ovos de páscoa às 17h', '10/03 17:00', 'de comprar os ovos de páscoa'], [A, 'sexta de olhar a black friday às 17h', '13/03 17:00'], [A, 'sexta de buscar a fantasia de carnaval às 17h', '13/03 17:00'],
+ [A, 'sexta de comprar roupa pro réveillon às 17h', '13/03 17:00'], [A, 'sexta de comprar presente pro dia das mães às 17h', '13/03 17:00', 'de comprar presente pro dia das mães'], [A, 'sexta de ver a escala do feriado às 17h', '13/03 17:00'],
+ [A, 'sexta de organizar a escala da semana que vem às 17h', '13/03 17:00', 'de organizar a escala da semana que vem'], [A, 'dia 12 de organizar a escala da semana que vem às 17h', '12/03 17:00', 'de organizar a escala da semana que vem'], [A, 'sexta mandar o relatório do fim do mês às 17h', '13/03 17:00', 'mandar o relatório do fim do mês'],
+ [A, 'daqui há 2 horas de ligar', '09/03 12:00', 'de ligar'], [A, 'daqui há 3 dias às 10h de ligar', '12/03 10:00', 'de ligar'], [A, 'daki a 3 dias as 10h de ligar', '12/03 10:00', 'de ligar'], [A, 'daqui há meia hora de ligar', '09/03 10:30', 'de ligar'],
+ [A, 'no fim da semana às 9h de ir ao banco', 'dia-vago'], [A, 'no final da semana às 9h de ir ao banco', 'dia-vago'], [A, 'até o fim da semana às 9h de ir ao banco', 'dia-vago'], [A, 'no começo da semana às 9h de ir ao banco', 'dia-vago'], [A, 'no meio da semana às 9h de ir ao banco', 'dia-vago'], [A, 'semana que entra às 9h de ir ao banco', 'dia-vago'], [A, 'mês que entra às 9h de ir ao banco', 'dia-vago'], [A, 'na próx semana às 9h de ir ao banco', 'dia-vago'], [A, 'na prox. semana às 9h de ir ao banco', 'dia-vago'], [A, 'nas próximas semanas às 9h de ir ao banco', 'dia-vago'],
+ [A, 'no fim da semana, sexta às 9h, de ir ao banco', '13/03 09:00'], [A, 'na sexta da próx semana às 9h de ir ao banco', '20/03 09:00', 'de ir ao banco'],
+ [A, 'daqui a 3 dias às 3 e meia da tarde de ligar', '12/03 15:30', 'de ligar'], [A, 'amanhã às 9 e meia de ligar', '10/03 09:30', 'de ligar'], [A, 'amanhã meio-dia e meia de ligar', '10/03 12:30', 'de ligar'], [A, 'amanhã 9 e meia de ligar', '10/03 09:30', 'de ligar'], [A, 'amanhã às 9 e 30 de ligar', '10/03 09:30', 'de ligar'], [A, 'amanhã às 9 horas e 15 minutos de ligar', '10/03 09:15', 'de ligar'], [A, 'amanhã às duas e meia da tarde de ligar', '10/03 14:30', 'de ligar'],
+ [A, 'amanhã às duas da tarde de ligar', '10/03 14:00', 'de ligar'], [A, 'às sete da noite de ligar', '09/03 19:00', 'de ligar'], [A, 'amanhã às sete da manhã de ligar', '10/03 07:00', 'de ligar'], [A, 'amanhã às sete de ligar', '10/03 07:00', 'de ligar'], [A, 'amanhã às vinte e uma horas de ligar', '10/03 21:00', 'de ligar'], [A, 'amanhã à uma da tarde de ligar', '10/03 13:00', 'de ligar'], [A, 'amanhã de levar as duas malas', '10/03 09:00', 'de levar as duas malas'], [A, 'amanhã às 9h de levar as duas malas', '10/03 09:00', 'de levar as duas malas'], [A, 'amanhã as sete da noite de ligar', '10/03 19:00', 'de ligar'],
+ [A, 'sexta às 18h, no fim de semana tem jogo', '13/03 18:00', ', no fim de semana tem jogo'], [A, 'no próximo dia 15 às 9h de pagar o aluguel', '15/03 09:00', 'de pagar o aluguel'],
+ [A, 'dia 17, semana que vem, às 9h de ligar', '17/03 09:00'], [A, 'dia 10, mês que vem, às 9h de ligar', '10/04 09:00'], [A, 'terça, semana que vem, às 9h de ligar', '17/03 09:00'], [A, '10/04, mês que vem, às 9h de ligar', '10/04 09:00'], [A, 'mês que vem, lá pelo dia 5, às 9h de ligar', '05/04 09:00'], [A, 'semana que vem, terça, às 9h de ir ao banco', '17/03 09:00'],
+ [A, 'primeiro de maio às 9h de ligar', '01/05 09:00', 'de ligar'], [A, '1º de maio 9h de ligar', '01/05 09:00', 'de ligar'], [A, 'vinte de abril às 9h de ligar', '20/04 09:00', 'de ligar'], [A, 'dia primeiro às 9h de ligar', '01/04 09:00', 'de ligar'], [A, 'dia vinte às 9h de ligar', '20/03 09:00', 'de ligar'], [A, 'dia 1º às 9h de ligar', '01/04 09:00', 'de ligar'], [A, 'amanhã às 9h de ir na rua quinze de novembro', '10/03 09:00', 'de ir na rua quinze de novembro'], [A, 'às 11h de ir na rua 15 de novembro', '09/03 11:00', 'de ir na rua 15 de novembro'],
+ [A, 'todo dia primeiro às 9h de pagar', '01/04 09:00', 'de pagar'], [A, 'todo dia às 11h de tomar dois', '09/03 11:00', 'de tomar dois'],
+ [A, 'sexta às 15hrs de ligar', '13/03 15:00', 'de ligar'], [A, 'sexta às 15h30min de ligar', '13/03 15:30', 'de ligar'], [A, 'sexta 15 hrs de ligar', '13/03 15:00', 'de ligar'], [A, 'sexta às 9h 20 de março de ligar', '20/03 09:00'],
+ [B, 'daqui a 2 dias de fazer o simulado de 4 horas', '15/10 10:00', 'de fazer o simulado de 4 horas'], [B, 'daqui a 10 dias de cobrar as 2 horas extras', '23/10 10:00', 'de cobrar as 2 horas extras'], [B, 'daqui a 2 dias de renovar o plano de 12 horas', '15/10 10:00', 'de renovar o plano de 12 horas'], [B, 'em 3 dias de tomar o remédio de 8 em 8 horas', '16/10 10:00', 'de tomar o remédio de 8 em 8 horas'], [B, 'daqui a 2 dias de comprar meia-noite em Paris', '15/10 10:00', 'de comprar meia-noite em Paris'], [B, 'daqui a 2 dias de ver se o pedido chegou em 24h', '15/10 10:00', 'de ver se o pedido chegou em 24h'], [B, 'daqui a 2 dias de fazer o simulado de 4 horas às 9h', '15/10 09:00', 'de fazer o simulado de 4 horas'], [B, 'daqui a 2 dias de ligar pro banco às 15h', '15/10 15:00', 'de ligar pro banco'], [B, 'daqui a 2 dias de ligar pro banco 15h', '15/10 15:00', 'de ligar pro banco'], [B, 'daqui a 2 dias ao meio-dia de ligar', '15/10 12:00', 'de ligar'], [B, 'daqui a 2 dias de estudar 4h', '15/10 10:00', 'de estudar 4h'], [B, 'amanhã de fazer o simulado de 4 horas', '14/10 09:00', 'de fazer o simulado de 4 horas'], [B, 'daqui a 2 dias as 10h de ligar', '15/10 10:00', 'de ligar'],
+ [B, 'de ver a escala de sábado com o pessoal na segunda da semana que vem às 9h', '19/10 09:00', 'de ver a escala de sábado com o pessoal'], [B, 'de ver a escala de sábado na segunda da semana que vem às 9h', 'conflito'], [B, 'daqui a 2 dias de manhã de estudar 4h', '15/10 08:00', 'de estudar 4h'], [B, 'de ver se tem vaga no mês que vem sexta às 9h', '16/10 09:00', 'de ver se tem vaga no mês que vem'],
+ [B, 'de montar a escala da semana que vem na sexta', '16/10 09:00', 'de montar a escala da semana que vem'], [B, 'de montar a escala da semana que vem sexta às 10h', '16/10 10:00', 'de montar a escala da semana que vem'], [B, 'de fazer as compras da próxima semana no sábado', '17/10 09:00', 'de fazer as compras da próxima semana'],
+ [B, 'de ligar pro banco na semana que vem na sexta às 9h', '23/10 09:00', 'de ligar pro banco'], [B, 'da reunião da semana que vem na terça às 10h', '20/10 10:00'], [B, 'de ir na reunião da semana que vem na terça às 10h', '20/10 10:00'], [B, 'que tenho prova semana que vem terça às 9h', '20/10 09:00'], [B, 'da reunião da semana que vem às 10h', 'dia-vago'],
+ [B, 'de confirmar o churrasco do fim de semana sexta às 10h', '16/10 10:00', 'de confirmar o churrasco do fim de semana'], [B, 'de separar a roupa pro fim de semana sexta às 10h', '16/10 10:00', 'de separar a roupa pro fim de semana'], [B, 'de levar o bolo pra festa de fim de ano sexta às 10h', '16/10 10:00', 'de levar o bolo pra festa de fim de ano'], [B, 'de planejar o quinto dia útil sexta às 10h', '16/10 10:00', 'de planejar o quinto dia útil'], [B, 'de fechar o caixa do fim do mês sexta', '16/10 09:00', 'de fechar o caixa do fim do mês'], [B, 'de ver o orçamento do ano que vem segunda', '19/10 09:00', 'de ver o orçamento do ano que vem'], [B, 'de pagar o condomínio do próximo mês sexta', '16/10 09:00', 'de pagar o condomínio do próximo mês'],
+ [B, 'de pagar a fatura deste mês dia 5', '05/11 09:00', 'de pagar a fatura deste mês'], [B, 'de fechar o balanço deste mês dia 5 às 9h', '05/11 09:00', 'de fechar o balanço deste mês'], [C, 'de montar a pauta dessa semana na terça às 15h', '05/01/2027 15:00', 'de montar a pauta dessa semana'],
+ [B, 'de entregar o relatório do fim do mês dia 30 às 9h', '30/10 09:00', 'de entregar o relatório do fim do mês'], [B, 'de ler sobre a virada do mês dia 15', '15/10 09:00', 'de ler sobre a virada do mês'], [B, 'de planejar o quinto dia útil 10 de março', '10/03/2027 09:00', 'de planejar o quinto dia útil'], [B, 'de avisar que a reunião é no mês que vem dia 15', '15/10 09:00', 'de avisar que a reunião é no mês que vem'], [B, 'de perguntar se vai ter aula no feriado quinta que vem', '15/10 09:00', 'de perguntar se vai ter aula no feriado'],
+ [B, 'de fechar a escala do mês que vem às 15h', '13/10 15:00', 'de fechar a escala do mês que vem'], [B, 'de pagar o aluguel do mês que vem às 11h', '13/10 11:00', 'de pagar o aluguel do mês que vem'], [B, 'às 20h de ver o que fazer no fim de semana', '13/10 20:00', 'de ver o que fazer no fim de semana'],
+ [B, 'de arrumar o carro para a viagem em dezembro dia 20 às 9h', '20/12 09:00'], [B, 'hoje de pagar o boleto que vence em 3 dias', 'sem-horario'], [B, 'amanhã às 9h de confirmar o almoço do meio-dia', '14/10 09:00'],
+  ]) { const r = parseWhen(t, agora); eq(r.ok ? curto(r.at) : r.reason, quer, t); if (assunto !== undefined) eq(r.text, assunto, t); }
+  // Prova por combinação: dia x hora x assunto x ordem das palavras, com a resposta sabida. Os assuntos têm número, hora, data e período que NÃO são do lembrete.
+  {
+    const D = (mes, dia, ano = 2026) => [ano, mes, dia];
+    const DIAS = [['amanhã', D(10, 14)], ['sexta', D(10, 16)], ['na sexta', D(10, 16)], ['no sábado', D(10, 17)], ['dia 20', D(10, 20)], ['no dia 5', D(11, 5)], ['25/11', D(11, 25)], ['20 de novembro', D(11, 20)], ['depois de amanhã', D(10, 15)], ['daqui a 3 dias', D(10, 16)], ['daqui a uma semana', D(10, 20)], ['sexta que vem', D(10, 16)], ['sexta da semana que vem', D(10, 23)], ['na semana que vem, quinta,', D(10, 22)], ['dia 5 do mês que vem', D(11, 5)], ['segunda-feira', D(10, 19)], ['em 2 semanas', D(10, 27)], ['próxima segunda', D(10, 19)]];
+    const HORAS = [['às 9h', 9, 0], ['15h', 15, 0], ['às 9 e meia', 9, 30], ['às 3 da tarde', 15, 0], ['ao meio-dia', 12, 0], ['às sete da noite', 19, 0], ['por volta das 15h', 15, 0], ['às 14 horas', 14, 0], ['às 15h30min', 15, 30], ['por volta de 15 horas', 15, 0], ['às 10', 10, 0]];
+    const ASSUNTOS = ['ligar pro banco', 'pagar a luz', 'levar o carro na oficina', 'comprar pão', 'comprar as duas malas', 'comprar 2 quilos de arroz', 'tomar 1 comprimido', 'dar banho às duas cachorras', 'fechar a escala da semana que vem', 'ver o relatório do fim do mês', 'comprar carne pro churrasco do fim de semana', 'comprar ovo de páscoa', 'fazer o simulado de 4 horas', 'cobrar as horas extras', 'ir ao dentista', 'assistir a aula', 'mandar o e-mail pro time', 'planejar o mês que vem', 'pagar o condomínio do próximo mês', 'ir na rua 15 de novembro', 'comprar presente de natal', 'levar as três crianças na escola', 'gravar o episódio 12', 'ler o capítulo 3', 'comprar uma dúzia e meia de ovos', 'preparar a festa de fim de ano', 'ver o orçamento do ano que vem', 'buscar a encomenda', 'tomar o remédio de 8 em 8 horas', 'renovar o plano de 12 meses', 'fazer o bolo do carnaval', 'avisar que a reunião mudou', 'pagar o boleto de março', 'estudar pra prova', 'treinar', 'descansar uma hora', 'dormir oito horas', 'comprar dez pães', 'separar dois quilos de feijão', 'ligar para as sete tias'].filter((a) => a !== 'treinar'); // "treinar 15h" tanto pode ser a hora quanto a duração
+    const FORMAS = [(d, h, a) => `${d} ${h} de ${a}`, (d, h, a) => `de ${a} ${d} ${h}`, (d, h, a) => `${h} ${d} de ${a}`, (d, h, a) => `${d} de ${a} ${h}`];
+    const so = (t) => String(t).replace(/^[\s,]*(?:de\s+)?/, '').replace(/[\s,]+$/, '').replace(/\s+/g, ' ');
+    const erradas = []; let k = 0;
+    for (const [d, dia] of DIAS) for (const a of ASSUNTOS) for (const forma of FORMAS) {
+      const [h, hh, mm] = HORAS[k++ % HORAS.length]; const t = forma(d, h, a); const r = parseWhen(t, B);
+      if (!r.ok || r.at.getTime() !== L(...dia, hh, mm).getTime() || so(r.text) !== a) erradas.push(`${t} => ${r.ok ? `${curto(r.at)} "${r.text}"` : r.reason}`);
+    }
+    eq(erradas, [], `${erradas.length} de ${k} frases`); ok(k > 2500);
+    // e o outro lado: o período sem o dia é pergunta, nunca um dia inventado
+    const PERIODOS = ['semana que vem', 'na semana que vem', 'na próxima semana', 'na outra semana', 'na semana que entra', 'essa semana', 'nesta semana', 'no fim de semana', 'fim de semana que vem', 'no próximo fim de semana', 'mês que vem', 'no mês que vem', 'no próximo mês', 'esse mês', 'ano que vem', 'em março', 'em dezembro', 'no fim do mês', 'no começo do mês', 'no fim da semana', 'no meio da semana', 'no começo do mês que vem', 'no quinto dia útil', 'na última sexta do mês', 'no último dia do mês', 'daqui a uns dias', 'nos próximos dias', 'no carnaval', 'no feriado', 'no dia das mães', 'no fim do ano', 'lá pro fim do mês', 'na primeira semana de janeiro']; const semPergunta = []; k = 0;
+    for (const p of PERIODOS) for (const a of ASSUNTOS.filter((x) => !x.startsWith('avisar que'))) for (const forma of FORMAS) { const t = forma(p, HORAS[k++ % HORAS.length][0], a); const r = parseWhen(t, B); if (r.reason !== 'dia-vago' || r.hour === null) semPergunta.push(`${t} => ${r.ok ? curto(r.at) : r.reason}`); }
+    eq(semPergunta, [], `${semPergunta.length} de ${k} frases`); ok(k > 4500);
+  }
+  { // o número do assunto não é a hora do relógio, o período do assunto não é o dia, e as abreviações de quem digita rápido
+    const T13 = L(2026, 10, 13, 10, 0), T10 = L(2026, 11, 10, 10, 0); // duas terças
+    for (const [agora, frase, quer, texto] of [
+ [T13, 'de comprar 2 e meia kg de carne', 'sem-horario'], [T13, 'sexta de levar 2 e meia caixas às 14h', '16/10 14:00', 'de levar 2 e meia caixas'], [T13, 'todo dia de tomar 1 e meia dose às 9h', 'dia 14/10 09:00', 'de tomar 1 e meia dose'],
+ [T13, 'amanhã cedo de tomar 1 e meia xícara de chá', '14/10 08:00', 'de tomar 1 e meia xícara de chá'], [T13, 'amanhã de comprar 2 e meia pizzas', '14/10 09:00', 'de comprar 2 e meia pizzas'], [T13, 'amanhã de tomar 1 e meio comprimido às 8h', '14/10 08:00', 'de tomar 1 e meio comprimido'],
+ [T13, 'amanhã de buscar as 3 crianças ao meio-dia', '14/10 12:00', 'de buscar as 3 crianças'], [T13, 'amanhã de ver o jogo 3 a 2 ao meio-dia', '14/10 12:00', 'de ver o jogo 3 a 2'], [T13, 'amanhã de anotar o placar de 3 a 1 à meia-noite', '14/10 00:00', 'de anotar o placar de 3 a 1'],
+ [T13, 'amanhã de estudar 2 horas à meia-noite', '14/10 00:00', 'de estudar 2 horas'], [T13, 'amanhã de cobrar 2 horas extras ao meio-dia', '14/10 12:00', 'de cobrar 2 horas extras'], [T13, 'amanhã da prova de 4h ao meio-dia', '14/10 12:00', 'da prova de 4h'],
+ [T13, 'amanhã de ligar pro suporte 24h ao meio-dia', '14/10 12:00', 'de ligar pro suporte 24h'], [T13, 'amanhã de ver o relatório das 24h à meia-noite', '14/10 00:00', 'de ver o relatório das 24h'], [T13, 'amanhã de fazer o jejum de 16h até o meio-dia', '14/10 12:00', 'de fazer o jejum de 16h'],
+ [T13, 'daqui a uma semana de ver o jogo 3 a 2', '20/10 10:00', 'de ver o jogo 3 a 2'], [T13, 'daqui a 3 dias de estudar 2 horas às 9h', '16/10 09:00', 'de estudar 2 horas'],
+ [T13, 'amanhã às 9 e 30 reais pro lanche', '14/10 09:00'], [T13, 'amanhã às 9 e 15 alunos chegam', '14/10 09:00'], [T13, 'daqui a 3 dias de reunião das 14h às 16h', '16/10 14:00', 'de reunião das 14h às 16h'],
+ [T13, 'amanhã de ver o vídeo de 2h às 15h', '14/10 15:00', 'de ver o vídeo de 2h'], [T13, 'amanhã de ler João 3:16 às 9h', '14/10 09:00', 'de ler João 3:16'], [T13, 'amanhã da reunião das 14h às 16h', '14/10 14:00', 'da reunião das 14h às 16h'],
+ // por extenso sem "horas"
+ [T10, 'trinta de novembro as onze de ligar', '30/11 11:00', 'de ligar'], [T10, 'vinte de dezembro as sete de ligar', '20/12 07:00', 'de ligar'], [T10, 'dia primeiro as dez de pagar', '01/12 10:00', 'de pagar'], [T10, 'dia vinte as onze', '20/11 11:00'], [T10, 'no natal as onze', '25/12 11:00'], [T10, 'trinta de novembro onze horas', '30/11 11:00'], [T10, 'dia vinte as onze e meia', '20/11 11:30'], [T10, 'daqui a um mes as onze', '10/12 11:00'], [T10, 'sexta as oito de ligar', '13/11 08:00', 'de ligar'],
+ // período antes, do assunto
+ [T10, 'da viagem de fim de ano as 17h', '10/11 17:00', 'da viagem de fim de ano'], [T10, 'de comprar carne pro fds as 19h', '10/11 19:00', 'de comprar carne pro fds'], [T10, 'de fazer a escala pra semana que vem as 18h', 'dia-vago', 'de fazer a escala pra semana que vem'], [T10, 'da festa de fim de ano as 17h', '10/11 17:00'], [T10, 'as 15h de ligar pro tio que volta em janeiro', '10/11 15:00'],
+ [T10, 'de comprar bebida para o fim de semana às 18h', '10/11 18:00'], [T10, 'de montar o cardapio para a semana que vem às 18h', 'dia-vago', 'de montar o cardapio para a semana que vem'], [T10, 'de guardar dinheiro pro mes que vem às 18h', 'dia-vago', 'de guardar dinheiro pro mes que vem'], [T10, 'de ver o que fazer no fds às 18h', '10/11 18:00'], [T10, 'de pedir folga pra semana que vem às 18h', 'dia-vago', 'de pedir folga pra semana que vem'], [T10, 'reuniao de fim de ano as 17h', '10/11 17:00'],
+ [T10, 'de pedir ferias pra janeiro as 18h', 'dia-vago', 'de pedir ferias pra janeiro'], [T10, 'de levar o lixo pro fds as 19h', '10/11 19:00'], [T10, 'de avisar o pessoal sobre o fds as 18h', '10/11 18:00'], [T10, 'de comprar passagem pra janeiro as 18h', 'dia-vago', 'de comprar passagem pra janeiro'],
+ // já era errado
+ [T10, 'quarta semana que vem 18h reuniao', '18/11 18:00', 'reuniao'], [T10, 'sab 7h do remedio', '14/11 07:00', 'do remedio'], [T10, '2a feira 7h do remedio', '16/11 07:00', 'do remedio'], [T10, '6ª feira às 7h do remedio', '13/11 07:00', 'do remedio'], [T10, 'dqui 15 dias 10h de renovar a cnh', '25/11 10:00', 'de renovar a cnh'], [T10, 'amanha 14hs de ligar pro contador', '11/11 14:00', 'de ligar pro contador'], [T10, 'amanha 9 e 30 de ligar', '11/11 09:30', 'de ligar'], [T10, 'do remedio amanha 7 da matina', '11/11 07:00', 'do remedio'],
+ [T10, 'na véspera de natal às 18h de buscar o peru', '24/12 18:00', 'de buscar o peru'],[T10, 'de hoje a 15 dias 9h de ver o carro', '25/11 09:00', 'de ver o carro'], [T10, 'dia 15 ou 16 9h de pagar a luz', 'conflito'], [T10, 'depois do feriado às 9h de ir no banco', 'dia-vago', 'de ir no banco'], [T10, 'antes do natal às 9h de ligar', 'dia-vago', 'de ligar'], [T10, 'dia 15 e 16 às 9h de pagar', 'conflito'], [T10, 'dia 15 às 9h e 10 minutos de pagar', '15/11 09:10'], [T10, 'amanhã de jantar com o Dom às 20h', '11/11 20:00', 'de jantar com o Dom'], [T10, 'de jantar com o Dom às 20h', '10/11 20:00', 'de jantar com o Dom'], [T10, 'dom 9h de ligar', '15/11 09:00', 'de ligar'], [T10, 'na ter às 9h de ligar', '17/11 09:00', 'de ligar'], [T10, 'preciso ter 2h livres amanhã às 9h', '11/11 09:00'], [T10, 'segunda semana que vem às 9h de ligar', '16/11 09:00', 'de ligar'], [T10, 'na segunda semana do mês às 9h de ligar', 'dia-vago', 'de ligar'], [T10, 'às 9 temos reunião', '11/11 09:00', 'temos reunião'], [T10, 'às 10 mês que vem de ligar', 'dia-vago'], [T10, 'amanhã às 9 horas e 15 minutos de ligar', '11/11 09:15', 'de ligar'], [T10, 'amanhã 25:00 de ligar', 'invalido'], [T10, 'das 22h às 2h de vigiar o forno', '10/11 22:00'], [T10, 'amanhã de 8 às 12h plantão', '11/11 08:00'],
+ // hora com "h" depois dos minutos
+ [T10, 'amanhã 19:30h academia', '11/11 19:30', 'academia'], [T10, 'sexta 14:00h reunião', '13/11 14:00', 'reunião'], [T10, 'amanhã 07:00h de ligar', '11/11 07:00', 'de ligar'], [T10, 'amanhã às 14:00hs consulta', '11/11 14:00', 'consulta'], [T10, 'de ir na academia 19:30hrs', '10/11 19:30', 'de ir na academia'],
+ [T10, 'amanhã às 18:00 hs de sair', '11/11 18:00', 'de sair'], [T10, 'amanhã de dormir oito horas 15h', '11/11 15:00', 'de dormir oito horas'],
+ // contagem não é faixa
+ [T10, 'amanhã de pagar a parcela 10 de 12 às 15h', '11/11 15:00', 'de pagar a parcela 10 de 12'], [T10, 'amanhã de ver o episódio 8 de 10 as 21h', '11/11 21:00', 'de ver o episódio 8 de 10'], [T10, 'amanhã de ligar pra turma de 9 às 14h', '11/11 14:00', 'de ligar pra turma de 9'], [T10, 'amanhã de fazer 3 séries de 12 até as 18h', '11/11 18:00', 'de fazer 3 séries de 12'],
+ [T10, 'amanhã plantão de 8 às 12h', '11/11 08:00', 'plantão de 8 às 12h'], [T10, 'amanhã de 8 às 12h plantão', '11/11 08:00'],
+ // entre X e Y
+ [T10, 'amanhã de receber o técnico entre as 8 e as 12', '11/11 08:00', 'de receber o técnico entre as 8 e as 12'], [T10, 'amanhã de receber o técnico entre 14h e 16h', '11/11 14:00', 'de receber o técnico entre 14h e 16h'], [T10, 'amanhã de ir entre as 9 e as 11', '11/11 09:00', 'de ir entre as 9 e as 11'],
+ // versículo e placar
+ [T10, 'amanhã de ler João 3:16 meio dia', '11/11 12:00', 'de ler João 3:16'], [T10, '15h de ler João 3:16 amanhã', '11/11 15:00', 'de ler João 3:16'],
+ // minutos que faltam
+ [T10, 'amanhã às 5 pro meio dia de sair', '11/11 11:55', 'de sair'], [T10, 'amanhã 10 pras 9 de sair', '11/11 08:50', 'de sair'], [T10, 'amanhã às 10 pras 9', '11/11 08:50', ''], [T10, 'amanhã quinze pras três da tarde de sair', '11/11 14:45', 'de sair'], [T10, 'amanhã às quinze para as três da tarde de sair', '11/11 14:45', 'de sair'],
+ [T10, 'amanhã às 9h de separar 10 pras 9 crianças', '11/11 09:00', 'de separar 10 pras 9 crianças'], [T10, 'amanhã de mandar 10 pras 9 pessoas às 14h', '11/11 14:00', 'de mandar 10 pras 9 pessoas'],
+ // minutos depois do "e"
+ [T10, 'amanhã às 5 e 20 de sair', '11/11 05:20', 'de sair'], [T10, 'amanhã às 8 e quarenta de sair', '11/11 08:40', 'de sair'], [T10, 'amanhã ao meio dia e 40 de sair', '11/11 12:40', 'de sair'], [T10, 'amanhã às 7 e quarenta e cinco de sair', '11/11 07:45', 'de sair'],
+ [T10, 'amanhã de sair as 7 e meia pras aulas', '11/11 07:30', 'de sair pras aulas'], [T10, 'amanhã de ligar as 9 e meia pros meus pais', '11/11 09:30', 'de ligar pros meus pais'],
+ // em ponto, antes das, a partir das, lá pelas
+ [T10, 'amanhã 8 em ponto reunião', '11/11 08:00', 'reunião'], [T10, 'amanhã às 9 em ponto de ligar', '11/11 09:00', 'de ligar'], [T10, 'amanhã às 9h em ponto de ligar', '11/11 09:00', 'de ligar'], [T10, 'amanhã antes das 10h de ligar', '11/11 10:00', 'de ligar'], [T10, 'amanhã a partir das 8h de ligar', '11/11 08:00', 'de ligar'], [T10, 'amanhã lá pelas 10 de ligar', '11/11 10:00', 'de ligar'], [T10, 'amanhã umas 3 da tarde de ligar', '11/11 15:00', 'de ligar'], [T10, 'amanhã de ir lá às 10h', '11/11 10:00', 'de ir lá'], [T10, 'da aula das 14h', '10/11 14:00', 'da aula'],
+ // Dom é gente
+ [T10, 'de buscar Dom 18h', '10/11 18:00', 'de buscar Dom'], [T10, 'de levar Dom as 15h no medico', '10/11 15:00', 'de levar Dom no medico'], [T10, 'de ligar para Dom as 9 da noite', '10/11 21:00', 'de ligar para Dom'], [T10, 'de buscar a Sol e Dom 17h30', '10/11 17:30', 'de buscar a Sol e Dom'], [T10, 'dia 20 da festa de Dom 16h', '20/11 16:00', 'da festa de Dom'], [T10, '25/11 de levar Dom 9h no medico', '25/11 09:00', 'de levar Dom no medico'], [T10, 'dom 9h missa', '15/11 09:00', 'missa'], [T10, 'no dom as 9h missa', '15/11 09:00', 'missa'],
+ // "as 9" sem acento, seguido de palavra em s
+ [T10, 'amanha de ligar as 9 pros meus pais', '11/11 09:00', 'de ligar pros meus pais'], [T10, 'amanha de sair as 7 pros ensaios', '11/11 07:00', 'de sair pros ensaios'], [T10, 'amanha de acordar as 6 vcs', '11/11 06:00', 'de acordar vcs'], [T10, 'amanha de mandar as 8 fotos pro cliente', '11/11 08:00', 'de mandar fotos pro cliente'], [T10, 'amanha de tomar as 8 dois comprimidos', '11/11 08:00', 'de tomar dois comprimidos'], [T10, 'amanha de sair as 7 mas avisa o Joao', '11/11 07:00', 'de sair mas avisa o Joao'], [T10, 'de ligar as 18 pros meus pais', '10/11 18:00', 'de ligar pros meus pais'], [T10, 'amanha de ver as 22 Velozes e Furiosos 7', '11/11 22:00', 'de ver Velozes e Furiosos 7'],
+ [T10, 'amanha de buscar as 3 crianças as 17h', '11/11 17:00', 'de buscar as 3 crianças'], [T10, 'amanha de mandar as 8 fotos pro cliente as 14h', '11/11 14:00', 'de mandar as 8 fotos pro cliente'],
+ // o assunto inteiro
+ [T10, 'as 18h comprar passagem pra janeiro', '10/11 18:00', 'comprar passagem pra janeiro'], [T10, 'semana que vem às 9h de pagar o boleto que vence amanhã', 'dia-vago', 'de pagar o boleto que vence amanhã'],
+ // hj, daqui 1h30, 12 dez
+ [T10, 'hj as 20h jogo', '10/11 20:00', 'jogo'], [T10, 'hj de noite as 8 jogo', '10/11 20:00', 'jogo'], [T10, 'hj 8h de ligar', 'passado'], [T10, 'daqui 1h30 tirar do forno', '10/11 11:30', 'tirar do forno'], [T10, 'daqui 2h30 remedio', '10/11 12:30', 'remedio'], [T10, 'em 1h15 de sair', '10/11 11:15', 'de sair'], [T10, 'dia 12 dezembro 15h dentista', '12/12 15:00', 'dentista'], [T10, 'amanhã de ver a prova em 1h30 às 14h', '11/11 14:00', 'de ver a prova em 1h30'],
+ [T13, 'de confirmar o almoço do meio-dia 11h', '13/10 11:00', 'de confirmar o almoço do meio-dia'], [T13, 'amanhã de ver o jogo 3 a 2', '14/10 09:00', 'de ver o jogo 3 a 2'], [T13, 'amanhã de reservar 1 noite no hotel às 9h', '14/10 09:00', 'de reservar 1 noite no hotel'], [T13, 'amanhã de ligar pro suporte 24h', '14/10 09:00', 'de ligar pro suporte 24h'],
+ [T13, 'de dizer que a consulta é às 15h no centro, amanhã às 10h', '14/10 10:00', 'de dizer que a consulta é às 15h no centro,'], [T10, 'de avisar que a reunião é na semana que vem às 9h', 'dia-vago', 'de avisar que a reunião é na semana que vem'], [T13, 'amanha de buscar as 3 crianças', '14/10 09:00', 'de buscar as 3 crianças'], [T13, 'amanha de cobrar as 2 horas extras', '14/10 09:00', 'de cobrar as 2 horas extras'],
+ // a hora junto do dia ou no começo da frase vence a do assunto
+ [T10, 'amanhã 9h de confirmar o jantar das 8 da noite', '11/11 09:00', 'de confirmar o jantar das 8 da noite'], [T10, 'sexta 10h de reservar a mesa pras 8 da noite', '13/11 10:00', 'de reservar a mesa pras 8 da noite'], [T10, '9h de confirmar o jantar das 8 da noite', '11/11 09:00', 'de confirmar o jantar das 8 da noite'], [T10, 'hoje 15h de separar o uniforme do jogo de 8 da manhã', '10/11 15:00', 'de separar o uniforme do jogo de 8 da manhã'], [T10, 'amanhã 8h de ver a consulta das 3 da tarde', '11/11 08:00', 'de ver a consulta das 3 da tarde'],
+ [T10, 'amanhã 2h de estudo às 15h', '11/11 15:00', '2h de estudo'], [T10, '3 horas de estudo amanhã às 15h', '11/11 15:00', '3 horas de estudo'], [T10, 'às 9h de dizer que amanhã às 10h tem reunião', '11/11 09:00'],
+ // faixa sem "das"
+ [T10, 'amanhã 14h às 16h reunião', '11/11 14:00', '14h às 16h reunião'], [T10, 'amanhã reunião 9h às 10h', '11/11 09:00', 'reunião 9h às 10h'], [T10, 'sexta 18h às 19h dentista', '13/11 18:00', '18h às 19h dentista'], [T10, 'amanhã 19h às 7h plantão', '11/11 19:00', '19h às 7h plantão'], [T10, 'amanhã dentista 18h às 19h', '11/11 18:00', 'dentista 18h às 19h'], [T10, 'amanhã de estudar 8h às 20h', '11/11 20:00', 'de estudar 8h'],
+ // umas 15 horas
+ [T10, 'sexta umas 15 horas reunião', '13/11 15:00', 'reunião'], [T10, 'amanhã mais ou menos 8 horas de ligar', '11/11 08:00', 'de ligar'], [T10, 'amanhã cerca de 15 horas ligar', '11/11 15:00', 'ligar'], [T10, 'amanhã quase 8 horas de ligar', '11/11 08:00', 'de ligar'], [T10, 'amanhã em torno de 8 horas de ligar', '11/11 08:00', 'de ligar'], [T10, 'todo dia umas 8 horas tomar remédio', 'dia 11/11 08:00', 'tomar remédio'], [T10, 'umas 8 horas de ligar', '11/11 08:00', 'de ligar'], [T10, 'hoje umas 18 horas ligar pro Zé', '10/11 18:00', 'ligar pro Zé'], [T10, 'daqui a pouco umas 18 horas ligar', '10/11 18:00'], [T10, 'amanhã umas 2 horas de estudo às 15h', '11/11 15:00', 'umas 2 horas de estudo'],
+ // nome terminado em s
+ [T10, 'amanhã de buscar as 5 Carlos na rodoviária', '11/11 05:00', 'de buscar Carlos na rodoviária'], [T10, 'amanhã de ligar as 3 Marcos', '11/11 03:00', 'de ligar Marcos'],
+ // o período é da explicação, do título ou solto
+ [T10, 'às 20h de confirmar quem vem no natal', '10/11 20:00', 'de confirmar quem vem no natal'], [T10, '17h perguntar pro João o que vai fazer no fim de semana', '10/11 17:00', 'perguntar pro João o que vai fazer no fim de semana'], [T10, 'às 9 perguntar quem trabalha no feriado', '11/11 09:00', 'perguntar quem trabalha no feriado'],
+ [T10, '9h último dia pra pagar o IPTU', '11/11 09:00', 'último dia pra pagar o IPTU'], [T10, 'às 10h entregar o imposto de renda no último dia', '11/11 10:00', 'entregar o imposto de renda no último dia'], [T10, 'no último dia às 9h de pagar', 'dia-vago'], [T10, 'no último dia do mês às 9h de pagar', 'dia-vago'],
+ [T10, 'às 9h de cobrar o João, ele prometeu pagar semana que vem', '11/11 09:00', 'de cobrar o João, ele prometeu pagar semana que vem'], [T10, 'às 9h de pagar o seguro porque vence semana que vem', '11/11 09:00', 'de pagar o seguro porque vence semana que vem'], [T10, 'às 9h de avisar que a reunião é mês que vem', '11/11 09:00', 'de avisar que a reunião é mês que vem'], [T10, 'às 9h de comprar pão, leite e ovos semana que vem', 'dia-vago'], [T10, 'às 9h de ligar pro João, semana que vem', 'dia-vago'],
+ [T10, 'às 9h de ver o filme Fim de Semana no Paraíso', '11/11 09:00', 'de ver o filme Fim de Semana no Paraíso'], [T10, 'às 9h de assistir Outra Semana', '11/11 09:00', 'de assistir Outra Semana'], [T10, 'Semana que vem às 9h de regar', 'dia-vago'], [T10, 'SEMANA QUE VEM ÀS 9H DE REGAR', 'dia-vago'], [T10, 'DE REGAR SEMANA QUE VEM ÀS 9H', 'dia-vago'],
+ // faixas: a tarde vale para o começo, o meio-dia fecha, e o que tem hora no nome não é faixa
+ [T10, 'amanhã reunião das 2 às 4 da tarde', '11/11 14:00', 'reunião das 2 às 4 da tarde'], [T10, 'amanhã reunião de 2 a 4 da tarde', '11/11 14:00', 'reunião de 2 a 4 da tarde'], [T10, 'amanhã plantão das 10 às 3 da tarde', '11/11 10:00', 'plantão das 10 às 3 da tarde'], [T10, 'amanhã aula 8h ao meio dia', '11/11 08:00', 'aula 8h ao meio dia'], [T10, 'amanhã plantão das 8 ao meio-dia', '11/11 08:00', 'plantão das 8 ao meio-dia'], [T10, 'amanhã plantão das 7 às 19', '11/11 07:00', 'plantão das 7 às 19'], [T10, 'amanhã festa 18h à meia-noite', '11/11 18:00', 'festa 18h à meia-noite'],
+ [T10, 'amanhã de gravar a novela das 9 às 21h', '11/11 21:00', 'de gravar a novela das 9'], [T10, 'amanhã de cancelar a consulta das 10 às 18h', '11/11 18:00', 'de cancelar a consulta das 10'], [T10, 'amanhã de cancelar o alarme das 6 às 22h', '11/11 22:00', 'de cancelar o alarme das 6'], [T10, 'amanhã da consulta das 8 às 9', '11/11 08:00', 'da consulta das 8 às 9'], [T10, 'amanhã de ler de 10 a 20 páginas às 21h', '11/11 21:00', 'de ler de 10 a 20 páginas'],
+ // umas 8 horas depois do verbo
+ [T10, 'amanhã de ligar umas 8 horas', '11/11 08:00', 'de ligar'], [T10, 'amanhã de ir lá umas 15 horas', '11/11 15:00', 'de ir lá'], [T10, 'amanhã mais ou menos umas 8 horas de ligar', '11/11 08:00', 'de ligar'], [T10, 'amanhã lá por 8 horas de ligar', '11/11 08:00', 'de ligar'], [T10, 'amanhã em torno das 8 horas de ligar', '11/11 08:00', 'de ligar'], [T10, 'amanhã 8 horas de casa sair', '11/11 08:00'], [T10, 'amanhã de estudar umas 8 horas', '11/11 09:00', 'de estudar umas 8 horas'], [T10, 'amanhã de dormir umas 8 horas às 22h', '11/11 22:00', 'de dormir umas 8 horas'],
+ // "todo dia 8h" é todo dia; "todo dia 8 às 9h" é o dia 8
+ [T10, 'todo dia 8h de tomar o remédio', 'dia 11/11 08:00', 'de tomar o remédio'], [T10, 'todo dia 8 e meia tomar o remédio', 'dia 11/11 08:30', 'tomar o remédio'], [T10, 'todo dia 10 pras 9 tomar o remédio', 'dia 11/11 08:50', 'tomar o remédio'], [T10, 'todo dia 22:30 de trancar a porta', 'dia 10/11 22:30', 'de trancar a porta'], [T10, 'todo dia 9 da noite de trancar a porta', 'dia 10/11 21:00', 'de trancar a porta'], [T10, 'todo dia 12h às 13h almoço', 'dia 10/11 12:00', '12h às 13h almoço'], [T10, 'todo dia 8 às 9h de pagar o aluguel', 'mes 08/12 09:00', 'de pagar o aluguel'], [T10, 'todo dia 10 pagar o aluguel', 'mes 10/12 09:00', 'pagar o aluguel'], [T10, 'todo dia 5 de manhã pagar a luz', 'mes 05/12 08:00', 'pagar a luz'], [T10, 'dia 20 de manhã pagar a luz', '20/11 08:00', 'pagar a luz'], [T10, 'dia 20 de tarde às 3 pagar a luz', '20/11 15:00', 'pagar a luz'], [T10, 'todo dia 5 da manhã correr', 'dia 11/11 05:00', 'correr'], [T10, 'todo dia às 8h de regar', 'dia 11/11 08:00', 'de regar'],
+ [T10, 'hj mais tarde de tirar o lixo', 'sem-horario'], [T10, 'seg. 9h reuniao', '16/11 09:00', 'reuniao'],
+ [T10, 'entrega para Marco às 9h', '11/11 09:00', 'entrega para Marco'], [T13, 'de confirmar o almoço do meio-dia, 11h', '13/10 11:00', 'de confirmar o almoço do meio-dia,'], [T10, 'amanhã umas 15h de ligar pro jantar das 20h', '11/11 15:00', 'de ligar pro jantar das 20h'], [T10, 'amanhã de 10 a 20 páginas ler às 21h', '11/11 21:00', 'de 10 a 20 páginas ler'], [T10, 'de perguntar quem vem no natal às 20h', '10/11 20:00', 'de perguntar quem vem no natal'],
+ // dois dias da semana num lembrete só: diz que não dá, em vez de guardar um e perder o outro
+ ...['toda terça e quinta às 19h vôlei', 'toda ter e qui 19h vôlei', 'seg e qua 7h academia', 'todo sábado e domingo às 9h de regar', 'toda segunda, quarta e sexta às 7h academia', 'qua ou qui 19h jogo', 'ter a qui 9h curso'].map((x) => [T10, x, 'conflito']),
+ [T10, 'dia 31 às 9h de regar', 'invalido'],
+    ]) {
+      const w = parseWhen(frase, agora); eq(w.ok ? `${{ daily: 'dia ', monthly: 'mes ' }[w.repeat?.kind] ?? ''}${curto(w.at)}` : w.reason, quer, frase);
+      if (texto !== undefined) eq(w.text, texto, frase);
+    }
+    // o segundo horário herda a repetição do primeiro
+    for (const [frase, kind] of [['todo dia às 8h e às 20h de tomar o remédio', 'daily'], ['todo dia 8h e 20h de tomar o remédio', 'daily'], ['toda segunda às 8h e às 20h de tomar o remédio', 'weekly'], ['todo dia 5 às 8h e às 20h de tomar o remédio', 'monthly'], ['de segunda a sexta às 8h e às 20h de tomar o remédio', 'weekdays']]) {
+      eq(parseReminderRequest(`me lembra ${frase}`, T10).items.map((x) => [x.repeat?.kind, x.repeat?.hour, x.text]), [[kind, 8, 'tomar o remédio'], [kind, 20, 'tomar o remédio']], frase);
+    }
+    eq(parseWhen('depois do feriado às 9h de ir no banco', T10).pergunta, 'Em que dia, exatamente?');
+    for (const frase of ['de seg a sex 7h academia', 'toda seg a sex 7h academia', 'de segunda a sexta às 7h academia']) { const w = parseWhen(frase, T10); eq([w.repeat, curto(w.at), w.text], [{ kind: 'weekdays', hour: 7, minute: 0 }, '11/11 07:00', 'academia'], frase); }
+  }
+}
+
+console.log('"Em que dia?": a resposta curta');
+{
+  const { limparDiasParaTestes, limparCorrecoesParaTestes, JANELA_DIA_MS } = await import('../src/reminders/assistant.js');
+  const DONO = '111111111111111111'; const OUTRO = '222222222222222222';
+  const novo = (nome) => {
+    limparDiasParaTestes(); limparCorrecoesParaTestes();
+    const st = createReminderStore({ file: path.join(dir, `dia-${nome}.json`), now: () => NOW.getTime() });
+    const dm = { guildId: null, channelId: '900' }; const canal = { guildId: 'g1', channelId: 'c9' };
+    const diz = (text, { quem = DONO, min = 0, conv = dm } = {}) => routeReminders({ text, userId: quem, ...conv }, { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: new Date(NOW.getTime() + min * 60_000), isOwner: (id) => id === DONO });
+    return { st, diz, dm, canal, datas: () => st.list().map((x) => [x.at, x.text]) };
+  };
+  // [pedido, resposta, quando]: a resposta é lida junto com o período do pedido
+  const TROCAS = [
+    ['me lembra semana que vem às 9h de regar', 'sexta', L(2026, 11, 20, 9, 0)], ['me lembra semana que vem às 9h de regar', 'na sexta mesmo, por favor', L(2026, 11, 20, 9, 0)], ['me lembra semana que vem às 9h de regar', 'pode ser quinta às 15h', L(2026, 11, 19, 15, 0)],
+    ['me lembra semana que vem às 9h de regar', 'amanhã', L(2026, 11, 12, 9, 0)], ['me lembra semana que vem às 9h de regar', '19/11', L(2026, 11, 19, 9, 0)], ['me lembra semana que vem às 9h de regar', 'sexta da semana que vem', L(2026, 11, 20, 9, 0)],
+    ['me lembra no fim de semana às 10h de regar', 'domingo', L(2026, 11, 15, 10, 0)], ['me lembra mês que vem às 9h15 de regar', '20', L(2026, 12, 20, 9, 15)], ['me lembra mês que vem às 9h de regar', 'dia 20', L(2026, 12, 20, 9, 0)], ['me lembra mês que vem às 9h de regar', 'no dia 20 às 18h', L(2026, 12, 20, 18, 0)],
+    ['me lembra no fim do mês às 9h de regar', 'dia 28', L(2026, 11, 28, 9, 0)], ['me lembra em março às 9h de regar', 'dia 10', L(2027, 3, 10, 9, 0)], ['me lembra ano que vem às 9h de regar', '20 de novembro', L(2027, 11, 20, 9, 0)], ['me lembra no carnaval às 9h de regar', '09/02', L(2027, 2, 9, 9, 0)],
+  ];
+  let i = 0;
+  for (const [pedido, resposta, quando] of TROCAS) {
+    const { st, diz, datas } = novo(`troca-${i += 1}`);
+    let o = await diz(pedido);
+    ok(o.handled && /^Ainda não gravei “regar”: falta o dia\./.test(o.text) && o.text.includes('Pode responder só o dia'), o.text); eq(st.list().length, 0, pedido);
+    o = await diz(resposta, { min: 1 });
+    ok(o.handled && /^Anotado!/.test(o.text), `${resposta}: ${o.text}`); eq(datas(), [[quando.toISOString(), 'regar']], `${pedido} -> ${resposta}`);
+    eq((await diz(resposta, { min: 2 })).handled, false, 'a resposta vale uma vez só'); eq(st.list().length, 1);
+  }
+  { // um dia que o mês não tem: diz isso e continua esperando
+    limparDiasParaTestes(); const st = createReminderStore({ file: path.join(dir, 'dia-31.json'), now: () => NOW.getTime() }); const out = L(2026, 10, 10, 10, 0);
+    const diz = (text) => routeReminders({ text, userId: DONO, guildId: null, channelId: '900' }, { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: out, isOwner: () => true });
+    await diz('me lembra mês que vem às 9h de regar'); const o = await diz('dia 31'); ok(o.handled && /não tem dia 31/.test(o.text) && /Pode responder só o dia/.test(o.text), o.text); eq(st.list().length, 0);
+  }
+  { // um dia que sozinho não fecha a data: pergunta de novo e continua esperando
+    const { st, diz, datas } = novo('falta');
+    await diz('me lembra no quinto dia útil às 9h de regar');
+    let o = await diz('sexta', { min: 1 }); ok(o.handled && /o dia e o mês/.test(o.text), o.text); eq(st.list().length, 0);
+    o = await diz('07/12', { min: 2 }); eq(datas(), [[L(2026, 12, 7, 9, 0).toISOString(), 'regar']], o.text);
+  }
+  { // desistiu, mudou de assunto, pediu outra coisa, outra pessoa, outra conversa, passou do tempo: nada é gravado por engano
+    const { st, diz, canal } = novo('nao'); const pede = (m) => diz('me lembra semana que vem às 9h de regar', { min: m });
+    await pede(0); let o = await diz('deixa pra lá', { min: 1 }); eq([o.handled, o.text], [true, 'Ok, não criei o lembrete.']); eq((await diz('sexta', { min: 2 })).handled, false, 'depois do "deixa", não espera mais');
+    for (const outra of ['sexta eu te falo o que decidi', 'que dia é hoje?', 'sexta tem jogo do time', 'obrigado', 'não sei ainda']) { await pede(3); eq((await diz(outra, { min: 4 })).handled, false, outra); eq((await diz('sexta', { min: 5 })).handled, false, `depois de "${outra}"`); }
+    await pede(6); eq((await diz('sexta', { min: 7, quem: OUTRO })).handled, false, 'outra pessoa'); eq((await diz('sexta', { min: 7, conv: canal })).handled, false, 'outra conversa');
+    await pede(8); eq((await diz('sexta', { min: 9 + JANELA_DIA_MS / 60_000 })).handled, false, 'passou do tempo');
+    eq(st.list().length, 0);
+    await pede(30); o = await diz('me lembra amanhã às 8h de podar', { min: 31 }); eq(st.list().map((x) => x.text), ['podar'], 'um pedido novo segue o dele'); eq((await diz('sexta', { min: 32 })).handled, false);
+  }
+  { // sem assunto: depois do dia, ela pergunta do que é (e não grava)
+    const { st, diz } = novo('assunto'); await diz('me lembra semana que vem às 9h'); const o = await diz('sexta', { min: 1 }); ok(/Do que devo te lembrar/.test(o.text), o.text); eq(st.list().length, 0);
+  }
+  { // "todo fim de semana" se repete: a resposta curta faria um de uma vez só, então ela pede a frase inteira
+    const { st, diz } = novo('repete'); let o = await diz('me lembra todo fim de semana às 10h de regar'); ok(o.text.includes('todo sábado às 10:00') && !/responder só o dia/.test(o.text), o.text); eq((await diz('sábado', { min: 1 })).handled, false); eq(st.list().length, 0);
+    o = await diz('me lembra amanhã às 9h de regar e semana que vem às 14h de podar', { min: 2 }); ok(/falta o dia de um dos lembretes/.test(o.text), o.text); eq(st.list().length, 0);
+  }
+  { // para outra pessoa e para adiar
+    const { st, diz } = novo('outros'); let o = await diz(`lembra o <@${OUTRO}> semana que vem às 9h de regar`); ok(/falta o dia do lembrete de <@2+>/.test(o.text), o.text);
+    await diz('me lembra amanhã às 9h de regar', { min: 1 }); const antes = JSON.stringify(st.list());
+    o = await diz('adia o lembrete 1 para semana que vem às 9h', { min: 2 }); ok(/^Ainda não adiei: falta o dia\. Em que dia da semana que vem\?/.test(o.text) && o.text.includes('terça da semana que vem às 09:00'), o.text); eq(JSON.stringify(st.list()), antes);
+    o = await diz('adia o lembrete 1 para sexta da semana que vem às 9h', { min: 3 }); eq(st.list()[0].at, L(2026, 11, 20, 9, 0).toISOString(), o.text);
+  }
+  { // a correção do último lembrete também pergunta, e a resposta corrige o MESMO
+    const { diz, datas } = novo('corrige'); await diz('me lembra amanhã às 9h de regar');
+    let o = await diz('não, é semana que vem às 10h', { min: 1 }); eq([o.handled, o.text], [true, 'Em que dia da semana que vem?']); eq(datas(), [[L(2026, 11, 12, 9, 0).toISOString(), 'regar']]);
+    o = await diz('sexta', { min: 2 }); ok(/^Corrigido!/.test(o.text), o.text); eq(datas(), [[L(2026, 11, 20, 10, 0).toISOString(), 'regar']]);
+  }
+  { // a ferramenta do modelo passa pelo mesmo caminho: pergunta em vez de gravar para amanhã, e a resposta da pessoa completa
+    const { st, diz, datas, dm } = novo('modelo');
+    const o = await routeReminders({ text: reminderTextFromTool({ quando: 'semana que vem às 9h', texto: 'regar' }), userId: DONO, deModelo: true, ...dm }, { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: NOW, isOwner: () => true });
+    ok(/Em que dia da semana que vem\?/.test(o.text), o.text); eq(st.list().length, 0);
+    // e o que o modelo cria no meio não derruba a pergunta aberta
+    const outro = await routeReminders({ text: reminderTextFromTool({ quando: 'amanhã às 9h', texto: 'podar' }), userId: DONO, deModelo: true, ...dm }, { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: NOW, isOwner: () => true }); ok(/^Anotado!/.test(outro.text), outro.text);
+    await diz('sexta', { min: 1 }); eq(datas(), [[L(2026, 11, 12, 9, 0).toISOString(), 'podar'], [L(2026, 11, 20, 9, 0).toISOString(), 'regar']]);
+  }
+  { // um dia desta semana que já passou: diz isso, e pergunta de novo
+    const { st, diz } = novo('passou'); await diz('me lembra essa semana às 9h de regar'); const o = await diz('segunda', { min: 1 });
+    ok(/^Esse dia ou horário já passou\. Em que dia desta semana\?/.test(o.text), o.text); eq(st.list().length, 0);
+  }
+  limparDiasParaTestes(); limparCorrecoesParaTestes();
+  // Conversas inteiras: [o que a pessoa manda], o que fica gravado. Hoje é terça, 10/11.
+  const P = 'me lembra semana que vem às 9h de ligar pro banco'; const LUZ = 'me lembra amanhã às 8h de pagar a luz'; let nConversa = 0;
+  const curtoC = (d) => { const q = new Date(d); const z2 = (x) => String(x).padStart(2, '0'); return `${z2(q.getDate())}/${z2(q.getMonth() + 1)} ${z2(q.getHours())}:${z2(q.getMinutes())}`; };
+  for (const [mensagens, quer] of [
+ [[LUZ, P, 'não, terça'], '11/11 08:00 pagar a luz | 17/11 09:00 ligar pro banco'], [[LUZ, P, 'muda pra terça'], '11/11 08:00 pagar a luz | 17/11 09:00 ligar pro banco'], [[LUZ, P, 'na verdade terça'], '11/11 08:00 pagar a luz | 17/11 09:00 ligar pro banco'], [[LUZ, P, 'errado, é quinta'], '11/11 08:00 pagar a luz | 19/11 09:00 ligar pro banco'],
+ [[LUZ, P, 'é às 10h', 'terça'], '11/11 08:00 pagar a luz | 17/11 10:00 ligar pro banco'], [[LUZ, P, 'não, é às 10h', 'na terça'], '11/11 08:00 pagar a luz | 17/11 10:00 ligar pro banco'], [[LUZ, P.replace('semana', 'mês'), 'não, dia 10'], '11/11 08:00 pagar a luz | 10/12 09:00 ligar pro banco'],
+ [[LUZ, P, 'não, é sexta lá no centro'], '11/11 08:00 pagar a luz'], [[LUZ, 'não, é semana que vem às 10h', 'às 15h', 'terça'], '17/11 15:00 pagar a luz'],
+ [[P, 'terça', 'não, é na quarta'], '18/11 09:00 ligar pro banco'], [[P, 'terça', 'muda pra quinta'], '19/11 09:00 ligar pro banco'], [[P, 'terça', 'não, é às 10h'], '17/11 10:00 ligar pro banco'], [[P, 'terça', 'muda pra sexta às 15h'], '20/11 15:00 ligar pro banco'], [[LUZ, 'não, é na sexta'], '13/11 08:00 pagar a luz'],
+ ...[['terça, às 15h', '17/11 15:00'], ['terça, 10h', '17/11 10:00'], ['quinta, de manhã', '19/11 08:00'], ['na quinta, às 3 da tarde', '19/11 15:00'], ['na terça, por favor, às 10h', '17/11 10:00'], ['semana que vem, terça', '17/11 09:00'], ['terça, pode ser', '17/11 09:00'], ['terça pode ser', '17/11 09:00'], ['terça mesmo, valeu', '17/11 09:00'], ['terça, pode marcar', '17/11 09:00'], ['terça, se der', '17/11 09:00'], ['pode ser terça?', '17/11 09:00'], ['terça?', '17/11 09:00'], ['Terça-feira!', '17/11 09:00'], ['terca', '17/11 09:00'],
+   ['sexta que vem', '20/11 09:00'], ['quinta-feira que vem', '19/11 09:00'], ['próxima sexta', '20/11 09:00'], ['terça 9 e meia', '17/11 09:30'], ['quarta às 8 e meia', '18/11 08:30'], ['17/11', '17/11 09:00'], ['dia 17', '17/11 09:00'], ['17', '17/11 09:00'], ['amanhã', '11/11 09:00'], ['amanhã às 15h', '11/11 15:00'], ['daqui a 8 dias', '18/11 09:00'], ['daqui a 8 dias às 15h', '18/11 15:00'], ['dia 20 de novembro', '20/11 09:00'], ['terça da semana que vem às 9h', '17/11 09:00'], ['sábado de manhã', '21/11 08:00'],
+   ['terça ou quarta', ''], ['sim', ''], ['tanto faz', ''], ['não quero sexta', ''], ['sexta não dá', ''], ['sexta eu te falo', ''], ['não sei ainda', ''], ['dia 5', ''], ['10', ''], ['que dia é hoje?', ''], ['terça tem jogo', ''], ['quero falar de outra coisa', ''], ['não', ''], ['deixa', '']].map(([r, q]) => [[P, r], q && `${q} ligar pro banco`]),
+ [[P, 'dia 5', 'sexta'], '20/11 09:00 ligar pro banco'], [[P, 'às 10h', '15h', 'sexta'], '20/11 15:00 ligar pro banco'], [[P, 'sim', 'terça'], ''],
+ [['pode me lembrar semana que vem às 9h de ligar pro banco?', 'terça'], '17/11 09:00 ligar pro banco'], [['você pode me lembrar no fim do mês às 10h de pagar o aluguel?', 'dia 30'], '30/11 10:00 pagar o aluguel'], [['me lembra o que marcamos na semana que vem às 9h?'], ''], [['você me lembra do que a gente marcou semana que vem às 9h?'], ''],
+ [['me lembra essa semana às 9h de ligar pro banco', 'terça', 'quinta'], '12/11 09:00 ligar pro banco'], [['me lembra essa semana às 9h de ligar pro banco', 'segunda'], ''], [['me lembra essa semana às 9h de ligar pro banco', 'hoje', 'hoje às 15h'], '10/11 15:00 ligar pro banco'],
+ [['me lembra semana que vem às 9h de confirmar o voo de sexta', 'terça'], '17/11 09:00 confirmar o voo de sexta'], [['me lembra semana que vem às 9h de pagar o boleto de 15/02', 'terça'], '17/11 09:00 pagar o boleto de 15/02'], [['me lembra semana que vem às 9h de confirmar a reunião das 14h', 'terça'], '17/11 09:00 confirmar a reunião das 14h'], [['me lembra no fim de semana às 10h de regar', 'sábado que vem'], '14/11 10:00 regar'], [['me lembra no fim da semana às 9h de ir ao banco', 'sexta'], '13/11 09:00 ir ao banco'], [['me lembra na semana que entra às 9h de ir ao banco', 'sexta'], '20/11 09:00 ir ao banco'],
+ [['me lembra no carnaval às 9h de regar', 'dia 9', '09/02'], '09/02 09:00 regar'], [['me lembra amanhã às 9h e meia de ligar'], '11/11 09:30 ligar'], [['me lembra todo fim de semana às 10h de regar', 'sábado'], ''],
+  ]) {
+    limparDiasParaTestes(); limparCorrecoesParaTestes(); const st = createReminderStore({ file: path.join(dir, `conversa-${++nConversa}.json`), now: () => L(2026, 11, 10, 10, 0).getTime() }); let s = 0;
+    for (const text of mensagens) await routeReminders({ text, userId: '111111111', channelId: '9', guildId: null }, { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: new Date(L(2026, 11, 10, 10, 0).getTime() + 1000 * s++), isOwner: () => true });
+    eq(st.list().map((x) => `${curtoC(x.at)} ${x.text}`).join(' | '), quer, mensagens.join(' / '));
+  }
+  // a correção só fica na semana (ou no mês) do lembrete quando ele foi marcado assim; a resposta com gíria; o assunto que tem hora, data ou período dentro
+  const SEGUNDA = 'me lembra segunda às 8h de pagar a luz'; const T10 = L(2026, 11, 10, 10, 0);
+  for (const [agora, mensagens, quer] of [
+ [T10, [SEGUNDA, 'não, é quinta'], '12/11 08:00 pagar a luz'], [T10, [SEGUNDA, 'muda pra quinta'], '12/11 08:00 pagar a luz'], [T10, [SEGUNDA, 'muda pra quinta-feira'], '12/11 08:00 pagar a luz'], [T10, [SEGUNDA, 'na verdade é sexta'], '13/11 08:00 pagar a luz'], [T10, [SEGUNDA, 'não, é quinta às 10h'], '12/11 10:00 pagar a luz'],
+ [T10, ['me lembra dia 25 às 9h de pagar a luz', 'muda pra sexta'], '13/11 09:00 pagar a luz'], [T10, ['me lembra dia 20 de dezembro às 9h de pagar a luz', 'é sexta'], '13/11 09:00 pagar a luz'], [L(2026, 11, 13, 10, 0), [SEGUNDA, 'não, é sábado'], '14/11 08:00 pagar a luz'],
+ [T10, ['me lembra terça da semana que vem às 9h de regar', 'não, é quarta'], '18/11 09:00 regar'], [T10, ['me lembra terça da semana que vem às 9h de regar', 'não, é às 10h', 'não, é quarta'], '18/11 10:00 regar'], [T10, ['me lembra terça da semana que vem às 9h de regar', 'não, é amanhã', 'não, é quinta'], '12/11 09:00 regar'],
+ [T10, ['me lembra terça da semana que vem às 9h de regar', 'não, é quarta', 'não, é quinta'], '19/11 09:00 regar'],
+ [T10, ['me lembra dia 15 do mês que vem às 9h de regar', 'não, é dia 18'], '18/12 09:00 regar'], [T10, ['me lembra dia 15 às 9h de regar', 'não, é dia 18'], '18/11 09:00 regar'], [T10, ['me lembra mês que vem às 9h de regar', 'dia 15', 'não, é dia 18'], '18/12 09:00 regar'],
+ ...['terça msm', 'terça pfvr', 'na terça mano', 'coloca na terça ai', 'pode por terça', 'ter', 'bota terça', 'terça no mesmo horário', 'na terça, pode criar'].map((x) => [T10, [P, x], '17/11 09:00 ligar pro banco']),
+ [T10, [P, 'qta'], '18/11 09:00 ligar pro banco'], [T10, [P, 'terça as onze'], '17/11 11:00 ligar pro banco'], [T10, [P, 'na terça as onze'], '17/11 11:00 ligar pro banco'], [T10, [P, 'terça depois do almoço', 'terça às 14h'], '17/11 14:00 ligar pro banco'],
+ [T10, ['me lembra no fds às 9h de regar', 'sab'], '14/11 09:00 regar'], [T10, ['me lembra no fds às 9h de regar', 'dom'], '15/11 09:00 regar'],
+ [T10, ['me lembra da viagem de fim de ano as 17h'], '10/11 17:00 viagem de fim de ano'], [T10, ['me lembra de pedir férias pra janeiro às 18h', 'hoje'], '10/11 18:00 pedir férias pra janeiro'], [T10, ['me lembra de fazer a escala pra semana que vem as 18h', 'hoje'], '10/11 18:00 fazer a escala pra semana que vem'],
+ [T10, ['me lembra semana que vem às 9h e às 14h de tomar o remédio', 'terça'], ''], [T10, ['me lembra terça da semana que vem às 9h e às 14h de tomar o remédio'], '17/11 09:00 tomar o remédio | 17/11 14:00 tomar o remédio'], [T10, ['me lembra semana que vem às 9h da reunião e academia às 18h', 'terça'], ''],
+ [T10, ['me lembra semana que vem às 9h de revisar as provas das 14h e das 16h', 'terça'], '17/11 09:00 revisar as provas das 14h e das 16h'], [T10, ['me lembra semana que vem às 9h de confirmar a reunião das 14h e das 16h', 'terça'], '17/11 09:00 confirmar a reunião das 14h e das 16h'], [T10, ['me lembra semana que vem às 9h de ver o jogo de amanhã', 'terça'], '17/11 09:00 ver o jogo de amanhã'],
+ [T10, ['me lembra semana que vem às 9h', 'terça'], ''], [T10, ['me lembra quarta semana que vem 18h da reuniao'], '18/11 18:00 reuniao'], [T10, ['me lembra dia 15 ou 16 às 9h de pagar a luz'], ''],
+ [T10, ['me lembra amanhã 8h de ligar pro médico e 3 da tarde de buscar o exame'], '11/11 08:00 ligar pro médico e 3 da tarde de buscar o exame'], [T10, ['me lembra amanhã 8h academia e 7 da noite inglês'], '11/11 08:00 academia e 7 da noite inglês'], [T10, ['me lembra amanhã às 8h de ligar pro médico e às 15h de buscar o exame'], '11/11 08:00 ligar pro médico | 11/11 15:00 buscar o exame'],
+ [T10, [SEGUNDA, 'muda pra 10h que 3 da tarde eu saio'], '16/11 10:00 pagar a luz'], [T10, [SEGUNDA, 'muda pra 14h'], '16/11 14:00 pagar a luz'], [T10, [SEGUNDA, 'não, às 10, não às 9'], '16/11 10:00 pagar a luz'],
+ ...['não, obrigado', 'não é nada', 'ops', 'nn', 'mas quinta eu não posso', 'deixa', 'terça foi legal', 'valeu'].map((x) => [T10, [SEGUNDA, x], '16/11 08:00 pagar a luz']),
+ [T10, ['me lembra amanhã às 9h de ligar', 'muda pra 14:00h'], '11/11 14:00 ligar'],
+ ...['semana que vem às 8h e 20h de tomar o remédio', 'semana que vem às 9h, 14h e 20h de tomar o remédio', 'semana que vem às 8 da manhã e 8 da noite de tomar o remédio', 'semana que vem às 9h de tomar o remédio e meia-noite de novo'].map((x) => [T10, ['me lembra ' + x, 'terça'], '']),
+ [T10, ['me lembra terça da semana que vem às 8h e 20h de tomar o remédio'], '17/11 08:00 tomar o remédio | 17/11 20:00 tomar o remédio'],
+ [T10, ['me lembra semana que vem às 9h de comprar pão e 2h de estacionamento', 'terça'], ''],
+ [T10, [SEGUNDA, 'não é segunda, é quinta'], '12/11 08:00 pagar a luz'], [T10, [SEGUNDA, 'não é às 8h, é às 10h'], '16/11 10:00 pagar a luz'], [T10, [SEGUNDA, 'não é dia 16, é dia 17'], '17/11 08:00 pagar a luz'], [T10, ['me lembra amanhã às 8h de pagar a luz', 'não é amanhã, é sexta'], '13/11 08:00 pagar a luz'],
+ [T10, [P, 'terça', 'não é terça, é quinta'], '19/11 09:00 ligar pro banco'], [T10, [SEGUNDA, 'não, quinta, às 10h'], '12/11 10:00 pagar a luz'],
+ ...['nn, quinta', 'ops quinta', 'na vdd é quinta', 'muda pro dia 12'].map((x) => [T10, [SEGUNDA, x], '12/11 08:00 pagar a luz']),
+ [T10, [SEGUNDA, 'muda pro dia 20 de novembro'], '20/11 08:00 pagar a luz'],
+ [T10, ['me lembra semana que vem às 9h de pagar o boleto que vence amanhã', 'quarta'], '18/11 09:00 pagar o boleto que vence amanhã'],
+ ...['5a feira', '5a', 'qnt', 'quinta, obg', 'coloca quinta po', 'quinta msm horario', 'quinta, né', 'foi mal, quinta', 'vai ser quinta', 'quinta 👍', 'quinta kkk', 'quinta kkkkk', '5ª-feira'].map((x) => [T10, [P, x], '19/11 09:00 ligar pro banco']),
+ ...['terça lá pelas 14h', 'terça, mas às 14h', 'terça só que às 14h'].map((x) => [T10, [P, x], '17/11 14:00 ligar pro banco']),
+ [T10, [P, 'não, deixa', 'terça'], ''], [T10, [P, 'deixa quieto', 'terça'], ''], [T10, ['me lembra mês que vem às 9h de regar', 'dia 31'], '31/12 09:00 regar'],
+ [L(2026, 10, 10, 10, 0), ['me lembra mês que vem às 9h de regar', 'dia 31', 'dia 30'], '30/11 09:00 regar'],
+ [T10, ['me lembra as 18h comprar passagem pra janeiro'], '10/11 18:00 comprar passagem pra janeiro'],
+ ...['toda ter e qui 19h de ir no vôlei', 'seg e qua 7h de ir na academia', 'terça e quinta às 19h de ir no vôlei', 'toda terça e quinta às 19h de ir no vôlei'].map((x) => [T10, ['me lembra ' + x], '']),
+  ]) {
+    limparDiasParaTestes(); limparCorrecoesParaTestes(); const st = createReminderStore({ file: path.join(dir, `conversa-${++nConversa}.json`), now: () => agora.getTime() }); let s = 0;
+    for (const text of mensagens) await routeReminders({ text, userId: '111111111', channelId: '9', guildId: null }, { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: new Date(agora.getTime() + 1000 * s++), isOwner: () => true });
+    eq(st.list().map((x) => `${curtoC(x.at)} ${x.text}`).join(' | '), quer, mensagens.join(' / '));
+  }
+  limparDiasParaTestes(); limparCorrecoesParaTestes();
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\nOK: lembretes e relatório matinal (${n} verificações)`);
 process.exit(0);

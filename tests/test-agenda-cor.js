@@ -82,9 +82,9 @@ function montar({ alterar = 'ativo', semCodigo = 'ativo', laco = 'on' } = {}) {
   const contexto = (userId) => requestContextDoCore({ userId, role: 'OWNER', memoryScope: 'none' }, { canal: 'discord', authLevel: 'discord-session' });
   const assistente = ass.criarAssistenteDeEscrita({ env, fachada, aprovacoes, autenticador, contexto, fetchImpl: fetchGoogle, hosts, gerarCodigo: () => 'K7QF', agora: () => relogio });
   /** Uma mensagem do dono na DM; a resposta vem sem o link do evento, que fecha cada "Feito". */
-  const diz = async (text, { canal = 'discord-dm:7', privado = true, passa = 60_000, isOwner = true } = {}) => {
+  const diz = async (text, { canal = 'discord-dm:7', privado = true, passa = 60_000, isOwner = true, conversa = true } = {}) => {
     relogio += passa;
-    const r = await assistente.rotear({ text, userId: DONO, isOwner, canal, privado, conversa: true, now: new Date(relogio) });
+    const r = await assistente.rotear({ text, userId: DONO, isOwner, canal, privado, conversa, now: new Date(relogio) });
     return r.text ? { ...r, text: r.text.replace(/ — https:\/\/calendar\.google\.com\/\S+/g, '') } : r;
   };
   return { diz, executar, fachada, contexto, env, assistente };
@@ -288,6 +288,9 @@ await test('a cor na criação vale também quando falta a hora; no meio da fras
   const m = montar();
   let r = await m.diz('coloca na agenda reunião sexta de azul'); assert.equal(r.text, 'Que horas é "Reunião", dia 18/12/2026?');
   r = await m.diz('às 15h'); assert.match(r.text, /^Feito: criei "Reunião" na agenda: [^]*, cor azul \(Pavão\)/); assert.equal(cor('ev' + g.seq), '7');
+  // falta o dia (no app, onde ela pergunta): a cor espera junto e não vira nome
+  r = await m.diz('coloca na agenda dentista semana que vem às 10h na cor verde', { canal: 'api', conversa: false }); assert.match(r.text, /falta o dia/);
+  r = await m.diz('terça', { canal: 'api', conversa: false }); assert.match(r.text, /^Feito: criei "Dentista" na agenda: terça-feira, 22 de dezembro de 2026 às 10:00, duração 1 h, cor verde/);
   const n = g.escritas.length;
   for (const t of ['coloca na agenda dentista na cor verde amanhã às 10h', 'coloca na agenda jantar amanhã às 20h e pinta o dentista de rosa']) { r = await m.diz(t); assert.deepEqual([r.handled, r.paraConversa], [false, true], t); }
   assert.equal(g.escritas.length, n);

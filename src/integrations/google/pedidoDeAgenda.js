@@ -103,6 +103,7 @@ function lerCorpo(corpo, agora) {
   if (!c) return null;
   const r = parseReminderRequest(`lembrete: ${c}`, agora);
   if (!r || r.target) return null;
+  if (r.action === 'ask-day') return { faltaDia: r.falta, titulo: tituloDoPedido(r.text ?? ''), duracaoMin, maisDeUm: Boolean(r.maisDeUm || r.varios) }; // "dentista semana que vem às 10h": falta dizer o dia
   const itens = r.action === 'add' ? [r] : r.action === 'add-multiple' ? r.items : null;
   if (!itens?.length || itens.some((i) => !(i.at instanceof Date) || !tituloDoPedido(i.text))) return null;
   // só o dia, sem hora dita ("reunião dia 12"): não vira 9h calado, pergunta o horário
@@ -144,7 +145,7 @@ function porLugar(original, n, agora) {
   const pedido = [limpar(meio).replace(rotulo, ''), limpar(depois)].filter(Boolean).join(' ');
   const inteiro = [limparAntes(antes), pedido].filter(Boolean).join(' ');
   const itens = lerCorpo(pedido, agora) ?? (inteiro !== pedido ? lerCorpo(inteiro, agora) : null);
-  if (itens?.semHorario) return itens;
+  if (itens?.semHorario || itens?.faltaDia) return itens;
   if (itens) return { itens };
   // sem dia nem hora: só pergunta se o pedido é claro ("bota o dentista na agenda")
   const titulo = tituloDoPedido(pedido);
@@ -161,19 +162,19 @@ function porVerbo(original, n, agora) {
     const c = limpar(corpo(m));
     if (RE_NAO_E_COMPROMISSO.test(normChars(c))) return null;
     const itens = lerCorpo(c, agora);
-    return itens?.semHorario ? itens : itens ? { itens } : null;
+    return itens?.semHorario || itens?.faltaDia ? itens : itens ? { itens } : null;
   }
   if ((m = RE_MARCAR.exec(n))) { // "marca" sozinho é ambíguo: exige o dia E o horário
     const c = limpar(corpo(m));
     const w = parseWhen(c, agora);
     if (!w.ok || !w.hasDay || !w.hasTime || RE_NAO_E_COMPROMISSO.test(normChars(c))) return null;
     const itens = lerCorpo(c, agora);
-    return itens ? { itens } : null;
+    return Array.isArray(itens) ? { itens } : itens;
   }
   return null;
 }
 
-/** @returns {null | { itens: Array<{ text: string, at: Date, repeat: object|null, duracaoMin?: number }> } | { semHorario: true, titulo: string }} */
+/** @returns {null | { itens: Array<{ text: string, at: Date, repeat: object|null, duracaoMin?: number }> } | { semHorario: true, titulo: string } | { faltaDia: object, titulo: string }} */
 export function lerPedidoDeAgenda(texto, agora = new Date()) {
   const original = String(texto ?? '').normalize('NFC').split(/\r?\n/)[0].replace(/^\s*@?yui[\s,:;!-]+/i, '').trim();
   if (!original || original.length > MAX_FRASE) return null;
