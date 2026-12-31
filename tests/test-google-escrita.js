@@ -816,7 +816,7 @@ await test('ponta a ponta: propõe o evento, só cria no "sim", relê, e nenhum 
   assert.equal(estado.eventos.size, 1); assert.equal(store.list().length, 0);
 });
 await test('repetição: "toda segunda" vai para a agenda com a regra do Google, mostrada na proposta e conferida na releitura', async () => {
-  for (const [r, regra] of [[{ kind: 'daily' }, 'RRULE:FREQ=DAILY'], [{ kind: 'weekdays' }, 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'], [{ kind: 'weekly', weekday: 0 }, 'RRULE:FREQ=WEEKLY;BYDAY=SU'], [{ kind: 'monthly', day: 5 }, 'RRULE:FREQ=MONTHLY;BYMONTHDAY=5'], [{ kind: 'x' }, null], [null, null]]) assert.equal(esc.regraDeRepeticao(r), regra);
+  for (const [r, regra] of [[{ kind: 'daily' }, 'RRULE:FREQ=DAILY'], [{ kind: 'weekdays' }, 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'], [{ kind: 'weekly', weekday: 0 }, 'RRULE:FREQ=WEEKLY;BYDAY=SU'], [{ kind: 'weekly', weekday: 2, dias: [2, 4] }, 'RRULE:FREQ=WEEKLY;BYDAY=TU,TH'], [{ kind: 'monthly', day: 5 }, 'RRULE:FREQ=MONTHLY;BYMONTHDAY=5'], [{ kind: 'x' }, null], [null, null]]) assert.equal(esc.regraDeRepeticao(r), regra);
   limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-rep.json') });
   const r = await falar(m, store, 'coloca na agenda toda segunda às 19h aula de inglês');
   assert.match(r.text, /\*\*Aula de inglês\*\* — toda segunda às 19:00, a partir de segunda-feira, 14 de dezembro de 2026 às 19:00/);
@@ -1443,7 +1443,11 @@ await test('os jeitos comuns de dizer data, hora e repetição entram certos na 
   }
   limpar();
   await dm(direto(), 'coloca na agenda natação toda seg e qua às 7h');
-  assert.deepEqual([...estado.eventos.values()].map((e) => [e.summary, e.recurrence[0]]), [['Natação', 'RRULE:FREQ=WEEKLY;BYDAY=MO'], ['Natação', 'RRULE:FREQ=WEEKLY;BYDAY=WE']], 'uma série por dia');
+  assert.deepEqual([...estado.eventos.values()].map((e) => [e.summary, e.recurrence[0]]), [['Natação', 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE']], 'uma série só, com os dois dias');
+  for (const [t, regra] of [['às terças e quintas às 19h', 'TU,TH'], ['de segunda a quinta às 19h', 'MO,TU,WE,TH'], ['toda segunda, quarta e sexta às 19h', 'MO,WE,FR'], ['todo sábado e domingo às 10h', 'SA,SU'], ['toda terça e toda quinta às 19h', 'TU,TH']]) {
+    limpar(); assert.match(String((await dm(direto(), `coloca na agenda natação ${t}`)).text), /^Feito: criei /, t);
+    assert.deepEqual([...estado.eventos.values()].map((e) => [e.summary, e.recurrence[0]]), [['Natação', `RRULE:FREQ=WEEKLY;BYDAY=${regra}`]], t);
+  }
 });
 await test('tarefas: o prazo dito entra, o nome fica inteiro e a hora (que o Google Tarefas não guarda) é avisada', async () => {
   for (const [t, nome, prazo] of [['cria uma tarefa: lavar o carro hoje', 'Lavar o carro', '2026-11-28'], ['cria uma tarefa: lavar o carro hj', 'Lavar o carro', '2026-11-28'], ['cria uma tarefa: lavar o carro sex', 'Lavar o carro', '2026-12-04'],
@@ -1462,7 +1466,7 @@ await test('sobrou uma palavra que ela não entendeu: não cria, e a conversa re
     // mudou de ideia ou se corrigiu no meio
     'coloca na agenda dentista amanhã às 10h, pensando bem não', 'coloca na agenda dentista amanhã às 10h, digo, 11h', 'coloca na agenda dentista amanhã às 10h, quer dizer, na sexta', 'cria uma tarefa: lavar o carro, desisti', 'cria uma tarefa: lavar o carro sqn',
     // dias e prazos que ela não lê
-    'coloca na agenda dentista na outra sexta às 10h', 'coloca na agenda ceia no natal às 20h', 'coloca na agenda natação toda manhã às 7h só esse mês', 'cria uma tarefa: lavar o carro antes do natal',
+    'coloca na agenda dentista na outra sexta às 10h', 'coloca na agenda ceia no natal às 20h', 'cria uma tarefa: lavar o carro antes do natal',
     'coloca na agenda dentista semana q vem 10h', 'coloca na agenda dentista em março 18h', 'coloca na agenda dentista fevereiro dia 2 10h', 'coloca na agenda show amanhã às 12 da noite', 'coloca na agenda reunião amanhã 10h de Brasília', 'coloca na agenda sábado 20h 15 anos da Bia', 'coloca na agenda remédio 8h e 20h todo dia', 'coloca na agenda amanhã do meio dia às 2 oficina',
     'coloca na agenda aniversário da Nessa sexta às 20h',
     // o número é do nome, não da data; a palavra que ligava o nome ao dia; um prazo para todas
@@ -1476,6 +1480,9 @@ await test('sobrou uma palavra que ela não entendeu: não cria, e a conversa re
   ]) { limpar(); assert.equal((await dm(direto(), t)).handled, false, t); assert.equal(escritas().length, 0, t); }
   // o número que não é a hora do relógio ("2 horas" é quanto dura; "3 a 5", os capítulos) não deixa dúvida: a tarefa sai certa, com o nome inteiro
   for (const nome of ['estudar 2 horas de inglês', 'ler os capítulos 3 a 5']) { limpar(); assert.match(String((await dm(direto(), `cria uma tarefa: ${nome}`)).text), new RegExp(`criei a tarefa "${nome[0].toUpperCase()}${nome.slice(1)}", sem prazo`)); }
+  // a repetição que ela não sabe fazer: diz isso, em vez de criar outra coisa
+  for (const [t, diz] of [['natação toda manhã às 7h só esse mês', /^Ainda não sei repetir só por um tempo/], ['natação toda terça às 7h menos hoje', /^Ainda não sei pular um dia só/], ['reunião de 2 em 2 semanas sexta às 10h', /^Ainda não sei repetir assim/],
+    ['remédio de 8 em 8 horas', /^Ainda não sei repetir de hora em hora/], ['natação nas próximas sextas às 18h', /^Você disse sexta\. É toda semana\?/]]) { limpar(); assert.match(String((await dm(direto(), `coloca na agenda ${t}`)).text), diz, t); assert.equal(escritas().length, 0, t); }
   // sem um dia entendido, o que lembra uma data no nome pede um olhar (cairia em hoje)
   for (const t of ['coloca na agenda dentista 2ª 10h', 'coloca na agenda 18h dentista amanhaa', 'coloca na agenda 18h dentista dom', 'coloca na agenda jantar com o Dom às 20h', 'coloca na agenda reunião quinzenal sexta 10h', 'coloca na agenda festa da vó todo ano 5/01 10h']) {
     limpar(); assert.match(String((await dm(direto(), t)).text), /^Vou criar[^]*Responda \*\*sim\*\*/, t); assert.equal(escritas().length, 0, t);
@@ -1513,7 +1520,8 @@ await test('o período sem o dia ("semana que vem às 10h") não vira evento nem
     assert.match(String((await diz('sexta')).text), /o dia e o mês/); assert.equal(escritas().length, 0);
     assert.match(String((await diz('07/12')).text), /^Feito: criei "Reunião"[^]*7 de dezembro de 2026 às 09:00/);
     limpar(); await diz('coloca na agenda dentista semana que vem às 10h'); assert.equal((await diz('não')).text, 'Tudo bem, não mexi no Google.'); assert.equal(escritas().length, 0);
-    const r = await diz('coloca na agenda natação todo fim de semana às 10h'); assert.match(String(r.text), /falta o dia/); assert.doesNotMatch(String(r.text), /só o dia/); assert.equal(escritas().length, 0);
+    const r = await diz('coloca na agenda natação toda primeira segunda do mês às 10h'); assert.match(String(r.text), /Ainda não sei repetir assim \(“toda primeira segunda do mês”\)/); assert.doesNotMatch(String(r.text), /só o dia/); assert.equal(escritas().length, 0);
+    assert.match(String((await diz('coloca na agenda natação todo fim de semana às 10h')).text), /\*\*Natação\*\* — todo sábado e domingo às 10:00/); await diz('sim'); assert.deepEqual([...estado.eventos.values()].map((e) => e.recurrence[0]), ['RRULE:FREQ=WEEKLY;BYDAY=SA,SU']);
     assert.equal(store.list().length, 0);
     // a resposta como a pessoa fala; só a hora muda a hora e continua faltando o dia; o que não fecha a data nunca é lido solto (cairia na terça desta semana)
     const pede = async (r, t = 'coloca na agenda dentista semana que vem às 10h') => { limpar(); await diz(t); return String((await diz(r)).text ?? '(outro assunto)'); };

@@ -62,7 +62,7 @@ const DIAS_DA_SEMANA = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 export function regraDeRepeticao(r) {
   if (r?.kind === 'daily') return 'RRULE:FREQ=DAILY';
   if (r?.kind === 'weekdays') return 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
-  if (r?.kind === 'weekly' && DIAS_DA_SEMANA[r.weekday]) return `RRULE:FREQ=WEEKLY;BYDAY=${DIAS_DA_SEMANA[r.weekday]}`;
+  if (r?.kind === 'weekly' && DIAS_DA_SEMANA[r.weekday]) return `RRULE:FREQ=WEEKLY;BYDAY=${(r.dias ?? [r.weekday]).map((d) => DIAS_DA_SEMANA[d]).join(',')}`;
   if (r?.kind === 'monthly' && r.day >= 1 && r.day <= 31) return `RRULE:FREQ=MONTHLY;BYMONTHDAY=${r.day}`;
   return null;
 }

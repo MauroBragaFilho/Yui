@@ -82,6 +82,19 @@ await test('a visão do dono CANCELA o lembrete da Fase D', async () => {
   assert.equal((await api('GET', '/v1/admin/reminders')).json.reminders.length, 0);
 });
 
+await test('"terça e quinta" na DM: a pergunta, o "sim" e o painel que muda os dias do MESMO lembrete', async () => {
+  limparCorrecoesParaTestes();
+  const falar = async (t) => { const d = await dm(t); return d?.handled ? d : visaoDono(t); }; // a ordem da DM: a Fase D primeiro, depois os lembretes
+  assert.match((await falar('me lembra terça e quinta às 19h de regar')).text, /É toda semana\? Responde “sim”/); assert.equal(store.list().length, 0);
+  assert.match((await falar('sim')).text, /toda terça e quinta às 19:00/); assert.equal(store.list().length, 1);
+  const { id, repeat } = store.list()[0]; assert.deepEqual(repeat.dias, [2, 4]);
+  assert.equal((await api('POST', `/v1/admin/reminders/${id}/snooze`, { when: 'toda segunda e sexta às 8h' })).status, 200);
+  assert.deepEqual(store.get(id).repeat, { kind: 'weekly', weekday: 1, dias: [1, 5], hour: 8, minute: 0 });
+  await api('POST', `/v1/admin/reminders/${id}/snooze`, { when: 'toda semana às 10h' }); assert.deepEqual([store.get(id).repeat.dias, store.get(id).repeat.hour], [[1, 5], 10], 'sem dizer o dia, ficam os dele');
+  assert.match((await falar(`adia o lembrete ${id} para todo sábado e domingo às 9h`)).text, /todo sábado e domingo às 09:00/); assert.deepEqual(store.get(id).repeat.dias, [6, 0]);
+  await falar(`cancela o lembrete ${id}`); assert.equal(store.list().length, 0);
+});
+
 await test('criado pela Fase D de novo: o painel adia e cancela o MESMO lembrete', async () => {
   limparCorrecoesParaTestes();
   await dm('me lembra amanhã às 11h de ligar para o dentista');

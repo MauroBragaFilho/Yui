@@ -2,7 +2,7 @@
  * Lembretes do dono, guardados em UM arquivo JSON (<DATABASE_DIR>/lembretes.json, fora do Git), com gravação atômica
  * (arquivo temporário + rename). Poucos lembretes por vez, então tudo cabe em memória e cada mudança regrava o arquivo.
  *
- * Um lembrete: { id, text, at (ISO, próxima vez), repeat (null | {kind, hour, minute, weekday?, day?}), createdAt, tries, lastFiredAt, userId }.
+ * Um lembrete: { id, text, at (ISO, próxima vez), repeat (null | {kind, hour, minute, weekday?, dias?, day?}: diasDaSemana.js), createdAt, tries, lastFiredAt, userId }.
  * Com o cérebro separado, também `entrega` ({ estado: 'enviando' | 'incerto' | 'pendente', desde, chave, ... }): veja setEntrega.
  * `adiamentos` (só quando há): quantas vezes a ocorrência atual foi empurrada para mais tarde.
  * Os que já avisaram e não repetem saem da lista, mas ficam em `avisados` por AVISADO_VALE_MS: o aviso diz "para adiar: adia o lembrete N", e isso
@@ -143,8 +143,9 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
     /**
      * Muda o horário de um lembrete (adiar). Vale também para o que acabou de avisar (veja `avisado`): ele volta para a lista, com o mesmo número.
      * Empurrar para mais tarde conta em `adiamentos`; `contar: false` é a correção de um horário entendido errado, que não é adiar.
+     * `repeat`: ele passa a se repetir assim ("muda para toda terça e quinta às 19h"); sem isso, a repetição que ele já tinha continua, a não ser com `umaVez`.
      */
-    reschedule(id, at, { contar = true } = {}) {
+    reschedule(id, at, { contar = true, repeat = null, umaVez = false } = {}) {
       const s = load();
       const naLista = s.items.find((x) => x.id === Number(id));
       const r = naLista ?? avisadosQueValem().find((x) => x.id === Number(id));
@@ -155,6 +156,7 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
       const antes = { items: s.items, avisados: s.avisados };
       const novo = { ...r, at: toIso(when), tries: 0 };
       if (contar && when.getTime() > Date.parse(r.at)) novo.adiamentos = (Number(r.adiamentos) || 0) + 1;
+      if (repeat || umaVez) novo.repeat = repeat; // "muda para toda terça e quinta às 19h"
       delete novo.entrega; // horário novo, decidido por quem adiou: a entrega da ocorrência antiga deixa de valer
       s.items = naLista ? s.items.map((x) => (x === r ? novo : x)) : [...s.items, novo];
       s.avisados = s.avisados.filter((x) => x.id !== r.id);
