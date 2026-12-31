@@ -150,6 +150,7 @@ Quando ela deixa de falar, **o texto continua no chat**: só a fala é cortada.
 | `YUI_VOZ_SEGUIDA` | `ativo`: a sós com ela, a próxima fala (até 10 s depois da resposta) vale sem repetir "Yui" | `off` |
 | `YUI_VOZ_INTERRUPCAO` | `ativo`: o que você diz ao interrompê-la é atendido, em vez de só calá-la | `off` |
 | `YUI_VOZ_ADIANTAR` | `ativo`: gera a voz da 1ª frase enquanto o texto vai para o chat | `off` |
+| `YUI_VOZ_AOS_POUCOS` | `ativo`: a 1ª frase toca enquanto ainda está chegando (só com a voz da chave paga, passo 9d) | `off` |
 | `YUI_VOZ_SILENCIO_MS` | Silêncio que fecha a sua fala, em milissegundos (500 a 3000) | `1200` |
 | `YUI_PERSONA_VOICE_FILE` | Arquivo com o estilo da resposta falada (passo 7) | `persona/yui-voz.md` |
 
@@ -288,6 +289,7 @@ A mesma **Leda**, direto no Google e sem passar pelo OmniRoute. Resolve duas coi
 - **Quem usa:** a fala na call do Discord e o botão de ouvir a resposta no Yui Desktop e no celular.
 - **Se falhar ou chegar ao teto**, o OmniRoute assume (se ele estiver ligado, [passo 9c](#-9c-voz-pelo-omniroute-gemini-tts)). Como a voz é a mesma, isso vale até no meio de uma resposta. Os outros provedores (voz diferente) só entram na resposta seguinte.
 - **Modelo** (`YUI_TTS_GEMINI_MODELO`): o Flash é a voz de sempre; o Flash-Lite começou ainda mais rápido na medição (frase completa em 1,1 s) e custa um terço a menos.
+- **Tocar enquanto chega** (`YUI_VOZ_AOS_POUCOS=ativo`, desligada por padrão, só na call do Discord): a 1ª frase começa assim que há 240 ms de som prontos, em vez de esperar ela inteira. As outras frases já são geradas enquanto a anterior toca. O som é o mesmo, com o volume dessa frase até 1 dB mais baixo (o ajuste fino do volume precisa da frase toda). Se o Google cair com a frase no ar, ela para, e depois de uma pausa recomeça inteira pelo OmniRoute.
 - **A voz** é a de `YUI_TTS_OMNIROUTE_VOZ`. A instrução de estilo (`YUI_TTS_OMNIROUTE_ESTILO`) não se aplica: este modelo lê o texto ao pé da letra.
 - **O gasto** é uma estimativa, pelos números que o Google devolve e pela tabela de `src/gateway/gastoPago.js`. Fala interrompida ou que passou do prazo conta como cheia.
 - **Privacidade:** as mesmas regras do passo 9c, com a mesma chave para o texto sensível (`YUI_TTS_OMNIROUTE_SENSIVEL`). O pedido vai com `store: false`, para o Google não guardar a conversa.

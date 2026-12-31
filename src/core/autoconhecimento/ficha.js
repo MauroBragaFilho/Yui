@@ -102,6 +102,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-28', 'melhorei nas artes, o Desktop ficou enxuto e o código de aprovação saiu de quase tudo'],
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
   ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; aprendi a mudar a cor dos compromissos e a usar uma chave paga do Gemini de reserva, com teto por mês'],
+  ['2026-12-31', 'passei a falar com a chave paga do dono, direto no Google: a mesma voz, sem depender da cota gratuita'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */

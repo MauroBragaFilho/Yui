@@ -47,6 +47,7 @@
 
 import { createRequire } from 'node:module';
 import { FIRST_SENTENCE_WAIT_MS, getTtsConfig } from './config.js';
+import { ehSomAosPoucos } from './aosPoucos.js';
 import { attachConnectionSafety, attachPlayerSafety } from '../../utils/voiceSafety.js';
 
 /** Constantes de tempo e tamanho (exportadas para os testes e para ajuste fino). */
@@ -77,6 +78,12 @@ export const OUTPUT_LIMITS = Object.freeze({
   bargeWindowMs: 2_000,
   /** Um "está falando" sem o "parou" correspondente não vale para sempre (= teto de trecho do STT). */
   maxOpenSpeechMs: 120_000,
+  /**
+   * Quadros de 20 ms sem som até o tocador desistir da frase. No som que ainda está chegando são 30 s: o Google pode travar com a frase no ar (6 s) e a reserva
+   * ainda gastar o resto do prazo da nuvem e o da voz do Windows. Quem limita a espera é o prazo do motor, não o tocador.
+   */
+  missedFrames: 5,
+  missedFramesAosPoucos: 1500,
   /** Teto de frases por resposta aceito pela fila. */
   maxSentences: 50,
   /** Quanto tempo as janelas de fala antigas ficam guardadas para o anti-eco. */
@@ -117,7 +124,7 @@ function overlap(a0, a1, b0, b1) {
 }
 
 function isValidPcm(buf) {
-  return Buffer.isBuffer(buf) && buf.length >= LIMITS.frameBytes;
+  return ehSomAosPoucos(buf) || (Buffer.isBuffer(buf) && buf.length >= LIMITS.frameBytes);
 }
 
 function destroyQuietly(stream) {
@@ -473,7 +480,8 @@ class GuildSpeaker {
         return;
       }
 
-      const readable = await ctx.readableFromPcm(got.pcm);
+      const aosPoucos = ehSomAosPoucos(got.pcm); // a frase ainda está chegando (YUI_VOZ_AOS_POUCOS)
+      const readable = aosPoucos ? got.pcm.readable() : await ctx.readableFromPcm(got.pcm);
       if (!this.live(run)) {
         destroyQuietly(readable);
         return;
@@ -512,7 +520,7 @@ class GuildSpeaker {
         index,
         resource,
         startedAt,
-        durationMs: got.pcm.length / LIMITS.bytesPerMs,
+        durationMs: aosPoucos ? Infinity : got.pcm.length / LIMITS.bytesPerMs, // sem fim conhecido: vale o tempo que ficou no ar
       };
       entry.slots[index] = { index, status: 'played', pcm: null, promise: null }; // solta o PCM
       const first = run.audioStartedAt === null;
@@ -522,6 +530,7 @@ class GuildSpeaker {
         this.armWatchdog(run);
       }
 
+      if (this.player.behaviors) this.player.behaviors.maxMissedFrames = aosPoucos ? LIMITS.missedFramesAosPoucos : LIMITS.missedFrames;
       this.player.play(resource);
       played = true;
       this.armBufferTimer(run);
@@ -539,7 +548,7 @@ class GuildSpeaker {
     const { ctx } = this;
     const { AudioPlayerStatus, NoSubscriberBehavior } = ctx.lib;
     const player = ctx.createPlayer({
-      behaviors: { noSubscriber: NoSubscriberBehavior.Pause, maxMissedFrames: 5 },
+      behaviors: { noSubscriber: NoSubscriberBehavior.Pause, maxMissedFrames: LIMITS.missedFrames },
     });
     // Sem ouvinte de 'error' o erro do stream vira exceção não tratada.
     attachPlayerSafety(player, { label: 'TTS', guildId: this.guildId, log: SILENT_LOG });

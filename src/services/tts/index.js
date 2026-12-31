@@ -40,6 +40,7 @@ import { normalizeForSpeech } from './normalize.js';
 import { FIXED_PHRASES, prepareSpeech } from './segment.js';
 import { pcmDurationMs, toDiscordPcm } from './audio.js';
 import { createEngine } from './engine.js';
+import { criarSomAosPoucos } from './aosPoucos.js';
 import { aplicarDsp, criarAvisoDeValorInvalido, criarAvisoDoDsp, perfilDsp } from './dsp.js';
 import { createSapiProvider, getPowerShellPath } from './providers/sapi.js';
 import { createEdgeProvider } from './providers/edge.js';
@@ -688,6 +689,9 @@ async function acabamentoDaVoz(t, res, perfil, signal) {
   return res;
 }
 
+/** YUI_VOZ_AOS_POUCOS (desligada por padrão): a 1ª frase toca enquanto ainda está chegando. Só com um provedor que entrega aos pedaços (a voz com a chave paga). */
+const aosPoucosLigado = (env) => ['ativo', 'true'].includes(String(env?.YUI_VOZ_AOS_POUCOS ?? '').trim().toLowerCase());
+
 /**
  * Monta a execução de UMA resposta: sintetiza frase a frase (a ordem importa para o corte por
  * duração e para o provedor "sticky"), usa o cache nas frases fixas e mede os tempos.
@@ -696,7 +700,7 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
   const { cfg, engine, cache, deps, log } = t;
   const sticky = {}; // o engine grava o provedor da 1ª síntese: a resposta inteira usa a mesma voz
   const tasks = [];
-  const st = { spentMs: 0, synthMs: 0, firstReadyAt: null, dead: false, cut: false, provider: null, adiantadaMs: null };
+  const st = { spentMs: 0, synthMs: 0, firstReadyAt: null, dead: false, cut: false, provider: null, adiantadaMs: null, aosPoucos: false, resto: null };
 
   /** PCM Discord da frase, do cache (só fixas) ou do engine. null = não deu para falar. */
   async function pcmFor(text, fixed, signal) {
@@ -713,8 +717,14 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
       }
     }
     const t0 = t.now();
-    let res = await engine.synthesize(text, { sensitive, signal, sticky });
-    if (!res) return null;
+    const res = await engine.synthesize(text, { sensitive, signal, sticky });
+    const pcm = res && await acabar(res, perfil, signal, t0);
+    if (pcm && fixed) cache.set(`${res.provider}|${perfil}|${text}`, pcm);
+    return pcm;
+  }
+
+  /** O áudio do provedor vira PCM do Discord (com o acabamento, se ligado). null = só silêncio ou áudio recusado. */
+  async function acabar(res, perfil, signal, t0) {
     if (perfil !== 'desligado') res = await acabamentoDaVoz(t, res, perfil, signal);
     let pcm;
     try {
@@ -726,21 +736,57 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
     if (!pcm.length) return null; // só silêncio: conta como "o provedor não falou"
     st.synthMs += t.now() - t0;
     st.provider = res.provider;
-    if (fixed) cache.set(`${res.provider}|${perfil}|${text}`, pcm);
     return pcm;
+  }
+
+  /**
+   * A 1ª frase, tocada enquanto chega (YUI_VOZ_AOS_POUCOS). Devolve o som assim que dá para começar, e `st.resto` termina quando ele está inteiro (as próximas
+   * frases esperam por ele). Se a frase chegar toda antes disso, ou se o provedor cair antes, é o caminho de sempre: nada toca pela metade.
+   */
+  async function primeiraAosPoucos(text, signal) {
+    const perfil = perfilDsp(t.env);
+    t.dsp.avisarValor(t.env);
+    const acabamento = perfil === 'desligado' ? null : { perfil, ffmpegPath: await ffmpegDoDsp(t), spawn: t.dsp.spawn };
+    let comecar;
+    const comecou = new Promise((r) => { comecar = r; });
+    const som = criarSomAosPoucos({ acabamento, avisar: (motivo) => t.dsp.avisar(perfil, motivo), aoComecar: () => { st.aosPoucos = true; comecar(som); } });
+
+    const gerar = async () => {
+      const t0 = t.now();
+      const res = await engine.synthesize(text, { sensitive, signal, sticky, aoChegar: som.receber });
+      if (!som.comecou) som.descartar();
+      else if (res?.provider === som.provedor) {
+        st.synthMs += t.now() - t0;
+        st.provider = res.provider;
+        await som.concluir();
+        return som;
+      }
+      const pcm = res && await acabar(res, perfil, signal, t0);
+      if (!som.comecou) return pcm;
+      som.trocar(pcm); // caiu no meio, já no ar: a frase recomeça pela reserva, na mesma fala
+      return pcm && som;
+    };
+    const inteira = gerar();
+    st.resto = inteira.then((r) => {
+      if (r === som) st.spentMs += som.duracaoMs();
+      if (!r) st.dead = true;
+    }, () => { st.dead = true; som.descartar(); });
+    return Promise.race([comecou, inteira]);
   }
 
   async function work(index, signal) {
     // Em ordem: o corte por duração precisa da soma das frases anteriores. O engine já
     // serializa a síntese, então esperar a anterior não custa tempo.
     if (index > 0) await (tasks[index - 1] ?? Promise.resolve()).catch(NOOP);
+    if (index > 0) await st.resto;
     if (signal?.aborted) throw abortError();
     if (st.dead) return null; // alguma frase anterior falhou ou foi cortada: para por aqui
     const text = sentences[index];
     if (typeof text !== 'string' || !text) return null;
 
     const fixed = FIXED_TEXTS.has(text);
-    let pcm = await pcmFor(text, fixed, signal);
+    const aosPoucos = index === 0 && !fixed && aosPoucosLigado(t.env) && engine.selectChain({ sensitive })[0]?.aosPoucos === true;
+    let pcm = aosPoucos ? await primeiraAosPoucos(text, signal) : await pcmFor(text, fixed, signal);
     if (!pcm) {
       st.dead = true;
       if (signal?.aborted) throw abortError();
@@ -807,7 +853,8 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
             `modo=${mode} frases=${info.sentencesPlayed}/${info.sentencesTotal} caracteres=${chars} ` +
             `ms_pedido_ate_pronto=${ms(st.firstReadyAt, requestedAt)} ms_sintese=${Math.round(st.synthMs)} ` +
             `ms_primeiro_som=${ms(info.firstSoundAt, requestedAt)} motivo=${reason}` +
-            (st.adiantadaMs === null ? '' : ` adiantada=${Math.max(0, Math.round(st.adiantadaMs))}ms`),
+            (st.adiantadaMs === null ? '' : ` adiantada=${Math.max(0, Math.round(st.adiantadaMs))}ms`) +
+            (st.aosPoucos ? ' aos_poucos=sim' : ''),
         );
       } catch { /* o log nunca derruba a fala */ }
     },
