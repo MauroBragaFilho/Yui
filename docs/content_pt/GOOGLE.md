@@ -63,6 +63,14 @@ Nada é criado antes do **"sim"**. Dá para escolher: "só 1 e 3", "menos a 2". 
 
 Um convite ainda sem resposta e o tempo de foco contam como ocupado; o que está marcado como "disponível" na agenda não conta. Só a agenda e a lista de tarefas principais são lidas. As contas são feitas por código: nenhuma IA participa.
 
+**Sem você pedir (`YUI_GOOGLE_SEMANA_SOZINHA=ativo`, desligado por padrão).** Uma vez por semana a Yui monta a semana sozinha e manda a proposta na DM do dono. Precisa também do assunto na DM (`YUI_DM_ASSUNTO=ativo`), que é quem manda a mensagem e respeita o horário silencioso e a conversa em andamento.
+
+- **Quando:** domingo, das 17h às 21h, para a semana que começa na segunda. Se não deu, segunda, das 8h às 12h. Sem tarefa a encaixar, ou com o Google fora do ar, ela não manda nada.
+- **A resposta** é a mesma: "sim", "só 1 e 3" ou "não". Um "pode" ou "confirma" sozinho não marca: como a resposta pode vir horas depois, ela pergunta de novo. Vale até o fim da segunda-feira; se ele falar de outra coisa com ela, a proposta se fecha. "Organiza minha semana" traz tudo de volta.
+- **Na hora do "sim"** ela lê a agenda e as tarefas de novo. Se o que ele escolheu continua igual, marca. Se algo mudou, não marca nada e mostra o plano novo.
+- **Em disco** ficam só as datas e uma assinatura de cada horário (`dm-assunto.json`), nunca o nome de uma tarefa. Por isso o "sim" vale mesmo se ela reiniciou no meio.
+- **Para parar:** "para de organizar minha semana sozinha". **Para voltar:** "pode organizar minha semana sozinha".
+
 **Resumo diário:** com a chave ligada, o portão aberto e conectado, o relatório matinal que a Yui manda ao dono **por mensagem privada** ganha a seção "Agenda e tarefas de hoje". Sem a chave, com o portão fechado ou sem conexão, o relatório é idêntico ao de sempre (e nada é consultado no Google). O botão "enviar relatório agora" do painel também leva a seção (ele manda por mensagem privada). A prévia do relatório na tela do painel e o "resumo do dia" pedido numa conversa (que pode aparecer num canal) nunca levam a agenda do Google.
 
 **Quando algo não dá certo**, a Yui diz uma frase curta, sem detalhe técnico:

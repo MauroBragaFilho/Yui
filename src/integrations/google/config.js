@@ -66,6 +66,12 @@ export const alterarLigado = (env = process.env) => escritaLigada(env) && String
  */
 export const semanaLigada = (env = process.env) => escritaLigada(env) && String(env?.YUI_GOOGLE_SEMANA ?? '').trim().toLowerCase() === 'ativo';
 
+/**
+ * A semana sem o dono pedir (YUI_GOOGLE_SEMANA_SOZINHA = off (padrão) | ativo): no domingo à tarde a proposta do "organiza minha semana" chega na DM; nada é marcado antes
+ * do "sim". Só vale com YUI_GOOGLE_SEMANA também ligada, e quem manda a DM é o assunto na DM (YUI_DM_ASSUNTO=ativo). Lida a cada uso.
+ */
+export const semanaSozinhaLigada = (env = process.env) => semanaLigada(env) && String(env?.YUI_GOOGLE_SEMANA_SOZINHA ?? '').trim().toLowerCase() === 'ativo';
+
 /** O caminho do arquivo da autorização. */
 export function arquivoDoToken(env = process.env) {
   const configurado = String(env?.YUI_GOOGLE_TOKEN_ARQUIVO ?? '').trim();

@@ -408,6 +408,310 @@ await test('um defeito na porta segue para a conversa normal', async () => {
   assert.equal(await chat('organiza minha semana'), 'conversa comum');
 });
 
+section('G. a semana sem ele pedir (YUI_GOOGLE_SEMANA_SOZINHA)');
+const Assunto = await imp('src/cerebro/dmAssunto.js');
+const W = await imp('src/integrations/google/semanaSozinha.js');
+/** Um instante de Cuiabá: domingo, 03/01/2027 + `d` dias. */
+const dom = (h, min = 0, d = 0) => Date.UTC(2027, 0, 3 + d, h + 4, min);
+const MINUTO = 60_000;
+const DA_SEMANA = [
+  { title: 'Enviar relatório', due: '2027-01-05T00:00:00.000Z', status: 'needsAction' },
+  { title: 'Pagar o contador', due: '2027-01-07T00:00:00.000Z', status: 'needsAction' },
+  { title: 'Estudar inglês', status: 'needsAction' },
+];
+let nEstado = 0;
+/** O assunto na DM e o assistente do Google de verdade, contra o Google falso. `arquivo` repetido = o cérebro reiniciou. */
+async function sozinha({ extra = {}, arquivo = path.join(tmp, `assunto${++nEstado}.json`), tarefas = DA_SEMANA, em = dom(17, 5), base = true } = {}) {
+  const m = montar({ extra: { YUI_DM_ASSUNTO: 'ativo', YUI_GOOGLE_SEMANA_SOZINHA: 'ativo', YUI_SEM_CODIGO: 'ativo', ...extra } });
+  const ctl = { fala: 0, entrega: async () => ({ sent: true }), pergunta: false };
+  const dms = []; const historico = [];
+  const servico = Assunto.criarDmAssunto({
+    env: m.env, agora: () => relogio.t, ownerId: OWNER, enviar: async (texto, o) => { dms.push({ texto, ...o }); return ctl.entrega(texto, o); }, ia: async () => 'O Fulano abriu uma live agora, vai ver?',
+    registrarNoHistorico: (t) => { historico.push(t); return true; }, atividade: () => ctl.fala, outraPergunta: () => ctl.pergunta, arquivo, arquivoPresenca: path.join(tmp, `presenca${nEstado}.json`), audit: () => {},
+    semana: W.criarFonteDaSemana({ env: m.env, montar: (o) => m.assistente.montarSemanaSozinha(o) }),
+  });
+  Assunto.definirServicoDoAssunto(servico);
+  estado.tarefas = tarefas;
+  relogio.t = em;
+  if (base) await servico.passada();
+  const naDm = (text, x = {}) => { ctl.fala = relogio.t; return m.assistente.rotear({ text, userId: OWNER, isOwner: true, canal: 'cerebro@dm:1', privado: true, conversa: true, now: new Date(relogio.t), ...x }); };
+  const passada = async () => (await servico.passada()).resultado;
+  const disco = () => fs.readFileSync(arquivo, 'utf8');
+  return { ...m, ctl, dms, historico, servico, naDm, passada, disco, arquivo };
+}
+const ctxDaDm = { role: 'OWNER', userId: OWNER, guildId: null };
+const falaDirigida = { entry: 'fila', type: 'mention' };
+
+await test('a chave: padrão off, só "ativo" liga, e só com o "organiza minha semana" ligado', () => {
+  const liga = (x, e = {}) => cfg.semanaSozinhaLigada({ YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_SEMANA: 'ativo', YUI_GOOGLE_SEMANA_SOZINHA: x, ...e });
+  for (const v of [undefined, '', 'off', 'true', '1', 'sim']) assert.equal(liga(v), false, String(v));
+  assert.equal(liga(' Ativo '), true);
+  assert.equal(liga('ativo', { YUI_GOOGLE_SEMANA: 'off' }), false);
+  assert.equal(liga('ativo', { YUI_GOOGLE_ESCRITA: 'off' }), false);
+});
+await test('desligada: nada é lido, nada sai e o estado em disco não ganha campo nenhum', async () => {
+  const m = await sozinha({ extra: { YUI_GOOGLE_SEMANA_SOZINHA: 'off' } });
+  assert.equal(await m.passada(), 'nada');
+  assert.equal(estado.pedidos.length, 0); assert.equal(m.dms.length, 0);
+  assert.doesNotMatch(m.disco(), /semana/i);
+  assert.equal(await m.assistente.montarSemanaSozinha({ hora: W.horaDeMontar({ agora: relogio.t, fuso: 'America/Cuiaba' }), agora: relogio.t }), null);
+  assert.equal(estado.pedidos.length, 0);
+});
+await test('a hora: domingo das 17h às 21h ou, se não deu, segunda das 8h às 12h; sempre de segunda a domingo', () => {
+  const h = (t) => W.horaDeMontar({ agora: t, fuso: 'America/Cuiaba' });
+  for (const t of [dom(16, 59), dom(21), dom(7, 59, 1), dom(12, 0, 1), dom(18, 0, 2), dom(18, 0, -1)]) assert.equal(h(t), null, new Date(t).toISOString());
+  for (const t of [dom(17), dom(20, 59), dom(8, 0, 1), dom(11, 59, 1)]) {
+    assert.deepEqual({ ...h(t) }, { id: 'semana:2027-01-04', de: new Date(dom(0, 0, 1)), ate: new Date(dom(0, 0, 8)), valeAte: dom(0, 0, 2) }, new Date(t).toISOString());
+  }
+});
+await test('no domingo à tarde a proposta sai uma vez, sem marcar nada; título só na mensagem', async () => {
+  const m = await sozinha({ em: dom(16, 50) });
+  assert.equal(await m.passada(), 'nada'); assert.equal(estado.pedidos.length, 0, 'antes da hora nem lê');
+  relogio.t = dom(17, 5);
+  assert.equal(await m.passada(), 'enviado');
+  assert.equal(m.dms[0].texto, [
+    'Montei a sua semana com horários livres para as suas tarefas. Ainda não marquei nada.', '',
+    '**Sua semana** (seg., 04/01 a dom., 10/01, horário de Cuiabá)', '',
+    'Posso marcar estes 3 horários na sua agenda do Google:',
+    '1. **Enviar relatório** — seg., 04/01, 09:00–10:00 (vence em 05/01)',
+    '2. **Pagar o contador** — ter., 05/01, 09:00–10:00 (vence em 07/01)',
+    '3. **Estudar inglês** — qua., 06/01, 09:00–10:00', '',
+    'Usei dias úteis, das 9h às 12h e das 14h às 18h, 1 hora por tarefa. Dá para pedir diferente: “organiza minha semana à noite, 30 minutos cada”.',
+    'Responda **sim** para marcar todos, **só 1 e 3** para escolher, ou **não** para deixar como está. Se preferir ver depois, é só dizer “organiza minha semana”.',
+    'Faço isso todo domingo. Se não quiser mais, diga “para de organizar minha semana sozinha”.',
+  ].join('\n'));
+  assert.ok(m.dms[0].quietoMs > 0, 'o bot confere se ele está conversando');
+  assert.equal(posts(), 0); assert.equal(m.tickets('PENDING'), 0);
+  assert.deepEqual(m.historico, [W.NO_HISTORICO]);
+  for (const t of DA_SEMANA) { assert.ok(!m.disco().includes(t.title)); assert.ok(!m.historico.join().includes(t.title)); }
+  for (const t of [dom(20, 30), dom(8, 30, 1)]) { relogio.t = t; assert.notEqual(await m.passada(), 'enviado'); }
+  assert.equal(m.dms.length, 1);
+  // na semana seguinte ela volta, sem repetir como parar
+  estado.eventos.clear(); relogio.t = dom(17, 5, 7);
+  assert.equal(await m.passada(), 'enviado'); assert.doesNotMatch(m.dms[1].texto, /para de organizar/);
+});
+await test('o "sim" horas depois, com o cérebro reiniciado no meio, lê tudo de novo e marca', async () => {
+  const antes = await sozinha();
+  assert.equal(await antes.passada(), 'enviado');
+  const m = await sozinha({ arquivo: antes.arquivo, em: dom(8, 0, 1), base: false });
+  estado.pedidos = [];
+  const r = await m.naDm('sim');
+  assert.equal(r.text, 'Pronto, marquei 3 na sua agenda:\n- seg., 04/01, 09:00: Enviar relatório\n- ter., 05/01, 09:00: Pagar o contador\n- qua., 06/01, 09:00: Estudar inglês');
+  assert.equal(r.feito, true); assert.equal(posts(), 3);
+  assert.ok(estado.pedidos.some((p) => /\/tasks$/.test(p.caminho)), 'leu as tarefas de novo');
+  assert.equal(m.servico.semanaAberta(), null); assert.doesNotMatch(m.disco(), /"semana"/);
+  assert.deepEqual(await m.naDm('sim'), { handled: false }, 'vale uma vez só'); assert.equal(posts(), 3);
+});
+await test('escolher, recusar, e a resposta que não dá para seguir com certeza (a proposta continua de pé)', async () => {
+  for (const [fala, quais] of [['só 1 e 3', ['Enviar relatório', 'Estudar inglês']], ['menos a 2', ['Enviar relatório', 'Estudar inglês']], ['pode marcar', ['Enviar relatório', 'Pagar o contador', 'Estudar inglês']], ['não', []], ['cancela', []]]) {
+    limpar(); const m = await sozinha(); await m.passada(); relogio.t += 3 * 60 * MINUTO;
+    const r = await m.naDm(fala);
+    assert.deepEqual(marcados().map(([t]) => t), quais, fala);
+    if (!quais.length) assert.equal(r.text, 'Tudo bem, não mexi no Google.');
+    assert.equal(m.servico.semanaAberta(), null, fala); assert.equal(m.tickets('PENDING'), 0, fala);
+  }
+  limpar(); const m = await sozinha(); await m.passada();
+  for (const [fala, diz] of [['só a 5', /^Não tem o número 5 na lista/], ['a quinta', /^Não sei se/], ...['beleza', 'quero sim', 'fechou', '👍', '👍🏽', 'pode', 'confirma', 'Pode, por favor', 'pode fazer'].map((x) => [x, /^Ainda não marquei nada\. Responda/]), ['muda a 2', /não consigo mudar um item da lista/]]) {
+    assert.match((await m.naDm(fala)).text, diz, fala); assert.ok(m.servico.semanaAberta(), fala); assert.equal(posts(), 0);
+  }
+  assert.match((await m.naDm('sim')).text, /^Pronto, marquei 3/);
+});
+await test('mudou a agenda ou as tarefas: nada é marcado e sai um plano novo, com o "sim" de sempre', async () => {
+  const m = await sozinha(); await m.passada();
+  semear('Dentista', new Date(dom(9, 0, 1)).toISOString(), new Date(dom(10, 0, 1)).toISOString());
+  const r = await m.naDm('sim');
+  assert.match(r.text, /^O plano mudou desde que eu montei a semana \(a agenda, as tarefas ou a hora\), então refiz e não marquei nada ainda\.\n\n\*\*Sua semana\*\*/);
+  assert.match(r.text, /Vou marcar estes 3 horários[^]*Enviar relatório\*\* — seg\., 04\/01, 10:30–11:30/);
+  assert.equal(posts(), 0); assert.equal(m.servico.semanaAberta(), null);
+  assert.match((await m.naDm('sim')).text, /^Pronto, marquei 3[^]*10:30: Enviar relatório/); assert.equal(posts(), 3);
+});
+await test('o que ele escolheu continua igual: marca, mesmo que o resto tenha mudado', async () => {
+  const m = await sozinha(); await m.passada();
+  semear('Dentista', new Date(dom(9, 0, 3)).toISOString(), new Date(dom(10, 0, 3)).toISOString()); // no horário do item 3
+  assert.match((await m.naDm('só a 1')).text, /^Pronto, marquei 1[^]*Enviar relatório/); assert.equal(posts(), 1);
+});
+await test('as tarefas sumiram (ele já fez): não marca nada e diz por quê', async () => {
+  const m = await sozinha(); await m.passada();
+  estado.tarefas = [];
+  const r = await m.naDm('sim');
+  assert.match(r.text, /^O plano mudou desde que eu montei a semana, então não marquei nada\.\n\n[^]*Não achei tarefa aberta/); assert.equal(posts(), 0);
+  assert.deepEqual(await m.naDm('sim'), { handled: false });
+});
+await test('o Google fora do ar na hora do "sim": diz que não marcou', async () => {
+  const m = await sozinha(); await m.passada(); estado.falharLeitura = 'agenda';
+  const r = await m.naDm('sim');
+  assert.match(r.text, /Não marquei nada\. Quando quiser tentar de novo, diga “organiza minha semana”\.$/); assert.equal(posts(), 0);
+});
+await test('outro assunto fecha a proposta: um "sim" depois não é dela', async () => {
+  const m = await sozinha(); await m.passada();
+  assert.deepEqual(await m.naDm('que horas são?'), { handled: false });
+  assert.deepEqual(await m.naDm('sim'), { handled: false }); assert.equal(posts(), 0);
+  // a conversa que segue ainda sabe do que ele está falando
+  assert.deepEqual(m.assistente.trocas(OWNER, 'cerebro@dm:1').map((t) => [t.fala, t.resposta === m.dms[0].texto, t.feito]), [[W.FALA_DA_PROPOSTA, true, false]]);
+  // a imagem sem texto não passa pela porta dos lembretes: quem fecha é a conversa
+  limpar(); const b = await sozinha(); await b.passada();
+  assert.deepEqual(Assunto.rotearDmAssunto({ ctx: { ...ctxDaDm, guildId: '9' }, call: { ...falaDirigida, mentionsBot: true }, texto: '' }, { env: b.env }), { handled: false });
+  assert.ok(b.servico.semanaAberta(), 'no servidor não');
+  assert.deepEqual(Assunto.rotearDmAssunto({ ctx: ctxDaDm, call: falaDirigida, texto: '' }, { env: b.env }), { handled: false });
+  assert.equal(b.servico.semanaAberta(), null);
+});
+await test('só na DM: o app, o /yui e o servidor não respondem por ela, nem outra pessoa', async () => {
+  const m = await sozinha(); await m.passada();
+  for (const x of [{ conversa: false }, { canal: 'api@app1', conversa: false }, { privado: false }, { userId: OUTRO, isOwner: false }]) assert.deepEqual(await m.naDm('sim', x), { handled: false }, JSON.stringify(x));
+  assert.equal(posts(), 0); assert.ok(m.servico.semanaAberta());
+});
+await test('a notícia que veio depois termina com pergunta: o "sim" passa a ser dela', async () => {
+  const m = await sozinha(); await m.passada();
+  relogio.t = dom(8, 30, 1);
+  fs.writeFileSync(path.join(tmp, `presenca${nEstado}.json`), JSON.stringify({ versao: 1, lives: { 'yt:abcdefghijk': { fonte: 'youtube', rotulo: 'Fulano', desde: relogio.t } }, videos: {} }));
+  assert.equal(await m.passada(), 'enviado'); assert.match(m.dms[1].texto, /Fulano/);
+  assert.deepEqual(await m.naDm('sim'), { handled: false }); assert.equal(posts(), 0);
+});
+await test('a notícia que não saiu não fecha a proposta', async () => {
+  const m = await sozinha(); await m.passada();
+  relogio.t = dom(20, 30);
+  fs.writeFileSync(path.join(tmp, `presenca${nEstado}.json`), JSON.stringify({ versao: 1, lives: { 'yt:abcdefghijk': { fonte: 'youtube', rotulo: 'Fulano', desde: relogio.t } }, videos: {} }));
+  m.ctl.entrega = async () => { throw Object.assign(new Error('x'), { code: 'DONO_CONVERSANDO' }); };
+  assert.equal(await m.passada(), 'dono-ativo'); assert.equal(m.dms.length, 2);
+  assert.match((await m.naDm('sim')).text, /^Pronto, marquei 3/);
+});
+await test('proposta que não chegou, ou que talvez não tenha chegado, não espera "sim"', async () => {
+  // o cérebro caiu durante o envio
+  const a = await sozinha(); a.ctl.entrega = async () => { throw new Error('tempo esgotado'); };
+  assert.equal(await a.passada(), 'a-confirmar');
+  const b = await sozinha({ arquivo: a.arquivo, base: false });
+  assert.equal(await b.passada(), 'envio-descartado'); assert.equal(b.servico.semanaAberta(), null);
+  assert.deepEqual(await b.naDm('sim'), { handled: false }); assert.equal(posts(), 0);
+  // o estado não pôde ser gravado: nada sai, nada fica aberto, e ela tenta de novo
+  limpar(); const c = await sozinha(); const guardado = `${c.arquivo}.x`;
+  fs.renameSync(c.arquivo, guardado); fs.mkdirSync(c.arquivo);
+  assert.equal(await c.passada(), 'adiado'); assert.equal(c.dms.length, 0); assert.equal(c.servico.semanaAberta(), null);
+  fs.rmdirSync(c.arquivo); fs.renameSync(guardado, c.arquivo); relogio.t += 10 * MINUTO;
+  assert.equal(await c.passada(), 'enviado');
+});
+await test('o bot fora do ar por um tempo não perde a semana', async () => {
+  const m = await sozinha(); m.ctl.entrega = async () => { throw Object.assign(new Error('x'), { code: 'DISCORD_OFFLINE' }); };
+  for (let i = 0; i < 6; i += 1) { assert.equal(await m.passada(), 'adiado'); relogio.t += 10 * MINUTO; }
+  m.ctl.entrega = async () => ({ sent: true }); assert.equal(await m.passada(), 'enviado');
+});
+await test('a notícia de entrega incerta também fica com o "sim", mesmo com reinício', async () => {
+  const noticia = () => { relogio.t = dom(8, 30, 1); fs.writeFileSync(path.join(tmp, `presenca${nEstado}.json`), JSON.stringify({ versao: 1, lives: { 'yt:abcdefghijk': { fonte: 'youtube', rotulo: 'Fulano', desde: relogio.t } }, videos: {} })); };
+  const m = await sozinha(); await m.passada(); noticia();
+  m.ctl.entrega = async () => { assert.ok(JSON.parse(m.disco()).semana, 'durante o envio a proposta segue de pé'); fs.copyFileSync(m.arquivo, `${m.arquivo}.caiu`); throw new Error('tempo esgotado'); };
+  assert.equal(await m.passada(), 'a-confirmar'); assert.equal(m.servico.semanaAberta(), null); assert.doesNotMatch(m.disco(), /"semana"/);
+  const b = await sozinha({ arquivo: `${m.arquivo}.caiu`, em: dom(8, 40, 1), base: false }); // caiu com a notícia no caminho
+  assert.equal(await b.passada(), 'envio-descartado'); assert.equal(b.servico.semanaAberta(), null);
+});
+await test('uma tarefa e duas tarefas: a lista e a pergunta combinam com a quantidade', async () => {
+  const uma = await sozinha({ tarefas: DA_SEMANA.slice(0, 1) }); await uma.passada();
+  assert.match(uma.dms[0].texto, /Posso marcar este horário na sua agenda do Google:\n\*\*Enviar relatório\*\* — [^]*\nResponda \*\*sim\*\* para marcar ou \*\*não\*\* para deixar como está\./);
+  assert.match((await uma.naDm('quero')).text, /Responda \*\*sim\*\* ou \*\*não\*\*\./); assert.match((await uma.naDm('sim')).text, /marquei 1|Enviar relatório/); assert.equal(posts(), 1);
+  limpar(); const duas = await sozinha({ tarefas: DA_SEMANA.slice(0, 2) }); await duas.passada();
+  assert.match(duas.dms[0].texto, /\*\*só a 1\*\* para escolher/); assert.match((await duas.naDm('quero')).text, /\*\*só a 1\*\* ou \*\*não\*\*/);
+});
+await test('dois "sim" juntos marcam uma vez só', async () => {
+  const m = await sozinha(); await m.passada();
+  const r = await Promise.all([m.naDm('sim'), m.naDm('sim')]);
+  assert.equal(r.filter((x) => x.handled).length, 1); assert.equal(posts(), 3);
+});
+await test('um pedido que só começa com "pode" não é resposta', async () => {
+  const m = await sozinha(); await m.passada();
+  assert.deepEqual(await m.naDm('pode me dizer que horas são?'), { handled: false }); assert.equal(m.servico.semanaAberta(), null);
+});
+await test('o "sim" minutos antes do primeiro horário ainda vale; depois dele, ela refaz', async () => {
+  for (const [min, marca] of [[50, true], [61, false]]) {
+    limpar(); const m = await sozinha(); await m.passada(); relogio.t = dom(8, min, 1);
+    assert.match((await m.naDm('sim')).text, marca ? /^Pronto, marquei 3[^]*04\/01, 09:00/ : /^O plano mudou[^]*04\/01, 10:00/, String(min)); assert.equal(posts(), marca ? 3 : 0);
+  }
+});
+await test('sobrou tarefa: a abertura não promete tudo', async () => {
+  const m = await sozinha({ tarefas: Array.from({ length: 10 }, (_, i) => ({ title: `Tarefa ${i}`, status: 'needsAction' })) }); await m.passada();
+  assert.match(m.dms[0].texto, /^Montei a sua semana com horários livres para as suas tarefas\.[^]*mais 3 tarefas/);
+});
+await test('vale até o fim da segunda-feira', async () => {
+  const m = await sozinha(); await m.passada();
+  relogio.t = dom(23, 59, 1); assert.ok(m.servico.semanaAberta());
+  relogio.t = dom(0, 0, 2); assert.equal(m.servico.semanaAberta(), null);
+  assert.deepEqual(await m.naDm('sim'), { handled: false }); assert.equal(posts(), 0);
+});
+await test('o domingo não deu: sai na segunda de manhã, com o que ainda cabe', async () => {
+  const m = await sozinha({ em: dom(10, 5, 1) });
+  assert.equal(await m.passada(), 'enviado');
+  assert.match(m.dms[0].texto, /1\. \*\*Enviar relatório\*\* — seg\., 04\/01, 11:00–12:00/);
+  assert.match((await m.naDm('sim')).text, /^Pronto, marquei 3/);
+});
+await test('sem nada a propor não há mensagem, e o Google é lido no máximo de hora em hora', async () => {
+  const m = await sozinha({ tarefas: [] });
+  const leituras = () => estado.pedidos.filter((p) => /\/tasks$/.test(p.caminho)).length;
+  for (let i = 0; i < 6; i += 1) { assert.equal(await m.passada(), 'nada'); relogio.t += 10 * MINUTO; }
+  assert.equal(leituras(), 1); assert.equal(m.dms.length, 0);
+  estado.tarefas = DA_SEMANA; assert.equal(await m.passada(), 'enviado'); assert.equal(leituras(), 2);
+  // o Google fora do ar também não vira mensagem
+  limpar(); const b = await sozinha(); estado.falharLeitura = 'tarefas';
+  assert.equal(await b.passada(), 'nada'); assert.equal(b.dms.length, 0);
+});
+await test('espera a vez: ele conversando, outra pergunta aberta, o intervalo e a pausa; o teto do dia não segura', async () => {
+  const m = await sozinha();
+  m.ctl.fala = relogio.t - 5 * MINUTO; assert.equal(await m.passada(), 'dono-ativo'); m.ctl.fala = 0; relogio.t += 40 * MINUTO;
+  m.ctl.pergunta = true; assert.equal(await m.passada(), 'outra-pergunta'); m.ctl.pergunta = false;
+  m.servico.pausarPessoal(); assert.equal(await m.passada(), 'nada'); m.servico.retomarPessoal();
+  assert.equal(estado.pedidos.length, 0, 'nada foi lido enquanto esperava');
+  // o bot viu que ele estava conversando: nada saiu, nada fica aberto, e sai depois
+  m.ctl.entrega = async () => { throw Object.assign(new Error('x'), { code: 'DONO_CONVERSANDO' }); };
+  assert.equal(await m.passada(), 'dono-ativo'); assert.equal(m.servico.semanaAberta(), null);
+  m.ctl.entrega = async () => ({ sent: true }); relogio.t += 31 * MINUTO;
+  assert.equal(await m.passada(), 'enviado'); assert.ok(m.servico.semanaAberta());
+  // com o teto do dia já gasto
+  const est = JSON.parse(m.disco());
+  const arquivo = path.join(tmp, 'teto.json'); fs.writeFileSync(arquivo, JSON.stringify({ ...est, usados: [], atividadeEm: 0, hoje: 2, ultimoEm: dom(12), semana: undefined }));
+  const b = await sozinha({ arquivo, base: false }); assert.equal(await b.passada(), 'enviado');
+  fs.writeFileSync(arquivo, JSON.stringify({ ...est, usados: [], atividadeEm: 0, hoje: 1, ultimoEm: dom(16), semana: undefined }));
+  const c = await sozinha({ arquivo, base: false }); assert.equal(await c.passada(), 'intervalo');
+});
+await test('para e volta pela conversa, e a pausa sobrevive ao reinício', async () => {
+  const m = await sozinha();
+  const diz = (texto, env = m.env, ctx = ctxDaDm) => Assunto.rotearDmAssunto({ ctx, call: falaDirigida, texto }, { env });
+  for (const t of ['para de organizar minha semana sozinha', 'Não precisa mais organizar minha semana.', 'yui, não quero que você monte minha semana todo domingo', 'não organiza mais minha semana sozinha', 'por favor para de organizar minha semana', 'para de organizar minha semana sozinho', 'pode parar de organizar a semana', 'não quero mais que você organize minha semana', 'não, para de organizar minha semana']) {
+    m.servico.retomarSemana(); assert.equal(diz(t).text, Assunto.TEXTO_SEMANA_PAUSEI, t); assert.match(m.disco(), /"semanaModo":\s*"pausada"/, t);
+  }
+  assert.equal(await m.passada(), 'nada'); assert.equal(m.dms.length, 0);
+  const b = await sozinha({ arquivo: m.arquivo, base: false }); assert.equal(await b.passada(), 'nada');
+  for (const t of ['pode organizar minha semana sozinha', 'organiza minha semana todo domingo', 'volta a montar minha semana', 'Pode voltar a organizar minha semana sozinha de novo']) {
+    b.servico.pausarSemana(); assert.equal(diz(t).text, Assunto.TEXTO_SEMANA_VOLTEI, t); assert.doesNotMatch(b.disco(), /pausada/, t);
+  }
+  assert.equal(await b.passada(), 'enviado');
+  // as pausas gerais param a semana também; se ele pede só a semana de volta, ela volta mesmo com o resto pausado, até a próxima pausa geral
+  for (const [para, resto] of [['para de avisar da minha agenda', 'nada'], ['para de puxar assunto', 'pausado']]) {
+    limpar(); const c = await sozinha({ extra: { YUI_DM_ASSUNTO_PESSOAL: 'ativo' } });
+    const diz = (texto) => Assunto.rotearDmAssunto({ ctx: ctxDaDm, call: falaDirigida, texto }, { env: c.env });
+    assert.ok(diz(para).handled, para); assert.equal(await c.passada(), resto, para); assert.equal(estado.pedidos.length, 0, para);
+    diz('pode organizar minha semana sozinha'); diz(para); assert.equal(await c.passada(), resto, para);
+    diz('pode organizar minha semana sozinha'); assert.equal(await c.passada(), 'enviado', para); relogio.t += 4 * 60 * MINUTO; assert.notEqual(await c.passada(), 'enviado', para);
+  }
+  // o "não" antes da vírgula corrige, não manda parar
+  for (const t of ['Não, organiza minha semana', 'yui, não: monta minha semana', 'não. planeja minha semana']) assert.deepEqual(diz(t), { handled: false }, t);
+  // o pedido de sempre não é nenhum dos dois; de outra pessoa, nada; desligada, ela diz que está desligada
+  for (const t of ['organiza minha semana', 'pode organizar minha semana', 'organiza minha semana de novo', 'não organiza a semana da equipe', 'para de organizar minha agenda']) assert.deepEqual(diz(t), { handled: false }, t);
+  assert.deepEqual(diz('para de organizar minha semana sozinha', m.env, { ...ctxDaDm, role: 'USER' }), { handled: false });
+  for (const chave of ['YUI_GOOGLE_SEMANA_SOZINHA', 'YUI_GOOGLE_SEMANA']) for (const x of ['pode organizar minha semana sozinha', 'para de organizar minha semana sozinha']) assert.deepEqual(diz(x, { ...m.env, [chave]: 'off' }), { handled: false }, chave);
+  assert.equal(diz('pode organizar minha semana sozinha', { ...m.env, YUI_DM_ASSUNTO: 'off' }).text, Assunto.TEXTO_SEMANA_DESLIGADA);
+});
+await test('uma semana cheia cabe numa mensagem do Discord', async () => {
+  const longa = (i) => ({ title: `Tarefa ${i} ${'com um nome bem comprido '.repeat(5)}`.slice(0, 98), due: `2027-01-0${4 + (i % 5)}T00:00:00.000Z`, status: 'needsAction' });
+  const m = await sozinha({ tarefas: Array.from({ length: 12 }, (_, i) => longa(i)) });
+  for (let i = 0; i < 3; i += 1) { semear(`Compromisso A${i} ${'x'.repeat(70)}`, new Date(dom(10, 0, 1 + i)).toISOString(), new Date(dom(11, 0, 1 + i)).toISOString()); semear(`Compromisso B${i} ${'y'.repeat(70)}`, new Date(dom(10, 30, 1 + i)).toISOString(), new Date(dom(12, 0, 1 + i)).toISOString()); }
+  assert.equal(await m.passada(), 'enviado');
+  assert.ok(m.dms[0].texto.length <= 2000, String(m.dms[0].texto.length)); assert.match(m.dms[0].texto, /7\. /); assert.match(m.dms[0].texto, /Responda \*\*sim\*\*/);
+});
+await test('o estado estragado em disco não abre proposta nenhuma', async () => {
+  const bom = { id: 'semana:2027-01-04', em: dom(17, 5), de: '2027-01-04T04:00:00.000Z', ate: '2027-01-11T04:00:00.000Z', valeAte: dom(0, 0, 2), itens: ['0123456789abcdef0123'] };
+  for (const [semana, abre] of [[bom, true], [{ ...bom, itens: [] }, false], [{ ...bom, itens: ['x'] }, false], [{ ...bom, de: 'ontem' }, false], [{ ...bom, valeAte: '1' }, false], [{ ...bom, em: null }, false], ['x', false], [null, false]]) {
+    const arquivo = path.join(tmp, 'estragado.json'); fs.writeFileSync(arquivo, JSON.stringify({ versao: 1, base: true, semana }));
+    const m = await sozinha({ arquivo, base: false }); assert.equal(Boolean(m.servico.semanaAberta()), abre, JSON.stringify(semana));
+  }
+});
+Assunto.definirServicoDoAssunto(null);
+
 section('F. o que nunca acontece');
 await test('nenhum PATCH nem DELETE em tudo o que foi feito', () => {
   assert.ok(todosOsPedidos.includes('POST'));

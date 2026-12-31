@@ -378,10 +378,12 @@ function linhaDoUsado(plano, nivel) {
   return nivel.titulo ? `${usado} Dá para pedir diferente: “organiza minha semana à noite, 30 minutos cada”.` : usado;
 }
 
+const FOLGA_DA_SOZINHA = 330; // o que a proposta que ela mandou sem ele pedir diz a mais (semanaSozinha.js)
+
 /** O primeiro nível em que a mensagem inteira cabe: as propostas e a pergunta nunca são cortadas. */
-function nivelQueCabe(plano, fuso) {
+function nivelQueCabe(plano, fuso, sozinha) {
   const propostas = plano.propostas.reduce((n, p) => n + linhaDaProposta(p, { fuso }).length + 4, 0);
-  const tamanho = (nivel) => FOLGA_DO_RESTO + propostas + [...linhasDosConflitos(plano, fuso, nivel), ...linhasDasSobras(plano, fuso, nivel), linhaDoUsado(plano, nivel)].join('\n').length;
+  const tamanho = (nivel) => FOLGA_DO_RESTO + (sozinha ? FOLGA_DA_SOZINHA : 0) + propostas + [...linhasDosConflitos(plano, fuso, nivel), ...linhasDasSobras(plano, fuso, nivel), linhaDoUsado(plano, nivel)].join('\n').length;
   return NIVEIS.find((n) => tamanho(n) <= TETO_DA_MENSAGEM) ?? NIVEIS[NIVEIS.length - 1];
 }
 
@@ -392,16 +394,17 @@ function linhaDoTitulo(plano, janela, fuso) {
   return `**${nome}** (${periodo}, ${rotuloDoFuso(fuso)})`;
 }
 
-export function cabecalhoDaSemana(plano, { janela, fuso }) {
+/** `sozinha`: a proposta que ela mandou sem ele pedir. */
+export function cabecalhoDaSemana(plano, { janela, fuso, sozinha = false }) {
   const n = plano.propostas.length;
   return [
-    linhaDoTitulo(plano, janela, fuso), ...linhasDosConflitos(plano, fuso, nivelQueCabe(plano, fuso)), '',
-    `Vou marcar ${n === 1 ? 'este horário' : `estes ${n} horários`} na sua agenda do Google:`,
+    linhaDoTitulo(plano, janela, fuso), ...linhasDosConflitos(plano, fuso, nivelQueCabe(plano, fuso, sozinha)), '',
+    `${sozinha ? 'Posso' : 'Vou'} marcar ${n === 1 ? 'este horário' : `estes ${n} horários`} na sua agenda do Google:`,
   ].join('\n');
 }
 
-export function rodapeDaSemana(plano, { fuso }) {
-  const nivel = nivelQueCabe(plano, fuso);
+export function rodapeDaSemana(plano, { fuso, sozinha = false }) {
+  const nivel = nivelQueCabe(plano, fuso, sozinha);
   return [...linhasDasSobras(plano, fuso, nivel), linhaDoUsado(plano, nivel)].join('\n');
 }
 
@@ -436,7 +439,7 @@ const DENTRO = new RegExp(`^(?:(?:marca|marque) )?(?:(?:so|apenas|somente) )?${I
 // tudo: só palavras de "sim" e de "todos" ("os 3" só quando são 3). "ok" sozinho não marca: na dúvida, pergunta de novo
 const PALAVRA_DE_TUDO = '(?:sim|pode|marca|marque|marcar|confirma|confirmo|todos|todas|tudo|(?:os|as) \\d+|por favor|pfv?|yui)';
 const TUDO = new RegExp(`^${PALAVRA_DE_TUDO}(?: ${PALAVRA_DE_TUDO})*$`);
-const QUASE_SIM = /^(?:sim(?: .{1,80})?|(?:ok|okay|isso|isso mesmo|beleza|blz|claro|certo|fechado|perfeito|pode ser|vai|manda ver)(?: (?:por favor|yui))?|(?:pode |confirma |confirmo )+\d{1,2})$/;
+const QUASE_SIM = /^(?:sim(?: .{1,80})?|(?:ok|okay|isso|isso mesmo|beleza|blz|claro|certo|fechado|perfeito|pode ser|vai|manda ver|quero|quero sim|fechou|bora)(?: (?:por favor|yui))?|(?:pode |confirma |confirmo )+\d{1,2})$/;
 const MEXER_NO_ITEM = new RegExp(`^(?:muda|mude|mudar|troca|troque|trocar|passa|passe|adia|adie|coloca|coloque|poe|bota|cancela|apaga|deixa) (?:(?:a|o) (?:numero )?\\d{1,2}|numero \\d{1,2}|\\d{1,2}$|(?:a|o) (?:${ORDINAIS.join('|')}|ultim)[ao])(?![\\w:/])(?! ?(?:h|horas?|min|minutos?)\\b)`);
 
 /** "só 1 e 3", "menos a 2"... contra uma lista de `n` itens. Índices a partir de 0. Sobrou palavra desconhecida = null; "a quinta" pode ser o dia = { ambiguo }; parece resposta, mas não dá para marcar com certeza = { duvida }. */

@@ -25,7 +25,8 @@ import { normChars, parseWhen, describeRepeat } from '../../reminders/when.js';
 import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
 import { lerPedidoDeTarefa, tirarSobrasDoTitulo } from './pedidoDeTarefa.js';
 import { RE_UM, lerCor, lerPedidoDeCor, tirarCorDaCriacao, nomeDaCor, corPeloId, LISTA_DE_CORES } from './cor.js';
-import { escritaLigada, alterarLigado, semanaLigada, googleLigado, fusoDoGoogle } from './config.js';
+import { escritaLigada, alterarLigado, semanaLigada, semanaSozinhaLigada, googleLigado, fusoDoGoogle } from './config.js';
+import { ABERTURA, COMO_PARAR, MUDOU, NADA_MAIS, FALA_DA_PROPOSTA, respostaVaga, assinatura, perguntaDaSemana, guardaDaSemana } from './semanaSozinha.js';
 import { listarEventos } from './agenda.js';
 import { listarTarefas } from './tarefas.js';
 import { formatarDia, formatarHora } from './fuso.js';
@@ -605,7 +606,7 @@ export function criarAssistenteDeEscrita(deps) {
     const linhas = [];
     const marcados = []; // só no resumido
     let feitos = 0;
-    const comeco = agora();
+    const comeco = p.comeco ?? agora();
     for (const [i, it] of p.itens.entries()) {
       if ((p.resumido || p.direto) && agora() - comeco >= (deps.prazoDoLoteMs ?? PRAZO_DO_LOTE_MS)) {
         const faltam = p.itens.slice(i);
@@ -1009,6 +1010,15 @@ export function criarAssistenteDeEscrita(deps) {
     return { item, cabecalho: 'Vou remarcar este evento na sua agenda do Google:', rotulo: 'Remarcar', verbo: null };
   }
 
+  /** A resposta à lista que não dá para seguir com certeza: o que dizer. null = dá (ou nem era uma resposta). */
+  function avisoDaEscolha(e, n) {
+    const opcoes = `**sim**${n > 1 ? `, **${n > 2 ? 'só 1 e 3' : 'só a 1'}**` : ''} ou **não**`;
+    if (e && e.invalido !== undefined) return `Não tem o número ${e.invalido} na lista. Responda ${opcoes}.`;
+    if (e?.ambiguo) return `Não sei se “${e.ambiguo}” é um número da lista ou o dia da semana, então não marquei nada. Responda com os números, ou ${opcoes}.`;
+    if (e?.duvida) return `Ainda não marquei nada${e.duvida === 'mudar' ? ', e não consigo mudar um item da lista' : ''}. Responda ${opcoes}.`;
+    return null;
+  }
+
   /** A mensagem seguinte a uma proposta: confirma, escolhe ou recusa. null = era outro assunto (a proposta cai). */
   async function responderPendencia(uid, p, norm, canal) {
     // A proposta vale só para a PRÓXIMA mensagem do dono e só no MESMO canal: qualquer outra coisa (ou outro canal) a descarta.
@@ -1030,11 +1040,8 @@ export function criarAssistenteDeEscrita(deps) {
     if (vivo && p.escolher) {
       const { escolhaDaLista } = await import('./semana.js');
       const e = escolhaDaLista(norm, p.itens.length);
-      const n = p.itens.length;
-      const opcoes = `**sim**${n > 1 ? `, **${n > 2 ? 'só 1 e 3' : 'só a 1'}**` : ''} ou **não**`;
-      if (e && e.invalido !== undefined) return { handled: true, text: `Não tem o número ${e.invalido} na lista. Responda ${opcoes}.` };
-      if (e?.ambiguo) return { handled: true, text: `Não sei se “${e.ambiguo}” é um número da lista ou o dia da semana, então não marquei nada. Responda com os números, ou ${opcoes}.` };
-      if (e?.duvida) return { handled: true, text: `Ainda não marquei nada${e.duvida === 'mudar' ? ', e não consigo mudar um item da lista' : ''}. Responda ${opcoes}.` };
+      const aviso = avisoDaEscolha(e, p.itens.length);
+      if (aviso) return { handled: true, text: aviso };
       if (e?.indices.length) {
         recusar(uid, p.itens.filter((_, i) => !e.indices.includes(i)), p.canal);
         return confirmar(uid, { ...p, itens: e.indices.map((i) => p.itens[i]) });
@@ -1045,15 +1052,8 @@ export function criarAssistenteDeEscrita(deps) {
     return recusou ? { handled: true, text: 'Tudo bem, não mexi no Google.' } : null;
   }
 
-  /** "Organiza minha semana": lê a agenda e as tarefas abertas e propõe um horário para cada. Nada é escrito aqui. */
-  async function tratarSemana(uid, pedido, canal, fuso, now, privado) {
-    esperando.delete(uid); escolhendo.delete(uid); // pedido novo
-    if (privado !== true) return { handled: true, text: TEXTO_SEMANA_SO_PRIVADO };
-    if (!temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEMANA_SEM_ESCOPO };
-    descartar(uid);
-    const S = await import('./semana.js');
-    const quando = now.getTime();
-    const janela = S.janelaDaSemana(pedido, { agora: quando, fuso });
+  /** Lê a agenda e as tarefas abertas e planeja a janela. { plano, motivo (o porquê de não haver proposta), calcular (o plano em outro instante, com a mesma leitura) } ou { falha } (o que dizer ao dono). Nada é escrito aqui. */
+  async function planejar(S, pedido, janela, fuso, quando) {
     // lê de hoje até pelo menos 14 dias: o que já está marcado fora da janela também não se repete
     const hoje = partesNoFuso(quando, fuso);
     const longe = somarDias(hoje, 14);
@@ -1066,24 +1066,79 @@ export function criarAssistenteDeEscrita(deps) {
     ]);
     if (!agenda.ok || !tarefas.ok) {
       const { fraseDaFalha } = await import('./google.js');
-      return { handled: true, text: agenda.ok ? fraseDaFalha(tarefas.motivo, 'tarefas') : fraseDaFalha(agenda.motivo, 'agenda') };
+      return { falha: agenda.ok ? fraseDaFalha(tarefas.motivo, 'tarefas') : fraseDaFalha(agenda.motivo, 'agenda') };
     }
     const ultimo = agenda.eventos.at(-1);
-    if (agenda.truncado && (!ultimo || (ultimo.diaInteiro ? ultimo.inicio < chaveDoDia(janela.ate, fuso) : Date.parse(ultimo.inicio) < janela.ate.getTime()))) return { handled: true, text: TEXTO_SEMANA_CHEIA };
-    const plano = S.planejarSemana({ eventos: agenda.eventos, tarefas: tarefas.tarefas, janela, agora: quando, fuso, pedido });
-    if (!plano.propostas.length) {
-      const motivo = !tarefas.tarefas.length ? 'sem-tarefas' : plano.semVaga.length ? 'sem-vaga' : plano.paraDepois ? 'prazo-longe' : plano.jaMarcadas.length ? 'ja-na-agenda' : 'sem-tarefas';
-      return { handled: true, text: S.semTarefas(plano, { janela, fuso, agora: quando, motivo }) };
-    }
-    const itens = plano.propostas.map((x) => {
-      const inicio = `${formatarDia(x.inicio, fuso)}, ${formatarHora(x.inicio, fuso)}`;
-      return {
-        toolId: 'google.agenda.criar', params: { titulo: x.titulo, inicio: x.inicio.toISOString(), duracaoMin: x.duracaoMin, agenda: AGENDA_PADRAO, fuso },
-        linha: S.linhaDaProposta(x, { fuso, agora: quando }), curto: `${inicio}: ${x.titulo}`,
-        feito: `criei "${x.titulo}" na agenda (${quandoNoFuso(x.inicio, fuso)})`, naoFeito: `criei "${x.titulo}"`,
-      };
-    });
-    return propor(uid, itens, S.cabecalhoDaSemana(plano, { janela, fuso, agora: quando }), canal, { rodape: S.rodapeDaSemana(plano, { fuso }), escolher: true, resumido: true });
+    if (agenda.truncado && (!ultimo || (ultimo.diaInteiro ? ultimo.inicio < chaveDoDia(janela.ate, fuso) : Date.parse(ultimo.inicio) < janela.ate.getTime()))) return { falha: TEXTO_SEMANA_CHEIA };
+    const calcular = (t) => S.planejarSemana({ eventos: agenda.eventos, tarefas: tarefas.tarefas, janela, agora: t, fuso, pedido });
+    const plano = calcular(quando);
+    return { plano, calcular, motivo: !tarefas.tarefas.length ? 'sem-tarefas' : plano.semVaga.length ? 'sem-vaga' : plano.paraDepois ? 'prazo-longe' : plano.jaMarcadas.length ? 'ja-na-agenda' : 'sem-tarefas' };
+  }
+
+  /** Um evento por horário proposto. */
+  const itensDaSemana = (S, propostas, fuso, quando) => propostas.map((x) => {
+    const inicio = `${formatarDia(x.inicio, fuso)}, ${formatarHora(x.inicio, fuso)}`;
+    return {
+      toolId: 'google.agenda.criar', params: { titulo: x.titulo, inicio: x.inicio.toISOString(), duracaoMin: x.duracaoMin, agenda: AGENDA_PADRAO, fuso },
+      linha: S.linhaDaProposta(x, { fuso, agora: quando }), curto: `${inicio}: ${x.titulo}`,
+      feito: `criei "${x.titulo}" na agenda (${quandoNoFuso(x.inicio, fuso)})`, naoFeito: `criei "${x.titulo}"`,
+    };
+  });
+
+  /** O plano vira a proposta com o "sim" (ou a explicação de não haver nada a marcar). */
+  const proporSemana = (S, uid, { plano, motivo }, canal, { janela, fuso, quando, antes = '', semNada = antes }) => (plano.propostas.length
+    ? propor(uid, itensDaSemana(S, plano.propostas, fuso, quando), `${antes}${S.cabecalhoDaSemana(plano, { janela, fuso, agora: quando })}`, canal, { rodape: S.rodapeDaSemana(plano, { fuso }), escolher: true, resumido: true })
+    : { handled: true, text: `${semNada}${S.semTarefas(plano, { janela, fuso, agora: quando, motivo })}` });
+
+  /** "Organiza minha semana": lê a agenda e as tarefas abertas e propõe um horário para cada. Nada é escrito aqui. */
+  async function tratarSemana(uid, pedido, canal, fuso, now, privado) {
+    esperando.delete(uid); escolhendo.delete(uid); // pedido novo
+    if (privado !== true) return { handled: true, text: TEXTO_SEMANA_SO_PRIVADO };
+    if (!temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEMANA_SEM_ESCOPO };
+    descartar(uid);
+    const S = await import('./semana.js');
+    const quando = now.getTime();
+    const janela = S.janelaDaSemana(pedido, { agora: quando, fuso });
+    const lido = await planejar(S, pedido, janela, fuso, quando);
+    return lido.falha ? { handled: true, text: lido.falha } : proporSemana(S, uid, lido, canal, { janela, fuso, quando });
+  }
+
+  /** A semana que ela monta sem o dono pedir (YUI_GOOGLE_SEMANA_SOZINHA): só o texto e a assinatura de cada horário; null = nada a propor. Quem manda é o assunto na DM. */
+  async function montarSemanaSozinha({ hora, agora: quando, primeira = false }) {
+    if (!semanaSozinhaLigada(env) || !temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return null;
+    const S = await import('./semana.js');
+    const fuso = fusoDoGoogle(env);
+    const janela = { de: hora.de, ate: hora.ate, dias: 7 };
+    const { plano } = await planejar(S, null, janela, fuso, quando);
+    if (!plano?.propostas.length) return null;
+    const lista = plano.propostas.map((x, i, todas) => `${todas.length > 1 ? `${i + 1}. ` : ''}${S.linhaDaProposta(x, { fuso, agora: quando })}`);
+    const texto = [ABERTURA, '', S.cabecalhoDaSemana(plano, { janela, fuso, sozinha: true }), ...lista, '', S.rodapeDaSemana(plano, { fuso, sozinha: true }), perguntaDaSemana(lista.length), ...(primeira ? [COMO_PARAR] : [])].join('\n');
+    return { texto, itens: plano.propostas.map(assinatura) };
+  }
+
+  /** A resposta à semana que ela mandou sozinha, que pode vir horas depois: lê tudo de novo e só marca o que continua igual. null = era outro assunto. */
+  async function responderSemanaSozinha(uid, aberta, norm, canal, fuso, now) {
+    const S = await import('./semana.js');
+    if (guardaDaSemana()?.aberta()?.id !== aberta.id) return null; // outra mensagem respondeu enquanto isto carregava. Daqui até fechar() nada espera: dois "sim" juntos não marcam duas vezes
+    const n = aberta.itens.length;
+    const e = respostaVaga(norm) ? { duvida: 'qual' } : SIM_RE.test(norm) ? { indices: aberta.itens.map((_, i) => i) } : NAO_RE.test(norm) ? { indices: [] } : S.escolhaDaLista(norm, n);
+    const aviso = avisoDaEscolha(e, n);
+    if (aviso) return { handled: true, text: aviso };
+    guardaDaSemana()?.fechar(); // vale uma vez só
+    if (!e) { if (aberta.texto) anotarTroca(uid, canal, FALA_DA_PROPOSTA, { handled: true, text: aberta.texto }); return null; }
+    if (!e.indices.length) return { handled: true, text: 'Tudo bem, não mexi no Google.' };
+    if (!temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEMANA_SEM_ESCOPO };
+    const comeco = agora();
+    const quando = now.getTime();
+    const janela = { de: new Date(aberta.de), ate: new Date(aberta.ate), dias: 7 };
+    const lido = await planejar(S, null, janela, fuso, quando);
+    if (lido.falha) return { handled: true, text: `${lido.falha}\nNão marquei nada. Quando quiser tentar de novo, diga “organiza minha semana”.` };
+    // o mesmo plano daquela hora, com a agenda e as tarefas de agora: igual e ainda por vir = é o que ele aprovou
+    const agoraE = new Map(lido.calcular(aberta.em).propostas.map((x) => [assinatura(x), x]));
+    const escolhidas = e.indices.map((i) => agoraE.get(aberta.itens[i]));
+    if (escolhidas.some((x) => !x || x.inicio.getTime() <= quando)) return proporSemana(S, uid, lido, canal, { janela, fuso, quando, antes: `${MUDOU}\n\n`, semNada: `${NADA_MAIS}\n\n` });
+    const { abertos, recusa } = abrirAutorizacoes(uid, itensDaSemana(S, escolhidas, fuso, quando), canal);
+    return recusa ?? confirmar(uid, { itens: abertos, canal: String(canal), resumido: true, comeco });
   }
 
   /** O "organiza minha semana" do chat do Yui Desktop, que não passa pelo `rotear`: só a proposta da semana deste canal e o pedido novo. */
@@ -1114,13 +1169,18 @@ export function criarAssistenteDeEscrita(deps) {
   async function rotearPedido({ text, userId, isOwner, canal = 'desconhecido', privado = false, conversa = false, now = new Date(agora()) }) {
     if (!escritaLigada(env) || !isOwner) return { handled: false };
     const uid = String(userId);
-    const norm = normChars(String(text ?? '').trim()).trim();
+    const norm = normChars(String(text ?? '').trim()).trim() || (/[👍👌✅]/u.test(String(text ?? '')) ? 'ok' : ''); // só o joinha: vale como "ok", que confere de novo
     const recente = ultimoDe.get(uid);
     ultimoDe.delete(uid);
     const ultimo = recente && recente.canal === String(canal) && agora() - recente.em <= TROCA_VALE_MS ? recente.evento : null;
     const p = pendentes.get(uid);
     if (p) {
       const r = await responderPendencia(uid, p, norm, canal);
+      if (r) return r;
+    }
+    const aberta = privado && conversa && semanaSozinhaLigada(env) ? guardaDaSemana()?.aberta() : null; // a semana que ela mandou sozinha na DM
+    if (aberta) {
+      const r = await responderSemanaSozinha(uid, aberta, norm, canal, fusoDoGoogle(env), now);
       if (r) return r;
     }
     if (semanaLigada(env)) {
@@ -1223,7 +1283,7 @@ export function criarAssistenteDeEscrita(deps) {
   /** A conta está conectada e pode escrever na agenda (ou nas tarefas)? */
   const podeEscrever = (recurso) => temEscopoDeEscrita(escoposDeEscrita(), recurso) === true;
 
-  return { rotear, rotearSemana, podeEscrever, prepararMudanca, proporMudancas, mesmoNomeNoDia, trocas, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); ultimoDe.delete(String(userId)); descartar(userId); } };
+  return { rotear, rotearSemana, montarSemanaSozinha, podeEscrever, prepararMudanca, proporMudancas, mesmoNomeNoDia, trocas, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); ultimoDe.delete(String(userId)); descartar(userId); } };
 }
 
 let doProcesso = null;

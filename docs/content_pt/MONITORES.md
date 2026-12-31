@@ -132,6 +132,10 @@ Os limites são os do assunto na DM, com três diferenças: o aviso pessoal pass
 
 Para contar os adiamentos, o lembrete que já avisou pode ser adiado por 24 horas (“adia o lembrete 3 por 30 minutos”, como o próprio aviso convida): ele volta para a lista com o mesmo número. Isso vale sem chave nenhuma. Teste: `npm run test:avisospessoais`.
 
+### A semana sem ele pedir
+
+Com `YUI_GOOGLE_SEMANA_SOZINHA=ativo` (padrão `off`; precisa do assunto na DM e do "organiza minha semana" ligados), uma vez por semana a proposta de horários para as tarefas chega na DM do **dono**: domingo, das 17h às 21h, ou segunda, das 8h às 12h. Ela passa na frente dos outros assuntos e não espera o teto do dia, mas respeita o intervalo, o horário silencioso, o sossego e qualquer pergunta em aberto. É a única mensagem do assunto na DM que espera um "sim". Como funciona a resposta: [Google](GOOGLE.md#-1-o-que-ela-faz). Teste: `npm run test:googlesemanaconversa`.
+
 ### Sugerir uma lembrança
 
 Com `YUI_SUGERIR_LEMBRANCA=ativo` (padrão `off`, só com o cérebro separado), no fim de uma conversa longa na DM a Yui pergunta ao **dono** se guarda um fato do que ele contou: "Da nossa conversa: você está montando um computador novo. Quer que eu guarde isso na memória? Responda sim ou não." Só o "sim" grava, e grava o texto mostrado. O "não" não grava e o mesmo fato não volta; qualquer outra fala descarta a pergunta e segue como conversa.
