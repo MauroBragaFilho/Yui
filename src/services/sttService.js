@@ -1,6 +1,7 @@
 import axios from 'axios';
 import FormData from 'form-data';
 import dotenv from 'dotenv';
+import { currentGeminiModel, GEMINI_FAST } from '../utils/geminiModels.js';
 dotenv.config();
 
 const STT_PROVIDERS_CONFIG = {
@@ -54,9 +55,8 @@ async function transcribeWithGroq(audioBuffer, apiKey, filename, mimeType = 'aud
 
 async function transcribeWithGemini(audioBuffer, apiKey, mimeType = 'audio/wav') {
     const base64Audio = audioBuffer.toString('base64');
-    const model = process.env.GEMINI_MODEL_FALLBACK && !process.env.GEMINI_MODEL_FALLBACK.includes('2.5')
-        ? process.env.GEMINI_MODEL_FALLBACK
-        : 'gemini-1.5-flash';
+    // Sem modelo escolhido, ou com um já aposentado pelo Google, vai o rápido atual, que aceita áudio.
+    const model = currentGeminiModel(process.env.GEMINI_MODEL_FALLBACK, GEMINI_FAST);
     // A chave vai no cabeçalho x-goog-api-key, nunca na URL (URL aparece em log, mensagem de erro e proxy).
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 

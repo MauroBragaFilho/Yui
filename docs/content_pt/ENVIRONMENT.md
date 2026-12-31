@@ -59,7 +59,7 @@ Toda a IA de texto da Yui passa pelo **Yui Gateway** (`src/gateway/`, via AI Man
 | `GEMINI_PAID_API_KEYS` / `GEMINI_PAID_API_KEY` | A chave de um projeto com cobrança. Cadastre pelo app (Inteligência, Provedores e chaves, "Google Gemini (chave paga)"). Nunca a ponha em `GEMINI_API_KEYS`: lá ela seria gasta no rodízio das gratuitas |
 | `YUI_GEMINI_GASTO_FILE` | Onde fica a conta do gasto (padrão `secrets/gasto-gemini.json`; só números) |
 | `GEMINI_MODEL` | Modelo principal (use `gemini-flash-lite-latest` ou `gemini-flash-latest`). Também no painel web e no do Discord (grupo Inteligência; pede reinício, como os outros modelos abaixo: `GEMINI_MODEL_FALLBACK`, `GROQ_MODEL`, `HF_MODEL` e `LOCAL_LLM_MODEL`) |
-| `GEMINI_MODEL_FALLBACK` | Modelo reserva |
+| `GEMINI_MODEL_FALLBACK` | Modelo reserva. Também é o da transcrição da call de voz e do rádio quando a Groq e o Wit.ai falham; ali, sem valor, vale `gemini-flash-lite-latest` |
 | `GEMINI_URL` | URL compatível com OpenAI do Gemini |
 | `GROQ_API_KEY`, `GROQ_API_URL`, `GROQ_MODEL` | Groq ([console](https://console.groq.com/keys)). Várias chaves separadas por vírgula (rodízio). Modelo padrão `openai/gpt-oss-120b`. O Gateway também soma `GROQ_API_KEYS`; a cadeia antiga lê só `GROQ_API_KEY` |
 | `HF_TOKEN`, `HF_API_URL`, `HF_MODEL` | Hugging Face ([tokens](https://huggingface.co/settings/tokens)) |
