@@ -175,7 +175,7 @@ const ehFeriado = (k) => FERIADOS.has(k.slice(5)) || k === sextaSanta(Number(k.s
 
 const limparTitulo = (t) => (typeof t === 'string' ? limparTexto(t.replace(/[*_~`]/g, ' '), 100) : '');
 /** O título para comparar; sem letra nem número ("🛒"), o próprio título. */
-const chaveDoTitulo = (t) => { const limpo = limparTitulo(t); return normChars(limpo).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || limpo; };
+export const chaveDoTitulo = (t) => { const limpo = limparTitulo(t); return normChars(limpo).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || limpo; };
 
 /** Os eventos em dado conferido: os com hora (em ms) e os de dia inteiro (dias [de, ate)). O que vier estranho fica de fora. */
 function lerEventos(eventos) {
@@ -224,6 +224,12 @@ function duracaoDoTitulo(titulo) {
   if (horas) return limitarDuracao(Number(horas[1]) * 60 + Number(horas[2] ?? 0));
   const min = /(?<![\d.,:h])\b(\d{1,3}) ?(?:minutos?|min)\b/.exec(t);
   return min ? limitarDuracao(Number(min[1])) : null;
+}
+
+/** As tarefas abertas que tinham hora marcada na agenda, a hora acabou depois de `desde` e elas continuam abertas. */
+export function ficaramParaTras({ eventos, tarefas, desde, agora }) {
+  const passaram = new Set(lerEventos(eventos).comHora.filter((e) => e.fim > desde && e.fim <= agora).map((e) => chaveDoTitulo(e.titulo)).filter(Boolean));
+  return lista(tarefas).filter((t) => passaram.has(chaveDoTitulo(t?.titulo)));
 }
 
 export function planejarSemana({ eventos, tarefas, janela, agora, fuso, pedido }) {
@@ -324,12 +330,13 @@ const diaEMes = (k) => `${k.slice(8, 10)}/${k.slice(5, 7)}`;
 const nomeDeTerceiro = (t, max) => { const x = limparDeTerceiros(t, max).replace(/[*_~]/g, ' ').replace(/\s+/g, ' ').trim(); return x ? `“${x}”` : 'um compromisso'; };
 const tarefasN = (n) => `${n} ${n === 1 ? 'tarefa' : 'tarefas'}`;
 
-export function linhaDaProposta(p, { fuso, agora } = {}) {
+/** `solta`: a lista vai sem o título com os dias ("de seg. a dom."), então nada fala "destes dias". */
+export function linhaDaProposta(p, { fuso, agora, solta = false } = {}) {
   const ini = p.inicio.getTime();
   const linha = `**${p.titulo}** — ${formatarDia(ini, fuso)}, ${formatarHora(ini, fuso)}–${formatarHora(ini + p.duracaoMin * MIN, fuso)}`;
   if (!p.vence) return linha;
   const quando = agora !== undefined && p.vence === dataDeHoje(agora, fuso) ? 'vence hoje' : `${p.situacao === 'atrasada' ? 'venceu' : 'vence'} em ${diaEMes(p.vence)}`;
-  return `${linha} (${quando}${{ 'depois-do-prazo': ', não achei vaga antes', 'prazo-antes': ', antes destes dias' }[p.situacao] ?? ''})`;
+  return `${linha} (${quando}${{ 'depois-do-prazo': ', não achei vaga antes', 'prazo-antes': solta ? '' : ', antes destes dias' }[p.situacao] ?? ''})`;
 }
 
 function linhasDosConflitos(plano, fuso, nivel) {
@@ -441,6 +448,119 @@ const PALAVRA_DE_TUDO = '(?:sim|pode|marca|marque|marcar|confirma|confirmo|todos
 const TUDO = new RegExp(`^${PALAVRA_DE_TUDO}(?: ${PALAVRA_DE_TUDO})*$`);
 const QUASE_SIM = /^(?:sim(?: .{1,80})?|(?:ok|okay|isso|isso mesmo|beleza|blz|claro|certo|fechado|perfeito|pode ser|vai|manda ver|quero|quero sim|fechou|bora)(?: (?:por favor|yui))?|(?:pode |confirma |confirmo )+\d{1,2})$/;
 const MEXER_NO_ITEM = new RegExp(`^(?:muda|mude|mudar|troca|troque|trocar|passa|passe|adia|adie|coloca|coloque|poe|bota|cancela|apaga|deixa) (?:(?:a|o) (?:numero )?\\d{1,2}|numero \\d{1,2}|\\d{1,2}$|(?:a|o) (?:${ORDINAIS.join('|')}|ultim)[ao])(?![\\w:/])(?! ?(?:h|horas?|min|minutos?)\\b)`);
+
+// "já fiz", "terminei a 1", "sim, já concluí todas". "feito" sozinho pode ser "combinado", e "não fiz" não é "não, já fiz"
+const COMECO_DO_FIZ = '(?:(?:sim|ah|opa|na verdade|yui|entao)[ ,.!]+|nao[ ,.!]+(?=(?:eu )?(?:so )?ja ))*(?:(?:eu|so|somente|apenas) )*';
+const FEITO = '(?:(?:foi|foram|(?:es)?ta|(?:es)?tao) (?:feit|concluid|terminad)[oa]s?|foi|foram|feit[oa]s?)';
+const JA_FEZ = new RegExp(`^${COMECO_DO_FIZ}(?:ja (fiz|terminei|conclui|acabei|finalizei|resolvi|${FEITO})|(fiz|terminei|conclui|acabei|finalizei|(?:es)?ta feit[oa]))(?![\\p{L}\\p{N}])[ ,]*(?:de (?:fazer|terminar|concluir|acabar)(?: |$))?(.*)$`, 'u');
+/** "a 1 eu já fiz", "essa já foi", "a primeira eu fiz", "o relatório tá feito" */
+const FEZ_NO_FIM = new RegExp(`^${COMECO_DO_FIZ}(.+?)[ ,]+(?:(?:eu )?ja (?:fiz|terminei|conclui|acabei|finalizei|resolvi|${FEITO})|eu (?:fiz|terminei|conclui|finalizei)|(?:foi|foram|(?:es)?ta|(?:es)?tao) (?:feit|concluid|terminad)[oa]s?)$`, 'u');
+/** "marca a 1 como feita" */
+const MARCA_COMO_FEITA = /^(?:pode )?(?:marca|marque|marcar|coloca|coloque|poe) (.+) como (?:feit|concluid|terminad)[oa]s?$/;
+/** "já paguei o contador" é a tarefa "Pagar o contador": o verbo do título, no passado. */
+const FEZ_COM_O_VERBO = new RegExp(`^${COMECO_DO_FIZ}(ja )?(?!(?:vai|foi|sei|aqui|ali|dali|daqui|lei|rei|pai|sai|cai|oi|ei|ai|yui)(?: |$))(\\p{L}+i|pus|trouxe)(?: (.+))?$`, 'u');
+const NEGA = /(?:^| )(?:nao|nem|ainda|quase|sem|se|quando|que|quem|como|onde|porque|nunca)(?= |$)/;
+const ENFEITE = /[ ,.!]+(?:(?:na|nesta|no|neste) (?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:[- ]feira)?|semana passada|(?:muito )?obrigad[oa]|obg|valeu|vlw|sim|viu|ta(?: bom)?|ok|k{2,}|(?:rs)+|(?:ha){2,}|por favor|pfv?|yui|(?<! d[eao] )(?:hoje|agora(?: ha pouco| mesmo)?|ontem)|mesmo|(?:mais )?cedo|(?:de|a) (?:manha|tarde|noite)|tambem|ne)$/;
+const DEPOIS = /(?:^| )(?:mais (?:tarde|cedo)|depois|amanha|(?:de|a) (?:manha|tarde|noite)|(?:as|pelas) \d.*)$/;
+const SEM_DIZER_QUAL = /^(?:(?:a|o|as|os|ess[ae]s?|est[ae]s?|isso|ela|ele|elas|eles|tarefas?|atividades?|ja|ai|yui)(?: |$))*$/;
+const QUANTAS = { um: 1, duas: 2, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7 };
+const TIRA_DO_NOME = /^(?:(?:so|somente|apenas|a|o|as|os|de|do|da|no|na|com|pro|pra|para|ao|ess[ae]|tarefa) )+/;
+
+/** O verbo do título no passado, do jeito que ele fala: "Pagar o contador" -> ["paguei"]. */
+function noPassado(titulo) {
+  const v = /^(\p{L}+?)(ar|er|ir|or)(?= |$)/u.exec(titulo);
+  if (!v) return [];
+  const [, raiz, fim] = v;
+  const fora = { faz: 'fiz', traz: 'trouxe', p: 'pus', '': 'fui' }[raiz];
+  if (fora) return [fora];
+  return fim === 'ar' ? [`${raiz}ei`, raiz.replace(/g$/, 'gu').replace(/c$/, 'qu') + 'ei'] : [`${raiz}i`];
+}
+
+/**
+ * "já fiz a 1", "terminei todas", "o relatório eu já fiz", "já paguei o contador" contra uma lista de `n` tarefas: { indices }, { nome } (falta achar: `qualFeita`), { invalido } ou { duvida }. null = não disse que fez.
+ * `pergunta`: ele perguntou ("já fiz o relatório?"), não afirmou. `perguntou`: ela acabou de perguntar qual ele já fez, então "a 1" sozinho também é resposta (`talvez`: ou é outro assunto).
+ */
+export function feitasDaLista(norm, n, { perguntou = false } = {}) {
+  const dito = String(norm ?? '').replace(/[^\p{L}\p{N}ªº%/:+\-,.!?()" ]+/gu, ' ').replace(/\s+/g, ' ').trim().replace(/[ ,]+(?:ta(?: bom)?|viu|ok)[ ?!.]*$/, '');
+  const pergunta = dito.includes('?');
+  const limpo = dito.replace(/\?+/g, ' ').replace(/\s+/g, ' ').trim();
+  const r = lerFeitas(limpo, n);
+  if (r) return pergunta ? { ...r, pergunta } : r;
+  if (!perguntou || pergunta || /^(?:(?:sim|pode)[ ,]+)*(?:marca|marque|marcar)\b/.test(limpo)) return null;
+  if (/^(?:sim|pode|ok|isso)(?: |$)/.test(limpo) || DEPOIS.test(limpo)) return { duvida: true }; // "a 1 mais tarde": não fez
+  const t = semEnfeite(limpo) ? lerFeitas(`ja fiz ${limpo}`, n, true) : null;
+  return t && { ...t, talvez: true };
+}
+
+/** Tira o que não muda o sentido do fim: "obrigado", "viu", "hoje cedo", "kkk". */
+function semEnfeite(x) {
+  let s = ` ${x}`.replace(/[ ,.!]+$/, '');
+  for (let antes = ''; antes !== s;) { antes = s; s = s.replace(ENFEITE, '').replace(/[ ,.!]+$/, ''); }
+  return s.trim();
+}
+
+const DO_DIA = / d[eao] (?:hoje|ontem|agora)$/; // "o relatório de ontem" pode ser outro
+function lerFeitas(dito, n, sozinho = false) {
+  const frase = semEnfeite(dito).replace(/(^| )(a|o) (um|dois|tres|quatro|cinco|seis|sete)(?= |$)/g, (_, a, b, c) => `${a}${b} ${QUANTAS[c]}`);
+  if (/^(?:(?:ja )?(?:es)?ta )?(?:tudo|todas?) (?:ja )?(?:(?:es)?tao |(?:es)?ta )?feit[oa]s?$/.test(frase)) return { indices: Array.from({ length: n }, (_, i) => i) };
+  const m = JA_FEZ.exec(frase);
+  const inverso = m ? null : FEZ_NO_FIM.exec(frase) ?? MARCA_COMO_FEITA.exec(frase);
+  if (inverso && NEGA.test(inverso[1])) return null;
+  if (!m && !inverso) {
+    if (/^(?:a|o|as|os|numero) \d.* ja (?:fiz|terminei|conclui)(?![\p{L}\p{N}])/u.test(frase)) return { duvida: true }; // "a 1 já fiz, marca a 2"
+    const v = FEZ_COM_O_VERBO.exec(frase);
+    if (!v || (!v[1] && !v[3])) return null;
+    const inteiro = (v[3] ?? '').replace(TIRA_DO_NOME, ''); const nome = inteiro.replace(DO_DIA, '');
+    return NEGA.test(` ${nome}`) ? null : { nome, verbo: v[2], ...(v[1] ? { ja: true } : {}), ...(nome !== inteiro ? { duvida: true } : {}) };
+  }
+  const resto = (m ? m[3] : inverso[1]).trim().replace(/^(?:(?:isso|hoje|ontem|agora)(?: cedo| mesmo)?[ ,]+)+(?=(?:a|o|as|os) )/, '');
+  if (m?.[1] === 'resolvi' && /^\p{L}+[aeio]r(?: |$)/u.test(resto)) return null; // "já resolvi ligar para o dentista": decidiu, não fez
+  const todas = Array.from({ length: n }, (_, i) => i);
+  if (SEM_DIZER_QUAL.test(resto)) return n === 1 ? { indices: todas } : { duvida: true };
+  if (/^(?:todas(?: elas)?|todos(?: eles)?|(?:isso )?tudo(?: isso)?(?: ai)?|ambas|ambos)$/.test(resto)) return { indices: todas };
+  const q = /^(?:todas )?(?:as|os) (\d|duas|dois|tres|quatro|cinco|seis|sete)( primeir[ao]s| ultim[ao]s)?(?: tarefas)?$/.exec(resto);
+  if (q) { const k = QUANTAS[q[1]] ?? Number(q[1]); return k === n ? { indices: todas } : q[2] && k >= 1 && k < n ? { indices: q[2].includes('p') ? todas.slice(0, k) : todas.slice(-k) } : { duvida: true }; }
+  if (n > 1 && !sozinho && /^\d$/.test(resto)) return { duvida: true }; // "fiz 2": a número 2 ou duas delas?
+  if (/^(?:quase (?:tudo|todas)|metade|(?:uma|duas|algumas)(?: delas)?)$/.test(resto)) return { duvida: true };
+  const e = FORA.test(resto) || DENTRO.test(resto) ? escolhaDaLista(resto, n) : null;
+  if (e?.indices?.length && !/^marc|^marque/.test(resto)) return { indices: e.indices };
+  if (e?.invalido !== undefined) return { invalido: e.invalido };
+  if (e || /(?:^| )(?:a|o|numero) \d{1,2}(?!\d| ?(?:h|horas?|min|minutos?)(?![a-z]))/.test(resto)) return { duvida: true };
+  const nome = resto.replace(TIRA_DO_NOME, '').replace(DO_DIA, '');
+  if (nome.length < 3 || /^nao(?: |$)/.test(nome) || m?.[1] === 'foi') return null; // "já foi ao mercado" pode ser outra pessoa
+  if (DO_DIA.test(resto) || (inverso && / ja (?:foi|foram)$/.test(frase))) return { nome, duvida: true }; // "a mãe já foi": foi embora?
+  return m && /^de /.test(resto) ? { nome, inicio: true } : { nome }; // "acabei de jantar" não é a tarefa "Comprar o jantar"
+}
+
+/**
+ * Quais dos títulos (null = já não está aberta) são o que ele disse que fez, por palavras inteiras: { indices, duvida? }. "o relatório e o contador" são duas;
+ * `duvida`: o nome serve para mais de uma, só parte do que ele disse está na lista, ou o verbo é outro ("já mandei o relatório" e a tarefa é "Enviar relatório").
+ */
+export function qualFeita(f, titulos) {
+  const inteiro = casarFeita(f, titulos);
+  if (inteiro.length) return inteiro.length > 1 ? { indices: inteiro, duvida: true } : { indices: inteiro };
+  const partes = f.nome.split(/ e |, /).filter(Boolean);
+  if (partes.length > 1) {
+    const achadas = partes.map((p, i) => {
+      const v = i ? FEZ_COM_O_VERBO.exec(p) : null;
+      const dela = v?.[3] ? { nome: v[3], verbo: v[2] } : { ...f, nome: p.replace(/^(?:ja )?(?:fiz|terminei|conclui|acabei|finalizei) /, '') };
+      return casarFeita({ ...dela, nome: dela.nome.replace(TIRA_DO_NOME, '') }, titulos);
+    });
+    const indices = [...new Set(achadas.flat())].sort((a, b) => a - b);
+    if (indices.length) return achadas.every((a) => a.length === 1) ? { indices } : { indices, duvida: true };
+  }
+  const outroVerbo = f.verbo && f.ja && f.nome.length >= 3 ? casarFeita({ nome: f.nome }, titulos) : [];
+  return outroVerbo.length ? { indices: outroVerbo, duvida: true } : { indices: [] };
+}
+
+function casarFeita({ nome, inicio, verbo }, titulos) {
+  const palavras = (t) => chaveDoTitulo(t.replace(/\[[^\]]*\]/g, ' ')) || chaveDoTitulo(t);
+  const alvo = nome.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  if (!alvo && !verbo) return [];
+  const casam = titulos.map((t, i) => ({ i, t: t ? palavras(t) : '' })).filter(({ t }) => t && (!alvo || ` ${t} `.includes(` ${alvo} `)) && (!inicio || t.startsWith(alvo)) && (!verbo || noPassado(t).includes(verbo)));
+  const iguais = casam.filter(({ t }) => t === alvo);
+  return (iguais.length ? iguais : casam).map(({ i }) => i);
+}
 
 /** "só 1 e 3", "menos a 2"... contra uma lista de `n` itens. Índices a partir de 0. Sobrou palavra desconhecida = null; "a quinta" pode ser o dia = { ambiguo }; parece resposta, mas não dá para marcar com certeza = { duvida }. */
 export function escolhaDaLista(norm, n) {

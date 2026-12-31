@@ -134,7 +134,7 @@ Para contar os adiamentos, o lembrete que já avisou pode ser adiado por 24 hora
 
 ### A semana sem ele pedir
 
-Com `YUI_GOOGLE_SEMANA_SOZINHA=ativo` (padrão `off`; precisa do assunto na DM e do "organiza minha semana" ligados), uma vez por semana a proposta de horários para as tarefas chega na DM do **dono**: domingo, das 17h às 21h, ou segunda, das 8h às 12h. Ela passa na frente dos outros assuntos e não espera o teto do dia, mas respeita o intervalo, o horário silencioso, o sossego e qualquer pergunta em aberto. É a única mensagem do assunto na DM que espera um "sim". Como funciona a resposta: [Google](GOOGLE.md#-1-o-que-ela-faz). Teste: `npm run test:googlesemanaconversa`.
+Com `YUI_GOOGLE_SEMANA_SOZINHA=ativo` (padrão `off`; precisa do assunto na DM e do "organiza minha semana" ligados), uma vez por semana a proposta de horários para as tarefas chega na DM do **dono**: domingo, das 17h às 21h, ou segunda, das 8h às 12h. Ela passa na frente dos outros assuntos e não espera o teto do dia, mas respeita o intervalo, o horário silencioso, o sossego e qualquer pergunta em aberto. Nas outras noites (segunda a sábado, das 19h às 21h), a tarefa que tinha horário naquele dia, passou da hora e continua aberta ganha a proposta de outro horário, com as mesmas regras. São as únicas mensagens do assunto na DM que esperam um "sim". Como funciona a resposta: [Google](GOOGLE.md#-1-o-que-ela-faz). Teste: `npm run test:googlesemanaconversa`.
 
 ### Sugerir uma lembrança
 

@@ -355,7 +355,7 @@ await test('os marcos estão em ordem e o texto não tem travessão nem nome de 
 await test('a semana sem ele pedir só é contada com todas as chaves dela ligadas', () => {
   const todas = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_SEMANA: 'ativo', YUI_GOOGLE_SEMANA_SOZINHA: 'ativo', YUI_DM_ASSUNTO: 'ativo' };
   const google = (env) => { const c = Ficha.CAPACIDADES.find((x) => x.id === 'google'); return `${c.faz(env)} | ${c.falta(env)} | ${Ficha.comparacaoAgora(env).find(([a]) => /^agenda/.test(a))[5]}`; };
-  assert.match(google(todas), /monto a semana sem ele pedir[^|]*\| remarcar sozinha[^|]*\| remarcar sozinha/);
+  assert.match(google(todas), /monto a semana sem ele pedir[^|]*\| repetir a cada duas semanas[^|]*\| repetir a cada duas semanas/);
   for (const k of Object.keys(todas)) assert.match(google({ ...todas, [k]: '' }), /^(?!.*monto a semana sem ele pedir).*\| organizar a semana sem ele pedir$/, k);
 });
 
