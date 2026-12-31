@@ -1,6 +1,7 @@
 import axios from 'axios';
 import FormData from 'form-data';
 import dotenv from 'dotenv';
+import { splitKeys } from '../gateway/providers.js';
 import { currentGeminiModel, GEMINI_FAST } from '../utils/geminiModels.js';
 dotenv.config();
 
@@ -86,6 +87,20 @@ async function transcribeWithGemini(audioBuffer, apiKey, mimeType = 'audio/wav')
         return text.trim();
     }
     return null;
+}
+
+// Uma chave por vez. Só passa para a próxima quando o Google recusa o pedido (chave inválida, limite dela): fora do ar ou lento, outra chave só faria a pessoa esperar.
+async function transcribeWithGeminiKeys(audioBuffer, keys, mimeType) {
+    let limite = null; // um 429 no caminho é o motivo que interessa a quem chama
+    for (const [i, key] of keys.entries()) {
+        try {
+            return await transcribeWithGemini(audioBuffer, key, mimeType);
+        } catch (error) {
+            const status = error.response?.status;
+            if (status === 429) limite = error;
+            if (i === keys.length - 1 || !(status >= 400 && status < 500)) throw limite ?? error;
+        }
+    }
 }
 
 async function transcribeWithWitAi(audioBuffer, token, contentType = 'audio/wav') {
@@ -204,11 +219,12 @@ async function transcribeCore(audioBuffer, filename, mimeType) {
         });
     }
 
-    const geminiKey = process.env.GEMINI_API_KEY;
-    if (STT_PROVIDERS_CONFIG.GEMINI && !isPlaceholderKey(geminiKey) && aceita(MIMES_GEMINI)) {
+    // As mesmas chaves gratuitas do Gateway: as do .env e as cadastradas pelo app (que entram em GEMINI_API_KEYS). A chave paga fica de fora.
+    const geminiKeys = splitKeys(process.env.GEMINI_API_KEYS, process.env.GEMINI_API_KEY).filter(k => !isPlaceholderKey(k));
+    if (STT_PROVIDERS_CONFIG.GEMINI && geminiKeys.length && aceita(MIMES_GEMINI)) {
         providers.push({
             name: 'Gemini Flash Audio (Google API)',
-            fn: () => transcribeWithGemini(audioBuffer, geminiKey, mime)
+            fn: () => transcribeWithGeminiKeys(audioBuffer, geminiKeys, mime)
         });
     }
 

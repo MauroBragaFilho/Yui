@@ -126,7 +126,7 @@ Modelos aposentados (por exemplo `gemini-2.0-*`, `gemini-1.5-*`) são trocados a
 | `HORDE_IMAGE_API_KEY` | AI Horde, só para gerar **imagens** (`0000000000` = anônimo; o AI Horde de texto foi aposentado). [Registro](https://aihorde.net/register) |
 | `RAWG_API_KEY` | Informações de jogos |
 | `GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`, `GEMINI_TTS_INSTRUCTIONS` | **Aposentadas:** o TTS agora é local e nenhum código as lê mais (o serviço `ttsService` do Gemini foi removido). Pode apagar do `.env`. A fala local está na tabela de TTS abaixo |
-| `HF_STT_URL`, `OPENAI_STT_URL`, `OPENAI_STT_KEY`, `OPENAI_API_KEY`, `LOCAL_STT_URL`, `WHISPER_LOCAL_URL`, `WITAI_TOKEN` (ou `WIT_AI_KEY`) | Provedores de transcrição da **call de voz e do rádio** (usam também `GROQ_API_KEY`, `GEMINI_API_KEY` e `HF_TOKEN`). O **áudio recebido** (mensagem de voz e arquivo de áudio no Discord, áudio do app) não usa nenhum destes: só a Groq, pela `GROQ_API_KEY` (veja `YUI_AUDIO`) |
+| `HF_STT_URL`, `OPENAI_STT_URL`, `OPENAI_STT_KEY`, `OPENAI_API_KEY`, `LOCAL_STT_URL`, `WHISPER_LOCAL_URL`, `WITAI_TOKEN` (ou `WIT_AI_KEY`) | Provedores de transcrição da **call de voz e do rádio** (usam também `GROQ_API_KEY`, `HF_TOKEN` e as chaves gratuitas do Gemini, inclusive as cadastradas pelo app; a chave paga, não). O **áudio recebido** (mensagem de voz e arquivo de áudio no Discord, áudio do app) não usa nenhum destes: só a Groq, pela `GROQ_API_KEY` (veja `YUI_AUDIO`) |
 
 ### 🔎 Pesquisa na web
 
