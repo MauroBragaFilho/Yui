@@ -80,6 +80,7 @@ export function reconhecerPorCodigo(texto, agora = new Date()) {
         return null;
       case 'snooze': {
         const w = parseWhen(r.when, agora);
+        if (w.repeat) return null; // "adia o lembrete 1 para toda terça": quem troca a repetição é o fluxo atual
         return w.ok ? pedido('lembrete.alterar', { id: r.id, quando: isoDe(w.at) }) : pedido('lembrete.alterar', { id: r.id }, { falta: 'quando', pergunta: 'Para quando?' });
       }
       default: return null; // listar, agenda, vários de uma vez, reenviar, descartar: ficam com o fluxo atual

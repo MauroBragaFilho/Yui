@@ -11,7 +11,7 @@ import { audit, auditFilePath } from '../audit.js';
 import { conferirAreas } from '../orquestracao/areasLivres.js';
 import { descrever as descreverConfig, descreverItem as descreverItemConfig, valorOriginal as valorOriginalConfig, definir as definirConfig, remover as removerConfig, exigeConfirmacao, PainelConfigError } from '../painelConfig.js';
 import { interactionSeries } from '../interactionStats.js';
-import { parseWhen, describeWhen, describeRepeat } from '../../reminders/when.js';
+import { parseWhen, describeWhen, describeRepeat, repeticaoPara } from '../../reminders/when.js';
 import { ReminderError } from '../../reminders/store.js';
 import { listRadio, RADIO_ACTIONS, RADIO_ESCOLHA_MS, MAX_OPCOES_DO_RADIO, buscaDoRadio, canaisDoRadio, defaultRadioDeps, faixaCurta, opcoesDoRadio } from './radioAdmin.js';
 import { readLogs } from './panelLogs.js';
@@ -681,14 +681,16 @@ export function createAdmin({
       requireOwner(ctx);
       const r = await rem();
       const now = new Date();
-      let to;
+      let to; let repeat = null; let w = null;
       if (Number.isFinite(Number(minutes)) && Number(minutes) > 0) to = new Date(now.getTime() + Math.min(Number(minutes), 60 * 24 * 365) * 60_000);
       else {
-        const w = parseWhen(String(when ?? ''), now);
+        w = parseWhen(String(when ?? ''), now);
         if (!w.ok) throw new AdminError(400, w.message);
         to = w.at;
       }
-      const upd = r.store.reschedule(id, to);
+      const atual = w?.repeat ? r.store.get(id) ?? r.store.avisado?.(id) : null;
+      if (atual) ({ repeat, at: to } = repeticaoPara(w, atual, now)); // "toda terça e quinta às 19h": passa a se repetir
+      const upd = r.store.reschedule(id, to, { contar: !repeat, repeat });
       if (!upd) throw new AdminError(404, 'Lembrete não encontrado.');
       audit('admin.reminder.snooze', ctx, {});
       return { reminder: reminderView(upd, now) };

@@ -17,7 +17,7 @@ import { ORIGINS } from '../security/permissionMatrix.js';
 import { hashParams } from '../security/approvalManager.js';
 import { POLICY_STATES } from '../permissions.js';
 import { criarFerramentasDePlano, argumentosValidos } from '../planos/ferramentas.js';
-import { parseWhen, describeWhen, describeRepeat } from '../../reminders/when.js';
+import { parseWhen, describeWhen, describeRepeat, repeticaoPara } from '../../reminders/when.js';
 import { cleanReminderText } from '../../reminders/store.js';
 import { instanteNoFuso } from '../fuso.js';
 import { portaoDoRecurso, fraseDoPortaoFechado } from '../../integrations/google/portao.js';
@@ -365,7 +365,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega só na DM dele no Discord). Use SÓ quando ele pedir lembrete ou aviso: compromisso, evento, agenda ou calendário é com google_agenda_criar. "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h"); "texto" só o assunto.`,
+      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega só na DM dele no Discord). Use SÓ quando ele pedir lembrete ou aviso: compromisso, evento, agenda ou calendário é com google_agenda_criar. "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h", "toda terça e quinta às 19h" num lembrete só); "texto" só o assunto.`,
       props: { texto: { type: 'string', maxLength: 300, description: 'do que lembrar, curto' }, quando: { type: 'string', maxLength: 120, description: 'quando avisar' } }, required: ['texto', 'quando'],
       acao: 'reminders.own', legado: 'allow', escreve: true, repeteEscrita: true, disponivel: () => true,
       async executar({ texto, quando }) {
@@ -390,12 +390,16 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       props: { id: { type: 'integer', minimum: 1, maximum: 999999999, description: 'id do lembrete' }, minutos: { type: 'integer', minimum: 1, maximum: 525600 }, quando: { type: 'string', maxLength: 120 } }, required: ['id'],
       acao: 'admin.reminders_edit', legado: 'allow', escreve: true, repeteEscrita: true, disponivel: () => true,
       async executar({ id, minutos, quando }) {
-        let para;
+        let para; let repeat = null;
         if (minutos) para = new Date(agora().getTime() + minutos * 60_000);
-        else if (quando) para = lerQuando(quando).at;
-        else throw falha('Diga por quantos minutos ("minutos") ou para quando ("quando") adiar.');
+        else if (!quando) throw falha('Diga por quantos minutos ("minutos") ou para quando ("quando") adiar.');
+        const w = para ? null : lerQuando(quando);
         const store = await storeDoDono();
-        const r = store.reschedule(id, para);
+        if (w) {
+          para = w.at; const atual = w.repeat ? store.get(id) ?? store.avisado?.(id) : null;
+          if (atual) ({ repeat, at: para } = repeticaoPara(w, atual, agora())); // "toda terça e quinta às 19h": passa a se repetir
+        }
+        const r = store.reschedule(id, para, { contar: !repeat, repeat });
         if (!r) throw falha('Lembrete não encontrado.');
         exigirConferencia(gravado(store, id)?.at === r.at);
         return `Lembrete adiado: ${visaoDoLembrete(r)}`;

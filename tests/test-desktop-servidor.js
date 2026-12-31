@@ -259,7 +259,9 @@ await test('lembretes: criar, listar, adiar e apagar pelo modelo (o mesmo armaze
   const id = Number(/#(\d+)/.exec(criado.conteudo)[1]);
   assert.equal(lembretes.list().filter((r) => r.text === 'ligar para o contador' && !r.userId).length, 1);
   assert.match((await x('yui_lembretes_listar', {})).conteudo, /ligar para o contador/);
-  assert.match((await x('yui_lembretes_adiar', { id, minutos: 60 })).conteudo, /adiado/);
+  assert.match((await x('yui_lembretes_adiar', { id, minutos: 60 })).conteudo, /adiado/); assert.equal(lembretes.get(id).repeat, null);
+  await x('yui_lembretes_adiar', { id, quando: 'toda terça e quinta às 19h' }); assert.deepEqual(lembretes.get(id).repeat, { kind: 'weekly', weekday: 2, dias: [2, 4], hour: 19, minute: 0 });
+  await x('yui_lembretes_adiar', { id, quando: 'toda semana às 20h' }); assert.deepEqual(lembretes.get(id).repeat, { kind: 'weekly', weekday: 2, dias: [2, 4], hour: 20, minute: 0 }); // sem dizer o dia, ficam os dele
   assert.match((await x('yui_lembretes_apagar', { id })).conteudo, /apagado/);
   assert.equal((await x('yui_lembretes_apagar', { id })).decisao, 'erro');
   const ruim = await x('yui_lembretes_criar', { texto: 'x', quando: 'quando der' });

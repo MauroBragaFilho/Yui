@@ -35,7 +35,7 @@ import { dataEHoraNoFuso, rotuloDoFuso, chaveDoDia, FUSO_PADRAO, partesNoFuso, i
 import { randomInt } from 'node:crypto';
 import { semCodigoLigado } from '../../core/orquestracao/semCodigo.js';
 import { lacoDaDmLigado } from '../../core/orquestracao/lacoLigado.js';
-import { leituraDuvidosa, soQuando, padronizar, umPorDia, horaDita } from './leituraLimpa.js';
+import { leituraDuvidosa, soQuando, padronizar, horaDita } from './leituraLimpa.js';
 
 const POLITE = '(?:(?:voce\\s+)?(?:poderia|podia|pode|consegue|conseguiria|daria)\\s+|da\\s+(?:pra|para)\\s+(?:voce\\s+)?|(?:queria|quero|gostaria|preciso)\\s+que\\s+(?:voce\\s+)?|por favor[, ]*)?';
 const VERBO_AGENDA_EVENTO = '(?:adiciona|adicione|adicionar|coloca|coloque|colocar|poe|ponha|por|bota|bote|botar|cria|crie|criar|marca|marque|marcar|agenda|agende|agendar|salva|salve|salvar|insere|insira|inserir)';
@@ -81,8 +81,6 @@ const limparTitulo = (t) => {
  */
 export function reconhecerPedido(dito, now = new Date(), fuso = FUSO_PADRAO) {
   const texto = padronizar(dito);
-  const porDia = umPorDia(texto)?.map((t) => reconhecerPedido(t, now, fuso)); // "toda segunda e quarta": uma série por dia
-  if (porDia?.every((p) => p?.tipo === 'agenda' && p.itens.length === 1 && p.itens[0].repete)) return { tipo: 'agenda', itens: porDia.map((p) => p.itens[0]) };
   const original = limparCabeca(texto);
   const head = normChars(original).trim();
   if (!head) return null;

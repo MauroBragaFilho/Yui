@@ -40,7 +40,7 @@ import { isRawToolLeak } from '../ai/searchIntent.js';
 import { stripThinking } from '../ai/limpezaResposta.js';
 import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
-import { describeRepeat, describeWhen, parseWhen } from '../../reminders/when.js';
+import { describeRepeat, describeWhen, parseWhen, repeticaoPara } from '../../reminders/when.js';
 import { describeImageDataUrls, visionSettings } from '../../services/vision.js';
 import { transcreverAudio, audioSettings, FORMATOS_DE_ENTRADA } from '../audio/transcreverAudio.js';
 import { falarTexto } from '../audio/falarTexto.js';
@@ -1939,12 +1939,16 @@ async function lembretes(ctx, req, res, d, metodo, id, acao) {
   }
   if (id && acao === 'adiar' && metodo === 'POST') {
     const b = await lerCorpo(req);
-    let para;
+    let para; let repeat = null;
     const min = Number(b.minutos);
     if (b.minutos !== undefined && b.minutos !== null && Number.isFinite(min) && min > 0) para = new Date(agora.getTime() + Math.min(min, 60 * 24 * 365) * 60_000);
-    else if (b.quando !== undefined) para = lerQuando(b.quando, agora).at;
+    else if (b.quando !== undefined) {
+      const w = lerQuando(b.quando, agora); para = w.at;
+      const atual = w.repeat ? store.get(Number(id)) ?? store.avisado?.(Number(id)) : null;
+      if (atual) ({ repeat, at: para } = repeticaoPara(w, atual, agora)); // "toda terça e quinta às 19h": passa a se repetir
+    }
     else throw entradaInvalida('Diga por quantos minutos ("minutos") ou para quando ("quando") adiar.');
-    const r = store.reschedule(Number(id), para);
+    const r = store.reschedule(Number(id), para, { contar: !repeat, repeat });
     if (!r) throw new ErroDeRota(404, 'nao-encontrado', 'Lembrete não encontrado.');
     auditar('desktop.lembretes.adiar', ctx, {});
     return enviarJson(res, 200, visaoDoLembrete(r, agora));

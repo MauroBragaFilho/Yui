@@ -4,11 +4,11 @@
 // sobra fora do nome só pode ser o próprio pedido ("coloca na agenda"), a data, a hora ou uma gentileza. Funções puras, sem rede.
 //
 //   padronizar(texto)      -> os jeitos comuns de dizer data e hora no formato que o leitor entende ("sex 10h", "9 e meia", "todo mês dia 10", "20h às 22h")
-//   umPorDia(texto)        -> "toda segunda e quarta às 7h" vira uma frase por dia; null = não é o caso
 //   leituraDuvidosa(...)   -> null: tudo entendido, cria na hora;
 //                             'conversa': sobrou algo (desistência, condição, "isso aí", "semana que vem", dois pedidos, uma hora que não entrou): quem resolve é a conversa, com ferramentas;
 //                             'mostrar': a leitura faz sentido, mas merece um olhar antes (a data foi parar no mês seguinte, a hora não foi dita): vale a proposta com o "sim"
 import { normChars } from '../../reminders/when.js';
+import { diasDaRepeticao } from '../../reminders/diasDaSemana.js';
 import { partesNoFuso, chaveDoDia, somarDias } from '../../core/fuso.js';
 import { PALAVRA_DE_COR } from './cor.js';
 
@@ -48,7 +48,7 @@ const JEITOS = [
   [/\b(seg|qua|qui|sex|sab|(?<!\b(?:o|a|n[oa]|d[oa]|com|pr[oa]|ao|para|de|que|vai|vou|vamos|quero|preciso|pode|poder|deve|ira)\s)(?:ter|dom))\b\.?(?=,?\s+(?:(?:as|das|pelas|la pelas)\s+)?\d{1,2}(?:\s?h|:\d)|,?\s+(?:as|das|pelas) \d{1,2}\b)/g, (m) => COMPLETO[m[1]]],
   [/\b(seg|qua|qui|sex|sab)\b\.?(?=\s*$)/g, (m) => COMPLETO[m[1]]],
   // repetição
-  [new RegExp(`(?<!\\b(?:dois|duas|tres|quatro|\\d|os|as|aos|nos|nas)\\s)\\b(${DIAS})s(?=,?\\s+(?:as )?\\d)`, 'g'), (m) => `toda ${m[1]}`], // "academia sábados 9h"
+  [new RegExp(`(?<!\\b(?:dois|duas|tres|quatro|\\d|os|as|aos|nos|nas|(?:proxim|ultim|primeir)[ao]s)\\s)\\b(${DIAS})s(?=,?\\s+(?:as )?\\d)`, 'g'), (m) => `toda ${m[1]}`], // "academia sábados 9h"
   [new RegExp(`\\bcada (${DIAS})s?(?:[- ]feiras?)?\\b`, 'g'), (m) => `toda ${m[1]}`],
   [new RegExp(`\\b(?:tod[oa]s (?:as|os)|as|aos|nas|nos) (${DIAS})s(?:[- ]feiras?)?\\b`, 'g'), (m) => `toda ${m[1]}`],
   [new RegExp(`\\btoda semana,? (?:na |no |as |aos? |a |de )?(${DIAS})s?(?:[- ]feiras?)?\\b`, 'g'), (m) => `toda ${m[1]}`],
@@ -81,16 +81,6 @@ export function padronizar(texto) {
   const deTarefa = /\btarefas?\b/.test(normChars(t));
   for (const [re, por] of deTarefa ? JEITOS : [...JEITOS, ...JEITOS_DE_HORA]) t = trocar(t, re, por);
   return t;
-}
-
-const RE_VARIOS_DIAS = new RegExp(`\\btod[oa]s? (?:as |os )?((?:${DIAS})s?(?:-feiras?)?(?:\\s*,\\s*(?:tod[oa] )?(?:${DIAS})s?(?:-feiras?)?)*\\s+e\\s+(?:as |aos |tod[oa] )?(?:${DIAS})s?(?:-feiras?)?)\\b`);
-/** "academia toda segunda e quarta às 7h" -> ["academia toda segunda às 7h", "academia toda quarta às 7h"]; null = um dia só. */
-export function umPorDia(texto) {
-  const t = String(texto ?? '');
-  const m = RE_VARIOS_DIAS.exec(normChars(t));
-  if (!m) return null;
-  const dias = [...new Set([...m[1].matchAll(new RegExp(`\\b(${DIAS})`, 'g'))].map((x) => x[1]))];
-  return dias.length >= 2 ? dias.map((d) => `${t.slice(0, m.index)}toda ${d}${t.slice(m.index + m[0].length)}`) : null;
 }
 
 // ── o que pode sobrar fora do nome ──
@@ -218,7 +208,7 @@ function diasBatem(t, marcas, agora, fuso) {
   if (/\bamanha\b/.test(r) && !algum((m) => m.chave === daqui(1))) return false;
   if (/\bhoje\b/.test(r) && !algum((m) => m.chave === daqui(0))) return false;
   if (RE_REPETE_DITO.test(r) && !algum((m) => m.repete)) return false;
-  if (!algum((m) => m.repete?.kind === 'weekdays')) for (const m of r.matchAll(new RegExp(`\\b(${DIAS})s?\\b`, 'g'))) if (!algum((x) => x.semana === SEMANA.indexOf(m[1]))) return false;
+  if (!algum((m) => m.repete?.kind === 'weekdays')) for (const m of r.matchAll(new RegExp(`\\b(${DIAS})s?\\b`, 'g'))) if (!algum((x) => (x.repete?.kind === 'weekly' ? diasDaRepeticao(x.repete) : [x.semana]).includes(SEMANA.indexOf(m[1])))) return false;
   for (const m of r.matchAll(/\bdia (\d{1,2})\b(?!\s?(?:h|:))/g)) if (!algum((x) => (x.repete?.kind === 'monthly' ? x.repete.day : x.dia) === Number(m[1]))) return false;
   for (const m of r.matchAll(new RegExp(`\\b(\\d{1,2}) de (${MESES})\\b`, 'g'))) if (!algum((x) => x.dia === Number(m[1]) && x.mes === MES.indexOf(m[2]) + 1)) return false;
   for (const m of r.matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)) if (!algum((x) => x.dia === Number(m[1]) && x.mes === Number(m[2]))) return false;

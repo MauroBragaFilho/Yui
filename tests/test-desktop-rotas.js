@@ -456,6 +456,9 @@ await test('lembretes do dono: criar ("amanhã às 9h"), listar com quandoTexto,
   assert.equal(r.status, 200); assert.equal(r.json.quando, '2026-11-29T15:30:00.000Z'); assert.equal(r.json.quandoTexto, 'hoje (29/11/2026) às 11:30');
   r = await chamar('POST', '/v1/desktop/lembretes/1/adiar', { body: { quando: 'amanhã às 19h' } });
   assert.equal(r.status, 200); assert.equal(r.json.quandoTexto, 'amanhã (30/11/2026) às 19:00');
+  r = await chamar('POST', '/v1/desktop/lembretes/1/adiar', { body: { quando: 'toda terça e quinta às 19h' } }); // passa a se repetir, em vez de avisar uma vez só
+  assert.equal(r.status, 200); assert.equal(r.json.repete, 'toda terça e quinta às 19:00'); assert.deepEqual(lemb.get(1).repeat.dias, [2, 4]);
+  r = await chamar('POST', '/v1/desktop/lembretes/1/adiar', { body: { quando: 'toda semana às 20h' } }); assert.equal(r.json.repete, 'toda terça e quinta às 20:00'); // sem dizer o dia, ficam os dele
   r = await chamar('DELETE', '/v1/desktop/lembretes/1');
   assert.equal(r.status, 200); assert.deepEqual(r.json, { ok: true });
   assert.equal(lemb.list().length, 1);

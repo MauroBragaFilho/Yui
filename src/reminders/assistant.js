@@ -11,7 +11,8 @@
  * ("me lembra de pagar a conta"). O horário vem do interpretador por regras (when.js), sem IA.
  */
 import { createReminderStore, ReminderError, cleanReminderText } from './store.js';
-import { parseWhen, normChars, describeWhen, describeRepeat, describeAbsoluto } from './when.js';
+import { parseWhen, normChars, describeWhen, describeRepeat, describeAbsoluto, nextOccurrence, repeticaoPara } from './when.js';
+import { trechosDeDias, semanasTodas } from './diasDaSemana.js';
 import { DIAS_RE } from './periodoSemDia.js';
 import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, instanteNoFuso, diasNoMes } from '../core/fuso.js';
 
@@ -126,15 +127,21 @@ const RE_DIA = /\b(hoje|amanha|depois de amanha|segunda(?:-feira)?|terca(?:-feir
 function parseConjuncao(body, now) {
   const norm = normChars(body);
   if ((norm.match(RE_HORARIO_SOLTO) ?? []).length < 2) return null;
-  const re = /\s*(?:;|,?\s+e\s+(?:depois\s+)?)/gi;
+  const re = new RegExp(`\\s*(?:;|,?\\s+e\\s+(?:depois\\s+)?|,\\s+(?=(?:(?:n?[ao]s?|aos)\\s+)?(?:${DIAS_RE})s?(?:[- ]feiras?)?\\s+(?:as\\s+)?\\d{1,2}\\s*(?:h|:\\d)))`, 'gi');
+  const listas = trechosDeDias(norm); // "toda terça E quinta às 8h e às 20h": o primeiro "e" é da lista de dias
   let m;
   while ((m = re.exec(norm))) {
+    if (listas.some(([a, b]) => m.index >= a && m.index < b)) continue;
     const a = body.slice(0, m.index).trim();
     const b = body.slice(m.index + m[0].length).trim();
     if (!a || !b) continue;
-    const wa = parseWhen(a, now);
-    if (!wa.ok) continue;
+    let wa = parseWhen(a, now);
+    const comToda = (t) => { const w = parseWhen(`toda ${t}`, now); return w.ok && w.repeat ? w : null; };
+    const semanal = semanasTodas(normChars(b)).length > 0; // "terça às 19h e quinta às 20h, toda semana, curso": os dois
+    if (semanal && !wa.repeat) { const w = comToda(a); if (w && !cleanBody(w.text)) wa = w; }
+    if (!wa.ok || (/^\s*,\s*$/.test(m[0]) && !(wa.repeat && !cleanBody(wa.text) && norm.match(RE_HORARIO_SOLTO).length === 2))) continue; // "toda segunda e quarta 7h, sexta 8h pilates"
     let wb = parseWhen(b, now);
+    if (!wb.ok && wa.repeat && !cleanBody(wa.text)) wb = comToda(b) ?? wb; // "de segunda a sexta às 7h e sábado e domingo às 9h acordar"
     if (wb.reason === 'dia-vago') return { vago: wb }; // "amanhã às 9h de X e semana que vem às 14h de Y": pergunta, não grava metade nem adivinha
     // o segundo sem dia próprio herda o do primeiro: a DATA lida ("terça que vem", "daqui a 3 dias"), ou a repetição ("todo dia às 8h e às 20h" são dois que se repetem)
     const diaA = wa.repeat ? describeRepeat(wa.repeat).replace(/ às .*/, '') : wa.hasDay ? dma(wa.at) : null;
@@ -142,6 +149,8 @@ function parseConjuncao(body, now) {
     if (!wb.ok && /^\d/.test(b)) wb = parseWhen(`as ${b}`, now); // "8h e 20h": o segundo horário vem sem o "às"
     if (!wb.ok) continue;
     const ta0 = cleanBody(wa.text); const tb0 = cleanBody(wb.text);
+    // "toda terça às 19h e quinta às 20h de ir no vôlei": o mesmo assunto, então a quinta também se repete
+    if (wa.repeat && !wb.repeat && (!ta0 || !tb0)) wb = comToda(b) ?? wb;
     // "remédio às 8h e 20h" / "às 8h e às 20h de tomar remédio": o pedaço sem texto herda o do outro
     const ta = ta0 || tb0; const tb = tb0 || ta0;
     if (!ta || !tb) continue;
@@ -255,7 +264,10 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
     if (trigger === 'noun' || /^(?:de|para|pra)\s+\p{L}+r\b/u.test(nb)) return T({ action: 'ask-when', text: cleanBody(body) });
     return null;
   }
-  if (w.reason === 'conflito') return { action: 'conflict', message: w.message }; // duas datas diferentes no pedido: não grava, pergunta qual vale
+  if (w.reason === 'conflito') { // duas datas diferentes no pedido: não grava, pergunta qual vale
+    const sim = !target && w.semanal ? parseWhen(w.semanal.frase, now) : null; const texto = sim?.ok && sim.repeat && !temOutraHora(sim.text) ? cleanBody(sim.text) : '';
+    return { action: 'conflict', message: w.message, ...(texto ? { seSemanal: { dias: w.semanal.dias, text: texto, repeat: sim.repeat, comeca: sim.comeca ?? null } } : {}) }; // "terça e quinta às 19h": o que gravar se a resposta for "sim"
+  }
   if (isQuestion && !(w.reason === 'dia-vago' && pedeAcao(body))) return null; // pergunta sem horário utilizável ("o que falamos ontem?"): é conversa
   if (w.reason === 'dia-vago') return T({ action: 'ask-day', text: cleanBody(w.text), falta: w, ...(temOutraHora(w.text) ? { maisDeUm: true } : {}) }); // "semana que vem às 9h": não grava, pergunta o dia
   return { action: 'error', message: w.message };
@@ -269,14 +281,14 @@ const temOutraHora = (texto) => /(?:^|[\s,])e\s+(?:(?!d[aeo]s?\s)\S+\s+){0,4}?(?
 // com o período ("terça" + "semana que vem"), senão "terça" seria a desta semana. Um pedido por pessoa, na mesma conversa, por 10 minutos.
 export const JANELA_DIA_MS = 10 * 60_000;
 export const FALTA_A_DATA = 'Ainda não consegui fechar a data. Me diz o dia e o mês, por exemplo: “15/02”.';
-const diasPendentes = new Map(); // userId -> { falta: { trecho, hour, minute }, text, expira, conv }
+const diasPendentes = new Map(); // userId -> { falta: { trecho, hour, minute }, text, expira, conv }, ou { seSemanal: { dias, text, repeat }, expira, conv }
 export function limparDiasParaTestes() { diasPendentes.clear(); }
 
 /** "Em que dia da semana que vem? Pode responder só o dia, por exemplo: “terça”." */
 export const perguntaDoDia = (falta) => `${falta.pergunta} Pode responder só o dia, por exemplo: “${falta.exemplo}”.`;
 
 // "na sexta mesmo, por favor", "terça, pode ser", "não, na verdade é quinta": o que cerca o dia na resposta e não muda o dia
-const CORTESIA = 'n[ée]|p[ôo]|obg|foi mal|vai ser|s[óo] que|mas|k{2,}|(?:rs)+|\\p{Extended_Pictographic}\\uFE0F?|por favor|pfvr?|pf|pode (?:ser|marcar|colocar|deixar|criar|p[ôo]r)|se der|valeu|vlw|obrigad[oa]|(?:n?[oa] )?m(?:e)?sm[oa]? hor(?:[áa]rio|a)|mesmo|msm|mano|cara|a[íi]|certo|ent[ãa]o|t[áa] bom|t[áa]|ok|beleza|blz|perfeito|acho que|seria|isso|hum+|ah|bom';
+const CORTESIA = 'n[ée]|p[ôo]|obg|foi mal|vai ser|s[óo] que|mas|k{2,}|(?:rs)+|\\p{Extended_Pictographic}\\uFE0F?|por favor(?:zinho)?|por gentileza|sem falta|sem problemas?|se poss[íi]vel|dessa vez|combinado|fechado|show|massa|tranquilo|viu|valeu demais|pfvr?|pf|pode (?:ser|marcar|colocar|deixar|criar|p[ôo]r)|se der|valeu|vlw|obrigad[oa]|(?:n?[oa] )?m(?:e)?sm[oa]? hor(?:[áa]rio|a)|mesmo|msm|mano|cara|a[íi]|certo|ent[ãa]o|t[áa] bom|t[áa]|ok|beleza|blz|perfeito|acho que|seria|isso|hum+|ah|bom';
 const RE_CORTESIA = new RegExp(`(^|[\\s,.!])(?:${CORTESIA})(?=[\\s,.!]|$)`, 'giu');
 const RE_ANTES_DO_DIA = /^(?:(?:(?:n[ãa]o|errado|errei)\s*[,;.!:]|na verdade|mud[ae]r?|troca|coloca|bota|p[õo]e|marca|é|eh|para|pra)(?![\p{L}\d])[\s,.!]*)+/iu; // "não quero sexta" não perde o "não"
 const DIA_DITO = `(?:${DIAS_RE})(?:[- ]feira)?`;
@@ -321,6 +333,50 @@ export function lerDiaQueFaltava(bruto, falta, now) {
   if (daSemana && /^(?:no )?dia \d{1,2}(?!\d|\/| de )/.test(normChars(dia)) && !mesmaSemana(w.at, parseWhen(`segunda no ${trecho} as 23:59`, now).at ?? now)) return { falta, text: `O dia ${dma(w.at).slice(0, 5)} não cai aí. ${perguntaDoDia(falta)}` };
   return { at: w.at, ...(w.doPeriodo ? { doPeriodo: w.doPeriodo } : {}) };
 }
+// ── "É toda semana?" ── ("me lembra terça e quinta às 19h de ir no vôlei")
+const primeiraVez = (repeat, now, comeca = null) => nextOccurrence(repeat, comeca > now ? comeca : now); // "a partir de 01/12"
+const doisDig = (x) => String(x).padStart(2, '0');
+export const perguntaSeSemanal = ({ dias, repeat }) => `Você disse ${dias}. É toda semana? Responde “sim” que eu marco **${describeRepeat(repeat)}**. Se for uma vez só, me pede um dia de cada vez.`;
+const SIM = 'combinado|si+m+|ss?|isso|exato|exatamente|claro(?: que sim)?|certo|correto|com certeza|perfeito|positivo|pode(?: ser| marcar| gravar| criar)?|marca|marque|grava|confirm(?:o|a|ado)|uhum|aham|quero|bora|fech(?:ou|ado)|beleza|blz|show|yes|ok|ta(?: bom| certo| ok)?|e|eh';
+const RE_SIM_SEMANAL = new RegExp(`^(?:(?:${SIM}|semanal(?:mente)?|sempre|(?:em )?tod[ao]s? (?:as )?semanas?|cada semana|ser|mesmo|msm|ai|por favor|pfvr?|pf|obrigad[oa]|obg|vlw|valeu|ne|po|entao|mano|cara|viu|yui)(?=[\\s,.!]|$)[\\s,.!]*)+$`);
+const RE_SIM_NA_FRENTE = new RegExp(`^(?:(?:${SIM}|mas|so que)(?![a-z0-9])[\\s,.!]*)+`); // "sim, MAS às 20h"
+const RE_NAO_SEMANAL = /^(?:(?:nao|n|so|somente|apenas|e|eh|uma|vez|um dia so|n?[ae]?ss?[ae]|n?est[ae]|dessa|desta|semana|mesmo|msm|agora)(?=[\s,.!]|$)[\s,.!]*)+$/;
+/** O joinha vale "sim"; as risadas e os outros enfeites saem. */
+const semEnfeite = (bruto) => normChars(String(bruto ?? '').replace(/[👍✅👌🆗]/gu, ' sim ')).replace(/\p{Extended_Pictographic}|\uFE0F|(?:^|\s)(?:k{2,}|(?:rs)+|(?:ha){2,})(?=\s|$)/gu, ' ').trim();
+const RE_OBRIGADO = /^(?:(?:ok(?:ay)?|certo|ta(?: bom| certo| ok)?|beleza|blz|show|perfeito|bom|muito|mto?|e|ai|yui|mesmo|tmj|(?:muito )?(?:obrigad|brigad)[oa]|obg|vlw|valeu)(?=[\s,.!]|$)[\s,.!]*)+$/;
+/** "ok, obrigado", "beleza, valeu": agradece como se já estivesse feito, e não respondeu. */
+const soAgradeceu = (bruto) => { const n = semEnfeite(bruto); return n.length <= 60 && RE_OBRIGADO.test(n) && /\b(?:o?brigad[oa]|obg|vlw|valeu)\b/.test(n); };
+/** @returns {'sim' | 'nao' | null} a resposta ao "é toda semana?"; null: é outro assunto */
+export function lerSeSemanal(bruto) {
+  const n = semEnfeite(bruto);
+  if (soAgradeceu(bruto) || /\be ai\b/.test(n)) return null;
+  if (!n || n.length > 60 || /\?/.test(n)) return null;
+  if (RE_NAO_SEMANAL.test(n) && /\b(?:nao|n|so|somente|apenas|uma)\b/.test(n)) return 'nao';
+  return RE_SIM_SEMANAL.test(n) && !/^(?:(?:ser|mesmo|msm|ai|yui|obrigad[oa]|obg|vlw|valeu|ne|po|entao|mano|cara|viu)(?![a-z])|[\s,.!])+$|^e ai\b/.test(n) ? 'sim' : null; // "é" responde; "valeu" e "e aí" não
+}
+
+const RE_SO_UM_DIA = new RegExp(`^(?:nao[\\s,]+)?(?:e |eh )?(?:so|somente|apenas) (?:(?:n?[ao]|em) )?(${DIAS_RE})(?:[- ]feira)?(?: mesmo| msm)?[\\s.!]*$`);
+/**
+ * A resposta à pergunta "É toda semana?". `base`: { text, repeat, comeca } do que foi perguntado; o que a resposta não disser (os dias, a hora, o começo) fica como estava.
+ * @returns {{ repeat: object, comeca: Date | null } | { nao: true } | { denovo: string } | null} `denovo`: pergunta outra vez, com esse aviso na frente ("é toda semana?", "ok, obrigado", "todo mês"); null: é outro assunto
+ */
+function respostaSemanal(bruto, base, now) {
+  const dito = String(bruto ?? '').normalize('NFC').trim();
+  if (/\?/.test(dito)) return /\?\s*$/.test(dito) && respostaSemanal(dito.replace(/[?\s]+$/, '').replace(/\?/g, 'x'), base, now)?.repeat ? { denovo: '' } : null;
+  if (soAgradeceu(dito)) return { denovo: '', agradeceu: true };
+  const resp = lerSeSemanal(dito);
+  if (resp) return resp === 'nao' ? { nao: true } : { repeat: base.repeat, comeca: base.comeca ?? null };
+  const frente = RE_SIM_NA_FRENTE.exec(normChars(dito))?.[0].length ?? 0;
+  const w = parseWhen(dito.slice(frente).replace(/^n(?:[ãa]o)?\s*,\s*/i, ''), now); // "toda terça e quinta", "sim, toda terça e quinta às 20h", "não, toda segunda"
+  const sobra = w.ok ? normChars(cleanBody(w.text)).replace(/^(?:por favor|pfvr?|pf|mesmo|msm|yui)$/, '') : null;
+  if (sobra === null || (sobra && sobra !== normChars(base.text))) return null; // "toda terça e quinta eu trabalho" é conversa
+  if (!w.repeat && (!frente || w.hasDay || !w.hasTime)) return null;
+  if (w.semDia && w.repeat.kind === 'monthly') return { denovo: 'Todo mês, em que dia? Responde, por exemplo, “todo dia 5”. ' };
+  const p = partesNoFuso(w.at, fusoDoDono());
+  const hora = w.horaPadrao ? base.repeat : { hour: p.hora, minute: p.minuto }; // "sim, às 20h"
+  return { repeat: { ...(w.repeat && !w.semDia ? w.repeat : base.repeat), hour: hora.hour, minute: hora.minute }, comeca: w.comeca ?? base.comeca ?? null };
+}
+
 const RE_FALA_DE_DIA = new RegExp(`^(?:n[ao]\\s+)?(?:${DIAS_RE})(?:[- ]feira)?\\s+(?:depois|dps|antes|mais (?:cedo|tarde)|no (?:fim|final|comeco)) `);
 const segundaDaSemana = (d) => { const p = partesNoFuso(new Date(d), fusoDoDono()); const s = somarDias(p, -((p.semana + 6) % 7)); return `${s.ano}-${s.mes}-${s.dia}`; };
 const mesmaSemana = (a, b) => segundaDaSemana(a) === segundaDaSemana(b);
@@ -331,7 +387,17 @@ function respostaDoDia(userId, text, now, conv) {
   if (!p || !mesmaConversa(p.conv, conv)) return null;
   diasPendentes.delete(userId);
   if (new Date(now).getTime() > p.expira || parseReminderRequest(text, now)) return null;
+  const s = p.seSemanal;
   if (/^(?:nao|n|cancela|(?:nao[\s,]+)?deixa(?: pra la| quieto| assim)?|esquece|melhor nao)[\s.!]*$/.test(normChars(String(text ?? '')).trim())) return { pronta: 'Ok, não criei o lembrete.' };
+  if (s) {
+    const so = RE_SO_UM_DIA.exec(semEnfeite(text)); // "só na quinta"
+    const r = so ? { nao: true } : respostaSemanal(text, s, now);
+    if (r?.agradeceu && p.insistiu) return null;
+    if (r?.denovo !== undefined) { diasPendentes.set(userId, { ...p, insistiu: r.agradeceu }); return { pronta: `${r.agradeceu ? 'Ainda não gravei. ' : r.denovo}${perguntaSeSemanal(s)}` }; }
+    if (r?.nao) return { pronta: `Então me pede um dia de cada vez, por exemplo: “me lembra ${so ? DIA_INTEIRO[so[1].slice(0, 3)] : s.dias.split(/,| e /)[0]} às ${doisDig(s.repeat.hour)}:${doisDig(s.repeat.minute)} de ${s.text}”. Ainda não gravei nada.` };
+    if (!r) return null;
+    return { texto: `me lembra ${describeRepeat(r.repeat)} de ${s.text}`, pedido: { action: 'add', text: s.text, at: primeiraVez(r.repeat, now, r.comeca), repeat: r.repeat } };
+  }
   const r = lerDiaQueFaltava(text, p.falta, now);
   if (r?.falta) { diasPendentes.set(userId, { ...p, falta: r.falta }); return { pronta: r.text }; }
   if (!r) { // "terça depois do almoço": a conversa responde, e a pergunta continua aberta para o "terça" seguinte
@@ -360,12 +426,12 @@ export function conversaDoPedido({ guildId = null, channelId = null } = {}) {
 }
 const mesmaConversa = (a, b) => a === 'desconhecido' || b === 'desconhecido' || a === b;
 
-/** Guarda o lembrete recém-criado por esta pessoa (só os de uma vez; repetição não entra). */
+/** Guarda o lembrete recém-criado por esta pessoa. O que se repete não é corrigido por aqui; entra (`repete`) para "muda para toda segunda", dito logo depois dele, não cair no anterior. */
 export function registrarUltimoLembrete(userId, r, now = new Date(), conv = 'desconhecido', doPeriodo = null) {
-  if (!userId || !r || r.repeat) return;
+  if (!userId || !r) return;
   const k = String(userId); const t = new Date(now).getTime();
   const lista = (ultimosLembretes.get(k) || []).filter((e) => t - e.em <= JANELA_CORRECAO_MS && e.id !== r.id);
-  lista.push({ id: r.id, texto: r.text, em: t, conv: String(conv || 'desconhecido'), doPeriodo });
+  lista.push({ id: r.id, texto: r.text, em: t, conv: String(conv || 'desconhecido'), doPeriodo, ...(r.repeat ? { repete: true } : {}) });
   ultimosLembretes.set(k, lista.slice(-5));
   correcoesPendentes.delete(k); escolhasPendentes.delete(k);
 }
@@ -394,11 +460,22 @@ function reconhecerCorrecao(bruto, now) {
   if (/\b(?:cancel\w*|apag\w*|delet\w*|exclu\w*|remov\w*|esquec\w*|desfa\w*)\b/.test(rest)) return null; // "cancela o lembrete" é o fluxo de cancelamento, não correção
   if (tipo !== 'neg' && /\?\s*$/.test(String(bruto))) return null;
   const rejeicao = RE_REJEICAO.test(rest);
-  const partes = rest.split(/\s*[,;]\s*|\s+mas\s+|\s+e sim\s+/).map((p) => p.trim()).filter(Boolean);
+  const separar = (t) => t.split(/\s*[,;]\s*|\s+mas\s+|\s+e sim\s+/).map((p) => p.trim()).filter(Boolean);
+  let partes = separar(rest);
   // "não é segunda, é quinta": sem a vírgula depois do "não", o primeiro é o que NÃO vale
   if (partes.length > 1 && /^(?:nao|nn) (?:e|eh|era)\b/.test(head) && RE_INICIO_QUANDO.test(partes[1].replace(/^(?:e|eh|era|sim)\s+/, ''))) partes.shift();
+  // uma repetição: "muda para toda segunda, quarta e sexta às 7h" (a vírgula é da lista), "não, é toda terça e quinta mas às 20h"
+  const repete = (t) => { const w = parseWhen(t.replace(/^(?:(?:e|eh|é|era|sim|so|só|para|pra)\s+)+/, '').replace(/\s+mas\s+/g, ' '), now); return w.ok && w.repeat && !w.text.replace(/[\s,;.:!–—-]+/g, '') ? w : null; };
+  const desabafo = tipo === 'era' && (/\bsanto\b/.test(rest) || /(?:\.{2,}|…)\s*$/.test(bruto)); // "é todo santo dia...": reclama, não corrige
+  if (/^(?:nao|nn) (?:e|eh|era)\b/.test(head)) { // "não é toda terça, é toda quinta": o que está junto do "não" é o que NÃO vale
+    const certa = (/^.*?(?:[,;]\s*(?:é|eh|mas|e sim|sim|só|so)|\s(?:mas|e sim))\s+(.*)$/.exec(raiz) ?? /^[^,;]*[,;]\s*(.*)$/.exec(raiz))?.[1];
+    const w = certa ? repete(certa.replace(/[?!.\s]+$/, '')) : null;
+    if (w) return { w, so: null };
+    if (!certa && repete(rest)) return { w: null }; // "não é todo dia": pergunta para quando é
+    if (certa && trechosDeDias(normChars(certa)).length) partes = separar(normChars(certa).replace(/[?!.\s]+$/, '')); // "não é segunda e quarta, é terça e quinta"
+  } else if (!rejeicao && !desabafo) { const w = repete(rest); if (w) return { w, so: null }; }
   for (const [i, parte] of partes.entries()) {
-    let limpa = parte.replace(/^(?:ele |o lembrete |isso )?(?:devera ser|deve ser|tem que ser|tinha que ser|deveria ser|devia ser|seria|era|e|eh|ser)?\s*(?:(?:para|pra) )?/, '').trim();
+    let limpa = parte.replace(/^(?:ele |o lembrete |isso )?(?:devera ser|deve ser|tem que ser|tinha que ser|deveria ser|devia ser|seria|era|e|eh|ser)?\s*(?:(?:para|pra) )?(?:(?:so|somente|apenas) )?/, '').trim();
     if (RE_SO_HORA.test(partes[i + 1] ?? '') && !/\d\s*[h:]|\bas\s/.test(limpa)) limpa = `${limpa} ${partes[i + 1]}`; // "não, quinta, às 10h"
     if (!limpa || (rejeicao && RE_REJEICAO.test(parte))) continue; // "não é para ser amanhã": o que vem depois do "ser" é o que NÃO vale
     if (!RE_INICIO_QUANDO.test(limpa)) continue; // não parece dia nem horário
@@ -407,7 +484,7 @@ function reconhecerCorrecao(bruto, now) {
       const soDaSemana = new RegExp(`^(?:(?:no|na|o|a|em|para|pra|p)\\s+)*${DIA_DITO}(?!\\s+(?:que|q)\\s+vem)`).test(limpa) && !/\b(?:semana|mes|dia|proxim)|\//.test(limpa);
       return { w, so: soDaSemana ? 'semana' : /^(?:(?:no|o|em|para|pra|p)\s+)*dia \d{1,2}(?![\d/]| de )/.test(limpa) && !/\b(?:mes|semana)\b/.test(limpa) ? 'mes' : null };
     }
-    if (w.reason === 'conflito') return { w: null, conflito: w.message };
+    if (w.reason === 'conflito') return { w: null, conflito: w.message, semanal: w.semanal };
     if (w.reason === 'dia-vago') return { w: null, conflito: w.pergunta, falta: w }; // "não, é semana que vem às 9h": pergunta o dia e corrige com a resposta
     if (w.reason === 'passado') return { w: null, passado: w.message }; // "não, é hoje às 10h" (já passou): é correção, mas o horário não serve
   }
@@ -425,6 +502,10 @@ function escolherCandidato(bruto, candidatos) {
   return porTexto.length === 1 ? porTexto[0] : null;
 }
 
+// o que pode cercar o dia na resposta ("pode ser na sexta então", "coloca para quinta"); com mais que isso, é outro assunto
+const RE_SO_RESPOSTA = /^(?:[\s,;.:!?()–—-]|\b(?:e|eh|sim|nao|so|somente|apenas|pode|ser|deixa|coloca|bota|poe|marca|muda|passa|remarca|quero|queria|prefiro|melhor|acho|que|entao|ai|mesmo|msm|por|favor|pfvr?|pf|no|na|em|de|do|da|das|dos|o|a|os|as|um|umas?|para|pras?|pros?|pelas?|la|ele|isso|lembrete|yui|ta|bom|ok|certo|beleza|blz|vai|fica|ficar|seria|talvez|tipo|dia|data|hora|horario|mas|n?ess[ae]|n?est[ae]|n?outr[ao]|feira|deixar|colocar|botar|marcar|mudar|passar|remarcar|agenda|transferir?|transfere|antecipa|combinado|fechado|show|viu|sem falta|tranquilo|gentileza|mesm[ao]|jog[ae]r?|troc[ae]r?|puxar?|adiar?|avis[ae]r?|lembr[ae]r?|me|mim|eu|seja|fosse|era|vamos|vamo|bora|ah|ahn?|hu?m+|opa|ne|rs+|otimo|perfeito|joia|valeu|vlw|obrigad[oa]|k{2,})\b)*$/;
+const quandoAvisa = (r, now) => (r.repeat ? `${describeRepeat(r.repeat)} (a primeira, ${describeWhen(r.at, now)})` : describeWhen(r.at, now));
+
 /**
  * Trata a correção do último lembrete desta pessoa (ou a resposta ao "Para quando, então?" / "Qual deles?"). @returns {string|null} a resposta pronta, ou null (não é correção).
  * `store` é o armazenamento SEM filtro: o dono dos lembretes é conferido aqui (`ownerView`: o do dono é o sem userId; o de outra pessoa nunca é tocado).
@@ -433,20 +514,24 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
   const t = new Date(now).getTime();
   const solta = () => { ultimosLembretes.delete(userId); correcoesPendentes.delete(userId); escolhasPendentes.delete(userId); return null; };
   const meu = (r) => (ownerView ? !r.userId : String(r.userId ?? '') === userId);
-  const candidatos = [];
+  const candidatos = []; const repetem = [];
   for (const e of ultimosLembretes.get(userId) || []) {
     if (t - e.em > JANELA_CORRECAO_MS) continue;
     const r = store.get?.(e.id);
-    if (r && r.text === e.texto && meu(r) && !r.repeat && Date.parse(r.at) > t) candidatos.push({ e, r });
+    if (e.repete) { if (r?.repeat && meu(r)) repetem.push(e); continue; }
+    if (r && r.text === e.texto && meu(r) && (!r.repeat || e.virou) && Date.parse(r.at) > t) candidatos.push({ e, r });
   }
   if (!candidatos.length) return solta();
-  ultimosLembretes.set(userId, candidatos.map((c) => c.e));
+  ultimosLembretes.set(userId, [...candidatos.map((c) => c.e), ...repetem].sort((a, b) => a.em - b.em));
   const daConversa = candidatos.filter(({ e }) => mesmaConversa(e.conv, conv));
   if (!daConversa.length) return null; // criado em outra conversa: não é desta
   const bruto = String(text ?? '').trim();
   if (!bruto || bruto.length > 300) return null;
   const pedido = parseReminderRequest(bruto, now);
   if (pedido && ['cancel', 'snooze', 'list', 'resend', 'discard', 'agenda'].includes(pedido.action)) return null; // comando explícito: fluxo normal
+  // o último foi "toda terça às 19h" e veio "muda para toda segunda": é dele que a pessoa fala, e o anterior (de uma vez só) só muda se ela disser qual é
+  const citado = () => candidatos.some(({ r }) => new RegExp(`(?:#|\\blembrete )${r.id}\\b`).test(normChars(bruto)) || normChars(r.text).split(/\s+/).some((w) => w.length >= 4 && normChars(bruto).includes(w)));
+  if (repetem.some((e) => mesmaConversa(e.conv, conv) && e.em >= Math.max(...daConversa.map((c) => c.e.em))) && !correcoesPendentes.has(userId) && !escolhasPendentes.has(userId) && !citado()) return null;
 
   let alvo = null; let brutoEfetivo = bruto;
   const esc = escolhasPendentes.get(userId);
@@ -465,13 +550,15 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
     else {
       if (!reconhecerCorrecao(bruto, now)) return null;
       escolhasPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, ids: daConversa.map(({ r }) => r.id), bruto });
-      return `Você criou mais de um lembrete nos últimos 10 minutos. Qual devo corrigir? Responda com o número:\n${daConversa.map(({ r }) => `- #${r.id} (${r.text}) — ${describeWhen(r.at, now)}`).join('\n')}`;
+      return `Você criou mais de um lembrete nos últimos 10 minutos. Qual devo corrigir? Responda com o número:\n${daConversa.map(({ r }) => `- #${r.id} (${r.text}) — ${quandoAvisa(r, now)}`).join('\n')}`;
     }
   }
   const r = alvo.r;
+  const horaDita = pend?.id === r.id ? pend.hora : null; // "muda para terça e quinta às 7h" e, depois, "só quinta": às 7h
 
   const aplicar = (w, so = null) => {
     const fz = fusoDoDono();
+    if (horaDita && (w.hasTime === false || w.horaPadrao)) { const p = partesNoFuso(w.at, fz); w = { ...w, at: instanteNoFuso(p.ano, p.mes, p.dia, horaDita.hour, horaDita.minute, fz), hasTime: true, horaPadrao: false, ...(w.repeat ? { repeat: { ...w.repeat, ...horaDita } } : {}) }; }
     let at = w.at; let doPeriodo = w.doPeriodo ?? (w.hasDay === false ? alvo.e.doPeriodo : null);
     // "terça" (da semana que vem) e depois "não, é na quarta": a quarta é a da semana do lembrete, não a que chega antes
     // e "não, é dia 12", depois de "dia 10 do mês que vem", é o dia 12 daquele mês. Num lembrete marcado sem o período, vale o que chega antes.
@@ -489,32 +576,49 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
       correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
       return `Esse horário (${describeWhen(at, now)}) já passou. Para quando devo remarcar o lembrete #${r.id}?`;
     }
-    const upd = store.reschedule(r.id, at, { contar: false }); // corrigir o horário que eu entendi errado não é adiar
+    let repeat = null;
+    if (w.repeat) ({ repeat, at } = repeticaoPara(w, r, now));
+    else if (r.repeat && w.hasDay === false) { const p = partesNoFuso(w.at, fz); repeat = { ...r.repeat, hour: p.hora, minute: p.minuto }; at = primeiraVez(repeat, now); } // "muda para as 20h", no que passou a se repetir
+    const upd = store.reschedule(r.id, at, { contar: false, repeat, umaVez: !repeat }); // corrigir o horário que eu entendi errado não é adiar
     if (!upd) return solta();
     correcoesPendentes.delete(userId);
-    ultimosLembretes.set(userId, [...(ultimosLembretes.get(userId) || []).filter((e) => e.id !== r.id), { ...alvo.e, em: t, doPeriodo }]);
-    return `Corrigido! O lembrete #${upd.id} (${upd.text}) agora avisa **${describeWhen(upd.at, now)}**. Não criei outro.`;
+    ultimosLembretes.set(userId, [...(ultimosLembretes.get(userId) || []).filter((e) => e.id !== r.id), { ...alvo.e, em: t, doPeriodo, virou: Boolean(repeat) }]); // `virou`: passou a se repetir na correção, e ainda dá para corrigir de novo
+    return `Corrigido! O lembrete #${upd.id} (${upd.text}) agora avisa **${quandoAvisa(upd, now)}**. Não criei outro.`;
   };
 
+  // a pergunta sobre este lembrete, com o que a resposta curta quer dizer ("terça", "sim")
+  const semanalDele = (s) => { const w = s ? parseWhen(s.frase, now) : null; return w?.ok && w.repeat ? { dias: s.dias, text: r.text, repeat: repeticaoPara(w, r, now).repeat, comeca: w.comeca ?? null } : null; };
+  const perguntar = (texto, o, expira = t + JANELA_CORRECAO_MS) => {
+    const s = semanalDele(o.semanal);
+    correcoesPendentes.set(userId, { expira, id: r.id, ...o, ...(s ? { hora: { hour: s.repeat.hour, minute: s.repeat.minute } } : {}) });
+    return s ? perguntaSeSemanal(s) : texto;
+  };
   if (pend && pend.id === r.id) {
     correcoesPendentes.delete(userId);
     if (t > pend.expira) return null;
     if (/^(?:nao|deixa|deixa pra la|esquece|melhor nao|cancela)[\s.!]*$/.test(normChars(bruto).trim())) return `Ok, deixei o lembrete #${r.id} como estava.`;
     if (pedido) return null; // é um pedido novo: segue o fluxo
+    const semanal = semanalDele(pend.semanal); // "terça e quinta" -> "é toda semana?" -> "sim"
+    const resp = semanal && respostaSemanal(bruto, semanal, now);
+    if (resp?.agradeceu && pend.insistiu) return null;
+    if (resp?.denovo !== undefined) { correcoesPendentes.set(userId, { ...pend, insistiu: resp.agradeceu }); return `${resp.agradeceu ? 'Ainda não mudei. ' : resp.denovo}${perguntaSeSemanal(semanal)}`; }
+    if (resp?.nao) { correcoesPendentes.set(userId, { expira: pend.expira, id: r.id, hora: pend.hora }); return `Então ele fica num dia só. Em qual dia eu deixo o lembrete #${r.id}?`; }
+    if (resp) return aplicar({ ok: true, repeat: resp.repeat, comeca: resp.comeca, at: primeiraVez(resp.repeat, now, resp.comeca), hasDay: true, hasTime: true });
     if (!reconhecerCorrecao(bruto, now)) { // resposta direta ("dia 4 às 19h"); uma nova frase de correção segue abaixo
       const dito = pend.falta ? lerDiaQueFaltava(bruto, pend.falta, now) : null; // "terça", depois de "em que dia da semana que vem?"
       if (dito?.at) return aplicar(dito);
       if (dito) { correcoesPendentes.set(userId, { ...pend, falta: dito.falta }); return dito.text; }
       const w = parseWhen(bruto, now);
+      if (w.ok && !RE_SO_RESPOSTA.test(normChars(String(w.text).replace(RE_CORTESIA, '$1')))) return null; // "todo dia eu acordo cedo", "show de sexta foi bom" é conversa
       if (w.ok) return aplicar(w);
-      if (w.reason === 'conflito') { correcoesPendentes.set(userId, { expira: pend.expira, id: r.id }); return w.message; }
+      if (w.reason === 'conflito') return perguntar(w.message, { semanal: w.semanal }, pend.expira);
       if (w.reason === 'dia-vago') { correcoesPendentes.set(userId, { expira: pend.expira, id: r.id, falta: w }); return w.pergunta; }
       return null;
     }
   }
   const c = reconhecerCorrecao(brutoEfetivo, now);
   if (!c) return null;
-  if (c.conflito) { correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id, falta: c.falta ?? null }); return c.conflito; }
+  if (c.conflito) return perguntar(c.conflito, { falta: c.falta ?? null, semanal: c.semanal });
   if (c.passado) { correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id }); return `${c.passado} Para quando devo remarcar o lembrete #${r.id}?`; }
   if (!c.w) {
     correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
@@ -551,7 +655,7 @@ export function formatReminderList(items, now = new Date(), scope = null) {
   return [`**${head}** (${list.length})`, ...list.slice(0, 30).map((r) => line(r, now)), ...(list.length > 30 ? [`… e mais ${list.length - 30}.`] : [])].join('\n');
 }
 
-export async function runReminderRequest({ text, store, now = new Date(), report = null, privado = false, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null, deModelo = false, onCriado = null, onFaltaDia = null, pedido = null }) {
+export async function runReminderRequest({ text, store, now = new Date(), report = null, privado = false, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null, deModelo = false, onCriado = null, onFaltaDia = null, onSeSemanal = null, pedido = null }) {
   const req = pedido ?? parseReminderRequest(text, now, { deModelo }); // `pedido`: já lido pelo código (a resposta ao "em que dia?")
   if (!req) return null;
   if (req.action === 'agenda' && !isOwner) return null; // o resumo do dia é do dono
@@ -586,7 +690,10 @@ export async function runReminderRequest({ text, store, now = new Date(), report
     }
     if (req.action === 'ask-when') return `Quando devo te lembrar${req.text ? ` de “${req.text}”` : ''}? Diga o horário, por exemplo: “me lembra amanhã às 9h ${req.text ? `de ${req.text}` : 'de pagar a conta'}” ou “daqui a 2 horas”.`;
     if (req.action === 'ask-text') return 'Do que devo te lembrar? Por exemplo: “me lembra amanhã às 9h de pagar a conta”.';
-    if (req.action === 'conflict') return req.message;
+    if (req.action === 'conflict') {
+      if (req.seSemanal && onSeSemanal) { onSeSemanal(req.seSemanal); return perguntaSeSemanal(req.seSemanal); }
+      return req.message;
+    }
     if (req.action === 'ask-day') {
       if (req.varios) return `Ainda não gravei nada, porque falta o dia de um dos lembretes. ${req.falta.message} Manda o pedido de novo com os dois dias.`;
       const sozinho = !req.falta.repete && !req.maisDeUm && !/\n/.test(req.text); // a resposta curta só vale quando há quem a espere (a conversa), o assunto é uma linha só e não se repete
@@ -670,6 +777,10 @@ export async function runReminderRequest({ text, store, now = new Date(), report
       if (w.ok && !w.hasDay && marcado > now && w.at < marcado) w = parseWhen(req.when, marcado);
       if (w.reason === 'dia-vago') return `Ainda não adiei: falta o dia. ${w.pergunta} Exemplo: “adia o lembrete ${r.id} para ${w.completo}”.`;
       if (!w.ok) return `Não entendi para quando adiar (${w.message}). Exemplos: “adia o lembrete ${r.id} por 30 minutos”, “adia o lembrete ${r.id} para amanhã às 9h”.`;
+      if (w.repeat) { // "adia o lembrete 1 para toda terça e quinta às 19h": ele passa a se repetir
+        const { repeat, at } = repeticaoPara(w, r, now); const upd = store.reschedule(r.id, at, { contar: false, repeat });
+        return `Pronto! O lembrete #${upd.id} (${upd.text}) agora avisa **${quandoAvisa(upd, now)}**.`;
+      }
       const upd = store.reschedule(r.id, w.at);
       return `Adiado! O lembrete #${upd.id} (${upd.text}) vai avisar **${describeWhen(upd.at, now)}**.`;
     }
@@ -805,9 +916,10 @@ export async function routeReminders(pedido = {}, deps = {}) {
     if (g?.paraConversa === true) return { handled: false }; // dois pedidos numa frase só ("coloca X às 19h e cancela o Y"): é com a conversa, nunca um lembrete
     notaDoGoogle = typeof g?.nota === 'string' ? g.nota : null;
   }
+  const esperar = (o) => { const k = String(userId); ultimosLembretes.delete(k); correcoesPendentes.delete(k); escolhasPendentes.delete(k); diasPendentes.set(k, { ...o, expira: new Date(now).getTime() + JANELA_DIA_MS, conv }); };
   const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, privado: privado === true, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo, pedido: pedidoLido, onCriado: (r, req) => registrarUltimoLembrete(String(userId), r, now, conv, req.doPeriodo ?? null),
     // com a pergunta aberta, "não, terça" é a resposta dela, nunca a correção de um lembrete anterior
-    onFaltaDia: (req) => { const k = String(userId); ultimosLembretes.delete(k); correcoesPendentes.delete(k); escolhasPendentes.delete(k); diasPendentes.set(k, { falta: req.falta, text: req.text, expira: new Date(now).getTime() + JANELA_DIA_MS, conv }); } });
+    onFaltaDia: (req) => esperar({ falta: req.falta, text: req.text }), onSeSemanal: (seSemanal) => esperar({ seSemanal }) });
   // Fase B: o pedido de lembrete do DONO também entra na observação do interpretador (só registra; YUI_INTERPRETADOR=observar). Nunca atrasa nem lança.
   if (reply !== null && ownerView) observarLembrete(String(text ?? ''), String(userId), env);
   return reply === null ? { handled: false } : { handled: true, text: notaDoGoogle ? `${reply}\n${notaDoGoogle}` : reply, researched: true };
