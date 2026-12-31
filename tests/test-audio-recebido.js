@@ -15,6 +15,7 @@ Object.assign(process.env, {
   HF_TOKEN: 'hf_test_token_123456789', OPENAI_API_KEY: 'sk_test_key_123456789', LOCAL_STT_URL: 'http://127.0.0.1:9/stt',
 });
 delete process.env.WIT_AI_KEY; delete process.env.OPENAI_STT_KEY; delete process.env.WHISPER_LOCAL_URL; delete process.env.GEMINI_MODEL_FALLBACK;
+delete process.env.GEMINI_API_KEYS;
 
 const { default: axios } = await import('axios');
 const stt = await import('../src/services/sttService.js');
@@ -112,6 +113,56 @@ await test('Gemini: a reserva nunca pede um modelo aposentado (sem GEMINI_MODEL_
   } finally {
     delete process.env.GEMINI_MODEL_FALLBACK;
   }
+});
+
+// Até 31/12/2026 a transcrição só lia GEMINI_API_KEY, uma chave só: as cadastradas pelo app (GEMINI_API_KEYS) nunca eram usadas.
+const CHAVES = ['GEMINI_API_KEYS', 'GEMINI_API_KEY', 'GEMINI_PAID_API_KEYS', 'YUI_GEMINI_PAGO'];
+async function comChaves(valores, responder) {
+  const antes = Object.fromEntries(CHAVES.map((k) => [k, process.env[k]]));
+  for (const k of CHAVES) if (valores[k] === undefined) delete process.env[k]; else process.env[k] = valores[k];
+  const usadas = [];
+  const chamadas = axiosFalso((c) => {
+    if (!c.host.includes('generativelanguage')) throw erroHttp(500);
+    usadas.push(c.cfg.headers['x-goog-api-key']);
+    const s = responder(usadas.length);
+    if (s !== 200) throw typeof s === 'number' ? erroHttp(s) : s;
+    return { data: { candidates: [{ content: { parts: [{ text: 'veio do gemini' }] } }] } };
+  });
+  try { return { r: await stt.transcribeAudioDetalhado(BUF), usadas, chamadas }; } finally {
+    for (const k of CHAVES) if (antes[k] === undefined) delete process.env[k]; else process.env[k] = antes[k];
+  }
+}
+const [K1, K2, K3] = ['gem_app_um_123456789', 'gem_app_dois_123456789', 'gem_env_123456789'];
+
+await test('Gemini: valem as chaves do app (GEMINI_API_KEYS) e as do .env, uma por vez e sem repetir; exemplo esquecido não é chave', async () => {
+  assert.deepEqual((await comChaves({ GEMINI_API_KEYS: K1 }, () => 200)).usadas, [K1], 'só a do app: antes, nenhuma chamada saía');
+  assert.deepEqual((await comChaves({ GEMINI_API_KEY: K3 }, () => 200)).usadas, [K3], 'só a do .env: como sempre');
+  assert.deepEqual((await comChaves({ GEMINI_API_KEY: `${K1},${K2}` }, () => 200)).usadas, [K1], 'duas na mesma variável não vão juntas no cabeçalho');
+  const tudo = await comChaves({ GEMINI_API_KEYS: `${K1}, ${K2},${K3}`, GEMINI_API_KEY: K3 }, (n) => (n < 3 ? 429 : 200));
+  assert.deepEqual([tudo.usadas, tudo.r.text], [[K1, K2, K3], 'veio do gemini']);
+  assert.deepEqual((await comChaves({ GEMINI_API_KEYS: `${K1},${K3}`, GEMINI_API_KEY: K3 }, () => 429)).usadas, [K1, K3], 'a repetida só é tentada uma vez');
+  const exemplo = await comChaves({ GEMINI_API_KEY: 'suas_chave_gemini' }, () => 200);
+  assert.deepEqual(exemplo.usadas, []);
+});
+
+await test('Gemini: chave recusada (400, 401, 403) ou no limite (429) passa para a próxima; fora do ar ou sem resposta não insiste com as outras', async () => {
+  for (const s of [400, 401, 403, 429]) assert.deepEqual((await comChaves({ GEMINI_API_KEYS: `${K1},${K2}` }, (n) => (n === 1 ? s : 200))).usadas, [K1, K2], String(s));
+  for (const s of [500, 503, new Error('timeout of 12000ms exceeded')]) {
+    const { usadas, chamadas } = await comChaves({ GEMINI_API_KEYS: `${K1},${K2}` }, () => s);
+    assert.deepEqual(usadas, [K1], String(s));
+    assert.equal(chamadas.at(-1).host, '127.0.0.1:9', 'segue para os outros serviços');
+  }
+});
+
+await test('Gemini: se uma chave estava no limite e a outra era inválida, quem chama fica sabendo do limite', async () => {
+  const { r, usadas } = await comChaves({ GEMINI_API_KEYS: `${K1},${K2}` }, (n) => (n === 1 ? 429 : 400));
+  assert.deepEqual([usadas, r.text.isRateLimit], [[K1, K2], true]);
+});
+
+await test('Gemini: a chave paga nunca é usada na transcrição, nem ligada e sozinha', async () => {
+  const paga = { GEMINI_PAID_API_KEYS: 'gem_paga_123456789', YUI_GEMINI_PAGO: 'true' };
+  assert.deepEqual((await comChaves(paga, () => 200)).usadas, []);
+  assert.deepEqual((await comChaves({ ...paga, GEMINI_API_KEYS: K1 }, () => 429)).usadas, [K1]);
 });
 
 await test('prazo da Groq proporcional ao tamanho (mínimo 10 s, máximo 60 s)', async () => {
