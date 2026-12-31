@@ -14,7 +14,7 @@ Object.assign(process.env, {
   LOG_LEVEL: 'error', GROQ_API_KEY: 'gsk_test_key_123456789', WITAI_TOKEN: 'wit_test_token_123456789', GEMINI_API_KEY: 'gem_test_key_123456789',
   HF_TOKEN: 'hf_test_token_123456789', OPENAI_API_KEY: 'sk_test_key_123456789', LOCAL_STT_URL: 'http://127.0.0.1:9/stt',
 });
-delete process.env.WIT_AI_KEY; delete process.env.OPENAI_STT_KEY; delete process.env.WHISPER_LOCAL_URL;
+delete process.env.WIT_AI_KEY; delete process.env.OPENAI_STT_KEY; delete process.env.WHISPER_LOCAL_URL; delete process.env.GEMINI_MODEL_FALLBACK;
 
 const { default: axios } = await import('axios');
 const stt = await import('../src/services/sttService.js');
@@ -85,6 +85,33 @@ await test('Gemini: o mimeType certo no corpo (ogg e aac aceitos; aac também é
   const c2 = axiosFalso((c) => { if (c.host.includes('generativelanguage')) return { data: { candidates: [{ content: { parts: [{ text: 'ogg ok' }] } }] } }; throw erroHttp(500); });
   await stt.transcribeAudio(BUF, 'audio.ogg', { mimeType: 'audio/ogg' });
   assert.equal(c2.find((c) => c.host.includes('generativelanguage')).corpo.contents[0].parts[1].inlineData.mimeType, 'audio/ogg');
+});
+
+// O Google desligou o gemini-1.5-flash em 29/09/2025 e a reserva caía nele: aqui o Google falso responde 404 a modelo aposentado, como o de verdade.
+await test('Gemini: a reserva nunca pede um modelo aposentado (sem GEMINI_MODEL_FALLBACK, ou com um nome velho, vai o Flash-Lite atual); um modelo em uso é respeitado', async () => {
+  const modeloPedido = (c) => /\/models\/([^/:]+):generateContent$/.exec(c.url)?.[1];
+  const casos = [
+    [undefined, 'gemini-flash-lite-latest'], ['', 'gemini-flash-lite-latest'],
+    ['gemini-1.5-flash', 'gemini-flash-lite-latest'], ['gemini-2.0-flash', 'gemini-flash-lite-latest'],
+    ['gemini-2.5-flash', 'gemini-flash-lite-latest'], ['gemini-2.5-flash-lite', 'gemini-flash-lite-latest'],
+    ['gemini-flash-latest', 'gemini-flash-latest'],
+  ];
+  try {
+    for (const [escolhido, esperado] of casos) {
+      if (escolhido === undefined) delete process.env.GEMINI_MODEL_FALLBACK; else process.env.GEMINI_MODEL_FALLBACK = escolhido;
+      const chamadas = axiosFalso((c) => {
+        if (!c.host.includes('generativelanguage')) throw erroHttp(500); // a Groq e o Wit.ai caíram
+        if (/^gemini-(?:1\.|2\.0-|2\.5-flash)/.test(modeloPedido(c))) throw erroHttp(404);
+        return { data: { candidates: [{ content: { parts: [{ text: 'veio do gemini' }] } }] } };
+      });
+      const r = await stt.transcribeAudioDetalhado(BUF); // sem mimeType: o caminho da call de voz e do rádio
+      assert.equal(r.text, 'veio do gemini', String(escolhido)); assert.match(r.provider, /Gemini/);
+      assert.deepEqual(chamadas.map((c) => c.host), ['api.groq.com', 'api.wit.ai', 'generativelanguage.googleapis.com']);
+      assert.equal(modeloPedido(chamadas[2]), esperado, String(escolhido));
+    }
+  } finally {
+    delete process.env.GEMINI_MODEL_FALLBACK;
+  }
 });
 
 await test('prazo da Groq proporcional ao tamanho (mínimo 10 s, máximo 60 s)', async () => {
