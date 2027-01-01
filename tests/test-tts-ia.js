@@ -449,7 +449,7 @@ await test('arquivo padrão persona/yui-voz.md: o bloco começa com [MODO VOZ] e
   assert.equal(path.resolve(persona.resolveVoicePersonaFile()), VOICE_DEFAULT);
   const text = persona.voicePersonaText();
   assert.ok(text.startsWith('[MODO VOZ]'));
-  assert.ok(/1 ou 2 frases curtas/.test(text) && /dados pessoais/.test(text) && /chat/.test(text));
+  assert.ok(/1 ou 2 frases curtas/.test(text) && /dados pessoais/.test(text));
   assert.ok(persona.VOICE_PERSONA_FALLBACK.startsWith('[MODO VOZ]'));
 });
 await test('a persona de voz não fala de ferramentas (nem o arquivo, nem a reserva): quem diz se valem é o código, a cada turno', async () => {
@@ -959,7 +959,7 @@ await test('fontes: o gancho [TTS-HOOK] vem DEPOIS da entrega e ANTES do histór
   const history = src.indexOf('recordMainExchange(processedResponse, delivery, { webSearchUsed, genMeta, notaDaWeb });');
   assert.ok(deliver > 0 && hook > deliver && history > hook, 'ordem entrega -> gancho -> histórico');
   const block = src.slice(hook, history);
-  assert.ok(/if \(voiceSpeak && delivery\.ok && sentMessage\)/.test(block), 'o gancho precisa da entrega confirmada e de item de voz FALADO');
+  assert.ok(/if \(voiceSpeak && !falada && delivery\.ok && sentMessage\)/.test(block), 'o gancho precisa da entrega confirmada e de item de voz FALADO');
   assert.ok(/const voiceSpeak = isVoice && options\.voiceSpeak !== false;/.test(src), 'voiceSpeak só se o item de voz não pediu silêncio');
   // Desde 25/11 (bddee1a, voz unificada) o gancho manda também `audienciaOk`, só quando a audiência da call é privada (a fala confere de novo
   // quem está na call antes de tocar uma resposta pessoal). Os campos continuam exatos: os de sempre e, no máximo, esse.
@@ -987,7 +987,7 @@ await test('fontes: o despacho de ferramenta passa pelo guarda de voz ANTES de e
   assert.ok(/processedResponse = VOICE_TOOL_REFUSAL;/.test(src));
   assert.ok(/isVoiceItem\(options, interaction\)/.test(src));
   assert.ok(/isStaleVoiceItem\(processingQueue\[0\]\?\.options/.test(src));
-  assert.ok(/clipForChat\(processedResponse, 1900\)/.test(src));
+  assert.ok(/clipForChat\(semMarcas\(processedResponse\) \|\| EMPTY_REPLY_TEXT, 1900\)/.test(src));
   // Etapa 6: o bloco de voz é aplicado pelo módulo único do prompt (core/ai/promptConversa.js), chamado pelo generateResponse.
   assert.ok(/applyVoicePersona\(baseSystemPrompt\)/.test(read('src/core/ai/promptConversa.js')));
   assert.ok(/buildConversationSystemPrompt\(\{/.test(src), 'o generateResponse monta o prompt pelo módulo único');

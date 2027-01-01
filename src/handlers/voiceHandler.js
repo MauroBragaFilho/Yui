@@ -13,6 +13,7 @@ import {
     isStopCommand,
     noteHumanSpeaking,
     overlapsSpeech,
+    speakVoiceReply,
     ultimaFala,
     wakeWordInFirstWords,
     warmupTts
@@ -29,6 +30,8 @@ import {
 } from './audienciaVoz.js';
 import { lerChavesVoz } from '../core/politicaAudiencia.js';
 import { INTERVALO_NA_CONVERSA_MS, SILENCIO_PADRAO_MS, avaliarTrecho, lerChavesConversa, planoDaConversa } from './conversaSeguida.js';
+import { FALA_TCHAU, pedidoDeSaida, pedidoDeSaidaSemNome, sairDepoisDeFalar } from './chamadaFalada.js';
+import { avisarFalando } from './entregaFalada.js';
 import { addToQueue } from './llmHandler.js';
 import { checkBan } from './banHandler.js';
 import { logger } from '../utils/logger.js';
@@ -89,6 +92,8 @@ export const VOICE_LIMITS = Object.freeze({
     ttlMs: 31000 // a fila da IA descarta pedido de voz com mais de 30 s: depois disso ele não está mais pendente
 });
 
+const dobrarPedido = (t) => String(t).slice(0, 300).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^[^a-z0-9]+/, '').trim();
+
 /**
  * Comando de voz resolvido sem IA: 'stop' (calar a Yui), 'parrot' (usar a Yui de papagaio), 'leave' (sair da call)
  * ou 'none' (conversa normal). Recebe o texto DEPOIS da palavra de ativação.
@@ -97,8 +102,7 @@ export function parseVoiceCommand(prompt) {
     if (typeof prompt !== 'string' || !prompt.trim()) return 'none';
     if (isStopCommand(prompt)) return 'stop';
     if (isParrotRequest(prompt)) return 'parrot';
-    const folded = prompt.slice(0, 300).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/^[^a-z0-9]+/, '').trim();
-    if (LEAVE_COMMAND_RE.test(folded)) return 'leave';
+    if (LEAVE_COMMAND_RE.test(dobrarPedido(prompt))) return 'leave';
     return 'none';
 }
 
@@ -157,14 +161,52 @@ export function parseVoiceTranscriptUnificado(text, triggerRegex = VOICE_TRIGGER
     if (typeof text !== 'string' || !text) return { matched: false };
     const achado = localizarGatilho(text, triggerRegex);
     if (!achado) return { matched: false };
-    let prompt = text.substring(achado.index + achado.length).replace(/^[,\s.!?-]+/, '').trim();
+    const resto = text.substring(achado.index + achado.length);
+    let prompt = resto.replace(/^[,\s.!?-]+/, '').trim();
+    // "Que horas são, Yui?": o nome fecha a frase e o pedido veio antes dele.
+    const antes = prompt ? '' : chamouNoFim(text.substring(0, achado.index));
+    if (antes) prompt = `${antes}${resto.includes('?') ? '?' : ''}`;
     if (!prompt) prompt = 'Olá Yui';
     return {
         matched: true,
         prompt,
-        command: parseVoiceCommand(prompt),
-        speakable: achado.antes < 3 && achado.index < 300
+        command: comandoDaConversa(prompt),
+        speakable: Boolean(antes) || (achado.antes < 3 && achado.index < 300)
     };
+}
+
+// "Sai da call", com o lugar logo depois do verbo: "sai vídeo novo no canal hoje?" começa igual e é outra coisa.
+const SAI_DAQUI_RE = /^(?:sai|saia|sair|desconecta|vaza)\s+(?:(?:logo|ja|agora|fora)\s+)?(?:d?(?:[ao]|ess[ae]|est[ae])\s+)?(?:call|chamada|voz|canal)\b/;
+/** O comando de uma fala na voz unificada. Os outros jeitos de pedir para ela sair são da frase inteira: querQueElaSaia. */
+function comandoDaConversa(texto) {
+    const comando = parseVoiceCommand(texto);
+    return comando === 'leave' && !SAI_DAQUI_RE.test(dobrarPedido(texto)) ? 'none' : comando;
+}
+
+// Antes do nome, uma destas palavras diz que a pessoa falava DELA ("já testou a Yui?"), e não COM ela.
+const FALANDO_DELA = new Set(['a', 'o', 'as', 'os', 'da', 'do', 'de', 'na', 'no', 'em', 'pra', 'pro', 'para', 'pela', 'pelo', 'com', 'e', 'ou', 'que', 'se', 'essa', 'esse',
+    'esta', 'uma', 'minha', 'sua', 'nossa', 'chama', 'nome', 'era', 'foi', 'seja', 'sem', 'sobre', 'igual', 'como', 'nem', 'tal']);
+/** O texto antes do nome é um pedido para ela (o nome só fecha a frase)? Devolve o pedido, sem a vírgula do vocativo, ou ''. */
+function chamouNoFim(antes) {
+    const comVirgula = /,\s*$/.test(antes);
+    const limpo = String(antes).replace(/[,;:\s-]+$/, '').trim();
+    const palavras = limpo.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+    return palavras.length >= 2 && (comVirgula || !FALANDO_DELA.has(palavras.at(-1))) ? limpo : '';
+}
+
+/**
+ * A fala inteira pede para ela sair da chamada? Vale com o nome em qualquer ponto ("pode sair da chamada, Yui") e, na conversa a sós que continua sem o nome, também sem ele.
+ * O eco da voz dela e o trecho curto demais já foram barrados pelo planoDaConversa.
+ */
+function querQueElaSaia(text, plan, { conversa = null, sozinho = false } = {}) {
+    if (plan.matched && !plan.semNome) {
+        const achado = localizarGatilho(text, VOICE_TRIGGER_REGEX);
+        // "Ricardo, pode sair da chamada?" é com o amigo de nome parecido; se era com ela, a IA ainda entende e sai pela marca.
+        if (!achado || (achado.fraco && !sozinho)) return false;
+        return pedidoDeSaida(`${text.slice(0, achado.index)} ${text.slice(achado.index + achado.length)}`, { sozinho, comNome: true, falado: conversa?.falado ?? '' });
+    }
+    if (!conversa?.semNome || (!plan.matched && plan.motivo !== 'reacao')) return false;
+    return pedidoDeSaidaSemNome(text, { falado: conversa.falado, soReacao: !plan.matched });
 }
 
 /**
@@ -837,6 +879,35 @@ async function leaveVoiceCall(guildId, textChannel = null, replyFn = null) {
     return true;
 }
 
+/** Sair da call por voz só vale com a ferramenta liberada no servidor (como no caminho da IA). Na dúvida, não sai. */
+async function saidaPorVozLiberada(guildId, io = {}) {
+    try {
+        const isToolDisabled = io.isToolDisabled ?? (await import('./llmHandler.js')).isToolDisabled;
+        return isToolDisabled(guildId, 'leave_voice_call') === false;
+    } catch (_) {
+        return false;
+    }
+}
+
+/** Despede-se falando (`falar`) e só então sai. Quem ouviu a despedida não precisa ler que ela saiu: o canal só recebe o aviso se a fala não deu certo. */
+function despedirESair({ stateData, textChannel, falar, io = {} }) {
+    stateData.saindo = true; // o que for dito durante a despedida não vira outro pedido
+    return sairDepoisDeFalar({
+        falar,
+        sair: async (ouviu) => {
+            try {
+                return await (io.leaveVoiceCall ?? leaveVoiceCall)(stateData.guildId, ouviu ? null : textChannel);
+            } catch (err) {
+                logger.warn(`[VOICE] Falha ao sair da call por voz (servidor ${stateData.guildId}): ${errMsg(err)}`);
+                return false;
+            } finally {
+                stateData.saindo = false;
+            }
+        },
+        ...(io.despedida ?? {})
+    });
+}
+
 function setupVoiceReceiver(stateData, client) {
     const { connection, guildId } = stateData;
     const receiver = connection.receiver;
@@ -1009,6 +1080,7 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
     // A transcrição chegou agora: é daqui que o prazo de 30 s da fala (e da fila da IA) começa a contar.
     const requestedAt = Date.now();
     const unificada = vozUnificadaOn(io.env ?? process.env); // YUI_VOZ_UNIFICADA: desligada, nada abaixo muda
+    if (stateData.saindo) return; // ela está se despedindo: já vai sair
 
     const banInfo = (io.checkBan ?? checkBan)(userId, stateData.guildId, stateData.textChannelId);
     if (banInfo) {
@@ -1069,12 +1141,19 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
     const guildId = stateData.guildId;
     const conversa = unificada && io.conversa ? io.conversa : null; // o trecho continua a conversa com ela, ou a interrompeu
     if (conversa) {
-        plan = planoDaConversa(text, plan, conversa, { comandoDe: parseVoiceCommand, duracaoMs: conversa.duracaoMs });
-        if (!plan.matched && plan.motivo && shouldLogDrop(`${guildId}:${userId}:conversa-${plan.motivo}`)) {
+        plan = planoDaConversa(text, plan, conversa, { comandoDe: comandoDaConversa, duracaoMs: conversa.duracaoMs });
+    }
+    // Quem está na chamada agora: a sós com ela, "tchau" e "pode desligar" já bastam para ela sair.
+    const sozinho = () => (io.contarHumanosNaCall ?? contarHumanosNaCall)(client, guildId, stateData.voiceChannelId)?.humanos === 1;
+    if (unificada && plan.command !== 'stop' && plan.command !== 'parrot' && querQueElaSaia(text, plan, { conversa, sozinho: sozinho() })) {
+        plan = { ...plan, prompt: plan.prompt ?? text.trim(), command: 'leave', speakable: true, semNome: !plan.matched || plan.semNome === true, matched: true };
+    }
+    if (!plan.matched) {
+        if (conversa && plan.motivo && shouldLogDrop(`${guildId}:${userId}:conversa-${plan.motivo}`)) {
             logger.info(`[VOICE] Fala sem "Yui" ignorada (${conversa.tipo}, ${plan.motivo}; ${text.length} caracteres, servidor ${guildId}).`);
         }
+        return;
     }
-    if (!plan.matched) return;
 
     const prompt = plan.prompt;
 
@@ -1101,15 +1180,8 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
     const textChannel = client.channels.cache.get(stateData.textChannelId);
     if (!textChannel) return;
 
-    // Sair da call por voz só vale com a ferramenta liberada no servidor (como no caminho da IA). Sem ela é conversa comum.
-    if (command === 'leave') {
-        let leaveBlocked = true;
-        try {
-            const isToolDisabled = io.isToolDisabled ?? (await import('./llmHandler.js')).isToolDisabled;
-            leaveBlocked = isToolDisabled(guildId, 'leave_voice_call') !== false;
-        } catch (_) {}
-        if (leaveBlocked) command = 'none';
-    }
+    // Sem a ferramenta liberada no servidor, o pedido para sair é conversa comum.
+    if (command === 'leave' && !await saidaPorVozLiberada(guildId, io)) command = 'none';
 
     // Debounce por usuário e teto de pedidos pendentes, ANTES de gastar a IA (só no modo voz: sem a fala não há eco para laçar).
     const slot = voiceMode ? (io.limiter ?? voiceLimiter).tryAccept(guildId, userId, command === 'none' ? 'ai' : 'cmd', plan.semNome ? { intervaloMs: INTERVALO_NA_CONVERSA_MS } : {}) : NO_LIMIT_SLOT;
@@ -1145,6 +1217,15 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
 
     if (command === 'leave') {
         logger.info(`[VOICE] Saída da call pedida por voz (usuário ${userId}, servidor ${guildId}).`);
+        if (voiceMode && unificada) {
+            await despedirESair({
+                stateData, textChannel, io,
+                falar: (aoTerminar) => ({ ok: avisarFalando({
+                    falar: io.speakVoiceReply ?? speakVoiceReply, soltar: io.soltarIntervaloDaFala ?? soltarIntervaloDaFala, guildId, userId, frase: FALA_TCHAU, aoTerminar
+                }) })
+            });
+            return;
+        }
         try {
             await (io.leaveVoiceCall ?? leaveVoiceCall)(guildId, textChannel);
         } catch (err) {
@@ -1175,7 +1256,13 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
                 env: io.env ?? process.env,
                 // DM ao dono: abre a conversa privada pelo próprio client (nunca pelo canal de texto do servidor).
                 enviarDM: async (payload) => (await client.users.fetch(userId)).send(payload),
-                enviarAviso: (frase) => mensagemVoz?.replyFixo?.(frase),
+                // Frase fixa do prazo: quem pediu falando ouve; por escrito só se a fala não der (ou se a resposta deste pedido nem seria falada).
+                enviarAviso: (frase) => {
+                    const escrever = (t) => mensagemVoz?.replyFixo?.(t);
+                    slot.release();
+                    if (plan.speakable !== true) return escrever(frase);
+                    return avisarFalando({ falar: io.speakVoiceReply ?? speakVoiceReply, soltar: io.soltarIntervaloDaFala ?? soltarIntervaloDaFala, escrever, guildId, userId, frase });
+                },
                 ...(io.audienciaDeps ?? {})
             });
             if (Number.isFinite(io.sttMs)) audCtl.marcarMs('stt', io.sttMs);
@@ -1200,6 +1287,18 @@ async function processVoiceTranscription(userId, text, stateData, client, io = {
             // Campos novos SÓ com a chave ligada: os fatos da call (contrato A) e o controle do turno (entrega, prazo, ferramentas).
             options.audiencia = audCtl.audiencia;
             options.audienciaCtl = audCtl;
+            // A resposta deste turno é FALADA e não se repete por escrito (src/handlers/entregaFalada.js). Sem o campo, a entrega é a de texto.
+            if (plan.speakable === true) {
+                voiceContextMessage.comecou = () => slot.release(); // não há mais "Processando..." no chat para avisar que o pedido saiu da fila
+                options.chamada = {
+                    falado: conversa?.falado ?? (io.ultimaFala ?? ultimaFala)(guildId)?.texto ?? '',
+                    soltar: io.soltarIntervaloDaFala ?? soltarIntervaloDaFala,
+                    naCall: () => client.channels.cache.get(stateData.voiceChannelId)?.members?.has?.(userId) === true,
+                    sozinho,
+                    podeSair: () => saidaPorVozLiberada(guildId, io),
+                    sair: (falar) => despedirESair({ stateData, textChannel, falar, io })
+                };
+            }
             // Prazo duro: o cérebro e os provedores (options.deadlineAt) param de trabalhar numa resposta que já está condenada.
             options.deadlineAt = audCtl.prazoAte(requestedAt);
             audCtl.ligarOpcoes(options);

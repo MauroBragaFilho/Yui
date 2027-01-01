@@ -133,9 +133,9 @@ Desconecta a Yui do canal de voz em que ela está conectada no servidor.
 
 Não é um comando de barra: com a Yui na call (`/entrar-call`), é só falar.
 
-- **Chamar:** comece a frase com o nome dela, nas 3 primeiras palavras: *"Yui, que dia é hoje?"*. A resposta sai **no chat de texto** (com a sua menção) e, com **🔊 Resposta por Voz (TTS)** ligado no servidor, também **falada** na call, em 1 a 3 frases curtas (o resto fica no chat). Se o nome vier só no meio da frase, ela responde apenas em texto.
+- **Chamar:** comece a frase com o nome dela, nas 3 primeiras palavras: *"Yui, que dia é hoje?"*. A resposta sai **no chat de texto** (com a sua menção) e, com **🔊 Resposta por Voz (TTS)** ligado no servidor, também **falada** na call, em 1 a 3 frases curtas (o resto fica no chat). Com a voz unificada (`YUI_VOZ_UNIFICADA=true`) ela só fala, e escreve apenas o que precisa ser lido. Se o nome vier só no meio da frase, ela responde apenas em texto.
 - **Interromper:** quem fez o pedido pode falar por cima dela. *"Yui, para"* (também "chega", "silêncio") funciona quando não é dito em cima da voz dela.
-- **Sair:** *"Yui, sai da call"* (precisa do **🎙️ Assistente de Voz (Call)** ligado).
+- **Sair:** *"Yui, sai da call"* (precisa do **🎙️ Assistente de Voz (Call)** ligado). Com a voz unificada, também *"pode sair da chamada, Yui"* e, a sós com ela, *"tchau"*: ela se despede falando e sai.
 - **O que ela não faz por voz:** baixar música, buscar na web, gerar imagem e as demais ferramentas; ela responde *"Isso eu faço só pelo chat."* Também não repete frases que mandarem (*"Essa eu passo."*). Não fala durante o Modo Rádio.
 - **Limites:** 1 pedido a cada 6 s por pessoa e fila curta por servidor; pedidos além disso são ignorados.
 - **Privacidade e ajuste:** o áudio da call é enviado a serviços de transcrição na nuvem; a voz da Yui é gerada no computador onde ela roda (voz do Windows), a não ser que a voz da nuvem esteja ligada (`YUI_TTS_CLOUD=true`). Detalhes, limites e solução de problemas no [guia de TTS](TTS.md).

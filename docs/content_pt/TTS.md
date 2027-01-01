@@ -93,10 +93,17 @@ As duas chaves são **independentes**: o *Assistente de Voz (Call)* deixa a Yui 
 4. Se a resposta for longa (lista, código, link), ela fala só o essencial e diz que **o resto está no chat**.
 5. Se o nome dela vier só **depois** das 3 primeiras palavras ("então, o que você acha, Yui?"), ela responde **só em texto** e **não fala**. Continua valendo o modo voz: sem ferramentas, sem memória, sem gravar nada, e os comandos "Yui, para" / "Yui, sai da call" não valem nesse caso.
 
+**Com a voz unificada ligada (`YUI_VOZ_UNIFICADA=true`)**, a chamada é conversa falada, e isto muda:
+- **O que ela fala não é repetido por escrito**, nem no chat nem na mensagem privada. Não há "Processando...", aviso de fila nem "respondi por mensagem privada": as frases fixas também são faladas.
+- **Vai por escrito só o que a fala não dá conta:** a fala foi recusada ou falhou; a resposta é longa, tem lista, código ou link; há arquivo, botão ou cartão; ou ela disse (ou você pediu) que iria por escrito. Você a sós com ela: mensagem privada. Com mais gente na call: o chat de texto.
+- **O que ela diz que mandou, ela manda.** Quando a resposta pede algo para ler (um plano, uma receita), o texto é escrito no mesmo pedido. Se não der, chega um aviso dizendo que não deu.
+- **Sair:** "pode sair da chamada", "encerra a call" (com o nome dela em qualquer ponto da frase) valem para qualquer pessoa da call. A sós com ela, "tchau", "até mais" e "pode desligar" também. Ela se despede em voz alta e sai. Precisa do *Assistente de Voz (Call)* ligado no servidor.
+- O nome também pode **fechar** a frase: "que horas são, Yui?".
+
 **Interromper:**
 - **Quem fez o pedido** pode **falar por cima** dela (cerca de 1 segundo de fala): ela para. O que você falou por cima é descartado, então **repita o pedido** depois que ela parar.
 - **"Yui, para"** também funciona (e "chega", "silêncio", "cala a boca"), para qualquer pessoa, **desde que a fala não coincida com a voz da Yui**. Esta é uma limitação aceita: o áudio captado enquanto ela fala (mais 1,5 s depois) é descartado antes de ser transcrito, para ela não ouvir a si mesma. Por isso o "Yui, para" de **outra pessoa**, dito em cima da voz dela, não é entendido. Quem fez o pedido consegue calá-la falando por cima, e o administrador consegue desligando o interruptor.
-- **Sair da call** (`/sair-call`, ou "Yui, sai da call" com o *Assistente de Voz* ligado e o nome dela abrindo a frase) também interrompe a fala.
+- **Sair da call** (`/sair-call`, ou "Yui, sai da call" com o *Assistente de Voz* ligado) também interrompe a fala.
 
 ---
 

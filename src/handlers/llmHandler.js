@@ -25,6 +25,8 @@ import { isChatRemote, createRemoteTurn, isRemoteTurn, isCerebroUnavailable, CER
 import { RADIO_CONTROLLER_PROMPT, pedirAoControlador } from '../core/ai/radioIa.js';
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
 import { comecarADigitar } from '../discord/digitando.js';
+import { criarEntregaFalada } from './entregaFalada.js';
+import { instrucaoPorEscrito, prometeuEscrever, semMarcas } from './chamadaFalada.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
 import { getGateway } from '../gateway/index.js';
 // Gateway único (fase 2): o texto vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo.
@@ -1521,6 +1523,10 @@ function gameInfoErrorText({ infoError, fallbackText, gameQuery } = {}) {
         : 'Não consegui achar informações desse jogo agora. Tente outro nome ou peça uma pesquisa na web.';
 }
 
+// Chamada de voz: quanto a IA tem para escrever o que ela prometeu falando. Menos que a idade máxima da medição da call (politicaAudiencia.js): passou disso, o cérebro
+// não vale mais o turno.
+const PRAZO_POR_ESCRITO_MS = 13_000;
+
 // Aviso curto a quem pediu por voz e teve o pedido descartado por idade (sem isso a pessoa só via "Sua solicitação está na fila" e mais nada).
 // Sai pelo próprio reply da mensagem de voz (menciona a pessoa e libera a vaga de pedido pendente). Nunca lança nem atrasa a fila.
 const VOICE_STALE_NOTICE = 'Demorei demais para responder e perdi o fio. Pode pedir de novo?';
@@ -1684,7 +1690,7 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
     // alerta de prompt continua valendo. rest = [userTag, userId, aiResponse, interaction]. Fora do privado nada muda.
     const savePromptToHistory = (promptToSave, ...rest) => savePromptToHistoryBase(
         promptForDiskHistory(promptToSave, { attachmentBlock: options.attachmentBlock }),
-        ...(audCtl?.nivel() === 'privado' && rest.length >= 3 ? [rest[0], rest[1], '[resposta privada omitida]', ...rest.slice(3)] : rest));
+        ...(audCtl?.foiPrivado === true && rest.length >= 3 ? [rest[0], rest[1], '[resposta privada omitida]', ...rest.slice(3)] : rest));
     const guildName = interaction?.guild?.name || "DM";
     const serverIdentifier = interaction?.guild?.id || interaction?.guildId || "N/A";
     const channelName = interaction?.channel?.name || "Chat";
@@ -1697,6 +1703,9 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
     // Menção de texto (DM, menção, resposta): nada de mensagem "Processando..."; só o "Yui está digitando..." nativo (discord/digitando.js).
     // Comando de barra, voz e rádio seguem com a mensagem provisória de sempre.
     const soDigita = type === 'mention' && !isVoice && options.radioMode !== true;
+    // Resposta FALADA na chamada (voz unificada): o que ela fala não se repete por escrito, e por isso também não há mensagem provisória (entregaFalada.js).
+    const falaNaCall = Boolean(voiceSpeak && audCtl && options.chamada);
+    interaction?.comecou?.(); // o pedido de voz saiu da fila: a vaga dele está livre
     let digitando = null;
     const pararDeDigitar = () => { if (digitando) { try { digitando.parar(); } catch (_) { /* */ } } };
     let lastSendError = null; // último erro de envio do unifiedReply (para distinguir "arquivo grande demais" de outras falhas)
@@ -1716,7 +1725,7 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
             logger.error(`[UnifiedReply] Erro ao responder: ${scrubLogText(err?.message, 200)}`);
         },
         limits: { maxParts: parseMaxParts() },
-        semMensagemDeProgresso: soDigita,
+        semMensagemDeProgresso: soDigita || falaNaCall,
         aoProgresso: () => digitando?.renovar(),
         aoEntregarTexto: pararDeDigitar
     });
@@ -1726,6 +1735,7 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
             // Voz unificada: NUNCA edita a mensagem do canal do servidor. Passa pela última porta (call/prazo) e pelo unifiedReply envolvido, que no turno
             // PRIVADO manda texto, embeds, botões e arquivos por DM (o canal só recebe frases fixas). Turno vencido ou invalidado: nada sai.
             if (await portaDeEntregaVoz()) return;
+            if (falada) { await falada.entregar(payload); return; }
             const enviada = await unifiedReply(payload.content, payload.files ?? [], payload.components ?? [], payload.embeds ?? []);
             if (audCtl.nivel() === 'privado') {
                 try { await unifiedReplyBase(enviada ? AVISO_DM_PRIVADA : AVISO_DM_FALHOU); } catch (_) { /* só um aviso fixo */ }
@@ -1740,7 +1750,16 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
         }
     };
     // Voz unificada, turno PRIVADO: todo texto, embed ou arquivo derivado do turno vai por DM ao dono; o canal só recebe frases fixas (pelo unifiedReplyBase).
-    const unifiedReply = audCtl ? audCtl.envolverReply(unifiedReplyBase) : unifiedReplyBase;
+    const replyDaAudiencia = audCtl ? audCtl.envolverReply(unifiedReplyBase, falaNaCall ? { avisar: (frase) => falada.avisar(frase) } : {}) : unifiedReplyBase;
+    // No turno FALADO os textos são ditos em voz alta (e escritos só quando a fala não dá conta); arquivos, botões e cartões seguem pelo caminho de sempre.
+    let gerarPorEscrito = async () => '';
+    const falada = falaNaCall ? criarEntregaFalada({
+        guildId, userId, audCtl, interaction, base: replyDaAudiencia, falar: speakVoiceReply, soltar: options.chamada.soltar,
+        gerar: (p) => gerarPorEscrito(p), chamada: options.chamada, transcript: options.voiceTranscript, requestedAt: options.voiceRequestedAt,
+        // DECISÃO DO DONO (25/11/2026, "Aceito nuvem"): a fala do turno privado pode usar TTS em nuvem, como no gancho da fala mais abaixo.
+        sensitive: false, resolver: (t) => resolveMentions(t, interaction?.guild), log: logger
+    }) : null;
+    const unifiedReply = falada ? falada.reply : replyDaAudiencia;
     // Voz unificada: o turno não vai ser entregue (a call mudou ou o prazo estourou). Responde só a frase fixa (ou nada) e NADA vai ao cérebro.
     const portaDeEntregaVoz = async () => {
         if (!audCtl) return false;
@@ -1749,7 +1768,8 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
         const turnNow = currentContext();
         if (isRemoteTurn(turnNow)) turnNow.discard();
         try {
-            if (porta.acao === 'frase') await unifiedReplyBase(porta.frase);
+            if (porta.acao === 'frase' && falada) falada.avisar(porta.frase);
+            else if (porta.acao === 'frase') await unifiedReplyBase(porta.frase);
             else await replyMessage?.delete?.(); // prazo estourado: a resposta tardia some em silêncio (o aviso já foi dado)
         } catch (_) { /* a frase fixa nunca derruba a fila */ }
         return true;
@@ -1764,6 +1784,7 @@ async function processQueueItem({ prompt, interaction, type, userTag, userId, ch
             return true;
         }
         if (await portaDeEntregaVoz()) return false;
+        if (falada) { await falada.entregar(payload); return true; }
         const enviada = await unifiedReply(payload.content, [], [], payload.embeds);
         if (audCtl.nivel() === 'privado') {
             try { await unifiedReplyBase(enviada ? AVISO_DM_PRIVADA : AVISO_DM_FALHOU); } catch (_) { /* só um aviso fixo */ }
@@ -1950,7 +1971,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const researchProgress = (line) => {
             try {
                 // Só digitando (sem mensagem provisória): o progresso não cria mensagem; apenas mantém o "digitando" vivo.
-                if (soDigita && !replyMessage) { digitando?.renovar(); return false; }
+                if ((soDigita || falada) && !replyMessage) { digitando?.renovar(); return false; }
                 return typeof unifiedReply.progress?.show === 'function' ? unifiedReply.progress.show(line) : unifiedReply(`🧠 **Processando...**\n${line}`);
             } catch (_) { return false; }
         };
@@ -1969,6 +1990,15 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 return '';
             }
         };
+        // Chamada de voz: ela disse que mandaria algo por escrito. Pede à IA o CONTEÚDO (sem as regras de fala, sem ferramentas) neste mesmo turno, enquanto a fala toca.
+        if (falada) {
+            gerarPorEscrito = async ({ pedido, fala }) => {
+                const texto = stripThinking(String(await generateResponse(instrucaoPorEscrito({ pedido, fala }), channelId, {
+                    allowSearch: false, disableTools: true, guildId, userId, sensitive: sensitiveChat, memoryBlock, persona: buildPersonaPrompt(coreCtx), deadlineAt: Date.now() + PRAZO_POR_ESCRITO_MS
+                }) ?? '')).trim();
+                return isSystemReply(texto) || looksLikeToolJson(texto) ? '' : texto;
+            };
+        }
         // Porta W (WhatsApp, YUI_WHATSAPP, padrão off): só o dono, na DM. Antes das outras confirmações: um "sim" daqui não pode valer nelas. O que ela trata não
         // vai ao histórico, ao contexto nem à memória. Passa também sem texto ou com anexo: a pergunta pendente tem de cair. Chave desligada: nada carrega.
         if (['leitura', 'ativo'].includes(String(process.env.YUI_WHATSAPP || '').trim().toLowerCase()) && !guildId && !options.guildId && isOwnerId(userId)
@@ -4015,7 +4045,9 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
             // Roda ANTES do envio para saber se algo foi gravado de verdade (a promessa "anotei" só vale nesse caso).
             // Voz: o divisor de respostas longas não vale; o texto que vai ao chat é limitado (corte em fim de frase). O que será FALADO o
             // TTS decide depois, sobre o texto entregue.
-            if (isVoice) processedResponse = clipForChat(processedResponse, 1900);
+            // (falada na chamada: o que passar da fala vai por escrito em partes, então o teto é maior; fora dela as marcas da voz não têm quem as cumpra)
+            if (falada) processedResponse = clipForChat(processedResponse, 7000);
+            else if (isVoice) processedResponse = clipForChat(semMarcas(processedResponse) || EMPTY_REPLY_TEXT, 1900);
             // Voz: a transcrição é fala de terceiros ouvida por todos na call; nunca vira memória.
             const captureText = isVoice ? null : memoryCaptureText({ radioMode: options.radioMode === true, searchPrompt: options.searchPrompt, prompt, thirdPartyPrompt: options.thirdPartyPrompt === true, isVoice: interaction?.isVoice === true });
             const savedMemories = captureText ? await captureFromUserText(coreCtx, captureText) : 0;
@@ -4043,24 +4075,31 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
             }
             processedResponse = applyPromiseNotice(processedResponse, { savedSomething: savedMemories > 0 || genMeta?.acaoConferida === true });
             // Trava anti-alucinação: "mandei no chat", "agendei"... sem nenhuma ferramenta neste turno vira a correção honesta (limpezaResposta.js).
-            if (!toolRan && !options.radioMode) processedResponse = corrigirAfirmacaoSemAcao(processedResponse, { acaoExecutada: genMeta?.acaoConferida === true });
+            if (!toolRan && !options.radioMode) processedResponse = corrigirAfirmacaoSemAcao(processedResponse, { acaoExecutada: genMeta?.acaoConferida === true, cumpre: falada ? prometeuEscrever : null });
             noteProcessando('entregando');
             // Voz unificada: a ÚLTIMA porta. Recontagem da call AGORA (revalidar); se mudou ou venceu o prazo, só a frase fixa (ou nada) e sem commit.
             if (await portaDeEntregaVoz()) return;
             // YUI_VOZ_ADIANTAR (desligada por padrão): gera a 1ª frase enquanto o texto vai para o chat. Não toca nada: quem põe a fala na fila é só o
             // gancho da fala, mais abaixo, depois da entrega confirmada, e ele confere tudo de novo.
-            if (voiceSpeak) adiantarFala({ guildId, userId, text: processedResponse, transcript: options.voiceTranscript, sensitive: coreCtx.memoryScope === 'personal', requestedAt: options.voiceRequestedAt, fromVoice: true });
+            // (No turno falado a fala sai na hora, sem esperar texto nenhum: não há o que adiantar.)
+            if (voiceSpeak && !falada) adiantarFala({ guildId, userId, text: processedResponse, transcript: options.voiceTranscript, sensitive: coreCtx.memoryScope === 'personal', requestedAt: options.voiceRequestedAt, fromVoice: true });
             audCtl?.marcarInicio('entrega');
-            const sentMessage = await unifiedReply(processedResponse);
+            let sentMessage = null;
+            if (falada) {
+                const dita = await falada.responder(processedResponse);
+                sentMessage = dita.mensagem;
+                processedResponse = dita.registro; // o que ficou dito e escrito, sem as marcas: é isso que entra no histórico
+            } else sentMessage = await unifiedReply(processedResponse);
             audCtl?.marcarFim('entrega');
             // Turno privado: o texto foi por DM; o "Processando..." do canal vira uma frase fixa (nunca o texto da resposta).
-            if (audCtl?.nivel() === 'privado') {
+            if (!falada && audCtl?.nivel() === 'privado') {
                 try { await unifiedReplyBase(sentMessage ? AVISO_DM_PRIVADA : AVISO_DM_FALHOU); } catch (_) { /* só um aviso fixo */ }
             }
             const delivery = unifiedReply.lastDelivery || { ok: false, mode: 'failed', parts: 1, sentParts: 0, durationMs: 0 };
             // [TTS-HOOK] Fala da resposta SÓ depois da entrega confirmada no chat (rastreabilidade: o texto escrito, com a menção de quem
             // pediu, sempre existe). Sem await: a síntese roda em segundo plano e nunca atrasa nem derruba a resposta. Só item de voz.
-            if (voiceSpeak && delivery.ok && sentMessage) {
+            // No turno falado (`falada`) quem fala é a entrega acima: aqui ficam os turnos em que o texto vai ao chat.
+            if (voiceSpeak && !falada && delivery.ok && sentMessage) {
                 try {
                     // DECISÃO DO DONO (Braga, 25/11/2026: "Aceito nuvem"): a fala de um turno PRIVADO pode usar TTS em NUVEM, do mesmo jeito que o texto
                     // privado já vai a provedores de IA em nuvem; por isso `sensitive` segue como está (na voz o coreCtx é o do servidor,
@@ -4244,7 +4283,7 @@ async function addToQueue(prompt, interaction, type, options = {}) {
     if (!isProcessing) {
         runQueueSafely();
     } else {
-        if (type === 'mention' && !options.radioMode && !options.chatter) {
+        if (type === 'mention' && !options.radioMode && !options.chatter && !options.chamada) { // (na chamada ela responde falando: o aviso de fila só encheria o chat)
             const queuePosition = voicePriority ? processingQueue.indexOf(queueEntry) + 1 : processingQueue.length;
             try {
                 const queueMsg = await interaction.reply({

@@ -347,7 +347,7 @@ await test('o que ela diz que faz também depende das chaves: a parte desligada 
 await test('os marcos estão em ordem e o texto não tem travessão nem nome de ninguém', () => {
   const dias = Ficha.HISTORIA.map(([d]) => d);
   assert.deepEqual(dias, [...dias].sort());
-  for (const d of dias) assert.match(d, /^2026-\d\d-\d\d$/);
+  for (const d of dias) assert.match(d, /^20\d\d-\d\d-\d\d$/);
   assert.ok(!/\u2014|\d+\.\d+\.\d+\.\d+|@|https?:/.test(JSON.stringify([Ficha.CAPACIDADES, Ficha.AINDA_NAO, Ficha.HISTORIA, Ficha.COMPARACAO])));
   for (const [area, ...r] of Ficha.COMPARACAO) { assert.equal(r.length, 5, area); for (const n of r.slice(0, 4)) assert.ok(Number.isInteger(n) && n >= 0 && n <= 5, area); }
   assert.deepEqual(Ficha.comparacaoAgora({}), [...Ficha.COMPARACAO]);

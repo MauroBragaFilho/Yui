@@ -21,6 +21,9 @@ import { getTtsConfig } from './config.js';
 export const FIXED_PHRASES = Object.freeze({
   rest: 'O resto está no chat.',
   details: 'Mandei os detalhes no chat.',
+  // Quando o texto só vai DEPOIS da fala (e talvez por mensagem privada): a chamada em que ela não repete por escrito o que fala.
+  restEscrito: 'O resto eu te mando por escrito.',
+  detailsEscrito: 'Os detalhes eu te mando por escrito.',
   pass: 'Essa eu passo.',
 });
 
@@ -210,11 +213,13 @@ function closeSentence(s) {
  * @param {{ text: string, flags?: { hadCode?: boolean, hadList?: boolean, hadLink?: boolean } }} norm
  *        retorno de normalizeForSpeech (aceita também uma string simples)
  * @param {object} [cfg] getTtsConfig(): maxChars, maxSentences, maxSentenceChars
+ * @param {{ porEscrito?: boolean }} [o] porEscrito = o texto ainda vai ser mandado (e não "está no chat")
  * @returns {{ mode: 'full'|'truncated'|'pointer'|'none', sentences: string[] }}
  *          As frases fixas entram como ÚLTIMA frase.
  */
-export function prepareSpeech(norm, cfg) {
+export function prepareSpeech(norm, cfg, { porEscrito = false } = {}) {
   const lim = limits(cfg);
+  const details = porEscrito ? FIXED_PHRASES.detailsEscrito : FIXED_PHRASES.details;
   const text = typeof norm === 'string' ? norm : String(norm?.text ?? '');
   const flags = typeof norm === 'string' ? {} : norm?.flags || {};
   const hasText = /\p{L}/u.test(text);
@@ -225,7 +230,7 @@ export function prepareSpeech(norm, cfg) {
     const intro = first && first.length >= MIN_INTRO && !first.endsWith(':')
       ? closeSentence(cutLong(first, lim.maxSentenceChars)[0])
       : null;
-    return { mode: 'pointer', sentences: intro ? [intro, FIXED_PHRASES.details] : [FIXED_PHRASES.details] };
+    return { mode: 'pointer', sentences: intro ? [intro, details] : [details] };
   }
   if (!hasText) return { mode: 'none', sentences: [] };
 
@@ -257,6 +262,6 @@ export function prepareSpeech(norm, cfg) {
   const omittedSentences = all.length - chosen.length;
   const needNotice = omittedSentences >= 1 || omittedChars >= REST_NOTICE_CHARS;
   const spoken = [...chosen.slice(0, -1), closeSentence(chosen[chosen.length - 1])];
-  if (needNotice) spoken.push(FIXED_PHRASES.rest);
+  if (needNotice) spoken.push(porEscrito ? FIXED_PHRASES.restEscrito : FIXED_PHRASES.rest);
   return { mode: 'truncated', sentences: spoken };
 }

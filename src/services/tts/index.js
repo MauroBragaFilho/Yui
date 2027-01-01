@@ -696,7 +696,7 @@ const aosPoucosLigado = (env) => ['ativo', 'true'].includes(String(env?.YUI_VOZ_
  * Monta a execução de UMA resposta: sintetiza frase a frase (a ordem importa para o corte por
  * duração e para o provedor "sticky"), usa o cache nas frases fixas e mede os tempos.
  */
-function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, sensitive, audienciaOk = null }) {
+function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, sensitive, audienciaOk = null, aoTerminar = null, porEscrito = false }) {
   const { cfg, engine, cache, deps, log } = t;
   const sticky = {}; // o engine grava o provedor da 1ª síntese: a resposta inteira usa a mesma voz
   const tasks = [];
@@ -797,7 +797,7 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
     if (!fixed && index > 0 && st.spentMs + pcmDurationMs(pcm) > cfg.maxSeconds * 1000) {
       st.dead = true;
       st.cut = true;
-      pcm = await pcmFor(FIXED_PHRASES.rest, true, signal);
+      pcm = await pcmFor(porEscrito ? FIXED_PHRASES.restEscrito : FIXED_PHRASES.rest, true, signal);
       if (!pcm) {
         if (signal?.aborted) throw abortError();
         return null;
@@ -817,6 +817,7 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
     assumir(pedido) {
       requestedAt = pedido.requestedAt;
       audienciaOk = pedido.audienciaOk;
+      aoTerminar = pedido.aoTerminar;
       st.adiantadaMs = pedido.adiantadaMs;
     },
 
@@ -857,6 +858,8 @@ function createRun(t, { guildId, userId, sentences, mode, chars, requestedAt, se
             (st.aosPoucos ? ' aos_poucos=sim' : ''),
         );
       } catch { /* o log nunca derruba a fala */ }
+      // Quem pediu a fala decide o que fazer com o fim dela (escrever o que não deu para falar, sair da chamada). `cortou` = passou do tempo máximo.
+      try { aoTerminar?.({ reason: info.reason, sentencesPlayed: info.sentencesPlayed, sentencesTotal: info.sentencesTotal, cortou: st.cut }); } catch { /* idem */ }
     },
   };
 }
@@ -901,7 +904,7 @@ function julgarFala(t, r, guildId, userId) {
   }
   // (só código/lista/link: não sobra texto, mas a frase fixa "Mandei os detalhes no chat." é segura)
 
-  const speech = prepareSpeech(norm, cfg);
+  const speech = prepareSpeech(norm, cfg, { porEscrito: r.porEscrito === true });
   if (speech.mode === 'none' || speech.sentences.length === 0) return negar('nothing-to-say');
 
   const sentences = speech.sentences;
@@ -982,10 +985,11 @@ function speak(t, req) {
   const { sentences, chars } = fala;
   const requestedAt = Number(r.requestedAt);
   const audienciaOk = typeof r.audienciaOk === 'function' ? r.audienciaOk : null;
+  const aoTerminar = typeof r.aoTerminar === 'function' ? r.aoTerminar : null;
   const usar = adiantada !== null && serveAdiantada(adiantada, fala);
   if (adiantada && !usar) adiantada.controle.abort();
-  const run = usar ? adiantada.run : createRun(t, { guildId, userId, ...fala, requestedAt, audienciaOk });
-  if (usar) run.assumir({ requestedAt, audienciaOk, adiantadaMs: t.now() - adiantada.desde });
+  const run = usar ? adiantada.run : createRun(t, { guildId, userId, ...fala, requestedAt, audienciaOk, aoTerminar, porEscrito: r.porEscrito === true });
+  if (usar) run.assumir({ requestedAt, audienciaOk, aoTerminar, adiantadaMs: t.now() - adiantada.desde });
 
   const queued = t.manager.enqueue(guildId, {
     userId,
@@ -1017,7 +1021,9 @@ function speak(t, req) {
  * Fala a resposta da IA na call de voz. SÍNCRONA, nunca lança, dispara-e-esquece.
  *
  * @param {{ guildId: string, userId: string, text: string, sensitive: boolean, requestedAt: number,
- *           fromVoice: boolean, transcript: string, audienciaOk?: () => boolean }} req
+ *           fromVoice: boolean, transcript: string, audienciaOk?: () => boolean, aoTerminar?: (info: object) => void }} req
+ *   `aoTerminar` (opcional): chamada UMA vez quando a fala que entrou na fila acaba, por qualquer motivo, com { reason, sentencesPlayed, sentencesTotal, cortou };
+ *   fala recusada (ok=false) não a chama. `porEscrito` (opcional): o texto só será mandado depois, então o aviso do que sobrou não diz "está no chat".
  *   `audienciaOk` (opcional, SÍNCRONA, só no turno de voz privado): consultada antes de CADA frase; só `true` deixa falar.
  *   `fromVoice` só pode ser true quando o pedido nasceu na call (o voiceHandler marca);
  *   `sensitive` precisa ser exatamente `false` (conteúdo pessoal nunca é falado numa call pública);

@@ -348,7 +348,7 @@ export function criarControleAudiencia({
     const estado = {
         nivelCerebro: null, invalidada: false, motivo: null,
         avisoEnviado: false, entregando: false, finalizado: false, dmFalhou: false, dmAvisou: false,
-        ferramentaAutorizada: false, mudouAvisado: false,
+        ferramentaAutorizada: false, mudouAvisado: false, foiPrivado: false,
         opcoes: null, timer: null,
     };
     const seguro = (fn) => { try { return fn(); } catch { return undefined; } };
@@ -396,6 +396,8 @@ export function criarControleAudiencia({
         get dmFalhou() { return estado.dmFalhou; },
         get ferramentaAutorizada() { return estado.ferramentaAutorizada; },
         nivel,
+        /** O turno foi privado em algum momento. Diferente de `nivel()`, não muda quando alguém entra na call depois: o que foi dito a sós continua sendo particular. */
+        get foiPrivado() { return estado.foiPrivado; },
 
         /** Liga as options do item da fila (o prazo marca `options.avisoEnviado`, como o contrato pede). */
         ligarOpcoes(opcoes) { estado.opcoes = opcoes; },
@@ -408,6 +410,7 @@ export function criarControleAudiencia({
             if (n === NIVEL.PRIVADO && inicial.nivel !== NIVEL.PRIVADO) invalidar('inconsistente'); // o cérebro diz privado e o bot não
             if (a.invalidada === true) invalidar(typeof a.motivo === 'string' && a.motivo ? a.motivo : 'audiencia_mudou');
             estado.nivelCerebro = n;
+            if (n === NIVEL.PRIVADO) estado.foiPrivado = true;
             return nivel();
         },
 
@@ -471,31 +474,35 @@ export function criarControleAudiencia({
         },
 
         /**
-         * Envolve o unifiedReply do llmHandler: no turno privado QUALQUER texto, embed ou arquivo vai por DM e o canal de texto só
-         * recebe frases fixas (pelo `base`, chamado pelo próprio llmHandler). Turno invalidado ou vencido: nada sai.
+         * Portão de CADA envio (e de cada fala que não passou por antesDeEntregar). Turno vencido ou invalidado: nada sai. No privado reconta a call AGORA:
+         * um download ou uma imagem leva tempo e alguém pode ter entrado (ou o dono saído) nesse intervalo. Mudou = nada sai e fica só a frase fixa (uma vez).
          */
-        envolverReply(base) {
+        async portaoDoEnvio(avisar) {
+            if (estado.avisoEnviado || estado.invalidada) return false;
+            if (nivel() !== NIVEL.PRIVADO) return true;
+            reavaliar();
+            if (!estado.invalidada) return true;
+            if (!estado.mudouAvisado) {
+                estado.mudouAvisado = true;
+                try { await avisar(FRASE_MUDOU_CALL); } catch { /* a frase fixa nunca derruba a fila */ }
+            }
+            return false;
+        },
+
+        /**
+         * Envolve o unifiedReply do llmHandler: no turno privado QUALQUER texto, embed ou arquivo vai por DM e o canal de texto só
+         * recebe frases fixas (pelo `base`, chamado pelo próprio llmHandler, ou por `avisar`: o turno falado as diz em voz alta). Turno invalidado ou vencido: nada sai.
+         */
+        envolverReply(base, { avisar = base } = {}) {
             let ultimo = null; // última entrega por DM
             let viaDM = false;
             const reply = async (content, ...resto) => {
-                if (estado.avisoEnviado || estado.invalidada) {
+                if (!await controle.portaoDoEnvio(avisar)) {
                     ultimo = { ok: false, mode: 'discarded', parts: 1, sentParts: 0, durationMs: 0 };
                     viaDM = true;
                     return null;
                 }
                 if (nivel() === NIVEL.PRIVADO) {
-                    // Reconta a call AGORA antes de cada envio por DM: um download ou uma imagem leva tempo e alguém pode ter entrado (ou o dono
-                    // saído) nesse intervalo. Mudou = nada sai e fica só a frase fixa do canal (uma vez).
-                    reavaliar();
-                    if (estado.invalidada) {
-                        ultimo = { ok: false, mode: 'discarded', parts: 1, sentParts: 0, durationMs: 0 };
-                        viaDM = true;
-                        if (!estado.mudouAvisado) {
-                            estado.mudouAvisado = true;
-                            try { await base(FRASE_MUDOU_CALL); } catch { /* a frase fixa nunca derruba a fila */ }
-                        }
-                        return null;
-                    }
                     const inicio = Number(relogio());
                     const [files, components, embeds] = resto;
                     const msg = await controle.enviarPrivado({ content, files, components, embeds });
