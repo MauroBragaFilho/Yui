@@ -9,7 +9,7 @@ import { contextFromWire, gateAction } from './metodos.js';
 import { ligacoesDoAssunto } from './dmAssuntoLigacoes.js';
 import { criarFonteDaRotina, rotinaLigada } from './rotina.js';
 import { dadosParaRotina } from '../integrations/google/index.js';
-import { guardaDaSemana } from '../integrations/google/semanaSozinha.js';
+import { guardaDaProposta } from '../core/avisos/propostaAberta.js';
 import { getReminderStore } from '../reminders/assistant.js';
 import { fusoDoDono } from '../core/fuso.js';
 
@@ -33,6 +33,6 @@ export function ligacoesDaSugestao({ ownerId, env = process.env, ai = defaultAi,
     registrarNoHistorico: ligacoesDoAssunto({ ownerId, env, ai, agora }).registrarNoHistorico,
     // A rotina (YUI_ROTINA, padrão desligada = null): a agenda e os lembretes só são lidos com a chave ligada.
     rotina: rotinaLigada(env) ? criarFonteDaRotina({ env, lerAgenda: (p) => dadosParaRotina({ env, ...p }), lerAvisados: () => getReminderStore().avisadosHaPouco(), fuso: () => fusoDoDono(env) }) : null,
-    outraPergunta: () => Boolean(guardaDaSemana()?.aberta() || guardaDaSemana()?.falouHaPouco?.()), // a proposta da semana ou uma notícia ainda espera resposta
+    outraPergunta: () => Boolean(guardaDaProposta()?.aberta() || guardaDaProposta()?.falouHaPouco?.()), // uma proposta dela ou uma notícia ainda espera resposta
   };
 }

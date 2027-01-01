@@ -18,6 +18,7 @@ import { DIAS_RE } from './periodoSemDia.js';
 import { ehCondicao, ehParaOutraPessoa, lerOutrasPalavras, quemLembraEOutro, semJeitoDeFalar } from './outrasPalavras.js';
 import { lerAssunto, lerQuando } from './respostaCurta.js';
 import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, instanteNoFuso, diasNoMes } from '../core/fuso.js';
+import { avisosComAcaoLigados, ehAvisoDeLembrete, ehAvisoPessoal, guardaDaProposta } from '../core/avisos/propostaAberta.js';
 
 const MAX_HEAD = 400;
 
@@ -987,6 +988,8 @@ export function scopedReminderStore(store, userId, ownerView, authorName = '') {
     remove: (id) => (mine(store.get(id)) ? store.remove(id) : false),
     removeAll: () => { let n = 0; for (const r of store.list().filter(mine)) if (store.remove(r.id)) n++; store.esquecerAvisados?.(mine); return n; },
     avisado: (id) => { const r = store.avisado?.(id) ?? null; return mine(r) ? r : null; },
+    /** Algum outro lembrete de quem pergunta avisou depois de `desde` (ms)? O que ele responder agora pode ser sobre esse. */
+    outroAvisou: (id, desde) => [...store.list(), ...(store.avisadosHaPouco?.() ?? [])].some((r) => (r.userId ?? null) === uid && r.id !== Number(id) && Date.parse(r.lastFiredAt) > desde),
     reschedule: (id, at, opcoes) => (mine(store.get(id) ?? store.avisado?.(id)) ? store.reschedule(id, at, opcoes) : null),
     findByText: (term) => store.findByText(term).filter(mine),
     // só o dono: decidir o que fazer com um aviso de entrega incerta (reenviar ou descartar)
@@ -1044,6 +1047,18 @@ export async function routeReminders(pedido = {}, deps = {}) {
   const owner = isOwner ?? (await import('../core/permissions.js')).isOwnerId;
   const ownerView = Boolean(owner(String(userId)));
   if (!ownerView && String(env?.YUI_REMINDERS_ALL_USERS ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
+  // Um /yui dele na DM pode perguntar outra coisa ("qual deles? responda o número"): a proposta que ela mandou sozinha cai, como numa mensagem comum, e o "2" é da pergunta nova.
+  if (ownerView && privado === true && conversa !== true && !guildId && canal !== 'api' && avisosComAcaoLigados(env) && ehAvisoPessoal(guardaDaProposta()?.aberta()?.id)) guardaDaProposta().fechar();
+  // O aviso com ação (YUI_DM_ASSUNTO_AGIR): a resposta ao "você já adiou este lembrete várias vezes". Só na conversa comum da DM do dono, antes da correção e da agenda.
+  if (ownerView && privado === true && conversa === true && avisosComAcaoLigados(env) && ehAvisoDeLembrete(guardaDaProposta()?.aberta()?.id)) {
+    const { responderLembreteAdiado } = await import('./lembreteAdiado.js');
+    const r = responderLembreteAdiado({ texto: String(text ?? ''), store: scopedReminderStore(store || defaultStore(), userId, ownerView), agora: new Date(now).getTime() });
+    if (r) {
+      for (const m of [ultimosLembretes, correcoesPendentes, escolhasPendentes, diasPendentes]) m.delete(String(userId)); // "não, às 20h" agora é sobre este lembrete, não sobre o último criado
+      if (r.mexeu) { try { aoMudar?.(); } catch { /* a próxima passada confere de qualquer jeito */ } }
+      return { handled: true, text: r.texto, researched: true };
+    }
+  }
   // Correção do último lembrete (nos 10 min seguintes): "não é para ser amanhã", "muda para as 19h": altera o MESMO lembrete, não cria outro.
   const conv = conversaDoPedido({ guildId, channelId });
   const corrigido = tratarCorrecao({ text, userId: String(userId), store: store || defaultStore(), now, ownerView, conv });

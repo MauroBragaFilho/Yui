@@ -17,6 +17,9 @@
 // ORGANIZAR A SEMANA (YUI_GOOGLE_SEMANA=ativo): "organiza minha semana" lê a agenda e as tarefas abertas, propõe um horário para cada (semana.js, puro) e só
 // marca depois do "sim" (todos ou "só 1 e 3"). Só na conversa particular.
 //
+// O AVISO COM AÇÃO (YUI_DM_ASSUNTO_AGIR=ativo): dois compromissos que se cruzam (choque.js, puro) ou uma tarefa que vence hoje. Aqui se monta a proposta que o assunto na DM manda e se
+// entende a resposta, que pode vir horas depois: lê tudo de novo e só faz o que continua igual.
+//
 // Com a chave off: `routeEscritaGoogle` devolve { handled: false } sem olhar o texto (o comportamento de hoje fica igual).
 // Escrita ativa mas sem o escopo (ou o Google desligado): um pedido de AGENDA segue para os lembretes da Yui como hoje, com a `nota` de que a agenda do
 // Google ainda não está liberada; um pedido de TAREFA responde que é preciso reconectar a conta pelo painel.
@@ -26,7 +29,8 @@ import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
 import { lerPedidoDeTarefa, tirarSobrasDoTitulo } from './pedidoDeTarefa.js';
 import { RE_UM, lerCor, lerPedidoDeCor, tirarCorDaCriacao, nomeDaCor, corPeloId, LISTA_DE_CORES } from './cor.js';
 import { escritaLigada, alterarLigado, semanaLigada, semanaSozinhaLigada, googleLigado, fusoDoGoogle } from './config.js';
-import { ABERTURA, COMO_PARAR, aberturaParaTras, COMO_PARAR_PARA_TRAS, MUDOU, NADA_MAIS, FALA_DA_PROPOSTA, FALA_PARA_TRAS, ehParaTras, posso, respostaVaga, assinatura, assinaturaDaTarefa, perguntaDaSemana, guardaDaSemana } from './semanaSozinha.js';
+import { ABERTURA, COMO_PARAR, aberturaParaTras, COMO_PARAR_PARA_TRAS, MUDOU, NADA_MAIS, FALA_DA_PROPOSTA, FALA_PARA_TRAS, ehParaTras, posso, respostaVaga, assinatura, assinaturaDaTarefa, perguntaDaSemana, horaDasTarefasDeHoje, PEDIDO_DE_HOJE, aberturaDeHoje, NO_HISTORICO_DE_HOJE, FALA_DE_HOJE } from './semanaSozinha.js';
+import { avisosComAcaoLigados, guardaDaProposta, ehAvisoPessoal, ehAvisoDeChoque, ehAvisoDeLembrete, ehAvisoDeTarefas } from '../../core/avisos/propostaAberta.js';
 import { listarEventos } from './agenda.js';
 import { listarTarefas } from './tarefas.js';
 import { formatarDia, formatarHora } from './fuso.js';
@@ -1076,7 +1080,7 @@ export function criarAssistenteDeEscrita(deps) {
     let recusou = vivo && NAO_RE.test(norm);
     if (vivo && p.escolher) {
       const S = await import('./semana.js');
-      const f = privado !== null && semanaSozinhaLigada(env) ? S.feitasDaLista(norm, p.itens.length, { perguntou: p.perguntouQual }) : null;
+      const f = privado !== null && (semanaSozinhaLigada(env) || avisosComAcaoLigados(env)) ? S.feitasDaLista(norm, p.itens.length, { perguntou: p.perguntouQual }) : null;
       const dito = f && quaisFeitas(S, f, p.itens.map((x) => x.params.titulo));
       if (dito?.aviso) { p.perguntouQual = true; return { handled: true, text: dito.aviso }; }
       if (dito) {
@@ -1102,12 +1106,12 @@ export function criarAssistenteDeEscrita(deps) {
     return recusou ? { handled: true, text: 'Tudo bem, não mexi no Google.' } : null;
   }
 
-  /** Lê a agenda e as tarefas abertas e planeja a janela. { plano, motivo (o porquê de não haver proposta), calcular (o plano em outro instante, com a mesma leitura) } ou { falha } (o que dizer ao dono). `desde` (ms): só o que tinha horário a partir dali e ficou para trás. Nada é escrito aqui. */
-  async function planejar(S, pedido, janela, fuso, quando, desde = null) {
+  /** Lê a agenda e as tarefas abertas e planeja a janela. { plano, motivo (o porquê de não haver proposta), calcular (o plano em outro instante, com a mesma leitura) } ou { falha } (o que dizer ao dono). `quais`: { desde } (ms) só o que tinha horário a partir dali e ficou para trás; { dia } só o que vence nesse dia. Nada é escrito aqui. */
+  async function planejar(S, pedido, janela, fuso, quando, quais = null) {
     // lê de hoje até pelo menos 14 dias: o que já está marcado fora da janela também não se repete
     const hoje = partesNoFuso(quando, fuso);
     const longe = somarDias(hoje, 14);
-    const de = new Date(Math.min(janela.de.getTime(), inicioDoDia(hoje.ano, hoje.mes, hoje.dia, fuso).getTime(), desde ?? Infinity));
+    const de = new Date(Math.min(janela.de.getTime(), inicioDoDia(hoje.ano, hoje.mes, hoje.dia, fuso).getTime(), quais?.desde ?? Infinity));
     const ate = new Date(Math.max(janela.ate.getTime(), inicioDoDia(longe.ano, longe.mes, longe.dia, fuso).getTime()));
     const leitura = { autenticador: deps.autenticador, env, fetchImpl: deps.fetchImpl, hosts: deps.hosts, estadoDaRota: deps.estadoDaRota };
     const [agenda, tarefas] = await Promise.all([
@@ -1120,7 +1124,8 @@ export function criarAssistenteDeEscrita(deps) {
     }
     const ultimo = agenda.eventos.at(-1);
     if (agenda.truncado && (!ultimo || (ultimo.diaInteiro ? ultimo.inicio < chaveDoDia(janela.ate, fuso) : Date.parse(ultimo.inicio) < janela.ate.getTime()))) return { falha: TEXTO_SEMANA_CHEIA };
-    const calcular = (t) => S.planejarSemana({ eventos: agenda.eventos, tarefas: desde === null ? tarefas.tarefas : S.ficaramParaTras({ eventos: agenda.eventos, tarefas: tarefas.tarefas, desde, agora: t }), janela, agora: t, fuso, pedido });
+    const doPlano = (t) => (!quais ? tarefas.tarefas : quais.dia ? tarefas.tarefas.filter((x) => x.vence === quais.dia) : S.ficaramParaTras({ eventos: agenda.eventos, tarefas: tarefas.tarefas, desde: quais.desde, agora: t }));
+    const calcular = (t) => S.planejarSemana({ eventos: agenda.eventos, tarefas: doPlano(t), janela, agora: t, fuso, pedido });
     const plano = calcular(quando);
     return { plano, calcular, motivo: !tarefas.tarefas.length ? 'sem-tarefas' : plano.semVaga.length ? 'sem-vaga' : plano.paraDepois ? 'prazo-longe' : plano.jaMarcadas.length ? 'ja-na-agenda' : 'sem-tarefas' };
   }
@@ -1135,10 +1140,16 @@ export function criarAssistenteDeEscrita(deps) {
     };
   });
 
+  /** O jeito de cada proposta que ela manda sem ele pedir: quais tarefas entram, em que horas e com que palavras. `solta`: a lista vai sem o título com os dias. */
+  const jeitoDa = (id, desde = null) => (ehParaTras(id) ? { solta: true, quais: { desde }, dias: 7, pedido: null, abertura: aberturaParaTras, posso: (n) => posso(n), comoParar: COMO_PARAR_PARA_TRAS, feitas: true, fala: FALA_PARA_TRAS }
+    : ehAvisoDeTarefas(id) ? { solta: true, soSobras: true, quais: { dia: id.split(':')[2] }, dias: 2, pedido: PEDIDO_DE_HOJE, abertura: aberturaDeHoje, posso: (n) => posso(n, { novo: false }), feitas: true, fala: FALA_DE_HOJE }
+      : { solta: false, quais: null, dias: 7, pedido: null, comoParar: COMO_PARAR, feitas: false, fala: FALA_DA_PROPOSTA });
+  const jeitoDaAberta = (aberta) => jeitoDa(aberta.id, aberta.desde ? Date.parse(aberta.desde) : null);
+
   /** O plano vira a proposta com o "sim" (ou a explicação de não haver nada a marcar). */
-  const proporSemana = (S, uid, { plano, motivo }, canal, { janela, fuso, quando, antes = '', semNada = antes, paraTras = false }) => (plano.propostas.length
-    ? propor(uid, itensDaSemana(S, plano.propostas, fuso, quando, paraTras), `${antes}${paraTras ? posso(plano.propostas.length) : S.cabecalhoDaSemana(plano, { janela, fuso, agora: quando })}`, canal, { rodape: S.rodapeDaSemana(plano, { fuso }), escolher: true, resumido: true })
-    : { handled: true, text: paraTras ? semNada.trim() : `${semNada}${S.semTarefas(plano, { janela, fuso, agora: quando, motivo })}` });
+  const proporSemana = (S, uid, { plano, motivo }, canal, { janela, fuso, quando, antes = '', semNada = antes, jeito = jeitoDa('semana') }) => (plano.propostas.length
+    ? propor(uid, itensDaSemana(S, plano.propostas, fuso, quando, jeito.solta), `${antes}${jeito.solta ? jeito.posso(plano.propostas.length) : S.cabecalhoDaSemana(plano, { janela, fuso, agora: quando })}`, canal, { rodape: S.rodapeDaSemana(plano, { fuso, soSobras: jeito.soSobras }), escolher: true, resumido: true })
+    : { handled: true, text: jeito.solta ? semNada.trim() : `${semNada}${S.semTarefas(plano, { janela, fuso, agora: quando, motivo })}` });
 
   /** "Organiza minha semana": lê a agenda e as tarefas abertas e propõe um horário para cada. Nada é escrito aqui. */
   async function tratarSemana(uid, pedido, canal, fuso, now, privado) {
@@ -1155,45 +1166,147 @@ export function criarAssistenteDeEscrita(deps) {
 
   /** A semana que ela monta sem o dono pedir, ou o que ficou para trás hoje (YUI_GOOGLE_SEMANA_SOZINHA): só o texto e a assinatura de cada horário; null = nada a propor. Quem manda é o assunto na DM. */
   async function montarSemanaSozinha({ hora, agora: quando, primeira = false }) {
-    if (!semanaSozinhaLigada(env) || !temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return null;
+    return semanaSozinhaLigada(env) && temEscopoDeEscrita(escoposDeEscrita(), 'agenda') ? montarProposta({ hora, quando, primeira }) : null;
+  }
+
+  async function montarProposta({ hora, quando, primeira = false }) {
     const S = await import('./semana.js');
     const fuso = fusoDoGoogle(env);
-    const janela = { de: hora.de, ate: hora.ate, dias: 7 };
-    const paraTras = ehParaTras(hora.id);
-    const { plano } = await planejar(S, null, janela, fuso, quando, paraTras ? hora.desde.getTime() : null);
+    const jeito = jeitoDa(hora.id, hora.desde?.getTime());
+    const janela = { de: hora.de, ate: hora.ate, dias: jeito.dias };
+    const { plano } = await planejar(S, jeito.pedido, janela, fuso, quando, jeito.quais);
     if (!plano?.propostas.length) return null;
-    const lista = plano.propostas.map((x, i, todas) => `${todas.length > 1 ? `${i + 1}. ` : ''}${S.linhaDaProposta(x, { fuso, agora: quando, solta: paraTras })}`);
-    const comeco = paraTras ? [aberturaParaTras(lista.length), '', posso(lista.length)] : [ABERTURA, '', S.cabecalhoDaSemana(plano, { janela, fuso, sozinha: true })];
-    const texto = [...comeco, ...lista, '', S.rodapeDaSemana(plano, { fuso, sozinha: true }), perguntaDaSemana(lista.length, { feitas: paraTras && temEscopoDeEscrita(escoposDeEscrita(), 'tarefas') }), ...(primeira ? [paraTras ? COMO_PARAR_PARA_TRAS : COMO_PARAR] : [])].join('\n');
+    const lista = plano.propostas.map((x, i, todas) => `${todas.length > 1 ? `${i + 1}. ` : ''}${S.linhaDaProposta(x, { fuso, agora: quando, solta: jeito.solta })}`);
+    const comeco = jeito.solta ? [jeito.abertura(lista.length), '', jeito.posso(lista.length)] : [ABERTURA, '', S.cabecalhoDaSemana(plano, { janela, fuso, sozinha: true })];
+    const rodape = S.rodapeDaSemana(plano, { fuso, sozinha: true, soSobras: jeito.soSobras });
+    const texto = [...comeco, ...lista, '', ...(rodape ? [rodape] : []), perguntaDaSemana(lista.length, { feitas: jeito.feitas && temEscopoDeEscrita(escoposDeEscrita(), 'tarefas'), convite: !jeito.soSobras }), ...(primeira ? [jeito.comoParar] : [])].join('\n');
     return { texto, itens: plano.propostas.map(assinatura), tarefas: plano.propostas.map((x) => assinaturaDaTarefa(S.chaveDoTitulo(x.titulo))) };
   }
 
-  /** A resposta à semana que ela mandou sozinha, que pode vir horas depois: lê tudo de novo e só marca o que continua igual. null = era outro assunto. */
+  // ── o aviso com ação (YUI_DM_ASSUNTO_AGIR) ──
+  /** A agenda do dia de `quando` até o último dia em que ela procura vaga. { eventos, de, ate } ou { falha } (o que dizer ao dono). */
+  async function lerParaChoque(C, fuso, quando) {
+    const hoje = partesNoFuso(quando, fuso);
+    const fim = somarDias(hoje, 2 + C.DIAS_ADIANTE);
+    const de = inicioDoDia(hoje.ano, hoje.mes, hoje.dia, fuso); const ate = inicioDoDia(fim.ano, fim.mes, fim.dia, fuso);
+    const r = await listarEventos({ autenticador: deps.autenticador, env, fetchImpl: deps.fetchImpl, hosts: deps.hosts, estadoDaRota: deps.estadoDaRota, fuso, comDisponibilidade: true, paraPlanejar: true, comId: true, maxEventos: 250, janela: { de, ate, dias: 2 + C.DIAS_ADIANTE, rotulo: 'os próximos dias' } });
+    if (!r.ok) { const { fraseDaFalha } = await import('./google.js'); return { falha: fraseDaFalha(r.motivo, 'agenda') }; }
+    return r.truncado ? { falha: 'Sua agenda tem compromissos demais nesses dias para eu achar um horário livre com segurança.' } : { eventos: r.eventos, de, ate };
+  }
+
+  /** O choque com este id e o que dá para propor, na agenda já lida, no instante `quando`; null = os dois já não se cruzam. */
+  function verChoque(C, { id, eventos, quando, fuso }) {
+    const choque = C.conflitosDaAgenda({ eventos, agora: quando, fuso }).find((x) => x.id === id);
+    return choque ? { choque, opcoes: C.opcoesDoChoque({ par: choque.par, eventos, agora: quando, fuso }) } : null;
+  }
+  const propostaDoChoque = (C, { id, lido, visto, quando, fuso }) => ({
+    texto: C.textoDoChoque({ abertura: visto.choque.abertura, opcoes: visto.opcoes, fuso }),
+    guardar: { id, em: quando, de: lido.de.toISOString(), ate: lido.ate.toISOString(), valeAte: visto.choque.em, itens: visto.opcoes.map(C.assinaturaDaOpcao) },
+  });
+
+  /** O aviso pessoal (avisosPessoais.js) com o que ela pode fazer: { texto, historico, guardar }; null = nada a propor, e o aviso sai como sempre. Nada é escrito aqui. */
+  async function montarAviso(aviso, { agora: quando }) {
+    if (!avisosComAcaoLigados(env) || !escritaLigada(env) || !temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return null;
+    const fuso = fusoDoGoogle(env);
+    if (ehAvisoDeTarefas(aviso.id)) {
+      const hora = horaDasTarefasDeHoje({ id: aviso.id, agora: quando, fuso });
+      const r = await montarProposta({ hora, quando });
+      return r && { texto: r.texto, historico: NO_HISTORICO_DE_HOJE, guardar: { id: hora.id, em: quando, de: hora.de.toISOString(), ate: hora.ate.toISOString(), valeAte: hora.valeAte, itens: r.itens, tarefas: r.tarefas } };
+    }
+    if (!ehAvisoDeChoque(aviso.id) || !alterarLigado(env)) return null;
+    const C = await import('./choque.js');
+    const lido = await lerParaChoque(C, fuso, quando);
+    const visto = lido.falha ? null : verChoque(C, { id: aviso.id, eventos: lido.eventos, quando, fuso });
+    return visto?.opcoes.length ? { ...propostaDoChoque(C, { id: aviso.id, lido, visto, quando, fuso }), historico: C.CHOQUE_NO_HISTORICO } : null;
+  }
+
+  /** A resposta ao choque de horários: lê a agenda de novo e só muda o compromisso se o horário proposto continua livre. null = era outro assunto. */
+  async function responderChoque(uid, aberta, norm, canal, fuso, now) {
+    const [C, R] = await Promise.all([import('./choque.js'), import('../../core/avisos/resposta.js')]);
+    if (guardaDaProposta()?.aberta()?.id !== aberta.id) return null; // outra mensagem respondeu enquanto isto carregava. Daqui até fechar() nada espera
+    const n = aberta.itens.length;
+    const fala = R.limparFala(norm);
+    const r = R.lerResposta(fala, { n, verbo: C.VERBO_DO_CHOQUE });
+    const pergunta = C.perguntaDoChoque(n);
+    const deNovo = (comeco) => ({ handled: true, text: `${comeco} ${pergunta}` }); // a proposta continua aberta
+    if (r?.invalido !== undefined) return deNovo(`Não tem o número ${r.invalido}.`);
+    if (r?.dois && n > 1) return deNovo('Mudar um só já resolve.');
+    const indice = r?.numero ? r.numero - 1 : n === 1 && (r?.sim || r?.verbo) ? 0 : r ? -1 : C.opcaoPeloNome(fala, aberta.texto);
+    if (indice !== null && indice < 0 && !r?.nao) return deNovo(n > 1 ? 'Ainda não mexi em nada: qual dos dois eu mudo?' : 'Ainda não mexi em nada.');
+    guardaDaProposta()?.fechar(); // vale uma vez só
+    if (r?.nao) return { handled: true, text: 'Tudo bem, deixei a agenda como está.' };
+    if (indice === null) { if (aberta.texto) anotarTroca(uid, canal, C.FALA_DO_CHOQUE, { handled: true, text: C.propostaParaConversa(aberta.texto) }); return null; }
+    if (!alterarLigado(env) || !temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEM_ESCOPO };
+    const lido = await lerParaChoque(C, fuso, aberta.em);
+    if (lido.falha) { guardaDaProposta()?.reabrir(aberta); return { handled: true, text: `${lido.falha}\nNão mexi em nada, e a proposta continua valendo: responda de novo daqui a pouco.` }; }
+    const quando = now.getTime();
+    const esperarDeNovo = (id, em, visto, comeco) => { // volta a esperar a resposta, com a proposta de agora
+      const nova = propostaDoChoque(C, { id, lido, visto, quando: em, fuso });
+      guardaDaProposta()?.reabrir({ ...nova.guardar, texto: nova.texto });
+      return { handled: true, text: `${comeco}\n\n${nova.texto}` };
+    };
+    const choque = C.conflitosDaAgenda({ eventos: lido.eventos, agora: Math.min(aberta.em, quando), fuso, antecedencia: 0, dito: quando }).find((x) => x.id === aberta.id);
+    if (!choque) {
+      // um dos dois mudou de hora ou de nome: se ainda há um choque na agenda, mostra como ficou
+      const agoraE = C.conflitosDaAgenda({ eventos: lido.eventos, agora: quando, fuso, antecedencia: 0 });
+      const visto = agoraE.map((x) => ({ choque: x, opcoes: C.opcoesDoChoque({ par: x.par, eventos: lido.eventos, agora: quando, fuso }) })).find((x) => x.opcoes.length);
+      return visto ? esperarDeNovo(visto.choque.id, quando, visto, C.CHOQUE_OUTRO) : { handled: true, text: agoraE.length ? C.CHOQUE_SEM_VAGA : C.CHOQUE_SUMIU };
+    }
+    const aindaVale = (assinatura) => C.opcaoAssinada({ par: choque.par, eventos: lido.eventos, agora: quando, fuso, assinatura });
+    const o = aindaVale(aberta.itens[indice]);
+    if (!o) {
+      const opcoes = C.opcoesDoChoque({ par: choque.par, eventos: lido.eventos, agora: quando, fuso });
+      if (opcoes.length) return esperarDeNovo(aberta.id, aberta.em, { choque, opcoes }, C.CHOQUE_MUDOU);
+      const outra = aberta.itens.findIndex((a, i) => i !== indice && aindaVale(a)); // o primeiro já começou, mas dá para mudar o outro
+      if (outra < 0) return { handled: true, text: C.CHOQUE_SEM_VAGA };
+      guardaDaProposta()?.reabrir(aberta);
+      return { handled: true, text: C.choqueSoAOutra(outra + 1) };
+    }
+    const p = partesNoFuso(o.novo, fuso);
+    const m = itemDaMudanca({ tipo: 'remarcar', destino: { dia: chaveDoDia(o.novo, fuso), hora: { h: p.hora, m: p.minuto } } }, { id: o.id, titulo: o.titulo, inicio: new Date(o.inicio).toISOString(), fim: new Date(o.fim).toISOString(), recorrente: false }, fuso, now);
+    return m.erro ? { handled: true, text: m.erro } : fazerAgora(uid, [m.item], canal);
+  }
+
+  /** O jeito mais solto de responder ao aviso com ação ("não, obrigado", "marca aí", "1 pfv"), no formato de `escolhaDaLista`. */
+  async function escolhaDoAviso(norm, n) {
+    const R = await import('../../core/avisos/resposta.js');
+    const r = R.lerResposta(R.limparFala(norm), { n, verbo: 'marca|marque|marcar|agenda|agende|agendar|coloca|coloque|colocar|bota|botar|joga' });
+    if (R.semEnfeites(R.limparFala(norm)) === 'agenda') return { duvida: 'qual' }; // "agenda": marca ou mostra a agenda?
+    if (!r) return null;
+    if (r.invalido !== undefined) return { invalido: r.invalido };
+    return r.nao ? { indices: [] } : r.numero ? { indices: [r.numero - 1] } : r.sim || r.verbo || r.dois ? { indices: Array.from({ length: n }, (_, i) => i) } : { duvida: 'qual' };
+  }
+
+  /** A resposta à proposta de horários que ela mandou sozinha (a semana, o que ficou para trás ou o que vence hoje), que pode vir horas depois: lê tudo de novo e só marca o que continua igual. null = era outro assunto. */
   async function responderSemanaSozinha(uid, aberta, norm, canal, fuso, now, privado) {
     const S = await import('./semana.js');
-    if (guardaDaSemana()?.aberta()?.id !== aberta.id) return null; // outra mensagem respondeu enquanto isto carregava. Daqui até fechar() nada espera: dois "sim" juntos não marcam duas vezes
+    if (guardaDaProposta()?.aberta()?.id !== aberta.id) return null; // outra mensagem respondeu enquanto isto carregava. Daqui até fechar() nada espera: dois "sim" juntos não marcam duas vezes
     const n = aberta.itens.length;
     const f = aberta.tarefas ? S.feitasDaLista(norm, n, { perguntou: perguntouQual === aberta.id }) : null;
     if (f) {
       const r = await responderFeitas(S, uid, aberta, f, canal, fuso, now, privado);
-      if (r || !f.talvez || guardaDaSemana()?.aberta()?.id !== aberta.id) return r;
+      if (r || !f.talvez || guardaDaProposta()?.aberta()?.id !== aberta.id) return r;
     }
-    const e = respostaVaga(norm) ? { duvida: 'qual' } : SIM_RE.test(norm) ? { indices: aberta.itens.map((_, i) => i) } : NAO_RE.test(norm) ? { indices: [] } : S.escolhaDaLista(norm, n);
+    const e = (respostaVaga(norm) ? { duvida: 'qual' } : SIM_RE.test(norm) ? { indices: aberta.itens.map((_, i) => i) } : NAO_RE.test(norm) ? { indices: [] } : S.escolhaDaLista(norm, n))
+      ?? (ehAvisoPessoal(aberta.id) ? await escolhaDoAviso(norm, n) : null);
+    if (guardaDaProposta()?.aberta()?.id !== aberta.id) return null;
     const aviso = avisoDaEscolha(e, n) ?? jaDitas(ditasDaProposta?.id === aberta.id ? ditasDaProposta.indices : null, e, n);
     if (aviso) return { handled: true, text: aviso };
-    guardaDaSemana()?.fechar(); // vale uma vez só
-    if (!e) { if (aberta.texto) anotarTroca(uid, canal, ehParaTras(aberta.id) ? FALA_PARA_TRAS : FALA_DA_PROPOSTA, { handled: true, text: aberta.texto }); return null; }
+    guardaDaProposta()?.fechar(); // vale uma vez só
+    const jeito = jeitoDaAberta(aberta);
+    if (!e) { if (aberta.texto) anotarTroca(uid, canal, jeito.fala, { handled: true, text: aberta.texto }); return null; }
     if (!e.indices.length) return { handled: true, text: 'Tudo bem, não mexi no Google.' };
     if (!temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEMANA_SEM_ESCOPO };
     const comeco = agora();
     const quando = now.getTime();
-    const janela = { de: new Date(aberta.de), ate: new Date(aberta.ate), dias: 7 };
-    const lido = await planejar(S, null, janela, fuso, quando, aberta.desde ? Date.parse(aberta.desde) : null);
+    const janela = { de: new Date(aberta.de), ate: new Date(aberta.ate), dias: jeito.dias };
+    const lido = await planejar(S, jeito.pedido, janela, fuso, quando, jeito.quais);
+    if (lido.falha && ehAvisoPessoal(aberta.id)) { guardaDaProposta()?.reabrir(aberta); return { handled: true, text: `${lido.falha}\nNão marquei nada, e a proposta continua valendo: responda de novo daqui a pouco.` }; }
     if (lido.falha) return { handled: true, text: `${lido.falha}\nNão marquei nada. Quando quiser tentar de novo, diga “organiza minha semana”.` };
     // o mesmo plano daquela hora, com a agenda e as tarefas de agora: igual e ainda por vir = é o que ele aprovou
     const agoraE = new Map(lido.calcular(aberta.em).propostas.map((x) => [assinatura(x), x]));
     const escolhidas = e.indices.map((i) => agoraE.get(aberta.itens[i]));
-    if (escolhidas.some((x) => !x || x.inicio.getTime() <= quando)) return proporSemana(S, uid, lido, canal, { janela, fuso, quando, antes: `${MUDOU}\n\n`, semNada: `${NADA_MAIS}\n\n`, paraTras: ehParaTras(aberta.id) });
+    if (escolhidas.some((x) => !x || x.inicio.getTime() <= quando)) return proporSemana(S, uid, lido, canal, { janela, fuso, quando, antes: `${MUDOU}\n\n`, semNada: `${NADA_MAIS}\n\n`, jeito });
     const { abertos, recusa } = abrirAutorizacoes(uid, itensDaSemana(S, escolhidas, fuso, quando), canal);
     return recusa ?? confirmar(uid, { itens: abertos, canal: String(canal), resumido: true, comeco });
   }
@@ -1208,20 +1321,28 @@ export function criarAssistenteDeEscrita(deps) {
     const titulos = aberta.tarefas.map((a) => abertas.get(a) ?? null); const n = titulos.length;
     const dito = quaisFeitas(S, f, titulos);
     if (dito?.aviso) return avisar(dito.aviso);
-    if (guardaDaSemana()?.aberta()?.id !== aberta.id || (!dito && f.talvez)) return null; // outra mensagem respondeu enquanto lia. Daqui até fechar() nada espera: dois "já fiz" juntos concluem uma vez só
-    guardaDaSemana().fechar();
-    if (!dito) { if (aberta.texto) anotarTroca(uid, canal, ehParaTras(aberta.id) ? FALA_PARA_TRAS : FALA_DA_PROPOSTA, { handled: true, text: aberta.texto }); return null; }
+    if (guardaDaProposta()?.aberta()?.id !== aberta.id || (!dito && f.talvez)) return null; // outra mensagem respondeu enquanto lia. Daqui até fechar() nada espera: dois "já fiz" juntos concluem uma vez só
+    guardaDaProposta().fechar();
+    const jeito = jeitoDaAberta(aberta);
+    if (!dito) { if (aberta.texto) anotarTroca(uid, canal, jeito.fala, { handled: true, text: aberta.texto }); return null; }
     const r = await concluirFeitas(S, uid, dito.indices.map((i) => titulos[i]), canal, privado);
     if (!r.feito && !pendentes.has(uid) && (r.falhou || dito.indices.length < n)) {
-      guardaDaSemana()?.reabrir(aberta);
+      guardaDaProposta()?.reabrir(aberta);
       ditasDaProposta = { id: aberta.id, indices: dito.indices };
       return semConcluir(r, dito.indices, n);
     }
     if (!r.feito || dito.indices.length === n) return r;
-    const janela = { de: new Date(aberta.de), ate: new Date(aberta.ate), dias: 7 };
-    const lido = await planejar(S, null, janela, fuso, now.getTime(), aberta.desde ? Date.parse(aberta.desde) : null).catch(() => ({ falha: true }));
+    const janela = { de: new Date(aberta.de), ate: new Date(aberta.ate), dias: jeito.dias };
+    const lido = await planejar(S, jeito.pedido, janela, fuso, now.getTime(), jeito.quais).catch(() => ({ falha: true }));
     if (lido.falha || !lido.plano.propostas.length) return r;
-    return { ...proporSemana(S, uid, lido, canal, { janela, fuso, quando: now.getTime(), antes: `${r.text}\n\n`, paraTras: ehParaTras(aberta.id) }), feito: true };
+    return { ...proporSemana(S, uid, lido, canal, { janela, fuso, quando: now.getTime(), antes: `${r.text}\n\n`, jeito }), feito: true };
+  }
+
+  /** A proposta que ela mandou sozinha na DM e ainda espera a resposta, se a chave dela continua ligada. A do lembrete não é daqui (src/reminders/lembreteAdiado.js). */
+  function abertaNaDm() {
+    const a = guardaDaProposta()?.aberta();
+    if (!a || ehAvisoDeLembrete(a.id)) return null;
+    return (ehAvisoPessoal(a.id) ? avisosComAcaoLigados(env) : semanaSozinhaLigada(env)) ? a : null;
   }
 
   /** O "organiza minha semana" do chat do Yui Desktop, que não passa pelo `rotear`: só a proposta da semana deste canal e o pedido novo. */
@@ -1261,9 +1382,9 @@ export function criarAssistenteDeEscrita(deps) {
       const r = await responderPendencia(uid, p, norm, canal, { privado });
       if (r) return r;
     }
-    const aberta = privado && conversa && semanaSozinhaLigada(env) ? guardaDaSemana()?.aberta() : null; // a semana que ela mandou sozinha na DM
+    const aberta = privado && conversa ? abertaNaDm() : null;
     if (aberta) {
-      const r = await responderSemanaSozinha(uid, aberta, norm, canal, fusoDoGoogle(env), now, privado);
+      const r = await (ehAvisoDeChoque(aberta.id) ? responderChoque : responderSemanaSozinha)(uid, aberta, norm, canal, fusoDoGoogle(env), now, privado);
       if (r) return r;
     }
     if (semanaLigada(env)) {
@@ -1366,7 +1487,7 @@ export function criarAssistenteDeEscrita(deps) {
   /** A conta está conectada e pode escrever na agenda (ou nas tarefas)? */
   const podeEscrever = (recurso) => temEscopoDeEscrita(escoposDeEscrita(), recurso) === true;
 
-  return { rotear, rotearSemana, montarSemanaSozinha, podeEscrever, prepararMudanca, proporMudancas, mesmoNomeNoDia, trocas, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); ultimoDe.delete(String(userId)); descartar(userId); } };
+  return { rotear, rotearSemana, montarSemanaSozinha, montarAviso, podeEscrever, prepararMudanca, proporMudancas, mesmoNomeNoDia, trocas, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); ultimoDe.delete(String(userId)); descartar(userId); } };
 }
 
 let doProcesso = null;

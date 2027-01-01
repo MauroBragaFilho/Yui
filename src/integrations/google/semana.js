@@ -22,7 +22,7 @@ export const DURACAO_PADRAO = 60;
 export const FOLGA_DO_PRAZO_DIAS = 7;
 
 const MIN = 60_000;
-const SOBREPOSICAO_MINIMA_MS = 5 * MIN; // as mesmas regras de conflito de src/cerebro/avisosPessoais.js
+const SOBREPOSICAO_MINIMA_MS = 5 * MIN; // as mesmas regras de conflito de choque.js
 const BLOCO_DO_DIA_MS = 4 * 60 * MIN;
 
 // ───────────────────────────── o pedido ─────────────────────────────
@@ -171,19 +171,19 @@ function sextaSanta(ano) {
   const n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
   return maisDias(chaveDe({ ano, mes: Math.floor(n / 31), dia: (n % 31) + 1 }), -2);
 }
-const ehFeriado = (k) => FERIADOS.has(k.slice(5)) || k === sextaSanta(Number(k.slice(0, 4)));
+export const ehFeriado = (k) => FERIADOS.has(k.slice(5)) || k === sextaSanta(Number(k.slice(0, 4)));
 
 const limparTitulo = (t) => (typeof t === 'string' ? limparTexto(t.replace(/[*_~`]/g, ' '), 100) : '');
 /** O título para comparar; sem letra nem número ("🛒"), o próprio título. */
 export const chaveDoTitulo = (t) => { const limpo = limparTitulo(t); return normChars(limpo).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || limpo; };
 
 /** Os eventos em dado conferido: os com hora (em ms) e os de dia inteiro (dias [de, ate)). O que vier estranho fica de fora. */
-function lerEventos(eventos) {
+export function lerEventos(eventos) {
   const comHora = []; const diaInteiro = [];
   for (const e of lista(eventos)) {
     if (!e || typeof e !== 'object') continue;
     const titulo = typeof e.titulo === 'string' ? e.titulo : '';
-    const marcas = { titulo, livre: e.livre === true, bloqueia: e.bloqueia === true, semResposta: e.semResposta === true };
+    const marcas = { titulo, livre: e.livre === true, bloqueia: e.bloqueia === true, semResposta: e.semResposta === true, ...(e.fixo === true ? { fixo: true } : {}) };
     if (e.diaInteiro) {
       if (!ehDia(e.inicio)) continue;
       diaInteiro.push({ ...marcas, de: e.inicio, ate: ehDia(e.ateDia) && e.ateDia > e.inicio ? e.ateDia : maisDias(e.inicio, 1) });
@@ -410,9 +410,10 @@ export function cabecalhoDaSemana(plano, { janela, fuso, sozinha = false }) {
   ].join('\n');
 }
 
-export function rodapeDaSemana(plano, { fuso, sozinha = false }) {
+/** `soSobras`: sem a linha de quais horas ela usou (as tarefas de hoje não são um "organiza minha semana"). */
+export function rodapeDaSemana(plano, { fuso, sozinha = false, soSobras = false }) {
   const nivel = nivelQueCabe(plano, fuso, sozinha);
-  return [...linhasDasSobras(plano, fuso, nivel), linhaDoUsado(plano, nivel)].join('\n');
+  return [...linhasDasSobras(plano, fuso, nivel), ...(soSobras ? [] : [linhaDoUsado(plano, nivel)])].join('\n');
 }
 
 const MOTIVOS = {

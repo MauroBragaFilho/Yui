@@ -51,6 +51,7 @@ export function eventoEnxuto(e) {
 /**
  * Só com `comDisponibilidade` (os avisos pessoais na DM): `livre` = o dono marcou o horário como livre, ou não é um compromisso (foco, local de trabalho, aniversário);
  * `semResposta` = convite que ele ainda não respondeu (qualquer um manda convite: não conta como compromisso dele); `convite` = quem marcou foi outra pessoa (o título não é dele); `serie` = uma das vezes de um compromisso que se repete.
+ * Só com `paraPlanejar`: `fixo` = mudar a hora mexe com mais alguém ou não depende dele (convite, evento com convidados, reserva ou voo que o Gmail pôs na agenda).
  */
 export function disponibilidade(item, { paraPlanejar = false } = {}) {
   const tipo = typeof item?.eventType === 'string' ? item.eventType : 'default';
@@ -59,7 +60,8 @@ export function disponibilidade(item, { paraPlanejar = false } = {}) {
   const livre = item?.transparency === 'transparent' || !['default', 'fromGmail'].includes(tipo);
   const semResposta = Array.isArray(item?.attendees) && item.attendees.some((a) => a && typeof a === 'object' && a.self === true && a.responseStatus === 'needsAction');
   const convite = Array.isArray(item?.attendees) && item.attendees.length > 0 && item?.organizer?.self !== true;
-  return { ...(livre ? { livre: true } : {}), ...(bloqueia ? { bloqueia: true } : {}), ...(semResposta ? { semResposta: true } : {}), ...(convite ? { convite: true } : {}), ...(item?.recurringEventId ? { serie: true } : {}) };
+  const fixo = paraPlanejar && (convite || tipo === 'fromGmail' || (Array.isArray(item?.attendees) && item.attendees.some((a) => a?.self !== true)));
+  return { ...(livre ? { livre: true } : {}), ...(bloqueia ? { bloqueia: true } : {}), ...(fixo ? { fixo: true } : {}), ...(semResposta ? { semResposta: true } : {}), ...(convite ? { convite: true } : {}), ...(item?.recurringEventId ? { serie: true } : {}) };
 }
 
 /** O fim (exclusivo) de um evento de dia inteiro; sem `end.date` válido, o dia seguinte ao do início. */
@@ -77,7 +79,7 @@ function ateDiaDe(inicio, fimBruto) {
  * @param {{ autenticador: object, periodo?: 'hoje'|'amanha'|'semana', agora?: () => number, fuso?: string, fetchImpl?: Function, hosts?: () => object, maxEventos?: number, env?: object, estadoDaRota?: Function, tamanhoDaPagina?: number, maxPaginas?: number }} p
  * @returns {Promise<{ ok: true, eventos: object[], janela: object, fuso: string, truncado: boolean, portao: string } | { ok: false, motivo: string }>}
  */
-export async function listarEventos({ autenticador, periodo = 'hoje', janela: janelaPronta = null, comDisponibilidade = false, paraPlanejar = false, agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
+export async function listarEventos({ autenticador, periodo = 'hoje', janela: janelaPronta = null, comDisponibilidade = false, paraPlanejar = false, comId = false, agora = Date.now, fuso = null, fetchImpl, hosts = hostsDoGoogle, maxEventos = MAX_EVENTOS, env = process.env, estadoDaRota = estadoDaRotaPrivada, timeoutMs, tamanhoDaPagina = TAMANHO_DA_PAGINA, maxPaginas = MAX_PAGINAS }) {
   // O PORTÃO da rota privada (portao.js) ANTES de qualquer chamada ao Google, inclusive a renovação do token: sem ele, nada é baixado.
   const portao = portaoDoRecurso({ recurso: 'agenda', env, estadoDaRota });
   if (!portao.liberado) return { ok: false, motivo: portao.motivo };
@@ -93,7 +95,7 @@ export async function listarEventos({ autenticador, periodo = 'hoje', janela: ja
   do {
     const q = new URLSearchParams({
       timeMin: janela.de.toISOString(), timeMax: janela.ate.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: String(Math.max(2, tamanhoDaPagina)),
-      timeZone: tz, fields: `nextPageToken,items(summary,start,end,location,status,${comDisponibilidade ? 'transparency,eventType,recurringEventId,organizer(self),' : ''}attendees(self,responseStatus))`,
+      timeZone: tz, fields: `nextPageToken,items(${comId ? 'id,' : ''}summary,start,end,location,status,${comDisponibilidade ? 'transparency,eventType,recurringEventId,organizer(self),' : ''}attendees(self,responseStatus))`,
     });
     if (pagina) q.set('pageToken', pagina);
     const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/primary/events?${q}`, fetchImpl, timeoutMs });
@@ -104,6 +106,7 @@ export async function listarEventos({ autenticador, periodo = 'hoje', janela: ja
       const e = eventoEnxuto(item);
       if (!e) continue;
       if (paraPlanejar && e.diaInteiro) e.ateDia = ateDiaDe(e.inicio, item.end?.date);
+      if (comId && typeof item.id === 'string') e.id = item.id; // só para quem vai mudar este evento depois da resposta do dono; nunca aparece em texto
       todos.push(comDisponibilidade ? { ...e, ...disponibilidade(item, { paraPlanejar }) } : e);
     }
     paginas += 1;

@@ -13,8 +13,10 @@
 //    frente das notícias, com a frase montada por código: nunca vão à IA. Dividem o teto do dia, o intervalo, o silêncio e o sossego. Até as 18h uma das mensagens do dia fica guardada
 //    para eles. Notícia sem resposta não segura um aviso pessoal, e aviso pessoal sem resposta não conta como "sem resposta" (ele se lê e pronto).
 //  - com YUI_GOOGLE_SEMANA_SOZINHA=ativo, A SEMANA SEM ELE PEDIR (../integrations/google/semanaSozinha.js): uma vez por semana, a proposta do "organiza minha semana"; nos outros dias, no começo da noite, outro horário para o que ficou para trás. Também sem IA.
-//    Passa na frente de tudo e não espera o teto do dia, mas respeita o intervalo, o silêncio e o sossego. É a única daqui que espera um "sim": o estado guarda a proposta aberta
+//    Passa na frente de tudo e não espera o teto do dia, mas respeita o intervalo, o silêncio e o sossego. Esta espera um "sim": o estado guarda a proposta aberta
 //    (datas e assinaturas, nunca um título), e ela se fecha na primeira fala dele na DM que não for a resposta, numa notícia nova ou no fim do dia seguinte.
+//  - com YUI_DM_ASSUNTO_AGIR=ativo, o aviso pessoal também pode trazer uma proposta ("posso passar este para as 16:30?"), guardada do mesmo jeito e no mesmo lugar: só uma espera por vez.
+//    Com a proposta da semana ainda aberta, o aviso sai como sempre, sem pergunta: o "sim" dele continua sendo para a semana.
 //
 // A MENSAGEM: uma chamada à IA pelo caminho do cérebro (persona única da Yui), até 280 caracteres. O CÓDIGO valida (tamanho, sem @, sem link nem convite escrito
 // pela IA) e é ele quem acrescenta o endereço do próprio acontecimento no fim. IA falhou ou frase inválida = não manda nada (sem modelo fixo).
@@ -38,7 +40,8 @@ import { dirigidaAYui } from './monitores/rota.js';
 import { sugestaoEsperando, sugestaoCedeAVez } from './sugestaoDeLembranca.js';
 import { avisosPessoaisLigados } from './avisosPessoais.js';
 import { semanaSozinhaLigada } from '../integrations/google/config.js';
-import { definirGuardaDaSemana, ehParaTras, ehProposta } from '../integrations/google/semanaSozinha.js';
+import { ehParaTras, ehProposta } from '../integrations/google/semanaSozinha.js';
+import { avisosComAcaoLigados, definirGuardaDaProposta, ehAvisoPessoal } from '../core/avisos/propostaAberta.js';
 
 export const MENSAGEM_MAX = 280;
 export const POR_DIA_PADRAO = 2;
@@ -185,7 +188,7 @@ export function semanalParaAssunto(linha) {
 // gtaBase: a primeira semana do GTA vista já foi marcada? (se a semana não era conhecida na linha de base, a primeira que aparecer só é marcada, nunca enviada)
 const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0, pessoalPausado: false, pessoalHoje: 0, semanaModo: '', semana: null, propostaEm: 0 });
 
-/** A proposta da semana aberta, conferida: só datas e assinaturas. */
+/** A proposta aberta (a semana, o que ficou para trás ou um aviso com ação), conferida: só datas e assinaturas. */
 function semanaGuardada(s) {
   const data = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
   if (!s || typeof s.id !== 'string' || !data(s.de) || !data(s.ate) || !Number.isFinite(s.valeAte) || !Number.isFinite(s.em) || (s.desde !== undefined && !data(s.desde))) return null;
@@ -256,6 +259,8 @@ export function criarDmAssunto({
   const pausaGeral = () => { if (estado.semanaModo === 'ligada') estado.semanaModo = ''; };
 
   const esquecerSemana = () => { estado.semana = null; textoDaSemana = null; };
+  /** O aviso com ação que esperava a resposta deixa de valer (a semana, se é ela que espera, fica). */
+  const esquecerAviso = () => { if (ehAvisoPessoal(estado.semana?.id)) esquecerSemana(); };
   /** A proposta da semana deixa de esperar o "sim". Só grava se havia uma. */
   function fecharSemana() {
     const havia = Boolean(estado.semana);
@@ -347,7 +352,8 @@ export function criarDmAssunto({
     estado.ultimoEm = t;
     if (doDono) estado.pessoalHoje += 1;
     else estado.aguardando = { em: t, dia: estado.dia };
-    if (guardar) { estado.semana = guardar; textoDaSemana = { id, texto }; estado.propostaAntes = estado.propostaEm; estado.propostaEm = t; }
+    if (guardar) { estado.semana = guardar; textoDaSemana = { id, texto }; } else esquecerAviso(); // a última mensagem dela é esta: o "sim" não pode cair no aviso de antes
+    if (guardar && ehProposta(id)) { estado.propostaAntes = estado.propostaEm; estado.propostaEm = t; }
     estado.envio = { chave, desde: new Date(t).toISOString(), ...(doDono ? { pessoal: true } : {}) };
     if (!salvar()) return guardar ? reverter(chave, { code: 'ESTADO' }) : { resultado: 'adiado' };
     pendente = { texto, chave, historico };
@@ -367,6 +373,9 @@ export function criarDmAssunto({
   /** A Yui já espera um "sim" sobre outra coisa? A pergunta da rotina cede a vez ao que é dele (aviso pessoal e semana). */
   const ocupada = (doDono) => { const o = outraPergunta(); return o === 'rotina' ? !doDono : Boolean(o); };
 
+  /** A proposta da semana (ou do que ficou para trás) ainda espera a resposta dele? O aviso com ação não conta: ele cede a vez. */
+  const semanaEspera = (t) => Boolean(estado.semana && t < estado.semana.valeAte && !ehAvisoPessoal(estado.semana.id));
+
   async function passada(motivo = 'agenda') {
     if (!dmAssuntoLigado(env)) return { resultado: 'desligado' };
     if (emCurso) return { resultado: 'ocupado' };
@@ -384,7 +393,7 @@ export function criarDmAssunto({
       if (montaSemana && !(estado.ultimoEm && t - estado.ultimoEm < intervaloMs(env))) {
         const falou = atividadeDoDono();
         const s = falou && t - falou < sossegoMs(env) ? null
-          : await semana.proxima({ agora: t, usado: (id) => estado.usados.includes(id), houve: (tipo) => estado.usados.some((id) => id.startsWith(`${tipo}:`)), aberta: Boolean(estado.semana && t < estado.semana.valeAte && !ehParaTras(estado.semana.id)), ultima: estado.propostaEm });
+          : await semana.proxima({ agora: t, usado: (id) => estado.usados.includes(id), houve: (tipo) => estado.usados.some((id) => id.startsWith(`${tipo}:`)), aberta: semanaEspera(t) && !ehParaTras(estado.semana.id), ultima: estado.propostaEm });
         if (s) return entregar({ ...s, pessoal: true, t });
       }
       if (estado.pausado) return { resultado: 'pausado' };
@@ -398,8 +407,8 @@ export function criarDmAssunto({
 
       // primeiro a vida do dono: a frase já vem pronta do código, sem IA
       if (comPessoal) {
-        const p = await pessoal.proximo({ agora: t, usado: (id) => estado.usados.includes(id) });
-        if (p) return entregar({ id: p.id, texto: p.texto, historico: p.historico, pessoal: true, t });
+        const p = await pessoal.proximo({ agora: t, usado: (id) => estado.usados.includes(id), agir: avisosComAcaoLigados(env) && !semanaEspera(t) });
+        if (p) return entregar({ id: p.id, texto: p.texto, historico: p.historico, guardar: p.guardar ?? null, pessoal: true, t });
         if (semResposta) return { resultado: 'sem-resposta' };
         // uma das mensagens do dia fica para um aviso pessoal que ainda pode aparecer
         if (porDia(env) > 1 && estado.pessoalHoje === 0 && estado.hoje >= porDia(env) - 1 && pessoal.reserva(t)) return { resultado: 'reservado' };
@@ -447,18 +456,18 @@ export function criarDmAssunto({
     pausar() { const ja = estado.pausado; estado.pausado = true; pausaGeral(); salvar(); return { ja }; },
     retomar() { const ja = !estado.pausado; estado.pausado = false; salvar(); return { ja }; },
     /** Só os avisos pessoais (agenda, tarefas, lembretes adiados): as notícias seguem. */
-    pausarPessoal() { estado.pessoalPausado = true; pausaGeral(); salvar(); },
+    pausarPessoal() { estado.pessoalPausado = true; pausaGeral(); esquecerAviso(); salvar(); },
     retomarPessoal() { estado.pessoalPausado = false; salvar(); },
     /** Só a semana montada sem ele pedir. */
     pausarSemana() { estado.semanaModo = 'pausada'; esquecerSemana(); salvar(); },
     retomarSemana() { estado.semanaModo = 'ligada'; salvar(); },
-    /** A proposta da semana que ainda espera a resposta dele, com o texto se ele ainda está em RAM; senão null. */
+    /** A proposta (da semana ou de um aviso com ação) que ainda espera a resposta dele, com o texto se ele ainda está em RAM; senão null. */
     semanaAberta() { const s = estado.semana; return s && agora() < s.valeAte ? { ...s, texto: textoDaSemana?.id === s.id ? textoDaSemana.texto : null } : null; },
     fecharSemana,
     /** Uma DM daqui está saindo, ou a última notícia (que termina em pergunta) ainda espera a resposta dele? */
     falouHaPouco() { const a = estado.aguardando; return Boolean(estado.envio) || Boolean(a && agora() - a.em < ESPERA_DA_NOTICIA_MS && atividadeDoDono() <= a.em); },
     /** O "já fiz" que o Google não deixou concluir: a proposta volta a esperar, se nada tomou o lugar dela. */
-    reabrirSemana(s) { const volta = estado.semana ? null : semanaGuardada(s); if (volta) { estado.semana = volta; textoDaSemana = s.texto ? { id: volta.id, texto: s.texto } : null; salvar(); } },
+    reabrirSemana(s) { const volta = estado.semana ? null : semanaGuardada(s); if (volta) { estado.semana = volta; if (!estado.usados.includes(volta.id)) marcarUsado(volta.id); textoDaSemana = s.texto ? { id: volta.id, texto: s.texto } : null; salvar(); } },
     /** Quantos assuntos hoje (para "quantos assuntos você puxou hoje?"). */
     hojeContagem() { virouODia(); return estado.hoje; },
     status: () => ({ ligado: dmAssuntoLigado(env), base: estado.base, pausado: estado.pausado, hoje: estado.hoje, total: estado.total, usados: estado.usados.length, aguardando: Boolean(estado.aguardando), envio: Boolean(estado.envio), pessoal: Boolean(pessoal) && avisosPessoaisLigados(env) && !estado.pessoalPausado, pessoalHoje: estado.pessoalHoje }),
@@ -498,7 +507,7 @@ export function reconhecerFrase(texto) {
 let servicoDoProcesso = null;
 export const definirServicoDoAssunto = (s) => {
   servicoDoProcesso = s ?? null;
-  definirGuardaDaSemana(s ? { aberta: () => s.semanaAberta(), falouHaPouco: () => s.falouHaPouco?.() === true, fechar: () => s.fecharSemana(), reabrir: (x) => s.reabrirSemana(x) } : null); // o assistente do Google pergunta aqui se o "sim" é para ela
+  definirGuardaDaProposta(s ? { aberta: () => s.semanaAberta(), falouHaPouco: () => s.falouHaPouco?.() === true, fechar: () => s.fecharSemana(), reabrir: (x) => s.reabrirSemana(x) } : null); // o assistente do Google e o dos lembretes perguntam aqui se a resposta é para ela
 };
 
 /**
@@ -509,7 +518,7 @@ export function rotearDmAssunto({ ctx, call, texto } = {}, { env = process.env, 
   const NAO = { handled: false };
   try {
     if (!ctx || ctx.role !== ROLES.OWNER || !dirigidaAYui(call, ctx)) return NAO;
-    if (!ctx.guildId) servico?.fecharSemana?.(); // chegou até aqui na DM: não era a resposta à proposta da semana
+    if (!ctx.guildId) servico?.fecharSemana?.(); // chegou até aqui na DM: não era a resposta à proposta aberta
     const acao = reconhecerFrase(texto);
     if (!acao) return NAO;
     if (acao.endsWith('-semana')) {
@@ -555,6 +564,6 @@ export function iniciarDmAssunto({ channel, logger = null, ownerId = null, env =
   primeira.unref?.();
   const timer = setInterval(() => { rodar('agenda'); }, tick);
   timer.unref?.();
-  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal). Avisos pessoais ${avisosPessoaisLigados(env) ? 'ligados' : 'desligados'}; a semana sem pedir ${semanaSozinhaLigada(env) ? 'ligada' : 'desligada'}.`);
+  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal). Avisos pessoais ${avisosPessoaisLigados(env) ? `ligados${avisosComAcaoLigados(env) ? ', com ação' : ''}` : 'desligados'}; a semana sem pedir ${semanaSozinhaLigada(env) ? 'ligada' : 'desligada'}.`);
   return { ...servico, parar() { clearTimeout(primeira); clearInterval(timer); } };
 }

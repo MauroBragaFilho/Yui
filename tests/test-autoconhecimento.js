@@ -385,6 +385,25 @@ await test('o humor na hora certa: contado com a chave dele; a conversa só vai 
   }
   assert.equal(c.falta({ ...SOLTO, YUI_HUMOR: 'ativo' }), 'perceber o humor também pela voz');
 });
+await test('o aviso com ação: só contado com as chaves dele; a iniciativa vai de 3 a 4, e sem a escrita no Google sobra o lembrete', async () => {
+  const { avisosComAcaoLigados } = await imp('src/core/avisos/propostaAberta.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'iniciativa');
+  const linha = (env) => Ficha.comparacaoAgora(env).find(([a]) => a === 'iniciativa');
+  const base = { YUI_DM_ASSUNTO: 'ativo', YUI_DM_ASSUNTO_PESSOAL: 'ativo' };
+  assert.equal(linha({})[1], 3);
+  for (const v of ['', 'off', 'true', 'ativo', ' Ativo ']) for (const k of [null, 'YUI_DM_ASSUNTO', 'YUI_DM_ASSUNTO_PESSOAL']) {
+    const env = { ...base, YUI_DM_ASSUNTO_AGIR: v, ...(k ? { [k]: 'off' } : {}) }; const ligado = avisosComAcaoLigados(env);
+    assert.equal(ligado, !k && v.trim().toLowerCase() === 'ativo', JSON.stringify(env));
+    assert.equal(/já proponho o que fazer/.test(c.faz(env)), ligado, JSON.stringify(env));
+    assert.equal(linha(env)[1], ligado ? 4 : 3); assert.equal(linha(env).at(-1), ligado ? c.falta(env) : Ficha.COMPARACAO.find(([a]) => a === 'iniciativa').at(-1));
+    assert.equal(c.falta(env), ligado ? 'resolver sozinha o que o dono já liberou, sem perguntar toda vez' : 'perceber o que o dono está fazendo e agir, em vez de só avisar');
+  }
+  const com = { ...base, YUI_DM_ASSUNTO_AGIR: 'ativo' };
+  assert.match(c.faz(com), /depois da resposta dele: passar ou cancelar o lembrete muito adiado$/, 'sem a escrita no Google sobra o lembrete');
+  const escrita = { ...com, YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'ativo' };
+  assert.match(c.faz(escrita), /depois da resposta dele: marcar um horário para a tarefa que vence hoje, passar ou cancelar o lembrete muito adiado$/);
+  assert.match(c.faz({ ...escrita, YUI_GOOGLE_ALTERAR: 'ativo' }), /depois da resposta dele: mudar um compromisso que se cruza com outro, marcar um horário/);
+  assert.doesNotMatch(c.faz({ ...com, YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_ALTERAR: 'ativo' }), /compromisso|tarefa/, 'sem o Google ligado não há agenda');
+});
 
 console.log('D. O retrato');
 const TIPOS = ['quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar', 'origem', 'ias'];

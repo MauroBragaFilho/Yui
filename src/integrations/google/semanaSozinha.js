@@ -70,7 +70,7 @@ export const ABERTURA = 'Montei a sua semana com horários livres para as suas t
 export const COMO_PARAR = 'Faço isso todo domingo. Se não quiser mais, diga “para de organizar minha semana sozinha”.';
 export const aberturaParaTras = (n) => `O horário ${n === 1 ? 'desta tarefa passou e ela continua aberta' : 'destas tarefas passou e elas continuam abertas'} no Google Tarefas. Ainda não marquei nada.`;
 export const COMO_PARAR_PARA_TRAS = 'Se não quiser estes avisos, diga “para de organizar minha semana sozinha”.';
-export const posso = (n) => `Posso marcar ${n === 1 ? 'este novo horário' : 'estes novos horários'} na sua agenda do Google:`;
+export const posso = (n, { novo = true } = {}) => `Posso marcar ${n === 1 ? `este${novo ? ' novo' : ''} horário` : `estes${novo ? ' novos' : ''} horários`} na sua agenda do Google:`;
 export const MUDOU = 'O plano mudou desde que eu mandei a proposta (a agenda, as tarefas ou a hora), então refiz e não marquei nada ainda.';
 export const NADA_MAIS = 'O plano mudou desde que eu mandei a proposta, então não marquei nada.';
 /** O que a conversa vai lembrar da proposta: que ela saiu, sem nenhum detalhe. */
@@ -85,12 +85,20 @@ export const FALA_DA_PROPOSTA = '(ele não pediu: você montou a semana sozinha 
 export const FALA_PARA_TRAS = '(ele não pediu: você avisou que o horário destas tarefas passou e propôs outro)';
 
 /** `feitas`: o aviso é do que ficou para trás e ela pode concluir tarefas, então "já fiz" também é resposta. */
-export const perguntaDaSemana = (n, { feitas = false } = {}) => (n === 1
+export const perguntaDaSemana = (n, { feitas = false, convite = true } = {}) => (n === 1
   ? 'Responda **sim** para marcar ou **não** para deixar como está.'
   : `Responda **sim** para marcar todos, **${n > 2 ? 'só 1 e 3' : 'só a 1'}** para escolher, ou **não** para deixar como está.`)
-  + (feitas ? `\nSe já fez, diga **${n === 1 ? 'já fiz' : 'já fiz a 1'}**${n === 1 ? '' : ' ou **já fiz todas**'} que eu concluo no Google Tarefas.` : ' Se preferir ver depois, é só dizer “organiza minha semana”.');
+  + (feitas ? `\nSe já fez, diga **${n === 1 ? 'já fiz' : 'já fiz a 1'}**${n === 1 ? '' : ' ou **já fiz todas**'} que eu concluo no Google Tarefas.` : convite ? ' Se preferir ver depois, é só dizer “organiza minha semana”.' : '');
 
-/** Quem guarda a proposta aberta (o assunto na DM instala; o assistente do Google consulta): { aberta(): null | { id, em, desde?, de, ate, valeAte, itens, tarefas?, texto? }, fechar(), reabrir(proposta) }. */
-let guarda = null;
-export const definirGuardaDaSemana = (g) => { guarda = g ?? null; };
-export const guardaDaSemana = () => guarda;
+// ── as tarefas que vencem hoje (o aviso com ação, YUI_DM_ASSUNTO_AGIR): a mesma proposta, só com elas, de agora até o fim de amanhã ──
+/** A janela da proposta: o id é o do aviso ("p:tarefas:<dia>"); a resposta vale até o fim de hoje. */
+export function horaDasTarefasDeHoje({ id, agora, fuso }) {
+  const p = partesNoFuso(agora, fuso);
+  const meiaNoite = (n) => { const d = somarDias(p, n); return instanteNoFuso(d.ano, d.mes, d.dia, 0, 0, fuso); };
+  return { id, de: meiaNoite(0), ate: meiaNoite(2), valeAte: meiaNoite(1).getTime() };
+}
+/** O que vence hoje cabe também à noite e no fim de semana: as horas do "organiza minha semana" e, depois delas, das 19h às 21h. */
+export const PEDIDO_DE_HOJE = Object.freeze({ faixas: [[540, 720], [840, 1080], [1140, 1260]], fimDeSemana: true });
+export const aberturaDeHoje = (n) => `${n === 1 ? 'Esta tarefa vence hoje e continua aberta' : 'Estas tarefas vencem hoje e continuam abertas'} no Google Tarefas. Ainda não marquei nada.`;
+export const NO_HISTORICO_DE_HOJE = 'Avisei o dono de tarefas que vencem hoje e continuam abertas, e propus um horário para elas. Os detalhes ficaram só naquela mensagem e nada foi marcado ainda.';
+export const FALA_DE_HOJE = '(ele não pediu: você avisou que estas tarefas vencem hoje e propôs um horário)';
