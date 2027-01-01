@@ -97,7 +97,8 @@ import { decidirLeitura, pedidoDoGoogle, textoDeConsultaDeLista, textoDeConsulta
 import { fusoDoDono } from '../core/fuso.js';
 import { routeReminders, parseReminderRequest, ondeFoiPedido } from '../reminders/assistant.js';
 import { routeLists, parseListRequest } from '../handlers/listAssistant.js';
-import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, fingeConfirmacao, NOTA_NADA_MUDOU } from './lacoDaDm.js';
+import { criarLacoDaDm, lacoDaDmLigado, afirmaTerFeito, fingeConfirmacao, prometeuEmVao, NOTA_NADA_MUDOU } from './lacoDaDm.js';
+import { convite, NOTA_SEM_VER, pedeParaCuidar, pediuAsCoisas, pedidoSoltoLigado, TEXTO_NAO_VI } from './pedidoSolto.js';
 import { blocoSobreEla, fecharSeMudouDeAssunto } from '../core/autoconhecimento/index.js';
 import { ponteLigada, ehConversaPrivadaDoDono, registrar as registrarNaPonte, blocoPara as blocoDaPonte } from '../core/ponteDeConversa.js';
 import { emSombra } from '../core/orquestracao/fachada.js';
@@ -356,7 +357,9 @@ export function createChatBrain(deps = {}) {
     // etapa 11 (só números): a pesquisa por intenção (decidida, sem cota para uma busca que ninguém pediu) e o clima (pedidos, respondidos, falhas)
     intencaoBusca: 0, intencaoSemCota: 0, intencaoErro: 0, climaPedidos: 0, climaRespondidos: 0, climaFalhas: 0, climaPerguntouCidade: 0, climaContinuacoes: 0, climaVariosLocais: 0,
     // 21/12/2026: a nova tentativa sem a letra da música quando todos os provedores falharam com ela no prompt
-    semLetraTentativas: 0 };
+    semLetraTentativas: 0,
+    // 31/12/2026: a IA da conversa pediu para ver a agenda, as tarefas ou a memória do dono (YUI_PEDIDO_SOLTO), e a mensagem foi ao laço
+    passagensAoLaco: 0 };
   /**
    * Turnos cuja resposta veio de fora (por id): a RESPOSTA deles nunca entra no contexto por horas. `outraFonte`: usou agenda, lista, skill, monitor ou
    * ferramenta (a troca inteira fica fora). Só pesquisa na web: entra a fala da pessoa com a `nota`, um texto fixo do código (assuntoDaPesquisa.js).
@@ -1082,14 +1085,18 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     const laco = lacoDm();
     const lacoPode = Boolean(laco) && laco.elegivel({ ctx, call, o, fala: f.ownText, dadosDeFora: Boolean(google?.prompt || skill?.bloco || usedSearch || dadosDoClima || porIntencao || searchFailure || localPrivada?.privada) });
     const canalDaDm = lacoPode ? ondeFoiPedido({ canal: 'cerebro', channelId: f.realChannelId }) : '';
-    const pedirAoLaco = () => laco.responder({ ctx, system, history, prompt: finalPrompt, fala: f.ownText, ferramentasDoBot: ofereceFerramentas ? channel.toolsActive.filter((n) => !channel.toolsDisabled.includes(n)) : [], perfil, deadlineAt: o.deadlineAt, canal: canalDaDm });
+    const pedirAoLaco = (extra = {}) => laco.responder({ ctx, system, history, prompt: finalPrompt, fala: f.ownText, ferramentasDoBot: ofereceFerramentas ? channel.toolsActive.filter((n) => !channel.toolsDisabled.includes(n)) : [], perfil, deadlineAt: o.deadlineAt, canal: canalDaDm, ...extra });
     const pelaTarefa = lacoPode && await laco.atende(ctx.userId, f.ownText, { history, canal: canalDaDm });
     // 21/12/2026: o conhecimento dos pedidos seguintes deste passo (anti-repetição, recusa refeita); sem a letra se ela derrubou a 1a chamada
     let conhecimentoDosPedidos = blocoDoConhecimento;
     let doLaco = pelaTarefa ? await pedirAoLaco() : null;
+    // YUI_PEDIDO_SOLTO: a conversa comum da DM do dono sabe que pode pedir para ver as coisas dele (pedidoSolto.js); só nesta chamada
+    const soltoLigado = lacoPode && pedidoSoltoLigado(env);
+    const convida = soltoLigado && !pelaTarefa;
+    let lacoDesistiu = pelaTarefa && !doLaco;
     if (doLaco) text = doLaco.texto;
     else try {
-      text = String(await callAi({ prompt: finalPrompt, system, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada, voz: o.voicePersona === true, espontanea }) ?? '');
+      text = String(await callAi({ prompt: finalPrompt, system: convida ? system + convite() : soltoLigado && lacoDesistiu ? system + NOTA_SEM_VER : system, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada, voz: o.voicePersona === true, espontanea }) ?? '');
     } catch (err0) {
       let err = err0;
       // 21/12/2026: com a letra de uma música no prompt, a falha de provedor (filtro de conteúdo, resposta vazia) ganha UMA nova tentativa sem o bloco da letra.
@@ -1126,10 +1133,29 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
       }
     }
     portao('ia'); // a resposta foi gerada com contexto privado: se a audiência mudou durante a espera, ela é descartada (nunca entregue)
+    if (convida && pediuAsCoisas(text)) {
+      counters.passagensAoLaco += 1;
+      doLaco = await pedirAoLaco({ pelaConversa: true });
+      lacoDesistiu = !doLaco;
+      if (doLaco) text = doLaco.texto;
+      else {
+        // o laço desistiu sem fazer nada: a conversa responde sem o convite, sabendo que não deu para olhar
+        portao('ia');
+        try { text = String(await callAi({ prompt: finalPrompt, system: system + NOTA_SEM_VER, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada, voz: o.voicePersona === true, espontanea }) ?? ''); } catch (err) {
+          counters.aiFailures += 1;
+          logger.warn?.(`[Conversa] a IA falhou depois de o laço desistir, no passo ${f.step} (${String(err?.code ?? err?.message ?? 'erro').slice(0, 80)})`);
+          if (err?.code === 'PERFIL_FECHADO') return { text: String(err.mensagemCurta ?? LIMITS_REACHED_TEXT), model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
+          text = '';
+        }
+      }
+      if (!text.trim() || pediuAsCoisas(text)) text = TEXTO_NAO_VI; // o JSON nunca chega ao dono
+      portao('ia');
+    }
     // A conversa comum afirmou que criou/apagou algo (ou escreveu uma confirmação de mentira) sem ter ferramenta nenhuma: o pedido ganha a vez do laço; sem ele, a resposta sai com o
     // aviso de que nada mudou.
-    if (lacoPode && !doLaco && !/^\s*(?:```(?:json)?\s*)?\{/.test(text) && (afirmaTerFeito(text, { fala: f.ownText, estrito: true }) || fingeConfirmacao(text, { fala: f.ownText, estrito: true }))) {
-      doLaco = pelaTarefa ? null : await pedirAoLaco(); // (se o laço já desistiu neste passo, não insiste)
+    if (lacoPode && !doLaco && !/^\s*(?:```(?:json)?\s*)?\{/.test(text) && (afirmaTerFeito(text, { fala: f.ownText, estrito: true }) || fingeConfirmacao(text, { fala: f.ownText, estrito: true })
+      || (soltoLigado && prometeuEmVao(text, { cuidar: pedeParaCuidar(f.ownText) })))) {
+      doLaco = lacoDesistiu ? null : await pedirAoLaco(convida ? { pelaConversa: true } : {}); // (se o laço já desistiu neste passo, não insiste)
       text = doLaco ? doLaco.texto : `${text}\n${NOTA_NADA_MUDOU}`;
     }
     // o resultado de ferramenta (agenda, lembretes, memória) é dado pessoal lido agora: fora do contexto por horas, como as pré-rotas

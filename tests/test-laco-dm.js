@@ -22,7 +22,7 @@ Object.assign(process.env, {
   LOG_LEVEL: 'error', YUI_APPROVALS_FILE: '', YUI_FUSO: 'America/Cuiaba', YUI_DESKTOP: 'ativo', YUI_CONTEXT_ENABLED: 'false', YUI_GOOGLE_TOKEN_ARQUIVO: path.join(tmp, 'sem-token.json'),
   YUI_REMINDERS_FILE: path.join(tmp, 'lembretes-padrao.json'), YUI_GATEWAY_IN_CHAIN: 'false',
 });
-for (const k of ['YUI_LACO_DM', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'AI_BACKEND', 'AI_BASE_URL', 'YUI_IA_PERFIS', 'YUI_IA_PERFIS_ARQUIVO', 'AI_PRIVATE_LOCAL_ONLY', 'YUI_IA_LOCAL_PRIVADA', 'YUI_INTERPRETADOR',
+for (const k of ['YUI_LACO_DM', 'YUI_PEDIDO_SOLTO', 'YUI_POLICY_MODE', 'YUI_READ_ONLY', 'AI_BACKEND', 'AI_BASE_URL', 'YUI_IA_PERFIS', 'YUI_IA_PERFIS_ARQUIVO', 'AI_PRIVATE_LOCAL_ONLY', 'YUI_IA_LOCAL_PRIVADA', 'YUI_INTERPRETADOR',
   'YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_LAB', 'GROQ_API_KEY', 'GEMINI_API_KEYS', 'GEMINI_API_KEY', 'YUI_IA_REFAZER_RECUSA', 'YUI_FACHADA']) delete process.env[k];
 fs.mkdirSync(path.join(tmp, 'db'), { recursive: true });
 process.chdir(tmp);
@@ -33,6 +33,7 @@ const imp = (rel) => import(`file:///${path.join(raiz, rel).replace(/\\/g, '/')}
 const { initMemory } = await imp('src/core/index.js');
 const { buildContext } = await imp('src/core/permissions.js');
 const L = await imp('src/cerebro/lacoDaDm.js');
+const P = await imp('src/cerebro/pedidoSolto.js');
 const S = await imp('src/core/desktop/ferramentasServidor.js');
 const conversa = await imp('src/cerebro/conversa.js');
 const { createFakeAiBackend } = await imp('src/cerebro/iaFalsa.js');
@@ -402,6 +403,135 @@ await test('APROVAÇÃO LEVE (off, ausente ou valor estranho): SEMPRE pede o có
   }
 });
 
+console.log('B2. O pedido solto (YUI_PEDIDO_SOLTO)');
+await test('a chave: padrão desligada; valor desconhecido é desligada', () => {
+  for (const v of [undefined, '', 'off', 'nao', 'talvez', '0']) assert.equal(P.pedidoSoltoLigado({ YUI_PEDIDO_SOLTO: v }), false, String(v));
+  for (const v of ['on', 'ATIVO', ' sim ', 'true', '1']) assert.equal(P.pedidoSoltoLigado({ YUI_PEDIDO_SOLTO: v }), true, v);
+});
+const SOLTOS = ['tô livre sexta de tarde?', 'onde cabe uma call de uma hora?', 'dá tempo de ir na academia hoje?', 'o que falta eu fazer?', 'quais pepinos eu tenho pra resolver?', 'tem algo marcado pra sábado?', 'resolve aquilo do dentista', 'o que eu te falei do projeto?', 'lembra do nome da minha cachorra?',
+  'qual era o combinado do orçamento?', 'o que você sabe sobre mim?', 'não deixa eu esquecer de pagar a luz', 'me cobra depois', 'põe leite no mercado', 'o que falta comprar?', 'como tá minha quarta?', 'o que tem amanhã?', 'que dia é o dentista?', 'quando vence o aluguel?', 'não quero perder a hora amanhã', 'resume o que eu tenho amanhã', 'mano, o que eu tenho amanhã de manhã?', 'o do contador pode dar baixa'];
+const CONVERSAS = ['oi, tudo bem?', 'kkkk que dia', 'tô cansado hoje', 'vê pra mim quanto tá o dólar', 'vê isso pra mim', 'apaga tudo que você sabe sobre mim', 'guarda aí que eu odeio coentro', 'não esquece que eu sou alérgico a camarão', 'traduz isso: o que falta eu fazer?',
+  'minha mãe disse que tenho que ir lá amanhã', 'no jogo eu tenho que pagar o boleto amanhã', 'não precisa, era brincadeira', 'tenho que pagar o boleto amanhã', 'esqueci do dentista de amanhã', 'choveu o dia todo', 'amo todo mundo aqui', 'o que o governo tem que fazer pra baixar a inflação?', 'te falei que o jogo ia atrasar kkk', 'lembra quem ganhou a copa de 94?', 'tô livre de dívidas finalmente!', 'tem alguma coisa boa passando na tv hoje?', 'esse molho dá um toque diferente no macarrão', 'meu cachorro me acorda às 5 da manhã', 'a segunda temporada é cheia de furo', 'qual o horário do jogo hoje?', 'melhora essa frase: estou ocupado hoje', 'que horas é o meu timão?', 'o que você acha do GTA VI?', 'me conta uma piada', 'qual a previsão do tempo amanhã?', 'https://exemplo.com o que falta eu fazer'];
+await test('a porta: o pedido sobre a vida dele entra; conversa, texto de outra pessoa, jogo, tradução e memória não', () => {
+  for (const t of SOLTOS) assert.equal(P.pedidoSolto(t), true, t);
+  for (const t of CONVERSAS) assert.equal(P.pedidoSolto(t), false, t);
+  assert.equal(P.pedidoSolto(`${'x '.repeat(200)}o que falta eu fazer?`), false, 'texto longo'); for (const v of [undefined, null, '', 0]) assert.equal(P.pedidoSolto(v), false);
+});
+await test('frases de referência: a porta pega a maioria dos pedidos soltos e quase nenhuma conversa', () => {
+  const frases = fs.readFileSync(path.join(raiz, 'tests/fixtures/interpretacao/frases.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const entra = (t) => L.pareceTarefa(t) || L.pedeNaAgenda(t) || P.pedidoSolto(t); const conta = (i, f) => frases.filter((x) => x.intencao === i && f(x.texto)).length;
+  for (const [i, min] of [['agenda.livre', 21], ['memoria.consultar', 18], ['tarefas.consultar', 24], ['lembrete.criar', 28]]) assert.ok(conta(i, entra) >= min, `${i}: ${conta(i, entra)}`);
+  for (const i of ['conversa', 'pesquisa.web', 'clima.consultar', 'plano.pedir', 'fora_escopo']) assert.ok(conta(i, (t) => !L.pareceTarefa(t) && !L.pedeNaAgenda(t) && P.pedidoSolto(t)) === 0, i);
+});
+await test('atende: só com a chave; desligada, as mesmas frases seguem para a conversa', async () => {
+  const off = montar({ passos: [texto('ok')] }); const on = montar({ passos: [texto('ok')], env: { ...ENV_G, YUI_PEDIDO_SOLTO: 'ativo' } });
+  for (const t of SOLTOS) { assert.equal(await on.laco.atende(DONO, t), true, t); }
+  for (const t of ['tô livre sexta de tarde?', 'o que falta eu fazer?', 'o que eu te falei do projeto?', 'põe leite no mercado']) assert.equal(await off.laco.atende(DONO, t), false, t);
+  for (const t of CONVERSAS) assert.equal(await on.laco.atende(DONO, t), false, t);
+});
+await test('as regras a mais só vão no pedido solto com a chave ligada, e só citam ferramenta oferecida', async () => {
+  const sistema = async (env, fala) => { const m = montar({ passos: [texto('Está livre.')], env }); await m.pedir(fala); return m.modelo.chamadas[0]; };
+  const ligada = { ...ENV_G, YUI_PEDIDO_SOLTO: 'ativo' }; const RE = /falou solto/;
+  const a = await sistema(ligada, 'tô livre sexta de tarde?'); assert.match(a.messages[0].content, RE);
+  assert.ok(a.messages[0].content.startsWith('PERSONA'), 'o jeito dela continua na frente');
+  const oferecidas = a.tools.map((t) => t.function.name);
+  for (const n of a.messages[0].content.match(/yui_[a-z_]+/g)) if (n !== 'yui_') assert.ok(oferecidas.includes(n), n);
+  assert.doesNotMatch((await sistema(ligada, 'apaga o lembrete 3')).messages[0].content, RE, 'pedido de sempre: as regras de sempre');
+  assert.doesNotMatch((await sistema(ENV_G, 'tô livre sexta de tarde?')).messages[0].content, RE, 'chave desligada');
+  assert.deepEqual(P.regrasDoPedidoSolto([]).filter((l) => /yui_/.test(l)), []);
+  assert.equal(P.regrasDoPedidoSolto(oferecidas).filter((l) => /—/.test(l)).length, 0);
+});
+await test('"tô livre?" lê a agenda e responde; "tenho que pagar amanhã" não cria nada, e o "sim" à oferta cria o lembrete', async () => {
+  const env = { ...ENV_G, YUI_PEDIDO_SOLTO: 'ativo' };
+  const a = montar({ env, passos: [usa(chamada('yui_agenda_ler', { periodo: 'semana' })), texto('Sexta às 9h tem reunião com o contador; de tarde você está livre.')] });
+  const ra = await a.pedir('tô livre sexta de tarde?'); assert.match(ra.texto, /livre/); assert.deepEqual(a.executadas.map((x) => x.nome), ['yui_agenda_ler']);
+  const b = montar({ env, passos: [texto('Boleto não perdoa. Quer que eu te lembre? 😊'), usa(chamada('yui_lembretes_criar', { texto: 'pagar o boleto', quando: 'amanhã às 9h' })), texto('Criei o lembrete para amanhã às 9h.')] });
+  const rb = await b.pedir('tenho que pagar o boleto amanhã', { pelaConversa: true }); assert.equal(rb.usouFerramenta, false); assert.equal(b.noDisco().length, 0);
+  const ofertas = b.modelo.chamadas[0].tools.map((t) => t.function.name); assert.ok(ofertas.includes('yui_agenda_ler')); assert.ok(!ofertas.some((n) => /_criar$/.test(n)), 'só contou: sem ferramenta de criar');
+  for (const t of ['kkk que preguiça', 'me conta uma piada', 'bora jogar']) assert.equal(await b.laco.atende(DONO, t), false, t);
+  assert.equal(await b.laco.atende(DONO, 'sim, às 9h'), true); await b.pedir('sim, às 9h'); assert.equal(b.noDisco().length, 1);
+  assert.ok(b.modelo.chamadas[1].tools.some((t) => t.function.name === 'yui_lembretes_criar')); assert.doesNotMatch(b.modelo.chamadas[1].messages[0].content, /falou solto/);
+});
+await test('comentário com "anotado!" de mentira: sem ferramenta, a resposta não finge', async () => {
+  const m = montar({ env: { ...ENV_G, YUI_PEDIDO_SOLTO: 'ativo' }, passos: [texto('Criei o lembrete de pagar o boleto.')] });
+  const r = await m.pedir('tenho que pagar o boleto amanhã', { pelaConversa: true }); assert.ok(r.texto.startsWith(L.TEXTO_NAO_FIZ)); assert.equal(m.noDisco().length, 0);
+});
+const LIGADA = { ...ENV_G, YUI_PEDIDO_SOLTO: 'ativo' };
+await test('pedido solto sem nada gravado: "anotado", "pode deixar" e "te cobro" não passam; a resposta honesta passa', async () => {
+  const diz = async (fala, t) => (await montar({ env: LIGADA, passos: [texto(t)] }).pedir(fala)).texto;
+  for (const [fala, t] of [['me cobra depois o boleto', 'Anotado!'], ['me cobra depois o boleto', 'Marquei aqui, vou te cobrar.'], ['não deixa eu esquecer do boleto', 'Fechado, não vou deixar você esquecer.'], ['me dá um toque às 16h', 'Pode deixar, às 16h eu te dou um toque.'], ['me acorda amanhã às 7h', 'Deixa comigo, te acordo às 7h.'],
+    ['me cobra depois o boleto', 'Combinado, depois eu cobro.'], ['me cobra depois o boleto', 'Te cobro amanhã às 9h! Quer mais alguma coisa?'], ['não deixa eu esquecer do boleto', 'Tá comigo, relaxa.'], ['põe leite no mercado', 'Leite anotadinho!'], ['o do contador pode dar baixa', 'Dei baixa no do contador.'], ['o do contador pode dar baixa', 'Baixa dada!'], ['que dia é a vistoria?', 'Te chamo sexta às 9h.'],
+    ['resolve aquilo do dentista', 'Resolvido!'], ['põe leite no mercado', 'Anotado!'], ['põe leite no mercado', 'Leite tá no mercado!'], ['bota ração nas compras', 'Botei lá.']]) assert.ok((await diz(fala, t)).startsWith(L.TEXTO_NAO_FIZ), `${fala} => ${t}`);
+  for (const [fala, t] of [['me cobra depois o boleto', 'Que horas eu te cobro?'], ['põe leite no mercado', 'Por aqui eu não consigo mexer na lista. Escreve: "adiciona leite na lista de compras".'], ['resolve aquilo do dentista', 'Achei o dentista na sexta às 15h. Quer remarcar ou cancelar?'], ['me acorda amanhã', 'Não anotei nada ainda: me diz a hora.'], ['me acorda amanhã', 'Pode deixar! Que horas?'],
+    ['põe leite no mercado', 'Pra ficar anotado, escreve: "adiciona leite na lista de compras".'], ['me cobra depois o boleto', 'Eu te cobro, se você me disser a hora.'], ['o que você sabe sobre mim?', 'Sei que eu te chamo de chefe.'], ['qual era o combinado do orçamento?', 'O combinado era: eu te cobro só depois que o cliente responder.'],
+    ['me dá um toque de como passar do chefe', 'Deixa comigo! Esquiva para a esquerda.'], ['tô livre pra opinar?', 'Tá livre, manda ver.']]) assert.equal(await diz(fala, t), t);
+});
+await test('a promessa vazia também não passa no segundo turno, nem depois do "sim"; gravou, pode dizer', async () => {
+  for (const t of ['Te cobro às 9h!', 'Beleza, te chamo às 9h.', 'Anotado!', 'Eu te lembro às 9h.']) {
+    const m = montar({ env: LIGADA, passos: [texto('Que horas eu te cobro?'), texto(t), texto(t)] }); await m.pedir('me cobra depois o boleto');
+    assert.equal(await m.laco.atende(DONO, 'às 9h'), true); assert.ok((await m.pedir('às 9h')).texto.startsWith(L.TEXTO_NAO_FIZ), t); assert.equal(m.noDisco().length, 0);
+  }
+  const history = [{ role: 'user', content: 'amanhã tenho que levar o carro' }, { role: 'assistant', content: 'Se quiser, eu te lembro.' }];
+  assert.ok((await montar({ env: LIGADA, passos: [texto('Te cobro amanhã!'), texto('Te cobro amanhã!')] }).pedir('sim', { history })).texto.startsWith(L.TEXTO_NAO_FIZ));
+  const g = montar({ env: LIGADA, passos: [usa(chamada('yui_lembretes_criar', { texto: 'pagar o boleto', quando: 'amanhã às 9h' })), texto('Anotado, te cobro amanhã às 9h.'), texto('Pode deixar, te cobro!')] });
+  assert.match((await g.pedir('me cobra o boleto amanhã às 9h')).texto, /te cobro amanhã às 9h/); assert.equal(g.noDisco().length, 1);
+  assert.equal((await g.pedir('valeu')).texto, 'Pode deixar, te cobro!', 'o lembrete já existe');
+});
+await test('o que foi lido nas tarefas, nos lembretes ou na memória não vira "não li a sua agenda"; e "está livre" sem ler não sai', async () => {
+  const le = async (fala, ferramenta, args, t) => { const m = montar({ env: LIGADA, passos: [usa(chamada(ferramenta, args)), texto(t)] }); return (await m.pedir(fala)).texto; };
+  const duas = 'Você tem duas:\n- segunda: pagar o boleto\n- sexta: ligar pro contador';
+  assert.equal(await le('quais pepinos eu tenho pra resolver?', 'yui_lembretes_listar', {}, duas), duas);
+  for (const [fala, f, t] of [['o que falta comprar?', 'yui_listas_ler', 'Na lista de compras está anotado: leite e café.'], ['o que falta comprar?', 'yui_listas_ler', 'Tá na lista: leite e café.'], ['resolve aquilo do dentista', 'yui_lembretes_listar', 'Achei um lembrete anotado: ligar pro dentista. O que você quer que eu faça?'], ['separa o que tenho amanhã', 'yui_lembretes_listar', 'Pronto! Nos lembretes tem o boleto anotado pra amanhã.']]) assert.equal(await le(fala, f, {}, t), t);
+  for (const t of ['Sim, você está livre sexta de tarde.']) assert.equal(await le('tô livre sexta de tarde?', 'yui_lembretes_listar', {}, t), L.TEXTO_SEM_LER, 'leu os lembretes, e não a agenda');
+  const marcado = 'O dentista está marcado na sua agenda para sexta às 15h.'; assert.equal(await le('que dia é o dentista?', 'yui_agenda_ler', { periodo: 'semana' }, marcado), marcado);
+  const semLer = async (fala, t) => (await montar({ env: LIGADA, passos: [texto(t)] }).pedir(fala)).texto;
+  for (const [fala, t] of [['tô livre sexta de tarde?', 'Está livre, pode marcar.'], ['tem algo marcado pra sábado?', 'Não tem nada marcado no sábado.'], ['que dia é o dentista?', 'Você tem dentista sexta.'], ['tô livre sexta de tarde?', 'Está livre sim! Quer que eu marque alguma coisa?'], ['o que tem amanhã?', 'Amanhã você não tem nada.'], ['onde cabe uma call de uma hora?', 'Sexta às 15h dá certinho.']]) assert.equal(await semLer(fala, t), L.TEXTO_SEM_LER, t);
+  assert.equal(await semLer('tô livre sexta de tarde?', 'Não consegui ver sua agenda agora.'), 'Não consegui ver sua agenda agora.');
+});
+await test('a recusa, o "valeu" e o assunto novo não ficam presos no pedido de antes', async () => {
+  for (const t of ['valeu', 'obrigado', 'muito obrigada!', 'valeu, yui']) assert.equal(P.aceitouAviso(t, 'Quer que eu te lembre?'), false, t);
+  for (const t of ['ss', 'isso aí', 'claro que sim', 'tá bom', 'pode mandar', 'daqui 2h', 'em 10 minutos', 'sim, uma hora antes', 'sim, obrigado']) assert.equal(P.aceitouAviso(t, 'Quer que eu te lembre?'), true, t);
+  for (const [fala, resposta] of [['não precisa', 'Combinado!'], ['kkk que preguiça', 'Fechado, descansa.'], ['valeu', 'Fechado!']]) {
+    const m = montar({ env: LIGADA, passos: [texto('Que horas?'), texto(resposta), texto(resposta)] }); await m.pedir('me cobra o relatório depois'); assert.equal((await m.pedir(fala)).texto, resposta, fala);
+  }
+  const m = montar({ env: LIGADA, passos: [texto('Quer que eu te lembre amanhã?')] }); await m.pedir('me cobra o boleto');
+  const disse = (t) => [{ role: 'assistant', content: t }];
+  assert.equal(await m.laco.atende(DONO, 'sim', { history: disse('Quer ouvir uma piada?') }), false, 'o sim é para a pergunta de agora');
+  assert.equal(await m.laco.atende(DONO, 'sim', { history: disse('Quer que eu te lembre amanhã?') }), true);
+});
+await test('a promessa vazia e a resposta honesta, lado a lado', () => {
+  const vazia = (t, leu = false) => L.prometeuEmVao(t, { cuidar: true, leu });
+  for (const t of ['Vou te cobrar, me diga se mudar.', 'Te chamo às 9h, quando você terminar o treino.', 'Te cobro amanhã, me manda um abraço.', 'Pode deixar que eu não esqueço.', 'Claro, deixa comigo.', 'Beleza, pode deixar comigo.', 'Vou cobrar você amanhã.', 'Não vou esquecer.', 'Leite adicionado!', 'Guardei.', 'Vou cuidar disso.', 'Considere feito.']) assert.equal(vazia(t), true, t);
+  for (const t of ['Diz a hora e eu te aviso.', 'É só dizer a hora que eu te lembro.', 'Fala o horário que eu te acordo.', 'Assim que tiver a hora eu te aviso.', 'Me passa a hora que eu te cobro.', 'Eu lembro que você me falou do aluguel.', 'Te aviso que amanhã a loja fecha cedo.', 'Ainda não anotei nada.', 'Quer que eu te cobre amanhã?']) assert.equal(vazia(t), false, t);
+  assert.equal(vazia('Já tem lembrete pra isso: vou te avisar sexta às 10h.', true), false); assert.equal(vazia('Já tem lembrete pra isso: vou te avisar sexta às 10h.'), true, 'sem ter lido, é chute');
+});
+await test('"não tem nada" nos lembretes lidos não é sobre a agenda; e quem admite que não leu não é barrado', async () => {
+  const nos = 'Nos lembretes não tem nada pra amanhã.';
+  assert.equal((await montar({ env: LIGADA, passos: [usa(chamada('yui_lembretes_listar', {})), texto(nos)] }).pedir('o que tem amanhã?')).texto, nos);
+  for (const t of ['Não tenho como saber se você está livre sem abrir a agenda.', 'Não posso afirmar que você está livre.']) assert.equal((await montar({ env: LIGADA, passos: [texto(t)] }).pedir('tô livre sexta de tarde?')).texto, t);
+});
+await test('quem só contou fica sem as ferramentas de criar; quem pediu com "preciso" não', () => {
+  for (const t of ['tenho que pagar o boleto amanhã', 'esqueci do dentista', 'preciso comprar café', 'tenho que colocar gasolina', 'preciso avisar o chefe que vou atrasar', 'tenho que criar um vídeo novo', 'preciso marcar um médico']) assert.equal(P.soContouPendencia(t), true, t);
+  for (const t of ['preciso de um alarme amanhã às 7', 'preciso que me acorde às 7', 'preciso que você me cobre disso amanhã', 'tenho que sair às 8 amanhã, me chama', 'preciso que inclua o dentista sexta 10h', 'tenho que pagar o boleto, me lembra', 'tenho que pagar, anota aí', 'tenho que ir no dentista que dia?', 'oi']) assert.equal(P.soContouPendencia(t), false, t);
+});
+await test('nenhuma leitura de frase trava com texto repetitivo', () => {
+  for (const p of ['1', '11 ', 'as ', 'as 1', 'sim ', 'sim, ', 'me avisa ', 'o que tenho ', 'tenho que marcar ', 'onde cabe ', 'eu te falei ', 'hoje ', 'me da um toque ', 'contas vence ', 'kk']) {
+    const t = `${p.repeat(300).slice(0, 119)}x`; const longo = `${p.repeat(300).slice(0, 298)}x`; const t0 = performance.now();
+    P.aceitouAviso(t, 'Quer que eu te lembre?'); for (const f of [P.pedidoSolto, P.soContouPendencia, P.pedeParaCuidar, P.perguntaDaAgenda, P.perguntaSeCabe]) f(longo); L.prometeuEmVao(longo, { cuidar: true });
+    assert.ok(performance.now() - t0 < 150, `${p}: ${performance.now() - t0} ms`);
+  }
+});
+await test('o que já entrava no laço não ganha as regras do pedido solto', async () => {
+  for (const fala of ['anota ligar pro contador na lista de pendências', 'tira o boleto da lista de tarefas', 'me lembra de pagar o boleto']) { const m = montar({ env: LIGADA, passos: [texto('ok')] }); await m.pedir(fala); assert.doesNotMatch(m.modelo.chamadas[0].messages[0].content, /falou solto/, fala); }
+});
+await test('a oferta feita na conversa comum: o "sim" chega às ferramentas; sem a chave, segue como antes', async () => {
+  const history = [{ role: 'user', content: 'amanhã tenho que levar o carro' }, { role: 'assistant', content: 'Boa sorte com a oficina! Se quiser, eu te lembro.' }];
+  const on = montar({ env: LIGADA, passos: [texto('ok')] }); const off = montar({ passos: [texto('ok')] });
+  for (const t of ['sim', 'quero, às 9h', '8h30']) { assert.equal(await on.laco.atende(DONO, t, { history }), true, t); assert.equal(await off.laco.atende(DONO, t, { history }), false, t); }
+  for (const t of ['pode ser', 'sim, pode ser', 'sim 🙂', 'amanhã cedo', 'bora lá', 'fechou', 'sim, mas às 9h', 'quero, amanhã de manhã', 'meio-dia']) assert.equal(await on.laco.atende(DONO, t, { history }), true, t);
+  for (const t of ['kkkk', 'e o jogo ontem?', 'não precisa', 'ok, deixa pra lá', 'beleza, mas não precisa', 'zerei em 30h', 'joguei 5h ontem', 'o jogo é às 16h', 'não, mas me diz uma coisa: 10 h de sono é muito?', '👍🏽', 'claro que o jogo é bom']) assert.equal(await on.laco.atende(DONO, t, { history }), false, t);
+});
+
 console.log('C. No cérebro');
 let seq = 900000000000000000n;
 const turno = ({ user = DONO, guild = null, texto: t, call = {}, options = {} }) => ({
@@ -411,14 +541,14 @@ const turno = ({ user = DONO, guild = null, texto: t, call = {}, options = {} })
   ownText: t, memoryQuery: t, channel: { serverPrompt: null, channelSettings: null, radioBlock: '', toolsActive: ['search_web', 'check_steam'], toolsDisabled: [], maxTokens: {} },
   step: 1, prompt: `user: "${t}"`, options: { main: true, persona: false, memory: false, pedidoDireto: true, ...options },
 });
-function cerebro({ ligado = true, responder, ia } = {}) {
+function cerebro({ ligado = true, responder, ia, env = {} } = {}) {
   const fake = createFakeAiBackend();
   const chamadasIa = [];
   const pedidos = [];
   const ai = { listBackends: () => [{ name: 'falsa', active: true }], async chat(a) { chamadasIa.push(a); return ia ? ia(a) : fake.chat(a); } };
   const laco = { elegivel: L.elegivel, atende: (u, f) => L.pareceTarefa(f), contadores: () => ({ pedidos: pedidos.length }), async responder(p) { pedidos.push(p); return responder ? responder(p) : { texto: 'resposta do laço', usouFerramenta: true, registros: [] }; } };
   const gravados = [];
-  const brain = conversa.createChatBrain({ ai, logger: QUIETO, env: { ...process.env, YUI_CONTEXT_ENABLED: 'true', YUI_CONTEXT_SCOPE: 'all', ...(ligado ? { YUI_LACO_DM: 'on' } : {}) }, memoryBlock: () => '', lacoDaDm: laco,
+  const brain = conversa.createChatBrain({ ai, logger: QUIETO, env: { ...process.env, YUI_CONTEXT_ENABLED: 'true', YUI_CONTEXT_SCOPE: 'all', ...(ligado ? { YUI_LACO_DM: 'on' } : {}), ...env }, memoryBlock: () => '', lacoDaDm: laco,
     context: { enabled: () => true, init: async () => {}, read: () => [], lastAt: () => null, recordOnce: (target, payload) => { gravados.push(payload); return { recorded: true }; } } });
   return { brain, pedidos, chamadasIa, gravados };
 }
@@ -439,6 +569,42 @@ await test('ligada: o pedido do dono na DM vai ao laço (com o prompt e as ferra
   assert.equal(c.chamadasIa.length, 0);
   assert.equal(c.pedidos[0].fala, PEDIDO);
   assert.equal(c.pedidos[0].ferramentasDoBot.includes('check_steam'), true);
+});
+await test('a passagem: a IA da conversa pede para ver as coisas dele e a mensagem vai ao laço; sem a chave, nada é oferecido', async () => {
+  const SOLTO = { YUI_PEDIDO_SOLTO: 'ativo' }; const pedido = '```json\n{ "thought": "ver a agenda", "tool": "ver_coisas_do_dono", "args": {} }\n```'; const fala = 'niver da minha tia é quando mesmo?';
+  const c = cerebro({ env: SOLTO, ia: async () => pedido });
+  const r = await c.brain.turn(turno({ texto: fala }), META);
+  assert.equal(r.text, 'resposta do laço'); assert.equal(c.pedidos.length, 1); assert.equal(c.pedidos[0].pelaConversa, true); assert.equal(c.pedidos[0].fala, fala);
+  assert.match(c.chamadasIa[0].system, /ver_coisas_do_dono/); assert.doesNotMatch(c.pedidos[0].system, /ver_coisas_do_dono/, 'o laço tem as ferramentas de verdade');
+  assert.equal(c.chamadasIa.length, 1); assert.equal(c.brain.stats().passagensAoLaco, 1);
+  // modelo fraco: aspas simples, outra chave, cerca, JSON cortado; o nome basta
+  for (const torto of ["{'thought':'ver','tool':'ver_coisas_do_dono','args':{}}", '{"name":"ver_coisas_do_dono"}', '```json\n{"ferramenta":"ver_coisas_do_dono"}\n```', 'Deixa eu ver: {"action": "VER_COISAS_DO_DONO"', '{ "tool": "ver_coisas_do_dono", "args": {']) {
+    const t = cerebro({ env: SOLTO, ia: async () => torto }); assert.equal((await t.brain.turn(turno({ texto: fala }), META)).text, 'resposta do laço', torto); assert.equal(t.pedidos.length, 1);
+  }
+  // o laço desistiu: a conversa responde de novo, sem o convite e com o aviso; se insistir no JSON ou cair, sai o texto honesto
+  const volta = cerebro({ env: SOLTO, ia: async (a) => (/\[AVISO\] Agora não deu/.test(a.system) ? 'Não consegui olhar agora, tenta daqui a pouco.' : pedido), responder: async () => null }); const rv = await volta.brain.turn(turno({ texto: fala }), META);
+  assert.equal(rv.text, 'Não consegui olhar agora, tenta daqui a pouco.'); assert.equal(volta.chamadasIa.length, 2); assert.equal(volta.pedidos.length, 1); assert.doesNotMatch(volta.chamadasIa[1].system, /ver_coisas_do_dono/);
+  for (const ia of [async () => pedido, async (a) => { if (/\[AVISO\] Agora não deu/.test(a.system)) throw new Error('fora'); return pedido; }, async (a) => (/\[AVISO\] Agora não deu/.test(a.system) ? ' ' : pedido)]) {
+    const nada = cerebro({ env: SOLTO, ia, responder: async () => null }); assert.equal((await nada.brain.turn(turno({ texto: fala }), META)).text, P.TEXTO_NAO_VI); assert.equal(nada.pedidos.length, 1);
+  }
+  const eco = cerebro({ env: SOLTO, ia: async () => pedido, responder: async () => ({ texto: pedido, usouFerramenta: false, registros: [] }) }); assert.equal((await eco.brain.turn(turno({ texto: fala }), META)).text, P.TEXTO_NAO_VI);
+  const mentiu = cerebro({ env: SOLTO, ia: async (a) => (/\[AVISO\] Agora não deu/.test(a.system) ? 'Prontinho, marquei na sua agenda para sexta.' : pedido), responder: async () => null }); const rm = await mentiu.brain.turn(turno({ texto: fala }), META); assert.ok(rm.text.endsWith(L.NOTA_NADA_MUDOU)); assert.equal(mentiu.pedidos.length, 1);
+  const conversa1 = cerebro({ env: SOLTO, ia: async () => 'Oi! Tudo bem por aqui.' }); assert.equal((await conversa1.brain.turn(turno({ texto: 'oi, tudo bem?' }), META)).text, 'Oi! Tudo bem por aqui.'); assert.equal(conversa1.pedidos.length, 0);
+  const off = cerebro({ ia: async () => 'Não sei.' }); await off.brain.turn(turno({ texto: fala }), META); assert.doesNotMatch(off.chamadasIa[0].system, /ver_coisas_do_dono/);
+  for (const t of [{ texto: fala, user: MEMBRO }, { texto: fala, guild: GUILD }, { texto: fala, options: { pedidoDireto: false } }, { texto: fala, options: { attachment: true } }, { texto: fala, call: { thirdParty: true } }]) {
+    const x = cerebro({ env: SOLTO, ia: async () => 'ok' }); await x.brain.turn(turno(t), META); for (const a of x.chamadasIa) assert.doesNotMatch(a.system, /ver_coisas_do_dono/); assert.equal(x.pedidos.length, 0);
+  }
+});
+await test('o laço cai num pedido solto: a conversa sabe, a promessa sai com a nota, e a falha da IA conta', async () => {
+  const SOLTO = { YUI_PEDIDO_SOLTO: 'ativo' }; const AV = /\[AVISO\] Agora não deu/; const pedido = '{"tool":"ver_coisas_do_dono"}';
+  const c = cerebro({ env: SOLTO, ia: async () => 'Não deu para marcar agora.', responder: async () => null }); await c.brain.turn(turno({ texto: PEDIDO }), META); assert.match(c.chamadasIa[0].system, AV);
+  const off = cerebro({ ia: async () => 'Não deu.', responder: async () => null }); await off.brain.turn(turno({ texto: PEDIDO }), META); assert.doesNotMatch(off.chamadasIa[0].system, AV, 'chave desligada: como antes');
+  const mente = cerebro({ env: SOLTO, ia: async (a) => (AV.test(a.system) ? 'Fechado, te cobro amanhã!' : pedido), responder: async () => null });
+  assert.ok((await mente.brain.turn(turno({ texto: 'fica no meu pé com a academia' }), META)).text.endsWith(L.NOTA_NADA_MUDOU));
+  const promete = cerebro({ env: SOLTO, ia: async () => 'Pode deixar, te dou um toque às 16h!' }); assert.equal((await promete.brain.turn(turno({ texto: 'me dá um toque às 16h' }), META)).text, 'resposta do laço'); assert.equal(promete.pedidos[0].pelaConversa, true);
+  const semChave = cerebro({ ia: async () => 'Pode deixar, te dou um toque às 16h!' }); await semChave.brain.turn(turno({ texto: 'me dá um toque às 16h' }), META); assert.equal(semChave.pedidos.length, 0);
+  const fechada = cerebro({ env: SOLTO, responder: async () => null, ia: async (a) => { if (AV.test(a.system)) throw Object.assign(new Error('x'), { code: 'PERFIL_FECHADO', mensagemCurta: 'A rota privada está fechada.' }); return pedido; } });
+  const rf = await fechada.brain.turn(turno({ texto: 'niver da minha tia é quando mesmo?' }), META); assert.equal(rf.text, 'A rota privada está fechada.'); assert.equal(rf.failed, true); assert.equal(fechada.brain.stats().aiFailures, 1);
 });
 await test('ligada: conversa comum segue igual; membro, servidor, voz, terceiros, encaminhada e anexo nunca entram', async () => {
   const c = cerebro();
