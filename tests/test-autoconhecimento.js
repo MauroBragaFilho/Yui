@@ -385,6 +385,15 @@ await test('o humor na hora certa: contado com a chave dele; a conversa só vai 
   }
   assert.equal(c.falta({ ...SOLTO, YUI_HUMOR: 'ativo' }), 'perceber o humor também pela voz');
 });
+await test('ler PDF: dito como desligado, só os do dono ou de todos, pela mesma leitura de chave do serviço, e a nota da visão acompanha', async () => {
+  const { pdfSettings } = await imp('src/services/pdf.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'visao');
+  for (const v of [undefined, 'off', 'sim', 'dono', ' TODOS ']) {
+    const env = { YUI_LER_PDF: v }; const { quem } = pdfSettings(env); const linha = Ficha.comparacaoAgora(env).find(([a]) => a === 'visão');
+    assert.equal(/leio PDF/.test(c.faz(env)), quem !== 'off'); assert.equal(/pelo dono/.test(c.faz(env)), quem === 'dono'); assert.equal(/ler PDF/.test(c.falta(env)), quem === 'off');
+    const semVisao = { ...env, YUI_VISION: 'false' }; assert.equal(c.estado(semVisao), quem === 'off' ? 'desligado' : 'ligado'); if (quem !== 'off') assert.match(c.faz(semVisao), /^leio PDF/);
+    assert.equal(linha[1], quem === 'off' ? 2 : 3); assert.equal(/documentos/.test(linha.at(-1)), quem === 'off');
+  }
+});
 await test('o aviso com ação: só contado com as chaves dele; a iniciativa vai de 3 a 4, e sem a escrita no Google sobra o lembrete', async () => {
   const { avisosComAcaoLigados } = await imp('src/core/avisos/propostaAberta.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'iniciativa');
   const linha = (env) => Ficha.comparacaoAgora(env).find(([a]) => a === 'iniciativa');

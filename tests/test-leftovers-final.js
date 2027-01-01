@@ -638,7 +638,7 @@ await test('no código-fonte: a nota do anexo nunca entra em searchPrompt; a cha
   assert.ok(src.includes('buildAttachmentPrompt(attachments, { hasText })'));
   assert.equal(src.split('searchPrompt: hasText ? currentUserPrompt : ATTACH_ONLY_SEARCH_PROMPT').length - 1, 1);
   assert.ok(!/searchPrompt:[^,}]*attachment/i.test(src.replace('ATTACH_ONLY_SEARCH_PROMPT', 'x')));
-  assert.ok(src.includes('(attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.comoFala)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {}'));
+  assert.ok(src.includes('(attachments.readCount > 0 || vision.ok || pdf?.lido || (audio.lido && !audioDaMensagem?.comoFala)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {}'));
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
@@ -728,6 +728,13 @@ await test('imagem com texto e a visão falhou: a IA recebe a nota (sem nome de 
     assert.equal(options.disableTools, undefined, 'a nota sozinha não desliga as ferramentas');
     assert.equal(options.attachmentBlock, undefined);
     assert.equal(options.searchPrompt, 'o que é isso?');
+  } finally { desligarVisao(); }
+});
+await test('imagem SEM texto e descrita: a descrição vai à IA e a foto NÃO é avisada como não lida (era, desde sempre: a leitura perdia a extensão do anexo)', async () => {
+  ligarVisao();
+  try {
+    const q = await mention(makeMsg({ content: `<@${BOT}>`, authorId: 'U-so-foto1', attachments: [img('gato.png')] }));
+    assert.ok(q[0].includes('Um gato preto no sofá.'), q[0].slice(-400)); assert.ok(!NOT_READ.test(q[0]), q[0].slice(-400));
   } finally { desligarVisao(); }
 });
 await test('imagem SEM texto e a visão falhou: resposta fixa de sempre (sem IA); visão desligada: nenhuma nota', async () => {
