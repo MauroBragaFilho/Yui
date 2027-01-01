@@ -44,8 +44,8 @@ const { despacharRotaDesktop, criarFioDoDesktop } = await imp('src/core/desktop/
 await initMemory();
 
 // ── O Google falso ──
-const estado = { eventos: new Map(), tarefas: [], pedidos: [], seq: 0, posts: 0, falharPost: () => false, falharLeitura: null, aoPost: null };
-const todosOsPedidos = [];
+const estado = { eventos: new Map(), tarefas: [], pedidos: [], seq: 0, posts: 0, falharPost: () => false, falharLeitura: null, aoPost: null, falharPatch: false };
+const todosOsPedidos = []; const corposDePatch = [];
 const servidor = http.createServer((req, res) => {
   let corpo = '';
   req.on('data', (c) => { corpo += c; });
@@ -66,7 +66,8 @@ const servidor = http.createServer((req, res) => {
       if (estado.falharLeitura === 'agenda') return json(500, { error: 'backend' });
       const de = Date.parse(u.searchParams.get('timeMin')); const ate = Date.parse(u.searchParams.get('timeMax'));
       const quando = (e) => Date.parse(e.start.dateTime ?? `${e.start.date}T12:00:00Z`);
-      const items = [...estado.eventos.values()].filter((e) => quando(e) >= de && quando(e) < ate).sort((a, b) => quando(a) - quando(b));
+      const fim = (e) => (e.end?.dateTime ? Date.parse(e.end.dateTime) : quando(e) + 1); // como o Google: timeMin compara com o FIM do evento
+      const items = [...estado.eventos.values()].filter((e) => fim(e) > de && quando(e) < ate).sort((a, b) => quando(a) - quando(b));
       return json(200, { items });
     }
     const um = /^\/calendar\/v3\/calendars\/[^/]+\/events\/([^/]+)$/.exec(u.pathname);
@@ -74,6 +75,17 @@ const servidor = http.createServer((req, res) => {
     if (/^\/tasks\/v1\/lists\/[^/]+\/tasks$/.test(u.pathname) && req.method === 'GET') {
       if (estado.falharLeitura === 'tarefas') return json(500, { error: 'backend' });
       return json(200, { items: estado.tarefas });
+    }
+    const tarefa = /^\/tasks\/v1\/lists\/[^/]+\/tasks\/([^/]+)$/.exec(u.pathname);
+    if (tarefa) {
+      const i = estado.tarefas.findIndex((x) => x.id === tarefa[1]);
+      if (i < 0) return json(404, { error: 'not_found' });
+      if (req.method === 'PATCH') {
+        corposDePatch.push(corpo);
+        if (estado.falharPatch) return json(500, { error: 'backend' });
+        estado.tarefas = estado.tarefas.map((x, j) => (j === i ? { ...x, ...JSON.parse(corpo) } : x)); // cópia: a lista dos testes não muda
+      }
+      return json(200, estado.tarefas[i]);
     }
     return json(404, { error: 'rota' });
   });
@@ -93,7 +105,7 @@ const TAREFAS = [
   { title: 'Estudar inglês', status: 'needsAction' },
 ];
 const limpar = () => {
-  Object.assign(estado, { pedidos: [], posts: 0, falharPost: () => false, falharLeitura: null, aoPost: null, tarefas: TAREFAS });
+  Object.assign(estado, { pedidos: [], posts: 0, falharPost: () => false, falharLeitura: null, aoPost: null, falharPatch: false, tarefas: TAREFAS });
   estado.eventos.clear(); relogio.t = AGORA.getTime();
 };
 const semear = (titulo, inicio, fim, extra = {}) => { const id = `s${++estado.seq}`; estado.eventos.set(id, { id, status: 'confirmed', summary: titulo, start: { dateTime: inicio }, end: { dateTime: fim }, ...extra }); };
@@ -421,8 +433,8 @@ const DA_SEMANA = [
 ];
 let nEstado = 0;
 /** O assunto na DM e o assistente do Google de verdade, contra o Google falso. `arquivo` repetido = o cérebro reiniciou. */
-async function sozinha({ extra = {}, arquivo = path.join(tmp, `assunto${++nEstado}.json`), tarefas = DA_SEMANA, em = dom(17, 5), base = true } = {}) {
-  const m = montar({ extra: { YUI_DM_ASSUNTO: 'ativo', YUI_GOOGLE_SEMANA_SOZINHA: 'ativo', YUI_SEM_CODIGO: 'ativo', ...extra } });
+async function sozinha({ escopos, extra = {}, arquivo = path.join(tmp, `assunto${++nEstado}.json`), tarefas = DA_SEMANA, em = dom(17, 5), base = true } = {}) {
+  const m = montar({ ...(escopos ? { escopos } : {}), extra: { YUI_DM_ASSUNTO: 'ativo', YUI_GOOGLE_SEMANA_SOZINHA: 'ativo', YUI_SEM_CODIGO: 'ativo', ...extra } });
   const ctl = { fala: 0, entrega: async () => ({ sent: true }), pergunta: false };
   const dms = []; const historico = [];
   const servico = Assunto.criarDmAssunto({
@@ -520,7 +532,7 @@ await test('mudou a agenda ou as tarefas: nada é marcado e sai um plano novo, c
   const m = await sozinha(); await m.passada();
   semear('Dentista', new Date(dom(9, 0, 1)).toISOString(), new Date(dom(10, 0, 1)).toISOString());
   const r = await m.naDm('sim');
-  assert.match(r.text, /^O plano mudou desde que eu montei a semana \(a agenda, as tarefas ou a hora\), então refiz e não marquei nada ainda\.\n\n\*\*Sua semana\*\*/);
+  assert.match(r.text, /^O plano mudou desde que eu mandei a proposta \(a agenda, as tarefas ou a hora\), então refiz e não marquei nada ainda\.\n\n\*\*Sua semana\*\*/);
   assert.match(r.text, /Vou marcar estes 3 horários[^]*Enviar relatório\*\* — seg\., 04\/01, 10:30–11:30/);
   assert.equal(posts(), 0); assert.equal(m.servico.semanaAberta(), null);
   assert.match((await m.naDm('sim')).text, /^Pronto, marquei 3[^]*10:30: Enviar relatório/); assert.equal(posts(), 3);
@@ -534,7 +546,7 @@ await test('as tarefas sumiram (ele já fez): não marca nada e diz por quê', a
   const m = await sozinha(); await m.passada();
   estado.tarefas = [];
   const r = await m.naDm('sim');
-  assert.match(r.text, /^O plano mudou desde que eu montei a semana, então não marquei nada\.\n\n[^]*Não achei tarefa aberta/); assert.equal(posts(), 0);
+  assert.match(r.text, /^O plano mudou desde que eu mandei a proposta, então não marquei nada\.\n\n[^]*Não achei tarefa aberta/); assert.equal(posts(), 0);
   assert.deepEqual(await m.naDm('sim'), { handled: false });
 });
 await test('o Google fora do ar na hora do "sim": diz que não marcou', async () => {
@@ -713,9 +725,275 @@ await test('o estado estragado em disco não abre proposta nenhuma', async () =>
 Assunto.definirServicoDoAssunto(null);
 
 section('F. o que nunca acontece');
-await test('nenhum PATCH nem DELETE em tudo o que foi feito', () => {
+await test('nenhum PATCH nem DELETE em tudo o que foi feito até aqui', () => {
   assert.ok(todosOsPedidos.includes('POST'));
   assert.deepEqual(todosOsPedidos.filter((x) => !['GET', 'POST'].includes(x)), []);
+});
+
+section('H. o que ficou para trás, à noite (a mesma chave)');
+const { normChars } = await imp('src/reminders/when.js');
+const { feitasDaLista, qualFeita } = await imp('src/integrations/google/semana.js');
+const COM_ID = DA_SEMANA.map((x, i) => ({ ...x, id: `tarefa${i + 1}xyz` }));
+const patches = () => estado.pedidos.filter((p) => p.metodo === 'PATCH').length;
+const naAgenda = (titulo, h, d, dur = 60, extra) => semear(titulo, new Date(dom(h, 0, d)).toISOString(), new Date(dom(h, dur, d)).toISOString(), extra);
+/** Terça, 05/01/2027, 19:05: `quais` tinham horário hoje e o horário passou. */
+async function noite({ quais = ['Enviar relatório'], tarefas = COM_ID, em = dom(19, 5, 2), d = 2, ...x } = {}) {
+  const m = await sozinha({ tarefas, em, ...x });
+  quais.forEach((t, i) => naAgenda(t, 9 + i, d));
+  return m;
+}
+const abertasNoGoogle = () => estado.tarefas.filter((t) => t.status !== 'completed').map((t) => t.title);
+
+await test('a hora: de segunda a sábado das 19h às 21h; propõe de amanhã a 7 dias e vale até o fim de amanhã', () => {
+  const h = (t, ultima) => W.horaDoQueFicou({ agora: t, fuso: 'America/Cuiaba', ultima });
+  for (const t of [dom(18, 59, 2), dom(21, 0, 2), dom(19, 30), dom(19, 30, 7), dom(9, 0, 3)]) assert.equal(h(t), null, new Date(t).toISOString());
+  for (const t of [dom(19, 0, 2), dom(20, 59, 2)]) assert.deepEqual({ ...h(t) }, { id: 'atras:2027-01-05', desde: new Date(dom(0, 0)), de: new Date(dom(0, 0, 3)), ate: new Date(dom(0, 0, 10)), valeAte: dom(0, 0, 4) });
+  assert.ok(h(dom(19, 0, 1)) && h(dom(19, 0, 6)), 'segunda e sábado também');
+  assert.equal(+h(dom(19, 0, 2), dom(19, 5, 1)).desde, dom(19, 5, 1), 'desde a última proposta'); assert.equal(+h(dom(19, 0, 5), dom(19, 5, 1)).desde, dom(0, 0, 3), 'no máximo desde anteontem');
+});
+await test('o horário passou e a tarefa continua aberta: propõe outro, sem marcar nada, uma vez no dia', async () => {
+  const m = await noite({ em: dom(18, 40, 2), extra: { YUI_DM_ASSUNTO_INTERVALO_MIN: '10' } });
+  assert.equal(await m.passada(), 'nada'); assert.equal(estado.pedidos.length, 0, 'antes da hora nem lê');
+  relogio.t = dom(19, 5, 2); assert.equal(await m.passada(), 'enviado');
+  assert.equal(m.dms[0].texto, [
+    'O horário desta tarefa passou e ela continua aberta no Google Tarefas. Ainda não marquei nada.', '',
+    'Posso marcar este novo horário na sua agenda do Google:', '**Enviar relatório** — qua., 06/01, 09:00–10:00 (vence hoje)', '',
+    ...m.dms[0].texto.split('\n').slice(5, -3),
+    'Responda **sim** para marcar ou **não** para deixar como está.', 'Se já fez, diga **já fiz** que eu concluo no Google Tarefas.',
+    'Se não quiser estes avisos, diga “para de organizar minha semana sozinha”.',
+  ].join('\n'));
+  assert.equal(posts(), 0); assert.equal(patches(), 0);
+  assert.deepEqual(m.historico, [W.NO_HISTORICO_PARA_TRAS]);
+  assert.doesNotMatch(m.disco(), /relat|Enviar/i);
+  assert.match((await m.naDm('não')).text, /não mexi no Google/); relogio.t = dom(20, 30, 2); m.ctl.fala = 0;
+  assert.equal(await m.passada(), 'nada'); assert.equal(m.dms.length, 1);
+  naAgenda('Enviar relatório', 10, 3); relogio.t = dom(19, 5, 3); // no outro dia passou de novo
+  assert.equal(await m.passada(), 'enviado'); assert.doesNotMatch(m.dms[1].texto, /Se não quiser estes avisos/);
+});
+await test('não é para trás: ainda por vir, em andamento, de três dias atrás, de dia inteiro, cancelado, já concluída ou já com outro horário', async () => {
+  const casos = {
+    'por vir': () => naAgenda('Enviar relatório', 20, 2), 'em andamento': () => naAgenda('Enviar relatório', 19, 2), 'três dias atrás': () => naAgenda('Enviar relatório', 9, -1),
+    'dia inteiro': () => estado.eventos.set('di', { id: 'di', status: 'confirmed', summary: 'Enviar relatório', start: { date: '2027-01-05' }, end: { date: '2027-01-06' } }),
+    outra: () => naAgenda('Dentista', 9, 2), 'com outro horário': () => { naAgenda('Enviar relatório', 9, 2); naAgenda('Enviar relatório', 10, 4); },
+    concluída: () => { naAgenda('Enviar relatório', 9, 2); estado.tarefas = COM_ID.slice(1); },
+  };
+  for (const [nome, preparar] of Object.entries(casos)) { limpar(); const m = await noite({ quais: [] }); preparar(); assert.equal(await m.passada(), 'nada', nome); assert.equal(m.dms.length, 0, nome); }
+});
+await test('desligada ou pausada: nada é lido e nada sai; e o Google fora do ar também não vira mensagem', async () => {
+  const m = await noite({ extra: { YUI_GOOGLE_SEMANA_SOZINHA: 'off' } }); assert.equal(await m.passada(), 'nada'); assert.equal(estado.pedidos.length, 0);
+  limpar(); const b = await noite(); b.servico.pausarSemana(); assert.equal(await b.passada(), 'nada'); assert.equal(estado.pedidos.length, 0);
+  limpar(); const c = await noite(); estado.falharLeitura = 'agenda'; assert.equal(await c.passada(), 'nada'); estado.falharLeitura = null; relogio.t += 30 * MINUTO; assert.equal(await c.passada(), 'nada'); relogio.t += 31 * MINUTO; assert.equal(await c.passada(), 'enviado');
+});
+await test('o "sim" marca o novo horário, mesmo no dia seguinte e depois de um reinício', async () => {
+  const m = await noite({ quais: ['Enviar relatório', 'Estudar inglês'] }); await m.passada();
+  assert.match(m.dms[0].texto, /^O horário destas tarefas passou e elas continuam abertas/); assert.match(m.dms[0].texto, /Posso marcar estes novos horários na sua agenda do Google:\n1\. [^]*\n2\. /); assert.match(m.dms[0].texto, /\*\*já fiz a 1\*\* ou \*\*já fiz todas\*\*/);
+  const b = await sozinha({ arquivo: m.arquivo, base: false, em: dom(7, 30, 3), tarefas: COM_ID });
+  assert.match((await b.naDm('sim')).text, /^Pronto, marquei 2 na sua agenda:/); assert.equal(posts(), 2); assert.equal(patches(), 0);
+  limpar(); const c = await noite(); await c.passada(); const tarde = await sozinha({ arquivo: c.arquivo, base: false, em: dom(0, 1, 4), tarefas: COM_ID });
+  assert.equal((await tarde.naDm('sim')).handled, false, 'venceu no fim do dia seguinte'); assert.equal(posts(), 0);
+});
+await test('mudou desde o aviso: não marca, e a nova proposta só fala do que ficou para trás', async () => {
+  const m = await noite(); await m.passada(); naAgenda('Reunião', 9, 3, 90);
+  const r = await m.naDm('sim');
+  assert.match(r.text, /^O plano mudou desde que eu mandei a proposta \([^)]*\), então refiz e não marquei nada ainda\.\n\nPosso marcar este novo horário na sua agenda do Google:\n\*\*Enviar relatório\*\*/);
+  assert.doesNotMatch(r.text, /Pagar o contador|Estudar inglês|Sua semana/); assert.equal(posts(), 0);
+  assert.match((await m.naDm('sim')).text, /marquei 1/); assert.equal(posts(), 1);
+  limpar(); const b = await noite(); await b.passada(); estado.tarefas = COM_ID.slice(1);
+  assert.equal((await b.naDm('sim')).text, 'O plano mudou desde que eu mandei a proposta, então não marquei nada.'); assert.equal(posts(), 0);
+});
+await test('"já fiz" conclui a tarefa no Google, sem marcar nada, e vale uma vez só', async () => {
+  for (const fala of ['já fiz', 'Não, já fiz!', 'terminei hoje cedo', 'tá feito', 'já fiz o relatório', 'já fiz a 1']) {
+    limpar(); const m = await noite(); await m.passada();
+    const r = await m.naDm(fala);
+    assert.match(r.text, /^Feito: concluí a tarefa "Enviar relatório"/, fala); assert.equal(patches(), 1, fala); assert.equal(posts(), 0, fala);
+    assert.deepEqual(abertasNoGoogle(), ['Pagar o contador', 'Estudar inglês'], fala);
+    assert.equal(m.servico.semanaAberta(), null); await m.naDm('já fiz'); await m.naDm('sim'); assert.equal(patches(), 1, fala); assert.equal(posts(), 0, fala);
+  }
+});
+await test('duas mensagens "já fiz" juntas concluem uma vez só', async () => {
+  const m = await noite(); await m.passada();
+  const rs = await Promise.all([m.naDm('já fiz'), m.naDm('já fiz')]);
+  assert.equal(patches(), 1); assert.equal(rs.filter((r) => /concluí/.test(r.text ?? '')).length, 1);
+});
+await test('com mais de uma: "já fiz" pergunta qual, "já fiz a 1" conclui e propõe de novo o que sobrou', async () => {
+  const quais = ['Enviar relatório', 'Pagar o contador', 'Estudar inglês'];
+  const m = await noite({ quais }); await m.passada();
+  assert.match((await m.naDm('já fiz')).text, /Qual delas você já fez\?/); assert.match((await m.naDm('já fiz a 7')).text, /Não tem o número 7/); assert.equal(patches(), 0);
+  let r = await m.naDm('já fiz a 1');
+  assert.match(r.text, /^Feito: concluí a tarefa "Enviar relatório"[^\n]*\n\nPosso marcar estes novos horários na sua agenda do Google:\n1\. \*\*Pagar o contador\*\*[^]*2\. \*\*Estudar inglês\*\*/); assert.equal(patches(), 1); assert.equal(posts(), 0);
+  assert.match((await m.naDm('terminei')).text, /Qual delas você já fez\?/);
+  r = await m.naDm('já fiz a 2');
+  assert.match(r.text, /^Feito: concluí a tarefa "Estudar inglês"[^\n]*\n\nE o que sobrou, posso marcar na sua agenda do Google:\n\*\*Pagar o contador\*\*/); assert.equal(patches(), 2);
+  assert.match((await m.naDm('sim')).text, /marquei 1/); assert.equal(posts(), 1); assert.deepEqual(abertasNoGoogle(), ['Pagar o contador']);
+  limpar(); const b = await noite({ quais }); await b.passada(); r = await b.naDm('já fiz todas');
+  assert.equal((r.text.match(/Feito: concluí/g) ?? []).length, 3); assert.doesNotMatch(r.text, /Posso marcar/); assert.equal(patches(), 3);
+  limpar(); const c = await noite({ quais }); await c.passada(); r = await c.naDm('já fiz a 1 e a 2'); assert.equal(patches(), 2); assert.match((await c.naDm('já fiz')).text, /concluí a tarefa "Estudar inglês"/); assert.equal(patches(), 3); assert.equal(posts(), 0);
+});
+await test('pelo nome: só a da lista; nome que não está nela é conversa', async () => {
+  const m = await noite({ quais: ['Enviar relatório', 'Pagar o contador'] }); await m.passada();
+  assert.match((await m.naDm('já terminei a do contador')).text, /concluí a tarefa "Pagar o contador"/); assert.equal(patches(), 1);
+  limpar(); const b = await noite(); await b.passada();
+  assert.equal((await b.naDm('acabei de jantar, me conta uma novidade')).handled, false); assert.equal(patches(), 0); assert.equal(b.servico.semanaAberta(), null);
+  assert.equal(b.assistente.trocas(OWNER, 'cerebro@dm:1').length, 1, 'a conversa sabe do que ele pode estar falando');
+  limpar(); const c = await noite({ quais: ['Comprar o jantar'], tarefas: [{ id: 'tarefa9xyz', title: 'Comprar o jantar', status: 'needsAction' }] }); await c.passada();
+  await c.naDm('acabei de jantar'); assert.equal(patches(), 0, 'jantar não é comprar o jantar');
+  limpar(); const d = await noite({ quais: ['Relatório um', 'Relatório dois'], tarefas: ['Relatório um', 'Relatório dois'].map((title, i) => ({ id: `tarefa${i}rel`, title, status: 'needsAction' })) }); await d.passada();
+  assert.match((await d.naDm('já fiz o relatório')).text, /Não tenho certeza de qual você já fez: diga o número/); assert.equal(patches(), 0);
+});
+await test('nunca diz que concluiu sem concluir', async () => {
+  const m = await noite(); await m.passada(); estado.falharPatch = true;
+  let r = await m.naDm('já fiz'); assert.match(r.text, /^Não concluí a tarefa "Enviar relatório"/); assert.equal(r.feito, undefined); assert.equal(abertasNoGoogle().length, 3);
+  limpar(); const b = await noite(); await b.passada(); estado.falharLeitura = 'tarefas'; assert.match((await b.naDm('já fiz')).text, /Não consegui ler as tarefas[^]*Não concluí nada/); assert.equal(patches(), 0);
+  limpar(); const c = await noite(); await c.passada(); estado.tarefas = COM_ID.slice(1); assert.match((await c.naDm('já fiz')).text, /já não está aberta no Google Tarefas/); assert.equal(patches(), 0);
+  limpar(); const d = await noite(); await d.passada(); estado.tarefas = [...COM_ID, { ...COM_ID[0], id: 'tarefa8xyz' }]; r = await d.naDm('já fiz'); assert.match(r.text, /Há mais de uma tarefa aberta com o nome/); assert.equal(patches(), 0);
+});
+await test('sem poder mexer nas tarefas, ela não oferece o "já fiz"; sem o pedido direto, confirma antes', async () => {
+  const m = await noite({ escopos: [E.ESCOPOS_DE_ESCRITA.agenda, E.ESCOPOS.tarefas] }); assert.equal(await m.passada(), 'enviado');
+  assert.doesNotMatch(m.dms[0].texto, /já fiz/); const r = await m.naDm('já fiz'); assert.doesNotMatch(r.text ?? '', /Feito/); assert.equal(patches(), 0);
+  limpar(); const b = await noite({ extra: { YUI_SEM_CODIGO: 'off' } }); await b.passada();
+  assert.match((await b.naDm('já fiz')).text, /Vou marcar como concluída no Google Tarefas:[^]*Confirma\?/); assert.equal(patches(), 0);
+  assert.match((await b.naDm('sim')).text, /concluí a tarefa "Enviar relatório"/); assert.equal(patches(), 1);
+});
+await test('sem resposta, o aviso de ontem não segura o de hoje, e o que acabou depois do aviso entra no de amanhã', async () => {
+  const m = await noite({ quais: ['Enviar relatório'] }); naAgenda('Estudar inglês', 19, 2); await m.passada(); assert.doesNotMatch(m.dms[0].texto, /Estudar inglês/, 'ainda em andamento às 19:05');
+  naAgenda('Pagar o contador', 10, 3); relogio.t = dom(19, 5, 3); assert.equal(await m.passada(), 'enviado');
+  assert.match(m.dms[1].texto, /\*\*Pagar o contador\*\*/); assert.match(m.dms[1].texto, /\*\*Estudar inglês\*\*/); assert.doesNotMatch(m.dms[1].texto, /Enviar relatório/, 'o que já foi proposto não volta sozinho');
+  assert.match((await m.naDm('já fiz o inglês')).text, /concluí a tarefa "Estudar inglês"/); assert.equal(patches(), 1, 'a resposta vale para o aviso novo');
+  relogio.t = dom(19, 5, 4); m.ctl.fala = 0; assert.equal(await m.passada(), 'nada');
+});
+await test('a segunda que ficou presa atrás da semana de domingo aparece na terça; a proposta que o Discord recusou não conta', async () => {
+  const m = await sozinha({ tarefas: COM_ID }); assert.equal(await m.passada(), 'enviado');
+  naAgenda('Enviar relatório', 9, 1); relogio.t = dom(19, 5, 1); assert.equal(await m.passada(), 'nada');
+  relogio.t = dom(19, 5, 2); assert.equal(await m.passada(), 'enviado'); assert.match(m.dms[1].texto, /\*\*Enviar relatório\*\*/);
+  limpar(); const b = await noite(); b.ctl.entrega = async () => { throw Object.assign(new Error('x'), { code: 'DONO_CONVERSANDO' }); }; assert.equal(await b.passada(), 'dono-ativo');
+  assert.doesNotMatch(b.disco(), /proposta/); b.ctl.entrega = async () => ({ sent: true }); relogio.t = dom(20, 0, 2); assert.equal(await b.passada(), 'enviado'); assert.match(b.disco(), /"propostaEm"/);
+});
+await test('perguntar não é dizer que fez: nada é concluído e a proposta continua', async () => {
+  const quais = ['Enviar relatório', 'Pagar o contador', 'Estudar inglês'];
+  for (const t of ['já mandei o relatório', 'já fiz o relatório e fui jantar', 'já fiz o relatório?', 'fiz o relatório?', 'já fiz, né?', 'já fiz?', 'já fiz todas?', 'já paguei o contador?', 'já fiz o relatório?!']) {
+    limpar(); const m = await noite({ quais }); await m.passada();
+    assert.match((await m.naDm(t)).text, /^Ainda não mexi no Google\./, t); assert.equal(patches(), 0, t); assert.ok(m.servico.semanaAberta(), t);
+    assert.match((await m.naDm('já fiz a 1')).text, /concluí a tarefa "Enviar relatório"/, t);
+  }
+  limpar(); const b = await noite(); await b.passada(); assert.match((await b.naDm('já fiz?')).text, /Se você já fez, diga \*\*já fiz\*\*/);
+  assert.match((await b.naDm('sim')).text, /^Ainda não mexi/); assert.equal(patches() + posts(), 0, 'o "sim" aqui pode ser as duas coisas'); assert.match((await b.naDm('sim, marca')).text, /marquei 1/); assert.equal(posts(), 1); assert.equal(patches(), 0);
+});
+await test('depois de "qual delas você já fez?", o número sozinho é o que ele fez, nunca o que marcar', async () => {
+  const quais = ['Enviar relatório', 'Pagar o contador', 'Estudar inglês'];
+  for (const [t, titulo] of [['a 1', 'Enviar relatório'], ['só a 2', 'Pagar o contador'], ['a primeira', 'Enviar relatório'], ['a 3 eu já fiz', 'Estudar inglês'], ['a do contador', 'Pagar o contador'], ['só o relatório', 'Enviar relatório'], ['a dois', 'Pagar o contador']]) {
+    limpar(); const m = await noite({ quais }); await m.passada(); await m.naDm('já fiz');
+    assert.ok((await m.naDm(t)).text.startsWith(`Feito: concluí a tarefa "${titulo}"`), t); assert.equal(patches(), 1, t); assert.equal(posts(), 0, t);
+  }
+  limpar(); const b = await noite({ quais }); await b.passada(); await b.naDm('já fiz'); assert.match((await b.naDm('sim')).text, /Qual delas você já fez/); assert.match((await b.naDm('marca a 1')).text, /marquei 1/); assert.equal(patches(), 0);
+  limpar(); const c = await noite({ quais }); await c.passada(); await c.naDm('já fiz'); assert.match((await c.naDm('não')).text, /não mexi no Google/); assert.equal(c.servico.semanaAberta(), null);
+  limpar(); const d = await noite({ quais }); await d.passada(); await d.naDm('já fiz'); assert.equal((await d.naDm('que horas são')).handled, false); assert.equal(patches() + posts(), 0);
+  // o mesmo no que sobrou, que já é uma lista pedida por ele
+  limpar(); const e = await noite({ quais }); await e.passada(); await e.naDm('já fiz a 1'); await e.naDm('já fiz'); assert.match((await e.naDm('sim')).text, /Qual delas/); assert.match((await e.naDm('a 2')).text, /concluí a tarefa "Estudar inglês"/); assert.equal(posts(), 0);
+  // sem a pergunta, "a 1" continua sendo o que marcar
+  limpar(); const f = await noite({ quais }); await f.passada(); assert.match((await f.naDm('só a 1')).text, /marquei 1/); assert.equal(patches(), 0);
+});
+await test('o Google falhou ou o nome serve para duas: a proposta continua e dá para dizer de novo', async () => {
+  for (const falha of [() => { estado.falharPatch = true; }, () => { estado.falharLeitura = 'tarefas'; }]) {
+    limpar(); const m = await noite(); await m.passada(); falha(); await m.naDm('já fiz'); assert.equal(m.servico.semanaAberta()?.id, 'atras:2027-01-05');
+    estado.falharPatch = false; estado.falharLeitura = null; assert.match((await m.naDm('já fiz')).text, /concluí a tarefa "Enviar relatório"/);
+  }
+  const quais = ['Relatório um', 'Relatório dois', 'Lavar o carro']; const tarefas = quais.map((title, i) => ({ id: `tarefa${i}rel`, title, status: 'needsAction' }));
+  limpar(); const b = await noite({ quais, tarefas }); await b.passada(); assert.match((await b.naDm('já fiz o relatório')).text, /diga o número/); assert.match((await b.naDm('já fiz a 2')).text, /concluí a tarefa "Relatório dois"/);
+  estado.falharPatch = true; const r = await b.naDm('já fiz a 1'); assert.match(r.text, /^Não concluí[^]*tentar de novo, diga \*\*já fiz a 1\*\*[^]*\*\*menos a 1\*\* marca só o que falta/); assert.equal(r.feito, undefined); estado.falharPatch = false;
+  for (const t of ['sim', 'todas', 'só a 1']) { assert.match((await b.naDm(t)).text, /Você disse que já fez a 1: para eu concluir, diga \*\*já fiz a 1\*\*/, t); assert.equal(posts(), 0, t); } assert.match((await b.naDm('já fiz a 1')).text, /concluí a tarefa "Relatório um"/);
+  // uma das duas falhou de vez: não propõe de novo a que ele disse que fez
+  limpar(); const c = await noite({ quais, tarefas }); await c.passada(); estado.falharPatch = true; const x = await c.naDm('já fiz a 1 e a 2'); assert.doesNotMatch(x.text, /Posso marcar/); estado.falharPatch = false;
+  // uma já não está aberta
+  limpar(); const d = await noite({ quais, tarefas }); await d.passada(); estado.tarefas = tarefas.slice(1); const y = await d.naDm('já fiz todas'); assert.match(y.text, /^Uma delas já não está aberta/); assert.equal(patches(), 2);
+});
+await test('disse que fez e ela não concluiu: o "sim" não marca a que ele já fez', async () => {
+  const quais = ['Enviar relatório', 'Pagar o contador', 'Estudar inglês'];
+  for (const daNoite of [true, false]) for (const [falha, texto] of [[() => { estado.falharPatch = true; }, /Quando quiser tentar de novo, diga \*\*já fiz a 1\*\*/], [() => { estado.tarefas = COM_ID.slice(1); }, /(?:não está|Não achei)[^]*O resto da proposta/]]) {
+    limpar(); const m = daNoite ? await noite({ quais }) : await sozinha({ tarefas: COM_ID, em: dom(9, 0, 2) }); if (daNoite) await m.passada(); else await m.naDm('organiza minha semana');
+    falha(); assert.match((await m.naDm('já fiz a 1')).text, texto); estado.falharPatch = false;
+    assert.match((await m.naDm('sim')).text, /Você disse que já fez a 1/); assert.equal(posts(), 0);
+    let r = await m.naDm('menos a 1'); if (/^O plano mudou/.test(r.text)) { assert.doesNotMatch(r.text, /Enviar relatório/); assert.equal(posts(), 0); r = await m.naDm('sim'); }
+    assert.match(r.text, /marquei 2/); assert.equal(posts(), 2); assert.ok(![...estado.eventos.values()].some((e) => e.id.startsWith('ev') && e.summary === 'Enviar relatório' && e.start.dateTime > new Date(relogio.t).toISOString()));
+  }
+  limpar(); const b = await noite(); await b.passada(); estado.falharPatch = true; assert.match((await b.naDm('já fiz')).text, /tentar de novo, diga \*\*já fiz\*\*\.$/); estado.falharPatch = false; assert.match((await b.naDm('sim')).text, /Você disse que já fez essa[^]*diga \*\*já fiz\*\*\.$/); assert.equal(posts(), 0); assert.match((await b.naDm('já fiz')).text, /concluí/);
+});
+await test('disse que fez todas, ou duas de três, e o Google falhou; ou nenhuma está mais aberta', async () => {
+  const quais = ['Enviar relatório', 'Pagar o contador', 'Estudar inglês'];
+  for (const daNoite of [true, false]) {
+    const nova = async () => { limpar(); const m = daNoite ? await noite({ quais }) : await sozinha({ tarefas: COM_ID, em: dom(9, 0, 2) }); if (daNoite) await m.passada(); else await m.naDm('organiza minha semana'); return m; };
+    let m = await nova(); estado.falharPatch = true; assert.match((await m.naDm('já fiz todas')).text, /diga \*\*já fiz todas\*\*\.$/); estado.falharPatch = false;
+    assert.match((await m.naDm('sim')).text, /diga \*\*já fiz todas\*\*\.$/); assert.equal(posts(), 0); await m.naDm('já fiz todas'); assert.equal(patches() >= 3, true); assert.equal(posts(), 0);
+    m = await nova(); estado.falharPatch = true; await m.naDm('já fiz a 1 e a 2'); estado.falharPatch = false; assert.match((await m.naDm('só a 1')).text, /Você disse que já fez a 1 e a 2/); assert.equal(posts(), 0);
+    m = await nova(); estado.tarefas = []; assert.doesNotMatch((await m.naDm('já fiz todas')).text, /tentar de novo|continua valendo/); assert.ok(!/marquei/.test((await m.naDm('sim')).text ?? '')); assert.equal(posts(), 0);
+  }
+});
+await test('"a 1 mais tarde", "a mãe já foi" e "o relatório de ontem" não dizem que fez: pergunta', async () => {
+  for (const t of ['a 1 mais tarde', 'o contador mais tarde', 'a 2 à tarde', 'a 1 amanhã', 'a 2 às 15h']) {
+    limpar(); const m = await noite({ quais: ['Enviar relatório', 'Pagar o contador'] }); await m.passada(); await m.naDm('já fiz'); assert.match((await m.naDm(t)).text, /^Ainda não mexi/, t); assert.equal(patches() + posts(), 0, t);
+  }
+  const tarefas = ['Ligar para a mãe', 'Pagar a conta de luz'].map((title, i) => ({ id: `tarefa${i}mae`, title, status: 'needsAction' }));
+  for (const t of ['a mãe já foi', 'já paguei a conta de ontem']) { limpar(); const m = await noite({ quais: tarefas.map((x) => x.title), tarefas }); await m.passada(); assert.match((await m.naDm(t)).text, /diga o número|Qual delas/, t); assert.equal(patches(), 0, t); }
+});
+await test('o aviso que não chegou não esconde o que ficou para trás, mesmo se ele falou no meio', async () => {
+  const m = await noite(); m.ctl.entrega = async () => { await m.naDm('oi, tudo bem?'); throw Object.assign(new Error('x'), { code: 'DONO_CONVERSANDO' }); }; assert.equal(await m.passada(), 'dono-ativo'); assert.doesNotMatch(m.disco(), /proposta/);
+  m.ctl.entrega = async () => ({ sent: true }); m.ctl.fala = 0; relogio.t = dom(20, 30, 2); assert.equal(await m.passada(), 'enviado');
+  limpar(); const b = await noite(); b.ctl.entrega = async () => { throw Object.assign(new Error('x'), { code: 'DONO_CONVERSANDO' }); }; assert.equal(await b.passada(), 'dono-ativo'); assert.ok(!/marquei/.test((await b.naDm('sim')).text ?? '')); assert.equal(posts(), 0); // não chegou: não há o que confirmar
+});
+await test('dois nomes que só mudam na etiqueta: conclui a da lista', async () => {
+  const tarefas = ['[Casa] Limpar filtro', '[Escritório] Limpar filtro'].map((title, i) => ({ id: `tarefa${i}fil`, title, status: 'needsAction' }));
+  const m = await noite({ quais: ['[Casa] Limpar filtro'], tarefas }); await m.passada(); assert.match((await m.naDm('já fiz')).text, /concluí a tarefa "\[Casa\] Limpar filtro"/); assert.deepEqual(abertasNoGoogle(), ['[Escritório] Limpar filtro']);
+});
+await test('o plano mudou só para uma das escolhidas: não marca nenhuma sem mostrar de novo', async () => {
+  const m = await noite({ quais: ['Enviar relatório', 'Pagar o contador'] }); await m.passada(); estado.tarefas = COM_ID.filter((t) => t.title !== 'Pagar o contador');
+  assert.match((await m.naDm('sim')).text, /^O plano mudou/); assert.equal(posts(), 0);
+});
+await test('com a semana de domingo ainda esperando resposta, a noite de segunda não a atropela; respondida, volta ao normal', async () => {
+  const m = await sozinha({ tarefas: COM_ID }); assert.equal(await m.passada(), 'enviado');
+  naAgenda('Enviar relatório', 9, 1); relogio.t = dom(19, 5, 1); assert.equal(await m.passada(), 'nada'); assert.ok(m.servico.semanaAberta());
+  await m.naDm('não'); m.ctl.fala = 0; assert.equal(await m.passada(), 'enviado'); assert.match(m.dms[1].texto, /^O horário desta tarefa passou/); assert.match(m.dms[1].texto, /Se não quiser estes avisos/);
+});
+await test('na semana de domingo o "já fiz a 1" também conclui, e o resto da semana volta como proposta', async () => {
+  const m = await sozinha({ tarefas: COM_ID }); await m.passada();
+  const r = await m.naDm('já fiz a 1'); assert.match(r.text, /^Feito: concluí a tarefa "Enviar relatório"[^\n]*\n\n\*\*Sua semana\*\*/); assert.doesNotMatch(r.text.split('Sua semana')[1], /Enviar relatório/); assert.equal(patches(), 1);
+  assert.match((await m.naDm('sim')).text, /marquei 2/); assert.equal(posts(), 2);
+});
+await test('no "organiza minha semana" pedido por ele, o "já fiz" só vale com a chave ligada', async () => {
+  for (const [chave, n] of [['ativo', 1], ['off', 0]]) {
+    limpar(); const m = await sozinha({ tarefas: COM_ID, em: dom(9, 0, 2), extra: { YUI_GOOGLE_SEMANA_SOZINHA: chave } });
+    assert.match((await m.naDm('organiza minha semana')).text, /Vou marcar estes 3 horários/); const r = await m.naDm('já fiz a 1'); assert.equal(patches(), n, chave); assert.equal(r.handled, n === 1, chave);
+  }
+});
+await test('o estado estragado em disco não abre a proposta do que ficou para trás', async () => {
+  const bom = { id: 'atras:2027-01-05', em: dom(19, 5, 2), desde: '2027-01-05T04:00:00.000Z', de: '2027-01-06T04:00:00.000Z', ate: '2027-01-13T04:00:00.000Z', valeAte: dom(0, 0, 4), itens: ['0123456789abcdef0123'], tarefas: ['0123456789abcdef0123'] };
+  for (const [semana, abre] of [[bom, true], [{ ...bom, desde: 'hoje' }, false], [{ ...bom, tarefas: ['x'] }, false], [{ ...bom, tarefas: [] }, false], [{ ...bom, tarefas: [bom.itens[0], bom.itens[0]] }, false]]) {
+    const arquivo = path.join(tmp, 'estragado2.json'); fs.writeFileSync(arquivo, JSON.stringify({ versao: 1, base: true, semana }));
+    const m = await sozinha({ arquivo, base: false, em: dom(20, 0, 2) }); assert.equal(Boolean(m.servico.semanaAberta()), abre, JSON.stringify(semana));
+  }
+});
+await test('as frases do "já fiz"', () => {
+  const l = (t, n) => feitasDaLista(normChars(t).trim(), n);
+  for (const t of ['já fiz', 'fiz', 'Já fiz!', 'eu já fiz isso hoje', 'sim, já fiz ontem', 'não, já fiz', 'já está feito', 'acabei de fazer', 'concluí a tarefa', 'já terminei essa', 'já fiz, obrigado', 'já fiz sim', 'já fiz kkk', 'já fiz, viu', 'já fiz, tá?', 'já fiz ✅', 'já foi', 'essa eu já fiz', 'já fiz hoje cedo, valeu']) { assert.deepEqual(l(t, 1), { indices: [0] }, t); assert.deepEqual(l(t, 2), { duvida: true }, t); }
+  for (const [t, n, r] of [['já fiz a 1 e a 3', 3, [0, 2]], ['já fiz todas menos a 2', 3, [0, 2]], ['terminei a primeira', 2, [0]], ['já fiz as duas', 2, [0, 1]], ['terminei tudo', 3, [0, 1, 2]], ['já fiz as três', 3, [0, 1, 2]], ['já fiz tudo isso aí', 2, [0, 1]], ['já fiz as duas primeiras', 3, [0, 1]], ['já fiz as 2 últimas', 3, [1, 2]], ['a 1 eu já fiz', 3, [0]], ['a 2 já foi', 3, [1]], ['só fiz a 2', 3, [1]], ['a primeira eu fiz', 3, [0]], ['todas eu já fiz', 2, [0, 1]], ['a 1 tá feita', 3, [0]], ['todas já foram feitas', 2, [0, 1]], ['tá tudo feito', 3, [0, 1, 2]], ['tudo feito', 2, [0, 1]], ['marca a 1 como feita', 3, [0]], ['pode marcar todas como concluídas', 2, [0, 1]], ['já fiz a um e a dois', 3, [0, 1]], ['já fiz ontem a 2', 3, [1]], ['conclui a 1', 3, [0]]]) assert.deepEqual(l(t, n), { indices: r }, t);
+  for (const t of ['já fiz a 1, marca a 2', 'já fiz, marca a 2', 'já fiz a segunda', 'já fiz as duas', 'já fiz as cinco', 'já fiz quase tudo', 'já fiz metade', 'fiz 2', 'já fiz na segunda', 'já fiz semana passada', 'a 1 já fiz, marca a 2']) assert.deepEqual(l(t, 3), { duvida: true }, t);
+  for (const t of ['já fiz o relatório hoje', 'já fiz o relatório, obrigado', 'o relatório eu já fiz', 'o relatório tá feito']) assert.deepEqual(l(t, 2), { nome: 'relatorio' }, t);
+  for (const t of ['o relatório já foi', 'já fiz o relatório de hoje']) assert.deepEqual(l(t, 2), { nome: 'relatorio', duvida: true }, t);
+  assert.deepEqual(l('já fiz o relatório?', 2), { nome: 'relatorio', pergunta: true }); assert.deepEqual(l('já paguei o contador', 2), { nome: 'contador', verbo: 'paguei', ja: true }); assert.deepEqual(l('já paguei', 2), { nome: '', verbo: 'paguei', ja: true });
+  assert.deepEqual(l('já fiz a 5', 2), { invalido: 5 }); assert.deepEqual(l('já fiz o relatório', 2), { nome: 'relatorio' }); assert.deepEqual(l('fiz 2 horas de inglês', 1), { nome: '2 horas de ingles' });
+  for (const t of ['não fiz', 'ainda não fiz', 'eu não fiz', 'fiz não', 'feito', 'já fizeram o gol', 'sim', 'fizemos', 'vou fazer', 'já', 'já resolvi ligar para o dentista', 'a 1 eu ainda não fiz', 'o que eu já fiz hoje', 'já foi ao mercado', 'paguei', 'vai ficar pronto', 'oi yui', 'já paguei o que devia']) assert.equal(l(t, 1), null, t);
+});
+await test('qual tarefa é: palavras inteiras e o verbo do título no passado', () => {
+  const titulos = ['Pagar o boleto da internet', 'Ligar para o dentista', 'Enviar relatório [Trabalho]', 'Ler o capítulo 3', null, 'Fazer a mala', 'Começar o curso', 'Buscar o terno', 'Vender a bicicleta', 'Ir ao banco'];
+  const q = (t) => qualFeita(feitasDaLista(normChars(t).trim(), 10), titulos).indices;
+  for (const [t, r] of [['já fiz o relatório', [2]], ['já paguei a internet', [0]], ['resolvi ligar para o dentista', []], ['resolvi pagar o boleto da internet', []], ['já paguei o boleto', [0]], ['já paguei', [0]], ['paguei o boleto da internet', [0]], ['já liguei pro dentista', [1]], ['liguei para o dentista', [1]], ['já enviei o relatório', [2]], ['já li o capítulo 3', [3]], ['já comecei o curso', [6]], ['já busquei o terno', [7]], ['já vendi a bicicleta', [8]], ['já fiz a mala', [5]], ['comprei o relatório', []], ['já fiz o relatório e o boleto', [0, 2]], ['já enviei o relatório e paguei o boleto', [0, 2]], ['já li o capítulo 3, comecei o curso e vendi a bicicleta', [3, 6, 8]], ['já fiz inter', []], ['acabei de ligar para o dentista', [1]], ['acabei de falar com o dentista', []]]) assert.deepEqual(q(t), r, t);
+  assert.deepEqual(qualFeita({ nome: 'internet' }, titulos), { indices: [0] }); assert.deepEqual(qualFeita({ nome: 'relatorio' }, ['Relatório', 'Enviar relatório']), { indices: [0] }, 'o nome igual vale mais'); assert.deepEqual(qualFeita({ nome: '...' }, titulos), { indices: [] });
+  // na dúvida, pergunta: outro verbo, só parte do que ele disse, ou um nome que serve para duas
+  for (const [t, r] of [['já mandei o relatório', [2]], ['já fiz o relatório e fui jantar', [2]], ['já paguei o boleto e a luz', [0]]]) assert.deepEqual(qualFeita(feitasDaLista(normChars(t).trim(), 10), titulos), { indices: r, duvida: true }, t);
+  assert.deepEqual(qualFeita({ nome: 'relatorio' }, ['Relatório um', 'Relatório dois']), { indices: [0, 1], duvida: true });
+});
+Assunto.definirServicoDoAssunto(null);
+await test('a única mudança em algo que já existia foi concluir tarefa', () => {
+  assert.ok(todosOsPedidos.includes('PATCH')); assert.ok(!todosOsPedidos.includes('DELETE'));
+  assert.deepEqual([...new Set(corposDePatch)], ['{"status":"completed"}']);
 });
 
 srv.closeAllConnections(); srv.close();

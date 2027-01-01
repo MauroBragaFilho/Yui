@@ -23,7 +23,7 @@ const comGoogle = (env) => SIM.includes(valor(env, 'YUI_GOOGLE'));
 const comSemana = (env) => comGoogle(env) && valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' && valor(env, 'YUI_GOOGLE_SEMANA') === 'ativo';
 /** A semana sem ele pedir também depende do assunto na DM, que é quem manda a mensagem. */
 const comSemanaSozinha = (env) => comSemana(env) && valor(env, 'YUI_GOOGLE_SEMANA_SOZINHA') === 'ativo' && valor(env, 'YUI_DM_ASSUNTO') === 'ativo';
-const FALTA_NA_SEMANA = 'remarcar sozinha a tarefa que ficou para trás';
+const FALTA_NA_SEMANA = 'repetir a cada duas semanas ou só até uma data';
 
 // `faz` e `falta` são um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
 export const CAPACIDADES = Object.freeze([
@@ -37,7 +37,7 @@ export const CAPACIDADES = Object.freeze([
     faz: 'marco lembretes em português, com repetição e adiamento, e cuido de listas', falta: 'lembrar por lugar (quando o dono chegar em algum canto)' },
   { id: 'google', nome: 'Google Agenda e Tarefas', termos: 'google agenda calendario evento tarefa tarefas compromisso', chaves: ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR', 'YUI_GOOGLE_SEMANA', 'YUI_GOOGLE_SEMANA_SOZINHA'],
     estado: (env) => (!comGoogle(env) ? 'desligado' : valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' ? 'ligado' : 'só leitura'), codigo: 'src/integrations/google/escrita.js',
-    faz: (env) => `${valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco, mudo a cor e cancelo compromissos; crio, concluo e apago tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'}${comSemana(env) ? '; quando o dono pede "organiza minha semana", acho um horário livre para cada tarefa e marco depois do "sim"' : ''}${comSemanaSozinha(env) ? '; no domingo à tarde monto a semana sem ele pedir e mando na DM' : ''}`,
+    faz: (env) => `${valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco, mudo a cor e cancelo compromissos; crio, concluo e apago tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'}${comSemana(env) ? '; quando o dono pede "organiza minha semana", acho um horário livre para cada tarefa e marco depois do "sim"' : ''}${comSemanaSozinha(env) ? '; no domingo à tarde monto a semana sem ele pedir e mando na DM, e à noite proponho outro horário para a tarefa que ficou para trás' : ''}`,
     falta: (env) => `${comSemanaSozinha(env) ? FALTA_NA_SEMANA : comSemana(env) ? 'organizar a semana sem ele pedir, que está pronto, mas desligado' : 'organizar a semana, que está pronto, mas desligado'}; ler e-mail está escrito, mas travado até eu ter uma rota privada de IA` },
   { id: 'whatsapp', nome: 'WhatsApp', termos: 'whatsapp zap wpp mensagem mensagens audio', chaves: ['YUI_WHATSAPP', 'YUI_WHATSAPP_AUDIO'],
     estado: (env) => ({ leitura: 'só leitura', ativo: 'ligado' }[valor(env, 'YUI_WHATSAPP')] ?? 'desligado'), codigo: 'src/core/whatsapp/leitor.js',

@@ -1,4 +1,5 @@
 // A SEMANA SEM ELE PEDIR (YUI_GOOGLE_SEMANA_SOZINHA, padrão off): no domingo à tarde a Yui monta a semana sozinha e manda na DM do dono; nada é marcado antes do "sim".
+// Nos outros dias, no começo da noite, O QUE FICOU PARA TRÁS: a tarefa que tinha horário hoje, o horário passou e ela continua aberta ganha a proposta de outro. A mesma chave, a mesma resposta.
 // Aqui ficam só o quando, a assinatura de cada horário, os textos e o ponto de encontro entre os dois lados:
 //   - quem lê o Google, monta o plano e marca é o assistenteEscrita.js (as mesmas contas e autorizações do "organiza minha semana");
 //   - quem manda a DM, conta os limites e guarda a proposta aberta em disco é o assunto na DM (src/cerebro/dmAssunto.js).
@@ -24,6 +25,21 @@ export function horaDeMontar({ agora, fuso }) {
   return { id: `semana:${chaveDoDia(de, fuso)}`, de, ate: meiaNoite(7), valeAte: meiaNoite(1).getTime() };
 }
 
+/** O que ficou para trás: de segunda a sábado, das 19h às 21h (no domingo quem fala é a semana). */
+export const PARA_TRAS = Object.freeze({ de: 19, ate: 21 });
+
+/** É hora de olhar o que ficou para trás? null | { id, desde, de, ate, valeAte }: os horários que acabaram depois da última proposta (`ultima`, ms; no máximo desde anteontem), propostos de amanhã a 7 dias; a resposta vale até o fim de amanhã. */
+export function horaDoQueFicou({ agora, fuso, ultima = 0 }) {
+  const p = partesNoFuso(agora, fuso);
+  if (p.semana === 0 || p.hora < PARA_TRAS.de || p.hora >= PARA_TRAS.ate) return null;
+  const meiaNoite = (n) => { const d = somarDias(p, n); return instanteNoFuso(d.ano, d.mes, d.dia, 0, 0, fuso); };
+  return { id: `atras:${chaveDoDia(meiaNoite(0), fuso)}`, desde: new Date(Math.max(meiaNoite(-2).getTime(), ultima)), de: meiaNoite(1), ate: meiaNoite(8), valeAte: meiaNoite(2).getTime() };
+}
+
+/** Os ids das duas propostas (a semana e o que ficou para trás). */
+export const ehProposta = (id) => /^(?:semana|atras):/.test(String(id));
+export const ehParaTras = (id) => String(id).startsWith('atras:');
+
 /** Sem nada para propor (ou com o Google fora do ar), só olha de novo depois disto. */
 export const ESPERA_MS = 60 * 60_000;
 
@@ -31,39 +47,50 @@ export const ESPERA_MS = 60 * 60_000;
 export function criarFonteDaSemana({ montar, env = process.env }) {
   let esperarAte = 0;
   return {
-    async proxima({ agora, usado, primeira = false }) {
-      const hora = horaDeMontar({ agora, fuso: fusoDoGoogle(env) });
+    /** `houve(prefixo)`: ela já mandou uma dessas antes? `aberta`: a semana ainda espera a resposta, e o que ficou para trás não a atropela. `ultima`: quando saiu a última proposta (ms). */
+    async proxima({ agora, usado, houve = () => true, aberta = false, ultima = 0 }) {
+      const fuso = fusoDoGoogle(env);
+      const hora = horaDeMontar({ agora, fuso }) ?? (aberta ? null : horaDoQueFicou({ agora, fuso, ultima }));
       if (!hora || usado(hora.id) || agora < esperarAte) return null;
       let r = null;
-      try { r = await montar({ hora, agora, primeira }); } catch { r = null; }
+      try { r = await montar({ hora, agora, primeira: !houve(hora.id.split(':')[0]) }); } catch { r = null; }
       if (!r) { esperarAte = agora + ESPERA_MS; return null; }
-      return { id: hora.id, texto: r.texto, historico: NO_HISTORICO, guardar: { id: hora.id, em: agora, de: hora.de.toISOString(), ate: hora.ate.toISOString(), valeAte: hora.valeAte, itens: r.itens } };
+      return { id: hora.id, texto: r.texto, historico: ehParaTras(hora.id) ? NO_HISTORICO_PARA_TRAS : NO_HISTORICO, guardar: { id: hora.id, em: agora, ...(hora.desde ? { desde: hora.desde.toISOString() } : {}), de: hora.de.toISOString(), ate: hora.ate.toISOString(), valeAte: hora.valeAte, itens: r.itens, tarefas: r.tarefas } };
     },
   };
 }
+
+/** A tarefa sem o título legível: serve para achar de novo a que ele disser que já fez. `chave`: o título sem acento, caixa nem pontuação. */
+export const assinaturaDaTarefa = (chave) => crypto.createHash('sha256').update(JSON.stringify(['tarefa', chave])).digest('hex').slice(0, 20);
 
 /** O horário proposto sem o título legível: serve para saber, na hora do "sim", se o plano continua o mesmo. */
 export const assinatura = (p) => crypto.createHash('sha256').update(JSON.stringify([p.titulo, p.inicio.getTime(), p.duracaoMin])).digest('hex').slice(0, 20);
 
 export const ABERTURA = 'Montei a sua semana com horários livres para as suas tarefas. Ainda não marquei nada.';
 export const COMO_PARAR = 'Faço isso todo domingo. Se não quiser mais, diga “para de organizar minha semana sozinha”.';
-export const MUDOU = 'O plano mudou desde que eu montei a semana (a agenda, as tarefas ou a hora), então refiz e não marquei nada ainda.';
-export const NADA_MAIS = 'O plano mudou desde que eu montei a semana, então não marquei nada.';
+export const aberturaParaTras = (n) => `O horário ${n === 1 ? 'desta tarefa passou e ela continua aberta' : 'destas tarefas passou e elas continuam abertas'} no Google Tarefas. Ainda não marquei nada.`;
+export const COMO_PARAR_PARA_TRAS = 'Se não quiser estes avisos, diga “para de organizar minha semana sozinha”.';
+export const posso = (n) => `Posso marcar ${n === 1 ? 'este novo horário' : 'estes novos horários'} na sua agenda do Google:`;
+export const MUDOU = 'O plano mudou desde que eu mandei a proposta (a agenda, as tarefas ou a hora), então refiz e não marquei nada ainda.';
+export const NADA_MAIS = 'O plano mudou desde que eu mandei a proposta, então não marquei nada.';
 /** O que a conversa vai lembrar da proposta: que ela saiu, sem nenhum detalhe. */
 export const NO_HISTORICO = 'Mandei ao dono uma proposta de horários para as tarefas da semana dele. Os detalhes ficaram só naquela mensagem e nada foi marcado ainda.';
+export const NO_HISTORICO_PARA_TRAS = 'Avisei o dono de tarefas cujo horário passou e propus outro horário. Os detalhes ficaram só naquela mensagem e nada foi marcado ainda.';
 
 /** O "sim" pode vir horas depois, e um "pode" ou "confirma" sozinho pode ser a resposta a outra pergunta: com esses ela confere de novo em vez de marcar. */
 export const respostaVaga = (norm) => /^(?:(?:pode|confirm(?:a|o|ado)|fazer|criar|concluir|por favor|pfv?|yui)(?:[\s.,!]+|$))+$/.test(norm);
 
 /** Como a proposta entra na conversa, se a resposta dele não for "sim" nem "não" ("a 2 pode ser à tarde?"). */
 export const FALA_DA_PROPOSTA = '(ele não pediu: você montou a semana sozinha e mandou a proposta)';
+export const FALA_PARA_TRAS = '(ele não pediu: você avisou que o horário destas tarefas passou e propôs outro)';
 
-export const perguntaDaSemana = (n) => (n === 1
+/** `feitas`: o aviso é do que ficou para trás e ela pode concluir tarefas, então "já fiz" também é resposta. */
+export const perguntaDaSemana = (n, { feitas = false } = {}) => (n === 1
   ? 'Responda **sim** para marcar ou **não** para deixar como está.'
   : `Responda **sim** para marcar todos, **${n > 2 ? 'só 1 e 3' : 'só a 1'}** para escolher, ou **não** para deixar como está.`)
-  + ' Se preferir ver depois, é só dizer “organiza minha semana”.';
+  + (feitas ? `\nSe já fez, diga **${n === 1 ? 'já fiz' : 'já fiz a 1'}**${n === 1 ? '' : ' ou **já fiz todas**'} que eu concluo no Google Tarefas.` : ' Se preferir ver depois, é só dizer “organiza minha semana”.');
 
-/** Quem guarda a proposta aberta (o assunto na DM instala; o assistente do Google consulta): { aberta(): null | { id, em, de, ate, valeAte, itens, texto? }, fechar() }. */
+/** Quem guarda a proposta aberta (o assunto na DM instala; o assistente do Google consulta): { aberta(): null | { id, em, desde?, de, ate, valeAte, itens, tarefas?, texto? }, fechar(), reabrir(proposta) }. */
 let guarda = null;
 export const definirGuardaDaSemana = (g) => { guarda = g ?? null; };
 export const guardaDaSemana = () => guarda;
