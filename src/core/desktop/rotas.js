@@ -3,6 +3,7 @@
 //   GET  /v1/desktop/resumo                       GET  /v1/desktop/aprovacoes        POST /v1/desktop/aprovacoes/<id>/recusar
 //   POST /v1/desktop/midia/comentario             (ouvir e assistir junto: uma fala solta sobre a música ou o vídeo do momento; 204 = nada a dizer; src/core/desktop/midia.js)
 //   POST /v1/desktop/audio/transcricao            (transcreve uma gravação ou um arquivo de áudio do app; só pelo Tailscale, fora da lista do Funnel)
+//   GET|POST /v1/desktop/pdf/leitura              (lê um PDF que a Yui abriu no app; o GET só diz que lê e até que tamanho; só com YUI_LER_PDF ligada e só pelo Tailscale)
 //   POST /v1/desktop/audio/fala                   (a voz da Yui no app: o texto de uma resposta vira WAV pela Leda, o mesmo provedor da call; só pelo Tailscale)
 //   GET/POST /v1/desktop/lembretes                DELETE /v1/desktop/lembretes/<id>  POST /v1/desktop/lembretes/<id>/adiar
 //   GET  /v1/desktop/memoria?busca=               DELETE /v1/desktop/memoria/<id>
@@ -43,6 +44,7 @@ import { chaveDoDia, fusoDoDono } from '../fuso.js';
 import { desktopLigado } from '../orquestracao/desktopAutorizar.js';
 import { NAO_SOBRA, describeRepeat, describeWhen, parseWhen, repeticaoPara } from '../../reminders/when.js';
 import { describeImageDataUrls, visionSettings } from '../../services/vision.js';
+import { lerPdfBytes, pdfSettings } from '../../services/pdf.js';
 import { transcreverAudio, audioSettings, FORMATOS_DE_ENTRADA } from '../audio/transcreverAudio.js';
 import { falarTexto } from '../audio/falarTexto.js';
 import { imagensDaUltimaFala, temParteDeImagem, criarCacheDaVisao, resolverVisao, SEM_TEXTO } from './imagensDoChat.js';
@@ -123,6 +125,9 @@ const MAX_CORPO_DO_AUDIO = 14 * 1024 * 1024; // o áudio vai em base64 dentro do
 const AUDIO_LIMITE_MAX = 30; // transcrições por janela, por aparelho
 const AUDIO_JANELA_MS = 10 * 60_000;
 const ORIGENS_DO_AUDIO = ['gravacao', 'arquivo'];
+const PDF_LIMITE_MAX = 20; // leituras de PDF por janela, por aparelho (cada uma manda o arquivo inteiro ao Gemini)
+const PDF_JANELA_MS = 10 * 60_000;
+const PRAZO_DO_PDF_MS = 115_000; // o leitor desiste em 110 s
 const MAX_TEXTO_DA_FALA = 40_000; // a resposta inteira pode vir; quem corta (em fim de frase, até 500 caracteres) é o provedor da voz
 const MAX_CORPO_DA_FALA = 256 * 1024;
 const FALA_LIMITE_MAX = 60; // falas por janela, por aparelho (cada uma é uma chamada ao Gemini TTS)
@@ -133,11 +138,13 @@ const LETRA_COM_ARQUIVO = /\b(?:arquivos?|pastas?|documentos?|planilhas?|txt|doc
 
 const RE_PREFIXO = /^\/v1\/desktop\/(models|chat\/completions|resumo|aprovacoes|lembretes|memoria|conversas|midia|audio|lab|estado|modos)(\/|$)/;
 const RE_WHATSAPP = /^\/v1\/desktop\/whatsapp(\/|$)/;
+const RE_PDF = /^\/v1\/desktop\/pdf(\/|$)/;
 /**
  * O caminho é de uma das rotas de chat e telas (S2)? As de pareamento, token e aparelhos (S1) e o autorizador ficam de fora.
- * A do WhatsApp só existe com a chave ligada: desligada, o caminho responde como qualquer outro desconhecido.
+ * A do WhatsApp e a do PDF só existem com a chave ligada: desligada, o caminho responde como qualquer outro desconhecido.
  */
-export const ehRotaDesktopS2 = (pathname, env = process.env) => RE_PREFIXO.test(String(pathname ?? '')) || (RE_WHATSAPP.test(String(pathname ?? '')) && temTelaDoWhatsApp(env));
+export const ehRotaDesktopS2 = (pathname, env = process.env) => RE_PREFIXO.test(String(pathname ?? '')) || (RE_WHATSAPP.test(String(pathname ?? '')) && temTelaDoWhatsApp(env))
+  || (RE_PDF.test(String(pathname ?? '')) && pdfSettings(env).quem !== 'off');
 
 // ───────────────────────── respostas ─────────────────────────
 
@@ -262,6 +269,9 @@ function carregarDeps(deps = {}) {
     // transcrição de áudio do app: (buffer, { formato }) => { ok, texto, provedor, reason }; limite próprio (30 por 10 min por aparelho)
     transcrever: deps.transcrever ?? ((buffer, o) => transcreverAudio(buffer, `audio.${o.formato}`, { env })),
     limiteDeAudio: deps.limiteDeAudio ?? limiteDeAudioPadrao,
+    // leitura de PDF: (buffer, pergunta) => { ok, texto, cortado, reason }; limite próprio (20 por 10 min por aparelho)
+    lerPdf: deps.lerPdf ?? ((buffer, pergunta) => lerPdfBytes(buffer, pergunta, { env })),
+    limiteDePdf: deps.limiteDePdf ?? limiteDePdfPadrao,
     // fala do app (TTS): (texto) => { ok, wav, segundos, provedor, reason }; limite próprio (60 por 10 min por aparelho)
     falar: deps.falar ?? ((texto) => falarTexto(texto, { env, logger })),
     limiteDeFala: deps.limiteDeFala ?? limiteDeFalaPadrao,
@@ -319,6 +329,7 @@ const cacheDasLeituras = { em: 0, valor: null };
 const limiteDeContinuacaoPadrao = criarLimitador();
 const limiteDeProgramaPadrao = criarLimitador({ max: PROGRAMA_LIMITE_PADRAO, janelaMs: PROGRAMA_JANELA_MS });
 const limiteDeAudioPadrao = criarLimitador({ max: AUDIO_LIMITE_MAX, janelaMs: AUDIO_JANELA_MS });
+const limiteDePdfPadrao = criarLimitador({ max: PDF_LIMITE_MAX, janelaMs: PDF_JANELA_MS });
 const limiteDeFalaPadrao = criarLimitador({ max: FALA_LIMITE_MAX, janelaMs: FALA_JANELA_MS });
 const cacheDaVisaoPadrao = criarCacheDaVisao();
 
@@ -1372,8 +1383,9 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   }
   const pedido = { role: 'user', content: celular ? falaComConhecimento(celular.blocos, fala) : `${promptLocal?.agora ?? ''}${semSegredo(fala)}` };
   const pergunta = celular ? perguntaNoCelular(d, conversa, falaDoUsuario) : respondendo;
+  const lePdf = ctx?.via !== 'publico' && pdfSettings(d.env).quem !== 'off'; // fora dos modelos locais, o Read do app também abre PDF (leituraDePdf, que não existe na porta pública)
   const mensagens = [
-    { role: 'system', content: promptLocal ? promptLocal.sistema : celular ? montarSistemaDoCelular({ ctx, memoryBlock, cumprimento, nomes: nomesDaYui, agoraTexto: agoraNoFuso(d), ...(d.persona ? { persona: d.persona } : {}) }) : subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name) }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, ...(d.persona ? { persona: d.persona } : {}) }) },
+    { role: 'system', content: promptLocal ? promptLocal.sistema : celular ? montarSistemaDoCelular({ ctx, memoryBlock, cumprimento, nomes: nomesDaYui, agoraTexto: agoraNoFuso(d), ...(d.persona ? { persona: d.persona } : {}) }) : subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name), lePdf, nomesApp: nomes }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, lePdf, ...(d.persona ? { persona: d.persona } : {}) }) },
     // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
     // subagente com a janela própria: o histórico inteiro do pedido, com as ferramentas (os resultados já vêm com os segredos ocultos)
     ...(conversaId ? (celular ? trilhaDoCelular(antesDaFala, nomesDaYui) : d.conversas.mensagensParaOPrompt(conversa)) : subagente?.completo ? subagente.completo.map((m) => (m.role === 'tool' ? m : { ...m, content: semSegredo(m.content) })) : historico.map((m) => ({ role: m.role, content: semSegredo(m.content) }))),
@@ -1680,6 +1692,53 @@ async function transcricaoDeAudio(ctx, req, res, d) {
   }
   auditar('desktop.audio', ctx, { ...base, bytes: buffer.length, resultado: 'indisponivel', motivo: String(motivo ?? 'falhou').slice(0, 20) });
   return enviarErro(res, 503, 'transcricao-indisponivel', 'Não consegui transcrever o áudio agora.');
+}
+
+/** O motivo do leitor que é do arquivo (tentar de novo dá no mesmo) e o que dizer dele. O código vai ao app, que escolhe a frase dele. */
+const RECUSAS_DO_PDF = {
+  vazio: 'O arquivo está vazio.', 'nao-e-pdf': 'Isso não é um PDF.', senha: 'O PDF está protegido por senha.', longo: 'O PDF tem páginas demais.',
+  recusado: 'O PDF está corrompido ou num formato que não abre.', bloqueado: 'O leitor recusou o conteúdo do arquivo.',
+};
+
+/**
+ * POST /v1/desktop/pdf/leitura { pdf: <base64 puro>, pergunta? } -> { texto, cortado }. Só com YUI_LER_PDF em dono ou todos (o aparelho é sempre do dono).
+ * O app chama quando a ferramenta de ler arquivo encontra um .pdf numa conversa com a Yui. O arquivo fica na memória durante o pedido.
+ * Antes ele faz GET no mesmo endereço -> { maxBytes }: com a chave desligada o caminho não existe, e o app nem manda o arquivo.
+ * 400 entrada-invalida, 413 grande-demais, 422 com o motivo do arquivo (RECUSAS_DO_PDF), 429 muitas-requisicoes (20 por 10 min por aparelho), 503 leitura-indisponivel.
+ * A auditoria (desktop.pdf) leva só bytes, caracteres e resultado: NUNCA o texto, a pergunta nem o nome do arquivo.
+ */
+async function leituraDePdf(ctx, req, res, d) {
+  const chave = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
+  if (d.limiteDePdf(chave, d.agora().getTime())) {
+    req.resume?.();
+    auditar('desktop.pdf', ctx, { resultado: 'muitas-requisicoes' });
+    return enviarErro(res, 429, 'muitas-requisicoes', 'Muitos PDFs seguidos. Espere um instante e tente de novo.');
+  }
+  const { maxBytes, maxMb } = pdfSettings(d.env);
+  const grande = (bytes) => { auditar('desktop.pdf', ctx, { ...(bytes ? { bytes } : {}), resultado: 'grande-demais' }); return enviarErro(res, 413, 'grande-demais', `O PDF passa de ${maxMb} MB.`); };
+  let corpo;
+  try { corpo = await lerCorpo(req, Math.ceil(maxBytes / 3) * 4 + 64 * 1024); } catch (err) {
+    if (err?.status === 413) return grande();
+    auditar('desktop.pdf', ctx, { resultado: 'entrada-invalida' });
+    throw err;
+  }
+  const invalida = (msg) => { auditar('desktop.pdf', ctx, { resultado: 'entrada-invalida' }); return entradaInvalida(msg); };
+  const b64 = typeof corpo.pdf === 'string' ? corpo.pdf : '';
+  if (!b64 || b64.length % 4 !== 0 || !BASE64_PURO.test(b64)) throw invalida('"pdf" precisa ser base64 puro (sem o prefixo data:), não vazio.');
+  if (corpo.pergunta !== undefined && corpo.pergunta !== null && typeof corpo.pergunta !== 'string') throw invalida('"pergunta" precisa ser texto.');
+  const buffer = Buffer.from(b64, 'base64');
+  const bytes = buffer.length;
+  if (bytes > maxBytes) return grande(bytes);
+  const r = await comEstado(d.estado, 'tool_running', 'tool_running', () => comPrazo(Promise.resolve().then(() => d.lerPdf(buffer, String(corpo.pergunta ?? '').slice(0, 2000))), PRAZO_DO_PDF_MS, { ok: false, reason: 'falhou' }));
+  if (r?.ok && typeof r.texto === 'string' && r.texto.trim()) {
+    auditar('desktop.pdf', ctx, { bytes, chars: r.texto.length, resultado: 'ok' });
+    return enviarJson(res, 200, { texto: r.texto, cortado: r.cortado === true });
+  }
+  const motivo = String(r?.reason ?? 'falhou').slice(0, 20);
+  if (motivo === 'grande') return grande(bytes);
+  auditar('desktop.pdf', ctx, { bytes, resultado: Object.hasOwn(RECUSAS_DO_PDF, motivo) ? motivo : 'indisponivel', motivo });
+  if (Object.hasOwn(RECUSAS_DO_PDF, motivo)) return enviarErro(res, 422, motivo, RECUSAS_DO_PDF[motivo]);
+  return enviarErro(res, 503, 'leitura-indisponivel', 'Não consegui ler o PDF agora.');
 }
 
 /**
@@ -2273,6 +2332,10 @@ export async function despacharRotaDesktop({ route, req, res, url, ctx, deps = {
       await comentarioDeMidia(ctx, req, res, d);
     } else if (route === 'POST /v1/desktop/audio/transcricao') {
       await transcricaoDeAudio(ctx, req, res, d);
+    } else if (route === 'GET /v1/desktop/pdf/leitura') {
+      enviarJson(res, 200, { maxBytes: pdfSettings(d.env).maxBytes });
+    } else if (route === 'POST /v1/desktop/pdf/leitura') {
+      await leituraDePdf(ctx, req, res, d);
     } else if (route === 'POST /v1/desktop/audio/fala') {
       await falaDoApp(ctx, req, res, d);
     } else if (route === 'GET /v1/desktop/aprovacoes') {

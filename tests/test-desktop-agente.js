@@ -831,6 +831,18 @@ await test('subagente yui-programador: prompt próprio curto, lista de modelos p
   assert.ok(!A.montarSistemaDoAgente({ ctx: CTX, persona: 'P' }).includes(A.REGRA_DE_DELEGAR));
   assert.ok(A.REGRA_DE_DELEGAR.includes('Depois confira o resultado lendo os arquivos antes de dizer ao dono que terminou. Ajustes pequenos você mesma faz.'));
 });
+await test('PDF: com YUI_LER_PDF ligada e o Read entre as ferramentas, ela sabe que o Read abre PDF; desligada, o prompt é o de sempre', async () => {
+  for (const montar of [(o) => A.montarSistemaDoAgente({ ctx: CTX, persona: 'P', servidor: { nomes: ['yui_x'], agoraTexto: 'agora' }, ...o }), (o) => A.montarSistemaDoSubagente({ contextoApp: 'CTX', ...o })]) {
+    const normal = montar({ nomesApp: ['Read', 'Bash'] }); const com = montar({ nomesApp: ['Read', 'Bash'], lePdf: true });
+    assert.ok(!normal.includes(A.REGRA_DO_PDF)); assert.equal(com.split(A.REGRA_DO_PDF).length, 2); assert.equal(com.length - normal.length <= A.REGRA_DO_PDF.length + 2, true);
+    for (const nomesApp of [null, [], ['Bash']]) assert.equal(montar({ nomesApp, lePdf: true }), montar({ nomesApp }));
+  }
+  for (const [v, tem] of [[undefined, false], ['off', false], ['dono', true], ['todos', true]]) for (const model of ['yui', A.MODELO_SUBAGENTE]) {
+    const modelo = modeloFalso({ role: 'assistant', content: 'ok' }); usar({ fio: criarFioDoDesktop(), modeloAgente: modelo, env: { ...process.env, YUI_LER_PDF: v } });
+    assert.equal((await chat({ model, messages: [{ role: 'user', content: 'lê o contrato.pdf' }], tools: FERR })).status, 200); assert.equal(modelo.chamadas[0].messages[0].content.includes(A.REGRA_DO_PDF), tem, `${v} ${model}`);
+  }
+  const fonte = fs.readFileSync(new URL('../src/core/desktop/rotas.js', import.meta.url), 'utf8'); assert.match(fonte, /const lePdf = ctx\?\.via !== 'publico' && pdfSettings\(d\.env\)\.quem !== 'off';/, 'fora de casa a rota não existe: a regra também não entra');
+});
 await test('subagente e NVIDIA: YUI_DESKTOP_SUBAGENTE_NVIDIA=ativo libera SÓ a nvidia (padrão: nada); chamarModeloComFerramentas repassa a liberação ao Gateway só quando pedida, sempre sensível', async () => {
   const A = await import('../src/core/desktop/agente.js');
   for (const v of [undefined, '', 'desligado', 'true', '1', 'sim']) assert.deepEqual(A.provedoresLiberadosDoSubagente(v === undefined ? {} : { YUI_DESKTOP_SUBAGENTE_NVIDIA: v }), [], `"${v}" não liga`);
