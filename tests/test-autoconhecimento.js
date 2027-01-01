@@ -358,6 +358,14 @@ await test('a semana sem ele pedir só é contada com todas as chaves dela ligad
   assert.match(google(todas), /monto a semana sem ele pedir[^|]*\| contar os feriados[^|]*\| 5: contar os feriados/);
   for (const k of Object.keys(todas)) assert.match(google({ ...todas, [k]: '' }), /^(?!.*monto a semana sem ele pedir).*\| 4: organizar a semana sem ele pedir$/, k);
 });
+await test('o pedido solto só é contado com o laço da DM e a chave dele ligados', async () => {
+  const { lacoDaDmLigado } = await imp('src/cerebro/lacoDaDm.js'); const { pedidoSoltoLigado } = await imp('src/cerebro/pedidoSolto.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'conversa');
+  for (const a of ['', 'off', 'on', 'true', '1', 'sim', 'ativo', 'yes', ' Ativo ']) for (const b of ['', 'off', 'on', 'true', '1', 'sim', 'ativo', 'yes']) {
+    const env = { YUI_LACO_DM: a, YUI_PEDIDO_SOLTO: b }; const ligado = lacoDaDmLigado(env) && pedidoSoltoLigado(env);
+    assert.equal(/pergunta vem solta/.test(c.faz(env)), ligado, JSON.stringify(env)); assert.equal(/pronto, mas desligado/.test(c.falta(env)), !ligado);
+    assert.equal(Ficha.comparacaoAgora(env)[0].at(-1), ligado ? 'ironia no tempo certo' : Ficha.COMPARACAO[0].at(-1)); assert.equal(Ficha.comparacaoAgora(env)[0][1], 4);
+  }
+});
 
 console.log('D. O retrato');
 const TIPOS = ['quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar', 'origem', 'ias'];
