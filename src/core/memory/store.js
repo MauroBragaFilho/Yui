@@ -14,6 +14,7 @@ import { config } from '../../config/index.js';
 import { logger } from '../../utils/logger.js';
 import { migrarMemoriaV2 } from './v2/migracao.js';
 import { memoriaV2Ligada, politicaDeGravacao, ORIGENS } from './v2/politica.js';
+import { procurar } from './procura.js';
 import { aplicarMarca, assuntoNormalizado, mesmoAssunto, norm as normV2, preencher, resolverConflitosDe } from './v2/marcar.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,6 +22,8 @@ const DB_PERSONAL = 'memory-personal';
 const DB_PUBLIC = 'memory-discord';
 const VALID_TYPES = new Set(['fact', 'preference', 'project', 'decision', 'summary', 'note']);
 const MAX_CONTENT = 2000;
+/** A procura ampla compara em memória: as mais recentes, com folga para a memória de uma pessoa. */
+const MAX_LIDAS_NA_PROCURA = 1000;
 
 const STOPWORDS = new Set([
   'que', 'com', 'uma', 'para', 'por', 'dos', 'das', 'nos', 'nas', 'como', 'mais', 'mas',
@@ -195,8 +198,11 @@ function gravar(ctx, db, personal, { type, text, tags, source, importance, marca
  * Busca memórias relevantes para uma pergunta. Pontua por tokens em
  * conteúdo/tags + importância + recência. (O sql.js não tem FTS5; embeddings
  * podem substituir este ranking numa fase futura.)
+ *
+ * `amplo`: quem procura é o modelo, que já escreveu sinônimos na busca (yui_memoria_buscar). Lê as lembranças do usuário e ordena por procura.js: palavra
+ * da mesma família também conta e a rara vale mais. Sem ele (o bloco do prompt, a cada mensagem), tudo como sempre.
  */
-export function recall(ctx, query, { limit = 8, type = null } = {}) {
+export function recall(ctx, query, { limit = 8, type = null, amplo = false } = {}) {
   const { db, personal } = dbFor(ctx);
   const now = Date.now();
   const tokens = tokenize(query ?? '');
@@ -207,6 +213,12 @@ export function recall(ctx, query, { limit = 8, type = null } = {}) {
   if (type) { where.push('type = ?'); params.push(type); }
   // Fase F ligada: o histórico (arquivado) não volta para o prompt.
   if (memoriaV2Ligada() && temColunaEstado(db)) where.push("(estado IS NULL OR estado <> 'arquivado')");
+  if (amplo && tokens.length) {
+    const todas = db.prepare(`SELECT id, type, content, tags, importance, created_at, updated_at FROM memories WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT ${MAX_LIDAS_NA_PROCURA}`).all(...params);
+    const achadas = procurar(todas, tokens, { limit });
+    if (personal) audit('memory.read', ctx, { scope: ctx.memoryScope, results: achadas.length });
+    return achadas;
+  }
   if (tokens.length) {
     // O token vem sem acento ("aniversario") e o lower() do SQLite não tira acento ("aniversário"): no filtro do banco cada vogal e o "c"
     // viram "_" (um caractere qualquer, acentuado ou não). A conferência exata, sem acento, é feita abaixo, em JS.

@@ -284,6 +284,8 @@ export const SUITES = [
   'test:humor',
   // O que a fala do dono manda guardar na memória (sem IA; banco temporário, sem rede): pergunta, negação e fala dos outros ficam de fora; pedido, gosto e nome entram com o texto certo
   'test:captura',
+  // Lembrar pelo sentido: a busca da memória com os sinônimos que o modelo manda (sem IA; lembranças inventadas, banco temporário, sem rede)
+  'test:memoriasentido',
   'test:agendaconversa',
   'test:agendacor',
   // A ponte de conversa entre a DM do dono e o Yui Desktop (YUI_PONTE_DE_CONVERSA, desligada por padrão; IA falsa, só RAM, nada em disco, sem rede): 3 trocas por lado, 2 horas, cortes, dado marcado, só o dono, esquecer tudo

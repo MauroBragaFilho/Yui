@@ -35,7 +35,7 @@ export const CAPACIDADES = Object.freeze([
   { id: 'conversa', nome: 'conversa', termos: 'conversa chat discord persona jeito personalidade', chaves: ['YUI_DESKTOP', 'YUI_LACO_DM', 'YUI_PEDIDO_SOLTO', 'YUI_HUMOR'], estado: sempre, codigo: 'src/cerebro/conversa.js',
     faz: (env) => `converso no Discord${comApp(env) ? ', no Yui Desktop e no celular' : ''} com a mesma personalidade e lembro das últimas horas de cada conversa${comSolto(env) ? '; na DM do dono, olho a agenda, as tarefas, os lembretes e a memória dele quando a pergunta vem solta ("tô livre sexta?")' : ''}${comHumor(env) ? '; na DM do dono, entro na brincadeira quando ele brinca e deixo a piada de lado quando o assunto pesa' : ''}`, falta: (env) => [...(comSolto(env) ? [] : ['entender o pedido solto, que está pronto, mas desligado']), ...(comHumor(env) ? [] : ['a ironia no tempo certo, que está pronta, mas desligada']), FALTA_NA_CONVERSA].join('; ') },
   { id: 'memoria', nome: 'memória', termos: 'memoria lembranca lembra guarda aprende esquece', chaves: ['YUI_MEMORY_ENABLED'], estado: quando('YUI_MEMORY_ENABLED', 'true'), codigo: 'src/core/memory/store.js',
-    faz: 'guardo o que o dono pede, com a memória dele separada da dos outros, e corrijo ou apago quando ele manda', falta: 'achar uma lembrança pelo sentido; hoje procuro pelas palavras' },
+    faz: 'guardo o que o dono pede, com a memória dele separada da dos outros, acho uma lembrança mesmo quando ele pergunta com outras palavras, e corrijo ou apago quando ele manda', falta: 'perceber a rotina do dono sozinha' },
   { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_GEMINI', 'YUI_GEMINI_PAGO', 'YUI_DESKTOP'], estado: (env) => (falaNaCall(env) || comApp(env) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
     faz: (env) => [falaNaCall(env) ? 'ouço e respondo falando na call do Discord' : 'na call do Discord a minha fala está desligada', comApp(env) ? `no Desktop e no celular o dono pode gravar a fala${['s', ...SIM].includes(valor(env, 'YUI_TTS_OMNIROUTE')) || vozPaga(env) ? ' e ouvir a minha resposta' : ''}` : '', vozPaga(env) ? 'falo mais depressa pela chave paga do dono, até o teto da voz no mês' : ''].filter(Boolean).join('; '), falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
   { id: 'lembretes', nome: 'lembretes e listas', termos: 'lembrete lembretes lista listas avisa alarme', chaves: ['YUI_REMINDERS_ENABLED'], estado: (env) => (valor(env, 'YUI_REMINDERS_ENABLED') === 'false' ? 'desligado' : 'ligado'), codigo: 'src/reminders/assistant.js',
@@ -116,7 +116,7 @@ export const HISTORIA = Object.freeze([
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
 export const COMPARACAO = Object.freeze([
   ['conversa e jeito próprio', 4, 5, 5, 2, 'ironia no tempo certo e entender qualquer pedido solto'],
-  ['memória do dono', 4, 5, 5, 3, 'lembrar pelo sentido e aprender a rotina sozinha'],
+  ['memória do dono', 4, 5, 5, 3, 'aprender a rotina sozinha'],
   ['agenda, tarefas e lembretes', 4, 4, 1, 4, 'organizar a semana sem ele pedir'],
   ['voz em qualquer lugar', 2, 5, 5, 4, 'atender pelo nome fora do Discord e responder na hora'],
   ['iniciativa', 3, 5, 5, 3, 'agir, e não só avisar'],
