@@ -26,12 +26,14 @@ const comSemana = (env) => comGoogle(env) && valor(env, 'YUI_GOOGLE_ESCRITA') ==
 const comSemanaSozinha = (env) => comSemana(env) && valor(env, 'YUI_GOOGLE_SEMANA_SOZINHA') === 'ativo' && valor(env, 'YUI_DM_ASSUNTO') === 'ativo';
 /** O pedido solto passa pelo laço da DM: sem ele, a chave sozinha não muda nada. */
 const comSolto = (env) => lacoDaDmLigado(env) && ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_PEDIDO_SOLTO'));
+const comHumor = (env) => ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_HUMOR'));
+const FALTA_NA_CONVERSA = 'perceber o humor também pela voz';
 const FALTA_NA_SEMANA = 'contar os feriados ao montar a semana';
 
 // `faz` e `falta` são um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
 export const CAPACIDADES = Object.freeze([
-  { id: 'conversa', nome: 'conversa', termos: 'conversa chat discord persona jeito personalidade', chaves: ['YUI_DESKTOP', 'YUI_LACO_DM', 'YUI_PEDIDO_SOLTO'], estado: sempre, codigo: 'src/cerebro/conversa.js',
-    faz: (env) => `converso no Discord${comApp(env) ? ', no Yui Desktop e no celular' : ''} com a mesma personalidade e lembro das últimas horas de cada conversa${comSolto(env) ? '; na DM do dono, olho a agenda, as tarefas, os lembretes e a memória dele quando a pergunta vem solta ("tô livre sexta?")' : ''}`, falta: (env) => (comSolto(env) ? 'a ironia no tempo certo' : 'entender o pedido solto, que está pronto, mas desligado, e a ironia no tempo certo') },
+  { id: 'conversa', nome: 'conversa', termos: 'conversa chat discord persona jeito personalidade', chaves: ['YUI_DESKTOP', 'YUI_LACO_DM', 'YUI_PEDIDO_SOLTO', 'YUI_HUMOR'], estado: sempre, codigo: 'src/cerebro/conversa.js',
+    faz: (env) => `converso no Discord${comApp(env) ? ', no Yui Desktop e no celular' : ''} com a mesma personalidade e lembro das últimas horas de cada conversa${comSolto(env) ? '; na DM do dono, olho a agenda, as tarefas, os lembretes e a memória dele quando a pergunta vem solta ("tô livre sexta?")' : ''}${comHumor(env) ? '; na DM do dono, entro na brincadeira quando ele brinca e deixo a piada de lado quando o assunto pesa' : ''}`, falta: (env) => [...(comSolto(env) ? [] : ['entender o pedido solto, que está pronto, mas desligado']), ...(comHumor(env) ? [] : ['a ironia no tempo certo, que está pronta, mas desligada']), FALTA_NA_CONVERSA].join('; ') },
   { id: 'memoria', nome: 'memória', termos: 'memoria lembranca lembra guarda aprende esquece', chaves: ['YUI_MEMORY_ENABLED'], estado: quando('YUI_MEMORY_ENABLED', 'true'), codigo: 'src/core/memory/store.js',
     faz: 'guardo o que o dono pede, com a memória dele separada da dos outros, e corrijo ou apago quando ele manda', falta: 'achar uma lembrança pelo sentido; hoje procuro pelas palavras' },
   { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_GEMINI', 'YUI_GEMINI_PAGO', 'YUI_DESKTOP'], estado: (env) => (falaNaCall(env) || comApp(env) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
@@ -128,4 +130,4 @@ export const COMPARACAO = Object.freeze([
 ]);
 
 /** A comparação com o que está ligado agora: o que já funciona não é dito como o que falta. */
-export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l[0] === 'conversa e jeito próprio' && comSolto(env) ? [...l.slice(0, 5), 'ironia no tempo certo'] : l));
+export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l[0] === 'conversa e jeito próprio' && (comSolto(env) || comHumor(env)) ? [l[0], comSolto(env) && comHumor(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) && comHumor(env) ? FALTA_NA_CONVERSA : comSolto(env) ? 'ironia no tempo certo' : 'entender qualquer pedido solto'] : l));

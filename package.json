@@ -175,6 +175,7 @@
     "test:interpretadorativo": "node tests/test-interpretador-ativo.js",
     "test:interpretadortriagem": "node tests/test-interpretador-triagem.js",
     "test:lacodm": "node tests/test-laco-dm.js",
+    "test:humor": "node tests/test-humor.js",
     "test:agendaconversa": "node tests/test-agenda-conversa.js",
     "test:agendacor": "node tests/test-agenda-cor.js",
     "test:ponteconversa": "node tests/test-ponte-de-conversa.js",

@@ -46,6 +46,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { buildPersonaPrompt } from '../core/persona.js';
 import { buildMemoryBlock } from '../core/discordAdapter.js';
 import { conversaNova, horasDoCumprimento, instrucaoDeCumprimento } from '../core/cumprimento.js';
+import { blocoDoHumor, humorLigado } from './humor.js';
 import * as defaultAi from '../core/ai/manager.js';
 import {
   buildConversationSystemPrompt, toolsDefinitionFromNames, loadMcpTools, searchOfferedFor, LIMITS_REACHED_TEXT, comoPedirWhatsApp,
@@ -1042,6 +1043,8 @@ export function createChatBrain(deps = {}) {
       system += `
 
 ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ultimaTrocaMs: ultimaTroca, agoraMs: now(), horas: horasDoCumprimento(env) }))}`;
+      // YUI_HUMOR (padrão off): a regra do tom e, nos casos sem dúvida, o aviso do clima (humor.js)
+      if (humorLigado(env)) system += blocoDoHumor(f.ownText, history);
     }
     // Com a web ou o clima no prompt as ferramentas saem desta chamada: a resposta é o texto, nunca o JSON de uma ferramenta. Na pesquisa por intenção as
     // ferramentas saem também quando a busca NÃO deu certo: o modelo não pode chamar search_web depois (o bot recusaria na conversa privada).

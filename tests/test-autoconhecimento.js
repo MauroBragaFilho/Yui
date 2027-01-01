@@ -362,9 +362,19 @@ await test('o pedido solto só é contado com o laço da DM e a chave dele ligad
   const { lacoDaDmLigado } = await imp('src/cerebro/lacoDaDm.js'); const { pedidoSoltoLigado } = await imp('src/cerebro/pedidoSolto.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'conversa');
   for (const a of ['', 'off', 'on', 'true', '1', 'sim', 'ativo', 'yes', ' Ativo ']) for (const b of ['', 'off', 'on', 'true', '1', 'sim', 'ativo', 'yes']) {
     const env = { YUI_LACO_DM: a, YUI_PEDIDO_SOLTO: b }; const ligado = lacoDaDmLigado(env) && pedidoSoltoLigado(env);
-    assert.equal(/pergunta vem solta/.test(c.faz(env)), ligado, JSON.stringify(env)); assert.equal(/pronto, mas desligado/.test(c.falta(env)), !ligado);
+    assert.equal(/pergunta vem solta/.test(c.faz(env)), ligado, JSON.stringify(env)); assert.equal(/pedido solto, que está pronto, mas desligado/.test(c.falta(env)), !ligado);
     assert.equal(Ficha.comparacaoAgora(env)[0].at(-1), ligado ? 'ironia no tempo certo' : Ficha.COMPARACAO[0].at(-1)); assert.equal(Ficha.comparacaoAgora(env)[0][1], 4);
   }
+});
+await test('o humor na hora certa: contado com a chave dele; a conversa só vai a 5 com os dois ligados', async () => {
+  const { humorLigado } = await imp('src/cerebro/humor.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'conversa'); const SOLTO = { YUI_LACO_DM: 'on', YUI_PEDIDO_SOLTO: 'ativo' };
+  for (const v of ['', 'off', 'on', 'true', '1', 'sim', 'ativo', 'yes', ' Ativo ']) {
+    const env = { YUI_HUMOR: v }; const ligado = humorLigado(env);
+    assert.equal(/entro na brincadeira/.test(c.faz(env)), ligado, v); assert.equal(/ironia no tempo certo, que está pronta, mas desligada/.test(c.falta(env)), !ligado);
+    assert.equal(Ficha.comparacaoAgora(env)[0][1], 4); assert.equal(Ficha.comparacaoAgora(env)[0].at(-1), ligado ? 'entender qualquer pedido solto' : Ficha.COMPARACAO[0].at(-1));
+    assert.equal(Ficha.comparacaoAgora({ ...env, ...SOLTO })[0][1], ligado ? 5 : 4); assert.equal(Ficha.comparacaoAgora({ ...env, ...SOLTO })[0].at(-1), ligado ? 'perceber o humor também pela voz' : 'ironia no tempo certo');
+  }
+  assert.equal(c.falta({ ...SOLTO, YUI_HUMOR: 'ativo' }), 'perceber o humor também pela voz');
 });
 
 console.log('D. O retrato');
