@@ -25,7 +25,7 @@ import {
     transcreverAudioDaMensagem, estadoDoAudio, listaDeAnexos, audiosDaMensagem, textoComVoz, blocoDoArquivoDeAudio,
     lembrarTextoDoAudio, textoLembradoDoAudio, RESPOSTA_FIXA_FALHA, NOTA_AUDIO_NAO_TRANSCRITO,
 } from '../discord/audioDaMensagem.js';
-import { lerPdfDoPedido, marcarPdfsComoAvisados, respostaFixaDoPdf, SO_PDF_SEARCH_PROMPT } from '../discord/pdfDaMensagem.js';
+import { lerPdfDoPedido, marcarPdfsComoAvisados, respostaFixaDoPdf } from '../discord/pdfDaMensagem.js';
 
 // ---------------------------------------------------------------------------------------------
 // Bloco CONTEXTO: teto de caracteres
@@ -705,12 +705,12 @@ export default {
                     history.push({ line: `${authorName}: ${content}`, keep: msg.id === repliedMessage?.id });
                 }
                 const contextLines = capContextLines(history);
-                // PDF (YUI_LER_PDF, desligada): o desta mensagem, o da respondida, o da encaminhada ou o de que a conversa já tratava. Nunca lança.
+                // PDF (YUI_LER_PDF) e documento do Office (YUI_LER_OFFICE), desligados por padrão: o desta mensagem, o da respondida, o da encaminhada ou o de que a conversa já tratava. Nunca lança.
                 const pdf = await lerPdfDoPedido({ message, anexos: anexosDoPrompt, respondida: repliedMessage, snapshot, ehEncaminhada, texto: currentUserPrompt, recentes: sortedMessages, yuiId: client.user.id });
                 const attachments = await attachmentsPromise;
                 const vision = await visionPromise;
                 if (pdf?.esquecido) { replyQuietly(message, 'Pronto, deixei esse arquivo de lado.'); return; }
-                if (pdf?.origem === 'propria') marcarPdfsComoAvisados(attachments, anexosDoPrompt);
+                if (pdf?.origem === 'propria') marcarPdfsComoAvisados(attachments, anexosDoPrompt, message.author.id);
                 const hasText = currentUserPrompt.trim().length > 0;
                 const visionBlock = applyVisionToAttachments(attachments, vision, { origem: escolha.origem ?? 'propria' });
                 // Visão tentada e sem êxito (total ou parcial): a IA é avisada, com ou sem texto, e a foto não é avisada duas vezes.
@@ -741,7 +741,7 @@ export default {
                     const attachmentOptions = (attachments.readCount > 0 || vision.ok || pdf?.lido || (audio.lido && !audioDaMensagem?.comoFala)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {};
                     // Texto encaminhado é dado de terceiros, como o de um arquivo: sem ferramentas, e o trecho exato vai em attachmentBlock.
                     if (textoEncaminhado) { attachmentOptions.disableTools = true; attachmentOptions.attachmentBlock = attachmentPrompt; }
-                    if (pdf?.lido && !hasText && attachments.readCount === 0) attachmentOptions.searchPrompt = SO_PDF_SEARCH_PROMPT;
+                    if (pdf?.lido && !hasText && attachments.readCount === 0) attachmentOptions.searchPrompt = pdf.fala;
                     addToQueue(finalPrompt, message, 'mention', { allowSearch: true, searchPrompt: hasText ? currentUserPrompt : ATTACH_ONLY_SEARCH_PROMPT, guildId: message.guildId, ...attachmentOptions });
                 }
             } catch (error) {

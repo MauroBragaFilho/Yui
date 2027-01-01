@@ -131,8 +131,10 @@ export const SUITES = [
   // Áudio recebido, 05/12: o serviço do núcleo transcreverAudio(bytes, nomeDoArquivo), só a Groq (whisper-large-v3-turbo), com a Groq falsa: formatos, chaves, falhas, nada em disco, log sem texto.
   'test:transcreveraudio',
   'test:discordaudio',
-  // Ler PDF mandado na conversa (YUI_LER_PDF, desligada): de onde vem o arquivo, as perguntas seguintes, os motivos de falha e a chave paga, com o download e o Gemini falsos. Sem rede.
+  // Ler PDF, Word, planilha e apresentação mandados na conversa (YUI_LER_PDF e YUI_LER_OFFICE, desligadas): de onde vem o arquivo, as perguntas seguintes, os motivos de falha e a chave paga, com o download e o Gemini falsos. Sem rede.
   'test:lerpdf',
+  // Documentos do Office (YUI_LER_OFFICE, padrão desligada): a extração (numeração, formatos, arquivo hostil) e o processo da leitura, com prazo e teto de memória. Sem rede.
+  'test:office',
   // Fora do ar (YUI_FORA_DO_AR, desligada): o computador que dormiu, a queda, a tarefa do dia refeita, o aviso único ao dono e a pergunta na conversa, com relógio falso. Sem rede.
   'test:foradoar',
   // Laboratório da Yui, L0 (30/11): a cópia filtrada dos projetos (exclusões por regra e por segredo, git novo sem o histórico, manifesto sem caminho do PC; o envio só tem os comandos montados, nunca executados).
