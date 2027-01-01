@@ -70,7 +70,7 @@ O laço da tarefa `YuiBot` já religa o `node` quando o processo **morre**. O wa
 - **Quando religa:** a API não responde 3 vezes seguidas (cerca de 6 min), ou o Discord fica fora por mais de 10 min com a API de pé, ou a tarefa está rodando mas não há processo da Yui por vários minutos. Se a tarefa `YuiBot` nem está rodando e não há processo, ele só a inicia.
 - **Como religa:** só pela tarefa do agendador (`Stop-ScheduledTask YuiBot`, espera o `node` sair, `Start-ScheduledTask YuiBot`). Nunca encerra processo por PID achado em varredura e **nunca inicia um segundo `node` por fora da tarefa**. Se o `node` antigo não sair, ele não inicia outro e registra o erro.
 - **Quando não age:** durante a atualização (mutex `Global\YuiAtualizar`) e nos 5 minutos depois de a Yui subir. No máximo **3 religadas por hora**; passou disso, só registra.
-- **Registro:** `C:\Tools\supervisor\supervisor.log` (linhas `RELIGADA: motivo`) e `estado.json`. O relatório diário de saúde mostra quantas religadas houve nas últimas 24 h e avisa se houve alguma.
+- **Registro:** `C:\Tools\supervisor\supervisor.log` (linhas `RELIGADA: motivo`) e `estado.json`. O relatório diário de saúde mostra quantas religadas houve nas últimas 24 h (somadas às do supervisor da Yui, em `logs/supervisor.log`) e avisa se houve alguma.
 - **Testar sem religar:** `powershell -ExecutionPolicy Bypass -File scripts/supervisor-yui.ps1 -DryRun`.
 - **Diferença para o `yui-supervisor.ps1` abaixo:** aquele inicia o seu próprio `node` (por isso não pode rodar junto com a `YuiBot`); este só usa a tarefa existente.
 
@@ -336,6 +336,33 @@ Os avisos da Yui saem pela DM do Discord. Com o PC desligado, sem internet ou co
 3. Reinicie o supervisor. No `logs/supervisor-*.log` aparecem "Sinal de vida ligado" e, na primeira batida, "Sinal de vida: chegando ao serviço".
 
 A batida só sai com o cérebro e o bot prontos, respondendo, e com o Discord e o canal entre eles de pé. É um GET vazio: nenhum dado da Yui nem do dono vai junto. Sem o endereço nada sai da máquina.
+
+#### Fora do ar: o que ela faz quando volta (`YUI_FORA_DO_AR`)
+
+O agendador só dispara no segundo marcado: se o computador estava dormindo às 03:00, a tarefa das 03:00 não roda nem depois. Com `YUI_FORA_DO_AR=ativo` (padrão `off`), o cérebro deixa um sinal no disco a cada minuto e, na volta, sabe quanto tempo ficou fora e por quê:
+
+| Motivo | Como ela sabe |
+|---|---|
+| o computador dormiu | o relógio pulou mais de dois minutos com a Yui rodando |
+| o computador ficou desligado ou reiniciou | o computador ligou depois do último sinal |
+| desligaram a Yui de propósito | o supervisor pediu a parada (uma atualização) |
+| o programa parou sem aviso | nenhum dos outros; também pode ser a energia que caiu com o computador voltando pela inicialização rápida do Windows |
+
+Ela só age depois de **seis minutos seguidos de pé**, porque um computador que dorme na bateria acorda por instantes várias vezes. Primeiro refaz o que se perdeu, se ainda faz sentido:
+
+| Tarefa | Refeita até |
+|---|---|
+| Relatório da manhã, resumo do laboratório | o meio-dia do mesmo dia |
+| Relatório de saúde | 4 horas depois |
+| Análise do laboratório | 4 horas depois, e nunca entre 07:00 e 22:00 |
+| Números do canal | 6 horas depois |
+| Resumo do Desktop | o fim do mesmo dia |
+| Limpeza da memória vencida | 23 horas depois |
+| Reset diário do GTA (no bot) | o fim do dia (UTC), 90 segundos depois de voltar |
+
+Depois manda **uma** mensagem na DM, se ficou fora `YUI_FORA_DO_AR_MIN` minutos ou mais (padrão 10): o período, o motivo, o que refez e o que ficou para a próxima vez. No horário de silêncio (`YUI_SILENCIO`) a mensagem espera; com o Discord fora, também. Um reinício rápido não gera mensagem. A qualquer hora o dono pode perguntar: “você ficou fora do ar hoje?”, “quando você caiu?”, “há quanto tempo você está no ar?”.
+
+Enquanto está fora ela não avisa ninguém: para isso existe o sinal de vida, logo acima. E no Windows a suspensão é escolha de quem usa o computador (Configurações, Sistema, Energia e bateria): na bateria ele costuma dormir em poucos minutos, com ou sem a Yui.
 
 #### Backup fora do notebook, num repositório privado do GitHub (`scripts/backup-offsite.mjs`)
 

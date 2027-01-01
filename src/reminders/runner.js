@@ -22,9 +22,11 @@ export function formatReminderMessage(r, now = Date.now()) {
   if (r.from) lines.push(`-# Pedido por ${r.from}.`);
   if (late > LATE_MS) {
     const mins = Math.round(late / 60000);
-    const quando = mins >= 1440 ? `${Math.round(mins / 1440)} dia(s) atrás` : mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min atrás` : `${mins} min atrás`;
+    const dias = Math.round(mins / 1440);
+    const quando = mins >= 1440 ? `${dias} dia${dias > 1 ? 's' : ''} atrás` : mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min atrás` : `${mins} min atrás`;
     const hora = partesNoFuso(at, fusoDoDono()); // a hora do relógio do dono, não a do processo
-    lines.push(`-# Era para as ${pad(hora.hora)}:${pad(hora.minuto)} (${quando}); a Yui estava fora do ar ou sem conexão.`);
+    const dia = mins >= 1440 ? `${pad(hora.dia)}/${pad(hora.mes)} às` : 'as'; // mais de um dia depois, só a hora não diz quando era
+    lines.push(`-# Era para ${dia} ${pad(hora.hora)}:${pad(hora.minuto)} (${quando}); a Yui estava fora do ar ou sem conexão.`);
   }
   if (r.repeat && !nextAfterFire(r.repeat, at, new Date(Math.max(now, at.getTime())))) lines.push(`-# Foi a última vez: ${describeRepeat(r.repeat)}. Para adiar: "adia o lembrete ${r.id} por 30 minutos".`);
   else if (r.repeat) lines.push(`-# Repete: ${describeRepeat(r.repeat)}. Para parar: "cancela o lembrete ${r.id}".`);

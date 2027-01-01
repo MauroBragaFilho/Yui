@@ -2213,6 +2213,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 await unifiedReply(midiaRouted.text);
                 return;
             }
+            // "você ficou fora do ar hoje?", "quando você caiu?" (YUI_FORA_DO_AR=ativo): o CÓDIGO responde com o que o cérebro anotou (o modelo não sabe quando ela esteve desligada)
+            const foraRouted = await import('../core/foraDoAr/conversa.js').then((m) => m.rotearForaDoAr({ text: ownQuestion, isOwner: true })).catch(() => ({ handled: false }));
+            if (foraRouted.handled) {
+                await unifiedReply(foraRouted.text);
+                return;
+            }
             // "propostas do laboratório", "o que tem no laboratório" (YUI_LAB=ativo): o CÓDIGO lista as propostas abertas da cópia dos projetos (título, projeto, data). Só listar: o Discord nunca edita o laboratório.
             const labRouted = await import('../core/laboratorio/discord.js').then((m) => m.rotearPropostasDoLab({ text: ownQuestion, isOwner: true })).catch(() => ({ handled: false }));
             if (labRouted.handled) {

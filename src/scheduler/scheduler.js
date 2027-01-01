@@ -19,6 +19,7 @@ import { publicationRepository } from '../database/repositories/publicationRepo.
 import { gtaoRepository } from '../database/repositories/gtaoRepo.js';
 import { youtubeRepository } from '../database/repositories/youtubeRepo.js';
 import { registrarRecarga } from '../core/recargaAoVivo.js';
+import { foraDoArLigado, vigiarVolta } from '../core/foraDoAr/servico.js';
 
 /** Converte "a cada N minutos" em cron válido (o passo de minutos só vai até 59). */
 export function minutesToCron(minutes) {
@@ -30,25 +31,25 @@ export function minutesToCron(minutes) {
 
 // ── Reset diário atrasado ──
 // O reset sai às 06:00 UTC (02:00 em Cuiabá). Se o bot estava fora nessa hora, na subida publica UMA vez o do dia (o que já saiu em cada servidor fica registrado
-// no banco, e o publicador não repete). Uma vez por processo, para não insistir a cada passada se um servidor falha sempre.
+// no banco, e o publicador não repete). Uma vez por dia, para não insistir se um servidor falha sempre. Com YUI_FORA_DO_AR=ativo, também quando o computador volta de um sono.
 export const HORA_DO_RESET_UTC = 6;
-let diarioAtrasadoTentado = false;
-export function limparDiarioAtrasadoParaTestes() { diarioAtrasadoTentado = false; }
+let diarioAtrasadoTentado = ''; // o dia (UTC) da última tentativa
+export function limparDiarioAtrasadoParaTestes() { diarioAtrasadoTentado = ''; }
 /** @returns {Promise<{ acao: 'nada' | 'publicado' | 'sem-dados', motivo?: string, publicados?: number }>} */
 export async function recuperarDiarioAtrasado({
   client, agora = new Date(), guildas = () => guildRepository.getAll(), jaPublicado = (...a) => publicationRepository.isPublished(...a),
   snapshot = (dia) => gtaoRepository.getDaily(dia)?.data ?? null, coletar = () => gtaoEngine.collectDaily(), publicar = (c, d) => discordPublisher.publishDaily(c, d), log = logger,
 } = {}) {
-  if (diarioAtrasadoTentado) return { acao: 'nada', motivo: 'ja-tentado' };
-  if (agora.getUTCHours() < HORA_DO_RESET_UTC) return { acao: 'nada', motivo: 'antes-da-hora' };
   const dia = agora.toISOString().split('T')[0];
+  if (diarioAtrasadoTentado === dia) return { acao: 'nada', motivo: 'ja-tentado' };
+  if (agora.getUTCHours() < HORA_DO_RESET_UTC) return { acao: 'nada', motivo: 'antes-da-hora' };
   const faltam = guildas().filter((g) => g.daily_channel_id && !jaPublicado('daily', dia, g.guild_id));
   if (faltam.length === 0) return { acao: 'nada', motivo: 'ja-publicado' };
-  diarioAtrasadoTentado = true;
+  diarioAtrasadoTentado = dia;
   const dados = snapshot(dia) ?? await coletar();
   if (!dados) return { acao: 'sem-dados' };
   const publicados = await publicar(client, dados);
-  log.info(`[Scheduler] Reset Diário atrasado (${dia}): ${publicados} publicação(ões) na subida.`);
+  log.info(`[Scheduler] Reset Diário atrasado (${dia}): ${publicados} publicação(ões).`);
   return { acao: 'publicado', publicados };
 }
 
@@ -90,12 +91,12 @@ export const CHAVES_DO_AGENDADOR = Object.freeze({
 
 /**
  * @param {import('discord.js').Client} client
- * @param {{ reminders?: boolean, memoryPurge?: boolean, cron?: { schedule: Function }, timers?: { setTimeout: Function, clearTimeout: Function } }} [options] com o cérebro
+ * @param {{ reminders?: boolean, memoryPurge?: boolean, cron?: { schedule: Function }, timers?: { setTimeout: Function, clearTimeout: Function, setInterval?: Function, clearInterval?: Function } }} [options] com o cérebro
  *   separado (YUI_CEREBRO_EXTERNO=true) os lembretes, o relatório matinal e a limpeza da memória rodam NO CÉREBRO (dono do lembretes.json e dos bancos de memória):
  *   o bot passa `false` nos dois. O padrão (processo único) é tudo aqui, como sempre. `cron` e `timers` só são trocados nos testes.
  * @returns {{ parar: () => void }} para tudo o que foi agendado aqui e tira os registros de recarga (testes e encerramento)
  */
-export function startScheduler(client, { reminders = true, memoryPurge = true, cron = nodeCron, timers = { setTimeout, clearTimeout } } = {}) {
+export function startScheduler(client, { reminders = true, memoryPurge = true, cron = nodeCron, timers = { setTimeout, clearTimeout, setInterval, clearInterval } } = {}) {
   logger.info('[Scheduler] Inicializando agendador central de tarefas em UTC...');
   // Toda tarefa agendada passa pelo motor de políticas (jobGuard): em observe só registra, em enforce só roda se permitido.
   const schedule = (name, expr, fn, options) => cron.schedule(expr, guardedJob(name, fn), options);
@@ -200,11 +201,15 @@ export function startScheduler(client, { reminders = true, memoryPurge = true, c
   }));
   logger.info('[Scheduler] Reset Diário do GTA Online agendado para 06:00 UTC.');
   // se o bot estava fora às 06:00 UTC, publica o do dia na subida (uma vez); sem o delay o Discord ainda nem conectou
-  fixas.push(esperar(() => {
-    guardedJob('scheduler.daily', async () => {
-      try { await recuperarDiarioAtrasado({ client }); } catch (err) { logger.warn(`[Scheduler] Reset Diário atrasado falhou: ${err.message}`); }
-    })();
-  }, 90 * 1000));
+  const conferirDiario = guardedJob('scheduler.daily', async () => {
+    try { await recuperarDiarioAtrasado({ client }); } catch (err) { logger.warn(`[Scheduler] Reset Diário atrasado falhou: ${err.message}`); }
+  });
+  fixas.push(esperar(conferirDiario, 90 * 1000));
+  // o computador dormiu às 06:00 UTC e este processo só ficou parado: a subida não acontece, então confere na volta (com o mesmo tempo para o Discord reconectar)
+  if (foraDoArLigado()) {
+    let espera = null;
+    fixas.push(vigiarVolta({ relogio: timers, aoVoltar: () => { espera?.stop(); espera = esperar(conferirDiario, 90 * 1000); } }), { stop: () => espera?.stop() });
+  }
 
   // 4.5 Weekly do r/gtaonline (fonte Reddit) — polling configurável.
   //     Usa o scheduler central (node-cron) existente; NÃO cria um sistema

@@ -39,7 +39,8 @@ import { criarAgrupador, iniciarResumoAgrupado } from './core/avisos/agrupar.js'
 import { observarAviso } from './core/avisos/observar.js';
 import { perguntasDosConflitos } from './core/memory/v2/memoriaV2.js';
 import { MEMORY_SCOPES as ESCOPOS_F, ROLES as PAPEIS_F } from './core/permissions.js';
-import { configureAlerts, isExpiredInteractionError, sendOwnerMessage, alertOwner, crashAlertKey, describeReason, formatCrashDetail } from './core/alerts.js';
+import { apagarForaDoAr, criarForaDoAr, foraDoArLigado } from './core/foraDoAr/servico.js';
+import { configureAlerts, isExpiredInteractionError, sendOwnerMessage, alertOwner, alertOwnerConfirmado, alertsEnabled, crashAlertKey, describeReason, formatCrashDetail } from './core/alerts.js';
 import { criarFiltroDeAvisos, definirFiltroDoProcesso, iniciarDescarga, registrarMetodoDosAvisos } from './core/avisos/fila.js';
 import { jobAllowed } from './core/security/jobGuard.js';
 import { audit } from './core/audit.js';
@@ -90,6 +91,7 @@ let channel = null;
 let api = null;
 let gateway = null;
 let reminders = null;
+let foraDoAr = null; // YUI_FORA_DO_AR: o período fora, a tarefa do dia que se perdeu e o aviso na volta
 let chat = null;
 let pesquisa = null;
 let retomada = null;
@@ -330,8 +332,19 @@ async function bootstrap() {
     ai.verificarRotaPrivada().then((r) => logger.info(`[Cérebro] Rota privada da IA: ${r.estado}${r.motivo ? ` (${r.motivo})` : ''}.`)).catch(() => {});
   }
 
-  // 5. Lembretes e relatório matinal (o cérebro é o dono do lembretes.json).
-  reminders = startCerebroReminders({ channel, logger, ownerId, avisos });
+  // 5. Lembretes e relatório matinal (o cérebro é o dono do lembretes.json). Com YUI_FORA_DO_AR=ativo (padrão off = null), o serviço do "fora do ar" percebe quando o computador
+  // dormiu ou a Yui caiu, refaz a tarefa do dia que se perdeu e conta ao dono; começa a contar só depois de a agenda do dia estar registrada.
+  try {
+    if (foraDoArLigado(process.env)) {
+      foraDoAr = criarForaDoAr({
+        logger,
+        discordPronto: () => channel.isConnected('bot') && reminders?.status().botDiscordOnline === true,
+        avisar: async (titulo, detalhe) => !alertsEnabled() || [true, 'adiado'].includes(await alertOwnerConfirmado('fora-do-ar', titulo, detalhe, { level: 'info', cooldownMinutes: 0.5 })),
+      });
+    } else apagarForaDoAr(process.env);
+  } catch (err) { foraDoAr = null; logger.error(`[Cérebro] o "fora do ar" não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ele.`); }
+  reminders = startCerebroReminders({ channel, logger, ownerId, avisos, foraDoAr });
+  try { foraDoAr?.iniciar(); } catch (err) { logger.error(`[Cérebro] o "fora do ar" não começou (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ele.`); }
   // O assunto na DM (YUI_DM_ASSUNTO, padrão desligado = null): a Yui puxa conversa com o dono a partir de acontecimentos reais; a DM sai pelo bot, como a dos monitores.
   try {
     if (dmAssuntoLigado(process.env)) {
@@ -515,6 +528,7 @@ async function shutdown(reason) {
   logger.info(`[Cérebro] Desligando (${reason})...`);
   const hard = setTimeout(() => process.exit(1), 10_000);
   hard.unref?.();
+  try { foraDoAr?.parar({ aPedido: !/processo pai/.test(String(reason)) }); } catch { /* */ }
   try { reminders?.stop(); } catch { /* */ }
   try { descarga?.parar(); } catch { /* */ }
   try { planos?.parar(); } catch { /* */ }

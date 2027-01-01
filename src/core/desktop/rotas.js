@@ -32,6 +32,7 @@ import { blocoSobreEla, fecharSeMudouDeAssunto } from '../autoconhecimento/index
 import { comoPedirWhatsApp } from '../ai/promptConversa.js';
 import { anotarUltimaResposta } from '../ai/ultimaResposta.js';
 import { versaoInstalada } from '../versao.js';
+import { rotearForaDoAr } from '../foraDoAr/conversa.js';
 import { rotearAprendizado, observarAprendizado, descartarAprendizado } from '../memory/aprendizado.js';
 import { perfilDoApp } from '../api/perfilDoApp.js';
 import { audit } from '../audit.js';
@@ -1125,6 +1126,9 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     }
     const pre = rotearComentariosDeMidia({ text: fala, isOwner: true }, { env: d.env });
     if (pre.handled) { observacao.obs?.marcar('midia'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: pre.text, conversaId, sessao, agente }); }
+    // "você ficou fora do ar hoje?", "quando você caiu?" (YUI_FORA_DO_AR=ativo): por código, com o que o cérebro anotou
+    const fora = !retomada && !urlsDeImagem.length ? rotearForaDoAr({ text: fala, isOwner: true }, { env: d.env }) : { handled: false };
+    if (fora.handled) { observacao.obs?.marcar('fora-do-ar'); return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasForaDoBloco(fora.text), conversaId, sessao, agente, via: 'fora-do-ar' }); }
     // Modos de trabalho (YUI_MODOS_TRABALHO, Frente 3): "modo live", "ativa o modo edição". O alvo é o PRÓPRIO aparelho que pediu; a ordem volta na resposta (`yui_modo`).
     // Chave off: nada reconhece. Um defeito aqui segue para a conversa normal.
     if (!retomada && !urlsDeImagem.length && modosLigado(d.env)) {

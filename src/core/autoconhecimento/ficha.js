@@ -9,6 +9,7 @@ import { chavesPagasDoGemini } from '../../gateway/providers.js';
 import { lacoDaDmLigado } from '../orquestracao/lacoLigado.js';
 import { avisosComAcaoLigados as comAcao } from '../avisos/propostaAberta.js';
 import { fazSozinhaLigada as comSozinha } from '../avisos/fazerSozinha.js';
+import { foraDoArLigado as comForaDoAr } from '../foraDoAr/servico.js';
 
 const valor = (env, chave) => String(env?.[chave] ?? '').trim().toLowerCase();
 /** Liga só com um destes valores (padrão desligado). */
@@ -97,6 +98,8 @@ export const CAPACIDADES = Object.freeze([
     falta: (env) => (valor(env, 'YUI_LIVE_ENTRADA_AUTO') === 'ligado' ? '' : 'entrar sozinha nas lives de amigos, que está pronto, mas desligado') },
   { id: 'comunidade', nome: 'servidores do Discord', termos: 'servidor moderacao ban gta semanal twitch', chaves: [], estado: sempre, codigo: 'src/engines/gtao/index.js',
     faz: 'ajudo na moderação, aviso de vídeos e lives e publico o semanal do GTA Online', falta: '' },
+  { id: 'foradoar', nome: 'voltar de uma queda', termos: 'queda quedas caiu fora ar desligou desligada dormiu religa volta', chaves: ['YUI_FORA_DO_AR'], estado: (env) => (comForaDoAr(env) ? 'ligado' : 'desligado'), codigo: 'src/core/foraDoAr/servico.js',
+    faz: 'percebo quando fiquei fora do ar, refaço a tarefa do dia que se perdeu e conto ao dono o período e o motivo', falta: 'continuar de pé com este computador desligado' },
   { id: 'confirmacao', nome: 'trabalho sem código de aprovação', termos: 'seguranca codigo aprovacao confirmacao sim trava guarda', chaves: ['YUI_SEM_CODIGO'], estado: quando('YUI_SEM_CODIGO', 'ativo', 'total'), codigo: 'src/core/orquestracao/semCodigo.js',
     faz: (env) => (valor(env, 'YUI_SEM_CODIGO') === 'total' ? 'trabalho direto quando o dono pede, até no que não tem volta; parear aparelho novo e os modos marcados com confirmação ainda pedem o código, e apagar uma pasta protegida é negado' : 'trabalho direto quando o dono pede; formatar disco, pagamento, apagar pasta ampla, parear aparelho novo e os modos marcados com confirmação ainda pedem o código'), falta: 'reconhecer pela voz quem está falando' },
 ]);
@@ -127,7 +130,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
   ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; aprendi a mudar a cor dos compromissos e a usar uma chave paga do Gemini de reserva, com teto por mês'],
   ['2026-12-31', 'passei a falar com a chave paga do dono, direto no Google: a mesma voz, sem depender da cota gratuita; e a acertar o dia e a hora dos lembretes, com vários dias da semana num lembrete só, a cada duas semanas ou só até uma data, e a entender quando ele pede com outras palavras ("não deixa eu esquecer", "me acorda às 7h")'],
-  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim; aprendi também a fazer sem perguntar o que o dono já liberou, contando o que fiz e desfazendo se ele pedir; e, no computador, a olhar a janela que ele pede, e a ler PDF mandado na conversa'],
+  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim; aprendi também a fazer sem perguntar o que o dono já liberou, contando o que fiz e desfazendo se ele pedir; e, no computador, a olhar a janela que ele pede, e a ler PDF mandado na conversa; e a perceber quando fiquei fora do ar, refazendo a tarefa do dia que se perdeu'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
@@ -150,5 +153,6 @@ export const COMPARACAO = Object.freeze([
 export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l[0] === 'conversa e jeito próprio' && (comSolto(env) || comHumor(env)) ? [l[0], comSolto(env) && comHumor(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) && comHumor(env) ? FALTA_NA_CONVERSA : comSolto(env) ? 'ironia no tempo certo' : 'entender qualquer pedido solto']
   // na DM, a procura na memória só entra nas perguntas soltas: sem o pedido solto, a nota não sobe
   : l[0] === 'memória do dono' && comRotina(env) ? [l[0], comSolto(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) ? FALTA_NA_MEMORIA : 'procurar na memória também nas perguntas soltas da DM']
+  : l[0] === 'estar sempre de pé' && comForaDoAr(env) ? [l[0], 3, ...l.slice(2)]
   : l[0] === 'visão' && comPdf(env) ? [l[0], 3, ...l.slice(2, 5), 'olhar a tela e a câmera sozinha']
   : l[0] === 'iniciativa' && comAcao(env) ? [l[0], comSozinha(env) ? 5 : 4, ...l.slice(2, 5), comSozinha(env) ? FALTA_COM_SOZINHA : FALTA_NA_INICIATIVA] : l));
