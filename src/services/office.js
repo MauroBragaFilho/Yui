@@ -19,6 +19,8 @@ import { baixarAnexo, lerTextoLongo, PDF_MAX_CHARS } from './pdf.js';
 const MAX_MB = 15;
 const PRAZO_DA_LEITURA_MS = 15_000;
 const MEMORIA_MB = 384;
+/** Processos de leitura ao mesmo tempo: o Desktop pode pedir vários arquivos de uma vez, e cada um pode chegar ao teto de memória. Os outros esperam. */
+const AO_MESMO_TEMPO = 2;
 const PROCESSO = fileURLToPath(new URL('./officeProcesso.js', import.meta.url));
 /** O processo da leitura não recebe as chaves nem os endereços da Yui: só o que o Node precisa para subir (e, nos testes, o bloqueio de rede). */
 export const ambiente = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:SYSTEMROOT|WINDIR|TE?MP|NODE_ENV|NODE_OPTIONS|YUI_TESTE_BLOQUEIO_\w+)$/i.test(k)));
@@ -57,6 +59,14 @@ export function tipoDoOffice(att) {
 
 const falha = (reason) => ({ ok: false, reason });
 
+let lendo = 0;
+const fila = [];
+async function comVaga(ler) {
+  if (lendo >= AO_MESMO_TEMPO) await new Promise((r) => fila.push(r)); // quem sai passa a vaga adiante
+  else lendo++;
+  try { return await ler(); } finally { const proximo = fila.shift(); if (proximo) proximo(); else lendo--; }
+}
+
 /**
  * Lê um documento do Office que já está na memória, num processo isolado. Nunca lança.
  * `teste` é só para os testes: { esperaMs } atrasa a leitura e { memoriaMb } troca o teto de memória.
@@ -64,7 +74,8 @@ const falha = (reason) => ({ ok: false, reason });
  */
 export function lerOfficeBytes(buf, { prazoMs = PRAZO_DA_LEITURA_MS, teste = {} } = {}) {
   if (!(buf instanceof Uint8Array)) return Promise.resolve(falha('recusado'));
-  return new Promise((resolve) => {
+  if (!buf.length) return Promise.resolve(falha('vazio'));
+  return comVaga(() => new Promise((resolve) => {
     let filho = null;
     let prazo = null;
     let acabou = false;
@@ -87,7 +98,7 @@ export function lerOfficeBytes(buf, { prazoMs = PRAZO_DA_LEITURA_MS, teste = {} 
     } catch {
       fim(falha('falhou'));
     }
-  });
+  }));
 }
 
 /** O texto de um CSV: UTF-8, UTF-16 com marca ou, o que o Excel em português grava, Windows-1252. Só o começo, no teto do extrator. */

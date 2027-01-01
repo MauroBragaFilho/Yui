@@ -409,6 +409,13 @@ await test('o laço de eventos não trava durante uma parte de ~19 MB', async ()
   assert.ok(maior < 200, `atraso de ${maior.toFixed(0)} ms`);
 });
 
+await test('muitos arquivos de uma vez: dois processos por vez, todos são lidos, e um que falha não segura a fila', async () => {
+  const filhos = () => process.getActiveResourcesInfo().filter((x) => /process/i.test(x)).length;
+  let maximo = 0; const ver = setInterval(() => { maximo = Math.max(maximo, filhos()); }, 5);
+  const bom = zip(doc(p('oi'))); const rs = await Promise.all([...Array(9).fill(bom), Buffer.from('PK quebrado'), Buffer.alloc(0), bom].map((b) => lerOfficeBytes(b, { teste: { esperaMs: 120 } })));
+  clearInterval(ver); assert.deepEqual(rs.map((r) => r.ok), [...Array(9).fill(true), false, false, true]);
+  assert.ok(maximo >= 2 && maximo <= 4, `${maximo} processos`); // dois lendo e, no máximo, dois que já responderam e estão saindo; sem a fila seriam 11
+});
 await test('nenhum processo fica vivo depois das leituras', async () => {
   await new Promise((r) => setTimeout(r, 300));
   assert.deepEqual(process.getActiveResourcesInfo().filter((x) => /process/i.test(x)), []);

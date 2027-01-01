@@ -355,7 +355,7 @@ await test('os marcos estão em ordem e o texto não tem travessão nem nome de 
 await test('a semana sem ele pedir só é contada com todas as chaves dela ligadas', () => {
   const todas = { YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_SEMANA: 'ativo', YUI_GOOGLE_SEMANA_SOZINHA: 'ativo', YUI_DM_ASSUNTO: 'ativo' };
   const google = (env) => { const c = Ficha.CAPACIDADES.find((x) => x.id === 'google'); return `${c.faz(env)} | ${c.falta(env)} | ${Ficha.comparacaoAgora(env).find(([a]) => /^agenda/.test(a)).filter((_, i) => i % 4 === 1).join(': ')}`; };
-  assert.match(google(todas), /monto a semana sem ele pedir[^|]*\| contar os feriados[^|]*\| 5: contar os feriados/);
+  assert.match(google(todas), /monto a semana sem ele pedir[^|]*\| contar também o Carnaval e os feriados da cidade[^|]*\| 5: contar também o Carnaval/);
   for (const k of Object.keys(todas)) assert.match(google({ ...todas, [k]: '' }), /^(?!.*monto a semana sem ele pedir).*\| 4: organizar a semana sem ele pedir$/, k);
 });
 await test('o pedido solto só é contado com o laço da DM e a chave dele ligados', async () => {
@@ -404,7 +404,7 @@ await test('ler PDF e documento do Office: ditos como desligados, só os do dono
   for (const [chave, settings, nome, outro] of [['YUI_LER_PDF', pdfSettings, /PDF, até o escaneado/, /Word/], ['YUI_LER_OFFICE', officeSettings, /Word, planilha e apresentação/, /PDF/]]) for (const v of [undefined, 'off', 'sim', 'dono', ' TODOS ']) {
     const env = { [chave]: v }; const { quem } = settings(env); const linha = Ficha.comparacaoAgora(env).find(([a]) => a === 'visão');
     assert.equal(nome.test(c.faz(env)), quem !== 'off'); assert.ok(!outro.test(c.faz(env))); assert.equal(/só os do dono/.test(c.faz(env)), quem === 'dono'); assert.equal(nome.test(c.falta(env)), quem === 'off'); assert.match(c.falta(env), outro);
-    const semVisao = { ...env, YUI_VISION: 'false' }; assert.equal(c.estado(semVisao), quem === 'off' ? 'desligado' : 'ligado'); if (quem !== 'off') assert.match(c.faz(semVisao), /^leio arquivos mandados/);
+    const semVisao = { ...env, YUI_VISION: 'false' }; assert.equal(c.estado(semVisao), quem === 'off' ? 'desligado' : 'ligado'); if (quem !== 'off') { assert.match(c.faz(semVisao), /^leio arquivos mandados na conversa: /); assert.match(c.faz({ ...semVisao, YUI_DESKTOP: 'ativo' }), /^leio arquivos mandados na conversa ou abertos no Yui Desktop: /); }
     assert.equal(linha[1], quem === 'off' ? 2 : 3); assert.equal(/documentos/.test(linha.at(-1)), quem === 'off');
   }
   const ambas = { YUI_LER_PDF: 'dono', YUI_LER_OFFICE: 'todos' }; assert.match(c.faz(ambas), /: PDF, até o escaneado \(só os do dono\); Word, planilha e apresentação$/); assert.ok(!/desligado/.test(c.falta(ambas)));

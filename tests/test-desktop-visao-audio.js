@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { bloquearOProcessoDaLeitura, docx } from './helpers/documentosFalsos.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-desktop-visao-audio-'));
 const DONO = '111111111111111111'; const OUTRO = '222222222222222222';
@@ -587,6 +588,43 @@ await test('com o leitor de verdade (src/services/pdf.js) e o Gemini falso: o ar
 
 await test('a leitura de PDF fica fora da porta pública (Funnel)', () => {
   assert.equal(AP.rotaPublica('POST', PDF), false); assert.equal(AP.rotaPublica('GET', PDF), false); assert.ok(!AP.ROTAS_PUBLICAS.some((r) => /pdf/.test(r.padrao)));
+});
+
+console.log('Rota de leitura de Word, Excel e PowerPoint');
+
+const DOC = '/v1/desktop/documento/leitura';
+const LENDO_DOC = { ...process.env, YUI_LER_OFFICE: 'dono' };
+const arquivoDoc = (n = 40) => Buffer.concat([Buffer.from('PK'), Buffer.alloc(n, 65)]).toString('base64');
+const auditoriaDoDoc = () => linhasDaAuditoria().filter((l) => (l.action ?? l.evento ?? l.event) === 'desktop.documento');
+
+await test('a do Office tem a chave dela: a do PDF não a abre, nem o contrário; fica fora da porta pública', () => {
+  for (const v of [undefined, '', 'off', 'sim']) assert.equal(ehRotaDesktopS2(DOC, { YUI_LER_OFFICE: v, YUI_LER_PDF: 'todos' }), false, String(v));
+  for (const v of ['dono', 'todos']) { assert.equal(ehRotaDesktopS2(DOC, { YUI_LER_OFFICE: v }), true); assert.equal(ehRotaDesktopS2(PDF, { YUI_LER_OFFICE: v }), false); }
+  assert.equal(AP.rotaPublica('POST', DOC), false); assert.equal(AP.rotaPublica('GET', DOC), false); assert.ok(!AP.ROTAS_PUBLICAS.some((r) => /documento/.test(r.padrao)));
+});
+
+await test('200 com o texto, o tipo e os avisos em frases; a auditoria não leva o texto; erros, tamanho e limite como na do PDF', async () => {
+  const ler = leitorFalso({ ok: true, tipo: 'excel', texto: 'TOTAL SECRETO | 10', cortado: false, avisos: ['formula', 'inventado'] });
+  usar({ env: LENDO_DOC, lerOffice: ler, limiteDeOffice: limiteDoPdf() });
+  const r = await pedir('POST', DOC, { body: { documento: arquivoDoc() } });
+  assert.equal(r.status, 200, r.texto); assert.equal(r.json.texto, 'TOTAL SECRETO | 10'); assert.equal(r.json.tipo, 'excel'); assert.equal(r.json.cortado, false); assert.equal(r.json.avisos.length, 1); assert.match(r.json.avisos[0], /fórmula sem o resultado/);
+  const a = auditoriaDoDoc().at(-1); assert.equal(a.bytes, 42); assert.equal(a.chars, 18); assert.equal(a.resultado, 'ok'); assert.ok(!fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8').includes('TOTAL SECRETO'));
+  assert.deepEqual((await pedir('GET', DOC)).json, { maxBytes: 15 * 1024 * 1024 });
+  for (const body of [{}, { pdf: arquivoDoc() }, { documento: '@@@@' }]) assert.equal((await pedir('POST', DOC, { body })).status, 400);
+  assert.equal((await pedir('POST', DOC, { body: { documento: Buffer.alloc(15 * 1024 * 1024 + 1).toString('base64') } })).status, 413); assert.equal(ler.chamadas.length, 1);
+  const diz = async (reason) => { usar({ env: LENDO_DOC, lerOffice: leitorFalso({ ok: false, reason }), limiteDeOffice: limiteDoPdf() }); const x = await pedir('POST', DOC, { body: { documento: arquivoDoc() } }); return [x.status, x.json.error.code]; };
+  for (const m of ['vazio', 'senha', 'longo', 'antigo', 'recusado', 'tempo']) assert.deepEqual(await diz(m), [422, m]);
+  for (const m of ['falhou', undefined, 'nao-e-pdf']) assert.deepEqual(await diz(m), [503, 'leitura-indisponivel'], String(m));
+  usar({ env: LENDO_DOC, lerOffice: leitorFalso({ ok: true, tipo: 'word', texto: 'x', cortado: false }), limiteDeOffice: limiteDoPdf(1) });
+  assert.deepEqual((await pedir('POST', DOC, { body: { documento: arquivoDoc() } })).json, { texto: 'x', cortado: false, tipo: 'word', avisos: [] }); assert.equal((await pedir('POST', DOC, { body: { documento: arquivoDoc() } })).status, 429);
+});
+
+await test('com o leitor de verdade: o texto do Word volta inteiro, sem passar por IA nenhuma; o que não é documento é recusado', async () => {
+  bloquearOProcessoDaLeitura();
+  usar({ env: LENDO_DOC, limiteDeOffice: limiteDoPdf() });
+  const r = await pedir('POST', DOC, { body: { documento: docx('Contrato de aluguel', 'Multa de 2%').toString('base64') } });
+  assert.equal(r.status, 200, r.texto); assert.match(r.json.texto, /Contrato de aluguel\nMulta de 2%/); assert.equal(r.json.tipo, 'word');
+  const nao = await pedir('POST', DOC, { body: { documento: arquivoPdf() } }); assert.equal(nao.status, 422); assert.equal(nao.json.error.code, 'recusado');
 });
 
 srv.close();
