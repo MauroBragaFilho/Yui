@@ -2,12 +2,15 @@
 // o que o dono responder na DM. Tudo por código, sem IA.
 //   montarLembreteAdiado({ id, store, agora, fuso })   -> { texto, historico, guardar } | null   (quem manda a DM e guarda a proposta é src/cerebro/dmAssunto.js)
 //   responderLembreteAdiado({ texto, store, agora })   -> { texto, mexeu? } | null              (null = era outro assunto: a proposta cai e a conversa segue)
+// Com YUI_DM_ASSUNTO_SOZINHA, e só se ele liberou, ela passa para o próximo dia útil sem perguntar: montarLembreteAdiado devolve também `sozinha`, e desfazerLembrete volta atrás.
 // A resposta pode vir horas depois, com o lembrete já avisado, adiado de novo ou cancelado: o disco guarda só a assinatura de cada opção e a resposta confere o lembrete de agora.
 import crypto from 'node:crypto';
 import { partesNoFuso, instanteNoFuso, inicioDoDia, somarDias, chaveDoDia, fusoDoDono } from '../core/fuso.js';
 import { guardaDaProposta, ehAvisoDeLembrete } from '../core/avisos/propostaAberta.js';
 import { limparFala, lerResposta, semEnfeites } from '../core/avisos/resposta.js';
+import { ANTECEDENCIA_SOZINHA_MS, NO_HISTORICO_DO_FEITO, assinaturaDoLugar, depoisDaResposta, fazSozinhaLigada, seNaoEra } from '../core/avisos/fazerSozinha.js';
 import { limparDeTerceiros } from '../core/presencaViva/texto.js';
+import { ehFeriado } from '../integrations/google/semana.js';
 import { describeWhen, parseWhen } from './when.js';
 import { ReminderError } from './store.js';
 
@@ -19,11 +22,12 @@ const nomeDo = (r) => { const t = limparDeTerceiros(r.text, TEXTO_MAX).replace(/
 const numeroDo = (id) => Number(String(id).split(':')[2]);
 const assinatura = (r, o) => crypto.createHash('sha256').update(JSON.stringify(['lembrete', r.id, r.text, Date.parse(r.at), o.tipo, o.em ?? null])).digest('hex').slice(0, 20);
 
-/** O próximo dia útil (segunda a sexta), às 9h. */
+/** O próximo dia útil (segunda a sexta, sem feriado nacional), às 9h. */
 function proximoDiaUtil(agora, fuso) {
   const p = partesNoFuso(agora, fuso);
+  const chave = (n) => { const d = somarDias(p, n); return chaveDoDia(inicioDoDia(d.ano, d.mes, d.dia, fuso), fuso); };
   let n = 1;
-  while ([0, 6].includes((p.semana + n) % 7)) n += 1;
+  while ([0, 6].includes((p.semana + n) % 7) || ehFeriado(chave(n))) n += 1;
   const d = somarDias(p, n);
   return instanteNoFuso(d.ano, d.mes, d.dia, HORA, 0, fuso).getTime();
 }
@@ -38,7 +42,7 @@ const pergunta = (n) => (n > 1
   ? 'Responda **1** ou **2**, diga outro dia e hora, ou **não** para deixar como está.'
   : 'Responda **sim** para eu cancelar, diga outro dia e hora, ou **não** para deixar como está.');
 
-export function montarLembreteAdiado({ id, store, agora, fuso = fusoDoDono() }) {
+export function montarLembreteAdiado({ id, store, agora, fuso = fusoDoDono(), env = process.env }) {
   const r = store.get(numeroDo(id));
   if (!r || r.userId || r.repeat) return null;
   const opcoes = opcoesDo(r, agora, fuso);
@@ -53,7 +57,39 @@ export function montarLembreteAdiado({ id, store, agora, fuso = fusoDoDono() }) 
     texto,
     historico: `Avisei o dono de um lembrete que ele adiou várias vezes (o número ${r.id}) e propus passar para outro dia ou cancelar. Os detalhes ficaram só naquela mensagem e nada foi mudado ainda.`,
     guardar: { id, em: agora, de: de.toISOString(), ate: ate.toISOString(), valeAte: ate.getTime(), itens: opcoes.map((o) => assinatura(r, o)) },
+    ...(opcoes.length > 1 && Date.parse(r.at) >= agora + ANTECEDENCIA_SOZINHA_MS && fazSozinhaLigada(env) ? { sozinha: passarSemPerguntar({ r, para: opcoes[0].em, comeco, quando, store }) } : {}),
   };
+}
+
+// ───────────────────────────── sem perguntar, quando ele já liberou ─────────────────────────────
+const noLugar = (r, x) => Boolean(r) && assinaturaDoLugar(r.text, Date.parse(r.at)) === x.s;
+/** `itens`: o que o disco guarda; `fazer` e `contar`: como no Google (assistenteEscrita.js). Quem decide se pode é o assunto na DM. */
+function passarSemPerguntar({ r, para, comeco, quando, store }) {
+  const itens = [{ n: r.id, s: assinaturaDoLugar(r.text, para), de: Date.parse(r.at), para }];
+  return {
+    tipo: 'lembrete', itens,
+    async fazer() {
+      const agoraE = store.get(r.id);
+      if (!agoraE || agoraE.at !== r.at || agoraE.text !== r.text) return ['nao'];
+      try { return [store.reschedule(r.id, new Date(para), { contar: false }) ? 'feito' : 'nao']; } catch { return ['nao']; }
+    },
+    contar: () => ({ texto: [comeco.replace(/, e agora ele avisa /, ', e ele ia avisar '), `Como você me liberou, já passei para ${quando(para)}.`, seNaoEra('mudar')].join('\n'), historico: NO_HISTORICO_DO_FEITO }),
+  };
+}
+
+/** O que ela começou a mudar e foi interrompida: ficou no novo dia? Uma resposta por item. */
+export const conferirLembrete = ({ itens, store }) => itens.map((x) => noLugar(store.get(x.n), x));
+
+/** "Desfaz": o lembrete volta para o dia e a hora de antes, se continua como ela deixou e se o horário ainda não passou. */
+export function desfazerLembrete({ feito, store, agora, fuso = fusoDoDono() }) {
+  const [x] = feito.itens;
+  const r = store.get(x.n);
+  if (!noLugar(r, x)) return { texto: `O lembrete ${x.n} já não está como eu deixei, então não mexi nele.`, resolvido: true };
+  const quando = (t) => describeWhen(new Date(t), new Date(agora), fuso);
+  if (x.de <= agora) return { texto: `O horário de antes já passou, então o lembrete ${nomeDo(r)} continua para ${quando(r.at)}. Se quiser outro, diga “adia o lembrete ${x.n} para amanhã às 9h”.`, resolvido: true };
+  const volta = store.reschedule(x.n, new Date(x.de), { contar: false });
+  if (!volta) return { texto: 'Não consegui mudar o lembrete agora. Ele ficou como estava.', resolvido: false };
+  return { texto: `Pronto, desfiz. O lembrete ${nomeDo(volta)} volta a avisar **${quando(volta.at)}**.`, resolvido: true, mexeu: true };
 }
 
 // ───────────────────────────── a resposta ─────────────────────────────
@@ -89,7 +125,7 @@ let perguntouSe = null; // { id, em }: outro lembrete avisou no meio e ela já p
  * A resposta do dono à proposta aberta. `store`: a visão dele sobre os lembretes (scopedReminderStore).
  * Da conferência de que a proposta está aberta até fechar() nada espera: dois "1" juntos não fazem duas vezes.
  */
-export function responderLembreteAdiado({ texto, store, agora, fuso = fusoDoDono() }) {
+export function responderLembreteAdiado({ texto, store, agora, fuso = fusoDoDono(), env = process.env }) {
   const guarda = guardaDaProposta();
   const aberta = guarda?.aberta();
   if (!aberta || !ehAvisoDeLembrete(aberta.id)) return null;
@@ -115,8 +151,13 @@ export function responderLembreteAdiado({ texto, store, agora, fuso = fusoDoDono
   }
   guarda.fechar(); // vale uma vez só
   if (!qual && !dia) return null;
+  const comoEuFaria = qual?.tipo === 'passar'; // passar para o dia que ela propôs: só isto conta para ela fazer sozinha
+  if (!comoEuFaria) depoisDaResposta('lembrete', false, env);
   if (qual?.tipo === 'nao') return { texto: `Tudo bem, deixei o lembrete ${id} como está.` };
-  try { return fazer({ id, aberta, tipo: dia ? 'passar' : qual.tipo, em: dia?.em ?? null, store, agora, fuso }); } catch (err) {
+  try {
+    const r = fazer({ id, aberta, tipo: dia ? 'passar' : qual.tipo, em: dia?.em ?? null, store, agora, fuso });
+    return comoEuFaria && r.mexeu ? { ...r, texto: `${r.texto}${depoisDaResposta('lembrete', true, env)}` } : r;
+  } catch (err) {
     if (err instanceof ReminderError) return { texto: `Não consegui mexer no lembrete: ${err.message}` };
     return { texto: 'Não consegui mexer no lembrete agora. Ele ficou como estava.' };
   }

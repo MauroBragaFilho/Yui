@@ -19,6 +19,8 @@ import { ehCondicao, ehParaOutraPessoa, lerOutrasPalavras, quemLembraEOutro, sem
 import { lerAssunto, lerQuando } from './respostaCurta.js';
 import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, instanteNoFuso, diasNoMes } from '../core/fuso.js';
 import { avisosComAcaoLigados, ehAvisoDeLembrete, ehAvisoPessoal, guardaDaProposta } from '../core/avisos/propostaAberta.js';
+import { fazSozinhaLigada, rotearFazerSozinha } from '../core/avisos/fazerSozinha.js';
+import { notarAtividadeDoDono } from '../core/atividadeDoDono.js';
 
 const MAX_HEAD = 400;
 
@@ -1049,10 +1051,26 @@ export async function routeReminders(pedido = {}, deps = {}) {
   if (!ownerView && String(env?.YUI_REMINDERS_ALL_USERS ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   // Um /yui dele na DM pode perguntar outra coisa ("qual deles? responda o número"): a proposta que ela mandou sozinha cai, como numa mensagem comum, e o "2" é da pergunta nova.
   if (ownerView && privado === true && conversa !== true && !guildId && canal !== 'api' && avisosComAcaoLigados(env) && ehAvisoPessoal(guardaDaProposta()?.aberta()?.id)) guardaDaProposta().fechar();
+  // O que ela pode fazer sem perguntar (YUI_DM_ASSUNTO_SOZINHA): a resposta à pergunta da permissão, "desfaz" e as frases de liberar e de voltar a perguntar.
+  if (ownerView && privado === true && !guildId && fazSozinhaLigada(env)) {
+    const naDm = canal !== 'api';
+    notarAtividadeDoDono(new Date(now).getTime()); // ela não mexe em nada sozinha no meio de uma conversa, mesmo a que o código responde sem a IA
+    const r = await rotearFazerSozinha({
+      texto: String(text ?? ''), conversa: conversa === true && naDm, naDm, env, fuso: fusoDoDono(env),
+      desfazer: async (feito) => (feito.tipo === 'lembrete'
+        ? (await import('./lembreteAdiado.js')).desfazerLembrete({ feito, store: scopedReminderStore(store || defaultStore(), userId, ownerView), agora: new Date(now).getTime() })
+        : (escritaGoogle ?? await (await import('../integrations/google/assistenteEscrita.js')).assistenteDoProcesso(env)).desfazerFeito({ userId, feito, canal: ondeFoiPedido({ canal, guildId, channelId, aparelho }), now: new Date(now) })),
+    });
+    if (r) {
+      for (const m of [ultimosLembretes, correcoesPendentes, escolhasPendentes, diasPendentes]) m.delete(String(userId));
+      if (r.mexeu) { try { aoMudar?.(); } catch { /* a próxima passada confere de qualquer jeito */ } }
+      return { handled: true, text: r.texto, researched: true };
+    }
+  }
   // O aviso com ação (YUI_DM_ASSUNTO_AGIR): a resposta ao "você já adiou este lembrete várias vezes". Só na conversa comum da DM do dono, antes da correção e da agenda.
   if (ownerView && privado === true && conversa === true && avisosComAcaoLigados(env) && ehAvisoDeLembrete(guardaDaProposta()?.aberta()?.id)) {
     const { responderLembreteAdiado } = await import('./lembreteAdiado.js');
-    const r = responderLembreteAdiado({ texto: String(text ?? ''), store: scopedReminderStore(store || defaultStore(), userId, ownerView), agora: new Date(now).getTime() });
+    const r = responderLembreteAdiado({ texto: String(text ?? ''), store: scopedReminderStore(store || defaultStore(), userId, ownerView), agora: new Date(now).getTime(), env });
     if (r) {
       for (const m of [ultimosLembretes, correcoesPendentes, escolhasPendentes, diasPendentes]) m.delete(String(userId)); // "não, às 20h" agora é sobre este lembrete, não sobre o último criado
       if (r.mexeu) { try { aoMudar?.(); } catch { /* a próxima passada confere de qualquer jeito */ } }

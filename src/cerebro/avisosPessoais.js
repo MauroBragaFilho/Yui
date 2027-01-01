@@ -8,6 +8,7 @@
 // SEM PERGUNTA DE SIM OU NÃO: nenhuma frase daqui termina pedindo "sim", para um "sim" solto do dono nunca valer para a coisa errada. Quando há algo a fazer, a frase diz o que escrever.
 // COM AÇÃO (YUI_DM_ASSUNTO_AGIR, padrão off): quem chama pede `agir` e o aviso troca de texto: traz o que ela pode fazer e a pergunta, e a proposta aberta fica guardada com o assunto na
 // DM até a resposta (src/core/avisos/propostaAberta.js). Quem monta a ação entra por parâmetro (`montarAcao`); sem ação possível, sai a frase de sempre.
+// SEM PERGUNTAR (YUI_DM_ASSUNTO_SOZINHA, padrão off): a ação que ela pode fazer sozinha vem também em `sozinha`; quem decide se ele já liberou é o assunto na DM (src/core/avisos/fazerSozinha.js).
 // SEM REPETIR: cada aviso tem um id estável (sem o texto), guardado nos usados do assunto. O mesmo conflito nunca volta; as tarefas do dia viram um aviso só;
 // o lembrete volta só se for adiado mais algumas vezes. O relatório da manhã (que lista o dia) e o aviso de 15 minutos do Google ficam com eles: aqui só entra o que foge do normal.
 // PURO: o relógio, o Google e os lembretes entram por parâmetro. Este módulo nunca importa nada do Discord.
@@ -63,10 +64,11 @@ export function lembretesAdiados({ lembretes = [] }) {
 // ───────────────────────────── o leitor ─────────────────────────────
 /**
  * @param {{ lerGoogle: (p: { agora: number, comTarefas: boolean }) => Promise<{ fuso: string, eventos: object[]|null, tarefas: object[]|null }|null>,
- *   lerLembretes: () => object[], montarAcao?: (aviso: object, p: { agora: number }) => Promise<{ texto: string, historico: string, guardar: object }|null>, env?: object }} o
+ *   lerLembretes: () => object[], montarAcao?: (aviso: object, p: { agora: number }) => Promise<{ texto: string, historico: string, guardar: object, sozinha?: object }|null>,
+ *   conferirFeito?: (feito: object) => Promise<boolean[]|null>, env?: object }} o
  * @returns {{ proximo: (p: { agora: number, usado: (id: string) => boolean, agir?: boolean }) => Promise<object|null>, reserva: (agora: number) => boolean }}
  */
-export function criarAvisosPessoais({ lerGoogle = async () => null, lerLembretes = () => [], montarAcao = null, env = process.env } = {}) {
+export function criarAvisosPessoais({ lerGoogle = async () => null, lerLembretes = () => [], montarAcao = null, conferirFeito = async () => null, env = process.env } = {}) {
   let leitura = null; // { em, comTarefas, dados } só em RAM
   let esperarAte = 0;
 
@@ -114,8 +116,10 @@ export function criarAvisosPessoais({ lerGoogle = async () => null, lerLembretes
       if (!aviso || !agir || !montarAcao) return aviso;
       let acao = null;
       try { acao = await montarAcao(aviso, { agora: t }); } catch { acao = null; }
-      return acao ? { ...aviso, texto: acao.texto, historico: acao.historico, guardar: acao.guardar } : aviso;
+      return acao ? { ...aviso, texto: acao.texto, historico: acao.historico, guardar: acao.guardar, ...(acao.sozinha ? { sozinha: acao.sozinha } : {}) } : aviso;
     },
+    /** O que ela começou a fazer sozinha está lá? Uma resposta por item; null = não deu para conferir agora. */
+    conferirFeito,
     /** Ainda vale guardar uma das mensagens de hoje para um aviso pessoal? */
     reserva: (t) => hora(t) < HORA_DA_RESERVA,
   };

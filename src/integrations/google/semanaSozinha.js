@@ -7,6 +7,7 @@
 // se a agenda ou as tarefas mudaram, nada é marcado e sai um plano novo.
 import crypto from 'node:crypto';
 import { partesNoFuso, instanteNoFuso, somarDias, chaveDoDia } from '../../core/fuso.js';
+import { seNaoEra } from '../../core/avisos/fazerSozinha.js';
 import { fusoDoGoogle } from './config.js';
 
 /** O dia e a hora do dono em que a proposta pode sair: domingo no fim da tarde; se não deu (PC desligado, conversa em andamento), segunda de manhã. */
@@ -100,5 +101,17 @@ export function horaDasTarefasDeHoje({ id, agora, fuso }) {
 /** O que vence hoje cabe também à noite e no fim de semana: as horas do "organiza minha semana" e, depois delas, das 19h às 21h. */
 export const PEDIDO_DE_HOJE = Object.freeze({ faixas: [[540, 720], [840, 1080], [1140, 1260]], fimDeSemana: true });
 export const aberturaDeHoje = (n) => `${n === 1 ? 'Esta tarefa vence hoje e continua aberta' : 'Estas tarefas vencem hoje e continuam abertas'} no Google Tarefas. Ainda não marquei nada.`;
+/** O aviso do que ela já marcou sem perguntar (YUI_DM_ASSUNTO_SOZINHA). `r`: por linha, 'feito' | 'nao' | 'incerto'. */
+export function tarefasMarcadas({ lista, r }) {
+  const linhas = (qual) => lista.filter((_, i) => r[i] === qual).map((l) => `- ${l.replace(/^\d+\. /, '')}`);
+  const [feitas, nao, duvida] = [linhas('feito'), linhas('nao'), linhas('incerto')];
+  return [
+    `${lista.length === 1 ? 'Esta tarefa vence hoje e continuava aberta' : 'Estas tarefas vencem hoje e continuavam abertas'} no Google Tarefas.`,
+    ...(feitas.length ? [`Como você me liberou, já marquei ${feitas.length === 1 ? 'este horário' : 'estes horários'} na sua agenda do Google:`, ...feitas] : []),
+    ...(duvida.length ? [`${feitas.length ? 'Tentei marcar também' : 'Como você me liberou, tentei marcar na sua agenda'}, mas o Google não confirmou. Confira lá:`, ...duvida] : []),
+    ...(nao.length ? ['Não consegui marcar:', ...nao] : []),
+    seNaoEra('marcar'),
+  ].join('\n');
+}
 export const NO_HISTORICO_DE_HOJE = 'Avisei o dono de tarefas que vencem hoje e continuam abertas, e propus um horário para elas. Os detalhes ficaram só naquela mensagem e nada foi marcado ainda.';
 export const FALA_DE_HOJE = '(ele não pediu: você avisou que estas tarefas vencem hoje e propôs um horário)';

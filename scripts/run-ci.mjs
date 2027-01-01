@@ -380,6 +380,8 @@ export const SUITES = [
   'test:avisospessoais',
   'test:avisocomacao',
   'test:lembreteadiado',
+  // Fazer sozinha o que o dono já liberou (YUI_DM_ASSUNTO_SOZINHA, padrão off): a permissão, o aviso do que foi feito e o "desfaz", com um Google falso em loopback. Sem rede, sem Discord e sem IA.
+  'test:fazersozinha',
   // Sinal de vida (YUI_SINAL_DE_VIDA_URL, sem endereço = desligado): a batida num serviço externo só com cérebro, bot, Discord e canal de pé; GET vazio, endereço nunca no log. Com fetch falso, sem rede.
   'test:sinaldevida',
 ];

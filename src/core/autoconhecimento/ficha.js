@@ -8,6 +8,7 @@ import { validarUrlLocalPrivada } from '../ai/localPrivada.js';
 import { chavesPagasDoGemini } from '../../gateway/providers.js';
 import { lacoDaDmLigado } from '../orquestracao/lacoLigado.js';
 import { avisosComAcaoLigados as comAcao } from '../avisos/propostaAberta.js';
+import { fazSozinhaLigada as comSozinha } from '../avisos/fazerSozinha.js';
 
 const valor = (env, chave) => String(env?.[chave] ?? '').trim().toLowerCase();
 /** Liga só com um destes valores (padrão desligado). */
@@ -36,6 +37,7 @@ const acoesDoAviso = (env) => {
   return [escrita && valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'mudar um compromisso que se cruza com outro' : '', escrita ? 'marcar um horário para a tarefa que vence hoje' : '', 'passar ou cancelar o lembrete muito adiado'].filter(Boolean).join(', ');
 };
 const FALTA_NA_INICIATIVA = 'resolver sozinha o que o dono já liberou, sem perguntar toda vez';
+const FALTA_COM_SOZINHA = 'perceber mais coisas sem ele pedir, como a chuva na hora de um compromisso ou uma mensagem sem resposta';
 const FALTA_NA_MEMORIA = 'perceber a rotina também pela conversa';
 const FALTA_NA_CONVERSA = 'perceber o humor também pela voz';
 const FALTA_NA_SEMANA = 'contar os feriados ao montar a semana';
@@ -79,9 +81,9 @@ export const CAPACIDADES = Object.freeze([
     faz: 'quando as IAs gratuitas não respondem, uso a chave paga do dono de reserva e faço a conta do gasto, até o teto do mês', falta: (env) => (vozPaga(env) ? 'usar a chave paga também nas artes' : 'usar a chave paga também na voz e nas artes') },
   { id: 'pesquisa', nome: 'pesquisa na web', termos: 'pesquisa web internet busca buscar procurar noticia fonte', chaves: [], estado: sempre, codigo: 'src/core/ai/researchAgent.js',
     faz: 'pesquiso na web, leio as páginas e cito a fonte', falta: 'pesquisa longa, de muitos passos' },
-  { id: 'iniciativa', nome: 'iniciativa', termos: 'iniciativa assunto sozinha proativa avisar aviso', chaves: ['YUI_DM_ASSUNTO', 'YUI_DM_ASSUNTO_PESSOAL', 'YUI_DM_ASSUNTO_AGIR'], estado: quando('YUI_DM_ASSUNTO', 'ativo'), codigo: 'src/cerebro/dmAssunto.js',
-    faz: (env) => `puxo assunto e aviso na DM, com limite por dia e silêncio à noite${comAcao(env) ? `; em alguns avisos já proponho o que fazer e faço depois da resposta dele: ${acoesDoAviso(env)}` : ''}`,
-    falta: (env) => (comAcao(env) ? FALTA_NA_INICIATIVA : 'perceber o que o dono está fazendo e agir, em vez de só avisar') },
+  { id: 'iniciativa', nome: 'iniciativa', termos: 'iniciativa assunto sozinha proativa avisar aviso permissao liberar', chaves: ['YUI_DM_ASSUNTO', 'YUI_DM_ASSUNTO_PESSOAL', 'YUI_DM_ASSUNTO_AGIR', 'YUI_DM_ASSUNTO_SOZINHA'], estado: quando('YUI_DM_ASSUNTO', 'ativo'), codigo: 'src/cerebro/dmAssunto.js',
+    faz: (env) => `puxo assunto e aviso na DM, com limite por dia e silêncio à noite${comAcao(env) ? `; em alguns avisos já proponho o que fazer e faço depois da resposta dele: ${acoesDoAviso(env)}` : ''}${comSozinha(env) ? '. O que ele já me liberou eu faço sem perguntar, conto o que fiz e desfaço se ele pedir' : ''}`,
+    falta: (env) => (comSozinha(env) ? FALTA_COM_SOZINHA : comAcao(env) ? FALTA_NA_INICIATIVA : 'perceber o que o dono está fazendo e agir, em vez de só avisar') },
   { id: 'objetivos', nome: 'objetivos e planos', termos: 'objetivo objetivos plano planos acompanha preco', chaves: ['YUI_TAREFAS', 'YUI_PLANOS', 'YUI_TAREFAS_ENTREGA'], estado: (env) => (valor(env, 'YUI_TAREFAS') === 'ativo' || valor(env, 'YUI_PLANOS') === 'true' ? 'ligado' : 'desligado'), codigo: 'src/core/tarefas/comandos.js',
     faz: (env) => [valor(env, 'YUI_TAREFAS') === 'ativo' ? `acompanho um assunto em segundo plano${valor(env, 'YUI_TAREFAS_ENTREGA') === 'ativo' ? ' e conto a novidade' : ''}` : '', valor(env, 'YUI_PLANOS') === 'true' ? 'monto planos de vários passos' : ''].filter(Boolean).join('; ') || 'acompanho um assunto em segundo plano', falta: 'planos que façam coisas; os de hoje quase só leem' },
   { id: 'modos', nome: 'modos de trabalho', termos: 'modo modos trabalho programas volume abrir', chaves: ['YUI_MODOS_TRABALHO'], estado: quando('YUI_MODOS_TRABALHO', 'ativo'), codigo: 'src/core/modos/servico.js',
@@ -123,7 +125,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
   ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; aprendi a mudar a cor dos compromissos e a usar uma chave paga do Gemini de reserva, com teto por mês'],
   ['2026-12-31', 'passei a falar com a chave paga do dono, direto no Google: a mesma voz, sem depender da cota gratuita; e a acertar o dia e a hora dos lembretes, com vários dias da semana num lembrete só, a cada duas semanas ou só até uma data, e a entender quando ele pede com outras palavras ("não deixa eu esquecer", "me acorda às 7h")'],
-  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim'],
+  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim; aprendi também a fazer sem perguntar o que o dono já liberou, contando o que fiz e desfazendo se ele pedir'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
@@ -146,4 +148,4 @@ export const COMPARACAO = Object.freeze([
 export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l[0] === 'conversa e jeito próprio' && (comSolto(env) || comHumor(env)) ? [l[0], comSolto(env) && comHumor(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) && comHumor(env) ? FALTA_NA_CONVERSA : comSolto(env) ? 'ironia no tempo certo' : 'entender qualquer pedido solto']
   // na DM, a procura na memória só entra nas perguntas soltas: sem o pedido solto, a nota não sobe
   : l[0] === 'memória do dono' && comRotina(env) ? [l[0], comSolto(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) ? FALTA_NA_MEMORIA : 'procurar na memória também nas perguntas soltas da DM']
-  : l[0] === 'iniciativa' && comAcao(env) ? [l[0], 4, ...l.slice(2, 5), FALTA_NA_INICIATIVA] : l));
+  : l[0] === 'iniciativa' && comAcao(env) ? [l[0], comSozinha(env) ? 5 : 4, ...l.slice(2, 5), comSozinha(env) ? FALTA_COM_SOZINHA : FALTA_NA_INICIATIVA] : l));

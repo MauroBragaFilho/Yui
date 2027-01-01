@@ -29,8 +29,9 @@ import { lerPedidoDeAgenda, separarFaixa } from './pedidoDeAgenda.js';
 import { lerPedidoDeTarefa, tirarSobrasDoTitulo } from './pedidoDeTarefa.js';
 import { RE_UM, lerCor, lerPedidoDeCor, tirarCorDaCriacao, nomeDaCor, corPeloId, LISTA_DE_CORES } from './cor.js';
 import { escritaLigada, alterarLigado, semanaLigada, semanaSozinhaLigada, googleLigado, fusoDoGoogle } from './config.js';
-import { ABERTURA, COMO_PARAR, aberturaParaTras, COMO_PARAR_PARA_TRAS, MUDOU, NADA_MAIS, FALA_DA_PROPOSTA, FALA_PARA_TRAS, ehParaTras, posso, respostaVaga, assinatura, assinaturaDaTarefa, perguntaDaSemana, horaDasTarefasDeHoje, PEDIDO_DE_HOJE, aberturaDeHoje, NO_HISTORICO_DE_HOJE, FALA_DE_HOJE } from './semanaSozinha.js';
-import { avisosComAcaoLigados, guardaDaProposta, ehAvisoPessoal, ehAvisoDeChoque, ehAvisoDeLembrete, ehAvisoDeTarefas } from '../../core/avisos/propostaAberta.js';
+import { ABERTURA, COMO_PARAR, aberturaParaTras, COMO_PARAR_PARA_TRAS, MUDOU, NADA_MAIS, FALA_DA_PROPOSTA, FALA_PARA_TRAS, ehParaTras, posso, respostaVaga, assinatura, assinaturaDaTarefa, perguntaDaSemana, horaDasTarefasDeHoje, PEDIDO_DE_HOJE, aberturaDeHoje, NO_HISTORICO_DE_HOJE, FALA_DE_HOJE, tarefasMarcadas } from './semanaSozinha.js';
+import { avisosComAcaoLigados, guardaDaProposta, ehAvisoPessoal, ehAvisoDeChoque, ehAvisoDeLembrete, ehAvisoDeTarefas, tipoDaPermissao } from '../../core/avisos/propostaAberta.js';
+import { fazSozinhaLigada, depoisDaResposta, assinaturaDoLugar, NO_HISTORICO_DO_FEITO } from '../../core/avisos/fazerSozinha.js';
 import { listarEventos } from './agenda.js';
 import { listarTarefas } from './tarefas.js';
 import { formatarDia, formatarHora } from './fuso.js';
@@ -53,11 +54,14 @@ const RE = {
 };
 // Só respostas inequívocas confirmam (revisão da Fase 4: "ok", "isso", "beleza", "pode", "s" respondiam a outro assunto e escreviam no Google).
 const SIM_RE = /^(?:sim|confirma|confirmo|confirmado|sim,? pode|sim,? confirmo|pode criar|pode fazer|pode concluir)[\s.!]*$/;
+/** Não houve "sim" nesta vez: o dono já tinha liberado este tipo de mudança (src/core/avisos/fazerSozinha.js). */
+const CANAL_DA_PERMISSAO = 'permissao-do-dono';
 /** Origem do aprovador (auditoria e ticket assinado) a partir do canal real da conversa. */
 export function origemDoCanal(canal) {
   const c = String(canal ?? '');
   if (c.startsWith('discord-dm:')) return 'DISCORD_DM';
   if (c.startsWith('discord-guild:')) return 'DISCORD_GUILD';
+  if (c === CANAL_DA_PERMISSAO) return 'PERMISSAO_DO_DONO';
   return 'REMOTE';
 }
 const NAO_RE = /^(?:nao|n|cancela|cancelar|deixa|deixa pra la|esquece|nao precisa)[\s.!]*$/;
@@ -607,8 +611,17 @@ export function criarAssistenteDeEscrita(deps) {
     try { return await executarLote(userId, p); } catch { return { handled: true, text: TEXTO_SEMANA_INCERTA }; }
   }
 
+  /** Aprova e executa um item já autorizado, e relê no Google. { expirou: true } ou { out, r, ok }. */
+  async function executarItem(userId, it, canal) {
+    try {
+      deps.aprovacoes.decide(it.ticketId, { approve: true, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(canal) });
+    } catch { return { expirou: true, ok: false }; }
+    const out = await deps.fachada.conduzir(deps.contexto(userId), { ponto: 'google.escrita', intencao: { id: it.toolId, fonte: 'rule' }, params: it.params, aprovacaoId: it.ticketId, idempotencyKey: `google-escrita:${it.ticketId}` }, { modo: 'ativo' });
+    const r = out?.resultado;
+    return { out, r, ok: Boolean(out?.executou && r?.ok === true && r.verificado === true) };
+  }
+
   async function executarLote(userId, p) {
-    const ctx = deps.contexto(userId);
     const linhas = [];
     const marcados = []; // só no resumido
     let feitos = 0;
@@ -621,15 +634,12 @@ export function criarAssistenteDeEscrita(deps) {
         linhas.push(p.direto ? `Não deu tempo de fazer: ${nomes}. Peça de novo só ${faltam.length > 1 ? 'esses' : 'esse'}.` : `Não deu tempo de marcar: ${nomes}. Peça de novo que eu continuo.`);
         break;
       }
-      try {
-        deps.aprovacoes.decide(it.ticketId, { approve: true, approverId: userId, approverRole: 'OWNER', approverOrigin: origemDoCanal(p.canal) });
-      } catch {
+      const { expirou, out, r, ok } = await executarItem(userId, it, p.canal);
+      if (expirou) {
         linhas.push(`Não fiz "${it.params.titulo}": a confirmação expirou ou já foi usada. Peça de novo.`);
         continue;
       }
-      const out = await deps.fachada.conduzir(ctx, { ponto: 'google.escrita', intencao: { id: it.toolId, fonte: 'rule' }, params: it.params, aprovacaoId: it.ticketId, idempotencyKey: `google-escrita:${it.ticketId}` }, { modo: 'ativo' });
-      const r = out?.resultado;
-      if (out?.executou && r?.ok === true && r.verificado === true) {
+      if (ok) {
         feitos += 1;
         anotarUltimo(userId, p, it, r);
         if (p.resumido) marcados.push(`- ${it.curto}`);
@@ -639,7 +649,7 @@ export function criarAssistenteDeEscrita(deps) {
       else linhas.push(`Não ${it.naoFeito}: ${r?.motivo ? textoDaFalha(r.motivo) : out?.autorizacao && out.autorizacao !== 'consumida' ? out.autorizacao : 'a execução foi recusada'}.`);
     }
     if (marcados.length) linhas.unshift(`Pronto, marquei ${marcados.length} na sua agenda:`, ...marcados);
-    return { handled: true, text: linhas.join('\n'), ...(feitos ? { feito: true } : {}) };
+    return { handled: true, text: linhas.join('\n'), ...(feitos ? { feito: true, feitos } : {}) };
   }
 
   /** Junta o que foi lido; o que faltar vira UMA pergunta; com tudo, abre a proposta de sempre (autorização vinculada). */
@@ -1180,7 +1190,7 @@ export function criarAssistenteDeEscrita(deps) {
     const comeco = jeito.solta ? [jeito.abertura(lista.length), '', jeito.posso(lista.length)] : [ABERTURA, '', S.cabecalhoDaSemana(plano, { janela, fuso, sozinha: true })];
     const rodape = S.rodapeDaSemana(plano, { fuso, sozinha: true, soSobras: jeito.soSobras });
     const texto = [...comeco, ...lista, '', ...(rodape ? [rodape] : []), perguntaDaSemana(lista.length, { feitas: jeito.feitas && temEscopoDeEscrita(escoposDeEscrita(), 'tarefas'), convite: !jeito.soSobras }), ...(primeira ? [jeito.comoParar] : [])].join('\n');
-    return { texto, itens: plano.propostas.map(assinatura), tarefas: plano.propostas.map((x) => assinaturaDaTarefa(S.chaveDoTitulo(x.titulo))) };
+    return { texto, lista, propostas: plano.propostas, itens: plano.propostas.map(assinatura), tarefas: plano.propostas.map((x) => assinaturaDaTarefa(S.chaveDoTitulo(x.titulo))) };
   }
 
   // ── o aviso com ação (YUI_DM_ASSUNTO_AGIR) ──
@@ -1205,19 +1215,90 @@ export function criarAssistenteDeEscrita(deps) {
   });
 
   /** O aviso pessoal (avisosPessoais.js) com o que ela pode fazer: { texto, historico, guardar }; null = nada a propor, e o aviso sai como sempre. Nada é escrito aqui. */
-  async function montarAviso(aviso, { agora: quando }) {
+  async function montarAviso(aviso, { agora: quando, dono = null }) {
     if (!avisosComAcaoLigados(env) || !escritaLigada(env) || !temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return null;
     const fuso = fusoDoGoogle(env);
+    const sozinha = Boolean(dono) && fazSozinhaLigada(env) && alterarLigado(env); // sem poder alterar, ela não teria como desfazer
     if (ehAvisoDeTarefas(aviso.id)) {
       const hora = horaDasTarefasDeHoje({ id: aviso.id, agora: quando, fuso });
       const r = await montarProposta({ hora, quando });
-      return r && { texto: r.texto, historico: NO_HISTORICO_DE_HOJE, guardar: { id: hora.id, em: quando, de: hora.de.toISOString(), ate: hora.ate.toISOString(), valeAte: hora.valeAte, itens: r.itens, tarefas: r.tarefas } };
+      return r && { ...(sozinha ? { sozinha: await tarefasSemPerguntar(String(dono), r, fuso, quando) } : {}), texto: r.texto, historico: NO_HISTORICO_DE_HOJE, guardar: { id: hora.id, em: quando, de: hora.de.toISOString(), ate: hora.ate.toISOString(), valeAte: hora.valeAte, itens: r.itens, tarefas: r.tarefas } };
     }
     if (!ehAvisoDeChoque(aviso.id) || !alterarLigado(env)) return null;
     const C = await import('./choque.js');
     const lido = await lerParaChoque(C, fuso, quando);
     const visto = lido.falha ? null : verChoque(C, { id: aviso.id, eventos: lido.eventos, quando, fuso });
-    return visto?.opcoes.length ? { ...propostaDoChoque(C, { id: aviso.id, lido, visto, quando, fuso }), historico: C.CHOQUE_NO_HISTORICO } : null;
+    if (!visto?.opcoes.length) return null;
+    const o = sozinha ? C.opcaoSemPerguntar(visto.opcoes, { agora: quando, fuso }) : null;
+    return { ...propostaDoChoque(C, { id: aviso.id, lido, visto, quando, fuso }), historico: C.CHOQUE_NO_HISTORICO, ...(o ? { sozinha: choqueSemPerguntar(C, String(dono), o, visto.choque.abertura, fuso, quando) } : {}) };
+  }
+
+  // ── sem perguntar, quando ele já liberou (YUI_DM_ASSUNTO_SOZINHA) ──
+  // `sozinha`: { tipo, itens (o que o disco guarda), fazer() -> por item: 'feito' | 'nao' | 'incerto', contar(resultados) -> { texto, historico } }. Quem decide se pode é o assunto na DM.
+  const choqueSemPerguntar = (C, uid, o, abertura, fuso, quando) => {
+    const itens = [C.lugarDaOpcao(o)];
+    const { item } = mudancaParaHorario(o, o.novo, fuso, new Date(quando));
+    return { tipo: 'choque', itens, fazer: () => fazerSemPerguntar(uid, item ? [item] : [], itens, fuso), contar: ([r]) => ({ texto: C.textoDoChoqueFeito({ abertura, opcao: o, fuso, incerto: r === 'incerto' }), historico: NO_HISTORICO_DO_FEITO }) };
+  };
+  async function tarefasSemPerguntar(uid, { propostas, lista }, fuso, quando) {
+    const S = await import('./semana.js');
+    const itens = propostas.map((x) => ({ s: assinaturaDoLugar(x.titulo, x.inicio.getTime(), x.duracaoMin), para: x.inicio.getTime(), min: x.duracaoMin }));
+    return { tipo: 'tarefas', itens, fazer: () => fazerSemPerguntar(uid, itensDaSemana(S, propostas, fuso, quando, true), itens, fuso), contar: (r) => ({ texto: tarefasMarcadas({ lista, r }), historico: NO_HISTORICO_DO_FEITO }) };
+  }
+
+  /** O pedido de levar este evento para outro começo, com a mesma duração: { item } ou { erro }. */
+  function mudancaParaHorario(e, novo, fuso, now) {
+    const p = partesNoFuso(novo, fuso);
+    return itemDaMudanca({ tipo: 'remarcar', destino: { dia: chaveDoDia(novo, fuso), hora: { h: p.hora, m: p.minuto } } }, { id: e.id, titulo: e.titulo, inicio: new Date(e.inicio).toISOString(), fim: new Date(e.fim).toISOString(), recorrente: false }, fuso, now);
+  }
+
+  /** Faz os itens um a um, e o que o Google não confirmou ela confere na agenda. Com uma resposta dele ainda esperada sobre outra coisa, não faz nada. */
+  async function fazerSemPerguntar(uid, pedidos, itens, fuso) {
+    const nada = itens.map(() => 'nao');
+    if (pedidos.length !== itens.length || [pendentes, escolhendo, esperando].some((m) => agora() < (m.get(uid)?.expiraEm ?? 0))) return nada;
+    const { abertos, recusa } = abrirAutorizacoes(uid, pedidos, CANAL_DA_PERMISSAO);
+    if (recusa) return nada;
+    const r = [];
+    for (const it of abertos) r.push((await executarItem(uid, it, CANAL_DA_PERMISSAO).catch(() => null))?.ok ? 'feito' : 'incerto');
+    if (!r.includes('incerto')) return r;
+    const la = await estaNoLugar(itens, fuso).catch(() => null);
+    return r.map((x, i) => (x === 'feito' || !la ? x : la[i] ? 'feito' : 'nao'));
+  }
+
+  /** Os eventos que ainda estão como ela deixou: um por item, ou null no lugar do que mudou. { eventos } ou { falha } (o que dizer ao dono). */
+  async function acharNoLugar(itens, fuso) {
+    const dia = (t, n) => { const d = somarDias(partesNoFuso(t, fuso), n); return inicioDoDia(d.ano, d.mes, d.dia, fuso); };
+    const de = dia(Math.min(...itens.map((x) => x.para)), 0); const ate = dia(Math.max(...itens.map((x) => x.para)), 1);
+    const r = await listarEventos({ autenticador: deps.autenticador, env, fetchImpl: deps.fetchImpl, hosts: deps.hosts, estadoDaRota: deps.estadoDaRota, fuso, comDisponibilidade: true, paraPlanejar: true, comId: true, maxEventos: 250, janela: { de, ate, dias: 2, rotulo: 'esses dias' } });
+    if (!r.ok) { const { fraseDaFalha } = await import('./google.js'); return { falha: fraseDaFalha(r.motivo, 'agenda') }; }
+    const min = (e) => Math.round((Date.parse(e.fim) - Date.parse(e.inicio)) / 60_000);
+    const porLugar = new Map(r.eventos.filter((e) => !e.diaInteiro && e.fim && !e.serie && !e.fixo).map((e) => [assinaturaDoLugar(e.titulo, Date.parse(e.inicio), min(e)), e]));
+    return { eventos: itens.map((x) => porLugar.get(x.s) ?? null) };
+  }
+  const estaNoLugar = async (itens, fuso) => (await acharNoLugar(itens, fuso)).eventos?.map(Boolean) ?? null;
+  /** O que ela começou a fazer e foi interrompida: está na agenda? Uma resposta por item; null = não deu para ler. */
+  const conferirFeito = ({ itens }) => estaNoLugar(itens, fusoDoGoogle(env));
+
+  /** "Desfaz": o compromisso volta para o horário de antes, ou o que ela marcou sai da agenda. Só mexe no que continua como ela deixou. */
+  async function desfazerFeito({ userId, feito, canal, now = new Date(agora()) }) {
+    const uid = String(userId);
+    if (!alterarLigado(env) || !temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { texto: TEXTO_SEM_ESCOPO, resolvido: false };
+    const fuso = fusoDoGoogle(env);
+    const lido = await acharNoLugar(feito.itens, fuso);
+    if (lido.falha) return { texto: `${lido.falha}\nAinda não desfiz nada: peça de novo daqui a pouco.`, resolvido: false };
+    const achados = lido.eventos.filter(Boolean);
+    const choque = feito.tipo === 'choque';
+    if (!achados.length) return { texto: choque ? 'Esse compromisso já não está como eu deixei (mudou de hora ou de nome, ou saiu da agenda), então não mexi nele.' : 'O que eu marquei já não está na agenda como eu deixei, então não mexi em nada.', resolvido: true };
+    const mudancas = achados.map((e) => (choque ? mudancaParaHorario(e, feito.itens[0].de, fuso, now) : itemDaMudanca({ tipo: 'cancelar-evento' }, { ...e, recorrente: false }, fuso, now)));
+    if (mudancas.some((m) => m.erro)) return { texto: choque && feito.itens[0].de <= now.getTime() ? 'O horário de antes já passou, então deixei o compromisso onde está.' : mudancas.find((m) => m.erro).erro, resolvido: true };
+    const r = await fazerAgora(uid, mudancas.map((m) => m.item), canal);
+    const resto = feito.itens.length - achados.length;
+    const mudou = resto ? `\n${resto === 1 ? 'Um horário que eu marquei já não estava como eu deixei, então não mexi nele.' : `${resto} horários que eu marquei já não estavam como eu deixei, então não mexi neles.`}` : '';
+    const tudo = r.feitos === achados.length;
+    const la = tudo ? null : await estaNoLugar(feito.itens, fuso).catch(() => null); // parte falhou: só o que continua na agenda ainda dá para desfazer
+    const restam = feito.itens.filter((_, i) => !la || la[i]);
+    const abre = !r.feito ? '' : tudo ? `Pronto, desfiz${resto ? ' o que dava' : ''}.\n` : 'Desfiz só uma parte.\n';
+    return { texto: `${abre}${r.text}${mudou}`, resolvido: tudo || !restam.length, restam, mexeu: r.feito === true };
   }
 
   /** A resposta ao choque de horários: lê a agenda de novo e só muda o compromisso se o horário proposto continua livre. null = era outro assunto. */
@@ -1234,7 +1315,7 @@ export function criarAssistenteDeEscrita(deps) {
     const indice = r?.numero ? r.numero - 1 : n === 1 && (r?.sim || r?.verbo) ? 0 : r ? -1 : C.opcaoPeloNome(fala, aberta.texto);
     if (indice !== null && indice < 0 && !r?.nao) return deNovo(n > 1 ? 'Ainda não mexi em nada: qual dos dois eu mudo?' : 'Ainda não mexi em nada.');
     guardaDaProposta()?.fechar(); // vale uma vez só
-    if (r?.nao) return { handled: true, text: 'Tudo bem, deixei a agenda como está.' };
+    if (r?.nao) { depoisDaResposta('choque', false, env); return { handled: true, text: 'Tudo bem, deixei a agenda como está.' }; }
     if (indice === null) { if (aberta.texto) anotarTroca(uid, canal, C.FALA_DO_CHOQUE, { handled: true, text: C.propostaParaConversa(aberta.texto) }); return null; }
     if (!alterarLigado(env) || !temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEM_ESCOPO };
     const lido = await lerParaChoque(C, fuso, aberta.em);
@@ -1262,9 +1343,10 @@ export function criarAssistenteDeEscrita(deps) {
       guardaDaProposta()?.reabrir(aberta);
       return { handled: true, text: C.choqueSoAOutra(outra + 1) };
     }
-    const p = partesNoFuso(o.novo, fuso);
-    const m = itemDaMudanca({ tipo: 'remarcar', destino: { dia: chaveDoDia(o.novo, fuso), hora: { h: p.hora, m: p.minuto } } }, { id: o.id, titulo: o.titulo, inicio: new Date(o.inicio).toISOString(), fim: new Date(o.fim).toISOString(), recorrente: false }, fuso, now);
-    return m.erro ? { handled: true, text: m.erro } : fazerAgora(uid, [m.item], canal);
+    const m = mudancaParaHorario(o, o.novo, fuso, now);
+    if (m.erro) return { handled: true, text: m.erro };
+    const feito = await fazerAgora(uid, [m.item], canal);
+    return feito.feito && n === 1 ? { ...feito, text: `${feito.text}${depoisDaResposta('choque', true, env)}` } : feito; // com duas opções quem escolhe é ele: não conta para ela fazer sozinha
   }
 
   /** O jeito mais solto de responder ao aviso com ação ("não, obrigado", "marca aí", "1 pfv"), no formato de `escolhaDaLista`. */
@@ -1295,6 +1377,8 @@ export function criarAssistenteDeEscrita(deps) {
     guardaDaProposta()?.fechar(); // vale uma vez só
     const jeito = jeitoDaAberta(aberta);
     if (!e) { if (aberta.texto) anotarTroca(uid, canal, jeito.fala, { handled: true, text: aberta.texto }); return null; }
+    const deHoje = ehAvisoDeTarefas(aberta.id);
+    if (deHoje && e.indices.length < n) depoisDaResposta('tarefas', false, env);
     if (!e.indices.length) return { handled: true, text: 'Tudo bem, não mexi no Google.' };
     if (!temEscopoDeEscrita(escoposDeEscrita(), 'agenda')) return { handled: true, text: TEXTO_SEMANA_SEM_ESCOPO };
     const comeco = agora();
@@ -1308,7 +1392,9 @@ export function criarAssistenteDeEscrita(deps) {
     const escolhidas = e.indices.map((i) => agoraE.get(aberta.itens[i]));
     if (escolhidas.some((x) => !x || x.inicio.getTime() <= quando)) return proporSemana(S, uid, lido, canal, { janela, fuso, quando, antes: `${MUDOU}\n\n`, semNada: `${NADA_MAIS}\n\n`, jeito });
     const { abertos, recusa } = abrirAutorizacoes(uid, itensDaSemana(S, escolhidas, fuso, quando), canal);
-    return recusa ?? confirmar(uid, { itens: abertos, canal: String(canal), resumido: true, comeco });
+    if (recusa) return recusa;
+    const feito = await confirmar(uid, { itens: abertos, canal: String(canal), resumido: true, comeco });
+    return deHoje && feito.feitos === n ? { ...feito, text: `${feito.text}${depoisDaResposta('tarefas', true, env)}` } : feito;
   }
 
   /** "Já fiz a 1", em resposta ao que ela mandou sozinha: conclui no Google Tarefas e propõe de novo o que sobrou. null = era outro assunto. */
@@ -1338,10 +1424,10 @@ export function criarAssistenteDeEscrita(deps) {
     return { ...proporSemana(S, uid, lido, canal, { janela, fuso, quando: now.getTime(), antes: `${r.text}\n\n`, jeito }), feito: true };
   }
 
-  /** A proposta que ela mandou sozinha na DM e ainda espera a resposta, se a chave dela continua ligada. A do lembrete não é daqui (src/reminders/lembreteAdiado.js). */
+  /** A proposta que ela mandou sozinha na DM e ainda espera a resposta, se a chave dela continua ligada. A do lembrete e a pergunta da permissão não são daqui (src/reminders/lembreteAdiado.js, src/core/avisos/fazerSozinha.js). */
   function abertaNaDm() {
     const a = guardaDaProposta()?.aberta();
-    if (!a || ehAvisoDeLembrete(a.id)) return null;
+    if (!a || ehAvisoDeLembrete(a.id) || tipoDaPermissao(a.id)) return null;
     return (ehAvisoPessoal(a.id) ? avisosComAcaoLigados(env) : semanaSozinhaLigada(env)) ? a : null;
   }
 
@@ -1487,7 +1573,7 @@ export function criarAssistenteDeEscrita(deps) {
   /** A conta está conectada e pode escrever na agenda (ou nas tarefas)? */
   const podeEscrever = (recurso) => temEscopoDeEscrita(escoposDeEscrita(), recurso) === true;
 
-  return { rotear, rotearSemana, montarSemanaSozinha, montarAviso, podeEscrever, prepararMudanca, proporMudancas, mesmoNomeNoDia, trocas, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); ultimoDe.delete(String(userId)); descartar(userId); } };
+  return { rotear, rotearSemana, montarSemanaSozinha, montarAviso, conferirFeito, desfazerFeito, podeEscrever, prepararMudanca, proporMudancas, mesmoNomeNoDia, trocas, pendente: (userId) => pendentes.has(String(userId)) || esperando.has(String(userId)) || escolhendo.has(String(userId)), descartar: (userId) => { esperando.delete(String(userId)); escolhendo.delete(String(userId)); ultimoDe.delete(String(userId)); descartar(userId); } };
 }
 
 let doProcesso = null;

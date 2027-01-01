@@ -47,8 +47,12 @@ export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, 
     lerLembretes: () => getReminderStore().list(),
     // o aviso com ação (YUI_DM_ASSUNTO_AGIR): quem propõe é quem depois recebe a resposta
     montarAcao: async (aviso, { agora: t }) => (ehAvisoDeLembrete(aviso.id)
-      ? (await import('../reminders/lembreteAdiado.js')).montarLembreteAdiado({ id: aviso.id, store: getReminderStore(), agora: t })
-      : (await (await import('../integrations/google/assistenteEscrita.js')).assistenteDoProcesso(env)).montarAviso(aviso, { agora: t })),
+      ? (await import('../reminders/lembreteAdiado.js')).montarLembreteAdiado({ id: aviso.id, store: getReminderStore(), agora: t, env })
+      : (await (await import('../integrations/google/assistenteEscrita.js')).assistenteDoProcesso(env)).montarAviso(aviso, { agora: t, dono: ownerId })),
+    // o que ela fez sozinha e foi interrompida antes de contar (YUI_DM_ASSUNTO_SOZINHA)
+    conferirFeito: async (feito) => (feito.tipo === 'lembrete'
+      ? (await import('../reminders/lembreteAdiado.js')).conferirLembrete({ itens: feito.itens, store: getReminderStore() })
+      : (await (await import('../integrations/google/assistenteEscrita.js')).assistenteDoProcesso(env)).conferirFeito(feito)),
   });
 
   /** A semana sem ele pedir (YUI_GOOGLE_SEMANA_SOZINHA): também só é consultada com a chave ligada. Quem lê o Google é o assistente que depois recebe o "sim". */

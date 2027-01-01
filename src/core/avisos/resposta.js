@@ -23,7 +23,7 @@ export function semEnfeites(t) {
 const RECUSA = new RegExp(`^(?:${[
   '(?:(?:melhor|agora|por enquanto|por agora|ainda|hoje prefiro que|prefiro que) )?(?:nao|n|nn|nops?|negativo)',
   'nao (?:agora|por enquanto|quero|quero mudar|quero mexer|mexe|mexa|mexer|muda|mude|mudar|altera|altere|faz|faca|faz nada|faz isso|mexe nisso|precisa (?:mexer|mudar))(?: (?:em )?(?:nada|nisso|neles?))?',
-  '(?:(?:nao|n) )?(?:pode )?deixa(?:r|e)?(?: (?:ele|eles|isso|tudo|os dois))?(?: (?:assim(?: mesmo)?|como (?:esta|ta|estao|tao)|do jeito que (?:esta|ta)|quieto|(?:pra|para) la))?',
+  '(?:(?:nao|n) )?(?:pode )?deixa(?:r|e)?(?: (?:ele|eles|isso|tudo|os dois))?(?: (?:assim(?: mesmo)?|como (?:esta|ta|estao|tao|estava|tava|era)|do jeito que (?:esta|ta|estava|tava|era)|quieto|(?:pra|para) la))?',
   '(?:(?:nao|n) )?(?:esquece|nenhum(?:a)?(?: d[oa]s (?:dois|duas))?|nada)',
 ].join('|')})$`);
 const SIM = /^(?:s+(?:i+m+)?|sim (?:pode|claro|quero|isso|faz|faz isso|confirmo|pode fazer)|pode sim|claro que sim|quero sim|com certeza)$/;

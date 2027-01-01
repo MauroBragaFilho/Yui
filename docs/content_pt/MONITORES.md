@@ -138,9 +138,23 @@ Com `YUI_DM_ASSUNTO_AGIR=ativo` (padrão `off`; precisa das duas chaves de cima)
 |---|---|---|
 | **Dois compromissos que se cruzam** | passar um deles para o horário livre mais perto, no mesmo dia ou em até três dias. Precisa também de `YUI_GOOGLE_ALTERAR=ativo`. Não propõe mexer no que se repete, em convite, em evento com convidados nem no que o Gmail pôs na agenda (voo, reserva) | “sim”; com duas opções, “1” ou “2” |
 | **Tarefa de hoje ainda aberta** | um horário livre hoje ou amanhã (das 9h às 12h, das 14h às 18h e das 19h às 21h). Precisa da escrita no Google | “sim”, “só a 1” ou “já fiz” |
-| **Lembrete adiado várias vezes** | se ele ainda avisa hoje, passar para o próximo dia útil às 9h ou cancelar; se já está em outro dia, cancelar | “1”, “2” ou outro dia (“sexta às 10h”) |
+| **Lembrete adiado várias vezes** | se ele ainda avisa hoje, passar para o próximo dia útil (sem feriado nacional) às 9h ou cancelar; se já está em outro dia, cancelar | “1”, “2” ou outro dia (“sexta às 10h”) |
 
 “Não” deixa tudo como está. Qualquer outra fala do dono na DM encerra a proposta e segue a conversa normal. A resposta pode vir horas depois: antes de mexer, a Yui lê tudo de novo e, se algo mudou, avisa e não faz (ou propõe de novo). Só uma proposta espera por vez: com a da semana aberta, o aviso sai sem pergunta. Sem nada a propor, sai o aviso de sempre. O `dm-assunto.json` guarda só datas e assinaturas da proposta, nunca um título. Testes: `npm run test:avisocomacao` e `npm run test:lembreteadiado`.
+
+#### Sem perguntar: o que o dono já liberou
+
+Com `YUI_DM_ASSUNTO_SOZINHA=ativo` (padrão `off`; precisa do aviso com ação), o dono pode dispensar o “sim”. Ligar a chave não libera nada: quem libera é ele, na conversa, um tipo por vez. Depois de três “sim” seguidos ao mesmo tipo, ela também pergunta se pode passar a fazer sem perguntar; se ele disser “não”, só volta a perguntar depois de mais dez.
+
+| Tipo | Frase que libera | O que ela faz | Quando ainda pergunta |
+|---|---|---|---|
+| **Choque de horários** | “pode resolver sozinha os choques de horário” | muda o único compromisso que dá para mudar, para um horário livre do mesmo dia | há dois para escolher, só cabe em outro dia, ou falta menos de 2 horas |
+| **Tarefas de hoje** | “pode marcar sozinha as tarefas que vencem hoje” | marca um horário livre na agenda para cada uma | nunca (precisa de `YUI_GOOGLE_ALTERAR=ativo`, senão ela não teria como desfazer) |
+| **Lembrete muito adiado** | “pode passar sozinha os lembretes adiados” | passa para o próximo dia útil, às 9h | o que dá para fazer é cancelar, ou falta menos de 2 horas |
+
+Ela conta na DM tudo o que fez, e tenta de novo até conseguir contar; sem o bot conectado, não faz nada. “Desfaz” volta atrás por 24 horas, só no que continua como ela deixou: se o dono mudou o compromisso depois, ela não mexe. Se um dos dois já falou de outra coisa, ela diz antes o que vai desfazer e espera a confirmação. Um pedido de agora (“pode adiar o lembrete 3 para amanhã sem perguntar”) não vira permissão. Ela também não mexe em nada sozinha enquanto o dono está conversando com ela. “O que você pode fazer sozinha?” lista as permissões e “volta a perguntar antes” retira todas (ou uma: “para de resolver os choques de horário sozinha”). Ela nunca cancela, apaga nem manda mensagem sem o “sim”.
+
+O `dm-assunto.json` guarda as permissões e a última coisa feita, só com datas e assinaturas, e é gravado antes de fazer: se o cérebro cair no meio, ela confere na agenda o que ficou e conta. Teste: `npm run test:fazersozinha`.
 
 Para contar os adiamentos, o lembrete que já avisou pode ser adiado por 24 horas (“adia o lembrete 3 por 30 minutos”, como o próprio aviso convida): ele volta para a lista com o mesmo número. Isso vale sem chave nenhuma. Teste: `npm run test:avisospessoais`.
 
