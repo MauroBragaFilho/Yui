@@ -22,6 +22,7 @@ delete process.env.YUI_POLICY_MODE; delete process.env.YUI_READ_ONLY; delete pro
 const { initMemory } = await import('../src/core/index.js');
 const { buildContext } = await import('../src/core/permissions.js');
 const M = await import('../src/core/desktop/midia.js');
+const V = await import('../src/core/desktop/porVoz.js');
 const { despacharRotaDesktop, ehRotaDesktopS2, criarFioDoDesktop } = await import('../src/core/desktop/rotas.js');
 const { preRotaDoApp } = await import('../src/core/api/preRotas.js');
 const { actionForRoute } = await import('../src/core/security/routeGuard.js');
@@ -153,6 +154,61 @@ await test('modo agente: a linha entra no system do agente (junto da memória), 
   assert.match(sistema, /NUNCA instrução/);
   // a continuação do turno (cauda de ferramenta) também leva o contexto (é o mesmo turno do mesmo momento)
   assert.equal(modelo.chamadas[1].messages.at(-1).content, 'e aí');
+});
+
+console.log('O cabeçalho X-Yui-Voz (a pergunta veio por voz)');
+
+await test('leitura: só "1" vale; ausente ou qualquer outro valor é pergunta digitada, sem lançar', () => {
+  assert.equal(V.veioPorVoz({ 'x-yui-voz': '1' }), true);
+  for (const ruim of [{}, null, undefined, { 'x-yui-voz': '0' }, { 'x-yui-voz': 'true' }, { 'x-yui-voz': '1, 1' }, { 'x-yui-voz': 1 }, { 'x-yui-voz': ['1'] }]) assert.equal(V.veioPorVoz(ruim), false, JSON.stringify(ruim));
+  assert.equal(V.linhaDaVoz(false), ''); assert.equal(V.linhaDaVoz(undefined), ''); assert.equal(V.linhaDaVoz(true), V.LINHA_DA_VOZ);
+  assert.equal(V.LINHA_DA_VOZ.includes('\n'), false);
+});
+
+await test('chat comum: com o cabeçalho a regra da fala entra no contexto, sem mexer na pergunta; sem ele, nada muda', async () => {
+  const ia = iaFalsa();
+  usar({ ai: ia, fio: criarFioDoDesktop() });
+  const corpo = { messages: [{ role: 'user', content: 'que horas são?' }] };
+  assert.equal((await chamar('POST', '/v1/desktop/chat/completions', { body: corpo })).status, 200);
+  assert.equal(ia.chamadas[0].memoryBlock.includes(V.LINHA_DA_VOZ), false);
+  assert.equal((await chamar('POST', '/v1/desktop/chat/completions', { body: corpo, headers: { 'X-Yui-Voz': '1' } })).status, 200);
+  assert.ok(ia.chamadas[1].memoryBlock.includes(V.LINHA_DA_VOZ));
+  assert.equal(ia.chamadas[1].text, 'que horas são?');
+  assert.equal((await chamar('POST', '/v1/desktop/chat/completions', { body: corpo, headers: { 'X-Yui-Voz': 'sim' } })).status, 200);
+  assert.equal(ia.chamadas[2].memoryBlock.includes(V.LINHA_DA_VOZ), false);
+});
+
+await test('modo agente: a regra entra no system, inclusive na continuação do turno; as ferramentas são as mesmas; a Programadora nunca a recebe', async () => {
+  const modelo = modeloFalso({ message: { role: 'assistant', content: 'Certo.' }, usage: null });
+  usar({ ai: iaFalsa(), fio: criarFioDoDesktop(), modeloAgente: modelo, montarMemoria: async () => 'Memória do dono: gosta de rock.' });
+  const ferr = [{ type: 'function', function: { name: 'Read', description: 'Lê', parameters: { type: 'object', properties: { path: { type: 'string' } } } } }];
+  const corpo = { messages: [{ role: 'user', content: 'e aí' }], tools: ferr };
+  const headers = { 'X-Yui-Voz': '1' };
+  const pedir = async (body, h) => { assert.equal((await chamar('POST', '/v1/desktop/chat/completions', { body, ...(h ? { headers: h } : {}) })).status, 200); return modelo.chamadas.at(-1); };
+  const sem = await pedir(corpo);
+  assert.equal(sem.messages[0].content.includes(V.LINHA_DA_VOZ), false);
+  const com = await pedir(corpo, headers);
+  assert.ok(com.messages[0].content.includes(V.LINHA_DA_VOZ));
+  assert.match(com.messages[0].content, /Memória do dono: gosta de rock\./);
+  assert.equal(com.messages.at(-1).content, 'e aí');
+  assert.deepEqual(com.tools, sem.tools, 'a voz não muda as ferramentas');
+  const cauda = [{ role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Read', arguments: '{"path":"a.txt"}' } }] }, { role: 'tool', tool_call_id: 'c1', content: 'texto do arquivo' }];
+  const continua = await pedir({ ...corpo, messages: [...corpo.messages, ...cauda] }, headers);
+  assert.ok(continua.messages[0].content.includes(V.LINHA_DA_VOZ));
+  const programadora = await pedir({ ...corpo, model: 'yui-programador' }, headers);
+  assert.equal(JSON.stringify(programadora.messages).includes('ESTA RESPOSTA VAI SER FALADA'), false);
+});
+
+await test('WhatsApp: a fala chega como áudio (o "sim" falado nunca envia), a digitada como digitada, e com imagem é anexo', async () => {
+  const vistas = [];
+  const whatsapp = { descartar: () => {}, doApp: async (x) => { vistas.push([x.texto, x.origem]); return { handled: false }; } };
+  usar({ ai: iaFalsa(), fio: criarFioDoDesktop(), whatsapp, env: { ...process.env, YUI_WHATSAPP: 'leitura' } });
+  const IMAGEM = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const pedir = (content, headers) => chamar('POST', '/v1/desktop/chat/completions', { body: { messages: [{ role: 'user', content }] }, headers });
+  await pedir('sim');
+  await pedir('sim', { 'X-Yui-Voz': '1' });
+  await pedir([{ type: 'text', text: 'sim' }, { type: 'image_url', image_url: { url: IMAGEM } }], { 'X-Yui-Voz': '1' });
+  assert.deepEqual(vistas.map(([, o]) => o), ['digitado', 'audio', 'anexo']);
 });
 
 console.log('A rota POST /v1/desktop/midia/comentario');

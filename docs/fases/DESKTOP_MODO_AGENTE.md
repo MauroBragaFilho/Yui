@@ -118,6 +118,10 @@ Cada uma só aparece quando está disponível AGORA (chaves ligadas, memória li
 
 O token de renovação do aparelho (`ydk_r_`, POST /v1/desktop/token) gira a cada uso e o reuso revoga o aparelho. Se a resposta da renovação se perde (reinício do cérebro, rede), o app reapresenta a mesma renovação: dentro de `YUI_DESKTOP_RENOVACAO_TOLERANCIA_S` (padrão 120 s; 0 desliga), sendo a imediatamente anterior e com o par novo nunca usado (nem o acesso, nem a renovação), o servidor não revoga: descarta o par novo e emite outro (auditoria `desktop.token.renovacao_repetida`). Fora da janela, com o par novo já usado ou com uma renovação mais velha, é reuso de verdade e revoga. O app deve, em erro de rede ou tempo esgotado, guardar a mesma renovação e tentar de novo com espera crescente; só `renovacao-reutilizada` e `aparelho-nao-autorizado` do servidor significam desconectado.
 
+## Pergunta por voz (01/01/2027)
+
+O app manda o cabeçalho `X-Yui-Voz: 1` nos pedidos de um turno que começou pela voz (a tecla de falar com a Yui). `src/core/desktop/porVoz.js` acrescenta UMA regra ao contexto do turno, no chat comum e no modo agente: responder em uma a três frases curtas, sem lista, tabela, link nem emoji, porque a resposta vai ser falada. Nada muda em ferramentas, memória, limites ou permissões; qualquer outro valor é ignorado, e a Programadora e a origem "programa" nunca recebem a regra. A auditoria do chat ganha `porVoz: true` (só o fato). Testes: `npm run test:desktopmidia`. No WhatsApp, a fala conta como áudio: pede resumo e prévia, mas o "sim" que envia continua sendo digitado.
+
 ## Ouvir e assistir junto (30/11/2026)
 
 O app avisa o que está tocando e a Yui "está junto": `src/core/desktop/midia.js` (código puro e estado) e `src/core/desktop/rotas.js` (a rota). Testes: `npm run test:desktopmidia`.
