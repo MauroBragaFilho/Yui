@@ -136,7 +136,7 @@ const faltaODia = (falta, texto, { duracaoMin = null, maisDeUm = false } = {}) =
   const titulo = limparTitulo(texto ?? ''); const curta = Boolean(titulo) && !falta.repete && !maisDeUm; // o que se repete, não tem nome ou são dois precisa da frase inteira
   return { tipo: 'agenda-sem-horario', faltaDia: falta, ...(curta ? { tituloSemDia: titulo, ...(duracaoMin ? { duracaoMin } : {}) } : {}), aviso: `Ainda não coloquei na agenda: falta o dia. ${curta ? perguntaDoDia(falta) : `${falta.pergunta} Manda o pedido inteiro de novo com o dia, por exemplo “${falta.completo}”.`}` };
 };
-const itemDaAgenda = (i) => ({ titulo: limparTitulo(i.text), inicio: i.at, ...(i.repeat ? { repete: i.repeat } : {}), ...(i.duracaoMin ? { duracaoMin: i.duracaoMin } : {}) });
+const itemDaAgenda = (i) => ({ titulo: limparTitulo(i.text), inicio: i.at, ...(i.repeat ? { repete: i.repeat } : {}), ...(i.duracaoMin ? { duracaoMin: i.duracaoMin } : {}), ...(i.palpite ? { palpite: true } : {}) });
 
 /** A frase é um pedido de pôr algo na AGENDA (por qualquer dos caminhos)? Só leitura do texto. Quem usa: a Fase D, para não tomar o pedido como lembrete. */
 export function ehPedidoDeAgenda(texto, now = new Date()) {
@@ -687,7 +687,7 @@ export function criarAssistenteDeEscrita(deps) {
   function proporEventos(uid, lista, canal, fuso, direto, now) {
     esperando.delete(uid);
     const itens = lista.map((i) => {
-      const regra = i.repete ? regraDeRepeticao(i.repete) : null;
+      const regra = i.repete ? regraDeRepeticao(i.repete, fuso) : null;
       const duracaoMin = i.duracaoMin ?? DURACAO_PADRAO_MIN;
       const params = { titulo: i.titulo, inicio: i.inicio.toISOString(), duracaoMin, agenda: AGENDA_PADRAO, fuso, ...(regra ? { repete: regra } : {}), ...(i.cor ? { cor: i.cor.id } : {}) };
       const cor = i.cor ? `, cor ${nomeDaCor(i.cor)}` : '';

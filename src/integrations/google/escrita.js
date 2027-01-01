@@ -13,6 +13,8 @@ import { pedirJson } from './http.js';
 import { lerDoGoogle } from './cliente.js';
 import { escritaLigada, fusoDoGoogle, PRAZO_DA_CHAMADA_MS } from './config.js';
 import { COR_VALIDA } from './cor.js';
+import { inicioDoDia, somarDias } from '../../core/fuso.js';
+import { partesDe } from '../../reminders/intervalo.js';
 
 export const DURACAO_PADRAO_MIN = 60;
 export const AGENDA_PADRAO = 'primary';
@@ -56,15 +58,27 @@ export async function escreverNoGoogle({ autenticador, recurso, url, metodo, cor
   return { ok: false, motivo: 'erro' };
 }
 
-const REGRA_RE = /^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY)(?:;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU))*|;BYMONTHDAY=\d{1,2})?$/;
+const REGRA_RE = /^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=(\d{1,3}))?(?:;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU))*|;BYMONTHDAY=\d{1,2})?(?:;UNTIL=(\d{8})T\d{6}Z)?$/;
 const DIAS_DA_SEMANA = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-/** A repetição lida da frase (when.js: daily, weekdays, weekly, monthly) na regra que o Google entende. null = sem repetição conhecida. */
-export function regraDeRepeticao(r) {
-  if (r?.kind === 'daily') return 'RRULE:FREQ=DAILY';
-  if (r?.kind === 'weekdays') return 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
-  if (r?.kind === 'weekly' && DIAS_DA_SEMANA[r.weekday]) return `RRULE:FREQ=WEEKLY;BYDAY=${(r.dias ?? [r.weekday]).map((d) => DIAS_DA_SEMANA[d]).join(',')}`;
-  if (r?.kind === 'monthly' && r.day >= 1 && r.day <= 31) return `RRULE:FREQ=MONTHLY;BYMONTHDAY=${r.day}`;
+/** A repetição lida da frase (when.js: daily, weekdays, weekly, monthly) na regra que o Google entende. O intervalo é contado do começo do evento, e o fim é o último dia inteiro no fuso do dono. null = sem repetição conhecida. */
+export function regraDeRepeticao(r, fuso) {
+  const anos = r?.kind === 'monthly' && r.every > 1 && r.every % 12 === 0 ? r.every / 12 : 0; // "todo ano em 10/03": o dia e o mês são os do evento
+  const cada = anos || r?.every; const a = cada > 1 ? `;INTERVAL=${cada}` : ''; let ate = '';
+  if (r?.until) { const d = somarDias(partesDe(r.until), 1); ate = `;UNTIL=${new Date(inicioDoDia(d.ano, d.mes, d.dia, fuso).getTime() - 1000).toISOString().replace(/[-:]|\.\d+/g, '')}`; }
+  if (anos) return `RRULE:FREQ=YEARLY${a}${ate}`;
+  if (r?.kind === 'daily') return `RRULE:FREQ=DAILY${a}${ate}`;
+  if (r?.kind === 'weekdays') return `RRULE:FREQ=WEEKLY${a};BYDAY=MO,TU,WE,TH,FR${ate}`;
+  if (r?.kind === 'weekly' && DIAS_DA_SEMANA[r.weekday]) return `RRULE:FREQ=WEEKLY${a};BYDAY=${(r.dias ?? [r.weekday]).map((d) => DIAS_DA_SEMANA[d]).join(',')}${ate}`;
+  if (r?.kind === 'monthly' && r.day >= 1 && r.day <= 31) return `RRULE:FREQ=MONTHLY${a};BYMONTHDAY=${r.day}${ate}`;
   return null;
+}
+
+/** A regra que o Google devolveu é a pedida? Ele pode reescrever o texto; a frequência, o intervalo e o fim (com a folga do fuso) têm de estar lá. */
+function mesmaRegra(lida, pedida) {
+  const [, freq, cada = '1', ate] = REGRA_RE.exec(pedida); const t = String(lida);
+  const dia = (s) => Date.UTC(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)));
+  const fim = /\bUNTIL=(\d{8})/.exec(t)?.[1];
+  return t.includes(`FREQ=${freq}`) && (/\bINTERVAL=(\d+)/.exec(t)?.[1] ?? '1') === cada && Boolean(fim) === Boolean(ate) && (!ate || Math.abs(dia(fim) - dia(ate)) <= 86_400_000);
 }
 
 /** O corpo do evento: título, início e fim (início + duração) com o fuso do dono, e a repetição e a cor, se houver. */
@@ -116,9 +130,7 @@ async function conferirEvento({ autenticador, agenda, id, esperado, fetchImpl, h
   if (Date.parse(e.start?.dateTime ?? '') !== Date.parse(esperado.start.dateTime)) return null;
   if (conferirFim && Date.parse(e.end?.dateTime ?? '') !== Date.parse(esperado.end.dateTime)) return null;
   if (esperado.colorId && String(e.colorId ?? '') !== esperado.colorId) return null;
-  // com repetição: o Google tem de devolver a mesma frequência (o texto da regra ele pode reescrever)
-  const freq = esperado.recurrence ? REGRA_RE.exec(esperado.recurrence[0])?.[1] : null;
-  if (freq && !(Array.isArray(e.recurrence) && e.recurrence.some((x) => String(x).includes(`FREQ=${freq}`)))) return null;
+  if (esperado.recurrence && !(Array.isArray(e.recurrence) && e.recurrence.some((x) => mesmaRegra(x, esperado.recurrence[0])))) return null;
   return e;
 }
 

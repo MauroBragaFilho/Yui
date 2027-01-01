@@ -9,6 +9,7 @@
 //                             'mostrar': a leitura faz sentido, mas merece um olhar antes (a data foi parar no mês seguinte, a hora não foi dita): vale a proposta com o "sim"
 import { normChars } from '../../reminders/when.js';
 import { diasDaRepeticao } from '../../reminders/diasDaSemana.js';
+import { partesDe, tirarComeco, tirarFim, trocarIntervalos } from '../../reminders/intervalo.js';
 import { partesNoFuso, chaveDoDia, somarDias } from '../../core/fuso.js';
 import { PALAVRA_DE_COR } from './cor.js';
 
@@ -198,6 +199,18 @@ function marcaDe(i, fuso) {
   const [ano, mes, dia] = i.prazo.split('-').map(Number);
   return { chave: i.prazo, semana: new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay(), dia, mes, repete: null };
 }
+/** O intervalo ("a cada 2 semanas") vira a repetição simples, e o começo e o fim ("a partir de sexta", "até 15/01", "só esse mês") saem: as conferências são sobre os dias e a hora. null = o fim lido não é o dito. */
+function semIntervaloNemFim(t, itens) {
+  const todas = itens.filter((i) => i.repete).map((i) => i.repete); const [r] = todas;
+  if (!r) return t;
+  if (todas.some((x) => Boolean(x.until) !== Boolean(r.until) || (x.every ?? 1) !== (r.every ?? 1))) return null; // "academia toda segunda 7h e natação toda terça 19h até março": o fim é dos dois?
+  let n = tirarComeco(trocarIntervalos(t, () => r.kind !== 'daily').n);
+  if (r.until) {
+    const f = tirarFim(n); n = f.n;
+    if (!f.achou || f.dias.some((d) => d !== partesDe(r.until).dia)) return null;
+  }
+  return n.replace(/\s+/g, ' ').trim();
+}
 /** Todo dia dito fora do nome ("amanhã", "sexta", "dia 10", "20/12") é o dia de algum item lido? */
 function diasBatem(t, marcas, agora, fuso) {
   const p = partesNoFuso(agora, fuso);
@@ -224,7 +237,8 @@ function diasBatem(t, marcas, agora, fuso) {
  */
 export function leituraDuvidosa({ texto, itens, agora, fuso, resposta = false, diaSabido = false }) {
   const claro = padronizar(texto);
-  const t = normChars(claro.replace(/\s*\n\s*/g, ' ; ')).replace(/\s+/g, ' ').trim();
+  const t = semIntervaloNemFim(normChars(claro.replace(/\s*\n\s*/g, ' ; ')).replace(/\s+/g, ' ').trim(), itens);
+  if (t === null) return 'conversa';
   const nomes = itens.map((i) => normChars(String(i.titulo ?? '')).replace(/\s+/g, ' ').trim());
   const eTarefa = itens.map((i) => 'prazo' in i);
   const ditas = palavras(t);
@@ -284,7 +298,7 @@ export function leituraDuvidosa({ texto, itens, agora, fuso, resposta = false, d
     if (!horas.length && !relativo) return 'mostrar'; // "sexta de manhã" virou 08:00: a hora é um palpite
     // nenhum dia dito: vale hoje ("podcast às 19h"), menos quando o nome guarda algo que lembra uma data ("dentista 2ª 10h", "dentista amanhaa 10h")
     if (!diaSabido && !relativo && !RE_DIA_DITO.test(semNomes) && (resposta || nomes.some(lembraData))) return 'mostrar';
-    if (nomes.some((n) => RE_REPETE_NO_NOME.test(n))) return 'mostrar';
+    if (nomes.some((n) => RE_REPETE_NO_NOME.test(n)) || itens.some((i) => i.palpite)) return 'mostrar'; // "reunião dia 10 às 9h sobre o filtro a cada 3 meses": o intervalo pode ser do nome
   }
   if (/\bmeia[- ]?noite\b/.test(t)) return 'mostrar'; // "sábado à meia-noite": o começo ou o fim do sábado?
   // "dia 16" dito no próprio dia 16 vira o mês que vem; "o extrato de 12/12" vira prazo do ano que vem

@@ -6,7 +6,7 @@
  * - Se a DM falhar (Discord fora), o lembrete fica e é tentado de novo no minuto seguinte; nunca se perde.
  * - O texto do lembrete NÃO vai para a auditoria (só o número e o resultado).
  */
-import { describeRepeat } from './when.js';
+import { describeRepeat, nextAfterFire } from './when.js';
 import { fusoDoDono, partesNoFuso } from '../core/fuso.js';
 import { observarAviso } from '../core/avisos/observar.js';
 
@@ -26,7 +26,8 @@ export function formatReminderMessage(r, now = Date.now()) {
     const hora = partesNoFuso(at, fusoDoDono()); // a hora do relógio do dono, não a do processo
     lines.push(`-# Era para as ${pad(hora.hora)}:${pad(hora.minuto)} (${quando}); a Yui estava fora do ar ou sem conexão.`);
   }
-  if (r.repeat) lines.push(`-# Repete: ${describeRepeat(r.repeat)}. Para parar: "cancela o lembrete ${r.id}".`);
+  if (r.repeat && !nextAfterFire(r.repeat, at, new Date(Math.max(now, at.getTime())))) lines.push(`-# Foi a última vez: ${describeRepeat(r.repeat)}. Para adiar: "adia o lembrete ${r.id} por 30 minutos".`);
+  else if (r.repeat) lines.push(`-# Repete: ${describeRepeat(r.repeat)}. Para parar: "cancela o lembrete ${r.id}".`);
   else lines.push(`-# Para adiar: "adia o lembrete ${r.id} por 30 minutos".`);
   return lines.join('\n');
 }

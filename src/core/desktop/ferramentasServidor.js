@@ -17,7 +17,7 @@ import { ORIGINS } from '../security/permissionMatrix.js';
 import { hashParams } from '../security/approvalManager.js';
 import { POLICY_STATES } from '../permissions.js';
 import { criarFerramentasDePlano, argumentosValidos } from '../planos/ferramentas.js';
-import { parseWhen, describeWhen, describeRepeat, repeticaoPara } from '../../reminders/when.js';
+import { NAO_SOBRA, parseWhen, describeWhen, describeRepeat, repeticaoPara } from '../../reminders/when.js';
 import { cleanReminderText } from '../../reminders/store.js';
 import { instanteNoFuso } from '../fuso.js';
 import { portaoDoRecurso, fraseDoPortaoFechado } from '../../integrations/google/portao.js';
@@ -319,8 +319,8 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
     return m.scopedReminderStore(deps.lembretes?.store ?? m.getReminderStore(), null, true);
   }
   const visaoDoLembrete = (r) => `#${r.id} ${semControle(r.text, 200)} (${describeWhen(new Date(r.at), agora(), fusoDoDono())}${r.repeat ? `, repete: ${describeRepeat(r.repeat)}` : ''})`;
-  function lerQuando(quando) {
-    const w = parseWhen(String(quando ?? ''), agora());
+  function lerQuando(quando, opcoes) {
+    const w = parseWhen(String(quando ?? ''), agora(), opcoes);
     if (!w.ok) throw falha(w.reason === 'sem-horario' ? (w.message || 'Diga quando, por exemplo: "amanhã às 9h" ou "em 2 horas".') : w.message);
     return w;
   }
@@ -365,7 +365,7 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega só na DM dele no Discord). Use SÓ quando ele pedir lembrete ou aviso: compromisso, evento, agenda ou calendário é com google_agenda_criar. "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h", "toda terça e quinta às 19h" num lembrete só); "texto" só o assunto.`,
+      id: 'lembretes_criar', descricao: `${DESC}Cria um lembrete para o dono (o aviso chega só na DM dele no Discord). Use SÓ quando ele pedir lembrete ou aviso: compromisso, evento, agenda ou calendário é com google_agenda_criar. "quando" nas palavras do dono (ex.: "amanhã às 9h", "daqui a 2 horas", "toda segunda às 8h", "toda terça e quinta às 19h até dia 30" ou "a cada 2 semanas na sexta às 9h" num lembrete só); "texto" só o assunto.`,
       props: { texto: { type: 'string', maxLength: 300, description: 'do que lembrar, curto' }, quando: { type: 'string', maxLength: 120, description: 'quando avisar' } }, required: ['texto', 'quando'],
       acao: 'reminders.own', legado: 'allow', escreve: true, repeteEscrita: true, disponivel: () => true,
       async executar({ texto, quando }) {
@@ -393,11 +393,12 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
         let para; let repeat = null;
         if (minutos) para = new Date(agora().getTime() + minutos * 60_000);
         else if (!quando) throw falha('Diga por quantos minutos ("minutos") ou para quando ("quando") adiar.');
-        const w = para ? null : lerQuando(quando);
+        const w = para ? null : lerQuando(quando, { soRepete: true });
         const store = await storeDoDono();
         if (w) {
           para = w.at; const atual = w.repeat ? store.get(id) ?? store.avisado?.(id) : null;
           if (atual) ({ repeat, at: para } = repeticaoPara(w, atual, agora())); // "toda terça e quinta às 19h": passa a se repetir
+          if (!para) throw falha(NAO_SOBRA);
         }
         const r = store.reschedule(id, para, { contar: !repeat, repeat });
         if (!r) throw falha('Lembrete não encontrado.');

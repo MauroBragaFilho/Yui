@@ -55,7 +55,7 @@ const servidor = http.createServer((req, res) => {
     if ((m = /^\/calendar\/v3\/calendars\/([^/]+)\/events$/.exec(u.pathname)) && req.method === 'POST') {
       if (estado.falharPost) return json(500, { error: 'backend' });
       const b = JSON.parse(corpo); const id = `ev${++estado.seq}`;
-      const ev = { id, status: 'confirmed', summary: b.summary, location: b.location, start: b.start, end: b.end, ...(b.recurrence && !estado.perderRepeticao ? { recurrence: b.recurrence } : {}), htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
+      const ev = { id, status: 'confirmed', summary: b.summary, location: b.location, start: b.start, end: b.end, ...(b.recurrence && !estado.perderRepeticao ? { recurrence: estado.regraDevolvida ? [estado.regraDevolvida] : b.recurrence } : {}), htmlLink: `https://www.google.com/calendar/event?eid=${id}`, agenda: decodeURIComponent(m[1]) };
       estado.eventos.set(id, ev); return json(200, ev);
     }
     if ((m = /^\/calendar\/v3\/calendars\/[^/]+\/events$/.exec(u.pathname)) && req.method === 'GET') { // a lista (busca por título): só o que cai na janela e não foi cancelado
@@ -816,7 +816,10 @@ await test('ponta a ponta: propõe o evento, só cria no "sim", relê, e nenhum 
   assert.equal(estado.eventos.size, 1); assert.equal(store.list().length, 0);
 });
 await test('repetição: "toda segunda" vai para a agenda com a regra do Google, mostrada na proposta e conferida na releitura', async () => {
-  for (const [r, regra] of [[{ kind: 'daily' }, 'RRULE:FREQ=DAILY'], [{ kind: 'weekdays' }, 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'], [{ kind: 'weekly', weekday: 0 }, 'RRULE:FREQ=WEEKLY;BYDAY=SU'], [{ kind: 'weekly', weekday: 2, dias: [2, 4] }, 'RRULE:FREQ=WEEKLY;BYDAY=TU,TH'], [{ kind: 'monthly', day: 5 }, 'RRULE:FREQ=MONTHLY;BYMONTHDAY=5'], [{ kind: 'x' }, null], [null, null]]) assert.equal(esc.regraDeRepeticao(r), regra);
+  for (const [r, regra] of [[{ kind: 'daily' }, 'RRULE:FREQ=DAILY'], [{ kind: 'weekdays' }, 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'], [{ kind: 'weekly', weekday: 0 }, 'RRULE:FREQ=WEEKLY;BYDAY=SU'], [{ kind: 'weekly', weekday: 2, dias: [2, 4] }, 'RRULE:FREQ=WEEKLY;BYDAY=TU,TH'], [{ kind: 'monthly', day: 5 }, 'RRULE:FREQ=MONTHLY;BYMONTHDAY=5'], [{ kind: 'x' }, null], [null, null],
+    // de quanto em quanto tempo e até quando: o fim é o último segundo do dia no fuso do dono
+    [{ kind: 'daily', every: 2, base: '2026-12-01' }, 'RRULE:FREQ=DAILY;INTERVAL=2'], [{ kind: 'weekdays', until: '2026-12-31' }, 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20270101T035959Z'], [{ kind: 'weekly', weekday: 2, dias: [2, 4], every: 2, until: '2026-12-20' }, 'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=20261221T035959Z'],
+    [{ kind: 'monthly', day: 5, every: 3 }, 'RRULE:FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=5'], [{ kind: 'monthly', day: 10, every: 12 }, 'RRULE:FREQ=YEARLY'], [{ kind: 'monthly', day: 10, every: 24 }, 'RRULE:FREQ=YEARLY;INTERVAL=2']]) assert.equal(esc.regraDeRepeticao(r, 'America/Cuiaba'), regra);
   limpar(); const m = montar(); const store = createReminderStore({ file: path.join(tmp, 'lemb-rep.json') });
   const r = await falar(m, store, 'coloca na agenda toda segunda às 19h aula de inglês');
   assert.match(r.text, /\*\*Aula de inglês\*\* — toda segunda às 19:00, a partir de segunda-feira, 14 de dezembro de 2026 às 19:00/);
@@ -828,6 +831,12 @@ await test('repetição: "toda segunda" vai para a agenda com a regra do Google,
   await falar(m, store, 'coloca na agenda todo dia às 8h remédio');
   assert.match((await falar(m, store, 'sim')).text, /^Não criei "Remédio"/);
   estado.perderRepeticao = false;
+  // ele pode reescrever a regra, mas o intervalo e o fim têm de ser os pedidos
+  for (const [devolvida, feito] of [['RRULE:FREQ=WEEKLY;WKST=SU;UNTIL=20270131T035959Z;INTERVAL=2;BYDAY=TU,TH', true], ['RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20270131T035959Z', false], ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH', false], ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=20270210T035959Z', false], ['RRULE:FREQ=DAILY;INTERVAL=2;UNTIL=20270131T035959Z', false]]) {
+    limpar(); estado.regraDevolvida = devolvida; await falar(m, store, 'coloca na agenda a cada 2 semanas na terça e quinta às 19h até 30/01 natação');
+    assert.match((await falar(m, store, 'sim')).text, feito ? /^Feito: criei "Natação"/ : /^Não criei "Natação"/, devolvida);
+  }
+  estado.regraDevolvida = null;
   // regra inventada: recusada sem chamar o Google
   limpar();
   const x = await esc.EXECUTORES['google.agenda.criar']({ titulo: 'a', inicio: DEZ.toISOString(), repete: 'RRULE:FREQ=SECONDLY' }, { autenticador: m.autenticador, env: m.env, fetchImpl, hosts });
@@ -1433,6 +1442,19 @@ await test('os jeitos comuns de dizer data, hora e repetição entram certos na 
     ['coloca na agenda dentista sexta às 14h no centro', 'Dentista no centro', '2026-12-04T18:00', 60], ['coloca na agenda reunião 1º de fevereiro 19h', 'Reunião', '2027-02-01T23:00', 60], ['coloca na agenda reunião 15 de jan 10h', 'Reunião', '2027-01-15T14:00', 60],
     ['coloca na agenda academia sabados 9h', 'Academia', '2026-12-05T13:00', 60, 'FREQ=WEEKLY;BYDAY=SA'], ['coloca na agenda reunião amanhã 10h em ponto', 'Reunião', '2026-11-29T14:00', 60], ['coloca na agenda viagem com Nessa e Bia sábado 8h', 'Viagem com Nessa e Bia', '2026-12-05T12:00', 60],
     ['coloca na agenda ensaio às 19h', 'Ensaio', '2026-11-28T23:00', 60], ['coloca na agenda 22/12 | 10h | ensaio', 'Ensaio', '2026-12-22T14:00', 60], ['coloca na agenda amanhã 10h sem falta reunião', 'Reunião', '2026-11-29T14:00', 60], ['coloca na agenda pra mim dentista amanhã 10h', 'Dentista', '2026-11-29T14:00', 60],
+    // de quanto em quanto tempo, a partir de quando e até quando
+    ['coloca na agenda reunião de 2 em 2 semanas sexta às 10h', 'Reunião', '2026-12-04T14:00', 60, 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR'], ['coloca na agenda natação toda manhã às 7h só esse mês', 'Natação', '2026-11-29T11:00', 60, 'FREQ=DAILY;UNTIL=20261201T035959Z'], ['coloca na agenda festa da vó todo ano 5/01 10h', 'Festa da vó', '2027-01-05T14:00', 60, 'FREQ=YEARLY'],
+    ['coloca na agenda natação toda terça e quinta às 19h até 20/12', 'Natação', '2026-12-01T23:00', 60, 'FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261221T035959Z'], ['coloca na agenda remédio todo dia às 8h por 7 dias', 'Remédio', '2026-11-29T12:00', 60, 'FREQ=DAILY;UNTIL=20261206T035959Z'], ['coloca na agenda aluguel a cada 3 meses no dia 5 às 9h', 'Aluguel', '2026-12-05T13:00', 60, 'FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=5'],
+    ['coloca na agenda academia dia sim, dia não às 7h até o fim do ano', 'Academia', '2026-11-29T11:00', 60, 'FREQ=DAILY;INTERVAL=2;UNTIL=20270101T035959Z'], ['coloca na agenda curso de 01/12 a 10/12 todo dia às 8h', 'Curso', '2026-12-01T12:00', 60, 'FREQ=DAILY;UNTIL=20261211T035959Z'], ['coloca na agenda faxina a cada 2 semanas às 9h a partir de sexta', 'Faxina', '2026-12-04T13:00', 60, 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR'],
+    ['coloca na agenda aula de violão a cada 15 dias na quarta das 14h às 15h30', 'Aula de violão', '2026-12-02T18:00', 90, 'FREQ=WEEKLY;INTERVAL=2;BYDAY=WE'],
+    // as datas do próprio evento, a data junto do dia da semana e os meses
+    ['coloca na agenda curso de 05/12 a 20/02 toda segunda e quarta às 19h', 'Curso', '2026-12-07T23:00', 60, 'FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270221T035959Z'], ['coloca na agenda reunião toda terça às 10h até terça dia 22', 'Reunião', '2026-12-01T14:00', 60, 'FREQ=WEEKLY;BYDAY=TU;UNTIL=20261223T035959Z'],
+    ['coloca na agenda reunião toda terça às 10h até sexta, dia 18/12', 'Reunião', '2026-12-01T14:00', 60, 'FREQ=WEEKLY;BYDAY=TU;UNTIL=20261219T035959Z'], ['coloca na agenda reunião todo dia 5 de fevereiro a maio às 9h', 'Reunião', '2027-02-05T13:00', 60, 'FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270601T035959Z'],
+    // o intervalo em dias com a data de começo não é "todo dia 8 do mês"; "sexta da semana que vem" e "dia 10 do mês que vem" são o fim; "sexta sim, sexta não" depois do nome
+    ['coloca na agenda remédio a cada 3 dias 08/12 às 8h', 'Remédio', '2026-12-08T12:00', 60, 'FREQ=DAILY;INTERVAL=3'], ['coloca na agenda remédio dia sim, dia não 05/12 8h', 'Remédio', '2026-12-05T12:00', 60, 'FREQ=DAILY;INTERVAL=2'],
+    ['coloca na agenda remédio 08/12 a cada 3 dias 8h', 'Remédio', '2026-12-08T12:00', 60, 'FREQ=DAILY;INTERVAL=3'], ['coloca na agenda remédio a cada 15 dias 15/12 8h', 'Remédio', '2026-12-15T12:00', 60, 'FREQ=DAILY;INTERVAL=15'],
+    ['coloca na agenda academia todo dia 7h até sexta da semana que vem', 'Academia', '2026-11-29T11:00', 60, 'FREQ=DAILY;UNTIL=20261205T035959Z'], ['coloca na agenda academia todo dia 7h até o dia 10 do mês que vem', 'Academia', '2026-11-29T11:00', 60, 'FREQ=DAILY;UNTIL=20261211T035959Z'],
+    ['coloca na agenda reunião toda sexta às 10h (sexta sim, sexta não)', 'Reunião', '2026-12-04T14:00', 60, 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR'], ['coloca na agenda terapia toda terça às 18h, terça sim terça não', 'Terapia', '2026-12-01T22:00', 60, 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU'],
   ];
   for (const [t, nome, inicio, minutos, regra] of CASOS) {
     limpar();
@@ -1477,14 +1499,24 @@ await test('sobrou uma palavra que ela não entendeu: não cria, e a conversa re
     'cria uma tarefa sem prazo', 'cria uma tarefa com o que eu falei', 'coloca na agenda sobre esse assunto amanhã às 10h',
     // uma pergunta junto
     'coloca na agenda dentista sexta às 10h, dá conflito com algo?',
+    // o fim é o prazo do assunto, não da repetição
+    'coloca na agenda reunião toda segunda às 9h sobre o projeto até sexta',
+    // o intervalo, as datas e o período são do assunto
+    'coloca na agenda sábado 10h lavar o cachorro, ele toma banho de 15 em 15 dias', 'coloca na agenda toda terça 10h divulgar o curso de 05/12 a 20/12', 'coloca na agenda todo dia 18h planejar semana que vem',
+    // dois eventos e só um com o fim (ou com o intervalo): vale para os dois? O fim que ela não sabe contar, com a agenda no fim da frase
+    'coloca na agenda academia toda segunda 7h e natação toda terça 19h até março', 'coloca na agenda academia toda segunda 7h e natação a cada 2 semanas terça 19h', 'coloca na agenda fisioterapia toda terça às 19h e quinta às 20h por 4 semanas',
+    'marca fisioterapia todo dia às 8h por 1 mês e 10 dias na agenda', 'adiciona academia todo dia às 7h até o carnaval no calendário',
   ]) { limpar(); assert.equal((await dm(direto(), t)).handled, false, t); assert.equal(escritas().length, 0, t); }
   // o número que não é a hora do relógio ("2 horas" é quanto dura; "3 a 5", os capítulos) não deixa dúvida: a tarefa sai certa, com o nome inteiro
   for (const nome of ['estudar 2 horas de inglês', 'ler os capítulos 3 a 5']) { limpar(); assert.match(String((await dm(direto(), `cria uma tarefa: ${nome}`)).text), new RegExp(`criei a tarefa "${nome[0].toUpperCase()}${nome.slice(1)}", sem prazo`)); }
   // a repetição que ela não sabe fazer: diz isso, em vez de criar outra coisa
-  for (const [t, diz] of [['natação toda manhã às 7h só esse mês', /^Ainda não sei repetir só por um tempo/], ['natação toda terça às 7h menos hoje', /^Ainda não sei pular um dia só/], ['reunião de 2 em 2 semanas sexta às 10h', /^Ainda não sei repetir assim/],
+  for (const [t, diz] of [['natação toda manhã às 7h por 5 dias úteis', /^Ainda não sei contar dias úteis/], ['natação toda terça às 7h menos hoje', /^Ainda não sei pular um dia só/], ['reunião a cada 2 meses às 10h', /começando em que dia\?/],
+    ['reunião dia 10 às 9h para definir a limpeza a cada 3 meses', /^Você disse dia 10 e também a cada 3 meses: qual vale\?/], ['academia todo dia 7h entre janeiro e março', /^Não entendi até quando/], ['todo dia 10h estudar para a prova até amanhã', /^Com “até amanhã” só cabe uma vez/],
+    ['academia todo dia 7h por 2 semanas e meia', /^Não entendi por quanto tempo/], ['academia todo dia 7h por 1 mês e 10 dias', /^Não entendi por quanto tempo/], ['academia todo dia 7h até a sexta da outra semana', /^Não entendi até quando/], ['remédio todo dia 8h por 7 dias, depois dia sim dia não', /^Você disse todo dia e também dia sim dia não: qual vale\?/],
     ['remédio de 8 em 8 horas', /^Ainda não sei repetir de hora em hora/], ['natação nas próximas sextas às 18h', /^Você disse sexta\. É toda semana\?/]]) { limpar(); assert.match(String((await dm(direto(), `coloca na agenda ${t}`)).text), diz, t); assert.equal(escritas().length, 0, t); }
   // sem um dia entendido, o que lembra uma data no nome pede um olhar (cairia em hoje)
-  for (const t of ['coloca na agenda dentista 2ª 10h', 'coloca na agenda 18h dentista amanhaa', 'coloca na agenda 18h dentista dom', 'coloca na agenda jantar com o Dom às 20h', 'coloca na agenda reunião quinzenal sexta 10h', 'coloca na agenda festa da vó todo ano 5/01 10h']) {
+  for (const t of ['coloca na agenda dentista 2ª 10h', 'coloca na agenda 18h dentista amanhaa', 'coloca na agenda 18h dentista dom', 'coloca na agenda jantar com o Dom às 20h', 'coloca na agenda reunião quinzenal sexta 10h',
+    'coloca na agenda amanhã 10h pilates a cada 2 dias', 'coloca na agenda todo dia 18h tomar remédio semana que vem', 'coloca na agenda toda terça às 19h aula de inglês de 05/12 a 20/02']) { // o intervalo ou o período, dito depois do nome, podia ser dele
     limpar(); assert.match(String((await dm(direto(), t)).text), /^Vou criar[^]*Responda \*\*sim\*\*/, t); assert.equal(escritas().length, 0, t);
   }
   limpar();
