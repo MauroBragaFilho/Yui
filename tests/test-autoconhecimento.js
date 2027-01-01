@@ -392,6 +392,13 @@ await test('fora do ar: dito como desligado ou ligado pela mesma leitura de chav
     assert.equal(c.estado(env), on ? 'ligado' : 'desligado', String(v)); assert.equal(linha[1], on ? 3 : 2); assert.equal(linha.at(-1), 'uma segunda máquina'); assert.equal(linha.length, Ficha.COMPARACAO.find(([a]) => a === linha[0]).length);
   }
 });
+await test('programar até o fim: dito como desligado ou ligado pela mesma leitura de chave da rota, e só com o Desktop ligado', async () => {
+  const { programarAteOFim } = await imp('src/core/desktop/agente.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'programadora');
+  for (const desktop of ['ativo', 'off']) for (const v of [undefined, 'off', 'true', 'ativo', ' ATIVO ']) {
+    const env = { YUI_DESKTOP: desktop, YUI_PROGRAMAR_OBJETIVO: v }; const on = desktop === 'ativo' && programarAteOFim(env); const linha = Ficha.comparacaoAgora(env).find(([a]) => a === 'programar e criar projetos');
+    assert.equal(/modo Objetivo/.test(c.faz(env)), on, `${desktop} ${v}`); assert.equal(/desligado/.test(c.falta(env)), !on); assert.equal(linha[1], on ? 4 : 3); assert.equal(linha.at(-1) === c.falta(env), on);
+  }
+});
 await test('ler PDF: dito como desligado, só os do dono ou de todos, pela mesma leitura de chave do serviço, e a nota da visão acompanha', async () => {
   const { pdfSettings } = await imp('src/services/pdf.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'visao');
   for (const v of [undefined, 'off', 'sim', 'dono', ' TODOS ']) {

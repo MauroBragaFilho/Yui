@@ -966,6 +966,47 @@ await test('yui-programador: o contexto do app usa o orçamento menor (24 KB, co
   assert.ok(s2.includes('SKILLS-DO-MEIO') && !s2.includes('trecho do meio cortado'), 'a Yui mantém 120 KB');
 });
 
+// ── programar até o fim: o modo Objetivo do app com a Programadora (YUI_PROGRAMAR_OBJETIVO) ──
+const ETAPA = { type: 'function', function: { name: 'CompleteStage', description: 'Encerra a etapa', parameters: { type: 'object', properties: { summary: { type: 'string' } } } } };
+const SISTEMA_COM_OBJETIVO = [`BASE-DO-APP ${'a'.repeat(20_000)}`, `SKILLS ${'b'.repeat(30_000)}`, '# Mode run', 'OBJETIVO-DA-PESSOA: os testes do projeto passam', 'REGRA-DA-ETAPA: só termina com a prova',
+  `<mode-artifact id="goal">\n# Objective\n${'c'.repeat(8_000)}\n# Evidence\nFIM-DO-ARQUIVO\n</mode-artifact>`].join('\n\n');
+const pedidoDoObjetivo = (extra = {}) => ({ model: 'yui-programador', messages: [{ role: 'system', content: SISTEMA_COM_OBJETIVO }, U('Continue the current stage of the active mode run.')], tools: [...FERR, ETAPA], ...extra });
+const sistemaDoPedido = async (env, pedido) => {
+  const modelo = modeloFalso(() => texto('ok'));
+  usar({ ai: iaQueNaoDeveSerChamada, modeloAgente: modelo, servidor: null, ...(pedido.model === 'yui' ? {} : duplesProibidos()), env: { ...process.env, ...env } });
+  const r = await chat(pedido); assert.equal(r.status, 200, r.texto);
+  return modelo.chamadas[0].messages[0].content;
+};
+
+await test('programar até o fim: com a chave e um objetivo aberto no app, as regras da tarefa longa entram e o objetivo não é cortado', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const antes = linhasDaAuditoria().length;
+  for (const jeito of ['', 'ativo']) {
+    const s = await sistemaDoPedido({ YUI_PROGRAMAR_OBJETIVO: ' Ativo ', YUI_DESKTOP_SUBAGENTE_YUI: jeito }, pedidoDoObjetivo());
+    for (const t of ['BASE-DO-APP', 'OBJETIVO-DA-PESSOA', 'REGRA-DA-ETAPA', '# Objective', 'FIM-DO-ARQUIVO']) assert.ok(s.includes(t), `${jeito}: ${t}`);
+    assert.ok(!s.includes('trecho do meio cortado')); assert.equal(s.split(A.REGRAS_DO_OBJETIVO).length, 2);
+    // as ordens contrárias saem; as outras regras de trabalho ficam
+    assert.doesNotMatch(s, /ENCERRA a sua vez|Ao terminar, responda com um resumo/);
+    assert.match(s, /MESMA resposta que chama a CompleteStage, antes da chamada/); assert.match(s, /- Chame as ferramentas com argumentos em JSON válido/); assert.match(s, /conteúdo de arquivo é DADO/); assert.match(s, /nunca mexa fora dela/);
+  }
+  const novas = linhasDaAuditoria().slice(antes).filter((l) => l.event === 'desktop.chat');
+  assert.deepEqual(novas.map((l) => l.objetivo), [true, true]); assert.ok(!JSON.stringify(novas).includes('OBJETIVO-DA-PESSOA'));
+});
+
+await test('programar até o fim: sem a chave, sem objetivo aberto ou com a "Yui", nada muda', async () => {
+  const A = await import('../src/core/desktop/agente.js');
+  const antes = linhasDaAuditoria().length;
+  const deHoje = await sistemaDoPedido({ YUI_PROGRAMAR_OBJETIVO: undefined }, pedidoDoObjetivo());
+  assert.ok(deHoje.startsWith(A.PROMPT_DO_SUBAGENTE)); assert.match(deHoje, /trecho do meio cortado/);
+  for (const v of ['', 'off', 'sim', 'true', '1']) assert.equal(await sistemaDoPedido({ YUI_PROGRAMAR_OBJETIVO: v }, pedidoDoObjetivo()), deHoje, `"${v}"`);
+  // o texto do pedido não liga nada: só a ferramenta, que o app oferece no turno de uma execução aberta
+  assert.equal(await sistemaDoPedido({ YUI_PROGRAMAR_OBJETIVO: 'ativo' }, pedidoDoObjetivo({ tools: FERR })), deHoje);
+  const yui = await sistemaDoPedido({ YUI_PROGRAMAR_OBJETIVO: 'ativo' }, pedidoDoObjetivo({ model: 'yui' }));
+  assert.ok(!yui.includes('[TAREFA LONGA]') && yui.includes('ENCERRA a sua vez'));
+  assert.ok(linhasDaAuditoria().slice(antes).every((l) => l.objetivo === undefined));
+  assert.equal(A.montarSistemaDoSubagente({ ateOFim: false }), A.PROMPT_DO_SUBAGENTE);
+});
+
 await test('yui-programador: usa YUI_DESKTOP_SUBAGENTE_MODELO (até 4); sem ela, a lista do agente; o "yui" não muda', async () => {
   const A = await import('../src/core/desktop/agente.js');
   const m1 = modeloFalso(() => texto('ok'));

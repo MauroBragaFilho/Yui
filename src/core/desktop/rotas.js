@@ -56,7 +56,7 @@ import { aoEsquecerTudo } from './gancho.js';
 import { ponte as ponteDeConversa, ponteLigada } from '../ponteDeConversa.js';
 import {
   contextoDoSubagente, charsDoModelo, tentativaParaOTamanho, historicoComFerramentas, caberNoModelo, CAUDA_DA_JANELA_PROPRIA,
-  separarAvisosDoApp, MARCADOR_MEIO_CORTADO, MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, programadoraComJeito, soAsDaProgramadora, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
+  separarAvisosDoApp, MARCADOR_MEIO_CORTADO, MODELO_SUBAGENTE, SUBAGENTE_CONTEXTO_KB, programarAteOFim, temObjetivoAberto, envDoSubagente, provedoresLiberadosDoSubagente, montarSistemaDoSubagente, programadoraComJeito, soAsDaProgramadora, ErroDeEntradaDoAgente, SemRotaDeIA, validarFerramentas, lerEscolhaDeFerramenta, lerCauda, contextoTecnicoDoApp, montarSistemaDoAgente, normalizarMensagemDoModelo,
   usageDe, estimarTokens, ajustarJanela, chamarModeloComFerramentas, criarLimitador, sseDeToolCalls, textoDoConteudo, cortarEmBytes, MARCADOR_CORTADO,
 } from './agente.js';
 import { ehModeloLocal, tamanhoLocal, modelosLocais, montarPromptLocal, enxugarFerramentas, yuiLocalDoProcesso, ErroDoPcLocal, FICOU_GUARDADO } from './yuiLocal.js';
@@ -1083,7 +1083,9 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     entrada.local = { ...local, prazoMs: prazoPelaEspera(req.headers, d.prazoDoChatMs) };
   }
   // subagente: o histórico é o que o PEDIDO trouxe (o transcript dele); o contexto técnico do app vai cortado num orçamento menor (sem a lista de skills)
-  const subagente = ehSubagente ? { historico: historicoDoPrograma(corpo.messages), contextoApp: contextoTecnicoDoApp(corpo.messages, { ...d.env, YUI_DESKTOP_AGENTE_SYSTEM_KB: String(SUBAGENTE_CONTEXTO_KB) }), contexto, ...(contexto ? { completo: historicoComFerramentas(corpo.messages), prazoMs: prazoPelaEspera(req.headers, d.prazoDoChatMs) } : {}) } : null;
+  // com um objetivo aberto no app (YUI_PROGRAMAR_OBJETIVO), vale o orçamento da Yui: o objetivo, as regras da etapa e o arquivo dele vêm no fim e não podem ser cortados
+  const ateOFim = ehSubagente && programarAteOFim(d.env) && temObjetivoAberto(entrada.nomes);
+  const subagente = ehSubagente ? { historico: historicoDoPrograma(corpo.messages), contextoApp: contextoTecnicoDoApp(corpo.messages, ateOFim ? d.env : { ...d.env, YUI_DESKTOP_AGENTE_SYSTEM_KB: String(SUBAGENTE_CONTEXTO_KB) }), ateOFim, contexto, ...(contexto ? { completo: historicoComFerramentas(corpo.messages), prazoMs: prazoPelaEspera(req.headers, d.prazoDoChatMs) } : {}) } : null;
   const continuacao = Boolean(entrada?.cauda.length) || reenvio; // o reenvio automático do app também não é mensagem nova
   // Um turno de agente faz dezenas de requisições (continuações com a cauda de ferramentas): elas têm teto próprio (240 por 10 min); só a mensagem NOVA conta no limite de IA.
   const chaveDoAparelho = String(ctx?.principal?.aparelhoId ?? ctx?.userId ?? 'desktop');
@@ -1333,7 +1335,7 @@ function perguntaNoCelular(d, conversa, falaDoUsuario) {
 async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, respondendo = null, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, porVoz = false, subagente = null, retomada = false, celular = null }) {
   const { tools, nomes, cauda, contextoApp, escolha, avisos = [], reenvio = false, local = null } = entrada;
   const continuacao = cauda.length > 0 || reenvio;
-  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}), ...(celular ? { celular: true } : {}), ...(porVoz ? { porVoz: true } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
+  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(subagente?.ateOFim ? { objetivo: true } : {}), ...(local ? { local: local.id } : {}), ...(celular ? { celular: true } : {}), ...(porVoz ? { porVoz: true } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
   // subagente: nada da conversa do dono (nem o fio), memória ou cumprimento; o histórico é o do próprio pedido
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
@@ -1385,7 +1387,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   const pergunta = celular ? perguntaNoCelular(d, conversa, falaDoUsuario) : respondendo;
   const lePdf = ctx?.via !== 'publico' && pdfSettings(d.env).quem !== 'off'; // fora dos modelos locais, o Read do app também abre PDF (leituraDePdf, que não existe na porta pública)
   const mensagens = [
-    { role: 'system', content: promptLocal ? promptLocal.sistema : celular ? montarSistemaDoCelular({ ctx, memoryBlock, cumprimento, nomes: nomesDaYui, agoraTexto: agoraNoFuso(d), ...(d.persona ? { persona: d.persona } : {}) }) : subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name), lePdf, nomesApp: nomes }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, lePdf, ...(d.persona ? { persona: d.persona } : {}) }) },
+    { role: 'system', content: promptLocal ? promptLocal.sistema : celular ? montarSistemaDoCelular({ ctx, memoryBlock, cumprimento, nomes: nomesDaYui, agoraTexto: agoraNoFuso(d), ...(d.persona ? { persona: d.persona } : {}) }) : subagente ? montarSistemaDoSubagente({ contextoApp: subagente.contextoApp, jeito, nomesYui: toolsServidor.map((t) => t.function.name), lePdf, nomesApp: nomes, ateOFim: subagente.ateOFim }) : montarSistemaDoAgente({ ctx, memoryBlock, contextoApp, cumprimento, servidor: servidorNoPrompt, nomesApp: nomes, lePdf, ...(d.persona ? { persona: d.persona } : {}) }) },
     // com conversa: o resumo (system curto) e as mensagens guardadas, com a trilha de ferramentas; sem id, o fio antigo
     // subagente com a janela própria: o histórico inteiro do pedido, com as ferramentas (os resultados já vêm com os segredos ocultos)
     ...(conversaId ? (celular ? trilhaDoCelular(antesDaFala, nomesDaYui) : d.conversas.mensagensParaOPrompt(conversa)) : subagente?.completo ? subagente.completo.map((m) => (m.role === 'tool' ? m : { ...m, content: semSegredo(m.content) })) : historico.map((m) => ({ role: m.role, content: semSegredo(m.content) }))),
