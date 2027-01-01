@@ -86,6 +86,8 @@ export function createReminderStore({ file = defaultReminderFile(), now = () => 
     count: () => load().items.length,
     /** Um lembrete que já avisou e saiu da lista, se ainda dá para adiar; senão null. */
     avisado: (id) => { const r = avisadosQueValem().find((x) => x.id === Number(id)); return r ? { ...r } : null; },
+    /** Todos os que avisaram nas últimas 24 h e saíram da lista (só leitura: a rotina do dono, src/cerebro/rotina.js). */
+    avisadosHaPouco: () => avisadosQueValem().map((r) => ({ ...r })),
 
     add({ text, at, repeat = null, userId = null, from = '', fromOwner = false }) {
       const s = load();

@@ -71,6 +71,7 @@ import { registrarLiveAmigos } from './cerebro/liveAmigos.js';
 import { iniciarRetencaoDaAuditoria } from './core/auditRetencao.js';
 import { iniciarMonitores } from './cerebro/monitores/index.js';
 import { iniciarDmAssunto, dmAssuntoLigado, definirServicoDoAssunto } from './cerebro/dmAssunto.js';
+import { rotinaLigada, apagarDiarioParado } from './cerebro/rotina.js';
 import { iniciarSugestaoDeLembranca, sugestaoLigada, definirServicoDaSugestao, descartarSugestaoPendente } from './cerebro/sugestaoDeLembranca.js';
 import { descartarContinuidade } from './core/continuidade.js';
 import { descartarAprendizado } from './core/memory/aprendizado.js';
@@ -341,6 +342,7 @@ async function bootstrap() {
   } catch (err) { dmAssunto = null; logger.error(`[Cérebro] o assunto na DM não subiu (${err?.code ?? err?.message ?? 'erro'}); o resto segue sem ele.`); }
   // A sugestão de lembrança (YUI_SUGERIR_LEMBRANCA, padrão desligada = null): no fim de uma conversa longa na DM, a Yui pergunta se guarda; só grava com o "sim" do dono.
   try {
+    if (!sugestaoLigada(process.env) || !rotinaLigada(process.env)) apagarDiarioParado(process.env); // a rotina foi desligada: o que ela tinha anotado não fica no disco
     if (sugestaoLigada(process.env)) {
       const { ligacoesDaSugestao } = await import('./cerebro/sugestaoDeLembrancaLigacoes.js');
       sugestao = iniciarSugestaoDeLembranca({ channel, logger, ownerId, ...ligacoesDaSugestao({ ownerId }) });

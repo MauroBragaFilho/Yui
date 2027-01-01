@@ -366,6 +366,15 @@ await test('o pedido solto só é contado com o laço da DM e a chave dele ligad
     assert.equal(Ficha.comparacaoAgora(env)[0].at(-1), ligado ? 'ironia no tempo certo' : Ficha.COMPARACAO[0].at(-1)); assert.equal(Ficha.comparacaoAgora(env)[0][1], 4);
   }
 });
+await test('a rotina: contada só com as chaves dela; a memória só vai a 5 com o pedido solto junto', async () => {
+  const { rotinaLigada } = await imp('src/cerebro/rotina.js'); const { sugestaoLigada } = await imp('src/cerebro/sugestaoDeLembranca.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'memoria'); const SOLTO = { YUI_LACO_DM: 'on', YUI_PEDIDO_SOLTO: 'ativo' };
+  const linha = (env) => Ficha.comparacaoAgora(env).find(([a]) => a === 'memória do dono');
+  for (const a of ['', 'off', 'on', 'true', 'ativo', ' Ativo ']) for (const b of ['', 'off', 'true', 'ativo']) for (const m of ['', 'true', 'false']) {
+    const env = { YUI_ROTINA: a, YUI_SUGERIR_LEMBRANCA: b, YUI_MEMORY_ENABLED: m }; const ligado = rotinaLigada(env) && sugestaoLigada(env) && m === 'true';
+    assert.equal(/percebo o que se repete/.test(c.faz(env)), ligado, JSON.stringify(env)); assert.equal(/pronto, mas desligado/.test(c.falta(env)), !ligado);
+    assert.equal(linha(env)[1], 4); assert.equal(linha({ ...env, ...SOLTO })[1], ligado ? 5 : 4);
+  }
+});
 await test('o humor na hora certa: contado com a chave dele; a conversa só vai a 5 com os dois ligados', async () => {
   const { humorLigado } = await imp('src/cerebro/humor.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'conversa'); const SOLTO = { YUI_LACO_DM: 'on', YUI_PEDIDO_SOLTO: 'ativo' };
   for (const v of ['', 'off', 'on', 'true', '1', 'sim', 'ativo', 'yes', ' Ativo ']) {
@@ -404,7 +413,7 @@ await test('a análise aponta o que o próprio código mostra; a comparação av
 await test('a explicação começa pelo arquivo principal da parte, e o que só roda com uma chave desligada vai avisado e por último', () => {
   const b = (env, curto) => Retrato.montarRetrato({ tipo: 'funciona', assunto: 'memoria' }, { env, codigo: real, curto });
   const trechos = (t) => t.split('\n').filter((l) => /^- src\//.test(l));
-  assert.match(trechos(b({}, false))[0], /memory\/store\.js[\s\S]*busca por/); assert.match(trechos(b({}, true))[0], /memory\/store\.js/);
+  assert.match(trechos(b({}, false))[0], /memory\/store\.js[\s\S]*busca por/); for (const env of [{}, { YUI_ROTINA: 'ativo', YUI_SUGERIR_LEMBRANCA: 'ativo', YUI_MEMORY_ENABLED: 'true' }]) assert.match(trechos(b(env, true))[0], /memory\/store\.js/);
   for (const l of trechos(b({}, false)).filter((x) => /YUI_MEMORIA_V2=ativo/.test(x))) assert.match(l, /DESLIGADO agora/);
   assert.ok(!/DESLIGADO agora/.test(b({ YUI_MEMORIA_V2: 'ativo' }, false)));
 });

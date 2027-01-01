@@ -91,7 +91,7 @@ function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto
   if (tipo === 'gasto') return ['O gasto com IA paga (lido agora):', ...linhasDoGasto(env)];
   if (tipo === 'capaz' || tipo === 'funciona' || tipo === 'codigo') {
     const doAssunto = capacidadesDoAssunto(capacidades, assunto);
-    const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 300, funcoes: 0 } : { max: tipo === 'capaz' ? 1 : detalhar ? 5 : 3, porArquivo: tipo === 'codigo' || detalhar ? 620 : 480, funcoes: detalhar ? 6 : 4 }) : [];
+    const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 220, funcoes: 0 } : { max: tipo === 'capaz' ? 1 : detalhar ? 5 : 3, porArquivo: tipo === 'codigo' || detalhar ? 620 : 480, funcoes: detalhar ? 6 : 4 }) : [];
     if (doAssunto.length || trechos.length) {
       return [...doAssunto.map((c) => linhaDaCapacidade(c)), ...(trechos.length ? ['Do seu código, o que fala disso (o comentário de um arquivo pode ser antigo: se está ligado ou não, vale o que está entre colchetes acima):', ...trechos] : []), ...(tipo === 'capaz' ? naoTem() : [])];
     }

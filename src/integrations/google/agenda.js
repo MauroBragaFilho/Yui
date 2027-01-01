@@ -50,7 +50,7 @@ export function eventoEnxuto(e) {
 
 /**
  * Só com `comDisponibilidade` (os avisos pessoais na DM): `livre` = o dono marcou o horário como livre, ou não é um compromisso (foco, local de trabalho, aniversário);
- * `semResposta` = convite que ele ainda não respondeu (qualquer um manda convite: não conta como compromisso dele); `serie` = uma das vezes de um compromisso que se repete.
+ * `semResposta` = convite que ele ainda não respondeu (qualquer um manda convite: não conta como compromisso dele); `convite` = quem marcou foi outra pessoa (o título não é dele); `serie` = uma das vezes de um compromisso que se repete.
  */
 export function disponibilidade(item, { paraPlanejar = false } = {}) {
   const tipo = typeof item?.eventType === 'string' ? item.eventType : 'default';
@@ -58,7 +58,8 @@ export function disponibilidade(item, { paraPlanejar = false } = {}) {
   const bloqueia = paraPlanejar && ['focusTime', 'outOfOffice'].includes(tipo) && item?.transparency !== 'transparent';
   const livre = item?.transparency === 'transparent' || !['default', 'fromGmail'].includes(tipo);
   const semResposta = Array.isArray(item?.attendees) && item.attendees.some((a) => a && typeof a === 'object' && a.self === true && a.responseStatus === 'needsAction');
-  return { ...(livre ? { livre: true } : {}), ...(bloqueia ? { bloqueia: true } : {}), ...(semResposta ? { semResposta: true } : {}), ...(item?.recurringEventId ? { serie: true } : {}) };
+  const convite = Array.isArray(item?.attendees) && item.attendees.length > 0 && item?.organizer?.self !== true;
+  return { ...(livre ? { livre: true } : {}), ...(bloqueia ? { bloqueia: true } : {}), ...(semResposta ? { semResposta: true } : {}), ...(convite ? { convite: true } : {}), ...(item?.recurringEventId ? { serie: true } : {}) };
 }
 
 /** O fim (exclusivo) de um evento de dia inteiro; sem `end.date` válido, o dia seguinte ao do início. */
@@ -92,7 +93,7 @@ export async function listarEventos({ autenticador, periodo = 'hoje', janela: ja
   do {
     const q = new URLSearchParams({
       timeMin: janela.de.toISOString(), timeMax: janela.ate.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: String(Math.max(2, tamanhoDaPagina)),
-      timeZone: tz, fields: `nextPageToken,items(summary,start,end,location,status,${comDisponibilidade ? 'transparency,eventType,recurringEventId,' : ''}attendees(self,responseStatus))`,
+      timeZone: tz, fields: `nextPageToken,items(summary,start,end,location,status,${comDisponibilidade ? 'transparency,eventType,recurringEventId,organizer(self),' : ''}attendees(self,responseStatus))`,
     });
     if (pagina) q.set('pageToken', pagina);
     const r = await lerDoGoogle({ autenticador, recurso: 'agenda', url: `${hosts().agenda}/calendars/primary/events?${q}`, fetchImpl, timeoutMs });

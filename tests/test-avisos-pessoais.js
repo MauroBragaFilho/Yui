@@ -200,7 +200,7 @@ function montar({ env = {}, google = {}, arquivo = novoArquivo('assunto') } = {}
   const servico = A.criarDmAssunto({
     env: { YUI_DM_ASSUNTO: 'ativo', YUI_DM_ASSUNTO_PESSOAL: 'ativo', YUI_FUSO: FUSO, DATABASE_DIR: tmp, ...env }, agora: () => rel.v, ownerId: DONO,
     enviar: async (texto, o) => { enviados.push({ texto, ...o }); return ctl.entrega(texto, o); }, ia: async (p) => { prompts.push(p); return NOTICIA; },
-    lerSemanal: async () => null, registrarNoHistorico: (t) => { historico.push(t); return true; }, atividade: () => ctl.fala, outraPergunta: () => ctl.pergunta, pessoal: x.l, arquivo, arquivoPresenca: arqP,
+    lerSemanal: async () => null, registrarNoHistorico: (t) => { historico.push(t); return true; }, atividade: () => ctl.fala, outraPergunta: () => ctl.pergunta, aoSair: () => { ctl.saiu = (ctl.saiu ?? 0) + 1; }, pessoal: x.l, arquivo, arquivoPresenca: arqP,
     audit: (e, c, d) => auditoria.push(JSON.stringify([e, d])),
   });
   const live = (i) => fs.writeFileSync(arqP, JSON.stringify({ lives: { [`yt:${vid(i)}`]: { rotulo: 'Fulano', desde: rel.v - MIN } }, videos: {} }));
@@ -292,6 +292,18 @@ await test('C6 as travas de sempre valem: dono ativo, silêncio e a pergunta em 
   assert.equal(await m.passada(), 'outra-pergunta');
   assert.equal(m.x.pedidos.length, 0);
 });
+await test('C6b a pergunta da rotina cede a vez ao aviso pessoal, mas segura a notícia; ela se fecha só quando a DM sai', async () => {
+  const m = await ligado({ google: { eventos: CONFLITO() } }); m.ctl.pergunta = 'rotina';
+  m.ctl.entrega = async () => { throw Object.assign(new Error('x'), { code: 'DONO_CONVERSANDO' }); }; assert.equal(await m.passada(), 'dono-ativo'); assert.equal(m.ctl.saiu, undefined);
+  m.ctl.entrega = async () => ({ sent: true }); m.rel.v += 31 * MIN; assert.equal(await m.passada(), 'enviado'); assert.equal(m.ctl.saiu, 1);
+  const n = await ligado(); n.live(1); n.ctl.pergunta = 'rotina'; assert.equal(await n.passada(), 'outra-pergunta'); assert.equal(n.prompts.length, 0); assert.equal(n.servico.falouHaPouco(), false);
+  n.ctl.pergunta = false; n.live(1); assert.equal(await n.passada(), 'enviado'); assert.equal(n.servico.falouHaPouco(), true, 'a notícia termina em pergunta');
+  n.ctl.fala = n.rel.v + MIN; assert.equal(n.servico.falouHaPouco(), false); n.ctl.fala = 0; n.rel.v += 5 * HORA; assert.equal(n.servico.falouHaPouco(), false);
+});
+await test('C6c ela pergunta outra coisa enquanto a notícia é escrita: a notícia não sai por cima', async () => {
+  const m = await ligado(); m.live(1); let vezes = 0; Object.defineProperty(m.ctl, 'pergunta', { get: () => { vezes += 1; return vezes > 2 ? 'rotina' : false; } });
+  assert.equal(await m.passada(), 'outra-pergunta'); assert.equal(m.prompts.length, 1); assert.equal(m.enviados.length, 0); assert.equal(m.servico.status().hoje, 0);
+});
 
 await test('C7 o bot recusa enquanto o dono conversa lá: nada é contado, não vale como falha, e o aviso sai quando ele sossega', async () => {
   const m = await ligado({ google: { eventos: CONFLITO() } });
@@ -366,13 +378,15 @@ await test('D1 os campos novos só são pedidos por quem precisa: a agenda da co
   assert.equal(campos(x.urls[0]), 'nextPageToken,items(summary,start,end,location,status,attendees(self,responseStatus))');
   assert.deepEqual(Object.keys(normal.eventos[0]), ['titulo', 'inicio', 'fim', 'diaInteiro', 'local']);
   const rico = await listarEventos({ ...comum, periodo: 'hoje', comDisponibilidade: true });
-  assert.equal(campos(x.urls[1]), 'nextPageToken,items(summary,start,end,location,status,transparency,eventType,recurringEventId,attendees(self,responseStatus))');
+  assert.equal(campos(x.urls[1]), 'nextPageToken,items(summary,start,end,location,status,transparency,eventType,recurringEventId,organizer(self),attendees(self,responseStatus))');
   assert.equal(rico.eventos[0].livre, true);
   assert.equal(rico.eventos[0].serie, true);
   assert.deepEqual(disponibilidade({ eventType: 'focusTime' }), { livre: true });
   assert.deepEqual(disponibilidade({ eventType: 'fromGmail' }), {});
-  assert.deepEqual(disponibilidade({ attendees: [{ self: true, responseStatus: 'needsAction' }] }), { semResposta: true });
-  assert.deepEqual(disponibilidade({ attendees: [{ responseStatus: 'needsAction' }, { self: true, responseStatus: 'accepted' }] }), {});
+  const dele = { organizer: { self: true } };
+  assert.deepEqual(disponibilidade({ attendees: [{ self: true, responseStatus: 'needsAction' }], ...dele }), { semResposta: true });
+  assert.deepEqual(disponibilidade({ attendees: [{ responseStatus: 'needsAction' }, { self: true, responseStatus: 'accepted' }], ...dele }), {});
+  for (const organizer of [undefined, {}, { self: false }]) assert.deepEqual(disponibilidade({ attendees: [{ self: true, responseStatus: 'accepted' }], organizer }), { convite: true }, 'quem marcou foi outra pessoa');
 });
 
 await test('D2 os dados para os avisos: hoje e amanhã, tarefas só quando pedidas, e nada sem a chave, com o portão fechado ou com o Google fora', async () => {

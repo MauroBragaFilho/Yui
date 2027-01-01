@@ -286,6 +286,8 @@ export const SUITES = [
   'test:captura',
   // Lembrar pelo sentido: a busca da memória com os sinônimos que o modelo manda (sem IA; lembranças inventadas, banco temporário, sem rede)
   'test:memoriasentido',
+  // A rotina do dono (YUI_ROTINA): o que se repete na agenda e nos lembretes vira pergunta, e só o "sim" grava (agenda inventada, relógio falso, sem IA e sem rede)
+  'test:rotina',
   'test:agendaconversa',
   'test:agendacor',
   // A ponte de conversa entre a DM do dono e o Yui Desktop (YUI_PONTE_DE_CONVERSA, desligada por padrão; IA falsa, só RAM, nada em disco, sem rede): 3 trocas por lado, 2 horas, cortes, dado marcado, só o dono, esquecer tudo
