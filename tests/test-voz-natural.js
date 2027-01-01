@@ -525,10 +525,10 @@ await test('desligar a voz joga fora o que estava adiantado', async () => {
 
 await test('fontes: no llmHandler a síntese só é adiantada DEPOIS da última porta e ANTES da entrega; a fala segue presa à entrega confirmada', () => {
   const src = source('src/handlers/llmHandler.js');
-  const entrega = src.indexOf('const sentMessage = await unifiedReply(processedResponse);');
-  const adianta = src.indexOf('if (voiceSpeak) adiantarFala({');
+  const entrega = src.indexOf('} else sentMessage = await unifiedReply(processedResponse);');
+  const adianta = src.indexOf('if (voiceSpeak && !falada) adiantarFala({');
   const porta = src.lastIndexOf('if (await portaDeEntregaVoz()) return;', entrega);
-  const gancho = src.indexOf('if (voiceSpeak && delivery.ok && sentMessage) {');
+  const gancho = src.indexOf('if (voiceSpeak && !falada && delivery.ok && sentMessage) {');
   assert.ok(porta > 0 && adianta > porta && entrega > adianta && gancho > entrega);
   assert.equal((src.match(/adiantarFala\(/g) || []).length, 1);
   for (const rel of ['src/handlers/conversaSeguida.js']) {

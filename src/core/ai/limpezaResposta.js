@@ -240,14 +240,19 @@ const ACAO_EXTERNA_RES = [
     /\b(?:criei|cadastrei|adicionei|marquei|coloquei|anotei|botei|salvei)\b[^.!?\n]{0,40}\b(?:agenda|calendario|evento|compromisso|lembrete)\b/,
     /\b(?:criei|cadastrei)\s+(?:o|um|uma)\s+(?:evento|compromisso|lembrete)\b/,
 ];
+const ACOES_DE_MANDAR = 2; // as duas primeiras acima: mandar uma mensagem
 const NEGACAO_RE = /(?:\bnao\b|\bnunca\b|\bnem\b|\bse eu\b|\bcaso eu\b|\bquando eu\b|\bsem\b|\bpara eu\b)[^.!?\n]{0,25}$/;
 
-/** O texto afirma (em primeira pessoa, no passado) ter feito uma ação externa? */
-export function afirmaAcaoExterna(text) {
+/**
+ * O texto afirma (em primeira pessoa, no passado) ter feito uma ação externa? `cumpre(frase)`: frases de "mandei por escrito" que o código VAI cumprir (a voz, que manda
+ * de verdade o que ela prometeu: handlers/entregaFalada.js) não contam; "agendei" e os outros continuam valendo na mesma frase.
+ */
+export function afirmaAcaoExterna(text, { cumpre = null } = {}) {
     const t = semAcentos(String(text ?? '')).toLowerCase().replace(/```[\s\S]*?```/g, ' ').replace(/^-# .*$/gm, ' ');
     for (const frase of t.split(/(?<=[.!?\n])/)) {
-        for (const re of ACAO_EXTERNA_RES) {
+        for (const [i, re] of ACAO_EXTERNA_RES.entries()) {
             const m = new RegExp(re.source, 'g').exec(frase);
+            if (m && i < ACOES_DE_MANDAR && cumpre?.(frase) === true) continue;
             if (m && !NEGACAO_RE.test(frase.slice(0, m.index + 1).slice(-40))) return true;
         }
     }
@@ -255,9 +260,9 @@ export function afirmaAcaoExterna(text) {
 }
 
 /** Sem nenhuma ferramenta/ação no turno, uma afirmação de ação externa vira a correção honesta (acrescentada antes do rodapé "-# ..."). Com ação executada, não mexe. */
-export function corrigirAfirmacaoSemAcao(text, { acaoExecutada = false } = {}) {
+export function corrigirAfirmacaoSemAcao(text, { acaoExecutada = false, cumpre = null } = {}) {
     const original = String(text ?? '');
-    if (acaoExecutada || !original || original.includes(AVISO_ACAO_NAO_FEITA) || !afirmaAcaoExterna(original)) return original;
+    if (acaoExecutada || !original || original.includes(AVISO_ACAO_NAO_FEITA) || !afirmaAcaoExterna(original, { cumpre })) return original;
     const m = /\n(-# [\s\S]*)$/.exec(original);
     const corpo = m ? original.slice(0, m.index) : original;
     return `${corpo}\n\n⚠️ ${AVISO_ACAO_NAO_FEITA}${m ? `\n${m[1]}` : ''}`;

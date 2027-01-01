@@ -1255,7 +1255,7 @@ await test('gancho de fala [TTS-HOOK]: só item de voz, depois da entrega confir
   const delivered = s.lastIndexOf('await unifiedReply(processedResponse)', mark);
   assert.ok(delivered > 0 && delivered < mark, 'o gancho vem depois de entregar o texto no chat');
   const hook = s.slice(mark, s.indexOf('PONTO "APÓS ENTREGA"', mark));
-  assert.match(hook, /if \(voiceSpeak && delivery\.ok && sentMessage\)/, 'só voz FALADA (voiceSpeak) e só com entrega confirmada');
+  assert.match(hook, /if \(voiceSpeak && !falada && delivery\.ok && sentMessage\)/, 'só voz FALADA (voiceSpeak) e só com entrega confirmada');
   assert.match(s, /const voiceSpeak = isVoice && options\.voiceSpeak !== false;/, 'voiceSpeak = item de voz que não pediu para ficar mudo');
   const call = hook.slice(hook.indexOf('speakVoiceReply({'), hook.indexOf('});', hook.indexOf('speakVoiceReply({')) + 3);
   for (const piece of ['guildId', 'userId', 'text: processedResponse', 'transcript: options.voiceTranscript', "sensitive: coreCtx.memoryScope === 'personal'",
@@ -1318,7 +1318,7 @@ await test('voiceHandler: usa o serviço novo (interruptSpeech/disposeGuild/note
   const cap = s.slice(s.indexOf('async function handleCapturedAudio'), s.indexOf('async function processVoiceTranscription'));
   assert.ok(cap.indexOf('overlapsSpeech') > 0 && cap.indexOf('overlapsSpeech') < cap.indexOf('transcribeAudio'));
   const proc = s.slice(s.indexOf('async function processVoiceTranscription'), s.indexOf('async function handleVoiceStateUpdate'));
-  const order = ['parseVoiceTranscript(text)', "'user-stop'", 'isToolDisabled', 'tryAccept(', 'PARROT_REPLY', 'buildVoiceMessage(', 'buildVoiceOptions(', 'addToQueue)('];
+  const order = ['parseVoiceTranscript(text)', "'user-stop'", 'saidaPorVozLiberada(', 'tryAccept(', 'PARROT_REPLY', 'buildVoiceMessage(', 'buildVoiceOptions(', 'addToQueue)('];
   let last = -1;
   for (const piece of order) {
     const at = proc.indexOf(piece);

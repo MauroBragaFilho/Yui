@@ -17,6 +17,7 @@ import legacyConfig from '../../config/index.js';
 import { applyPersona, applyVoicePersona, publicPersonaText } from '../persona.js';
 import { isOwnerId } from '../permissions.js';
 import { NEVER_PROMISE_RULE, TOOLS_INTRO_LINE, TOOLS_SEARCH_DECISION, SEARCH_WEB_EXTRA_EXAMPLES } from './llmSafety.js';
+import { lerChavesVoz } from '../politicaAudiencia.js';
 import { readResearchConfig, privateSearchAllowed } from './researchAgent.js';
 import { semCodigoLigado } from '../orquestracao/semCodigo.js';
 import { semanaLigada } from '../../integrations/google/config.js';
@@ -127,7 +128,17 @@ export function comoPedirWhatsApp(texto, env = process.env) {
 export const VOZ_COM_FERRAMENTAS = 'as ferramentas listadas mais abaixo VALEM por voz nesta conversa. Se pedirem algo que uma delas faz, chame a ferramenta no formato explicado lá, em vez de dizer que só faz pelo chat (as regras de fala do modo voz são para o que você diz, não para a chamada). Se pedirem algo que nenhuma delas faz, diga em uma frase que isso é só pelo chat de texto.';
 export const VOZ_SEM_FERRAMENTAS = 'não use ferramentas nem comandos nesta conversa por voz: se pedirem algo assim (baixar, buscar, gerar imagem, entrar ou sair da call), diga em uma frase que isso você faz só pelo chat de texto.';
 /** `abertas`: true = há ferramentas neste passo; false = nenhuma; null = não tocar no assunto (o passo que só refaz uma resposta). */
-export const regraDeFerramentasDaVoz = (abertas) => (abertas === null ? '' : `\n[FERRAMENTAS POR VOZ]: ${abertas === true ? VOZ_COM_FERRAMENTAS : VOZ_SEM_FERRAMENTAS}`);
+export const regraDeFerramentasDaVoz = (abertas, env = process.env) => (abertas === null ? ''
+    // na voz unificada ela sai da call pela marca [SAIR], logo abaixo
+    : `\n[FERRAMENTAS POR VOZ]: ${abertas === true ? VOZ_COM_FERRAMENTAS : lerChavesVoz(env).unificada ? VOZ_SEM_FERRAMENTAS.replace('entrar ou sair da call', 'entrar em outra call') : VOZ_SEM_FERRAMENTAS}`);
+
+/**
+ * O que fazer com a resposta que não cabe na fala. Também muda com a chave: na voz de sempre o texto inteiro já vai ao chat; na voz unificada (YUI_VOZ_UNIFICADA) ela só
+ * fala, e o que é para ler ou a saída da chamada ela pede com uma marca, que o código cumpre (handlers/entregaFalada.js).
+ */
+export const VOZ_LONGA = 'se a resposta seria longa (lista, código, passo a passo, link), dê só o essencial em uma frase e diga que o resto está no chat.';
+export const VOZ_MARCAS = 'conteúdo longo (lista, código, passo a passo, plano, receita, link): diga só o essencial em uma frase e termine com a marca [ESCREVER]. O sistema tira a marca da fala e manda o conteúdo completo por escrito para a pessoa. Sem a marca nada é mandado: nunca diga que algo está ou vai estar no chat sem ela, e não a use em conversa comum. Se a pessoa pedir para você sair da chamada ou desligar, ou se despedir para ir embora, despeça-se em uma frase curta e termine com a marca [SAIR]. Só a marca desliga: sem ela você continua na chamada, então nunca diga que está saindo ou encerrando sem ela. [ESCREVER] e [SAIR] não são ferramentas: valem sempre.';
+export const regraDoEscritoNaVoz = (env = process.env) => `\n[POR ESCRITO]: ${lerChavesVoz(env).unificada ? VOZ_MARCAS : VOZ_LONGA}`;
 
 /**
  * O prompt de sistema da conversa, SEM a definição de ferramentas (que depende do provedor: ver toolsDefinitionText).
@@ -158,7 +169,7 @@ export function buildConversationSystemPrompt({
         baseSystemPrompt += memoryBlock;
     }
     // Voz: antes do bloco de fala, se as ferramentas valem ou não NESTE turno (a persona de voz não fala mais disso).
-    const regraDaVoz = voice === true ? regraDeFerramentasDaVoz(voiceTools) : '';
+    const regraDaVoz = voice === true ? regraDeFerramentasDaVoz(voiceTools) + regraDoEscritoNaVoz() : '';
     baseSystemPrompt += regraDaVoz;
     withoutMemory += regraDaVoz;
     // Voz: o bloco [MODO VOZ] é o ÚLTIMO do prompt de sistema (depois do override do canal e da memória, que é texto de terceiros e
