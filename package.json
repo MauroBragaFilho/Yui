@@ -86,6 +86,7 @@
     "test:transcreveraudio": "node tests/test-transcrever-audio.js",
     "test:discordaudio": "node tests/test-discord-audio.js",
     "test:lerpdf": "node tests/test-ler-pdf.js",
+    "test:office": "node tests/test-office.js",
     "test:foradoar": "node tests/test-fora-do-ar.js",
     "test:laboratoriocopia": "node tests/test-laboratorio-copia.js",
     "test:laboratoriocopialinks": "node tests/test-laboratorio-copia-links.js",

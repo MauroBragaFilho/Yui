@@ -399,14 +399,15 @@ await test('programar até o fim: dito como desligado ou ligado pela mesma leitu
     assert.equal(/modo Objetivo/.test(c.faz(env)), on, `${desktop} ${v}`); assert.equal(/desligado/.test(c.falta(env)), !on); assert.equal(linha[1], on ? 4 : 3); assert.equal(linha.at(-1) === c.falta(env), on);
   }
 });
-await test('ler PDF: dito como desligado, só os do dono ou de todos, pela mesma leitura de chave do serviço, e a nota da visão acompanha', async () => {
-  const { pdfSettings } = await imp('src/services/pdf.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'visao');
-  for (const v of [undefined, 'off', 'sim', 'dono', ' TODOS ']) {
-    const env = { YUI_LER_PDF: v }; const { quem } = pdfSettings(env); const linha = Ficha.comparacaoAgora(env).find(([a]) => a === 'visão');
-    assert.equal(/leio PDF/.test(c.faz(env)), quem !== 'off'); assert.equal(/pelo dono/.test(c.faz(env)), quem === 'dono'); assert.equal(/ler PDF/.test(c.falta(env)), quem === 'off');
-    const semVisao = { ...env, YUI_VISION: 'false' }; assert.equal(c.estado(semVisao), quem === 'off' ? 'desligado' : 'ligado'); if (quem !== 'off') assert.match(c.faz(semVisao), /^leio PDF/);
+await test('ler PDF e documento do Office: ditos como desligados, só os do dono ou de todos, pela mesma leitura de chave de cada serviço, e a nota da visão acompanha', async () => {
+  const { pdfSettings } = await imp('src/services/pdf.js'); const { officeSettings } = await imp('src/services/office.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'visao');
+  for (const [chave, settings, nome, outro] of [['YUI_LER_PDF', pdfSettings, /PDF, até o escaneado/, /Word/], ['YUI_LER_OFFICE', officeSettings, /Word, planilha e apresentação/, /PDF/]]) for (const v of [undefined, 'off', 'sim', 'dono', ' TODOS ']) {
+    const env = { [chave]: v }; const { quem } = settings(env); const linha = Ficha.comparacaoAgora(env).find(([a]) => a === 'visão');
+    assert.equal(nome.test(c.faz(env)), quem !== 'off'); assert.ok(!outro.test(c.faz(env))); assert.equal(/só os do dono/.test(c.faz(env)), quem === 'dono'); assert.equal(nome.test(c.falta(env)), quem === 'off'); assert.match(c.falta(env), outro);
+    const semVisao = { ...env, YUI_VISION: 'false' }; assert.equal(c.estado(semVisao), quem === 'off' ? 'desligado' : 'ligado'); if (quem !== 'off') assert.match(c.faz(semVisao), /^leio arquivos mandados/);
     assert.equal(linha[1], quem === 'off' ? 2 : 3); assert.equal(/documentos/.test(linha.at(-1)), quem === 'off');
   }
+  const ambas = { YUI_LER_PDF: 'dono', YUI_LER_OFFICE: 'todos' }; assert.match(c.faz(ambas), /: PDF, até o escaneado \(só os do dono\); Word, planilha e apresentação$/); assert.ok(!/desligado/.test(c.falta(ambas)));
 });
 await test('o aviso com ação: só contado com as chaves dele; a iniciativa vai de 3 a 4, e sem a escrita no Google sobra o lembrete', async () => {
   const { avisosComAcaoLigados } = await imp('src/core/avisos/propostaAberta.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'iniciativa');

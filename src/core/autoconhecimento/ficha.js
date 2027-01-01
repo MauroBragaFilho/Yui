@@ -30,7 +30,12 @@ const comSemanaSozinha = (env) => comSemana(env) && valor(env, 'YUI_GOOGLE_SEMAN
 /** O pedido solto passa pelo laço da DM: sem ele, a chave sozinha não muda nada. */
 const comSolto = (env) => lacoDaDmLigado(env) && ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_PEDIDO_SOLTO'));
 const comHumor = (env) => ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_HUMOR'));
-const comPdf = (env) => ['dono', 'todos'].includes(valor(env, 'YUI_LER_PDF'));
+/** Os arquivos que eu leio na conversa: [a chave, o que ela abre]. */
+const PARA_LER = [['YUI_LER_PDF', 'PDF, até o escaneado'], ['YUI_LER_OFFICE', 'Word, planilha e apresentação']];
+const leOTipo = (env) => ([chave]) => ['dono', 'todos'].includes(valor(env, chave));
+const comDocumentos = (env) => PARA_LER.some(leOTipo(env));
+const documentosQueLeio = (env) => PARA_LER.filter(leOTipo(env)).map(([chave, nome]) => `${nome}${valor(env, chave) === 'dono' ? ' (só os do dono)' : ''}`).join('; ');
+const documentosDesligados = (env) => PARA_LER.filter((x) => !leOTipo(env)(x)).map(([, nome]) => nome).join(' e ');
 /** O modo Objetivo do Yui Desktop com a Programadora. */
 const comObjetivo = (env) => valor(env, 'YUI_DESKTOP') === 'ativo' && valor(env, 'YUI_PROGRAMAR_OBJETIVO') === 'ativo';
 /** A rotina pergunta pela mesma porta da sugestão de lembrança: as duas chaves. */
@@ -79,9 +84,9 @@ export const CAPACIDADES = Object.freeze([
     faz: 'posso responder por um modelo que roda em casa, sem mandar a conversa para a nuvem', falta: 'fazer tudo sem internet; a voz e as conversas comuns ainda usam a nuvem' },
   { id: 'celular', nome: 'app do celular', termos: 'celular android app waze rota musica carro', chaves: ['YUI_DESKTOP', 'YUI_CELULAR_FERRAMENTAS', 'YUI_CELULAR_APPS'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/celular/ferramentas.js',
     faz: (env) => `no Android converso${valor(env, 'YUI_CELULAR_FERRAMENTAS') === 'ativo' && menosSe('YUI_DESKTOP_FERRAMENTAS_SERVIDOR')(env) === 'ligado' ? `, crio lembrete${comGoogle(env) ? ', vejo a agenda' : ''}` : ''}${valor(env, 'YUI_CELULAR_APPS') === 'ativo' ? ', e abro música e rota' : ''}`, falta: 'avisar por notificação e funcionar sem as mãos no carro' },
-  { id: 'visao', nome: 'visão', termos: 'visao imagem imagens foto ver enxerga olhar print pdf documento', chaves: ['YUI_VISION', 'YUI_LER_PDF'], estado: (env) => (comPdf(env) ? 'ligado' : menosSe('YUI_VISION')(env)), codigo: 'src/services/vision.js',
-    faz: (env) => `${menosSe('YUI_VISION')(env) === 'ligado' || !comPdf(env) ? 'vejo as imagens que me mandam' : ''}${comPdf(env) ? `${menosSe('YUI_VISION')(env) === 'ligado' ? ' e ' : ''}leio PDF mandado na conversa${valor(env, 'YUI_LER_PDF') === 'dono' ? ' pelo dono' : ''}, até o escaneado` : ''}`,
-    falta: (env) => `ver a tela ou a câmera por conta própria${comPdf(env) ? '' : ', ler PDF mandado na conversa (está pronto, mas desligado)'} e editar uma imagem pronta` },
+  { id: 'visao', nome: 'visão', termos: 'visao imagem imagens foto ver enxerga olhar print pdf documento word planilha excel slides apresentacao', chaves: ['YUI_VISION', 'YUI_LER_PDF', 'YUI_LER_OFFICE'], estado: (env) => (comDocumentos(env) ? 'ligado' : menosSe('YUI_VISION')(env)), codigo: 'src/services/vision.js',
+    faz: (env) => `${menosSe('YUI_VISION')(env) === 'ligado' || !comDocumentos(env) ? 'vejo as imagens que me mandam' : ''}${comDocumentos(env) ? `${menosSe('YUI_VISION')(env) === 'ligado' ? ' e ' : ''}leio arquivos mandados na conversa: ${documentosQueLeio(env)}` : ''}`,
+    falta: (env) => `ver a tela ou a câmera por conta própria${documentosDesligados(env) ? `, ler ${documentosDesligados(env)} na conversa (está pronto, mas desligado)` : ''} e editar uma imagem pronta` },
   { id: 'artes', nome: 'artes', termos: 'arte artes desenho imagem gerar logo', chaves: ['YUI_ARTES'], estado: sempre, codigo: 'src/handlers/artes.js',
     faz: (env) => (valor(env, 'YUI_ARTES') === 'true' ? 'crio imagens, com o formato certo para cada uso, e refaço com ajustes' : 'crio imagens'), falta: 'mais imagens boas por dia; a cota gratuita é curta' },
   { id: 'pago', nome: 'chave paga do Gemini', termos: 'paga pago gasto credito creditos teto', chaves: ['YUI_GEMINI_PAGO', 'YUI_GEMINI_PAGO_TETO', 'YUI_TTS_GEMINI', 'YUI_TTS_GEMINI_TETO'], estado: quando('YUI_GEMINI_PAGO', 'true'), codigo: 'src/gateway/gastoPago.js',
@@ -134,7 +139,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
   ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; aprendi a mudar a cor dos compromissos e a usar uma chave paga do Gemini de reserva, com teto por mês'],
   ['2026-12-31', 'passei a falar com a chave paga do dono, direto no Google: a mesma voz, sem depender da cota gratuita; e a acertar o dia e a hora dos lembretes, com vários dias da semana num lembrete só, a cada duas semanas ou só até uma data, e a entender quando ele pede com outras palavras ("não deixa eu esquecer", "me acorda às 7h")'],
-  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim; aprendi também a fazer sem perguntar o que o dono já liberou, contando o que fiz e desfazendo se ele pedir; e, no computador, a olhar a janela que ele pede, e a ler PDF mandado na conversa; e a perceber quando fiquei fora do ar, refazendo a tarefa do dia que se perdeu; e, na programação, a seguir um objetivo até o fim'],
+  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim; aprendi também a fazer sem perguntar o que o dono já liberou, contando o que fiz e desfazendo se ele pedir; e, no computador, a olhar a janela que ele pede, e a ler PDF, Word, planilha e apresentação mandados na conversa; e a perceber quando fiquei fora do ar, refazendo a tarefa do dia que se perdeu; e, na programação, a seguir um objetivo até o fim'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
@@ -159,5 +164,5 @@ export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0
   : l[0] === 'memória do dono' && comRotina(env) ? [l[0], comSolto(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) ? FALTA_NA_MEMORIA : 'procurar na memória também nas perguntas soltas da DM']
   : l[0] === 'programar e criar projetos' && comObjetivo(env) ? [l[0], 4, ...l.slice(2, 5), FALTA_AO_PROGRAMAR]
   : l[0] === 'estar sempre de pé' && comForaDoAr(env) ? [l[0], 3, ...l.slice(2)]
-  : l[0] === 'visão' && comPdf(env) ? [l[0], 3, ...l.slice(2, 5), 'olhar a tela e a câmera sozinha']
+  : l[0] === 'visão' && comDocumentos(env) ? [l[0], 3, ...l.slice(2, 5), 'olhar a tela e a câmera sozinha']
   : l[0] === 'iniciativa' && comAcao(env) ? [l[0], comSozinha(env) ? 5 : 4, ...l.slice(2, 5), comSozinha(env) ? FALTA_COM_SOZINHA : FALTA_NA_INICIATIVA] : l));
