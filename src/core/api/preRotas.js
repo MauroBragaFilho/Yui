@@ -32,6 +32,7 @@ import { modoFaseD } from '../orquestracao/modoFaseD.js';
 import { aparelhosDoDesktop } from '../desktop/aparelhos.js';
 import { rotearResumoDoDesktop } from '../desktop/resumoDoDia.js';
 import { rotearComentariosDeMidia } from '../desktop/midia.js';
+import { rotearForaDoAr } from '../foraDoAr/conversa.js';
 import { resolverPedidoDeLetra, auditarPedidoDeLetra, chaveDaConversa } from '../letras/servico.js';
 
 export const FALHA_LEMBRETES = 'Não consegui mexer nos lembretes agora. Confira com "meus lembretes" e tente de novo daqui a pouco.';
@@ -75,6 +76,9 @@ export async function preRotaDoApp({ ctx, message, histories }, {
     const midiaDesk = rotearComentariosDeMidia({ text: message, isOwner: true }, { env });
     if (midiaDesk.handled) return { kind: midiaDesk.kind, reply: midiaDesk.text };
   }
+  // "você ficou fora do ar hoje?", "quando você caiu?" (YUI_FORA_DO_AR=ativo): o que o cérebro anotou; o modelo não sabe quando ela esteve desligada.
+  const fora = rotearForaDoAr({ text: message, isOwner: true }, { env });
+  if (fora.handled) return { kind: fora.kind, reply: fora.text };
   const cont = await rotearContinuidade({ text: message, ctx, interfaceId: 'app', memory, enabled: isMemoryEnabled(), env });
   if (cont.handled) {
     return { kind: `continuidade.${cont.kind}`, reply: cont.text };

@@ -337,6 +337,33 @@ Os avisos da Yui saem pela DM do Discord. Com o PC desligado, sem internet ou co
 
 A batida só sai com o cérebro e o bot prontos, respondendo, e com o Discord e o canal entre eles de pé. É um GET vazio: nenhum dado da Yui nem do dono vai junto. Sem o endereço nada sai da máquina.
 
+#### Fora do ar: o que ela faz quando volta (`YUI_FORA_DO_AR`)
+
+O agendador só dispara no segundo marcado: se o computador estava dormindo às 03:00, a tarefa das 03:00 não roda nem depois. Com `YUI_FORA_DO_AR=ativo` (padrão `off`), o cérebro deixa um sinal no disco a cada minuto e, na volta, sabe quanto tempo ficou fora e por quê:
+
+| Motivo | Como ela sabe |
+|---|---|
+| o computador dormiu | o relógio pulou mais de dois minutos com a Yui rodando |
+| o computador ficou desligado ou reiniciou | o computador ligou depois do último sinal |
+| desligaram a Yui de propósito | o supervisor pediu a parada (uma atualização) |
+| o programa parou sem aviso | nenhum dos outros; também pode ser a energia que caiu com o computador voltando pela inicialização rápida do Windows |
+
+Ela só age depois de **seis minutos seguidos de pé**, porque um computador que dorme na bateria acorda por instantes várias vezes. Primeiro refaz o que se perdeu, se ainda faz sentido:
+
+| Tarefa | Refeita até |
+|---|---|
+| Relatório da manhã, resumo do laboratório | o meio-dia do mesmo dia |
+| Relatório de saúde | 4 horas depois |
+| Análise do laboratório | 4 horas depois, e nunca entre 07:00 e 22:00 |
+| Números do canal | 6 horas depois |
+| Resumo do Desktop | o fim do mesmo dia |
+| Limpeza da memória vencida | 23 horas depois |
+| Reset diário do GTA (no bot) | o fim do dia (UTC), 90 segundos depois de voltar |
+
+Depois manda **uma** mensagem na DM, se ficou fora `YUI_FORA_DO_AR_MIN` minutos ou mais (padrão 10): o período, o motivo, o que refez e o que ficou para a próxima vez. No horário de silêncio (`YUI_SILENCIO`) a mensagem espera; com o Discord fora, também. Um reinício rápido não gera mensagem. A qualquer hora o dono pode perguntar: “você ficou fora do ar hoje?”, “quando você caiu?”, “há quanto tempo você está no ar?”.
+
+Enquanto está fora ela não avisa ninguém: para isso existe o sinal de vida, logo acima. E no Windows a suspensão é escolha de quem usa o computador (Configurações, Sistema, Energia e bateria): na bateria ele costuma dormir em poucos minutos, com ou sem a Yui.
+
 #### Backup fora do notebook, num repositório privado do GitHub (`scripts/backup-offsite.mjs`)
 
 Todo dia, depois da atualização das 04:00, a tarefa `YuiBackup` (SYSTEM) cifra os bancos e os envia para o repositório **privado** `MauroBragaFilho/Yui-backup`. Só vão arquivos cifrados; o texto em claro nunca sai do notebook. Entram: memória e contexto, `core.db`, os seguidos do YouTube e da Twitch, as tarefas, os lembretes, os planos, as listas, os aparelhos e as conversas do Yui Desktop (`database/tarefas.db`, `lembretes.json`, `planos.json`, `listas/`, `desktop-aparelhos.json`, `desktop-conversas/`), e de `src/data` os bloqueios, os servidores que aceitaram os Termos e as configurações por servidor. A fila de avisos e os monitores ficam de fora para a restauração não reenviar nada; os planos voltam, mas na subida o que estava aprovado ou executando vira "interrompido" e nada roda de novo. **Não entram** `.env`, tokens e chaves: se o notebook morrer, recrie-os.

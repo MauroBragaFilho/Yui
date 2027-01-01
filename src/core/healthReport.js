@@ -122,11 +122,13 @@ export function readSupervisorStats({ file, now = Date.now(), readFile = fs.read
   try { text = String(readFile(file, 'utf8')); } catch { return null; }
   let count = 0; let last = null;
   for (const line of text.split(/\r?\n/)) {
+    // o do watchdog do notebook ("... RELIGADA: motivo", na hora local) e o do supervisor da Yui (src/supervisor.js, na hora UTC): uma linha "queda seguida" por religada
     const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) RELIGADA: (.*)$/.exec(line);
-    if (!m) continue;
-    const at = new Date(`${m[1]}T${m[2]}`).getTime();
+    const s = m ? null : /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) \[(?:aviso|erro)\] (\w+: .*); queda seguida nº \d+/.exec(line);
+    if (!m && !s) continue;
+    const at = m ? new Date(`${m[1]}T${m[2]}`).getTime() : Date.parse(`${s[1]}T${s[2]}Z`);
     if (Number.isNaN(at) || now - at > DAY) continue;
-    count += 1; last = m[3].slice(0, 80);
+    count += 1; last = (m ?? s)[3].slice(0, 80);
   }
   return { count, last };
 }
@@ -217,7 +219,7 @@ export function collectHealth({
   now = Date.now(), osImpl = os, fsImpl = fs, cwd = process.cwd(), logDir = path.resolve('logs'),
   uptimeSeconds = process.uptime(), rssBytes = process.memoryUsage().rss, interactions = interactionSeries, updateLog = process.env.YUI_UPDATE_LOG || (process.platform === 'win32' ? 'C:\\Tools\\atualizar-yui.log' : ''),
   backupLog = logDoBackup(),
-  supervisorLog = process.env.YUI_SUPERVISOR_LOG || (process.platform === 'win32' ? 'C:/Tools/supervisor/supervisor.log' : ''),
+  supervisorLog = process.env.YUI_SUPERVISOR_LOG || path.join(logDir, 'supervisor.log'),
   discordOnline = null, readFile, statFile, dbStats = database.databaseStats, lembretes = entregaDosLembretes,
   configuracao = diagnosticoDosLimites,
 } = {}) {

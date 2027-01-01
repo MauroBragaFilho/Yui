@@ -49,6 +49,7 @@ export const TABELA = Object.freeze({
   weekly: INFORMATIVO,
   'evento:internet-voltou': INFORMATIVO,
   'evento:supervisor': INFORMATIVO,
+  'fora-do-ar': INFORMATIVO, // o período em que a Yui ficou fora, contado na volta (src/core/foraDoAr)
   'monitor:novidade': INFORMATIVO,
   'monitor:fim': INFORMATIVO,
   'tarefa:achado': INFORMATIVO, // a novidade de um objetivo (YUI_TAREFAS_ENTREGA)

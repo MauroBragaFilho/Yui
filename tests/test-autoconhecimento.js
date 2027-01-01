@@ -385,6 +385,13 @@ await test('o humor na hora certa: contado com a chave dele; a conversa só vai 
   }
   assert.equal(c.falta({ ...SOLTO, YUI_HUMOR: 'ativo' }), 'perceber o humor também pela voz');
 });
+await test('fora do ar: dito como desligado ou ligado pela mesma leitura de chave do serviço, e a nota de estar sempre de pé acompanha', async () => {
+  const { foraDoArLigado } = await imp('src/core/foraDoAr/servico.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'foradoar');
+  for (const v of [undefined, 'off', 'true', 'ativo', ' ATIVO ']) {
+    const env = { YUI_FORA_DO_AR: v }; const on = foraDoArLigado(env); const linha = Ficha.comparacaoAgora(env).find(([a]) => a === 'estar sempre de pé');
+    assert.equal(c.estado(env), on ? 'ligado' : 'desligado', String(v)); assert.equal(linha[1], on ? 3 : 2); assert.equal(linha.at(-1), 'uma segunda máquina'); assert.equal(linha.length, Ficha.COMPARACAO.find(([a]) => a === linha[0]).length);
+  }
+});
 await test('ler PDF: dito como desligado, só os do dono ou de todos, pela mesma leitura de chave do serviço, e a nota da visão acompanha', async () => {
   const { pdfSettings } = await imp('src/services/pdf.js'); const c = Ficha.CAPACIDADES.find((x) => x.id === 'visao');
   for (const v of [undefined, 'off', 'sim', 'dono', ' TODOS ']) {

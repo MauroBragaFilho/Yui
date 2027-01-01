@@ -133,6 +133,8 @@ export const SUITES = [
   'test:discordaudio',
   // Ler PDF mandado na conversa (YUI_LER_PDF, desligada): de onde vem o arquivo, as perguntas seguintes, os motivos de falha e a chave paga, com o download e o Gemini falsos. Sem rede.
   'test:lerpdf',
+  // Fora do ar (YUI_FORA_DO_AR, desligada): o computador que dormiu, a queda, a tarefa do dia refeita, o aviso único ao dono e a pergunta na conversa, com relógio falso. Sem rede.
+  'test:foradoar',
   // Laboratório da Yui, L0 (30/11): a cópia filtrada dos projetos (exclusões por regra e por segredo, git novo sem o histórico, manifesto sem caminho do PC; o envio só tem os comandos montados, nunca executados).
   'test:laboratoriocopia',
   // Laboratório da Yui (parecer da Liz): a cópia não segue junção nem link para fora do projeto (raiz, subpasta, encadeada, link de arquivo, caminho com .. ou absoluto).
