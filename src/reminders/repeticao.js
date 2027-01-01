@@ -17,7 +17,7 @@ export const NUM_DO_DIA = `1[º°o]|\\d{1,2}|${DIA_EXTENSO}`;
 export const diaDito = (t) => (/^\d/.test(t) ? parseInt(t, 10) : t === 'primeiro' ? 1 : t.split(' e ').reduce((s, p) => s + (p === 'vinte' ? 20 : p === 'trinta' ? 30 : p === 'catorze' ? 14 : DEZENOVE.indexOf(p) + 1), 0));
 
 const RE_DIA_UTIL = new RegExp(`\\b(?:(?:${TODO} (?:os )?|n?os |em )?(?:dias uteis|dias? de semana)|(?:${TODO}|(?:a )?cada) dia util)\\b`, 'g');
-const RE_TODO_DIA = new RegExp(`\\b(?:${TODO} os dias|(?:todo|td) dia(?= \\d{1,2}(?:\\s*(?:h|:\\d)|\\s+(?:e (?:meia|quinze|trinta|\\d{2})|pras? |em ponto|da (?:manha|tarde|noite)))|(?! \\d| primeiro\\b))|diariamente|todo santo dia)\\b`, 'g');
+const RE_TODO_DIA = new RegExp(`\\b(?:${TODO} os dias|(?:todo|td) dia(?= \\d{1,2}(?:\\s*(?:h|:\\d)|\\s+(?:e (?:meia|quinze|trinta|\\d{2})|pras? (?=\\d|uma\\b|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|mei[oa])|em ponto|da (?:manha|tarde|noite)))|(?! \\d| primeiro\\b))|diariamente|todo santo dia)\\b`, 'g');
 const RE_TODA_NOITE = new RegExp(`\\b(${TODO} (?:as )?)(manha|tarde|noite)s?\\b`, 'g');
 const RE_DE_DIAS = new RegExp(`^\\s+d[aeo]s?\\s+(${LISTA_COM_FDS})`, 'u'); // "toda noite DE SEXTA"
 const DO_MES = '(?: d[eo] (?:cada |todo )?mes\\b(?! (?:que|q) vem))?';

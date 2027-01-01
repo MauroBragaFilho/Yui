@@ -31,7 +31,7 @@ const EH_INFINITIVO = new RegExp(`^(?:${INFINITIVOS})$`);
 
 const RE_LEITURA = /^(?:yui[\s,:;!-]+)?(?:o que|oq|que|qual|quais|quando|onde|como|quem|quant[oa]s?|por ?que|mostra|mostre|ve|veja|olha|confere|lista|liste|le|leia|abre|abra|consulta|apaga|remove|tira|cancela|desmarca)\b/;
 // "me acorda às 7h" e "me chama às 15h" são aviso (lembrete), não compromisso
-const RE_LEMBRETE = /\b(?:lembr\w*|avis(?:a|e|ar|asse|o|os)|alarme|despertador|desperta|acord(?:a|e|ar)|timer|temporizador|cronometro|notifica\w*)\b|\bme\s+cham(?:a|e|ar)\b|\bdaqui (?:a )?(?:\w+ ){1,3}(?:min\w*|horas?)\b/;
+const RE_LEMBRETE = /\b(?:lembr\w*|avis(?:a|e|ar|asse|o|os)|alarme|despertador|desperta|acord(?:a|e|ar)|timer|temporizador|cronometro|notifica\w*)\b|\bme\s+(?:cham(?:a|e|ar)|cobr(?:a|e|ar)|cutu(?:ca|que|car)|d(?:a|e|ar) um (?:toque|alo))\b|\b(?:nao|n) (?:me )?deix(?:a|e|ar) (?:eu |me )?esquecer\b|\bdaqui (?:a )?(?:\w+ ){1,3}(?:min\w*|horas?)\b/;
 // "nao coloca na agenda", "para de marcar": não é pedido ("não esquece de colocar" é)
 const RE_NEGADO = /\b(?:nao|nunca)\b(?!\s+(?:se\s+)?(?:esquec|deix))|\bpar[ae] de\b/;
 const RE_AVISO_ANTES = /\bme\s+(?:lembr|avis)\w*|^(?:yui[\s,:;!-]+)?(?:lembr|avis)\w*/;

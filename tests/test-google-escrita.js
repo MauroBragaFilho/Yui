@@ -884,6 +884,7 @@ await test('item 2: depois de "qual dia e horário?", um pedido novo completo n�
 });
 await test('itens 3 a 5: "me acorda/me chama" é aviso; festa que cruza a meia-noite; "até 10h30"; sem vírgula; sem hora não vira 9h', () => {
   assert.equal(pedeLembrete('me acorda às 7h'), true); assert.equal(pedeLembrete('me chama às 15h'), true);
+  for (const t of ['não deixa eu esquecer do mercado', 'não me deixa esquecer da consulta', 'me dá um toque às 18h', 'me cobra amanhã']) assert.equal(pedeLembrete(t), true, t);
   assert.equal(pedeLembrete('coloca na agenda dentista às 15h'), false);
   const f = lerPedidoDeAgenda('marca festa sexta das 22h às 2h na agenda', DEZ);
   assert.deepEqual(f.itens.map((i) => [i.text, i.at.toISOString(), i.duracaoMin]), [['festa', '2026-12-12T02:00:00.000Z', 240]]);
