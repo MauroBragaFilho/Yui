@@ -262,6 +262,7 @@ await test('lembretes: criar, listar, adiar e apagar pelo modelo (o mesmo armaze
   assert.match((await x('yui_lembretes_adiar', { id, minutos: 60 })).conteudo, /adiado/); assert.equal(lembretes.get(id).repeat, null);
   await x('yui_lembretes_adiar', { id, quando: 'toda terça e quinta às 19h' }); assert.deepEqual(lembretes.get(id).repeat, { kind: 'weekly', weekday: 2, dias: [2, 4], hour: 19, minute: 0 });
   await x('yui_lembretes_adiar', { id, quando: 'toda semana às 20h' }); assert.deepEqual(lembretes.get(id).repeat, { kind: 'weekly', weekday: 2, dias: [2, 4], hour: 20, minute: 0 }); // sem dizer o dia, ficam os dele
+  await x('yui_lembretes_adiar', { id, quando: 'a cada 15 dias às 20h' }); assert.deepEqual([lembretes.get(id).repeat.every, lembretes.get(id).repeat.dias], [2, [2, 4]]); // vira "a cada 2 semanas", nos dias dele
   assert.match((await x('yui_lembretes_apagar', { id })).conteudo, /apagado/);
   assert.equal((await x('yui_lembretes_apagar', { id })).decisao, 'erro');
   const ruim = await x('yui_lembretes_criar', { texto: 'x', quando: 'quando der' });

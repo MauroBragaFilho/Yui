@@ -687,7 +687,7 @@ await test('privado liberado: pedido explícito pesquisa; a consulta sai SÓ do 
   const res = await run({ ...PRIV, query: 'senha do banco da maria no extrato de julho', intent: 'Vou pesquisar o que o usuário contou ontem sobre o divórcio' }, deps);
   assert.equal(res.kind, 'answer');
   assert.equal(log.search.length, 1);
-  assert.equal(log.search[0].q, 'o preço do ps5 hoje 2026');
+  assert.equal(log.search[0].q, `o preço do ps5 hoje ${new Date().getFullYear()}`);
   assert.equal(log.search[0].private, true);
   assert.ok(!log.synth[0].prompt.includes('divórcio'), 'intenção do modelo não vai à síntese no privado');
   assert.ok(!log.synth[0].prompt.includes('banco'));
@@ -737,7 +737,7 @@ await test('pesquisa DIRETA: o pedido explícito segue valendo e NÃO conta como
   const res = await run({ ...DIRETA, question: 'yui, pesquise o preço do ps5 hoje' }, deps);
   assert.equal(res.kind, 'answer');
   assert.equal(res.stats.direct, false);
-  assert.equal(log.search[0].q, 'o preço do ps5 hoje 2026');
+  assert.equal(log.search[0].q, `o preço do ps5 hoje ${new Date().getFullYear()}`);
 });
 await test('pesquisa DIRETA: mensagem sem assunto próprio ("e o João?", "bitcoin") pede o assunto e não pesquisa', async () => {
   for (const question of ['e o João?', 'bitcoin', 'e aí?']) {

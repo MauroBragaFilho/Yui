@@ -111,7 +111,7 @@ function lerCorpo(corpo, agora) {
     const w = parseWhen(c, agora);
     if (w.ok && w.hasDay && !w.hasTime) return { semHorario: true, titulo: tituloDoPedido(itens[0].text), dia: w.at };
   }
-  return itens.map((i) => ({ text: tituloDoPedido(i.text), at: i.at, repeat: i.repeat ?? null, ...(duracaoMin && itens.length === 1 ? { duracaoMin } : {}) }));
+  return itens.map((i) => ({ text: tituloDoPedido(i.text), at: i.at, repeat: i.repeat ?? null, ...(duracaoMin && itens.length === 1 ? { duracaoMin } : {}), ...(i.palpite ? { palpite: true } : {}) }));
 }
 
 /** O verbo do pedido. `sem` é a frase com "na agenda" apagado (mesmas posições). */

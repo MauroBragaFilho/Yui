@@ -23,7 +23,7 @@ const comGoogle = (env) => SIM.includes(valor(env, 'YUI_GOOGLE'));
 const comSemana = (env) => comGoogle(env) && valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' && valor(env, 'YUI_GOOGLE_SEMANA') === 'ativo';
 /** A semana sem ele pedir também depende do assunto na DM, que é quem manda a mensagem. */
 const comSemanaSozinha = (env) => comSemana(env) && valor(env, 'YUI_GOOGLE_SEMANA_SOZINHA') === 'ativo' && valor(env, 'YUI_DM_ASSUNTO') === 'ativo';
-const FALTA_NA_SEMANA = 'repetir a cada duas semanas ou só até uma data';
+const FALTA_NA_SEMANA = 'contar os feriados ao montar a semana';
 
 // `faz` e `falta` são um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
 export const CAPACIDADES = Object.freeze([
@@ -34,7 +34,7 @@ export const CAPACIDADES = Object.freeze([
   { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_GEMINI', 'YUI_GEMINI_PAGO', 'YUI_DESKTOP'], estado: (env) => (falaNaCall(env) || comApp(env) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
     faz: (env) => [falaNaCall(env) ? 'ouço e respondo falando na call do Discord' : 'na call do Discord a minha fala está desligada', comApp(env) ? `no Desktop e no celular o dono pode gravar a fala${['s', ...SIM].includes(valor(env, 'YUI_TTS_OMNIROUTE')) || vozPaga(env) ? ' e ouvir a minha resposta' : ''}` : '', vozPaga(env) ? 'falo mais depressa pela chave paga do dono, até o teto da voz no mês' : ''].filter(Boolean).join('; '), falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
   { id: 'lembretes', nome: 'lembretes e listas', termos: 'lembrete lembretes lista listas avisa alarme', chaves: ['YUI_REMINDERS_ENABLED'], estado: (env) => (valor(env, 'YUI_REMINDERS_ENABLED') === 'false' ? 'desligado' : 'ligado'), codigo: 'src/reminders/assistant.js',
-    faz: 'marco lembretes em português, com repetição e adiamento, e cuido de listas', falta: 'lembrar por lugar (quando o dono chegar em algum canto)' },
+    faz: 'marco lembretes em português, com repetição (vários dias da semana, a cada duas semanas, até uma data) e adiamento, e cuido de listas', falta: 'lembrar por lugar (quando o dono chegar em algum canto)' },
   { id: 'google', nome: 'Google Agenda e Tarefas', termos: 'google agenda calendario evento tarefa tarefas compromisso', chaves: ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA', 'YUI_GOOGLE_ALTERAR', 'YUI_GOOGLE_SEMANA', 'YUI_GOOGLE_SEMANA_SOZINHA'],
     estado: (env) => (!comGoogle(env) ? 'desligado' : valor(env, 'YUI_GOOGLE_ESCRITA') === 'ativo' ? 'ligado' : 'só leitura'), codigo: 'src/integrations/google/escrita.js',
     faz: (env) => `${valor(env, 'YUI_GOOGLE_ESCRITA') !== 'ativo' ? 'leio os compromissos e as tarefas' : valor(env, 'YUI_GOOGLE_ALTERAR') === 'ativo' ? 'leio, crio, remarco, mudo a cor e cancelo compromissos; crio, concluo e apago tarefas' : 'leio e crio compromissos e tarefas, e concluo tarefa'}${comSemana(env) ? '; quando o dono pede "organiza minha semana", acho um horário livre para cada tarefa e marco depois do "sim"' : ''}${comSemanaSozinha(env) ? '; no domingo à tarde monto a semana sem ele pedir e mando na DM, e à noite proponho outro horário para a tarefa que ficou para trás' : ''}`,
@@ -105,7 +105,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-28', 'melhorei nas artes, o Desktop ficou enxuto e o código de aprovação saiu de quase tudo'],
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
   ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; aprendi a mudar a cor dos compromissos e a usar uma chave paga do Gemini de reserva, com teto por mês'],
-  ['2026-12-31', 'passei a falar com a chave paga do dono, direto no Google: a mesma voz, sem depender da cota gratuita; e a acertar o dia e a hora dos lembretes, com vários dias da semana num lembrete só'],
+  ['2026-12-31', 'passei a falar com a chave paga do dono, direto no Google: a mesma voz, sem depender da cota gratuita; e a acertar o dia e a hora dos lembretes, com vários dias da semana num lembrete só, a cada duas semanas ou só até uma data'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
@@ -125,4 +125,4 @@ export const COMPARACAO = Object.freeze([
 ]);
 
 /** A comparação com o que está ligado agora: o que já funciona não é dito como o que falta. */
-export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [...l.slice(0, 5), FALTA_NA_SEMANA] : l));
+export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l));

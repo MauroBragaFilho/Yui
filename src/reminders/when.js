@@ -19,7 +19,8 @@
 import { fusoDoDono, partesNoFuso, instanteNoFuso, inicioDoDia, somarDias, diasNoMes, diasDeDiferenca, chaveDoDia } from '../core/fuso.js';
 import { acharPeriodo, periodoEhQuando, periodoDoAssunto, periodoCompletaOAssunto, ligados } from './periodoSemDia.js';
 import { acharHora, COISAS } from './horaDita.js';
-import { diasDaRepeticao, nomeDosDias, ORDINAL_DE } from './diasDaSemana.js';
+import { diasDaRepeticao, nomeDosDias, nomesDos, ORDINAL_DE } from './diasDaSemana.js';
+import { MESES, MESES_RE, RE_DE_DATA_A_DATA, RE_DE_MES_A_MES, chaveDe, jaComecou, noIntervalo, nomeDoFim, nomeDoIntervalo, partesDe, trocarIntervalos, ultimoDia } from './intervalo.js';
 import { acharRepeticao, diaDito, NUM_DO_DIA, RE_ORACAO } from './repeticao.js';
 
 export const DEFAULT_HOUR = 9;
@@ -27,8 +28,6 @@ export const DEFAULT_HOUR = 9;
 const WEEKDAYS = { domingo: 0, segunda: 1, terca: 2, quarta: 3, quinta: 4, sexta: 5, sabado: 6 };
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const NUMS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, meia: 0.5, meio: 0.5 };
-const MESES = { janeiro: 0, fevereiro: 1, marco: 2, abril: 3, maio: 4, junho: 5, julho: 6, agosto: 7, setembro: 8, outubro: 9, novembro: 10, dezembro: 11 };
-const MESES_RE = Object.keys(MESES).join('|');
 const MAX_AHEAD_DAYS = 366 * 2;
 
 /** Mesmo tamanho do original, sem acento e em minúsculas (assim a posição de um trecho vale para as duas versões). */
@@ -47,42 +46,65 @@ function addDays(base, n, fz = fusoDoDono()) { const p = partesNoFuso(base, fz);
 function daysInMonth(y, mIdx) { return diasNoMes(y, mIdx + 1); }
 function dayAt(y, mIdx, d, fz = fusoDoDono(), h = 0, m = 0) { return instanteNoFuso(y, mIdx + 1, d, h, m, fz); }
 
-/** "toda terça", "toda semana às 20h" para um lembrete que já existe: a hora e os dias que não foram ditos são os dele. `w`: o resultado de `parseWhen`, com `repeat`. */
+export const NAO_SOBRA = 'Até esse dia não sobra nenhuma vez para eu lembrar. Diga um fim mais para a frente.';
+/**
+ * "toda terça", "toda semana às 20h" para um lembrete que já existe: a hora e os dias que não foram ditos são os dele, e o intervalo é contado do dia em que ele está.
+ * `w`: o resultado de `parseWhen(..., { soRepete: true })`, com `repeat`.
+ * @returns {{ repeat: object, at: Date | null }} `at` null: até o fim dito não sobra nenhuma vez (NAO_SOBRA)
+ */
 export function repeticaoPara(w, lembrete, now = new Date(), fz = fusoDoDono()) {
   const dele = lembrete.repeat; const p = partesNoFuso(new Date(lembrete.at), fz);
-  let { repeat } = w;
+  const { every, base, until, ...dita } = w.repeat; let repeat = dita; const conta = { ...w.conta }; // o intervalo e o fim são contados de novo, deste lembrete
+  const naSemana = ['weekly', 'weekdays'].includes(dele?.kind);
+  const emSemanas = dita.kind === 'daily' && naSemana && conta.every > 6 && conta.every < 30 && conta.every % 7 < 2; // "a cada 15 dias", para o de "toda terça": a cada 2 semanas, na terça
+  if (emSemanas) conta.every = Math.floor(conta.every / 7);
   if (w.semDia && repeat.kind === 'monthly') repeat = { ...repeat, day: dele?.kind === 'monthly' ? dele.day : p.dia }; // "todo mês": no dia do mês em que ele está
-  else if (w.semDia) repeat = { ...(dele && dele.kind !== 'monthly' && dele.kind !== 'daily' ? dele : { kind: 'weekly', weekday: p.semana }), hour: repeat.hour, minute: repeat.minute };
+  else if (w.semDia || emSemanas) repeat = { ...(naSemana ? { kind: dele.kind, ...(dele.kind === 'weekly' ? { weekday: dele.weekday } : {}), ...(dele.dias ? { dias: dele.dias } : {}) } : { kind: 'weekly', weekday: p.semana }), hour: repeat.hour, minute: repeat.minute };
   if (w.horaPadrao) repeat = { ...repeat, hour: dele?.hour ?? p.hora, minute: dele?.minute ?? p.minuto };
-  return { repeat, at: nextOccurrence(repeat, w.comeca > now ? w.comeca : now, fz) };
+  const doDia = conta.every > 1 && !w.comeca && (w.semDia || dita.kind === 'daily') ? new Date(inicioDoDia(p.ano, p.mes, p.dia, fz).getTime() - 1) : null;
+  const desde = [w.comeca, doDia].find((d) => d > now) ?? now;
+  return (dele?.until && !conta.fim && firmarRepeticao({ ...repeat, until: dele.until }, desde, conta, fz)) || firmarRepeticao(repeat, desde, conta, fz) || { repeat, at: null };
 }
 
-/** Próxima ocorrência de uma repetição estritamente depois de `after`. */
+/** Próxima ocorrência de uma repetição estritamente depois de `after`, a partir da base dela e até o último dia (`until`). null = acabou. */
 export function nextOccurrence(repeat, after = new Date(), fz = fusoDoDono()) {
-  const { kind, hour, minute = 0 } = repeat;
-  const a = new Date(after);
-  if (kind === 'daily') {
-    const t = atTime(a, hour, minute, fz);
-    return t > a ? t : addDays(t, 1, fz);
-  }
-  if (kind === 'weekdays' || kind === 'weekly') {
-    for (let i = 0; i < 9; i++) {
-      const t = atTime(addDays(a, i, fz), hour, minute, fz);
-      const wd = partesNoFuso(t, fz).semana;
-      if (diasDaRepeticao(repeat).includes(wd) && t > a) return t;
-    }
-  }
+  const { kind, hour, minute = 0, base, until } = repeat;
+  const a = new Date(after); const pa = partesNoFuso(a, fz);
+  const de = base && base > chaveDe(pa) ? partesDe(base) : pa;
+  const cai = (p) => { const t = instanteNoFuso(p.ano, p.mes, p.dia, hour, minute, fz); return t > a && noIntervalo(repeat, p) ? t : null; };
+  const passo = repeat.every > 1 ? repeat.every : 1;
+  let t = null; let p = de;
   if (kind === 'monthly') {
-    const pa = partesNoFuso(a, fz);
-    for (let i = 0; i < 3; i++) {
-      const base = new Date(Date.UTC(pa.ano, pa.mes - 1 + i, 1)); // só o calendário (ano e mês)
-      const y = base.getUTCFullYear(); const mo = base.getUTCMonth();
-      const day = Math.min(repeat.day, daysInMonth(y, mo));
-      const t = dayAt(y, mo, day, fz, hour, minute);
-      if (t > a) return t;
+    for (let i = 0; i <= passo * 2 && !t; i++) {
+      const mes = de.mes + i; const y = de.ano + Math.floor((mes - 1) / 12); const m = ((mes - 1) % 12) + 1;
+      p = { ano: y, mes: m, dia: Math.min(repeat.day, diasNoMes(y, m)) }; t = cai(p);
+    }
+  } else if (['daily', 'weekdays', 'weekly'].includes(kind)) {
+    const dias = diasDaRepeticao(repeat); const limite = kind === 'daily' ? passo * 2 : passo * 14;
+    for (let i = 0; i <= limite && !t; i++) {
+      p = somarDias(de, i);
+      if (dias.includes(new Date(Date.UTC(p.ano, p.mes - 1, p.dia)).getUTCDay())) t = cai(p); // só o calendário
     }
   }
-  return null;
+  return t && !(until && chaveDe(p) > until) ? t : null;
+}
+
+/**
+ * A repetição pronta para gravar, contada de `desde`: a primeira vez, a base do intervalo ("a cada 2 semanas") e o último dia. null = até o fim dito não sobra nenhuma vez.
+ * @param {{ every?: number, mes?: number, fim?: object, base?: string }} conta o que a frase disse além dos dias; `mes`: o de "todo ano em 10 de março"; `base`: de onde contar o intervalo, quando não é da primeira vez
+ */
+export function firmarRepeticao(r, desde, { every, mes, fim, base } = {}, fz = fusoDoDono()) {
+  const at = nextOccurrence(mes ? { ...r, every: 12, base: chaveDe({ ano: partesNoFuso(desde, fz).ano - 1, mes, dia: 1 }) } : base && every > 1 ? { ...r, every, base } : r, desde, fz);
+  if (!at) return null;
+  const primeira = partesNoFuso(at, fz); const until = fim ? ultimoDia(fim, primeira) : r.until;
+  if (until && until < chaveDe(primeira)) return null;
+  return { at, repeat: { ...r, ...(every > 1 ? { every, base: base ?? chaveDe(primeira) } : {}), ...(until ? { until } : {}) } };
+}
+
+/** Como `firmarRepeticao`, e o que só cabe uma vez até o fim ("todo dia às 8h até amanhã") volta com `repeat: null`: não é repetição. */
+export function marcarRepeticao(r, desde, conta, fz = fusoDoDono()) {
+  const firme = firmarRepeticao(r, desde, conta, fz);
+  return firme && conta?.fim && !nextAfterFire(firme.repeat, firme.at, firme.at, fz) ? { at: firme.at, repeat: null } : firme;
 }
 
 /**
@@ -102,6 +124,8 @@ export function nextAfterFire(repeat, vencido, depois, fz = fusoDoDono()) {
 export function describeRepeat(r) {
   if (!r) return '';
   const at = hm(r.hour, r.minute ?? 0);
+  const intervalo = nomeDoIntervalo(r, r.kind === 'monthly' ? '' : nomesDos(diasDaRepeticao(r)));
+  if (intervalo || r.until) return `${intervalo ?? describeRepeat({ ...r, until: undefined }).replace(/ às \d\d:\d\d$/, '')} às ${at}${nomeDoFim(r)}`;
   if (r.kind === 'daily') return `todo dia às ${at}`;
   if (r.kind === 'weekdays') return `de segunda a sexta às ${at}`;
   if (r.kind === 'weekly') return `${nomeDosDias(diasDaRepeticao(r))} às ${at}`;
@@ -170,6 +194,7 @@ const FORA_DE_ENDERECO = '(?<!\\b(?:rua|avenida|av|praca|largo) )';
 const RE_DIA_E_MES = new RegExp(`${FORA_DE_ENDERECO}\\b(?:no |em |para |pra )?(?:dia )?(${NUM_DO_DIA})(?: de |(?<=\\d) )(${MESES_RE})(?: de (\\d{4}))?\\b`);
 const RE_DD_MM = /\b(?:no |em |para |pra )?(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/;
 const RE_DIA_N = new RegExp(`\\b(?:no |em |para |pra )?(?:proximo )?dia (${NUM_DO_DIA}|um)(?![\\p{L}\\d])(?!\\s*(?:de|do|da)\\s+(?:semana))`, 'u');
+const RE_VARIOS_DIAS_N = /\bdias? \d{1,2}(?:\s*,\s*(?:dia )?\d{1,2})+\s*,?\s*e\s+(?:dia )?\d{1,2}(?!\d|\s*(?:h\b|hs\b|hrs\b|horas?\b|:|\/|d[ae] (?:manha|tarde|noite)\b))/; // "dia 5, 10 e 15": três dias, não o dia 5 às 10:15
 // um dia dito com todas as letras: serve para saber se a duração ("em 3 dias") que vem depois é o quando ou o assunto
 const RE_DIA_DITO = new RegExp(`\\b(?:depois de amanha|amanha|hoje|(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?!\\s+(?:${ORDINAL_DE})\\b)|\\d{1,2}\\/\\d{1,2}|dia (?:${NUM_DO_DIA}|um)|(?:${NUM_DO_DIA}) de (?:${MESES_RE}))\\b`);
 // o período dito logo depois do dia: "amanhã de manhã às 8h", "amanhã cedo", "hoje à noite"
@@ -203,10 +228,22 @@ const RE_MES_SO = new RegExp(`(?<=\\b(?:a partir de|comecando em) )(?:${MESES_RE
 function outrosQuandos(n, pn, duracao) {
   const saida = duracao ? [{ ini: duracao.index, fim: duracao.index + duracao[0].length, duracao: true }] : [];
   const cada = (re, semana, mais) => { for (const m of n.matchAll(new RegExp(re.source, 'gu'))) if (!saida.some((o) => m.index < o.fim && o.ini < m.index + m[0].length)) saida.push({ ini: m.index, fim: m.index + m[0].length, ...(semana ? { semana: semana(m) } : {}), ...mais?.(m) }); };
+  const faixa = /\b(?:todo|td|cada) mes\b|\bmensalmente\b/.test(n) ? null : RE_DE_DATA_A_DATA.exec(n); // "de 05/01 a 20/01", "do dia 5 ao dia 20", "de 5 a 20 de janeiro"
+  if (faixa && (faixa[2] || faixa[4] || /^dia/.test(faixa[1]))) {
+    const [tudo, de, , a] = faixa; const fim = faixa.index + tudo.length; const ini = fim - a.length; const mes = / de [a-z]+$/.exec(a)?.[0] ?? '';
+    saida.push({ ini: faixa.index, fim: faixa.index + tudo.indexOf(de) + de.length, comeca: faixa.index, texto: /^\d+$/.test(de) ? `dia ${de}${mes}` : de + (/^dia/.test(de) && !/ de [a-z]+$/.test(de) ? mes : '') }, { ini, fim, ate: true, ateIni: faixa.index + tudo.indexOf(de) + de.length, texto: /^\d+$/.test(a) ? `dia ${a}` : a, ...(/\/| de [a-z]+$/.test(a) ? {} : { diaDoMes: Number(/\d+/.exec(a)[0]) }) });
+  }
+  const meses = RE_DE_MES_A_MES.exec(n); // "todo dia 10 DE JANEIRO A JUNHO"
+  if (meses) { const de = meses[1] ?? meses[3]; const a = meses[2] ?? meses[4]; const fim = meses.index + meses[0].length; const ini = meses.index + meses[0].indexOf(` ${de}`) + 1; const meio = ini + de.length; saida.push({ ini, fim: meio, comeca: meses.index, texto: de }, { ini: fim - a.length, fim, ate: true, ateIni: meio, texto: a }); }
   cada(/\bdepois de amanha\b/, () => (pn.semana + 2) % 7); cada(/\bamanha\b/, () => (pn.semana + 1) % 7); cada(/\b(?:hoje|hj)\b/, () => pn.semana);
-  cada(RE_DIA_E_MES); cada(RE_MES_SO); cada(RE_DD_MM); cada(RE_DIA_N, null, (m) => ({ diaDoMes: diaDito(m[1]) })); cada(/\b(?:semana|mes) (?:que|q) vem\b|\b(?:proxima semana|proximo mes)\b/); cada(RE_DIA_DA_SEMANA, (m) => diaDaSemana(m[1]));
-  for (const o of saida) { const antes = n.slice(0, o.ini); const comeco = RE_A_PARTIR.exec(antes); if (comeco && !RE_ORACAO.test(antes)) o.comeca = comeco.index; else if (comeco) o.ate = true; // "avisar que a loja abre a partir de amanhã"
+  const comData = (dia, mes) => (mes > 0 && mes < 13 && dia > 0 && dia < 32 ? { data: { dia, mes } } : {});
+  cada(RE_DIA_E_MES, null, (m) => comData(diaDito(m[1]), MESES[m[2]] + 1)); cada(RE_MES_SO); cada(RE_DD_MM, null, (m) => comData(Number(m[1]), Number(m[2]))); cada(RE_DIA_N, null, (m) => ({ diaDoMes: diaDito(m[1]) })); cada(/\b(?:semana|mes) (?:que|q) vem\b|\b(?:proxima semana|proximo mes)\b/); cada(RE_DIA_DA_SEMANA, (m) => diaDaSemana(m[1]));
+  for (const o of saida.filter((x) => !x.texto)) { const antes = n.slice(0, o.ini); const comeco = RE_A_PARTIR.exec(antes); if (comeco && !RE_ORACAO.test(antes)) o.comeca = comeco.index; else if (comeco) o.ate = true; // "avisar que a loja abre a partir de amanhã"
     else if (/\bate\s+(?:[oa]\s+)?$/.test(antes)) o.ate = true; }
+  for (const o of saida.filter((x) => (x.ate || x.comeca !== undefined) && !x.texto && x.semana !== undefined)) { // "até sexta, dia 15": vale a data, e confere se cai na sexta
+    const d = saida.find((x) => !x.ate && x.comeca === undefined && (x.diaDoMes || x.data) && x.ini >= o.fim && /^\s*,?\s*$/.test(n.slice(o.fim, x.ini)) && /^dia|\//.test(n.slice(x.ini, x.fim))); if (!d) continue;
+    Object.assign(o, { texto: n.slice(d.ini, d.fim), fim: d.fim, confere: o.semana, ...(d.data ? { data: d.data } : { diaDoMes: d.diaDoMes }) }); delete o.semana; saida.splice(saida.indexOf(d), 1);
+  }
   return saida;
 }
 /** O primeiro dia de "a partir de amanhã", "a partir de janeiro", "começando semana que vem": a meia-noite dele, ou null (não deu para ler). */
@@ -215,15 +252,15 @@ function primeiroDia(dito, now, pn, fz) {
   if (/^(?:semana|proxima semana)/.test(dito)) return addDays(atTime(now, 0, 0, fz), 7 - (pn.semana + 6) % 7, fz);
   if (/^(?:mes|proximo mes)/.test(dito)) return dayAt(pn.mes === 12 ? pn.ano + 1 : pn.ano, pn.mes % 12, 1, fz);
   if (mes !== undefined) return dayAt(pn.ano + (mes < pn.mes - 1 ? 1 : 0), mes, 1, fz); // MESES conta de 0; o mês de agora já começou
-  const w = /^h/.test(dito) ? { ok: true, at: now } : parseWhen(dito, now, { fuso: fz });
+  const w = /^h/.test(dito) ? { ok: true, at: now } : parseWhen(dito, atTime(now, 0, 0, fz), { fuso: fz }); // desde a meia-noite: "sexta" dita na sexta é hoje
   return w.ok ? atTime(w.at, 0, 0, fz) : null;
 }
 
 /**
  * Procura a parte de tempo no texto e devolve o instante. `text` é a frase SEM o verbo ("me lembra"): o que sobrar,
- * sem a parte de tempo, vem em `text`.
+ * sem a parte de tempo, vem em `text`. `soRepete`: "todo dia às 8h até amanhã" volta como repetição, mesmo cabendo uma vez só.
  */
-export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR, fuso } = {}) {
+export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR, fuso, soRepete = false } = {}) {
   const fz = fuso ?? fusoDoDono();
   const pn = partesNoFuso(now, fz); // "agora" no relógio do dono: ano, mês (1-12), dia, dia da semana
   const original = String(input ?? '').normalize('NFC');
@@ -234,22 +271,38 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
 
   // ── 1) repetição ──
   let m;
+  const comDiaDaSemana = (t) => {
+    const hc = acharHora(n, original); const h = hc && [hc.ini, hc.fim];
+    return [...n.matchAll(new RegExp(RE_DIA_DA_SEMANA.source, 'g'))].map((x) => [x.index, x.index + x[0].length]).some((s) => !(s[0] < t[1] && t[0] < s[1]) && (ligados(n, s, t, h) || (h && ligados(n, s, h))));
+  };
+  const { n: trocado, trocas } = trocarIntervalos(n, comDiaDaSemana); n = trocado; // "a cada 2 semanas" é lida como "toda semana", de 2 em 2
   const duracao = RE_DURACAO.exec(n) ?? duracaoColada(n) ?? RE_MEIA_HORA.exec(n);
   const horaDaFrase = acharHora(duracao ? n.slice(0, duracao.index) + ' '.repeat(duracao[0].length) + n.slice(duracao.index + duracao[0].length) : n, original); // "daqui a 2 horas" não é às 2h
   const outros = outrosQuandos(n, pn, duracao);
-  const achada = acharRepeticao({ n, original, hora: horaDaFrase, outros, hoje: pn });
+  const dataDe = (t) => { if (/^h/.test(t)) return pn; const w = parseWhen(t, atTime(now, 0, 0, fz), { fuso: fz }); return w.ok && !w.repeat && !w.text ? partesNoFuso(w.at, fz) : null; };
+  const achada = acharRepeticao({ n, original, hora: horaDaFrase, outros, hoje: pn, trocas, dataDe });
   if (achada.pergunta) return { ...fail('conflito', achada.pergunta), ...(achada.semanal ? { semanal: achada.semanal } : {}) };
-  const { repeat } = achada;
+  let { repeat, semDia, mes } = achada;
   let comeca = now; // de quando em diante a repetição vale
-  const inicio = repeat && outros.find((o) => o.comeca !== undefined);
+  let andando = null; // o fim da faixa que já começou: "de 28/12 a 10/01", dito no dia 31
+  const inicio = repeat && (outros.find((o) => o.comeca !== undefined) ?? achada.comecaEm);
   if (inicio) {
-    const dia = primeiroDia(n.slice(inicio.ini, inicio.fim), now, pn, fz);
+    const dito = inicio.texto ?? n.slice(inicio.ini, inicio.fim); const dia = primeiroDia(dito, now, pn, fz);
     if (!dia) return fail('conflito', 'Não entendi a partir de quando. Diga a data, por exemplo: “a partir de 10/12”.');
     if (dia > now) comeca = new Date(dia.getTime() - 1);
+    andando = jaComecou(partesNoFuso(dia, fz), achada.limite?.fim, pn, MESES[dito] === undefined ? 340 : 300);
+    if (semDia && MESES[dito] === undefined && !/^(?:proxim[ao] )?(?:semana|mes)\b/.test(dito)) { // "toda semana a partir de sexta": é toda sexta
+      const p = partesNoFuso(dia, fz); semDia = false;
+      repeat = repeat.kind === 'monthly' ? { ...repeat, day: p.dia } : { ...repeat, weekday: p.semana }; if (mes) mes = p.mes;
+    }
   }
+  if (repeat?.kind === 'monthly' && semDia && !inicio && achada.every > 1) return fail('conflito', `${original.slice(...achada.spans[0]).trim()}, começando em que dia? Por exemplo: “a cada ${achada.every} meses a partir de 10/${pad((pn.mes % 12) + 1)} às 9h”.`);
+  const { fim, comeca: inicioDoPeriodo } = achada.limite ?? {};
+  if (inicioDoPeriodo) { const dia = inicioDoDia(inicioDoPeriodo.ano, inicioDoPeriodo.mes, inicioDoPeriodo.dia, fz); if (dia > comeca) comeca = new Date(dia.getTime() - 1); } // "todo dia às 8h, só semana que vem"
   n = achada.n; spans.push(...achada.spans);
-  if (inicio) spans.push([inicio.comeca, inicio.fim]);
-  if (repeat?.kind === 'monthly' && (repeat.day < 1 || repeat.day > 31)) return fail('invalido', 'Esse dia do mês não existe.');
+  if (inicio) spans.push([inicio.comeca ?? inicio.ini, inicio.fim]);
+  for (const [a, b] of [...(inicio ? [spans.at(-1)] : []), ...(achada.limite?.spans ?? []), ...(mes ? achada.spans : [])]) n = n.slice(0, a) + ' '.repeat(b - a) + n.slice(b); // já lido: não é outra data
+  if (repeat?.kind === 'monthly' && (repeat.day < 1 || repeat.day > (mes ? diasNoMes(2028, mes) : 31))) return fail('invalido', 'Esse dia do mês não existe.');
 
   // ── 2) duração relativa ("daqui a 2 horas", "em meia hora", "em uma hora e meia", "daqui a 3 dias às 10h") ──
   let relative = null;
@@ -302,6 +355,8 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
     }
     const diaEMes = RE_DIA_E_MES.exec(n); const ddMm = diaEMes ? null : RE_DD_MM.exec(n); const diaN = diaEMes || ddMm ? null : RE_DIA_N.exec(n);
     const data = diaEMes ?? ddMm ?? diaN;
+    const lista = !repeat && !semana && diaN ? RE_VARIOS_DIAS_N.exec(n) : null;
+    if (lista && lista.index <= diaN.index + diaN[0].length && diaN.index < lista.index + lista[0].length) return fail('conflito', 'Entendi mais de um dia do mês. Me pede um de cada vez, como “dia 5 às 9h”.');
     const lerSemana = (w) => {
       const wd = diaDaSemana(w[1]);
       const fimDoDia = w.index + w[0].length;
@@ -401,9 +456,16 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
   if (repeat) {
     if (!hasTime) { h = defaultHour; min = 0; }
     const r = { ...repeat, hour: h, minute: min };
-    const at = nextOccurrence(r, comeca, fz);
-    if (!at) return fail('invalido', 'Não consegui calcular essa repetição.');
-    return { ok: true, at, repeat: r, text: rest, hasDay: true, hasTime: true, horaPadrao: !hasTime, ...(achada.semDia ? { semDia: true } : {}), ...(comeca > now ? { comeca } : {}) }; // `comeca`: "a partir de 01/12"
+    const conta = { every: achada.every, mes, fim }; const marcar = soRepete ? firmarRepeticao : marcarRepeticao;
+    let firme = andando && marcar(r, now, { ...conta, fim: andando }, fz);
+    if (firme) { conta.fim = andando; comeca = now; } else firme = marcar(r, comeca, conta, fz);
+    if (!firme) return fail(fim ? 'passado' : 'invalido', fim ? NAO_SOBRA : 'Não consegui calcular essa repetição.');
+    if (!firme.repeat && (achada.limite.longe || (conta.fim === andando && !soRepete) || (r.kind !== 'daily' && /^(?:ate|de|do|desde|por)\b/.test(normChars(original.slice(...achada.limite.dito)).trim())))) { // "toda segunda às 9h de conferir o resumo até dia 5": pediu para repetir, e só cabe uma vez
+      return fail('conflito', `Com “${original.slice(...achada.limite.dito).trim()}” só cabe uma vez (${describeWhen(firme.at, now)}). Se é só essa, me pede com o dia, sem o “${r.kind === 'daily' ? 'todo dia' : 'toda'}”. Se é para repetir, diga um fim mais para a frente.`);
+    }
+    const palpite = achada.palpite ? { palpite: true } : {}; // o intervalo ou o período foi dito depois do assunto e podia ser dele: quem cria sem perguntar (a agenda) mostra antes
+    if (!firme.repeat) return { ok: true, at: firme.at, repeat: null, text: rest, hasDay: true, hasTime, ...palpite };
+    return { ok: true, at: firme.at, repeat: firme.repeat, conta, ...palpite, text: rest, hasDay: true, hasTime: true, horaPadrao: !hasTime, ...(semDia ? { semDia: true } : {}), ...(comeca > now ? { comeca } : {}) }; // `comeca`: "a partir de 01/12"
   }
   // sem a hora, "semana que vem de planejar o sábado e domingo" ainda diz quando: falta o dia
   if (!day && !hasTime && !(periodo?.pergunta && achada.n !== normChars(original))) return fail('sem-horario', 'Não achei quando.');
