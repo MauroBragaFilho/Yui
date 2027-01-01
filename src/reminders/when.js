@@ -494,7 +494,7 @@ export function parseWhen(input, now = new Date(), { defaultHour = DEFAULT_HOUR,
         for (let i = 0; i < 13 && pd.dia > daysInMonth(pd.ano + Math.floor(mo / 12), mo % 12); i++) mo += 1;
         at = dayAt(pd.ano + Math.floor(mo / 12), mo % 12, pd.dia, fz, h, min);
       }
-      else return fail('passado', day.kind === 'hoje' ? 'Esse horário já passou hoje.' : 'Essa data já passou.');
+      else return { ...fail('passado', day.kind === 'hoje' ? 'Esse horário já passou hoje.' : 'Essa data já passou.'), text: rest, hour: hasTime ? h : null, minute: min }; // o assunto e a hora servem para a resposta ao "para quando devo marcar?"
     }
   } else {
     at = atTime(now, h, min, fz);

@@ -15,6 +15,8 @@ import { NAO_SOBRA, parseWhen, normChars, describeWhen, describeRepeat, describe
 import { chaveDe, tirarFim, trocarIntervalos } from './intervalo.js';
 import { trechosDeDias, semanasTodas } from './diasDaSemana.js';
 import { DIAS_RE } from './periodoSemDia.js';
+import { ehCondicao, ehParaOutraPessoa, lerOutrasPalavras, quemLembraEOutro, semJeitoDeFalar } from './outrasPalavras.js';
+import { lerAssunto, lerQuando } from './respostaCurta.js';
 import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, instanteNoFuso, diasNoMes } from '../core/fuso.js';
 
 const MAX_HEAD = 400;
@@ -56,8 +58,9 @@ function quandoDoAdiamento(ligacao, quando) {
 function cleanBody(text) {
   let t = String(text ?? '').trim();
   t = t.replace(/^[,:;\-–—\s]+/, '').replace(/^(?:por favor[, ]*)/i, '');
-  t = t.replace(/^(?:de|do|da|dos|das|que|para|pra|a|ao|pro)\s+/i, '');
+  t = t.replace(/^(?:de|do|da|dos|das|que|q|para|pra|a|ao|pro)\s+/i, '').replace(/^eu\s+(?=(?:n[ãa]o\s+)?\p{L}+(?:ar|er|ir|por|pôr)(?![\p{L}]))/iu, ''); // "pra eu acordar o Davi"
   t = t.replace(/\s+(?:por favor|pf|pfv)\s*[.!?]*$/i, '').replace(/[\s,;:.!?-]+$/, '');
+  if (/^(?:que|q)\s/i.test(String(text ?? '').trim())) t = t.replace(/(?<!\b(?:quem|onde|como|quanto|qual|que))\s+(?:é|eh|são|vai ser|vão ser|será)$/i, ''); // "que a reunião é às 15h": o assunto é a reunião
   return cleanReminderText(t);
 }
 
@@ -238,7 +241,7 @@ export function temAncoraNaConversa(texto, now = new Date()) {
 /** "pode me lembrar semana que vem às 9h de ligar pro banco?" é um pedido; "me lembra o que marcamos na semana que vem às 9h?", uma pergunta. */
 const pedeAcao = (body) => { const n = normChars(body).trim(); return /(?:^|\b(?:de|pra|para)\s+)[a-z]+(?:[aei]r|por)\b/.test(n) && !/^(?:d?[oa] que|qual|quando|quem|onde|como|se)\b/.test(n); };
 
-export function parseReminderRequest(raw, now = new Date(), { deModelo = false } = {}) {
+export function parseReminderRequest(raw, now = new Date(), { deModelo = false, reescrita = false } = {}) {
   const original = String(raw ?? '').normalize('NFC').slice(0, MAX_HEAD * 4);
   const lines = original.split(/\r?\n/);
   const headOriginal = lines[0].slice(0, MAX_HEAD).replace(/^\s*@?yui[\s,:;!-]+/i, '').trim();
@@ -265,6 +268,9 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
   }
 
   // criar
+  const outras = reescrita ? undefined : lerOutrasPalavras(headOriginal, head, { // "não deixa eu esquecer de…", "amanhã às 9h me lembra de…", "me acorda às 7h"
+    ler: (frase) => parseReminderRequest([frase, ...lines.slice(1)].join('\n'), now, { deModelo, reescrita: true }), quando: (t) => parseWhen(t, now), limpar: cleanBody, ancora: (t) => !deModelo && temAncoraNaConversa(t, now) });
+  if (outras !== undefined) return outras;
   let trigger = null; let bodyHead = null;
   if ((m = RE.addNoun.exec(head))) { trigger = 'noun'; bodyHead = m[1]; }
   else if ((m = RE.noun.exec(head))) { trigger = 'noun'; bodyHead = m[1]; }
@@ -273,7 +279,7 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
     // "Yui, pelamor do mundo tecnológico me lembre de abrir arknights daqui 5 minutos": até 60 caracteres de enrolação antes do
     // "me lembra/me avisa". Só vale se acha um horário (action 'add'); sem horário continua sendo conversa comum.
     const loose = /^(.{1,60}?\s)(me (?:lembra|lembre|lembrar|lembrasse|avisa|avise|avisar)\b.*)$/.exec(head);
-    if (loose && !loose[1].includes('?')) {
+    if (loose && !loose[1].includes('?') && !quemLembraEOutro(loose[1])) {
       const sub = parseReminderRequest(headOriginal.slice(loose[1].length), now, { deModelo });
       if (sub?.action === 'add' || sub?.action === 'ask-day') return sub;
     }
@@ -290,8 +296,9 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
   // "lembra o <@id> de ir jogar daqui 2 minutos": o lembrete é para OUTRA pessoa (só o dono pode; quem decide é o runReminderRequest).
   const tm = /^(?:o |a )?<@!?(\d{5,25})>[\s,:;-]*([\s\S]*)$/.exec(rawBody);
   const target = tm ? tm[1] : null;
-  const body = (tm ? tm[2] : rawBody).trim();
+  const body = semJeitoDeFalar((tm ? tm[2] : rawBody).trim());
   const T = (o) => (target ? { ...o, target } : o);
+  if (trigger === 'verb' && !target && (ehCondicao(normChars(body)) || (!/\bme (?:lembr|avis)|-me\b/.test(head.slice(0, start)) && ehParaOutraPessoa(body, normChars(body))))) return null; // "avisa o João que eu chego às 8h", "me avisa se chover"
   if (!body) return trigger === 'noun' ? { action: 'ask-text' } : (target ? { action: 'ask-text', target } : null);
 
   // Âncora na conversa: não é com o código (a não ser que o MODELO já tenha calculado a data e chamado a ferramenta: `deModelo`).
@@ -322,11 +329,13 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
   const w = parseWhen(body, now);
   if (w.ok) {
     const text = cleanBody(w.text);
-    if (!text) return T({ action: 'ask-text', at: w.at.toISOString(), repeat: w.repeat });
+    if (!text) return T({ action: 'ask-text', at: w.at.toISOString(), repeat: w.repeat, ...(w.hasTime && !w.horaPadrao ? { comHora: true } : {}) });
     return T({ action: 'add', text, at: w.at, repeat: w.repeat, ...(w.doPeriodo ? { doPeriodo: w.doPeriodo } : {}), ...(w.palpite ? { palpite: true } : {}) });
   }
   if (w.reason === 'sem-horario') {
     const nb = normChars(body);
+    const semDia = !isQuestion && !/^(?:d[oa]s? |o que\b|que\b)/.test(nb) ? parseWhen(`${body} às 9h`, now) : null; // "me lembra semana que vem de ligar pro banco": falta o dia, e a hora é a de sempre
+    if (semDia?.reason === 'dia-vago' && (/^(?:n[ao] |pra |para )?(?:semana|mes|ano|fim|final|comeco|inicio|outr[ao]|proxim[ao])\b/.test(nb) || /^(?:de|para|pra)\s+\p{L}+r\b/u.test(nb)) && cleanBody(semDia.text) && !/\b(?:[oa]s?|d[eoa]s?|n[oa]s?)$/.test(normChars(cleanBody(semDia.text)))) return T({ action: 'ask-day', text: cleanBody(semDia.text), falta: semDia });
     // sem horário: só pergunta "quando?" se o pedido é claro (começa com "de/para + verbo no infinitivo" ou é um "lembrete" de verdade)
     if (trigger === 'noun' || /^(?:de|para|pra)\s+\p{L}+r\b/u.test(nb)) return T({ action: 'ask-when', text: cleanBody(body) });
     return null;
@@ -337,8 +346,10 @@ export function parseReminderRequest(raw, now = new Date(), { deModelo = false }
   }
   if (isQuestion && !(w.reason === 'dia-vago' && pedeAcao(body))) return null; // pergunta sem horário utilizável ("o que falamos ontem?"): é conversa
   if (w.reason === 'dia-vago') return T({ action: 'ask-day', text: cleanBody(w.text), falta: w, ...(temOutraHora(w.text) ? { maisDeUm: true } : {}) }); // "semana que vem às 9h": não grava, pergunta o dia
-  return { action: 'error', message: w.message };
+  return { action: 'error', message: w.message, ...(w.reason === 'passado' && !target && cleanBody(w.text) ? { text: cleanBody(w.text), hora: horaPorExtenso(w) } : {}) };
 }
+/** " às 15:00", ou vazio quando o pedido não disse a hora */
+const horaPorExtenso = ({ hour = null, minute = 0 }) => (hour === null ? '' : `às ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
 
 // "semana que vem às 9h E ÀS 14H de tomar o remédio", "reunião às 9h e academia às 18h": são dois, e a resposta curta criaria um só
 const temOutraHora = (texto) => /(?:^|[\s,])e\s+(?:(?!d[aeo]s?\s)\S+\s+){0,4}?(?:(?:as|pelas)\s+\d{1,2}(?![\d/])|\d{1,2}\s*(?:h(?![a-z])|hs\b|hrs\b|:\d{2}|d[ae] (?:manha|tarde|noite)\b)|meio[- ]?dia\b|meia[- ]?noite\b)/.test(normChars(texto));
@@ -348,7 +359,7 @@ const temOutraHora = (texto) => /(?:^|[\s,])e\s+(?:(?!d[aeo]s?\s)\S+\s+){0,4}?(?
 // com o período ("terça" + "semana que vem"), senão "terça" seria a desta semana. Um pedido por pessoa, na mesma conversa, por 10 minutos.
 export const JANELA_DIA_MS = 10 * 60_000;
 export const FALTA_A_DATA = 'Ainda não consegui fechar a data. Me diz o dia e o mês, por exemplo: “15/02”.';
-const diasPendentes = new Map(); // userId -> { falta: { trecho, hour, minute }, text, expira, conv }, ou { seSemanal: { dias, text, repeat }, expira, conv }
+const diasPendentes = new Map(); // userId -> { falta: { trecho, hour, minute }, text, expira, conv }, { seSemanal: { dias, text, repeat }, … }, { quando: { text, frase? }, … } ou { assunto: { at, repeat }, … }
 export function limparDiasParaTestes() { diasPendentes.clear(); }
 
 /** "Em que dia da semana que vem? Pode responder só o dia, por exemplo: “terça”." */
@@ -455,14 +466,61 @@ const RE_FALA_DE_DIA = new RegExp(`^(?:n[ao]\\s+)?(?:${DIAS_RE})(?:[- ]feira)?\\
 const segundaDaSemana = (d) => { const p = partesNoFuso(new Date(d), fusoDoDono()); const s = somarDias(p, -((p.semana + 6) % 7)); return `${s.ano}-${s.mes}-${s.dia}`; };
 const mesmaSemana = (a, b) => segundaDaSemana(a) === segundaDaSemana(b);
 
+/** O mesmo dia (ou a mesma repetição) do pedido, na hora que veio junto do assunto */
+function naHora({ at, repeat }, hora, now) {
+  const h = partesNoFuso(hora, fusoDoDono());
+  if (repeat) { const r = { ...repeat, hour: h.hora, minute: h.minuto }; return { at: nextOccurrence(r, now), repeat: r }; }
+  const d = partesNoFuso(new Date(at), fusoDoDono());
+  return { at: instanteNoFuso(d.ano, d.mes, d.dia, h.hora, h.minuto, fusoDoDono()) };
+}
+
+/** O dia ou a hora dita depois, sem perder a parte que já estava certa ("sábado às 10h" + "às 11h"; "amanhã às 9h" + "sexta"). */
+function trocarQuando(assunto, w, now) {
+  const antes = assunto.at ? { at: new Date(assunto.at), repeat: assunto.repeat } : null; const comHora = w.hasTime && !w.horaPadrao;
+  const novo = antes && comHora && !w.hasDay && !w.repeat ? naHora(antes, w.at, now) : antes && !comHora && assunto.comHora ? naHora({ at: w.at, repeat: w.repeat ?? null }, antes.at, now) : { at: w.at, repeat: w.repeat ?? null };
+  return { at: new Date(novo.at).toISOString(), repeat: novo.repeat ?? null, comHora: comHora || assunto.comHora === true };
+}
 /** A resposta pendente desta pessoa: { pronta: o que dizer }, { texto: o pedido completo, pedido: já lido } ou null (a mensagem é outro assunto). */
 function respostaDoDia(userId, text, now, conv) {
   const p = diasPendentes.get(userId);
   if (!p || !mesmaConversa(p.conv, conv)) return null;
   diasPendentes.delete(userId);
-  if (new Date(now).getTime() > p.expira || parseReminderRequest(text, now)) return null;
+  if (new Date(now).getTime() > p.expira) return null;
+  const outro = parseReminderRequest(text, now); // "me lembra às 9h" ainda responde "quando?", e "me lembra de pagar a luz" ainda responde "do quê?"
+  const mesmoPedido = p.quando && outro?.action === 'add' && (/^(?:acordar|alarme|timer|o toque que voce pediu)$/.test(normChars(outro.text)) || normChars(outro.text) === normChars(p.quando.text)); // "me acorda segunda" + "me acorda às 6h"; "quando te lembro de ligar?" + "me chama às 18h"
+  if (outro && !mesmoPedido && !(p.quando && outro.action === 'ask-text') && !(p.assunto && outro.action === 'ask-when')) return null;
   const s = p.seSemanal;
-  if (/^(?:nao|n|cancela|(?:nao[\s,]+)?deixa(?: pra la| quieto| assim)?|esquece|melhor nao)[\s.!]*$/.test(normChars(String(text ?? '')).trim())) return { pronta: 'Ok, não criei o lembrete.' };
+  if (/^(?:nao|n|cancela|(?:nao[\s,]+)?deixa(?: pra la| quieto| assim| pra depois)?|esquece|nada|melhor nao|nao precisa(?: mais)?)[\s.!]*$/.test(normChars(String(text ?? '')).trim())) return { pronta: 'Ok, não criei o lembrete.' };
+  if (p.assunto?.confirma) { // "É para te lembrar de “consulta no dr Paulo”?"
+    const c = /^(?:pode (?:mandar|salvar|anotar)|anota|salva|manda)(?: ai)?[\s.!]*$/.test(normChars(text).trim()) ? 'sim' : lerSeSemanal(text);
+    const mas = c === 'sim' ? null : parseWhen(String(text ?? '').replace(/^\s*(?:sim|isso|s|pode(?: ser)?|ok|claro|n[ãa]o|n)[\s,.!]+(?:(?:mas|s[óo] que|por[ée]m)[\s,]+)?/i, ''), now); // "sim, mas às 11h"
+    if (c === 'sim') p.assunto = { ...p.assunto, pronto: p.assunto.confirma };
+    else if (mas?.ok && !cleanBody(mas.text)) p.assunto = { ...trocarQuando(p.assunto, mas, now), pronto: p.assunto.confirma };
+    else { // "não, é o pix da rifa", "pix da rifa"
+      const outroNome = String(text ?? '').replace(/^\s*(?:n[ãa]o|n|errado|nada disso)[\s,.!]+(?:(?:é|eh|e)\s+)?/i, ''); const novo = lerAssunto(outroNome, now, cleanBody, p.assunto);
+      if (!novo || novo.desiste) return novo ? { pronta: 'Ok, não criei o lembrete.' } : null;
+      p.assunto = { ...p.assunto, confirma: null, ...(novo.confirma && outroNome !== String(text ?? '') ? { pronto: novo.confirma } : {}) }; text = outroNome;
+    }
+  }
+  if (p.quando || p.assunto) { // "quando devo te lembrar de X?" e "do que devo te lembrar?"
+    const r = p.quando ? mesmoPedido && !p.quando.frase ? { at: outro.at, repeat: outro.repeat ?? null } : lerQuando(text, p.quando, now, cleanBody, (f) => parseReminderRequest(f, now)) : p.assunto.pronto ? { text: p.assunto.pronto } : lerAssunto(outro?.text ? `de ${outro.text}` : text, now, cleanBody, p.assunto);
+    if (!r) { if (!semEnfeite(text)) diasPendentes.set(userId, p); return null; } // só uma risada ou um emoji: a pergunta continua aberta
+    if (r.desiste) return { pronta: 'Ok, não criei o lembrete.' };
+    if (r.quando) { // veio o dia ou a hora, e ainda falta o assunto: o quando fica guardado
+      const assunto = trocarQuando(p.assunto, r.quando, now);
+      diasPendentes.set(userId, { ...p, assunto }); return { pronta: `Certo, **${assunto.repeat ? describeRepeat(assunto.repeat) : describeWhen(new Date(assunto.at), now)}**. E do que eu te lembro?` };
+    }
+    if (r.denovo) { diasPendentes.set(userId, p.quando ? { ...p, quando: { ...p.quando, ...(r.frase ? { frase: r.frase } : {}), ...(r.hora ? { hora: r.hora } : {}), ...(r.numero ? { numero: r.numero } : {}) } } : p); return { pronta: r.denovo }; }
+    if (r.confirma) { diasPendentes.set(userId, { ...p, assunto: { ...p.assunto, confirma: r.confirma } }); return { pronta: `É para te lembrar de “${r.confirma}”${p.assunto.at ? ` **${p.assunto.repeat ? describeRepeat(p.assunto.repeat) : describeWhen(new Date(p.assunto.at), now)}**` : ''}? Responde “sim” que eu gravo.` }; }
+    if (r.completo) return { texto: r.completo, pedido: null };
+    if (p.assunto && !p.assunto.at) { // "cria um lembrete" + "pagar a luz": agora falta o quando
+      if (r.hora) return { texto: `me lembra ${dmaHm(r.hora)} de ${r.text}`, pedido: { action: 'add', text: r.text, at: r.hora, repeat: null } };
+      const inteiro = parseReminderRequest(`me lembra de ${r.text}`, now); if (inteiro && inteiro.action !== 'ask-when') return { texto: `me lembra de ${r.text}`, pedido: inteiro };
+      return { texto: `me lembra de ${r.text}`, pedido: { action: 'ask-when', text: r.text } };
+    }
+    const { at, repeat, doPeriodo } = p.quando ? r : r.hora ? naHora(p.assunto, r.hora, now) : { ...p.assunto, at: new Date(p.assunto.at) }; const assunto = r.text ?? p.quando.text;
+    return { texto: `me lembra ${dmaHm(at)} de ${assunto}`, pedido: { action: 'add', text: assunto, at, repeat: repeat ?? null, ...(doPeriodo ? { doPeriodo } : {}) } };
+  }
   if (s) {
     const so = RE_SO_UM_DIA.exec(semEnfeite(text)); // "só na quinta"
     const r = so ? { nao: true } : respostaSemanal(text, s, now);
@@ -731,7 +789,7 @@ export function formatReminderList(items, now = new Date(), scope = null) {
   return [`**${head}** (${list.length})`, ...list.slice(0, 30).map((r) => line(r, now)), ...(list.length > 30 ? [`… e mais ${list.length - 30}.`] : [])].join('\n');
 }
 
-export async function runReminderRequest({ text, store, now = new Date(), report = null, privado = false, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null, deModelo = false, onCriado = null, onFaltaDia = null, onSeSemanal = null, pedido = null }) {
+export async function runReminderRequest({ text, store, now = new Date(), report = null, privado = false, isOwner = true, isOwnerId = () => false, audit = () => {}, aoMudar = null, deModelo = false, onCriado = null, onFaltaDia = null, onSeSemanal = null, onFaltaQuando = null, pedido = null }) {
   const req = pedido ?? parseReminderRequest(text, now, { deModelo }); // `pedido`: já lido pelo código (a resposta ao "em que dia?")
   if (!req) return null;
   if (req.action === 'agenda' && !isOwner) return null; // o resumo do dia é do dono
@@ -764,6 +822,15 @@ export async function runReminderRequest({ text, store, now = new Date(), report
       if (req.action === 'ask-day') return `Ainda não gravei nada: falta o dia do lembrete de <@${req.target}>. ${req.falta.pergunta} Manda o pedido inteiro de novo com o dia, por exemplo “${req.falta.completo}”.`;
       return `Para lembrar <@${req.target}> preciso do horário e do assunto. Exemplo: “lembra o <@${req.target}> amanhã às 9h de ...”.`;
     }
+    if (req.action === 'ask-when' && req.text && onFaltaQuando) {
+      onFaltaQuando({ quando: { text: req.text, ...(req.frase ? { frase: req.frase } : {}) } });
+      return req.frase ? `A que horas${/^acordar\b/.test(req.text) ? ' eu te acordo' : ''}? Pode responder só a hora, por exemplo: “às 7h”.` : `Quando devo te lembrar de “${req.text}”? Pode responder só o dia e a hora, por exemplo: “amanhã às 9h” ou “daqui a 2 horas”.`;
+    }
+    if (req.action === 'ask-text' && !req.target && onFaltaQuando) {
+      onFaltaQuando({ assunto: { at: req.at ?? null, repeat: req.repeat ?? null, comHora: req.comHora === true } });
+      if (!req.at) return 'Do que devo te lembrar? Pode responder só o assunto, por exemplo: “pagar a conta amanhã às 9h”.';
+      return `Do que devo te lembrar **${req.repeat ? describeRepeat(req.repeat) : describeWhen(new Date(req.at), now)}**? Pode responder só o assunto, por exemplo: “pagar a conta”.`;
+    }
     if (req.action === 'ask-when') return `Quando devo te lembrar${req.text ? ` de “${req.text}”` : ''}? Diga o horário, por exemplo: “me lembra amanhã às 9h ${req.text ? `de ${req.text}` : 'de pagar a conta'}” ou “daqui a 2 horas”.`;
     if (req.action === 'ask-text') return 'Do que devo te lembrar? Por exemplo: “me lembra amanhã às 9h de pagar a conta”.';
     if (req.action === 'conflict') {
@@ -776,6 +843,7 @@ export async function runReminderRequest({ text, store, now = new Date(), report
       if (sozinho && onFaltaDia) { onFaltaDia(req); return `Ainda não gravei${req.text ? ` “${req.text}”` : ''}: falta o dia. ${perguntaDoDia(req.falta)}`; }
       return `Ainda não gravei nada: falta o dia. ${req.falta.pergunta} Manda o pedido inteiro de novo com o dia, por exemplo “${req.falta.completo}”.`;
     }
+    if (req.action === 'error' && req.text && onFaltaQuando) onFaltaQuando({ quando: { text: req.text, hora: req.hora } }); // "amanhã" responde, na mesma hora pedida
     if (req.action === 'error') return /já passou/.test(req.message) ? `Não gravei nada: ${req.message} Para quando devo marcar?` : `Não consegui marcar: ${req.message}`;
     if (req.action === 'too-many-items') return `São muitos lembretes de uma vez (${req.total}). O limite é de 10 por pedido: por favor, divida em pedidos menores.`;
     if (req.action === 'add-multiple') {
@@ -996,7 +1064,7 @@ export async function routeReminders(pedido = {}, deps = {}) {
   const esperar = (o) => { const k = String(userId); ultimosLembretes.delete(k); correcoesPendentes.delete(k); escolhasPendentes.delete(k); diasPendentes.set(k, { ...o, expira: new Date(now).getTime() + JANELA_DIA_MS, conv }); };
   const reply = await runReminderRequest({ text, store: scopedReminderStore(store || defaultStore(), userId, ownerView, authorName), now, report, privado: privado === true, isOwner: ownerView, isOwnerId: (id) => Boolean(owner(String(id))), audit, aoMudar, deModelo, pedido: pedidoLido, onCriado: (r, req) => registrarUltimoLembrete(String(userId), r, now, conv, req.doPeriodo ?? null),
     // com a pergunta aberta, "não, terça" é a resposta dela, nunca a correção de um lembrete anterior
-    onFaltaDia: (req) => esperar({ falta: req.falta, text: req.text }), onSeSemanal: (seSemanal) => esperar({ seSemanal }) });
+    onFaltaDia: (req) => esperar({ falta: req.falta, text: req.text }), onSeSemanal: (seSemanal) => esperar({ seSemanal }), onFaltaQuando: (o) => esperar(o) });
   // Fase B: o pedido de lembrete do DONO também entra na observação do interpretador (só registra; YUI_INTERPRETADOR=observar). Nunca atrasa nem lança.
   if (reply !== null && ownerView) observarLembrete(String(text ?? ''), String(userId), env);
   return reply === null ? { handled: false } : { handled: true, text: notaDoGoogle ? `${reply}\n${notaDoGoogle}` : reply, researched: true };

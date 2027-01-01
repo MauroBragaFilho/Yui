@@ -296,7 +296,7 @@ console.log('C. O que não pode ser barrado');
 await test('conversa e pergunta honestas passam como vieram', async () => {
   for (const [pergunta, resposta] of [
     ['o que é uma agenda compartilhada?', 'É uma agenda que várias pessoas veem e editam ao mesmo tempo.'],
-    ['marca um lembrete de estudar', 'Claro! Para que dia e horário?'],
+    ['queria separar um tempo pra estudar', 'Claro! Para que dia e horário?'],
     ['na agenda, muda a consulta', 'Me diz o novo horário que eu já vou mudar a consulta na sua agenda.'],
     ['os eventos do jogo mudaram essa semana?', 'Não sei dizer: preciso pesquisar.'],
     ['cancela a reunião de amanhã', 'Não achei essa reunião na agenda. Qual é o nome dela?'],
