@@ -70,7 +70,7 @@ O laço da tarefa `YuiBot` já religa o `node` quando o processo **morre**. O wa
 - **Quando religa:** a API não responde 3 vezes seguidas (cerca de 6 min), ou o Discord fica fora por mais de 10 min com a API de pé, ou a tarefa está rodando mas não há processo da Yui por vários minutos. Se a tarefa `YuiBot` nem está rodando e não há processo, ele só a inicia.
 - **Como religa:** só pela tarefa do agendador (`Stop-ScheduledTask YuiBot`, espera o `node` sair, `Start-ScheduledTask YuiBot`). Nunca encerra processo por PID achado em varredura e **nunca inicia um segundo `node` por fora da tarefa**. Se o `node` antigo não sair, ele não inicia outro e registra o erro.
 - **Quando não age:** durante a atualização (mutex `Global\YuiAtualizar`) e nos 5 minutos depois de a Yui subir. No máximo **3 religadas por hora**; passou disso, só registra.
-- **Registro:** `C:\Tools\supervisor\supervisor.log` (linhas `RELIGADA: motivo`) e `estado.json`. O relatório diário de saúde mostra quantas religadas houve nas últimas 24 h e avisa se houve alguma.
+- **Registro:** `C:\Tools\supervisor\supervisor.log` (linhas `RELIGADA: motivo`) e `estado.json`. O relatório diário de saúde mostra quantas religadas houve nas últimas 24 h (somadas às do supervisor da Yui, em `logs/supervisor.log`) e avisa se houve alguma.
 - **Testar sem religar:** `powershell -ExecutionPolicy Bypass -File scripts/supervisor-yui.ps1 -DryRun`.
 - **Diferença para o `yui-supervisor.ps1` abaixo:** aquele inicia o seu próprio `node` (por isso não pode rodar junto com a `YuiBot`); este só usa a tarefa existente.
 

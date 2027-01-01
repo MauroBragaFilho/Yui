@@ -462,7 +462,7 @@ A voz precisa de um codificador **Opus**. O `package.json` traz o `opusscript` (
 | `GEMINI_VISION_MODEL` | Modelo do Gemini para visão | `gemini-flash-lite-latest` |
 | `YUI_MORNING_REPORT` / `YUI_MORNING_REPORT_HOUR` | Relatório matinal por DM ao dono (lembretes de hoje, pendências das listas e a saúde da Yui). `false` volta ao relatório só de saúde; hora no fuso do dono, `YUI_FUSO` (0 a 23; se faltar, usa `YUI_HEALTH_REPORT_HOUR`) | `true` / `8` |
 | `YUI_HEALTH_REPORT` / `YUI_HEALTH_REPORT_HOUR` | Relatório diário de saúde por DM ao dono (uptime, RAM, disco, respostas da IA, reconexões, erros, última atualização). `false` desliga; hora no fuso do dono, `YUI_FUSO` (0 a 23). O liga/desliga também está no painel (pede reinício; só vale com `YUI_MORNING_REPORT=false`) | `true` / `8` |
-| `YUI_SUPERVISOR_LOG` | Log do watchdog do notebook (`YuiWatchdog`) lido pelo relatório diário; no Neon quem religa é o supervisor | `C:\Tools\supervisor\supervisor.log` (Windows) |
+| `YUI_SUPERVISOR_LOG` | De onde o relatório diário lê quantas vezes a Yui foi religada. Sem a chave ele lê os dois registros que existirem: o do watchdog do notebook (`C:\Tools\supervisor\supervisor.log`, só no Windows) e o do supervisor da Yui em dois processos (`logs/supervisor.log`) | os dois |
 | `YUI_UPDATE_LOG` | Log do atualizador do notebook, lido pelo relatório; no Neon não é usado | `C:\Tools\atualizar-yui.log` (Windows) |
 | `YUI_HTTP_TIMEOUT_MS` | Prazo padrão de toda chamada de rede (`fetch` e `axios`) que não define o seu; `0` desliga | `45000` |
 | `YUI_PANEL_AI_EDIT` | `false` trava a edição de chaves e provedores de IA pelo painel | `true` |

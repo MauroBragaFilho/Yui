@@ -267,6 +267,20 @@ await test('o desligamento no meio do refazer: a tarefa seguinte não começa e 
   assert.deepEqual(r.rodou, []); assert.deepEqual(Object.keys(r.ler().perdidas), ['b']); assert.equal(r.avisos.length, 0);
 });
 
+await test('reiniciar não apaga o que estava anotado: o já contado não se repete, a tarefa perdida e o que foi refeito continuam', async () => {
+  const r = montar({ inicio: em(21, 9) }); r.s.iniciar(); await r.andar(MIN); r.dormir(H); await r.andar(10 * MIN); assert.equal(r.avisos.length, 1); r.s.parar(); r.dormir(30_000); // a atualização de meio minuto
+  const r2 = montar({ inicio: r.t, arquivo: r.arquivo }); r2.s.iniciar(); await r2.andar(H); assert.equal(r2.avisos.length, 0); assert.equal(r2.ler().curtos.length, 1); r2.s.parar(); r2.dormir(30_000);
+  const r3 = montar({ inicio: r2.t, arquivo: r.arquivo }); r3.s.iniciar(); await r3.andar(H); assert.equal(r3.avisos.length, 0); assert.equal(r3.ler().curtos.length, 2); assert.equal(r3.ler().periodos.length, 1);
+  // de madrugada: volta, refaz, a mensagem espera o fim do silêncio e no meio disso a Yui reinicia duas vezes
+  const a = montar({ inicio: em(21, 1), tarefas: daMadrugada }); a.s.iniciar(); await a.andar(MIN); a.dormir(H); await a.andar(3 * MIN); a.s.parar(); a.dormir(30_000); assert.deepEqual(Object.keys(a.ler().perdidas), ['limpeza']);
+  const b = montar({ inicio: a.t, arquivo: a.arquivo, tarefas: daMadrugada }); b.s.iniciar(); await b.andar(20 * MIN); assert.deepEqual(b.rodou.map(([x]) => x), ['limpeza']); assert.equal(b.avisos.length, 0); b.s.parar(); b.dormir(30_000);
+  const c = montar({ inicio: b.t, arquivo: a.arquivo, tarefas: [daMadrugada[1]] }); c.s.iniciar(); await c.andar(5 * H); assert.deepEqual(c.rodou, []); assert.equal(c.avisos.length, 1); assert.match(c.avisos[0].detalhe, /já refiz: a limpeza da memória\.$/);
+});
+await test('a mensagem que falhou e saiu depois ainda diz o que foi refeito', async () => {
+  let sai = false; const r = montar({ inicio: em(21, 9, 30), avisar: () => sai, tarefas: [{ nome: 'a', horas: [10] }] }); r.s.iniciar(); await r.andar(MIN); r.dormir(H); await r.andar(20 * MIN); assert.ok(r.avisos.length >= 2);
+  sai = true; await r.andar(H); assert.match(r.avisos.at(-1).detalhe, /já refiz: o a\.$/); assert.deepEqual(r.ler().relato.refeitas, []);
+});
+
 console.log('\nD. A agenda do cérebro');
 const { startCerebroReminders } = await imp('src/cerebro/lembretes.js');
 const recarga = await imp('src/core/recargaAoVivo.js');
@@ -319,6 +333,17 @@ await test('até quando cada uma é refeita: a análise nunca de dia, o resumo d
   assert.equal(vale('laboratorio.resumo', em(21, 8), em(21, 11)), true); assert.equal(vale('laboratorio.resumo', em(21, 8), em(21, 13)), false);
   assert.equal(vale('desktop.resumo', em(21, 21), em(21, 23, 50)), true); assert.equal(vale('desktop.resumo', em(21, 21), em(22, 0, 10)), false);
   assert.equal(vale('scheduler.memory_purge', em(21, 1, 30), em(21, 20)), true); assert.equal(vale('reminders.morning', em(21, 8), em(21, 11, 50)), true); assert.equal(vale('reminders.morning', em(21, 8), em(21, 12)), false); r.s.stop();
+});
+await test('o que cada tarefa devolve: true só quando fez, false quando não deu, null quando não havia o que fazer', async () => {
+  const r = cerebro({ env: TUDO }); assert.equal(await r.tarefas.get('canal.leitura').rodar(), false, 'sem a chave do YouTube'); assert.equal(await r.tarefas.get('desktop.resumo').rodar(), null, 'dia sem atividade');
+  assert.deepEqual([...r.tarefas.values()].filter((t) => t.comDiscord).map((t) => t.nome).sort(), ['desktop.resumo', 'laboratorio.resumo', 'reminders.morning']);
+  const canal = r.tarefas.get('canal.leitura'); assert.equal(canal.prazo(em(21, 9), em(21, 14, 50)), true); assert.equal(canal.prazo(em(21, 9), em(21, 15, 10)), false); assert.equal(typeof r.tarefas.get('reminders.morning').precisa, 'function'); r.s.stop();
+  const s = cerebro({ env: { YUI_MORNING_REPORT: 'false', YUI_HEALTH_REPORT_HOUR: '9' } }); const saude = s.tarefas.get('reminders.health'); assert.equal(saude.comDiscord, true); assert.equal(saude.prazo(em(21, 9), em(21, 12, 50)), true); assert.equal(saude.prazo(em(21, 9), em(21, 13, 10)), false); s.s.stop();
+  const { agendarLaboratorio } = await imp('src/core/laboratorio/agenda.js'); const lab = {}; let ciclo;
+  agendarLaboratorio({ env: { ...TUDO, YUI_FUSO: CB }, logger: mudo, agendar: (nome, _e, fn) => { lab[nome] = fn; }, ciclo: () => ciclo });
+  const ok = { ok: true, projeto: 'x', propostas: [] };
+  for (const [volta, esperado] of [[ok, true], [{ ok: false, motivo: 'nada-novo' }, null], [null, false]]) { ciclo = { rodar: async () => { if (!volta) throw new Error('x'); return volta; } }; assert.equal(await lab['laboratorio.ciclo'](), esperado); }
+  for (const [volta, esperado] of [[{ enviado: true }, true], [{ enviado: false, motivo: 'sem-novidade' }, null], [{ enviado: false, motivo: 'dm-nao-saiu' }, false], [null, false]]) { ciclo = { enviarResumoDaManha: async () => { if (!volta) throw new Error('x'); return volta; } }; assert.equal(await lab['laboratorio.resumo'](), esperado); }
 });
 await test('de ponta a ponta com o serviço de verdade: dorme na hora da limpeza, volta e a memória é limpa', async () => {
   const r = montar({ inicio: em(21, 1) }); const s = startCerebroReminders({ channel: { isConnected: () => true, request: async () => ({ sent: true, online: true }) }, logger: mudo, ownerId: DONO, env: { YUI_MORNING_REPORT: 'false', YUI_HEALTH_REPORT: 'false', DATABASE_DIR: tmp }, tickMs: 3_600_000, avisos: null, foraDoAr: r.s, schedule: () => ({ stop() {} }) });
@@ -402,6 +427,10 @@ await test('o relatório de saúde lê o log do supervisor da Yui (hora UTC, uma
   const { readSupervisorStats } = await imp('src/core/healthReport.js'); const arquivo = path.join(tmp, 'supervisor.log'); const agora = Date.parse('2026-12-21T12:00:00Z');
   fs.writeFileSync(arquivo, ['2026-12-20 10:00:00 [erro] bot: saiu sozinho com código 1; queda seguida nº 1.', '2026-12-21 03:00:00 [erro] bot: saiu sozinho com código 1; queda seguida nº 1.', '2026-12-21 04:00:00 [aviso] RELIGANDO cerebro: sem resposta de saúde.', '2026-12-21 04:00:05 [aviso] cerebro: religado: sem resposta de saúde; queda seguida nº 2.', '2026-12-21 05:00:00 [info] cerebro: parou (código 0).'].join('\n'));
   assert.deepEqual(readSupervisorStats({ file: arquivo, now: agora }), { count: 2, last: 'cerebro: religado: sem resposta de saúde' });
+  const doVigia = path.join(tmp, 'vigia.log'); const local = new Date(agora - 60_000); const doisDigitos = (x) => String(x).padStart(2, '0');
+  fs.writeFileSync(doVigia, `${local.getFullYear()}-${doisDigitos(local.getMonth() + 1)}-${doisDigitos(local.getDate())} ${doisDigitos(local.getHours())}:${doisDigitos(local.getMinutes())}:00 RELIGADA: a API nao respondeu\n`);
+  for (const file of [[doVigia, arquivo], [arquivo, doVigia]]) assert.deepEqual(readSupervisorStats({ file, now: agora }), { count: 3, last: 'a API nao respondeu' }, 'soma os dois; a última é a mais nova');
+  assert.equal(readSupervisorStats({ file: [path.join(tmp, 'nao-ha.log'), ''], now: agora }), null); assert.equal(readSupervisorStats({ file: [path.join(tmp, 'nao-ha.log'), arquivo], now: agora }).count, 2);
 });
 await test('o lembrete de dias atrás diz o dia; o de hoje continua só com a hora', async () => {
   process.env.YUI_FUSO = CB; const { formatReminderMessage } = await imp('src/reminders/runner.js'); const r = { id: 3, text: 'pagar a conta', at: new Date(em(18, 9)).toISOString() };
