@@ -789,6 +789,8 @@ const CONHECIDAS = [
   { m: 'POST', c: '/v1/desktop/audio/transcricao', pub: false }, // transcrição de áudio do app (03/12): só pelo Tailscale por enquanto
   { m: 'GET', c: '/v1/desktop/pdf/leitura', pub: false }, // o app pergunta aqui antes de mandar o arquivo: de fora de casa a resposta é "não existe", e o arquivo não sai
   { m: 'POST', c: '/v1/desktop/pdf/leitura', pub: false }, // a leitura de PDF do app (YUI_LER_PDF): só pelo Tailscale ou pela rede de casa, igual ao áudio
+  { m: 'GET', c: '/v1/desktop/documento/leitura', pub: false },
+  { m: 'POST', c: '/v1/desktop/documento/leitura', pub: false }, // Word, Excel e PowerPoint do app (YUI_LER_OFFICE): igual à do PDF
   { m: 'POST', c: '/v1/desktop/audio/fala', pub: false }, // a voz da Yui no app (05/12): só pelo Tailscale, igual à transcrição
   { m: 'GET', c: '/v1/desktop/estado', pub: false }, // o estado ao vivo (SSE, 13/12): conexão de até 30 min, não cabe nos 8 pedidos simultâneos e no prazo de 125 s da porta pública; só pelo Tailscale
   { m: 'GET', c: '/v1/desktop/modos', pub: false }, // modos de trabalho (Frente 3, 14/12): só o dono pelo aparelho, fora da porta pública

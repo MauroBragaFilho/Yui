@@ -28,6 +28,7 @@
     { "teste": "test:backupoffsite", "excecao": "programa:whoami", "recurso": "whoami.exe (programa local do Windows)", "justificativa": "o backup descobre o usuário atual para a permissão da cópia em claro; sem rede" },
     { "teste": "test:office", "excecao": "node:com-bloqueio", "recurso": "o Node da leitura de documentos do Office (src/services/officeProcesso.js)", "justificativa": "o processo só descomprime e lê um arquivo montado pelo teste, na memória, e continua sob o mesmo bloqueio" },
     { "teste": "test:lerpdf", "excecao": "node:com-bloqueio", "recurso": "o Node da leitura de documentos do Office (src/services/officeProcesso.js)", "justificativa": "o processo só descomprime e lê um arquivo montado pelo teste, na memória, e continua sob o mesmo bloqueio" },
+    { "teste": "test:desktopvisaoaudio", "excecao": "node:com-bloqueio", "recurso": "o Node da leitura de documentos do Office (src/services/officeProcesso.js)", "justificativa": "o processo só descomprime e lê um arquivo montado pelo teste, na memória, e continua sob o mesmo bloqueio" },
     { "teste": "test:searchlimits", "excecao": "worker:parseWorker", "recurso": "o worker de leitura do HTML (src/search/parseWorker.js)", "justificativa": "só analisa um texto já baixado, na memória; sem rede" },
 
     { "teste": "test:chatturn", "excecao": "programa:icacls", "recurso": "icacls.exe (programa local do Windows)", "justificativa": "o canal cérebro <-> bot restringe a permissão do arquivo do segredo (src/core/channel/secret.js); sem rede" },

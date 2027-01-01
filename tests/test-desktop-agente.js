@@ -831,6 +831,18 @@ await test('subagente yui-programador: prompt próprio curto, lista de modelos p
   assert.ok(!A.montarSistemaDoAgente({ ctx: CTX, persona: 'P' }).includes(A.REGRA_DE_DELEGAR));
   assert.ok(A.REGRA_DE_DELEGAR.includes('Depois confira o resultado lendo os arquivos antes de dizer ao dono que terminou. Ajustes pequenos você mesma faz.'));
 });
+await test('Word, Excel e PowerPoint: com YUI_LER_OFFICE ligada ela sabe que o Read abre e que o Write estraga; sozinha ou junto com a do PDF', async () => {
+  for (const montar of [(o) => A.montarSistemaDoAgente({ ctx: CTX, persona: 'P', servidor: { nomes: ['yui_x'], agoraTexto: 'agora' }, ...o }), (o) => A.montarSistemaDoSubagente({ contextoApp: 'CTX', ...o })]) {
+    const so = montar({ nomesApp: ['Read'], leOffice: true }); assert.equal(so.split(A.REGRA_DO_OFFICE).length, 2); assert.ok(!so.includes(A.REGRA_DO_PDF));
+    assert.ok(montar({ nomesApp: ['Read'], lePdf: true, leOffice: true }).includes(`${A.REGRA_DO_PDF}\n${A.REGRA_DO_OFFICE}`));
+    assert.equal(montar({ nomesApp: ['Bash'], leOffice: true }), montar({ nomesApp: ['Bash'] }));
+  }
+  for (const [v, tem] of [[undefined, false], ['off', false], ['dono', true], ['todos', true]]) for (const model of ['yui', A.MODELO_SUBAGENTE]) {
+    const modelo = modeloFalso({ role: 'assistant', content: 'ok' }); usar({ fio: criarFioDoDesktop(), modeloAgente: modelo, env: { ...process.env, YUI_LER_OFFICE: v } });
+    assert.equal((await chat({ model, messages: [{ role: 'user', content: 'lê o contrato.docx' }], tools: FERR })).status, 200); assert.equal(modelo.chamadas[0].messages[0].content.includes(A.REGRA_DO_OFFICE), tem, `${v} ${model}`);
+  }
+  const fonte = fs.readFileSync(new URL('../src/core/desktop/rotas.js', import.meta.url), 'utf8'); assert.match(fonte, /const leOffice = ctx\?\.via !== 'publico' && officeSettings\(d\.env\)\.quem !== 'off';/);
+});
 await test('PDF: com YUI_LER_PDF ligada e o Read entre as ferramentas, ela sabe que o Read abre PDF; desligada, o prompt é o de sempre', async () => {
   for (const montar of [(o) => A.montarSistemaDoAgente({ ctx: CTX, persona: 'P', servidor: { nomes: ['yui_x'], agoraTexto: 'agora' }, ...o }), (o) => A.montarSistemaDoSubagente({ contextoApp: 'CTX', ...o })]) {
     const normal = montar({ nomesApp: ['Read', 'Bash'] }); const com = montar({ nomesApp: ['Read', 'Bash'], lePdf: true });
