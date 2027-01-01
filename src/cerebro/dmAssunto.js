@@ -35,7 +35,7 @@ import { limparDeTerceiros, rotuloValido, temEndereco } from '../core/presencaVi
 import { ultimaAtividadeDoDono } from '../core/atividadeDoDono.js';
 import { ROLES } from '../core/permissions.js';
 import { dirigidaAYui } from './monitores/rota.js';
-import { sugestaoEsperando } from './sugestaoDeLembranca.js';
+import { sugestaoEsperando, sugestaoCedeAVez } from './sugestaoDeLembranca.js';
 import { avisosPessoaisLigados } from './avisosPessoais.js';
 import { semanaSozinhaLigada } from '../integrations/google/config.js';
 import { definirGuardaDaSemana, ehParaTras, ehProposta } from '../integrations/google/semanaSozinha.js';
@@ -49,6 +49,8 @@ export const LACO_MINIMO_MS = 60_000;
 export const JANELA_DO_FATO_MS = 3 * 3_600_000; // só vale acontecimento de até 3 h
 export const USADOS_MAX = 200;
 export const PRAZO_DA_IA_MS = 30_000;
+/** Por quanto tempo uma notícia sem resposta segura a pergunta da rotina. */
+export const ESPERA_DA_NOTICIA_MS = 4 * 3_600_000;
 const TENTATIVAS_DA_IA = 2;
 const TENTATIVAS_DA_ENTREGA = 3;
 /** O "usuário" que a Yui nunca disse: entra no histórico da DM só para a fala dela ter um par (o contexto é feito de trocas). */
@@ -208,11 +210,11 @@ function reidratar(b) {
 
 /**
  * @param {object} o  tudo injetável para teste (sem rede): env, agora, ownerId, enviar(texto, {chave, reconciliar, desde}), ia(prompt), lerSemanal(), registrarNoHistorico(texto),
- *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa?), pessoal (criarAvisosPessoais), semana (criarFonteDaSemana), arquivo, arquivoPresenca, audit, logger
+ *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa? 'rotina' = sim, mas essa cede a vez), aoSair() (saiu uma DM deste serviço), pessoal (criarAvisosPessoais), semana (criarFonteDaSemana), arquivo, arquivoPresenca, audit, logger
  */
 export function criarDmAssunto({
   env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, ia = null, lerSemanal = null, registrarNoHistorico = () => false,
-  atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, pessoal = null, semana = null, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
+  atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, aoSair = sugestaoCedeAVez, pessoal = null, semana = null, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
 } = {}) {
   let estado = (() => { try { return reidratar(JSON.parse(fs.readFileSync(arquivo, 'utf8'))); } catch { return estadoVazio(); } })();
   let emCurso = null;
@@ -337,6 +339,7 @@ export function criarDmAssunto({
 
   /** Conta, grava e pede a DM. O estado é gravado ANTES do pedido: um reinício no meio sabe que precisa reconciliar. */
   async function entregar({ id, texto, historico = null, pessoal: doDono = false, guardar = null, t }) {
+    if (ocupada(doDono)) return { resultado: 'outra-pergunta' }; // ela pode ter perguntado algo enquanto este texto era preparado
     const chave = `assunto:${id}`;
     estado.anteriorEm = estado.ultimoEm;
     marcarUsado(id);
@@ -351,13 +354,18 @@ export function criarDmAssunto({
     let resposta = null;
     try { resposta = await enviar(texto, { chave, reconciliar: false, desde: estado.envio.desde, quietoMs: quietoNoBotMs(env) }); } catch (err) {
       if (NADA_SAIU.has(err?.code)) return reverter(chave, err);
+      aoSair();
       if (!doDono) fecharSemana();
       return { resultado: 'a-confirmar' };
     }
+    aoSair(); // a última mensagem dela é esta: a pergunta da rotina, se havia, deixa de esperar
     if (!doDono) fecharSemana(); // a notícia termina com uma pergunta: o "sim" passa a ser dela
     if (resposta?.sent === true || resposta?.repetido === true) { delete estado.anteriorEm; delete estado.propostaAntes; return concluir(historico ?? texto); }
     return { resultado: resposta?.incerto ? 'incerto' : 'a-confirmar' };
   }
+
+  /** A Yui já espera um "sim" sobre outra coisa? A pergunta da rotina cede a vez ao que é dele (aviso pessoal e semana). */
+  const ocupada = (doDono) => { const o = outraPergunta(); return o === 'rotina' ? !doDono : Boolean(o); };
 
   async function passada(motivo = 'agenda') {
     if (!dmAssuntoLigado(env)) return { resultado: 'desligado' };
@@ -371,7 +379,7 @@ export function criarDmAssunto({
       if (estado.pausado && !montaSemana) return { resultado: 'pausado' };
       if (!ownerId || !enviar || !ia) return { resultado: 'sem-destino' };
       if (emSilencio(t, lerSilencio(env.YUI_SILENCIO), fusoDoDono(env))) return { resultado: 'silencio' };
-      if (outraPergunta()) return { resultado: 'outra-pergunta' }; // um assunto no meio faria o "sim" dele valer para a coisa errada
+      if (ocupada(true)) return { resultado: 'outra-pergunta' }; // um assunto no meio faria o "sim" dele valer para a coisa errada
       // a semana do dono, montada sem ele pedir, e o que ficou para trás no dia: com a frase pronta do código
       if (montaSemana && !(estado.ultimoEm && t - estado.ultimoEm < intervaloMs(env))) {
         const falou = atividadeDoDono();
@@ -396,6 +404,8 @@ export function criarDmAssunto({
         // uma das mensagens do dia fica para um aviso pessoal que ainda pode aparecer
         if (porDia(env) > 1 && estado.pessoalHoje === 0 && estado.hoje >= porDia(env) - 1 && pessoal.reserva(t)) return { resultado: 'reservado' };
       }
+
+      if (ocupada(false)) return { resultado: 'outra-pergunta' }; // notícia não tem pressa: espera a resposta à rotina
 
       // o próximo acontecimento ainda não usado
       let escolhido = null;
@@ -445,6 +455,8 @@ export function criarDmAssunto({
     /** A proposta da semana que ainda espera a resposta dele, com o texto se ele ainda está em RAM; senão null. */
     semanaAberta() { const s = estado.semana; return s && agora() < s.valeAte ? { ...s, texto: textoDaSemana?.id === s.id ? textoDaSemana.texto : null } : null; },
     fecharSemana,
+    /** Uma DM daqui está saindo, ou a última notícia (que termina em pergunta) ainda espera a resposta dele? */
+    falouHaPouco() { const a = estado.aguardando; return Boolean(estado.envio) || Boolean(a && agora() - a.em < ESPERA_DA_NOTICIA_MS && atividadeDoDono() <= a.em); },
     /** O "já fiz" que o Google não deixou concluir: a proposta volta a esperar, se nada tomou o lugar dela. */
     reabrirSemana(s) { const volta = estado.semana ? null : semanaGuardada(s); if (volta) { estado.semana = volta; textoDaSemana = s.texto ? { id: volta.id, texto: s.texto } : null; salvar(); } },
     /** Quantos assuntos hoje (para "quantos assuntos você puxou hoje?"). */
@@ -486,7 +498,7 @@ export function reconhecerFrase(texto) {
 let servicoDoProcesso = null;
 export const definirServicoDoAssunto = (s) => {
   servicoDoProcesso = s ?? null;
-  definirGuardaDaSemana(s ? { aberta: () => s.semanaAberta(), fechar: () => s.fecharSemana(), reabrir: (x) => s.reabrirSemana(x) } : null); // o assistente do Google pergunta aqui se o "sim" é para ela
+  definirGuardaDaSemana(s ? { aberta: () => s.semanaAberta(), falouHaPouco: () => s.falouHaPouco?.() === true, fechar: () => s.fecharSemana(), reabrir: (x) => s.reabrirSemana(x) } : null); // o assistente do Google pergunta aqui se o "sim" é para ela
 };
 
 /**

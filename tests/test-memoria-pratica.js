@@ -342,6 +342,7 @@ await test('B11 entrega: nada saiu = a pergunta some; "a confirmar" = um "sim" a
   assert.equal((await d.perguntar()).resultado, 'a-confirmar');
   assert.equal((await d.dizer('sim')).handled, true);
   const f = montar();
+  const q = montar(); q.ctl.ia = async () => { assert.equal((await q.dizer('para de sugerir lembranças')).text, S.TEXTO_PAUSEI); return json(FATO); }; await q.perguntar(); assert.equal(q.enviados.length, 0, 'mandou parar enquanto a IA pensava');
   f.ctl.ia = async () => { await f.dizer('lembrei de mais uma coisa'); return json(FATO); };
   assert.equal((await f.perguntar()).resultado, 'em-conversa');
   assert.equal(f.enviados.length, 0);

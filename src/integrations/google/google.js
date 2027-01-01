@@ -233,5 +233,13 @@ export function criarGoogle(deps = {}) {
     return { fuso, eventos: ag.ok ? ag.eventos : null, tarefas: ta?.ok ? ta.tarefas : null };
   }
 
-  return { rotear, lerPorPedido, linhasDoRelatorio, dadosParaAvisos, autenticador, estado: () => ({ ...autenticador.estado(), ...contadores, excecaoSemRotaPrivada: semRotaPrivadaPelaChave(env) }) };
+  /** Os compromissos de um período que já passou, para perceber o que se repete (YUI_ROTINA). O MESMO portão; nada é guardado e nada vai para a IA. null = desligado, fechado ou sem resposta. */
+  async function dadosParaRotina({ de, ate }) {
+    if (!googleLigado(env)) return null;
+    const fuso = fusoDoGoogle(env);
+    const ag = await listarEventos({ ...comum, janela: { de, ate, dias: 28, rotulo: 'as últimas semanas' }, agora: () => ate.getTime(), fuso, comDisponibilidade: true, maxEventos: 600, tamanhoDaPagina: 250, maxPaginas: 4 });
+    return ag.ok ? { fuso, eventos: ag.eventos } : null;
+  }
+
+  return { rotear, lerPorPedido, linhasDoRelatorio, dadosParaAvisos, dadosParaRotina, autenticador, estado: () => ({ ...autenticador.estado(), ...contadores, excecaoSemRotaPrivada: semRotaPrivadaPelaChave(env) }) };
 }

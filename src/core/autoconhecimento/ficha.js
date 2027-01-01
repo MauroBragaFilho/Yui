@@ -27,6 +27,9 @@ const comSemanaSozinha = (env) => comSemana(env) && valor(env, 'YUI_GOOGLE_SEMAN
 /** O pedido solto passa pelo laço da DM: sem ele, a chave sozinha não muda nada. */
 const comSolto = (env) => lacoDaDmLigado(env) && ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_PEDIDO_SOLTO'));
 const comHumor = (env) => ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_HUMOR'));
+/** A rotina pergunta pela mesma porta da sugestão de lembrança: as duas chaves. */
+const comRotina = (env) => valor(env, 'YUI_ROTINA') === 'ativo' && valor(env, 'YUI_SUGERIR_LEMBRANCA') === 'ativo' && valor(env, 'YUI_MEMORY_ENABLED') === 'true';
+const FALTA_NA_MEMORIA = 'perceber a rotina também pela conversa';
 const FALTA_NA_CONVERSA = 'perceber o humor também pela voz';
 const FALTA_NA_SEMANA = 'contar os feriados ao montar a semana';
 
@@ -34,8 +37,9 @@ const FALTA_NA_SEMANA = 'contar os feriados ao montar a semana';
 export const CAPACIDADES = Object.freeze([
   { id: 'conversa', nome: 'conversa', termos: 'conversa chat discord persona jeito personalidade', chaves: ['YUI_DESKTOP', 'YUI_LACO_DM', 'YUI_PEDIDO_SOLTO', 'YUI_HUMOR'], estado: sempre, codigo: 'src/cerebro/conversa.js',
     faz: (env) => `converso no Discord${comApp(env) ? ', no Yui Desktop e no celular' : ''} com a mesma personalidade e lembro das últimas horas de cada conversa${comSolto(env) ? '; na DM do dono, olho a agenda, as tarefas, os lembretes e a memória dele quando a pergunta vem solta ("tô livre sexta?")' : ''}${comHumor(env) ? '; na DM do dono, entro na brincadeira quando ele brinca e deixo a piada de lado quando o assunto pesa' : ''}`, falta: (env) => [...(comSolto(env) ? [] : ['entender o pedido solto, que está pronto, mas desligado']), ...(comHumor(env) ? [] : ['a ironia no tempo certo, que está pronta, mas desligada']), FALTA_NA_CONVERSA].join('; ') },
-  { id: 'memoria', nome: 'memória', termos: 'memoria lembranca lembra guarda aprende esquece', chaves: ['YUI_MEMORY_ENABLED'], estado: quando('YUI_MEMORY_ENABLED', 'true'), codigo: 'src/core/memory/store.js',
-    faz: 'guardo o que o dono pede, com a memória dele separada da dos outros, acho uma lembrança mesmo quando ele pergunta com outras palavras, e corrijo ou apago quando ele manda', falta: 'perceber a rotina do dono sozinha' },
+  { id: 'memoria', nome: 'memória', termos: 'memoria lembranca lembra guarda aprende esquece', chaves: ['YUI_MEMORY_ENABLED', 'YUI_ROTINA'], estado: quando('YUI_MEMORY_ENABLED', 'true'), codigo: 'src/core/memory/store.js',
+    faz: (env) => `guardo o que o dono pede, separado do que é dos outros, acho mesmo se ele pergunta com outras palavras, e corrijo ou apago quando ele manda${comRotina(env) ? '; percebo o que se repete na agenda e nos lembretes e pergunto' : ''}`,
+    falta: (env) => (comRotina(env) ? FALTA_NA_MEMORIA : 'perceber a rotina dele sozinha, que está pronto, mas desligado') },
   { id: 'voz', nome: 'voz', termos: 'voz fala falar ouve ouvir escuta call microfone audio', chaves: ['YUI_TTS_ENABLED', 'YUI_TTS_OMNIROUTE', 'YUI_TTS_GEMINI', 'YUI_GEMINI_PAGO', 'YUI_DESKTOP'], estado: (env) => (falaNaCall(env) || comApp(env) ? 'ligado' : 'desligado'), codigo: 'src/services/tts/index.js',
     faz: (env) => [falaNaCall(env) ? 'ouço e respondo falando na call do Discord' : 'na call do Discord a minha fala está desligada', comApp(env) ? `no Desktop e no celular o dono pode gravar a fala${['s', ...SIM].includes(valor(env, 'YUI_TTS_OMNIROUTE')) || vozPaga(env) ? ' e ouvir a minha resposta' : ''}` : '', vozPaga(env) ? 'falo mais depressa pela chave paga do dono, até o teto da voz no mês' : ''].filter(Boolean).join('; '), falta: 'atender pelo nome fora do Discord e responder na hora; hoje levo alguns segundos' },
   { id: 'lembretes', nome: 'lembretes e listas', termos: 'lembrete lembretes lista listas avisa alarme', chaves: ['YUI_REMINDERS_ENABLED'], estado: (env) => (valor(env, 'YUI_REMINDERS_ENABLED') === 'false' ? 'desligado' : 'ligado'), codigo: 'src/reminders/assistant.js',
@@ -130,4 +134,6 @@ export const COMPARACAO = Object.freeze([
 ]);
 
 /** A comparação com o que está ligado agora: o que já funciona não é dito como o que falta. */
-export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l[0] === 'conversa e jeito próprio' && (comSolto(env) || comHumor(env)) ? [l[0], comSolto(env) && comHumor(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) && comHumor(env) ? FALTA_NA_CONVERSA : comSolto(env) ? 'ironia no tempo certo' : 'entender qualquer pedido solto'] : l));
+export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l[0] === 'conversa e jeito próprio' && (comSolto(env) || comHumor(env)) ? [l[0], comSolto(env) && comHumor(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) && comHumor(env) ? FALTA_NA_CONVERSA : comSolto(env) ? 'ironia no tempo certo' : 'entender qualquer pedido solto']
+  // na DM, a procura na memória só entra nas perguntas soltas: sem o pedido solto, a nota não sobe
+  : l[0] === 'memória do dono' && comRotina(env) ? [l[0], comSolto(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) ? FALTA_NA_MEMORIA : 'procurar na memória também nas perguntas soltas da DM'] : l));

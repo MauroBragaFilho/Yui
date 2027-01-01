@@ -57,6 +57,16 @@ export async function dadosParaAvisosPessoais({ env = process.env, agora = Date.
   }
 }
 
+/** Os compromissos das últimas semanas, para a rotina do dono (src/cerebro/rotina.js). Nunca lança; null = desligado, portão fechado ou falha. */
+export async function dadosParaRotina({ env = process.env, de, ate, deps = {} } = {}) {
+  if (!googleLigado(env)) return null;
+  try {
+    return await googleDoProcesso(env, deps).dadosParaRotina({ de, ate });
+  } catch {
+    return null;
+  }
+}
+
 /** As linhas do relatório matinal ("Agenda e tarefas de hoje") ou null (desligado, sem conexão ou falha: o relatório fica idêntico). */
 export async function linhasDoRelatorioMatinal({ env = process.env, now = new Date(), deps = {} } = {}) {
   if (!googleLigado(env)) return null;
