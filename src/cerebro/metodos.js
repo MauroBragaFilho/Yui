@@ -114,7 +114,7 @@ export function registerCerebroMethods(server, deps = {}) {
   // ── Memória ──
   handle('memory.recall', async (p, meta) => {
     const ctx = contextFromWire(p?.ctx, meta);
-    return store.recall(ctx, String(p?.query ?? '').slice(0, 4000), { limit: clampInt(p?.limit, 1, 50, 8), type: typeof p?.type === 'string' ? p.type : null });
+    return store.recall(ctx, String(p?.query ?? '').slice(0, 4000), { limit: clampInt(p?.limit, 1, 50, 8), type: typeof p?.type === 'string' ? p.type : null, amplo: p?.amplo === true });
   });
   handle('memory.list', async (p, meta) => {
     const ctx = contextFromWire(p?.ctx, meta);

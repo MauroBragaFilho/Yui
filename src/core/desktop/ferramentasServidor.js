@@ -417,14 +417,14 @@ export function criarFerramentasDoServidor({ env = process.env, deps = {} } = {}
       },
     },
     {
-      id: 'memoria_buscar', descricao: `${DESC}Busca na memória pessoal do dono (o que a Yui já guardou sobre ele) por palavras-chave.`,
-      props: { busca: { type: 'string', maxLength: 120, description: 'palavras-chave' } }, required: ['busca'], acao: 'memory.read_own', legado: 'allow',
+      id: 'memoria_buscar', descricao: `${DESC}Busca na memória pessoal do dono (o que a Yui já guardou sobre ele). A procura é por palavra, e ele raramente pergunta com as mesmas palavras que usou ao contar: mande as da pergunta que importam e mais algumas parecidas. Se nada do que voltar responder, procure mais UMA vez com palavras diferentes (o nome mais comum da coisa, a marca, a peça, quem estava junto) antes de dizer que não lembra.`,
+      props: { busca: { type: 'string', maxLength: 200, description: 'de 4 a 10 palavras soltas: as da pergunta que importam e sinônimos, o nome comum da coisa ou da pessoa, o assunto. "qual o nome da minha pequena?" vira "pequena filha menina criança"; "quando renova a proteção do carango?" vira "carango carro veículo proteção seguro apólice vence"' } }, required: ['busca'], acao: 'memory.read_own', legado: 'allow',
       // o interruptor da memória é lido SÓ por isMemoryEnabled (o painel muda ao vivo; test:painelconfig confere quem lê a chave): a rota passa
       // deps.memoriaLigada = isMemoryEnabled; sem ela, a memória fica fora (falha fechada)
       disponivel: (ctx) => (deps.memoriaLigada ?? (() => false))() && ctx?.memoryScope === 'personal',
       async executar({ busca }, ctx) {
         const memoria = deps.memoria ?? (await import('../memory/facade.js'));
-        const achadas = (await memoria.recall(ctx, busca, { limit: 8 })).filter((m) => m && m.estado !== 'arquivado');
+        const achadas = (await memoria.recall(ctx, busca, { limit: 8, amplo: true })).filter((m) => m && m.estado !== 'arquivado');
         return achadas.length ? achadas.map((m) => `- [${m.type}] ${semControle(m.content, 400)}`).join('\n') : 'Nada encontrado na memória.';
       },
     },

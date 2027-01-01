@@ -71,9 +71,9 @@ async function ask(method, params, { effect = false } = {}) {
   }
 }
 
-export function recall(ctx, query, { limit = 8, type = null } = {}) {
-  if (!remote) return store.recall(ctx, query, { limit, type });
-  return ask('memory.recall', { ctx: wireContext(ctx), query: String(query ?? ''), limit, type });
+export function recall(ctx, query, { limit = 8, type = null, amplo = false } = {}) {
+  if (!remote) return store.recall(ctx, query, { limit, type, amplo });
+  return ask('memory.recall', { ctx: wireContext(ctx), query: String(query ?? ''), limit, type, ...(amplo ? { amplo: true } : {}) });
 }
 
 export function remember(ctx, item = {}) {

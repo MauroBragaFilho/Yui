@@ -160,7 +160,7 @@ export function regrasDoPedidoSolto(nomes) {
     '- Achou uma coisa só que combina: responda sobre ela, dizendo qual é. Achou mais de uma: diga quais, em uma frase, e pergunte qual. Não achou: diga onde procurou e peça só o que falta.',
     '- Ele não disse o que fazer ("resolve", "cuida disso", "vê isso")? Mostre o que achou e pergunte o que fazer: não apague, não conclua e não mude nada.',
     ...(tem('yui_agenda_ler') ? ['- Perguntou se está livre, se dá tempo ou o que está marcado: leia a agenda daquele período, responda sim ou não primeiro e cite só o que está marcado perto.'] : []),
-    ...(tem('yui_memoria_buscar') ? ['- Perguntou algo que ele já te contou: olhe a conversa acima e, se não estiver nela, chame yui_memoria_buscar antes de dizer que não lembra. Nunca complete de cabeça.'] : []),
+    ...(tem('yui_memoria_buscar') ? ['- Perguntou algo que ele já te contou: olhe a conversa acima e, se não estiver nela, chame yui_memoria_buscar antes de dizer que não lembra, com as palavras dele e outras parecidas que ele pode ter usado ao contar. Nunca complete de cabeça.'] : []),
     ...(tem('yui_lembretes_criar') ? ['- Pediu para você não deixar ele esquecer, cobrar ou chamar: é um lembrete. Falta só a hora? Pergunte só a hora.'] : []),
     ...(tem('yui_listas_ler') ? ['- Pôr ou tirar item de uma lista salva (compras, mercado) não dá por aqui: diga para ele escrever, por exemplo, "adiciona leite na lista de compras", com o item e a lista que ele citou. Não diga que anotou.'] : []),
     '- Só contou algo que tem a fazer, sem pedir: converse e não crie nada. No máximo, ofereça em uma frase curta ("quer que eu te lembre?").',
