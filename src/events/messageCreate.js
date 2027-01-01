@@ -25,6 +25,7 @@ import {
     transcreverAudioDaMensagem, estadoDoAudio, listaDeAnexos, audiosDaMensagem, textoComVoz, blocoDoArquivoDeAudio,
     lembrarTextoDoAudio, textoLembradoDoAudio, RESPOSTA_FIXA_FALHA, NOTA_AUDIO_NAO_TRANSCRITO,
 } from '../discord/audioDaMensagem.js';
+import { lerPdfDoPedido, marcarPdfsComoAvisados, respostaFixaDoPdf, SO_PDF_SEARCH_PROMPT } from '../discord/pdfDaMensagem.js';
 
 // ---------------------------------------------------------------------------------------------
 // Bloco CONTEXTO: teto de caracteres
@@ -195,7 +196,7 @@ async function fetchAttachmentText(item, settings, fetchText, fetchOptions) {
  * Regras: só do CDN do Discord (host conferido antes de baixar), sem redirecionamento, até 100 KB por arquivo
  * (YUI_ATTACH_TEXT_MAX_KB), no máximo 3 arquivos e 12000 caracteres no total (YUI_ATTACH_TEXT_MAX_CHARS);
  * YUI_READ_TEXT_ATTACHMENTS=false desliga. O texto sai CERCADO como dado não confiável (a mesma marca do texto da web).
- * Resultado: { total, hidden, label, maxKb, readCount, chars, items: [{ name, kb, status, reason, truncated, textLike }], blocks }
+ * Resultado: { total, hidden, label, maxKb, readCount, chars, items: [{ name, ext, kb, status, reason, truncated, textLike }], blocks }
  * (`textLike`: o anexo é de um tipo que a Yui lê, .txt, .md ou .log).
  */
 export async function readTextAttachments(attachments, { env = process.env, fetchText = attachmentDeps.fetchText, fetchOptions = {} } = {}) {
@@ -206,7 +207,7 @@ export async function readTextAttachments(attachments, { env = process.env, fetc
     const jobs = [];
     try {
         for (const item of desc.items) {
-            const out = { name: item.name, kb: item.kb, status: 'skipped', reason: '', truncated: false, textLike: item.textLike === true };
+            const out = { name: item.name, ext: item.ext, kb: item.kb, status: 'skipped', reason: '', truncated: false, textLike: item.textLike === true };
             result.items.push(out);
             if (!item.textLike) out.reason = 'type';
             else if (!settings.enabled) out.reason = 'disabled';
@@ -704,8 +705,12 @@ export default {
                     history.push({ line: `${authorName}: ${content}`, keep: msg.id === repliedMessage?.id });
                 }
                 const contextLines = capContextLines(history);
+                // PDF (YUI_LER_PDF, desligada): o desta mensagem, o da respondida, o da encaminhada ou o de que a conversa já tratava. Nunca lança.
+                const pdf = await lerPdfDoPedido({ message, anexos: anexosDoPrompt, respondida: repliedMessage, snapshot, ehEncaminhada, texto: currentUserPrompt, recentes: sortedMessages, yuiId: client.user.id });
                 const attachments = await attachmentsPromise;
                 const vision = await visionPromise;
+                if (pdf?.esquecido) { replyQuietly(message, 'Pronto, deixei esse arquivo de lado.'); return; }
+                if (pdf?.origem === 'propria') marcarPdfsComoAvisados(attachments, anexosDoPrompt);
                 const hasText = currentUserPrompt.trim().length > 0;
                 const visionBlock = applyVisionToAttachments(attachments, vision, { origem: escolha.origem ?? 'propria' });
                 // Visão tentada e sem êxito (total ou parcial): a IA é avisada, com ou sem texto, e a foto não é avisada duas vezes.
@@ -714,16 +719,18 @@ export default {
                 if (notaImagem && escolha.origem === 'propria') marcarImagensComoAvisadas(attachments);
                 const textoEncaminhado = blocoDoTextoEncaminhado(snapshot);
                 const audio = applyAudioToAttachments(attachments, audioDaMensagem, anexosDoPrompt);
-                const attachmentPrompt = [buildAttachmentPrompt(attachments, { hasText }), visionBlock, notaImagem, textoEncaminhado, audio.prompt].filter(Boolean).join('\n');
+                const attachmentPrompt = [buildAttachmentPrompt(attachments, { hasText }), visionBlock, notaImagem, textoEncaminhado, audio.prompt, pdf?.prompt].filter(Boolean).join('\n');
                 const currentDate = new Date().toLocaleString('pt-BR', { timeZone: fusoDoDono(), weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
                 let envInfo = '';
                 if (config.sendEnvironmentInfo) {
                     envInfo = `Servidor: ${message.guild?.name || 'DM'} | Canal: #${message.channel?.name || 'Chat'}\n`;
                 }
                 const finalPrompt = `--- CONTEXTO ---\nData: ${currentDate}\n${envInfo}${contextLines.join('\n')}\n--- MENSAGEM ATUAL ---\n${message.author.username}: "${hasText ? currentUserPrompt : NO_TEXT_LINE}"\n${attachmentPrompt ? `${attachmentPrompt}\n` : ''}INSTRUÇÃO: Responda diretamente à mensagem atual. Não repita o que o usuário disse nem o que você disse antes.`;
-                if (!hasText && attachments.total === 0 && !vision.ok && !textoEncaminhado) {
+                if (!hasText && pdf?.reason && attachments.readCount === 0 && !vision.ok && !audio.lido && !textoEncaminhado) {
+                    if (allowFixedReply(message.author.id)) replyQuietly(message, respostaFixaDoPdf(pdf));
+                } else if (!hasText && attachments.total === 0 && !vision.ok && !textoEncaminhado && !pdf?.lido) {
                     if (allowFixedReply(message.author.id)) replyQuietly(message, 'Oi! Vi que me marcou, mas não entendi o que você precisa.');
-                } else if (!hasText && attachments.readCount === 0 && !vision.ok && !audio.lido && !textoEncaminhado) {
+                } else if (!hasText && attachments.readCount === 0 && !vision.ok && !audio.lido && !textoEncaminhado && !pdf?.lido) {
                     // Só anexo e nada pôde ser lido: resposta fixa, sem gastar a IA (e sem repetir o nome do arquivo na resposta).
                     if (allowFixedReply(message.author.id)) replyQuietly(message, attachmentOnlyReply(attachments));
                 } else {
@@ -731,9 +738,10 @@ export default {
                     // Com texto de anexo LIDO o arquivo é dado de terceiros (M1/M2/B3): sem ferramentas (um .log não pode acionar ban, download,
                     // entrada em call...), fora do historico.txt e do alerta de conteúdo suspeito, e sem provedor anônimo. `attachmentBlock` é o
                     // trecho exato do prompt que carrega o arquivo.
-                    const attachmentOptions = (attachments.readCount > 0 || vision.ok || (audio.lido && !audioDaMensagem?.comoFala)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {};
+                    const attachmentOptions = (attachments.readCount > 0 || vision.ok || pdf?.lido || (audio.lido && !audioDaMensagem?.comoFala)) ? { disableTools: true, attachmentBlock: attachmentPrompt } : {};
                     // Texto encaminhado é dado de terceiros, como o de um arquivo: sem ferramentas, e o trecho exato vai em attachmentBlock.
                     if (textoEncaminhado) { attachmentOptions.disableTools = true; attachmentOptions.attachmentBlock = attachmentPrompt; }
+                    if (pdf?.lido && !hasText && attachments.readCount === 0) attachmentOptions.searchPrompt = SO_PDF_SEARCH_PROMPT;
                     addToQueue(finalPrompt, message, 'mention', { allowSearch: true, searchPrompt: hasText ? currentUserPrompt : ATTACH_ONLY_SEARCH_PROMPT, guildId: message.guildId, ...attachmentOptions });
                 }
             } catch (error) {

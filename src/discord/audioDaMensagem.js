@@ -17,6 +17,7 @@ import { isDiscordCdn } from '../services/vision.js';
 import { audioSettings, formatoDeEntrada, transcreverAudio } from '../core/audio/transcreverAudio.js';
 import { fenceUntrustedWeb } from '../core/ai/llmSafety.js';
 import { logger } from '../utils/logger.js';
+import { baixarComLimite } from '../utils/baixarComLimite.js';
 
 /** Só para os testes: o download (a Groq falsa se troca em src/core/audio/transcreverAudio.js, transcricaoDeps). */
 export const audioDiscordDeps = { fetch: (...a) => globalThis.fetch(...a) };
@@ -92,28 +93,7 @@ export function audiosDaMensagem(message) {
   return out.sort((a, b) => Number(b.voz) - Number(a.voz));
 }
 
-async function baixarAudio(att, maxBytes) {
-  const res = await audioDiscordDeps.fetch(att.url, { redirect: 'error', signal: AbortSignal.timeout(AUDIO_PRAZO_DO_DOWNLOAD_MS) });
-  if (!res?.ok) throw new Error(`download HTTP ${res?.status}`);
-  const declarado = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(declarado) && declarado > maxBytes) throw new Error('grande');
-  if (res.body && typeof res.body.getReader === 'function') {
-    const leitor = res.body.getReader();
-    const pedacos = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await leitor.read();
-      if (done) break;
-      total += value.length;
-      if (total > maxBytes) { try { await leitor.cancel(); } catch { /* */ } throw new Error('grande'); }
-      pedacos.push(Buffer.from(value));
-    }
-    return Buffer.concat(pedacos);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new Error('grande');
-  return buf;
-}
+const baixarAudio = (att, maxBytes) => baixarComLimite(att.url, { maxBytes, prazoMs: AUDIO_PRAZO_DO_DOWNLOAD_MS, fetch: audioDiscordDeps.fetch });
 
 const cortar = (texto, max) => (texto.length > max ? `${texto.slice(0, max - 1)}…` : texto);
 
