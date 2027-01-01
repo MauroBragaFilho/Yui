@@ -61,6 +61,7 @@ import { conversaNova, horasDoCumprimento, hashDaSessao, instrucaoDeCumprimento 
 import {
   criarConversas, ID_CONVERSA_RE, FRACAO_DE_ALERTA, FRACAO_LIMITE, SAIDA_DO_RESUMO_TOKENS, TEXTO_NADA_PARA_COMPACTAR, visaoDaConversa, itemDaLista, validarAlteracao, ErroDeConversa,
 } from './conversas.js';
+import { linhaDaVoz, veioPorVoz } from './porVoz.js';
 import {
   lerOuvindoDoCabecalho, linhaDoOuvindo, limparOuvindo, midiaLigada, reservarVaga, devolverVaga, promptDoComentario, limparComentario, rotearComentariosDeMidia, SAIDA_DO_COMENTARIO_TOKENS,
   MAX_TITULO, MAX_ARTISTA, MAX_APP, TIPOS_DE_MIDIA,
@@ -1098,11 +1099,13 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
       return responderPreRotaDeMidia(ctx, res, d, { fala, stream, resposta: quebrasForaDoBloco(semana.text), conversaId, sessao, agente, via: 'semana' });
     }
   }
+  const porVoz = !programa && !subagente && veioPorVoz(req.headers); // a resposta vai ser falada pelo app: curta, sem lista nem link
   // WhatsApp (YUI_WHATSAPP, padrão off): por código, ANTES do interpretador (ele não vê estes pedidos). Só mensagem nova do dono. A conversa guarda duas linhas neutras.
   if (!programa && !continuacao && !subagente && !retomada && whatsappNaChave(d.env)) {
     const doZap = await rotearWhatsAppDoApp(ctx, d, {
       texto: fala, conversa: `app:${chaveDoAparelho}:${conversaId ?? sessao ?? 'fio'}`, semId: !(conversaId ?? sessao),
-      origem: urlsDeImagem.length || imagensDaUltimaFala(originais).length ? 'anexo' : 'digitado',
+      // falado = como um áudio da DM: pode pedir o resumo e a prévia, mas o "sim" que envia é sempre digitado
+      origem: urlsDeImagem.length || imagensDaUltimaFala(originais).length ? 'anexo' : porVoz ? 'audio' : 'digitado',
       messages: separarAvisosDoApp(originais)?.messages ?? originais,
       endereco: enderecoDoPedido(req, ctx),
     });
@@ -1182,12 +1185,12 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     fala = v.fala;
     extraDaVisao = { imagens: v.imagens, visao: v.estado };
   }
-  if (agente) return conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, respondendo: subagente ? null : falaAntesDaPergunta(corpo.messages), extraDaVisao, stream, entrada, sessao, conversaId, ouvindo, subagente, retomada: Boolean(retomada) });
+  if (agente) return conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, respondendo: subagente ? null : falaAntesDaPergunta(corpo.messages), extraDaVisao, stream, entrada, sessao, conversaId, ouvindo, porVoz, subagente, retomada: Boolean(retomada) });
   // O chat do celular com as ferramentas da Yui (YUI_CELULAR_FERRAMENTAS, padrão off): o mesmo laço do modo agente, com a lista e as instruções do celular. Sem rota de IA com
   // ferramentas nesta instalação, a conversa segue pelo caminho de sempre, abaixo.
   const doCelular = !programa && !retomada ? ferramentasNoCelular(ctx, d, falaDoUsuario) : null;
   if (doCelular) {
-    const feito = await conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, extraDaVisao, stream, entrada: { tools: [], nomes: new Set(), cauda: [], contextoApp: '', escolha: 'auto' }, sessao, conversaId, ouvindo, celular: doCelular });
+    const feito = await conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario, extraDaVisao, stream, entrada: { tools: [], nomes: new Set(), cauda: [], contextoApp: '', escolha: 'auto' }, sessao, conversaId, ouvindo, porVoz, celular: doCelular });
     if (feito !== SEM_ROTA_NO_CELULAR) return feito;
   }
   // `system`, o histórico enviado, `tools` e `tool_choice` NÃO são lidos aqui (no chat do app): o fio é o do servidor e as ferramentas ficam desligadas (ver ai.chatTurn).
@@ -1202,9 +1205,9 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
   const blocoDaPonte = ponte ? ponte.blocoPara('desktop', d.agora().getTime()) : '';
   const sobreEla = programa || retomada ? '' : await d.sobreEla({ ctx, texto: falaDoUsuario, porta: 'desktop' });
   const doZap = programa || retomada ? '' : comoPedirWhatsApp(falaDoUsuario, d.env).trim();
-  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla, doZap].filter(Boolean).join('\n\n')}`;
+  const memoryBlock = `${memoriaBase}\n\n${[d.conversas.blocoDoResumo(conversa), programa?.contexto, cumprimento, linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla, doZap, linhaDaVoz(porVoz)].filter(Boolean).join('\n\n')}`;
   let quemRespondeu = null; // { provedor, modelo } de quem escreveu, para "qual modelo você usa?"
-  const extraDeAuditoria = { ...(programa ? { origem: 'programa', programa: programa.nome } : {}), ...extraDaVisao };
+  const extraDeAuditoria = { ...(programa ? { origem: 'programa', programa: programa.nome } : {}), ...(porVoz ? { porVoz: true } : {}), ...extraDaVisao };
   let turno;
   let resposta;
   try {
@@ -1312,10 +1315,10 @@ function perguntaNoCelular(d, conversa, falaDoUsuario) {
   return falaAntesDaPergunta([...d.conversas.historicoDeTexto(conversa), { role: 'user', content: falaDoUsuario }]);
 }
 
-async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, respondendo = null, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, subagente = null, retomada = false, celular = null }) {
+async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala, respondendo = null, extraDaVisao = {}, stream, entrada, sessao = null, conversaId = null, ouvindo = null, porVoz = false, subagente = null, retomada = false, celular = null }) {
   const { tools, nomes, cauda, contextoApp, escolha, avisos = [], reenvio = false, local = null } = entrada;
   const continuacao = cauda.length > 0 || reenvio;
-  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}), ...(celular ? { celular: true } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
+  const base = { chars: fala.length, stream, modo: 'agente', ...(subagente ? { papel: 'subagente' } : {}), ...(local ? { local: local.id } : {}), ...(celular ? { celular: true } : {}), ...(porVoz ? { porVoz: true } : {}), ferramentas: tools.length, continuacao, ...extraDaVisao };
   // subagente: nada da conversa do dono (nem o fio), memória ou cumprimento; o histórico é o do próprio pedido
   const conversa = subagente ? undefined : await conversaDoTurno(ctx, d, conversaId, { continuacao });
   const historico = subagente ? subagente.historico : conversa ? d.conversas.historicoDeTexto(conversa) : d.fio.ler(CANAL_DESKTOP);
@@ -1325,7 +1328,7 @@ async function conversarComFerramentas(ctx, res, d, { fala, falaDoUsuario = fala
   // o que ela sabe de si, quando a fala do dono é sobre ela (nunca na Programadora nem na retomada); no modelo local vai a versão curta
   const sobreEla = subagente || retomada ? '' : await d.sobreEla({ ctx, texto: falaDoUsuario, porta: celular ? 'celular' : 'desktop', curto: Boolean(local) });
   const doZap = subagente || retomada ? '' : comoPedirWhatsApp(falaDoUsuario, d.env).trim();
-  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla, doZap].filter(Boolean).join('\n\n');
+  const memoryBlock = subagente ? '' : [(await d.montarMemoria(ctx, falaDoUsuario)) ?? '', linhaDoOuvindo(ouvindo), letraDoMomento.bloco, blocoDaPonte.trim(), sobreEla, doZap, linhaDaVoz(porVoz)].filter(Boolean).join('\n\n');
   const cumprimento = subagente ? '' : cumprimentoDoDesktop(d, { historico, sessao, continuacao, retomada, conversa });
   const limiteDaJanela = janelaDoAgente(d.env);
   // As ferramentas da Yui no servidor (yui_*): só no chat do dono, nunca com tool_choice "none"; o nome do app que colidir vence.
