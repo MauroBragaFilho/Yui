@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { docx, pptx, xlsx, zip } from './helpers/documentosFalsos.js';
+import { bloquearOProcessoDaLeitura, docx, pptx, xlsx, zip } from './helpers/documentosFalsos.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..');
@@ -27,6 +27,7 @@ Object.assign(process.env, {
 });
 const CHAVES = ['YUI_LER_PDF', 'YUI_LER_OFFICE', 'YUI_LER_PDF_MAX_MB', 'YUI_DM_EVERYONE', 'YUI_READ_TEXT_ATTACHMENTS', 'YUI_GEMINI_PAGO', 'GEMINI_PAID_API_KEYS', 'GEMINI_PAID_API_KEY', 'GEMINI_API_KEY', 'YUI_GATEWAY_DISABLE', 'YUI_GEMINI_PAGO_TETO', 'GEMINI_VISION_MODEL', 'YUI_AUDIO'];
 for (const k of CHAVES) delete process.env[k];
+bloquearOProcessoDaLeitura();
 process.chdir(tmp);
 
 const state = { queue: [], recusa: null };
@@ -655,8 +656,9 @@ await test('com dois tipos lembrados: "no word" vai ao Word mesmo com um PDF mai
   daYui((await mandar({ content: 'resume', attachments: [pdf()] })).msg);
   for (const fala of ['no word, qual a multa?', 'qual a multa no word?', 'no word, qual a multa do contrato?']) { const r = await mandar({ content: fala }); assert.match(r.prompt, /Da multa de 2%/, fala); daYui(r.msg); }
   daYui((await mandar({ content: 'resume', attachments: [arquivo('gastos.xlsx')] })).msg);
+  for (const fala of ['qual a multa do contrato?', 'o que diz a cláusula 2 do contrato?', 'o que tem na linha 10 do contrato?']) { const r = await mandar({ content: fala }); assert.match(r.prompt, /Da multa de 2%/, fala); daYui(r.msg); }
   const e = await mandar({ content: 'esquece esse excel' }); assert.deepEqual(e.replies, ['Pronto, deixei esse arquivo de lado.']); daYui(e.msg);
-  const r = await mandar({ content: 'qual a multa do contrato?' }); assert.equal(r.baixados.length, 1); assert.ok(!/gastos/.test(r.baixados[0].url)); daYui(r.msg);
+  const r = await mandar({ content: 'qual o valor total do documento?' }); assert.equal(r.baixados.length, 1); assert.ok(!/gastos/.test(r.baixados[0].url)); daYui(r.msg);
   const tudo = await mandar({ content: 'esquece esse arquivo' }); assert.deepEqual(tudo.replies, ['Pronto, deixei esse arquivo de lado.']); daYui(tudo.msg);
   assert.equal((await mandar({ content: 'qual a multa do contrato?' })).baixados.length, 0);
 });

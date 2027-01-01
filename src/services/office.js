@@ -21,7 +21,7 @@ const PRAZO_DA_LEITURA_MS = 15_000;
 const MEMORIA_MB = 384;
 const PROCESSO = fileURLToPath(new URL('./officeProcesso.js', import.meta.url));
 /** O processo da leitura não recebe as chaves nem os endereços da Yui: só o que o Node precisa para subir (e, nos testes, o bloqueio de rede). */
-export const ambiente = () => Object.fromEntries([...Object.entries(process.env).filter(([k]) => /^(?:SYSTEMROOT|WINDIR|TE?MP|NODE_ENV|NODE_OPTIONS|YUI_TESTE_BLOQUEIO_\w+)$/i.test(k)), ['YUI_OFFICE_PROCESSO', '1']]);
+export const ambiente = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:SYSTEMROOT|WINDIR|TE?MP|NODE_ENV|NODE_OPTIONS|YUI_TESTE_BLOQUEIO_\w+)$/i.test(k)));
 
 const OPENXML = 'application/vnd.openxmlformats-officedocument';
 // Os formatos antigos (.doc, .xls e .ppt) entram para a pessoa ouvir o motivo em vez de silêncio
@@ -77,7 +77,7 @@ export function lerOfficeBytes(buf, { prazoMs = PRAZO_DA_LEITURA_MS, teste = {} 
       resolve(r);
     };
     try {
-      filho = fork(PROCESSO, [], { execArgv: [`--max-old-space-size=${teste.memoriaMb ?? MEMORIA_MB}`], env: ambiente(), serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+      filho = fork(PROCESSO, ['ler'], { execArgv: [`--max-old-space-size=${teste.memoriaMb ?? MEMORIA_MB}`], env: ambiente(), serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
       filho.on('message', fim);
       filho.on('error', () => fim(falha('falhou')));
       // 134 ou SIGABRT: o Node desistiu por falta de memória

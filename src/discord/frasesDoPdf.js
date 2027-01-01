@@ -117,6 +117,13 @@ const TIPO_FALADO = [
 /** O tipo de arquivo de que a fala dá pista ("no word", "na aba 2", "esse slide"), para escolher entre os lembrados: 'pdf' | 'excel' | 'word' | 'powerpoint' | ''. */
 export const pistaDoTipo = (texto) => { const t = normalizar(texto); return TIPO_FALADO.find(([, re]) => re.test(t))?.[0] ?? ''; };
 
+const SEM_NOME = /^(?:pdf|documento|arquivo|anexo|planilha|apresentacao|word|excel|csv|slides?|copia|final|novo|nova)$/;
+/** A fala usa uma palavra do nome do arquivo ("qual a multa do contrato?" e contrato-aluguel.docx)? Só serve para escolher entre os lembrados. */
+export function citaONome(texto, nome) {
+  const palavras = new Set(normalizar(texto).split(/[^a-z0-9]+/));
+  return normalizar(String(nome ?? '').replace(/\.[a-z0-9]+$/i, '')).split(/[^a-z]+/).some((p) => p.length >= 4 && !SEM_NOME.test(p) && palavras.has(p));
+}
+
 const DO_TIPO = 'pdf|planilha|excel|csv|xlsx?|word|docx?|apresentacao|power ?point|pptx?|slides?';
 const ESQUECE = new RegExp(`${ABERTURA}(?:esquec[ae]|esquecer|deixa (?:pra|para) la|larga) ${DETERMINANTE} (?:${DO_TIPO}|${COISA})(?:[\\s,]+(?:${DO_TIPO}|ai|de antes|anterior|agora|por favor|yui))*[\\s.!]*$`);
 /** "Esquece esse PDF": o tipo citado, 'todos' ("esquece esse arquivo") ou ''. Só o pedido direto e sozinho: "não esquece do boleto" e "esqueci o documento em casa" são outra conversa. */

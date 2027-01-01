@@ -15,7 +15,7 @@ import { isOwnerId } from '../core/permissions.js';
 import { aoEsquecerTudo } from '../core/desktop/gancho.js';
 import { fenceUntrustedWeb } from '../core/ai/llmSafety.js';
 import { comecarADigitar } from './digitando.js';
-import { citaOffice, citaOPdf, continuaOPdf, pedeAcao, pedeParaEsquecer, pistaDoTipo } from './frasesDoPdf.js';
+import { citaOffice, citaONome, citaOPdf, continuaOPdf, pedeAcao, pedeParaEsquecer, pistaDoTipo } from './frasesDoPdf.js';
 import { listaDeAnexos } from './audioDaMensagem.js';
 
 const VALIDADE_MS = 30 * 60_000; // por quanto tempo "o PDF" ainda é o último
@@ -67,7 +67,8 @@ export function escolherPdf({ message, anexos = message?.attachments, respondida
   const pista = pistaDoTipo(texto);
   const servem = validos.filter((g) => quer(g.att));
   const daResposta = respondida && respondida.author?.id === yuiId ? servem.find((g) => g.ids.has(String(respondida.reference?.messageId ?? ''))) : null; // responde ao que a Yui disse sobre ele
-  const vale = daResposta ?? servem.find((g) => tipoDe(g.att) === pista) ?? servem[0]; // "no word, qual a multa?": o Word, mesmo com um PDF mais novo
+  // "a multa do contrato" vai ao contrato.docx, e "no word" ao Word, mesmo com um arquivo mais novo na conversa
+  const vale = daResposta ?? servem.find((g) => citaONome(texto, g.att.name)) ?? servem.find((g) => tipoDe(g.att) === pista) ?? servem[0];
   const citou = cita || citados.length > 0;
   const comPdf = recentes.filter((m) => pdfsDaMensagem(m).some(quer));
   const minhaComPdf = comPdf.findLast((m) => m.author?.id === message.author?.id);

@@ -350,12 +350,15 @@ function simbolo(t) {
   return codigo > 32 && codigo < 0xd800 ? String.fromCodePoint(codigo) : '[símbolo]'; // as fontes de símbolo usam F000 em diante
 }
 
+const entreParenteses = (c) => (/^[\p{L}\p{N}.,%]*$/u.test(c) ? c : `(${c})`);
+const soUmTermo = (c) => (/^(?:\p{L}|[\d.,]*)$/u.test(c) ? c : `(${c})`); // 1/(2a) não é 1/2a
 /** As partes de uma equação que mudam o valor quando somem: 1/2 não é 12, e 10^3 não é 103. */
 const EQUACAO = {
-  num: (c) => c, den: (c) => `/${c}`, sup: (c) => (c ? `^${c}` : ''), sub: (c) => (c ? `_${c}` : ''), deg: (c) => (c ? `[índice ${c}]` : ''), rad: (c) => `√${c}`, d: (c) => c, mr: (c) => `${c}; `,
+  num: entreParenteses, den: (c) => `/${soUmTermo(c)}`, sup: (c) => (c ? `^${soUmTermo(c)}` : ''), sub: (c) => (c ? `_${entreParenteses(c)}` : ''),
+  deg: (c) => (c ? `[índice ${c}]` : ''), rad: (c) => `√(${c})`, mr: (c) => `${c}; `,
+  d: (c, { begChr = '(', endChr = ')', sepChr = '|' }) => begChr + (sepChr && c.endsWith(sepChr) ? c.slice(0, -sepChr.length) : c) + endChr, // |x| não é (x)
+  nary: (c, { chr }) => (chr ? c : `∫${c}`), // o Word só grava o sinal quando não é a integral
 };
-const entreParenteses = (c, sempre) => (sempre || !/^[\p{L}\p{N}.,%]*$/u.test(c) ? `(${c})` : c);
-
 const novoParagrafo = () => ({ pedacos: [], estilo: '', numId: null, ilvl: null, apagado: false });
 
 /** { linhas, cortado }. `rotulo(par)` dá a numeração (só Word); `semCampos` tira número de slide e data das notas. */
@@ -371,8 +374,9 @@ function paragrafos(xml, { rotulo = null, max = MAX_TEXTO, semCampos = false } =
   let notaFora = false;
   let lidos = 0;
   let cortado = false;
-  let equacao = null; // as partes abertas da equação: { tag, em }
+  let equacao = null; // as partes abertas da equação: { tag, em } e os sinais delas
   let sobrescrito = false;
+  let noExpoente = false;
   let caixa = null; // a caixa de seleção dos formulários antigos
 
   const atual = () => pilha[pilha.length - 1] ?? solto;
@@ -402,7 +406,9 @@ function paragrafos(xml, { rotulo = null, max = MAX_TEXTO, semCampos = false } =
         const comprido = t.texto.length > max;
         cortado ||= comprido;
         let s = desescapar(comprido ? t.texto.slice(0, max + 1) : t.texto);
-        if (sobrescrito && /^\d/.test(s) && /\d$/.test(atual().pedacos.at(-1) ?? '')) s = `^${s}`; // "10³" com formatação não é 103
+        const expoente = sobrescrito && (noExpoente || (/^[-−–+]?\d|^[-−–+]$/.test(s) && /\d$/.test(atual().pedacos.at(-1) ?? '')));
+        if (expoente && !noExpoente) s = `^${s}`; // "10³" com formatação não é 103, e 10⁻³ não é 10-3
+        noExpoente = expoente;
         atual().pedacos.push(s);
         lidos += s.length;
       }
@@ -428,12 +434,19 @@ function paragrafos(xml, { rotulo = null, max = MAX_TEXTO, semCampos = false } =
       const { pedacos } = atual();
       if (!t.fecha && !t.so) { if (equacao.length >= MAX_ANINHAMENTO) throw falha('recusado'); equacao.push({ tag: t.tag, em: pedacos.length }); }
       else if (t.fecha && equacao.at(-1)?.tag === t.tag) {
-        const c = pedacos.splice(equacao.pop().em).join('');
-        pedacos.push(EQUACAO[t.tag](t.tag === 'mr' || t.tag === 'deg' ? c : entreParenteses(c, t.tag === 'd' || t.tag === 'rad')));
+        const parte = equacao.pop();
+        pedacos.push(EQUACAO[t.tag](pedacos.splice(parte.em).join(''), parte));
         lidos += 4;
       }
-    } else if (equacao && t.tag === 'e' && t.fecha && equacao.at(-1)?.tag === 'mr') { atual().pedacos.push(' '); lidos++; }
-    else if (equacao && t.tag === 'chr' && !t.fecha) { atual().pedacos.push(atr(t, 'val').slice(0, 2)); lidos++; } // o somatório, o produtório
+    } else if (equacao && t.tag === 'e' && !t.so) {
+      const dentro = equacao.at(-1);
+      const s = t.fecha ? { mr: ' ', d: dentro?.sepChr ?? '|' }[dentro?.tag] : dentro?.tag === 'nary' ? ' ' : '';
+      if (s) { atual().pedacos.push(s); lidos++; }
+    } else if (equacao?.length && !t.fecha && /^(?:chr|begChr|endChr|sepChr)$/.test(t.tag)) {
+      const dentro = equacao.at(-1);
+      dentro[t.tag] = atr(t, 'val').slice(0, 2);
+      if (t.tag === 'chr' && dentro.tag === 'nary') { atual().pedacos.push(dentro.chr); lidos++; }
+    }
     else if (t.tag === 'pPr') emPPr = !t.fecha && !t.so;
     else if (t.tag === 'pStyle') { if (emPPr) atual().estilo = atr(t, 'val'); }
     else if (t.tag === 'numId') { if (emPPr) atual().numId = atr(t, 'val'); }
@@ -563,18 +576,35 @@ function emVolta(itens) {
   if (primeiro < 0) return ['', ''];
   const ultimo = itens.findLastIndex((x) => x.c && '0#?'.includes(x.c));
   if (itens[ultimo + 1]?.c === ',') return ['', '']; // mostra em milhares ou milhões: o valor guardado é outro
-  const junta = (lista) => lista.map((x) => x.lit ?? (/\p{Sc}/u.test(x.c) ? x.c : ' ')).join('').replace(/\s+/g, ' ').trim();
+  const junta = (lista) => lista.map((x) => (/^[-()]$/.test(x.lit) ? ' ' : x.lit ?? (/\p{Sc}/u.test(x.c) ? x.c : ' '))).join('').replace(/\s+/g, ' ').trim();
   return [itens.slice(0, primeiro), itens.slice(ultimo + 1)].map(junta).map((s) => (/[\p{L}\p{Sc}°]/u.test(s) ? s.slice(0, 30) : ''));
 }
 
-/** O que o código de formato pede: { tipo: '', '%', 'data', 'hora', 'datahora', 'decorrido' ou 'zeros' }. Só a primeira seção. */
+/** As seções do código de formato ("positivo;negativo", ou com condição: "[<=9999999999](00) 0000-0000;(00) 00000-0000"). */
 function formato(codigo) {
   const s = String(codigo ?? '').slice(0, 255);
+  const secoes = [];
+  for (let i = 0; i >= 0 && i <= s.length && secoes.length < 3;) { const r = secao(s, i); secoes.push(r); i = r.fim; }
+  return secoes;
+}
+
+const COMPARA = { '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b, '=': (a, b) => a === b, '<>': (a, b) => a !== b };
+/** A seção que vale para este número. */
+function secaoPara(n, secoes) {
+  if (secoes.some((x) => x.condicao)) return secoes.find((x) => !x.condicao || COMPARA[x.condicao[0]](n, x.condicao[1])) ?? secoes[0];
+  return n < 0 && !secoes[0]?.tipo && secoes[1]?.tipo === '' ? secoes[1] : secoes[0];
+}
+
+/** Uma seção, a partir de `i`: { tipo: '', '%', 'data', 'hora', 'datahora', 'decorrido' ou 'zeros', condicao, fim: onde a próxima começa, ou -1 }. */
+function secao(s, i) {
+  let condicao = null;
+  let fim = -1;
+  const pronta = (x) => ({ ...x, condicao, fim });
   const itens = []; // { c } = caractere de formato; { lit } = texto fixo
   let decorrido = '';
-  for (let i = 0; i < s.length; i++) {
+  for (; i < s.length; i++) {
     const c = s[i];
-    if (c === ';') break;
+    if (c === ';') { fim = i + 1; break; }
     if (c === '"') { let f = s.indexOf('"', i + 1); if (f < 0) f = s.length; itens.push({ lit: s.slice(i + 1, f) }); i = f; }
     else if (c === '\\') itens.push({ lit: s[++i] ?? '' });
     else if (c === '_') { i++; itens.push({ lit: ' ' }); }
@@ -585,19 +615,21 @@ function formato(codigo) {
       const dentro = s.slice(i + 1, f).toLowerCase();
       if (/^(h+|m+|s+)$/.test(dentro)) decorrido = dentro;
       else if (dentro[0] === '$') itens.push({ lit: s.slice(i + 2, f).split('-')[0] }); // [$US$-409]
+      const m = /^([<>]=?|<>|=)(-?\d+(?:\.\d+)?)$/.exec(dentro);
+      if (m) condicao = [m[1], Number(m[2])];
       i = f;
     } else itens.push({ c });
   }
   const soltos = itens.map((x) => x.c ?? '').join('').toLowerCase();
-  if (decorrido) return { tipo: 'decorrido', unidade: decorrido, soltos };
-  if (soltos.includes('%')) return { tipo: '%' };
+  if (decorrido) return pronta({ tipo: 'decorrido', unidade: decorrido, soltos });
+  if (soltos.includes('%')) return pronta({ tipo: '%' });
   const dia = /[dy]/.test(soltos);
   const hora = /[hs]/.test(soltos);
-  if (dia || hora) return { tipo: dia && hora ? 'datahora' : dia ? 'data' : 'hora', soltos };
-  if (soltos.includes('m')) return { tipo: 'data', soltos };
-  if (soltos.split('0').length > 2 && !/[.,e?@]/.test(soltos)) return { tipo: 'zeros', itens };
+  if (dia || hora) return pronta({ tipo: dia && hora ? 'datahora' : dia ? 'data' : 'hora', soltos });
+  if (soltos.includes('m')) return pronta({ tipo: 'data', soltos });
+  if (soltos.split('0').length > 2 && !/[.,e?@]/.test(soltos)) return pronta({ tipo: 'zeros', itens });
   const [antes, depois] = emVolta(itens);
-  return { tipo: '', antes, depois };
+  return pronta({ tipo: '', antes, depois, comSinal: itens.some((x) => /^[-(]$/.test(x.lit ?? x.c)) });
 }
 
 const dois = (n) => String(n).padStart(2, '0');
@@ -618,10 +650,11 @@ function comZeros(n, itens) {
   return (n < 0 ? '-' : '') + saida.reverse().join('');
 }
 
-function numero(v, f, d1904) {
+function numero(v, secoes = [], d1904) {
   const n = Number(v);
   if (v === '' || !Number.isFinite(n)) return v;
-  const geral = () => String(Number(n.toPrecision(15))).replace('.', ',');
+  const f = secaoPara(n, secoes);
+  const geral = (x = n) => String(Number(x.toPrecision(15))).replace('.', ',');
   const tipo = f?.tipo ?? '';
   if (tipo === '%') return `${String(Number((n * 100).toPrecision(12))).replace('.', ',')}%`;
   if (tipo === 'zeros') return Number.isSafeInteger(n) ? comZeros(n, f.itens) : geral();
@@ -636,7 +669,11 @@ function numero(v, f, d1904) {
     if (u === 'm') return sinal + casas(Math.floor(total / 60)) + segundos;
     return `${sinal}${casas(Math.floor(total / 3600))}:${dois(Math.floor(total / 60) % 60)}${segundos}`;
   }
-  if (!tipo) return [f?.antes, geral(), f?.depois].filter(Boolean).join(' ');
+  if (!tipo) {
+    // "A receber "0;"A pagar "0 e 0 "C";0 "D": o texto do negativo faz o papel do sinal
+    const falaPeloSinal = n < 0 && f === secoes[1] && !f.comSinal && f.antes + f.depois !== secoes[0].antes + secoes[0].depois;
+    return [f?.antes, geral(falaPeloSinal ? -n : n), f?.depois].filter(Boolean).join(' ');
+  }
   if (n < 0 || n >= 2958466) return geral();
   // o Excel acha que 1900 foi bissexto: antes de março de 1900 o número de série anda um dia atrás
   const ajuste = d1904 ? 1462 : n >= 1 && n < 60 ? 1 : 0;

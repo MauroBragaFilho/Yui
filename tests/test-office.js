@@ -12,11 +12,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { zip } from './helpers/documentosFalsos.js';
+import { bloquearOProcessoDaLeitura, zip } from './helpers/documentosFalsos.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yui-office-'));
 Object.assign(process.env, { LOG_LEVEL: 'error' });
+bloquearOProcessoDaLeitura();
 process.chdir(tmp); // o logger cria a pasta logs onde o processo está
 
 const { officeSettings, tipoDoOffice, lerOfficeBytes } = await import('../src/services/office.js');
@@ -187,6 +188,13 @@ await test('moeda e unidade do formato ficam: US$ 50 e R$ 50 não são o mesmo p
   'US$ 50 | R$ -50 | R$ 1234,5 | 7 € | $ 8 | 2 kg | 15 dias | 5000000 | 30 | 4');
 });
 
+await test('a parte do formato que vale é a do número: telefone com condição, débito e crédito, a pagar e a receber', async () => {
+  const fone = '[<=9999999999](00) 0000-0000;(00) 00000-0000';
+  assert.equal(await linhaDe([fone, '#,##0.00 "C";#,##0.00 "D"', '"A receber "0;"A pagar "0', '#,##0.00;[Red]#,##0.00', '"R$" #,##0.00;("R$" #,##0.00)', '#,##0 "un";\\-#,##0 "un"', '[=1]0 "dia";0 "dias"', '00000;-00000', '0%;-0%'],
+    [[6533334444, 0], [65999998888, 0], [10, 1], [-1500.5, 1], [200, 2], [-200, 2], [-3, 3], [-4, 4], [-5, 5], [1, 6], [2, 6], [-42, 7], [-0.5, 8]]),
+  '(65) 3333-4444 | (65) 99999-8888 | 10 C | 1500,5 D | A receber 200 | A pagar 200 | -3 | R$ -4 | -5 un | 1 dia | 2 dias | -00042 | -50%');
+});
+
 await test('sistema de datas de 1904', async () => {
   assert.equal(await linhaDe([14], [[44561, 0]], '<workbookPr date1904="1"/>'), '01/01/2026');
 });
@@ -325,12 +333,15 @@ await test('Word: fração, expoente, raiz e parênteses da equação; expoente 
   const eq = (x) => `<w:p><w:r><w:t xml:space="preserve">= </w:t></w:r><m:oMath>${x}</m:oMath></w:p>`;
   const alto = '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>';
   const r = await texto(doc([
-    eq(f(mt('1'), mt('2'))), eq(`<m:sSup><m:e>${mt('10')}</m:e><m:sup>${mt('3')}</m:sup></m:sSup>`), eq(f(mt('a+b'), f(mt('1'), mt('c')))), eq(`${mt('2')}<m:d><m:dPr/><m:e>${mt('a+b')}</m:e></m:d>`),
+    eq(f(mt('1'), mt('2'))), eq(f(mt('1'), mt('2a'))), eq(`<m:sSup><m:e>${mt('10')}</m:e><m:sup>${mt('3')}</m:sup></m:sSup>`), eq(f(mt('a+b'), f(mt('1'), mt('c')))), eq(`${mt('2')}<m:d><m:dPr/><m:e>${mt('a+b')}</m:e></m:d>`),
     eq(`<m:rad><m:radPr/><m:deg/><m:e>${mt('x')}</m:e></m:rad>`), eq(`<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub>${mt('i=1')}</m:sub><m:sup>${mt('n')}</m:sup><m:e>${mt('i')}</m:e></m:nary>`),
+    eq(`<m:nary><m:naryPr><m:limLoc/></m:naryPr><m:sub>${mt('0')}</m:sub><m:sup>${mt('1')}</m:sup><m:e>${mt('xdx')}</m:e></m:nary>`), eq(`<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr><m:e>${mt('x-3')}</m:e></m:d>`),
+    eq(`<m:d><m:e>${mt('1')}</m:e><m:e>${mt('2')}</m:e></m:d>`), eq(`<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val=""/><m:sepChr m:val=";"/></m:dPr><m:e>${mt('a')}</m:e><m:e>${mt('b')}</m:e></m:d>`),
     eq(`<m:m><m:mr><m:e>${mt('1')}</m:e><m:e>${mt('2')}</m:e></m:mr><m:mr><m:e>${mt('3')}</m:e><m:e>${mt('4')}</m:e></m:mr></m:m>`),
     `<w:p><w:r><w:t>10</w:t></w:r>${alto}<w:t>3</w:t></w:r><w:r><w:t xml:space="preserve"> e 5 m</w:t></w:r>${alto}<w:t>2</w:t></w:r><w:r><w:t>, 20</w:t></w:r><w:r><w:t>21</w:t></w:r></w:p>`,
+    `<w:p><w:r><w:t>10</w:t></w:r>${alto}<w:t>-3</w:t></w:r><w:r><w:t xml:space="preserve"> e 10</w:t></w:r>${alto}<w:t>−</w:t></w:r>${alto}<w:t>1</w:t></w:r>${alto}<w:t>2</w:t></w:r></w:p>`,
   ].join('')));
-  assert.equal(r.texto, '= 1/2\n= 10^3\n= (a+b)/(1/c)\n= 2(a+b)\n= √(x)\n= ∑_(i=1)^ni\n= 1 2 ; 3 4 ;\n10^3 e 5 m2, 2021');
+  assert.equal(r.texto, '= 1/2\n= 1/(2a)\n= 10^3\n= (a+b)/(1/c)\n= 2(a+b)\n= √(x)\n= ∑_(i=1)^n i\n= ∫_0^1 xdx\n= |x-3|\n= (1|2)\n= {a;b\n= 1 2 ; 3 4 ;\n10^3 e 5 m2, 2021\n10^-3 e 10^−12');
   const fundo = await ler(doc(`<w:p><m:oMath>${'<m:sup>'.repeat(60)}</m:oMath></w:p>`)); assert.deepEqual(fundo, { ok: false, reason: 'recusado' });
 });
 
@@ -378,7 +389,7 @@ await test('arquivo de menos de 100 KB que derrubava o processo inteiro: atribut
 await test('o processo da leitura não recebe as chaves da Yui', async () => {
   const { ambiente } = await import('../src/services/office.js');
   Object.assign(process.env, { DISCORD_TOKEN: 'x', GEMINI_API_KEY: 'x', YUI_LER_OFFICE: 'dono' });
-  assert.deepEqual(Object.keys(ambiente()).filter((k) => !/^(?:SYSTEMROOT|WINDIR|TE?MP|NODE_\w+|YUI_TESTE_BLOQUEIO_\w+|YUI_OFFICE_PROCESSO)$/i.test(k)), []);
+  assert.deepEqual(Object.keys(ambiente()).filter((k) => !/^(?:SYSTEMROOT|WINDIR|TE?MP|NODE_\w+|YUI_TESTE_BLOQUEIO_\w+)$/i.test(k)), []);
 });
 
 await test('o laço de eventos não trava durante uma parte de ~19 MB', async () => {

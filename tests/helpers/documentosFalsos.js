@@ -2,6 +2,10 @@
  * Documentos do Office montados na memória para os testes: um zip com os XMLs mínimos, sem dependência e sem arquivo binário no repositório.
  */
 import zlib from 'node:zlib';
+import { BLOQUEIO_URL } from './bloqueioExternoTeste.js';
+
+/** O processo que lê o documento (src/services/officeProcesso.js) também roda sob o bloqueio de rede dos testes. */
+export function bloquearOProcessoDaLeitura() { if (process.env.YUI_TESTE_BLOQUEIO_REGISTRO) process.env.NODE_OPTIONS = `--import=${BLOQUEIO_URL}`; }
 
 /** `partes`: { nome: conteúdo } ou [[nome, conteúdo]]. `cifrado` marca as entradas como protegidas; `metodo` 0 guarda sem compressão. */
 export function zip(partes, { cifrado = false, metodo = 8 } = {}) {
