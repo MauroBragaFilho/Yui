@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { partesNoFuso, instanteNoFuso, inicioDoDia, somarDias, chaveDoDia } from '../../core/fuso.js';
 import { limparDeTerceiros } from '../../core/presencaViva/texto.js';
 import { limparFala, semEnfeites } from '../../core/avisos/resposta.js';
+import { ANTECEDENCIA_SOZINHA_MS, assinaturaDoLugar, seNaoEra } from '../../core/avisos/fazerSozinha.js';
 import { formatarDia, formatarHora } from './fuso.js';
 import { lerEventos, ehFeriado, MARGEM_MIN, PASSO_MIN } from './semana.js';
 
@@ -152,6 +153,20 @@ export function textoDoChoque({ abertura, opcoes, fuso }) {
   const n = opcoes.length;
   return [...(abertura ? [abertura] : []), n === 1 ? 'Posso passar este para um horário livre:' : 'Posso passar um dos dois para um horário livre:', ...opcoes.map((o, i) => `${n > 1 ? `${i + 1}. ` : ''}${linhaDaOpcao(o, fuso)}`), perguntaDoChoque(n)].join('\n');
 }
+
+// ── sem perguntar, quando ele já liberou (YUI_DM_ASSUNTO_SOZINHA) ──
+/** O que ela muda sozinha: a única opção que há (com duas, quem escolhe é ele), no mesmo dia e com tempo de ele ver o aviso. null = continua perguntando. */
+export const opcaoSemPerguntar = (opcoes, { agora, fuso }) => {
+  const [o] = opcoes;
+  return opcoes.length === 1 && chaveDoDia(o.inicio, fuso) === chaveDoDia(o.novo, fuso) && Math.min(o.inicio, o.novo) >= agora + ANTECEDENCIA_SOZINHA_MS ? o : null;
+};
+/** De onde saiu e para onde foi, sem o nome: o que o disco guarda para contar e para desfazer. */
+export const lugarDaOpcao = (o) => { const min = Math.round((o.fim - o.inicio) / MIN); return { s: assinaturaDoLugar(o.titulo, o.novo, min), de: o.inicio, para: o.novo, min }; };
+export const textoDoChoqueFeito = ({ abertura, opcao: o, fuso, incerto }) => [
+  abertura,
+  incerto ? 'Como você me liberou, tentei mudar este para um horário livre, mas o Google não confirmou. Confira na sua agenda:' : 'Como você me liberou, já mudei este para um horário livre:',
+  linhaDaOpcao(o, fuso), seNaoEra('mudar'),
+].join('\n');
 
 /** O que a conversa vai lembrar: que a proposta saiu, sem nenhum detalhe. */
 export const CHOQUE_NO_HISTORICO = 'Avisei o dono de um choque de horários na agenda dele e propus mudar um compromisso. Os detalhes ficaram só naquela mensagem e nada foi mudado ainda.';

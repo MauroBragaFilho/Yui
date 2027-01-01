@@ -17,6 +17,8 @@
 //    (datas e assinaturas, nunca um título), e ela se fecha na primeira fala dele na DM que não for a resposta, numa notícia nova ou no fim do dia seguinte.
 //  - com YUI_DM_ASSUNTO_AGIR=ativo, o aviso pessoal também pode trazer uma proposta ("posso passar este para as 16:30?"), guardada do mesmo jeito e no mesmo lugar: só uma espera por vez.
 //    Com a proposta da semana ainda aberta, o aviso sai como sempre, sem pergunta: o "sim" dele continua sendo para a semana.
+//  - com YUI_DM_ASSUNTO_SOZINHA=ativo, o que ele já liberou ela faz sem perguntar e conta depois (../core/avisos/fazerSozinha.js). O estado guarda as permissões e a última coisa feita
+//    (datas e assinaturas), gravada ANTES de fazer: se o cérebro cair no meio, a passada seguinte confere o que ficou e conta. Sem o bot conectado para contar, ela não faz.
 //
 // A MENSAGEM: uma chamada à IA pelo caminho do cérebro (persona única da Yui), até 280 caracteres. O CÓDIGO valida (tamanho, sem @, sem link nem convite escrito
 // pela IA) e é ele quem acrescenta o endereço do próprio acontecimento no fim. IA falhou ou frase inválida = não manda nada (sem modelo fixo).
@@ -41,7 +43,8 @@ import { sugestaoEsperando, sugestaoCedeAVez } from './sugestaoDeLembranca.js';
 import { avisosPessoaisLigados } from './avisosPessoais.js';
 import { semanaSozinhaLigada } from '../integrations/google/config.js';
 import { ehParaTras, ehProposta } from '../integrations/google/semanaSozinha.js';
-import { avisosComAcaoLigados, definirGuardaDaProposta, ehAvisoPessoal } from '../core/avisos/propostaAberta.js';
+import { avisosComAcaoLigados, definirGuardaDaProposta, ehAvisoPessoal, idDaPermissao } from '../core/avisos/propostaAberta.js';
+import { TIPOS, SIM_PARA_PERGUNTAR, SIM_DEPOIS_DO_NAO, PERMISSAO_VALE_MS, DESFAZ_VALE_MS, NO_HISTORICO_DO_FEITO, assinaturaDoLugar, avisoDoFeito, fazSozinhaLigada } from '../core/avisos/fazerSozinha.js';
 
 export const MENSAGEM_MAX = 280;
 export const POR_DIA_PADRAO = 2;
@@ -186,7 +189,7 @@ export function semanalParaAssunto(linha) {
 
 // ───────────────────────────── o serviço ─────────────────────────────
 // gtaBase: a primeira semana do GTA vista já foi marcada? (se a semana não era conhecida na linha de base, a primeira que aparecer só é marcada, nunca enviada)
-const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0, pessoalPausado: false, pessoalHoje: 0, semanaModo: '', semana: null, propostaEm: 0 });
+const estadoVazio = () => ({ versao: 1, base: false, gtaBase: false, pausado: false, dia: '', hoje: 0, ultimoEm: 0, aguardando: null, atividadeEm: 0, usados: [], envio: null, total: 0, pessoalPausado: false, pessoalHoje: 0, semanaModo: '', semana: null, propostaEm: 0, sozinha: {}, feito: null });
 
 /** A proposta aberta (a semana, o que ficou para trás ou um aviso com ação), conferida: só datas e assinaturas. */
 function semanaGuardada(s) {
@@ -195,6 +198,26 @@ function semanaGuardada(s) {
   const assinaturas = (l) => Array.isArray(l) && l.length > 0 && l.length <= 20 && l.every((x) => typeof x === 'string' && /^[0-9a-f]{20}$/.test(x));
   if (!assinaturas(s.itens) || (s.tarefas !== undefined && (!assinaturas(s.tarefas) || s.tarefas.length !== s.itens.length))) return null;
   return { id: s.id.slice(0, 40), em: s.em, ...(s.desde ? { desde: s.desde } : {}), de: s.de, ate: s.ate, valeAte: s.valeAte, itens: [...s.itens], ...(s.tarefas ? { tarefas: [...s.tarefas] } : {}) };
+}
+
+/** O que ele já liberou, por tipo: os "sim" seguidos (`sim`), se ela pode fazer sem perguntar (`pode`) e se ele já disse "não" a essa pergunta (`negou`). */
+function permissoesGuardadas(p) {
+  const saida = {};
+  for (const tipo of TIPOS) {
+    const x = p?.[tipo];
+    if (x && typeof x === 'object') saida[tipo] = { sim: Number.isInteger(x.sim) && x.sim > 0 ? x.sim : 0, ...(x.pode === true ? { pode: true } : {}), ...(x.negou === true ? { negou: true } : {}) };
+  }
+  return saida;
+}
+
+/** A última coisa que ela fez sozinha, conferida: só datas e assinaturas. `fase`: 'fazendo' (ainda não se sabe se deu certo), 'contar' (fez e falta avisar) ou 'contado'. */
+function feitoGuardado(f) {
+  if (!f || typeof f.id !== 'string' || !TIPOS.includes(f.tipo) || !Number.isFinite(f.em) || !['fazendo', 'contar', 'contado'].includes(f.fase)) return null;
+  const vale = (x) => x && /^[0-9a-f]{20}$/.test(x.s) && Number.isFinite(x.para) && (f.tipo === 'tarefas' || Number.isFinite(x.de)) && (f.tipo !== 'lembrete' || Number.isInteger(x.n));
+  if (!Array.isArray(f.itens) || !f.itens.length || f.itens.length > 20 || !f.itens.every(vale)) return null;
+  const n = (v) => (Number.isFinite(v) ? v : undefined);
+  const itens = f.itens.map((x) => JSON.parse(JSON.stringify({ s: x.s, para: x.para, de: n(x.de), min: n(x.min), n: n(x.n) })));
+  return { id: f.id.slice(0, 40), tipo: f.tipo, em: f.em, fase: f.fase, ...(f.passou === true ? { passou: true } : {}), ...(f.incerto === true ? { incerto: true } : {}), itens };
 }
 
 function reidratar(b) {
@@ -208,21 +231,23 @@ function reidratar(b) {
     usados: Array.isArray(b.usados) ? b.usados.map(String).slice(-USADOS_MAX) : [],
     envio: b.envio && typeof b.envio.chave === 'string' ? { chave: b.envio.chave.slice(0, 120), desde: String(b.envio.desde ?? ''), ...(b.envio.pessoal === true ? { pessoal: true } : {}) } : null,
     pessoalPausado: b.pessoalPausado === true, pessoalHoje: n(b.pessoalHoje), semanaModo: ['pausada', 'ligada'].includes(b.semanaModo) ? b.semanaModo : '', semana: semanaGuardada(b.semana), propostaEm: n(b.propostaEm),
+    sozinha: permissoesGuardadas(b.sozinha), feito: feitoGuardado(b.feito),
   };
 }
 
 /**
  * @param {object} o  tudo injetável para teste (sem rede): env, agora, ownerId, enviar(texto, {chave, reconciliar, desde}), ia(prompt), lerSemanal(), registrarNoHistorico(texto),
- *   atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa? 'rotina' = sim, mas essa cede a vez), aoSair() (saiu uma DM deste serviço), pessoal (criarAvisosPessoais), semana (criarFonteDaSemana), arquivo, arquivoPresenca, audit, logger
+ *   conectado() (dá para mandar a DM agora?), atividade() (a última fala do dono, em ms), outraPergunta() (a Yui já espera um "sim" dele sobre outra coisa? 'rotina' = sim, mas essa cede a vez), aoSair() (saiu uma DM deste serviço), pessoal (criarAvisosPessoais), semana (criarFonteDaSemana), arquivo, arquivoPresenca, audit, logger
  */
 export function criarDmAssunto({
-  env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, ia = null, lerSemanal = null, registrarNoHistorico = () => false,
+  env = process.env, agora = () => Date.now(), ownerId = null, enviar = null, conectado = () => true, ia = null, lerSemanal = null, registrarNoHistorico = () => false,
   atividade = ultimaAtividadeDoDono, outraPergunta = sugestaoEsperando, aoSair = sugestaoCedeAVez, pessoal = null, semana = null, arquivo = arquivoDoAssunto(env), arquivoPresenca = arquivoDoEstado(env), audit = auditoria, logger = null,
 } = {}) {
   let estado = (() => { try { return reidratar(JSON.parse(fs.readFileSync(arquivo, 'utf8'))); } catch { return estadoVazio(); } })();
   let emCurso = null;
   let pendente = null; // { texto, chave, historico } só em RAM: o texto nunca vai a disco
   let textoDaSemana = null; // { id, texto } da proposta aberta, também só em RAM
+  let textoDoFeito = null; // { id, texto, historico } do que ela fez sozinha e ainda não contou, também só em RAM
   const falhasDaIa = new Map();
   const falhasDaEntrega = new Map();
   let ultimoSalvoDaAtividade = 0;
@@ -231,8 +256,8 @@ export function criarDmAssunto({
 
   /** Os campos dos avisos pessoais só vão para o arquivo quando dizem algo: sem eles em uso, o estado fica como sempre foi. */
   const paraODisco = () => {
-    const { pessoalPausado, pessoalHoje, semanaModo, semana: aberta, propostaEm, ...resto } = estado;
-    return { ...resto, ...(pessoalPausado ? { pessoalPausado } : {}), ...(pessoalHoje ? { pessoalHoje } : {}), ...(semanaModo ? { semanaModo } : {}), ...(aberta ? { semana: aberta } : {}), ...(propostaEm ? { propostaEm } : {}) };
+    const { pessoalPausado, pessoalHoje, semanaModo, semana: aberta, propostaEm, sozinha, feito, ...resto } = estado;
+    return { ...resto, ...(pessoalPausado ? { pessoalPausado } : {}), ...(pessoalHoje ? { pessoalHoje } : {}), ...(semanaModo ? { semanaModo } : {}), ...(aberta ? { semana: aberta } : {}), ...(propostaEm ? { propostaEm } : {}), ...(Object.keys(sozinha).length ? { sozinha } : {}), ...(feito ? { feito } : {}) };
   };
   function salvar() {
     try { gravarJsonSeguro(arquivo, paraODisco()); return true; } catch (err) {
@@ -293,6 +318,7 @@ export function criarDmAssunto({
     if (!pendente || velho) {
       // sem o texto (reinício): o texto nunca foi a disco, então não há como reenviar; conta como entregue (nunca em dobro) e segue
       estado.envio = null;
+      if (estado.feito && e.chave === `assunto:f:${estado.feito.id}`) { estado.hoje = Math.max(0, estado.hoje - 1); estado.pessoalHoje = Math.max(0, estado.pessoalHoje - 1); } // este sai de novo (o bot não repete a mesma chave): não conta duas vezes
       if (!e.pessoal || e.chave === `assunto:${estado.semana?.id}`) esquecerSemana(); // sem saber se a proposta chegou, um "sim" não pode valer para ela; e uma notícia que talvez tenha chegado fica com o "sim"
       salvar();
       registrar('dm_assunto.envio_sem_texto', {});
@@ -309,6 +335,7 @@ export function criarDmAssunto({
 
   /** `paraOHistorico`: o que a conversa vai lembrar. Na notícia é a própria mensagem; no aviso pessoal, uma frase sem os detalhes. */
   function concluir(paraOHistorico) {
+    if (estado.feito && estado.envio?.chave === `assunto:f:${estado.feito.id}`) { estado.feito.fase = 'contado'; delete estado.feito.passou; textoDoFeito = null; }
     estado.envio = null;
     estado.total += 1;
     salvar();
@@ -343,9 +370,10 @@ export function criarDmAssunto({
   }
 
   /** Conta, grava e pede a DM. O estado é gravado ANTES do pedido: um reinício no meio sabe que precisa reconciliar. */
-  async function entregar({ id, texto, historico = null, pessoal: doDono = false, guardar = null, t }) {
+  async function entregar({ id, texto, historico = null, pessoal: doDono = false, guardar = null, t, quietoMs = quietoNoBotMs(env) }) {
     if (ocupada(doDono)) return { resultado: 'outra-pergunta' }; // ela pode ter perguntado algo enquanto este texto era preparado
     const chave = `assunto:${id}`;
+    if (estado.feito && id !== `f:${estado.feito.id}`) estado.feito.passou = true; // a última mensagem dela já é outra: um "desfaz" solto pode ser sobre esta
     estado.anteriorEm = estado.ultimoEm;
     marcarUsado(id);
     estado.hoje += 1;
@@ -358,7 +386,7 @@ export function criarDmAssunto({
     if (!salvar()) return guardar ? reverter(chave, { code: 'ESTADO' }) : { resultado: 'adiado' };
     pendente = { texto, chave, historico };
     let resposta = null;
-    try { resposta = await enviar(texto, { chave, reconciliar: false, desde: estado.envio.desde, quietoMs: quietoNoBotMs(env) }); } catch (err) {
+    try { resposta = await enviar(texto, { chave, reconciliar: false, desde: estado.envio.desde, quietoMs }); } catch (err) {
       if (NADA_SAIU.has(err?.code)) return reverter(chave, err);
       aoSair();
       if (!doDono) fecharSemana();
@@ -369,6 +397,72 @@ export function criarDmAssunto({
     if (resposta?.sent === true || resposta?.repetido === true) { delete estado.anteriorEm; delete estado.propostaAntes; return concluir(historico ?? texto); }
     return { resultado: resposta?.incerto ? 'incerto' : 'a-confirmar' };
   }
+
+  /** O aviso que ela pode resolver sozinha: grava o que vai fazer, faz, e conta. null = nada foi feito, e o aviso segue como proposta. */
+  async function fazerSozinha(p, t) {
+    if (!conectado()) return { resultado: 'adiado' }; // sem como contar depois, não faz
+    const antes = estado.feito;
+    const voltar = () => { estado.feito = antes; estado.usados = estado.usados.filter((u) => u !== p.id); salvar(); return null; };
+    estado.feito = { id: p.id, tipo: p.sozinha.tipo, em: t, fase: 'fazendo', itens: p.sozinha.itens };
+    marcarUsado(p.id);
+    if (!salvar()) return voltar();
+    let r = null;
+    try { r = await p.sozinha.fazer(); } catch { r = p.sozinha.itens.map(() => 'incerto'); }
+    if (r.every((x) => x === 'nao')) return voltar();
+    estado.feito = { ...estado.feito, fase: 'contar', ...(r.includes('incerto') ? { incerto: true } : {}), itens: p.sozinha.itens.filter((_, i) => r[i] !== 'nao') };
+    salvar();
+    textoDoFeito = { id: p.id, ...p.sozinha.contar(r) };
+    registrar('dm_assunto.fez_sozinha', { tipo: p.sozinha.tipo, quantos: estado.feito.itens.length, ...(r.includes('incerto') ? { incerto: true } : {}) });
+    return contarFeito(t);
+  }
+
+  /** Ela fez (ou começou a fazer) algo sozinha e ele ainda não sabe: conta, a cada passada, até a DM sair. Interrompida no meio, confere antes o que ficou. */
+  async function contarFeito(t) {
+    const f = estado.feito;
+    const velho = t - f.em > DESFAZ_VALE_MS;
+    if (f.fase === 'fazendo') {
+      const la = await Promise.resolve(pessoal?.conferirFeito?.(f)).catch(() => null);
+      if (!la && !velho) return { resultado: 'a-conferir' };
+      const itens = la ? f.itens.filter((_, i) => la[i]) : f.itens;
+      if (!itens.length) { estado.feito = null; estado.usados = estado.usados.filter((u) => u !== f.id); salvar(); return { resultado: 'nao-fez' }; }
+      estado.feito = { ...f, fase: 'contar', ...(la ? {} : { incerto: true }), itens }; // um dia sem conseguir conferir: conta assim mesmo, dizendo que não sabe
+      salvar();
+    }
+    const desfaz = !velho && fazSozinhaLigada(env);
+    const aviso = desfaz && textoDoFeito?.id === f.id ? textoDoFeito : { texto: avisoDoFeito(estado.feito, fusoDoDono(env), { desfaz }), historico: NO_HISTORICO_DO_FEITO };
+    return entregar({ id: `f:${f.id}`, texto: aviso.texto, historico: aviso.historico, pessoal: true, t, quietoMs: 0 }); // não pergunta nada: pode sair mesmo se ele estiver falando com o bot
+  }
+
+  /** O que ele já liberou e a última coisa que ela fez sozinha (a conversa: src/core/avisos/fazerSozinha.js). */
+  const mudarPermissao = (tipo, x) => { estado.sozinha = { ...estado.sozinha, [tipo]: { sim: 0, ...estado.sozinha[tipo], ...x } }; };
+  const sozinha = {
+    pode: (tipo) => estado.sozinha[tipo]?.pode === true,
+    pausado: () => estado.pausado || estado.pessoalPausado,
+    liberar(tipos) { for (const tipo of tipos) { mudarPermissao(tipo, { sim: 0, pode: true }); registrar('dm_assunto.sozinha_liberada', { tipo }); } salvar(); },
+    retirar(tipos) { for (const tipo of tipos) { mudarPermissao(tipo, { sim: 0, pode: false, negou: true }); registrar('dm_assunto.sozinha_retirada', { tipo }); } salvar(); },
+    negar(tipo) { mudarPermissao(tipo, { sim: 0, negou: true }); salvar(); },
+    /** Mais uma resposta dele a este tipo de proposta. true = já são muitos "sim" seguidos: a pergunta da permissão ficou aberta. */
+    contar(tipo, sim) {
+      const p = estado.sozinha[tipo];
+      if (p?.pode || (!sim && !p?.sim)) return false;
+      const n = sim ? (p?.sim ?? 0) + 1 : 0;
+      const perguntar = n >= (p?.negou ? SIM_DEPOIS_DO_NAO : SIM_PARA_PERGUNTAR) && !estado.semana;
+      mudarPermissao(tipo, { sim: perguntar ? 0 : n });
+      if (perguntar) {
+        const t = agora();
+        textoDaSemana = null;
+        estado.semana = { id: idDaPermissao(tipo), em: t, de: new Date(t).toISOString(), ate: new Date(t + PERMISSAO_VALE_MS).toISOString(), valeAte: t + PERMISSAO_VALE_MS, itens: [assinaturaDoLugar(tipo, t)] };
+      }
+      salvar();
+      return perguntar;
+    },
+    /** A última coisa que ela fez sozinha, se ainda dá para desfazer; senão null. O que ela ainda não contou vem com `passou`: ele não sabe, e um "desfaz" solto é sobre outra coisa. */
+    feito() { const f = estado.feito; return f && f.fase !== 'fazendo' && agora() - f.em <= DESFAZ_VALE_MS ? { ...structuredClone(f), ...(f.fase === 'contar' ? { passou: true } : {}) } : null; },
+    pegarFeito() { const f = this.feito(); if (f) { estado.feito = null; salvar(); } return f; },
+    devolverFeito(f) { if (!estado.feito) { estado.feito = feitoGuardado(f); salvar(); } },
+    /** Ele falou de outra coisa depois do aviso: um "desfaz" solto já pode ser sobre ela. */
+    outraConversa() { if (estado.feito && !estado.feito.passou) { estado.feito.passou = true; salvar(); } },
+  };
 
   /** A Yui já espera um "sim" sobre outra coisa? A pergunta da rotina cede a vez ao que é dele (aviso pessoal e semana). */
   const ocupada = (doDono) => { const o = outraPergunta(); return o === 'rotina' ? !doDono : Boolean(o); };
@@ -385,10 +479,15 @@ export function criarDmAssunto({
       if (!estado.base) return linhaDeBase();
       if (estado.envio) { const r = await resolverEnvioPendente(); if (r) return r; }
       const montaSemana = Boolean(semana) && semanaSozinhaLigada(env) && podeMontarSemana();
-      if (estado.pausado && !montaSemana) return { resultado: 'pausado' };
+      const faltaContar = Boolean(estado.feito) && estado.feito.fase !== 'contado';
+      if (estado.pausado && !montaSemana && !faltaContar) return { resultado: 'pausado' };
       if (!ownerId || !enviar || !ia) return { resultado: 'sem-destino' };
       if (emSilencio(t, lerSilencio(env.YUI_SILENCIO), fusoDoDono(env))) return { resultado: 'silencio' };
       if (ocupada(true)) return { resultado: 'outra-pergunta' }; // um assunto no meio faria o "sim" dele valer para a coisa errada
+      if (faltaContar) { // antes de qualquer coisa nova, e mesmo com os avisos pausados; se não deu para conferir agora, os outros avisos seguem
+        const r = await contarFeito(t);
+        if (r.resultado !== 'a-conferir' || (estado.pausado && !montaSemana)) return r;
+      }
       // a semana do dono, montada sem ele pedir, e o que ficou para trás no dia: com a frase pronta do código
       if (montaSemana && !(estado.ultimoEm && t - estado.ultimoEm < intervaloMs(env))) {
         const falou = atividadeDoDono();
@@ -408,6 +507,14 @@ export function criarDmAssunto({
       // primeiro a vida do dono: a frase já vem pronta do código, sem IA
       if (comPessoal) {
         const p = await pessoal.proximo({ agora: t, usado: (id) => estado.usados.includes(id), agir: avisosComAcaoLigados(env) && !semanaEspera(t) });
+        if (p?.sozinha && fazSozinhaLigada(env) && sozinha.pode(p.sozinha.tipo) && (!estado.feito || estado.feito.fase === 'contado')) {
+          // a leitura do Google demora: se ele falou ou pausou os avisos enquanto isso, ela não mexe em nada agora
+          const falouAgora = atividadeDoDono();
+          if (estado.pausado || estado.pessoalPausado) return { resultado: 'pausado' };
+          if (falouAgora && agora() - falouAgora < sossegoMs(env)) return { resultado: 'dono-ativo' };
+          const r = await fazerSozinha(p, t);
+          if (r) return r;
+        }
         if (p) return entregar({ id: p.id, texto: p.texto, historico: p.historico, guardar: p.guardar ?? null, pessoal: true, t });
         if (semResposta) return { resultado: 'sem-resposta' };
         // uma das mensagens do dia fica para um aviso pessoal que ainda pode aparecer
@@ -452,6 +559,7 @@ export function criarDmAssunto({
 
   return {
     passada,
+    sozinha,
     /** Pausa pelo chat (do dono): gravada no estado e sobrevive a reinício. */
     pausar() { const ja = estado.pausado; estado.pausado = true; pausaGeral(); salvar(); return { ja }; },
     retomar() { const ja = !estado.pausado; estado.pausado = false; salvar(); return { ja }; },
@@ -507,7 +615,7 @@ export function reconhecerFrase(texto) {
 let servicoDoProcesso = null;
 export const definirServicoDoAssunto = (s) => {
   servicoDoProcesso = s ?? null;
-  definirGuardaDaProposta(s ? { aberta: () => s.semanaAberta(), falouHaPouco: () => s.falouHaPouco?.() === true, fechar: () => s.fecharSemana(), reabrir: (x) => s.reabrirSemana(x) } : null); // o assistente do Google e o dos lembretes perguntam aqui se a resposta é para ela
+  definirGuardaDaProposta(s ? { aberta: () => s.semanaAberta(), falouHaPouco: () => s.falouHaPouco?.() === true, fechar: () => s.fecharSemana(), reabrir: (x) => s.reabrirSemana(x), sozinha: s.sozinha } : null); // o assistente do Google e o dos lembretes perguntam aqui se a resposta é para ela
 };
 
 /**
@@ -557,13 +665,13 @@ export function iniciarDmAssunto({ channel, logger = null, ownerId = null, env =
     if (!channel?.isConnected?.('bot')) return Promise.reject(Object.assign(new Error('O bot não está conectado.'), { code: 'DISCORD_OFFLINE' }));
     return channel.request('bot', 'discord.dm.send', { userId: String(ownerId), text: String(texto ?? ''), motivo: 'lembrete', ...(quietoMs > 0 ? { quietoMs } : {}), ...(reconciliar ? { reconciliar: true, desde } : {}) }, { idem: chave, timeoutMs: timeoutDm });
   };
-  const servico = criarDmAssunto({ env, agora, ownerId, enviar, ia, lerSemanal: lerSemanal ?? null, registrarNoHistorico: registrarNoHistorico ?? (() => false), logger, ...resto });
+  const servico = criarDmAssunto({ env, agora, ownerId, enviar, conectado: () => channel?.isConnected?.('bot') === true, ia, lerSemanal: lerSemanal ?? null, registrarNoHistorico: registrarNoHistorico ?? (() => false), logger, ...resto });
   const rodar = (motivo) => servico.passada(motivo).catch(() => ({ resultado: 'erro' }));
   const tick = lacoMs(env);
   const primeira = setTimeout(() => { rodar('subida'); }, Math.min(tick, 30_000));
   primeira.unref?.();
   const timer = setInterval(() => { rodar('agenda'); }, tick);
   timer.unref?.();
-  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal). Avisos pessoais ${avisosPessoaisLigados(env) ? `ligados${avisosComAcaoLigados(env) ? ', com ação' : ''}` : 'desligados'}; a semana sem pedir ${semanaSozinhaLigada(env) ? 'ligada' : 'desligada'}.`);
+  logger?.info?.(`[DmAssunto] Ligado: passada a cada ${Math.round(tick / 1000)} s, até ${porDia(env)} por dia, intervalo de ${Math.round(intervaloMs(env) / 60_000)} min; a DM sai pelo bot (canal). Avisos pessoais ${avisosPessoaisLigados(env) ? `ligados${avisosComAcaoLigados(env) ? `, com ação${fazSozinhaLigada(env) ? ' (e sem perguntar o que ele já liberou)' : ''}` : ''}` : 'desligados'}; a semana sem pedir ${semanaSozinhaLigada(env) ? 'ligada' : 'desligada'}.`);
   return { ...servico, parar() { clearTimeout(primeira); clearInterval(timer); } };
 }

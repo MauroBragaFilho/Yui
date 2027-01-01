@@ -403,6 +403,12 @@ await test('o aviso com ação: só contado com as chaves dele; a iniciativa vai
   assert.match(c.faz(escrita), /depois da resposta dele: marcar um horário para a tarefa que vence hoje, passar ou cancelar o lembrete muito adiado$/);
   assert.match(c.faz({ ...escrita, YUI_GOOGLE_ALTERAR: 'ativo' }), /depois da resposta dele: mudar um compromisso que se cruza com outro, marcar um horário/);
   assert.doesNotMatch(c.faz({ ...com, YUI_GOOGLE_ESCRITA: 'ativo', YUI_GOOGLE_ALTERAR: 'ativo' }), /compromisso|tarefa/, 'sem o Google ligado não há agenda');
+  // fazer sozinha o que ele já liberou: só com a chave dela e a do aviso com ação; a iniciativa vai a 5
+  for (const [x, ligado] of [[{ YUI_DM_ASSUNTO_SOZINHA: 'ativo' }, true], [{ YUI_DM_ASSUNTO_SOZINHA: 'on' }, false], [{ YUI_DM_ASSUNTO_SOZINHA: 'ativo', YUI_DM_ASSUNTO_AGIR: 'off' }, false]]) {
+    const env = { ...com, ...x };
+    assert.equal(/O que ele já me liberou eu faço sem perguntar/.test(c.faz(env)), ligado); assert.equal(linha(env)[1], ligado ? 5 : env.YUI_DM_ASSUNTO_AGIR === 'ativo' ? 4 : 3);
+    assert.equal(/^perceber mais coisas sem ele pedir/.test(c.falta(env)), ligado); if (ligado) assert.equal(linha(env).at(-1), c.falta(env));
+  }
 });
 
 console.log('D. O retrato');

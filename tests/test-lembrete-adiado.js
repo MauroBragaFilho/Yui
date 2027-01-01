@@ -363,6 +363,12 @@ await test('as ligações de verdade montam a proposta do lembrete gravado no ar
   assert.match(aviso.texto, /regar as plantas/); assert.match(aviso.texto, /Passar para amanhã/);
   assert.doesNotMatch(JSON.stringify(aviso.guardar), /plantas/);
 });
+await test('o próximo dia útil pula o feriado nacional', () => {
+  const agora = Date.UTC(2026, 11, 31, 13); // quinta, 31/12/2026, às 9h de Cuiabá
+  const r = { id: 7, text: 'teste', at: new Date(agora + 6 * 3_600_000).toISOString(), adiamentos: 3 };
+  const a = montarLembreteAdiado({ id: 'p:lembrete:7:3', store: { get: () => r }, agora, fuso: 'America/Cuiaba' });
+  assert.match(a.texto, /04\/01\/2027/); assert.doesNotMatch(a.texto, /01\/01\/2027/);
+});
 await test('nada tentou acessar a rede', () => { assert.equal(redeTentada, 0); });
 
 Assunto.definirServicoDoAssunto(null);

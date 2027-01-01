@@ -18,7 +18,14 @@ export const ehAvisoDeTarefas = (id) => /^p:tarefas:/.test(String(id));
 export const ehAvisoDeChoque = (id) => /^p:conflito:/.test(String(id));
 export const ehAvisoDeLembrete = (id) => /^p:lembrete:/.test(String(id));
 
-/** Quem guarda a proposta aberta: { aberta(): null | { id, em, desde?, de, ate, valeAte, itens, tarefas?, texto? }, falouHaPouco(), fechar(), reabrir(proposta) }. */
+/** A pergunta "quer que eu passe a fazer isso sem perguntar?" (fazerSozinha.js) espera no mesmo lugar, com o id p:permissao:<tipo>. */
+export const idDaPermissao = (tipo) => `p:permissao:${tipo}`;
+export const tipoDaPermissao = (id) => /^p:permissao:([a-z]+)$/.exec(String(id))?.[1] ?? null;
+
+/**
+ * Quem guarda a proposta aberta: { aberta(): null | { id, em, desde?, de, ate, valeAte, itens, tarefas?, texto? }, falouHaPouco(), fechar(), reabrir(proposta), sozinha }.
+ * `sozinha`: o que ele já liberou sem perguntar e a última coisa que ela fez assim (fazerSozinha.js).
+ */
 let guarda = null;
 export const definirGuardaDaProposta = (g) => { guarda = g ?? null; };
 export const guardaDaProposta = () => guarda;
