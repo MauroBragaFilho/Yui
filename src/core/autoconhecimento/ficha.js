@@ -30,12 +30,15 @@ const comSemanaSozinha = (env) => comSemana(env) && valor(env, 'YUI_GOOGLE_SEMAN
 /** O pedido solto passa pelo laço da DM: sem ele, a chave sozinha não muda nada. */
 const comSolto = (env) => lacoDaDmLigado(env) && ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_PEDIDO_SOLTO'));
 const comHumor = (env) => ['on', '1', 'true', 'sim', 'ativo'].includes(valor(env, 'YUI_HUMOR'));
-/** A rotina pergunta pela mesma porta da sugestão de lembrança: as duas chaves. */
+/** Os arquivos que eu leio na conversa: [a chave, o que ela abre]. */
 const PARA_LER = [['YUI_LER_PDF', 'PDF, até o escaneado'], ['YUI_LER_OFFICE', 'Word, planilha e apresentação']];
 const leOTipo = (env) => ([chave]) => ['dono', 'todos'].includes(valor(env, chave));
 const comDocumentos = (env) => PARA_LER.some(leOTipo(env));
 const documentosQueLeio = (env) => PARA_LER.filter(leOTipo(env)).map(([chave, nome]) => `${nome}${valor(env, chave) === 'dono' ? ' (só os do dono)' : ''}`).join('; ');
 const documentosDesligados = (env) => PARA_LER.filter((x) => !leOTipo(env)(x)).map(([, nome]) => nome).join(' e ');
+/** O modo Objetivo do Yui Desktop com a Programadora. */
+const comObjetivo = (env) => valor(env, 'YUI_DESKTOP') === 'ativo' && valor(env, 'YUI_PROGRAMAR_OBJETIVO') === 'ativo';
+/** A rotina pergunta pela mesma porta da sugestão de lembrança: as duas chaves. */
 const comRotina = (env) => valor(env, 'YUI_ROTINA') === 'ativo' && valor(env, 'YUI_SUGERIR_LEMBRANCA') === 'ativo' && valor(env, 'YUI_MEMORY_ENABLED') === 'true';
 /** O que o aviso com ação consegue fazer com as chaves de agora: sem a escrita no Google, sobra o lembrete. */
 const acoesDoAviso = (env) => {
@@ -46,6 +49,7 @@ const FALTA_NA_INICIATIVA = 'resolver sozinha o que o dono já liberou, sem perg
 const FALTA_COM_SOZINHA = 'perceber mais coisas sem ele pedir, como a chuva na hora de um compromisso ou uma mensagem sem resposta';
 const FALTA_NA_MEMORIA = 'perceber a rotina também pela conversa';
 const FALTA_NA_CONVERSA = 'perceber o humor também pela voz';
+const FALTA_AO_PROGRAMAR = 'escolher sozinha o próximo passo de um projeto, sem um objetivo escrito';
 const FALTA_NA_SEMANA = 'contar os feriados ao montar a semana';
 
 // `faz` e `falta` são um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
@@ -68,8 +72,9 @@ export const CAPACIDADES = Object.freeze([
     faz: (env) => `leio e resumo as mensagens do dono quando ele pede, sem marcar como lida e sem guardar na memória${valor(env, 'YUI_WHATSAPP_AUDIO') === 'local' ? '; os áudios eu passo para texto neste computador' : ''}${valor(env, 'YUI_WHATSAPP') === 'ativo' ? '; envio texto depois do "sim" dele' : '; enviar está pronto, mas desligado'}`, falta: (env) => `${valor(env, 'YUI_WHATSAPP_AUDIO') === 'local' ? '' : 'ouvir áudios de lá (está pronto, mas desligado) e '}falar com mais de uma pessoa por vez` },
   { id: 'desktop', nome: 'Yui Desktop', termos: 'desktop computador pc arquivo arquivos programa pasta comando', chaves: ['YUI_DESKTOP'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/desktop/rotas.js',
     faz: 'no computador do dono leio e edito arquivos, rodo comandos e navego na web, com uma guarda que nega o perigoso; e olho a janela que ele pedir, se ele ligar essa opção no aplicativo', falta: 'ver a tela sem ele pedir e usar o mouse e o teclado em qualquer programa' },
-  { id: 'programadora', nome: 'Programadora (Yui Code)', termos: 'programadora programar codigo projeto bug', chaves: ['YUI_DESKTOP'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/desktop/agente.js',
-    faz: 'tenho um lado só para programar, que aguenta projeto grande', falta: 'terminar uma tarefa longa sozinha, do começo ao fim' },
+  { id: 'programadora', nome: 'Programadora (Yui Code)', termos: 'programadora programar codigo projeto bug objetivo', chaves: ['YUI_DESKTOP', 'YUI_PROGRAMAR_OBJETIVO'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/desktop/agente.js',
+    faz: (env) => `tenho um lado só para programar, que aguenta projeto grande${comObjetivo(env) ? '; no modo Objetivo sigo rodada após rodada até provar que a tarefa está pronta, com um teto, e dá para pausar ou parar' : ''}`,
+    falta: (env) => (comObjetivo(env) ? FALTA_AO_PROGRAMAR : 'terminar uma tarefa longa sozinha, do começo ao fim (está pronto, mas desligado)') },
   { id: 'laboratorio', nome: 'laboratório', termos: 'laboratorio lab teste copia proposta', chaves: ['YUI_LAB'], estado: quando('YUI_LAB', 'ativo'), codigo: 'src/core/laboratorio/servico.js',
     faz: 'estudo e altero cópias dos projetos numa conta sem internet e entrego a mudança pronta para o dono aprovar', falta: 'publicar sem ele, e isso é de propósito' },
   { id: 'automelhoria', nome: 'automelhoria', termos: 'automelhoria melhora melhorar aprender erros erro', chaves: ['YUI_AUTOMELHORIA'],
@@ -134,7 +139,7 @@ export const HISTORIA = Object.freeze([
   ['2026-12-29', 'passei a ler e resumir o WhatsApp do dono, a ler o meu próprio código e a seguir a ordem das IAs que o dono escolhe no Desktop; e aprendi a passar para texto os áudios do WhatsApp e a organizar a semana na agenda'],
   ['2026-12-30', 'na DM passei a criar evento e tarefa na hora, e a mudar e cancelar pela conversa com uma confirmação só, sem dizer que fiz o que não fiz; aprendi a mudar a cor dos compromissos e a usar uma chave paga do Gemini de reserva, com teto por mês'],
   ['2026-12-31', 'passei a falar com a chave paga do dono, direto no Google: a mesma voz, sem depender da cota gratuita; e a acertar o dia e a hora dos lembretes, com vários dias da semana num lembrete só, a cada duas semanas ou só até uma data, e a entender quando ele pede com outras palavras ("não deixa eu esquecer", "me acorda às 7h")'],
-  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim; aprendi também a fazer sem perguntar o que o dono já liberou, contando o que fiz e desfazendo se ele pedir; e, no computador, a olhar a janela que ele pede, e a ler PDF, Word, planilha e apresentação mandados na conversa; e a perceber quando fiquei fora do ar, refazendo a tarefa do dia que se perdeu'],
+  ['2027-01-01', 'na chamada de voz parei de repetir no chat o que já falei, aprendi a sair quando pedem falando e a mandar de verdade o que digo que mandei por escrito; e, em alguns avisos, aprendi a propor o que fazer e a fazer depois do sim; aprendi também a fazer sem perguntar o que o dono já liberou, contando o que fiz e desfazendo se ele pedir; e, no computador, a olhar a janela que ele pede, e a ler PDF, Word, planilha e apresentação mandados na conversa; e a perceber quando fiquei fora do ar, refazendo a tarefa do dia que se perdeu; e, na programação, a seguir um objetivo até o fim'],
 ]);
 
 /** Perto de quem eu estou (nota de 0 a 5, uma estimativa, não uma medição): [área, eu, Jarvis dos filmes, Cortana do Halo, Cortana da Microsoft, o que me falta]. */
@@ -157,6 +162,7 @@ export const COMPARACAO = Object.freeze([
 export const comparacaoAgora = (env = process.env) => COMPARACAO.map((l) => (l[0] === 'agenda, tarefas e lembretes' && comSemanaSozinha(env) ? [l[0], 5, ...l.slice(2, 5), FALTA_NA_SEMANA] : l[0] === 'conversa e jeito próprio' && (comSolto(env) || comHumor(env)) ? [l[0], comSolto(env) && comHumor(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) && comHumor(env) ? FALTA_NA_CONVERSA : comSolto(env) ? 'ironia no tempo certo' : 'entender qualquer pedido solto']
   // na DM, a procura na memória só entra nas perguntas soltas: sem o pedido solto, a nota não sobe
   : l[0] === 'memória do dono' && comRotina(env) ? [l[0], comSolto(env) ? 5 : l[1], ...l.slice(2, 5), comSolto(env) ? FALTA_NA_MEMORIA : 'procurar na memória também nas perguntas soltas da DM']
+  : l[0] === 'programar e criar projetos' && comObjetivo(env) ? [l[0], 4, ...l.slice(2, 5), FALTA_AO_PROGRAMAR]
   : l[0] === 'estar sempre de pé' && comForaDoAr(env) ? [l[0], 3, ...l.slice(2)]
   : l[0] === 'visão' && comDocumentos(env) ? [l[0], 3, ...l.slice(2, 5), 'olhar a tela e a câmera sozinha']
   : l[0] === 'iniciativa' && comAcao(env) ? [l[0], comSozinha(env) ? 5 : 4, ...l.slice(2, 5), comSozinha(env) ? FALTA_COM_SOZINHA : FALTA_NA_INICIATIVA] : l));

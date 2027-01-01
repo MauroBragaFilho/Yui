@@ -165,6 +165,12 @@ await test('escolherProjeto: rodízio depois do último, pula o que não mudou, 
   assert.equal(C.escolherProjeto({ projetos: ['a', 'b', 'c'], estado, hashes: { ...hashes, a: 'novo' } }), 'a', 'o hash mudou: volta a ele');
   assert.equal(C.escolherProjeto({ projetos: ['a', 'b', 'c'], estado: { ...estado, ultimoProjeto: 'a' }, hashes: { ...hashes, c: 'novo' } }), 'c');
   assert.equal(C.escolherProjeto({ projetos: [], estado: {}, hashes: {} }), null);
+  // a cópia renovada com os MESMOS nomes de arquivo: o hash não muda, a data sim
+  const visto = { ultimoProjeto: 'c', projetos: Object.fromEntries(['a', 'b', 'c'].map((n) => [n, { hash: hashes[n], em: '2026-12-22T07:01:06.591Z' }])) };
+  const escolher = (datas) => C.escolherProjeto({ projetos: ['a', 'b', 'c'], estado: visto, hashes, datas });
+  assert.equal(escolher({ a: '2026-12-21T22:50:00.000Z', b: '2026-12-25T10:00:00.000Z', c: '2026-12-01T00:00:00.000Z' }), 'b', 'só a renovada depois da análise');
+  assert.equal(escolher({ a: '2026-12-21T22:50:00.000Z' }), null, 'cópia mais velha que a análise: nada novo');
+  for (const ruim of [undefined, '', 'ontem']) assert.equal(escolher({ a: ruim }), null, 'sem data que se leia: vale só o hash');
 });
 
 await test('com projetos de verdade: o ciclo gira alfa, beta, gama, depois "nada novo"; copia nova (hash da lista diferente) volta a valer', async () => {
@@ -186,6 +192,15 @@ await test('com projetos de verdade: o ciclo gira alfa, beta, gama, depois "nada
   const de = await m.ciclo.rodar({ origem: 'madrugada' });
   assert.equal(de.projeto, 'beta');
   fs.writeFileSync(man, original);
+  // e renovou alfa sem criar nem apagar arquivo (o hash é o mesmo, a data é de depois da análise): analisa de novo, uma vez
+  const manA = path.join(COP_A, 'lab-manifesto.json');
+  const originalA = fs.readFileSync(manA, 'utf8');
+  const alfaVista = JSON.parse(fs.readFileSync(C.arquivoDoEstado(m.env), 'utf8')).projetos.alfa;
+  assert.ok(Date.parse(alfaVista.desde) <= Date.parse(alfaVista.em), 'guarda quando a análise começou: a cópia trocada no meio dela conta como nova');
+  fs.writeFileSync(manA, JSON.stringify({ ...JSON.parse(originalA), data: new Date(Date.parse(alfaVista.desde) + 1).toISOString() }, null, 2));
+  assert.equal((await m.ciclo.rodar({ origem: 'madrugada' })).projeto, 'alfa');
+  assert.equal((await m.ciclo.rodar({ origem: 'madrugada' })).motivo, 'nada-novo');
+  fs.writeFileSync(manA, originalA);
   // sob pedido, por nome: vale mesmo sem mudança
   const pedido = await m.ciclo.planejar({ pedido: 'alfa' });
   assert.deepEqual(pedido, { ok: true, projeto: 'alfa' });
