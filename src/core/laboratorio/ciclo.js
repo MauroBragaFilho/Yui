@@ -79,7 +79,7 @@ export function limitesDoCiclo(env = process.env) {
 
 export const arquivoDoEstado = (env = process.env) => path.join(env?.DATABASE_DIR || path.join(process.cwd(), 'database'), 'lab-ciclo.json');
 
-/** { ultimoProjeto, projetos: { nome: { hash, em, resultado } }, ultimo: { projeto, origem, em, resultado, propostas, limite, erro, passos, resumoPendente }, avisadas: { nome: data } } */
+/** { ultimoProjeto, projetos: { nome: { hash, desde, em, resultado } }, ultimo: { projeto, origem, em, resultado, propostas, limite, erro, passos, resumoPendente }, avisadas: { nome: data } } */
 export function criarEstado({ env = process.env } = {}) {
   const ler = () => {
     try { const e = JSON.parse(fs.readFileSync(arquivoDoEstado(env), 'utf8')); return e && typeof e === 'object' && !Array.isArray(e) ? e : {}; } catch { return {}; }
@@ -103,18 +103,19 @@ export function hashDaCopia(copias, nome) {
 }
 
 /**
- * O próximo projeto, em rodízio (depois do último analisado), pulando o que não mudou desde a última análise (o hash da lista é o mesmo), a não ser que nunca tenha sido analisado.
- * @param {{ projetos: string[], estado: object, hashes: Record<string, string> }} p
+ * O próximo projeto, em rodízio (depois do último analisado), pulando o que não mudou desde a última análise, a não ser que nunca tenha sido analisado.
+ * O hash é só dos NOMES dos arquivos: a cópia renovada com os mesmos nomes (código editado, nenhum arquivo novo) aparece pela data dela, mais nova que a análise.
+ * @param {{ projetos: string[], estado: object, hashes: Record<string, string>, datas?: Record<string, string> }} p
  * @returns {string|null}
  */
-export function escolherProjeto({ projetos, estado, hashes }) {
+export function escolherProjeto({ projetos, estado, hashes, datas = {} }) {
   const lista = [...projetos].sort();
   if (!lista.length) return null;
   const ultimo = lista.indexOf(estado?.ultimoProjeto);
   for (let k = 1; k <= lista.length; k += 1) {
     const nome = lista[(ultimo + k + lista.length) % lista.length];
     const visto = estado?.projetos?.[nome];
-    if (!visto || visto.hash !== hashes[nome]) return nome;
+    if (!visto || visto.hash !== hashes[nome] || Date.parse(datas[nome]) > Date.parse(visto.desde ?? visto.em)) return nome;
   }
   return null;
 }
@@ -230,7 +231,8 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
         return { ok: true, projeto: nome };
       }
       const hashes = Object.fromEntries(projetos.map((n) => [n, hashDaCopia(copias, n)]));
-      const escolhido = escolherProjeto({ projetos, estado: estado.ler(), hashes });
+      const datas = Object.fromEntries((Array.isArray(copias) ? copias : []).map((c) => [c?.nome, c?.data]));
+      const escolhido = escolherProjeto({ projetos, estado: estado.ler(), hashes, datas });
       if (!escolhido) return { ok: false, motivo: 'nada-novo' };
       if (reservar) rodando = { projeto: escolhido, origem, desde: Date.now() };
       return { ok: true, projeto: escolhido };
@@ -253,6 +255,7 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
     rodando = { projeto, origem, desde: Date.now() };
     try { gestorDoCiclo()?.tocar(projeto); gestorDoCiclo()?.marcarAnalise(projeto); } catch { /* nunca muda o ciclo */ }
     const limites = limitesDoCiclo(env);
+    const desde = agora().toISOString(); // a cópia trocada no meio da análise também conta como nova
     const inicio = agoraMs();
     const prazoEm = inicio + limites.prazoMin * 60_000;
     const propostas = [];
@@ -339,7 +342,7 @@ export function criarCiclo({ env = process.env, deps = {} } = {}) {
       estado.atualizar((e) => {
         e.ultimoProjeto = projeto;
         e.projetos = { ...(e.projetos ?? {}) };
-        if (!erro) e.projetos[projeto] = { hash: hashDaCopia(copiasDoFim, projeto), em: resumo.em, resultado: propostas.length ? `${propostas.length} proposta(s)` : 'nada a propor' };
+        if (!erro) e.projetos[projeto] = { hash: hashDaCopia(copiasDoFim, projeto), desde, em: resumo.em, resultado: propostas.length ? `${propostas.length} proposta(s)` : 'nada a propor' };
         e.ultimo = resumo;
       });
     } catch { /* o estado é conveniência: o ciclo já acabou */ }
