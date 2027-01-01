@@ -126,9 +126,21 @@ Com `YUI_DM_ASSUNTO_PESSOAL=ativo` (padrão `off`; precisa do assunto na DM liga
 | **Tarefa de hoje ainda aberta** | a partir das 15h, um aviso por dia, com até três nomes. As atrasadas ficam com o relatório da manhã |
 | **Lembrete adiado várias vezes** | a partir do terceiro adiamento, e de novo a cada três |
 
-A frase é montada por código, sem IA. O título do compromisso, da tarefa ou do lembrete aparece só na mensagem: não vai para o log, a auditoria, o `dm-assunto.json` nem o contexto por horas (lá entra só "avisei o dono de um choque de horários"). Nenhuma frase pede "sim": quando há o que fazer, ela diz o que escrever.
+A frase é montada por código, sem IA. O título do compromisso, da tarefa ou do lembrete aparece só na mensagem: não vai para o log, a auditoria, o `dm-assunto.json` nem o contexto por horas (lá entra só "avisei o dono de um choque de horários"). Nenhuma frase pede "sim" (a não ser com a ação ligada, logo abaixo): quando há o que fazer, ela diz o que escrever.
 
 Os limites são os do assunto na DM, com três diferenças: o aviso pessoal passa **na frente** das notícias; até as 18h, uma das mensagens do dia fica **guardada** para ele (com teto de 2 ou mais); e uma notícia sem resposta não o segura, nem ele conta como "sem resposta". Só sai das 9h às 21h. O Google é lido no máximo uma vez por hora (meia hora de espera depois de uma falha) e a leitura é refeita logo antes de avisar, para não falar do que o dono acabou de resolver. Pelo chat, só o dono: “para de avisar da minha agenda” pausa só estes avisos e “pode avisar da minha agenda de novo” retoma; “para de puxar assunto” pausa tudo.
+
+#### Com ação: ela propõe e faz depois da resposta
+
+Com `YUI_DM_ASSUNTO_AGIR=ativo` (padrão `off`; precisa das duas chaves de cima), o mesmo aviso já traz o que a Yui pode fazer. Nada é mudado antes da resposta do dono na DM.
+
+| Aviso | O que ela propõe | O que responder |
+|---|---|---|
+| **Dois compromissos que se cruzam** | passar um deles para o horário livre mais perto, no mesmo dia ou em até três dias. Precisa também de `YUI_GOOGLE_ALTERAR=ativo`. Não propõe mexer no que se repete, em convite, em evento com convidados nem no que o Gmail pôs na agenda (voo, reserva) | “sim”; com duas opções, “1” ou “2” |
+| **Tarefa de hoje ainda aberta** | um horário livre hoje ou amanhã (das 9h às 12h, das 14h às 18h e das 19h às 21h). Precisa da escrita no Google | “sim”, “só a 1” ou “já fiz” |
+| **Lembrete adiado várias vezes** | se ele ainda avisa hoje, passar para o próximo dia útil às 9h ou cancelar; se já está em outro dia, cancelar | “1”, “2” ou outro dia (“sexta às 10h”) |
+
+“Não” deixa tudo como está. Qualquer outra fala do dono na DM encerra a proposta e segue a conversa normal. A resposta pode vir horas depois: antes de mexer, a Yui lê tudo de novo e, se algo mudou, avisa e não faz (ou propõe de novo). Só uma proposta espera por vez: com a da semana aberta, o aviso sai sem pergunta. Sem nada a propor, sai o aviso de sempre. O `dm-assunto.json` guarda só datas e assinaturas da proposta, nunca um título. Testes: `npm run test:avisocomacao` e `npm run test:lembreteadiado`.
 
 Para contar os adiamentos, o lembrete que já avisou pode ser adiado por 24 horas (“adia o lembrete 3 por 30 minutos”, como o próprio aviso convida): ele volta para a lista com o mesmo número. Isso vale sem chave nenhuma. Teste: `npm run test:avisospessoais`.
 

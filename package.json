@@ -344,6 +344,8 @@
     "test:dm-assunto": "node tests/test-dm-assunto.js",
     "test:memoriapratica": "node tests/test-memoria-pratica.js",
     "test:avisospessoais": "node tests/test-avisos-pessoais.js",
+    "test:avisocomacao": "node tests/test-aviso-com-acao.js",
+    "test:lembreteadiado": "node tests/test-lembrete-adiado.js",
     "test:chatintents": "node tests/test-chat-intents.js",
     "test:dmowner": "node --test-force-exit tests/test-dm-owner.js",
     "test:cleanbootstrap": "node tests/test-clean-bootstrap.js",

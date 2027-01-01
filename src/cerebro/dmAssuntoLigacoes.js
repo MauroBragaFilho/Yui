@@ -10,6 +10,7 @@ import { MARCADOR_NO_HISTORICO } from './dmAssunto.js';
 import { criarAvisosPessoais } from './avisosPessoais.js';
 import { dadosParaAvisosPessoais } from '../integrations/google/index.js';
 import { getReminderStore } from '../reminders/assistant.js';
+import { ehAvisoDeLembrete } from '../core/avisos/propostaAberta.js';
 import { criarFonteDaSemana } from '../integrations/google/semanaSozinha.js';
 
 /**
@@ -44,6 +45,10 @@ export function ligacoesDoAssunto({ ownerId, env = process.env, ai = defaultAi, 
     env,
     lerGoogle: ({ agora: t, comTarefas }) => dadosParaAvisosPessoais({ env, agora: t, comTarefas }),
     lerLembretes: () => getReminderStore().list(),
+    // o aviso com ação (YUI_DM_ASSUNTO_AGIR): quem propõe é quem depois recebe a resposta
+    montarAcao: async (aviso, { agora: t }) => (ehAvisoDeLembrete(aviso.id)
+      ? (await import('../reminders/lembreteAdiado.js')).montarLembreteAdiado({ id: aviso.id, store: getReminderStore(), agora: t })
+      : (await (await import('../integrations/google/assistenteEscrita.js')).assistenteDoProcesso(env)).montarAviso(aviso, { agora: t })),
   });
 
   /** A semana sem ele pedir (YUI_GOOGLE_SEMANA_SOZINHA): também só é consultada com a chave ligada. Quem lê o Google é o assistente que depois recebe o "sim". */
