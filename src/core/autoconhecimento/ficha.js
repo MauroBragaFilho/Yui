@@ -50,7 +50,7 @@ const FALTA_COM_SOZINHA = 'perceber mais coisas sem ele pedir, como a chuva na h
 const FALTA_NA_MEMORIA = 'perceber a rotina também pela conversa';
 const FALTA_NA_CONVERSA = 'perceber o humor também pela voz';
 const FALTA_AO_PROGRAMAR = 'escolher sozinha o próximo passo de um projeto, sem um objetivo escrito';
-const FALTA_NA_SEMANA = 'contar os feriados ao montar a semana';
+const FALTA_NA_SEMANA = 'contar também o Carnaval e os feriados da cidade ao montar a semana'; // os nacionais já contam (semana.js)
 
 // `faz` e `falta` são um texto ou uma função das chaves: quando uma parte depende de outra chave, ela só é contada se essa chave estiver ligada.
 export const CAPACIDADES = Object.freeze([
@@ -85,7 +85,7 @@ export const CAPACIDADES = Object.freeze([
   { id: 'celular', nome: 'app do celular', termos: 'celular android app waze rota musica carro', chaves: ['YUI_DESKTOP', 'YUI_CELULAR_FERRAMENTAS', 'YUI_CELULAR_APPS'], estado: quando('YUI_DESKTOP', 'ativo'), codigo: 'src/core/celular/ferramentas.js',
     faz: (env) => `no Android converso${valor(env, 'YUI_CELULAR_FERRAMENTAS') === 'ativo' && menosSe('YUI_DESKTOP_FERRAMENTAS_SERVIDOR')(env) === 'ligado' ? `, crio lembrete${comGoogle(env) ? ', vejo a agenda' : ''}` : ''}${valor(env, 'YUI_CELULAR_APPS') === 'ativo' ? ', e abro música e rota' : ''}`, falta: 'avisar por notificação e funcionar sem as mãos no carro' },
   { id: 'visao', nome: 'visão', termos: 'visao imagem imagens foto ver enxerga olhar print pdf documento word planilha excel slides apresentacao', chaves: ['YUI_VISION', 'YUI_LER_PDF', 'YUI_LER_OFFICE'], estado: (env) => (comDocumentos(env) ? 'ligado' : menosSe('YUI_VISION')(env)), codigo: 'src/services/vision.js',
-    faz: (env) => `${menosSe('YUI_VISION')(env) === 'ligado' || !comDocumentos(env) ? 'vejo as imagens que me mandam' : ''}${comDocumentos(env) ? `${menosSe('YUI_VISION')(env) === 'ligado' ? ' e ' : ''}leio arquivos mandados na conversa: ${documentosQueLeio(env)}` : ''}`,
+    faz: (env) => `${menosSe('YUI_VISION')(env) === 'ligado' || !comDocumentos(env) ? 'vejo as imagens que me mandam' : ''}${comDocumentos(env) ? `${menosSe('YUI_VISION')(env) === 'ligado' ? ' e ' : ''}leio arquivos mandados na conversa${valor(env, 'YUI_DESKTOP') === 'ativo' ? ' ou abertos no Yui Desktop' : ''}: ${documentosQueLeio(env)}` : ''}`,
     falta: (env) => `ver a tela ou a câmera por conta própria${documentosDesligados(env) ? `, ler ${documentosDesligados(env)} na conversa (está pronto, mas desligado)` : ''} e editar uma imagem pronta` },
   { id: 'artes', nome: 'artes', termos: 'arte artes desenho imagem gerar logo', chaves: ['YUI_ARTES'], estado: sempre, codigo: 'src/handlers/artes.js',
     faz: (env) => (valor(env, 'YUI_ARTES') === 'true' ? 'crio imagens, com o formato certo para cada uso, e refaço com ajustes' : 'crio imagens'), falta: 'mais imagens boas por dia; a cota gratuita é curta' },
