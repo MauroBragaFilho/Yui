@@ -213,6 +213,7 @@ const EXATOS: Record<string, Vista> = {
   'desktop.conversa': v('Conversa do Desktop ou do celular (listar, abrir, apagar ou compactar)', 'chat_bubble'),
   'desktop.midia.comentario': v('Comentário da Yui sobre uma mídia, pelo Yui Desktop', 'computer'),
   'desktop.audio': v('Áudio enviado do Yui Desktop e transcrito', 'computer'),
+  'desktop.pdf': v('PDF aberto no Yui Desktop e lido pela Yui', 'computer'),
   'desktop.fala': v('Resposta falada da Yui no Yui Desktop', 'computer'),
   'desktop.estado': v('Indicador de estado ao vivo aberto no Yui Desktop', 'computer'),
   'desktop.modos': v('Modo de trabalho visto ou declarado pelo Yui Desktop', 'computer'),

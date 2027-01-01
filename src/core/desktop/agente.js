@@ -259,7 +259,11 @@ export const REGRAS_DO_AGENTE = [
 export const REGRA_DE_DELEGAR = '- Para implementar algo com vários arquivos, arquivos grandes ou muitas etapas, planeje e delegue ao subagente "programador" (ferramenta Task) com um pedido completo: objetivo, arquivos envolvidos, o que mudar, como testar e o que NÃO mexer. No pedido, mande só o que o código precisa: nada da memória, das conversas nem de dado pessoal do dono. Depois confira o resultado lendo os arquivos antes de dizer ao dono que terminou. Ajustes pequenos você mesma faz.';
 /** O nome da ferramenta de subagente do app (PI-Desktop). */
 export const FERRAMENTA_DE_SUBAGENTE = 'Task';
-const temTask = (nomesApp) => Boolean(nomesApp) && typeof nomesApp[Symbol.iterator] === 'function' && [...nomesApp].some((n) => String(n).toLowerCase() === FERRAMENTA_DE_SUBAGENTE.toLowerCase());
+const temNoApp = (nomesApp, nome) => Boolean(nomesApp) && typeof nomesApp[Symbol.iterator] === 'function' && [...nomesApp].some((n) => String(n).toLowerCase() === nome.toLowerCase());
+const temTask = (nomesApp) => temNoApp(nomesApp, FERRAMENTA_DE_SUBAGENTE);
+
+/** Só com YUI_LER_PDF ligada (`lePdf`) e com o Read entre as ferramentas do app: as instruções do aplicativo dizem que o Read só abre texto, e sem esta linha a Yui nem tentaria. */
+export const REGRA_DO_PDF = '- Para ler um arquivo .pdf, use primeiro o Read com o caminho dele, como num arquivo comum: aqui o Read também abre PDF e traz o que o arquivo inteiro diz. Se o Read disser só que o arquivo é binário, tente de outro jeito; se disser por que não leu, conte o motivo. Nunca suponha o que está no arquivo.';
 
 // ───────────────────────── o subagente programador ("yui-programador") ─────────────────────────
 
@@ -318,10 +322,11 @@ function regrasDasFerramentasDaProgramadora(nomes = []) {
  * O prompt do subagente: as regras próprias + o contexto técnico do app, cercado (já cortado no orçamento menor). Sem memória, cumprimento nem dado do dono.
  * `jeito` (YUI_DESKTOP_SUBAGENTE_YUI): a personalidade e o jeito de falar da Yui na frente, e as regras das yui_* oferecidas (`nomesYui`). Sem ele, sem persona nem yui_*.
  */
-export function montarSistemaDoSubagente({ contextoApp = '', jeito = false, nomesYui = [] } = {}) {
+export function montarSistemaDoSubagente({ contextoApp = '', jeito = false, nomesYui = [], lePdf = false, nomesApp = null } = {}) {
   const partes = jeito
     ? [withCorePersona(`${QUEM_E_A_PROGRAMADORA}\n${PROMPT_DO_SUBAGENTE.split('\n').slice(2).join('\n')}`), estiloDaYui(), regrasDasFerramentasDaProgramadora(nomesYui)].filter(Boolean)
     : [PROMPT_DO_SUBAGENTE];
+  if (lePdf && temNoApp(nomesApp, 'Read')) partes.push(REGRA_DO_PDF);
   if (contextoApp) {
     const limpo = String(contextoApp).split(INICIO_APP).join('').split(FIM_APP).join('');
     partes.push(['Instruções técnicas do aplicativo (pasta do projeto, sistema, como usar as ferramentas): siga quando não contrariarem as regras acima.', INICIO_APP, limpo, FIM_APP].join('\n'));
@@ -498,9 +503,10 @@ export function regrasDoServidor({ nomes = [], agoraTexto = '', env = process.en
  * O prompt de sistema do modo agente: persona da Yui (a mesma de todos os chats) + regras do modo agente + memória autorizada + o contexto técnico do app,
  * por ÚLTIMO, cercado e rotulado como instruções técnicas (nunca substitui a persona).
  */
-export function montarSistemaDoAgente({ ctx, memoryBlock = '', contextoApp = '', persona = buildPersonaPrompt, cumprimento = '', servidor = null, nomesApp = null }) {
+export function montarSistemaDoAgente({ ctx, memoryBlock = '', contextoApp = '', persona = buildPersonaPrompt, cumprimento = '', servidor = null, nomesApp = null, lePdf = false }) {
   const comServidor = Boolean(servidor?.nomes?.length);
-  const regras = comServidor ? `${REGRAS_DO_AGENTE.split('\n').filter((l) => l !== LINHA_SEM_SERVIDOR).join('\n')}\n${regrasDoServidor(servidor)}` : REGRAS_DO_AGENTE;
+  const base = comServidor ? `${REGRAS_DO_AGENTE.split('\n').filter((l) => l !== LINHA_SEM_SERVIDOR).join('\n')}\n${regrasDoServidor(servidor)}` : REGRAS_DO_AGENTE;
+  const regras = lePdf && temNoApp(nomesApp, 'Read') ? `${base}\n${REGRA_DO_PDF}` : base;
   const partes = [typeof persona === 'function' ? persona(ctx) : String(persona ?? ''), temTask(nomesApp) ? `${regras}\n${REGRA_DE_DELEGAR}` : regras];
   if (memoryBlock) partes.push(String(memoryBlock).trim());
   if (cumprimento) partes.push(String(cumprimento).trim());

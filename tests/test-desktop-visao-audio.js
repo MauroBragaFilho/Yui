@@ -509,6 +509,86 @@ await test('FORA da lista do acesso público (Funnel): nem o caminho nem outro m
   // o teste de isolamento do Funnel (tests/test-acesso-publico-isolamento.js) exercita a rota pela porta pública de verdade, com a entrada pub:false
 });
 
+console.log('Rota de leitura de PDF');
+
+const PDF = '/v1/desktop/pdf/leitura';
+const LENDO = { ...process.env, YUI_LER_PDF: 'dono' };
+const arquivoPdf = (n = 40) => Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(n, 65)]).toString('base64');
+const auditoriaDoPdf = () => linhasDaAuditoria().filter((l) => (l.action ?? l.evento ?? l.event) === 'desktop.pdf');
+function leitorFalso(resposta = { ok: true, texto: 'Contrato de aluguel, 3 páginas.', cortado: false }) {
+  const chamadas = [];
+  const f = async (buffer, pergunta) => { chamadas.push({ n: buffer.length, pergunta, cabeca: buffer.subarray(0, 5).toString() }); return typeof resposta === 'function' ? resposta() : resposta; };
+  f.chamadas = chamadas;
+  return f;
+}
+const limiteDoPdf = (max = 99) => criarLimitador({ max, janelaMs: 10 * 60_000 });
+
+await test('chave desligada (ou valor errado): o caminho não existe; com dono ou todos, existe', () => {
+  for (const v of [undefined, '', 'off', 'sim', 'true']) assert.equal(ehRotaDesktopS2(PDF, { YUI_LER_PDF: v }), false, String(v));
+  for (const v of ['dono', 'todos', ' DONO ']) assert.equal(ehRotaDesktopS2(PDF, { YUI_LER_PDF: v }), true, v);
+  assert.equal(ehRotaDesktopS2('/v1/desktop/pdfs', LENDO), false);
+});
+
+await test('200 { texto, cortado }: o leitor recebe os bytes e a pergunta; a auditoria leva só tamanho e resultado', async () => {
+  const ler = leitorFalso({ ok: true, texto: 'SEGREDO ESCRITO NO PDF', cortado: true });
+  usar({ env: LENDO, lerPdf: ler, limiteDePdf: limiteDoPdf() });
+  const r = await pedir('POST', PDF, { body: { pdf: arquivoPdf(), pergunta: 'PERGUNTA SECRETA, qual a multa?' } });
+  assert.equal(r.status, 200, r.texto); assert.deepEqual(r.json, { texto: 'SEGREDO ESCRITO NO PDF', cortado: true });
+  assert.deepEqual(ler.chamadas, [{ n: 49, pergunta: 'PERGUNTA SECRETA, qual a multa?', cabeca: '%PDF-' }]);
+  const a = auditoriaDoPdf().at(-1); assert.equal(a.bytes, 49); assert.equal(a.chars, 22); assert.equal(a.resultado, 'ok'); assert.equal(a.aparelho, 'ap-visao-1');
+  const tudo = fs.readFileSync(process.env.YUI_AUDIT_FILE, 'utf8'); for (const x of ['SEGREDO ESCRITO', 'PERGUNTA SECRETA', arquivoPdf()]) assert.ok(!tudo.includes(x), x);
+  assert.equal((await pedir('POST', PDF, { body: { pdf: arquivoPdf() } })).status, 200, 'sem pergunta'); assert.equal(ler.chamadas.at(-1).pergunta, '');
+  await pedir('POST', PDF, { body: { pdf: arquivoPdf(), pergunta: 'x'.repeat(5000) } }); assert.equal(ler.chamadas.at(-1).pergunta.length, 2000);
+  const antes = auditoriaDoPdf().length; const g = await pedir('GET', PDF); assert.equal(g.status, 200); assert.deepEqual(g.json, { maxBytes: 15 * 1024 * 1024 }); assert.equal(auditoriaDoPdf().length, antes, 'a pergunta do app não é leitura');
+  assert.equal((await pedir('PUT', PDF)).status, 404);
+});
+
+await test('entrada errada = 400, sem chegar ao leitor; passou do tamanho = 413 pelo corpo ou pelo arquivo', async () => {
+  const ler = leitorFalso();
+  usar({ env: { ...LENDO, YUI_LER_PDF_MAX_MB: '1' }, lerPdf: ler, limiteDePdf: limiteDoPdf() });
+  for (const body of [{}, { pdf: '' }, { pdf: 5 }, { pdf: 'AAA' }, { pdf: '@@@@' }, { pdf: `data:application/pdf;base64,${arquivoPdf()}` }, { pdf: arquivoPdf(), pergunta: 5 }]) {
+    const r = await pedir('POST', PDF, { body }); assert.equal(r.status, 400, JSON.stringify(body).slice(0, 60)); assert.equal(r.json.error.code, 'entrada-invalida');
+  }
+  assert.equal((await pedir('POST', PDF, { bruto: '{nao json' })).status, 400); assert.equal(ler.chamadas.length, 0);
+  assert.equal((await pedir('POST', PDF, { body: { pdf: arquivoPdf(1024 * 1024 - 9) } })).status, 200, 'exatamente 1 MB');
+  for (const pdf of [arquivoPdf(1024 * 1024 - 8), 'A'.repeat(3 * 1024 * 1024)]) {
+    const r = await pedir('POST', PDF, { body: { pdf } }); assert.equal(r.status, 413); assert.equal(r.json.error.code, 'grande-demais'); assert.match(r.json.error.message, /1 MB/); assert.equal(auditoriaDoPdf().at(-1).resultado, 'grande-demais');
+  }
+  assert.equal(ler.chamadas.length, 1);
+});
+
+await test('o motivo do arquivo vira 422 com o código dele; falha de agora vira 503; o limite por aparelho vira 429', async () => {
+  const diz = async (reason) => { usar({ env: LENDO, lerPdf: leitorFalso({ ok: false, reason }), limiteDePdf: limiteDoPdf() }); const r = await pedir('POST', PDF, { body: { pdf: arquivoPdf() } }); return [r.status, r.json.error.code]; };
+  for (const m of ['vazio', 'nao-e-pdf', 'senha', 'longo', 'recusado', 'bloqueado']) assert.deepEqual(await diz(m), [422, m]);
+  assert.deepEqual(await diz('grande'), [413, 'grande-demais']);
+  for (const m of ['falhou', 'sem-chave', undefined, 'toString']) assert.deepEqual(await diz(m), [503, 'leitura-indisponivel'], String(m));
+  usar({ env: LENDO, lerPdf: leitorFalso(() => { throw new Error('caiu'); }), limiteDePdf: limiteDoPdf() }); assert.equal((await pedir('POST', PDF, { body: { pdf: arquivoPdf() } })).status, 503);
+  usar({ env: LENDO, lerPdf: leitorFalso({ ok: true, texto: '  ' }), limiteDePdf: limiteDoPdf() }); assert.equal((await pedir('POST', PDF, { body: { pdf: arquivoPdf() } })).status, 503);
+  usar({ env: LENDO, lerPdf: leitorFalso(), limiteDePdf: limiteDoPdf(2) });
+  const vistos = []; for (let i = 0; i < 3; i += 1) vistos.push((await pedir('POST', PDF, { body: { pdf: arquivoPdf() } })).status);
+  assert.deepEqual(vistos, [200, 200, 429]); assert.equal(auditoriaDoPdf().at(-1).resultado, 'muitas-requisicoes');
+});
+
+await test('com o leitor de verdade (src/services/pdf.js) e o Gemini falso: o arquivo vai inteiro, com a pergunta; o que não é PDF nem sai', async () => {
+  const P = await import('../src/services/pdf.js');
+  const velho = P.pdfDeps.fetch; const chave = process.env.GEMINI_API_KEY; const pedidos = [];
+  process.env.GEMINI_API_KEY = 'chave-de-teste';
+  P.pdfDeps.fetch = async (url, init) => { pedidos.push({ url, corpo: JSON.parse(init.body) }); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'É um boleto.' }] } }] }), { status: 200 }); };
+  try {
+    usar({ env: LENDO, limiteDePdf: limiteDoPdf() });
+    const r = await pedir('POST', PDF, { body: { pdf: arquivoPdf(), pergunta: 'quando vence?' } });
+    assert.equal(r.status, 200, r.texto); assert.deepEqual(r.json, { texto: 'É um boleto.', cortado: false }); assert.equal(pedidos.length, 1);
+    const partes = pedidos[0].corpo.contents[0].parts; assert.equal(partes[0].inlineData.data, arquivoPdf()); assert.match(partes[1].text, /quando vence\?/);
+    const zip = await pedir('POST', PDF, { body: { pdf: Buffer.from('PK zip').toString('base64') } }); assert.equal(zip.status, 422); assert.equal(zip.json.error.code, 'nao-e-pdf'); assert.equal(pedidos.length, 1);
+    assert.deepEqual(await P.lerPdfBytes(Buffer.alloc(0)), { ok: false, reason: 'vazio' }); assert.deepEqual(await P.lerPdfBytes(null), { ok: false, reason: 'vazio' });
+    assert.deepEqual(await P.lerPdfBytes(Buffer.alloc(2 * 1024 * 1024), '', { env: { YUI_LER_PDF_MAX_MB: '1' } }), { ok: false, reason: 'grande' });
+  } finally { P.pdfDeps.fetch = velho; if (chave === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = chave; }
+});
+
+await test('a leitura de PDF fica fora da porta pública (Funnel)', () => {
+  assert.equal(AP.rotaPublica('POST', PDF), false); assert.equal(AP.rotaPublica('GET', PDF), false); assert.ok(!AP.ROTAS_PUBLICAS.some((r) => /pdf/.test(r.padrao)));
+});
+
 srv.close();
 console.log(`\ntest-desktop-visao-audio OK (${passed} testes)`);
 process.exit(0);

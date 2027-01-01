@@ -5,7 +5,7 @@
  * prompt da Yui como DADO NÃO CONFIÁVEL (cercado), e o modelo de conversa de sempre responde. Só o Gemini aceita PDF: não há reserva na Groq. As chaves
  * gratuitas vão primeiro; por último a paga (YUI_GEMINI_PAGO), se couber no teto do mês (a conta entra junto com a das imagens).
  *
- * O arquivo só vem do CDN do Discord, fica na memória durante o pedido e nunca vai para o disco. O log leva tamanho e provedor, nunca o nome nem o texto.
+ * O arquivo vem do CDN do Discord ou do Yui Desktop (POST /v1/desktop/pdf/leitura), fica na memória durante o pedido e nunca vai para o disco. O log leva tamanho e provedor, nunca o nome nem o texto.
  * Nunca lança: devolve { ok: false, reason }.
  *
  *   YUI_LER_PDF          off (padrão) | dono (só os pedidos do dono) | todos
@@ -149,6 +149,22 @@ async function lerNoGemini(buf, pergunta, anterior, env) {
 }
 
 /**
+ * Lê um PDF que já está na memória. Nunca lança.
+ * @returns {Promise<{ ok: true, texto: string, cortado: boolean } | { ok: false, reason: string }>} os motivos de `lerPdf`, menos os do download
+ */
+export async function lerPdfBytes(buf, pergunta = '', { anterior = '', env = process.env } = {}) {
+  try {
+    if (!buf?.length) return { ok: false, reason: 'vazio' };
+    if (buf.length > pdfSettings(env).maxBytes) return { ok: false, reason: 'grande' };
+    if (!buf.subarray(0, 1024).includes('%PDF-')) return { ok: false, reason: 'nao-e-pdf' };
+    return await lerNoGemini(buf, pergunta, anterior, env);
+  } catch (err) {
+    logger.warn(`[PDF] Falha inesperada: ${String(err?.message ?? err).slice(0, 80)}`);
+    return { ok: false, reason: 'falhou' };
+  }
+}
+
+/**
  * Lê um PDF anexado no Discord. `pergunta`: a fala da pessoa (pode ser vazia); `anterior`: o pedido de antes sobre o mesmo arquivo.
  * @returns {Promise<{ ok: true, texto: string, cortado: boolean } | { ok: false, reason: string }>}
  *   reason: 'grande', 'vazio', 'host', 'sumiu', 'download', 'nao-e-pdf', 'senha', 'longo', 'recusado', 'bloqueado', 'sem-chave' ou 'falhou'.
@@ -166,9 +182,7 @@ export async function lerPdf(att, pergunta = '', { anterior = '', env = process.
       logger.warn(`[PDF] Falha ao baixar (${String(err?.status ?? err?.message ?? err).slice(0, 60)}).`);
       return { ok: false, reason: err?.message === 'grande' ? 'grande' : [403, 404].includes(err?.status) ? 'sumiu' : 'download' };
     }
-    if (buf.length === 0) return { ok: false, reason: 'vazio' };
-    if (!buf.subarray(0, 1024).includes('%PDF-')) return { ok: false, reason: 'nao-e-pdf' };
-    return await lerNoGemini(buf, pergunta, anterior, env);
+    return await lerPdfBytes(buf, pergunta, { anterior, env });
   } catch (err) {
     logger.warn(`[PDF] Falha inesperada: ${String(err?.message ?? err).slice(0, 80)}`);
     return { ok: false, reason: 'falhou' };
