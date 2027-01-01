@@ -118,7 +118,7 @@ async function lerNoGemini({ parte, instrucoes, rotulo, kb, caracteresDeEntrada,
     ...chavesPagasDoGemini(env).map((key) => ({ key, provedor: GEMINI_PAGO })),
   ];
   if (tentativas.length === 0) {
-    logger.warn(`[${rotulo}] Sem chave do Gemini para ler o arquivo.`);
+    logger.warn(`[PDF] ${rotulo}: sem chave do Gemini para ler o arquivo.`);
     return { ok: false, reason: 'sem-chave' };
   }
   const caracteres = (saida) => ({ entrada: caracteresDeEntrada, saida });
@@ -147,7 +147,7 @@ async function lerNoGemini({ parte, instrucoes, rotulo, kb, caracteresDeEntrada,
     } catch (err) {
       // cortada pelo prazo, pode ter sido cobrada: conta como uma resposta cheia
       if (pago && err?.name === 'TimeoutError') gasto.registrar({ modelo: model, caracteres: caracteres(MAX_TOKENS * 3), origem: 'imagem' });
-      logger.warn(`[${rotulo}] ${provedor} falhou (${String(err?.status ?? err?.name ?? 'Error').slice(0, 40)}).`);
+      logger.warn(`[PDF] ${rotulo}: ${provedor} falhou (${String(err?.status ?? err?.name ?? 'Error').slice(0, 40)}).`);
       const motivo = motivoDaRecusa(err?.status, err?.mensagem ?? '', cifrado);
       if (motivo) return { ok: false, reason: motivo };
     }
@@ -191,7 +191,7 @@ export async function baixarAnexo(att, { maxBytes, rotulo }) {
   try {
     return { buf: await baixarComLimite(att.url, { maxBytes, prazoMs: PRAZO_DO_DOWNLOAD_MS, fetch: pdfDeps.fetch }) };
   } catch (err) {
-    logger.warn(`[${rotulo}] Falha ao baixar (${String(err?.status ?? err?.message ?? err).slice(0, 60)}).`);
+    logger.warn(`[PDF] ${rotulo}: falha ao baixar (${String(err?.status ?? err?.message ?? err).slice(0, 60)}).`);
     return { reason: err?.message === 'grande' ? 'grande' : [403, 404].includes(err?.status) ? 'sumiu' : 'download' };
   }
 }
