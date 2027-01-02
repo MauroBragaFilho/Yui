@@ -503,7 +503,7 @@ export function privateDirectDecision(text, opts = {}) {
 // 6. O QUE FAZER COM UMA PROMESSA VAZIA (Porta C)
 // ---------------------------------------------------------------------------------------------
 
-/** O usuário espera uma resposta (pergunta, pedido de explicação ou de pesquisa)? Usar SÓ a fala do próprio autor (searchPrompt). */
+/** O usuário espera uma resposta (pergunta, pedido de explicação ou de pesquisa)? Usar SÓ a fala do próprio autor (searchPrompt; na chamada de voz, voiceTranscript). */
 export function userNeedsAnswer(userText) {
   const t = norm(clipInput(userText)).trim();
   return /\?/.test(t)
@@ -515,7 +515,7 @@ export function userNeedsAnswer(userText) {
  * Plano para uma resposta do modelo que só PROMETE pesquisar/voltar (Porta C).
  *
  * Contexto que o CHAMADOR precisa informar (o padrão é o lado seguro: não pesquisar):
- *  - `userText`: SÓ a fala do próprio autor (options.searchPrompt). Nunca `searchPrompt || prompt` (o prompt traz o bloco CONTEXTO
+ *  - `userText`: SÓ a fala do próprio autor (options.searchPrompt; na chamada de voz, options.voiceTranscript). Nunca `searchPrompt || prompt` (o prompt traz o bloco CONTEXTO
  *    com falas de outras pessoas);
  *  - `direct`: a mensagem foi dirigida à Yui (menção, o nome dela, resposta a ela, DM, app ou comando). Conversa espontânea
  *    (chatter) nunca pesquisa e nunca gasta a cota de quem só falou no canal: o melhor que se faz é pedir a resposta final;
@@ -536,14 +536,18 @@ export function recoveryPlan({
   if (radioMode === true || disableTools === true || thirdPartyPrompt === true) return { action: 'none', reason: 'contexto sem pesquisa' };
   const text = typeof userText === 'string' ? userText : '';
   const req = detectSearchRequest(text, { now });
+  // vale também na voz: "você tem dentista às 15h. Posso ver o resto da semana?" já é a resposta, e trocá-la jogaria o conteúdo fora
+  if (p.kind === 'offer' && !req.explicit) return { action: 'none', reason: 'oferta sem pedido explícito' };
   if (voice) {
     // Por voz a Yui não pesquisa. Só vale a recusa quando a pessoa pediu pesquisa ou a promessa é de pesquisar ("vou pesquisar..."); "um segundo, já
     // te respondo" a uma pergunta qualquer não é pedido de pesquisa e não pode virar "por voz eu não pesquiso" (pede-se a resposta final).
-    const promisesSearch = (p.strength === 'strong' || p.strength === 'medium') && p.kind !== 'wait' && p.kind !== 'offer';
+    // "vou conferir a sua agenda" (verbo que não é só de pesquisa) também pede a resposta final, quando se sabe que a pessoa não pediu pesquisa.
+    const promisesSearch = (p.strength === 'strong' || (p.strength === 'medium' && !text.trim())) && p.kind !== 'wait' && p.kind !== 'offer';
     if (req.wanted || promisesSearch) return { action: 'refuse', message: VOICE_REFUSAL, reason: 'voz' };
+    // "espera aí que eu já te conto" no meio de um papo, sem pergunta: é fala dela, como fora da voz
+    if (text.trim() && p.kind === 'wait' && p.strength === 'weak' && !userNeedsAnswer(text)) return { action: 'none', reason: 'espera solta sem pedido' };
     return { action: 'regenerate', reason: 'voz: promessa sem pedido de pesquisa' };
   }
-  if (p.kind === 'offer' && !req.explicit) return { action: 'none', reason: 'oferta sem pedido explícito' };
   // texto grande ou lista: não é UMA consulta ("pega o link de cada um destes 45 mods"); pesquisar só geraria lixo
   if (text.length > MAX_PRE_CHARS || lineCount(text) > MAX_PRE_LINES) return { action: 'regenerate', reason: 'pedido grande demais para uma consulta' };
   const modelSaysSearch = (p.strength === 'strong' || p.strength === 'medium') && p.kind !== 'wait' && p.kind !== 'offer';
@@ -592,7 +596,7 @@ export function buildNoPromiseRetryPrompt(userText) {
  * A guarda final trocaria esta resposta? Devolve { replace, reason, kind?, strength? } (só metadados: serve também ao modo "observe").
  *  - `hadAction`: alguma ferramenta além de generate_reply rodou de verdade nesta troca (search_web não faz `return`) ou o agente de
  *    pesquisa respondeu (researchHandled): o texto não é promessa vazia;
- *  - `userNeedsAnswer`: o autor fez pergunta ou pediu pesquisa (calcule com userNeedsAnswer(searchPrompt) só em chamada direta;
+ *  - `userNeedsAnswer`: o autor fez pergunta ou pediu pesquisa (calcule com userNeedsAnswer sobre a fala do autor, só em chamada direta ou na chamada de voz;
  *    em conversa espontânea passe false). Sem isso, "já volto kkk" solto passa.
  */
 export function inspectFinalGuard(text, { hadAction = false, userNeedsAnswer: needs = false } = {}) {

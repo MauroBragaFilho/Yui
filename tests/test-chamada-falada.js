@@ -441,8 +441,15 @@ await test('avisarFalando: a frase fixa é falada; recusada ou falhou, escrita u
   assert.equal(escrito.length, 2);
 });
 
+await test('vaiPorEscrito: a marca, a promessa de escrever ou o pedido da pessoa; frase de espera e conversa não', () => {
+  for (const [resposta, pedido] of [['Vou escrever a lista e já te mando. [ESCREVER]', 'faz uma lista'], ['Te mando a receita no chat.', 'me passa a receita'], ['Vou ver isso pra você.', 'me manda o plano no chat'],
+    ['Montei o plano. [ESCREVER]\n1. Ler\n2. Treinar\n3. Revisar', 'monta um plano']]) assert.equal(regras.vaiPorEscrito(resposta, pedido), true, resposta);
+  for (const [resposta, pedido] of [['Claro, vou ver isso pra você.', 'qual o maior planeta?'], ['Um segundo, já te respondo!', 'que horas são?'], ['Oi!', ''], ['', ''], [null, undefined], ['Até mais! [SAIR]', 'pode sair']]) assert.equal(regras.vaiPorEscrito(resposta, pedido), false, String(resposta));
+});
+
 // ═══════════════════════════════════════════════════════════════════════
 section('E. Ponta a ponta: a voz da pessoa, a fila do llmHandler e o cérebro dublê');
+const { VOICE_REFUSAL } = await import(fileUrl('src/core/ai/searchIntent.js'));
 const pedidos = [];
 let cerebro = async () => ({ text: 'ok', model: 'm', failed: false });
 turno.setChatRemote({
@@ -523,7 +530,7 @@ await comChave('true', async () => {
     assert.deepEqual(w.canal.log, [], 'nada no canal do servidor');
     assert.equal(turnos().length, 2);
     assert.match(turnos()[1].params.prompt, /monta um plano de estudo/);
-    assert.notEqual(turnos()[1].params.options.voice, true, 'o conteúdo não leva as regras de fala curta');
+    assert.notEqual(turnos()[1].params.options.voicePersona, true, 'o conteúdo não leva as regras de fala curta');
     assert.ok(await waitFor(() => commits().length === 1, 3000));
     const c = JSON.stringify(commits()[0].params);
     assert.ok(c.includes('Ler o edital') && c.includes('Montei um plano'), 'os dois no histórico');
@@ -548,6 +555,68 @@ await comChave('true', async () => {
     };
     await diz(w, 'Yui, organiza a minha semana pra mim');
     assert.deepEqual([w.canal.log, w.canal.dms.map((d) => d.content)], [[], ['1. Médico na terça']], 'só na mensagem privada');
+  });
+  await test('resposta que só promete: ela avisa, tenta de novo com a pergunta da pessoa e fala a resposta; nada de desculpas', async () => {
+    for (const membros of [[member(OWNER)], [member(OWNER), member(GUEST)]]) {
+      await limpar();
+      const sozinho = membros.length === 1;
+      cerebro = async (m, p) => (m !== 'chat.turn' ? { ok: true }
+        : { text: turnos().length === 1 ? 'Claro, vou ver isso pra você.' : 'É Júpiter, disparado.', model: 'm', failed: false, ...(sozinho ? { audiencia: privadoDe(p) } : {}) });
+      const w = mundo(membros);
+      const r = await diz(w, 'Yui, qual é o maior planeta do sistema solar?');
+      assert.deepEqual(r.ditas, [regras.FALA_UM_INSTANTE, 'É Júpiter, disparado.']);
+      assert.deepEqual([w.canal.log, w.canal.dms], [[], []]);
+      assert.equal(turnos().length, 2, 'uma tentativa a mais, só');
+      const [um, dois] = turnos().map((t) => t.params);
+      assert.match(dois.prompt, /maior planeta do sistema solar.*Responda AGORA/s);
+      assert.equal(dois.options.voicePersona, true, 'a segunda tentativa também é para ser falada');
+      assert.equal(dois.options.noTools, true);
+      assert.ok(dois.options.deadlineAt <= um.options.deadlineAt, 'dentro do prazo do turno');
+      assert.ok(await waitFor(() => commits().length === 1, 3000));
+      const c = JSON.stringify(commits()[0].params);
+      assert.ok(c.includes('Júpiter') && !c.includes('vou ver isso') && !c.includes('Responda AGORA'), 'no histórico fica a resposta');
+    }
+  });
+  await test('se a segunda tentativa também só promete, aí sim o aviso, uma vez', async () => {
+    await limpar();
+    cerebro = async (m) => (m === 'chat.turn' ? { text: 'Claro, vou ver isso pra você.', model: 'm', failed: false } : { ok: true });
+    const r = await diz(mundo([member(OWNER), member(GUEST)]), 'Yui, qual é o maior planeta do sistema solar?');
+    assert.equal(turnos().length, 2);
+    assert.equal(r.ditas.length, 2);
+    assert.match(r.ditas[1], /^Desculpe, tive um erro/);
+  });
+  await test('a pergunta conta mesmo sem o nome dela no pedido: "só um instante" duas vezes seguidas vira o aviso, nunca a promessa vazia', async () => {
+    await limpar();
+    cerebro = async (m) => (m === 'chat.turn' ? { text: 'Só um instante que eu já te conto!', model: 'm', failed: false } : { ok: true });
+    const r = await diz(mundo([member(OWNER), member(GUEST)]), 'Yui, qual é o maior planeta do sistema solar?');
+    assert.equal(turnos().length, 2);
+    assert.match(r.ditas.at(-1), /^Desculpe, tive um erro/);
+  });
+  await test('resposta com conteúdo que fecha com uma oferta é falada inteira, sem segunda tentativa', async () => {
+    await limpar();
+    const texto = 'Você tem dentista às quinze horas. Posso verificar o resto da semana?';
+    cerebro = async (m, p) => (m === 'chat.turn' ? { text: texto, model: 'm', failed: false, audiencia: privadoDe(p) } : { ok: true });
+    const r = await diz(mundo([member(OWNER)]), 'Yui, o que eu tenho amanhã?');
+    assert.deepEqual([r.ditas, turnos().length], [[texto], 1]);
+  });
+  await test('"vou escrever a lista e já te mando" com a marca não é promessa vazia: ela fala e a lista chega, sem segunda tentativa nem desculpas', async () => {
+    await limpar();
+    cerebro = async (m, p) => (m !== 'chat.turn' ? { ok: true }
+      : { text: turnos().length === 1 ? 'Vou escrever a lista e já te mando. [ESCREVER]' : '1. Arroz\n2. Feijão', model: 'm', failed: false, audiencia: privadoDe(p) });
+    const w = mundo([member(OWNER)]);
+    const r = await diz(w, 'Yui, faz uma lista de compras básica');
+    assert.deepEqual(r.ditas, ['Vou escrever a lista e já te mando.']);
+    assert.deepEqual(w.canal.dms.map((d) => d.content), ['1. Arroz\n2. Feijão']);
+    assert.ok(!/Responda AGORA/.test(turnos()[1].params.prompt));
+  });
+  await test('papo sem pergunta: "só um instante que eu já te conto" é fala dela e sai como veio; pedido de pesquisa na web continua com a recusa honesta', async () => {
+    await limpar();
+    cerebro = async (m) => (m === 'chat.turn' ? { text: 'Só um instante que eu já te conto!', model: 'm', failed: false } : { ok: true });
+    const a = await diz(mundo([member(OWNER), member(GUEST)]), 'Yui, vou pegar uma água.');
+    assert.deepEqual([a.ditas, turnos().length], [['Só um instante que eu já te conto!'], 1]);
+    await limpar();
+    const b = await diz(mundo([member(OWNER), member(GUEST)]), 'Yui, pesquisa na internet o preço do PS5 hoje.');
+    assert.deepEqual([b.ditas, turnos().length], [[VOICE_REFUSAL], 1]);
   });
   await test('na chamada com mais gente a resposta é falada e o canal não recebe nada', async () => {
     await limpar();
