@@ -403,11 +403,11 @@ node tests/test-weekly-combined-embed.js   # composição de todas as páginas
 | `test:interactionstats` | 11 | Contador de respostas da IA por hora (24 janelas, hora atual, saída da janela, valor estranho) e contagem dos problemas das últimas 24 h na auditoria |
 | `test:tts-text` | 437 | Markdown, emoji, menções, números por extenso, léxico, divisão em frases, entradas patológicas |
 | `test:tts-audio` | 66 | WAV/PCM 48 kHz, provedor falso, SAPI com processo falso, contrato com o `@discordjs/voice` real (a voz real do Windows só é testada se houver uma voz pt-BR) |
-| `test:tts-engine` | 152 | Política (quem pode falar, limites, conteúdo proibido, eco) e motor de provedores |
+| `test:tts-engine` | 171 | Política (quem pode falar, limites, conteúdo proibido, eco) e motor de provedores |
 | `test:tts-edge` | 12 | Voz neural da nuvem: escape do SSML, prosódia validada, limites e teto diário, falhas sem vazar texto, abort, e a nuvem só com a chave ligada e texto não sensível |
 | `test:tts-azure` | 9 | Azure Speech: validação de região/voz/estilo, SSML escapado, chave só no cabeçalho e nunca em erro, erros por código, teto mensal, abort e lista de vozes |
 | `test:tts-output` | 87 | Fila por servidor, interrupção (barge-in), anti-eco, DAVE, `AudioPlayer` real, `algumaFalaEmCurso` (a recarga da voz espera a fala terminar) |
-| `test:tts-pipeline` | 107 | Texto da IA até o player com provedor falso, sem vazar texto nos logs |
+| `test:tts-pipeline` | 108 | Texto da IA até o player com provedor falso, sem vazar texto nos logs |
 | `test:tts-integration` | 61 | `voice_tts` desligado por padrão e invisível à IA, `initTts` no caminho real de boot, comandos de voz ("Yui, para", "repita depois de mim", sair da call), limite de pedidos, mensagem de entrada, dependências do TTS que falham fechado, anti-eco e barge-in na captura, linha do `/yui-status`, rádio que nunca fala |
 | `test:tts-ia` | 66 | `voice_tts` no painel e na lista de ferramentas, guarda de servidor do painel, persona de voz (ordem no prompt, texto de reserva, caminho restrito), fila real com IA e TTS falsos, ferramenta barrada em 8 formatos de resposta, chave do STT fora da URL |
 | `test:tts-dsp` | 31 | Acabamento da voz (`YUI_VOZ_DSP`, desligado por padrão): perfis e filtros exatos, `spawn` falso (argumentos, `shell: false`, entrada inválida, sem FFmpeg, erro, código de saída, prazo, saída ruim, cancelamento), aviso com limite, a call (taxa nativa antes do PCM do Discord, cache das frases fixas por perfil), a fala do Yui Desktop, o script de amostras e, se houver FFmpeg, os dois perfis de verdade |

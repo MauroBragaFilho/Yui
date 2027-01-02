@@ -718,6 +718,15 @@ for (const [reason, stOver, reqOver] of REFUSALS) {
   });
 }
 
+await test('sem plateia o anti-papagaio não vale, mas só junto com a conferência da call antes de cada frase', async () => {
+  const eco = { text: 'Você disse que a capital da França fica muito longe daqui, certo?', transcript: 'a capital da frança fica muito longe daqui' };
+  const w = await boot();
+  assert.strictEqual(speakVoiceReply(w.req({ ...eco, semPlateia: true })).reason, 'echo-of-input', 'sem audienciaOk o sinal não abre nada');
+  assert.strictEqual(speakVoiceReply(w.req({ ...eco, audienciaOk: () => true })).reason, 'echo-of-input');
+  noSpeechYet(w);
+  assert.strictEqual(speakVoiceReply(w.req({ ...eco, semPlateia: true, audienciaOk: () => true })).ok, true);
+});
+
 await test('lista de bloqueio do banHandler (containsForbidden) só impede de falar', async () => {
   const w = await boot({ depsOver: {} });
   w.st.forbidden = (t) => /segredo/i.test(t);

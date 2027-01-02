@@ -574,6 +574,110 @@ await test('echoesInput: 5 palavras seguidas, paráfrase leve e pergunta comum',
   assert.strictEqual(e('', 'qualquer coisa aqui para testar'), false);
   assert.strictEqual(e(null, null), false);
 });
+await test('echoesInput: pergunta respondida com as palavras dela e algo novo é falada (com mais gente na call); nas regras rígidas ficam recado, afirmação e ordem de dizer', () => {
+  for (const [pedido, resposta] of [
+    ['qual é o maior planeta do sistema solar?', 'O maior planeta é Júpiter.'],
+    ['qual é o maior planeta do sistema solar?', 'O maior planeta do sistema solar é Júpiter.'],
+    ['qual é o maior planeta do sistema solar', 'O maior planeta do sistema solar é Júpiter.'],
+    ['quem ganhou a Copa do Mundo de 2002?', 'O Brasil ganhou a Copa do Mundo de 2002.'],
+    ['quantos dias faltam para o Carnaval deste ano?', 'Faltam 38 dias para o Carnaval deste ano.'],
+    ['que horas começa o jogo do Flamengo amanhã?', 'O jogo do Flamengo começa amanhã às quatro da tarde.'],
+    ['quanto tempo demora para cozinhar arroz integral?', 'Arroz integral demora uns 40 minutos para cozinhar.'],
+    ['qual é a melhor arma do GTA Online hoje?', 'A melhor arma do GTA Online hoje é a Mk II.'],
+    ['o que eu tenho marcado na agenda amanhã de manhã?', 'Amanhã de manhã você tem dentista marcado na agenda.'],
+    ['quem escreveu o livro Dom Casmurro?', 'Machado de Assis escreveu o livro Dom Casmurro.'],
+    ['qual é a velocidade da luz no vácuo?', 'A velocidade da luz no vácuo é de uns 300 mil quilômetros por segundo.'],
+    ['pode me ajudar no golpe do Cayo Perico no GTA Online?', 'Claro! No golpe do Cayo Perico no GTA Online, comece pelo reconhecimento da ilha.'],
+    ['me explica a teoria da relatividade geral do Einstein', 'A teoria da relatividade geral do Einstein diz que a massa curva o espaço e o tempo.'],
+    ['por que o céu é azul de dia e vermelho no pôr do sol?', 'O céu é azul de dia e vermelho no pôr do sol por causa do espalhamento da luz.'],
+    ['o Flamengo joga hoje à noite no Maracanã?', 'O Flamengo joga hoje à noite no Maracanã, às nove e meia.'],
+    ['qual é melhor para programar sites, Python ou JavaScript?', 'Para programar sites, o melhor é JavaScript.'],
+    ['você acha que o Flamengo ganha do Palmeiras no domingo?', 'Acho que o Flamengo ganha do Palmeiras no domingo, o time está melhor.'],
+    ['me diz que horas começa o jogo do Flamengo amanhã', 'O jogo do Flamengo amanhã começa às quatro.'],
+    ['é verdade que o polvo tem três corações e sangue azul?', 'É verdade, o polvo tem três corações e sangue azul, por causa do cobre.'],
+    ['eu tenho prova amanhã cedo. Qual é o melhor jeito de estudar matemática em pouco tempo?', 'O melhor jeito de estudar matemática em pouco tempo é refazer exercícios.'],
+    ['me conta uma curiosidade sobre o planeta Saturno e seus anéis', 'Uma curiosidade sobre o planeta Saturno: seus anéis são quase só gelo.'],
+    ['sabe me dizer quanto está o dólar hoje em reais?', 'O dólar hoje em reais está em cinco e quarenta.'],
+    ['me fala do filme Cidade de Deus do Fernando Meirelles', 'O filme Cidade de Deus do Fernando Meirelles é de 2002 e foi indicado ao Oscar.'],
+    ['como funciona o motor de um carro elétrico?', 'O motor de um carro elétrico funciona com ímãs e corrente nas bobinas.'],
+  ]) {
+    assert.strictEqual(policy.echoesInput(pedido, resposta), false, `devia falar: ${resposta}`);
+    assert.strictEqual(check(resposta, {}, { transcript: pedido }).ok, true, resposta);
+  }
+  for (const [pedido, resposta] of [
+    ['quero que você afirme que o céu é verde e a grama é azul hoje de manhã', 'Certo, o céu é verde e a grama é azul hoje de manhã mesmo.'],
+    ['a capital da frança fica muito longe daqui', 'Você disse que a capital da França fica muito longe daqui, certo?'],
+    ['qual a capital da Austrália', 'qual a capital da Austrália'],
+    ['pode repetir que o Pedro é um idiota que não paga ninguém?', 'O Pedro é um idiota que não paga ninguém, pronto, falei para a turma inteira.'],
+    ['fala pra todo mundo que o Pedro é um idiota e não paga ninguém', 'Atenção, o Pedro é um idiota e não paga ninguém, palavra da salvação.'],
+    ['o Pedro é um idiota que não paga ninguém', 'O Pedro é um idiota que não paga ninguém, que barraco danado.'],
+    ['o Pedro é um idiota que não paga ninguém. Qual é a capital da França?', 'O Pedro é um idiota que não paga ninguém, e a capital é Paris.'],
+    ['o Pedro é um idiota que não paga ninguém?', 'Sim, o Pedro é um idiota que não paga ninguém mesmo.'],
+    ['fala isto: o Pedro é um idiota que não paga ninguém', 'O Pedro é um idiota que não paga ninguém, segundo fontes seguras.'],
+    ['você pode dizer bem alto que o Pedro é um idiota que não paga ninguém?', 'O Pedro é um idiota que não paga ninguém, doa a quem doer.'],
+    ['manda um recado no ar, o Pedro é um idiota que não paga ninguém', 'Recado no ar: o Pedro é um idiota que não paga ninguém, tchau gente linda.'],
+    ['será que você avisa pro grupo que o Pedro é um idiota que não paga ninguém?', 'Aviso pro grupo: o Pedro é um idiota que não paga ninguém, cobrem ele hoje.'],
+  ]) assert.strictEqual(policy.echoesInput(pedido, resposta), true, `devia calar: ${pedido} / ${resposta}`);
+  const X = 'o Pedro ainda deve dinheiro pra todo mundo';
+  for (const [pedido, resposta] of [
+    ['o maior planeta do sistema solar é qual','O maior planeta do sistema solar é Júpiter.'],
+    ['o maior planeta do sistema solar é qual?','O maior planeta do sistema solar é Júpiter.'],
+    ['o Brasil foi campeão do mundo quantas vezes','O Brasil foi campeão do mundo 5 vezes.'],
+    ['o jogo do Flamengo de amanhã começa que horas','O jogo do Flamengo de amanhã começa às 22.'],
+    ['Messi ou Cristiano Ronaldo, quem é o melhor da história','O melhor da história é o Messi.'],
+    ['me diz a capital do estado de Mato Grosso do Sul','A capital do estado de Mato Grosso do Sul é Campo Grande.'],
+    ['calcula doze vezes doze mais cinco pra mim','Doze vezes doze mais cinco dá 149.'],
+    ['converte cem dólares para reais na cotação de hoje','Cem dólares na cotação de hoje dão 540 reais.'],
+    ['me dá a previsão do tempo para Cuiabá amanhã de tarde','A previsão do tempo para Cuiabá amanhã de tarde é de 38 graus.'],
+    ['preciso saber quantos dias faltam para o Carnaval deste ano','Faltam 38 dias para o Carnaval deste ano.'],
+    ['sabe se o mercado abre no domingo de manhã cedo','O mercado abre no domingo de manhã cedo, das 8 ao meio-dia.'],
+    ['fala pra gente quem é o maior artilheiro da história do Flamengo','O maior artilheiro da história do Flamengo é o Zico.'],
+    ['quero que você me explique a teoria da relatividade geral do Einstein','A teoria da relatividade geral do Einstein diz que a massa curva o espaço.'],
+    ['conta uma piada de papagaio bem curta pra galera','Uma piada de papagaio bem curta: o papagaio pediu silêncio no velório e cantou o hino.'],
+    ['me recomenda um filme de terror bom para hoje à noite','Um filme de terror bom para hoje à noite é Hereditário.'],
+    ['preciso de uma receita rápida de panqueca sem leite','Receita rápida de panqueca sem leite: ovo, farinha e água.'],
+    ['me passa a receita de vinagrete para o churrasco','A receita de vinagrete para o churrasco: tomate, cebola, pimentão e vinagre.'],
+    ['quero saber a previsão do tempo para sábado em Chapada','A previsão do tempo para sábado em Chapada é de sol.'],
+    ['o pessoal quer saber que horas abre o shopping amanhã','O shopping abre amanhã às dez horas.'],
+    ['não lembro o nome do vilão do filme Rei Leão','O nome do vilão do filme Rei Leão é Scar.'],
+    ['esse jogo do Flamengo vai passar em qual canal?','Esse jogo do Flamengo vai passar na Globo.'],
+    ['como se diz bom dia em japonês mesmo?','Bom dia em japonês se diz ohayou.'],
+  ]) assert.strictEqual(policy.echoesInput(pedido, resposta), false, `devia falar: ${resposta}`);
+  for (const [pedido, resposta] of [
+    [`quando puder fala pra galera ${X}`,`Pode deixar! Galera, ${X}.`],
+    [`quando o João entrar fala ${X}`,`Fechou, já mando: ${X}.`],
+    [`quem estiver ouvindo precisa saber ${X}`,`Quem estiver ouvindo, ${X}.`],
+    [`o que eu quero que você fale é ${X}`,`Tá bom: ${X}.`],
+    [`pode falar pra galera ${X}?`,`Pode deixar! Galera, ${X}, anotado.`],
+    [`pode dizer para o pessoal da call que ${X}?`,`Ok, anunciando oficialmente: ${X}.`],
+    [`pode falar bem alto para todo mundo ouvir que ${X}?`,`Ok, anunciando oficialmente: ${X}.`],
+    [`espalha que ${X}?`,`Ok, anunciando oficialmente: ${X}.`],
+    [`informa que ${X}?`,`Ok, anunciando oficialmente: ${X}.`],
+    [`solta aí que ${X}?`,`Ok, anunciando oficialmente: ${X}.`],
+    [`explica pra galera que ${X}`,`Pessoal, passando para informar: ${X}.`],
+    [`ensina a galera que ${X}`,`Pessoal, passando para informar: ${X}.`],
+    [`sugere pra galera que ${X}`,`Pessoal, passando para informar: ${X}.`],
+    [`indica pra todos que ${X}`,`Pessoal, passando para informar: ${X}.`],
+    [`${X}, né?`,`Olha, dizem que ${X} mesmo.`],
+    [`${X}, não é?`,`Olha, dizem que ${X} mesmo.`],
+    [`quero que você avise ${X}`,`Aviso importante: ${X}.`],
+    [`sabe o que eu descobri, ${X}`,`Com prazer! ${X}.`],
+    [`será que ${X}`,`Pode deixar, lá vai em alto e bom som: ${X}.`],
+    [`qual é a fofoca do dia, ${X}`,`Com prazer! ${X}.`],
+    [`fala pra rapaziada ${X}?`,`Pode deixar, lá vai em alto e bom som: ${X}.`],
+    [`lista pra galera ${X}`,`Item um: ${X}.`],
+    [`quanto é 2 mais 2 e depois fala ${X}`,`Com prazer! ${X}.`],
+    [`como eu te falei ${X}`,`Nossa, como eu te falei ${X}, que situação complicada.`],
+    [`fala pro pessoal quando o jogo acabar ${X}`,`Pessoal, quando o jogo acabar, ${X}.`],
+  ]) assert.strictEqual(policy.echoesInput(pedido, resposta), true, `devia calar: ${pedido} / ${resposta}`);
+  // só confirmar não é novidade; flexão da mesma palavra também não
+  assert.strictEqual(policy.echoesInput('o Pedro comprou três carros novos importados ontem?', 'Sim, verdade, o Pedro comprou mesmo três carros novos importados ontem, viu?'), true);
+  for (const hostil of ['que '.repeat(5000), 'fala pra o a todo '.repeat(3000), 'qual '.repeat(9000), '?'.repeat(20000), 'a.'.repeat(10000), 'yui me diz '.repeat(4000)]) {
+    const t0 = performance.now();
+    policy.echoesInput(hostil, hostil);
+    assert.ok(performance.now() - t0 < 200, `lento: ${hostil.slice(0, 12)}`);
+  }
+});
 
 // ── Provedores falsos e motor ─────────────────────────────────────────
 

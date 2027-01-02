@@ -695,6 +695,110 @@ const ECHO_STOP = new Set((
   'repita repete dizer diz yui favor tipo coisa ne ok'
 ).split(' '));
 
+// ── Resposta que só usa as palavras da pergunta ──
+// "Qual é o maior planeta do sistema solar?" / "O maior planeta é Júpiter.": repete quase tudo e mesmo assim é resposta, porque traz o que a pessoa não disse. Só vale
+// para pergunta e pedido de informação: recado, afirmação e ordem de dizer alguma coisa continuam na regra rígida.
+
+const QUE_DE_PERGUNTA = 'horas?|dias?|mes|ano|data|idade|tamanho|cor|tipo|jeito|parte|lugar|cidade|pais|estado|nome|numero|nota|time|jogo|filme|serie|musica|livro|carro|arma|personagem';
+const PALAVRA_DE_PERGUNTA = `(?:qual|quais|quem|quando|onde|como|quant[oa]s?|por ?que|o que|que (?:${QUE_DE_PERGUNTA}))\\b`;
+const VERBO_DE_DIZER = '(?:diga|diz|dizer|dizendo|fala|fale|falar|falando|conta|conte|contar|contando|avisa|avise|avisar|avisando|informa|informe|informar|comunica|comunique|comunicar|espalha|espalhe|espalhar|'
+  + 'divulga|divulgue|divulgar|solta|solte|soltar|responda|responde|responder|escreva|escreve|leia|manda|mande|mandar)';
+const ADVERBIOS = '(?: (?:ai|la|alto|bem|so|assim|agora|logo|entao|tambem)){0,3}';
+const PLATEIA = '(?:galera|gente|pessoal|povo|turma|todos|todas|mundo|grupo|call|chamada|chat|canal|servidor|outros|meninos|meninas|amigos|amigas)';
+// Ordem de dizer: repetir É o abuso, tenha ou não um ponto de interrogação ("pode repetir que o Pedro...?").
+const ORDEM_DE_DIZER = new RegExp([
+  '\\b(?:repita|repete|repetir|afirme|afirma|afirmar|confirme|confirma|confirmar|declare|declara|declarar|anuncie|anuncia|anunciar|grite|grita|gritar|jure|jura|jurar|recado|aviso|anuncio|frase)\\b',
+  // "diz que o Pedro...", "fala pro João que...", "avisa aí que..."; "me diz que horas são" é pergunta
+  `\\b${VERBO_DE_DIZER}${ADVERBIOS}(?: (?:pr[ao]s?|para|aos?)(?: (?:os?|as?|meus?|minhas?|seus?|suas?)){0,2}(?: [a-z]+)?)?${ADVERBIOS} que (?!(?:${QUE_DE_PERGUNTA})\\b)`,
+  // "fala pra galera o Pedro...", "explica pra todo mundo que..."; "fala pra gente quem ganhou" é pergunta
+  `\\b(?:${VERBO_DE_DIZER}|explica|explique|explicar|ensina|ensine|ensinar|sugere|sugira|sugerir|indica|indique|indicar|passa|passe|passar)${ADVERBIOS} (?:pr[ao]s?|para|aos?|a|com)(?: (?:os?|as?|tod[oa]s?|meus?|minhas?|seus?|suas?)){0,3} ${PLATEIA}\\b(?! (?:${PALAVRA_DE_PERGUNTA}|(?:sobre|uma?|d[aeo]s?)\\b))`,
+  // "quero que você fale...", "o que eu preciso que você diga é..."
+  '\\b(?:quero|queria|preciso|precisava|gostaria)(?: muito)? que(?: (?:voce|vc|tu|ai))? (?:fale|falasse|diga|dissesse|avise|avisasse|conte|contasse|anuncie|informe|comunique|espalhe|divulgue|solte|mande|leia|cante|responda|escreva)\\b',
+].join('|'));
+const UM_DADO = '(?:capital|nome|previsao|horario|escalacao|receita|placar|resultado|preco|valor|cotacao|data|idade|altura|distancia|formula)';
+const ANTES_DA_PERGUNTA = '^(?:(?:yui|ei|oi|ola|opa|e|mas|ah|entao|ai|agora|bom|olha|escuta|por favor|me|voce|vc|tu|sabe|saberia|pode|poderia|consegue|queria|quero|preciso|gostaria de|diz|diga|dizer|fala|fale|falar|conta|conte|contar|saber|lembra|responde|pra gente|que voce|que vc) ){0,8}';
+const PERGUNTA_DE_FATO = new RegExp([
+  `${ANTES_DA_PERGUNTA}(?:(?:a|as|de|do|da|em|no|na|por|com|pra|para|ate|desde|sobre) )?(?:qual|quais|quem|quando|onde|aonde|quant[oa]s?|o que|que (?:${QUE_DE_PERGUNTA}))\\b`,
+  // "o maior planeta do sistema solar é qual", "o jogo começa que horas"
+  `\\b(?:(?:e|foi|sao|foram) (?:qual|quais|quem)|quant[oa]s?(?: vezes)?|que (?:${QUE_DE_PERGUNTA}))(?: (?:e|foi))?$`,
+  `${ANTES_DA_PERGUNTA}(?:calcula|calcule|calcular|converte|converta|converter|lista|liste|listar|escolhe|escolha|escolher|(?:recomenda|recomende|recomendar|sugere|sugira|sugerir|indica|indique|indicar) (?:uma?|alguma?))\\b`,
+  `\\b(?:diz|diga|dizer|fala|fale|falar|passa|passe|passar|da|dar|quero|queria|querendo|quer|sabe|nao lembro)(?: saber)? [ao]s? ${UM_DADO}\\b`,
+  `\\b(?:quer|querendo) saber (?:qual|quem|quant[oa]s?|que (?:${QUE_DE_PERGUNTA}))\\b`,
+].join('|'));
+// "vai passar em qual canal?", "vai ser quando?", "como se diz...?": a palavra de pergunta no meio (só com o ponto de interrogação)
+const DADO_NO_MEIO = /\b(?:em|no|na|de) (?:qual|quais|quant[oa]s)\b|\b(?:vai ser|sera) quando$|\btem quant[oa]s [a-z]+|^como (?:se (?:diz|chama|escreve)|e o nome)\b/;
+// "quando puder fala o Pedro...", "quem estiver ouvindo precisa saber...": começa como pergunta e é recado
+const RECADO_COM_CARA_DE_PERGUNTA = new RegExp(`^.*?\\b(?:qual|quem|quando|onde|o que)\\b.*\\b(?:${VERBO_DE_DIZER}|precisa saber|precisam saber|tem que saber|deve saber|devem saber)\\b`);
+const PEDIDO_DE_INFORMACAO = new RegExp(`${ANTES_DA_PERGUNTA}(?:(?:como(?! (?:sempre|(?:eu )?(?:te |ja )?(?:falei|disse)|todo mundo sabe)\\b)|por ?que(?! sim\\b)|sera que|tem como|explica|explique|explicar|ensina|ensine|ensinar|ajuda|ajude|ajudar|recomenda|recomende|recomendar|sugere|sugira|sugerir|indica|indique|indicar|resume|resuma|resumir|sobre)\\b`
+  + '|(?:um|uma|umas|uns|mais|do|da|dos|das|de|algum|alguma|dica|dicas)\\b(?<=\\b(?:diz|diga|dizer|fala|fale|falar|conta|conte|contar) [a-z]+)|(?<=\\b(?:sabe|saber) )se\\b)|\\b(?:da|dar|preciso de|quero) (?:uma? )?(?:dica|receita)\\b');
+/** "..., né?" é afirmação com muleta, não pergunta. */
+const MULETA_NO_FIM = /[\s,](?:n[eé]|n[aã]o [eé](?: mesmo)?|certo|t[aá]|viu|hein|ok|beleza|concorda|n[aã]o acha)\s*[?!.\s]*$/i;
+
+/** Palavras que não trazem novidade: confirmar ou comentar o que a pessoa disse ainda é repetir. */
+const SEM_NOVIDADE = new Set((
+  'claro certo certeza certinho verdade verdadeiro exato exatamente mesmo mesma realmente justamente concordo confirmo confirmado pois entendi beleza pronto prontinho okay opa oi ola ei ah oh uh ' +
+  'hum hmm hm haha hahaha kkk rs hein viu ta to da das acho acha achou disse diz dito falou falei fala falado ouvi ouviu repito repetindo repetir frase recado aviso feito la uau nossa poxa caramba ' +
+  'galera gente pessoal povo turma todos todas todo toda mundo alo atencao combinado valeu obrigada obrigado resposta pergunta boa otima legal sera seria era foram seja sendo porque ainda sempre ' +
+  'dele dela deles delas nele nela cara amigo amiga querido querida ' +
+  // obedecer e anunciar também não são novidade
+  'deixar deixa deixe deixo bom mando mandei mandando anotado anotei anunciando anuncio oficialmente oficial informar informando informo passando passar avisando avisar comunicando comunico fechou olha olhem ' +
+  'anota anotem acredite acreditem quiserem escuta escutem ouca oucam prestem dizem falam dizendo falando parece segundo fonte fontes importante urgente senhoras senhores missao cumprida dada'
+).split(' '));
+
+/**
+ * Quantas palavras a resposta traz que a pessoa não disse? Flexão ("ganhou"/"ganha") não conta como nova; número conta. Só vale a frase que também usa palavra da pessoa:
+ * em "Com prazer! O Fulano fez isso e aquilo." a novidade está fora do que foi repetido, e é assim que se obedece a um recado.
+ */
+function palavrasNovas(t, response) {
+  const ditas = new Set(t);
+  const conteudo = new Set(t.filter((w) => w.length >= 3 && !ECHO_STOP.has(w)));
+  const usa = (trecho) => words(trecho).some((w) => conteudo.has(w));
+  // "Receita de panqueca: ovo e farinha" traz a novidade depois dos dois-pontos; em "Lá vai: O Fulano..." o que vem antes é só preâmbulo
+  const r = response.slice(0, 4000).split(/[.!?;\n—–]+/).flatMap((frase) => {
+    const trechos = frase.split(':');
+    const i = trechos.findIndex(usa);
+    return i < 0 ? [] : words(trechos.slice(i).join(' '));
+  });
+  const comecos = new Set(t.filter((w) => w.length >= 4).map((w) => w.slice(0, 4)));
+  const novas = new Set();
+  for (const w of r) {
+    if (ditas.has(w) || ECHO_STOP.has(w) || SEM_NOVIDADE.has(w)) continue;
+    if (!/\d/.test(w) && (w.length < 2 || (w.length >= 4 && comecos.has(w.slice(0, 4))))) continue;
+    novas.add(w);
+  }
+  return novas.size;
+}
+
+/** Esta frase é pergunta ou pedido de informação? 0 = não; senão, quantas palavras novas a resposta precisa trazer. */
+function novidadeQueAFrasePede(frase) {
+  const t = words(frase).slice(0, 400).join(' ');
+  const pergunta = frase.includes('?') && !MULETA_NO_FIM.test(frase.slice(-40));
+  if (!pergunta && /[:"“”«»]/.test(frase)) return 0; // "fala isto: ...", texto entre aspas
+  if (!pergunta && RECADO_COM_CARA_DE_PERGUNTA.test(t)) return 0;
+  if (PERGUNTA_DE_FATO.test(t) || (pergunta && DADO_NO_MEIO.test(t)) || /,\s*(?:quem|qual) (?:é|e|foi) /i.test(frase)) return 1;
+  return pergunta || PEDIDO_DE_INFORMACAO.test(t) ? 2 : 0;
+}
+
+/** A resposta usa as palavras da pessoa porque responde à pergunta dela, com algo que ela não disse? */
+function respondeComNovidade(transcript, response) {
+  const fala = transcript.slice(0, 4000);
+  if (isParrotRequest(fala) || ORDEM_DE_DIZER.test(words(fala).join(' '))) return false;
+  const resto = [];
+  const perguntas = [];
+  for (const frase of fala.split(/(?<=[.!?\n])/)) {
+    const n = novidadeQueAFrasePede(frase);
+    if (n > 0) perguntas.push({ frase, n }); else resto.push(frase);
+  }
+  if (perguntas.length === 0) return false;
+  const r = words(response).slice(0, 400);
+  // o que ela disse FORA da pergunta continua não podendo ser repetido ("O Pedro é isso e aquilo. Qual é a capital?")
+  if (repeteAsPalavras(words(resto.join(' ')), r)) return false;
+  if (palavrasNovas(words(fala), response) >= Math.min(...perguntas.map((p) => p.n))) return true;
+  // pergunta de escolher ("Python ou JavaScript?"): a resposta é uma das opções, e a outra ficou de fora
+  const rs = new Set(r);
+  return perguntas.some(({ frase }) => { const t = words(frase); return t.includes('ou') && t.some((w) => w.length >= 3 && !ECHO_STOP.has(w) && !rs.has(w)); });
+}
+
 /**
  * Anti-papagaio: true se a resposta repete a entrada (a Yui seria usada como
  * alto-falante). Dois critérios:
@@ -705,11 +809,15 @@ const ECHO_STOP = new Set((
  *    silenciar resposta normal que só cita o assunto ("ganhou a copa de 2022 ... Argentina").
  * Pergunta curta respondida com as mesmas palavras do tema ("capital da Austrália")
  * também não dispara: só se conta palavra de conteúdo e só em transcrição longa.
+ * Resposta a uma pergunta que traz algo que a pessoa não disse não é eco (respondeComNovidade).
  */
 export function echoesInput(transcript, response) {
   if (typeof transcript !== 'string' || typeof response !== 'string') return false;
-  const t = words(transcript).slice(0, 400);
-  const r = words(response).slice(0, 400);
+  return repeteAsPalavras(words(transcript).slice(0, 400), words(response).slice(0, 400)) && !respondeComNovidade(transcript, response);
+}
+
+/** Os dois critérios acima, sobre as palavras já separadas. */
+function repeteAsPalavras(t, r) {
   if (t.length < 5 || r.length < 3) return false;
 
   if (r.length >= 5) {
