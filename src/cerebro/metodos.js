@@ -226,7 +226,7 @@ export function registerCerebroMethods(server, deps = {}) {
     const report = deps.composeReport ?? (async (o) => (await import('../reminders/service.js')).resumoDoDiaPedido(o));
     // "reenvia/descarta o lembrete N" (aviso de entrega incerta) vai para a auditoria do cérebro e dispara uma passada na hora.
     // guildId e channelId vêm do bot: sem eles a correção do último lembrete não distingue a conversa (DM x canal) e o filtro "mesma conversa" não filtra
-    return routeReminders({ text, userId, authorName, canal: 'cerebro', privado: p?.privado === true, conversa: p?.conversa === true, guildId: optionalId(p?.guildId, 'Servidor'), channelId: optionalId(p?.channelId, 'Canal') }, { store: reminderStore(), report, audit: deps.audit ?? audit, aoMudar: deps.lembretesMudaram ?? null });
+    return routeReminders({ text, userId, authorName, canal: 'cerebro', privado: p?.privado === true, conversa: p?.conversa === true, correcao: p?.correcao && typeof p.correcao === 'object' ? p.correcao : null, guildId: optionalId(p?.guildId, 'Servidor'), channelId: optionalId(p?.channelId, 'Canal') }, { store: reminderStore(), report, audit: deps.audit ?? audit, aoMudar: deps.lembretesMudaram ?? null });
   });
   handle('reminders.list', async (p) => {
     const userId = optionalId(p?.userId, 'Usuário');

@@ -1605,6 +1605,106 @@ console.log('Vários dias da semana num lembrete só');
   eq((await ouvir([LUZ, 'deixa pra lá'])).disse, 'Ok, não criei o lembrete.'); eq((await ouvir([LUZ, 'me lembra de regar amanhã às 8h', '10h'])).ficou, '11/11 08:00 [] regar', 'um pedido inteiro toma o lugar da pergunta'); eq((await ouvir([LUZ, 'amanhã às 9h'], JANELA_DIA_MS + 1000)).ficou, '', 'depois de 10 minutos, é de outra conversa');
 }
 
+console.log('Corrigir falando, na chamada');
+{
+  const { lerCorrecaoFalada, comHoraDaMesmaParte } = await import('../src/reminders/correcaoFalada.js');
+  const A = await import('../src/reminders/assistant.js');
+  // 1) o leitor: a frase inteira tem de ser a correção. Com pontuação, sem pontuação, com o nome dela no meio e com a hora por extenso.
+  for (const [frases, quando] of [
+    [['não, às 20h', 'Não, às 20 horas.', 'não 20 horas', 'Yui, não, às 20 horas', 'não yui às 20 horas', 'ah não às 20 horas', 'opa não às 20 horas', 'desculpa, às 20 horas', 'quer dizer às 20 horas', 'na verdade às 20 horas', 'muda para as 20 horas por favor',
+      'muda esse lembrete para as 20 horas', 'muda o horário do lembrete para as 20 horas', 'ajusta o horário pra 20 horas', 'não, eu disse 20 horas', 'dá pra mudar o lembrete para as 20 horas?', 'adia o lembrete para as 20 horas', 'não, pode ser às 20 horas',
+      'não me lembra às 20 horas', 'o lembrete tá errado é às 20 horas', 'você errou o horário, é às 20 horas'], /^(?:as )?20 ?h(?:oras)?$/],
+    [['não é às oito da noite', 'Não, é às oito da noite.', 'não yui eu disse que era pra ser às oito da noite', 'ih errei é às oito da noite', 'tá errado é às oito da noite', 'muda pra oito da noite', 'não, às oito da noite, tá?', 'não, o certo é às oito da noite'], /^(?:as )?oito da noite$/],
+    [['não vinte horas', 'não, eu falei vinte horas'], /^as vinte horas$/], [['não, é dezenove e trinta'], /^as dezenove e trinta$/], [['não, é sexta', 'na verdade sexta', 'muda o dia para sexta', 'errado é na sexta'], /^(?:na )?sexta$/],
+    [['não é amanhã é sexta', 'não é hoje e sim sexta', 'não é hoje, é sexta', 'não, sexta, não amanhã'], /^sexta$/], [['não, é hoje', 'não hoje'], /^hoje$/], [['não, de manhã'], /manha$/], [['não, toda quinta às 19h'], /^toda quinta as 19h$/],
+  ]) for (const f of frases) { const l = lerCorrecaoFalada(f, NOW); ok(l?.forte && quando.test(l.quando), `${f} => ${JSON.stringify(l)}`); }
+  for (const f of ['é às 20 horas', 'eu falei oito da noite', 'eu disse às 20 horas', 'coloca às 20 horas', 'bota pras oito da noite', 'passa pra sexta', 'era pra ser às oito da noite', 'não é sete é oito']) ok(lerCorrecaoFalada(f, NOW)?.forte === false, `só vale logo depois do lembrete: ${f}`);
+  for (const f of ['não, amanhã eu vou no médico', 'não amanhã eu viajo', 'não às 20 horas eu tenho jogo', 'na verdade amanhã eu tô livre', 'errado, o Brasil ganhou de dois a um', 'não obrigado', 'não precisa', 'não, só isso', 'não, hoje não', 'não são 20 horas ainda',
+    'não faz 20 minutos que eu comi', 'é às 20 horas que começa o jogo?', 'é às 20h?', 'não é às 20h, né?', 'e às oito da noite', 'e amanhã', 'às 20h', 'sexta', 'vinte horas', 'não sei', 'não, duas horas', 'não, duas horas de jogo', 'errado, são três', 'não, oito', 'não, a outra',
+    'na verdade não', 'muda de assunto', 'muda a música', 'muda o volume para 20', 'passa para a próxima', 'coloca o volume em 20', 'bota um rock', 'deixa pra depois', 'não foi ontem', 'foi mal amanhã eu te falo', 'errado, hoje é quinta', 'não, hoje são 20 horas de viagem',
+    'desculpa, amanhã a gente conversa', 'não me lembra às 20h de ligar para o dentista', 'tá errado', 'não é esse horário', '', null, `não, às 20h ${'e mais nada '.repeat(20)}`]) eq(lerCorrecaoFalada(f, NOW), null, `conversa: ${f}`);
+  eq([comHoraDaMesmaParte('as oito', 19), comHoraDaMesmaParte('as tres e meia', 14), comHoraDaMesmaParte('as oito', 9), comHoraDaMesmaParte('as oito da manha', 19), comHoraDaMesmaParte('as 20h', 9), comHoraDaMesmaParte('meio dia', 19)],
+    ['as oito da noite', 'as tres e meia da tarde', 'as oito', 'as oito da manha', 'as 20h', 'meio dia']);
+  // "às oito não, às nove": a vírgula diz qual das duas vale; sem ela, quem decide é o lembrete (ou ela pergunta)
+  for (const [f, certa, errada, duvida] of [['não é sexta não, é sábado', 'sabado', 'sexta'], ['não, sexta não, sábado', 'sabado', 'sexta'], ['não, às oito, não, às nove', 'as nove', 'as oito'], ['às oito não, às nove', 'as nove', 'as oito'],
+    ['não, às oito, não às nove', 'as oito', 'as nove'], ['não, é sexta, não é quinta', 'sexta', 'quinta'], ['às oito, não às sete', 'as oito', 'as sete'], ['às oito e não às sete', 'as oito', 'as sete'], ['não às oito não às nove', 'as oito', 'as nove', true]]) {
+    const l = lerCorrecaoFalada(f, NOW); eq([l?.quando, l?.negada, l?.duvida], [certa, errada, duvida], f); }
+  for (const f of ['às oito não às sete', 'jogo às oito, não às nove', 'hoje não, obrigado', 'amanhã não, eu vou sair']) eq(lerCorrecaoFalada(f, NOW), null, f);
+
+  // 2) com o lembrete de verdade: o que foi dito depois do "Anotado!", e como a lista ficou
+  const DONO = '111111111111111111'; let k = 0; const DENTISTA = 'me lembra amanhã às 19h de ligar pro dentista'; const CONTA = 'me lembra sexta às 18h de pagar a conta'; const REGA = 'me lembra toda terça às 19h de regar';
+  const falar = async (pedidos, falas, { minutos = 1 } = {}) => {
+    A.limparCorrecoesParaTestes(); A.limparFalasParaTestes();
+    const st = createReminderStore({ file: path.join(dir, `falando-${k += 1}.json`), now: () => NOW.getTime() });
+    const dep = { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, isOwner: (id) => id === DONO }; const onde = { guildId: '1', channelId: '2' };
+    for (const text of pedidos) { const o = await routeReminders({ text, userId: DONO, ...onde }, { ...dep, now: NOW }); ok(o.text.startsWith('Anotado'), o.text); }
+    if (pedidos.length) A.notarLembreteFalado(DONO, NOW);
+    const disse = []; let t = NOW.getTime();
+    for (const f of falas) { t += minutos * 60_000; const [text, falado] = [f].flat(); disse.push((await A.corrigirFalando({ userId: DONO, text, falado, ...onde, now: new Date(t) }, dep))?.text ?? null); }
+    const q = (r) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(r.at)).replace(',', '');
+    return { disse, ficou: st.list().map((r) => `${q(r)}${r.repeat ? ' R' : ''}`).join(' | '), st, dep, onde };
+  };
+  const fusoAntes = process.env.YUI_FUSO; process.env.YUI_FUSO = 'America/Cuiaba';
+  for (const [falas, quer] of [
+    [['não, às oito'], '12/11 20:00'], [['não às vinte horas'], '12/11 20:00'], [['eu falei oito da noite'], '12/11 20:00'], [['não, às nove da manhã'], '12/11 09:00'], [['não é sexta às oito da noite'], '13/11 20:00'], [['não, é sexta'], '13/11 19:00'],
+    [['não, é hoje'], '11/11 19:00'], [['não, de manhã'], '12/11 08:00'], [['não, às oito', 'não, às nove'], '12/11 21:00'], [['não, às oito', 'na verdade sexta'], '13/11 20:00'], [['não, toda quinta'], '12/11 19:00 R'],
+    // ela pergunta, e a resposta curta já basta
+    [['não era pra amanhã', 'sexta às oito da noite'], '13/11 20:00'], [['não era pra amanhã', 'vinte horas'], '12/11 20:00'], [['não era pra amanhã', 'deixa como está'], '12/11 19:00'], [['não, às sete', 'às oito'], '12/11 20:00'],
+    // a conversa andou: o "não, às oito" só é do lembrete se a última fala dela não tinha hora nem pergunta
+    [['que dia é hoje?', ['não, às oito', 'Beleza, combinado!']], '12/11 20:00'], [['que horas é o jogo?', ['não, às oito', 'O jogo é às sete.']], '12/11 19:00'], [['conta uma piada', ['não, amanhã', 'Quer ouvir outra?']], '12/11 19:00'],
+    [['que horas são?', 'é às oito'], '12/11 19:00'], [['um', 'dois', 'três', 'não, às oito'], '12/11 19:00'], [['um', 'dois', 'três', 'muda o lembrete para as oito'], '12/11 20:00'],
+    // não é correção
+    [['não às sete não às oito'], '12/11 20:00'], [['não às oito não às sete'], '12/11 20:00'], [['não às oito não às nove'], '12/11 19:00'], [['não é sexta não, é sábado'], '14/11 19:00'], [['aliás, às oito'], '12/11 20:00'],
+    [['não, quinze para as nove'], '12/11 20:45'], [['não, dez pras oito'], '12/11 19:50'], [['não, sábado às dez'], '14/11 10:00'], [['não, amanhã às oito'], '12/11 20:00'], [['não, hoje às oito'], '11/11 20:00'],
+    [['não, às 20h eu tenho jogo'], '12/11 19:00'], [['não, amanhã eu vou no médico'], '12/11 19:00'], [['cancela o lembrete'], '12/11 19:00'], [['obrigado'], '12/11 19:00'],
+  ]) { const o = await falar([DENTISTA], falas); eq(o.ficou, quer, `${falas.join(' / ')} => ${o.disse.join(' / ')}`); }
+  eq((await falar([DENTISTA], ['não, às oito'], { minutos: 11 })).ficou, '12/11 19:00', 'dez minutos depois já é outra conversa');
+  eq((await falar([DENTISTA], ['não, às oito'])).disse, ['Corrigido! O lembrete “ligar pro dentista” agora avisa **amanhã (12/11/2026) às 20:00**. Não criei outro.'], 'sem o número, que não se fala');
+  eq((await falar([DENTISTA], ['não, às sete'])).disse, ['O lembrete “ligar pro dentista” já está para **amanhã (12/11/2026) às 19:00**. Se era outro dia ou outra hora, me diz qual.'], 'nada mudou: não diz "Corrigido!"');
+  eq((await falar([DENTISTA], ['não era pra amanhã'])).disse, ['Para quando, então? Diga o dia e a hora do lembrete “ligar pro dentista”; por exemplo: “sexta às sete da noite”.']);
+  // dois lembretes: logo depois é do último; mais tarde ela pergunta qual
+  for (const [falas, quer] of [[['não, às oito'], '12/11 19:00 | 13/11 20:00'], ...[['o último', '12/11 19:00 | 13/11 20:00'], ['o primeiro', '12/11 20:00 | 13/11 18:00'], ['o do dentista', '12/11 20:00 | 13/11 18:00'], ['nenhum', '12/11 19:00 | 13/11 18:00']]
+    .map(([x, q]) => [['tudo bem?', 'não, às oito', x], q])]) { const o = await falar([DENTISTA, CONTA], falas); eq(o.ficou, quer, `${falas.join(' / ')} => ${o.disse.join(' / ')}`); }
+  for (const [x, q] of [['o de sexta', '12/11 19:00 | 13/11 20:00'], ['o das seis da tarde', '12/11 19:00 | 13/11 20:00'], ['o de amanhã às sete', '12/11 20:00 | 13/11 18:00'], ['é o da conta', '12/11 19:00 | 13/11 20:00'],
+    ...['vou para casa agora', 'esquece, eu vou ligar para ele depois', 'sexta eu pago a conta do carro', 'o de domingo', 'nenhum'].map((f) => [f, '12/11 19:00 | 13/11 18:00'])]) {
+    const o = await falar([DENTISTA, CONTA], ['tudo bem?', 'não, às oito da noite', x]); eq(o.ficou, q, `qual deles? ${x} => ${o.disse.join(' / ')}`); }
+  ok(/^Você criou mais de um lembrete agora há pouco: .*Qual deles eu mudo\?$/.test((await falar([DENTISTA, CONTA], ['tudo bem?', 'não, às oito'])).disse[1]));
+  // o que se repete: a hora muda; outro dia só com a repetição inteira
+  for (const [falas, quer] of [[['não, às oito'], '17/11 20:00 R'], [['não, toda quinta às oito da noite'], '12/11 20:00 R'], [['não, é quinta'], '17/11 19:00 R'], [['não, é quinta', 'toda quinta'], '12/11 19:00 R']]) { const o = await falar([REGA], falas); eq(o.ficou, quer, `${falas.join(' / ')} => ${o.disse.join(' / ')}`); }
+
+  // 3) as travas: com mais gente na chamada nada muda; sem lembrete recente, a fala é conversa
+  const semMarca = await falar([], ['não, às oito', 'é às 20 horas', 'muda o lembrete para as oito']); eq([semMarca.disse, semMarca.ficou], [[null, null, null], '']);
+  const b = await falar([DENTISTA], []); const agora = new Date(NOW.getTime() + 60_000);
+  const comGente = (text) => A.corrigirFalando({ userId: DONO, text, ...b.onde, now: agora, barrada: () => true }, b.dep);
+  eq([await comGente('não, às oito'), await comGente('que horas são?')], [{ barrada: true }, null]); eq(b.st.list()[0].at, '2026-11-12T23:00:00.000Z', 'nada mudou');
+  eq(await A.corrigirFalando({ userId: '222222222222222222', text: 'não, às oito', ...b.onde, now: agora }, b.dep), null, 'a marca é de quem pediu');
+  // cérebro fora do ar: diz uma vez, e a conversa seguinte não fica presa nisso
+  const cerebro = (route) => A.setRemindersRemote({ route, list: async () => [] });
+  cerebro(async () => { throw new Error('fora'); });
+  eq((await A.corrigirFalando({ userId: DONO, text: 'não, às oito', ...b.onde, now: agora })).text, A.REMINDERS_UNAVAILABLE_TEXT); eq(await A.corrigirFalando({ userId: DONO, text: 'que horas são?', ...b.onde, now: agora }), null);
+  // o pedido chega ao cérebro marcado como correção, e só assim
+  const foi = []; cerebro(async (p) => { foi.push(p); return { handled: false }; }); A.notarLembreteFalado(DONO, agora);
+  await A.corrigirFalando({ userId: DONO, text: 'não, às oito', ...b.onde, now: agora }); await routeReminders({ userId: DONO, text: 'oi' }); A.setRemindersRemote(null); eq(foi.map((p) => p.correcao ?? null), [{ falada: true, logo: true }, null]);
+
+  // 4) a IA ia criar de novo: muda o que já existe, a não ser que a pessoa tenha pedido outro
+  for (const [fala, args, extra, quer] of [['às vinte horas fica melhor pra mim', { quando: 'amanhã às 20h', texto: 'ligar para o dentista' }, {}, '12/11 20:00'], ['às vinte horas também', { quando: 'amanhã às 20h', texto: 'ligar para o dentista' }, {}, null],
+    ['e às vinte pagar o aluguel', { quando: 'amanhã às 20h', texto: 'pagar o aluguel' }, {}, null], ['me lembra às vinte de ligar pro dentista', { quando: 'amanhã às 20h', texto: 'ligar pro dentista' }, { pediu: true }, null],
+    ['não, me lembra é às vinte horas do dentista', { quando: 'amanhã às 20h', texto: 'ligar pro dentista' }, { pediu: true }, '12/11 20:00'],
+    // assunto parecido não é o mesmo, e "não esquece de me lembrar" pede outro
+    ['e ligar pro banco às vinte horas', { quando: 'amanhã às 20h', texto: 'ligar para o banco' }, {}, null], ['não esquece de me lembrar às vinte horas do dentista', { quando: 'amanhã às 20h', texto: 'ligar pro dentista' }, { pediu: true }, null],
+    ['não me deixa esquecer do dentista às vinte horas', { quando: 'amanhã às 20h', texto: 'dentista' }, { pediu: true }, null], ['às vinte horas o dentista', { quando: 'amanhã às 20h', texto: 'dentista' }, {}, '12/11 20:00']]) {
+    const o = await falar([DENTISTA], []); const r = await A.corrigirEmVezDeCriar({ userId: DONO, fala, args, ...extra, ...o.onde, now: agora }, o.dep);
+    eq([Boolean(r), o.st.list().length], [quer !== null, 1], fala); if (quer) ok(r.text.includes('às 20:00'), r.text);
+  }
+  // 5) na DM: "às 20h eu tenho jogo" não é a hora certa do lembrete; com o motivo junto, é
+  const naDm = async (text) => { A.limparCorrecoesParaTestes(); const st = createReminderStore({ file: path.join(dir, `falando-${k += 1}.json`), now: () => NOW.getTime() }); const dep = { store: st, env: { YUI_GOOGLE_ESCRITA: '' }, now: NOW, isOwner: () => true };
+    await routeReminders({ text: DENTISTA, userId: DONO, channelId: '2' }, dep); const o = await routeReminders({ text, userId: DONO, channelId: '2' }, dep); return o.handled ? o.text : null; };
+  for (const f of ['não às 20 horas eu tenho jogo', 'não, amanhã eu vou no médico', 'na verdade amanhã eu tô livre', 'não, de noite eu saio', 'não, às 20h tem jogo']) eq(await naDm(f), null, f);
+  for (const f of ['não, às 20h', 'não, às oito da noite', 'não, às 20h que eu saio do trabalho às 19h', 'muda pra 20h que eu vou sair', 'não, às 20h eu disse', 'não é às 20h eu me enganei', 'não, às 20h eu te falei', 'não, às 20h a gente combinou', 'não, às 20h tem que ser']) ok((await naDm(f))?.startsWith('Corrigido!') && (await naDm(f)).includes('às 20:00'), f);
+  ok((await naDm('não, às 19h')).includes('já está para **amanhã'));
+  A.limparCorrecoesParaTestes(); A.limparFalasParaTestes(); if (fusoAntes === undefined) delete process.env.YUI_FUSO; else process.env.YUI_FUSO = fusoAntes;
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\nOK: lembretes e relatório matinal (${n} verificações)`);
 process.exit(0);

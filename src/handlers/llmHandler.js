@@ -54,7 +54,7 @@ import { portaDePlanos } from '../core/planos/porta.js';
 import { youtubeLigado } from '../adaptadores/youtube/adaptador.js';
 import { pedidoDeLive } from '../adaptadores/youtube/pedido.js';
 import { portaDaLive } from '../adaptadores/youtube/porta.js';
-import { routeReminders, formatReminderList, scopedReminderStore, getReminderStore, reminderTextFromTool, prepararCriarLembrete, respostaFaladaDaAncora, NAO_CRIEI_TEXT, isRemindersRemote, listRemindersFor, parseReminderRequest } from '../reminders/assistant.js';
+import { routeReminders, formatReminderList, scopedReminderStore, getReminderStore, reminderTextFromTool, prepararCriarLembrete, respostaFaladaDaAncora, NAO_CRIEI_TEXT, notarLembreteFalado, esquecerLembreteFalado, corrigirFalando, corrigirEmVezDeCriar, isRemindersRemote, listRemindersFor, parseReminderRequest } from '../reminders/assistant.js';
 import { textoFerramentaDesligada, recusaSeDesligada, recusaDeLembrete } from './ferramentaDesligada.js';
 import { logger } from '../utils/logger.js';
 import { getMediaUserMessage, formatDeezerDelivery, codeSafe, isUploadTooLargeError, looksLikeSpotifyUrl, pedeAudioDoLink, MEDIA_MESSAGES } from '../utils/mediaUrls.js';
@@ -2142,21 +2142,33 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         }
         /** Grava (ou pergunta o que falta de) um lembrete cujo texto o CÓDIGO montou, na conversa de quem pediu. */
         const rotearLembreteMontado = (text) => routeReminders({ text, userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
+        const ondeDoLembrete = { guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null };
+        /** As travas da ferramenta de lembrete na chamada: o dono a sós, e a ferramenta ligada no servidor. */
+        const lembreteBarrado = (args) => voiceToolBlocked('criar_lembrete', options) || voiceToolBlockedPorAudiencia('criar_lembrete', options, process.env, {
+            args,
+            guard: () => guardToolCall({ tool: 'criar_lembrete', userId, guildId, channelId: interaction?.channelId ?? null, isDM: !guildId }),
+            desligada: () => isToolDisabled(options.guildId || guildId, 'criar_lembrete')
+        });
         // O "sim" ou o "não" FALADO à pergunta da conferência do lembrete ("... o lembrete fica em ... confirma?"): quem grava é o código, com a conta que ele mesmo fez e as
         // mesmas travas da ferramenta (dono a sós, ferramenta ligada). Qualquer outra fala solta a pergunta e segue para a IA.
         const ancoraFalada = !audCtl || !perguntaDaPessoa ? null : respostaFaladaDaAncora({
             userId,
             text: perguntaDaPessoa,
-            barrada: (args) => voiceToolBlocked('criar_lembrete', options) || voiceToolBlockedPorAudiencia('criar_lembrete', options, process.env, {
-                args,
-                guard: () => guardToolCall({ tool: 'criar_lembrete', userId, guildId, channelId: interaction?.channelId ?? null, isDM: !guildId }),
-                desligada: () => isToolDisabled(options.guildId || guildId, 'criar_lembrete')
-            })
+            barrada: lembreteBarrado
         });
         if (ancoraFalada) {
             if (!ancoraFalada.barrada) audCtl.registrarResultado({ nivel: 'privado' }); // o cérebro não entra neste turno: a trava acima já provou que o dono está a sós, e a resposta é dele
             const gravado = ancoraFalada.sim ? await rotearLembreteMontado(ancoraFalada.texto) : null;
+            if (/^Anotado\b/.test(gravado?.text ?? '')) notarLembreteFalado(userId);
             await unifiedReply(ancoraFalada.barrada ? FRASE_MUDOU_CALL : ancoraFalada.sim ? (gravado?.text || 'Não consegui gravar o lembrete. Tenta de novo?') : NAO_CRIEI_TEXT);
+            return;
+        }
+        // "Não, às oito da noite", falado logo depois de ela gravar um lembrete: o CÓDIGO muda aquele, com as mesmas travas. Com a IA, a hora certa virava um segundo lembrete.
+        const correcaoFalada = !audCtl || !perguntaDaPessoa ? null : await corrigirFalando({ userId, text: perguntaDaPessoa, falado: options.chamada?.falado ?? '', ...ondeDoLembrete, authorName: interaction?.author?.username || interaction?.user?.username || '', barrada: lembreteBarrado });
+        if (correcaoFalada) {
+            if (!correcaoFalada.barrada) audCtl.registrarResultado({ nivel: 'privado' });
+            await unifiedReply(correcaoFalada.barrada ? FRASE_MUDOU_CALL : correcaoFalada.text);
+            if (correcaoFalada.pergunta && audCtl.nivel() === 'privado') recordContextTurn(correcaoFalada.text); // se a resposta não for uma data, a IA sabe do que se falava
             return;
         }
         // Call com mais gente (voz pública) + pedido de LEITURA de lembretes: a voz pública não tem ferramentas pessoais, então o modelo diria que "não há lembrete" (falso).
@@ -3220,7 +3232,12 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     }
                     const remAsk = remAncora.ok ? reminderTextFromTool(remAncora.args, { agenda: remAgenda }) : null;
                     let remText = remAncora.ok ? 'Não entendi o horário nem o assunto. Diga, por exemplo: “me lembra amanhã às 9h de pagar a conta”.' : remAncora.text;
-                    if (remAsk) {
+                    // Falando: logo depois de um lembrete, a IA manda "o mesmo, às oito" para uma fala que não pediu outro. Muda o que já existe.
+                    const remCorrigido = audCtl && remAsk
+                        ? await corrigirEmVezDeCriar({ userId, fala: perguntaDaPessoa, args: remAncora.args, pediu: (await import('../integrations/google/pedidoDeAgenda.js')).pedeLembrete(perguntaDaPessoa), ...ondeDoLembrete })
+                        : null;
+                    if (remCorrigido) remText = remCorrigido.text;
+                    else if (remAsk) {
                         const remRes = await rotearLembreteMontado(remAsk);
                         remText = remRes.handled ? remRes.text : 'Não entendi o horário. Diga, por exemplo: “me lembra daqui 10 minutos de ...” ou “me lembra amanhã às 9h de ...”.';
                     }
@@ -3228,7 +3245,8 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     // Falando, a resposta a "qual é a data do evento?" volta para a IA (na DM é o código que a lê): a pergunta fica na conversa particular, senão "dia 5" chega sem assunto.
                     // O "sim" ao "confirma?" é lido pelo código (acima); com a pergunta inteira a IA atende o resto ("não, às 20h"). O lembrete gravado não entra: ali "não, às 20h" viraria
                     // um segundo lembrete igual.
-                    if (audCtl?.nivel() === 'privado' && !/^Anotado\b/.test(remText)) recordContextTurn(remAncora.confirma ? `${remText} (Ainda não gravei. Um "sim" aqui é gravado pelo sistema, sem passar por mim.)` : remText);
+                    if (audCtl && !remCorrigido) { if (/^Anotado\b/.test(remText)) notarLembreteFalado(userId); else esquecerLembreteFalado(userId); }
+                    if (audCtl?.nivel() === 'privado' && !/^(?:Anotado|Corrigido)\b/.test(remText)) recordContextTurn(remAncora.confirma ? `${remText} (Ainda não gravei. Um "sim" aqui é gravado pelo sistema, sem passar por mim.)` : remText);
                     savePromptToHistory(prompt, userTag, userId, `[TOOL: CRIAR_LEMBRETE]`, interaction);
                     return;
                 }
