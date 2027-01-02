@@ -897,7 +897,9 @@ function julgarFala(t, r, guildId, userId) {
   if (hasWords) {
     // requireReadable: texto que a voz pt-BR não lê (japonês, russo, árabe...) volta como áudio vazio e
     // contaria como falha do provedor; três pedidos assim em 2 min derrubariam a fala de TODOS por 60 s.
-    const finalCheck = checkSpeakableText(norm.text, deps, { transcript: r.transcript, requireReadable: true });
+    // Sem plateia (só quem pediu está na call, conferido antes de cada frase por audienciaOk) não há para quem usar a Yui de alto-falante: repetir a fala da pessoa é conversa.
+    const semPlateia = r.semPlateia === true && typeof r.audienciaOk === 'function';
+    const finalCheck = checkSpeakableText(norm.text, deps, { transcript: semPlateia ? undefined : r.transcript, requireReadable: true });
     if (!finalCheck.ok) return negar(finalCheck.reason);
   } else if (!pointerOnly) {
     return negar('not-speakable');
@@ -1025,6 +1027,7 @@ function speak(t, req) {
  *   `aoTerminar` (opcional): chamada UMA vez quando a fala que entrou na fila acaba, por qualquer motivo, com { reason, sentencesPlayed, sentencesTotal, cortou };
  *   fala recusada (ok=false) não a chama. `porEscrito` (opcional): o texto só será mandado depois, então o aviso do que sobrou não diz "está no chat".
  *   `audienciaOk` (opcional, SÍNCRONA, só no turno de voz privado): consultada antes de CADA frase; só `true` deixa falar.
+ *   `semPlateia` (opcional, só vale junto com `audienciaOk`): só quem pediu está na call; o anti-papagaio não se aplica.
  *   `fromVoice` só pode ser true quando o pedido nasceu na call (o voiceHandler marca);
  *   `sensitive` precisa ser exatamente `false` (conteúdo pessoal nunca é falado numa call pública);
  *   `transcript` (o que a pessoa disse) é OBRIGATÓRIO e não vazio: sem ele a resposta não é falada

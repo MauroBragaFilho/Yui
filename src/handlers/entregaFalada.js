@@ -84,7 +84,7 @@ export function criarEntregaFalada({
         soltar(guildId, userId); // o "só um instante" deste mesmo turno não pode fazer a resposta ser recusada pelo intervalo entre falas
         return falar({
             guildId, userId, text: fala, transcript, sensitive, requestedAt, fromVoice: true, aoTerminar, porEscrito: true,
-            ...(privado ? { audienciaOk: () => audCtl.audienciaOk() } : {})
+            ...(privado ? { audienciaOk: () => audCtl.audienciaOk(), semPlateia: true } : {})
         });
     }, null) ?? { ok: false, reason: 'error' };
 
@@ -111,6 +111,8 @@ export function criarEntregaFalada({
         const extra = conteudo ? await conteudo() : '';
         if (extra && !partes.includes(extra)) partes.push(extra);
         const mensagem = partes.length ? await escrever(partes.join('\n\n'), privado) : null;
+        // Isto ela não pode falar (repetia a pessoa): em vez de ficar muda, diz onde a resposta está.
+        if (!falou && mensagem && r.reason === 'echo-of-input') avisar(privado ? FALA_MANDEI_PRIVADO : FALA_MANDEI_CANAL, NOOP);
         anotarEntrega(falou || mensagem !== null, falou ? 'voz' : 'single');
         return { mensagem: mensagem ?? (falou ? { falada: true } : null), extra };
     };

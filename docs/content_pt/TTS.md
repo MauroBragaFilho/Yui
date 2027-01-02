@@ -122,7 +122,7 @@ As duas chaves são **independentes**: o *Assistente de Voz (Call)* deixa a Yui 
 - mensagens de erro, avisos do sistema ou JSON de ferramenta;
 - respostas com dados pessoais (e-mail, telefone, CPF, tokens...);
 - conteúdo de conversa privada ou sensível;
-- coisas que a pessoa mandou ela repetir ("repita depois de mim"): ela responde só *"Essa eu passo."* no chat, sem chamar a IA; também não fala uma resposta que repete quase igual o que a pessoa disse;
+- coisas que a pessoa mandou ela repetir ("repita depois de mim"): ela responde só *"Essa eu passo."* no chat, sem chamar a IA; também não fala uma resposta que só repete o que a pessoa disse (se ela perguntou algo e a resposta traz informação nova, fala; e no turno privado, com o dono sozinho com ela na call, essa regra não vale). Quando isso acontece na call, ela diz onde a resposta foi escrita;
 - resposta que contenha palavras da lista de bloqueio (apenas deixa de falar; **ninguém é banido** por isso);
 - resposta que contenha o nome de ativação ou um parecido que a transcrição costuma gerar (como "Yui" ou "Ricardo"), para ela não se acionar sozinha pelo eco;
 - texto que a voz não sabe ler (por exemplo, só japonês ou russo).
@@ -235,7 +235,7 @@ Depois de reiniciar, o log deve ter `[TTS] Provedor "sapi": disponível` e `[TTS
 | `pii` | A resposta tinha dado pessoal |
 | `blocked-word` | A resposta tinha palavra da lista de bloqueio |
 | `self-trigger` | A resposta continha o nome de ativação |
-| `echo-of-input` | A resposta repetia o que a pessoa disse |
+| `echo-of-input` | A resposta só repetia o que a pessoa disse (resposta a uma pergunta que traz informação nova é falada, e com o dono sozinho com ela na call, no turno privado, esta regra não vale) |
 | `system-text` / `tool-json` / `json-text` | Era aviso do sistema, resposta de ferramenta ou um JSON/lista que vazou como resposta |
 | `no-transcript` / `nothing-to-say` / `not-speakable` | Sem transcrição do pedido, ou nada legível sobrou para falar |
 

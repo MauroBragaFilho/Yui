@@ -236,11 +236,11 @@ await test('"que horas são, Yui?" é pedido falado; falar DELA não é', async 
 
 // ═══════════════════════════════════════════════════════════════════════
 section('D. Entrega falada (com dublês)');
-function bancada({ privado = true, recusa = null, modo = 'full', gera = '', podeSair = true, sozinho = true, falado = '', naCall = true, transcript = 'oi', passa = true } = {}) {
+function bancada({ privado = true, recusa = null, modo = 'full', gera = '', podeSair = true, sozinho = true, falado = '', naCall = true, transcript = 'oi', passa = true, falar: falarDaqui = null } = {}) {
   const r = { falas: [], dms: [], canal: [], fixas: [], base: [], gerados: [], saidas: [], soltas: 0, fim: null };
   const audCtl = { nivel: () => (privado ? 'privado' : 'publico'), audienciaOk: () => true, portaoDoEnvio: async (avisar) => { if (!passa) await avisar(aud.FRASE_MUDOU_CALL); return passa; },
     enviarPrivado: async (p) => { r.dms.push(p.content); return { id: `dm${r.dms.length}` }; } };
-  const falar = (p) => { if (recusa) return { ok: false, reason: recusa }; r.falas.push(p); return { ok: true, mode: modo }; };
+  const falar = (p) => { if (falarDaqui) return falarDaqui(p); if (recusa) return { ok: false, reason: recusa }; r.falas.push(p); return { ok: true, mode: modo }; };
   const base = async (...a) => { r.base.push(a); base.lastDelivery = { ok: true, mode: 'single' }; return { id: 'b' }; };
   const e = entrega.criarEntregaFalada({ guildId: GUILD, userId: OWNER, audCtl, base, falar, soltar: () => { r.soltas += 1; }, transcript, requestedAt: 1,
     interaction: { replyFixo: (t) => { r.fixas.push(t); }, channel: { send: async (p) => { r.canal.push(p.content); return { id: 'c' }; } } },
@@ -254,6 +254,7 @@ await test('resposta comum: falada uma vez e nada por escrito; o histórico fica
   const { e, r } = bancada();
   const d = await e.responder('São três da tarde.');
   assert.deepEqual(r.ditas(), ['São três da tarde.']);
+  assert.equal(r.falas[0].semPlateia, true, 'a sós: nada de anti-papagaio');
   r.falas[0].aoTerminar({ reason: 'done', sentencesPlayed: 1, sentencesTotal: 1 });
   await sleep(5);
   assert.deepEqual(escritos(r), []);
@@ -279,8 +280,16 @@ await test('recusada pelo TTS ou longa demais para falar: por escrito, na DM (pr
   const a = bancada({ recusa: 'rate-user-gap' });
   await a.e.responder('São três da tarde.');
   assert.deepEqual([a.r.dms, a.r.canal], [['São três da tarde.'], []]);
+  // repetia a pessoa: ela não fala isso, mas não fica muda: diz onde a resposta está (uma vez, e só se foi mesmo)
+  for (const [privado, aviso] of [[true, regras.FALA_MANDEI_PRIVADO], [false, regras.FALA_MANDEI_CANAL]]) {
+    const ditas = [];
+    const c = bancada({ privado, falar: (p) => { if (p.text === 'O Pedro chegou.') return { ok: false, reason: 'echo-of-input' }; ditas.push(p.text); return { ok: true, mode: 'full' }; } });
+    await c.e.responder('O Pedro chegou.');
+    assert.deepEqual([c.r.dms.length + c.r.canal.length, ditas], [1, [aviso]]);
+  }
   const b = bancada({ privado: false, modo: 'truncated' });
   await b.e.responder('Uma resposta bem comprida.');
+  assert.notEqual(b.r.falas[0].semPlateia, true, 'com mais gente a proteção vale');
   assert.deepEqual([b.r.dms, b.r.canal], [[], [`<@${OWNER}> Uma resposta bem comprida.`]]);
 });
 await test('ela marcou [ESCREVER]: o conteúdo é pedido à IA e mandado de verdade; a marca não é falada nem escrita', async () => {
