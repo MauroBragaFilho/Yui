@@ -1092,6 +1092,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
     const pelaTarefa = lacoPode && await laco.atende(ctx.userId, f.ownText, { history, canal: canalDaDm });
     // 21/12/2026: o conhecimento dos pedidos seguintes deste passo (anti-repetição, recusa refeita); sem a letra se ela derrubou a 1a chamada
     let conhecimentoDosPedidos = blocoDoConhecimento;
+    const daDmDoDono = ctx?.role === 'OWNER' && ctx.memoryScope === 'personal' && !ctx.guildId ? ' dono=sim' : ''; // no log da falha: ela conta ao dono só o que foi na conversa dele
     let doLaco = pelaTarefa ? await pedirAoLaco() : null;
     // YUI_PEDIDO_SOLTO: a conversa comum da DM do dono sabe que pode pedir para ver as coisas dele (pedidoSolto.js); só nesta chamada
     const soltoLigado = lacoPode && pedidoSoltoLigado(env);
@@ -1130,7 +1131,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         }
         // 21/12/2026: o motivo de cada provedor (provider, model, status, kind; nunca a message) vai ao log e ao alerta
         const resumo = resumoDasTentativas(err?.attempts);
-        logger.warn?.(`[Conversa] a IA falhou no passo ${f.step} (${String(err?.code ?? err?.message ?? 'erro').slice(0, 80)})${resumo ? ` | tentativas: ${resumo}` : ''}`);
+        logger.warn?.(`[Conversa] a IA falhou no passo ${f.step} (${String(err?.code ?? err?.message ?? 'erro').slice(0, 80)})${resumo ? ` | tentativas: ${resumo}` : ''}${daDmDoDono}`);
         try { alertOwner('ai-down', 'A IA do cérebro não respondeu', `${String(err?.message ?? 'sem detalhes').slice(0, 300)}${resumo ? ` | tentativas: ${resumo.slice(0, 300)}` : ''}`, { level: 'error', cooldownMinutes: 15 }); } catch { /* */ }
         return { text: LIMITS_REACHED_TEXT, model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
       }
@@ -1146,7 +1147,7 @@ ${instrucaoDeCumprimento(conversaNova({ historicoVazio: history.length === 0, ul
         portao('ia');
         try { text = String(await callAi({ prompt: finalPrompt, system: system + NOTA_SEM_VER, history, ctx, sensitive: noAnonymous, deadlineAt: o.deadlineAt, channel, perfil, localPrivada, voz: o.voicePersona === true, espontanea }) ?? ''); } catch (err) {
           counters.aiFailures += 1;
-          logger.warn?.(`[Conversa] a IA falhou depois de o laço desistir, no passo ${f.step} (${String(err?.code ?? err?.message ?? 'erro').slice(0, 80)})`);
+          logger.warn?.(`[Conversa] a IA falhou depois de o laço desistir, no passo ${f.step} (${String(err?.code ?? err?.message ?? 'erro').slice(0, 80)})${daDmDoDono}`);
           if (err?.code === 'PERFIL_FECHADO') return { text: String(err.mensagemCurta ?? LIMITS_REACHED_TEXT), model: backend, failed: true, usedSearch, searchFailure, searchRetryAfterMs };
           text = '';
         }

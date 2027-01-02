@@ -2,8 +2,9 @@
 // Só os trechos que a pergunta pede, com teto de tamanho: numa resposta comum ele nem existe.
 import { FUSO_PADRAO } from '../fuso.js';
 import { CAPACIDADES, AINDA_NAO, HISTORIA, comparacaoAgora, falaNaCall } from './ficha.js';
+import { comoLigar, DE_JANELA } from './ligar.js';
 import { linhasDasIas, linhasDoGasto, rotuloDoProvedor } from './ias.js';
-import { normalizar } from './pedido.js';
+import { ACAO_COMUM, normalizar, palavrasDe } from './palavras.js';
 import { areasDoCodigo, mudancasPorDia, procurarNoCodigo } from './raiox.js';
 
 export const TETO = 3600;
@@ -32,9 +33,12 @@ export function capacidadesAgora(env = process.env) {
 
 /** As capacidades de que o assunto fala, da mais parecida para a menos. */
 export function capacidadesDoAssunto(lista, assunto, max = 2) {
-  const palavras = new Set(normalizar(assunto).split(' ').filter((p) => p.length > 1));
+  const palavras = palavrasDe(assunto);
   if (!palavras.size) return [];
-  return lista.map((c) => ({ c, n: c.termos.split(' ').filter((t) => palavras.has(t)).length })).filter((x) => x.n).sort((x, y) => y.n - x.n).slice(0, max).map((x) => x.c);
+  const ditas = new Set(normalizar(assunto).split(' '));
+  const achadas = lista.map((c) => ({ c, n: [...palavrasDe(c.termos)].filter((t) => palavras.has(t)).length, igual: normalizar(c.termos).split(' ').some((t) => t.length > 1 && ditas.has(t)) })).filter((x) => x.n);
+  // a palavra escrita igual vale mais que a do plural tirado: "objetivos" é dos objetivos dela, não do modo Objetivo da Programadora
+  return (achadas.some((x) => x.igual) ? achadas.filter((x) => x.igual) : achadas).sort((x, y) => y.n - x.n).slice(0, max).map((x) => x.c);
 }
 
 /** Uma linha (até 120 caracteres) do estado que mais muda o que ela pode dizer de si, para não responder pelo que "toda IA" faz. */
@@ -75,8 +79,33 @@ function trechosDoCodigo(codigo, assunto, principais, env, { max, porArquivo, fu
   });
 }
 
+/** O que qualquer modelo de IA faz só com texto: não depende de nenhuma parte dela. Com uma coisa junto ("o texto de um PDF"), a coisa é que vale. */
+const SO_TEXTO = /\b(?:ingles|espanhol|linguas?|idiomas?|traduzir|textos?|resumir|scripts?)\b/;
+const DE_TEXTO = new Set('ingles espanhol lingua idioma traduzir traduz texto resumir resume script falar fala conversar escrever responder criar cria gerar gera editar edita entender entende'.split(' '));
+/** Do que ela não consegue nem desligado, só o que tem a ver com o assunto. */
+function naoTemDoAssunto(assunto) {
+  const palavras = [...palavrasDe(assunto)].filter((p) => !ACAO_COMUM.has(p));
+  return AINDA_NAO.filter((a) => { const dela = palavrasDe(a); return palavras.some((p) => dela.has(p)); });
+}
+
+/** "Você consegue X?": o que ela tem disso, o que falta e, se está desligado, onde liga. */
+function corpoDoCapaz(assunto, { capacidades, env, curto }) {
+  const foco = [...palavrasDe(assunto)].filter((p) => !ACAO_COMUM.has(p)).join(' ') || assunto; // "abrir o Instagram" é sobre o Instagram, não sobre abrir
+  const coisas = foco.split(' ').filter((p) => !DE_TEXTO.has(p)).join(' '); const soTexto = SO_TEXTO.test(assunto) && !coisas;
+  const achadas = soTexto ? [] : capacidadesDoAssunto(capacidades, SO_TEXTO.test(assunto) ? coisas : foco);
+  // de uma janela ou da tela, quem olha é o Desktop: a visão (imagem mandada na conversa) só confundiria
+  const doAssunto = DE_JANELA.test(assunto) ? achadas.filter((c) => c.id === 'desktop') : achadas;
+  const nao = soTexto || (DE_JANELA.test(assunto) && doAssunto.length) ? [] : naoTemDoAssunto(assunto);
+  const jeito = 'Comece por sim ou não, em uma ou duas frases. Se ele está pedindo para fazer agora e você tem como, faça em vez de explicar.';
+  if (doAssunto.length || nao.length) return [jeito, ...(nao.length ? [`Você ainda NÃO consegue, nem desligado: ${nao.join('; ')}.`] : []), ...comoLigar(doAssunto, assunto, env, { max: curto ? 1 : 3 }), ...doAssunto.map((c) => linhaDaCapacidade(c, { falta: !curto }))];
+  return [jeito, `Isto não está na sua lista: "${umaLinha(assunto, 80)}". Se for só texto, conversa ou conhecimento (escrever, traduzir, falar outra língua, explicar, escrever código), você consegue: diga que sim e faça. Se precisar entrar num programa, site, conta ou aparelho, diga que ainda não tem esse acesso.`,
+    `Você tem: ${capacidades.filter((c) => c.estado !== 'desligado').map((c) => c.nome).join(', ')}.`, `Você ainda NÃO consegue, nem desligado: ${AINDA_NAO.join('; ')}.`];
+}
+
 /** As linhas do meio, conforme a pergunta. */
-function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto, env, fila, tts, ultima, fuso }) {
+function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto, env, fila, tts, ultima, fuso, aconteceu }) {
+  if (tipo === 'aconteceu') return aconteceu ?? [];
+  if (tipo === 'capaz') return corpoDoCapaz(assunto, { capacidades, env, curto });
   const ligadas = capacidades.filter((c) => c.estado !== 'desligado');
   const desligadas = capacidades.filter((c) => c.estado === 'desligado');
   const historia = (n) => HISTORIA.slice(-n).map(([dia, o]) => `- ${dataBr(dia)}: ${o}.`);
@@ -89,13 +118,12 @@ function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto
 
   if (tipo === 'ias') return ['Onde cada IA entra em você agora (lido dos seus ajustes):', ...linhasDasIas({ env, fila, tts, assunto, curto })];
   if (tipo === 'gasto') return ['O gasto com IA paga (lido agora):', ...linhasDoGasto(env)];
-  if (tipo === 'capaz' || tipo === 'funciona' || tipo === 'codigo') {
+  if (tipo === 'funciona' || tipo === 'codigo') {
     const doAssunto = capacidadesDoAssunto(capacidades, assunto);
-    const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 220, funcoes: 0 } : { max: tipo === 'capaz' ? 1 : detalhar ? 5 : 3, porArquivo: tipo === 'codigo' || detalhar ? 620 : 480, funcoes: detalhar ? 6 : 4 }) : [];
+    const trechos = codigo && assunto ? trechosDoCodigo(codigo, assunto, doAssunto.map((c) => c.codigo), env, curto ? { max: 1, porArquivo: 220, funcoes: 0 } : { max: detalhar ? 5 : 3, porArquivo: tipo === 'codigo' || detalhar ? 620 : 480, funcoes: detalhar ? 6 : 4 }) : [];
     if (doAssunto.length || trechos.length) {
-      return [...doAssunto.map((c) => linhaDaCapacidade(c)), ...(trechos.length ? ['Do seu código, o que fala disso (o comentário de um arquivo pode ser antigo: se está ligado ou não, vale o que está entre colchetes acima):', ...trechos] : []), ...(tipo === 'capaz' ? naoTem() : [])];
+      return [...doAssunto.map((c) => linhaDaCapacidade(c)), ...(trechos.length ? ['Do seu código, o que fala disso (o comentário de um arquivo pode ser antigo: se está ligado ou não, vale o que está entre colchetes acima):', ...trechos] : [])];
     }
-    if (tipo === 'capaz') return [...naoTem(), `Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`];
     return ['Você é feita de um cérebro (conversa, memória, pesquisa, lembretes), um bot que cuida do Discord e um processo só do WhatsApp quando ele está ligado. Quem pensa é um modelo de IA escolhido na hora; '
       + 'o que é ação (agenda, arquivo, lembrete) quem faz e confere é o código, não o modelo.', ...maiores(curto ? 5 : 10), `Você tem: ${ligadas.map((c) => c.nome).join(', ')}.`];
   }
@@ -146,11 +174,11 @@ function corpo({ tipo, assunto, detalhar = false }, { capacidades, codigo, curto
 }
 
 /** O retrato em texto, com teto. O que passar do teto cai do fim do meio (o começo e a regra de como falar ficam sempre). */
-export function montarRetrato(pergunta, { env = process.env, codigo = null, versao = null, versaoEm = null, dePe = null, processos = '', fuso = FUSO_PADRAO, curto = false, fila = null, tts = null, ultima = null } = {}) {
+export function montarRetrato(pergunta, { env = process.env, codigo = null, versao = null, versaoEm = null, dePe = null, processos = '', fuso = FUSO_PADRAO, curto = false, fila = null, tts = null, ultima = null, aconteceu = null } = {}) {
   const teto = curto ? TETO_CURTO : TETO;
   const agoraDela = (curto ? COM_ESTADO_CURTO : COM_ESTADO).has(pergunta.tipo) ? linhaDeAgora(env) : '';
   const topo = [ABRE, ...cabeca({ versao, versaoEm, dePe, codigo, processos, fuso, agoraDela })];
-  const meio = [...(pergunta.detalhar ? ['Ele pediu mais detalhes: desta vez pode responder mais completo.'] : []), ...corpo(pergunta, { capacidades: capacidadesAgora(env), codigo, curto, env, fila, tts, ultima, fuso })];
+  const meio = [...(pergunta.detalhar ? ['Ele pediu mais detalhes: desta vez pode responder mais completo.'] : []), ...corpo(pergunta, { capacidades: capacidadesAgora(env), codigo, curto, env, fila, tts, ultima, fuso, aconteceu })];
   const HA_MAIS = '(Há mais do que coube aqui.)';
   let sobra = teto - topo.join('\n').length - FECHA.length - HA_MAIS.length - 3;
   const cabem = [];

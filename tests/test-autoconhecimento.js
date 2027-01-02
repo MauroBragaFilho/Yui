@@ -40,7 +40,10 @@ const Ficha = await imp('src/core/autoconhecimento/ficha.js');
 const Retrato = await imp('src/core/autoconhecimento/retrato.js');
 const A = await imp('src/core/autoconhecimento/index.js');
 const Ias = await imp('src/core/autoconhecimento/ias.js');
+const Ligar = await imp('src/core/autoconhecimento/ligar.js');
+const Acontece = await imp('src/core/autoconhecimento/acontecimentos.js');
 const Ultima = await imp('src/core/ai/ultimaResposta.js');
+const { formatDeliveryLog } = await imp('src/discord/longReply.js');
 const conversa = await imp('src/cerebro/conversa.js');
 const { createFakeAiBackend } = await imp('src/cerebro/iaFalsa.js');
 const { despacharRotaDesktop, criarFioDoDesktop, versaoInstalada } = await imp('src/core/desktop/rotas.js');
@@ -185,6 +188,34 @@ await test('pedir mais ou citar uma IA só vale como seguimento, com a lista fec
   for (const f of ['em qual parte está o gemini?', 'e o gemini?', 'Em qual parte está o gemini?']) assert.deepEqual(Pedido.detectarSeguimento(f), { tipo: 'ias', assunto: 'gemini' }, f);
   assert.deepEqual(Pedido.detectarSeguimento('Sim, mas tá sendo resposta de texto ou de voz?'), { tipo: 'funciona', assunto: 'voz' });
   for (const f of ['continua o texto', 'pode detalhar o orçamento?', 'você pode detalhar esse orçamento?', 'explica melhor a segunda guerra', 'fala mais devagar', 'explica o contrato melhor', 'conta uma piada', 'fala isso', 'não entendi o contrato', 'mais detalhes do contrato', 'explica de novo o contrato', 'por que o céu é azul?', 'como assim ele saiu?', 'e o dólar?']) assert.equal(Pedido.detectarSeguimento(f), null, f);
+});
+
+await test('"consegue X?" em qualquer jeito de falar leva o assunto; pedido, coisa certa e "isso" ficam fora', () => {
+  const capaz = {
+    'consegue ver a janela do chrome?': 'ver janela chrome', 'você consegue ver a janela do youtube?': 'ver janela youtube', 'tem como você ver minha tela?': 'ver minha tela', 'consegue ler PDF?': 'pdf', 'Yui, consegue ler planilha?': 'planilha',
+    'dá pra você mandar whatsapp?': 'mandar whatsapp', 'você lê PDF?': 'pdf', 'você escuta áudio do whatsapp?': 'escuta audio whatsapp', 'sabe programar?': 'programar', 'você desenha?': 'desenhar', 'será que você consegue controlar a luz?': 'controlar luz',
+    'consegue mexer no meu pc?': 'mexer meu pc', 'você fala inglês?': 'ingles', 'vc consegue transcrever áudios?': 'transcrever audios', 'você consegue usar o mouse?': 'usar mouse', 'você faz ligação?': 'faz ligacao', 'seria possível você ler meus emails?': 'meus emails',
+    'é possível você ler pdf?': 'pdf', 'é capaz de ler pdf?': 'pdf', 'consegue mandar msg no zap?': 'mandar mensagem zap', 'você não consegue ver imagens?': 'ver imagens', 'vc consegue ver imagens ou não?': 'ver imagens', 'tem acesso ao meu whatsapp?': 'acessar meu whatsapp',
+  };
+  for (const [f, assunto] of Object.entries(capaz)) assert.deepEqual(Pedido.detectarPerguntaSobreEla(f), { tipo: 'capaz', assunto }, f);
+  for (const f of ['você consegue ver isso?', 'consegue ver o erro na janela do chrome e me explicar?', 'consegue me mandar a letra de uma música?', 'você consegue marcar dentista amanhã às 15h?', 'consegue resumir esse pdf?', 'consegue ler esse arquivo?', 'consegue mandar um whatsapp pro joão?',
+    'você lê muito?', 'você manda bem', 'você vê anime?', 'você faz falta', 'você acha que consigo ler o livro hoje?', 'você pode tocar uma música agora?', 'você toca alguma música', 'você liga pra mim?', 'você ver isso', 'consegue abrir o chrome pra mim?', 'consegue ver a foto que eu mandei?', 'você lembra do compromisso?', 'consegue resumir as mensagens pra mim?', 'você não consegue ver imagens', 'tem acesso ao banco do brasil?', 'consegue fazer um código em python que soma dois números?',
+    'lê o pdf', 'manda mensagem no whatsapp', 'abre o chrome', 'consegue chegar cedo?', 'dá pra ir de carro?', 'tem como parcelar?']) assert.equal(tipo(f), null, f);
+});
+await test('"o que aconteceu com você?": demora, falha, queda, engano e melhoria, com o período; o que é de outra coisa fica fora', () => {
+  const casos = {
+    'demora/hoje': ['por que você demorou?', 'pq vc demorou pra responder?', 'por que você demorou tanto pra responder?', 'pq demorou?', 'pq vc ta lenta hoje?', 'que demora hein', 'você demorou', 'por que essa demora?', 'quanto tempo você demora pra responder?', 'por que você está lenta?', 'pq vc demorou tanto hj?', 'por que sua resposta demorou?', 'nossa vc demorou'],
+    'dia/hoje': ['o que deu errado hoje?', 'deu algum erro hoje?', 'oq deu errado hj'], 'dia/ontem': ['você teve algum problema ontem?', 'o que deu errado ontem?'], 'dia/semana': ['quais foram os seus erros essa semana?'],
+    'ultimo/hoje': ['qual foi seu último erro?', 'qual foi o último erro que você teve?', 'quando foi a última vez que você falhou?'],
+    'queda/hoje': ['você caiu hoje?', 'quando foi a última vez que você caiu?', 'quanto tempo você ficou fora do ar?', 'você reiniciou?', 'você caiu de madrugada?', 'vc ficou offline?'], 'queda/semana': ['quantas vezes você caiu essa semana?'],
+    'falha/hoje': ['por que você falhou?', 'por que você não respondeu?', 'por que você caiu?', 'o que aconteceu com você?'], 'falha/ontem': ['por que você não me respondeu ontem?'],
+    'engano/hoje': ['você errou', 'você errou de novo', 'por que você errou?', 'você se confundiu'],
+    'melhorar/hoje': ['o que você quer melhorar?', 'no que você precisa melhorar?', 'o que você mudaria em você?', 'quais são as suas propostas de melhoria?', 'quais são as suas propostas?', 'você tem alguma ideia de melhoria?'],
+  };
+  for (const [alvo, l] of Object.entries(casos)) for (const f of l) { const r = Pedido.detectarPerguntaSobreEla(f); assert.equal(r && `${r.tipo} ${r.assunto}/${r.periodo}`, `aconteceu ${alvo}`, f); }
+  for (const f of ['por que demorou o pedido do ifood?', 'por que o pc tá lento hoje?', 'por que está lento?', 'por que o site está demorando?', 'por que o download demorou?', 'o que deu errado?', 'o que deu errado no jogo ontem?', 'o que deu errado na prova?', 'por que você não gosta de pagode?',
+    'por que caiu a energia?', 'o que aconteceu com o servidor?', 'o que aconteceu com ela?', 'você demorou pra nascer', 'você errou a conta', 'você caiu da escada', 'o que você precisa pra melhorar meu código?', 'errou feio o goleiro', 'por que você acha que eu errei?', 'por que meu código demora pra rodar?',
+    'por que o python tá lento?', 'tem problema se eu for amanhã?', 'deu erro hoje no site', 'deu erro hoje', 'deu problema hoje', 'tem problema hoje?', 'houve problema essa semana', 'que propostas?', 'quais melhorias?', 'quais são as propostas?', 'por que a resposta do banco demorou?', 'qual foi o último erro do script?', 'por que ele demorou?', 'quando caiu o muro de berlim?']) assert.equal(tipo(f), null, f);
 });
 
 console.log('B. A leitura do código');
@@ -435,8 +466,28 @@ await test('o aviso com ação: só contado com as chaves dele; a iniciativa vai
   }
 });
 
+await test('onde se liga: toda chave é de uma capacidade, e "desligada" aqui é o mesmo que a capacidade diz', async () => {
+  const daFicha = new Set(Ficha.CAPACIDADES.flatMap((c) => c.chaves)); const { CATALOGO } = await imp('src/core/painelConfig.js');
+  for (const [k, [oQue, valor, extra = {}]] of Object.entries(Ligar.OPCOES)) {
+    assert.ok(daFicha.has(k), k); for (const a of extra.antes ?? []) assert.ok(Ligar.OPCOES[a] && a !== k, `${k} depende de ${a}`); assert.ok(oQue.length < 90 && !/\.$/.test(oQue), k);
+    assert.equal(Ligar.estaDesligada({ [k]: valor }, k), false, k); for (const v of extra.vale ?? []) assert.equal(Ligar.estaDesligada({ [k]: v }, k), false, `${k}=${v}`);
+    assert.equal(Ligar.estaDesligada({ [k]: 'off' }, k), true, k); assert.equal(Ligar.estaDesligada({}, k), !extra.padrao, k);
+    const item = CATALOGO.find((i) => i.chave === k);
+    // o valor que ela manda escrever é um que a tela aceita, e o padrão dito aqui é o do catálogo
+    if (item?.opcoes) assert.ok(item.opcoes.some((o) => (o.valor ?? o) === valor), k); if (item?.tipo === 'bool') assert.equal(item.padrao === 'true', Boolean(extra.padrao), k);
+    assert.match(Ligar.ondeLiga(k), item ? /^nas Configurações da Yui, no Desktop, em [^:]+: "/ : new RegExp(`^escrevendo ${k}=${valor} no meu \\.env e me reiniciando$`), k);
+  }
+  assert.deepEqual(Ligar.faltaAntes({}, 'YUI_GOOGLE_ALTERAR'), ['YUI_GOOGLE', 'YUI_GOOGLE_ESCRITA']); assert.deepEqual(Ligar.faltaAntes({ YUI_GOOGLE: 'true', YUI_GOOGLE_ESCRITA: 'ativo' }, 'YUI_GOOGLE_ALTERAR'), []);
+  assert.deepEqual(Ligar.faltaAntes({}, 'YUI_WHATSAPP_AUDIO'), ['YUI_WHATSAPP']); for (const v of ['leitura', 'ativo']) assert.deepEqual(Ligar.faltaAntes({ YUI_WHATSAPP: v }, 'YUI_WHATSAPP_AUDIO'), [], 'para ouvir, a leitura basta');
+  // as capacidades de uma chave só: o estado da ficha e o "desligada" daqui nunca se contradizem
+  for (const c of Ficha.CAPACIDADES.filter((x) => x.chaves.length === 1 && Ligar.OPCOES[x.chaves[0]] && x.estado({ [x.chaves[0]]: 'off' }) === 'desligado')) {
+    const [k] = c.chaves; for (const v of [undefined, 'off', 'true', 'ativo', 'propor', 'dono', 'sim', Ligar.OPCOES[k][1]]) assert.equal(Ligar.estaDesligada({ [k]: v }, k), c.estado({ [k]: v }) === 'desligado', `${k}=${v}`);
+  }
+  assert.equal(Ligar.estaDesligada({}, 'YUI_LER_PDF_MAX_MB'), false, 'o que não está na tabela nunca é oferecido');
+});
+
 console.log('D. O retrato');
-const TIPOS = ['quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar', 'origem', 'ias'];
+const TIPOS = ['aconteceu', 'quem', 'faz', 'capaz', 'funciona', 'codigo', 'analise', 'ligado', 'mudou', 'falta', 'comparar', 'origem', 'ias'];
 const LIGADA = { YUI_AUTOCONHECIMENTO: 'ativo', YUI_WHATSAPP: 'leitura', YUI_DESKTOP: 'ativo', YUI_LAB: 'ativo', YUI_MEMORY_ENABLED: 'true' };
 await test('todo tipo cabe no teto, com ou sem o código lido, e sempre leva a regra de como falar de si', () => {
   for (const t of TIPOS) for (const codigo of [real, null]) for (const curto of [false, true]) for (const assunto of ['', 'memoria', 'whatsapp voz']) {
@@ -452,6 +503,85 @@ await test('o estado é o de agora: a mesma pergunta muda quando a chave muda', 
   const faz = Retrato.montarRetrato({ tipo: 'faz', assunto: '' }, { env: { YUI_LAB: 'ativo' } });
   assert.match(faz, /- laboratório \[ligado\]/); assert.ok(!/- WhatsApp \[/.test(faz), 'desligado não é listado como feito'); assert.match(faz, /Pronto, mas desligado: [^\n]*WhatsApp/);
 });
+await test('"consegue X?": diz o que tem disso e onde liga só o que fala do assunto', () => {
+  const c = (assunto, env = {}, curto = false) => Retrato.montarRetrato({ tipo: 'capaz', assunto }, { env: { YUI_DESKTOP: 'ativo', ...env }, codigo: real, curto });
+  assert.match(c('ver janela chrome', {}, true), /Ver a janela da frente quando eu pedir/);
+  const janela = c('ver janela chrome'); assert.match(janela, /- Yui Desktop \[ligado\]/); assert.match(janela, /Ver a janela da frente quando eu pedir/); assert.ok(!/- visão \[/.test(janela) && !/NÃO consegue/.test(janela), 'a visão só confundiria');
+  const semApp = c('ver janela chrome', { YUI_DESKTOP: '' }); assert.match(semApp, /YUI_DESKTOP=ativo/); assert.ok(!/Ver a janela da frente/.test(semApp));
+  assert.match(c('mandar whatsapp', { YUI_WHATSAPP: 'leitura' }), /escrevendo YUI_WHATSAPP=ativo[\s\S]*só leitura/); assert.match(c('mandar zap', { YUI_WHATSAPP: 'leitura' }), /YUI_WHATSAPP=ativo/); assert.ok(!/onde ele liga/.test(c('mandar whatsapp', { YUI_WHATSAPP: 'ativo', YUI_WHATSAPP_AUDIO: 'local' })));
+  assert.match(c('pdf'), /YUI_LER_PDF=dono/); assert.ok(!/YUI_LER_OFFICE/.test(c('pdf'))); assert.match(c('planilhas'), /YUI_LER_OFFICE=dono/); assert.ok(!/YUI_LER_PDF/.test(c('planilhas'))); assert.ok(!/onde ele liga/.test(c('pdf', { YUI_LER_PDF: 'dono' })));
+  assert.match(c('controlar luz'), /NÃO consegue, nem desligado: controlar luz/); assert.match(c('faz ligacao'), /NÃO consegue, nem desligado: fazer ligação/); assert.match(c('meus emails', { YUI_GOOGLE: 'true' }), /ler e-mail está escrito, mas travado/);
+  for (const a of ['ingles', 'traduzir', 'fazer script', 'abrir instagram']) { assert.match(c(a), /não está na sua lista/); assert.match(c(a), /diga que ainda não tem esse acesso/); }
+  // a chave de que a outra depende vem junto: sem ela, ligar só a primeira não liga nada
+  assert.match(c('marcar compromisso'), /criar compromisso e tarefa: [^\n]*; precisa também desta: [^\n]*Google Agenda e Tarefas/); assert.match(c('transcrever audio'), /YUI_WHATSAPP_AUDIO=local[^\n]*precisa também desta: escrevendo YUI_WHATSAPP=leitura/); assert.match(c('programar', { YUI_DESKTOP: '' }), /YUI_PROGRAMAR_OBJETIVO=ativo[^\n]*YUI_DESKTOP=ativo/);
+  // "texto" com uma coisa junto é sobre a coisa
+  assert.match(c('mandar mensagem texto whatsapp'), /- WhatsApp \[/); assert.match(c('texto pdf'), /YUI_LER_PDF=dono/); assert.match(c('texto foto', { YUI_VISION: 'false' }), /- visão \[desligado\]/); assert.ok(!/onde eu moro/.test(c('ver foto eu mandar')));
+  assert.deepEqual(Retrato.capacidadesDoAssunto(Ficha.CAPACIDADES, 'objetivos').map((x) => x.id), ['objetivos']); assert.ok(Retrato.capacidadesDoAssunto(Ficha.CAPACIDADES, 'planilhas').length);
+  assert.match(c('previsao'), /clima e a previsão/); assert.ok(!/clima e a previsão/.test(c('previsao', { YUI_CLIMA: 'off' })));
+  for (const a of ['ver janela chrome', 'ingles', 'pdf', 'mandar whatsapp']) for (const curto of [false, true]) { const b = c(a, {}, curto); assert.match(b, /Comece por sim ou não/, a); assert.ok(!/- src\//.test(b), 'sem trecho de código'); }
+});
+
+// ── o que aconteceu com ela: só hora, modelo, tempo e tipo da falha saem do registro
+const SEGREDO = 'conversa-privada-de-alguem';
+const AGORA = new Date(2027, 0, 2, 14, 0, 0).getTime();
+const fusoDaqui = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const comRegistro = (nome, linhas) => { const raiz = fs.mkdtempSync(path.join(tmp, 'raiz-')); fs.mkdirSync(path.join(raiz, 'logs')); fs.writeFileSync(path.join(raiz, 'logs', nome), `${linhas.join('\n')}\n`); return raiz; };
+const DO_DIA = [
+  `[2027-01-02 09:00:00] [info] [Pergunta] ${SEGREDO}`, `[2027-01-02 09:10:00] [error] [VOICE] falhou com ${SEGREDO}`, `[2027-01-02 09:11:00] [error] ${SEGREDO} sem área`,
+  '[2027-01-02 12:00:10] [warn] [Desktop] agente: modelo omniroute/agnes/agnes-2.5 falhou em 12400 ms (falha do provedor)', '[2027-01-02 12:00:11] [warn] [Desktop] agente: modelo groq/openai/gpt-oss-120b falhou em 300 ms (limite de uso (limite 8000, pedido 9421))',
+  '[2027-01-02 12:00:12] [warn] [Desktop] agente: modelo gemini/gemini-x falhou em 0 ms (nenhum provedor disponível)',
+  '[2027-01-02 13:00:02] [info] [AI] backend=gateway provedor=groq modelo_pedido=gpt-x modelo_reportado=n/d tentativas=2 2100ms falhas=gemini/gemini-flash:503:transient', `[2027-01-02 13:00:03] [info] [Resposta] entrega ok caracteres=90 partes=1/1 modo=dm canal=DM duracao=3000ms envio=200ms provedor=cerebro modelo="${SEGREDO}" finish=n/d continuacoes=0 dono=sim`,
+  '[2027-01-02 13:10:00] [info] [VOZ-LAT] turno=abc stt=500 fila=0 ctx=- prov=900 ferr=- tts=- entrega=300 total=2000', '[2027-01-02 13:20:00] [warn] [Desktop] agente: a IA falhou (503) depois de 2 voltas de ferramentas da Yui; respondeu o texto fixo (ferramentas: -)',
+];
+const contar = (assunto, extra = {}, { periodo = 'hoje', detalhar = false } = {}) => Acontece.linhasDoQueAconteceu({ assunto, periodo, detalhar }, { env: {}, agora: AGORA, fuso: fusoDaqui, quedas: () => [], ...extra }).join('\n');
+await test('do registro só saem hora, modelo, tempo e tipo da falha: o texto de uma linha nunca vai adiante', () => {
+  const raiz = comRegistro('app-2027-01-02.log', DO_DIA);
+  for (const assunto of ['demora', 'dia', 'ultimo', 'falha', 'queda']) for (const porta of ['dm', 'desktop']) { const t = contar(assunto, { raiz, porta }); assert.ok(!t.includes(SEGREDO), `${assunto} ${porta}`); assert.ok(!/undefined|NaN|\[object/.test(t), t); }
+  const dia = contar('dia', { raiz });
+  assert.match(dia, /agnes-2\.5 \(OmniRoute\) falhou 1 vez \(teve uma falha no serviço dela\), a última hoje às 12:00; você perdeu 12 s/); assert.match(dia, /gpt-oss-120b \(Groq\) falhou 1 vez \(passou do limite de uso\)/);
+  assert.ok(!/gemini-x/.test(dia), 'quem nem foi tentado não é uma falha'); assert.match(dia, /gemini-flash \(Google Gemini\)/); assert.match(dia, /1 vez nenhuma IA respondeu no Desktop/); assert.match(dia, /Erro na área VOICE, 1 vez/); assert.match(dia, /Erro na área parte sem nome/); assert.match(dia, /Não invente outra causa/);
+  assert.match(contar('dia', { raiz }, { periodo: 'ontem' }), /^Nada de errado ficou registrado ontem\./);
+  assert.match(contar('ultimo', { raiz }), /nenhuma IA respondeu no Desktop, e ele ficou sem a resposta, a última hoje às 13:20/); assert.equal(contar('ultimo', { raiz }).split('\n').filter((l) => /^- /.test(l)).length, 2);
+  assert.match(contar('dia', { raiz: path.join(tmp, 'nao-existe') }), /^Nada de errado ficou registrado hoje/); assert.match(contar('dia', { registro: () => { throw new Error('x'); } }), /não conseguiu ler os seus registros/);
+});
+await test('quando nenhuma IA respondeu, ela conta isso e não diz que outra respondeu', () => {
+  const l = (h, t) => `[2027-01-02 ${h}] [warn] ${t}`; const ler = (linhas) => comRegistro('app-2027-01-02.log', linhas);
+  const dm = ler([l('13:00:00', '[Conversa] a IA falhou no passo 1 com a letra no prompt (x)'), l('13:00:05', `[Conversa] a IA falhou no passo 1 (${SEGREDO}) | tentativas: ${SEGREDO} dono=sim`), '[2027-01-02 13:00:06] [info] [Resposta] entrega ok caracteres=90 partes=1/1 modo=dm canal=DM duracao=76000ms envio=200ms dono=sim']);
+  const t = contar('dia', { raiz: dm }); assert.match(t, /- 1 vez nenhuma IA respondeu no Discord, e saiu só um aviso, a última hoje às 13:00\./); assert.ok(!t.includes(SEGREDO));
+  const d = contar('demora', { raiz: dm, porta: 'dm' }); assert.match(d, /levou 76 s/); assert.match(d, /No fim, nenhuma IA respondeu/); assert.ok(!/Nenhuma IA falhou/.test(d));
+  assert.match(contar('dia', { raiz: ler([l('13:00:00', `[IA] Falha no Gateway. Motivo: ${SEGREDO}...`)]) }), /nenhuma IA respondeu no Discord/);
+  const parada = ler(['[2027-01-02 13:00:00] [info] [Bot] Desligando (pedido do supervisor)...', '[2027-01-02 13:00:01] [error] RangeError: x', '[2027-01-02 13:05:00] [error] [TTS] x']); const p = contar('dia', { raiz: parada }); assert.match(p, /Erro na área TTS, 1 vez/); assert.ok(!/sem nome/.test(p), 'o erro de uma parada pedida não conta');
+  // o aplicativo tenta de novo sozinho: três 503 seguidos são a mesma vez
+  const app = ler([l('13:50:00', '[Desktop] agente: modelo omniroute/auto falhou em 100000 ms (AiError: sem resposta (rede ou tempo))'), l('13:50:01', '[Desktop] agente: respondeu 503 (AiError)'), l('13:50:20', '[Desktop] agente: respondeu 503 (AiError)'), l('13:55:00', '[Desktop] chat: respondeu 504 (TimeoutError)')]);
+  const a = contar('dia', { raiz: app }); assert.match(a, /- 2 vezes nenhuma IA respondeu no Desktop/); assert.match(a, /auto \(OmniRoute\) falhou 1 vez \(demorou demais\)/); assert.ok(!/outra IA/.test(a));
+  const velha = contar('demora', { raiz: app, porta: 'desktop', ultima: { provedor: 'gemini', quando: AGORA - 3 * 3_600_000, ms: 4000 } }); assert.match(velha, /A última vez em que você tentou responder por aqui foi hoje às 13:55, e nenhuma IA respondeu/); assert.ok(!/levou 4 s/.test(velha));
+  const semNome = contar('dia', { raiz: ler(['[2027-01-02 13:00:02] [info] [AI] backend=gateway provedor=groq modelo_pedido=x 900ms falhas=cloudflare/n/d:429:rate']) }); assert.match(semNome, /A IA sem nome no registro \(Cloudflare Workers AI\) falhou 1 vez \(passou do limite de uso\)/);
+});
+await test('a demora: o tempo da última resposta daquela conversa e a IA que falhou no meio dela', () => {
+  const raiz = comRegistro('app-2027-01-02.log', DO_DIA);
+  const dm = contar('demora', { raiz, porta: 'dm' });
+  assert.match(dm, /ficou pronta hoje às 13:00 e levou 3 s/); assert.match(dm, /No meio disso, a IA gemini-flash \(Google Gemini\) teve uma falha no serviço dela; a resposta só veio depois/); assert.match(dm, /1 resposta, em geral 2 s/);
+  // a DM é aberta a outras pessoas: o tempo e a falha da conversa delas não são os da conversa dele
+  const outra = '[2027-01-02 13:30:00] [info] [Resposta] entrega ok caracteres=9 partes=1/1 modo=unica canal=DM duracao=200000ms envio=90ms'; const caiu = '[2027-01-02 13:40:00] [warn] [Conversa] a IA falhou no passo 1 (503)';
+  const comOutra = contar('demora', { raiz: comRegistro('app-2027-01-02.log', [...DO_DIA, outra, caiu]), porta: 'dm' }); assert.match(comOutra, /ficou pronta hoje às 13:00 e levou 3 s/); assert.ok(!/3 min|13:30|13:40/.test(comOutra), comOutra);
+  assert.match(contar('demora', { raiz: comRegistro('app-2027-01-02.log', [outra, caiu]), porta: 'dm' }), /não tem o tempo da sua última resposta/);
+  assert.match(contar('demora', { raiz: comRegistro('app-2027-01-02.log', [...DO_DIA, `${caiu} dono=sim`]), porta: 'dm' }), /A última vez em que você tentou responder por aqui foi hoje às 13:40, e nenhuma IA respondeu/);
+  assert.match(formatDeliveryLog({ channelKind: 'DM', doDono: true }), / canal=DM .* dono=sim$/); assert.ok(!/dono/.test(formatDeliveryLog({ channelKind: 'DM' })));
+  const fim = new Date(2027, 0, 2, 12, 0, 20).getTime();
+  const app = contar('demora', { raiz, porta: 'desktop', agora: fim + 60_000, ultima: { provedor: 'gemini', quando: fim, ms: 20_000 } }); assert.match(app, /levou 20 s[\s\S]*agnes-2\.5 \(OmniRoute\) teve uma falha no serviço dela e gastou 12 s/);
+  assert.match(contar('demora', { raiz, porta: 'desktop', ultima: { provedor: 'gemini', quando: AGORA - 60_000, ms: 4000 } }), /Nenhuma IA falhou nesse meio tempo/);
+  for (const ultima of [null, { provedor: 'gemini', quando: AGORA - 60_000 }, { provedor: 'gemini', quando: AGORA - 3 * 86_400_000, ms: 4000 }]) assert.match(contar('demora', { raiz: path.join(tmp, 'nao-existe'), porta: 'desktop', ultima }), /não tem o tempo da sua última resposta/);
+  assert.ok(contar('demora', { raiz, porta: 'dm', curto: true }).length < 900);
+});
+await test('as quedas só com a chave delas ligada; a melhoria sai das propostas e das notas mais baixas', () => {
+  const p = { de: AGORA - 5 * 3_600_000, ate: AGORA - 3_600_000, motivo: 'dormiu', partes: 1, fora: 4 * 3_600_000, maior: 4 * 3_600_000 };
+  assert.match(contar('queda', { quedas: () => [p] }), /você não registra[\s\S]*YUI_FORA_DO_AR/); const on = { env: { YUI_FORA_DO_AR: 'ativo' } };
+  assert.match(contar('queda', { ...on, quedas: () => [p] }), /- Você ficou fora do ar das 09:00 às 13:00 \(4 h\): o computador dormiu\./); assert.match(contar('queda', on), /não registrou nenhuma queda/); assert.match(contar('queda', { ...on, quedas: () => [{ ...p, motivo: 'programa' }, { ...p, motivo: 'pedido' }] }), /o seu programa parou[\s\S]*te desligaram de propósito/);
+  assert.match(contar('dia', { ...on, raiz: tmp, quedas: () => [p] }), /Você ficou fora do ar/); assert.ok(!/não registra/.test(contar('dia', { ...on, raiz: tmp })));
+  const m = contar('melhorar', { env: { DATABASE_DIR: path.join(tmp, 'sem-propostas') }, comparacao: Ficha.comparacaoAgora({}), desligadas: ['laboratório'] });
+  assert.match(m, /nenhuma proposta de melhoria aberta/); assert.match(m, /- casa e aparelhos: 0\./); assert.match(m, /Pronto, mas desligado: laboratório\./); assert.match(m, /Nada muda sem ele mandar/);
+});
+
 await test('a análise aponta o que o próprio código mostra; a comparação avisa que é estimativa', () => {
   const b = Retrato.montarRetrato({ tipo: 'analise', assunto: '' }, { env: LIGADA, codigo: real });
   const maior = [...real.arquivos].sort((x, y) => y.linhas - x.linhas)[0].caminho.split('/').at(-1);
@@ -506,6 +636,14 @@ await test('o seguimento vale por 5 minutos e só na mesma conversa', async () =
   t += 6 * 60_000;
   assert.equal(await A.blocoSobreEla({ ctx: dono, texto: 'e a memória?', porta: 'dm' }, d), '');
 });
+await test('"você errou" só manda reler a conversa e não abre seguimento; "o que deu errado?" vai com o registro, sem ler o código', async () => {
+  const env = { YUI_AUTOCONHECIMENTO: 'ativo' }; const raiz = comRegistro('app-2027-01-02.log', DO_DIA); let lidos = 0;
+  const perguntar = (texto, c = dono) => A.blocoSobreEla({ ctx: c, texto }, { env, raiz, agora: () => AGORA, codigo: async () => { lidos += 1; return null; } });
+  assert.equal(await perguntar('você errou'), Acontece.VOCE_ERROU); assert.equal(await perguntar('como assim?'), '');
+  const b = await perguntar('o que deu errado hoje?'); assert.match(b, /SOBRE VOCÊ MESMA[\s\S]*agnes-2\.5[\s\S]*COMO FALAR DE SI/); assert.ok(b.length <= Retrato.TETO); assert.match(await perguntar('pode detalhar'), /agnes-2\.5/);
+  assert.match(await perguntar('consegue ler PDF?'), /YUI_LER_PDF=dono/); assert.equal(lidos, 0);
+  assert.equal(await perguntar('o que deu errado hoje?', buildContext({ platform: 'discord', userId: MEMBRO, isDM: true })), '');
+});
 await test('"pode detalhar" repete a última pergunta com mais fundo; reação curta não fecha a janela e outro assunto fecha', async () => {
   const d = deps({ codigo: async () => real });
   const pede = (texto) => A.blocoSobreEla({ ctx: dono, texto, porta: 'dm' }, d);
@@ -556,6 +694,11 @@ await test('a anotação de quem respondeu: só nomes, por porta, e o que não d
   Ultima.anotarUltimaResposta('programadora', { provedor: 'groq' }); assert.equal(Ultima.ultimaResposta('programadora'), null);
   Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini', modelo: 'https://exemplo.com/x' }, 11); assert.equal(Ultima.ultimaResposta('desktop').modelo, null);
   Ultima.anotarUltimaResposta('dm', { provedor: null }); assert.equal(Ultima.ultimaResposta('dm'), null);
+  Ultima.anotarComeco('desktop', 100); Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini', modelo: 'x' }, 4100); assert.equal(Ultima.ultimaResposta('desktop').ms, 4000);
+  Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini', modelo: 'x' }, 9000); assert.ok(!('ms' in Ultima.ultimaResposta('desktop')), 'sem começo anotado, sem tempo');
+  Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini' }, 100); Ultima.anotarComeco('desktop', 200); Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini' }, 300); Ultima.anotarComeco('desktop', 400); assert.equal(Ultima.ultimaResposta('desktop').ms, 100);
+  Ultima.anotarComeco('desktop', 500); assert.equal(Ultima.ultimaResposta('desktop').provedor, 'gemini'); assert.ok(!('ms' in Ultima.ultimaResposta('desktop')), 'a mensagem de 400 saiu sem nota: o tempo de antes não é mais o da última');
+  Ultima.anotarComeco('programadora', 1); Ultima.anotarComeco('desktop', 1); Ultima.anotarUltimaResposta('desktop', { provedor: 'gemini' }, 2 * 3_600_000 + 1); assert.ok(!('ms' in Ultima.ultimaResposta('desktop')), 'tempo absurdo não conta');
 });
 await test('"qual modelo?" conta quem escreveu a resposta anterior daquela conversa, só nas últimas 24 horas', async () => {
   let t = Date.parse('2026-12-29T15:00:00Z');
@@ -649,6 +792,15 @@ await test('outra pessoa, servidor, voz, terceiros, conversa espontânea e passo
   for (const a of c.chamadas) assert.ok(!TEM.test(JSON.stringify(a)));
 });
 
+await test('a falha da IA vai ao registro com a marca da conversa do dono, e só dela', async () => {
+  const avisos = []; const ai = { listBackends: () => [{ name: 'falsa', active: true }], async chat() { throw new Error('503'); } };
+  const c = cerebro({ ai, logger: { debug() {}, info() {}, warn(t) { avisos.push(String(t)); }, error() {} } });
+  for (const p of [{}, { user: MEMBRO }, { guild: GUILD }]) await c.dizer({ texto: 'bom dia, tudo certo?', ...p });
+  const daIa = avisos.filter((t) => /a IA falhou no passo/.test(t));
+  assert.deepEqual(daIa.map((t) => / dono=sim$/.test(t)), [true, false, false], daIa.join(' | '));
+  assert.deepEqual(daIa.map((t) => Acontece.lerLinha(`[2027-01-02 13:00:00] [warn] ${t}`)[0]?.dono), [true, false, false]);
+});
+
 const cfg = {};
 const srv = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -736,7 +888,8 @@ await test('Desktop: anota quem escreveu (chat e modo agente), nunca a Programad
   assert.equal((await noApp('oi, tudo bem?', { extra: { tools: TOOLS, model: 'yui-programador' } })).status, 200);
   assert.equal(Ultima.ultimaResposta('desktop'), null, 'a Programadora não conta');
   assert.equal((await noApp('oi, tudo bem?', { extra: { tools: TOOLS } })).status, 200);
-  assert.deepEqual({ ...Ultima.ultimaResposta('desktop'), quando: 0 }, { provedor: 'groq', modelo: 'openai/gpt-oss-120b', quando: 0 });
+  const { ms, ...quem } = Ultima.ultimaResposta('desktop'); assert.ok(ms >= 0 && ms < 30_000, 'o tempo conta da mensagem nova');
+  assert.deepEqual({ ...quem, quando: 0 }, { provedor: 'groq', modelo: 'openai/gpt-oss-120b', quando: 0 });
 });
 await test('DM: o AI Manager anota só a conversa do dono no privado do Discord, nunca a chamada isolada', async () => {
   const ai = await imp('src/core/ai/manager.js');
@@ -751,7 +904,7 @@ await test('DM: o AI Manager anota só a conversa do dono no privado do Discord,
   } finally { ai.initAiManager(); }
 });
 await test('os módulos não importam o Discord nem gravam nada', () => {
-  for (const f of ['pedido.js', 'raiox.js', 'ficha.js', 'retrato.js', 'ias.js', 'index.js', '../ai/ultimaResposta.js']) {
+  for (const f of ['pedido.js', 'palavras.js', 'perguntasDela.js', 'ligar.js', 'acontecimentos.js', 'raiox.js', 'ficha.js', 'retrato.js', 'ias.js', 'index.js', '../ai/ultimaResposta.js']) {
     const t = fs.readFileSync(path.join(RAIZ, 'src/core/autoconhecimento', f), 'utf8');
     assert.ok(!/discord\.js|from '\.\.\/\.\.\/(?:handlers|discord)/.test(t), f); assert.ok(!/writeFile|appendFile|unlink|rmSync|fetch\(|axios/.test(t), f);
   }

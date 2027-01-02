@@ -32,7 +32,7 @@ import * as memoriaPadrao from '../memory/store.js';
 import { buildMemoryBlock, captureFromUserText, pedeParaGuardar, isMemoryEnabled } from '../discordAdapter.js';
 import { blocoSobreEla, fecharSeMudouDeAssunto } from '../autoconhecimento/index.js';
 import { comoPedirWhatsApp } from '../ai/promptConversa.js';
-import { anotarUltimaResposta } from '../ai/ultimaResposta.js';
+import { anotarComeco, anotarUltimaResposta } from '../ai/ultimaResposta.js';
 import { versaoInstalada } from '../versao.js';
 import { rotearForaDoAr } from '../foraDoAr/conversa.js';
 import { rotearAprendizado, observarAprendizado, descartarAprendizado } from '../memory/aprendizado.js';
@@ -1106,7 +1106,11 @@ async function conversarNoTurno(ctx, req, res, d, observacao) {
     return enviarErro(res, 429, 'muitas-requisicoes', 'Muitas mensagens seguidas. Espere um instante e tente de novo.');
   }
   // outro assunto fecha o "continua" do autoconhecimento, mesmo que uma pré-rota responda
-  if (!programa && !continuacao && !subagente && !retomada) fecharSeMudouDeAssunto({ texto: fala, porta: origemDoAparelho(ctx) === 'celular' && ferramentasDoCelularLigadas(d.env) ? 'celular' : 'desktop' });
+  if (!programa && !continuacao && !subagente && !retomada) {
+    const porta = origemDoAparelho(ctx) === 'celular' && ferramentasDoCelularLigadas(d.env) ? 'celular' : 'desktop';
+    fecharSeMudouDeAssunto({ texto: fala, porta });
+    anotarComeco(porta); // para "por que você demorou?": o tempo da resposta conta daqui, com as ferramentas no meio
+  }
   // "Organiza minha semana" (YUI_GOOGLE_SEMANA, padrão off): por código, ANTES do WhatsApp (o "sim" logo depois da proposta é dela, e qualquer outra fala a descarta).
   // Com imagem não há pedido: só cai a proposta desta conversa.
   if (!programa && !continuacao && !subagente && !retomada && semanaLigada(d.env) && chatDoDesktopDoDono(ctx)) {

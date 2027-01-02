@@ -2214,7 +2214,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 const modDelivery = unifiedReply.lastDelivery || { ok: false, mode: 'failed', parts: 1, sentParts: 0, durationMs: 0 };
                 logger.info(formatDeliveryLog({
                     chars: modRouted.text.length, parts: modDelivery.parts, sentParts: modDelivery.sentParts, mode: modDelivery.mode, ok: modDelivery.ok,
-                    channelKind: guildId ? 'servidor' : 'DM', durationMs: Date.now() - startTime, deliveryMs: modDelivery.durationMs
+                    channelKind: guildId ? 'servidor' : 'DM', doDono: !guildId && isOwnerId(userId), durationMs: Date.now() - startTime, deliveryMs: modDelivery.durationMs
                 }));
                 return;
             }
@@ -2232,7 +2232,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 const libDelivery = unifiedReply.lastDelivery || { ok: false, mode: 'failed', parts: 1, sentParts: 0, durationMs: 0 };
                 logger.info(formatDeliveryLog({
                     chars: libRouted.text.length, parts: libDelivery.parts, sentParts: libDelivery.sentParts, mode: libDelivery.mode, ok: libDelivery.ok,
-                    channelKind: guildId ? 'servidor' : 'DM', durationMs: Date.now() - startTime, deliveryMs: libDelivery.durationMs
+                    channelKind: guildId ? 'servidor' : 'DM', doDono: !guildId && isOwnerId(userId), durationMs: Date.now() - startTime, deliveryMs: libDelivery.durationMs
                 }));
                 return;
             }
@@ -2294,7 +2294,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 const letraDelivery = unifiedReply.lastDelivery || { ok: false, mode: 'failed', parts: 1, sentParts: 0, durationMs: 0 };
                 logger.info(formatDeliveryLog({
                     chars: letraRouted.text.length, parts: letraDelivery.parts, sentParts: letraDelivery.sentParts, mode: letraDelivery.mode, ok: letraDelivery.ok,
-                    channelKind: guildId ? 'servidor' : 'DM', durationMs: Date.now() - startTime, deliveryMs: letraDelivery.durationMs
+                    channelKind: guildId ? 'servidor' : 'DM', doDono: !guildId && isOwnerId(userId), durationMs: Date.now() - startTime, deliveryMs: letraDelivery.durationMs
                 }));
                 return;
             }
@@ -2427,7 +2427,7 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 const letraDelivery = unifiedReply.lastDelivery || { ok: false, mode: 'failed', parts: 1, sentParts: 0, durationMs: 0 };
                 logger.info(formatDeliveryLog({
                     chars: letraInteira.text.length, parts: letraDelivery.parts, sentParts: letraDelivery.sentParts, mode: letraDelivery.mode, ok: letraDelivery.ok,
-                    channelKind: guildId ? 'servidor' : 'DM', durationMs: Date.now() - startTime, deliveryMs: letraDelivery.durationMs
+                    channelKind: guildId ? 'servidor' : 'DM', doDono: !guildId && isOwnerId(userId), durationMs: Date.now() - startTime, deliveryMs: letraDelivery.durationMs
                 }));
                 return;
             }
@@ -4186,7 +4186,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                 sentParts: delivery.sentParts,
                 mode: delivery.mode,
                 ok: delivery.ok,
-                channelKind: guildId ? 'servidor' : 'DM',
+                channelKind: guildId ? 'servidor' : 'DM', doDono: !guildId && isOwnerId(userId),
                 durationMs: Date.now() - startTime,
                 deliveryMs: delivery.durationMs,
                 provider: genMeta.provider,
