@@ -26,7 +26,7 @@ import { RADIO_CONTROLLER_PROMPT, pedirAoControlador } from '../core/ai/radioIa.
 import { processandoStore, conversaDe as processandoConversaDe } from '../discord/processandoGuardado.js';
 import { comecarADigitar } from '../discord/digitando.js';
 import { criarEntregaFalada } from './entregaFalada.js';
-import { instrucaoPorEscrito, prometeuEscrever, semMarcas } from './chamadaFalada.js';
+import { instrucaoPorEscrito, prometeuEscrever, semMarcas, vaiPorEscrito } from './chamadaFalada.js';
 import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
 import { getGateway } from '../gateway/index.js';
 // Gateway único (fase 2): o texto vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo.
@@ -1946,6 +1946,10 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const directToYui = isDirectToYui(interaction, type, options); // menção, o nome da Yui, resposta a ela, DM, comando ou app; conversa espontânea nunca
         const searchAvailable = !isToolDisabled(options.guildId || guildId, 'search_web');
         const ownQuestion = typeof options.searchPrompt === 'string' ? options.searchPrompt : ''; // SÓ a fala do próprio autor (nunca `searchPrompt || prompt`)
+        // Na chamada a fala da pessoa vem em voiceTranscript (o voiceHandler não manda searchPrompt) e ownQuestion fica vazia: sem isto a promessa falada nunca ganhava a
+        // segunda tentativa e virava pedido de desculpas. Só as guardas de promessa usam esta; as outras regras por código continuam com ownQuestion, porque no bot a voz é
+        // sempre de escopo público (quem abre o particular é o cérebro) e várias delas responderiam errado com o dono sozinho na call.
+        const perguntaDaPessoa = ownQuestion || (isVoice && typeof options.voiceTranscript === 'string' ? options.voiceTranscript : '');
         // Pedido de pesquisa EXPLÍCITO e ESTRITO: sem voz, rádio, ferramentas desligadas nem /chat_resumo; só texto de até 600 caracteres e 8 linhas, sem link,
         // sem negação, sem ferramenta própria, sem música nem jogo. A pré-rota (Porta A) só liga com YUI_RESEARCH_PRE_ROUTE=true.
         const explicitReq = researchCfg.enabled
@@ -1977,11 +1981,13 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         };
         // Pede UMA resposta final ao modelo, sem ferramentas e com prazo (promessa sem pesquisa e conversa espontânea que tentou pesquisar). '' se não serviu.
         const askFinalAnswer = async () => {
-            if (!ownQuestion) return '';
+            if (!perguntaDaPessoa) return '';
+            // Na chamada vale o prazo do turno: depois dele a resposta já seria descartada.
+            const prazoDaVoz = isVoice && Number.isFinite(options.deadlineAt) ? options.deadlineAt : Infinity;
             try {
-                const again = await generateResponse(buildNoPromiseRetryPrompt(ownQuestion), channelId, {
+                const again = await generateResponse(buildNoPromiseRetryPrompt(perguntaDaPessoa), channelId, {
                     allowSearch: false, disableTools: true, guildId, userId, sensitive: sensitiveChat, memoryBlock,
-                    persona: buildPersonaPrompt(coreCtx), deadlineAt: Date.now() + researchCfg.totalDeadlineMs, ...(voiceSpeak ? { voice: true } : {})
+                    persona: buildPersonaPrompt(coreCtx), deadlineAt: Math.min(Date.now() + researchCfg.totalDeadlineMs, prazoDaVoz), ...(voiceSpeak ? { voice: true } : {})
                 });
                 const text = stripThinking(String(again ?? '')).trim();
                 return text && !isSystemReply(text) && !looksLikeToolJson(text) ? text : '';
@@ -3962,7 +3968,7 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
             // Voz: o disableTools de um pedido de voz é FORÇADO pela trava de voz (shouldBlockToolForVoice, no começo desta função), não pedido por quem chamou; se ele fosse repassado
             // o plano devolveria "sem pesquisa" antes de olhar a voz, e a promessa falada cairia na guarda final em vez da recusa honesta de voz. Fora da voz vale o que o chamador pediu.
             let rPlan = recoveryPlan({
-                reply: processedResponse, userText: ownQuestion, sensitive: privateChat, privateSearch: privateOk, privateDirect: privateOk && privateDirectAllowed(researchCfg, { isOwner: isOwnerId(userId) }), searchAvailable, voice: isVoice,
+                reply: processedResponse, userText: perguntaDaPessoa, sensitive: privateChat, privateSearch: privateOk, privateDirect: privateOk && privateDirectAllowed(researchCfg, { isOwner: isOwnerId(userId) }), searchAvailable, voice: isVoice,
                 direct: directToYui, radioMode: options.radioMode === true, disableTools: options.disableTools === true && !isVoice, thirdPartyPrompt: options.thirdPartyPrompt === true
             });
             // Pesquisa por código para quem NÃO tem ferramentas nativas (Groq, HF, Cloudflare, Pollinations, Gateway ou o Local sem chave): num pedido
@@ -3970,6 +3976,8 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
             if (rPlan.action === 'none' && explicitReq.explicit && searchAvailable && genMeta.nativeTools === false && (!privateChat || privateOk)) {
                 rPlan = { action: 'search', query: explicitReq.query, private: privateChat, reason: 'pedido explícito (provedor sem ferramentas)' };
             }
+            // Na chamada, "vou escrever a lista e já te mando" não é promessa vazia: o código escreve e manda neste mesmo turno (entregaFalada.js).
+            if (rPlan.action === 'regenerate' && falada && vaiPorEscrito(processedResponse, perguntaDaPessoa)) rPlan = { action: 'none', reason: 'vai por escrito' };
             if (rPlan.action !== 'none') {
                 if (researchCfg.guard === 'observe') {
                     // Modo observe: só registra metadados (ação e motivo), sem mexer na resposta.
@@ -3993,8 +4001,9 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
                     } else if (rPlan.action === 'refuse' || rPlan.action === 'ask') {
                         processedResponse = rPlan.message;
                         researchHandled = true;
-                    } else if (rPlan.action === 'regenerate' && ownQuestion) {
+                    } else if (rPlan.action === 'regenerate' && perguntaDaPessoa) {
                         // Pede UMA vez a resposta final (sem ferramentas, com prazo). Se ainda vier promessa, a guarda final (Porta D) troca pelo aviso.
+                        falada?.umInstante(); // a segunda tentativa leva mais uns segundos: na chamada ela avisa, em vez de ficar muda
                         const regeneratedText = await askFinalAnswer();
                         if (regeneratedText) processedResponse = regeneratedText;
                     }
@@ -4062,8 +4071,8 @@ let yuiComment = `Teu PC **${verdictText}** com esse jogo. Quer que eu veja outr
             // que contém "Desculpe, tive um erro" (marcador que o histórico e o contexto já tratam como erro da IA, então a promessa não é guardada). Ofertas e
             // "já volto kkk" solto passam. YUI_RESEARCH_GUARD=observe só registra metadados; off desliga.
             let guardReplaced = false; // a guarda final trocou a promessa pelo aviso: no histórico em RAM isso conta como "erro da ia", nunca como fala da Yui
-            if (researchCfg.guard !== 'off') {
-                const guardInput = { hadAction: toolRan, userNeedsAnswer: directToYui && userNeedsAnswer(ownQuestion) };
+            if (researchCfg.guard !== 'off' && !(falada && vaiPorEscrito(processedResponse, perguntaDaPessoa))) {
+                const guardInput = { hadAction: toolRan, userNeedsAnswer: (directToYui || isVoice) && userNeedsAnswer(perguntaDaPessoa) };
                 if (researchCfg.guard === 'observe') {
                     const seen = inspectFinalGuard(processedResponse, guardInput);
                     if (seen.replace) logger.info(`[Pesquisa] guarda final (observe): trocaria a resposta (motivo=${seen.reason} tipo=${seen.kind ?? '-'} forca=${seen.strength ?? '-'})`);

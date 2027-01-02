@@ -148,6 +148,13 @@ await test('recoveryPlan por voz: recusa só quando alguém pediu pesquisa ou a 
   assert.equal(voice('Um segundo, já te respondo', 'que horas são?').action, 'regenerate');
   assert.equal(voice('Vou ver, já volto!', 'vamos jogar mais tarde?').action, 'regenerate');
   assert.equal(voice('Pesquisando...', 'oi').action, 'refuse', 'progresso de pesquisa é promessa de pesquisar');
+  assert.equal(voice('Vou conferir a sua agenda.', 'o que eu tenho amanhã?').action, 'regenerate', 'conferir não é só pesquisar na web');
+  assert.equal(voice('Vou conferir a sua agenda.', '').action, 'refuse', 'sem a fala da pessoa fica como era');
+  assert.equal(voice('Só um instante que eu já te conto.', 'vou pegar uma água').action, 'none', 'espera solta no papo, sem pergunta');
+  assert.equal(voice('Só um instante que eu já te conto.', '').action, 'regenerate');
+  assert.equal(voice('Você tem dentista às 15h. Posso verificar o resto da semana?', 'o que eu tenho amanhã?').action, 'none', 'oferta depois do conteúdo: a resposta fica');
+  assert.equal(voice('A última que eu conheço é a 1.21. Quer que eu pesquise se saiu outra?', 'qual é a última versão do Minecraft?').action, 'none');
+  assert.equal(voice('Quer que eu pesquise?', 'pesquisa na internet o preço do PS5 hoje').action, 'refuse', 'pediu pesquisa de forma explícita');
   assert.equal(SI.recoveryPlan({ reply: 'Vou pesquisar isso!', userText: 'pesquise o preço do ps5', voice: false, direct: true }).action, 'search');
 });
 await test('isRawToolLeak: JSON de ferramenta cru, vazio, cortado ou só a cerca; texto normal que CITA "tool": não', () => {

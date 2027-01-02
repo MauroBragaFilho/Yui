@@ -114,6 +114,15 @@ export function pediuPorEscrito(pedido) {
     }));
 }
 
+/**
+ * Esta resposta vai ser cumprida por escrito neste mesmo turno (a marca, a promessa de escrever, ou o pedido da pessoa)? É a mesma conta que a entrega falada faz; serve
+ * para as guardas de promessa não trocarem por desculpas um "vou escrever a lista e já te mando" que o código cumpre.
+ */
+export function vaiPorEscrito(resposta, pedido = '') {
+    const lida = lerResposta(resposta);
+    return lida.escrito !== '' || lida.pedeEscrito || prometeuEscrever(lida.fala) || pediuPorEscrito(pedido);
+}
+
 /** O pedido que vai à IA para ela escrever o que prometeu falando. */
 export function instrucaoPorEscrito({ pedido, fala }) {
     const curto = (t, n) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, n);

@@ -62,6 +62,11 @@ export function criarEntregaFalada({
     let disseOnde = false;
 
     const avisar = (frase, escrever = (t) => interaction.replyFixo?.(t)) => avisarFalando({ falar, escrever, soltar, guildId, userId, frase, agora });
+    /** "Só um instante.", uma vez por turno e nunca por escrito: o que vem a seguir demora. */
+    const umInstante = () => {
+        if (!disseInstante) avisar(FALA_UM_INSTANTE, NOOP);
+        disseInstante = true;
+    };
 
     /** Manda por escrito. `privado` é o da hora da entrega: o que já podia ir à mensagem privada do dono continua indo para lá, nunca para o canal. */
     const escrever = async (texto, privado) => {
@@ -174,8 +179,7 @@ export function criarEntregaFalada({
     const reply = async (content, files = [], components = [], embeds = []) => {
         if (tem(files) || tem(components)) return entregar({ content, files, components, embeds });
         if (tem(embeds)) { // só o cartão: é sempre o "baixando...", "buscando..."
-            if (!disseInstante) avisar(FALA_UM_INSTANTE, NOOP);
-            disseInstante = true;
+            umInstante();
             return { falada: true };
         }
         const texto = typeof content === 'string' ? content : '';
@@ -185,5 +189,5 @@ export function criarEntregaFalada({
     reply.lastDelivery = null;
     Object.defineProperty(reply, 'progress', { get: () => base.progress });
 
-    return { reply, responder, entregar, avisar };
+    return { reply, responder, entregar, avisar, umInstante };
 }
