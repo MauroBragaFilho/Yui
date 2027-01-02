@@ -17,6 +17,7 @@ import { trechosDeDias, semanasTodas } from './diasDaSemana.js';
 import { DIAS_RE } from './periodoSemDia.js';
 import { ehCondicao, ehParaOutraPessoa, lerOutrasPalavras, quemLembraEOutro, semJeitoDeFalar } from './outrasPalavras.js';
 import { lerAssunto, lerQuando } from './respostaCurta.js';
+import { comHoraDaMesmaParte, lerCorrecaoFalada } from './correcaoFalada.js';
 import { fusoDoDono, partesNoFuso, inicioDoDia, somarDias, instanteNoFuso, diasNoMes } from '../core/fuso.js';
 import { avisosComAcaoLigados, ehAvisoDeLembrete, ehAvisoPessoal, guardaDaProposta } from '../core/avisos/propostaAberta.js';
 import { fazSozinhaLigada, rotearFazerSozinha } from '../core/avisos/fazerSozinha.js';
@@ -585,7 +586,17 @@ const RE_REJEICAO = /\b(?:e|era|eh) (?:para|pra) (?:o lembrete |ele |isso )?ser\
 // Só é correção quando o que vem depois PARECE um dia ou horário ("é amanhã", "19h", "dia 4", "daqui a 2 horas"); "e amanhã eu viajo" ou "não, 10 pessoas" não.
 const RE_SO_HORA = /^(?:(?:la )?(?:as|pelas)\s+\S|(?:ao )?meio[- ]?dia|(?:a )?meia[- ]?noite|\d{1,2}\s*[h:])/;
 const RE_INICIO_QUANDO = /^(?:(?:o|no|na|em|as|a|ao|para|pra|pro|p)\s+)*(?:\d|amanha|hoje|depois de amanha|dia\b|meio[ -]?dia|meia[ -]?noite|(?:de |pela |a )?(?:manha|tarde|noite)\b|cedo|daqui|vespera|(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)\b|(?:proxim|semana|mes\b|fim de semana|final de semana)|uma? |duas? |tres |quatro |cinco |seis |sete |oito |nove |dez |onze |doze )/;
-const RE_RELEVANTE = /lembrete|\bser\b|\bdia\b|\bhora|\d|amanha|hoje|vespera|anterior|segunda|terca|quarta|quinta|sexta|sabado|domingo|antes|evento|depois/;
+const RE_RELEVANTE = /lembrete|\bser\b|\bdia\b|\bhora|\d|\b(?:manha|tarde|noite|madrugada)\b|\be meia\b|amanha|hoje|vespera|anterior|segunda|terca|quarta|quinta|sexta|sabado|domingo|antes|evento|depois/;
+
+// "não, às 20h eu tenho jogo", "não, amanhã eu vou no médico": o que sobra depois do dia é outra frase, e não a hora certa do lembrete
+const SO_EXPLICA = '(?:(?:que|ja|so|te|me|lhe|tinha|tava|estava|nao) )*(?:disse|dito|falei|falado|pedi|pedido|avis(?:ei|ado)|quis|quero|queria|prefiro|acho|err(?:ei|ado)|engan(?:ei|ado)|confund(?:i|ido)|troquei|mud(?:ei|ou|aram)|combin(?:ei|ou|amos|ado)|(?:coloquei|botei|marquei|escrevi|digitei|mandei)(?: \\S+)? errado)';
+const RE_OUTRA_FRASE = new RegExp(`^(?:(?:eu|a gente|nos|ele|ela|eles|elas) (?!${SO_EXPLICA}(?![a-z]))[a-z]|(?:tem(?! que ser)|tenho|vou|vai ter|estou|to) )`);
+
+/** Só o dia da semana ("na quarta": 'semana') ou só o dia do mês ("dia 12": 'mes')? null = a data veio inteira, ou só a hora. */
+function soDoPeriodo(limpa) {
+  const soDaSemana = new RegExp(`^(?:(?:no|na|o|a|em|para|pra|p)\\s+)*${DIA_DITO}(?!\\s+(?:que|q)\\s+vem)`).test(limpa) && !/\b(?:semana|mes|dia|proxim)|\//.test(limpa);
+  return soDaSemana ? 'semana' : /^(?:(?:no|o|em|para|pra|p)\s+)*dia \d{1,2}(?![\d/]| de )/.test(limpa) && !/\b(?:mes|semana)\b/.test(limpa) ? 'mes' : null;
+}
 
 /** Lê uma frase de correção. @returns {null | { w: parseWhen-ok | null, conflito?: string }}  (w null = corrigiu, mas não disse para quando) */
 function reconhecerCorrecao(bruto, now) {
@@ -624,9 +635,9 @@ function reconhecerCorrecao(bruto, now) {
     if (!limpa || (rejeicao && RE_REJEICAO.test(parte))) continue; // "não é para ser amanhã": o que vem depois do "ser" é o que NÃO vale
     if (!RE_INICIO_QUANDO.test(limpa)) continue; // não parece dia nem horário
     const w = parseWhen(limpa, now, { soRepete: true });
+    if (w.ok && tipo !== 'muda' && RE_OUTRA_FRASE.test(normChars(w.text).trim())) continue;
     if (w.ok) { // só o dia da semana ("na quarta") ou só o dia do mês ("dia 12"): `aplicar` decide se é o da semana ou do mês do lembrete
-      const soDaSemana = new RegExp(`^(?:(?:no|na|o|a|em|para|pra|p)\\s+)*${DIA_DITO}(?!\\s+(?:que|q)\\s+vem)`).test(limpa) && !/\b(?:semana|mes|dia|proxim)|\//.test(limpa);
-      return { w, so: soDaSemana ? 'semana' : /^(?:(?:no|o|em|para|pra|p)\s+)*dia \d{1,2}(?![\d/]| de )/.test(limpa) && !/\b(?:mes|semana)\b/.test(limpa) ? 'mes' : null };
+      return { w, so: soDoPeriodo(limpa) };
     }
     if (w.reason === 'conflito') return { w: null, conflito: w.message, semanal: w.semanal };
     if (w.reason === 'dia-vago') return { w: null, conflito: w.pergunta, falta: w }; // "não, é semana que vem às 9h": pergunta o dia e corrige com a resposta
@@ -637,13 +648,74 @@ function reconhecerCorrecao(bruto, now) {
   return null;
 }
 
+/** O dia ou a hora dita (texto de lerCorrecaoFalada), completada com o que o lembrete `r` já tem: "hoje" mantém a hora, e "às oito" é da mesma parte do dia. */
+function lerComOLembrete(quando, r, now) {
+  const fz = fusoDoDono(); const atual = partesNoFuso(new Date(r.at), fz); const [data, hora] = dmaHm(new Date(r.at)).split(' às ');
+  const ler = (texto) => ({ texto, w: parseWhen(texto, now, { soRepete: true }) });
+  if (/^(?:para )?hoje$/.test(quando)) return ler(`hoje às ${hora}`);
+  if (/^(?:(?:n?a|de|da|pela) )?(?:manha|tarde|noite)$/.test(quando)) return ler(`${data} de ${quando.split(' ').pop()}`);
+  const puro = ler(quando);
+  // "sábado às dez" é lido como num pedido novo; a parte do dia do lembrete só vale para o mesmo dia ou quando a hora veio sozinha
+  return puro.w.ok && !puro.w.repeat && puro.w.hasDay !== false && !mesmaData(partesNoFuso(puro.w.at, fz), atual) ? puro : ler(comHoraDaMesmaParte(quando, atual.hora));
+}
+const mesmaData = (a, b) => a.dia === b.dia && a.mes === b.mes && a.ano === b.ano;
+/** O que foi lido é o dia ou a hora que o lembrete já tem? */
+function jaEsta(w, r) {
+  if (!w.ok || w.repeat) return false;
+  const [novo, atual] = [w.at, new Date(r.at)].map((x) => partesNoFuso(x, fusoDoDono()));
+  return (w.hasDay === false || mesmaData(novo, atual)) && (w.hasTime === false || (novo.hora === atual.hora && novo.minuto === atual.minuto));
+}
+
+/**
+ * O mesmo que `reconhecerCorrecao`, para a fala da chamada (correcaoFalada.js), com o lembrete `r` na mão: "não, às oito" num lembrete das 19h é às 20h; "não, é hoje" mantém a hora; e
+ * "não é amanhã", num lembrete de amanhã, é o que NÃO vale.
+ */
+function reconhecerFalada(bruto, r, now, o) {
+  const lido = lerCorrecaoFalada(bruto, now, o);
+  if (!lido) return null;
+  let { quando } = lido;
+  if (lido.duvida) { // "às oito não às nove": o que o lembrete já tem é o que não vale
+    const [a, b] = [jaEsta(lerComOLembrete(quando, r, now).w, r), jaEsta(lerComOLembrete(lido.negada, r, now).w, r)];
+    if (a === b) return { w: null };
+    if (a) quando = lido.negada;
+  }
+  const { w, texto } = lerComOLembrete(quando, r, now);
+  if (w.ok) return lido.nega && jaEsta(w, r) ? { w: null } : { w, so: w.repeat ? null : soDoPeriodo(texto) };
+  if (w.reason === 'conflito') return { w: null, conflito: w.message, semanal: w.semanal };
+  if (w.reason === 'dia-vago') return { w: null, conflito: w.pergunta, falta: w };
+  return w.reason === 'passado' ? { w: null, passado: w.message } : null;
+}
+
 /** Escolhe, entre os candidatos, o que a pessoa apontou: pelo número ("2", "#2", "o lembrete 2") ou por uma palavra do assunto que só um deles tem. */
 function escolherCandidato(bruto, candidatos) {
   const n = normChars(String(bruto ?? ''));
   const num = /(?:^|\D)#?(\d{1,6})(?:\D|$)/.exec(n);
   if (num) return candidatos.find(({ r }) => r.id === Number(num[1])) || null;
-  const porTexto = candidatos.filter(({ r }) => normChars(r.text).split(/\s+/).filter((w) => w.length >= 4).some((w) => n.includes(w)));
+  const porTexto = candidatos.filter(({ r }) => normChars(r.text).split(/\s+/).filter((w) => w.length >= 4 && w !== 'para').some((w) => n.includes(w)));
   return porTexto.length === 1 ? porTexto[0] : null;
+}
+const palavrasDe = (x) => normChars(String(x ?? '')).split(/[^a-z0-9]+/).filter(Boolean);
+const LIGA = new Set('a o as os um uma uns umas e de do da dos das no na nos nas em com por pra pro pras pros para que meu minha meus minhas seu sua ao'.split(' '));
+const APONTA = new Set('eh esse essa aquele aquela lembrete aviso muda mudar troca trocar corrige corrigir quero queria pode ser acho yui ah hum so mesmo sim favor tem'.split(' '));
+/** O mesmo, na chamada, onde quem ouve "qual deles?" também pode mudar de assunto: a frase INTEIRA precisa apontar ("o do pão", "o primeiro", "o de sexta", "o das nove"). */
+function escolherFalando(bruto, candidatos, now) {
+  const ditas = palavrasDe(bruto); const ditoDeFato = ditas.filter((w) => !LIGA.has(w) && !APONTA.has(w));
+  if (!ditas.length || ditas.length > 12) return null;
+  const so = (l) => (l.length === 1 ? l[0] : null);
+  if (!ditoDeFato.length) return null;
+  const ordem = { primeiro: 0, segundo: 1, terceiro: 2, ultimo: candidatos.length - 1 };
+  if (ditoDeFato.length === 1 && Object.hasOwn(ordem, ditoDeFato[0])) return candidatos[ordem[ditoDeFato[0]]] ?? null;
+  if (ditoDeFato.length === 1 && /^\d+$/.test(ditoDeFato[0])) return candidatos.find(({ r }) => r.id === Number(ditoDeFato[0])) ?? null;
+  const porTexto = so(candidatos.filter(({ r }) => { const dele = new Set(palavrasDe(r.text)); return ditoDeFato.every((w) => dele.has(w)); }));
+  if (porTexto) return porTexto;
+  const m = /^(?:(?:e|eh|ah|hum|yui|quero|muda|acho que|pode ser|sim)[\s,]+)*(?:[oa]|ess[ea]|aquel[ea])(?: (?:lembrete|aviso))? (?:que (?:e|eh) )?(d[aeo]s?|no|na|para|pra) (.+)$/.exec(normChars(String(bruto)).trim());
+  const quando = m ? lerCorrecaoFalada(`${/^das?$/.test(m[1]) ? 'as ' : ''}${m[2]}`, now, { resposta: true })?.quando ?? lerCorrecaoFalada(m[2], now, { resposta: true })?.quando : null;
+  return quando ? so(candidatos.filter(({ r }) => { const { w, texto } = lerComOLembrete(quando, r, now); return jaEsta(w, r) || (soDoPeriodo(texto) === 'semana' && w.hasTime === false && partesNoFuso(w.at, fusoDoDono()).semana === partesNoFuso(new Date(r.at), fusoDoDono()).semana); })) : null;
+}
+/** Os dois textos falam da mesma coisa? Tudo o que um diz (fora a ligação) está no outro: "ligar pro banco" não é "ligar para o dentista", nem a conta de água é a de luz. */
+function mesmoAssunto(a, b) {
+  const [p, q] = [a, b].map((x) => new Set(palavrasDe(x).filter((w) => !LIGA.has(w)))).sort((x, y) => x.size - y.size);
+  return p.size ? [...p].every((w) => q.has(w)) : q.size === 0 && normChars(String(a)).trim() === normChars(String(b)).trim();
 }
 
 // o que pode cercar o dia na resposta ("pode ser na sexta então", "coloca para quinta"); com mais que isso, é outro assunto
@@ -653,8 +725,10 @@ const quandoAvisa = (r, now) => (r.repeat ? `${describeRepeat(r.repeat)} (a prim
 /**
  * Trata a correção do último lembrete desta pessoa (ou a resposta ao "Para quando, então?" / "Qual deles?"). @returns {string|null} a resposta pronta, ou null (não é correção).
  * `store` é o armazenamento SEM filtro: o dono dos lembretes é conferido aqui (`ownerView`: o do dono é o sem userId; o de outra pessoa nunca é tocado).
+ * Da chamada de voz vêm `falada` (a frase é lida por correcaoFalada.js, e o lembrete que se repete também pode mudar), `logo` (foi a fala logo depois de ela confirmar: é do último que se
+ * fala) e `assunto` (a IA ia criar um lembrete com este assunto e esta hora, mas a pessoa só estava corrigindo: muda o que já existe).
  */
-function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'desconhecido' }) {
+function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'desconhecido', falada = false, logo = false, assunto = null }) {
   const t = new Date(now).getTime();
   const solta = () => { ultimosLembretes.delete(userId); correcoesPendentes.delete(userId); escolhasPendentes.delete(userId); return null; };
   const meu = (r) => (ownerView ? !r.userId : String(r.userId ?? '') === userId);
@@ -662,8 +736,9 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
   for (const e of ultimosLembretes.get(userId) || []) {
     if (t - e.em > JANELA_CORRECAO_MS) continue;
     const r = store.get?.(e.id);
-    if (e.repete) { if (r?.repeat && meu(r)) repetem.push(e); continue; }
-    if (r && r.text === e.texto && meu(r) && (!r.repeat || e.virou) && Date.parse(r.at) > t) candidatos.push({ e, r });
+    const daVoz = falada || assunto;
+    if (e.repete && !daVoz) { if (r?.repeat && meu(r)) repetem.push(e); continue; }
+    if (r && r.text === e.texto && meu(r) && (!r.repeat || e.virou || daVoz) && Date.parse(r.at) > t) candidatos.push({ e, r });
   }
   if (!candidatos.length) return solta();
   ultimosLembretes.set(userId, [...candidatos.map((c) => c.e), ...repetem].sort((a, b) => a.em - b.em));
@@ -671,7 +746,8 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
   if (!daConversa.length) return null; // criado em outra conversa: não é desta
   const bruto = String(text ?? '').trim();
   if (!bruto || bruto.length > 300) return null;
-  const pedido = parseReminderRequest(bruto, now);
+  const lido = falada ? lerCorrecaoFalada(bruto, now) : null; // "não, me lembra às 20h" é correção, não um pedido novo
+  const pedido = lido ? null : parseReminderRequest(bruto, now);
   if (pedido && ['cancel', 'snooze', 'list', 'resend', 'discard', 'agenda'].includes(pedido.action)) return null; // comando explícito: fluxo normal
   // o último foi "toda terça às 19h" e veio "muda para toda segunda": é dele que a pessoa fala, e o anterior (de uma vez só) só muda se ela disser qual é
   const citado = () => candidatos.some(({ r }) => new RegExp(`(?:#|\\blembrete )${r.id}\\b`).test(normChars(bruto)) || normChars(r.text).split(/\s+/).some((w) => w.length >= 4 && normChars(bruto).includes(w)));
@@ -682,18 +758,24 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
   if (esc) {
     escolhasPendentes.delete(userId);
     if (t <= esc.expira) {
-      const escolhido = escolherCandidato(bruto, daConversa.filter(({ r }) => esc.ids.includes(r.id)));
+      const escolhido = (falada ? escolherFalando : escolherCandidato)(bruto, daConversa.filter(({ r }) => esc.ids.includes(r.id)), now);
       if (escolhido) { alvo = escolhido; brutoEfetivo = esc.bruto; }
       else if (/^(?:nenhum|nao|deixa|deixa pra la|esquece|melhor nao)[\s.!]*$/.test(normChars(bruto).trim())) return 'Ok, deixei os lembretes como estavam.';
     }
   }
   const pend = correcoesPendentes.get(userId);
   if (!alvo && pend) alvo = daConversa.find(({ r }) => r.id === pend.id) || null;
+  const reconhecer = (frase, r) => (falada ? reconhecerFalada(frase, r, now) : reconhecerCorrecao(frase, now));
+  if (assunto) {
+    alvo = daConversa.filter(({ r }) => mesmoAssunto(r.text, assunto)).at(-1) ?? null;
+    if (!alvo) return null;
+  }
   if (!alvo) {
-    if (daConversa.length === 1) alvo = daConversa[0];
+    if (daConversa.length === 1 || (falada && logo)) alvo = daConversa.at(-1);
     else {
-      if (!reconhecerCorrecao(bruto, now)) return null;
+      if (falada ? !lido : !reconhecerCorrecao(bruto, now)) return null;
       escolhasPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, ids: daConversa.map(({ r }) => r.id), bruto });
+      if (falada) return `Você criou mais de um lembrete agora há pouco: ${daConversa.map(({ r }) => `${r.text}, ${quandoAvisa(r, now)}`).join('; ')}. Qual deles eu mudo?`;
       return `Você criou mais de um lembrete nos últimos 10 minutos. Qual devo corrigir? Responda com o número:\n${daConversa.map(({ r }) => `- #${r.id} (${r.text}) — ${quandoAvisa(r, now)}`).join('\n')}`;
     }
   }
@@ -702,6 +784,10 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
 
   const aplicar = (w, so = null) => {
     const fz = fusoDoDono();
+    if ((falada || assunto) && r.repeat && !w.repeat && w.hasDay !== false) { // "não, é quinta", num que é toda terça: uma vez só ou toda quinta?
+      correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
+      return `O lembrete #${r.id} (${r.text}) se repete: ${describeRepeat(r.repeat)}. Me diz a repetição nova inteira, por exemplo: “toda quinta às 19h”.`;
+    }
     if (horaDita && (w.hasTime === false || w.horaPadrao)) { const p = partesNoFuso(w.at, fz); w = { ...w, at: instanteNoFuso(p.ano, p.mes, p.dia, horaDita.hour, horaDita.minute, fz), hasTime: true, horaPadrao: false, ...(w.repeat ? { repeat: { ...w.repeat, ...horaDita } } : {}) }; }
     let at = w.at; let doPeriodo = w.doPeriodo ?? (w.hasDay === false ? alvo.e.doPeriodo : null);
     // "terça" (da semana que vem) e depois "não, é na quarta": a quarta é a da semana do lembrete, não a que chega antes
@@ -719,6 +805,10 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
     if (at.getTime() <= t) {
       correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
       return `Esse horário (${describeWhen(at, now)}) já passou. Para quando devo remarcar o lembrete #${r.id}?`;
+    }
+    if (!w.repeat && !r.repeat && at.getTime() === Date.parse(r.at)) { // nada mudou: dizer "Corrigido!" esconderia que eu não entendi
+      correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id });
+      return `O lembrete #${r.id} (${r.text}) já está para **${quandoAvisa(r, now)}**. Se era outro dia ou outra hora, me diz qual.`;
     }
     let repeat = null;
     if (w.repeat) ({ repeat, at } = repeticaoPara(w, r, now));
@@ -749,7 +839,9 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
     if (resp?.denovo !== undefined) { correcoesPendentes.set(userId, { ...pend, insistiu: resp.agradeceu }); return `${resp.agradeceu ? 'Ainda não mudei. ' : resp.denovo}${perguntaSeSemanal(semanal)}`; }
     if (resp?.nao) { correcoesPendentes.set(userId, { expira: pend.expira, id: r.id, hora: pend.hora }); return `Então ele fica num dia só. Em qual dia eu deixo o lembrete #${r.id}?`; }
     if (resp) return aplicar({ ok: true, repeat: resp.repeat, conta: resp.conta, comeca: resp.comeca, at: primeiraVez(resp.repeat, now, resp.comeca), hasDay: true, hasTime: true });
-    if (!reconhecerCorrecao(bruto, now)) { // resposta direta ("dia 4 às 19h"); uma nova frase de correção segue abaixo
+    const direta = falada && !pend.falta && !lido ? reconhecerFalada(bruto, r, now, { resposta: true }) : null; // "vinte horas", "dia cinco às oito"
+    if (direta?.w) return aplicar(direta.w, direta.so);
+    if (!reconhecer(bruto, r)) { // resposta direta ("dia 4 às 19h"); uma nova frase de correção segue abaixo
       const dito = pend.falta ? lerDiaQueFaltava(bruto, pend.falta, now) : null; // "terça", depois de "em que dia da semana que vem?"
       if (dito?.at) return aplicar(dito);
       if (dito) { correcoesPendentes.set(userId, { ...pend, falta: dito.falta }); return dito.text; }
@@ -761,7 +853,7 @@ function tratarCorrecao({ text, userId, store, now, ownerView = false, conv = 'd
       return null;
     }
   }
-  const c = reconhecerCorrecao(brutoEfetivo, now);
+  const c = reconhecer(brutoEfetivo, r);
   if (!c) return null;
   if (c.conflito) return perguntar(c.conflito, { falta: c.falta ?? null, semanal: c.semanal });
   if (c.passado) { correcoesPendentes.set(userId, { expira: t + JANELA_CORRECAO_MS, id: r.id }); return `${c.passado} Para quando devo remarcar o lembrete #${r.id}?`; }
@@ -1033,30 +1125,35 @@ export function ondeFoiPedido({ canal = null, guildId = null, channelId = null, 
 
 export async function routeReminders(pedido = {}, deps = {}) {
   // `privado`: a conversa é só do dono (DM, app): o "o que tenho pra hoje?" também leva a agenda e as tarefas do Google.
-  const { text, userId, authorName = '', canal = null, aparelho = null, guildId = null, channelId = null, deModelo = false, privado = false, conversa = false } = pedido ?? {}; // `conversa`: a mensagem comum da DM, que tem a conversa com ferramentas logo depois daqui
+  const { text, userId, authorName = '', canal = null, aparelho = null, guildId = null, channelId = null, deModelo = false, privado = false, conversa = false, correcao = null } = pedido ?? {}; // `conversa`: a mensagem comum da DM, que tem a conversa com ferramentas logo depois daqui
+  // `correcao` ({ falada, logo, assunto }): a fala da chamada, que só pode CORRIGIR o último lembrete (tratarCorrecao). Nada mais é lido: o resto é com a IA.
   const { store = null, env = process.env, now = new Date(), report = null, isOwner = null, audit = () => {}, aoMudar = null, escritaGoogle = null, pedidoLido = null } = deps ?? {};
   if (String(env?.YUI_REMINDERS_ENABLED ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
   if (!userId || !/^\d{5,25}$/.test(String(userId))) return { handled: false };
   // Resposta à confirmação da âncora ("Para confirmar: o evento é em ...? Então o lembrete fica em ... — confirma?"): "sim" grava o instante calculado pelo código.
-  const respAncora = respostaDaAncora(String(userId), text, now);
+  const respAncora = correcao ? null : respostaDaAncora(String(userId), text, now);
   if (respAncora?.sim === false) return { handled: true, text: NAO_CRIEI_TEXT, researched: true };
   if (respAncora?.sim) return routeReminders({ ...pedido, text: respAncora.texto, deModelo: true }, deps);
   // Resposta ao "em que dia da semana que vem?": "terça" vira o pedido completo, com a data calculada pelo código.
-  const respDia = deModelo ? null : respostaDoDia(String(userId), text, now, conversaDoPedido({ guildId, channelId }));
+  const respDia = deModelo || correcao ? null : respostaDoDia(String(userId), text, now, conversaDoPedido({ guildId, channelId }));
   if (respDia?.pronta) return { handled: true, text: respDia.pronta, researched: true };
   if (respDia) return routeReminders({ ...pedido, text: respDia.texto, deModelo: true }, { ...deps, pedidoLido: respDia.pedido });
   if (remindersRemote && !store) {
     // Cérebro separado: ele interpreta e grava. Fora do ar: se a frase É um pedido de lembrete, avisa; senão segue a conversa.
     try {
-      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? ''), ...(privado === true ? { privado: true } : {}), ...(conversa === true ? { conversa: true } : {}), ...(guildId ? { guildId: String(guildId) } : {}), ...(channelId ? { channelId: String(channelId) } : {}) });
+      const out = await remindersRemote.route({ text: String(text ?? ''), userId: String(userId), authorName: String(authorName ?? ''), ...(privado === true ? { privado: true } : {}), ...(conversa === true ? { conversa: true } : {}), ...(correcao ? { correcao } : {}), ...(guildId ? { guildId: String(guildId) } : {}), ...(channelId ? { channelId: String(channelId) } : {}) });
       return out && typeof out === 'object' && out.handled === true ? { handled: true, text: String(out.text ?? ''), researched: true } : { handled: false };
     } catch {
-      return parseReminderRequest(text, now) ? { handled: true, text: REMINDERS_UNAVAILABLE_TEXT, researched: true } : { handled: false };
+      return correcao || parseReminderRequest(text, now) ? { handled: true, text: REMINDERS_UNAVAILABLE_TEXT, researched: true } : { handled: false };
     }
   }
   const owner = isOwner ?? (await import('../core/permissions.js')).isOwnerId;
   const ownerView = Boolean(owner(String(userId)));
   if (!ownerView && String(env?.YUI_REMINDERS_ALL_USERS ?? 'true').trim().toLowerCase() === 'false') return { handled: false };
+  if (correcao) {
+    const mudou = tratarCorrecao({ text, userId: String(userId), store: store || defaultStore(), now, ownerView, conv: conversaDoPedido({ guildId, channelId }), falada: correcao.falada === true, logo: correcao.logo === true, assunto: correcao.assunto ? String(correcao.assunto).slice(0, 300) : null });
+    return mudou === null ? { handled: false } : { handled: true, text: mudou, researched: true };
+  }
   // Um /yui dele na DM pode perguntar outra coisa ("qual deles? responda o número"): a proposta que ela mandou sozinha cai, como numa mensagem comum, e o "2" é da pergunta nova.
   if (ownerView && privado === true && conversa !== true && !guildId && canal !== 'api' && avisosComAcaoLigados(env) && ehAvisoPessoal(guardaDaProposta()?.aberta()?.id)) guardaDaProposta().fechar();
   // O que ela pode fazer sem perguntar (YUI_DM_ASSUNTO_SOZINHA): a resposta à pergunta da permissão, "desfaz" e as frases de liberar e de voltar a perguntar.
@@ -1258,3 +1355,56 @@ export function respostaFaladaDaAncora({ userId, text, now = new Date(), barrada
 }
 export const NAO_CRIEI_TEXT = 'Ok, não criei o lembrete.';
 export function limparAncorasParaTestes() { ancorasPendentes.clear(); }
+
+// ── Corrigir FALANDO, na chamada ──
+// O lembrete e a correção vivem no cérebro; aqui, no lado que ouve, fica só a marca de que ela acabou de falar de um lembrete com esta pessoa: sem ela, "não, às oito" é conversa.
+const falandoDeLembrete = new Map(); // userId -> { expira, falas, pergunta }   `falas`: quantas vezes a pessoa falou desde então; `pergunta`: ela perguntou "para quando?" ou "qual deles?"
+const FALAS_DEPOIS = 3; // "não, às oito" vale até a terceira fala depois do lembrete; passou disso, só dizendo "o lembrete"
+const RE_OUTRO_LEMBRETE = /\b(?:outr[oa]|mais um|tambem|alem d|de novo|novamente)/;
+// Depois do lembrete a conversa andou, e a última coisa que ela disse foi uma pergunta ou tem dia ou hora ("o jogo é às sete"): o "não, às oito" é resposta a isso.
+const RE_DISSE_QUANDO = new RegExp(`\\?\\s*$|\\b(?:${DIAS_RE}|hoje|amanha|ontem|dia|horas?|meio[- ]dia|meia[- ]noite|da (?:manha|tarde|noite))\\b|\\b(?:as|pelas|pras|a) (?:uma|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte)\\b|\\d\\s*[h:]`);
+
+/** Ela acabou de gravar um lembrete pedido falando. */
+export function notarLembreteFalado(userId, now = new Date()) {
+  falandoDeLembrete.set(String(userId), { expira: new Date(now).getTime() + JANELA_CORRECAO_MS, falas: 0, pergunta: false });
+}
+/** Ela perguntou outra coisa ("qual é a data do evento?"): o "não, às oito" que vier é sobre isso, e não sobre o lembrete de antes. */
+export const esquecerLembreteFalado = (userId) => falandoDeLembrete.delete(String(userId));
+const marcaDaFala = (userId, now) => { const m = falandoDeLembrete.get(String(userId)); return m && new Date(now).getTime() <= m.expira ? m : null; };
+/** Para ouvir: sem o número do lembrete e com um exemplo que se fala. */
+const paraOuvir = (texto) => texto.replace(/\b([Oo]|do) lembrete #\d+ \(([^)]*)\)/g, '$1 lembrete “$2”').replace('“04/12 às 19h”', '“sexta às sete da noite”').replace('“toda quinta às 19h”', '“toda quinta às sete da noite”');
+async function levarCorrecao({ userId, now, ...pedido }, deps) {
+  const r = await routeReminders({ userId, ...pedido }, { now, ...deps });
+  if (!r.handled) return null;
+  const pergunta = r.text !== REMINDERS_UNAVAILABLE_TEXT && !/^(?:Corrigido|Ok)\b/.test(r.text);
+  falandoDeLembrete.set(String(userId), { expira: new Date(now).getTime() + JANELA_CORRECAO_MS, falas: 0, pergunta });
+  return { text: paraOuvir(r.text), pergunta };
+}
+
+/**
+ * A fala é a correção do lembrete que acabou de ser gravado? @returns {null | { barrada: true } | { text, pergunta }}  (null = não é; a fala segue para a IA)
+ * `falado`: a última coisa que ela disse. `barrada(args)`: as travas da voz (o dono a sós); com mais gente na chamada nada é lido nem mudado.
+ */
+export async function corrigirFalando({ userId, text, falado = '', guildId = null, channelId = null, authorName = '', now = new Date(), barrada = () => false } = {}, deps = {}) {
+  const m = marcaDaFala(userId, now); const lido = lerCorrecaoFalada(text, now);
+  if (!m && !lido?.cita) return null;
+  const falas = m?.falas ?? 0;
+  if (m) m.falas += 1;
+  const doLembrete = lido?.cita || (lido && (falas === 0 || (lido.forte && falas < FALAS_DEPOIS && !RE_DISSE_QUANDO.test(normChars(String(falado ?? '')).trim()))));
+  if (!m?.pergunta && !doLembrete) return null;
+  if (barrada({ quando: String(text), texto: 'lembrete' })) return m && lido ? { barrada: true } : null;
+  const r = await levarCorrecao({ userId, text, guildId, channelId, authorName, now, correcao: { falada: true, logo: Boolean(m) && falas === 0 } }, deps);
+  if (!r && m) m.pergunta = false;
+  return r;
+}
+
+/**
+ * A IA ia criar um lembrete, mas a pessoa não pediu outro: logo depois de um, ela disse a hora certa de um jeito que o código não leu ("às vinte horas fica melhor pra mim"). Se o assunto
+ * é o mesmo, muda o que já existe. `pediu`: a fala pede lembrete com todas as letras. @returns {null | { text, pergunta }}  (null = é um lembrete novo)
+ */
+export async function corrigirEmVezDeCriar({ userId, fala, args, pediu = false, guildId = null, channelId = null, now = new Date() } = {}, deps = {}) {
+  const dita = normChars(String(fala ?? ''));
+  if (!marcaDaFala(userId, now) || !args?.quando || !args?.texto || RE_OUTRO_LEMBRETE.test(dita) || (pediu && !/^(?:yui[\s,]+)?(?:nao(?![\s,]+(?:(?:se|me|te|vai|pode|va) )*(?:esque|deix))|errado|na verdade|errei|errou)\b/.test(dita))) return null;
+  return levarCorrecao({ userId, text: `muda para ${args.quando}`, guildId, channelId, now, correcao: { assunto: args.texto } }, deps);
+}
+export function limparFalasParaTestes() { falandoDeLembrete.clear(); }

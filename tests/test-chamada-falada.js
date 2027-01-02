@@ -721,6 +721,77 @@ await comChave('true', async () => {
     assert.match((await diz(w, 'Não, às oito da noite.', seguida(a.ditas[0]))).ditas[0], /^Anotado!/);
     assert.deepEqual(gravados(), [['separar o dinheiro', instante(vespera, 20)]]);
   });
+  await test('"não, às oito da noite" logo depois do "Anotado!": o código muda aquele lembrete, sem IA e sem criar um segundo', async () => {
+    await zera();
+    responde(ferramenta({ quando: 'amanhã às 19h', texto: 'pagar a conta' }));
+    const w = mundo([member(OWNER)]); const dia = diaDaqui(1);
+    const a = await diz(w, 'Yui, me lembra amanhã às sete da noite de pagar a conta.');
+    assert.match(a.ditas[0], /^Anotado!/);
+    await limpar();
+    const b = await diz(w, 'Não, às oito da noite.', seguida(a.ditas[0]));
+    assert.equal(b.ditas.length, 1);
+    assert.match(b.ditas[0], /^Corrigido! O lembrete .?pagar a conta.? agora avisa amanhã .* às vinte horas\. Não criei outro\.$/, 'dita por extenso e sem o número do lembrete');
+    assert.deepEqual([gravados(), turnos().length, commits().length], [[['pagar a conta', instante(dia, 20)]], 0, 0], 'um lembrete só, sem IA e sem nada na conversa');
+    assert.deepEqual([w.canal.log, w.canal.dms], [[], []], 'a resposta é falada, nada no canal');
+    // de novo, com o nome e sem pontuação
+    assert.match((await diz(w, 'Yui não é às nove da noite')).ditas[0], /^Corrigido!/);
+    assert.deepEqual([gravados(), turnos().length], [[['pagar a conta', instante(dia, 21)]], 0]);
+  });
+  await test('"não era pra amanhã": ela pergunta para quando, e a resposta curta muda o mesmo lembrete; outro assunto solta a pergunta e vai para a IA', async () => {
+    await zera();
+    responde(ferramenta({ quando: 'amanhã às 19h', texto: 'pagar a conta' }));
+    const w = mundo([member(OWNER)]); const depois = diaDaqui(3);
+    const a = await diz(w, 'Yui, me lembra amanhã às sete da noite de pagar a conta.');
+    await limpar();
+    const b = await diz(w, 'Não era pra ser amanhã.', seguida(a.ditas[0]));
+    assert.match(b.ditas[0], /^Para quando, então\?/);
+    assert.ok(await waitFor(() => commits().length === 1, 3000));
+    assert.match(String(commits()[0].params.contextLine), /^Para quando, então\?/, 'a IA sabe o que foi perguntado');
+    const c = await diz(w, `Dia ${depois.dia}, às oito da noite.`, seguida(b.ditas[0]));
+    assert.match(c.ditas[0], /^Corrigido!/);
+    assert.deepEqual([gravados(), turnos().length], [[['pagar a conta', instante(depois, 20)]], 0]);
+    assert.match((await diz(w, `Não era pro dia ${depois.dia}.`, seguida(c.ditas[0]))).ditas[0], /^Para quando, então\?/);
+    await limpar();
+    responde('São três horas.');
+    assert.deepEqual((await diz(w, 'Yui, que horas são?')).ditas, ['São três horas.']);
+    assert.deepEqual(gravados(), [['pagar a conta', instante(depois, 20)]]);
+  });
+  await test('conversa que começa com "não" não mexe no lembrete, nem o "não, às oito" que responde a outra coisa que ela disse', async () => {
+    await zera();
+    responde(ferramenta({ quando: 'amanhã às 19h', texto: 'pagar a conta' }), 'Boa sorte no jogo!', 'O jogo é às sete.', 'Ah, às oito então.');
+    const w = mundo([member(OWNER)]); const certo19 = [['pagar a conta', instante(diaDaqui(1), 19)]];
+    const a = await diz(w, 'Yui, me lembra amanhã às sete da noite de pagar a conta.');
+    const b = await diz(w, 'Não, às oito da noite eu tenho jogo.', seguida(a.ditas[0]));
+    assert.deepEqual([b.ditas, gravados()], [['Boa sorte no jogo!'], certo19]);
+    const c = await diz(w, 'Yui, que horas é o jogo?');
+    const d = await diz(w, 'Não, às oito.', seguida(c.ditas[0]));
+    assert.deepEqual([d.ditas, gravados(), turnos().length], [['Ah, às oito então.'], certo19, 4]);
+  });
+  await test('se alguém entrou na chamada, a correção não muda nada nem conta o que era', async () => {
+    await zera();
+    responde(ferramenta({ quando: 'amanhã às 19h', texto: 'separar o dinheiro' }));
+    const w = mundo([member(OWNER)]); const antes = [['separar o dinheiro', instante(diaDaqui(1), 19)]];
+    await diz(w, 'Yui, me lembra amanhã às sete da noite de separar o dinheiro.');
+    w.map.set(GUEST, member(GUEST));
+    await limpar();
+    assert.deepEqual((await diz(w, 'Yui, não, às oito da noite.')).ditas, [aud.FRASE_MUDOU_CALL]);
+    assert.deepEqual([gravados(), turnos().length], [antes, 0]);
+    assert.ok(!JSON.stringify(w.canal).includes('dinheiro'));
+    w.map.delete(GUEST);
+    assert.match((await diz(w, 'Yui, não, às oito da noite.')).ditas[0], /^Corrigido!/, 'a sós de novo, ainda vale');
+    assert.deepEqual(gravados(), [['separar o dinheiro', instante(diaDaqui(1), 20)]]);
+  });
+  await test('a hora certa dita de um jeito que só a IA entende: ela ia criar outro igual, e o código muda o que existe; pedido de outro lembrete cria', async () => {
+    await zera();
+    responde(ferramenta({ quando: 'amanhã às 19h', texto: 'pagar a conta' }), ferramenta({ quando: 'amanhã às 20h', texto: 'pagar a conta' }), ferramenta({ quando: 'amanhã às 21h', texto: 'pagar a conta' }));
+    const w = mundo([member(OWNER)]); const dia = diaDaqui(1);
+    const a = await diz(w, 'Yui, me lembra amanhã às sete da noite de pagar a conta.');
+    const b = await diz(w, 'Às vinte horas fica melhor pra mim.', seguida(a.ditas[0]));
+    assert.match(b.ditas[0], /^Corrigido!/);
+    assert.deepEqual(gravados(), [['pagar a conta', instante(dia, 20)]]);
+    assert.match((await diz(w, 'Yui, me lembra também às nove da noite de pagar a conta.')).ditas[0], /^Anotado!/);
+    assert.deepEqual(gravados().length, 2);
+  });
   await test('"quais são os meus lembretes?" com mais gente na chamada: a frase fixa, sem IA; com o dono a sós a lista é lida', async () => {
     await zera();
     getReminderStore().add({ text: 'segredo do dono', at: new Date(Date.now() + 86_400_000).toISOString(), userId: null });
