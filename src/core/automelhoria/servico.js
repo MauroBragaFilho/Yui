@@ -25,17 +25,19 @@ export function lerFinal(arquivo, max = 256 * 1024, fsImpl = fs) {
 export const DIAS_DE_ERRO = 7;
 const diaLocal = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-/** Os logs de erro dos últimos dias, do mais antigo para o mais novo. O nome é o de src/utils/logger.js: `error-AAAA-MM-DD.log` (com `.1`, `.2`... quando passa do tamanho). */
-export function arquivosDeErro(pasta, { agora = Date.now(), dias = DIAS_DE_ERRO, fsImpl = fs } = {}) {
+/** Os logs dos últimos dias, do mais antigo para o mais novo. O nome é o de src/utils/logger.js: `<tipo>-AAAA-MM-DD.log` (com `.1`, `.2`... quando passa do tamanho); `tipo`: 'app' (tudo) ou 'error'. */
+export function arquivosDoRegistro(pasta, { tipo = 'error', agora = Date.now(), dias = DIAS_DE_ERRO, fsImpl = fs } = {}) {
+  const doTipo = tipo === 'app' ? /^app-(\d{4}-\d{2}-\d{2})\.log(?:\.(\d+))?$/ : /^error-(\d{4}-\d{2}-\d{2})\.log(?:\.(\d+))?$/;
   const desde = diaLocal(agora - (dias - 1) * 24 * 60 * 60_000);
   let nomes = [];
   try { nomes = fsImpl.readdirSync(pasta); } catch { return []; }
   return nomes
-    .map((nome) => ({ nome, m: /^error-(\d{4}-\d{2}-\d{2})\.log(?:\.(\d+))?$/.exec(nome) }))
+    .map((nome) => ({ nome, m: doTipo.exec(nome) }))
     .filter((x) => x.m && x.m[1] >= desde)
     .sort((a, b) => a.m[1].localeCompare(b.m[1]) || Number(a.m[2] ?? 0) - Number(b.m[2] ?? 0))
     .map((x) => path.join(pasta, x.nome));
 }
+export const arquivosDeErro = (pasta, opcoes = {}) => arquivosDoRegistro(pasta, { ...opcoes, tipo: 'error' });
 
 /**
  * Os arquivos de onde saem os sinais, com os nomes que a Yui grava de verdade: a auditoria do cérebro (src/core/audit.js) e a do bot separado, que fica na mesma pasta

@@ -11,9 +11,11 @@ import { localPrivadaLigada } from '../ai/localPrivada.js';
 import { ultimaResposta } from '../ai/ultimaResposta.js';
 import { fusoDoDono } from '../fuso.js';
 import { versaoInstalada, versaoInstaladaEm } from '../versao.js';
+import { capacidadesAgora, montarRetrato } from './retrato.js';
+import { linhasDoQueAconteceu, VOCE_ERROU } from './acontecimentos.js';
+import { comparacaoAgora } from './ficha.js';
 import { detectarPerguntaSobreEla, detectarSeguimento, normalizar } from './pedido.js';
 import { codigoDoProcesso } from './raiox.js';
-import { montarRetrato } from './retrato.js';
 import { configDaVoz } from './ias.js';
 
 export const autoconhecimentoLigado = (env = process.env) => String(env?.YUI_AUTOCONHECIMENTO ?? 'off').trim().toLowerCase() === 'ativo';
@@ -67,12 +69,14 @@ export async function blocoSobreEla({ ctx, texto, porta = 'dm', curto = false } 
       pergunta = seguimento?.repetir ? { ...anterior.pergunta, detalhar: true } : seguimento;
     }
     if (!pergunta) { if (!soReagiu(texto)) ultimas.delete(porta); return ''; } // a conversa mudou de assunto: "continua" volta a ser conversa comum
+    if (pergunta.assunto === 'engano') { ultimas.delete(porta); return VOCE_ERROU; } // "você errou": é sobre a conversa, não sobre o sistema
     ultimas.set(porta, { quando: agora(), pergunta });
     const fuso = fusoDoDono(env);
-    const lido = await comPrazo(codigo({ raiz, fuso }), ESPERA_DO_CODIGO_MS); // sem a leitura do código, o retrato vai com o resto
+    const aconteceu = pergunta.tipo === 'aconteceu' ? linhasDoQueAconteceu(pergunta, { env, raiz, agora: agora(), fuso, porta, curto, ultima: ultima(porta), comparacao: comparacaoAgora(env), desligadas: capacidadesAgora(env).filter((c) => c.estado === 'desligado').map((c) => c.nome) }) : null;
+    const lido = aconteceu || pergunta.tipo === 'capaz' ? null : await comPrazo(codigo({ raiz, fuso }), ESPERA_DO_CODIGO_MS); // sem a leitura do código, o retrato vai com o resto
     const quem = pergunta.tipo === 'origem' ? ultima(porta) : null;
     const idade = agora() - (quem?.quando ?? -Infinity);
-    return montarRetrato(pergunta, { ultima: idade >= 0 && idade <= RESPOSTA_RECENTE_MS ? quem : null, fila: pergunta.tipo === 'ias' ? await fila(env) : null, tts: pergunta.tipo === 'ias' ? await configDaVoz(env) : null, env, codigo: lido, versao: versaoInstalada(raiz), versaoEm: versaoInstaladaEm(raiz), dePe: dePe(), processos: processosDe(env), fuso, curto: curto || localPrivadaLigada(env) }); // com a rota privada local ligada, o texto longo tiraria a memória do dono do pedido ao modelo pequeno
+    return montarRetrato(pergunta, { aconteceu, ultima: idade >= 0 && idade <= RESPOSTA_RECENTE_MS ? quem : null, fila: pergunta.tipo === 'ias' ? await fila(env) : null, tts: pergunta.tipo === 'ias' ? await configDaVoz(env) : null, env, codigo: lido, versao: versaoInstalada(raiz), versaoEm: versaoInstaladaEm(raiz), dePe: dePe(), processos: processosDe(env), fuso, curto: curto || localPrivadaLigada(env) }); // com a rota privada local ligada, o texto longo tiraria a memória do dono do pedido ao modelo pequeno
   } catch { return ''; }
 }
 export function _esquecerPerguntas() { ultimas.clear(); }

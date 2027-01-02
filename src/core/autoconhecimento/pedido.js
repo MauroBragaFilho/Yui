@@ -1,4 +1,4 @@
-// AUTOCONHECIMENTO, parte 1: a fala é uma pergunta sobre a PRÓPRIA Yui? Só código (sem IA), puro e sem imports.
+// AUTOCONHECIMENTO, parte 1: a fala é uma pergunta sobre a PRÓPRIA Yui? Só código (sem IA), puro.
 //
 // Reconhecer aqui não executa nada nem muda a rota do pedido: só decide se o retrato dela (retrato.js) entra no bloco pessoal desta resposta. Mesmo assim a regra é estreita: um
 // retrato fora de hora atrapalha ("você pode abrir o Spotify?" é um pedido; "o seu código deu erro" é do script que ela escreveu; "como você cria um bot?" é sobre bots). Na dúvida, fica fora.
@@ -8,7 +8,7 @@
 //   ias       "em qual parte entra o gemini em você?", "quais IAs você usa?"    (com a IA citada)
 //   gasto     "quanto já gastei do gemini este mês?", "a chave paga está ligada?"
 //   faz       "o que você sabe fazer?", "quais são as suas funções?"
-//   capaz     "você consegue ver imagens?"                      (com o assunto)
+//   capaz     "você consegue ver imagens?", "dá pra você mandar WhatsApp?"   (com o assunto; perguntasDela.js)
 //   funciona  "como funciona a sua memória?", "como você ouve na call?" (com o assunto)
 //   codigo    "olha o seu código e me explica a voz", "quantas linhas de código você tem?" (com o assunto)
 //   analise   "se analisa", "faz uma autoanálise", "quais são os seus pontos fracos?"
@@ -16,26 +16,23 @@
 //   mudou     "o que mudou em você?", "como foi a sua evolução?"
 //   falta     "o que falta em você?", "o que você ainda não sabe fazer?"
 //   comparar  "o que falta para você ser o Jarvis?", "você é igual à Cortana?"
+//   aconteceu "por que você demorou?", "o que deu errado hoje?", "qual foi o seu último erro?"   (perguntasDela.js; o assunto diz qual)
+
+import { FIM, SEU, VOCE, normalizar } from './palavras.js';
+import { perguntaDoQueAconteceu, perguntaSeConsegue } from './perguntasDela.js';
+
+export { normalizar };
 
 /** Fala maior que isto é um texto colado ou um pedido comprido, não uma pergunta sobre ela. */
 export const MAX_CARACTERES = 260;
 
-/** Minúsculas, sem acento nem pontuação, um espaço só. */
-export function normalizar(texto) {
-  return String(texto ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9+]+/g, ' ').trim();
-}
-
 const re = (s) => new RegExp(s);
-const VOCE = '(?:voce|vc|ce|tu)';
-const SEU = '(?:seu|seus|sua|suas|teu|teus|tua|tuas)';
 const DELA = `(?:${VOCE}|ti|contigo|a yui|na yui|da yui)`;
 const SABE = '(?:sabe|sabes|consegue|consegues|pode|podes|faz|fazes|e capaz)';
-// o que pode vir depois da pergunta sem mudar o assunto dela
-const FIM = '(?: (?:hein|heim|ne|mano|cara|entao|vei|viu|k{2,}|(?:rs)+|(?:ha){2,}|por favor|pfv|desde o (?:comeco|inicio)|ai|agora|hoje|yui|mesma|mesmo|exatamente|por dentro|de verdade|afinal|ultimamente|recentemente|essa semana|esta semana|esse mes|este mes|nos ultimos dias|desde ontem|ontem|ate agora|no geral|em geral|atualmente|ainda|e me (?:diz|fala|conta|explica|mostra)\\b.*))*$';
 // o que pode vir antes
-const COMECO = /^(?:(?:oi|ola|ei|hey|e ai|yui|alo|bom dia|boa tarde|boa noite|entao|mas|e|ah|me diz|me diga|me fala|me fale|me conta|me conte|me explica|me explique|explica|conta|diz|queria saber|quero saber|pode me dizer|pode me falar|voce pode me dizer|uma pergunta|serio|so|ta|beleza|legal|tem como|me mostra|alice) )+/;
+const COMECO = /^(?:(?:oi|ola|ei|hey|e ai|yui|alo|bom dia|boa tarde|boa noite|entao|mas|e(?! (?:possivel|capaz)\b)|ah|nossa|caramba|poxa|me diz|me diga|me fala|me fale|me conta|me conte|me explica|me explique|explica|conta|diz|queria saber|quero saber|pode me dizer|pode me falar|voce pode me dizer|uma pergunta|serio|so|ta|beleza|legal|tem como|me mostra|alice) )+/;
 /** As abreviações do chat que mudam a pergunta: "oq vc faz", "oque mudou", "como q vc funciona". */
-const porExtenso = (t) => t.replace(/\b(?:oq|oque)\b/g, 'o que').replace(/\bq\b/g, 'que').replace(/\bpq\b/g, 'por que');
+const porExtenso = (t) => t.replace(/\b(?:oq|oque)\b/g, 'o que').replace(/\bq\b/g, 'que').replace(/\bpq\b/g, 'por que').replace(/\bhj\b/g, 'hoje').replace(/\bmsg(s?)\b/g, (_, s) => (s ? 'mensagens' : 'mensagem'));
 
 /** As partes dela, em palavras de gente: "como funciona a sua X", "e a X?". */
 const PARTES = new Set(('memoria memorias lembranca lembrancas voz fala audio audios call escuta audicao whatsapp zap wpp agenda calendario lembrete lembretes tarefa tarefas lista listas desktop code guarda laboratorio lab programadora '
@@ -206,6 +203,8 @@ export function detectarPerguntaSobreEla(texto) {
   const de = (tipo, assunto = '') => ({ tipo, assunto: assuntoDe(assunto) });
 
   if (um(COMPARAR) && !/\b(?:finge|imagina|faz de conta|brinca\w*|imita|fala como|aberto|aberta)\b/.test(t)) return de('comparar');
+  const aconteceu = perguntaDoQueAconteceu(t, { pergunta: /\?\s*$/.test(bruto) });
+  if (aconteceu) return { tipo: 'aconteceu', ...aconteceu };
   if (um(ANALISE)) return de('analise');
   if (um(FALTA)) return de('falta');
   if (um(MUDOU)) return de('mudou');
@@ -225,7 +224,8 @@ export function detectarPerguntaSobreEla(texto) {
   if (um(QUEM)) return de('quem');
   if (CAPAZ_ME.test(t)) return de('capaz', t.replace(/^.* me /, ''));
   if (CAPAZ.test(t)) return de('capaz', t.replace(re(`^${VOCE} (?:ja |ainda )?(?:consegue|sabe|tem como|e capaz de) `), ''));
-  return null;
+  const consegue = perguntaSeConsegue(t, { pergunta: /\?\s*$/.test(bruto) });
+  return consegue === null ? null : de('capaz', consegue);
 }
 
 // pedir mais do mesmo: a lista é fechada até o fim da frase ("continua o texto" e "pode detalhar o orçamento?" ficam fora)

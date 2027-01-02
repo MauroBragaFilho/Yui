@@ -1560,14 +1560,14 @@ export function longContextIds(messages, { repliedId = null, authorId = null } =
 export const LONG_CONTEXT_LIMIT = 4000;
 export const SHORT_CONTEXT_LIMIT = 500;
 
-/** Uma linha por entrega, SEM o conteúdo. `partial`: faltou texto (partes que não chegaram); `retried`: a edição final precisou de nova tentativa. */
+/** Uma linha por entrega, SEM o conteúdo. `doDono`: a resposta foi para o dono, na DM dele (ela lê isto para dizer quanto demorou, sem contar a resposta de outra pessoa). `partial`: faltou texto (partes que não chegaram); `retried`: a edição final precisou de nova tentativa. */
 export function formatDeliveryLog({
     chars = 0, parts = 1, sentParts = parts, mode = 'single', ok = true, channelKind = 'servidor',
     durationMs = 0, deliveryMs = 0, provider = 'n/d', model = 'n/d', finishReason = 'n/d', continuations = 0,
-    partial = false, retried = 0,
+    partial = false, retried = 0, doDono = false,
 } = {}) {
     const modes = { single: 'unica', split: 'dividida', attachment: 'anexo', failed: 'falhou' };
     const clean = (v) => String(v ?? 'n/d').replace(/[\r\n"]+/g, ' ').trim().slice(0, 80) || 'n/d';
-    const extra = `${partial ? ' parcial=sim' : ''}${retried ? ` repeticoes=${Math.max(0, Math.floor(Number(retried)) || 0)}` : ''}`;
+    const extra = `${partial ? ' parcial=sim' : ''}${retried ? ` repeticoes=${Math.max(0, Math.floor(Number(retried)) || 0)}` : ''}${doDono === true ? ' dono=sim' : ''}`;
     return `[Resposta] entrega ${ok ? 'ok' : 'FALHOU'} caracteres=${chars} partes=${sentParts}/${parts} modo=${modes[mode] ?? mode} canal=${channelKind} duracao=${durationMs}ms envio=${deliveryMs}ms provedor=${clean(provider)} modelo="${clean(model)}" finish=${clean(finishReason)} continuacoes=${continuations}${extra}`;
 }

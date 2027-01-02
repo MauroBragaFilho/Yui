@@ -502,6 +502,7 @@ export const askCommand = {
         mode: delivery.mode,
         ok: delivery.ok,
         channelKind: interaction.guildId ? 'servidor' : 'DM',
+        doDono: !interaction.guildId && isOwnerId(interaction.user?.id),
         durationMs: Date.now() - startedAt,
         deliveryMs: delivery.durationMs,
         provider: meta.provider,
