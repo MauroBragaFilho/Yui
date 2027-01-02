@@ -141,8 +141,13 @@ test('latência de voz: linha, medidor e robustez', async (t) => {
 });
 
 test('call de servidor: pedido de leitura de lembretes tem frase fixa; criar ou conversar não', () => {
-  for (const f of ['quais lembretes eu tenho?', 'tem lembrete número 24?', 'meus lembretes', 'lista os lembretes ativos']) assert.equal(pedidoDeLeituraDeLembretes(f), true, f);
-  for (const f of ['me lembra de ligar amanhã às 9h', 'cria um lembrete para sexta', 'cancela o lembrete 3', 'toca uma música', 'como está o tempo']) assert.equal(pedidoDeLeituraDeLembretes(f), false, f);
+  for (const f of ['quais lembretes eu tenho?', 'tem lembrete número 24?', 'meus lembretes', 'lista os lembretes ativos', 'Yui, quais são os meus lembretes?', 'Quais são os meus lembretes, Yui?', 'Yui, tenho algum lembrete hoje?',
+    'Yui, você pode ler os meus lembretes?', 'Yui, me fala os meus lembretes de amanhã.', 'Yui, qual é o meu próximo lembrete?', 'Yui, quantos lembretes eu tenho?', 'Yui, o que eu tenho de lembrete pra hoje?', 'Yui, mostra pra mim os lembretes pendentes, por favor.', 'Yui, quero ver meus lembretes.', 'Yui, quais são os lembretes que eu tenho?', 'Yui, a lista dos meus lembretes.']) assert.equal(pedidoDeLeituraDeLembretes(f), true, f);
+  for (const f of ['me lembra de ligar amanhã às 9h', 'cria um lembrete para sexta', 'cancela o lembrete 3', 'toca uma música', 'como está o tempo',
+    // com mais gente na call: conversa e outros pedidos seguem para a IA
+    'Yui, qual a diferença entre lembrete e alarme?', 'Yui, bom lembrete, qual é o próximo boss?', 'Yui, só um lembrete, eu tenho que sair às dez.', 'Yui, lembrete: hoje tem jogo às oito, quem vai?', 'Yui, deleta meus lembretes.',
+    'Yui, muda meu lembrete das nove.', 'Yui, preciso de um lembrete pra minha consulta.', 'Yui, tem um lembrete de manutenção no painel do meu carro, o que é?', 'Yui, qual a letra de lembrete?', 'Yui, me dá um resumo do dia?',
+    'Yui, os meus lembretes sumiram?', 'Yui, quais comandos de lembrete você tem?', 'Yui, toca minha playlist lembretes.', 'Yui, obrigado pelo lembrete, eu tenho que ir.', 'Yui, o que tem pra hoje no cinema?', `${'meus '.repeat(60)}lembretes`]) assert.equal(pedidoDeLeituraDeLembretes(f), false, f);
   assert.match(FRASE_LEMBRETE_NA_CALL, /DM/);
   assert.doesNotMatch(FRASE_LEMBRETE_NA_CALL, /nenhum|não há/i);
 });

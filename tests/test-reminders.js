@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parseWhen, nextOccurrence, describeWhen, describeRepeat, normChars } from '../src/reminders/when.js';
 import { createReminderStore, ReminderError, REMINDER_LIMITS } from '../src/reminders/store.js';
 import { runDueReminders, formatReminderMessage } from '../src/reminders/runner.js';
-import { reminderTextFromTool, parseReminderRequest, runReminderRequest, routeReminders, formatReminderList, prepararCriarLembrete, lerRelacao, limparAncorasParaTestes, registrarUltimoLembrete } from '../src/reminders/assistant.js';
+import { reminderTextFromTool, parseReminderRequest, runReminderRequest, routeReminders, formatReminderList, prepararCriarLembrete, respostaFaladaDaAncora, lerRelacao, limparAncorasParaTestes, registrarUltimoLembrete } from '../src/reminders/assistant.js';
 import { buildMorningReport, composeMorningReport, morningSchedule, shouldCatchUp, sendMorningReport, readLastMorning, markMorningSent, dateTitle } from '../src/reminders/morning.js';
 import { splitForDiscord, sendOwnerMessage, configureAlerts } from '../src/core/alerts.js';
 
@@ -558,6 +558,9 @@ console.log('Âncora validada pelo código');
   eq(lerRelacao('véspera'), { dias: -1 }); eq(lerRelacao('Na véspera do evento'), { dias: -1 }); eq(lerRelacao('1 dia antes'), { dias: -1 }); eq(lerRelacao('dois dias antes'), { dias: -2 });
   eq(lerRelacao('3 horas antes'), { ms: -3 * 3_600_000 }); eq(lerRelacao('30 minutos antes'), { ms: -30 * 60_000 }); eq(lerRelacao('no dia'), { dias: 0 }); eq(lerRelacao('2 dias depois'), { dias: 2 });
   eq(lerRelacao('quando der'), null); eq(lerRelacao(''), null);
+  // do jeito que se fala: por extenso e com a metade
+  for (const [t, min] of [['meia hora antes', -30], ['quinze minutos antes do jogo', -15], ['uma hora e meia antes', -90], ['1h30 antes', -90], ['vinte e cinco minutos depois', 25], ['45 min antes', -45]]) eq(lerRelacao(t), { ms: min * 60_000 }, t);
+  for (const t of ['duas horas e pouco antes', 'um tempo antes', 'meia antes', 'às 15h antes', 'amanhã às 9h antes', 'daqui a 2 horas antes', 'minutos antes']) eq(lerRelacao(t), null, t);
   // evento 05/12, "um dia antes às 19h": o modelo manda 04/12 19h -> grava (com o instante calculado pelo código)
   let p = prep(PEDIDO, { ...base, quando: '04/12/2026 às 19h' });
   ok(p.ok && p.args.quando === '04/12/2026 às 19:00', JSON.stringify(p));
@@ -612,6 +615,36 @@ console.log('Âncora validada pelo código');
   o = await diz(DONO, 'que horas são?'); eq(o.handled, false, 'outra frase solta a pergunta'); o = await diz(DONO, 'sim'); eq(stA.list().length, 1);
   prep(PEDIDO, { ...base, quando: '05/12/2026 às 19h' });
   o = await diz(DONO, 'sim', new Date(NOW.getTime() + 11 * 60_000)); eq(stA.list().length, 1, 'confirmação expirada não grava');
+  // as respostas de quem fala: juntas, com vírgula, com "por favor"
+  const errada = (falada = false) => prepararCriarLembrete({ pedido: PEDIDO, args: { ...base, quando: '05/12/2026 às 19h' }, userId: DONO, now: NOW, falada });
+  const falou = (text, agora = NOW) => respostaFaladaDaAncora({ userId: DONO, text, now: agora });
+  for (const t of ['Sim.', 'Sim, pode criar.', 'Isso mesmo, confirma.', 'Pode sim, por favor.', 'Confirmo, Yui.', 'Aham.', 'Tá certo.', 'Com certeza!', 'É isso mesmo.', 'Sim, é isso.', 'Sim, obrigado.', 'Sim, pode gravar.', 'Tá bom.', 'Correto.', 'Exatamente, pode anotar.']) { ok(errada(true).confirma === true); eq(falou(t), { sim: true, texto: 'me lembra 04/12/2026 às 19:00 de ir na feira geek', args: { quando: '04/12/2026 às 19:00', texto: 'ir na feira geek' } }, t); }
+  for (const t of ['Não.', 'Não, obrigada.', 'Não, deixa pra lá.', 'Cancela.']) { errada(true); eq(falou(t)?.sim, false, t); }
+  { errada(true); const t0 = Date.now(); eq(falou(`${'pode sim '.repeat(200)}x`), null); ok(Date.now() - t0 < 200, 'texto comprido não trava a leitura'); }
+  for (const t of ['sim, mas às 20h', 'não, é dia 6', 'isso não', 'pode não', 'sim ou não?', 'que horas são?', 'certo, e a reunião?', 'ok google', 'obrigado', 'tá bom de sal', 'não, tá certo']) { errada(true); eq(falou(t), null, t); eq(falou('sim'), null, 'a pergunta já foi solta'); }
+  // travada (alguém entrou na chamada): não responde, e a pergunta continua aberta até vencer
+  errada(true); eq(respostaFaladaDaAncora({ userId: DONO, text: 'sim', now: NOW, barrada: (a) => a.texto === 'ir na feira geek' }), { barrada: true }); ok(falou('sim')?.sim, 'depois ela vale'); eq(falou('sim'), null);
+  // o dia do evento só faz parte do assunto, e o horário dito é o que a IA leu: não pergunta a data de evento nenhum
+  const assunto = (pedido, quando) => prepararCriarLembrete({ pedido, args: { quando, texto: 'x' }, userId: DONO, now: NOW }).ok;
+  for (const [p, q] of [['Yui, me lembra amanhã às nove de comprar o ingresso do dia do show', 'amanhã às 9h'], ['me lembra amanhã às dez de falar da reunião do dia anterior', 'amanhã às 10h'], ['me avisa amanhã às 8h pra comprar a ceia da véspera', 'amanhã às 8h'],
+    ['me lembra amanhã às 15h de comprar carvão pro dia do churrasco', 'amanhã às 15h'], ['me lembra amanhã cedo, às sete, de separar a fantasia do dia da apresentação', 'amanhã às 7h']]) ok(assunto(p, q), p);
+  for (const [p, q] of [['me lembra amanhã às nove de comprar o ingresso do dia do show', 'amanhã às 10h'], ['me lembra dia 5 às 14h de ir na feira, um dia antes', '05/12/2026 às 14h'], ['me lembra amanhã às 9h de levar o exame no dia da consulta', 'amanhã às 9h'],
+    ['a feira é amanhã às 14h, me lembra às 19h do dia anterior', 'amanhã às 14h'], ['me lembra da feira amanhã às 14h de ver o ingresso do dia do show', 'amanhã às 14h'], ['me lembra um dia antes da feira às 19h de comprar o ingresso do dia do show', 'amanhã às 19h'], ['me lembra às 19h de sair na véspera', 'hoje às 19h']]) ok(!assunto(p, q), p);
+  ok(assunto('me lembra amanhã às sete de tomar o remédio meia hora antes do café', 'amanhã às 7h')); ok(!assunto('me lembra amanhã às sete de sair meia hora antes do show', 'amanhã às 7h'));
+  // o tempo por extenso no começo do pedido é do lembrete: antes, "quinze minutos antes do jogo de hoje às 21h" era gravado às 21h
+  for (const t of ['me lembra quinze minutos antes do jogo de hoje às 21h', 'me lembra quatro horas antes do voo de amanhã às 14h', 'me lembra cinco dias antes do prazo às 9h', 'me lembra 1h30 antes do voo de amanhã às 14h', 'me avisa quarenta e cinco minutos antes da missa de domingo às 7h', 'me lembra dia 10 às 9h, quinze minutos antes da aula',
+    'Me lembra. Quinze minutos antes do jogo de hoje às 21h.', 'me lembra: quinze minutos antes do jogo de hoje às 21h', 'me lembra aí uns quinze minutinhos antes do jogo de hoje às 21h', 'me lembra pra mim quinze minutos antes do jogo de hoje às 21h', 'me lembra do jogo de hoje às 21h quinze minutos antes', 'me lembra noventa minutos antes do voo de amanhã às 14h', 'me lembra uma horinha antes do jogo de hoje às 21h']) {
+    const n = stA.list().length; o = await diz(DONO, t); eq([o.handled, stA.list().length - n], [false, 0], t);
+    eq(prepararCriarLembrete({ pedido: t, args: { quando: 'amanhã às 14h', texto: 'x' }, userId: DONO, now: NOW }).ok, false, t);
+  }
+  eq(prepararCriarLembrete({ pedido: 'me lembra quinze minutos antes do jogo de amanhã às 21h', args: { quando: 'amanhã às 20h45', texto: 'jogo', referencia: 'amanhã às 21h', relacao: 'quinze minutos antes' }, userId: DONO, now: NOW }).ok, true);
+  eq(prepararCriarLembrete({ pedido: 'me lembra cinco dias antes do prazo às 9h', args: { quando: '05/12/2026 às 9h', texto: 'prazo', referencia: '10/12/2026', relacao: '5 dias antes' }, userId: DONO, now: NOW }).ok, true, 'a hora do pedido é lida sem confundir com os dias');
+  for (const t of ['me lembra amanhã às 7h de tomar o remédio quinze minutos antes do café', 'me lembra todo dia antes de dormir às 22h de tomar o remédio', 'me lembra 7h30 antes de sair de pegar o guarda-chuva']) { const n = stA.list().length; o = await diz(DONO, t); eq([o.handled, stA.list().length - n], [true, 1], t); stA.remove(stA.list().at(-1).id); }
+  // a da chamada e a da DM não se misturam: o "sim" de uma nunca grava o lembrete da outra
+  errada(true); o = await diz(DONO, 'sim'); eq([o.handled, stA.list().length], [false, 1], 'a DM não responde à chamada'); ok(falou('sim')?.sim, 'e a pergunta da chamada continua aberta');
+  errada(false); eq(falou('sim'), null, 'a chamada não responde à DM'); o = await diz(DONO, 'sim, pode criar'); eq([o.handled, stA.list().length], [true, 2]);
+  errada(true); eq(falou('sim', new Date(NOW.getTime() + 11 * 60_000)), null, 'expira igual');
+  limparAncorasParaTestes();
 }
 
 // ───────────────────────── correção do último lembrete (caso real de 29/11: criou um SEGUNDO igual) ─────────────────────────

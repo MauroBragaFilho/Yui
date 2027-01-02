@@ -27,7 +27,7 @@ import { processandoStore, conversaDe as processandoConversaDe } from '../discor
 import { comecarADigitar } from '../discord/digitando.js';
 import { criarEntregaFalada } from './entregaFalada.js';
 import { instrucaoPorEscrito, prometeuEscrever, semMarcas, vaiPorEscrito } from './chamadaFalada.js';
-import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
+import { vozUnificadaOn, ferramentaVozAutorizada, inserirItemVoz, AVISO_DM_PRIVADA, AVISO_DM_FALHOU, FRASE_LEMBRETE_NA_CALL, FRASE_MUDOU_CALL, pedidoDeLeituraDeLembretes } from './audienciaVoz.js';
 import { getGateway } from '../gateway/index.js';
 // Gateway único (fase 2): o texto vai pelo AI Manager (backend "gateway") e o rádio pelo Gateway em processo.
 import * as aiManager from '../core/ai/manager.js';
@@ -54,7 +54,7 @@ import { portaDePlanos } from '../core/planos/porta.js';
 import { youtubeLigado } from '../adaptadores/youtube/adaptador.js';
 import { pedidoDeLive } from '../adaptadores/youtube/pedido.js';
 import { portaDaLive } from '../adaptadores/youtube/porta.js';
-import { routeReminders, formatReminderList, scopedReminderStore, getReminderStore, reminderTextFromTool, prepararCriarLembrete, isRemindersRemote, listRemindersFor, parseReminderRequest } from '../reminders/assistant.js';
+import { routeReminders, formatReminderList, scopedReminderStore, getReminderStore, reminderTextFromTool, prepararCriarLembrete, respostaFaladaDaAncora, NAO_CRIEI_TEXT, isRemindersRemote, listRemindersFor, parseReminderRequest } from '../reminders/assistant.js';
 import { textoFerramentaDesligada, recusaSeDesligada, recusaDeLembrete } from './ferramentaDesligada.js';
 import { logger } from '../utils/logger.js';
 import { getMediaUserMessage, formatDeezerDelivery, codeSafe, isUploadTooLargeError, looksLikeSpotifyUrl, pedeAudioDoLink, MEDIA_MESSAGES } from '../utils/mediaUrls.js';
@@ -1947,8 +1947,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
         const searchAvailable = !isToolDisabled(options.guildId || guildId, 'search_web');
         const ownQuestion = typeof options.searchPrompt === 'string' ? options.searchPrompt : ''; // SÓ a fala do próprio autor (nunca `searchPrompt || prompt`)
         // Na chamada a fala da pessoa vem em voiceTranscript (o voiceHandler não manda searchPrompt) e ownQuestion fica vazia: sem isto a promessa falada nunca ganhava a
-        // segunda tentativa e virava pedido de desculpas. Só as guardas de promessa usam esta; as outras regras por código continuam com ownQuestion, porque no bot a voz é
-        // sempre de escopo público (quem abre o particular é o cérebro) e várias delas responderiam errado com o dono sozinho na call.
+        // segunda tentativa, e o lembrete pedido falando era gravado sem conferir a data. Só as guardas de promessa e as regras dos lembretes usam esta; as outras regras por
+        // código continuam com ownQuestion, porque no bot a voz é sempre de escopo público (quem abre o particular é o cérebro) e várias delas responderiam errado com o dono
+        // sozinho na call.
         const perguntaDaPessoa = ownQuestion || (isVoice && typeof options.voiceTranscript === 'string' ? options.voiceTranscript : '');
         // Pedido de pesquisa EXPLÍCITO e ESTRITO: sem voz, rádio, ferramentas desligadas nem /chat_resumo; só texto de até 600 caracteres e 8 linhas, sem link,
         // sem negação, sem ferramenta própria, sem música nem jogo. A pré-rota (Porta A) só liga com YUI_RESEARCH_PRE_ROUTE=true.
@@ -2139,9 +2140,28 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 logger.warn('[TAREFAS] falhou; segue o fluxo atual.');
             }
         }
-        // Call de servidor (voz pública) + pedido de LEITURA de lembretes: a voz pública não tem ferramentas pessoais, então o modelo diria que "não há lembrete" (falso).
-        // Frase fixa por código, sem chamar o modelo e sem nada no histórico: ali todo mundo ouve, e a leitura fica para a DM.
-        if (isVoice && (options.guildId || guildId) && coreCtx.memoryScope !== 'personal' && ownQuestion && pedidoDeLeituraDeLembretes(ownQuestion)) {
+        /** Grava (ou pergunta o que falta de) um lembrete cujo texto o CÓDIGO montou, na conversa de quem pediu. */
+        const rotearLembreteMontado = (text) => routeReminders({ text, userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
+        // O "sim" ou o "não" FALADO à pergunta da conferência do lembrete ("... o lembrete fica em ... confirma?"): quem grava é o código, com a conta que ele mesmo fez e as
+        // mesmas travas da ferramenta (dono a sós, ferramenta ligada). Qualquer outra fala solta a pergunta e segue para a IA.
+        const ancoraFalada = !audCtl || !perguntaDaPessoa ? null : respostaFaladaDaAncora({
+            userId,
+            text: perguntaDaPessoa,
+            barrada: (args) => voiceToolBlocked('criar_lembrete', options) || voiceToolBlockedPorAudiencia('criar_lembrete', options, process.env, {
+                args,
+                guard: () => guardToolCall({ tool: 'criar_lembrete', userId, guildId, channelId: interaction?.channelId ?? null, isDM: !guildId }),
+                desligada: () => isToolDisabled(options.guildId || guildId, 'criar_lembrete')
+            })
+        });
+        if (ancoraFalada) {
+            if (!ancoraFalada.barrada) audCtl.registrarResultado({ nivel: 'privado' }); // o cérebro não entra neste turno: a trava acima já provou que o dono está a sós, e a resposta é dele
+            const gravado = ancoraFalada.sim ? await rotearLembreteMontado(ancoraFalada.texto) : null;
+            await unifiedReply(ancoraFalada.barrada ? FRASE_MUDOU_CALL : ancoraFalada.sim ? (gravado?.text || 'Não consegui gravar o lembrete. Tenta de novo?') : NAO_CRIEI_TEXT);
+            return;
+        }
+        // Call com mais gente (voz pública) + pedido de LEITURA de lembretes: a voz pública não tem ferramentas pessoais, então o modelo diria que "não há lembrete" (falso).
+        // Frase fixa por código, sem chamar o modelo e sem nada no histórico: ali todo mundo ouve, e a leitura fica para a DM. O dono a sós segue: para ele a lista é lida.
+        if (audCtl && (options.guildId || guildId) && coreCtx.memoryScope !== 'personal' && audCtl.inicial?.nivel !== 'privado' && perguntaDaPessoa && pedidoDeLeituraDeLembretes(perguntaDaPessoa)) {
             await unifiedReply(FRASE_LEMBRETE_NA_CALL);
             return;
         }
@@ -3188,9 +3208,9 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                 if (toolData.tool === 'criar_lembrete') {
                     // Só para quem pediu: menções e @ somem do que o modelo mandou (nada de lembrar OUTRA pessoa por esta via).
                     // Âncora na frase da PESSOA ("um dia antes da feira às 19h"): o código exige referencia + relacao, calcula o instante e só grava se bater com o
-                    // `quando` do modelo; senão pergunta (nada é gravado). O pedido é a fala do próprio autor, nunca os args que o modelo mandou.
-                    const remPedido = typeof options?.searchPrompt === 'string' ? options.searchPrompt : '';
-                    const remAncora = prepararCriarLembrete({ pedido: remPedido, args: toolData.args, userId });
+                    // `quando` do modelo; senão pergunta (nada é gravado). O pedido é a fala do próprio autor (escrita ou na chamada), nunca os args que o modelo mandou.
+                    const remPedido = audCtl ? perguntaDaPessoa : ownQuestion; // sem a voz unificada a pergunta não teria como ser respondida falando
+                    const remAncora = prepararCriarLembrete({ pedido: remPedido, args: toolData.args, userId, falada: Boolean(audCtl) });
                     // AGENDA PRIMEIRO: na DM do dono, com a escrita no Google ligada, o lembrete fica para quem PEDIU lembrete ("me lembra", "me avisa"). O resto que a IA
                     // mandou para cá é compromisso e vai para a Agenda do Google (avisa no celular), com a confirmação de sempre.
                     let remAgenda = false;
@@ -3201,10 +3221,14 @@ Como o projeto é open-source, você pode hospedar sua própria versão e ter co
                     const remAsk = remAncora.ok ? reminderTextFromTool(remAncora.args, { agenda: remAgenda }) : null;
                     let remText = remAncora.ok ? 'Não entendi o horário nem o assunto. Diga, por exemplo: “me lembra amanhã às 9h de pagar a conta”.' : remAncora.text;
                     if (remAsk) {
-                        const remRes = await routeReminders({ text: remAsk, userId, guildId: interaction?.guild?.id ?? interaction?.guildId ?? null, channelId: interaction?.channelId ?? interaction?.channel?.id ?? null, authorName: interaction?.author?.username || interaction?.user?.username || '', deModelo: true }, {});
+                        const remRes = await rotearLembreteMontado(remAsk);
                         remText = remRes.handled ? remRes.text : 'Não entendi o horário. Diga, por exemplo: “me lembra daqui 10 minutos de ...” ou “me lembra amanhã às 9h de ...”.';
                     }
                     await unifiedReply(remText);
+                    // Falando, a resposta a "qual é a data do evento?" volta para a IA (na DM é o código que a lê): a pergunta fica na conversa particular, senão "dia 5" chega sem assunto.
+                    // O "sim" ao "confirma?" é lido pelo código (acima); com a pergunta inteira a IA atende o resto ("não, às 20h"). O lembrete gravado não entra: ali "não, às 20h" viraria
+                    // um segundo lembrete igual.
+                    if (audCtl?.nivel() === 'privado' && !/^Anotado\b/.test(remText)) recordContextTurn(remAncora.confirma ? `${remText} (Ainda não gravei. Um "sim" aqui é gravado pelo sistema, sem passar por mim.)` : remText);
                     savePromptToHistory(prompt, userTag, userId, `[TOOL: CRIAR_LEMBRETE]`, interaction);
                     return;
                 }
