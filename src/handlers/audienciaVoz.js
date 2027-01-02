@@ -28,7 +28,6 @@ import { criarMedidor } from '../core/latenciaVoz.js';
 import { isOwnerId } from '../core/permissions.js';
 import { wakeWordInFirstWords } from '../services/tts/policy.js';
 import { logger } from '../utils/logger.js';
-import { parseReminderRequest } from '../reminders/assistant.js';
 
 // ── Textos fixos (nunca derivados de conversa) ──
 export const FRASE_MUDOU_CALL = 'Mudou quem está na call, então não respondo isso agora.';
@@ -56,17 +55,20 @@ export const FERRAMENTAS_MIDIA_VOZ = FERRAMENTAS_VOZ_MIDIA;
 export const FRASE_LEMBRETE_NA_CALL = 'Aqui na call do servidor eu não leio seus lembretes, porque todo mundo ouve. Me pergunta na DM que eu mostro.';
 
 /**
- * Pedido de LEITURA de lembretes ("quais lembretes eu tenho?", "tem lembrete número 24?", "meus lembretes", "o que tenho na agenda"). Só leitura:
- * quem cria, adia ou apaga não entra aqui. Serve para a call de servidor responder com a frase fixa em vez de o modelo (sem dados) dizer que não há nada.
+ * Pedido de LEITURA dos próprios lembretes ("quais lembretes eu tenho?", "tem lembrete número 24?", "meus lembretes", "lê os meus lembretes"). A fala INTEIRA tem de ser o
+ * pedido: com mais gente na call, "qual a diferença entre lembrete e alarme?", "só um lembrete, tenho que sair" e "deleta meus lembretes" são conversa ou outro pedido e vão
+ * para a IA. Serve para a call de servidor responder com a frase fixa em vez de o modelo (sem dados) dizer que não há nada.
  */
+const LEMBRETES_DA_PESSOA = '(?:(?:o|os|meu|meus|todos|proximo|proximos|ultimos) )*lembretes?';
+const RE_LER_LEMBRETES = new RegExp('^(?:(?:oi|ei|e|entao|agora|por favor|voce|pode|consegue|poderia|me|sera que|eu|quero|queria|saber) )*(?:'
+    + `(?:qual|quais|quantos|que)(?: sao| e)? ${LEMBRETES_DA_PESSOA}`
+    + `|(?:mostr\\w+|list\\w+|le|ler|leia|fal\\w+|diz|diga|dizer|cont\\w+|ve|ver|exib\\w+|cade)(?: ai| pra mim| para mim| quais sao)* ${LEMBRETES_DA_PESSOA}`
+    + `|(?:tem|tenho|existe)(?: (?:algum|alguns|mais|outro|um))* ${LEMBRETES_DA_PESSOA}`
+    + `|o que (?:eu )?(?:tem|tenho) de lembretes?|(?:a )?lista (?:de|dos) (?:meus )?lembretes?|${LEMBRETES_DA_PESSOA})`
+    + '(?: (?:que|eu|tenho|tem|ativos?|pendentes?|marcados?|cadastrados?|salvos?|agora|ai|por favor|(?:(?:de|pra|para) )?(?:hoje|amanha|mim|semana|essa semana|esta semana)|numero \\w+|\\d+))*$');
 export function pedidoDeLeituraDeLembretes(texto) {
-    const bruto = String(texto ?? '').slice(0, 400);
-    const acao = parseReminderRequest(bruto)?.action;
-    if (acao === 'list' || acao === 'agenda') return true;
-    const n = bruto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    if (!/\blembretes?\b/.test(n)) return false;
-    if (/\b(cri[ae]r?|faz|faca|fazer|adicion[ae]r?|anot[ae]r?|marc[ae]r?|coloc[ae]r?|poe|apag[ae]r?|cancel[ae]r?|remov[ae]r?|exclu[ia]r?|tir[ae]r?|adi[ae]r?|me lembr[ae])\b/.test(n)) return false;
-    return /\b(quais|qual|quantos|tem|tenho|existe|algum|nenhum|numero|n\.?o?|lista\w*|mostr\w+|le|ler|leia|meus?|minhas?|ativos?)\b/.test(n);
+    const n = String(texto ?? '').slice(0, 400).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\byui\b|[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return n.length <= 120 && RE_LER_LEMBRETES.test(n);
 }
 
 export const vozUnificadaOn = (env = process.env) => lerChavesVoz(env).unificada === true;

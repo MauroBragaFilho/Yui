@@ -626,6 +626,121 @@ await comChave('true', async () => {
     assert.deepEqual([r.ditas, w.canal.log, w.canal.dms], [['A capital é Camberra.'], [], []]);
   });
 });
+// ── Lembrete pedido FALANDO: a conferência da data (a mesma da DM) vale na chamada ──
+await comChave('true', async () => {
+  const { getReminderStore } = await import(fileUrl('src/reminders/assistant.js'));
+  const { fusoDoDono, partesNoFuso, somarDias, instanteNoFuso } = await import(fileUrl('src/core/fuso.js'));
+  const fz = fusoDoDono();
+  const diaDaqui = (n) => { const d = somarDias(partesNoFuso(new Date(), fz), n); const z = (x) => String(x).padStart(2, '0'); return { ...d, txt: `${z(d.dia)}/${z(d.mes)}/${d.ano}` }; };
+  const instante = (d, h) => instanteNoFuso(d.ano, d.mes, d.dia, h, 0, fz).toISOString();
+  const feira = diaDaqui(10); const vespera = diaDaqui(9);
+  const PEDIDO = 'Yui, me lembra um dia antes da feira às sete da noite de separar o dinheiro.';
+  const ferramenta = (args) => JSON.stringify({ tool: 'criar_lembrete', args });
+  const certo = { quando: `${vespera.txt} às 19h`, texto: 'separar o dinheiro', referencia: `${feira.txt} 14h`, relacao: '1 dia antes' };
+  const gravados = () => getReminderStore().list().map((r) => [r.text, r.at]);
+  const zera = async () => { for (const r of getReminderStore().list()) getReminderStore().remove(r.id); await limpar(); };
+  const responde = (...textos) => { cerebro = async (m, p) => (m !== 'chat.turn' ? { ok: true } : { text: textos[Math.min(turnos().length, textos.length) - 1], model: 'm', failed: false, audiencia: privadoDe(p) }); };
+  const seguida = (falado) => ({ conversa: { tipo: 'seguida', semNome: true, falado, duracaoMs: 900 } });
+
+  await test('lembrete falado "um dia antes da feira": a IA manda o dia da própria feira e ela pergunta em vez de gravar errado; o "sim" falado grava a conta do código', async () => {
+    await zera();
+    responde(ferramenta({ ...certo, quando: `${feira.txt} às 19h` }));
+    const w = mundo([member(OWNER)]);
+    const a = await diz(w, PEDIDO);
+    assert.equal(a.ditas.length, 1);
+    assert.match(a.ditas[0], /^Para confirmar: o evento é em .* às catorze horas\? Então o lembrete fica em .* às dezenove horas, confirma\?$/, 'dita por extenso');
+    assert.deepEqual(gravados(), [], 'nada gravado antes do sim');
+    assert.ok(await waitFor(() => commits().length === 1, 3000));
+    assert.match(String(commits()[0].params.contextLine), /^Para confirmar: o evento é em .*confirma\? \(Ainda não gravei\. Um "sim" aqui é gravado pelo sistema/, 'a IA sabe o que foi perguntado, e que o "sim" não é com ela');
+    await limpar();
+    const b = await diz(w, 'Sim, pode criar.', seguida(a.ditas[0]));
+    assert.deepEqual(gravados(), [['separar o dinheiro', instante(vespera, 19)]]);
+    assert.match(b.ditas[0], /^Anotado! Vou te lembrar/);
+    assert.equal(turnos().length, 0, 'o "sim" é do código, não da IA');
+    assert.deepEqual([w.canal.log, w.canal.dms], [[], []], 'a resposta é falada, nada no canal');
+    await limpar();
+    responde('Pois não?');
+    await diz(w, 'Yui, sim.');
+    assert.equal(gravados().length, 1, 'repetir o sim não cria outro');
+  });
+  await test('sem a data do evento ela pergunta, a pergunta fica na conversa e a resposta seguinte grava certo', async () => {
+    await zera();
+    responde(ferramenta({ quando: `${feira.txt} às 19h`, texto: 'separar o dinheiro' }), ferramenta(certo));
+    const w = mundo([member(OWNER)]);
+    const a = await diz(w, PEDIDO);
+    assert.match(a.ditas[0], /^Qual é a data do evento/);
+    assert.deepEqual(gravados(), []);
+    assert.ok(await waitFor(() => commits().length === 1, 3000));
+    assert.match(String(commits()[0].params.contextLine), /^Qual é a data do evento/);
+    const b = await diz(w, `É dia ${feira.dia}, às duas da tarde.`, seguida(a.ditas[0]));
+    assert.match(b.ditas[0], /^Anotado!/);
+    assert.deepEqual(gravados(), [['separar o dinheiro', instante(vespera, 19)]]);
+    assert.ok(await waitFor(() => commits().length === 2, 3000));
+    assert.ok(!commits()[1].params.contextLine, 'o lembrete gravado não entra na conversa: "não, às 20h" viraria um segundo igual');
+  });
+  await test('a conta da IA bate, ou o pedido tem dia e hora: grava na hora, como antes', async () => {
+    await zera();
+    responde(ferramenta(certo));
+    assert.match((await diz(mundo([member(OWNER)]), PEDIDO)).ditas[0], /^Anotado!/);
+    assert.deepEqual(gravados(), [['separar o dinheiro', instante(vespera, 19)]]);
+    await zera();
+    responde(ferramenta({ quando: 'amanhã às 9h', texto: 'pagar a conta' }));
+    assert.match((await diz(mundo([member(OWNER)]), 'Yui, me lembra amanhã às nove de pagar a conta.')).ditas[0], /^Anotado!/);
+    assert.deepEqual(gravados(), [['pagar a conta', instante(diaDaqui(1), 9)]]);
+  });
+  await test('"não" não grava; outra fala solta a pergunta e segue para a IA; se alguém entrou na chamada, o "sim" não grava nem conta o que era', async () => {
+    const errado = ferramenta({ ...certo, quando: `${feira.txt} às 19h` });
+    await zera();
+    responde(errado, 'São três horas.', 'Sim o quê?');
+    const w = mundo([member(OWNER)]);
+    const a = await diz(w, PEDIDO);
+    await limpar();
+    assert.deepEqual((await diz(w, 'Não, obrigado.', seguida(a.ditas[0]))).ditas, ['Okei, não criei o lembrete.']);
+    assert.deepEqual([gravados(), turnos().length], [[], 0]);
+    await limpar();
+    await diz(w, PEDIDO);
+    await diz(w, 'Yui, que horas são?');
+    await diz(w, 'Yui, sim.');
+    assert.deepEqual([gravados(), turnos().length], [[], 3], 'a pergunta do lembrete já tinha sido solta');
+    await limpar();
+    await diz(w, PEDIDO);
+    w.map.set(GUEST, member(GUEST));
+    await limpar();
+    const c = await diz(w, 'Yui, sim.');
+    assert.deepEqual([c.ditas, gravados(), turnos().length], [[aud.FRASE_MUDOU_CALL], [], 0]);
+    assert.ok(!JSON.stringify(w.canal).includes('dinheiro'));
+    w.map.delete(GUEST);
+    assert.match((await diz(w, 'Yui, sim, pode gravar, obrigado.')).ditas[0], /^Anotado!/, 'a sós de novo, a pergunta ainda vale');
+    assert.deepEqual([gravados(), turnos().length], [[['separar o dinheiro', instante(vespera, 19)]], 0]);
+  });
+  await test('"não, às oito da noite" à confirmação vai para a IA com a pergunta inteira, e grava um lembrete só, na hora nova', async () => {
+    await zera();
+    responde(ferramenta({ ...certo, quando: `${feira.txt} às 19h` }), ferramenta({ ...certo, quando: `${vespera.txt} às 20h` }));
+    const w = mundo([member(OWNER)]);
+    const a = await diz(w, PEDIDO);
+    assert.match((await diz(w, 'Não, às oito da noite.', seguida(a.ditas[0]))).ditas[0], /^Anotado!/);
+    assert.deepEqual(gravados(), [['separar o dinheiro', instante(vespera, 20)]]);
+  });
+  await test('"quais são os meus lembretes?" com mais gente na chamada: a frase fixa, sem IA; com o dono a sós a lista é lida', async () => {
+    await zera();
+    getReminderStore().add({ text: 'segredo do dono', at: new Date(Date.now() + 86_400_000).toISOString(), userId: null });
+    responde(JSON.stringify({ tool: 'listar_lembretes', args: {} }));
+    const w = mundo([member(OWNER), member(GUEST)]);
+    assert.deepEqual((await diz(w, 'Yui, quais são os meus lembretes?')).ditas, [aud.FRASE_LEMBRETE_NA_CALL]);
+    assert.equal(turnos().length, 0);
+    assert.ok(!JSON.stringify(w.canal).includes('segredo'));
+    cerebro = async (m) => (m === 'chat.turn' ? { text: 'O lembrete só avisa, e o alarme toca.', model: 'm', failed: false } : { ok: true });
+    assert.deepEqual((await diz(w, 'Yui, qual a diferença entre lembrete e alarme?')).ditas, ['O lembrete só avisa, e o alarme toca.'], 'conversa com a palavra lembrete segue para a IA');
+    responde(JSON.stringify({ tool: 'listar_lembretes', args: {} }));
+    await limpar();
+    const so = mundo([member(OWNER)]);
+    const b = await diz(so, 'Yui, quais são os meus lembretes?');
+    assert.equal(turnos().length, 1);
+    assert.match([...b.ditas, ...so.canal.dms.map((d) => d.content)].join('\n'), /segredo do dono/);
+    assert.ok(!b.ditas.includes(aud.FRASE_LEMBRETE_NA_CALL));
+    await zera();
+  });
+}, { YUI_VOZ_TOOLS: 'true', YUI_VOICE_TOOLS: 'true' });
 await test('chave DESLIGADA: a saída é a de antes (sem despedida falada) e o canal recebe o aviso', async () => {
   await comChave(null, async () => {
     const w = mundo([member(OWNER)]);
